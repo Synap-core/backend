@@ -1513,6 +1513,9 @@ async function applyProposalApprovalInner(
               id: proposal.id,
               sessionId: proposal.sessionId ?? null,
               agentUserId: compositeCtx.agentUserId,
+              ...(personalRequestOwner(proposal) === undefined
+                ? {}
+                : { requestId: proposal.id }),
             },
           }),
           // ── Rule Loop callers (NS1) ─────────────────────────────────────

@@ -646,7 +646,8 @@ describe("a cleanup approved by somebody else", () => {
 
 describe("what an approved personal request made, on a session shared later", () => {
   it("is Ana's to see, and never the person seated afterwards", async () => {
-    const [session, room, id, made] = [
+    const [session, room, id, made, file] = [
+      randomUUID(),
       randomUUID(),
       randomUUID(),
       randomUUID(),
@@ -668,7 +669,16 @@ describe("what an approved personal request made, on a session shared later", ()
         id,
         SPACE,
         made,
-        JSON.stringify({ actsWithAccountOf: ANA, targetName: BODY }),
+        JSON.stringify({
+          actsWithAccountOf: ANA,
+          targetName: BODY,
+          // The request also attaches a file.
+          sourceFile: {
+            documentId: file,
+            storageKey: "k",
+            filename: "attached-by-the-request.pdf",
+          },
+        }),
         ANA,
         session,
       ]
@@ -715,6 +725,9 @@ describe("what an approved personal request made, on a session shared later", ()
     expect(colleague).not.toBe("null");
     expect(colleague).not.toContain(made);
     expect(colleague).not.toContain(BODY);
+    expect(await outputs(ANA)).toContain(file);
+    expect(colleague).not.toContain(file);
+    expect(colleague).not.toContain("attached-by-the-request.pdf");
 
     // As written before a row kept its request's id.
     await q(`update artifacts set props = '{}'::jsonb where session_id = $1`, [

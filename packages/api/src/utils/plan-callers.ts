@@ -82,6 +82,8 @@ export interface PlanCallerContext {
     id: string | null;
     sessionId: string | null;
     agentUserId: string | null;
+    /** Set when the request is personal: kept on the files it makes. */
+    requestId?: string;
   };
 }
 
@@ -582,6 +584,7 @@ export function buildPlanCallers(ctx: PlanCallerContext): PlanCallers {
             kind: "document",
             refId: id,
             title,
+            requestId: ctx.proposal.requestId,
             // The slot claim, when the plan step named one; otherwise nothing
             // to claim — forwarded explicitly either way.
             expectedLabel: expectedLabel ?? undefined,
