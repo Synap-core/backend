@@ -55,7 +55,14 @@ import {
   linkEntityToProject,
   unlinkEntitiesFromProject,
   liveRelationWhere,
+  hiddenFieldNames,
+  hiddenFieldsAt,
+  projectIdsOfRecord,
+  roleAnswerOf,
+  teamRoleWriteRefusal,
+  viewerMaskOf,
 } from "@synap/database";
+import { answerWithin } from "@synap-core/types/grants";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
 import { teamRoleWriteDenial } from "../../utils/team-role-write-check.js";
 import {
@@ -393,6 +400,77 @@ export async function assertGrantMayFile(
 }
 
 /**
+ * Taking a record OUT of a project: the person's seat on it answers for the
+ * record no more, and their role in the space does. Refused where that lets
+ * them do or see more with it: a reading, a change or a deletion their project
+ * role does not allow, or a field it hides. Somebody with no seat on the project, and an
+ * owner, are asked nothing.
+ */
+export async function assertUnfilingGivesNoMore(
+  plan: ProjectFilingPlan,
+  personId: string
+): Promise<void> {
+  const projectId = plan.project.id;
+  const db = await getDb();
+  const mask = await viewerMaskOf(db, personId);
+  const refused: string[] = [];
+  for (const e of plan.entities) {
+    const now = await projectIdsOfRecord(db, e.id);
+    if (!now.includes(projectId)) continue;
+    const after = now.filter((id) => id !== projectId);
+    const place = (projectIds: string[]) => ({
+      workspaceId: e.workspaceId,
+      projectIds,
+    });
+    const may = async (action: string, projectIds: string[]) =>
+      (await teamRoleWriteRefusal(db, {
+        personId,
+        requests: [
+          {
+            subject: "entity",
+            qualifier: e.type,
+            action,
+            entityId: e.id,
+            ...place(projectIds),
+          },
+        ],
+      })) === null;
+    const gains = async (action: string) =>
+      !(await may(action, now)) && (await may(action, after));
+    const [deletesNow, deletesAfter] = await Promise.all([
+      roleAnswerOf(db, "record.delete", personId, place(now)),
+      roleAnswerOf(db, "record.delete", personId, place(after)),
+    ]);
+    const shows =
+      !!mask &&
+      (() => {
+        const then = hiddenFieldNames(
+          hiddenFieldsAt(mask, place(after)),
+          e.type
+        );
+        return [
+          ...hiddenFieldNames(hiddenFieldsAt(mask, place(now)), e.type),
+        ].some((f) => !then.has(f));
+      })();
+    if (
+      shows ||
+      (await gains("read")) ||
+      (await gains("update")) ||
+      (await gains("delete")) ||
+      (deletesNow &&
+        deletesAfter &&
+        !answerWithin(deletesAfter.answer, deletesNow.answer))
+    )
+      refused.push(e.id);
+  }
+  if (refused.length > 0)
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: `Your role on this project allows less with these records than your role in their space, so you cannot take them out of it. Ask an owner. Nothing was changed: ${refused.join(", ")}`,
+    });
+}
+
+/**
  * Of these EXISTING records (a capture that linked or merged into them), the
  * ones the request's key may file into a project: those its grant may write
  * where they are now, with no project (step 1b's rule, without refusing).
@@ -443,6 +521,7 @@ export async function fileEntitiesGoverned(params: {
   });
 
   await assertGrantMayFile(plan, params.userId);
+  if (remove) await assertUnfilingGivesNoMore(plan, params.userId);
 
   const payload = filingPayload(plan);
   const common = {

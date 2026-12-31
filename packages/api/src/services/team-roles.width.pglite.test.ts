@@ -893,3 +893,52 @@ describe("a guest seat beside a seat in the space", () => {
     ).resolves.toMatchObject({ status: "unfiled" });
   });
 });
+
+describe("a record taken out of a project", () => {
+  it("a record is not taken out of a project by somebody whose role there allows less", async () => {
+    const project = randomUUID();
+    await q(
+      `insert into projects (id, user_id, workspace_id, name) values ($1, $2, $3, 'Site C')`,
+      [project, OLGA, JOBS_SPACE]
+    );
+    const record = randomUUID();
+    await q(
+      `insert into entities (id, user_id, workspace_id, type, title, properties, system_data)
+       values ($1, $2, $3, 'job', 'A job', '{}'::jsonb, '{}'::jsonb)`,
+      [record, OLGA, JOBS_SPACE]
+    );
+    await q(
+      `insert into relations (id, user_id, source_entity_id, target_entity_id, type, state)
+       values (gen_random_uuid(), $1, $2, $3, 'belongs_to_project', 'active')`,
+      [OLGA, record, project]
+    );
+    const filed = async () =>
+      (
+        await q(
+          `select 1 from relations where source_entity_id = $1 and target_entity_id = $2 and state = 'active'`,
+          [record, project]
+        )
+      ).length;
+    const reader = await role(["entity.job.read"]);
+    const member = await person();
+    await seat(JOBS_SPACE, member, "editor");
+    await q(
+      `insert into project_members (id, project_id, user_id, role, team_role_id) values (gen_random_uuid(), $1, $2, 'viewer', $3)`,
+      [project, member, reader]
+    );
+    const takeOut = (userId: string) =>
+      fileEntitiesGoverned({
+        userId,
+        projectId: project,
+        entityIds: [record],
+        remove: true,
+      });
+    await expect(takeOut(member)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(await filed()).toBe(1);
+    // CONTROL: an editor of the space with no seat on the project does.
+    const other = await person();
+    await seat(JOBS_SPACE, other, "editor");
+    await expect(takeOut(other)).resolves.toMatchObject({ status: "unfiled" });
+    expect(await filed()).toBe(0);
+  });
+});

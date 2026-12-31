@@ -4,6 +4,7 @@ import { ProposalStatus } from "@synap/database/schema";
 import {
   applyProjectFiling,
   assertGrantMayFile,
+  assertUnfilingGivesNoMore,
   loadProjectFilingPlan,
 } from "../../../services/projects/file-entities.js";
 import { stampMaterialized } from "../../../services/proposals/stamp-materialized.js";
@@ -70,14 +71,13 @@ export async function approveProjectFiling(
   // (`proposalIsFiling`); this holds even if a door forgets it.
   // The owner's team role is asked on each record too: it may have narrowed
   // since the request was filed.
-  await assertGrantMayFile(
-    await loadProjectFilingPlan(await getDb(), {
-      userId: ownerUserId,
-      projectId,
-      entityIds,
-    }),
-    ownerUserId
-  );
+  const plan = await loadProjectFilingPlan(await getDb(), {
+    userId: ownerUserId,
+    projectId,
+    entityIds,
+  });
+  await assertGrantMayFile(plan, ownerUserId);
+  if (remove) await assertUnfilingGivesNoMore(plan, ownerUserId);
 
   const result = await applyProjectFiling({
     ownerUserId,
