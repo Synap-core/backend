@@ -73,11 +73,14 @@ import {
   automations,
   cpCatalogCache,
   entities,
+  grantRoles,
   links,
   playbookAutomations,
   playbooks,
+  podMembers,
   podSettings,
   profiles,
+  projectMembers,
   skills,
   spaceAccess,
   views,
@@ -276,6 +279,9 @@ beforeEach(async () => {
     "space_access",
     "links",
     "skills",
+    "grant_roles",
+    "project_members",
+    "pod_members",
   ])
     await h.client!.exec(`drop table if exists "${t}"`);
   for (const t of [
@@ -294,6 +300,10 @@ beforeEach(async () => {
     spaceAccess,
     links,
     skills,
+    // The move asks the person's team roles, on every seat they hold.
+    grantRoles,
+    projectMembers,
+    podMembers,
   ] as PgTable[])
     await h.client!.exec(ddlFor(t));
   await q(`insert into users (id, email) values ($1, 'u@x.test')`, [USER]);

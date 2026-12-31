@@ -479,12 +479,16 @@ describe("asking: a team role answers at the record's own projects", () => {
       `insert into workspaces (id, name, owner_id) values ($1, 'Roles space', $2)`,
       [space, OTHER]
     );
-    // The space's owner: removing there is theirs to ask for (`removalRule`
-    // asks the delete permission, which only an owner seat holds). Their
-    // project seat is nearer than the space for what P's records answer.
+    // Their role in the space deletes without asking, so removing there is
+    // theirs to ask for (`removalRule`). Not its owner: an owner is never
+    // limited, on a project either. Their role on P limits P's records.
+    const { rows: remover } = await q<{ id: string }>(
+      `insert into grant_roles (name, permissions, for_people, base, acts, came_from)
+       values ('Remover', array['entity.*.read','entity.*.create','entity.*.update','entity.*.delete'], true, 'editor', '{"record.delete":"goes_ahead"}'::jsonb, 'person') returning id`
+    );
     await q(
-      `insert into workspace_members (id, workspace_id, user_id, role) values (gen_random_uuid(), $1, $2, 'owner')`,
-      [space, OWNER]
+      `insert into workspace_members (id, workspace_id, user_id, role, team_role_id) values (gen_random_uuid(), $1, $2, 'editor', $3)`,
+      [space, OWNER, remover[0]!.id]
     );
     await q(
       `insert into projects (id, user_id, workspace_id, name, slug, status) values ($1, $2, $3, 'P', $4, 'active')`,
