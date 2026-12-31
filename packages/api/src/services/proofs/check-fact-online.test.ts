@@ -354,10 +354,9 @@ describe("the receipt", () => {
   it("from another address: unknown", async () => {
     const { receipt, verdictOf } = await issued();
     const moved = { result: "unknown", reason: "issuer_changed" };
-    const iss = "https://other.synap.test";
-    expect(await verdictOf(remake(receipt, { payload: { iss } }))).toMatchObject(
-      moved
-    );
+    const elsewhere = { payload: { iss: "https://other.synap.test" } };
+    const other = remake(receipt, elsewhere);
+    expect(await verdictOf(other)).toMatchObject(moved);
     process.env.PUBLIC_URL = "https://moved.synap.test";
     expect(await verdictOf(receipt)).toMatchObject(moved);
   });

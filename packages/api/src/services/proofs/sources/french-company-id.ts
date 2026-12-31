@@ -12,7 +12,7 @@ function luhn(digits: string): boolean {
   return sum % 10 === 0;
 }
 
-/** A SIREN (9 digits) or SIRET (14, starting with its SIREN), check digits right. */
+/** A SIREN (9 digits) or a SIRET (its SIREN and 5 more), check digits right. */
 export function isFrenchCompanyId({ scheme, value }: StatementSubject) {
   if (scheme === "siren") return /^\d{9}$/.test(value) && luhn(value);
   if (scheme !== "siret" || !/^\d{14}$/.test(value)) return false;

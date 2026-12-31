@@ -19,7 +19,11 @@ import {
   type ProofMethod,
   type UNKNOWN_REASONS,
 } from "./methods/types.js";
-import { jsonCopy, parseStatement, type StatementSubject } from "./statement.js";
+import {
+  jsonCopy,
+  parseStatement,
+  type StatementSubject,
+} from "./statement.js";
 
 const logger = createLogger({ module: "proofs" });
 
