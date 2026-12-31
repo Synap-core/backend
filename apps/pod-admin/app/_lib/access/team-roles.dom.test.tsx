@@ -87,7 +87,6 @@ vi.mock("../../../lib/trpc", async () => {
             onError?: (e: unknown, v: unknown) => void;
           }) => {
             // Its own error state, as the real mutation holds it.
-            // eslint-disable-next-line react-hooks/rules-of-hooks
             const [isError, setError] = useState(false);
             return {
               isPending: false,
