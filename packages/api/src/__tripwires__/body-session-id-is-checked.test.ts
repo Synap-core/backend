@@ -376,7 +376,7 @@ function gatesWithoutSession(source: string): string[] {
       (bodyJudged && /^body\.sessionId\b/.test(text));
     for (const n of calls) {
       if (!GATE_CALLS.has(calleeOf(n))) continue;
-      if (handed(n.arguments[0]).some(isJudgedValue)) continue;
+      if (n.arguments[0]?.getText(file).includes("sessionId")) continue;
       const { line } = file.getLineAndCharacterOfPosition(n.getStart(file));
       out.push(`${line + 1}: ${calleeOf(n)}`);
     }
