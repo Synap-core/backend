@@ -22,8 +22,6 @@ import {
   drizzleSql,
   eq,
   getDb,
-  getActingAgentUserId,
-  getRequestGrant,
   inArray,
   isNotNull,
   isNull,
@@ -76,7 +74,6 @@ import { AccessContext, scopedDb } from "../../access/index.js";
 import { entityLensWhere } from "../../access/entity-read-floor.js";
 import { projectLensWhere } from "../../utils/project-scope.js";
 import { userVisibleWhere } from "../../utils/user-visible-where.js";
-import { isPodAdmin } from "../../utils/workspace-role.js";
 import type { Context } from "../../types/context.js";
 
 /** The tool kinds a playbook's `grants` edge may name that the map draws. */
@@ -433,9 +430,9 @@ export interface GraphSkeletonLens {
   inSpaces?: readonly string[];
   /**
    * The read comes from the Entities page's own placed whole-graph cell
-   * (`isWholeGraphCellKey` on a `cell` surface, judged by the door). Only
-   * then may a pod admin read pod-wide; a cell under review, a cell
-   * version, a draft, a page or any other cell reads the person's floor.
+   * (`isWholeGraphCellKey` on a `cell` surface, judged by the door). It
+   * widens nothing: a pod admin's map reads their own floor, as the
+   * Entities list shows content only where the admin reads it.
    */
   placedWholeGraph?: boolean;
 }
@@ -456,10 +453,10 @@ export interface GraphSkeletonLens {
  *     predicate: a space's edges follow membership, a pod-wide edge stays
  *     its author's), in the same lens.
  *
- * A pod admin reading as themself, through the Entities page's own placed
- * whole-graph cell (`placedWholeGraph`), with no space lens, reads with the
- * Entities list's scope (`entities.adminList`): every thing of the pod and
- * the relations between them, the listing rule kept.
+ * A pod admin reads their own floor like everyone (the map follows the
+ * Entities list, which shows a record's content only where the admin reads
+ * it): a record they do not read is left out with every relation to it,
+ * since a named link is itself a trace of that record.
  *
  * The fold keeps a relation only when both its ends are things it kept, so
  * a relation to a thing the viewer does not read never crosses. `total`
@@ -470,26 +467,6 @@ export interface GraphSkeletonLens {
  * host that passes the current one gets `{ unchanged: true, version }`: the
  * pod still reads, but nothing is sent, parsed or laid out again.
  */
-/**
- * Does this read take the Entities list's pod-admin scope? The person is a
- * pod admin (`isPodAdmin`, the check behind `podAdminProcedure`, which
- * `entities.adminList` is built on) and reads as themself: no acting agent,
- * no key bound to a space, no key grant (every API key and AI turn enters
- * one, even a full-access key: `*`). Stricter than the list on purpose: the
- * frame door is reachable by keys.
- */
-async function readsAsPodAdmin(ctx: Context, userId: string): Promise<boolean> {
-  if (
-    ctx.agentUserId ||
-    ctx.keyWorkspaceId ||
-    getActingAgentUserId() ||
-    getRequestGrant() != null
-  ) {
-    return false;
-  }
-  return isPodAdmin(userId);
-}
-
 export async function readGraphSkeleton(
   ctx: Context,
   lens: GraphSkeletonLens,
@@ -497,17 +474,6 @@ export async function readGraphSkeleton(
   ceilings: { maxNodes?: number; maxLinks?: number } = {}
 ): Promise<GraphSkeletonRead> {
   const userId = viewer(ctx);
-  // A pod admin's map follows the Entities list (founder, 9 Dec 2026: "Map
-  // follows the List"): `entities.adminList` reads every thing of the pod
-  // for a pod admin (`podAdminProcedure`: `isPodAdmin`, no floor), so the
-  // whole graph does too, pod-wide. Inside a space the floor stays (it
-  // already holds the whole space for whoever the door lets read it, and
-  // the things that carry a role there). Only for the person themself: an
-  // agent, a key bound to a space or granted some keeps the person's floor.
-  const asPodAdmin =
-    lens.placedWholeGraph === true &&
-    !lens.workspaceId &&
-    (await readsAsPodAdmin(ctx, userId));
   const maxNodes = ceilings.maxNodes ?? GRAPH_SKELETON_MAX_NODES;
   const maxLinks = ceilings.maxLinks ?? GRAPH_SKELETON_MAX_LINKS;
   const workspaceLens = lens.workspaceId ?? undefined;
@@ -516,7 +482,7 @@ export async function readGraphSkeleton(
   const inSpaces = lens.inSpaces;
   const thingsWhere = and(
     isNull(entities.deletedAt),
-    asPodAdmin ? undefined : entityLensWhere(userId, workspaceLens),
+    entityLensWhere(userId, workspaceLens),
     inSpaces ? inArray(entities.workspaceId, [...inSpaces]) : undefined,
     projectId
       ? and(
@@ -529,11 +495,9 @@ export async function readGraphSkeleton(
     .select({ id: entities.id })
     .from(entities)
     .where(thingsWhere);
-  const relationFloor = asPodAdmin
-    ? undefined
-    : scopedDb(AccessContext.from(ctx).withLens(workspaceLens)).predicate(
-        relations
-      );
+  const relationFloor = scopedDb(
+    AccessContext.from(ctx).withLens(workspaceLens)
+  ).predicate(relations);
   const [things, edges] = await Promise.all([
     db
       .select({
