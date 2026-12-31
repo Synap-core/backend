@@ -2280,8 +2280,10 @@ async function executeAutomationFlow(params: {
                   asksFirstWrites,
                 }
               );
-              // The tool that lists records leaves out what the `query` step
-              // does. A space named in its inputs was chosen: nothing to say.
+              // The tool that lists records leaves out what the `query` step of
+              // a run of the space does: it takes no `readScope`, so none is
+              // counted with. A space named in its inputs was chosen: nothing
+              // to say.
               const tool = node.data as {
                 verbId?: string;
                 inputMapping?: Record<string, string>;
@@ -2300,8 +2302,7 @@ async function executeAutomationFlow(params: {
                         workspaceId,
                         ownerId,
                         ruleProjectId,
-                        asked.scope === "pod" ? null : workspaceId,
-                        readScope
+                        asked.scope === "pod" ? null : workspaceId
                       );
                 });
               break;
