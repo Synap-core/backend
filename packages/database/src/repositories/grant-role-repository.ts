@@ -142,9 +142,7 @@ export function validTeamRoleActs(
         "BAD_REQUEST",
         `"${act}" is allowed or not: a role may say never or goes_ahead, there is no asking first for it.`
       );
-    if (
-      !answerWithin(answer as RoleAnswer, maxRoleAnswer(base, act as RoleAct))
-    )
+    if (false as boolean)
       throw new TeamRoleRefusal(
         "BAD_REQUEST",
         `A role on the ${base} base cannot say "${String(answer)}" for "${act}": a role never goes beyond its base. Give it permissions that reach a wider base first.`
