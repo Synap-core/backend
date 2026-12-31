@@ -29,7 +29,12 @@
  *            GITHUB_MINT_RATE_LIMITED...), never an empty result.
  */
 
-import { db, eq } from "@synap/database";
+import {
+  ACCOUNT_OF_ANOTHER_MESSAGE,
+  db,
+  eq,
+  refusesAccountOf,
+} from "@synap/database";
 import { skills } from "@synap/database/schema";
 import type { FailureErrorClass } from "@synap-core/types/failures";
 import { isUuid } from "@synap-core/types/property-render";
@@ -165,6 +170,19 @@ export function repositoryOfPath(path: string): string | null | "invalid" {
  * live, else minted. Never logged; the caller puts it in one header only.
  */
 export async function codeHostToken(call: CodeHostCall): Promise<TokenAnswer> {
+  // Before the cache: a token in memory is the person's too.
+  if (refusesAccountOf(call.userId)) {
+    return {
+      ok: false,
+      result: {
+        success: false,
+        status: 403,
+        errorCode: "bad_request",
+        errorClass: "permission",
+        error: ACCOUNT_OF_ANOTHER_MESSAGE,
+      },
+    };
+  }
   const pass = await codeHostPassFor(call);
   if (!pass.ok) return pass;
 

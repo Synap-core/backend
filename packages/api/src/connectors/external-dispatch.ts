@@ -57,6 +57,10 @@ import {
   UNDECIDED_PROPOSAL_STATUSES,
   endReplacedProposal,
   getOpenSupersedes,
+  ACCOUNT_OF_ANOTHER_MESSAGE,
+  AccountOfAnotherError,
+  getApprovedRequest,
+  refusesAccountOf,
 } from "@synap/database";
 import { settleSupersededProposals } from "../services/proposals/settle-superseded.js";
 import {
@@ -535,6 +539,9 @@ export async function resolveNangoCall(
     }
   | { ok: false; result: TriggerProviderActionResult }
 > {
+  if (refusesAccountOf(userId)) {
+    return { ok: false, result: accountOfAnotherResult() };
+  }
   const resolved = await resolveBroker("nango");
   if (!resolved.ok) {
     return {
@@ -1405,6 +1412,14 @@ export async function sendExternalMessage(
   // The account is the caller's own, whichever door named it: a send by
   // thread alone has no channel to scope it, so it is checked here.
   if (connector.requiresAccount()) {
+    if (requestMayNotUse(userId, input.proposalId)) {
+      return {
+        success: false,
+        error: ACCOUNT_OF_ANOTHER_MESSAGE,
+        errorClass: "permission",
+        providerRef: provider,
+      };
+    }
     if (!accountId) {
       return {
         success: false,
@@ -1657,6 +1672,17 @@ async function sendOnChannel(args: {
     return {
       success: false,
       error: "Only the person whose conversation this is can send in it.",
+      errorClass: "permission",
+      providerRef: provider,
+    };
+  }
+  if (
+    connector.requiresAccount() &&
+    requestMayNotUse(channel.userId, input.proposalId)
+  ) {
+    return {
+      success: false,
+      error: ACCOUNT_OF_ANOTHER_MESSAGE,
       errorClass: "permission",
       providerRef: provider,
     };
@@ -2739,6 +2765,8 @@ export async function resolveDirectVaultCredential(args: {
   workspaceId?: string | null;
   /** See OWN-CAPABILITY above. Only `vaultHandler` sets it, after checking it. */
   boundToCallingCapability?: boolean;
+  /** See `resolveVaultSecret`: whose account the call uses was checked. */
+  servesEveryAccount?: boolean;
 }): Promise<
   | { ok: true; secret: string }
   | { ok: false; result: TriggerProviderActionResult }
@@ -2757,17 +2785,25 @@ export async function resolveDirectVaultCredential(args: {
       vaultId,
       ownerUserId,
       field,
-      ungated
+      ungated && !args.servesEveryAccount
         ? undefined
         : {
-            requireGrant: true,
-            redeemer: {
-              agentUserId: effectiveActor,
-              workspaceId: args.workspaceId ?? null,
-            },
+            ...(ungated
+              ? {}
+              : {
+                  requireGrant: true,
+                  redeemer: {
+                    agentUserId: effectiveActor,
+                    workspaceId: args.workspaceId ?? null,
+                  },
+                }),
+            ...(args.servesEveryAccount ? { servesEveryAccount: true } : {}),
           }
     );
   } catch (err) {
+    if (err instanceof AccountOfAnotherError) {
+      return { ok: false, result: accountOfAnotherResult() };
+    }
     return {
       ok: false,
       result: {
@@ -2898,6 +2934,12 @@ const vaultHandler: SchemeHandler = async ({ input, tool }) => {
     ? await guardMessagingAccount(userId, method, guardTarget.url, input)
     : undefined;
   if (accountScope?.kind === "refuse") return notYourAccountResult();
+  // The provider's host: the account is the personal part, not the key.
+  const onProviderHost =
+    accountScope !== undefined && accountScope.kind !== "not_provider";
+  if (onProviderHost && refusesAccountOf(userId)) {
+    return accountOfAnotherResult();
+  }
 
   // The hosted sign-in link: the account it connects belongs to the person
   // who asked for it, so the pod puts that person's signed state on it and
@@ -2965,6 +3007,7 @@ const vaultHandler: SchemeHandler = async ({ input, tool }) => {
       tool.id,
       userId
     ),
+    ...(onProviderHost ? { servesEveryAccount: true } : {}),
   });
   if (!resolved.ok) return resolved.result;
   const secret = resolved.secret;
@@ -3071,6 +3114,29 @@ function guardMessagingAccount(
       body: accountGuardBody(input),
     })
   );
+}
+
+/** An approved request may not use this person's own account. */
+function accountOfAnotherResult(): TriggerProviderActionResult {
+  return {
+    success: false,
+    status: 403,
+    errorCode: "bad_request",
+    errorClass: "permission",
+    error: ACCOUNT_OF_ANOTHER_MESSAGE,
+  };
+}
+
+/**
+ * May this run NOT use `personId`'s account (`refusesAccountOf`)? A run that
+ * names the request it applies, outside that request's context, may use
+ * nobody's.
+ */
+function requestMayNotUse(
+  personId: string,
+  requestId: string | null | undefined
+): boolean {
+  return (!!requestId && !getApprovedRequest()) || refusesAccountOf(personId);
 }
 
 function notYourAccountResult(): TriggerProviderActionResult {
@@ -3350,6 +3416,12 @@ async function sessionAuthCall(args: {
     if (accountScope.kind === "refuse" || accountScope.kind === "list") {
       return { done: true, result: notYourAccountResult() };
     }
+    if (
+      accountScope.kind !== "not_provider" &&
+      refusesAccountOf(input.userId)
+    ) {
+      return { done: true, result: accountOfAnotherResult() };
+    }
 
     // Custom headers FIRST so the token header and Content-Type always win.
     const headers: Record<string, string> = { ...(input.headers ?? {}) };
@@ -3567,6 +3639,7 @@ const mcpHandler: SchemeHandler = async ({ input, tool }) => {
         redeemer: { agentUserId: userId },
       });
     } catch (err) {
+      if (err instanceof AccountOfAnotherError) return accountOfAnotherResult();
       return {
         success: false,
         status: 403,
@@ -4318,6 +4391,11 @@ export async function triggerProviderAction(
             ? { accountHint: accountHintOverride }
             : {}),
         };
+  // It names the request it applies but runs outside it: whose account it may
+  // use is not known, so it uses none.
+  if (input.sourceProposalId && !getApprovedRequest()) {
+    return accountOfAnotherResult();
+  }
   // A LinkedIn action through a verb's provider call (a code skill's
   // connection request or message, which reaches no send door): spent from
   // the account's day first, and a held one is not sent; a "slow down"

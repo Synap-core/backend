@@ -25,6 +25,12 @@ import {
   encryptConfig,
   isServerVaultAvailable,
 } from "./server-vault.js";
+import {
+  AccountOfAnotherError,
+  getApprovedRequest,
+  refusesAccountOf,
+  type ApprovedRequest,
+} from "./request-write-context.js";
 import { createLogger } from "@synap-core/core";
 // The pure parser lives in `vault-reference.ts` (no pg client), so a
 // repository can read a reference without loading this module's pool.
@@ -189,6 +195,34 @@ export async function findRedeemableGrant(
 }
 
 /**
+ * The active grant of a secret that an approved request may use: one given to
+ * its person, or to the space it is in (and to nobody in particular there).
+ */
+async function findGrantForRequest(
+  secretId: string,
+  request: ApprovedRequest
+): Promise<string | null> {
+  const db = await getDb();
+  const rows = await db.execute(drizzleSql`
+    SELECT id FROM vault_grants
+    WHERE grantable_type = 'secret'
+      AND grantable_id = ${secretId}
+      AND revoked_at IS NULL
+      AND (expires_at IS NULL OR expires_at > now())
+      AND (max_uses IS NULL OR use_count < max_uses)
+      AND (workspace_id IS NULL OR workspace_id = ${request.workspaceId})
+      AND (
+        granted_to = ${request.personId}
+        OR (granted_to IS NULL AND workspace_id = ${request.workspaceId})
+      )
+    ORDER BY (max_uses IS NOT NULL) DESC, expires_at ASC NULLS LAST
+    LIMIT 1
+  `);
+  // postgres-js: db.execute returns a RowList (array-like) of result rows.
+  return (rows as unknown as Array<{ id: string }>)[0]?.id ?? null;
+}
+
+/**
  * The guarded UPDATE that consumes ONE use of a grant by id: only an active
  * grant (not revoked, not expired, under its cap). The ONE statement both
  * consumers run ({@link consumeSecretGrantRead}, {@link incrementGrant}).
@@ -317,13 +351,21 @@ export async function resolveCapabilityGrant(
  * @param opts.redeemer - The principal redeeming the grant (see GrantRedeemer).
  *   Binds redemption to the grantee so a grant issued to one agent/workspace is
  *   not redeemable by another. Required in practice whenever requireGrant is set.
- * @returns Resolved plaintext value, or null if unresolvable
+ * @param opts.servesEveryAccount - The key is a provider's one key for every
+ *   account; whose ACCOUNT the call uses was checked by the caller.
+ * @returns Resolved plaintext value, or null if unresolvable. Throws
+ *   `AccountOfAnotherError` when an approved request may not use this person's
+ *   key (a pod-wide key is nobody's).
  */
 export async function resolveVaultSecret(
   secretId: string,
   userId: string,
   fieldName?: string,
-  opts?: { requireGrant?: boolean; redeemer?: GrantRedeemer }
+  opts?: {
+    requireGrant?: boolean;
+    redeemer?: GrantRedeemer;
+    servesEveryAccount?: boolean;
+  }
 ): Promise<string | null> {
   if (!isServerVaultAvailable()) {
     logger.warn("VAULT_SERVER_KEY not configured — cannot resolve vault refs");
@@ -358,6 +400,7 @@ export async function resolveVaultSecret(
       authTag: true,
       encryptionMode: true,
       deletedAt: true,
+      isPodWide: true,
     },
   });
 
@@ -377,6 +420,17 @@ export async function resolveVaultSecret(
       "Cannot resolve client-encrypted secret server-side — requires user master password"
     );
     return null;
+  }
+
+  if (
+    !secret.isPodWide &&
+    !opts?.servesEveryAccount &&
+    refusesAccountOf(userId)
+  ) {
+    // Another person's key serves the request only through a grant to the
+    // request's person or its space; that grant is the one consumed.
+    pendingGrantId = await findGrantForRequest(secretId, getApprovedRequest()!);
+    if (!pendingGrantId) throw new AccountOfAnotherError();
   }
 
   let plaintext: string;

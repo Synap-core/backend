@@ -99,6 +99,8 @@ export interface RequestWriteContext {
   readonly approvesNoDefinition?: true;
   /** The act a person approved, while its door is replayed (see below). */
   readonly approvedAct?: ApprovedAct;
+  /** The approved request being applied (see `runAsApprovedRequest`). */
+  readonly approvedRequest?: ApprovedRequest;
   /** 0364 — the usage middleware's slot, filled by the key-auth doors below. */
   readonly usage?: UsageSlot;
   /** D3 — the failed proposal this request's filing replaces (see below). */
@@ -140,7 +142,11 @@ function runWithPatch<T>(patch: RequestWriteContext, fn: () => T): T {
  * for a person's approval (`isInsideAutomationRun`).
  */
 export function runInsideAutomationRun<T>(fn: () => T): T {
-  return runWithPatch({ insideAutomationRun: true }, fn);
+  // An automation answers to its own owner rule, not to a request.
+  return runWithPatch(
+    { insideAutomationRun: true, approvedRequest: undefined },
+    fn
+  );
 }
 
 /** True while an automation run executes (see `runInsideAutomationRun`). */
@@ -197,6 +203,59 @@ export function isApprovedAct(act: {
     approved.action === act.action &&
     approved.targetId === act.targetId &&
     approved.workspaceId === act.workspaceId
+  );
+}
+
+// ═══ Concern: AN APPROVED REQUEST'S ACCOUNTS ══════════════════════════════════
+//
+// A request has ONE person. Applying it uses a person's own account only when
+// it is that person's and that person approved it. Held where an account is
+// resolved: the broker connection, the code host token, the saved key, the
+// messaging account. A run that applies no request is not concerned.
+
+/** The approved request a run applies. */
+export interface ApprovedRequest {
+  readonly approvedBy: string;
+  /** Whose request it is; `null` when no person is recorded. */
+  readonly personId: string | null;
+  /** The space it is in. */
+  readonly workspaceId: string | null;
+}
+
+/** Entered only by the approval itself (`completeProposalApproval`). */
+export function runAsApprovedRequest<T>(
+  request: ApprovedRequest,
+  fn: () => T
+): T {
+  return runWithPatch({ approvedRequest: request }, fn);
+}
+
+/** The approved request being applied, if any. */
+export function getApprovedRequest(): ApprovedRequest | undefined {
+  return storage.getStore()?.approvedRequest;
+}
+
+/** What a run is told when it may not use somebody's account. */
+export const ACCOUNT_OF_ANOTHER_MESSAGE =
+  "This request uses somebody's own account: only they can approve it.";
+
+export class AccountOfAnotherError extends Error {
+  constructor() {
+    super(ACCOUNT_OF_ANOTHER_MESSAGE);
+    this.name = "AccountOfAnotherError";
+  }
+}
+
+/**
+ * May this run NOT use `accountOwnerId`'s own account? Only an approved
+ * request is held to it: the account must be its person's, and that person
+ * must be the approver.
+ */
+export function refusesAccountOf(accountOwnerId: string): boolean {
+  const request = getApprovedRequest();
+  if (!request) return false;
+  return (
+    request.personId !== accountOwnerId || request.approvedBy !== accountOwnerId
   );
 }
 

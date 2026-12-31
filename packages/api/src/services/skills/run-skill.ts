@@ -21,7 +21,7 @@
  *
  * Callers keep their own gates. This door decides nothing; it only runs.
  */
-import { db, eq } from "@synap/database";
+import { db, eq, getApprovedRequest } from "@synap/database";
 import { skills } from "@synap/database/schema";
 import { enqueueBoxRun } from "../box-runs/box-runs.js";
 import {
@@ -106,6 +106,16 @@ export async function runSkill(
 
   const { provenance: _provenance, ...runArgs } = args;
   if (skillRuntime() === "pod") return runSkillInSandbox(runArgs);
+  // The skill's calls come back over HTTP there, without the request they
+  // apply: whose account they may use would not be known.
+  if (getApprovedRequest()) {
+    return {
+      success: false,
+      error:
+        "An approved request runs its code on this pod only, and this pod runs skills on the Intelligence Service. Nothing ran.",
+      executionTimeMs: 0,
+    };
+  }
   if (args.podFiles) return bytesRefused("the Intelligence Service runtime");
   if (selected) return selectorRefused("the Intelligence Service runtime");
   // Rollback path. The IS forwards no agent identity, session or verb act:
