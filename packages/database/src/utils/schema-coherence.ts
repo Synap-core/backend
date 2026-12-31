@@ -25,6 +25,7 @@
  * to run (or was reverted).
  */
 
+import { entityIdentitySignals } from "../schema/entity-identity-signals.js";
 import { getTableConfig } from "drizzle-orm/pg-core";
 import { sql } from "../client-pg.js";
 import {
@@ -4236,6 +4237,9 @@ const REQUIRED_INDEX_TABLES = [
   // Hands-off windows (0595): `uq_hands_off_windows_open` IS "one open window
   // per person".
   handsOffWindows,
+  // Identity signals (0611): the unique index over (type, value, record) IS
+  // "one row per record and signal"; every registration conflicts on it.
+  entityIdentitySignals,
 ] as const;
 
 /** Every index declared in the drizzle schema but absent from the live DB. */

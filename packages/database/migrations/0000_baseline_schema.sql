@@ -1171,8 +1171,8 @@ ALTER TABLE "entity_identity_signals" ADD COLUMN IF NOT EXISTS "signal_value" te
 ALTER TABLE "entity_identity_signals" ADD COLUMN IF NOT EXISTS "source" text;
 ALTER TABLE "entity_identity_signals" ADD COLUMN IF NOT EXISTS "created_at" timestamp with time zone DEFAULT now();
 
-CREATE UNIQUE INDEX IF NOT EXISTS "entity_identity_signals_type_value_idx"
-  ON "entity_identity_signals" ("signal_type", "signal_value");
+CREATE UNIQUE INDEX IF NOT EXISTS "entity_identity_signals_type_value_entity_idx"
+  ON "entity_identity_signals" ("signal_type", "signal_value", "entity_id");
 
 CREATE INDEX IF NOT EXISTS "entity_identity_signals_entity_id_idx"
   ON "entity_identity_signals" ("entity_id");
