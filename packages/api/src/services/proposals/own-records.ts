@@ -4,73 +4,67 @@
  * (`personal-proposal-targets.ts`, @synap/database): nobody else reads its
  * content, nobody else decides it, so its result is written as theirs.
  *
- * What it touches is judged part by part, by each record's own read rule
- * (the access registry's, asked for every other person of the pod):
- *  - a record that exists (a record, a document, a session, a project, a
- *    view, a relation, a role, a channel, an artifact; a track through its
- *    project): its owner's when it lies in no space and nobody but its owner
- *    reads it; one in a space, or one a role, a project or its home space
- *    shares, is read by others and leaves the request as it was;
- *  - a new record: the asker's, unless the request files it for a space (a
- *    space, a home space) where others will read it;
- *  - a record that cannot be read (a missing or foreign id): the asker's.
- *  - pod-wide configuration inside a plan (a kind, a lifecycle, a skill, a
- *    rule… named one by one) is not a record and decides nothing here; any
- *    other plan operation is a record's.
+ * Every id the request or one of its operations names is judged, by ONE
+ * function ({@link ownerAloneNow}): who else reads that thing NOW, by its own
+ * read rule, whatever space the request names.
+ *  - a thing that exists (a record or a file, a document, a session, a
+ *    project, a view, a relation, a role, a channel, an artifact; a track
+ *    through its project): its owner's when it lies in no space and nobody
+ *    but its owner reads it; one in a space, or one a role, a project or its
+ *    home space shares, is read by others and leaves the request as it was.
+ *    An owner that is an agent stands for its person; an agent with no
+ *    person owns nothing alone, so the pod's admins decide as for any other;
+ *  - a thing that exists and cannot be judged (a missing or foreign id): the
+ *    asker's, in a space too;
+ *  - a new thing: its space's when it is made in one, else the asker's;
+ *  - configuration inside a plan (a kind, a lifecycle, a skill, a rule…,
+ *    named one by one in {@link CONFIG_OPS}) is the space's; any other
+ *    operation names what it touches, or is the asker's.
  *
- * A request filed IN a space is judged by the records it takes from where
- * they are NOW: one that takes a private record into a space or a project (a
- * move, a role, a link) is still that record's owner's alone, even when a
- * pod admin runs the space. What it creates in the space is the space's.
- *
- * One person's own records make the whole request theirs. The own records of
+ * One person's own things make the whole request theirs. The own things of
  * more than one person make it nobody's to approve (`SEVERAL_PEOPLE`): only
  * refused, as approving would write half of it for each.
  *
+ * All the ids of one request are read together: one read per kind of thing,
+ * one for the people, and one statement per kind for who reads them
+ * (`readersAmong`, the door `readByAll` asks, `utils/read-by-all.ts`).
+ *
  * Returns the person, `SEVERAL_PEOPLE`, `null` when every part is read by
  * others (nobody's alone), or `undefined` when the request is not one this
- * reads. An agent asks for its person. A failed read throws: the filing door
- * files it unread (its person's).
+ * reads. A failed read throws: the filing door files it unread (its
+ * person's).
  */
 
 import {
-  and,
   artifacts,
   channels,
   db,
   documents,
-  drizzleSql,
   entities,
   entityFacets,
   eq,
   focusSessions,
+  inArray,
+  mayTouchOwnRecords,
+  ne,
+  personsOfOwners,
   projects,
   projectTracks,
   relations,
-  views,
-  mayTouchOwnRecords,
-  ne,
   SEVERAL_PEOPLE,
   users,
-  type SQL,
+  views,
 } from "@synap/database";
 import { isUuid } from "@synap-core/types/property-render";
-import { AccessContext, scopedDb } from "../../access/index.js";
+import { readersAmong } from "../../utils/read-by-all.js";
 
 type Reader = Pick<typeof db, "select">;
 
 /**
- * One thing the request touches: read by others, one person's own record as
- * it is now, a new record (its space's when filed in one), or a record that
- * could not be read (a missing or foreign id): its asker's, failing closed.
- */
-type Part = "shared" | { own: string } | "new" | "unread";
-
-/**
  * Plan operations that change the pod's CONFIGURATION, not a record: they
- * add no part. Every other operation is a record's (read where it names one,
- * else judged as a new record), so an operation this list does not know is
- * never taken for nobody's.
+ * are the space's. Every other operation names what it touches
+ * ({@link ID_FIELDS}), or is its asker's, so an operation this list does not
+ * know is never taken for nobody's.
  */
 const CONFIG_OPS = new Set([
   "create_skill",
@@ -88,82 +82,166 @@ const CONFIG_OPS = new Set([
   "update_playbook",
 ]);
 
+/** Plan operations that make something new (named ids aside). */
+const CREATE_OPS = new Set([
+  "create_entity",
+  "create_relation",
+  "create_link",
+  "create_view",
+  "create_session",
+  "create_document",
+  "create_project",
+  "create_track",
+]);
+
 /**
- * The private-record tables a request can name, by target type: the
- * access registry's `ownerPrivate` tables, with their owner and space. A
- * track has no space of its own: it is read through its project.
+ * The kinds of things a request can name, with their owner and space: the
+ * access registry's `ownerPrivate` tables (a file is a record). Who reads one
+ * is asked through `readersAmong`, by the same kind.
  */
-const RECORD_TABLES = {
+const KINDS = {
   entity: {
     table: entities,
-    id: entities.id,
     owner: entities.userId,
     space: entities.workspaceId,
   },
   document: {
     table: documents,
-    id: documents.id,
     owner: documents.userId,
     space: documents.workspaceId,
   },
   relation: {
     table: relations,
-    id: relations.id,
     owner: relations.userId,
     space: relations.workspaceId,
   },
   facet: {
     table: entityFacets,
-    id: entityFacets.id,
     owner: entityFacets.userId,
     space: entityFacets.workspaceId,
   },
-  focus_session: {
+  session: {
     table: focusSessions,
-    id: focusSessions.id,
     owner: focusSessions.userId,
     space: focusSessions.workspaceId,
   },
   project: {
     table: projects,
-    id: projects.id,
     owner: projects.userId,
     space: projects.workspaceId,
   },
-  view: {
-    table: views,
-    id: views.id,
-    owner: views.userId,
-    space: views.workspaceId,
-  },
+  view: { table: views, owner: views.userId, space: views.workspaceId },
   channel: {
     table: channels,
-    id: channels.id,
     owner: channels.userId,
     space: channels.workspaceId,
   },
   artifact: {
     table: artifacts,
-    id: artifacts.id,
     owner: artifacts.userId,
     space: artifacts.workspaceId,
   },
 } as const;
-type RecordKind = keyof typeof RECORD_TABLES;
+
+/** A kind of thing a request can name; a track is read through its project. */
+export type NamedKind = keyof typeof KINDS | "track";
+
+/** A thing a request names. */
+export interface ThingRef {
+  kind: NamedKind;
+  id: string;
+}
+
+/**
+ * What one thing is, read now: one person's alone (`own`), read by others
+ * or nobody's alone (`shared`), or not found (`unread`).
+ */
+export type ThingReading = "shared" | "unread" | { own: string };
+
+/**
+ * One part of a request: a thing it names (read with the others), a new
+ * thing (its space's when made in one), the space's own (configuration or a
+ * new thing filed for a space), or a thing that cannot be judged (the
+ * asker's).
+ */
+type Part = { ref: ThingRef } | "new" | "space" | "unread";
+
+const keyOf = (r: ThingRef) => `${r.kind}:${r.id}`;
+
+/** The request kinds that name a thing of their own kind. */
+const TARGET_KINDS: Record<string, NamedKind> = {
+  entity: "entity",
+  document: "document",
+  relation: "relation",
+  focus_session: "session",
+  project: "project",
+  view: "view",
+  whiteboard: "view",
+  channel: "channel",
+  artifact: "artifact",
+  track: "track",
+};
+
+/**
+ * The fields a payload or an operation names an EXISTING thing with, and
+ * its kind: each is judged where it is now (a list field names several).
+ */
+const ID_FIELDS: Record<string, NamedKind> = {
+  entityId: "entity",
+  existingEntityId: "entity",
+  toEntityId: "entity",
+  subjectEntityId: "entity",
+  sourceEntityId: "entity",
+  targetEntityId: "entity",
+  winnerId: "entity",
+  loserId: "entity",
+  fromId: "entity",
+  toId: "entity",
+  entityIds: "entity",
+  evidenceEntityIds: "entity",
+  sessionId: "session",
+  fromSessionId: "session",
+  toSessionId: "session",
+  parentSessionId: "session",
+  blockedBySessionIds: "session",
+  projectId: "project",
+  existingProjectId: "project",
+  trackId: "track",
+  toTrackId: "track",
+  parentGoalId: "track",
+  blockedByTrackIds: "track",
+  viewId: "view",
+  documentId: "document",
+};
 
 function str(v: unknown): string | undefined {
   return typeof v === "string" && v.length > 0 ? v : undefined;
 }
 
-/** The payload: a request-shaped envelope keeps it in `data.data`. */
-function payloadOf(data: Record<string, unknown>): Record<string, unknown> {
-  const inner = data.data;
-  return inner && typeof inner === "object" && !Array.isArray(inner)
-    ? (inner as Record<string, unknown>)
-    : data;
+function obj(v: unknown): Record<string, unknown> | null {
+  return v && typeof v === "object" && !Array.isArray(v)
+    ? (v as Record<string, unknown>)
+    : null;
 }
 
-/** A new record filed for a space others read? */
+/** A named thing, or "unread" when the id is not one. */
+function named(kind: NamedKind, id: unknown): Part {
+  const v = str(id);
+  return v && isUuid(v) ? { ref: { kind, id: v } } : "unread";
+}
+
+/** Every existing thing an object names in {@link ID_FIELDS}. */
+function namedIn(o: Record<string, unknown>): Part[] {
+  const parts: Part[] = [];
+  for (const [field, kind] of Object.entries(ID_FIELDS)) {
+    const v = o[field];
+    if (Array.isArray(v)) parts.push(...v.map((id) => named(kind, id)));
+    else if (str(v) !== undefined) parts.push(named(kind, v));
+  }
+  return parts;
+}
+
+/** A new thing filed for a space others read? */
 function filedForASpace(p: Record<string, unknown>): boolean {
   return [
     p.resolvedWorkspaceId,
@@ -174,116 +252,160 @@ function filedForASpace(p: Record<string, unknown>): boolean {
   ].some((v) => str(v) !== undefined);
 }
 
-/** One person's read clause on a record's table (its own read rule). */
-function personReadsClause(kind: RecordKind, personId: string): SQL {
-  const rule = scopedDb(AccessContext.operator({ userId: personId })).predicate(
-    RECORD_TABLES[kind].table
-  );
-  return rule ? drizzleSql`coalesce((${rule}), false)` : drizzleSql`true`;
-}
-
-/** Every one of `people`'s read clause, one by one. */
-function othersReadClauses(kind: RecordKind, people: readonly string[]): SQL[] {
-  return people.map((person) => personReadsClause(kind, person));
+/** A new thing: its space's when filed for one, else a new private one. */
+function newPart(p: Record<string, unknown>): Part {
+  return filedForASpace(p) ? "space" : "new";
 }
 
 /**
- * An existing record, read where it is NOW: shared when it lies in a space,
- * or when anybody but its owner reads it (every other person's clause ORed
- * in ONE statement, as `readByAll` asks every reader at once,
- * `utils/read-by-all.ts`); else its owner's own. A record that cannot be
- * read is its asker's.
+ * WHO ELSE READS IT NOW, for any ids of any known kinds, by each thing's own
+ * read rule: `{ own }` when only its owner reads it (an agent owner stands
+ * for its person), `"shared"` when it lies in a space, somebody else reads
+ * it, or its owner stands for no person (an agent nobody owns: the pod's
+ * admins decide it), `"unread"` when it does not exist. One read per kind,
+ * one for the people, one statement per kind for who reads, whatever the
+ * count.
  */
-async function recordPart(
-  reader: Reader,
-  kind: RecordKind,
-  id: unknown
-): Promise<Part> {
-  const recordId = str(id);
-  if (!recordId || !isUuid(recordId)) return "unread";
-  const t = RECORD_TABLES[kind];
-  const [row] = await reader
-    .select({ owner: t.owner, space: t.space })
-    .from(t.table)
-    .where(eq(t.id, recordId))
-    .limit(1);
-  if (!row || !row.owner) return "unread";
-  if (row.space) return "shared";
-  const others = await reader
-    .select({ id: users.id })
-    .from(users)
-    .where(and(ne(users.id, row.owner), ne(users.userType, "agent")));
-  if (others.length === 0) return { own: row.owner };
-  const [seen] = await reader
-    .select({
-      byOthers: drizzleSql<boolean>`(${drizzleSql.join(
-        othersReadClauses(
-          kind,
-          others.map((o) => o.id)
-        ),
-        drizzleSql` OR `
-      )})`,
-    })
-    .from(t.table)
-    .where(eq(t.id, recordId))
-    .limit(1);
-  return seen?.byOthers ? "shared" : { own: row.owner };
-}
+export async function ownerAloneNow(
+  refs: readonly ThingRef[],
+  reader: Reader = db
+): Promise<Map<string, ThingReading>> {
+  const out = new Map<string, ThingReading>();
+  const byKind = new Map<keyof typeof KINDS, Map<string, string[]>>();
+  const ask = (kind: keyof typeof KINDS, id: string, key: string) => {
+    const ids = byKind.get(kind) ?? new Map<string, string[]>();
+    ids.set(id, [...(ids.get(id) ?? []), key]);
+    byKind.set(kind, ids);
+  };
 
-/** A track is read through its project (a track has no space of its own). */
-async function trackPart(reader: Reader, id: unknown): Promise<Part> {
-  const trackId = str(id);
-  if (!trackId || !isUuid(trackId)) return "unread";
-  const [row] = await reader
-    .select({ projectId: projectTracks.projectId })
-    .from(projectTracks)
-    .where(eq(projectTracks.id, trackId))
-    .limit(1);
-  return row?.projectId
-    ? recordPart(reader, "project", row.projectId)
-    : "unread";
+  // A track is its project's.
+  const tracks = refs.filter((r) => r.kind === "track" && isUuid(r.id));
+  const projectOf = new Map<string, string>();
+  for (let i = 0; i < tracks.length; i += 500) {
+    const rows = await reader
+      .select({ id: projectTracks.id, projectId: projectTracks.projectId })
+      .from(projectTracks)
+      .where(
+        inArray(
+          projectTracks.id,
+          tracks.slice(i, i + 500).map((t) => t.id)
+        )
+      );
+    for (const r of rows) if (r.projectId) projectOf.set(r.id, r.projectId);
+  }
+
+  for (const r of refs) {
+    const key = keyOf(r);
+    out.set(key, "unread");
+    if (!isUuid(r.id)) continue;
+    if (r.kind === "track") {
+      const project = projectOf.get(r.id);
+      if (project) ask("project", project, key);
+    } else ask(r.kind, r.id, key);
+  }
+
+  // Where each thing lies, and whose it is.
+  const lone = new Map<keyof typeof KINDS, Map<string, string>>();
+  for (const [kind, ids] of byKind) {
+    const t = KINDS[kind];
+    const all = [...ids.keys()];
+    for (let i = 0; i < all.length; i += 500) {
+      const rows = (await reader
+        .select({ id: t.table.id, owner: t.owner, space: t.space })
+        .from(t.table)
+        .where(inArray(t.table.id, all.slice(i, i + 500)))) as Array<{
+        id: string;
+        owner: string | null;
+        space: string | null;
+      }>;
+      for (const row of rows) {
+        const id = String(row.id);
+        if (!row.owner) continue;
+        if (row.space) {
+          for (const key of ids.get(id) ?? []) out.set(key, "shared");
+        } else {
+          lone.set(kind, (lone.get(kind) ?? new Map()).set(id, row.owner));
+        }
+      }
+    }
+  }
+  if (lone.size === 0) return out;
+
+  // The people, once; an owner stands for its person.
+  const people = (
+    await reader
+      .select({ id: users.id })
+      .from(users)
+      .where(ne(users.userType, "agent"))
+  ).map((u) => u.id);
+  const owners = [...lone.values()].flatMap((m) => [...m.values()]);
+  const personOf = await personsOfOwners(reader, owners);
+
+  for (const [kind, owned] of lone) {
+    const readers = await readersAmong(kind, [...owned.keys()], people, reader);
+    for (const [id, owner] of owned) {
+      const person = personOf.get(owner);
+      const others = [...(readers.get(id) ?? [])].filter(
+        (p) => p !== person && p !== owner
+      );
+      const reading: ThingReading =
+        !person || others.length > 0 ? "shared" : { own: person };
+      for (const key of byKind.get(kind)?.get(id) ?? []) out.set(key, reading);
+    }
+  }
+  return out;
 }
 
 /** The record a role is on. */
-async function facetEntity(
+async function facetRecord(
   reader: Reader,
-  facetId: unknown
-): Promise<string | undefined> {
-  const id = str(facetId);
-  if (!id || !isUuid(id)) return undefined;
+  p: Record<string, unknown>
+): Promise<Part> {
+  if (str(p.entityId)) return named("entity", p.entityId);
+  const facetId = str(p.facetId);
+  if (!facetId || !isUuid(facetId)) return "unread";
   const [row] = await reader
     .select({ entityId: entityFacets.entityId })
     .from(entityFacets)
-    .where(eq(entityFacets.id, id))
+    .where(eq(entityFacets.id, facetId))
     .limit(1);
-  return row?.entityId;
+  return row ? named("entity", row.entityId) : "unread";
 }
 
-/** A new record: its space's when filed for one, else a new private one. */
-function newPart(p: Record<string, unknown>): Part {
-  return filedForASpace(p) ? "shared" : "new";
-}
-
-/** One plan operation's part, or none for configuration. */
-async function opPart(
-  reader: Reader,
-  op: Record<string, unknown>
-): Promise<Part | null> {
+/** One plan operation's parts: what it names, and what it makes. */
+function opParts(op: Record<string, unknown>): Part[] {
   const kind = String(op.op ?? "");
-  if (CONFIG_OPS.has(kind)) return null;
-  switch (kind) {
-    case "update_entity":
-      return recordPart(reader, "entity", op.entityId);
-    case "update_session":
-      return recordPart(reader, "focus_session", op.sessionId);
-    case "update_view":
-      return recordPart(reader, "view", op.viewId);
-    default:
-      // A create (entity, relation, link, view, session, document, project,
-      // track), a removed link, or an operation added after this list: a new
-      // record, its space's when it names one.
-      return newPart(op);
+  if (kind === "bind_renderer") {
+    // Configuration; an existing view it names is judged. A playbook is
+    // never one person's own (pod-wide or its space's).
+    const target = obj(op.target);
+    return target?.kind === "view" && str(target.id)
+      ? [named("view", target.id)]
+      : ["space"];
   }
+  if (CONFIG_OPS.has(kind)) return ["space"];
+  const names = namedIn(op);
+  if (CREATE_OPS.has(kind)) {
+    // A record it takes rather than makes is only that record.
+    if (kind === "create_entity" && str(op.existingEntityId)) return names;
+    if (kind === "create_project" && str(op.existingProjectId)) return names;
+    return [newPart(op), ...names];
+  }
+  // An update or a removal names what it touches; one that names nothing,
+  // or an operation this list does not know, is its asker's.
+  return names.length > 0 ? names : ["unread"];
+}
+
+/**
+ * The operations as they will be APPLIED: a revision writes the top list,
+ * so it is read before the copy kept in `data.data`.
+ */
+function operationsOf(
+  data: Record<string, unknown>,
+  p: Record<string, unknown>
+): unknown[] | null {
+  if (Array.isArray(data.operations)) return data.operations;
+  return Array.isArray(p.operations) ? p.operations : null;
 }
 
 async function partsOf(
@@ -295,81 +417,61 @@ async function partsOf(
   },
   reader: Reader
 ): Promise<Part[]> {
-  const p = payloadOf(request.data);
-  // An agent's held writes: records only, each with its own space.
-  if (Array.isArray(p.deferredWrites)) {
-    return p.deferredWrites.map((w) =>
-      str((w as Record<string, unknown>)?.workspaceId) ? "shared" : "new"
-    );
-  }
+  const data = request.data;
+  const p = obj(data.data) ?? data;
   // A plan, a capture graph, an import: part by part.
-  if (Array.isArray(p.operations)) {
-    const parts: Part[] = [];
-    for (const raw of p.operations) {
-      const part = await opPart(reader, (raw ?? {}) as Record<string, unknown>);
-      if (part) parts.push(part);
-    }
-    return parts;
-  }
-  // A pack of record changes: an item that cannot be read is its asker's.
-  if (Array.isArray(p.items)) {
-    const parts: Part[] = [];
-    for (const raw of p.items) {
-      const item = (raw ?? {}) as Record<string, unknown>;
-      parts.push(await recordPart(reader, "entity", item.id ?? item.ref));
-    }
-    return parts;
+  const ops = operationsOf(data, p);
+  if (ops) return ops.flatMap((raw) => opParts(obj(raw) ?? {}));
+  // A pack of record changes: each item's record.
+  const items = Array.isArray(data.items) ? data.items : p.items;
+  if (Array.isArray(items)) {
+    return items.map((raw) => {
+      const item = obj(raw) ?? {};
+      return named("entity", item.id ?? item.ref);
+    });
   }
   const create = request.proposalType === "create";
   const target = p.id ?? request.targetId;
+  // Records a filing or a removal names in a list (`entityIds`).
+  const listed = [
+    ...namedIn({ entityIds: p.entityIds }),
+    ...(p === data ? [] : namedIn({ entityIds: data.entityIds })),
+  ];
   switch (request.targetType) {
-    case "entity":
-      if (create) return [newPart(p)];
-      if (request.proposalType === "merge") {
-        return [
-          await recordPart(reader, "entity", p.winnerId),
-          await recordPart(reader, "entity", p.loserId),
-        ];
-      }
-      return [await recordPart(reader, "entity", target)];
-    case "facet": {
-      const entityId =
-        str(p.entityId) ?? (await facetEntity(reader, p.facetId));
-      return [await recordPart(reader, "entity", entityId)];
-    }
+    case "facet":
+      return [await facetRecord(reader, p)];
     case "relation":
     case "link": {
-      // It takes the records at its two ends where it puts them.
-      const ends = [
-        p.sourceEntityId,
-        p.targetEntityId,
-        p.fromId,
-        p.toId,
-        p.entityId,
-      ].filter((v) => str(v) !== undefined);
-      const parts: Part[] = [];
-      for (const end of ends)
-        parts.push(await recordPart(reader, "entity", end));
+      // It takes the records at its ends where it puts them.
+      const parts: Part[] = [
+        ...["sourceEntityId", "targetEntityId", "fromId", "toId", "entityId"]
+          .filter((k) => str(p[k]) !== undefined)
+          .map((k) => named("entity", p[k])),
+        ...listed,
+      ];
       if (!create && request.targetType === "relation") {
-        parts.push(await recordPart(reader, "relation", target));
+        parts.push(named("relation", target));
       }
       return parts.length > 0 ? parts : [create ? newPart(p) : "unread"];
     }
-    case "whiteboard":
-      return [await recordPart(reader, "view", p.viewId ?? target)];
-    case "track":
-      return create ? [newPart(p)] : [await trackPart(reader, target)];
-    case "document":
-    case "focus_session":
+    case "entity":
+      if (create) return [newPart(p), ...listed];
+      if (request.proposalType === "merge") {
+        return [named("entity", p.winnerId), named("entity", p.loserId)];
+      }
+      return [named("entity", target), ...listed];
     case "project":
-    case "view":
-    case "channel":
-    case "artifact":
+      // A project's filing names its records too.
       return create
-        ? [newPart(p)]
-        : [await recordPart(reader, request.targetType, target)];
-    default:
-      return ["unread"];
+        ? [newPart(p), ...listed]
+        : [named("project", p.projectId ?? target), ...listed];
+    case "whiteboard":
+      return [named("view", p.viewId ?? target)];
+    default: {
+      const kind = TARGET_KINDS[request.targetType ?? ""];
+      if (!kind) return ["unread"];
+      return create ? [newPart(p)] : [named(kind, target)];
+    }
   }
 }
 
@@ -387,31 +489,41 @@ export async function personWhoseOwnRecordsRequestTouches(
   if (!mayTouchOwnRecords(request)) return undefined;
   const inNoSpace = request.workspaceId === null;
   const parts = await partsOf(request, reader);
+  const readings = await ownerAloneNow(
+    parts.flatMap((p) => (typeof p === "object" ? [p.ref] : [])),
+    reader
+  );
   const owners = new Set<string>();
   let askers = false;
   for (const part of parts) {
-    if (part === "shared") continue;
+    if (part === "space") continue;
     if (part === "new") {
-      // In a space, what it creates is the space's.
+      // Made in a space, it is the space's.
       if (inNoSpace) askers = true;
-    } else if (part === "unread") {
-      // A record that cannot be read is its asker's, in a space too.
-      askers = true;
-    } else owners.add(part.own);
+      continue;
+    }
+    // A thing that cannot be judged is its asker's, in a space too.
+    const reading =
+      part === "unread"
+        ? "unread"
+        : (readings.get(keyOf(part.ref)) ?? "unread");
+    if (reading === "shared") continue;
+    if (reading === "unread") askers = true;
+    else owners.add(reading.own);
   }
-  if (askers) owners.add(await personOf(reader, request.asUserId));
+  if (askers) {
+    const [asker] = await reader
+      .select({ userType: users.userType, person: users.createdByUserId })
+      .from(users)
+      .where(eq(users.id, request.asUserId))
+      .limit(1);
+    // An agent nobody owns asks for nobody: the pod's admins decide.
+    const person =
+      asker?.userType === "agent" ? (asker.person ?? null) : request.asUserId;
+    if (person) owners.add(person);
+  }
   // Nothing of anybody's own: read, nobody's alone (in a space too, so a
   // request is never left awaiting its reading).
   if (owners.size === 0) return null;
   return owners.size === 1 ? [...owners][0]! : SEVERAL_PEOPLE;
-}
-
-/** The person an asker acts for: an agent's person, else themselves. */
-async function personOf(reader: Reader, userId: string): Promise<string> {
-  const [runner] = await reader
-    .select({ userType: users.userType, person: users.createdByUserId })
-    .from(users)
-    .where(eq(users.id, userId))
-    .limit(1);
-  return runner?.userType === "agent" && runner.person ? runner.person : userId;
 }

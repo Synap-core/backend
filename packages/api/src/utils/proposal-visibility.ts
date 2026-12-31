@@ -41,6 +41,7 @@ import {
 } from "@synap/database/schema";
 import {
   isAnothersPersonalRequest,
+  isPersonalRequest,
   isUnreadRequest,
   awaitsInSpaceReadingCandidate,
   personalRequestHasNoPersonSql,
@@ -89,7 +90,13 @@ export async function settledRunRequest<
     workspaceId: string | null;
   },
 >(row: R): Promise<R> {
-  if (!isUnreadRequest(row) && !awaitsInSpaceReadingCandidate(row)) return row;
+  if (
+    !isUnreadRequest(row) &&
+    !awaitsInSpaceReadingCandidate(row) &&
+    !isPersonalRequest(row)
+  ) {
+    return row;
+  }
   const { settleRunRequest } =
     await import("../services/proposals/settle-personal-requests.js");
   return settleRunRequest(row);

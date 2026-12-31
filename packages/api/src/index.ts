@@ -541,6 +541,9 @@ export {
   expireLapsedProposals,
   expireSessionEphemerals,
 } from "./services/proposals/expire-lapsed-proposals.js";
+export { settlePersonalRequests } from "./services/proposals/settle-personal-requests.js";
+// Filled into the one insert door's reader slot at boot.
+export { personWhoseAccountRequestUses } from "./services/proposals/request-account.js";
 // Exported for @synap/jobs' `registerCleanupPackRunner` IoC slot.
 export { fileCleanupPacks } from "./services/pod-hygiene/cleanup-pack.js";
 // Exported for @synap/jobs' `registerNotificationCreator` IoC slot — the ONE

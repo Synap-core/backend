@@ -30,6 +30,8 @@ import {
   ACTS_WITH_ACCOUNT_OF_KEY,
   RUN_REQUEST_TYPE,
   isAnothersPersonalRequest,
+  isRunRequest,
+  mayTouchOwnRecords,
   personalRequestDataSql,
   personalRequestOwner,
   type PersonalRequestRow,
@@ -1037,10 +1039,79 @@ export async function endReplacedProposal(
 }
 
 /** {@link insertPendingProposal} without a replaced failure. */
+/** The request a reader is asked about. */
+export interface RequestToRead {
+  workspaceId: string | null;
+  targetType: string;
+  proposalType: string;
+  targetId: string;
+  data: Record<string, unknown>;
+  asUserId: string;
+}
+
+/**
+ * Reads whose account or own records a request uses (@synap/api
+ * `personWhoseAccountRequestUses`): the person, `SEVERAL_PEOPLE`, `null`
+ * for nobody's alone, `undefined` for a request it does not read. Filled at
+ * boot; a caller that read it already passes `actsWithAccountOf`.
+ */
+export type RequestReader = (
+  request: RequestToRead,
+  executor: typeof db | DbTx
+) => Promise<string | null | undefined>;
+
+let requestReader: RequestReader | null = null;
+
+/** Fill the reader of {@link RequestReader} (the API's, at boot). */
+export function registerRequestReader(fn: RequestReader): void {
+  requestReader = fn;
+}
+
+/**
+ * Whose a request is, read here for a filer that did not read it (a job, a
+ * service filing directly). A failed read leaves it unread: it files, and is
+ * judged as its person's until the sweep reads it.
+ */
+async function readingOf(
+  input: InsertPendingProposalInput,
+  executor: typeof db | DbTx
+): Promise<string | null | undefined> {
+  if (input.actsWithAccountOf !== undefined) return input.actsWithAccountOf;
+  const asUserId = input.subjectUserId ?? input.createdBy;
+  if (
+    !requestReader ||
+    !asUserId ||
+    !(isRunRequest(input) || mayTouchOwnRecords(input))
+  ) {
+    return undefined;
+  }
+  try {
+    return await requestReader(
+      {
+        workspaceId: input.workspaceId ?? null,
+        targetType: input.targetType,
+        proposalType: input.proposalType,
+        targetId: input.targetId,
+        data: input.data,
+        asUserId,
+      },
+      executor
+    );
+  } catch {
+    return undefined;
+  }
+}
+
 async function insertPendingProposalRow(
   input: InsertPendingProposalInput,
   executor: typeof db | DbTx
 ): Promise<InsertPendingProposalResult> {
+  input = { ...input, actsWithAccountOf: await readingOf(input, executor) };
+  // The request as its twin is looked for: its person named, even when none.
+  const probe: PendingDuplicateProbe = {
+    ...input,
+    subjectUserId: input.subjectUserId ?? null,
+  };
   // DEDUP GUARD (agent/automation-authored only): prevent a duplicate pending
   // proposal at the door instead of creating-then-rejecting. When an identical
   // PENDING proposal already exists (same workspace + type + target + normalized
@@ -1052,14 +1123,14 @@ async function insertPendingProposalRow(
   // the read-then-insert peek can't (both racers peek empty, both insert, the
   // partial unique index rejects the loser).
   if (input.agentUserId) {
-    const existing = await findExistingPendingDuplicate(input, executor);
+    const existing = await findExistingPendingDuplicate(probe, executor);
     if (existing) return { proposal: existing, deduped: true, superseded: [] };
   }
 
   // G3: persist the dedup hash for agent rows so the partial unique index can
   // enforce at-most-one PENDING agent proposal per normalized change. NULL for
   // human-authored proposals (never deduped, never constrained).
-  const dedupHash = input.agentUserId ? dedupHashOf(input) : null;
+  const dedupHash = input.agentUserId ? dedupHashOf(probe) : null;
 
   // PROVENANCE FLOOR: every proposal gets a correlationId. Minted here (the
   // SSOT insert) rather than at each door, so the ~10 direct-insert writers —
@@ -1226,7 +1297,7 @@ async function insertPendingProposalRow(
     // and a different-agent identical write — whichever committed first is
     // returned as the dedup hit, never leaked as a 500 / false denial.
     if (input.agentUserId && isUniqueViolation(err)) {
-      const existing = await findExistingPendingDuplicate(input, executor);
+      const existing = await findExistingPendingDuplicate(probe, executor);
       if (existing)
         return { proposal: existing, deduped: true, superseded: [] };
     }

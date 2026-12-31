@@ -111,8 +111,8 @@ const agentKey = (userId: string) =>
 async function filePack(): Promise<string> {
   const id = randomUUID();
   await q(
-    `insert into proposals (id, status, proposal_type, target_type, target_id, workspace_id, agent_user_id, created_by, governance_reason, data, revision_history, created_at, updated_at)
-     values ($1, 'pending', 'held_writes', 'agent', $2, null, $2, $2, 'DAILY_WRITE_CEILING', $3::jsonb, '[]'::jsonb, now(), now())`,
+    `insert into proposals (id, status, proposal_type, target_type, target_id, workspace_id, agent_user_id, created_by, subject_user_id, governance_reason, data, revision_history, created_at, updated_at)
+     values ($1, 'pending', 'held_writes', 'agent', $2, null, $2, $2, $4, 'DAILY_WRITE_CEILING', $3::jsonb, '[]'::jsonb, now(), now())`,
     [
       id,
       AGENT,
@@ -123,6 +123,7 @@ async function filePack(): Promise<string> {
         deferredWrites: [],
         source: "agent",
       }),
+      PERSON,
     ]
   );
   return id;

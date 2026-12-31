@@ -60,6 +60,8 @@ import { assertMayDecidePersonalRequest } from "../../../utils/proposal-visibili
 import { completeProposalApproval } from "../apply-approval.js";
 import { registerProposalExecutor } from "../execution-registry.js";
 import { settlePersonalRequests } from "../../../services/proposals/settle-personal-requests.js";
+import { insertPendingProposal, registerRequestReader } from "@synap/database";
+import { personWhoseAccountRequestUses } from "../../../services/proposals/request-account.js";
 
 const client = (
   database as unknown as {
@@ -787,5 +789,272 @@ describe("a request in no space about records only their owner reads", () => {
     await settlePersonalRequests();
     expect(JSON.stringify(await doors["the list"]!(ANA))).not.toContain(id);
     expect((await sees(BEN, id)).page).toBe(true);
+  });
+
+  // ── Whose each named thing is, read where it is now ──────────────────────
+  const BENS_PROJECT = randomUUID();
+  const ANAS_SHARED_PROJECT = randomUUID();
+  const BENS_SESSION = randomUUID();
+  const AGENTS_RECORD = randomUUID();
+  const ORPHAN_AGENT = randomUUID();
+  const ORPHANS_RECORD = randomUUID();
+  const placeThings = async () => {
+    await q(
+      `insert into users (id, email, user_type, created_by_user_id) values ($1,$2,'agent',null) on conflict do nothing`,
+      [ORPHAN_AGENT, `${ORPHAN_AGENT}@x.test`]
+    );
+    await q(
+      `insert into projects (id, user_id, workspace_id, name) values ($1,$2,null,'His'), ($3,$4,null,'Hers, with Ben') on conflict do nothing`,
+      [BENS_PROJECT, BEN, ANAS_SHARED_PROJECT, ANA]
+    );
+    await q(
+      `insert into project_members (id, project_id, user_id, role) values ($1,$2,$3,'editor') on conflict do nothing`,
+      [randomUUID(), ANAS_SHARED_PROJECT, BEN]
+    );
+    await q(
+      `insert into focus_sessions (id, user_id, workspace_id, goal, status, origin, expected_outputs, metadata, agent_ids)
+       values ($1,$2,null,'His session','active','human','[]'::jsonb,'{}'::jsonb,'{}') on conflict do nothing`,
+      [BENS_SESSION, BEN]
+    );
+    await q(
+      `insert into entities (id, user_id, workspace_id, type, title, properties) values ($1,$2,null,'note','By his agent','{}'::jsonb), ($3,$4,null,'By nobody''s agent','{}'::jsonb) on conflict do nothing`,
+      [AGENTS_RECORD, BENS_AGENT, ORPHANS_RECORD, ORPHAN_AGENT]
+    );
+  };
+  const fileAsAna = async (over: {
+    workspaceId?: string | null;
+    targetType: string;
+    proposalType: string;
+    targetId: string;
+    data: Record<string, unknown>;
+  }) => {
+    let row: typeof proposals.$inferSelect | undefined;
+    await db.transaction(async (tx) => {
+      row = (await createPendingProposal(
+        { userId: ANA, workspaceId: null, ...over },
+        tx as Parameters<typeof createPendingProposal>[1]
+      )) as typeof proposals.$inferSelect;
+    });
+    return row!;
+  };
+
+  it("a record its agent owns is the agent's person's; a record of an agent with no person is nobody's alone, so the pod's admins decide it", async () => {
+    await placeThings();
+    const hisAgents = await fileAsAna({
+      targetType: "entity",
+      proposalType: "update",
+      targetId: AGENTS_RECORD,
+      data: { changeType: "update", data: { id: AGENTS_RECORD, title: WORDS } },
+    });
+    expect(stampOf(hisAgents)).toBe(BEN);
+    expect((await sees(ADMIN, hisAgents.id)).page).toBe(false);
+    const orphans = await fileAsAna({
+      targetType: "entity",
+      proposalType: "update",
+      targetId: ORPHANS_RECORD,
+      data: {
+        changeType: "update",
+        data: { id: ORPHANS_RECORD, title: WORDS },
+      },
+    });
+    expect(stampOf(orphans)).toBeNull();
+    expect((await sees(ADMIN, orphans.id)).page).toBe(true);
+  });
+
+  it("a project others read is nobody's alone: its owner and its members keep their requests", async () => {
+    await placeThings();
+    const row = await fileAsAna({
+      targetType: "project",
+      proposalType: "update",
+      targetId: ANAS_SHARED_PROJECT,
+      data: {
+        changeType: "update",
+        data: { id: ANAS_SHARED_PROJECT, name: WORDS },
+      },
+    });
+    expect(stampOf(row)).toBeNull();
+    const his = await fileByBensAgent({
+      targetType: "project",
+      proposalType: "update",
+      targetId: BENS_PROJECT,
+      data: { changeType: "update", data: { id: BENS_PROJECT, name: WORDS } },
+    });
+    expect(stampOf(his)).toBe(BEN);
+  });
+
+  it.each([
+    [
+      "a filing into her shared project that names his private record",
+      () => ({
+        targetType: "project",
+        proposalType: "file_entities",
+        targetId: ANAS_SHARED_PROJECT,
+        data: { projectId: ANAS_SHARED_PROJECT, entityIds: [BENS_RECORD] },
+      }),
+    ],
+    [
+      "a plan that links one of his private records instead of making it",
+      () => ({
+        targetType: "entity",
+        proposalType: "capture.graph",
+        targetId: randomUUID(),
+        data: {
+          operations: [
+            {
+              op: "create_entity",
+              ref: "a",
+              title: WORDS,
+              profileSlug: "note",
+              existingEntityId: BENS_RECORD,
+            },
+          ],
+        },
+      }),
+    ],
+    [
+      "a plan that renames his private session",
+      () => ({
+        targetType: "entity",
+        proposalType: "capture.graph",
+        targetId: randomUUID(),
+        data: {
+          operations: [
+            {
+              op: "update_session",
+              ref: "s",
+              sessionId: BENS_SESSION,
+              patch: { title: WORDS },
+            },
+          ],
+        },
+      }),
+    ],
+  ])("%s, filed by her in a space, is his alone", async (_name, over) => {
+    await placeThings();
+    const row = await fileAsAna({ workspaceId: SHARED, ...over() });
+    expect(stampOf(row)).toBe(BEN);
+    expect((await sees(ANA, row.id)).page).toBe(false);
+    expect(await decides(ANA, row)).toBe(false);
+  });
+
+  it("an agent's held writes are its person's alone, whatever they hold, with no reading", async () => {
+    const id = randomUUID();
+    await q(
+      `insert into proposals (id, workspace_id, status, proposal_type, target_type, target_id, data, created_by, agent_user_id, subject_user_id)
+       values ($1,null,'pending','held_writes','agent',$2,$3::jsonb,$2,$2,$4)`,
+      [
+        id,
+        BENS_AGENT,
+        JSON.stringify({
+          day: "2026-12-31",
+          agentUserId: BENS_AGENT,
+          deferredWrites: [{ ref: "w", workspaceId: SHARED, title: SECRET }],
+          source: "agent",
+        }),
+        BEN,
+      ]
+    );
+    const [row] = await db
+      .select()
+      .from(proposals)
+      .where(inArray(proposals.id, [id]));
+    expect(await sees(ADMIN, id)).toEqual({
+      listed: false,
+      batch: false,
+      page: false,
+    });
+    expect(await decides(ADMIN, row!)).toBe(false);
+    expect((await sees(BEN, id)).page).toBe(true);
+    expect(await decides(BEN, row!)).toBe(true);
+    await settlePersonalRequests();
+    const [after] = await db
+      .select()
+      .from(proposals)
+      .where(inArray(proposals.id, [id]));
+    expect(Object.hasOwn(after!.data as object, "actsWithAccountOf")).toBe(
+      false
+    );
+  });
+
+  it("at approval, a request that became nobody's alone is stamped so and goes to the ordinary ladder; one that became somebody else's runs nothing", async () => {
+    const [MOVES, CHANGES_HANDS] = [randomUUID(), randomUUID()];
+    await q(
+      `insert into entities (id, user_id, workspace_id, type, title, properties) values ($1,$2,null,'note','Moves','{}'::jsonb), ($3,$2,null,'Changes hands','{}'::jsonb)`,
+      [MOVES, BEN, CHANGES_HANDS]
+    );
+    const moves = await fileByBensAgent({
+      proposalType: "update",
+      targetId: MOVES,
+      data: { changeType: "update", data: { id: MOVES, title: WORDS } },
+    });
+    const changesHands = await fileByBensAgent({
+      proposalType: "update",
+      targetId: CHANGES_HANDS,
+      data: { changeType: "update", data: { id: CHANGES_HANDS, title: WORDS } },
+    });
+    expect([stampOf(moves), stampOf(changesHands)]).toEqual([BEN, BEN]);
+    await q(`update entities set workspace_id = $1 where id = $2`, [
+      SHARED,
+      MOVES,
+    ]);
+    await q(`update entities set user_id = $1 where id = $2`, [
+      ANA,
+      CHANGES_HANDS,
+    ]);
+    await approveAs(BEN, moves);
+    expect(ranAs.get(moves.id)).toBe(BEN);
+    const [stamped] = await db
+      .select()
+      .from(proposals)
+      .where(inArray(proposals.id, [moves.id]));
+    expect(stampOf(stamped!)).toBeNull();
+    await expect(approveAs(BEN, changesHands)).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
+    });
+    expect(ranAs.has(changesHands.id)).toBe(false);
+  });
+
+  it("a request named for an agent is its person's in the lists at once, and the page hands it to them", async () => {
+    const id = randomUUID();
+    await q(
+      `insert into proposals (id, workspace_id, status, proposal_type, target_type, target_id, data, created_by, agent_user_id, subject_user_id)
+       values ($1,null,'pending','update','entity',$2,$3::jsonb,$4,$4,$4)`,
+      [
+        id,
+        BENS_RECORD,
+        JSON.stringify({
+          changeType: "update",
+          data: { id: BENS_RECORD },
+          actsWithAccountOf: BENS_AGENT,
+        }),
+        BENS_AGENT,
+      ]
+    );
+    expect(await visibleProposalIds([id], BEN)).toEqual(new Set([id]));
+    expect(JSON.stringify(await doors["the list"]!(BEN))).toContain(id);
+    expect(await visibleProposalIds([id], ADMIN)).toEqual(new Set());
+    expect((await sees(BEN, id)).page).toBe(true);
+    const [row] = await db
+      .select()
+      .from(proposals)
+      .where(inArray(proposals.id, [id]));
+    expect(stampOf(row!)).toBe(BEN);
+  });
+
+  it("a request a job files in a space about his private record is read at the insert door", async () => {
+    registerRequestReader((request, executor) =>
+      personWhoseAccountRequestUses(request, executor)
+    );
+    const { proposal } = await insertPendingProposal({
+      workspaceId: SHARED,
+      targetType: "facet",
+      targetId: randomUUID(),
+      proposalType: "create",
+      data: { changeType: "create", data: { entityId: BENS_RECORD } },
+      createdBy: BENS_AGENT,
+      subjectUserId: BEN,
+      agentUserId: BENS_AGENT,
+    });
+    expect(stampOf(proposal as typeof proposals.$inferSelect)).toBe(BEN);
   });
 });

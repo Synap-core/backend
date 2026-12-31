@@ -111,12 +111,13 @@ async function file(
     status?: string;
     revisions?: number;
     agentUserId?: string;
+    subjectUserId?: string;
   } = {}
 ): Promise<string> {
   const id = randomUUID();
   await q(
-    `insert into proposals (id, status, proposal_type, target_type, target_id, data, comments, revision_history, workspace_id, agent_user_id, created_at, updated_at)
-     values ($1, $2, $3, $4, $5, $6::jsonb, '[]'::jsonb, $7::jsonb, $8, $9, now(), now())`,
+    `insert into proposals (id, status, proposal_type, target_type, target_id, data, comments, revision_history, workspace_id, agent_user_id, subject_user_id, created_at, updated_at)
+     values ($1, $2, $3, $4, $5, $6::jsonb, '[]'::jsonb, $7::jsonb, $8, $9, $10, now(), now())`,
     [
       id,
       over.status ?? "pending",
@@ -127,6 +128,7 @@ async function file(
       JSON.stringify(Array.from({ length: over.revisions ?? 0 }, () => ({}))),
       over.workspaceId === undefined ? W : over.workspaceId,
       over.agentUserId ?? null,
+      over.subjectUserId ?? null,
     ]
   );
   return id;
@@ -330,6 +332,7 @@ describe("hostile: everything else changes nothing", () => {
     const held = await file({
       targetType: "agent",
       proposalType: "held_writes",
+      subjectUserId: PERSON,
     });
     await opensSheet(refuse(held), held, "refusal_destroys");
     const guest = await file({ agentUserId: await agent("form:contact") });

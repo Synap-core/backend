@@ -8,7 +8,8 @@
  *  - its target is theirs: their Library (`library`), or a message going out
  *    from their messaging account (`messaging`); or its TYPE runs with the
  *    account of the person it runs as (`messaging.external.send`,
- *    `provider.action`), whatever target it names;
+ *    `provider.action`), whatever target it names; or it is an agent's
+ *    held writes (`held_writes`), its person's whatever they hold;
  *  - it carries the records a connection of theirs read (a connection's
  *    import, `data.connectionSync`, stamped only by the sync door);
  *  - approving it runs with one person's account: the filing door read the
@@ -74,6 +75,8 @@ const PERSONAL_TARGET_TYPES = ["library", "messaging"] as const;
 const PERSONAL_REQUEST_TYPES = [
   "messaging.external.send",
   "provider.action",
+  // An agent's held writes: its person's alone, whatever they hold.
+  "held_writes",
 ] as const;
 
 /**
@@ -103,9 +106,6 @@ export const OWN_RECORD_TARGET_TYPES = [
  * records, wherever it is filed ({@link mayTouchOwnRecords}).
  */
 const RECORD_TAKING_TARGET_TYPES = ["link"] as const;
-
-/** An agent's held writes (`HELD_WRITES_PROPOSAL_TYPE`, @synap-core/types): records only. */
-const HELD_WRITES_REQUEST_TYPE = "held_writes";
 
 /** The request types a connection's import is filed as (`isConnectionSyncProposal`). */
 const CONNECTION_IMPORT_TYPES = ["import.graph", "capture.graph"] as const;
@@ -155,10 +155,9 @@ export function touchesOwnRecordsInNoSpace(row: {
 }): boolean {
   return (
     row.workspaceId === null &&
-    ((OWN_RECORD_TARGET_TYPES as readonly string[]).includes(
+    (OWN_RECORD_TARGET_TYPES as readonly string[]).includes(
       row.targetType ?? ""
-    ) ||
-      row.proposalType === HELD_WRITES_REQUEST_TYPE)
+    )
   );
 }
 
@@ -184,8 +183,7 @@ export function mayTouchOwnRecords(row: {
     ) ||
     (RECORD_TAKING_TARGET_TYPES as readonly string[]).includes(
       row.targetType ?? ""
-    ) ||
-    row.proposalType === HELD_WRITES_REQUEST_TYPE
+    )
   );
 }
 
@@ -337,13 +335,10 @@ export function personalRequestSql(): SQL {
 function touchesOwnRecordsInNoSpaceSql(): SQL {
   return sql`(
     ${proposals.workspaceId} IS NULL
-    AND (
-      coalesce(${proposals.targetType}, '') IN (${sql.join(
-        OWN_RECORD_TARGET_TYPES.map((t) => sql`${t}`),
-        sql`, `
-      )})
-      OR ${proposals.proposalType} = ${sql.raw(`'${HELD_WRITES_REQUEST_TYPE}'`)}
-    )
+    AND coalesce(${proposals.targetType}, '') IN (${sql.join(
+      OWN_RECORD_TARGET_TYPES.map((t) => sql`${t}`),
+      sql`, `
+    )})
   )`;
 }
 
@@ -378,11 +373,24 @@ export function unreadRequestSql(): SQL {
   )`;
 }
 
-/** SQL twin of {@link personalRequestOwner}, for a row {@link personalRequestSql} holds. */
-export function personalRequestOwnerSql(): SQL<string | null> {
+/** SQL twin of {@link personalRequestOwner}, for a row {@link personalRequestSql} holds: who the row names. */
+export function personalRequestNamedOwnerSql(): SQL<string | null> {
   return sql<
     string | null
   >`CASE WHEN ${stampedSql()} THEN ${proposals.data} ->> ${KEY} ELSE coalesce(${proposals.subjectUserId}, ${proposals.createdBy}) END`;
+}
+
+/**
+ * The person a personal request is theirs, for a row {@link personalRequestSql}
+ * holds: who the row names, an agent read as its person at once (an agent
+ * nobody owns stays itself, with no person to decide it).
+ */
+export function personalRequestOwnerSql(): SQL<string | null> {
+  const named = personalRequestNamedOwnerSql();
+  return sql<string | null>`coalesce((
+    SELECT u.created_by_user_id FROM users u
+    WHERE u.id = ${named} AND u.user_type = 'agent'
+  ), ${named})`;
 }
 
 /**

@@ -108,8 +108,11 @@ import { liveKindsOfImport } from "../../services/capabilities/connection-live.j
 import {
   assertMayDecideProposal,
   assertMayDecideProposalAt,
+  computeCanReviewApproval,
   refuseAgentProposalApprover,
+  reviewRefusalMessage,
 } from "./review-authority.js";
+import { rosterReadFor } from "../../access/session-visibility.js";
 import { personIsApproving } from "../../services/capabilities/skill-born-approved.js";
 import {
   applyGovConfigChange,
@@ -836,21 +839,27 @@ async function withoutKeptApproval<
 
 /**
  * A request applies only as the person it showed: whose it is (the account a
- * run uses, whose records a request in no space touches) is read again, with
- * the filing door's function, from what the row says now. If that is not the
- * person the request names, nothing runs and the request is asked again.
+ * run uses, whose records a request touches) is read again, with the filing
+ * door's function, from what the row says now. Somebody else's now, or
+ * several people's: nothing runs and the request is asked again. Nobody's
+ * alone now: the request is stamped so, and the ordinary ladder decides
+ * whether this approver may approve it.
  */
-async function assertRunAccountAsShown(proposal: {
-  targetType: string;
-  proposalType: string;
-  targetId: string | null;
-  workspaceId: string | null;
-  subjectUserId: string | null;
-  data: unknown;
-}): Promise<void> {
-  if (!proposal.subjectUserId) return;
+async function requestAsShown<
+  P extends {
+    id: string;
+    targetType: string;
+    proposalType: string;
+    targetId: string | null;
+    workspaceId: string | null;
+    subjectUserId: string | null;
+    sessionId: string | null;
+    data: unknown;
+  },
+>(proposal: P, userId: string, ctx: Context): Promise<P> {
+  if (!proposal.subjectUserId) return proposal;
   const data = (proposal.data ?? {}) as Record<string, unknown>;
-  if (!Object.hasOwn(data, ACTS_WITH_ACCOUNT_OF_KEY)) return;
+  if (!Object.hasOwn(data, ACTS_WITH_ACCOUNT_OF_KEY)) return proposal;
   const { personWhoseAccountRequestUses } =
     await import("../../services/proposals/request-account.js");
   const now = await personWhoseAccountRequestUses({
@@ -861,13 +870,40 @@ async function assertRunAccountAsShown(proposal: {
     data,
     asUserId: proposal.subjectUserId,
   });
-  if (now !== undefined && now !== data[ACTS_WITH_ACCOUNT_OF_KEY]) {
+  if (now === undefined || now === data[ACTS_WITH_ACCOUNT_OF_KEY]) {
+    return proposal;
+  }
+  if (now !== null) {
     throw new TRPCError({
       code: "PRECONDITION_FAILED",
       message:
         "Whose this request is has changed since it was shown, so nothing ran. Ask for it again.",
     });
   }
+  await db
+    .update(proposals)
+    .set({
+      data: drizzleSql`jsonb_set(coalesce(${proposals.data}, '{}'::jsonb), '{${drizzleSql.raw(ACTS_WITH_ACCOUNT_OF_KEY)}}', 'null'::jsonb, true)`,
+    })
+    .where(eq(proposals.id, proposal.id));
+  const stamped = {
+    ...proposal,
+    data: { ...data, [ACTS_WITH_ACCOUNT_OF_KEY]: null },
+  };
+  const { allowed, reason } = await computeCanReviewApproval({
+    proposal: stamped,
+    userId,
+    roster: rosterReadFor(ctx),
+    purpose: "approve",
+    actingAgentUserId: ctx.agentUserId,
+  });
+  if (!allowed) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: reviewRefusalMessage(reason, "approve"),
+    });
+  }
+  return stamped;
 }
 
 /**
@@ -888,7 +924,10 @@ export async function completeProposalApproval(
   // filing door's function.
   args = { ...args, proposal: await settledRunRequest(args.proposal) };
   await assertMayDecidePersonalRequest(args.proposal, args.userId, "approve");
-  await assertRunAccountAsShown(args.proposal);
+  args = {
+    ...args,
+    proposal: await requestAsShown(args.proposal, args.userId, args.ctx),
+  };
   // Read before it applies: a delete takes the record this right hangs on.
   const asRecordOwner = await decidesAsRecordOwner(args.proposal, args.userId);
   // Whose request it is goes with the run, to where an account is resolved

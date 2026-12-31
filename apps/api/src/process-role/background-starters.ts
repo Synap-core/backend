@@ -967,6 +967,13 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         const { registerRecordClauseCompiler } =
           await import("@synap/jobs/utils/record-clause.js");
         registerRecordClauseCompiler(api.recordClauseWhere);
+        // Whose a request is, read by the one insert door for a filer that
+        // did not read it (a job, a service filing directly). Unfilled, such a
+        // request files unread and the sweep reads it.
+        const { registerRequestReader } = await import("@synap/database");
+        registerRequestReader((request, executor) =>
+          api.personWhoseAccountRequestUses(request, executor)
+        );
         // An unverified fact no verified copy settled in time: the person is
         // asked once. Unfilled, the Wait stays waiting (never an act).
         registerWaitEffect("ask_about_fact", api.askAboutFactWaitEffect);
@@ -1248,6 +1255,18 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         })
         .catch((err) =>
           log.warn({ err }, "0530: the agent place index check failed")
+        );
+      // Whose each personal request is: read at boot, undecided ones first,
+      // so a request is shown to its person without waiting for the 6-hourly
+      // sweep. Needs no pg-boss; a failed sweep runs again with that tick.
+      void import("@synap/api")
+        .then(({ settlePersonalRequests }) => settlePersonalRequests())
+        .then((r) => {
+          if (r.read > 0 || r.handedToPerson > 0)
+            log.info(r, "Personal requests settled at boot");
+        })
+        .catch((err) =>
+          log.warn({ err }, "Personal requests not settled at boot")
         );
       if (!boss.started) return;
       const { getBoss } = await import("@synap/jobs");

@@ -5,10 +5,14 @@
  */
 import {
   and,
+  artifacts,
   automations,
+  channels,
   db,
   documents,
+  drizzleSql,
   entities,
+  entityFacets,
   focusSessions,
   getActingAgentUserId,
   getRequestGrant,
@@ -19,11 +23,12 @@ import {
   playbooks,
   projects,
   projectTracks,
+  relations,
   views,
   workspaces,
   type SQL,
 } from "@synap/database";
-import { alias } from "drizzle-orm/pg-core";
+import { alias, type AnyPgColumn } from "drizzle-orm/pg-core";
 import { AccessContext, scopedDb } from "../access/index.js";
 import {
   sessionReadableWhere,
@@ -43,6 +48,10 @@ const TABLES = {
   track: projectTracks,
   project: projects,
   workspace: workspaces,
+  relation: relations,
+  facet: entityFacets,
+  channel: channels,
+  artifact: artifacts,
 } as const;
 
 /** The kinds {@link readByAll} can answer for. */
@@ -85,6 +94,67 @@ export async function readByAll(
   return new Set(rows.map((r) => r.id));
 }
 
+/** One reader's clause on a document: its body, canvas or report door. */
+function documentReadableBy(
+  userId: string,
+  documentId: AnyPgColumn | SQL
+): SQL | undefined {
+  return or(
+    documentReadableWhere(userId, documentId),
+    sessionReportReadableWhere(documentId, { userId, roster: true })
+  );
+}
+
+/**
+ * WHO OF `people` READS EACH OF `ids` NOW, by the read rule of the thing's own
+ * door (the one {@link readByAll} asks): one statement per 500 ids, one
+ * column per person. An id that does not exist (or a deleted document) is
+ * absent from the map.
+ */
+export async function readersAmong(
+  kind: ReadableKind,
+  ids: readonly string[],
+  people: readonly string[],
+  reader: Pick<typeof db, "select"> = db
+): Promise<Map<string, Set<string>>> {
+  const out = new Map<string, Set<string>>();
+  const unique = [...new Set(ids)];
+  for (let i = 0; i < unique.length; i += 500) {
+    const part = unique.slice(i, i + 500);
+    // Aliased: the document floor reads `documents` itself.
+    const asked = alias(documents, "asked");
+    const idColumn = kind === "document" ? asked.id : TABLES[kind].id;
+    const cols: Record<string, SQL<boolean>> = {};
+    people.forEach((userId, n) => {
+      const clause =
+        kind === "document"
+          ? documentReadableBy(userId, asked.id)
+          : readableWhere(kind, userId);
+      cols[`r${n}`] = clause
+        ? drizzleSql<boolean>`coalesce((${clause}), false)`
+        : drizzleSql<boolean>`true`;
+    });
+    const rows = (await (kind === "document"
+      ? reader
+          .select({ id: idColumn, ...cols })
+          .from(asked)
+          .where(and(inArray(asked.id, part), isNull(asked.deletedAt)))
+      : reader
+          .select({ id: idColumn, ...cols })
+          .from(TABLES[kind])
+          .where(inArray(TABLES[kind].id, part)))) as Array<
+      Record<string, unknown>
+    >;
+    for (const row of rows) {
+      out.set(
+        String(row.id),
+        new Set(people.filter((_, n) => row[`r${n}`] === true))
+      );
+    }
+  }
+  return out;
+}
+
 /** A body follows its record, a canvas its view, a report its session. */
 async function documentsReadByAll(
   ids: readonly string[],
@@ -104,12 +174,7 @@ async function documentsReadByAll(
       and(
         inArray(asked.id, [...ids]),
         isNull(asked.deletedAt),
-        ...readers.map((userId) =>
-          or(
-            documentReadableWhere(userId, asked.id),
-            sessionReportReadableWhere(asked.id, { userId, roster: true })
-          )
-        )
+        ...readers.map((userId) => documentReadableBy(userId, asked.id))
       )
     );
   return new Set(rows.map((r) => r.id));

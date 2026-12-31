@@ -6,18 +6,20 @@
  * SAME functions it uses:
  *
  *  - a request whose reading never happened (a capability run whose read
- *    failed, a request in no space about private records with no reading),
- *    in any status, is read now
- *    (`personWhoseAccountRequestUses`) and the answer is written on it. The
- *    page and the apply door read their one row first; this sweep reads the
- *    rest. Until then the row is judged as its own person's, in the lists and
- *    on the page alike, so the two never disagree;
- *  - a request of an agent that HAS a person is written to that person.
+ *    failed, a request about private records the filing door could not
+ *    read), in any status, is read now (`personWhoseAccountRequestUses`) and
+ *    the answer is written on it. The page and the apply door read their one
+ *    row first; this sweep reads the rest, undecided ones first. While it
+ *    waits, the row is judged as its own person's, in the lists and on the
+ *    page alike, so the two never disagree;
+ *  - a request of an agent that HAS a person is written to that person (the
+ *    lists read an agent as its person at once; the page and the apply door
+ *    write it first).
  *
- * Nothing is ended here. A personal request nobody is left to decide (no
- * person, gone from the pod, an agent with no person, several people's own)
- * is shown to a pod admin as existing, to refuse it, and the unanswered
- * sweep ends what nobody decides.
+ * The sweep runs at boot and with the lapse sweep. Nothing is ended here. A
+ * personal request nobody is left to decide (no person, gone from the pod,
+ * an agent with no person, several people's own) is shown to a pod admin as
+ * existing, to refuse it, and the unanswered sweep ends what nobody decides.
  */
 import { createLogger } from "@synap-core/core";
 import {
@@ -28,10 +30,15 @@ import {
   inArray,
   isNotNull,
   isUnreadRequest,
+  isPersonalRequest,
+  notInArray,
+  personalRequestOwner,
+  personsOfOwners,
+  SEVERAL_PEOPLE,
   awaitsInSpaceReadingCandidate,
   awaitsInSpaceReadingSql,
   or,
-  personalRequestOwnerSql,
+  personalRequestNamedOwnerSql,
   personalRequestSql,
   proposals,
   UNDECIDED_PROPOSAL_STATUSES,
@@ -70,32 +77,51 @@ async function writeAccountOf(id: string, owner: string | null): Promise<void> {
     );
 }
 
+/** The person an owner id stands for: an agent's person, else itself. */
+async function asPerson(owner: string): Promise<string> {
+  if (owner === SEVERAL_PEOPLE) return owner;
+  return (await personsOfOwners(db, [owner])).get(owner) ?? owner;
+}
+
 /**
- * Read whose account a waiting run uses, if nobody has, and write it. Returns
- * the row as it now stands (its `data` carries the reading). A run with no
- * person recorded stays unread: nobody can decide it, the sweep ends it. A
- * failed read throws.
+ * Read whose account a waiting request uses, if nobody has, and write it; a
+ * request an agent with a person is named for is written to that person.
+ * Returns the row as it now stands (its `data` carries the reading). A
+ * request with no person recorded stays unread: nobody can decide it, the
+ * sweep ends it. A failed read throws.
  */
 export async function settleRunRequest<R extends RunRow>(row: R): Promise<R> {
-  const asUserId = row.subjectUserId ?? row.createdBy;
-  if (
-    !(isUnreadRequest(row) || awaitsInSpaceReadingCandidate(row)) ||
-    !asUserId
-  ) {
-    return row;
-  }
   const data = (row.data ?? {}) as Record<string, unknown>;
-  const owner = await personWhoseAccountRequestUses({
-    workspaceId: row.workspaceId,
-    targetType: row.targetType,
-    proposalType: row.proposalType,
-    targetId: row.targetId,
-    data,
-    asUserId,
-  });
-  if (owner === undefined) return row;
-  await writeAccountOf(row.id, owner);
-  return { ...row, data: { ...data, [ACTS_WITH_ACCOUNT_OF_KEY]: owner } };
+  const named = row.subjectUserId ?? row.createdBy;
+  if (!named) return row;
+  if (isUnreadRequest(row) || awaitsInSpaceReadingCandidate(row)) {
+    // Read as the person the request is for, and written as theirs.
+    const asUserId = await asPerson(named);
+    const owner = await personWhoseAccountRequestUses({
+      workspaceId: row.workspaceId,
+      targetType: row.targetType,
+      proposalType: row.proposalType,
+      targetId: row.targetId,
+      data,
+      asUserId,
+    });
+    if (owner === undefined) return row;
+    const person = owner === null ? null : await asPerson(owner);
+    await writeAccountOf(row.id, person);
+    return { ...row, data: { ...data, [ACTS_WITH_ACCOUNT_OF_KEY]: person } };
+  }
+  // A personal request named for an agent is its person's.
+  const owner = isPersonalRequest(row) ? personalRequestOwner(row) : undefined;
+  if (!owner) return row;
+  const person = await asPerson(owner);
+  if (person === owner) return row;
+  await db
+    .update(proposals)
+    .set({
+      data: drizzleSql`jsonb_set(coalesce(${proposals.data}, '{}'::jsonb), ${`{${ACTS_WITH_ACCOUNT_OF_KEY}}`}::text[], ${JSON.stringify(person)}::jsonb, true)`,
+    })
+    .where(eq(proposals.id, row.id));
+  return { ...row, data: { ...data, [ACTS_WITH_ACCOUNT_OF_KEY]: person } };
 }
 
 export interface SettlePersonalResult {
@@ -115,56 +141,63 @@ export async function settlePersonalRequests(): Promise<SettlePersonalResult> {
   // page (keyset on filing time and id): a run that could not be read this
   // time stays behind, and never holds the next ones back.
   let read = 0;
-  let after: { at: Date; id: string } | null = null;
-  for (let page = 0; page < PAGES_PER_SWEEP; page++) {
-    // The page names the runs; each is then read alone, whole, since the
-    // reading of its account looks at whatever its data says.
-    const unread = await db
-      .select({ id: proposals.id, createdAt: proposals.createdAt })
-      .from(proposals)
-      .where(
-        and(
-          or(unreadRequestSql(), awaitsInSpaceReadingSql()),
-          or(
-            isNotNull(proposals.subjectUserId),
-            isNotNull(proposals.createdBy)
-          ),
-          after
-            ? drizzleSql`(${proposals.createdAt}, ${proposals.id}) > (${after.at}, ${after.id}::uuid)`
-            : undefined
+  let pages = 0;
+  // Undecided requests first: they are what the lists show.
+  for (const undecided of [true, false]) {
+    let after: { at: Date; id: string } | null = null;
+    for (; pages < PAGES_PER_SWEEP; pages++) {
+      // The page names the runs; each is then read alone, whole, since the
+      // reading of its account looks at whatever its data says.
+      const unread = await db
+        .select({ id: proposals.id, createdAt: proposals.createdAt })
+        .from(proposals)
+        .where(
+          and(
+            or(unreadRequestSql(), awaitsInSpaceReadingSql()),
+            or(
+              isNotNull(proposals.subjectUserId),
+              isNotNull(proposals.createdBy)
+            ),
+            undecided
+              ? inArray(proposals.status, [...UNDECIDED_PROPOSAL_STATUSES])
+              : notInArray(proposals.status, [...UNDECIDED_PROPOSAL_STATUSES]),
+            after
+              ? drizzleSql`(${proposals.createdAt}, ${proposals.id}) > (${after.at}, ${after.id}::uuid)`
+              : undefined
+          )
         )
-      )
-      .orderBy(proposals.createdAt, proposals.id)
-      .limit(PER_SWEEP);
-    for (const { id } of unread) {
-      try {
-        const [row] = await db
-          .select({
-            id: proposals.id,
-            targetId: proposals.targetId,
-            workspaceId: proposals.workspaceId,
-            targetType: proposals.targetType,
-            proposalType: proposals.proposalType,
-            subjectUserId: proposals.subjectUserId,
-            createdBy: proposals.createdBy,
-            data: proposals.data,
-          })
-          .from(proposals)
-          .where(eq(proposals.id, id))
-          .limit(1);
-        if (!row) continue;
-        await settleRunRequest(row);
-        read++;
-      } catch (err) {
-        logger.warn(
-          { err, proposalId: id },
-          "whose a request is could not be read (read next sweep)"
-        );
+        .orderBy(proposals.createdAt, proposals.id)
+        .limit(PER_SWEEP);
+      for (const { id } of unread) {
+        try {
+          const [row] = await db
+            .select({
+              id: proposals.id,
+              targetId: proposals.targetId,
+              workspaceId: proposals.workspaceId,
+              targetType: proposals.targetType,
+              proposalType: proposals.proposalType,
+              subjectUserId: proposals.subjectUserId,
+              createdBy: proposals.createdBy,
+              data: proposals.data,
+            })
+            .from(proposals)
+            .where(eq(proposals.id, id))
+            .limit(1);
+          if (!row) continue;
+          await settleRunRequest(row);
+          read++;
+        } catch (err) {
+          logger.warn(
+            { err, proposalId: id },
+            "whose a request is could not be read (read next sweep)"
+          );
+        }
       }
+      if (unread.length < PER_SWEEP) break;
+      const last = unread[unread.length - 1]!;
+      after = { at: last.createdAt, id: last.id };
     }
-    if (unread.length < PER_SWEEP) break;
-    const last = unread[unread.length - 1]!;
-    after = { at: last.createdAt, id: last.id };
   }
 
   // An agent's personal request is its person's: handed to them. Nothing is
@@ -174,11 +207,16 @@ export async function settlePersonalRequests(): Promise<SettlePersonalResult> {
   const agents = await db
     .select({ id: proposals.id, person: users.createdByUserId })
     .from(proposals)
-    .innerJoin(users, drizzleSql`${users.id} = ${personalRequestOwnerSql()}`)
+    .innerJoin(
+      users,
+      drizzleSql`${users.id} = ${personalRequestNamedOwnerSql()}`
+    )
     .where(
       and(
         inArray(proposals.status, [...UNDECIDED_PROPOSAL_STATUSES]),
         personalRequestSql(),
+        // One still to read is read above, as its person.
+        drizzleSql`NOT (${unreadRequestSql()} OR ${awaitsInSpaceReadingSql()})`,
         eq(users.userType, "agent"),
         isNotNull(users.createdByUserId)
       )

@@ -507,13 +507,14 @@ describe("(2) a held-writes pack is not gated by the session it was stamped with
   async function fileHeldWritesPack(): Promise<string> {
     const id = randomUUID();
     await q(
-      `insert into proposals (id, status, proposal_type, target_type, target_id, workspace_id, session_id, data, revision_history, created_at, updated_at)
-       values ($1, 'pending', 'held_writes', 'agent', $2, $3, $4, $5::jsonb, '[]'::jsonb, now(), now())`,
+      `insert into proposals (id, status, proposal_type, target_type, target_id, workspace_id, session_id, subject_user_id, data, revision_history, created_at, updated_at)
+       values ($1, 'pending', 'held_writes', 'agent', $2, $3, $4, $5, $6::jsonb, '[]'::jsonb, now(), now())`,
       [
         id,
         randomUUID(),
         WS,
         T,
+        COLLEAGUE,
         JSON.stringify({
           day: "2026-10-27",
           deferredWrites: [],
@@ -524,7 +525,7 @@ describe("(2) a held-writes pack is not gated by the session it was stamped with
     return id;
   }
 
-  it("an editor who cannot read that session may decide the pack", async () => {
+  it("its person, who cannot read that session, may decide the pack", async () => {
     const id = await fileHeldWritesPack();
     const got = (await caller(human(COLLEAGUE)).get({ proposalId: id })) as {
       viewerCanReview: boolean;
