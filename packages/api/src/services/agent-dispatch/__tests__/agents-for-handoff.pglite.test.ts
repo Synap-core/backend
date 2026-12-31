@@ -647,13 +647,13 @@ describe("readAgentsForHandoff — what YOUR hand-off would do", () => {
 
 describe("readAgentsForHandoff — its template and whether it can be woken", () => {
   it("the template is the agent type's, built in (no catalog version yet)", () => {
-    // Built in: the official template's wake, as the catalog publishes it.
+    // Built in: the official template's wake and run, as the catalog publishes them.
     expect(row(ON_DEVBOX).template).toEqual({
       slug: "claude-code",
       label: "Claude Code",
       version: null,
       wake: officialAgentTemplateOf("claude-code")!.spec.wake,
-      run: null,
+      run: officialAgentTemplateOf("claude-code")!.spec.run,
       official: true,
     });
     expect(row(ON_LABEL_DEVBOX).template).toEqual({
@@ -661,7 +661,7 @@ describe("readAgentsForHandoff — its template and whether it can be woken", ()
       label: "Codex",
       version: null,
       wake: officialAgentTemplateOf("codex")!.spec.wake,
-      run: null,
+      run: officialAgentTemplateOf("codex")!.spec.run,
       official: true,
     });
     // A type that names no template: none, never a guess.
