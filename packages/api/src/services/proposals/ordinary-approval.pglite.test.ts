@@ -80,7 +80,13 @@ vi.mock(
 );
 
 import { runWithGrant, type KeyGrant } from "@synap/database";
-import { ProposalStatus } from "@synap/database/schema";
+import {
+  entities,
+  profileProperties,
+  profiles,
+  ProposalStatus,
+  propertyDefs,
+} from "@synap/database/schema";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { approveOrdinaryInApp } from "../../routers/proposals/approve-in-app.js";
 import { registerProposalExecutor } from "../../routers/proposals/execution-registry.js";
@@ -136,6 +142,7 @@ async function file(
     workspaceId?: string | null;
     status?: string;
     revisions?: number;
+    targetId?: string;
   } = {}
 ): Promise<string> {
   const id = randomUUID();
@@ -147,7 +154,7 @@ async function file(
       over.status ?? ProposalStatus.PENDING,
       over.proposalType ?? "create",
       over.targetType ?? "entity",
-      randomUUID(),
+      over.targetId ?? randomUUID(),
       JSON.stringify(
         over.data ?? {
           data: { profileSlug: "note", title: "A note", properties: {} },
@@ -199,9 +206,43 @@ const opensSheet = async (p: Promise<unknown>, id: string) => {
   expect(await statusOf(id)).toBe(ProposalStatus.PENDING);
 };
 
+/** The kinds the cases file against, each with its fields. */
+const KINDS: Record<string, string[]> = {
+  note: ["mood"],
+  person: ["email", "phone", "city"],
+};
+const kindIds: Record<string, string> = {};
+
 beforeAll(async () => {
   await h.client!.exec(pgliteAllTablesDdl());
+  const db = h.db as any;
+  for (const [slug, fields] of Object.entries(KINDS)) {
+    const profileId = (kindIds[slug] = randomUUID());
+    await db
+      .insert(profiles)
+      .values({ id: profileId, slug, displayName: slug, scope: "system" });
+    for (const field of fields) {
+      const propertyDefId = randomUUID();
+      await db
+        .insert(propertyDefs)
+        .values({ id: propertyDefId, slug: field, valueType: "string" });
+      await db.insert(profileProperties).values({ profileId, propertyDefId });
+    }
+  }
 }, 60_000);
+
+async function record(kind: string): Promise<string> {
+  const id = randomUUID();
+  await (h.db as any).insert(entities).values({
+    id,
+    userId: PERSON,
+    type: kind,
+    profileId: kindIds[kind],
+    workspaceId: W,
+    title: "A record",
+  });
+  return id;
+}
 
 beforeEach(async () => {
   PERSON = randomUUID();
@@ -264,7 +305,8 @@ describe("one ordinary approval: applies, names the app, can be undone", () => {
   it("an update of a record applies too", async () => {
     const id = await file({
       proposalType: "update",
-      data: { data: { title: "New title", properties: { a: 1 } } },
+      targetId: await record("note"),
+      data: { data: { title: "New title", properties: { mood: "calm" } } },
     });
     expect((await tap(id)).success).toBe(true);
     expect(await statusOf(id)).toBe(ProposalStatus.APPROVED);
@@ -512,6 +554,168 @@ describe("hostile: everything else opens the pod's confirm sheet", () => {
       last = await tap(id).catch((e) => e);
     }
     expect(last).toMatchObject({ code: "TOO_MANY_REQUESTS" });
+  });
+});
+
+const verdictOfRow = async (id: string) => {
+  const r = (
+    await q<Record<string, any>>(`select * from proposals where id=$1`, [id])
+  ).rows[0]!;
+  return runWithGrant(grantOf(), () =>
+    ordinaryApprovalVerdict({
+      proposal: {
+        id,
+        status: r.status,
+        workspaceId: r.workspace_id,
+        targetType: r.target_type,
+        targetId: r.target_id,
+        proposalType: r.proposal_type,
+        data: r.data,
+        sessionId: null,
+        projectId: null,
+      },
+      userId: PERSON,
+      ctx: { agentUserId: null },
+      roster: false,
+    })
+  );
+};
+
+const NOT_ORDINARY = { ok: false, why: "not_ordinary" };
+
+const create = (
+  properties: Record<string, unknown>,
+  more: Record<string, unknown> = {}
+) => ({ data: { profileSlug: "person", title: "Ada", properties, ...more } });
+
+const batch = (
+  properties: Record<string, unknown> = {},
+  beside: Record<string, unknown> = {}
+) => ({
+  operations: [
+    { op: "create_entity", ref: "a", profileSlug: "person", properties },
+  ],
+  ...beside,
+});
+
+describe("what is judged is what the approval writes: property names", () => {
+  it("names that are fields of the kind are ordinary, alone and in a batch", async () => {
+    for (const data of [
+      create({ city: "Bordeaux" }),
+      batch({ city: "Bordeaux" }),
+    ]) {
+      expect((await verdictOfRow(await file({ data }))).ok).toBe(true);
+    }
+  });
+
+  it.each([
+    ["spelt close to a field", { Email: "ada@example.com" }],
+    ["one letter from a field", { phon: "+33 6 12 34 56 78" }],
+    ["no field of the kind", { shoeSize: "38" }],
+  ])("a name %s opens the sheet", async (_what, properties) => {
+    for (const data of [create(properties), batch(properties)]) {
+      expect(await verdictOfRow(await file({ data }))).toEqual(NOT_ORDINARY);
+    }
+    const update = await file({
+      proposalType: "update",
+      targetId: await record("person"),
+      data: { data: { properties } },
+    });
+    expect(await verdictOfRow(update)).toEqual(NOT_ORDINARY);
+  });
+
+  it("through the door: a near-miss name does not apply in a tap", async () => {
+    const id = await file({ data: create({ Email: "ada@example.com" }) });
+    await opensSheet(tap(id), id);
+  });
+
+  it("a create under an existing record's id, or a change under another id", async () => {
+    const existing = await record("person");
+    const onto = await file({
+      targetId: existing,
+      data: create({}, { id: existing }),
+    });
+    expect(await verdictOfRow(onto)).toEqual(NOT_ORDINARY);
+    const elsewhere = await file({
+      proposalType: "update",
+      targetId: await record("person"),
+      data: { data: { id: existing, title: "x" } },
+    });
+    expect(await verdictOfRow(elsewhere)).toEqual(NOT_ORDINARY);
+  });
+});
+
+describe("what is judged is what the approval reads: beside the change", () => {
+  /** The marks the filing doors write beside an ordinary change. */
+  const marks = {
+    requestId: "r",
+    source: "capture",
+    workspaceId: W,
+    targetType: "entity",
+    changeType: "create",
+    summary: "Ada",
+    reasoning: "Said in a meeting",
+    correlationId: "c",
+    requestedEventId: "e",
+    authorshipMode: "agent",
+    sessionSource: "derived",
+    projectPlacement: "explicit",
+    sourceDocumentIds: [randomUUID()],
+    duplicateCheck: { status: "clear", candidates: [] },
+    expectedKey: "notes",
+  };
+
+  it("a batch and a single change as the filing doors write them stay ordinary", async () => {
+    const gate = batch(
+      {},
+      {
+        ...marks,
+        data: { ...batch(), source: "capture", sourceDocumentIds: [] },
+      }
+    );
+    const graph = batch(
+      {},
+      {
+        source: "agent",
+        graphSource: "capture",
+        bindings: [],
+        homes: {},
+        idempotencyKey: "k",
+        correlationId: "c",
+        summary: "Ada",
+      }
+    );
+    for (const data of [gate, graph, { ...marks, ...create({}) }]) {
+      expect((await verdictOfRow(await file({ data }))).ok).toBe(true);
+    }
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ["a channel binding", { bindings: [{ externalChannelId: "1" }] }],
+    ["an attached file", { sourceFile: { documentId: "d" } }],
+    ["a choice per item", { dispositions: { a: { status: "accept" } } }],
+    ["an earlier attempt's record", { materialized: { entityIds: [] } }],
+    ["an identity answer", { proposedIdentityResolutionByRef: { a: {} } }],
+    ["a possible duplicate", { duplicateCheck: { status: "possible" } }],
+    ["a connection's sync", { connectionSync: { connectionId: "c" } }],
+    ["another project", { projectId: randomUUID() }],
+    ["a key nobody listed", { somethingNew: true }],
+  ])("%s beside it opens the sheet", async (_what, beside) => {
+    for (const data of [batch({}, beside), { ...create({}), ...beside }]) {
+      expect(await verdictOfRow(await file({ data }))).toEqual(NOT_ORDINARY);
+    }
+  });
+
+  it("the same under a batch's request-shaped data", async () => {
+    const data = batch({}, { data: { sourceFile: { documentId: "d" } } });
+    expect(await verdictOfRow(await file({ data }))).toEqual(NOT_ORDINARY);
+  });
+
+  it("through the door: a batch with a channel binding does not apply in a tap", async () => {
+    const id = await file({
+      data: batch({}, { bindings: [{ externalChannelId: "1" }] }),
+    });
+    await opensSheet(tap(id), id);
   });
 });
 

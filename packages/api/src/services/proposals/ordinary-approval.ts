@@ -23,7 +23,11 @@
  *   grant     the connection holds `proposal.approve_ordinary` on this
  *             proposal's own space (D3 fence, as every decision door)
  *   shape     {@link isOrdinaryShape}: only creating or updating ordinary
- *             records / documents, no pinning elsewhere, undoable
+ *             records / documents, no pinning elsewhere, undoable, and
+ *             nothing beside the change that the approval would also read
+ *   fields    {@link changesOnlyWhatWasJudged}: every property name is a field
+ *             of the record's kind, so the approval writes it under that name;
+ *             a create names no existing record
  *   classes   not sensitive (`SENSITIVE_APPROVALS`, read WITHOUT the pod's
  *             switched-off rows), not filed as the person, no page-only reason
  *   undo      the pod's own undo planner says it can be undone
@@ -61,10 +65,13 @@
  */
 
 import {
+  entities,
   eq,
   extractIdentitySignals,
   getDb,
   getRequestGrant,
+  ProfileResolutionService,
+  resolveMaterializedEntityWorkspaceId,
   users,
 } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
@@ -79,9 +86,11 @@ import {
   isCompositeProposalData,
   proposalPageOnlyReason,
 } from "@synap-core/types/proposals";
+import { PROPOSAL_KEPT_KEY } from "@synap-core/types/proposals/ended";
 
 import { withProposalTargetPlace } from "../../access/proposal-target-place.js";
 import { stagedSourceBlobFrom } from "../../utils/store-entity-source-blob.js";
+import { GOVERNANCE_DECISION_KEY } from "../../utils/proposal-governance-decision.js";
 import { appSignInPublicId } from "../app-sign-in-policy.js";
 import { isSynapApp } from "../../routers/oauth/config.js";
 import {
@@ -167,6 +176,90 @@ const ORDINARY_CREATE_OP_KEYS: ReadonlySet<string> = new Set([
   "content",
 ]);
 
+/**
+ * What a filed request may carry BESIDE its change (the request envelope, or a
+ * batch's siblings of `operations`): who asked and why, what the card shows,
+ * and the pod's own marks. The approval reads keys here too, so any key not
+ * listed makes the request not ordinary. {@link isOrdinarySibling} narrows
+ * the ones whose VALUE decides what is applied.
+ */
+const ORDINARY_ENVELOPE_KEYS: ReadonlySet<string> = new Set([
+  // The request envelope (`checkPermissionOrPropose`, the automation door).
+  "requestId",
+  "source",
+  "sourceId",
+  "workspaceId",
+  "targetType",
+  "targetId",
+  "targetName",
+  "changeType",
+  "reasoning",
+  "summary",
+  "_summary",
+  "policyReason",
+  "correlationId",
+  "requestedEventId",
+  "previousData",
+  "agentUserId",
+  "authorshipMode",
+  "automationRunId",
+  // The pod's own marks: placement, session, a reopen, the rule that asked.
+  "projectPlacement",
+  "sessionSource",
+  "sessionBoundBy",
+  "sessionBindPending",
+  PROPOSAL_KEPT_KEY,
+  GOVERNANCE_DECISION_KEY,
+  // Which of the session's expected outputs this delivers.
+  "expectedLabel",
+  "expectedKey",
+  // A batch: its ops, where they came from and what the card shows.
+  "operations",
+  "graphSource",
+  "homes",
+  "idempotencyKey",
+  "sourceDocumentIds",
+  "proposalProvenance",
+  "requiredLinks",
+  // Narrowed by value below.
+  "bindings",
+  "dispositions",
+  "duplicateCheck",
+  "projectId",
+]);
+
+/** The keys a batch's request-shaped `data` may repeat under the envelope. */
+const ORDINARY_BATCH_INNER_KEYS: ReadonlySet<string> = new Set([
+  "operations",
+  "source",
+  "sourceDocumentIds",
+]);
+
+/** Is this one key beside the change harmless to approve unseen? */
+function isOrdinarySibling(
+  key: string,
+  value: unknown,
+  p: OrdinaryProposalRow
+): boolean {
+  if (!ORDINARY_ENVELOPE_KEYS.has(key)) return false;
+  switch (key) {
+    // Binds a chat channel to a new record.
+    case "bindings":
+      return Array.isArray(value) && value.length === 0;
+    // Drops or edits ops.
+    case "dispositions":
+      return Object.keys(asBag(value) ?? { unreadable: true }).length === 0;
+    // Its twins are kept beside the new record: the person reads them first.
+    case "duplicateCheck":
+      return asBag(value)?.status === "clear";
+    // Files what is created into the project the request is filed in.
+    case "projectId":
+      return value === p.projectId;
+    default:
+      return true;
+  }
+}
+
 /** A composite this large is applied by the background job, never in a tap. */
 const ORDINARY_COMPOSITE_MAX_OPS = 25;
 
@@ -219,9 +312,17 @@ const asBag = (v: unknown): Record<string, unknown> | null =>
 export function isOrdinaryShape(p: OrdinaryProposalRow): boolean {
   const data = asBag(p.data);
   if (!data) return false;
+  const besideIsOrdinary = () =>
+    Object.entries(data).every(
+      ([key, value]) => key === "data" || isOrdinarySibling(key, value, p)
+    );
   if (isCompositeProposalData(p.data as never)) {
     const ops = (data.operations ?? []) as unknown[];
+    const inner = data.data === undefined ? {} : asBag(data.data);
     return (
+      besideIsOrdinary() &&
+      !!inner &&
+      Object.keys(inner).every((k) => ORDINARY_BATCH_INNER_KEYS.has(k)) &&
       ops.length <= ORDINARY_COMPOSITE_MAX_OPS &&
       ops.every((raw) => {
         const op = asBag(raw);
@@ -246,9 +347,12 @@ export function isOrdinaryShape(p: OrdinaryProposalRow): boolean {
     return false;
   }
   const inner = asBag(data.data) ?? data;
+  if (inner !== data && !besideIsOrdinary()) return false;
   if (!Object.keys(inner).every((k) => ORDINARY_PAYLOAD_KEYS.has(k))) {
     return false;
   }
+  // The executor writes to the id the payload names: it is the one judged.
+  if (inner.id !== undefined && inner.id !== p.targetId) return false;
   // A create that could merge onto an existing record is not undoable.
   if (
     p.proposalType === "create" &&
@@ -260,6 +364,109 @@ export function isOrdinaryShape(p: OrdinaryProposalRow): boolean {
   // It lands where it was filed, never in another space.
   const landing = inner.resolvedWorkspaceId;
   return landing === undefined || landing === p.workspaceId;
+}
+
+/**
+ * The half of the shape that needs the pod: does the approval write exactly
+ * the names judged, and does a create leave every existing record alone?
+ *
+ * The approval renames a near-miss property onto a field of the kind and makes
+ * a field of an unknown one (`reconcileApprovedProperties`), so each name must
+ * already be a field, read through the same kind and space the executor reads.
+ * A create under an id that names a record lands on that record.
+ */
+async function changesOnlyWhatWasJudged(
+  p: OrdinaryProposalRow,
+  userId: string
+): Promise<boolean> {
+  const data = asBag(p.data) ?? {};
+  const db = await getDb();
+  const profiles = new ProfileResolutionService(db);
+
+  const areFields = async (
+    profileId: string,
+    workspaceId: string | null,
+    names: string[]
+  ) => {
+    const fields = new Set(
+      (await profiles.getEffectiveProperties(profileId, workspaceId)).map(
+        (f) => f.slug
+      )
+    );
+    return names.every((name) => fields.has(name));
+  };
+  // `undefined` names nothing; anything but a plain object cannot be judged.
+  const namesOf = (properties: unknown): string[] | null => {
+    if (properties === undefined) return [];
+    const bag = asBag(properties);
+    return bag ? Object.keys(bag) : null;
+  };
+  const createsWithFields = async (
+    profileSlug: unknown,
+    properties: unknown,
+    workspaceId: string | null
+  ) => {
+    const names = namesOf(properties);
+    if (!names) return false;
+    if (names.length === 0) return true;
+    if (typeof profileSlug !== "string") return false;
+    const kind = await profiles.resolveProfile(
+      profileSlug,
+      userId,
+      workspaceId
+    );
+    // By its slug, so the identity signals were read for the kind applied.
+    return (
+      kind?.slug === profileSlug &&
+      (await areFields(kind.id, workspaceId, names))
+    );
+  };
+
+  if (isCompositeProposalData(p.data as never)) {
+    for (const raw of data.operations as unknown[]) {
+      const op = asBag(raw)!;
+      if (
+        !(await createsWithFields(op.profileSlug, op.properties, p.workspaceId))
+      ) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  if (p.targetType !== "entity") return true;
+  const inner = asBag(data.data) ?? data;
+  const recordOf = async (id: string) =>
+    (
+      await db
+        .select({
+          profileId: entities.profileId,
+          workspaceId: entities.workspaceId,
+        })
+        .from(entities)
+        .where(eq(entities.id, id))
+        .limit(1)
+    )[0];
+
+  if (p.proposalType === "create") {
+    if (typeof inner.id === "string" && (await recordOf(inner.id))) {
+      return false;
+    }
+    return createsWithFields(
+      inner.profileSlug,
+      inner.properties,
+      resolveMaterializedEntityWorkspaceId(inner, p.workspaceId)
+    );
+  }
+
+  const names = namesOf(inner.properties);
+  if (!names) return false;
+  if (names.length === 0) return true;
+  const record = p.targetId ? await recordOf(p.targetId) : undefined;
+  return (
+    !!record?.profileId &&
+    areFields(record.profileId, p.workspaceId ?? record.workspaceId, names)
+  );
 }
 
 /** The connection a request is, when it is a person's app token. */
@@ -474,6 +681,10 @@ export async function ordinaryApprovalVerdict(
   }
   const decides = await mayDecideHere(args, "approve");
   if (!decides.ok) return decides;
+  // These read the pod, so only a caller who may decide gets this far.
+  if (!isRun && !(await changesOnlyWhatWasJudged(p, args.userId))) {
+    return refuse("not_ordinary");
+  }
   // Last, because it reads the playbook: what this run could reach.
   if (isRun && !(await isOrdinaryRun(p, args.userId))) {
     return refuse("run_needs_the_sheet");
