@@ -889,7 +889,6 @@ export interface PersonRoleProbe {
   readonly hides: boolean;
 }
 
-const NOTHING_LIMITS: PersonRoleProbe = { narrows: false, hides: false };
 const ASK_THE_SEATS: PersonRoleProbe = { narrows: true, hides: true };
 
 export async function personRoleProbes(
