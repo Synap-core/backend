@@ -396,6 +396,18 @@ describe("team roles — the reads of the Roles page", () => {
       [ADA, "pod"],
       [LEO, "space"],
     ]);
+    // Ada administers the pod and is not in the space: she reads that Leo holds
+    // the role there, not the space's name. Its owner reads the name.
+    const placeOfLeo = async (reader: string) =>
+      (await roles(reader).teamRoleHolders({ roleId: LEAD })).find(
+        (h) => h.userId === LEO
+      )?.at;
+    expect(await placeOfLeo(ADA)).toEqual({
+      kind: "space",
+      workspaceId: SPACE,
+      name: null,
+    });
+    expect(await placeOfLeo(ALICE)).toMatchObject({ name: "Jobs" });
     expect(await roles(ED).teamRoleHolders({ roleId: LEAD })).toEqual([]);
     expect((await roles(LEO).teamRoleHolders()).map((h) => h.userId)).toEqual([
       LEO,
@@ -438,6 +450,10 @@ describe("team roles — the reads of the Roles page", () => {
         seatRole: "viewer",
         teamRoleId: null,
       },
+    ]);
+    // A pod admin who may not open the project reads the seat, not its name.
+    expect(await roles(ADA).projectSeats({ userId: ED })).toEqual([
+      expect.objectContaining({ projectId: PROJECT, projectName: null }),
     ]);
     expect(
       await roles(LEO).seatTeamRole({

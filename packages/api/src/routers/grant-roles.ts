@@ -41,6 +41,7 @@ import {
   peopleToAnswer,
   ROLE_ANSWER_KEYS,
 } from "../services/roles-to-answer/roles-to-answer.js";
+import { placesOpenTo } from "../access/open-places.js";
 import { holdsNoSeat } from "../access/pod-access.js";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
@@ -588,12 +589,26 @@ export const grantRolesRouter = router({
    */
   teamRoleHolders: protectedProcedure
     .input(z.object({ roleId: z.string().uuid().optional() }).optional())
-    .query(async ({ ctx, input }) =>
-      teamRoleHolders(db, {
+    .query(async ({ ctx, input }) => {
+      const held = await teamRoleHolders(db, {
         roleId: input?.roleId,
         userId: (await isPodAdmin(ctx.userId)) ? null : ctx.userId,
-      })
-    ),
+      });
+      // A place is named only to a reader who may open it.
+      const open = await placesOpenTo(ctx.userId, {
+        spaceIds: held.flatMap(({ at }) =>
+          at.kind === "space" ? [at.workspaceId] : []
+        ),
+        projectIds: held.flatMap(({ at }) =>
+          at.kind === "project" ? [at.projectId] : []
+        ),
+      });
+      return held.map((h) => {
+        if (h.at.kind === "pod") return h;
+        const id = h.at.kind === "space" ? h.at.workspaceId : h.at.projectId;
+        return open.has(id) ? h : { ...h, at: { ...h.at, name: null } };
+      });
+    }),
 
   /**
    * The people who joined before roles existed and wait for THIS owner's answer
@@ -646,7 +661,14 @@ export const grantRolesRouter = router({
     .input(z.object({ userId: z.string().min(1) }))
     .query(async ({ ctx, input }) => {
       await assertMaySeeSeats(ctx.userId, input.userId, { kind: "pod" });
-      return projectSeatsOf(db, input.userId);
+      const seats = await projectSeatsOf(db, input.userId);
+      // A project is named only to a reader who may open it.
+      const open = await placesOpenTo(ctx.userId, {
+        projectIds: seats.map((s) => s.projectId),
+      });
+      return seats.map((s) =>
+        open.has(s.projectId) ? s : { ...s, projectName: null }
+      );
     }),
 
   /**
