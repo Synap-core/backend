@@ -38,6 +38,7 @@ import {
   readTemplateState,
   type WorkspaceSettings,
   type WorkspaceComposedFromEntry,
+  listableEntityWhere,
 } from "@synap/database";
 import { listWorkspaceTemplates } from "@synap-core/workspace-templates";
 import { entityReadVisibleWhere } from "../../../access/entity-read-floor.js";
@@ -231,6 +232,8 @@ export function registerPodConfigRoutes(app: HubHono): void {
                 and(
                   inArray(entities.workspaceId, wsIds),
                   isNull(entities.deletedAt),
+                  // THE listing rule: probe and demo rows are not counted.
+                  listableEntityWhere(),
                   entityReadVisibleWhere(userId)
                 )
               )

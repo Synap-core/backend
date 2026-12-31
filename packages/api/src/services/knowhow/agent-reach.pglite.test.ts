@@ -64,7 +64,8 @@ vi.mock("@synap/database", async (importOriginal) => {
   const { drizzle } = await import("drizzle-orm/pglite");
   const client = new PGlite();
   h.client = client as unknown as typeof h.client;
-  h.db = drizzle(client, { schema: { skills: schema.skills } as never });
+  // Every table: the team roles the reads consult are among them.
+  h.db = drizzle(client, { schema });
   return { ...actual, db: h.db };
 });
 

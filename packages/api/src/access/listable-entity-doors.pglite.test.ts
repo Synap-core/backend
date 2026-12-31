@@ -802,7 +802,6 @@ const WITHHELD_FILES: Record<string, string> = {
     "per_entity credential: the subject entity, by id",
   "import/import-deep.ts": "import merge: identity resolution (dedup)",
   "routers/artifacts.ts": "kind label for artifacts already listed",
-  "routers/capture.ts": "searchCollection for capture dedup",
   "routers/connectors-trpc.ts":
     "`entitySources`: one record's sources, by id, not found otherwise; no record is listed",
   "routers/channels/messaging.ts": "messages collection, not entities",
@@ -834,7 +833,6 @@ const WITHHELD_FILES: Record<string, string> = {
   "routers/subscriptions.ts": "names subjects of reactions",
   "notifications/run-subject-refused-notice.ts":
     "the title of one run's subject, by id, for the one person told, when they read it",
-  "services/capabilities/builtin-verbs.ts": "searchCollection for dedup",
   "services/event-sync/declared-record-kinds.ts":
     "the record that holds a universal code (dedup)",
   "services/team-roster-context.ts":

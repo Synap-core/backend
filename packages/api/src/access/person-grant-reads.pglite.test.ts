@@ -434,6 +434,35 @@ describe("a team role narrows what its holder reads", () => {
   });
 
   for (const [door, read] of Object.entries(DOORS)) {
+    // A run in a space reads what everybody there reads: while the Field
+    // worker is seated in W, no run of W reads the deal, whoever it is for.
+    if (door.endsWith("(jobs)")) {
+      it(`${door}: nobody's run reads the deal while a seat in the space cannot; the control reads it once that seat is gone`, async () => {
+        for (const who of [ED, FW]) {
+          const out = await answer(() => read(who));
+          expect(carriesDeal(out), `${door} for ${who}: ${text(out)}`).toBe(
+            false
+          );
+        }
+        const seat = (await q(
+          `delete from workspace_members where workspace_id = $1 and user_id = $2 returning id, role, team_role_id`,
+          [W, FW]
+        )) as { rows: Array<{ id: string }> };
+        try {
+          const control = await answer(() => read(ED));
+          expect(
+            carriesDeal(control),
+            `control saw no deal: ${text(control)}`
+          ).toBe(true);
+        } finally {
+          await q(
+            `insert into workspace_members (id, workspace_id, user_id, role, team_role_id) values ($1,$2,$3,'editor',$4)`,
+            [seat.rows[0]!.id, W, FW, FIELD_ROLE]
+          );
+        }
+      });
+      continue;
+    }
     it(`${door}: the control reads the deal, the Field worker does not`, async () => {
       const control = await answer(() => read(ED));
       expect(

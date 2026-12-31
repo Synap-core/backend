@@ -147,10 +147,6 @@ const READERS: Record<string, Reader> = {
     reads: 1,
     why: "one view's trust, by id",
   },
-  "packages/api/src/utils/grant-write-check.ts": {
-    reads: 1,
-    why: "the space a view an update names already lives in, by id (a permission check: a hidden view is still checked where it lives)",
-  },
   "packages/api/src/services/cells/place-cell-on-view.ts": {
     reads: 4,
     why: "the view a cell is placed on",

@@ -30,7 +30,9 @@ import {
   not,
   exists,
   isNotNull,
+  namedOwnersOf,
   ownsSpace,
+  ownsSpaceWhere,
   podAdmins,
   renewPersonGrants,
 } from "@synap/database";
@@ -224,7 +226,7 @@ async function viewsEverywhere(
   const [own] = await conn
     .select({ id: workspaces.id })
     .from(workspaces)
-    .where(and(eq(workspaces.ownerId, userId), isNull(workspaces.archivedAt)))
+    .where(and(ownsSpaceWhere(userId), isNull(workspaces.archivedAt)))
     .limit(1);
   if (own) return false;
   const inSpaces = await conn
@@ -264,12 +266,9 @@ export async function ownersToAsk(): Promise<Map<string, number>> {
           eq(users.userType, "human")
         )
       );
-    const named = await db
-      .select({ userId: users.id })
-      .from(workspaces)
-      .innerJoin(users, eq(users.id, workspaces.ownerId))
-      .where(and(inArray(workspaces.id, spaces), eq(users.userType, "human")));
-    for (const { userId } of [...seated, ...named]) owners.add(userId);
+    const named = await namedOwnersOf(db, spaces);
+    for (const userId of [...seated.map((r) => r.userId), ...named])
+      owners.add(userId);
   }
   const out = new Map<string, number>();
   for (const owner of owners) {

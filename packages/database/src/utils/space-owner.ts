@@ -54,6 +54,25 @@ export function personOwnsSpaceWhere(userId: string | AnyColumn): SQL {
   )!;
 }
 
+/**
+ * The people named as owner of these spaces, while the name counts (a human's
+ * seat: an agent's says nothing about who owns a space).
+ */
+export async function namedOwnersOf(
+  database: any,
+  workspaceIds: readonly string[]
+): Promise<string[]> {
+  if (workspaceIds.length === 0) return [];
+  const rows = (await database
+    .select({ ownerId: workspaces.ownerId, kind: users.userType })
+    .from(workspaces)
+    .innerJoin(users, sql`${users.id} = ${workspaces.ownerId}`)
+    .where(
+      and(inArray(workspaces.id, [...workspaceIds]), namedOwnerStandsWhere())
+    )) as Array<{ ownerId: string; kind: string }>;
+  return rows.filter((r) => r.kind === "human").map((r) => r.ownerId);
+}
+
 /** The space's named owner, while the name counts; else null. */
 async function standingNamedOwner(
   database: any,

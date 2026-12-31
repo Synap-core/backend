@@ -21,6 +21,7 @@ import {
   isNull,
   drizzleSql,
   entities,
+  listableEntityWhere,
 } from "@synap/database";
 import { entityReadVisibleWhere } from "../../../access/entity-read-floor.js";
 import { TRPCError } from "@trpc/server";
@@ -739,6 +740,8 @@ export const workspaceHandlers = {
                 and(
                   inArray(entities.workspaceId, ids),
                   isNull(entities.deletedAt),
+                  // THE listing rule: probe and demo rows are not counted.
+                  listableEntityWhere(),
                   entityReadVisibleWhere(userId)
                 )
               )

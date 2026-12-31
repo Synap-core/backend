@@ -46,7 +46,11 @@ import {
   permits,
   type GrantScope,
 } from "@synap/governance-policy/grants";
+import { parsePlace, placeSpaceIds } from "@synap-core/types/grants";
 import { maskJsonResponse, runMaskedExit } from "./hidden-fields.js";
+
+/** The spaces a scope names, through the one parse of its reach. */
+const spacesOf = (scope: GrantScope) => placeSpaceIds(parsePlace(scope, "key"));
 
 /**
  * Run `fn` with the person's grant in force (see the head). `request`: the
@@ -129,7 +133,7 @@ export function personReadsWholeStream(
   const scopes =
     spaceId === null
       ? [{ permissions: person.podPermissions }]
-      : person.grant.scopes.filter((s) => s.workspaceIds?.includes(spaceId));
+      : person.grant.scopes.filter((s) => spacesOf(s).includes(spaceId));
   // A role on a project reads less of what is filed there, in whichever space
   // it sits: the room cannot leave those records out. In a space they own, no
   // role limits them.
@@ -161,7 +165,7 @@ export function personReadsKind(
 ): boolean {
   if (!person) return true;
   return person.grant.scopes.some((s) => {
-    if (!s.projectIds && !s.workspaceIds?.includes(spaceId)) return false;
+    if (!s.projectIds && !spacesOf(s).includes(spaceId)) return false;
     // A role that names no record leaves reading them to its base.
     if (!namesSubject(s.permissions, "entity")) return true;
     const kinds = allowedQualifiers(s, "entity", "read");

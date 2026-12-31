@@ -376,7 +376,7 @@ export const grantRolesRouter = router({
    * `holders` counts the agents that held it before this edit, by how:
    * `reapply` can give the `holds` ones the new content.
    */
-  update: protectedProcedure
+  update: credentialProcedure
     .input(RoleInputSchema.extend({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
       await assertManager(ctx);

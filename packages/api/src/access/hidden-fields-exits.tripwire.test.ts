@@ -56,6 +56,8 @@ const ENTRY_NOT_AN_EXIT: Record<string, string> = {
     "mounts `personGrantHubMiddleware`, which masks (access/person-grant.ts)",
   "packages/api/src/routers/mcp/http-handler.ts":
     "the MCP transport: `tools/call` and `resources/read` mask in routers/mcp/index.ts (3.)",
+  "packages/api/src/routers/hub-protocol/_middleware/acting-person.ts":
+    "names whose roles a key applies, ahead of `personGrantHubMiddleware`, which masks (access/person-grant.ts); it answers nothing itself",
   "packages/api/src/utils/document-edit-access.ts":
     "a document room's access verdict: a document body, no record's properties",
 };

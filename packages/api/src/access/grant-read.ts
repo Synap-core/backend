@@ -132,6 +132,7 @@ import {
   type GrantScope,
 } from "@synap/governance-policy/grants";
 import { grantRequestKey } from "@synap/governance-policy";
+import { parsePlace, placeSpaceIds } from "@synap-core/types/grants";
 import {
   accessScopeWhere,
   homeSpaceDocumentInSpacesWhere,
@@ -871,11 +872,11 @@ function personKeyReadClause(
         )!
       : own;
   };
-  const spaceScopes = scopes.filter(
-    (x) => !!x.workspaceIds && !isPodPlaceSpaceList(x.workspaceIds)
-  );
+  // The spaces a scope names, through the one parse of its reach.
+  const spacesOf = (x: GrantScope) => placeSpaceIds(parsePlace(x, "key"));
+  const spaceScopes = scopes.filter((x) => spacesOf(x).length > 0);
   const seatedSpaces =
-    person.seatedSpaceIds ?? spaceScopes.flatMap((x) => [...x.workspaceIds!]);
+    person.seatedSpaceIds ?? spaceScopes.flatMap((x) => [...spacesOf(x)]);
   /** The row sits in no space where they hold a seat. */
   const unseated =
     seatedSpaces.length > 0
@@ -883,7 +884,7 @@ function personKeyReadClause(
       : sql`true`;
   const byPlace = [
     ...spaceScopes.flatMap((x) => {
-      const spaces = x.workspaceIds!.filter((id) => seatedSpaces.includes(id));
+      const spaces = spacesOf(x).filter((id) => seatedSpaces.includes(id));
       return spaces.length === 0
         ? []
         : [and(inSpaces(spaces), reads(x.permissions))];
