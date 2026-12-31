@@ -49,7 +49,10 @@ import {
   type ProposalEffect,
 } from "../execution-registry.js";
 import { assertApplied, reportApproved } from "./shared.js";
-import { personStartingRequest } from "../../../services/proposals/approved-request.js";
+import {
+  approvedRequestOf,
+  personStartingRequest,
+} from "../../../services/proposals/approved-request.js";
 import {
   startTrack,
   getTrack,
@@ -295,7 +298,13 @@ export function registerTrackExecutors(): void {
           await import("../../../services/tracks/goal-move-apply.js");
         // Moved by an approval that could not close this request: only close
         // it. The workers it left paused are tried again.
-        const done = await finishedMove(track, input.proposalId, userId);
+        const { personId } = await approvedRequestOf(proposal, userId);
+        const done = await finishedMove(
+          track,
+          input.proposalId,
+          userId,
+          personId ?? undefined
+        );
         const moved =
           done ??
           (await moveGoal({
@@ -306,6 +315,7 @@ export function registerTrackExecutors(): void {
             approval: {
               proposalId: input.proposalId,
               agentUserId: proposal.agentUserId ?? null,
+              personId,
             },
           }));
         // The goal moved; a worker that could not follow yet is said.

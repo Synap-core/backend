@@ -33,6 +33,8 @@ const h = vi.hoisted(() => ({
   /** Deliver what is owed, as the outbox does after the commit. */
   deliver: async (_owed: unknown): Promise<number> => 0,
   rebuilds: [] as string[],
+  /** Whose the rebuilt workers were asked to be. */
+  owners: [] as Array<string | undefined>,
   outcome: "updated" as string,
   /** Rebuild the workers for real. */
   real: false,
@@ -74,6 +76,7 @@ vi.mock("../../playbooks/playbook-activators.js", async (importOriginal) => {
       p: Parameters<typeof actual.applyPlaybookActivators>[0]
     ) => {
       h.rebuilds.push(p.playbookId);
+      h.owners.push(p.ownerUserId);
       if (h.real) return actual.applyPlaybookActivators(p);
       const rows = await q<{ id: string; metadata: any }>(
         `select id, metadata from skills where metadata->'rule'->'seed'->>'template' = $1`,
@@ -862,6 +865,26 @@ describe("an agent's move", () => {
       },
     } as never);
   };
+
+  it("rebuilds its workers for the request's person, and moves none for nobody", async () => {
+    const root = await goal("Asked for");
+    await worker(root);
+    await move(root, caller(U, true));
+    const id = await stored();
+    const setPerson = (person: string | null) =>
+      q(`update proposals set subject_user_id = $2 where id = $1`, [
+        id,
+        person,
+      ]);
+    h.owners.length = 0;
+    await setPerson(null);
+    await expect(approve(U, id)).rejects.toThrow("does not say whose it is");
+    expect(await projectOf("project_tracks", root)).toBe(FROM);
+    await setPerson(V);
+    await approve(U, id);
+    expect(await projectOf("project_tracks", root)).toBe(TO);
+    expect(h.owners).toEqual([V]);
+  });
 
   it("is a request that says what would move, and moves once approved", async () => {
     const w = await whole();

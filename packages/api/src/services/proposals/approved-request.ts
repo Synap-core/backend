@@ -30,6 +30,15 @@ export async function approvedRequestOf(
   };
 }
 
+/** An approval that would start something for nobody: the approver is never the default. */
+export function requestOfNobody(): TRPCError {
+  return new TRPCError({
+    code: "PRECONDITION_FAILED",
+    message:
+      "This request does not say whose it is, so nothing was started. Ask again.",
+  });
+}
+
 /**
  * Whom an approval starts work as (a run, a session, a goal): the request's
  * own person. An approval lets it start; it never lends the approver.
@@ -40,11 +49,7 @@ export async function personOfApprovedRequest(
 ): Promise<string> {
   const { personId } = await approvedRequestOf(proposal, approvedBy);
   if (personId) return personId;
-  throw new TRPCError({
-    code: "PRECONDITION_FAILED",
-    message:
-      "This request does not say whose it is, so nothing was started. Ask again.",
-  });
+  throw requestOfNobody();
 }
 
 /**
