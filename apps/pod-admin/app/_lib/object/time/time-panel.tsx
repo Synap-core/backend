@@ -15,8 +15,9 @@
  * (`version-circles.tsx`), read through `documents.versions.list`
  * (`use-document-versions.ts`), so no release is dropped by a row cap. A
  * version opens on the document's page, read-only (`?at=`, the page's
- * address). The page's header opens this panel (`version-chip.tsx`), beside
- * the page or, where nothing opens beside, in a sheet over it.
+ * address). The version column's drawer opens this panel
+ * (`version-column.tsx`), beside the page or, where nothing opens beside,
+ * in a sheet over it.
  *
  * Each source fails ALONE: the others still draw, and the failed one says so
  * with its own Try again (`source failed`, never "nothing happened"). The

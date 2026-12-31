@@ -22,8 +22,8 @@ vi.mock("../../../lib/trpc", async () => {
   return { trpc: mock.trpc };
 });
 // Read from a nested router, which the fake client does not answer.
-vi.mock("../../_lib/object/time/version-chip", () => ({
-  VersionChip: () => null,
+vi.mock("../../_lib/object/time/version-column", () => ({
+  DocumentColumn: () => null,
 }));
 vi.mock(
   "../../_lib/object/time/use-document-versions",

@@ -113,7 +113,7 @@ import { PageDoor, PageMenu } from "../../_lib/personalize/page-door";
 import { PageShare, PageShareMenu } from "../../_lib/personalize/page-share";
 import { DocumentSwitch } from "../../_lib/personalize/document-switch";
 import { SourceChangedNote } from "../../_lib/personalize/source-changed-note";
-import { VersionChip } from "../../_lib/object/time/version-chip";
+import { DocumentColumn } from "../../_lib/object/time/version-column";
 import { useCanRelease } from "../../_lib/object/time/use-document-versions";
 import { useVersionAddress } from "../../_lib/object/time/use-version-address";
 import { isPastAddress } from "../../_lib/object/time/version-address";
@@ -518,8 +518,8 @@ export function DocumentView({
         // another or the reader (absent when nothing can draw it here),
         // with "Change look…" (the Look picker: the look saved for
         // everyone), then Page or Share (in the card; the reader's bar draws its own: one
-        // either way), then the version chip: where its versions stand, and
-        // the door to its history.
+        // either way). Its versions stand in the column at the page's right
+        // edge (`DocumentColumn`), not in this bar.
         secondaryActions: (
           <>
             {editable && (
@@ -539,14 +539,6 @@ export function DocumentView({
               ) : (
                 <ShareMenu documentId={id} />
               ))}
-            <VersionChip
-              documentId={id}
-              reading={
-                past && version.address.compare === null
-                  ? version.address.at
-                  : null
-              }
-            />
             {/* ⋯ : Delete, for who may edit it (the pod decides the rest). */}
             {query.data?.canEdit === true && (
               <DocumentMoreMenu documentId={id} />
@@ -576,7 +568,12 @@ export function DocumentView({
         ],
       }}
     >
-      {body}
+      {/* The body, and the version column at its right edge (stacked under
+          it on a narrow window). */}
+      <div className="flex flex-col gap-2 sm:flex-row sm:gap-3">
+        <div className="flex min-w-0 flex-1 flex-col">{body}</div>
+        <DocumentColumn documentId={id} />
+      </div>
     </OpenObject>
   );
 }
@@ -678,7 +675,7 @@ function MissingDocument({
  * exist yet. Decided without being applied (refused, undone), the request's
  * decided line and one sentence: the document was not created. The bar's
  * Share holds this page's link only (no Download a copy), and there is no
- * version chip and no renderer switch: there is no document to copy, version or
+ * version column and no renderer switch: there is no document to copy, version or
  * draw yet.
  */
 function UncreatedDocumentPage({
