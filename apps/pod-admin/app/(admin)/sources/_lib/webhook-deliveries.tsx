@@ -8,6 +8,7 @@
  */
 
 import Link from "next/link";
+import { humanizeToken } from "@synap-core/types/vocabulary";
 import { trpc } from "../../../../lib/trpc";
 import { navHref } from "../../../../lib/console-nav";
 import { formatRelative } from "../../../../lib/format";
@@ -15,6 +16,7 @@ import { useT } from "../../../../lib/i18n/locale-provider";
 import { ListCard } from "../../components/list-page";
 import { ResourceRow, ResourceRowError } from "../../components/resource-row";
 import {
+  arrivalView,
   deliveriesBody,
   deliveryDetail,
   deliveryMark,
@@ -118,6 +120,27 @@ function DeliveryLine({ row }: { row: DeliveryInput }) {
   const t = useT(WEBHOOK_SOURCE_CATALOGS);
   const detail = deliveryDetail(row);
   const when = formatRelative(row.receivedAt);
+  const arrival = arrivalView(row.arrival);
+  const became =
+    row.arrival && row.arrival.kind === "fact"
+      ? t(
+          row.arrival.duplicate
+            ? "deliveries.arrival.factAgain"
+            : "deliveries.arrival.fact",
+          {
+            type: humanizeToken(row.arrival.type),
+            subject: row.arrival.subjectRef,
+          }
+        )
+      : arrival === "none"
+        ? null
+        : t(`deliveries.arrival.${arrival}`);
+  if (became && detail.kind === "none")
+    return (
+      <span>
+        {when} · {became}
+      </span>
+    );
   switch (detail.kind) {
     case "none":
       return <span>{when}</span>;

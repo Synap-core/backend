@@ -47,10 +47,12 @@ import {
   projectWorkspaceSettings,
   type WorkspaceDefinitionInput,
   holdEchoes,
+  getWorkspaceMembership,
 } from "@synap/database";
 import type { LayerTwoBody } from "../services/template-apply/index.js";
 import { cpCatalogCache } from "@synap/database/schema";
 import { resolveWorkspaceTemplate } from "../services/capabilities/resolve-workspace-template.js";
+import { adminSpaceRow } from "../services/workspace-admin-row.js";
 import { declaredHomeOf } from "../services/workspace-declared-home.js";
 import { officialCatalogCondition } from "../services/capabilities/catalog-cache-query.js";
 import {
@@ -64,7 +66,10 @@ import {
   previewPermissionDecision,
   proposedMessageFor,
 } from "../utils/permission-check.js";
-import { materializePodAdminsIntoWorkspace } from "../utils/workspace-role.js";
+import {
+  isPodAdmin,
+  materializePodAdminsIntoWorkspace,
+} from "../utils/workspace-role.js";
 import { findUnsafeAutoApproveEntries } from "@synap/governance-policy";
 import {
   assertUnchangedSinceBase,
@@ -128,7 +133,7 @@ import {
 import { AccessContext } from "../access/index.js";
 import { readSpaceStats } from "../services/workspace-stats.js";
 import { readAdminSpaceOverview } from "../services/workspace-admin-overview.js";
-import { isHiddenAsArchived } from "../utils/workspace-archived.js";
+import { listReadableWorkspaces } from "../services/workspaces/readable-workspaces.js";
 
 export { isPodReadableWorkspace } from "./workspaces/helpers.js";
 
@@ -188,6 +193,13 @@ const coreProcedures = {
         packageSlug: null,
       });
 
+      const { spaceDoublesProject, placeDoubleReply } =
+        await import("../services/projects/place-double.js");
+      const doubles = await spaceDoublesProject(db, {
+        userId: ctx.userId,
+        name: input.name,
+      });
+
       // 1. Permission check (no workspaceId yet → auto-granted for personal)
       const perm = await checkPermissionOrPropose({
         userId: ctx.userId,
@@ -208,6 +220,7 @@ const coreProcedures = {
           status: "proposed" as const,
           proposalId: perm.proposalId,
           message: "Workspace creation requires approval.",
+          ...placeDoubleReply(doubles),
         };
       }
 
@@ -316,6 +329,7 @@ const coreProcedures = {
         status: "created" as const,
         workspaceId: created.id,
         message: "Workspace created successfully.",
+        ...placeDoubleReply(doubles),
       };
     }),
 
@@ -336,69 +350,37 @@ const coreProcedures = {
         .optional()
     )
     .query(async ({ ctx, input }) => {
-      const memberships = await db.query.workspaceMembers.findMany({
-        where: eq(workspaceMembers.userId, ctx.userId),
-        with: {
-          workspace: true,
-        },
+      // THE listing (members + pod-visible, archived left out): shared with
+      // the ⌘K space rows, so both name the same spaces.
+      const listed = await listReadableWorkspaces(ctx.userId, {
+        includeArchived: input?.includeArchived === true,
       });
-
-      const includeArchived = input?.includeArchived === true;
       const appIdFilter = input?.appId;
-      type WorkspaceListItem = NonNullable<
-        (typeof memberships)[number]["workspace"]
-      > & {
-        role?: string;
-        joinedAt?: Date;
-        accessKind?: "member" | "pod_visible";
-      };
-      const byId = new Map<string, WorkspaceListItem>();
 
-      for (const m of memberships) {
-        const workspace = m.workspace;
-        if (!workspace) continue;
-        if (isHiddenAsArchived(workspace, { includeArchived })) continue;
-        if (appIdFilter) {
-          const s = (workspace.settings ?? {}) as Record<string, unknown>;
-          if (s.appId !== appIdFilter) continue;
-        }
-        byId.set(workspace.id, {
-          // `with: { workspace: true }` hydrates EVERY column — project the
-          // settings blob down to the client-safe allowlist before it ships.
-          ...projectWorkspaceSettings(workspace),
-          role: m.role,
-          joinedAt: m.joinedAt,
-          accessKind: "member",
-        });
-      }
-
-      const podReadable = await db.query.workspaces.findMany({
-        // The ONE pod-visible door: a guest (Sites W2) lists no pod-visible
-        // workspace it is not a member of.
-        where: podVisibleWorkspaceWhere(ctx.userId),
-      });
-
-      for (const workspace of podReadable) {
-        if (byId.has(workspace.id)) continue;
-        if (isHiddenAsArchived(workspace, { includeArchived })) continue;
-        if (appIdFilter) {
-          const s = (workspace.settings ?? {}) as Record<string, unknown>;
-          if (s.appId !== appIdFilter) continue;
-        }
-        byId.set(workspace.id, {
-          // Pod-visible path: the caller is a NON-MEMBER. This query has no
-          // `columns:` filter, so without the projection a stranger got the
-          // whole settings blob (credentials included) plus role "viewer".
-          ...projectWorkspaceSettings(workspace),
-          role: "viewer",
-          joinedAt: undefined,
-          accessKind: "pod_visible",
-        });
-      }
-
-      return Array.from(byId.values()).sort((a, b) =>
-        a.name.localeCompare(b.name)
-      );
+      return listed
+        .filter(
+          ({ workspace }) =>
+            !appIdFilter ||
+            ((workspace.settings ?? {}) as Record<string, unknown>).appId ===
+              appIdFilter
+        )
+        .map(
+          ({
+            workspace,
+            ...seat
+          }): typeof workspace & {
+            role?: string;
+            joinedAt?: Date;
+            accessKind?: "member" | "pod_visible";
+          } => ({
+            // Every row hydrates EVERY column, and a pod-visible row is read by
+            // a NON-MEMBER: project the settings blob down to the client-safe
+            // allowlist before it ships (credentials included otherwise).
+            ...projectWorkspaceSettings(workspace),
+            ...seat,
+          })
+        )
+        .sort((a, b) => a.name.localeCompare(b.name));
     }),
 
   /**
@@ -1341,6 +1323,132 @@ const coreProcedures = {
     }),
 
   /**
+   * Open a space to everyone on the pod, or close it again (its owner or
+   * admin, or a pod owner or admin). Open = `settings.workspaceVisibility`
+   * "pod_visible": every pod member reads the space and a pod invite seats
+   * the people it brings in it. Closed = "members". Closing removes nobody:
+   * member rows are not touched. Only that one key is written (never a
+   * settings replace), and the pod's own spaces are refused.
+   */
+  setPodVisibility: protectedProcedure
+    .input(z.object({ workspaceId: z.string().uuid(), open: z.boolean() }))
+    .mutation(async ({ input, ctx }) => {
+      const workspace = await db.query.workspaces.findFirst({
+        where: eq(workspaces.id, input.workspaceId),
+        columns: { id: true, ownerId: true, settings: true, systemSlug: true },
+      });
+      if (!workspace) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "Workspace not found",
+        });
+      }
+      const membership = await getWorkspaceMembership(
+        db,
+        input.workspaceId,
+        ctx.userId
+      );
+      const mayChange =
+        workspace.ownerId === ctx.userId ||
+        membership?.role === "owner" ||
+        membership?.role === "admin" ||
+        (await isPodAdmin(ctx.userId));
+      if (!mayChange) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Only the space's owner or admin can open or close it",
+        });
+      }
+      const stored = (workspace.settings ?? {}) as Record<string, unknown>;
+      if (stored.systemSlug || workspace.systemSlug) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "The pod's own spaces cannot be opened to the pod.",
+        });
+      }
+
+      // A private or link-shared space keeps that value: opening would
+      // overwrite it and closing would write "members" over it.
+      if (
+        stored.workspaceVisibility === "private" ||
+        stored.workspaceVisibility === "public_link"
+      ) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "A private or link-shared space cannot be opened to the pod.",
+        });
+      }
+
+      const workspaceVisibility = input.open ? "pod_visible" : "members";
+      const perm = await checkPermissionOrPropose({
+        userId: ctx.userId,
+        workspaceId: input.workspaceId,
+        subjectType: "workspaces",
+        action: "update",
+        data: {
+          id: input.workspaceId,
+          operation: "set_pod_visibility",
+          open: input.open,
+        },
+      });
+      if ("denied" in perm && perm.denied) {
+        throw new TRPCError({ code: "FORBIDDEN", message: perm.reason });
+      }
+      if ("granted" in perm && !perm.granted) {
+        return {
+          status: "proposed" as const,
+          proposalId: perm.proposalId,
+          message: proposedMessageFor(
+            perm.proposalType,
+            "Opening or closing a space requires approval."
+          ),
+        };
+      }
+
+      // Already open (pod_joinable stays as it is): nothing to write.
+      const now = stored.workspaceVisibility;
+      const alreadyOpen = now === "pod_visible" || now === "pod_joinable";
+      if (alreadyOpen === input.open) {
+        return { status: "updated" as const, message: "No change." };
+      }
+
+      const dbConn = await getDb();
+      const echoes = holdEchoes(eventRepository);
+      const owed = await dbConn.transaction(async (tx) => {
+        await new WorkspaceRepository(tx, echoes.repo).mergeSettings(
+          input.workspaceId,
+          { workspaceVisibility },
+          ctx.userId
+        );
+        return oweEvent(tx, {
+          subjectType: "workspace",
+          action: "update",
+          subjectId: input.workspaceId,
+          userId: ctx.userId,
+          workspaceId: input.workspaceId,
+          data: {},
+          delivery: "full",
+        });
+      });
+      await echoes.flush();
+      auditLog({
+        subjectType: "workspaces",
+        action: "update",
+        phase: "completed",
+        subjectId: input.workspaceId,
+        userId: ctx.userId,
+        workspaceId: input.workspaceId,
+        data: { id: input.workspaceId, workspaceVisibility },
+      });
+      await dispatchOwed(owed);
+      return {
+        status: "updated" as const,
+        message: input.open ? "Space opened to the pod." : "Space closed.",
+      };
+    }),
+
+  /**
    * Delete workspace
    */
   delete: protectedProcedure
@@ -1589,11 +1697,7 @@ const coreProcedures = {
       ]);
 
       return {
-        // podAdminProcedure: settings intentionally NOT projected through
-        // Client-safe settings allowlist — a pod admin already has direct DB access,
-        // so projecting buys no confidentiality and would hide config from the
-        // admin UI. The projection guards the USER-facing doors (list/get).
-        ...workspace,
+        ...adminSpaceRow(workspace),
         memberCount: memberCount[0]?.count ?? 0,
         declaredHome,
         // Admins have no role in the workspace (they're managing it externally)
@@ -1619,9 +1723,8 @@ const coreProcedures = {
 
     const countMap = new Map(counts.map((c) => [c.workspaceId, c.count]));
 
-    // podAdminProcedure: settings intentionally NOT projected — see adminGet.
     return allWorkspaces.map((ws) => ({
-      ...ws,
+      ...adminSpaceRow(ws),
       memberCount: countMap.get(ws.id) ?? 0,
     }));
   }),
@@ -1838,6 +1941,7 @@ export const workspacesRouter = router({
   defaultHome: coreProcedures.defaultHome,
   setIdentityIcon: coreProcedures.setIdentityIcon,
   setIntelligenceService: coreProcedures.setIntelligenceService,
+  setPodVisibility: coreProcedures.setPodVisibility,
   updateBrief: briefProcedures.updateBrief,
   delete: coreProcedures.delete,
   archive: coreProcedures.archive,
@@ -1852,6 +1956,7 @@ export const workspacesRouter = router({
   backfillTeamPersonBridge: inviteProcedures.backfillTeamPersonBridge,
   updateMemberRole: inviteProcedures.updateMemberRole,
   createInvite: inviteProcedures.createInvite,
+  podInviteSpaces: inviteProcedures.podInviteSpaces,
   listMyInvites: inviteProcedures.listMyInvites,
   listInvites: inviteProcedures.listInvites,
   acceptInvite: inviteProcedures.acceptInvite,
@@ -1867,6 +1972,7 @@ export const workspacesRouter = router({
   createFromDefinition: definitionEngineProcedures.createFromDefinition,
   reconcileFromDefinition: definitionEngineProcedures.reconcileFromDefinition,
   previewInvite: inviteProcedures.previewInvite,
+  inviteAccountStatus: inviteProcedures.inviteAccountStatus,
   rejectInvite: inviteProcedures.rejectInvite,
   getMcpServers: mcpServersProcedures.getMcpServers,
   updateMcpServers: mcpServersProcedures.updateMcpServers,
@@ -1945,6 +2051,8 @@ export async function installTemplateFromCatalog(
     itemChoicesMade?: boolean;
     /** See `ApplyTemplateInput.withinSpace`. */
     withinSpace?: TrpcTemplateApplyInput["withinSpace"];
+    /** The version a person chose over what the space has (`FromCatalog`). */
+    chosenVersion?: string;
   }
 ): Promise<TemplateDoorReply> {
   const { pkg, body, version } = await resolveCatalogTemplateBody(
@@ -1960,6 +2068,7 @@ export async function installTemplateFromCatalog(
     targetWorkspaceId: await installTarget(input.workspaceId, input.slug),
     // The server resolved this body from the catalog: its version names it.
     catalogVersion: version,
+    fromCatalog: input.chosenVersion ? { chosen: input.chosenVersion } : true,
     itemChoicesMade: input.itemChoicesMade,
     withinSpace: input.withinSpace,
     identity: {
@@ -2166,6 +2275,7 @@ export const workspaceCatalogRouter = router({
         proposalId: slug,
         createdBy: "provisioning",
         source: "packages.apply",
+        bodyFromCatalog: true,
         via: "workspaces.ensureTemplate",
         ...(input.reason ? { reason: input.reason } : {}),
       };

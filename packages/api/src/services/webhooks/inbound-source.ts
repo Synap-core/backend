@@ -39,8 +39,9 @@
  * (or a person's approval of a connect proposal) mints the credential.
  *
  * Every door here takes a workspace the caller has already been checked
- * against: the router's doors are POD ADMIN only (creating a source re-binds
- * other members' automations to a secret its creator holds).
+ * against: the router's doors are POD ADMIN only. Creating a source binds
+ * only its creator's own automations: whoever holds its secret feeds what it
+ * binds (`bindDeclaringAutomations`).
  */
 
 import { randomBytes, randomUUID } from "crypto";
@@ -58,6 +59,7 @@ import {
   readWebhookSourceDeclaration,
   INBOUND_WEBHOOK_SOURCE_COLUMNS,
   WebhookSourceDeclarationError,
+  ownedByPersonSql,
   type InboundSourceService,
   type InboundWebhookSourceRow,
 } from "@synap/database";
@@ -80,7 +82,7 @@ export function inboundWebhookAddress(id: string): {
   url: string | null;
 } {
   const path = `${INBOUND_WEBHOOK_PATH_PREFIX}${id}`;
-  const origin = process.env.PUBLIC_URL?.trim().replace(/\/+$/, "");
+  const origin = process.env.PUBLIC_URL?.trim().replace(/(?<!\/)\/+$/, "");
   return { path, url: origin ? `${origin}${path}` : null };
 }
 
@@ -213,7 +215,11 @@ export async function createInboundWebhookSource(input: {
         })
         .returning(INBOUND_WEBHOOK_SOURCE_COLUMNS);
       const source = toSource(row!);
-      const boundAutomations = await bindDeclaringAutomations(tx, source);
+      const boundAutomations = await bindDeclaringAutomations(
+        tx,
+        source,
+        input.userId
+      );
       return { source, secret, boundAutomations };
     });
   } catch (err) {
@@ -359,7 +365,7 @@ export async function bindDeclaredWebhookSource(input: {
 
 /**
  * The other half of the binding: a source a person just created binds every
- * automation of its space that declared its name — installed before the
+ * automation of its space that declared its name and that is theirs — installed before the
  * source existed, or bound to a source of that name since deleted (the name
  * is unique per space, so the declaration means THIS source). A derived value
  * of the person's own act, written with a version bump like any
@@ -367,7 +373,9 @@ export async function bindDeclaredWebhookSource(input: {
  */
 async function bindDeclaringAutomations(
   tx: WebhookSecretTx,
-  source: InboundWebhookSource
+  source: InboundWebhookSource,
+  /** The person creating the source. */
+  creatorId: string
 ): Promise<number> {
   const bound = await tx
     .update(automations)
@@ -380,7 +388,12 @@ async function bindDeclaringAutomations(
       and(
         eq(automations.workspaceId, source.workspaceId),
         eq(automations.triggerType, "webhook"),
-        drizzleSql`lower(${automations.triggerConfig}->'webhookSource'->>'name') = lower(${source.name})`
+        drizzleSql`lower(${automations.triggerConfig}->'webhookSource'->>'name') = lower(${source.name})`,
+        // Whoever holds the source's secret feeds what it binds, and an
+        // automation runs as its owner: a source binds only its creator's
+        // automations (`owner-rule.ts`). Another member's binds when its
+        // owner saves it (`bindDeclaredWebhookSource` in the update door).
+        ownedByPersonSql(automations.createdBy, creatorId)
       )
     )
     .returning({ id: automations.id });

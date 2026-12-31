@@ -9,6 +9,10 @@
 // (`readsNamedInSource`), which stores the read half on a cell that states none.
 import { cellBridgeOpsNamedIn } from "@synap-core/types/cell-bridge";
 import {
+  deletesItsTarget,
+  isDeletion,
+} from "../../services/proposals/deletion-target.js";
+import {
   db,
   eq,
   and,
@@ -85,6 +89,8 @@ import {
   sessionReadableWhere,
 } from "../../access/session-visibility.js";
 import { redactUnreadableSessionTargets } from "../../services/proposals/session-content-redaction.js";
+import { placeDoublesOfPage } from "../../services/projects/place-double.js";
+import type { PlaceDouble } from "@synap-core/types/proposals";
 import {
   flowReach,
   readRequiredToolNames,
@@ -140,6 +146,7 @@ import {
   GOVERNANCE_POLICY_SENTENCES,
   defaultAskSentence,
   updateOperationTargetId,
+  planDocumentHomeLine,
 } from "@synap-core/types/proposals";
 import {
   buildRunSessionStartTitle,
@@ -171,13 +178,15 @@ import {
   resolveFormerObjectNouns,
   resolveObjectNoun,
   resolveObjectNounPlural,
+  resolveRecordKind,
+  resolveRecordKindPlural,
 } from "@synap-core/types/vocabulary";
 import { installationTitleOf } from "../../services/installations/installation-title.js";
 import {
   projectProposalDataForViewer,
   projectProposalRowForViewer,
 } from "./failure-projection.js";
-import { buildProposalChanges } from "./changes.js";
+import { buildProposalChanges, type ReadsAs } from "./changes.js";
 import { resolveObjectRefs, type ProposalObjectRef } from "./object-refs.js";
 import {
   resolveLandedObjects,
@@ -366,6 +375,11 @@ export function toProposalTrack(group: RunGroup | undefined): ProposalTrack {
 type DisplayEnrichedProposal = ProposalRow &
   ProposalClassFields & {
     request: UpdateRequest;
+    /**
+     * What it is the twin of, for THIS reader (`placeDoublesOfPage`): asked with
+     * their rights, never read off the request. Absent when there is none.
+     */
+    placeDoubles?: PlaceDouble[];
     /**
      * LEGACY, and a COALESCE: `agentUserId ?? createdBy ?? sourceId`. It answers
      * "a name to show" and deliberately cannot say WHICH role that name plays.
@@ -915,6 +929,8 @@ export async function enrichProposalsForDisplay(
             // Drift (update: live `documentId` vs snapshot) + removal (delete:
             // "a document" and its door).
             documentId: entities.documentId,
+            // The review's before for a change of home space.
+            homeWorkspaceId: entities.homeWorkspaceId,
           })
           .from(entities)
           // The entity `VisibilityRule` (access/registry.ts: owner-gated NULL
@@ -1633,12 +1649,19 @@ export async function enrichProposalsForDisplay(
   const objectRefsByRow = await resolveObjectRefs(
     rows.map((row, idx) => {
       const data = requests[idx]!.data;
+      const payload =
+        data && typeof data === "object" && !Array.isArray(data)
+          ? (data as Record<string, unknown>)
+          : undefined;
       return {
         workspaceId: row.workspaceId ?? null,
-        payload:
-          data && typeof data === "object" && !Array.isArray(data)
-            ? (data as Record<string, unknown>)
-            : undefined,
+        payload: withPreviousPointers(
+          payload,
+          (row.data as ProposalPreviousDataCarrier | null)?.previousData,
+          isLiveProposalStatus(row.status)
+            ? entityById.get(requests[idx]!.targetId)
+            : undefined
+        ),
       };
     }),
     { userId, roster: opts.roster ?? false }
@@ -1722,6 +1745,7 @@ export async function enrichProposalsForDisplay(
     }),
     { userId, roster: opts.roster ?? false }
   );
+  const doublesByRow = await placeDoublesOfPage(db, rows, userId);
 
   return rows.map((row, idx) => {
     // Legacy "Run entity.delete" rows re-derive to the action on the object,
@@ -1739,7 +1763,10 @@ export async function enrichProposalsForDisplay(
       request.data && typeof request.data === "object"
         ? request.data
         : undefined;
-    const entityMeta = entityById.get(request.targetId);
+    // A deletion's record is the row's own target, never the envelope's copy.
+    const entityMeta = entityById.get(
+      isDeletion(row) ? row.targetId : request.targetId
+    );
     // A skill is named and NOUNED from its row as the viewer may read it now
     // (floored by `readSkillUpdateTargets`), through the one rule predicate:
     // a rule reads `Update Rule "work-units"`, never "Update Tool". Its row
@@ -1760,8 +1787,26 @@ export async function enrichProposalsForDisplay(
           }),
         }
       : undefined;
+    // A deletion is named by what its approval removes, as it is now, never
+    // by the name stored on the request (which may be another record's). A row
+    // withheld above (its record is not the viewer's to read) gets no name.
+    const deletedName =
+      rows[idx] !== inputRows[idx] ||
+      !(isDeleteProposal(row, request) || isDeletion(row)) ||
+      !deletesItsTarget(row)
+        ? undefined
+        : (row.targetType === "entity"
+            ? (entityMeta?.title ?? entityMeta?.preview)
+            : row.targetType === "document"
+              ? documentTitleById.get(row.targetId)
+              : row.targetType === "playbook"
+                ? playbookById.get(row.targetId)?.name
+                : row.targetType === "workspace"
+                  ? workspaceById.get(row.targetId)?.name
+                  : undefined) || undefined;
     const targetName =
       skillTitle?.name ??
+      deletedName ??
       request.targetName ??
       titleFieldOverrideValue(request.targetType, payload) ??
       (request.targetType === "document"
@@ -2045,6 +2090,7 @@ export async function enrichProposalsForDisplay(
           preview?: string | null;
           type?: string | null;
           documentId?: string | null;
+          homeWorkspaceId?: string | null;
           properties?: unknown;
         }
       | undefined = entityMeta;
@@ -2105,6 +2151,10 @@ export async function enrichProposalsForDisplay(
     // refs, so this row's title and pod admin's page cannot differ.
     const review = buildProposalReviewModel({
       row,
+      readsAs: {
+        you: row.subjectUserId === userId,
+        name: principal?.kind === "delegated" ? (principal.name ?? null) : null,
+      },
       request: {
         ...request,
         data: enrichedData,
@@ -2117,9 +2167,12 @@ export async function enrichProposalsForDisplay(
       removal: isDeleteProposal(row, request)
         ? buildProposalRemoval({
             row,
-            name: targetName,
-            profileSlug,
-            entity: row.targetType === "entity" ? entityMeta : undefined,
+            name: deletedName,
+            profileSlug: entityMeta?.type ?? undefined,
+            entity:
+              row.targetType === "entity" && deletesItsTarget(row)
+                ? entityMeta
+                : undefined,
             relationCount: relationCountByEntityId.get(row.targetId),
             roleSlugs:
               row.targetType === "entity"
@@ -2195,6 +2248,9 @@ export async function enrichProposalsForDisplay(
       // `proposals.get`, the Hub REST `GET /proposals/:id` answer).
       // See `failure-projection.ts`.
       ...projectProposalRowForViewer(row),
+      ...(doublesByRow[idx]!.length > 0
+        ? { placeDoubles: doublesByRow[idx] }
+        : {}),
       revisionHistory: redactRevisionHistory(
         row.revisionHistory,
         toolRunSecretKeys
@@ -2525,7 +2581,7 @@ interface EntityUpdateTargetRow {
 /**
  * An `update_entity` names the record it rewrites (its title, its kind) and,
  * while still pending, what each of its fields holds now (its properties, its
- * title), so its card reads "Hashguard · Folder: — → 5. Projects/…" instead of
+ * title), so its card reads "Lantern · Folder: — → 5. Projects/…" instead of
  * "Entity" over a JSON object (S3 run 6121331d). Once applied the record
  * holds the proposed values: only the name is read. Composed after the skill
  * reads: a skill update keeps its own.
@@ -2574,6 +2630,8 @@ function withEntityUpdateReads(
 
 function buildProposalReviewModel(params: {
   row: ProposalRow;
+  /** Whom the request is for, to this reader. */
+  readsAs: ReadsAs;
   request: UpdateRequest;
   authorName?: string;
   targetName?: string;
@@ -2583,6 +2641,7 @@ function buildProposalReviewModel(params: {
     preview?: string | null;
     type?: string | null;
     documentId?: string | null;
+    homeWorkspaceId?: string | null;
     properties?: unknown;
   };
   /** Delete proposals only: what the removal takes with it. */
@@ -2699,7 +2758,11 @@ function buildProposalReviewModel(params: {
             previousData,
             // Drift is a question about a proposal NOT YET applied: once
             // applied, the live row holds the proposed value by construction.
-            { measureDrift: isLiveProposalStatus(row.status), targetBefore }
+            {
+              measureDrift: isLiveProposalStatus(row.status),
+              targetBefore,
+              readsAs: params.readsAs,
+            }
           ),
           row.proposalType,
           installReplaces
@@ -3471,6 +3534,7 @@ function buildPlanReviewGraph(
           ...(op.sessionRef ? { sessionRef: op.sessionRef } : {}),
           ...(op.sessionId ? { sessionId: op.sessionId } : {}),
           ...(op.expectedLabel ? { expectedLabel: op.expectedLabel } : {}),
+          ...(op.home ? { storedIn: planDocumentHomeLine(op.home)! } : {}),
         });
         return;
       case "create_link":
@@ -3629,10 +3693,37 @@ export interface ProposalPreviousData {
   profileSlug?: string | null;
   documentId?: string | null;
   properties?: Record<string, unknown>;
+  homeWorkspaceId?: string | null;
 }
 /** Local read-shape so the persisted snapshot is accessible against the published
  * @synap-core/types dist before it rebuilds with the new field. */
 type ProposalPreviousDataCarrier = { previousData?: ProposalPreviousData };
+
+/**
+ * The payload with what a repointed column held before, so the same floored
+ * read names it (`previousHomeWorkspaceId`, `previousDocumentId`).
+ */
+function withPreviousPointers(
+  payload: Record<string, unknown> | undefined,
+  previous: ProposalPreviousData | undefined,
+  live: { homeWorkspaceId?: string | null } | undefined
+): Record<string, unknown> | undefined {
+  if (!payload) return payload;
+  return {
+    ...payload,
+    ...("homeWorkspaceId" in payload
+      ? {
+          previousHomeWorkspaceId:
+            previous?.homeWorkspaceId !== undefined
+              ? previous.homeWorkspaceId
+              : live?.homeWorkspaceId,
+        }
+      : {}),
+    ...("documentId" in payload
+      ? { previousDocumentId: previous?.documentId }
+      : {}),
+  };
+}
 
 /**
  * Per-subjectType override for which flat payload field names the proposal card.
@@ -3724,8 +3815,8 @@ export function proposalDisplaySummary(params: {
   // ONE title (plan 3.1, wave 2): a type the shared reader reads (a capture's
   // "Save 3 decisions", a lifecycle move, a deploy, a ship verb, a tool run,
   // an app's ask, held writes) is titled by it, exactly as pod admin's page,
-  // History and the needs-you row say it. The reader gets the agent's STORED
-  // summary (a capture keeps it when it names what is saved), never this
+  // History and the needs-you row say it. The reader gets the STORED
+  // summary (a goal's, written by the pod for this reader), never this
   // door's output. Only a type it reads generically falls to the arms below.
   const read = proposalHeading(
     {
@@ -3936,6 +4027,8 @@ export function summaryNamesTheObject(
     if (!kind) continue;
     subtract(resolveObjectNoun(kind));
     subtract(resolveObjectNounPlural(kind));
+    subtract(resolveRecordKind(kind));
+    subtract(resolveRecordKindPlural(kind));
     subtract(humanizeToken(kind));
     subtract(kind);
     // A durable summary filed before a kind was renamed spells its OLD noun
@@ -4050,7 +4143,7 @@ export function buildProposalRemoval(params: {
     hasDocument: !!entity.documentId,
     ...(entity.documentId ? { documentId: entity.documentId } : {}),
     roles: uniqueStrings(roleSlugs ?? []).map((slug) =>
-      resolveObjectNoun(slug)
+      resolveRecordKind(slug)
     ),
   };
 }

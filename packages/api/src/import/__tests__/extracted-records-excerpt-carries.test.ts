@@ -1,6 +1,7 @@
 /**
- * An excerpt carries its record (round 24, real vault import): a heading
- * alone, a stray unrelated line and a lone word are refused; a company with
+ * An excerpt carries its record (round 24, real vault import): headings
+ * alone (round 31: two of them, each its own section), a stray unrelated
+ * line and a lone word are refused; a company with
  * no passage gets the one naming it; every record made without a body is
  * counted. `extracted-records.ts` rule 7.
  */
@@ -19,28 +20,30 @@ import {
 const SLUGS = new Set(["note", "research", "knowledge", "company", "question"]);
 
 const NOTE = [
-  "## Fermions: matiere/matter => 12",
-  "- Electron and quarks make us up.",
+  "## Flours: farine/flour => 12",
+  "- Rye and grain make us up.",
   "",
-  "Smart contracts:",
+  "Shared rules:",
   "",
-  "+ DAO (entities)",
+  "+ Committee (members)",
   "",
-  "+ How to store the password",
+  "+ How to share the padlock",
   "",
-  "### Cilkoa:",
-  "Cellulose packaging => the barrier solution for paper packaging",
+  "### Brimo:",
+  "Rattan basketry => the carrier solution for bike baskets",
   "",
-  "### Recyc'Elit",
-  "Plastic recycling",
-  "### Spark cleantee",
-  "hydrogen",
+  "### Pedal'Art",
+  "Saddle repair",
+  "### Steel frames for tandems",
+  "### Cork grips reused at scale",
+  "### Spoke cyclery",
+  "tandem",
   "",
-  "C'est dans cette optique que nous avons opté pour la création d'un portefeuille SC",
+  "C'est dans cette optique que nous avons opté pour la création d'un carnet de prêt",
   "",
-  "A long unrelated paragraph about encryption keys and their rotation, written at some length so the note is not tiny.",
-  "Another paragraph about wallets, paymasters and fees, also long enough to keep every section a minority of the note.",
-  "A third paragraph about mnemonic phrases, recovery, backups and custody, so that the note is past the atomic size.",
+  "A long unrelated paragraph about locker numbers and their rotation, written at some length so the note is not tiny.",
+  "Another paragraph about memberships, treasurers and fees, also long enough to keep every section a minority of the note.",
+  "A third paragraph about spare parts, repairs, deliveries and storage, so that the note is past the atomic size.",
   "A last paragraph on the roadmap, the hiring plan and the partners met at the fair, written only to add some length.",
 ].join("\n");
 
@@ -59,17 +62,19 @@ const review = (slug: string, title: string, excerpt?: string) =>
 
 describe("rule 7: an excerpt carries its record", () => {
   it.each([
+    // Round 31: a heading over text is read with it (`withSectionText`);
+    // two headings with no text are two ideas, not one passage.
     [
-      "a heading alone",
-      "Matter is made of twelve fermions",
-      "## Fermions: matiere/matter => 12",
+      "two headings alone, each an idea of its own",
+      "Steel frames and cork grips",
+      "### Steel frames for tandems\n### Cork grips reused at scale",
     ],
     [
       "a short passage on another subject",
-      "Hashguard storage model: NFT versus SFT trade-offs",
-      "Smart contracts:\n\n+ DAO (entities)",
+      "Lantern wheel choice: clincher versus tubeless trade-offs",
+      "Shared rules:\n\n+ Committee (members)",
     ],
-    ["a single content word", "Password storage", "the password"],
+    ["a single content word", "Padlock sharing", "the padlock"],
   ])("refuses %s", (_, title, excerpt) => {
     const v = review("knowledge", title, excerpt);
     expect(v.excerptRejected).toBe(true);
@@ -80,8 +85,8 @@ describe("rule 7: an excerpt carries its record", () => {
     const v = reviewExtractedRecord(
       {
         slug: "knowledge",
-        title: "Matter is made of twelve fermions",
-        content: "## Fermions: matiere/matter => 12",
+        title: "Bread is made of twelve flours",
+        content: "## Flours: farine/flour => 12",
       },
       sourceText(NOTE),
       SLUGS
@@ -92,33 +97,33 @@ describe("rule 7: an excerpt carries its record", () => {
   it.each([
     [
       "question",
-      "How to store file passwords on the contract?",
-      "+ How to store the password",
+      "How to share the padlock on the register?",
+      "+ How to share the padlock",
     ],
     // Says the name only through the heading it is read under.
     [
       "company",
-      "Cilkoa",
-      "Cellulose packaging => the barrier solution for paper packaging",
+      "Brimo",
+      "Rattan basketry => the carrier solution for bike baskets",
     ],
     // A French sentence under an English title.
     [
       "research",
-      "Use a smart contract wallet for authentication",
-      "C'est dans cette optique que nous avons opté pour la création d'un portefeuille SC",
+      "Use a loan logbook for member checks",
+      "C'est dans cette optique que nous avons opté pour la création d'un carnet de prêt",
     ],
   ])("keeps the passage of a %s", (slug, title, excerpt) => {
     expect(review(slug, title, excerpt).content).toBe(excerpt);
   });
 
   it("a company with no passage gets the block naming it", () => {
-    expect(review("company", "Spark cleantee").content).toBe(
-      "### Spark cleantee\nhydrogen"
+    expect(review("company", "Spoke cyclery").content).toBe(
+      "### Spoke cyclery\ntandem"
     );
     // A refused excerpt gives way to the block too.
-    expect(review("company", "Recyc'Elit", "+ DAO (entities)").content).toBe(
-      "### Recyc'Elit\nPlastic recycling"
-    );
+    expect(
+      review("company", "Pedal'Art", "+ Committee (members)").content
+    ).toBe("### Pedal'Art\nSaddle repair");
     expect(review("company", "Nowhere Labs").content).toBeUndefined();
   });
 
@@ -139,17 +144,18 @@ describe("rule 7: an excerpt carries its record", () => {
           {
             tempId: "a",
             profileSlug: "knowledge",
-            title: "Matter is made of twelve fermions",
-            description: "Twelve fermions.",
-            properties: { ek_claim: "Fermions: matter" },
-            excerpt: "## Fermions: matiere/matter => 12",
+            title: "Bread is made of twelve flours",
+            description: "Twelve flours.",
+            properties: { ek_claim: "Flours: bread" },
+            excerpt:
+              "### Steel frames for tandems\n### Cork grips reused at scale",
             confidence: 1,
           },
           {
             tempId: "b",
             profileSlug: "company",
-            title: "Spark cleantee",
-            description: "A hydrogen company.",
+            title: "Spoke cyclery",
+            description: "A tandem company.",
             confidence: 1,
           },
           {

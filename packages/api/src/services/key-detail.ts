@@ -40,6 +40,8 @@ import {
   type Place,
 } from "@synap-core/types/grants";
 import { readUsageForCaller } from "./usage/read-usage.js";
+import { ownLibraryProposalWhere } from "../routers/proposals/scope-conditions.js";
+import { leaveUnreadableRequestsUnnamed } from "./proposals/record-gate.js";
 
 /** A grant's place, and its spaces by name (none for the pod or anywhere). */
 function placedSpaces(
@@ -56,9 +58,11 @@ function placedSpaces(
         })),
       };
     case "pod":
+    case "podPlace":
     case "unbounded":
     case "projects":
-      // A project place names no space (its projects ride on `projectIds`).
+      // A project place names no space (its projects ride on `projectIds`);
+      // the pod place names none either (its reserved id is no space).
       return { place, workspaces: null };
     default:
       return assertNeverPlace(place);
@@ -150,9 +154,17 @@ export async function readKeyDetail(
         createdAt: proposals.createdAt,
       })
       .from(proposals)
-      .where(eq(proposals.apiKeyId, keyId))
+      .where(
+        and(
+          eq(proposals.apiKeyId, keyId),
+          ownLibraryProposalWhere(callerUserId)
+        )
+      )
       .orderBy(desc(proposals.createdAt))
-      .limit(KEY_DETAIL_RECENT),
+      .limit(KEY_DETAIL_RECENT)
+      .then((rows) =>
+        leaveUnreadableRequestsUnnamed(rows, { userId: callerUserId })
+      ),
     db
       .select({
         id: sessionRunners.sessionId,

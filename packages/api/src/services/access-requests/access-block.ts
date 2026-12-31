@@ -5,24 +5,15 @@
  *
  * The refusal record (`refusals.ts`) names the session and the request; it
  * takes no import of this module (realtime bundles it), so the raise is
- * registered. The lift hears `access_request.decided`, owed in the decision's
- * own transaction (`requests.ts`). "Not now" lifts too: the door it offered is
- * gone, so the card must not keep offering it.
+ * registered. The lift is a built-in rule on `access_request.decided`, owed in
+ * the decision's own transaction (`requests.ts`).
  */
 import { db } from "@synap/database";
-import {
-  dispatchOwed,
-  registerReactor,
-  type OwedEvent,
-  type Reactor,
-} from "@synap/events";
+import { dispatchOwed } from "@synap/events";
 import { permissionLabel } from "@synap-core/types/grants";
 import { resolveActionLabel } from "@synap-core/types/vocabulary";
 
-import {
-  liftSessionBlocks,
-  openSessionBlock,
-} from "../focus-sessions/session-blocks.js";
+import { openSessionBlock } from "../focus-sessions/session-blocks.js";
 import { isAdminFloorPermission } from "./decider.js";
 import {
   registerSessionRefusalBlocker,
@@ -53,35 +44,15 @@ export async function raiseAccessBlock(r: SessionRefusal): Promise<void> {
   if (owed) await dispatchOwed(owed);
 }
 
-interface AccessRequestDecided {
-  requestId: string;
-  status: "allowed" | "dismissed";
-}
-
-export const accessBlockReactor: Reactor = {
-  id: "access-block-lift",
-  match: (payload) =>
-    payload.subjectType === "access_request" &&
-    payload.action === "decided" &&
-    payload.owedDelivery === "full",
-  async handler(payload) {
-    const fact = payload.data as unknown as AccessRequestDecided;
-    const owed: OwedEvent[] = await db.transaction((tx) =>
-      liftSessionBlocks(tx, {
-        match: { what: ["access_refused"], refs: [fact.requestId] },
-        cause: fact.status === "allowed" ? "door_used" : "cleared_by_fact",
-      })
-    );
-    if (owed.length > 0) await dispatchOwed(owed);
-  },
-};
-
 let registered = false;
 
-/** Register the raise and the lift, in every process role. Idempotent. */
+/**
+ * Register the raise, in every process role. Idempotent. The lift is the
+ * built-in rule `builtin:decided-access-lifts-block`
+ * (`services/reactions/lift-access-block-effect.ts`).
+ */
 export function registerAccessBlockReactor(): void {
   if (registered) return;
   registered = true;
   registerSessionRefusalBlocker(raiseAccessBlock);
-  registerReactor(accessBlockReactor);
 }

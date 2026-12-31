@@ -3,12 +3,14 @@ import {
   capped,
   declaredSkillRefs,
   knowhowHref,
-  knowhowSkillsOf,
   personalitiesLoading,
   personalityParts,
   ruleFactsOf,
   rulesUsingSkill,
   skillReach,
+  skillGroupsOf,
+  skillListRowsOf,
+  type OverviewItemLike,
   whereKeyOf,
   whereLabel,
   whereOptions,
@@ -171,38 +173,6 @@ describe("skillReach — how a skill reaches an agent", () => {
   });
 });
 
-describe("knowhowSkillsOf — the instruction skills, never a rule or code", () => {
-  const rows = [
-    skill({ id: "plain", slug: "house/writing" }),
-    skill({ id: "category-rule", category: "rule" }),
-    skill({ id: "loop-rule", metadata: { rule: { intent: "x" } } }),
-    skill({ id: "slug-rule", slug: "rules/ui-start" }),
-    skill({ id: "code", kind: "code" }),
-    skill({ id: "limited", agentTypes: ["research"] }),
-    skill({ id: "off", approved: false }),
-  ];
-
-  it("keeps instructions that are not rules, in the read's order", () => {
-    expect(knowhowSkillsOf(rows, []).map((r) => r.id)).toEqual([
-      "plain",
-      "limited",
-      "off",
-    ]);
-  });
-
-  it("carries what a row draws: on or off, the agents it is limited to", () => {
-    const out = knowhowSkillsOf(rows, []);
-    expect(out.find((r) => r.id === "off")?.on).toBe(false);
-    expect(out.find((r) => r.id === "limited")?.agentTypes).toEqual([
-      "research",
-    ]);
-    // An empty list is every agent, as null is.
-    expect(
-      knowhowSkillsOf([skill({ id: "e", agentTypes: [] })], [])[0]?.agentTypes
-    ).toBeNull();
-  });
-});
-
 describe("a rule's facts from its row", () => {
   it("reads draft, end date and the skill it joins", () => {
     expect(
@@ -304,5 +274,59 @@ describe("caps and doors", () => {
     expect(knowhowHref("admin", "rule", "r1")).toBe("/knowhow/rules/r1");
     expect(knowhowHref("member", "rule", "r1")).toBe("/open/skill/r1");
     expect(knowhowHref("member", "skill", "s1")).toBe("/open/skill/s1");
+  });
+});
+
+describe("skillGroupsOf — the pod's overview, grouped by delivery", () => {
+  const item = (
+    id: string,
+    over: Partial<OverviewItemLike> = {}
+  ): OverviewItemLike => ({
+    id,
+    kind: "skill",
+    name: id,
+    slug: null,
+    when: null,
+    appliesIn: { kind: "everywhere" },
+    delivery: "when-it-fits",
+    everyTurnBecause: [],
+    ...over,
+  });
+
+  it("groups by what the pod says; off, draft and ended are all Off; no rules", () => {
+    const groups = skillGroupsOf(
+      skillListRowsOf([
+        item("every", { delivery: "every-turn" }),
+        item("fits"),
+        item("off", { delivery: "off" }),
+        item("draft", { delivery: "draft" }),
+        item("ended", { delivery: "ended" }),
+        item("a-rule", { kind: "rule", delivery: "every-turn" }),
+      ])
+    );
+    expect(groups.everyTurn.map((r) => r.id)).toEqual(["every"]);
+    expect(groups.whenItFits.map((r) => r.id)).toEqual(["fits"]);
+    expect(groups.off.map((r) => r.id)).toEqual(["off", "draft", "ended"]);
+  });
+
+  it("carries where it applies, its cause and its marks", () => {
+    const [space, mine] = skillListRowsOf([
+      item("s", {
+        appliesIn: { kind: "space", workspaceId: "w1" },
+        everyTurnBecause: [{ kind: "space", workspaceId: "w1" }],
+        skipped: "no-room",
+      }),
+      item("m", {
+        appliesIn: { kind: "person", userId: "u" },
+        noTrigger: true,
+      }),
+    ]);
+    expect(space).toMatchObject({
+      where: "w1",
+      skipped: "no-room",
+      noTrigger: false,
+      causes: [{ kind: "space", workspaceId: "w1" }],
+    });
+    expect(mine).toMatchObject({ where: "user", noTrigger: true });
   });
 });

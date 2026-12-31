@@ -138,7 +138,7 @@ import type {
   HubVariables,
 } from "../routers/hub-protocol/rest/_shared.js";
 import { apiKeyService } from "./api-keys.js";
-import { podAppViews } from "./app-connect.js";
+import { mintAppOAuthAccessKey, podAppViews } from "./app-connect.js";
 import { invalidatePresenceMode } from "./presence/mode.js";
 import {
   PRESENCE_REQUIRED,
@@ -785,6 +785,327 @@ describe("W — a pod app's webhook follows its connection", () => {
   });
 });
 
+describe("B — one person signed in to an app from two browsers (0592)", () => {
+  const TWO: Pair[] = [
+    { permission: READ, workspaceId: BRAND },
+    { permission: READ, workspaceId: SHARED },
+    { permission: CREATE, workspaceId: BRAND },
+  ];
+  // Signed in nowhere before each: the file shares the connection.
+  beforeEach(async () => {
+    await q(`delete from oauth_refresh_tokens`);
+    await q(`delete from api_keys`);
+  });
+
+  it("narrowing the app reaches both browsers' keys, now and at their next refresh", async () => {
+    const a = await connect(TWO);
+    const b = await connect(TWO);
+    const app = await connection();
+    await caller(OWNER).narrow({
+      publicId: app.public_id,
+      approved: [{ permission: READ, workspaceId: BRAND }],
+    });
+    for (const browser of [a, b]) {
+      expect(await valid(browser.access)).toBe(false);
+      const next = await refresh(browser.refresh);
+      expect(next.status).toBe(200);
+      expect(
+        await liveGrantSpaces(await keyIdOf(next.body.access_token))
+      ).toEqual([{ spaces: [BRAND], permissions: [READ] }]);
+    }
+  });
+
+  it("removing the app ends both, and connecting it again brings neither back", async () => {
+    const a = await connect(TWO);
+    const b = await connect(TWO);
+    await caller(OWNER).revoke({ publicId: (await connection()).public_id });
+    for (const browser of [a, b]) {
+      expect(await valid(browser.access)).toBe(false);
+      expect((await refresh(browser.refresh)).body.error).toBe("invalid_grant");
+    }
+    const again = await connect(TWO);
+    expect(await valid(again.access)).toBe(true);
+    for (const browser of [a, b]) {
+      expect(await valid(browser.access)).toBe(false);
+      expect((await refresh(browser.refresh)).body.error).toBe("invalid_grant");
+    }
+  });
+
+  it("a key minted while the app is being removed, and a webhook moved onto it, do not come back when it is connected again", async () => {
+    const a = await connect(TWO);
+    const created = await createWebhook(
+      a.access,
+      "https://studio.example.com/api/synap/webhook"
+    );
+    const { id: hookId } = (await created.json()) as { id: string };
+    const app = await connection();
+    const slot = oauthKeyInstanceId(STUDIO, OWNER);
+    const mint = async () => {
+      const minted = await mintAppOAuthAccessKey({
+        appId: app.id,
+        ownerUserId: OWNER,
+        oauthClientId: STUDIO,
+        instanceId: slot,
+        familyId: randomUUID(),
+        isNew: true,
+      });
+      return minted;
+    };
+    // The two moments an exchange can mint in, inside the removal's own steps.
+    // 1. Right after the keys whose webhooks go were read: the mint moves the
+    //    webhook onto a key that read does not name.
+    const keyIdsFor = AppRepository.prototype.keyIdsFor;
+    let movedTo: string | null = null;
+    const reads = vi
+      .spyOn(AppRepository.prototype, "keyIdsFor")
+      .mockImplementationOnce(async function (this: AppRepository, publicId) {
+        const ids = await keyIdsFor.call(this, publicId);
+        movedTo = (await mint()).keyId;
+        const [hook] = await q<{ api_key_id: string }>(
+          `select api_key_id from webhook_subscriptions where id = $1`,
+          [hookId]
+        );
+        expect(hook!.api_key_id).toBe(movedTo);
+        expect(ids).not.toContain(movedTo);
+        return ids;
+      });
+    // 2. After the keys were revoked, before the app itself is.
+    const revoke = AppRepository.prototype.revoke;
+    let late: string | null = null;
+    const ends = vi
+      .spyOn(AppRepository.prototype, "revoke")
+      .mockImplementationOnce(async function (this: AppRepository, appId) {
+        late = (await mint()).accessToken;
+        expect(await valid(late)).toBe(true);
+        return revoke.call(this, appId);
+      });
+    try {
+      await caller(OWNER).revoke({ publicId: app.public_id });
+    } finally {
+      reads.mockRestore();
+      ends.mockRestore();
+    }
+    expect(movedTo).not.toBeNull();
+    expect(late).not.toBeNull();
+
+    const again = await connect(TWO);
+    expect(await valid(late!)).toBe(false);
+    expect(
+      await q(
+        `select id from api_keys where instance_id = $1 and is_active = true`,
+        [slot]
+      )
+    ).toEqual([{ id: await keyIdOf(again.access) }]);
+    expect(
+      await q(`select id from webhook_subscriptions where id = $1`, [hookId])
+    ).toEqual([]);
+  });
+
+  it("the app's webhook survives the sign-out of the browser holding it, and any browser manages it", async () => {
+    const a = await connect(TWO);
+    const b = await connect(TWO);
+    const created = await createWebhook(
+      a.access,
+      "https://studio.example.com/api/synap/webhook"
+    );
+    expect(created.status).toBe(201);
+    const { id } = (await created.json()) as { id: string };
+    const holder = async () =>
+      (
+        await q<{ api_key_id: string }>(
+          `select api_key_id from webhook_subscriptions where id = $1`,
+          [id]
+        )
+      )[0]?.api_key_id;
+    expect(await holder()).toBe(await keyIdOf(a.access));
+
+    const hub = hubApp(registerWebhooksRoutes);
+    const listed = await hub.request("/webhooks", {
+      headers: { authorization: `Bearer ${b.access}` },
+    });
+    expect(
+      ((await listed.json()) as Array<{ id: string }>).map((w) => w.id)
+    ).toContain(id);
+    // Another member's connection of the same app never sees it.
+    const member = await connect([{ permission: READ, workspaceId: BRAND }], {
+      userId: MEMBER,
+    });
+    const theirs = await hub.request("/webhooks", {
+      headers: { authorization: `Bearer ${member.access}` },
+    });
+    expect(await theirs.json()).toEqual([]);
+
+    // A signs out: the subscription is B's live key's at once.
+    const app = await connection();
+    const signIns = await caller(OWNER).signIns({ publicId: app.public_id });
+    const [familyOfA] = await q<{ oauth_family_id: string }>(
+      `select oauth_family_id from api_keys where id = $1`,
+      [await keyIdOf(a.access)]
+    );
+    expect(signIns.map((s) => s.id)).toContain(familyOfA!.oauth_family_id);
+    await caller(OWNER).signOutBrowser({
+      publicId: app.public_id,
+      signInId: familyOfA!.oauth_family_id,
+    });
+    expect(await valid(a.access)).toBe(false);
+    expect((await refresh(a.refresh)).body.error).toBe("invalid_grant");
+    const keyOfB = await keyIdOf(b.access);
+    expect(await holder()).toBe(keyOfB);
+    expect(await liveApiKeyIds([keyOfB])).toEqual(new Set([keyOfB]));
+    expect(await caller(OWNER).signIns({ publicId: app.public_id })).toEqual([
+      expect.objectContaining({ signedInAt: expect.any(Date) }),
+    ]);
+  });
+
+  it("browser B deletes the webhook browser A made; another member's and another app's answer 404 and stay", async () => {
+    const a = await connect(TWO);
+    const b = await connect(TWO);
+    const created = await createWebhook(
+      a.access,
+      "https://studio.example.com/api/synap/webhook"
+    );
+    const { id } = (await created.json()) as { id: string };
+    const [held] = await q<{ api_key_id: string }>(
+      `select api_key_id from webhook_subscriptions where id = $1`,
+      [id]
+    );
+    expect(held!.api_key_id).toBe(await keyIdOf(a.access)); // not B's own
+
+    // A subscription held by another member's key of the SAME app, and one by
+    // the same person's key of ANOTHER app.
+    const member = await connect([{ permission: READ, workspaceId: BRAND }], {
+      userId: MEMBER,
+    });
+    const notes = await connect([{ permission: READ, workspaceId: BRAND }], {
+      clientId: NOTES,
+      redirectUri: NOTES_CB,
+    });
+    const foreign = [
+      [MEMBER, await keyIdOf(member.access)],
+      [OWNER, await keyIdOf(notes.access)],
+    ].map(([userId, keyId]) => ({ userId, keyId, hook: randomUUID() }));
+    for (const f of foreign) {
+      await q(
+        `insert into webhook_subscriptions (id, user_id, api_key_id, name, url, event_types, secret, active, direction)
+         values ($1, $2, $3, 'other', 'https://studio.example.com/other', '{entity.created}', 's', true, 'outbound')`,
+        [f.hook, f.userId, f.keyId]
+      );
+    }
+    const remove = (hook: string) =>
+      hubApp(registerWebhooksRoutes).request(`/webhooks/${hook}`, {
+        method: "DELETE",
+        headers: { authorization: `Bearer ${b.access}` },
+      });
+    const stands = async (hook: string) =>
+      (await q(`select id from webhook_subscriptions where id = $1`, [hook]))
+        .length === 1;
+
+    for (const f of foreign) {
+      expect((await remove(f.hook)).status).toBe(404);
+      expect(await stands(f.hook)).toBe(true);
+    }
+    expect((await remove(id)).status).toBe(200);
+    expect(await stands(id)).toBe(false);
+  });
+
+  it("sign out everywhere ends every browser and keeps what the app was allowed", async () => {
+    const a = await connect(TWO);
+    const b = await connect(TWO);
+    // A sign-in approved but not redeemed yet.
+    const waiting = await consent(TWO);
+    const app = await connection();
+    await caller(OWNER).signOutEverywhere({ publicId: app.public_id });
+    for (const browser of [a, b]) {
+      expect(await valid(browser.access)).toBe(false);
+      expect((await refresh(browser.refresh)).body.error).toBe("invalid_grant");
+    }
+    expect((await exchange(waiting)).body.error).toBe("invalid_grant");
+    expect(await caller(OWNER).signIns({ publicId: app.public_id })).toEqual(
+      []
+    );
+    const kept = await connection();
+    expect(kept.approved_requests).toEqual(app.approved_requests);
+    expect(kept.approved_requests!.length).toBeGreaterThan(0);
+  });
+
+  it("sign out everywhere while a sign-in is between its code and its first refresh token ends that one too", async () => {
+    await connect(TWO);
+    const app = await connection();
+    const code = await consent(TWO);
+    // The exchange has claimed the code (`repo.get` is the mint's first read)
+    // and made neither key nor family yet: the sign-out runs whole, then the
+    // exchange goes on.
+    const get = AppRepository.prototype.get;
+    let signedOut = false;
+    const spy = vi
+      .spyOn(AppRepository.prototype, "get")
+      .mockImplementationOnce(async function (this: AppRepository, id) {
+        const [row] = await q<{ consumed_at: string | null }>(
+          `select consumed_at from oauth_authorization_codes where app_id = $1 and consumed_at is not null order by created_at desc limit 1`,
+          [app.id]
+        );
+        expect(row).toBeDefined(); // claimed: the window under test
+        await caller(OWNER).signOutEverywhere({ publicId: app.public_id });
+        signedOut = true;
+        return get.call(this, id);
+      });
+    try {
+      const late = await exchange(code);
+      expect(signedOut).toBe(true);
+      expect(late.status).toBe(400);
+      expect(late.body.error).toBe("invalid_grant");
+      expect(late.body).not.toHaveProperty("refresh_token");
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await caller(OWNER).signIns({ publicId: app.public_id })).toEqual(
+      []
+    );
+    // Nor the key it minted on the way.
+    expect(
+      await q(
+        `select id from api_keys where instance_id = $1 and is_active = true`,
+        [oauthKeyInstanceId(STUDIO, OWNER)]
+      )
+    ).toEqual([]);
+    // Signing in again, approved after, works.
+    expect(await valid((await connect(TWO)).access)).toBe(true);
+  });
+
+  it("the doors are the owner's own: another member, an agent, and another app's sign-in are refused", async () => {
+    const mine = await connect(TWO);
+    const notes = await connect([{ permission: READ, workspaceId: BRAND }], {
+      clientId: NOTES,
+      redirectUri: NOTES_CB,
+    });
+    const app = await connection();
+    const publicId = app.public_id;
+    const [mySignIn] = await caller(OWNER).signIns({ publicId });
+    const signInId = mySignIn!.id;
+    await expect(caller(MEMBER).signIns({ publicId })).rejects.toMatchObject({
+      code: "NOT_FOUND",
+    });
+    await expect(
+      caller(MEMBER).signOutBrowser({ publicId, signInId })
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(
+      caller(OWNER, SOME_AGENT).signOutBrowser({ publicId, signInId })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(
+      caller(OWNER, SOME_AGENT).signOutEverywhere({ publicId })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    // A sign-in of another app of the same person, named on this one.
+    const [other] = await caller(OWNER).signIns({
+      publicId: (await connection(NOTES)).public_id,
+    });
+    await expect(
+      caller(OWNER).signOutBrowser({ publicId, signInId: other!.id })
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(await valid(mine.access)).toBe(true);
+    expect(await valid(notes.access)).toBe(true);
+  });
+});
+
 describe("M — 'apply automatically' is the owner's, after connecting", () => {
   it("starts off; an agent cannot flip it at the app's door nor the generic one; the owner can; revoke resets it", async () => {
     const { access } = await connect([
@@ -1016,7 +1337,11 @@ describe("E — apps approved for the whole pod (decision 15a58e96)", () => {
     );
   });
 
-  const authorizeAt = (clientId: string, redirectUri: string) =>
+  const authorizeAt = (
+    clientId: string,
+    redirectUri: string,
+    prompt?: string
+  ) =>
     oauthApp.request(
       `/authorize?${new URLSearchParams({
         response_type: "code",
@@ -1026,6 +1351,7 @@ describe("E — apps approved for the whole pod (decision 15a58e96)", () => {
         state: "st",
         code_challenge: CHALLENGE,
         code_challenge_method: "S256",
+        ...(prompt ? { prompt } : {}),
       }).toString()}`
     );
 
@@ -1127,7 +1453,11 @@ describe("E — apps approved for the whole pod (decision 15a58e96)", () => {
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
 
     const context = await getOAuthConsentContext(teamParams(), MEMBER);
-    expect(context.podConsent).toEqual({ decision: "silent", reason: null });
+    expect(context.podConsent).toEqual({
+      decision: "silent",
+      reason: null,
+      source: "pod",
+    });
     const { redirectTo } = await decideOAuthAuthorization(
       { ...teamParams(), approve: true, podApproved: true },
       MEMBER,
@@ -1179,6 +1509,30 @@ describe("E — apps approved for the whole pod (decision 15a58e96)", () => {
     expect(await podConsentDecision(team, fresh, {})).toMatchObject({
       decision: "silent",
     });
+  });
+
+  it('"Update access" in an approved app shows the screen: /authorize hands prompt=consent on', async () => {
+    await caller(ADMIN).adminApprovePodApp({ clientId: TEAM });
+    const team = await resolveAuthorizeRequest(teamParams());
+    const fresh = { userId: MEMBER, signInTooOld: false };
+    // What the consent screen reads back from its own address, then sends.
+    const screenPrompt = async (prompt?: string) => {
+      const res = await authorizeAt(TEAM, TEAM_CB, prompt);
+      expect(res.status).toBe(302);
+      return new URL(res.headers.get("location")!).searchParams.get("prompt");
+    };
+    expect(await screenPrompt("consent")).toBe("consent");
+    expect(
+      await podConsentDecision(team, fresh, {
+        prompt: await screenPrompt("consent"),
+      })
+    ).toMatchObject({ decision: "consent", reason: "prompt_consent" });
+    // An ordinary sign-in stays silent, and an unknown value is not passed on.
+    expect(await screenPrompt()).toBeNull();
+    expect(await screenPrompt("select_account")).toBeNull();
+    expect(
+      await podConsentDecision(team, fresh, { prompt: await screenPrompt() })
+    ).toMatchObject({ decision: "silent" });
   });
 
   it("a changed document lapses the approval: the screen shows, the admin sees it flagged", async () => {
@@ -1451,6 +1805,21 @@ describe("T — a trusted app acts as the person; only a person's tap approves (
     const trusted = describePodAppActsAs(TRUSTED, "Trusted App", [READ], true);
     expect(trusted.note).toContain(
       "Trusted App acts as you. What you do in it is saved as you, right away. When it suggests a change for you to look over, you approve it on Synap with a tap; the app itself can never approve."
+    );
+    // Asked: the app itself can approve everyday changes if the person turns
+    // it on; the sentence no longer says "never".
+    const asks = describePodAppActsAs(
+      TRUSTED,
+      "Trusted App",
+      [READ, "proposal.approve_ordinary"],
+      true
+    );
+    expect(asks.note).not.toContain("can never approve");
+    expect(asks.note).toContain(
+      "If you turn it on, you can approve everyday changes with a tap in Trusted App. Sending, deleting, sharing or paying always goes through Synap's own page."
+    );
+    expect(asks.kind === "person" && asks.facts.asksOrdinaryApproval).toBe(
+      true
     );
     const plain = describePodAppActsAs(TRUSTED, "Trusted App", [READ]);
     expect(plain.note).not.toContain("with a tap");

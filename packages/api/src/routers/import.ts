@@ -8,6 +8,8 @@
 
 import { z } from "zod";
 import { router, workspaceProcedure, podProcedure } from "../trpc.js";
+import { getDb } from "@synap/database";
+import { assertWorkspaceWrite } from "../utils/workspace-write-access.js";
 import { createLogger } from "@synap-core/core";
 import { ImportOrchestrator } from "../services/import-orchestrator.js";
 import type { CompositeProposalOperation } from "@synap-core/types/proposals";
@@ -46,6 +48,9 @@ const AnalyzeImportSchema = z.object({
   // Import is deterministic by default (D4): the content is read with a model
   // only when the caller opts in. Build reads kept items itself, by note.
   aiStructure: z.boolean().optional().default(false),
+  // How a deep import draws records out of prose (plan 4ad38d8f): `draw`
+  // (default) or `units` (segment first, the AI labels each unit).
+  engine: z.enum(["draw", "units"]).optional(),
   // Pre-existing focus session to attach this import's proposals to. Omitted →
   // analyze may mint an Import session (N≥2 or forceSession) and returns its id.
   sessionId: z.string().uuid().optional(),
@@ -169,6 +174,7 @@ export const importRouter = router({
         items: input.items,
         relationType: input.relationType,
         aiStructure: input.aiStructure,
+        ...(input.engine ? { engine: input.engine } : {}),
         sessionId: input.sessionId ?? null,
         projectId: input.projectId ?? null,
         forceSession: input.forceSession,
@@ -234,6 +240,11 @@ export const importRouter = router({
       })
     )
     .mutation(async ({ ctx, input }) => {
+      // Importing contacts needs write access in the space: the queued job
+      // creates records directly, so check before anything is queued.
+      await assertWorkspaceWrite(await getDb(), ctx.userId, {
+        workspaceId: ctx.workspaceId,
+      });
       const orchestrator = new ImportOrchestrator({
         workspaceId: ctx.workspaceId!,
         userId: ctx.userId!,

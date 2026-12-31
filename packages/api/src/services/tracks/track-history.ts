@@ -61,6 +61,7 @@ import {
 } from "@synap-core/types/units";
 import type { ActivityActor } from "@synap-core/types/activity";
 import { AccessContext, scopedDb } from "../../access/index.js";
+import { ownLibraryProposalWhere } from "../../routers/proposals/scope-conditions.js";
 import { workAndTrackedRunsWhere } from "../focus-sessions/session-list-conditions.js";
 import {
   decisionEvents,
@@ -69,6 +70,7 @@ import {
 import { activityActorOf, loadActorRows } from "../activity/activity-actors.js";
 import { TRACK_STAGE_GATE_TARGET_TYPE } from "../playbooks/stage-gate.js";
 import { getTrack, type TrackActor } from "./tracks-service.js";
+import { leaveUnreadableRequestsUnnamed } from "../proposals/record-gate.js";
 
 /** Rows read per source. Hitting it sets `truncated` — older rows exist. */
 export const TRACK_HISTORY_SOURCE_CAP = 500;
@@ -430,7 +432,8 @@ export async function readTrackHistory(
             ? inArray(proposals.sessionId, [...sessionStage.keys()])
             : undefined
         ),
-        decisionRowsWhere
+        decisionRowsWhere,
+        ownLibraryProposalWhere(actor.userId)
       )
     )
     .orderBy(desc(proposals.createdAt))
@@ -439,8 +442,11 @@ export async function readTrackHistory(
     truncated = true;
     decisionRows.length = cap;
   }
+  const readableDecisions = await leaveUnreadableRequestsUnnamed(decisionRows, {
+    userId: actor.userId,
+  });
   out.push(
-    ...decisionEvents(decisionRows, (p) => ({
+    ...decisionEvents(readableDecisions, (p) => ({
       refs: {
         proposalId: p.id,
         ...(p.sessionId ? { sessionId: p.sessionId } : {}),

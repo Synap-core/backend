@@ -116,9 +116,13 @@ import {
   buildRequestFromProposal,
   type Proposal,
 } from "@synap-core/types/proposals";
+import { DEV_DEPLOY_APPROVAL_TYPE } from "@synap-core/types/proposals/dev-deploy";
 import { normalizeObjectKind } from "@synap-core/types/vocabulary";
 import { scopedDb, type AccessContext } from "../../access/index.js";
+import { grantReadPredicate } from "../../access/grant-read.js";
 import type { Lens } from "../../access/context.js";
+import { playbookRunTexts } from "../runs/playbook-run-texts.js";
+import { listedError } from "../runs/run-content.js";
 import { sessionReadableWhere } from "../../access/session-visibility.js";
 import { userVisibleWhere } from "../../utils/user-visible-where.js";
 import {
@@ -127,6 +131,7 @@ import {
 } from "../agent-identity-service.js";
 import { activityActorOf } from "./activity-actors.js";
 import { answeredRowWhere, DECISION_STATUSES } from "./decision-events.js";
+import { ownLibraryProposalWhere } from "../../routers/proposals/scope-conditions.js";
 import { proposalPayloadTargetName } from "../../routers/proposals/display.js";
 import { nameRedactedProposals } from "../object-graph/graph-service.js";
 import { redactUnreadableSessionTargets } from "../proposals/session-content-redaction.js";
@@ -371,14 +376,23 @@ const proposalInTrack = (trackId: string) =>
  * pod-wide — a feed of everyone's acts must not read personal rows.
  */
 function proposalFloor(viewer: string, lens: Lens): SQL {
-  const floor = or(
-    and(
-      isNotNull(proposals.workspaceId),
-      userVisibleWhere(proposals.workspaceId, viewer)
+  const owned = and(
+    or(
+      and(
+        isNotNull(proposals.workspaceId),
+        userVisibleWhere(proposals.workspaceId, viewer)
+      ),
+      authoredByUser(viewer),
+      eq(proposals.subjectUserId, viewer)
     ),
-    authoredByUser(viewer),
-    eq(proposals.subjectUserId, viewer)
+    // A Library's, or a message waiting to go out: its person's alone.
+    ownLibraryProposalWhere(viewer)
   )!;
+  // The calling key's grant (`proposal` subject), narrow-only: a key bounded
+  // to a space reads that space's acts, never the person's others. No grant
+  // (a person, a full-access key) = the floor unchanged.
+  const granted = grantReadPredicate(proposals);
+  const floor = granted ? and(owned, granted)! : owned;
   if (lens === undefined) return floor;
   if (lens === null) return and(floor, isNull(proposals.workspaceId))!;
   const ids = Array.isArray(lens) ? lens : [lens];
@@ -407,8 +421,10 @@ async function readProposalActs<P extends Projection>(
   const at = drizzleSql`${proposals.createdAt}`;
   const where = and(
     proposalFloor(viewer, q.workspaceLens),
-    // The session source carries a session's lifecycle once.
-    drizzleSql`not (${proposals.targetType} = 'focus_session' and ${proposals.status} = 'auto_approved')`,
+    // The session source carries a session's lifecycle once. A deploy approval
+    // answered by a hands-off window (0595) targets the session too, but it is
+    // no lifecycle move: nobody clicked it, so the history must show it.
+    drizzleSql`not (${proposals.targetType} = 'focus_session' and ${proposals.status} = 'auto_approved' and ${proposals.proposalType} <> ${DEV_DEPLOY_APPROVAL_TYPE})`,
     q.projectId ? eq(proposals.projectId, q.projectId) : undefined,
     q.trackId ? proposalInTrack(q.trackId) : undefined,
     q.sessionId ? eq(proposals.sessionId, q.sessionId) : undefined,
@@ -601,7 +617,7 @@ async function readAutomationRuns<P extends Projection>(
     flowType: "automation" as const,
     flowId: r.flowId,
     flowName: r.flowName,
-    error: r.error ?? null,
+    error: listedError(r.error) ?? null,
   }));
   return out as Projected<P>;
 }
@@ -678,7 +694,7 @@ async function readPlaybookRuns<P extends Projection>(
       status: playbookRuns.status,
       flowId: playbookRuns.playbookId,
       flowName: playbooks.name,
-      error: playbookRuns.error,
+      error: playbookRunTexts(viewer).error,
       actorId: playbookRuns.createdBy,
       isAgent,
       // NULL unless the viewer may read the run's session (decision D1).
@@ -1107,8 +1123,12 @@ async function enrich(
         proposalId: c.id,
         session,
         outcome,
-        // A rule approved it: no decision row exists, Undo lives here.
-        undo: undo(c.status === "auto_approved"),
+        // A rule approved it: no decision row exists, Undo lives here. A deploy
+        // approval has no undo: what shipped is not the pod's to take back.
+        undo: undo(
+          c.status === "auto_approved" &&
+            c.proposalType !== DEV_DEPLOY_APPROVAL_TYPE
+        ),
       };
     }
 

@@ -66,6 +66,13 @@ const FIXTURES: Record<keyof typeof PROPOSE_REASON, AgentPolicyInput> = {
     action: "update",
     forcePropose: true,
   },
+  // The entity door's own reason for an AI's change of home space.
+  HOME_SPACE_CHANGE: {
+    subjectType: "entity",
+    action: "update",
+    forcePropose: true,
+    forcedForMemberReason: "HOME_SPACE_CHANGE",
+  },
   PROJECT_FILING: {
     subjectType: "project",
     action: "file_entities",
@@ -94,6 +101,20 @@ const FIXTURES: Record<keyof typeof PROPOSE_REASON, AgentPolicyInput> = {
     action: "update",
     forcePropose: true,
     forcedForMemberReason: "RELEASES_BLOCKER_NOT_ITS_OWN",
+  },
+  // An agent rewriting a whole document: the patch door's own reason.
+  WHOLE_REWRITE: {
+    subjectType: "document",
+    action: "update",
+    forcePropose: true,
+    forcedForMemberReason: "WHOLE_REWRITE",
+  },
+  // An agent changing a page's scripts or handlers: the patch door's own reason.
+  PAGE_CODE_CHANGE: {
+    subjectType: "document",
+    action: "update",
+    forcePropose: true,
+    forcedForMemberReason: "PAGE_CODE_CHANGE",
   },
   // An agent changing an approved skill or rule: the skill doors' own reason,
   // carried with their force.

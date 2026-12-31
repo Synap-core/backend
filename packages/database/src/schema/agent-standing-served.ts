@@ -7,13 +7,17 @@
 import { pgTable, primaryKey, text, timestamp } from "drizzle-orm/pg-core";
 
 /**
- * How the words went out: the start_session reply, the orient reply, or the
- * `synap_standing` tool. The SQL check (0564) holds the same three.
+ * How the words went out: the start_session reply, the orient reply, the
+ * `synap_standing` tool, or that tool as the bridge calls it beside each
+ * prompt (`prompt`) or a worker run calls it (`run`). The SQL check (0583)
+ * holds the same five.
  */
 export const AGENT_STANDING_CHANNELS = [
   "session-start",
   "orient",
   "on-request",
+  "prompt",
+  "run",
 ] as const;
 export type AgentStandingChannel = (typeof AGENT_STANDING_CHANNELS)[number];
 

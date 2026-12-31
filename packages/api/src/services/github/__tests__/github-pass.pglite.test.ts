@@ -1,5 +1,5 @@
 /**
- * THE GITHUB PASS (design 2763e190 G2b), driven through the real Hub door and
+ * THE CODE PASS (design 2763e190 G2b), driven through the real Hub door and
  * the real grant door on PGlite.
  *
  * Rules out:
@@ -18,7 +18,12 @@
  *     secret paths are used, and a replayed Idempotency-Key runs the fence
  *     again (a fenced run gets no token from a kept answer);
  *   - more than GITHUB_PASSES_PER_RUN_WINDOW passes per (session, epoch) in
- *     the window; a pass across two owners.
+ *     the window, whichever of its two doors asked; a pass across two owners;
+ *   - `github-pass`, the door's older name, answering an installed worker in
+ *     another shape, or standing open after the person withdrew their grant;
+ *   - a permission withdrawn on one version of the pod standing on the other
+ *     (an update tried or rolled back): each reads what the other wrote;
+ *   - a misnamed `repos` at code-pass read as "every granted repository".
  *
  * Real: the session_runners migrations (0342 → 0538), the claim, the Hub
  * route, the grant door, the events table. Stubbed: the database handle
@@ -112,7 +117,8 @@ import { registerFocusSessionsRoutes } from "../../../routers/hub-protocol/rest/
 import { preferencesRouter } from "../../../routers/preferences.js";
 import {
   GITHUB_PASSES_PER_RUN_WINDOW,
-  setAgentGithubPush,
+  readAgentCodePush,
+  setAgentCodePush,
 } from "../github-pass.js";
 import { guardHubWrites } from "../../../routers/hub-protocol/_middleware/guarded-write.js";
 
@@ -166,7 +172,7 @@ type CpCall = { url: string; headers: Record<string, string>; body: any };
 let cpCalls: CpCall[];
 let cpAnswer: { status: number; body: unknown };
 
-function door(agent: string = AGENT) {
+function door(agent: string = AGENT, name = "github-pass") {
   const a = new OpenAPIHono();
   a.use("*", async (c, next) => {
     c.set("userId" as never, OWNER as never);
@@ -183,7 +189,7 @@ function door(agent: string = AGENT) {
     headers: Record<string, string> = {}
   ) =>
     runWithCallingKey(KEY, async () => {
-      const res = await a.request(`/focus-sessions/${s}/github-pass`, {
+      const res = await a.request(`/focus-sessions/${s}/${name}`, {
         method: "POST",
         headers: { "content-type": "application/json", ...headers },
         body: JSON.stringify(body),
@@ -197,18 +203,21 @@ function door(agent: string = AGENT) {
     });
 }
 
-const grant = (repositories: string[] | null) =>
-  setAgentGithubPush({ userId: OWNER, repositories });
+const on = (...repos: string[]) =>
+  repos.map((repo) => ({ host: "github.com" as const, repo }));
+const grant = (repos: string[] | null) =>
+  setAgentCodePush({ userId: OWNER, repos: repos && on(...repos) });
 
 const passEvents = () =>
   q<{ data: unknown; session_id: string; subject_type: string }>(
-    `select data, session_id, subject_type from events where type = 'github.pass_minted'`
+    `select data, session_id, subject_type from events where type = 'code.pass_minted'`
   );
 
 beforeAll(async () => {
   client = new PGlite();
   for (const t of allSchemaTables()) {
     if (t === (schema.sessionRunners as unknown)) continue;
+    if (t === (schema.writeReceipts as unknown)) continue;
     await client.exec(pgliteTableDdl(t));
   }
   for (const f of [
@@ -223,6 +232,10 @@ beforeAll(async () => {
     "0557_session_runners_reason_code.sql",
     // The open-block index the pass and grant doors upsert on.
     "0572_session_blocks.sql",
+    // The write wrapper's store, with its unique indexes: without them its
+    // claim fails, every write runs unguarded, and no replay can be seen.
+    "0531_write_receipts.sql",
+    "0543_write_receipts_operations.sql",
   ])
     await client.exec(migration(f));
   await client.exec(
@@ -269,7 +282,7 @@ beforeEach(async () => {
     })
   );
   await grant(["Synap-core/backend", "Synap-core/synap-cli"]);
-  await q(`delete from events where type = 'github.pass_minted'`);
+  await q(`delete from events where type = 'code.pass_minted'`);
 });
 
 describe("the live claimed run gets its pass", () => {
@@ -313,11 +326,12 @@ describe("the live claimed run gets its pass", () => {
       agentUserId: AGENT,
       process: p,
       epoch,
-      repositories: ["Synap-core/backend"],
+      host: "github.com",
+      repos: ["Synap-core/backend"],
     });
     expect(JSON.stringify(ev)).not.toContain(TOKEN);
     const owed = await q(
-      `select payload from event_outbox where type = 'github.pass_minted'`
+      `select payload from event_outbox where type = 'code.pass_minted'`
     );
     expect(owed.length).toBeGreaterThan(0);
     expect(JSON.stringify(owed)).not.toContain(TOKEN);
@@ -332,6 +346,131 @@ describe("the live claimed run gets its pass", () => {
       "Synap-core/backend",
       "Synap-core/synap-cli",
     ]);
+  });
+});
+
+describe("code-pass: the same door, naming its code host", () => {
+  it("answers host, username, secret, expiry and repos; the body's `repos` narrow it", async () => {
+    const s = await session();
+    const p = proc();
+    const epoch = await claim(s, p);
+    const r = await door(AGENT, "code-pass")(s, {
+      process: p,
+      epoch,
+      repos: ["synap-core/BACKEND", "Synap-core/app-bases"],
+    });
+    expect(r.status).toBe(200);
+    expect(r.cacheControl).toBe("no-store");
+    expect(r.body).toEqual({
+      host: "github.com",
+      username: "x-access-token",
+      secret: TOKEN,
+      expiresAt: "2026-12-17T00:00:00.000Z",
+      repos: ["Synap-core/backend"],
+    });
+    expect(cpCalls[0]!.body.repositories).toEqual(["Synap-core/backend"]);
+    const ev = await passEvents();
+    expect(ev).toHaveLength(1);
+    expect(JSON.stringify(ev)).not.toContain(TOKEN);
+  });
+
+  it("the run check, the limit and the grant are shared by both names", async () => {
+    const s = await session();
+    const p = proc();
+    const epoch = await claim(s, p);
+    const code = door(AGENT, "code-pass");
+    const stale = await code(s, { process: p, epoch: epoch + 1 });
+    expect(stale.status).toBe(409);
+    expect(stale.body.code).toBe("RUN_SUPERSEDED");
+    for (let i = 0; i < GITHUB_PASSES_PER_RUN_WINDOW; i++) {
+      const name = i % 2 ? "code-pass" : "github-pass";
+      const ok = await door(AGENT, name)(s, { process: p, epoch });
+      expect(ok.status).toBe(200);
+    }
+    expect((await code(s, { process: p, epoch })).status).toBe(429);
+    expect((await door()(s, { process: p, epoch })).status).toBe(429);
+    await grant(null);
+    for (const name of ["code-pass", "github-pass"]) {
+      const r = await door(AGENT, name)(s, { process: p, epoch });
+      expect(r.status, name).toBe(403);
+      expect(r.body.code, name).toBe("GITHUB_PUSH_NOT_GRANTED");
+    }
+  });
+
+  it("the same Idempotency-Key is never answered from a kept token", async () => {
+    const s = await session();
+    const p = proc();
+    const epoch = await claim(s, p);
+    const key = { "idempotency-key": "same-key-code" };
+    const code = door(AGENT, "code-pass");
+    expect((await code(s, { process: p, epoch }, key)).status).toBe(200);
+    const again = await code(s, { process: p, epoch }, key);
+    expect(again.replay).toBeNull();
+    expect(cpCalls).toHaveLength(2);
+  });
+
+  it("the column a rolled-back pod reads follows the grant, withdrawn included", async () => {
+    const old = async () => {
+      const [row] = await q<{ agent_github_push: any }>(
+        `select agent_github_push from user_preferences where user_id = $1`,
+        [OWNER]
+      );
+      return row!.agent_github_push;
+    };
+    expect((await old()).repositories).toEqual([
+      "Synap-core/backend",
+      "Synap-core/synap-cli",
+    ]);
+    await grant(null);
+    expect(await old()).toBeNull();
+  });
+
+  it("what the version before wrote alone is the person's word: granted, changed, withdrawn", async () => {
+    const readBack = async () =>
+      (await readAgentCodePush(OWNER))?.repos.map((r) => r.repo) ?? null;
+    const oldVersionWrites = (value: unknown) =>
+      q(
+        `update user_preferences set agent_github_push = $2::jsonb where user_id = $1`,
+        [OWNER, value && JSON.stringify(value)]
+      );
+    // Both columns hold beforeEach's two repositories.
+    await oldVersionWrites({
+      repositories: ["Synap-core/synap-cli"],
+      grantedAt: "2026-12-29T00:00:00.000Z",
+    });
+    expect(await readBack()).toEqual(["Synap-core/synap-cli"]);
+    await oldVersionWrites(null);
+    expect(await readBack()).toBeNull();
+    const s = await session();
+    const p = proc();
+    const epoch = await claim(s, p);
+    const refused = await door(AGENT, "code-pass")(s, { process: p, epoch });
+    expect(refused.body.code).toBe("GITHUB_PUSH_NOT_GRANTED");
+    // A grant from before 0591: the new column was never written.
+    await q(
+      `update user_preferences set agent_code_push = null where user_id = $1`,
+      [OWNER]
+    );
+    await oldVersionWrites({
+      repositories: ["Synap-core/backend"],
+      grantedAt: "2026-12-20T14:00:00.000Z",
+    });
+    expect((await readAgentCodePush(OWNER))?.repos).toEqual(
+      on("Synap-core/backend")
+    );
+  });
+
+  it("a misnamed repositories key is refused, never a pass for every repository", async () => {
+    const s = await session();
+    const p = proc();
+    const epoch = await claim(s, p);
+    const r = await door(AGENT, "code-pass")(s, {
+      process: p,
+      epoch,
+      repositories: ["Synap-core/backend"],
+    });
+    expect(r.status).toBe(400);
+    expect(cpCalls).toHaveLength(0);
   });
 });
 
@@ -377,7 +516,7 @@ describe("how many passes, and for which owner", () => {
 
     await q(
       `update events set timestamp = now() - interval '51 minutes'
-        where id = (select id from events where type = 'github.pass_minted' and session_id = $1 limit 1)`,
+        where id = (select id from events where type = 'code.pass_minted' and session_id = $1 limit 1)`,
       [s]
     );
     expect((await door()(s, { process: p, epoch })).status).toBe(200);
@@ -521,16 +660,16 @@ describe("the person's grant", () => {
       db: holder.db,
     } as never);
     await expect(
-      agentCaller.setAgentGithubPush({ repositories: ["Synap-core/backend"] })
+      agentCaller.setAgentCodePush({ repos: on("Synap-core/backend") })
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
     await agentCaller
-      .update({ agentGithubPush: { repositories: ["a/b"] } } as never)
+      .update({ agentCodePush: { repos: on("a/b") } } as never)
       .catch(() => undefined);
-    const [row] = await q<{ agent_github_push: unknown }>(
-      `select agent_github_push from user_preferences where user_id = $1`,
+    const [row] = await q<{ agent_code_push: unknown }>(
+      `select agent_code_push from user_preferences where user_id = $1`,
       [OWNER]
     );
-    expect(row?.agent_github_push ?? null).toBeNull();
+    expect(row?.agent_code_push ?? null).toBeNull();
   });
 
   it("the signed-in person grants it; a repository that is not owner/name is refused", async () => {
@@ -541,16 +680,19 @@ describe("the person's grant", () => {
       session: { id: "s" },
       db: holder.db,
     } as never);
-    const { grant: g } = await person.setAgentGithubPush({
-      repositories: ["Synap-core/backend", "synap-core/BACKEND"],
+    const { grant: g } = await person.setAgentCodePush({
+      repos: on("Synap-core/backend", "synap-core/BACKEND"),
     });
-    expect(g?.repositories).toEqual(["Synap-core/backend"]);
+    expect(g?.repos).toEqual(on("Synap-core/backend"));
     await expect(
-      person.setAgentGithubPush({ repositories: ["Synap-core/backend/x"] })
+      person.setAgentCodePush({ repos: on("Synap-core/backend/x") })
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
-    expect(
-      (await person.setAgentGithubPush({ repositories: null })).grant
-    ).toBeNull();
+    await expect(
+      person.setAgentCodePush({
+        repos: [{ host: "gitlab.com", repo: "a/b" }] as never,
+      })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect((await person.setAgentCodePush({ repos: null })).grant).toBeNull();
   });
 });
 

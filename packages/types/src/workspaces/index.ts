@@ -19,9 +19,17 @@ export type {
   WorkspaceSidebarItem,
   WorkspaceSidebarSection,
   WorkspaceLayoutConfig,
+  WorkspaceKindPage,
   WorkspaceStartPage,
   McpServerConfig,
 } from "./settings.js";
+// The document types a Home may open on (an HTML page or a markdown document)
+export {
+  HOME_DOCUMENT_TYPES,
+  isHomeDocumentType,
+  homeDocumentTypeProblem,
+  type HomeDocumentType,
+} from "./home-document.js";
 // Workspace definition (used by createFromDefinition — apps, presets, packages)
 export type { WorkspaceDefinitionInput } from "./definition.js";
 

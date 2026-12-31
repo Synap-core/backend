@@ -36,6 +36,7 @@
  * Words come from the vocabulary door; nothing here names a kind by hand.
  */
 
+import type { InvitationAnswer } from "../../../_lib/receipt/decision-receipt";
 import { proposalSubjectKind } from "@synap-core/types/proposals/readings";
 import {
   lensRowOfNeedsYou,
@@ -44,6 +45,8 @@ import {
   type LensRow,
 } from "@synap-core/types/lens";
 import { needsYouRows } from "@synap-core/types/needs-you";
+import type { Locale } from "@synap-core/types/i18n";
+import { nameWithKind } from "@synap-core/types/vocabulary";
 import { askTextRestates, type Ask } from "@synap-core/types/ask";
 import {
   REVIEW_PACKAGE_ORDER,
@@ -82,6 +85,7 @@ import {
 } from "../../../_lib/object/views/proposed-sweep";
 import type { UndecidableRequest } from "../../../_lib/request/cannot-decide";
 import { readableError } from "../../../../lib/format";
+import { releaseFactsOf, type ReleaseFacts } from "./review-release";
 import type { DoorContext } from "../../../_lib/needs-you/door-route";
 
 export { isRemoval };
@@ -193,6 +197,8 @@ export interface ProposalFacts {
   viewerCanReviewReason?: string | null;
   workspaceId?: string | null;
   sessionId?: string | null;
+  /** The project the request itself is filed in (`proposals.project_id`). */
+  projectId?: string | null;
   appName?: string | null;
   agentName?: string | null;
   authorName?: string | null;
@@ -204,6 +210,8 @@ export interface ProposalFacts {
   subjectUserId?: string | null;
   workspaceName?: string | null;
   data?: unknown;
+  /** What it is the twin of, as the pod answers this reader. */
+  placeDoubles?: readonly unknown[] | null;
   /** The request payload (`request.data`), where an entity proposal names its kind. */
   requestData?: unknown;
   /** Its fate on silence, as the pod stamps it: when it ends unanswered. */
@@ -274,6 +282,23 @@ export interface ReviewRow {
   sessionId: string | null;
   /** That session's name. */
   sessionTitle: string | null;
+  /**
+   * The project the row's work belongs to: the session's project, a project
+   * source the pod named, or the project the request itself is filed in.
+   * Null when it has none (or the pod did not say): "No project".
+   */
+  projectId: string | null;
+  /**
+   * That project's name as the POD named it on the signal (a source it only
+   * sets for a project the viewer can read), else null: the page names it
+   * from the viewer's own projects read, or not at all.
+   */
+  projectName: string | null;
+  /**
+   * A Releases row's facts (`review-release.ts`): step, repo, branch or
+   * target, commit and its link, the gate result. Absent on any other row.
+   */
+  release?: ReleaseFacts | null;
   /** The ONE agent that asked (the pod's `by`), when there is one. */
   agent: { id: string; label: string } | null;
   /** Object kind for the noun chip + icon (`agent`, `issuer`, `track`…). */
@@ -283,6 +308,8 @@ export interface ReviewRow {
   who: string | null;
   /** Where — a space, project or session name, or an access request's origin. */
   where: string | null;
+  /** What `where` names, as a kind token (`workspace`, `project`, `track`…). */
+  whereKind: string | null;
   /** A short state chip ("Needs your answer"), when the ask has one. */
   reason: string | null;
   /** How many identical things the row stands for (a cluster's N). */
@@ -342,10 +369,11 @@ export interface ReviewRow {
    */
   mark: SweepMark | null;
   /**
-   * An access request (P3) that may be allowed from the row: exactly what it
-   * asks; a computer's limit that must rise sends the person to its page.
+   * An access request (P3) that may be allowed from the row: the permissions
+   * its title names, which its Allow sends. Null: no Allow on the row. A
+   * computer's limit that must rise sends the person to its page.
    */
-  inlineAllow: boolean;
+  inlineAllow: readonly string[] | null;
   /**
    * Every member proposal, when the row may join a batch (the sweep rule
    * takes every member); else null.
@@ -435,6 +463,38 @@ function wholeCluster(s: ReviewSignal): string[] | null {
   return ids.length > 0 && ids.length === Math.max(1, s.count) ? ids : null;
 }
 
+/**
+ * The project the requests of a row are filed in themselves, when their
+ * session has none: every member must say the same one, else the row belongs
+ * to no single project and stays under "No project".
+ */
+function ownProjectOf(
+  s: ReviewSignal,
+  facts: ReadonlyMap<string, ProposalFacts>
+): string | null {
+  const members = wholeCluster(s);
+  if (!members) return null;
+  const own = new Set(members.map((id) => facts.get(id)?.projectId ?? null));
+  return own.size === 1 ? ([...own][0] ?? null) : null;
+}
+
+/**
+ * The requests these signals show that the newest-first list read did not
+ * carry (it stops at its page). Without their facts a row on screen has no
+ * verdict, so "Approve all" would leave it out without a word: the page reads
+ * them by id. Sorted, so the same set is the same read; at most `max`.
+ */
+export function unreadProposalIds(
+  signals: readonly ReviewSignal[],
+  read: ReadonlySet<string>,
+  max: number
+): string[] {
+  const missing = new Set<string>();
+  for (const s of signals)
+    for (const id of wholeCluster(s) ?? []) if (!read.has(id)) missing.add(id);
+  return [...missing].sort().slice(0, max);
+}
+
 /** A row's kind-specific half; `title` only when it is not the signal's. */
 type RowShape = Omit<
   ReviewRow,
@@ -444,6 +504,8 @@ type RowShape = Omit<
   | "package"
   | "sessionId"
   | "sessionTitle"
+  | "projectId"
+  | "projectName"
   | "agent"
   | "title"
   | "occurredAt"
@@ -519,6 +581,7 @@ function proposalRow(
       sample?.agentName ||
       null,
     where: sample?.workspaceName || s.source?.label || null,
+    whereKind: sample?.workspaceName ? "workspace" : (s.source?.kind ?? null),
     reason: null,
     expiresAt: null,
     // The pod's ONE end time (the fate's `endsAt`): the first member to end.
@@ -528,6 +591,7 @@ function proposalRow(
       )
     ),
     detail: sampleId ? { kind: "proposal", proposalId: sampleId } : null,
+    release: sample ? releaseFactsOf(sample) : null,
     // One request (never a cluster: its members may be about other objects).
     objectHref:
       sample && members?.length === 1 && members[0] === sampleId
@@ -544,7 +608,7 @@ function proposalRow(
       changes && hold === "undecidable" ? (memberFacts[heldAt] ?? null) : null,
     mark: changes ? mark : null,
     batchIds: pickable ? members : null,
-    inlineAllow: false,
+    inlineAllow: null,
     ids: [s.id, ...(s.proposalIds ?? (sampleId ? [sampleId] : []))],
   };
 }
@@ -552,13 +616,14 @@ function proposalRow(
 function accessRow(s: ReviewSignal): RowShape {
   const target = s.target;
   // A request to widen an existing key (P3): its own page decides it, and
-  // the row may allow exactly what it asks (never batched).
+  // the row may allow it when its title names all it asks (never batched).
   const widen = target?.kind === "access-request";
   return {
     nounKind: s.access?.subject ?? "application",
     // The asker is named in the title; the row says where it asks from.
     who: null,
     where: s.access?.from ?? null,
+    whereKind: null,
     reason: null,
     expiresAt: null,
     endsAt: null,
@@ -574,7 +639,7 @@ function accessRow(s: ReviewSignal): RowShape {
     sweep: false,
     hold: null,
     mark: null,
-    inlineAllow: widen,
+    inlineAllow: widen ? (s.access?.asks ?? null) : null,
     batchIds: null,
     ids: [s.id, ...(target ? [target.id] : [])],
   };
@@ -602,6 +667,7 @@ function askRow(s: ReviewSignal, lens: LensRow): RowShape {
     who: asker ? (asker.kind === "agent" ? asker.name : asker.label) : null,
     // A session named after the question ("Decide: X") says it twice.
     where: where && !askTextRestates(where, lens.title) ? where : null,
+    whereKind: s.source?.label ? s.source.kind : "session",
     reason: lens.reason,
     expiresAt: null,
     endsAt: null,
@@ -614,7 +680,7 @@ function askRow(s: ReviewSignal, lens: LensRow): RowShape {
     sweep: false,
     hold: null,
     mark: null,
-    inlineAllow: false,
+    inlineAllow: null,
     batchIds: null,
     // About no object: the page of the pod it names (`Signal.link`).
     objectHref: s.link ?? null,
@@ -666,12 +732,15 @@ export function reviewRows(
     const expiresAt =
       proposalExpiresAt(occurredAt, s.lifetimeHours) ?? shape.expiresAt;
     const expired = proposalLapsed(expiresAt, now);
+    const projectSource = s.source?.kind === "project" ? s.source : null;
+    const projectId =
+      s.sessionProjectId || projectSource?.id || ownProjectOf(s, facts);
     return {
       ...shape,
       ...(expired
         ? {
             inlineApprove: false,
-            inlineAllow: false,
+            inlineAllow: null,
             sweep: false,
             batchIds: null,
           }
@@ -682,6 +751,11 @@ export function reviewRows(
       package: packageOf(s, facts),
       sessionId,
       sessionTitle,
+      projectId,
+      projectName:
+        projectId && projectSource?.id === projectId
+          ? projectSource.label.trim() || null
+          : null,
       agent: s.by?.id && s.by.label ? { id: s.by.id, label: s.by.label } : null,
       title: shape.title ?? s.title,
       occurredAt,
@@ -703,6 +777,27 @@ export function reviewRows(
       },
     };
   });
+}
+
+/** The places and goals a name alone does not tell apart. */
+const NAMED_WITH_ITS_KIND: ReadonlySet<string> = new Set([
+  "workspace",
+  "project",
+  "track",
+]);
+
+/**
+ * A row's `where`, saying what the name is: "Space: Garden",
+ * "Project: Gardening". A session or an app needs no word: its row says it.
+ */
+export function whereOf(
+  row: Pick<ReviewRow, "where" | "whereKind">,
+  locale?: Locale
+): string | null {
+  if (!row.where) return null;
+  return row.whereKind && NAMED_WITH_ITS_KIND.has(row.whereKind)
+    ? nameWithKind(row.whereKind, row.where, locale)
+    : row.where;
 }
 
 /** The signals the shared needs-you fold puts in Review later. */
@@ -824,6 +919,63 @@ export function agentGroups(rows: readonly ReviewRow[]): RowGroup[] {
   return groupBy(rows, (r) =>
     r.agent ? { id: r.agent.id, title: r.agent.label } : null
   );
+}
+
+/** A block of rows under one project (or none). */
+export interface ProjectGroup extends RowGroup {
+  /**
+   * The name is one this viewer may read: a section with an id and no
+   * readable name is drawn as "Another project", with no name and no door.
+   */
+  named: boolean;
+}
+
+/**
+ * Rows by PROJECT ("Group by Project"): one block per project, in the
+ * server's newest-first order, the rows with no project LAST. `names` is the
+ * viewer's own projects read (`projects.list`, their visibility): a project
+ * the viewer cannot read is never named here, whatever a row carries; a
+ * name the pod itself put on the signal (a source it only sets for a project
+ * the viewer can read) is used when the read lacks it. `null` = the read has
+ * not answered (loading or failed): no project is named from it.
+ */
+export function projectGroups(
+  rows: readonly ReviewRow[],
+  names: ReadonlyMap<string, string> | null
+): ProjectGroup[] {
+  return groupBy(rows, (r) =>
+    r.projectId
+      ? {
+          id: r.projectId,
+          title: names?.get(r.projectId)?.trim() || r.projectName || null,
+        }
+      : null
+  ).map((g) => ({ ...g, named: g.id === null || g.title !== null }));
+}
+
+/**
+ * What a page-level or per-project "Approve all" takes: every row the sweep
+ * rule takes (`sweep` + `batchIds`), with NO cap of its own: the sweep sends
+ * them in calls of `PROPOSAL_BATCH_MAX` (`runSweep`), each id bound to its
+ * revision. `left` is how many rows it does not take.
+ */
+export function sweepAllOf(rows: readonly ReviewRow[]): {
+  rows: ReviewRow[];
+  proposalIds: string[];
+  left: number;
+} {
+  const picked = rows.filter((r) => r.sweep && r.batchIds);
+  return {
+    rows: picked,
+    proposalIds: picked.flatMap((r) => r.batchIds ?? []),
+    left: rows.length - picked.length,
+  };
+}
+
+/** The rows "Approve all" takes first, each half in the server's order. */
+export function approvableFirst(rows: readonly ReviewRow[]): ReviewRow[] {
+  const takes = (r: ReviewRow) => r.sweep && r.batchIds !== null;
+  return [...rows.filter(takes), ...rows.filter((r) => !takes(r))];
 }
 
 /**
@@ -970,7 +1122,15 @@ export interface BatchItemResult {
   proposalId: string;
   success: boolean;
   error?: string;
+  /** Nothing was applied: the request was no longer needed. */
+  effect?: { applied: string };
+  /** A share's new invitation: did its email go (`unmailedIn`). */
+  invitation?: InvitationAnswer;
 }
+
+/** The request ended with nothing applied: it was no longer needed. */
+export const endedNotNeeded = (r: BatchItemResult): boolean =>
+  r.success && r.effect?.applied === "none";
 
 /**
  * A batch reject's count, per ROW like `summarizeBatch`: a row is rejected
@@ -991,27 +1151,36 @@ export function rejectedRows(
  * A batch approve's outcome, per ROW: a row is approved when every member
  * landed; a failed member names its row's title and the pod's own reason. A
  * member the answer does not mention did not land: it is never counted as
- * approved.
+ * approved. A row whose every member ended as no longer needed is counted
+ * apart: nothing was approved and nothing failed.
  */
 export function summarizeBatch(
   rows: ReadonlyArray<Pick<ReviewRow, "title" | "batchIds">>,
   results: readonly BatchItemResult[]
-): { approved: number; failures: Array<{ title: string; error: string }> } {
+): {
+  approved: number;
+  notNeeded: number;
+  failures: Array<{ title: string; error: string }>;
+} {
   const byId = new Map(results.map((r) => [r.proposalId, r]));
   let approved = 0;
+  let notNeeded = 0;
   const failures: Array<{ title: string; error: string }> = [];
   for (const row of rows) {
-    const failed = (row.batchIds ?? [])
-      .map((id) => byId.get(id) ?? { proposalId: id, success: false })
-      .find((r) => !r.success);
+    const members: BatchItemResult[] = (row.batchIds ?? []).map(
+      (id) => byId.get(id) ?? { proposalId: id, success: false }
+    );
+    const failed = members.find((r) => !r.success);
     if (failed) {
       failures.push({
         title: row.title,
         error: readableError(failed.error) ?? "It could not be approved.",
       });
+    } else if (members.length > 0 && members.every(endedNotNeeded)) {
+      notNeeded += 1;
     } else approved += 1;
   }
-  return { approved, failures };
+  return { approved, notNeeded, failures };
 }
 
 /**

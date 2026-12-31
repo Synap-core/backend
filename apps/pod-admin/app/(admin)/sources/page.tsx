@@ -24,6 +24,7 @@ import { SectionCard } from "../components/section-card";
 import { useConsoleRole } from "../components/side-nav-role";
 import { REACH_CATALOGS } from "./_lib/reach-copy";
 import { SourcesList } from "./_lib/sources-list";
+import { TeamToolsSection } from "./_lib/team-tools-section";
 
 export default function SourcesPage() {
   // "Where the pod may call" reads admin doors (`govConfig.*`): a member's
@@ -34,7 +35,14 @@ export default function SourcesPage() {
   return (
     <Suspense fallback={<PageFallback />}>
       <SourcesList
-        footer={isAdmin ? <WhereThePodMayCallSection /> : undefined}
+        footer={
+          isAdmin ? (
+            <div className="flex flex-col gap-8">
+              <TeamToolsSection />
+              <WhereThePodMayCallSection />
+            </div>
+          ) : undefined
+        }
       />
     </Suspense>
   );
@@ -71,7 +79,7 @@ function WhereThePodMayCallSection() {
       actions={
         <Link
           href="/security?section=network"
-          className="inline-flex items-center gap-0.5 text-[12px] font-medium text-primary underline-offset-2 hover:underline"
+          className="inline-flex items-center gap-0.5 type-meta font-medium text-primary underline-offset-2 hover:underline"
         >
           {t("hosts.manage")}
           <ArrowUpRight className="h-3 w-3" aria-hidden />
@@ -112,7 +120,7 @@ function WhereThePodMayCallSection() {
         )}
       </div>
       {bySkill.data?.truncated && (
-        <p className="mt-3 text-[12px] text-foreground/65">
+        <p className="mt-3 type-meta text-foreground/65">
           {t("hosts.skillsTruncated", { n: skills.length })}
         </p>
       )}
@@ -140,20 +148,18 @@ function HostLine({
         {href ? (
           <Link
             href={href}
-            className="text-[12.5px] font-medium text-foreground underline-offset-2 hover:underline"
+            className="type-meta font-medium text-foreground underline-offset-2 hover:underline"
           >
             {label}
           </Link>
         ) : (
-          <span className="text-[12.5px] font-medium text-foreground">
-            {label}
-          </span>
+          <span className="type-meta font-medium text-foreground">{label}</span>
         )}
         <span className="flex flex-wrap gap-1">
           {hosts.map((host) => (
             <code
               key={host}
-              className="rounded bg-foreground/[0.06] px-1.5 py-0.5 font-mono text-[11px] text-foreground/85"
+              className="rounded bg-foreground/[0.06] px-1.5 py-0.5 font-mono type-label text-foreground/85"
             >
               {host}
             </code>

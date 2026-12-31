@@ -289,7 +289,12 @@ describe("who uses a personality", () => {
     await as(P).addToAgent({ agentUserId: AGENT, slug: "researcher" });
     const used = await as(P).usedBy({ slug: "reviewer" });
     expect(used.agents).toEqual([
-      { agentUserId: AGENT, name: "Claude Code", isDefault: true },
+      {
+        agentUserId: AGENT,
+        name: "Claude Code",
+        isDefault: true,
+        delivery: "connects",
+      },
     ]);
     // P reads its playbook (runner and the review step), not Q's.
     expect(used.playbookSteps).toEqual([
@@ -308,7 +313,12 @@ describe("who uses a personality", () => {
     ]);
     // Held, not its default.
     expect((await as(P).usedBy({ slug: "researcher" })).agents).toEqual([
-      { agentUserId: AGENT, name: "Claude Code", isDefault: false },
+      {
+        agentUserId: AGENT,
+        name: "Claude Code",
+        isDefault: false,
+        delivery: "connects",
+      },
     ]);
     // Q sees neither P's agent nor P's playbook, only their own.
     const theirs = await as(Q).usedBy({ slug: "reviewer" });
@@ -335,7 +345,13 @@ describe("who uses a personality", () => {
       [QAI, Q]
     );
     expect((await as(Q).usedBy({ slug: "reviewer" })).agents).toEqual([
-      { agentUserId: QAI, name: "Q AI", synapAi: true, isDefault: true },
+      {
+        agentUserId: QAI,
+        name: "Q AI",
+        synapAi: true,
+        isDefault: true,
+        delivery: "turn",
+      },
     ]);
     await q(`DELETE FROM users WHERE id = $1`, [QAI]);
   });

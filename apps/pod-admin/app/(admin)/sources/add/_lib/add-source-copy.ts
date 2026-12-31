@@ -13,6 +13,22 @@ export const en = {
   cancel: "Cancel",
   back: "Back",
 
+  // Implement with AI: the first way in, and the session it starts.
+  "ai.title": "Implement with AI",
+  "ai.line":
+    "Describe what you want to bring in. The pod’s AI builds the source and asks you when it needs something.",
+  "ai.field": "What to bring in",
+  "ai.placeholder": "A tool, a site, an API, a feed…",
+  "ai.start": "Start with AI",
+  "ai.failed": "Couldn’t start the session.",
+  "ai.output": "Source connected",
+  "ai.notStarted": "The AI did not start.",
+  "ai.retry": "Retry",
+  "ai.open": "Open the session",
+  "ai.sessionTitle": "Bring in: {words}",
+  "ai.sessionGoal":
+    "Bring {words} into the pod as a source: find or build the connection, ask me for what only I can give, and show me what will come in.",
+
   // The grid.
   "grid.title": "What do you want to bring in?",
   "grid.sub": "Pick a tool, or something your pod follows or receives from.",
@@ -22,6 +38,21 @@ export const en = {
   "grid.emptyKind": "No tool brings {kind} yet.",
   "tile.addAnother": "Add another account",
   "tile.open": "Open",
+  "follow.title": "Follow events",
+  "follow.why":
+    "{service} sends its events straight to your pod; each becomes a fact in a space.",
+  "follow.action": "Follow events",
+  "follow.member": "A pod admin sets up event following for {service}.",
+  "follow.page": "Follow {service} events",
+  "follow.nameDefault": "{service} events",
+  "follow.create": "Create the address",
+  "minted.github.steps": "In {service}, in the repository or organisation:",
+  "minted.github.step1": "Open Settings, then Webhooks, then Add webhook.",
+  "minted.github.step2": "Payload URL: paste the address above.",
+  "minted.github.step3": "Content type: application/json.",
+  "minted.github.step4": "Secret: paste the secret above.",
+  "minted.github.step5":
+    "Events: choose the ones to send (or everything), then Add webhook.",
   "address.adminOnly": "A pod admin adds addresses.",
   "grid.tools": "From a tool",
   "grid.address": "From an address",
@@ -89,6 +120,20 @@ export const en = {
     "Adding {service} was declined, so there is nothing to connect.",
   "connect.declinedNext": "Ask Synap AI for another way, or ask a pod admin.",
   "connect.seeRequest": "See the request",
+  "connect.codeHost.failed": "{service} wasn’t connected.",
+  "connect.codeHost.refused.notYours":
+    "That installation isn’t one {service} lists as yours to grant. Nothing was connected.",
+  "connect.codeHost.refused.noInstall":
+    "{service} lists no installation of Synap's GitHub App on your account or an organization you administer. Install it, then connect again.",
+  "connect.codeHost.refused.expired":
+    "That confirmation expired or was already used. Connect {service} again.",
+  "connect.codeHost.refused.unreachable":
+    "{service} didn’t answer. Try again in a moment.",
+  "connect.codeHost.refused.notConfigured":
+    "Connecting {service} isn’t set up on this pod yet. A pod admin sets it up.",
+  "connect.codeHost.refused.declined":
+    "{service} refused the sign-in. Nothing was connected.",
+  "connect.codeHost.refused.other": "Try connecting {service} again.",
 
   // Step 3, a webhook.
   "webhook.title": "Any service that sends webhooks",
@@ -121,8 +166,78 @@ export const en = {
 
   // The landing.
   "done.title": "{service} is connected",
+  "done.titleAnother": "Another {service} account is connected",
   "done.line": "What comes in from now on:",
   "done.button": "Done",
+
+  // The success step.
+  "success.checking": "Checking {service}…",
+  "success.slow": "This is taking longer than usual. It updates by itself.",
+  "success.announce": "{service} is connected",
+  "success.accounts": "{n} accounts connected",
+  "success.accountFailed": "The account’s name couldn’t be read.",
+  "success.key.nothingToWait": "Nothing to wait for: it answers when asked.",
+  "success.key.saved": "{name}’s key is saved",
+  "success.key.checking": "Checking the key…",
+  "success.key.connected": "{name} is connected",
+  "success.key.notConnected": "{name} isn’t connected",
+  "success.key.failed.refused": "{name} refused this key ({status}).",
+  "success.key.failed.rejected": "{name} didn’t accept the check ({status}).",
+  "success.key.failed.serviceError":
+    "{name} had a problem answering ({status}). The key may be fine: check again in a moment.",
+  "success.key.failed.unreachable":
+    "{name} couldn’t be reached. Check again in a moment.",
+  "success.key.failed.timeout":
+    "{name} didn’t answer in time. Check again in a moment.",
+  "success.key.tryAnother": "Try another key",
+  "success.key.checkAgain": "Check again",
+  "success.key.unchecked": "The key couldn’t be checked.",
+  "success.githubFailed": "Its repositories couldn’t be read.",
+  "success.github.repos.one": "1 repository",
+  "success.github.repos.many": "{n} repositories",
+  "success.github.repos.plus": "{n}+ repositories",
+  "success.github.repos.unreadable": "Its repositories couldn’t be read",
+  "success.can": "Now Synap can",
+  "success.asksFirst": "Asks you first",
+  "success.offers.title": "Also ready to switch on",
+  "success.offers.runsByItself": "Runs by itself",
+  "success.offers.changeMode": "{mode}, {name}: change",
+  "success.offers.hint":
+    "Anything that changes something asks you first. You can change it per item.",
+  "success.offers.fromCatalog": "From the catalog",
+  "success.offers.checking": "Checking what it can switch on…",
+  "success.offers.outcome.applied": "{n} switched on",
+  "success.offers.outcome.proposed": "{n} waiting for your yes",
+  "success.offers.outcome.failed": "{n} didn’t switch on",
+  "success.offers.someFailed.one": "{n} didn’t switch on: retry it above.",
+  "success.offers.someFailed.many": "{n} didn’t switch on: retry them above.",
+  "success.offers.turnOn": "Turn on {n}",
+  "success.offers.applied": "Switched on",
+  "success.offers.proposed": "Waiting for your yes",
+  "success.offers.failed": "It didn’t switch on.",
+  "success.offers.modeNotSet":
+    "Whether it asks you first couldn’t be set for this one.",
+  "success.offers.readFailed":
+    "What else could be switched on couldn’t be read.",
+  "success.offers.inPodFailed":
+    "Your own setups that could be switched on couldn’t be read.",
+  "success.offers.catalogFailed": "The catalog’s setups couldn’t be read.",
+  "success.offers.applyFailed": "Switching on didn’t go through.",
+  "success.offers.notNow": "Not now",
+  "success.offers.declineFailed": "“Not now” wasn’t saved.",
+  "success.verbsFailed": "What it can do couldn’t be read.",
+  "success.skip": "Skip for now",
+  "success.another": "Add another source",
+  "success.needsYes": "{service} is connected, one thing needs your yes",
+  "success.needsYesWhy":
+    "Its setup waits for your OK before {service} can be used.",
+  "success.review": "Review",
+  "success.failed": "{service} didn’t connect",
+  "success.failed.notConnected":
+    "The pod doesn’t see a {service} account yet. Try connecting again.",
+  "success.failed.readFailed":
+    "Whether {service} connected couldn’t be checked.",
+  "success.tryAgain": "Try again",
 
   // The landing of a followed feed or API: its first sync.
   "synced.title": "Source added",
@@ -130,12 +245,30 @@ export const en = {
   "synced.ran":
     "Read for the first time at {time}. What’s new comes in from now on.",
   "synced.failed": "The first read failed.",
+  "synced.failedForNow": "The first read didn’t go through.",
+  "synced.retries": "The pod tries again at its next read.",
+  "synced.why.rateLimited": "The feed asked the pod to slow down.",
+  "synced.why.notFound": "Nothing is at that address any more.",
+  "synced.why.refused": "The feed refused the pod: it may need a sign-in.",
+  "synced.why.serverError": "The feed’s server had a problem.",
+  "synced.why.unreachable": "The feed couldn’t be reached.",
   "synced.late":
     "The first read hasn’t started. It will run at the next scheduled check.",
   "synced.paused": "This source is paused: nothing is read.",
   "synced.notFollowed": "This source isn’t followed: nothing is read.",
   "synced.readFailed": "Whether it was read couldn’t be checked.",
   "synced.open": "Open the source",
+  "synced.fallbackName": "The source",
+  "success.feed.addressFailed": "The source’s address couldn’t be read.",
+  "minted.continue": "I’ve saved it",
+  "success.hook.ready": "{name} is ready",
+  "success.hook.waiting": "Waiting for the first event",
+  "success.hook.waitingHint":
+    "Send a test event from the service: it shows here as soon as it arrives.",
+  "success.hook.waitingStuck":
+    "Still nothing. Check the address and the secret in the service.",
+  "success.hook.arrived": "First event arrived",
+  "success.hook.readFailed": "Whether anything arrived couldn’t be checked.",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -143,6 +276,21 @@ export const fr: Catalog<typeof en> = {
   step: "Étape {n} sur {total}",
   cancel: "Annuler",
   back: "Retour",
+
+  "ai.title": "Mettre en place avec l’IA",
+  "ai.line":
+    "Décrivez ce que vous voulez faire entrer. L’IA du pod construit la source et vous sollicite quand il le faut.",
+  "ai.field": "Ce qu’il faut faire entrer",
+  "ai.placeholder": "Un outil, un site, une API, un flux…",
+  "ai.start": "Commencer avec l’IA",
+  "ai.failed": "La session n’a pas pu démarrer.",
+  "ai.output": "Source connectée",
+  "ai.notStarted": "L’IA n’a pas démarré.",
+  "ai.retry": "Réessayer",
+  "ai.open": "Ouvrir la session",
+  "ai.sessionTitle": "Faire entrer : {words}",
+  "ai.sessionGoal":
+    "Faire entrer {words} dans le pod comme source : trouvez ou construisez la connexion, demandez-moi ce que moi seul peux fournir, et montrez-moi ce qui entrera.",
 
   "grid.title": "Que voulez-vous faire entrer ?",
   "grid.sub":
@@ -153,6 +301,22 @@ export const fr: Catalog<typeof en> = {
   "grid.emptyKind": "Aucun outil ne fait encore entrer : {kind}.",
   "tile.addAnother": "Ajouter un autre compte",
   "tile.open": "Ouvrir",
+  "follow.title": "Suivre les événements",
+  "follow.why":
+    "{service} envoie ses événements directement à votre pod ; chacun devient un fait dans un espace.",
+  "follow.action": "Suivre les événements",
+  "follow.member":
+    "Un admin du pod configure le suivi des événements de {service}.",
+  "follow.page": "Suivre les événements de {service}",
+  "follow.nameDefault": "Événements {service}",
+  "follow.create": "Créer l’adresse",
+  "minted.github.steps": "Dans {service}, sur le dépôt ou l’organisation :",
+  "minted.github.step1": "Ouvrez Settings, puis Webhooks, puis Add webhook.",
+  "minted.github.step2": "Payload URL : collez l’adresse ci-dessus.",
+  "minted.github.step3": "Content type : application/json.",
+  "minted.github.step4": "Secret : collez le secret ci-dessus.",
+  "minted.github.step5":
+    "Events : choisissez ceux à envoyer (ou tous), puis Add webhook.",
   "address.adminOnly": "Un admin du pod ajoute les adresses.",
   "grid.tools": "Depuis un outil",
   "grid.address": "Depuis une adresse",
@@ -218,6 +382,20 @@ export const fr: Catalog<typeof en> = {
   "connect.declinedNext":
     "Demandez une autre solution à Synap AI, ou à un admin du pod.",
   "connect.seeRequest": "Voir la demande",
+  "connect.codeHost.failed": "{service} n’a pas été connecté.",
+  "connect.codeHost.refused.notYours":
+    "Cette installation n’est pas l’une de celles que {service} vous laisse accorder. Rien n’a été connecté.",
+  "connect.codeHost.refused.noInstall":
+    "{service} ne liste aucune installation de l’application GitHub de Synap sur votre compte ni sur une organisation que vous administrez. Installez-la, puis reconnectez.",
+  "connect.codeHost.refused.expired":
+    "Cette confirmation a expiré ou a déjà servi. Reconnectez {service}.",
+  "connect.codeHost.refused.unreachable":
+    "{service} n’a pas répondu. Réessayez dans un instant.",
+  "connect.codeHost.refused.notConfigured":
+    "La connexion à {service} n’est pas encore configurée sur ce pod. Un admin du pod la configure.",
+  "connect.codeHost.refused.declined":
+    "{service} a refusé la connexion. Rien n’a été connecté.",
+  "connect.codeHost.refused.other": "Essayez de reconnecter {service}.",
 
   "webhook.title": "Tout service qui envoie des webhooks",
   "webhook.name": "Nom",
@@ -249,20 +427,115 @@ export const fr: Catalog<typeof en> = {
     "Envoyez du JSON (content type application/json). Signez le corps brut avec HMAC-SHA256 et ce secret, sous la forme sha256=<hex> dans X-Hub-Signature-256 (GitHub le fait) ou X-Synap-Signature. Le nom de l’événement voyage dans X-GitHub-Event ou X-Synap-Event.",
 
   "done.title": "{service} est connecté",
+  "done.titleAnother": "Un autre compte {service} est connecté",
   "done.line": "Ce qui entre désormais :",
   "done.button": "Terminé",
+
+  "success.checking": "Vérification de {service}…",
+  "success.slow":
+    "Cela prend plus de temps que d’habitude. La page se met à jour seule.",
+  "success.announce": "{service} est connecté",
+  "success.accounts": "{n} comptes connectés",
+  "success.accountFailed": "Le nom du compte n’a pas pu être lu.",
+  "success.key.nothingToWait":
+    "Rien à attendre : il répond quand on le sollicite.",
+  "success.key.saved": "La clé de {name} est enregistrée",
+  "success.key.checking": "Vérification de la clé…",
+  "success.key.connected": "{name} est connecté",
+  "success.key.notConnected": "{name} n’est pas connecté",
+  "success.key.failed.refused": "{name} a refusé cette clé ({status}).",
+  "success.key.failed.rejected":
+    "{name} n’a pas accepté la vérification ({status}).",
+  "success.key.failed.serviceError":
+    "{name} a eu un problème pour répondre ({status}). La clé est peut-être bonne : vérifiez à nouveau dans un instant.",
+  "success.key.failed.unreachable":
+    "{name} n’a pas pu être joint. Vérifiez à nouveau dans un instant.",
+  "success.key.failed.timeout":
+    "{name} n’a pas répondu à temps. Vérifiez à nouveau dans un instant.",
+  "success.key.tryAnother": "Essayer une autre clé",
+  "success.key.checkAgain": "Vérifier à nouveau",
+  "success.key.unchecked": "La clé n’a pas pu être vérifiée.",
+  "success.githubFailed": "Ses dépôts n’ont pas pu être lus.",
+  "success.github.repos.one": "1 dépôt",
+  "success.github.repos.many": "{n} dépôts",
+  "success.github.repos.plus": "{n}+ dépôts",
+  "success.github.repos.unreadable": "Ses dépôts n’ont pas pu être lus",
+  "success.can": "Synap peut maintenant",
+  "success.asksFirst": "Demande votre accord",
+  "success.offers.title": "Autres réglages prêts à activer",
+  "success.offers.runsByItself": "Agit sans vous demander",
+  "success.offers.changeMode": "{mode}, {name} : modifier",
+  "success.offers.hint":
+    "Tout ce qui modifie quelque chose demande d’abord votre accord. Vous pouvez le changer pour chacun.",
+  "success.offers.fromCatalog": "Du catalogue",
+  "success.offers.checking": "Vérification de ce qui peut être activé…",
+  "success.offers.outcome.applied": "Activés : {n}",
+  "success.offers.outcome.proposed": "En attente de votre accord : {n}",
+  "success.offers.outcome.failed": "Non activés : {n}",
+  "success.offers.someFailed.one":
+    "{n} ne s’est pas activé : réessayez ci-dessus.",
+  "success.offers.someFailed.many":
+    "{n} ne se sont pas activés : réessayez ci-dessus.",
+  "success.offers.turnOn": "Activer {n}",
+  "success.offers.applied": "Activé",
+  "success.offers.proposed": "Attend votre accord",
+  "success.offers.failed": "Non activé.",
+  "success.offers.modeNotSet":
+    "Impossible de régler si cela demande votre accord pour celui-ci.",
+  "success.offers.readFailed":
+    "Ce qui pourrait être activé n’a pas pu être lu.",
+  "success.offers.inPodFailed":
+    "Vos propres réglages à activer n’ont pas pu être lus.",
+  "success.offers.catalogFailed":
+    "Les réglages du catalogue n’ont pas pu être lus.",
+  "success.offers.applyFailed": "L’activation n’a pas abouti.",
+  "success.offers.notNow": "Pas maintenant",
+  "success.offers.declineFailed": "« Pas maintenant » n’a pas été enregistré.",
+  "success.verbsFailed": "Ce qu’il permet n’a pas pu être lu.",
+  "success.skip": "Passer pour l’instant",
+  "success.another": "Ajouter une autre source",
+  "success.needsYes": "{service} est connecté, une chose attend votre accord",
+  "success.needsYesWhy":
+    "Sa mise en place attend votre accord avant que {service} puisse servir.",
+  "success.review": "Examiner",
+  "success.failed": "{service} n’a pas été connecté",
+  "success.failed.notConnected":
+    "Le pod ne voit pas encore de compte {service}. Essayez de vous reconnecter.",
+  "success.failed.readFailed":
+    "On n’a pas pu vérifier si {service} est connecté.",
+  "success.tryAgain": "Réessayer",
 
   "synced.title": "Source ajoutée",
   "synced.checking": "Première lecture en cours…",
   "synced.ran":
     "Lue une première fois à {time}. Ce qui est nouveau entre désormais.",
   "synced.failed": "La première lecture a échoué.",
+  "synced.failedForNow": "La première lecture n’a pas abouti.",
+  "synced.retries": "Le pod réessaie à sa prochaine lecture.",
+  "synced.why.rateLimited": "Le flux a demandé au pod de ralentir.",
+  "synced.why.notFound": "Il n’y a plus rien à cette adresse.",
+  "synced.why.refused":
+    "Le flux a refusé le pod : il demande peut-être une connexion.",
+  "synced.why.serverError": "Le serveur du flux a eu un problème.",
+  "synced.why.unreachable": "Le flux n’a pas pu être joint.",
   "synced.late":
     "La première lecture n’a pas démarré. Elle aura lieu à la prochaine vérification planifiée.",
   "synced.paused": "Cette source est en pause : rien n’est lu.",
   "synced.notFollowed": "Cette source n’est pas suivie : rien n’est lu.",
   "synced.readFailed": "On n’a pas pu vérifier si elle a été lue.",
   "synced.open": "Ouvrir la source",
+  "synced.fallbackName": "La source",
+  "success.feed.addressFailed": "On n’a pas pu lire l’adresse de la source.",
+  "minted.continue": "Je l’ai enregistré",
+  "success.hook.ready": "{name} est prête",
+  "success.hook.waiting": "En attente du premier événement",
+  "success.hook.waitingHint":
+    "Envoyez un événement de test depuis le service : il s’affiche ici dès son arrivée.",
+  "success.hook.waitingStuck":
+    "Toujours rien. Vérifiez l’adresse et le secret dans le service.",
+  "success.hook.arrived": "Le premier événement est arrivé",
+  "success.hook.readFailed":
+    "On n’a pas pu vérifier si quelque chose est arrivé.",
 };
 
 export const ADD_SOURCE_CATALOGS = { en, fr };

@@ -489,7 +489,7 @@ describe("/agents/[id]: connecting the person's Synap AI", () => {
     expect(checked[0]).toContain('value="agent-read-propose"');
     expect(checked[1]).toContain('value="pod-default"');
     expect(page).toContain("Normal");
-    expect(page).toContain("Asks first");
+    expect(page).toContain("Checks with you");
     expect(page).toContain("Read & suggest");
     // Its product name, never the preset's old system name.
     expect(page).not.toContain("AI — read & propose");
@@ -635,7 +635,7 @@ describe("/agents/[id]: the four tabs", () => {
     const html = renderToStaticMarkup(<AgentPage />);
     const page = text(html);
     expect(page).toContain("Deploy runbook");
-    expect(page).toContain("When it fits");
+    expect(html).toContain('aria-label="When it fits"');
     expect(page).toContain("Everywhere");
     expect(html).toContain('href="/knowhow/personalities/developer"');
     // The exception is marked, the default is not: Must, never Guidance;
@@ -976,6 +976,22 @@ describe("Agents, review round 3", () => {
       defaultSlug: null,
       default: null,
       available: [],
+    });
+    // When the default is worn follows how the agent gets its know-how.
+    h.answers.set("knowhow.agentReach", {
+      agent: {
+        id: h.id,
+        name: null,
+        personUserId: ME,
+        delivery: "turn",
+        agentType: null,
+      },
+      workspaceId: null,
+      personality: null,
+      skills: [],
+      rules: [],
+      hiddenPersonal: 0,
+      unavailable: [],
     });
     expect(text(renderToStaticMarkup(<AgentPage />))).toContain(
       "Used in chat unless a space or channel sets one"

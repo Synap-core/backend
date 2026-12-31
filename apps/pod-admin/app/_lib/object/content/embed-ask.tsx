@@ -48,7 +48,7 @@ import { ResourceRowError } from "../../../(admin)/components/resource-row";
 const DOOR =
   "underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
 const CHIP =
-  "inline-flex max-w-full items-center gap-1.5 rounded-md bg-foreground/[0.05] px-2 py-1 text-[12.5px] text-foreground/80 ring-1 ring-inset ring-foreground/10";
+  "inline-flex max-w-full items-center gap-1.5 rounded-md bg-foreground/[0.05] px-2 py-1 type-meta text-foreground/80 ring-1 ring-inset ring-foreground/10";
 const BOX =
   "rounded-lg bg-foreground/[0.02] px-4 pt-4 ring-1 ring-inset ring-foreground/10";
 
@@ -64,7 +64,7 @@ function Line({
   children: ReactNode;
 }) {
   return (
-    <p className="flex flex-wrap items-start gap-x-1.5 gap-y-1 text-[12.5px] text-foreground/65">
+    <p className="flex flex-wrap items-start gap-x-1.5 gap-y-1 type-meta text-foreground/65">
       <Icon
         aria-hidden="true"
         className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${tone === "danger" ? "text-danger" : ""}`}
@@ -85,7 +85,7 @@ function SessionDoor({
 }) {
   const href = objectPage("session", sessionId);
   return href ? (
-    <Link href={href} className={`text-[12.5px] ${DOOR}`}>
+    <Link href={href} className={`type-meta ${DOOR}`}>
       {t("door.session", { noun })}
     </Link>
   ) : null;
@@ -114,12 +114,12 @@ function Answered({
       data-ask-state="answered"
       className="flex flex-col gap-1 rounded-lg px-3 py-2 ring-1 ring-inset ring-foreground/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
     >
-      <p className="flex items-start gap-1.5 text-[13px] font-medium text-foreground">
+      <p className="flex items-start gap-1.5 type-caption font-medium text-foreground">
         <Check aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0" />
         {mark}
       </p>
       {answer && (
-        <p className="line-clamp-4 break-words pl-5 text-[13px] text-foreground/85">
+        <p className="line-clamp-4 break-words pl-5 type-caption text-foreground/85">
           {answer}
         </p>
       )}
@@ -143,7 +143,7 @@ function OpenAsk({
   if (!read.canAnswer) {
     return (
       <div data-ask-state="member" className="flex flex-col gap-1">
-        <p className="text-[13.5px] font-medium text-foreground">
+        <p className="type-caption font-medium text-foreground">
           {askView(read.slot).heading}
         </p>
         <Line icon={Lock}>{t("member.line", { noun })}</Line>
@@ -156,7 +156,7 @@ function OpenAsk({
   const from = title ? t("from.named", { title }) : t("from.unnamed", { noun });
   return (
     <div data-ask-state="open" className={BOX}>
-      <p className="mb-3 flex flex-wrap items-baseline gap-x-2 text-[12px] text-foreground/65">
+      <p className="mb-3 flex flex-wrap items-baseline gap-x-2 type-meta text-foreground/65">
         {href ? (
           <Link href={href} className={DOOR}>
             {from}
@@ -173,6 +173,7 @@ function OpenAsk({
         live={read.slot}
         quietReceipt
         showTalk={false}
+        foldDraft
         {...askCardHandlers(dispatch)}
       />
     </div>
@@ -368,7 +369,7 @@ function Unfiled({
     >
       <div className="flex flex-col gap-1 rounded-lg px-3 py-2 ring-1 ring-inset ring-foreground/10">
         {question && (
-          <p className="break-words text-[13.5px] font-medium text-foreground">
+          <p className="break-words type-caption font-medium text-foreground">
             {question}
           </p>
         )}

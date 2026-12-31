@@ -198,12 +198,15 @@ export function endedByNoPersonSet(): ProposalTransitionSet {
 }
 
 /**
- * Not a connected plan that PARTLY applied: a failed plan whose undo left
+ * Not a request that PARTLY applied. An item pack (many records removed at
+ * once) whose approval stopped midway holds what it applied in
+ * `data.outcomes`: it stays for a person to finish or undo. And not a connected
+ * plan that partly applied: a failed plan whose undo left
  * steps in place (`planFailure.compensation.notCompensated`) stays failed, so
  * a person sees what landed; no sweep, helper or newer filing ends it (plan
  * 8032a127 Q6; the revise door refuses to reopen it the same way).
  */
-export const NOT_PARTLY_APPLIED: SQL = sql`CASE WHEN jsonb_typeof(${proposals.data} #> '{planFailure,compensation,notCompensated}') = 'array' THEN jsonb_array_length(${proposals.data} #> '{planFailure,compensation,notCompensated}') = 0 ELSE true END`;
+export const NOT_PARTLY_APPLIED: SQL = sql`(CASE WHEN jsonb_typeof(${proposals.data} #> '{planFailure,compensation,notCompensated}') = 'array' THEN jsonb_array_length(${proposals.data} #> '{planFailure,compensation,notCompensated}') = 0 ELSE true END AND NOT COALESCE(jsonb_path_exists(${proposals.data}, '$.outcomes.* ? (@.outcome == "applied" && !(exists(@.lost)))'), false))`;
 
 /**
  * The row is not expired, or the reconciler expired it (its stamp names the

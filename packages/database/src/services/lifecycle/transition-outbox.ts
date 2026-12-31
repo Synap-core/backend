@@ -27,7 +27,9 @@ import {
   claimOutboxRow,
   defineOutboxStore,
   listDueOutboxRows,
+  readOutboxBacklog,
   settleOutboxRow,
+  type OutboxBacklog,
 } from "../outbox/engine.js";
 
 type Db = PostgresJsDatabase<typeof schema>;
@@ -146,6 +148,14 @@ export async function listDueTransitions(
   limit = 100
 ): Promise<string[]> {
   return listDueOutboxRows(TRANSITION_OUTBOX, db, limit);
+}
+
+/** The transition outbox's backlog (pod health's delivery read). */
+export async function readTransitionOutboxBacklog(
+  db: Db,
+  cap: number
+): Promise<OutboxBacklog> {
+  return readOutboxBacklog(TRANSITION_OUTBOX, db, { cap });
 }
 
 /**

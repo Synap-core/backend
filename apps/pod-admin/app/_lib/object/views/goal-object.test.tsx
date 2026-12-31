@@ -133,13 +133,18 @@ vi.mock("../../../../lib/trpc", () => {
       },
       workspaces: { list: query(() => []) },
       documents: { get: query(() => null) },
-      // The cell's code, asked only when the bundle carries the cell.
+      // The cell's row: a read that is switched off asks nothing, and
+      // `cell:gone:page` is installed nowhere.
       widgetDefinitions: {
         get: {
-          useQuery: (input: unknown) => {
-            h.cellAsked.push(input);
+          useQuery: (
+            input: { typeKey: string },
+            options?: { enabled?: boolean }
+          ) => {
+            const asks = options?.enabled !== false;
+            if (asks) h.cellAsked.push(input);
             return {
-              isLoading: true,
+              isLoading: asks && input.typeKey !== "cell:gone:page",
               error: null,
               data: undefined,
               refetch: () => {},
@@ -163,8 +168,18 @@ vi.mock("../../../../lib/trpc", () => {
         list: {
           useQuery: (input: unknown) => {
             h.sessionsAsked.push(input);
+            // As the door: a playbook's run only for a caller that asks for it.
+            const { includeTrackedRuns } = input as {
+              includeTrackedRuns?: boolean;
+            };
             return {
-              data: h.sessions,
+              data: Array.isArray(h.sessions)
+                ? h.sessions.filter(
+                    (s) =>
+                      includeTrackedRuns ||
+                      (s as { kind?: string }).kind !== "run"
+                  )
+                : h.sessions,
               isLoading: false,
               isSuccess: true,
               isError: false,
@@ -187,6 +202,21 @@ vi.mock("../../../../lib/exit-link", () => ({
   ExitLink: ({ label }: { label: string }) => <span>{label}</span>,
 }));
 vi.mock("../use-reauth", () => ({ useReauthOnUnauthorized: () => undefined }));
+// The console's language: English unless a case sets it.
+const loc = vi.hoisted(() => ({ value: "en" as "en" | "fr" }));
+vi.mock("../../../../lib/i18n/locale-provider", async (importOriginal) => {
+  const actual =
+    await importOriginal<
+      typeof import("../../../../lib/i18n/locale-provider")
+    >();
+  const { createT } = await import("@synap-core/types/i18n");
+  return {
+    ...actual,
+    useConsoleLocale: () => loc.value,
+    useT: (catalogs: Parameters<typeof createT>[1]) =>
+      createT(loc.value, catalogs),
+  };
+});
 // The media door signs through react-query: drawn as a marker here.
 vi.mock("../../media/media-view", () => ({
   MediaView: ({
@@ -331,6 +361,7 @@ const QUIET = [
 ];
 
 beforeEach(() => {
+  loc.value = "en";
   h.viewerId = OWNER;
   h.statusOf = QUIET;
   h.statusOfError = null;
@@ -418,6 +449,26 @@ describe("GoalObject — what a goal link lands on", () => {
     expect(out).toContain("Send back");
   });
 
+  it("a decision with a note reads as one sentence from the catalog, in the console's language", () => {
+    const sentBack = criterion("ending", "The ending is written.", {
+      check: { kind: "human" },
+      mark: "not_started",
+      acceptanceState: "changes_asked",
+      acceptance: {
+        decision: "changes_asked",
+        by: OWNER,
+        at: "2026-12-20T10:00:00.000Z",
+        note: "Il manque la fin",
+      },
+    });
+    h.goal = goalWith([...OPEN_CRITERIA, sentBack]);
+    expect(render()).toContain("Not yet: Il manque la fin");
+    loc.value = "fr";
+    const fr = render();
+    expect(fr).toContain("Pas encore : Il manque la fin");
+    expect(fr).not.toContain("Pas encore: Il manque la fin");
+  });
+
   it("someone who is not its judge sees the claim but no verb and no Declare done", () => {
     h.viewerId = STRANGER;
     h.goal = goalWith([...MET_CRITERIA, CLAIMED]);
@@ -447,6 +498,42 @@ describe("GoalObject — a promise and its progress, in order", () => {
     expect(out).not.toContain('data-testid="goal-rollup"');
     // No wait-type chip row at rest.
     expect(out).not.toContain("Your answer");
+  });
+
+  it("lists the goal's playbook runs with its other work: open ones move or ask, closed ones do not", () => {
+    h.goal = goalWith(OPEN_CRITERIA);
+    const run = (
+      id: string,
+      status: string,
+      title: string,
+      waitKind: string | null = null,
+      owedFromYou = 0
+    ) => ({
+      id,
+      kind: "run",
+      status,
+      title,
+      unitFacts: { owedFromYou, pendingDecisions: 0 },
+      holder: { status: "ok", holder: { waitKind } },
+    });
+    h.sessions = [
+      run("r-ask", "active", "Bill Brumelle", "answer", 1),
+      run("r-paused", "paused", "Bill Arvo", "date"),
+      { ...run("s", "active", "Write the reminder"), kind: "work" },
+      run("r-closed", "closed", "Bill Corin"),
+    ];
+    const out = render();
+    const needs = out.slice(
+      out.indexOf('data-testid="goal-needs-you"'),
+      out.indexOf('data-testid="goal-moving"')
+    );
+    const moving = out.slice(out.indexOf('data-testid="goal-moving"'));
+    expect(needs).toContain("Bill Brumelle");
+    expect(moving).toContain("Bill Arvo");
+    expect(moving).toContain("Paused");
+    expect(moving).toContain("Write the reminder");
+    // Closed work is what the goal produced, a run's like a session's.
+    expect(out).not.toContain("Bill Corin");
   });
 
   it("orders Done when, Needs you, Moving; only this goal's asks, never twice", () => {

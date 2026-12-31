@@ -128,6 +128,8 @@ export {
   AUTOMATION_AUDIENCES,
   DEFAULT_AUTOMATION_AUDIENCE,
   readAutomationAudience,
+  AUTOMATION_SAVE_SPACE_KEY,
+  readAutomationSaveSpace,
 } from "./rule-run-policy.js";
 // ── Webhook event filter (pollers plan b14ac588, G1) ────────────────────────
 export {
@@ -147,6 +149,7 @@ export type {
   AutomationSkipReason,
   AutomationAudience,
   AutomationAudienceRead,
+  AutomationSaveSpaceRead,
 } from "./rule-run-policy.js";
 
 // ── AI dispatch guardrails: per-run / per-day caps, required filter, cooldown ─
@@ -331,6 +334,15 @@ export {
   storedTriggerLabel,
 } from "./stored-rule-words.js";
 export type { RuleWhenWords, RuleThenWords } from "./stored-rule-words.js";
+
+// ── "...and the record matches" (a trigger's `record` clause) ──────────────
+export {
+  RECORD_EVENT_FAMILIES,
+  readTriggerRecordClause,
+  keepRecordClause,
+  recordClauseWords,
+} from "./record-clause.js";
+export type { RecordClause, RecordClauseRead } from "./record-clause.js";
 
 // ── A text-matcher reading → a rule sentence (composer + parse door) ───────
 export {

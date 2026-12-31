@@ -13,6 +13,8 @@ let writerResult: { id: string; duplicate?: true } = { id: "evt-keyed" };
 const transitions: Array<Record<string, unknown>> = [];
 // The status the stubbed door serves for the proposal being approved.
 let storedStatus = "pending";
+// What the row holds by the time the approval has its lock.
+let storedNow: Record<string, unknown> = {};
 
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@synap/database")>();
@@ -25,7 +27,7 @@ vi.mock("@synap/database", async (importOriginal) => {
       },
       select: () => ({
         from: () => ({
-          where: async () => [{ status: storedStatus }],
+          where: async () => [{ status: storedStatus, ...storedNow }],
         }),
       }),
       update: () => ({
@@ -49,6 +51,14 @@ vi.mock("../../../../services/observations/record-observation.js", () => ({
     return writerResult;
   },
 }));
+
+vi.mock(
+  "../../../../services/proposals/item-pack.js",
+  async (importOriginal) => ({
+    ...(await importOriginal<Record<string, unknown>>()),
+    withProposalApplyLock: async (_id: string, fn: () => unknown) => fn(),
+  })
+);
 
 import { proposalExecRegistry } from "../../execution-registry.js";
 import type { ProposalExecutorArgs } from "../../execution-registry.js";
@@ -112,6 +122,7 @@ beforeEach(() => {
   recorded.length = 0;
   transitions.length = 0;
   writerResult = { id: "evt-keyed" };
+  storedNow = {};
   proposalExecRegistry._reset();
   registerObservationAcceptExecutors();
 });
@@ -185,6 +196,59 @@ describe("observation/observation.accept", () => {
 
   it("a request that names no fact is refused, recording nothing", async () => {
     await expect(run(args({ unverifiedFact: KEY }))).rejects.toThrow(/no fact/);
+    expect(recorded).toHaveLength(0);
+  });
+});
+
+describe("a list of facts", () => {
+  const item = (number: number) => ({
+    ref: `dev.pr_merged:synap-core/backend#${number}`,
+    key: `dev.pr_merged:synap-core/backend#${number}@${OCCURRED}`,
+    name: `Synap-core/backend#${number} merged`,
+    observation: stored({
+      data: { repo: "Synap-core/backend", number, intoDefault: true },
+    }).observation,
+  });
+  const list = (over: Record<string, unknown> = {}) => ({
+    items: [item(7), item(8)],
+    ...over,
+  });
+
+  it("records each as the owner at trust keyed, except the ones left out", async () => {
+    const data = list({
+      dispositions: { [item(7).ref]: { status: "reject" } },
+    });
+    storedNow = { data };
+    expect(await run(args(data))).toMatchObject({
+      success: true,
+      effect: { applied: "verified", rows: 1 },
+    });
+    expect(recorded).toHaveLength(1);
+    expect(recorded[0]).toMatchObject({
+      userId: "owner-1",
+      trust: "keyed",
+      grant: null,
+      acceptedProposalId: "p-1",
+      data: { number: 8 },
+    });
+  });
+
+  it("one that joined since the person looked: a conflict, and nothing is recorded", async () => {
+    const data = list();
+    storedNow = {
+      data: { items: [...data.items, item(9)] },
+      revisionHistory: [{ at: OCCURRED, by: null }],
+    };
+    await expect(run(args(data))).rejects.toThrow(/joined this list/);
+    expect(recorded).toHaveLength(0);
+  });
+
+  it("a co-member's approval is refused, recording nothing", async () => {
+    const data = list();
+    storedNow = { data };
+    await expect(run({ ...args(data), userId: "co-member" })).rejects.toThrow(
+      /Only the person/
+    );
     expect(recorded).toHaveLength(0);
   });
 });

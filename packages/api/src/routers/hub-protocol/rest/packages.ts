@@ -84,8 +84,14 @@ import {
   PACKAGE_CELL_RENDERER_TYPES,
 } from "@synap/database/schema";
 import { auditLog } from "../../../utils/audit-log.js";
+import { CELL_PRESENTATIONS } from "@synap-core/types/cell-bridge";
 import { workspacePrimarySurfaceSchema } from "../../../schemas/workspace-primary-surface.js";
+import {
+  kindPagesProblem,
+  workspaceKindPagesSchema,
+} from "../../../schemas/workspace-kind-pages.js";
 import { packagePlaybookDefinitionSchema } from "../../../schemas/playbook-definition.js";
+import { playbookPageProblems } from "../../../services/playbooks/playbook-page.js";
 import { templateDocumentsSchema } from "../../../schemas/template-document.js";
 import { appliedPackageVersion } from "../../../services/applied-package-version.js";
 import { layerTwoFailedSentence } from "../../../services/template-health.js";
@@ -199,7 +205,7 @@ const ActionPlacementSchema = z.object({
  * same package installed through this Hub door goes live. That is the
  * door-parity severance class, one door over.
  */
-export const PackageApplySchema = z.object({
+const PackageApplyShape = z.object({
   /**
    * Unified pod configuration (Phase 3): install this template ONTO an
    * existing workspace instead of creating a new one. Additive reconcile
@@ -258,6 +264,12 @@ export const PackageApplySchema = z.object({
   // Workspace fields — passthrough to WorkspaceDefinitionInput
   workspaceName: z.string().optional(),
   formerWorkspaceNames: z.array(z.string()).max(FORMER_NAMES_MAX).optional(),
+  // What an overlay sets differently from its base, each with why
+  // (`template-overrides.ts`); an unknown key overrides nothing.
+  overrides: z
+    .array(z.object({ key: z.string().min(1).max(200), reason: z.string() }))
+    .max(200)
+    .optional(),
   // What this template no longer ships (`template-apply/template-items.ts`).
   removedItems: z
     .object({
@@ -324,6 +336,8 @@ export const PackageApplySchema = z.object({
   // Sibling field of bentoViewBlocks, one drop away — parity guarded in
   // workspace-templates/scripts/check-converters.mjs (converter half).
   bentoViewName: z.string().optional(),
+  // Names the template gave the Home bento before (a rename, README "Renaming").
+  formerBentoNames: z.array(z.string()).max(FORMER_NAMES_MAX).optional(),
   bentoLayout: z.array(z.record(z.string(), z.unknown())).optional(),
   // The bento union splits into TWO wire fields (widgets → bentoLayout,
   // views → bentoViewBlocks). This is a plain z.object, so an undeclared field
@@ -340,6 +354,7 @@ export const PackageApplySchema = z.object({
   layoutConfig: z
     .object({
       primarySurface: workspacePrimarySurfaceSchema.nullish(),
+      kindPages: workspaceKindPagesSchema.optional(),
     })
     .catchall(z.unknown())
     .optional(),
@@ -446,6 +461,13 @@ export const PackageApplySchema = z.object({
          * Enum from the `CONTENT_KINDS` runtime SSOT.
          */
         contentKind: z.enum(CONTENT_KINDS).optional(),
+        /**
+         * How a host presents the cell (`cell-presentation.ts`): a template
+         * cell that is a kind's whole page declares `page`. Same nested-strip
+         * class as `contentKind`: undeclared, zod drops it and the cell draws
+         * as content, inside the host's chrome.
+         */
+        presentation: z.enum(CELL_PRESENTATIONS).optional(),
       })
     )
     .optional(),
@@ -514,6 +536,14 @@ export const PackageApplySchema = z.object({
   // each to the space's brief. Undeclared, zod STRIPS them and a Hub install
   // never links a skill — the same failure `rules` had. Untrusted on purpose.
   skills: z.array(z.unknown()).optional(),
+  // Personalities a template brings (package `personalities[]`). Carried so a
+  // marketplace install sees them (it parses its body through this schema);
+  // written ONLY by that install, under a person's click or approval
+  // (`services/personalities/personalities.ts`, founder 26 Dec 2026, option
+  // A; tripwire `personality-writes-person-only`). This
+  // door's layer 2 never writes one. Untrusted on purpose:
+  // `readPackagePersonalities` is the one parser.
+  personalities: z.array(z.unknown()).optional(),
   // Template-composition dependencies — resolved BEFORE the workspace step.
   // Mirrors TemplateDependency in @synap-core/workspace-templates verbatim.
   dependencies: z
@@ -539,6 +569,20 @@ export const PackageApplySchema = z.object({
       })
     )
     .optional(),
+});
+
+export const PackageApplySchema = PackageApplyShape.superRefine((body, ctx) => {
+  // A declared kind page points at a kind and a cell this package brings.
+  const problem = kindPagesProblem(body);
+  if (problem)
+    ctx.addIssue({
+      code: "custom",
+      path: ["layoutConfig", "kindPages"],
+      message: problem,
+    });
+  // So does a playbook's own page.
+  for (const { at, message } of playbookPageProblems(body))
+    ctx.addIssue({ code: "custom", path: ["playbooks", at, "page"], message });
 });
 
 // ─── Template data changes (TEMPLATE-LIFECYCLE Contract C) ──────────────────
@@ -594,6 +638,12 @@ async function readPackageBody(c: Parameters<typeof readJsonBody>[0]): Promise<
     raw: read.body as Record<string, unknown>,
     body: parsed.data,
   };
+}
+
+/** The version label a body came with: `body._meta.version` is the pod's own. */
+function sentVersionLabel(raw: Record<string, unknown>): string | undefined {
+  const label = (raw._meta as { version?: unknown } | undefined)?.version;
+  return typeof label === "string" ? label : undefined;
 }
 
 /**
@@ -770,12 +820,9 @@ export function registerPackagesRoutes(app: HubHono): void {
     const apply = await previewTemplateApply({
       userId,
       packageSlug,
-      // The version `/apply` would stamp: the hash of what was sent, never
+      // The version `/apply` converges to: the hash of what was sent, never
       // the caller's label (`appliedPackageVersion`, the same rule).
-      packageVersion:
-        body._meta?.version !== undefined
-          ? appliedPackageVersion(raw)
-          : undefined,
+      packageVersion: appliedPackageVersion(raw),
       proposalId: packageSlug,
       workspaceName: body.workspaceName,
       ...(composeTarget
@@ -1017,7 +1064,7 @@ export function registerPackagesRoutes(app: HubHono): void {
       userId,
       agentUserId,
       body,
-      catalogFixed: namedRoute.kind === "catalog",
+      catalogFixed: namedRoute.kind === "catalog" || !!reference,
     });
     if (filed.kind === "denied") return c.json({ error: filed.reason }, 403);
     if (filed.kind === "proposed")
@@ -1083,6 +1130,10 @@ export function registerPackagesRoutes(app: HubHono): void {
         alwaysRunLayerTwo: true,
         // Hashed over the RAW body: zod would strip fields the CP hashed.
         sentDefinition: raw,
+        // A body the pod read by name is the catalog's own; any other was sent.
+        ...(namedRoute.kind === "catalog" || reference
+          ? { fromCatalog: true }
+          : { applySentBody: true, sentLabel: sentVersionLabel(read.raw) }),
         identity: {
           packageSlug: body._meta?.slug,
           packageVersion: body._meta?.version,
@@ -1250,17 +1301,19 @@ export function registerPackagesRoutes(app: HubHono): void {
           : {}),
       };
     }
-    auditLog({
-      subjectType: "workspace",
-      subjectId: workspaceId,
-      action: applied.compose ? "update" : "create",
-      phase: "completed",
-      userId,
-      data: {
-        templateSlug: body._meta?.slug,
-        ...(applied.compose ? { composed: true } : {}),
-      },
-    });
+    // A space built just now is announced by the apply itself, log row included.
+    if (applied.outcome !== "created")
+      auditLog({
+        subjectType: "workspace",
+        subjectId: workspaceId,
+        action: applied.compose ? "update" : "create",
+        phase: "completed",
+        userId,
+        data: {
+          templateSlug: body._meta?.slug,
+          ...(applied.compose ? { composed: true } : {}),
+        },
+      });
 
     // Layer 2, as reported by the ONE apply: a failure is recorded on the
     // space (`failed`, layer 2) and answered — never a 500 once layer 1 exists.

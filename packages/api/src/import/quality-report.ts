@@ -22,6 +22,35 @@ export type QualityFinding = {
   metric?: number;
 };
 
+/** A record folded into its note, as a reviewer reads it. */
+export type QualityFoldedRecord = {
+  title: string;
+  /** The file of its note. */
+  file: string;
+  /** The one condition that folded it, in plain words. */
+  reason: string;
+  /** The record its section gave instead, when there is one. */
+  keptTitle?: string;
+  /** Units engine: the unit left out, by its place in its note. */
+  unit?: number;
+  /** Units engine: the passage left out, at most `LEFT_OUT_TEXT_MAX`. */
+  text?: string;
+  /** The item filed for the passage, dropped until someone takes it back. */
+  ref?: string;
+};
+
+export const LEFT_OUT_TEXT_MAX = 600;
+
+/** A passage cut at the last word that fits, marked "…". Pure. */
+function capPassage(text: string): string {
+  if (text.length <= LEFT_OUT_TEXT_MAX) return text;
+  const head = text
+    .slice(0, LEFT_OUT_TEXT_MAX + 1)
+    .replace(/\s+\S*$/, "")
+    .slice(0, LEFT_OUT_TEXT_MAX);
+  return `${head}…`;
+}
+
 export type ImportQualityReport = {
   /** 0–100 composite score (heuristic, not academic) */
   score: number;
@@ -75,8 +104,42 @@ export type ImportQualityReport = {
     restatementsFolded?: number;
     /** Records an earlier import drew from a note: linked, not made again. */
     drawnBeforeLinked?: number;
+    /** Records that only repeated an older copy of their note: not made. */
+    drawnBeforeFolded?: number;
     /** Links the pod already holds: not filed again. */
     existingEdgesSkipped?: number;
+    /**
+     * Links made by rule: a record's passage names another record of the run,
+     * so it `mentions` it (`namedRecordLinks`). Never made by the AI.
+     */
+    mentionsByRule?: number;
+    /**
+     * Records the AI drew out of notes (`accountDrawnRecords`): each is made,
+     * merged into another record of the run, or folded into its note and
+     * listed. Present when the caller passed `drawn`.
+     */
+    drawn?: number;
+    drawnMade?: number;
+    drawnMerged?: number;
+    drawnFolded?: number;
+    /**
+     * Units engine (plan 4ad38d8f): the notes' units, each made into a
+     * record, merged into one (of the run or of the pod), skipped with its
+     * reason (`foldedRecords`), or joined to the record of the earlier unit
+     * whose idea it continues. The same numbers as `drawn*`, under the
+     * engine's own words: units = made + merged + skipped + joined.
+     */
+    units?: number;
+    unitsMade?: number;
+    unitsMerged?: number;
+    unitsSkipped?: number;
+    unitsJoined?: number;
+    /** Joins the pod refused or the IS dropped: each unit made as its own record. */
+    unitsJoinRefused?: number;
+    /** Units engine: the model that labelled them; null when no batch was answered. */
+    unitsModel?: string | null;
+    /** Units engine: records whose kind the evidence table changed from the label's. */
+    kindDisagreements?: number;
   };
   hierarchy: {
     containerCount: number;
@@ -92,6 +155,11 @@ export type ImportQualityReport = {
     byProject: Record<string, number>;
   };
   findings: QualityFinding[];
+  /**
+   * Every record folded into its note, none left out (the `folded-records`
+   * finding names the first ones only).
+   */
+  foldedRecords?: QualityFoldedRecord[];
   /** Ordered upgrade suggestions for the refuse→improve loop */
   nextUpgrades: string[];
 };
@@ -124,6 +192,13 @@ export type QualityReportInput = {
    * record was drawn out of a note, and is measured as such.
    */
   fileRefs?: ReadonlySet<string>;
+  /**
+   * The rows given to records drawn out of notes (`refs`, runners-up held
+   * aside included) and those later folded into another row of the run
+   * (`mergedRows`: same identity, same pod record). With
+   * `stats.extractedDrawn`, every drawn record is accounted for.
+   */
+  drawn?: { refs: ReadonlySet<string>; mergedRows: Iterable<string> };
 };
 
 /** What a run would lose or blur, by name (lists capped, counts complete). */
@@ -252,11 +327,123 @@ const isBookkeepingKey = (k: string): boolean =>
   /status$/i.test(k) ||
   /confidence$/i.test(k);
 
+/** A claim as compared with its title: case and a final period ignored. */
+const claimKey = (text: string): string =>
+  text
+    .trim()
+    .replace(/(?<!\.)\.+$/, "")
+    .trim()
+    .toLowerCase();
+
+/** No body, no description and no field beyond bookkeeping: only a name. */
+function hasNothingOfItsOwn(
+  op: Extract<CompositeProposalOperation, { op: "create_entity" }>
+): boolean {
+  const said = [op.content, op.properties?.content, op.description].some(
+    (v) => typeof v === "string" && v.trim()
+  );
+  const fields = Object.entries(op.properties ?? {}).some(
+    ([k, v]) =>
+      !isBookkeepingKey(k) &&
+      v !== null &&
+      v !== undefined &&
+      v !== "" &&
+      !(Array.isArray(v) && v.length === 0)
+  );
+  return !said && !fields;
+}
+
+/** A measured defect costs by its share of the records it can happen to. */
+const shareCost = (count: number, of: number): number =>
+  of > 0 ? Math.round(Math.min(15, (count / of) * 20)) : 0;
+
 function isCreate(
   op: CompositeProposalOperation
 ): op is Extract<CompositeProposalOperation, { op: "create_entity" }> {
   return op.op === "create_entity";
 }
+
+/** Why a record was folded into its note, in the review's words (`extractedFolded`). */
+const FOLD_REASON_LABELS: Record<string, string> = {
+  "restates-note": "it restates the note",
+  "over-note-cap": "past the note's record limit",
+  "section-copy": "it only copied the note's text, nothing of its own was left",
+  "no-own-content":
+    "no passage of the note carries it and it has no field of its own",
+  "older-copy": "it only repeats an older copy of the note",
+};
+
+/** Where every record drawn out of a note ended (`accountDrawnRecords`). */
+export type DrawnRecordAccount = {
+  drawn: number;
+  /** Still a row of the run: made, or linked to an older record. */
+  made: number;
+  /** One record with another of the run: a same-run duplicate, or a row folded into another. */
+  merged: number;
+  /** Folded into its note and listed (`foldedRecords`). */
+  folded: number;
+  /** Units engine: units whose text joined the record of the unit they continue. */
+  joined?: number;
+};
+
+/**
+ * Every record the AI drew ends made, merged, listed or (units engine)
+ * joined to another record's body: `made` is counted on
+ * the final rows (the drawn refs still there), so a stage that drops a row
+ * without saying so leaves `drawn` above the sum. Pure.
+ */
+export function accountDrawnRecords(args: {
+  drawn: number;
+  operations: ReadonlyArray<CompositeProposalOperation>;
+  refs: ReadonlySet<string>;
+  /** Same-run duplicates, never given a row. */
+  duplicates: number;
+  mergedRows: Iterable<string>;
+  folded: number;
+  joined?: number;
+}): DrawnRecordAccount {
+  const made = new Set(
+    args.operations.flatMap((op) =>
+      op.op === "create_entity" && op.ref && args.refs.has(op.ref)
+        ? [op.ref]
+        : []
+    )
+  ).size;
+  const mergedRows = new Set(
+    [...args.mergedRows].filter((ref) => args.refs.has(ref))
+  ).size;
+  return {
+    drawn: args.drawn,
+    made,
+    merged: args.duplicates + mergedRows,
+    folded: args.folded,
+    ...(args.joined ? { joined: args.joined } : {}),
+  };
+}
+
+/**
+ * The one condition that folded a record. Under "section-limit", a kept title
+ * says another record of its section was preferred; none says the section is
+ * too short to give any.
+ */
+function foldReason(f: {
+  reason: string;
+  keptTitle?: string;
+  keptPastCap?: boolean;
+  skipReason?: string;
+}): string {
+  if (f.reason === "skipped")
+    return `left out: ${f.skipReason ?? "no reason given"}`;
+  if (f.reason !== "section-limit")
+    return FOLD_REASON_LABELS[f.reason] ?? f.reason;
+  if (!f.keptTitle) return "its section is too short to give a record";
+  return f.keptPastCap
+    ? `its section gives one record, and "${f.keptTitle}" was preferred, itself past the note's record limit`
+    : `its section gives one record, and "${f.keptTitle}" was kept`;
+}
+
+/** A finding's message names this many; the rest are counted. */
+const LISTED_MAX = 20;
 
 /**
  * Build a quality report from a proposed import graph.
@@ -281,6 +468,13 @@ export function buildImportQualityReport(
   let extracted = 0;
   let extractedWithoutBody = 0;
   let extractedEmpty = 0;
+  // What a reviewer counts on the records themselves (review of round 30: the
+  // score said 85, the reader 74). Records linked to an older one are not made.
+  let knowledge = 0;
+  let claimRepeatsTitle = 0;
+  let drawnAsNote = 0;
+  let made = 0;
+  let emptyMade = 0;
   for (const op of creates) {
     byProfile[op.profileSlug] = (byProfile[op.profileSlug] ?? 0) + 1;
     if (input.fileRefs && op.ref && !op.existingEntityId) {
@@ -290,6 +484,7 @@ export function buildImportQualityReport(
         typeof op.properties?.corpusIntent === "string";
       if (!isFileNote) {
         extracted++;
+        if (op.profileSlug === "note") drawnAsNote++;
         const body =
           (typeof op.content === "string" && op.content.trim()) ||
           (typeof op.properties?.content === "string" &&
@@ -323,6 +518,25 @@ export function buildImportQualityReport(
         withProperties++;
     }
     if (op.existingEntityId) linkedExisting++;
+    else {
+      const claim = op.properties?.ek_claim;
+      if (op.profileSlug === "knowledge") {
+        knowledge++;
+        if (
+          typeof claim === "string" &&
+          typeof op.title === "string" &&
+          claimKey(claim) === claimKey(op.title)
+        )
+          claimRepeatsTitle++;
+      }
+      if (!isCont) {
+        made++;
+        // A drawn record with nothing is `empty-extracted`'s, counted once.
+        const drawnRecord =
+          input.fileRefs && op.ref && !input.fileRefs.has(op.ref);
+        if (!drawnRecord && hasNothingOfItsOwn(op)) emptyMade++;
+      }
+    }
   }
 
   const homes = input.homes ?? {
@@ -492,7 +706,7 @@ export function buildImportQualityReport(
 
   const integrity = input.integrity ?? null;
   const listed = (names: string[]) =>
-    `${names.slice(0, 20).join(", ")}${names.length > 20 ? ` and ${names.length - 20} more` : ""}`;
+    `${names.slice(0, LISTED_MAX).join(", ")}${names.length > LISTED_MAX ? ` and ${names.length - LISTED_MAX} more` : ""}`;
   if (integrity && integrity.lostBodies.length > 0) {
     findings.push({
       id: "lost-bodies",
@@ -533,6 +747,31 @@ export function buildImportQualityReport(
       severity: emptyShare > 0.2 ? "warn" : "info",
       message: `${extractedEmpty} of ${extracted} record(s) drawn out of notes have nothing of their own (no body, description or field); ${extractedWithoutBody} have no body or description.`,
       metric: extractedEmpty,
+    });
+  }
+
+  if (claimRepeatsTitle > 0) {
+    findings.push({
+      id: "claim-repeats-title",
+      severity: "warn",
+      message: `${claimRepeatsTitle} of ${knowledge} knowledge record(s) state a claim that only repeats the title: a reader learns nothing more by opening them.`,
+      metric: claimRepeatsTitle,
+    });
+  }
+  if (drawnAsNote > 0) {
+    findings.push({
+      id: "drawn-as-note",
+      severity: "warn",
+      message: `${drawnAsNote} of ${extracted} record(s) drawn out of notes are plain notes: the idea was not given a kind.`,
+      metric: drawnAsNote,
+    });
+  }
+  if (emptyMade > 0) {
+    findings.push({
+      id: "empty-records",
+      severity: "warn",
+      message: `${emptyMade} of ${made} record(s) to be made have no body, description or field: a name and nothing else.`,
+      metric: emptyMade,
     });
   }
 
@@ -579,19 +818,163 @@ export function buildImportQualityReport(
       metric: restatements,
     });
   }
+  // Every record folded into its note, named with why: a fold that is only
+  // counted hides what a note did not give (round 27: a need and its options
+  // were lost in "34 record(s) restated their file's note").
+  const folded = Array.isArray(stats.extractedFolded)
+    ? stats.extractedFolded.filter(
+        (
+          f
+        ): f is {
+          title: string;
+          file: string;
+          reason: string;
+          keptTitle?: string;
+          keptPastCap?: boolean;
+          skipReason?: string;
+          unit?: number;
+          text?: string;
+        } =>
+          typeof f === "object" &&
+          f !== null &&
+          typeof (f as { title?: unknown }).title === "string" &&
+          typeof (f as { file?: unknown }).file === "string" &&
+          typeof (f as { reason?: unknown }).reason === "string"
+      )
+    : [];
+  const foldedRecords: QualityFoldedRecord[] = folded.map((f) => ({
+    title: f.title,
+    file: f.file,
+    reason: foldReason(f),
+    // Named as kept only when it is made.
+    ...(f.keptTitle && !f.keptPastCap ? { keptTitle: f.keptTitle } : {}),
+    ...(typeof f.unit === "number" ? { unit: f.unit } : {}),
+    ...(typeof f.text === "string" ? { text: capPassage(f.text) } : {}),
+  }));
+  // The units engine (plan 4ad38d8f) folds nothing: it leaves units out, each
+  // with the model's reason (founder decision 4). The review lists them from
+  // `foldedRecords`; the finding only counts them, for readers with no review
+  // screen (the CLI), so the passages are said once.
+  const unitsEngine =
+    typeof stats.units === "object" && stats.units !== null
+      ? (stats.units as Record<string, unknown>)
+      : undefined;
+  if (unitsEngine && foldedRecords.length > 0) {
+    findings.push({
+      id: "units-left-out",
+      severity: "info",
+      message: `${foldedRecords.length} passage(s) of the notes were left out, each with its reason; the review lists them.`,
+      metric: foldedRecords.length,
+    });
+  } else if (foldedRecords.length > 0) {
+    findings.push({
+      id: "folded-records",
+      severity: "info",
+      message: `${foldedRecords.length} record(s) drawn out of notes were folded into their note: ${listed(
+        foldedRecords.map((f) => `"${f.title}" (${f.file}: ${f.reason})`)
+      )}.${foldedRecords.length > LISTED_MAX ? " This report's folded records list every one of them." : ""}`,
+      metric: foldedRecords.length,
+    });
+  }
+
+  // Drawn = made + merged + listed (round 29: three records of the founder's
+  // vault were neither made nor listed).
+  const drawnCount = num(stats.extractedDrawn);
+  const account =
+    input.drawn && drawnCount !== undefined
+      ? accountDrawnRecords({
+          drawn: drawnCount,
+          operations: ops,
+          refs: input.drawn.refs,
+          duplicates: num(stats.duplicatesMerged) ?? 0,
+          mergedRows: input.drawn.mergedRows,
+          folded: foldedRecords.length,
+          joined: num(unitsEngine?.joined) ?? 0,
+        })
+      : undefined;
+  const accounted = account
+    ? account.made + account.merged + account.folded + (account.joined ?? 0)
+    : 0;
+  if (account && accounted !== account.drawn) {
+    findings.push({
+      id: "drawn-unaccounted",
+      severity: "warn",
+      message: `The records drawn out of notes do not add up: ${account.drawn} drawn, ${account.made} made, ${account.merged} merged into another record of the run, ${account.folded} folded into their note${account.joined ? `, ${account.joined} joined to the record of the passage they continue` : ""}. ${Math.abs(account.drawn - accounted)} record(s) ${accounted < account.drawn ? "were neither made nor listed" : "were counted twice"}.`,
+      metric: Math.abs(account.drawn - accounted),
+    });
+  }
+
+  // The units engine was asked for and did not read the notes: said.
+  if (typeof stats.engineFallback === "string" && stats.engineFallback) {
+    findings.push({
+      id: "engine-fallback",
+      severity: "warn",
+      message: `The units engine was asked for, but ${stats.engineFallback}.`,
+    });
+  }
+  const notLabelled = num(unitsEngine?.notLabelled);
+  if (notLabelled && notLabelled > 0) {
+    findings.push({
+      id: "units-not-labelled",
+      severity: "warn",
+      message: `${notLabelled} note(s) were not read by the units engine: ${
+        typeof stats.unitsStopped === "string" && stats.unitsStopped
+          ? stats.unitsStopped
+          : "the pinned model went away"
+      }. They are imported as their own notes only; no other model or engine read them.`,
+      metric: notLabelled,
+    });
+  }
+  const invalidKinds = num(unitsEngine?.invalidKinds);
+  if (invalidKinds && invalidKinds > 0) {
+    findings.push({
+      id: "units-invalid-kinds",
+      severity: "info",
+      message: `${invalidKinds} unit(s) were labelled with a kind the AI was not offered: they were made as notes.`,
+      metric: invalidKinds,
+    });
+  }
+  const kindDisagreements = num(unitsEngine?.kindDisagreements);
+  if (kindDisagreements && kindDisagreements > 0) {
+    findings.push({
+      id: "kind-disagreements",
+      severity: "info",
+      message: `${kindDisagreements} record(s) were given another kind than the AI's label: the note's own words are evidence of the kind they were made as.`,
+      metric: kindDisagreements,
+    });
+  }
 
   const aiLinks = num(stats.aiLinksDropped);
   if (aiLinks && aiLinks > 0) {
     findings.push({
       id: "ai-links-dropped",
       severity: "info",
-      message: `${aiLinks} link(s) the AI proposed between records were left out: the import links a record to its note, and notes as you linked or filed them.`,
+      message: `${aiLinks} link(s) the AI proposed between records were left out: the import links a record to its note, to the records its passage names, and notes as you linked or filed them.`,
       metric: aiLinks,
+    });
+  }
+  // Made by rule from the note's own words, not by the AI (round 32).
+  const mentionsByRule = num(stats.mentionsByRule);
+  if (mentionsByRule && mentionsByRule > 0) {
+    findings.push({
+      id: "mentions-by-rule",
+      severity: "info",
+      message: `${mentionsByRule} link(s) between records were made by rule: a record's passage of its note names another record of this import, so it mentions it. None of them was proposed by the AI.`,
+      metric: mentionsByRule,
     });
   }
 
   const drawnBeforeLinked = num(stats.drawnBeforeLinked);
   const existingEdgesSkipped = num(stats.existingEdgesSkipped);
+  const foldedTitles = names(stats.drawnBeforeFolded);
+  if (foldedTitles && foldedTitles.length > 0) {
+    findings.push({
+      id: "folded-into-note",
+      severity: "info",
+      message: `${foldedTitles.length} idea(s) only repeated an older copy of their note and were folded into the note: ${listed(foldedTitles)}.`,
+      metric: foldedTitles.length,
+    });
+  }
   if (drawnBeforeLinked || existingEdgesSkipped) {
     findings.push({
       id: "drawn-before",
@@ -641,6 +1024,9 @@ export function buildImportQualityReport(
   score -= Math.round(Math.min(15, hollowShare * 20));
   score -= Math.min(5, inventedFields ?? 0);
   score -= Math.min(5, restatements ?? 0);
+  score -= shareCost(claimRepeatsTitle, knowledge);
+  score -= shareCost(drawnAsNote, extracted);
+  score -= shareCost(emptyMade, made);
   if (creates.length === 0) score = Math.min(score, 15);
   score = Math.max(0, Math.min(100, score));
 
@@ -710,7 +1096,36 @@ export function buildImportQualityReport(
         ? { restatementsFolded: restatements }
         : {}),
       ...(drawnBeforeLinked !== undefined ? { drawnBeforeLinked } : {}),
+      ...(foldedTitles !== undefined
+        ? { drawnBeforeFolded: foldedTitles.length }
+        : {}),
       ...(existingEdgesSkipped !== undefined ? { existingEdgesSkipped } : {}),
+      ...(mentionsByRule !== undefined ? { mentionsByRule } : {}),
+      ...(account
+        ? {
+            drawn: account.drawn,
+            drawnMade: account.made,
+            drawnMerged: account.merged,
+            drawnFolded: account.folded,
+          }
+        : {}),
+      ...(account && unitsEngine
+        ? {
+            units: account.drawn,
+            unitsMade: account.made,
+            unitsMerged: account.merged,
+            unitsSkipped: account.folded,
+            unitsJoined: account.joined ?? 0,
+            unitsJoinRefused: num(unitsEngine?.joinRefused) ?? 0,
+          }
+        : {}),
+      ...(unitsEngine
+        ? {
+            unitsModel:
+              typeof stats.unitsModel === "string" ? stats.unitsModel : null,
+          }
+        : {}),
+      ...(kindDisagreements !== undefined ? { kindDisagreements } : {}),
     },
     hierarchy: {
       containerCount: containers,
@@ -725,6 +1140,7 @@ export function buildImportQualityReport(
       byProject: homes.byProject,
     },
     findings,
+    ...(foldedRecords.length > 0 ? { foldedRecords } : {}),
     nextUpgrades,
   };
 }

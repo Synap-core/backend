@@ -2,13 +2,13 @@
 
 Load: `system/synap/backbone`. For an agent changing the pod's own code (a door, a worker, a reaction). Start from the intent (`system/synap/from-intent`: Source → Reaction or Wait → Automation or Playbook → Tools → Data → View), then take ONE door per need. Each need has exactly one; a second way is a bug, and a tripwire holds most of them.
 
-| Need                           | The one door                                                         | Never                                                                        |
-| ------------------------------ | -------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| Record that something happened | `oweEvent(tx, fact)` in the write's transaction, then `dispatchOwed` | a new `emitSideEffects(`, `logEvent(` or `eventRepository.append(` (ratchet) |
-| Wait for something             | `createWait` + an effect registered with `registerWaitEffect`        | a poller, a cron that re-checks, a hold written by hand                      |
-| React to a fact or a move      | a built-in rule (`BUILT_IN_REACTIONS`), WHEN a move or a fact        | a listener that writes on its own                                            |
-| Ask the person                 | `fileAsk` (one slot) or `fileAskList` (a slot list)                  | a notification that asks, a slot written by hand                             |
-| Relate two things              | the links door: `insertLinks`, `releaseLinks`                        | deleting a link to say something changed                                     |
+| Need                           | The one door                                                                                                                                                                       | Never                                                          |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| Record that something happened | `oweEvent(tx, fact)` in the write's transaction, then `dispatchOwed`. A record nobody reacts to (`reach: "log"`): `recordLogOnly(tx, record)`                                      | a fan-out by hand, or an `eventRepository.append(` of your own |
+| Wait for something             | `createWait` + an effect registered with `registerWaitEffect`                                                                                                                      | a poller, a cron that re-checks, a hold written by hand        |
+| React to a fact or a move      | a built-in rule (`BUILT_IN_REACTIONS`), WHEN a move or a fact, with any effect that implements `planFact` for a fact; narrow a fact with `where`, `skipsSync`, `onlyIf`, `podActs` | a listener that writes on its own                              |
+| Ask the person                 | `fileAsk` (one slot) or `fileAskList` (a slot list)                                                                                                                                | a notification that asks, a slot written by hand               |
+| Relate two things              | the links door: `insertLinks`, `releaseLinks`                                                                                                                                      | deleting a link to say something changed                       |
 
 ### Record a fact: owe it
 
@@ -39,6 +39,8 @@ const owed = await db.transaction(async (tx) => {
 });
 await dispatchOwed(owed); // the sweeper delivers what this misses
 ```
+
+Always pass the real `workspaceId` (null only for a thing that belongs to no space: with none, no space's own automation hears the fact) and, when there is one, the session. `subjectId` is a uuid; a subject keyed any other way must be allowed in `isEventSubjectId` (`packages/core/src/synap-event.ts`), or the log refuses the fact at every retry. Test what the fact says, not only that it was owed.
 
 Name `subjectType` and `action` as literals or UPPER_CASE constants, so the tripwire can read them. The catalog binds the delivery: a `reach: "log"` type is owed `"log"`, a projection signal `"signal"`, a fan-out fact `"full"`.
 
@@ -91,7 +93,7 @@ Return `lost` for every permanent refusal. Throw ONLY for a transient fault (a l
 }
 ```
 
-`do` is one `ReactionDo` (packages/jobs/src/utils/reactions.ts). A fact rule hears only a catalogued `fact` that reaches the fan-out, owed `"full"`, acts on the fact's subject (`via: { link: "subject" }`) and takes an explicit-target effect (`notify`, `resume`, `close_ask`, `run_flow`, `start_playbook`, `create_next_occurrence`): a fact has no `from` or `to`. A rule's move fires further rules only when it says `chains: true`, and never deeper than the chain cap (`MAX_REACTION_DEPTH`, the same cap as automations): a person's loop stops there. A STRUCTURAL follow-up (a stage's work moving its thing, a roll-up closing its parent) is heard with `hearsUnchained: true`, for acts only; never raise the cap to reach it. A move into done or lost is proposed unless `terminal: "apply"` says why it is safe.
+`do` is one `ReactionDo` (packages/jobs/src/utils/reactions.ts). A fact rule hears only a catalogued `fact` that reaches the fan-out, owed `"full"`, acts on the fact's subject (`via: { link: "subject" }`) and takes any effect that implements `planFact`: a fact has no `from` or `to`. Narrow it so that what it would ignore queues no job: `where` (the fact's top-level `data` keys), `skipsSync` (not a sync's mirror), `onlyIf` (a condition the fact does not carry), `podActs` (of the outside facts, only those the pod acts on). A rule's move fires further rules only when it says `chains: true`, and never deeper than the chain cap (`MAX_REACTION_DEPTH`, the same cap as automations): a person's loop stops there. A STRUCTURAL follow-up (a stage's work moving its thing, a roll-up closing its parent) is heard with `hearsUnchained: true`, for acts only; never raise the cap to reach it. A move into done or lost is proposed unless `terminal: "apply"` says why it is safe.
 
 Hard rules (one path, W1):
 

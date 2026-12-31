@@ -36,9 +36,12 @@ on:
   #               deploys a commit by PULLING its release instead of building
   #               it on the host (a host build starves the pod it serves).
   #               Like the nightly: `nightly-fast` environment (no reviewer,
-  #               main only), no Control Plane notification (client pods stay
-  #               on stable), and channel-fast only moves forward. It asks for
-  #               no production approval and notifies no one.
+  #               main only), no `/webhooks/github` notification (client pods
+  #               stay on stable), and channel-fast only moves forward. It asks
+  #               for no production approval.
+  #               Fast releases (per commit and nightly) do notify
+  #               `/webhooks/github-fast`, which orders only lab pods and never
+  #               marks isLatest (founder, 23 Dec 2026).
   push:
     tags:
       - "v*"
@@ -875,3 +878,49 @@ jobs:
           elif [ "$RC" -ne 0 ]; then
             echo "::warning::Control Plane notification failed in transport (curl exit $RC, non-fatal). Register it by hand: POST /admin/updates/releases {\"tag\":\"${{ steps.tag.outputs.tag }}\"}"
           fi
+
+  # The automatic fast releases tell the Control Plane on its fast-only door,
+  # which orders lab pods only and never marks isLatest. Best effort: a lab
+  # that was not told updates at its nightly window. Skipped with
+  # publish-release when the commit was already released.
+  notify-control-plane-fast:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs:
+      - build-and-push-backend-api
+      - publish-release
+    if: >
+      (github.event_name == 'workflow_run' || github.event_name == 'schedule') &&
+      needs.publish-release.outputs.release_id != ''
+    permissions: {}
+
+    steps:
+      - name: Notify Control Plane (fast release)
+        continue-on-error: true
+        env:
+          CP_URL: ${{ secrets.CONTROL_PLANE_API_URL }}
+          CP_SECRET: ${{ secrets.CP_WEBHOOK_SECRET }}
+          RELEASE_ID: ${{ needs.publish-release.outputs.release_id }}
+          RESOLVED_SHA: ${{ needs.build-and-push-backend-api.outputs.resolved_sha }}
+          RESOLVED_REF: ${{ needs.build-and-push-backend-api.outputs.resolved_ref }}
+        run: |
+          not_told() {
+            echo  # curl --fail-with-body may leave the line open; ::warning:: must start one
+            echo "::warning::The Control Plane was not told about $RELEASE_ID ($1): labs update at their nightly window instead."
+            exit 0
+          }
+          [ -n "$CP_URL" ] && [ -n "$CP_SECRET" ] || not_told "CONTROL_PLANE_API_URL or CP_WEBHOOK_SECRET is not set"
+          PAYLOAD=$(jq -n \
+            --arg tag "$RELEASE_ID" \
+            --arg gitSha "$RESOLVED_SHA" \
+            --arg gitRef "$RESOLVED_REF" \
+            '{tag: $tag, gitSha: $gitSha, gitRef: $gitRef}')
+
+          SIGNATURE=$(echo -n "$PAYLOAD" | openssl dgst -sha256 -hmac "$CP_SECRET" | awk '{print $2}')
+
+          curl -sS --fail-with-body -X POST \
+            "$CP_URL/webhooks/github-fast" \
+            -H "Content-Type: application/json" \
+            -H "X-Hub-Signature-256: sha256=${SIGNATURE}" \
+            -d "$PAYLOAD" \
+            --max-time 30 || not_told "curl exit $?"

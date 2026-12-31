@@ -44,6 +44,23 @@ describe("place words", () => {
     );
   });
 
+  // Rules out: the pod place (decision 097415a5) read as the pod-wide read,
+  // or words a surface writes for itself.
+  it("the pod place: its own words, in English and French", () => {
+    const podPlace = { kind: "podPlace" } as const;
+    expect(resolvePlaceLabel(podPlace)).toBe("Your pod (outside any space)");
+    expect(resolvePlacePhrase(podPlace)).toBe("in your pod, outside any space");
+    expect(resolvePlaceLabel(podPlace, undefined, "fr")).toBe(
+      "Votre pod (hors de tout espace)"
+    );
+    expect(resolvePlacePhrase(podPlace, undefined, "fr")).toBe(
+      "dans votre pod, hors de tout espace"
+    );
+    expect(resolvePlaceLabel(podPlace)).not.toBe(
+      resolvePlaceLabel({ kind: "pod" })
+    );
+  });
+
   it("the pod-wide constants are the place words", () => {
     expect(POD_WIDE_HEADING).toBe(resolvePlaceLabel({ kind: "pod" }));
     expect(EVERYWHERE_IN_POD).toBe(resolvePlacePhrase({ kind: "pod" }));

@@ -84,9 +84,6 @@ vi.mock("@synap/events", async (importOriginal) => {
       h.effects.push(f);
       h.events.push({ type: f.type, data: f.data });
     }),
-    emitSideEffects: async (p: Record<string, unknown>) => {
-      h.effects.push(p);
-    },
   };
 });
 vi.mock("../../../notifications/expo-push.js", () => ({
@@ -108,7 +105,7 @@ vi.mock("../../../utils/channel-visibility.js", async (importOriginal) => {
   };
 });
 vi.mock("../../../lib/event-helpers.js", () => ({
-  logEvent: async (
+  logRequested: async (
     _userId: string,
     type: string,
     data: Record<string, unknown>
@@ -162,6 +159,7 @@ import {
   answerSessionSlot,
   attestSessionSlot,
   attestReceiptText,
+  notMineSessionSlot,
 } from "../session-answer.js";
 import { askAboutSlot } from "../ask-about-slot.js";
 import { FOCUS_SESSION_SLOT_ATTESTED_EVENT_TYPE } from "../lifecycle-events.js";
@@ -775,6 +773,39 @@ describe("W2 typed ask doors", () => {
     expect(h.triggers).toHaveLength(0);
   });
 
+  // ── the version the person saw ────────────────────────────────────────────
+  // The seeded slot stores no `askVersion`, so it is at version 1.
+
+  const versionedDoors = [
+    ["attestOutput", attestSessionSlot, "attested"],
+    ["unblockOutput (Not mine)", notMineSessionSlot, "unblocked"],
+    ["askAboutSlot", askAboutSlot, "asked"],
+  ] as const;
+
+  describe.each(versionedDoors)("%s and askVersion", (_name, door, done) => {
+    const call = (sessionId: string, askVersion?: number) =>
+      door({
+        sessionId,
+        userId: OWNER,
+        expectedLabel: LABEL,
+        ...(askVersion !== undefined ? { askVersion } : {}),
+      });
+
+    it("refuses another version: nothing written, nothing posted", async () => {
+      const { sessionId, channelId } = await seedAsk(null);
+      const before = await slot(sessionId);
+      expect((await call(sessionId, 2)).status).toBe("ask_revised");
+      expect(await slot(sessionId)).toEqual(before);
+      expect(await roomMessages(channelId)).toHaveLength(0);
+      expect(h.triggers).toHaveLength(0);
+    });
+
+    it.each([1, undefined])("accepts version %s", async (askVersion) => {
+      const { sessionId } = await seedAsk(null);
+      expect((await call(sessionId, askVersion)).status).toBe(done);
+    });
+  });
+
   // ── ask about it ──────────────────────────────────────────────────────────
 
   it("askAboutSlot: an anchored seed in the session room + ONE turn carrying the resolved slot", async () => {
@@ -1114,7 +1145,9 @@ describe("W2 typed ask doors", () => {
       ).rows[0]!.metadata.roomPost as { answer?: unknown }
     ).answer;
 
-  it("words in the room do NOT answer a closed choose — the question is answered, the slot stays owed", async () => {
+  // Founder, 28 Dec 2026: a card is never stamped answered by a reply that
+  // answered nothing. It stays open, where the person still answers it.
+  it("words in the room do NOT answer a closed choose — the slot stays owed and its card open", async () => {
     const { sessionId, channelId } = await seedAsk({
       ...CHOOSE,
       allowOther: false,
@@ -1124,7 +1157,7 @@ describe("W2 typed ask doors", () => {
     const s = await slot(sessionId);
     expect(s.owner).toBe("human");
     expect(s.answer).toBeUndefined();
-    expect(await questionAnswer(qid)).toBeDefined();
+    expect(await questionAnswer(qid)).toBeUndefined();
     expect(
       h.events.filter((e) => e.type === FOCUS_SESSION_SLOT_ANSWERED_EVENT_TYPE)
     ).toHaveLength(0);
@@ -1167,6 +1200,70 @@ describe("W2 typed ask doors", () => {
     const s = await slot(sessionId);
     expect(s.owner).toBe("human");
     expect(s.answer).toBeUndefined();
-    expect(await questionAnswer(qid)).toBeDefined();
+    // Conversation, not an answer: the question stays open.
+    expect(await questionAnswer(qid)).toBeUndefined();
+  });
+
+  // ── a typed yes / no on a confirm (founder, 28 Dec 2026) ─────────────────
+
+  const CONFIRM = {
+    mode: "confirm",
+    yes: { label: "Accept" },
+    no: { label: "Reject" },
+  };
+
+  it("a bare typed “Yes!” answers an open confirm as its tap", async () => {
+    const { sessionId, channelId } = await seedAsk(CONFIRM);
+    await agentQuestion(channelId);
+    await ownerReply(channelId, "Yes!");
+    const s = await slot(sessionId);
+    expect(s.answer).toMatchObject({
+      text: "Yes",
+      value: { type: "confirm", confirmed: true },
+    });
+  });
+
+  it("a bare typed “non” answers it no", async () => {
+    const { sessionId, channelId } = await seedAsk(CONFIRM);
+    await agentQuestion(channelId);
+    await ownerReply(channelId, "non");
+    expect((await slot(sessionId)).answer).toMatchObject({
+      value: { type: "confirm", confirmed: false },
+    });
+  });
+
+  it("a yes with more words is words: refused by the confirm, the slot owed and the card left open", async () => {
+    const { sessionId, channelId } = await seedAsk(CONFIRM);
+    const qid = await agentQuestion(channelId);
+    await ownerReply(channelId, "yes, but only for EU");
+    const s = await slot(sessionId);
+    expect(s.owner).toBe("human");
+    expect(s.answer).toBeUndefined();
+    // CONTROL: before the fix the refused reply stamped the card answered.
+    expect(await questionAnswer(qid)).toBeUndefined();
+  });
+
+  it("a bare yes reaches the open confirm card past a newer question in words", async () => {
+    const { sessionId, channelId } = await seedAsk(CONFIRM);
+    await agentQuestion(channelId);
+    // A newer question about no slot.
+    const later = await send(
+      app({ agentUserId: IS_AGENT }),
+      "POST",
+      `/threads/${channelId}/messages`,
+      {
+        role: "assistant",
+        content: "Anything else?",
+        userId: OWNER,
+        kind: "question",
+      }
+    );
+    expect(later.status).toBe(200);
+    const laterId = ((await later.json()) as { messageId: string }).messageId;
+    await ownerReply(channelId, "ok");
+    expect((await slot(sessionId)).answer).toMatchObject({
+      value: { type: "confirm", confirmed: true },
+    });
+    expect(await questionAnswer(laterId)).toBeUndefined();
   });
 });

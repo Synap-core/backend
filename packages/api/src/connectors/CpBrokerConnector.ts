@@ -105,7 +105,7 @@ export class CpBrokerConnector implements ConnectionBroker {
     let res: Response;
     try {
       res = await fetch(
-        `${this.opts.cpUrl.replace(/\/+$/, "")}/api/connector-broker${path}`,
+        `${this.opts.cpUrl.replace(/(?<!\/)\/+$/, "")}/api/connector-broker${path}`,
         {
           method,
           headers: {

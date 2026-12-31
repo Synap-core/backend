@@ -62,6 +62,8 @@ function deps(): HoldExternalMediaDeps {
       throw new Error(`unexpected fetch ${url}`);
     },
     sleep: async () => undefined,
+    // The channel's own answer is the door's test (hold-external-media).
+    keepsToWhoHasIt: async () => false,
     store: {
       findHeldFile: async () => null,
       uploadStream: async () => ({
@@ -190,6 +192,28 @@ describe("holdMailgunAttachments", () => {
     expect(out).toEqual({ held: 0, failed: 1 });
     expect(h.stored).toHaveLength(0);
     expect(patched()[0]).toHaveProperty("heldFailure");
+  });
+
+  it("a file the storage could not take is said on the message, with its name", async () => {
+    const r = await holdMailgunAttachments(
+      {
+        channelId: "channel-1",
+        messageId: "message-1",
+        userId: "user-1",
+        workspaceId: "workspace-1",
+        collected: { files: [], overCap: 0 },
+        notKept: [{ name: "report.pdf", type: "application/pdf" }],
+      },
+      deps()
+    );
+    expect(r).toEqual({ held: 0, failed: 1 });
+    expect(patched()).toEqual([
+      {
+        type: "application/pdf",
+        name: "report.pdf",
+        heldFailure: "store_failed",
+      },
+    ]);
   });
 
   it("files past the cap are a visible too_many entry", async () => {

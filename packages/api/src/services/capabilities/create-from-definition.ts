@@ -71,6 +71,7 @@ import {
   vaultSecretIdOf,
 } from "@synap-core/types/vault";
 import { fetchCPCapabilityTemplate } from "./cp-template-client.js";
+import { keyCheckSkillOf } from "./key-check-skill.js";
 import { mergeVerbCatalog } from "./verb-catalog.js";
 import {
   approvedPlainToolsAdoptedBy,
@@ -189,16 +190,23 @@ const MCP_EXEC_COLUMNS = Object.fromEntries(
  * the reconcile's stamp, so a template that starts declaring `fills` (its
  * content hash changes) reaches every installed container on the next
  * reconcile.
+ *
+ * And the key check it declares (`keyCheck`, decision 746c54ba) under
+ * `keyCheck`: the one read `credentials.check` runs to prove a saved key.
  */
 export function declaredContainerMetadata(
-  def: Pick<CapabilityDefinition, "metadata" | "fills">
+  def: Pick<CapabilityDefinition, "metadata" | "fills" | "keyCheck">
 ): Record<string, unknown> {
   const computer = pickComputerSpec(def as Record<string, unknown>);
   const fills = declaredNeedFills(def.fills);
+  const keyCheck = keyCheckSkillOf(def);
   return {
     ...(def.metadata ?? {}),
     ...(computer ? { computer } : {}),
     ...(fills !== undefined ? { fills } : {}),
+    // The cheap read that proves a saved key (decision 746c54ba), read by
+    // `credential-key-check.ts`, so the pod knows it without the catalog.
+    ...(keyCheck ? { keyCheck: { skill: keyCheck } } : {}),
   };
 }
 
@@ -338,7 +346,7 @@ export async function loadCapabilityTemplate(
   if (cpDef) return cpDef;
 
   throw new Error(
-    `Capability template "${templateKey}" not found in the Control Plane catalog — is the CP reachable + seeded (pnpm seed:capabilities)?`
+    `Synap's catalog did not give the capability "${templateKey}" to this pod: it does not have it, did not answer, or is switched off here. Nothing of it was added`
   );
 }
 
@@ -778,18 +786,7 @@ export async function createCapabilityFromDefinition(
   // and survive interpolation unchanged. The definition's own `name`/`key` are
   // exposed as implicit params so a template can self-reference (e.g. naming a
   // tool "{{name}} API"); explicit params win on collision.
-  const effectiveParams: Record<string, unknown> = {
-    name: rawDef.name,
-    key: rawDef.key,
-    ...params,
-  };
-  // Seed declared defaults so a Hub-direct caller that omits an optional param
-  // with a `default` still gets it. Explicit params (already spread above) win.
-  for (const p of rawDef.params ?? []) {
-    if (p.default !== undefined && !(p.name in params)) {
-      effectiveParams[p.name] = p.default;
-    }
-  }
+  const effectiveParams = withDeclaredDefaults(rawDef, params);
 
   // A pod-scoped capability (all its skills are pod-scoped) exposes a POD-WIDE
   // connection: its vault secret, credentialed tool, skills and container must be
@@ -837,69 +834,13 @@ export async function createCapabilityFromDefinition(
   // that then read as a satisfied connection. `isBlankParamValue` is SHARED
   // with the read-side `setup.satisfied` computation, so the form and the
   // installer can never disagree about what "filled in" means.
-  const missingRequired: string[] = [];
-  const missingLabels: string[] = [];
-  for (const p of rawDef.params ?? []) {
-    const required = (p as { required?: boolean }).required;
-    if (required && isBlankParamValue(effectiveParams[p.name])) {
-      const established = await requiredParamSecretsExist(
-        p.name,
-        rawDef,
-        effectiveParams,
-        userId,
-        connWorkspaceId
-      );
-      if (established) continue;
-      missingRequired.push(p.name);
-      missingLabels.push((p as { label?: string }).label ?? p.name);
-    }
-  }
-
-  // An UNRESOLVED `{{token}}` on a CREDENTIAL-carrying field is a silent ""
-  // waiting to happen: `interpolateString` maps an unknown token to the empty
-  // string with no signal at all (`_shared/interpolate.ts`), so a typo'd or
-  // renamed token in `vault[].value` used to install a blank key. Only the
-  // credential surface is scanned — a `{{token}}` in a description degrading to
-  // "" is cosmetic; one in a secret's value is a dead capability nobody can
-  // diagnose. Skill `providerSpec` is deliberately NOT scanned: its
-  // placeholders are RUNTIME verb arguments and are restored raw below.
-  const credentialTemplates = [
-    ...(rawDef.vault ?? []).map((v) => v.value),
-    ...(rawDef.tools ?? []).flatMap((t) => [
-      t.credentialRef,
-      ...(Array.isArray(t.methods)
-        ? t.methods.map((m) => m?.credentialRef)
-        : []),
-    ]),
-  ];
-  for (const template of credentialTemplates) {
-    if (typeof template !== "string") continue;
-    for (const m of template.matchAll(/\{\{(\w+)\}\}/g)) {
-      const token = m[1]!;
-      if (!isBlankParamValue(effectiveParams[token])) continue;
-      if (missingRequired.includes(token)) continue;
-      const established = await requiredParamSecretsExist(
-        token,
-        rawDef,
-        effectiveParams,
-        userId,
-        connWorkspaceId
-      );
-      if (established) continue;
-      missingRequired.push(token);
-      missingLabels.push(
-        (rawDef.params ?? []).find((p) => p.name === token)?.label ?? token
-      );
-    }
-  }
-
-  if (missingRequired.length > 0) {
-    throw new SetupRequiredError({
-      failureClass: "missing_field",
-      missingFields: missingRequired,
-      labels: missingLabels,
-    });
-  }
+  const missing = await missingParams(
+    rawDef,
+    effectiveParams,
+    userId,
+    connWorkspaceId
+  );
+  if (missing) throw missing;
 
   const def = interpolateDeep(rawDef, effectiveParams);
 
@@ -2562,6 +2503,136 @@ async function assertProviderConnected(
       state: connection.state,
     },
   });
+}
+
+/** The params an install runs with: its own name and key, the defaults, `params`. */
+function withDeclaredDefaults(
+  rawDef: CapabilityDefinitionWithPlaybooks,
+  params: Record<string, unknown>
+): Record<string, unknown> {
+  const effectiveParams: Record<string, unknown> = {
+    name: rawDef.name,
+    key: rawDef.key,
+    ...params,
+  };
+  // Seed declared defaults so a Hub-direct caller that omits an optional param
+  // with a `default` still gets it. Explicit params (already spread above) win.
+  for (const p of rawDef.params ?? []) {
+    if (p.default !== undefined && !(p.name in params)) {
+      effectiveParams[p.name] = p.default;
+    }
+  }
+  return effectiveParams;
+}
+
+/** The refusal for the params a person has yet to give; null = none missing. */
+async function missingParams(
+  rawDef: CapabilityDefinitionWithPlaybooks,
+  effectiveParams: Record<string, unknown>,
+  userId: string,
+  connWorkspaceId: string | undefined
+): Promise<SetupRequiredError | null> {
+  const missingRequired: string[] = [];
+  const missingLabels: string[] = [];
+  for (const p of rawDef.params ?? []) {
+    const required = (p as { required?: boolean }).required;
+    if (required && isBlankParamValue(effectiveParams[p.name])) {
+      const established = await requiredParamSecretsExist(
+        p.name,
+        rawDef,
+        effectiveParams,
+        userId,
+        connWorkspaceId
+      );
+      if (established) continue;
+      missingRequired.push(p.name);
+      missingLabels.push((p as { label?: string }).label ?? p.name);
+    }
+  }
+
+  // An UNRESOLVED `{{token}}` on a CREDENTIAL-carrying field is a silent ""
+  // waiting to happen: `interpolateString` maps an unknown token to the empty
+  // string with no signal at all (`_shared/interpolate.ts`), so a typo'd or
+  // renamed token in `vault[].value` used to install a blank key. Only the
+  // credential surface is scanned — a `{{token}}` in a description degrading to
+  // "" is cosmetic; one in a secret's value is a dead capability nobody can
+  // diagnose. Skill `providerSpec` is deliberately NOT scanned: its
+  // placeholders are RUNTIME verb arguments and are restored raw below.
+  const credentialTemplates = [
+    ...(rawDef.vault ?? []).map((v) => v.value),
+    ...(rawDef.tools ?? []).flatMap((t) => [
+      t.credentialRef,
+      ...(Array.isArray(t.methods)
+        ? t.methods.map((m) => m?.credentialRef)
+        : []),
+    ]),
+  ];
+  for (const template of credentialTemplates) {
+    if (typeof template !== "string") continue;
+    for (const m of template.matchAll(/\{\{(\w+)\}\}/g)) {
+      const token = m[1]!;
+      if (!isBlankParamValue(effectiveParams[token])) continue;
+      if (missingRequired.includes(token)) continue;
+      const established = await requiredParamSecretsExist(
+        token,
+        rawDef,
+        effectiveParams,
+        userId,
+        connWorkspaceId
+      );
+      if (established) continue;
+      missingRequired.push(token);
+      missingLabels.push(
+        (rawDef.params ?? []).find((p) => p.name === token)?.label ?? token
+      );
+    }
+  }
+
+  return missingRequired.length > 0
+    ? new SetupRequiredError({
+        failureClass: "missing_field",
+        missingFields: missingRequired,
+        labels: missingLabels,
+      })
+    : null;
+}
+
+/**
+ * Would installing it now wait for the person's key or account? Asked by a
+ * preview, by the very checks the install refuses on; writes nothing.
+ */
+export async function wouldWaitForSetup(
+  rawDef: CapabilityDefinitionWithPlaybooks,
+  params: Record<string, unknown>,
+  at: { userId: string; workspaceId?: string }
+): Promise<boolean> {
+  const home = await capabilityHome(db, {
+    key: rawDef.key,
+    skills: rawDef.skills ?? [],
+    workspaceId: at.workspaceId ?? null,
+    source: SYNAP_CATALOG,
+  });
+  // The install is refused here, so there is nothing to say about its setup.
+  if (home.elsewhere !== undefined || home.otherCatalog) {
+    throw await notInstalledTwiceError(db, home, {
+      name: rawDef.name,
+      userId: at.userId,
+    });
+  }
+  const missing = await missingParams(
+    rawDef,
+    withDeclaredDefaults(rawDef, params),
+    at.userId,
+    home.workspaceId ?? undefined
+  );
+  if (missing) return true;
+  try {
+    await assertProviderConnected(rawDef, at.userId);
+    return false;
+  } catch (err) {
+    if (err instanceof SetupRequiredError) return true;
+    throw err;
+  }
 }
 
 // ── Re-apply guard helper — is a required param's secret already established? ──

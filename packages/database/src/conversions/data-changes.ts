@@ -263,8 +263,8 @@ export function describeConversionOp(
         : "Merge duplicate copies of links into one.";
     case "reconcileEntityScope":
       return op.slug
-        ? `Make every "${kind(op.slug)}" visible in all spaces, as its kind says.`
-        : "Make things whose kind is pod-wide visible in all spaces.";
+        ? `Make every "${kind(op.slug)}" pod-wide, as its kind says: the members of its space still read it, its owner edits it; when that space is open to the pod, being on the pod is no longer enough to read it.`
+        : "Make the things of every pod-wide kind pod-wide: the members of their space still read them, their owner edits them; when that space is open to the pod, being on the pod is no longer enough to read them.";
     case "reconcileFacetScope":
       return op.slug
         ? `Make the "${kind(op.slug)}" role visible in all spaces.`
@@ -385,10 +385,20 @@ function operatorCommandFor(opKey: string): string {
 }
 
 /**
+ * An update leaves existing records, and the roles they wear, in the space
+ * where they are: it never offers these ops, runs them or waits for them. They
+ * stay an operator's step (`--only`), and are not ledgered here.
+ */
+const LEFT_TO_THE_OPERATOR: ReadonlySet<ConversionOp["op"]> = new Set([
+  "reconcileEntityScope",
+  "reconcileFacetScope",
+] as const);
+
+/**
  * The data changes a template with these profile slugs is waiting on: every
- * manifest op not yet ledgered that touches one of `profileSlugs`, counted by
- * the engine's own dry run (one run per op, so one failing count never hides
- * the others). Ops that would change nothing (`affected === 0`) are left out:
+ * manifest op not yet ledgered that touches one of `profileSlugs` (those of
+ * `LEFT_TO_THE_OPERATOR` aside), counted by the engine's own dry run (one run
+ * per op, so one failing count never hides the others). Ops that would change nothing (`affected === 0`) are left out:
  * there is nothing to agree to. An op whose count failed stays IN, unmeasured.
  *
  * Each op is dry-run on its own, against today's data: an op that only has
@@ -406,7 +416,10 @@ export async function pendingTemplateDataChanges(
   if (wanted.size === 0) return [];
   const applied = await appliedOpKeys(sql);
   const candidates = manifest.ops.filter(
-    (op) => !applied.has(op.opKey) && opTouchesProfiles(op, wanted)
+    (op) =>
+      !applied.has(op.opKey) &&
+      !LEFT_TO_THE_OPERATOR.has(op.op) &&
+      opTouchesProfiles(op, wanted)
   );
 
   const changes: TemplateDataChange[] = [];

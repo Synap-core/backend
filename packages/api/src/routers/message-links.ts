@@ -15,6 +15,7 @@ import {
   MessageLinksRepository,
 } from "@synap/database";
 import { AccessContext, scopedDb } from "../access/index.js";
+import { requireWriteRole } from "../utils/workspace-role.js";
 import {
   MessageLinkTargetType,
   MessageLinkRelationshipType,
@@ -104,6 +105,8 @@ export const messageLinksRouter = router({
           message: "Message link not found",
         });
       }
+
+      if (link.userId !== ctx.userId) requireWriteRole(ctx.workspaceRole);
 
       await linksRepo.delete(input.id);
       return { success: true };

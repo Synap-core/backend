@@ -398,16 +398,18 @@ export class StalwartConnector implements MessagingConnector {
     }
   }
 
+  /** A JMAP push carries no signature, so none is verified. */
+  async verifyWebhook(): Promise<boolean> {
+    return false;
+  }
+
   /**
    * Parse a JMAP push (RFC 8030 StateChange) delivered to our webhook. The
    * push carries only changed type-state, not content, so we fetch the newest
    * email and emit a fully-populated message.created event. Returns null when
    * the payload isn't an Email state change (nothing actionable).
    */
-  async parseWebhook(
-    _headers: Record<string, string>,
-    rawBody: string | Buffer
-  ): Promise<WebhookEvent | null> {
+  async parseWebhook(rawBody: string | Buffer): Promise<WebhookEvent | null> {
     if (!this.isConfigured()) return null;
     let payload: { changed?: Record<string, Record<string, string>> };
     try {

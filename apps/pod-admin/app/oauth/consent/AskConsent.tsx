@@ -249,7 +249,7 @@ export function AskConsent({
               </span>
             ) : null}
             <Disclosure label={t("dev.toggle")}>
-              <span className="font-mono text-[11px] text-foreground/65">
+              <span className="font-mono type-label text-foreground/65">
                 {line.permission}
               </span>
             </Disclosure>

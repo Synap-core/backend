@@ -88,11 +88,11 @@ export function PodModeCard() {
             ))}
           </RadioGroup>
           {current === "custom" && (
-            <p className="mt-2 text-[12px] text-foreground/65">
+            <p className="mt-2 type-meta text-foreground/65">
               {words.mode("custom").label}: {words.mode("custom").line}
             </p>
           )}
-          <p className="mt-2 text-[12px] text-foreground/65">
+          <p className="mt-2 type-meta text-foreground/65">
             {mode.data.canManage
               ? t("podMode.advanced")
               : t("podMode.adminOnly")}

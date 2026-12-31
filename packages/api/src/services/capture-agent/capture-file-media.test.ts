@@ -1,7 +1,7 @@
 /**
  * `captureFileMedia` — a captured file's type is its bytes', and a photo the
  * image model does not read is said so, never sent (finding be596c79: the
- * vault's `winesafeTech.png` is an AVIF; sent as image/png, every provider
+ * vault's `trailmateTech.png` is an AVIF; sent as image/png, every provider
  * answered 400 and the CLI blamed an outage).
  */
 import { describe, expect, it } from "vitest";
@@ -28,12 +28,12 @@ describe("captureFileMedia", () => {
     const media = captureFileMedia({
       content: b64(avif()),
       mimeType: "image/png",
-      filename: "winesafeTech.png",
+      filename: "trailmateTech.png",
       encoding: "base64",
     });
     expect(media.mimeType).toBe("image/avif");
     expect(media.notReadByVision?.format).toBe("AVIF");
-    expect(media.notReadByVision?.message).toContain("winesafeTech.png");
+    expect(media.notReadByVision?.message).toContain("trailmateTech.png");
     expect(media.notReadByVision?.message).toContain("image/png");
     expect(media.notReadByVision?.message).toMatch(/does not read/);
     // Never an outage.
@@ -77,7 +77,7 @@ describe("what the person is told about an unread image's file (finding be596c79
     const media = captureFileMedia({
       content: b64(avif()),
       mimeType: "image/png",
-      filename: "winesafeTech.png",
+      filename: "trailmateTech.png",
       encoding: "base64",
     });
     // Round 16: it said "kept as this import's source" and nothing was kept.

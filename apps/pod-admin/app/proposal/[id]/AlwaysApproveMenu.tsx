@@ -71,6 +71,7 @@ import {
   decisionFailure,
   decisionReceipt,
   readApproveAnswer,
+  unmailedIn,
   readRejectAnswer,
   typedDetail,
   type DecisionError,
@@ -182,18 +183,18 @@ export function AlwaysSheetBody({
   return (
     <div data-always-sheet={verdict} className="flex flex-col gap-3">
       {read === "ready" && options.change ? (
-        <p data-always-change="" className="text-[13px] text-foreground/70">
+        <p data-always-change="" className="type-caption text-foreground/70">
           {options.change}
         </p>
       ) : null}
       {read === "loading" ? (
-        <p role="status" className="text-[13px] text-foreground/70">
+        <p role="status" className="type-caption text-foreground/70">
           {t("sheet.loading")}
         </p>
       ) : read === "error" ? (
         <ResourceRowError message={t("sheet.failed")} onRetry={onRetry} />
       ) : list.length === 0 ? (
-        <p data-always-none="" className="text-[13px] text-foreground/80">
+        <p data-always-none="" className="type-caption text-foreground/80">
           {verdict === "auto" && options.refused?.sentence
             ? t("sheet.refused", { sentence: options.refused.sentence })
             : t("sheet.none")}
@@ -213,9 +214,7 @@ export function AlwaysSheetBody({
             ))}
           </RadioGroup>
           {options.stillAsks ? (
-            <p className="text-[12.5px] text-foreground/70">
-              {options.stillAsks}
-            </p>
+            <p className="type-meta text-foreground/70">{options.stillAsks}</p>
           ) : null}
           {verdict === "auto" && waitingCount > 0 ? (
             <Checkbox
@@ -225,7 +224,7 @@ export function AlwaysSheetBody({
               onValueChange={onAlsoWaiting}
               isDisabled={saving}
             >
-              <span className="text-[13px]">
+              <span className="type-caption">
                 {t("always.alsoWaiting", { n: waitingCount })}
               </span>
             </Checkbox>
@@ -248,7 +247,7 @@ export function AlwaysSheetBody({
       </div>
       <Link
         href={navHref("approvals")}
-        className="text-[12px] text-foreground/60 underline-offset-2 hover:underline"
+        className="type-meta text-foreground/60 underline-offset-2 hover:underline"
       >
         {t("sheet.changeLater")}
       </Link>
@@ -421,6 +420,7 @@ function AlwaysSheetContent({
                 batchApproveReceipt({
                   approved,
                   failed: answer.results.length - approved,
+                  unmailed: unmailedIn(answer.results),
                 })
               );
             } catch (err) {
@@ -556,7 +556,7 @@ function AlwaysTrigger({
         <ModalContent>
           {(close) => (
             <>
-              <ModalHeader className="pb-0 text-[15px]">
+              <ModalHeader className="pb-0 type-body">
                 {words.title}
               </ModalHeader>
               <ModalBody className="pb-4">

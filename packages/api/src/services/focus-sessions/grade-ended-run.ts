@@ -9,15 +9,16 @@
  *
  * WHY ON THE CLOSE EVENT, not in the sweep: every way a run ends goes through
  * `completeFocusSession`, which owes one durable `focus_session.closed` fact.
- * The reactor only checks the row and enqueues; the judge runs in a job.
+ * The rule heard on it (`builtin:ended-run-is-graded`) only checks the row
+ * and enqueues; the judge runs in a job.
  *
  * WHICH RUNS ({@link gradableRun}): a `run` session that closed `closed`,
  * whose last playbook run was claimed and `completed`, and that the pod ran
  * itself (Synap AI, a one-shot generate) or an automation started. So never a
- * cancelled, failed, timed-out or unclaimed run, and never a session an
- * outside agent or a person works: they grade their own work through
- * `evaluate_session` before they close it. The scorecard counts only `closed`
- * runs.
+ * cancelled, failed, timed-out or unclaimed run, and never a session a person
+ * closed. The scorecard counts only `closed` runs. A session an AGENT closed
+ * itself, whoever worked it, has its own rule alone (`agent-close-grade.ts`):
+ * what it grades is said there.
  *
  * WHICH CRITERIA: only those the AI judge reads, and only the ones nobody
  * graded yet. NEVER a capability check: this grading has no agent, so the
@@ -38,15 +39,12 @@
  */
 import { createLogger } from "@synap-core/core";
 import { and, db, drizzleSql, eq, focusSessions } from "@synap/database";
-import { registerReactor, type Reactor } from "@synap/events";
+import { factJobId, getBoss } from "@synap/events";
 import {
   ENDED_RUN_GRADE_QUEUE,
   type EndedRunGradeJobData,
 } from "@synap/jobs/workers/ended-run-grade-worker.js";
-import {
-  FOCUS_SESSION_CLOSE_ACTION,
-  FOCUS_SESSION_SUBJECT_TYPE,
-} from "./close-event.js";
+import { gradableAgentClose } from "./agent-close-grade.js";
 import { evaluateSession } from "./evaluations/evaluate.js";
 import {
   ENDED_RUN_GRADE_METADATA_KEY,
@@ -67,14 +65,26 @@ function gradeMetadataSql(grade: EndedRunGrade) {
   return drizzleSql`coalesce(${focusSessions.metadata}, '{}'::jsonb) || ${patch}::jsonb`;
 }
 
+/**
+ * ONE rule per close. An agent closed it: only what the close said
+ * (`agent-close-grade.ts`), also on a run the pod works itself, else a check of
+ * a stage never reached would be graded after the agent was told it is not.
+ */
+function dueOf(sessionId: string, backfill?: true, agentClose?: true) {
+  return agentClose
+    ? gradableAgentClose(sessionId)
+    : gradableRun(sessionId, backfill);
+}
+
 export type GradeEndedRunResult = { status: "skipped" } | EndedRunGrade;
 
 /** The `ended-run-grade` job (apps/api fills the @synap/jobs slot with it). */
 export async function gradeEndedRun({
   sessionId,
   backfill,
+  agentClose,
 }: EndedRunGradeJobData): Promise<GradeEndedRunResult> {
-  const due = await gradableRun(sessionId, backfill);
+  const due = await dueOf(sessionId, backfill, agentClose);
   if (!due) return { status: "skipped" };
   const { userId, criterionKeys } = due;
   const at = new Date().toISOString();
@@ -147,29 +157,47 @@ export async function gradeEndedRun({
   return grade;
 }
 
-export const endedRunGradeReactor: Reactor = {
-  id: "ended-run-grade",
-  match: (payload) =>
-    payload.subjectType === FOCUS_SESSION_SUBJECT_TYPE &&
-    payload.action === FOCUS_SESSION_CLOSE_ACTION &&
-    !!payload.subjectId,
-  async handler(payload, { boss }) {
-    const sessionId = payload.subjectId;
-    // Read here too, so the many closes that are no such run queue no job.
-    if (!sessionId || !(await gradableRun(sessionId))) return;
-    await boss.send(
-      ENDED_RUN_GRADE_QUEUE,
-      { sessionId } satisfies EndedRunGradeJobData,
-      { retryLimit: 3, retryDelay: 60 }
-    );
-  },
-};
-
-let registered = false;
-
-/** Register the reactor. Called by apps/api's side-effect-reactors starter, in every role. */
-export function registerEndedRunGradeReactor(): void {
-  if (registered) return;
-  registered = true;
-  registerReactor(endedRunGradeReactor);
+/**
+ * Is this close one to grade, and by whose rule? `close` is the close fact's
+ * own data. An agent's close carries the list it promised (`gradedAfterClose`),
+ * empty too: no promise without a job, and no job without a promise.
+ */
+export async function endedRunDue(
+  sessionId: string,
+  close: Readonly<Record<string, unknown>>
+): Promise<{ agentClose?: true } | null> {
+  const promised = close.gradedAfterClose;
+  if (Array.isArray(promised) && promised.length === 0) return null;
+  const agentClose = Array.isArray(promised) ? true : undefined;
+  if (!(await dueOf(sessionId, undefined, agentClose))) return null;
+  return agentClose ? { agentClose } : {};
 }
+
+/**
+ * Queue the grading of this ended run, when it is one to grade (the
+ * `builtin:ended-run-is-graded` rule, `services/reactions/grade-ended-run-effect.ts`).
+ * Read here too, so the many closes that are no such run queue no job. The
+ * job id comes from the close fact, so a second delivery queues no second job.
+ */
+export async function enqueueEndedRunGrade(
+  sessionId: string,
+  factId: string,
+  agentClose?: true
+): Promise<boolean> {
+  if (!(await dueOf(sessionId, undefined, agentClose))) return false;
+  await getBoss().send(
+    ENDED_RUN_GRADE_QUEUE,
+    {
+      sessionId,
+      ...(agentClose ? { agentClose } : {}),
+    } satisfies EndedRunGradeJobData,
+    {
+      id: factJobId(factId, ENDED_RUN_GRADED_RULE_ID, ENDED_RUN_GRADE_QUEUE, 0),
+      retryLimit: 3,
+      retryDelay: 60,
+    }
+  );
+  return true;
+}
+
+const ENDED_RUN_GRADED_RULE_ID = "builtin:ended-run-is-graded";

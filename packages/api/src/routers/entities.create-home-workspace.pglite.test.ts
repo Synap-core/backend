@@ -23,6 +23,10 @@ const h = vi.hoisted(() => ({
     exec: (sql: string) => Promise<unknown>;
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
   },
+  /** Every fact owed through the stub below. */
+  owed: [] as Array<Record<string, unknown>>,
+  /** A fact owed for this title throws (its row must roll back alone). */
+  failTitle: null as string | null,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -52,12 +56,21 @@ vi.mock("../utils/audit-log.js", () => ({ auditLog: vi.fn() }));
 vi.mock("../utils/split-brain-service.js", () => ({
   isPodReadOnly: vi.fn().mockResolvedValue(false),
 }));
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  ...(await import("../__tests__/owed-facts.js")).stubOwedFacts(),
-  emitSideEffects: async () => {},
-  getBoss: () => ({ send: async () => null }),
-}));
+vi.mock("@synap/events", async (importOriginal) => {
+  const stub = (await import("../__tests__/owed-facts.js")).stubOwedFacts();
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    ...stub,
+    oweEvent: async (tx: unknown, f: Record<string, unknown>) => {
+      if (h.failTitle && (f.data as { title?: string }).title === h.failTitle) {
+        throw new Error("owe failed (test)");
+      }
+      h.owed.push(f);
+      return stub.oweEvent(tx, f);
+    },
+    getBoss: () => ({ send: async () => null }),
+  };
+});
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
@@ -279,6 +292,63 @@ describe("create doors record the space a pod-wide entity was filed for", () => 
       workspace: W,
       home: null,
     });
+  });
+});
+
+describe("bulk create owes each created entity's fact", () => {
+  const entityIdsOf = (res: { entityIds: Record<string, string> }) =>
+    Object.values(res.entityIds);
+
+  it("one entity.create fact per created entity, none for a skipped one", async () => {
+    h.owed.length = 0;
+    const input = {
+      entities: [
+        { refKey: "a", profileSlug: "decision", title: "Owed one" },
+        { refKey: "b", profileSlug: "deal", title: "Owed two" },
+      ],
+    };
+    const first = await caller(W).batchCreate(input);
+    expect(first.created).toBe(2);
+    expect(
+      h.owed.map((f) => [f.subjectType, f.action, f.delivery]).sort()
+    ).toEqual([
+      ["entity", "create", "full"],
+      ["entity", "create", "full"],
+    ]);
+    expect(h.owed.map((f) => f.subjectId).sort()).toEqual(
+      entityIdsOf(first).sort()
+    );
+    expect(h.owed.every((f) => f.userId === A)).toBe(true);
+    // Run again: both exist, nothing is created, nothing is owed.
+    h.owed.length = 0;
+    const again = await caller(W).batchCreate(input);
+    expect(again.skipped).toBe(2);
+    expect(h.owed).toEqual([]);
+  });
+
+  it("a row whose fact cannot be owed is taken back alone", async () => {
+    h.owed.length = 0;
+    h.failTitle = "Owed bad";
+    try {
+      const res = await caller(W).batchCreate({
+        entities: [
+          { refKey: "ok", profileSlug: "decision", title: "Owed good" },
+          { refKey: "bad", profileSlug: "decision", title: "Owed bad" },
+          { refKey: "ok2", profileSlug: "deal", title: "Owed good too" },
+        ],
+      });
+      expect(res.created).toBe(2);
+      expect(res.errors.map((e) => e.refKey)).toEqual(["bad"]);
+      const { rows } = await q(
+        `select title from entities where title like 'Owed %' and title in ('Owed bad','Owed good','Owed good too')`
+      );
+      expect(
+        (rows as Array<{ title: string }>).map((r) => r.title).sort()
+      ).toEqual(["Owed good", "Owed good too"]);
+      expect(h.owed).toHaveLength(2);
+    } finally {
+      h.failTitle = null;
+    }
   });
 });
 

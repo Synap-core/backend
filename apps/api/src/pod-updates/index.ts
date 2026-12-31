@@ -18,12 +18,15 @@
  * owner chose it (`explicit`); a pod nobody configured follows the default,
  * auto on (heal turns the timer on; founder, 21 Dec 2026). What the host then does comes back in `state/auto-update.json`
  * (`readHostAutoUpdate`). `SYNAP_UPDATE_CHANNEL` in deploy/.env stays the
- * default for an operator typing a bare `synap update`.
+ * default for an operator typing a bare `synap update`. A lab pod's default
+ * channel is fast (founder, 23 Dec 2026).
  */
 
 import { createHash, randomUUID } from "node:crypto";
 import { readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+
+import { isLabPod } from "@synap/shared-utils";
 
 // ── U3: the setting ──────────────────────────────────────────────────────────
 
@@ -52,9 +55,12 @@ export function isUpdateChannel(value: unknown): value is UpdateChannel {
  * `explicit` says whether the OWNER chose it (a stored, valid value) or it is
  * the default — the CP uses it to log when it overwrites a legacy CP-side
  * choice with a pod default. A malformed stored field falls back per field.
+ * `lab` (default `isLabPod()`, read at call time) only moves the default
+ * channel to fast; tests pass it.
  */
 export function resolvePodUpdateSettings(
-  raw: unknown
+  raw: unknown,
+  { lab = isLabPod() }: { lab?: boolean } = {}
 ): PodUpdateSettings & { explicit: boolean } {
   const obj =
     raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
@@ -64,7 +70,9 @@ export function resolvePodUpdateSettings(
     auto: hasAuto ? (obj.auto as boolean) : DEFAULT_POD_UPDATE_SETTINGS.auto,
     channel: hasChannel
       ? (obj.channel as UpdateChannel)
-      : DEFAULT_POD_UPDATE_SETTINGS.channel,
+      : lab
+        ? "fast"
+        : DEFAULT_POD_UPDATE_SETTINGS.channel,
     explicit: hasAuto || hasChannel,
   };
 }
@@ -475,6 +483,14 @@ export interface PodUpdatesStatus {
   lastUpdate: LastUpdateRead;
   /** What the host does about automatic updates (`state/auto-update.json`). */
   host: HostAutoUpdateRead;
+  /** This pod is a lab (`isLabPod()`): pod admin shows its one-card Updates page. */
+  lab: boolean;
+  /**
+   * Whether a person chose the channel (`chosen`) or it is the default
+   * (`default`: stable, or fast on a lab). A failed settings read is `default`
+   * here; `settings: null` already says the read failed.
+   */
+  channelSource: "chosen" | "default";
 }
 
 /**
@@ -508,5 +524,13 @@ export async function buildPodUpdatesStatus(deps: {
     settingsRead: settingsResult.ok ? "ok" : "failed",
     lastUpdate,
     host,
+    lab: isLabPod(),
+    channelSource:
+      settingsResult.ok &&
+      settingsResult.raw !== null &&
+      typeof settingsResult.raw === "object" &&
+      isUpdateChannel((settingsResult.raw as Record<string, unknown>).channel)
+        ? "chosen"
+        : "default",
   };
 }

@@ -12,7 +12,7 @@
  *     refusal is also a line in the popover (never only a text change).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, createElement, type ReactNode } from "react";
+import { act, createElement, useEffect, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { setAmbientCatalogLocale } from "@synap-core/types/i18n";
 
@@ -22,20 +22,33 @@ const h = vi.hoisted(() => ({
   actions: [] as ((key: string) => void)[],
   runs: [] as unknown[],
   toasts: [] as { title: string; color?: string }[],
+  type: "markdown",
+  /** `shares.publicCopy`'s answer, once asked. */
+  copy: undefined as unknown,
 }));
 
 vi.mock("../../lib/trpc", async () => ({
   trpc: {
-    shares: (
-      await import("../_lib/object/share/__tests__/shares-trpc-double")
-    ).sharesTrpcDouble(),
+    shares: {
+      ...(
+        await import("../_lib/object/share/__tests__/shares-trpc-double")
+      ).sharesTrpcDouble(),
+      publicCopy: {
+        useQuery: (_: unknown, { enabled }: { enabled: boolean }) => ({
+          data: enabled ? h.copy : undefined,
+          error: null,
+          refetch: async () => ({}),
+        }),
+      },
+    },
     useUtils: () => ({ documents: { get: { fetch: async () => ({}) } } }),
     documents: {
       get: {
         useQuery: () => ({
           data: {
-            document: { type: "markdown", mimeType: "text/markdown" },
+            document: { type: h.type, mimeType: "text/markdown" },
             content: "# Q",
+            canShare: true,
           },
           error: null,
           isLoading: false,
@@ -77,6 +90,15 @@ vi.mock("@heroui/react", async (importOriginal) => {
   const real = await importOriginal<typeof import("@heroui/react")>();
   const Pass = ({ children }: { children?: ReactNode }) =>
     createElement("div", null, children);
+  /** Tells its owner when a test opens it, as HeroUI's own. */
+  const Popover = (props: Record<string, unknown>) => {
+    const tell = props.onOpenChange as ((open: boolean) => void) | undefined;
+    useEffect(() => {
+      if (h.open) tell?.(true);
+      // Once per mount: `tell` is a new function each render.
+    }, []);
+    return createElement("div", null, props.children as ReactNode);
+  };
   /** Unmounted while closed, as HeroUI's own. */
   const PopoverContent = (props: Record<string, unknown>) =>
     h.open
@@ -109,7 +131,7 @@ vi.mock("@heroui/react", async (importOriginal) => {
   return {
     ...real,
     Button,
-    Popover: Pass,
+    Popover,
     PopoverTrigger: Pass,
     PopoverContent,
     Listbox,
@@ -137,6 +159,8 @@ beforeEach(() => {
   h.actions.length = 0;
   h.runs.length = 0;
   h.toasts.length = 0;
+  h.type = "markdown";
+  h.copy = undefined;
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
@@ -190,6 +214,47 @@ describe("Share in the reader: one state, held outside the popovers", () => {
     const live = host.querySelectorAll('[aria-live="polite"][data-share-live]');
     expect(live).toHaveLength(1);
     expect(live[0]!.closest('[role="dialog"]')).toBeNull();
+  });
+});
+
+describe("a page made from a document, on its own page", () => {
+  const openShareOf = async (madePage: boolean) => {
+    h.type = "html";
+    h.copy = {
+      availability: "allowed",
+      workspaceId: "w1",
+      canAllowInSpace: false,
+      publicPagesOn: true,
+      publication: {
+        live: true,
+        publishedAt: "2026-12-26T10:00:00Z",
+        hasToken: true,
+      },
+    };
+    h.open = true;
+    await act(async () =>
+      root.render(
+        <OpenReader
+          layout="fill"
+          header={{ kind: "document", title: "Q3 page" }}
+          shareDocumentId="p1"
+          shareMadePage={madePage}
+        >
+          <p>body</p>
+        </OpenReader>
+      )
+    );
+    return host.textContent ?? "";
+  };
+
+  it("a live copy can be stopped there, whoever made it", async () => {
+    expect(await openShareOf(true)).toContain("Stop sharing");
+  });
+
+  it("any other stored page still says it cannot be published", async () => {
+    const text = await openShareOf(false);
+    expect(text).toContain("Only a text document");
+    expect(text).not.toContain("Stop sharing");
   });
 });
 

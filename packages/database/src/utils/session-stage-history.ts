@@ -24,6 +24,7 @@ export interface SessionStageMove {
   /** Set when an agent drove it; it is then the entry's `actor`. */
   agentUserId?: string | null;
   via: SessionStageHistoryEntry["via"];
+  bySystem?: SessionStageHistoryEntry["bySystem"];
   /** Defaults to now. */
   at?: Date;
 }
@@ -39,6 +40,7 @@ export function sessionStageHistoryEntry(
     actor: move.agentUserId || move.userId,
     userId: move.userId,
     via: move.via,
+    ...(move.bySystem ? { bySystem: move.bySystem } : {}),
   };
 }
 

@@ -26,10 +26,18 @@
  *     layering, never a destructive overwrite, never a second workspace.
  */
 
+import "./template-apply/write-template-document-body.js";
 import {
   planItemMoves,
   withoutItemsElsewhere,
 } from "./template-apply/template-item-moves.js";
+import {
+  mayBeOlder,
+  OlderCatalogError,
+  recordGiven,
+  type SentBody,
+} from "./template-apply/given-version.js";
+import { isChosen, type FromCatalog } from "./template-apply/chosen-version.js";
 import { unfilteredAiFanoutError } from "@synap-core/types/automations";
 import {
   db,
@@ -49,6 +57,9 @@ import {
   type LeftOutItems,
   sayLeftOut,
   reconcileWorkspaceFromDefinition,
+  applyTemplateNames,
+  overriddenKeys,
+  HOME_OVERRIDE,
   type ReconcileReport,
   type TemplatePackEntry,
   type WorkspaceDefinitionInput,
@@ -157,6 +168,10 @@ export interface ComposeOntoBaseInput {
    * pack could never reconcile nor show drift.
    */
   overlay?: { slug?: string; version?: string };
+  /** `definition` was read from the catalog (`LayerOneInput.fromCatalog`). */
+  fromCatalog?: FromCatalog;
+  /** `definition` was sent to be applied (`givenFor`). */
+  sent?: SentBody;
   /** See `ReconcileOptions.withinSpace`. */
   withinSpace?: boolean;
 }
@@ -167,7 +182,10 @@ export interface ComposeOntoBaseInput {
  * step of `reconcileWorkspaceFromDefinition` overwrites `workspaceSubtype`
  * unconditionally (never `workspaceVisibility`: only a creation sets it) and a
  * `layoutConfig.primarySurface` REPLACES the live one; from an overlay each would rewrite the base's identity.
- * Profiles, views, links, sidebar items, capabilities stay additive. Pure.
+ * Profiles, views, links, sidebar items, capabilities stay additive. The Home
+ * stays when the overlay OVERRIDES it (`overrides: [{ key: home }]`,
+ * `template-overrides.ts`): it is then the overlay's to give
+ * (`template-home.ts`). Pure.
  */
 export function overlayDefinitionForIdentifiedBase(
   definition: WorkspaceDefinitionInput
@@ -184,7 +202,8 @@ export function overlayDefinitionForIdentifiedBase(
   };
   const layout = (rest as { layoutConfig?: Record<string, unknown> })
     .layoutConfig;
-  if (layout && "primarySurface" in layout) {
+  const ownsHome = overriddenKeys(definition.overrides).includes(HOME_OVERRIDE);
+  if (layout && "primarySurface" in layout && !ownsHome) {
     const { primarySurface: _primary, ...layoutRest } = layout;
     return {
       ...rest,
@@ -246,6 +265,22 @@ export async function composeOntoBaseWorkspace(
       baseState?.packs?.some((p) => p.slug === overlaySlug && isPackOff(p))
     )
       throw new ExtensionOffError(overlaySlug!, baseWs.id);
+    // A catalog that may be behind what it was given: said, and nothing written.
+    const entry = baseState?.packs?.find((p) => p.slug === overlaySlug);
+    const offered = input.overlay?.version;
+    const chosen = isChosen(input.fromCatalog, offered);
+    if (
+      input.fromCatalog &&
+      !chosen &&
+      overlaySlug &&
+      mayBeOlder({
+        slug: overlaySlug,
+        state: baseState,
+        recordedVersion: stampIdentity ? baseState?.version : entry?.version,
+        offered,
+      })
+    )
+      throw new OlderCatalogError(overlaySlug, baseWs.id);
     // A view that still sits in another template waits for the person there.
     const { moves } = await planItemMoves({
       workspaceId: composeTargetWorkspaceId,
@@ -266,6 +301,9 @@ export async function composeOntoBaseWorkspace(
         })
       : undefined;
     const applied = leftOut?.definition ?? here;
+    // The names and Home it overrides, recorded on its pack entry so the
+    // base's own updates leave them (`template-overrides.ts`).
+    const overrides = overriddenKeys(definition.overrides);
     // Before the first write: one that stops half way is offered again. With no
     // version nothing records its end, so nothing records its start.
     const tracked = recordPack && !stampIdentity && !!input.overlay?.version;
@@ -278,9 +316,17 @@ export async function composeOntoBaseWorkspace(
           started: true,
           // The entry is born here: the mark is only taken by a new one.
           firstInstall: firstInstallMark(input.overlay),
+          overrides,
         },
         { userId }
       );
+    // A chosen version is only given once it is whole (`givenWhole`).
+    if (overlaySlug && offered && !chosen)
+      await recordGiven(composeTargetWorkspaceId, {
+        slug: overlaySlug,
+        version: offered,
+        sent: input.sent,
+      });
     const report = await reconcileWorkspaceFromDefinition({
       validateFlow: unfilteredAiFanoutError,
       workspaceId: composeTargetWorkspaceId,
@@ -303,6 +349,16 @@ export async function composeOntoBaseWorkspace(
         workspaceId: composeTargetWorkspaceId,
         packageSlug: overlaySlug,
       });
+    // An overlay's first install gives the names it overrides, where the base's
+    // name is still there; an update offers them (`readTemplateItems`). A name
+    // the person gave, one other spaces would see, or one already taken stays
+    // as it is: only what the update would tick for them (`suggested`).
+    const renames = firstInstall
+      ? (report.names ?? []).filter(
+          (n) => n.outcome === "offered" && n.suggested
+        )
+      : [];
+    if (renames.length > 0) await applyTemplateNames(db, renames, { userId });
     if (overlaySlug) {
       // The VERSION is not recorded here: layer 2 has not run. The entry
       // keeps its previous version (or none when new); the finisher records
@@ -333,6 +389,7 @@ export async function composeOntoBaseWorkspace(
                   {
                     slug: overlaySlug,
                     firstInstall: firstInstallMark(input.overlay),
+                    overrides,
                   },
                   new Date().toISOString()
                 )
@@ -342,7 +399,11 @@ export async function composeOntoBaseWorkspace(
         const written = await upsertPack(
           db,
           composeTargetWorkspaceId,
-          { slug: overlaySlug, firstInstall: firstInstallMark(input.overlay) },
+          {
+            slug: overlaySlug,
+            firstInstall: firstInstallMark(input.overlay),
+            overrides,
+          },
           { userId }
         );
         recorded = written?.packs;

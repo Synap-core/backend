@@ -2,8 +2,8 @@
 
 /**
  * ONE card for one connection, the same on every page that shows how a thing
- * is reached (a service, a tool, a capability): its mark, the account label or
- * name, its kind, its state dot. The whole card is a door to the connection's
+ * is reached (a service, a tool, a capability): its mark, whose it is and the
+ * account label (or kind), its kind (or name), its state dot. The whole card is a door to the connection's
  * page (`/sources/<id>`), where it is reloaded, revoked or removed. Pages lay
  * cards in a scrollable row; this is the card only.
  */
@@ -15,16 +15,17 @@ import { SOURCE_LIST_CATALOGS } from "../../(admin)/sources/_lib/source-list-cop
 import { toneOfState } from "../../(admin)/sources/_lib/source-list-model";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { CONNECTION_CATALOGS } from "./connection-copy";
-import type { ConnectionKind, ConnectionState } from "./connection-model";
+import type { ConnectionState } from "./connection-model";
+import {
+  kindLabelOf,
+  personOf,
+  type ConnectionIdentity,
+} from "./connection-words";
 
-export interface ConnectionCardInput {
+export interface ConnectionCardInput extends ConnectionIdentity {
   id: string;
   /** The service's mark id (`google-calendar`, `generic`). */
   provider: string;
-  kind: ConnectionKind;
-  name: string;
-  /** The account it signs in as, when the row holds a label the caller may read. */
-  account: string | null;
   state: ConnectionState;
 }
 
@@ -35,7 +36,8 @@ export function ConnectionCard({
 }) {
   const t = useT(CONNECTION_CATALOGS);
   const tList = useT(SOURCE_LIST_CATALOGS);
-  const label = connection.account ?? connection.name;
+  const kind = kindLabelOf(connection, t);
+  const label = `${personOf(connection, t)} · ${connection.account ?? kind}`;
   return (
     <Link
       href={`/sources/${encodeURIComponent(connection.id)}`}
@@ -45,7 +47,7 @@ export function ConnectionCard({
       <ServiceMark service={connection.provider} size={24} decorative />
       <span className="break-all type-caption font-medium">{label}</span>
       <span className="type-meta text-foreground/65">
-        {t(`kind.${connection.kind}`)}
+        {connection.account ? kind : connection.name}
       </span>
       <StatusPill
         kind={toneOfState(connection.state)}

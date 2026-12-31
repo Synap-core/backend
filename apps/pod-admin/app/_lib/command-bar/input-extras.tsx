@@ -35,7 +35,10 @@ import { VoiceSetupPopover } from "./voice-setup";
 
 // ─── Attach ─────────────────────────────────────────────────────────────────
 
-export function useAttachment() {
+export function useAttachment(
+  /** Why a picked file can't ride here; null = it can. */
+  problemOf: (file: File) => Words | null = attachmentProblem
+) {
   const [file, setFile] = useState<File | null>(null);
   const [problem, setProblem] = useState<Words | null>(null);
   return {
@@ -44,7 +47,7 @@ export function useAttachment() {
     /** A picked file rides only if it can: a refused one is said, not held. */
     pick(picked: File | null) {
       if (!picked) return;
-      const why = attachmentProblem(picked);
+      const why = problemOf(picked);
       setProblem(why);
       if (!why) setFile(picked);
     },
@@ -64,18 +67,23 @@ export function AttachControl({
   attach,
   isDisabled,
   size = "md",
+  picture = false,
 }: {
   attach: Attachment;
   isDisabled?: boolean;
   size?: "sm" | "md";
+  /** Offer pictures only (the input's own check is `pictureProblem`). */
+  picture?: boolean;
 }) {
   const t = useT(COMMAND_BAR_CATALOGS);
+  const label = t(picture ? "attach.picture" : "attach.add");
   const input = useRef<HTMLInputElement | null>(null);
   return (
     <>
       <input
         ref={input}
         type="file"
+        accept={picture ? "image/*" : undefined}
         hidden
         tabIndex={-1}
         aria-hidden
@@ -86,13 +94,13 @@ export function AttachControl({
           e.target.value = "";
         }}
       />
-      <Tooltip content={t("attach.add")} {...ICON_TIP}>
+      <Tooltip content={label} {...ICON_TIP}>
         <Button
           isIconOnly
           radius="full"
           variant="light"
           size={size}
-          aria-label={t("attach.add")}
+          aria-label={label}
           data-attach-control
           isDisabled={isDisabled}
           onPress={() => input.current?.click()}
@@ -116,7 +124,7 @@ export function AttachmentChip({ attach }: { attach: Attachment }) {
   return (
     <span
       data-attachment
-      className="flex min-w-0 max-w-[6.5rem] shrink-0 items-center sm:max-w-[12rem] gap-1.5 rounded-full bg-foreground/[0.07] py-1 pl-2.5 pr-1 text-[12.5px] text-foreground ring-1 ring-inset ring-foreground/10"
+      className="flex min-w-0 max-w-[6.5rem] shrink-0 items-center sm:max-w-[12rem] gap-1.5 rounded-full bg-foreground/[0.07] py-1 pl-2.5 pr-1 type-meta text-foreground ring-1 ring-inset ring-foreground/10"
     >
       <Paperclip
         className="h-3.5 w-3.5 shrink-0 text-foreground/60"
@@ -364,7 +372,7 @@ export function VoiceMark({ voice }: { voice: Dictation }) {
     <span
       role="status"
       data-voice-mark={voice.phase}
-      className="flex shrink-0 items-center gap-2 text-[12.5px] text-foreground/75"
+      className="flex shrink-0 items-center gap-2 type-meta text-foreground/75"
     >
       {voice.phase === "listening" && (
         <span
@@ -392,7 +400,7 @@ export function InputSaid({
   );
   if (lines.length === 0) return null;
   return (
-    <div role="status" className="flex flex-col gap-1 px-4 text-[12.5px]">
+    <div role="status" className="flex flex-col gap-1 px-4 type-meta">
       {lines.map((w) => (
         <p key={w.key} className="text-status-down">
           {say(w.key, w.vars)}

@@ -19,11 +19,14 @@
  *             whose action has an undo offers Undo (`proposals.revertItem`).
  *
  * An update pack (`entity/update_pack`, `update-pack-model.ts`) is drawn by
- * the same rows: each item's change as its why, Apply or Leave out.
+ * the same rows: each item's change as its why, Apply or Leave out. So is a
+ * removal of many records (`entity/delete_pack`, `delete-pack-model.ts`): what
+ * goes and what stays first, then a sample, the rest a hundred at a time.
  *
  * A pack with no readable item is a failed read, never an empty one.
  */
 
+import { resolveRecordKind } from "@synap-core/types/vocabulary";
 import { useState } from "react";
 import {
   Button,
@@ -39,6 +42,7 @@ import { StatusPill } from "../../(admin)/components/status-pill";
 import { statusPillFor } from "../../(admin)/components/status-tone";
 import {
   PACK_ROWS_SHOWN,
+  PACK_ROWS_STEP,
   decisionWrite,
   rowOutcomeState,
   shownGroups,
@@ -46,6 +50,7 @@ import {
   type CleanupPackRow,
   type PackItemDecision,
 } from "./cleanup-pack-model";
+import { removalSpacesLine } from "./delete-pack-model";
 import { proposalPageT } from "./copy";
 import { ResourceRowError } from "../../(admin)/components/resource-row";
 import { readableError } from "../../../lib/format";
@@ -61,26 +66,44 @@ const DECISION_WORDS = {
   },
   keep: { label: "pack.decision.keep", hint: "pack.decisionHint.keep" },
 } as const satisfies Record<PackItemDecision, { label: string; hint: string }>;
+/** The same choices said of a record to delete. */
+const REMOVAL_WORDS = {
+  ...DECISION_WORDS,
+  apply: {
+    label: "removalPack.decision.delete",
+    hint: "removalPack.decisionHint.delete",
+  },
+  leave_out: {
+    label: "removalPack.decision.keep",
+    hint: "removalPack.decisionHint.keep",
+  },
+} as const satisfies Record<PackItemDecision, { label: string; hint: string }>;
+
+/** What the row's subject is: a record by its kind's own name, else the object. */
+const subjectWord = (row: CleanupPackRow): string =>
+  row.action === "update_entities" || row.action === "delete_entities"
+    ? resolveRecordKind(row.subject.kind)
+    : kindLabel(row.subject.kind);
 
 function Subject({ row }: { row: CleanupPackRow }) {
   const Icon = kindIcon(row.subject.kind);
-  const name = row.subject.name || kindLabel(row.subject.kind);
+  const name = row.subject.name || subjectWord(row);
   return (
     <span className="flex min-w-0 items-center gap-2">
       <Icon
-        aria-label={kindLabel(row.subject.kind)}
+        aria-label={subjectWord(row)}
         className="h-3.5 w-3.5 shrink-0 text-foreground/55"
       />
       {row.href ? (
         <a
           href={row.href}
           data-pack-subject={row.ref}
-          className="min-w-0 break-words text-[13.5px] text-foreground underline decoration-foreground/20 underline-offset-2 hover:decoration-foreground/60"
+          className="min-w-0 break-words type-caption text-foreground underline decoration-foreground/20 underline-offset-2 hover:decoration-foreground/60"
         >
           {name}
         </a>
       ) : (
-        <span className="min-w-0 break-words text-[13.5px] text-foreground">
+        <span className="min-w-0 break-words type-caption text-foreground">
           {name}
         </span>
       )}
@@ -98,7 +121,7 @@ function Facts({ row, t }: { row: CleanupPackRow; t: T }) {
   return (
     <dl
       data-pack-facts={row.ref}
-      className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-[12px]"
+      className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 type-meta"
     >
       {row.facts.map((f) => (
         <div key={f.key} className="contents">
@@ -155,11 +178,12 @@ function DecisionMenu({
       );
     }
   };
-  const name = row.subject.name || kindLabel(row.subject.kind);
+  const name = row.subject.name || subjectWord(row);
+  const words = review.removal ? REMOVAL_WORDS : DECISION_WORDS;
   return (
     <span className="flex shrink-0 items-center gap-2">
       {failed && (
-        <span role="alert" className="text-[12px] text-status-down">
+        <span role="alert" className="type-meta text-status-down">
           {t("item.failed")}
         </span>
       )}
@@ -172,11 +196,11 @@ function DecisionMenu({
             data-pack-decision={row.decision}
             data-item-ref={row.ref}
             aria-label={t("pack.decisionMenu", { name })}
-            className="h-7 min-w-0 px-2.5 text-[12.5px]"
+            className="h-7 min-w-0 px-2.5 type-meta"
             isLoading={pending}
             endContent={<ChevronDown aria-hidden size={13} />}
           >
-            {t(DECISION_WORDS[row.decision].label)}
+            {t(words[row.decision].label)}
           </Button>
         </DropdownTrigger>
         <DropdownMenu
@@ -189,10 +213,10 @@ function DecisionMenu({
           {review.decisions.map((d) => (
             <DropdownItem
               key={d}
-              description={t(DECISION_WORDS[d].hint)}
+              description={t(words[d].hint)}
               data-pack-choice={d}
             >
-              {t(DECISION_WORDS[d].label)}
+              {t(words[d].label)}
             </DropdownItem>
           ))}
         </DropdownMenu>
@@ -235,7 +259,7 @@ function OutcomeMark({
   return (
     <span className="flex shrink-0 flex-wrap items-center gap-2">
       {failed && (
-        <span role="alert" className="text-[12px] text-status-down">
+        <span role="alert" className="type-meta text-status-down">
           {t("pack.undoFailed")}
         </span>
       )}
@@ -246,7 +270,7 @@ function OutcomeMark({
       ) : (
         <span
           data-pack-outcome="applying"
-          className="text-[12px] text-foreground/60"
+          className="type-meta text-foreground/60"
         >
           {t("pack.applying")}
         </span>
@@ -258,7 +282,7 @@ function OutcomeMark({
           radius="md"
           data-verb="undo-item"
           data-item-ref={row.ref}
-          className="h-7 min-w-0 px-2 text-[12.5px]"
+          className="h-7 min-w-0 px-2 type-meta"
           isLoading={revert.isPending}
           onPress={undo}
         >
@@ -304,22 +328,18 @@ function PackRow({
         ) : null}
       </div>
       {row.reasonLine && (
-        <p className="pl-5 text-[12.5px] text-foreground/75">
-          {row.reasonLine}
-        </p>
+        <p className="pl-5 type-meta text-foreground/75">{row.reasonLine}</p>
       )}
-      {refused && (
-        <p className="pl-5 text-[12px] text-status-down">{refused}</p>
-      )}
+      {refused && <p className="pl-5 type-meta text-status-down">{refused}</p>}
       {review.applied &&
         row.decision === "keep" &&
         rowOutcomeState(row) === "skipped_by_reviewer" && (
-          <p className="pl-5 text-[12px] text-foreground/60">
+          <p className="pl-5 type-meta text-foreground/60">
             {t("pack.keptAfter")}
           </p>
         )}
       {(row.humanOnly && review.decidable) || row.origin === "analysis" ? (
-        <p className="flex flex-wrap items-center gap-x-3 gap-y-0.5 pl-5 text-[12px] text-foreground/65">
+        <p className="flex flex-wrap items-center gap-x-3 gap-y-0.5 pl-5 type-meta text-foreground/65">
           {row.humanOnly && review.decidable && (
             <span data-pack-human-only="" className="flex items-center gap-1">
               <UserCheck aria-hidden size={12} />
@@ -365,7 +385,7 @@ function Glance({ review, t }: { review: Review; t: T }) {
   if (review.kept > 0) parts.push(t("pack.glanceKept", { n: review.kept }));
   if (parts.length === 0) return null;
   return (
-    <p data-pack-glance="" className="text-[12.5px] text-foreground/70">
+    <p data-pack-glance="" className="type-meta text-foreground/70">
       {parts.map((part, i) => (
         <span key={part}>
           {i > 0 && <span aria-hidden> · </span>}
@@ -373,6 +393,65 @@ function Glance({ review, t }: { review: Review; t: T }) {
         </span>
       ))}
     </p>
+  );
+}
+
+/** The spaces a removal spans, by the names this reader may see. */
+function RemovalSpaces({
+  spaces,
+}: {
+  spaces: NonNullable<Review["removal"]>["spaces"];
+}) {
+  const listed = trpc.workspaces.list.useQuery(
+    { includeArchived: true },
+    { retry: false }
+  );
+  const names = listed.data
+    ? new Map(listed.data.map((s) => [s.id, s.name]))
+    : null;
+  return (
+    <p data-removal-spaces="" className="type-caption text-foreground/80">
+      {removalSpacesLine(spaces, names)}
+    </p>
+  );
+}
+
+/** Puts back what a removal that never finished did delete. */
+function UndoRemoval({ proposalId, t }: { proposalId: string; t: T }) {
+  const utils = trpc.useUtils();
+  const revert = trpc.proposals.revert.useMutation();
+  const [failed, setFailed] = useState(false);
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Button
+        size="sm"
+        variant="flat"
+        radius="md"
+        data-verb="undo-removal"
+        data-item-ref={proposalId}
+        isLoading={revert.isPending}
+        onPress={() => {
+          setFailed(false);
+          revert.mutate(
+            { proposalId },
+            {
+              onSuccess: () => void utils.proposals.invalidate(),
+              onError: () => {
+                setFailed(true);
+                void utils.proposals.invalidate();
+              },
+            }
+          );
+        }}
+      >
+        {t("pack.undo")}
+      </Button>
+      {failed && (
+        <span role="alert" className="type-meta text-status-down">
+          {t("pack.undoFailed")}
+        </span>
+      )}
+    </div>
   );
 }
 
@@ -385,7 +464,7 @@ export function CleanupPackReview({
 }) {
   const t = proposalPageT();
   const utils = trpc.useUtils();
-  const [all, setAll] = useState(false);
+  const [shown, setShown] = useState(PACK_ROWS_SHOWN);
   const [showFacts, setShowFacts] = useState(false);
 
   if (review.readFailed) {
@@ -394,7 +473,7 @@ export function CleanupPackReview({
         <ResourceRowError
           message={t("pack.readFailed")}
           hint={
-            <p className="text-[12.5px] text-foreground/75">
+            <p className="type-meta text-foreground/75">
               {t("pack.readFailedHint")}
             </p>
           }
@@ -404,9 +483,8 @@ export function CleanupPackReview({
     );
   }
 
-  const groups = all
-    ? review.groups
-    : shownGroups(review.groups, PACK_ROWS_SHOWN);
+  const groups = shownGroups(review.groups, shown);
+  const hidden = review.rows.length - shown;
   return (
     <section
       aria-label={t("pack.count", { n: review.total })}
@@ -414,7 +492,7 @@ export function CleanupPackReview({
       className="flex flex-col gap-2 rounded-lg bg-foreground/[0.03] px-4 py-3.5 ring-1 ring-inset ring-foreground/10"
     >
       <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-        <h2 className="font-heading text-[15px] font-medium text-foreground">
+        <h2 className="font-heading type-body font-medium text-foreground">
           {t("pack.count", { n: review.total })}
         </h2>
         {review.rows.some((r) => r.facts.length > 0) && (
@@ -423,17 +501,33 @@ export function CleanupPackReview({
             variant="light"
             data-pack-facts-toggle={showFacts ? "on" : "off"}
             aria-expanded={showFacts}
-            className="h-7 min-w-0 px-1 text-[12.5px] text-foreground/65"
+            className="h-7 min-w-0 px-1 type-meta text-foreground/65"
             onPress={() => setShowFacts((v) => !v)}
           >
             {showFacts ? t("pack.factsHide") : t("pack.factsShow")}
           </Button>
         )}
       </div>
-      <Glance review={review} t={t} />
+      {review.removal ? (
+        review.removal.lines.map((line) => (
+          <p
+            key={line}
+            data-removal-line=""
+            className="type-caption text-foreground/80"
+          >
+            {line}
+          </p>
+        ))
+      ) : (
+        <Glance review={review} t={t} />
+      )}
+      {review.removal && review.removal.spaces.length > 1 && (
+        <RemovalSpaces spaces={review.removal.spaces} />
+      )}
+      {review.removal?.undoes && <UndoRemoval proposalId={proposalId} t={t} />}
       {groups.map((group) => (
         <div key={group.action} data-pack-group={group.action}>
-          <h3 className="pt-1 text-[12.5px] font-medium text-foreground/80">
+          <h3 className="pt-1 type-meta font-medium text-foreground/80">
             {group.heading}
           </h3>
           <ul className="flex flex-col divide-y divide-foreground/[0.05]">
@@ -450,18 +544,24 @@ export function CleanupPackReview({
           </ul>
         </div>
       ))}
-      {!all && review.total > PACK_ROWS_SHOWN && (
+      {hidden > 0 && (
         <Button
           size="sm"
           variant="light"
-          className="self-start px-1 text-[12.5px] text-foreground/65"
-          onPress={() => setAll(true)}
+          className="self-start px-1 type-meta text-foreground/65"
+          onPress={() => setShown((n) => n + PACK_ROWS_STEP)}
         >
-          {t("pack.showAll", { n: review.total })}
+          {hidden > PACK_ROWS_STEP
+            ? t("pack.showMore", {
+                step: PACK_ROWS_STEP,
+                shown: Math.min(shown, review.rows.length),
+                total: review.total,
+              })
+            : t("pack.showAll", { n: review.total })}
         </Button>
       )}
       {review.unreadable > 0 && (
-        <p data-pack-unreadable="" className="text-[12px] text-status-stale">
+        <p data-pack-unreadable="" className="type-meta text-status-stale">
           {t("pack.unreadable", { n: review.unreadable })}
         </p>
       )}

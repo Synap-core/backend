@@ -234,8 +234,8 @@ describe("test-ratchet shards: the measured plan", () => {
       ).toBe(true);
   });
 
-  // A push runs MAIN_SHARDS shards on its own plan (shard-plan-8.json); the
-  // 4-shard plan stays for a COMMITTED_PLAN change and the fail-safe.
+  // Every full-mode CI run uses MAIN_SHARDS on shard-plan-8.json; the 4-shard
+  // plan prices cost-sized plans.
   it("each full-mode shard count has a fitting plan that names real files", () => {
     expect(shardPlanPath(COMMITTED_SHARDS)).toMatch(/\/shard-plan\.json$/);
     expect(shardPlanPath(MAIN_SHARDS)).toMatch(/\/shard-plan-8\.json$/);

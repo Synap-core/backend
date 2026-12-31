@@ -22,7 +22,6 @@ const {
   callCounts,
   mockInsertPendingProposal,
   mockNotifyPodWideProposal,
-  mockEmitSideEffects,
 } = vi.hoisted(() => {
   return {
     queues: {
@@ -39,7 +38,6 @@ const {
     } as Record<string, number>,
     mockInsertPendingProposal: vi.fn(),
     mockNotifyPodWideProposal: vi.fn().mockResolvedValue(undefined),
-    mockEmitSideEffects: vi.fn().mockResolvedValue(undefined),
   };
 });
 
@@ -124,7 +122,7 @@ vi.mock("@synap-core/core", async (importOriginal) => ({
   }),
 }));
 
-vi.mock("@synap/events", () => ({ emitSideEffects: mockEmitSideEffects }));
+vi.mock("@synap/events", () => ({}));
 
 vi.mock("../../notifications/notify-pod-wide-proposal.js", () => ({
   notifyPodWideProposal: mockNotifyPodWideProposal,
@@ -184,7 +182,6 @@ beforeEach(() => {
     deduped: false,
   });
   mockNotifyPodWideProposal.mockResolvedValue(undefined);
-  mockEmitSideEffects.mockResolvedValue(undefined);
 });
 
 // ── tests ────────────────────────────────────────────────────────────────

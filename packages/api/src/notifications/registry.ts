@@ -15,6 +15,7 @@
  * route table by `navigate-object` below.
  */
 
+import { windowMs } from "@synap-core/types/time";
 import type { ConnectionNoticeClass } from "./connection-prefs.js";
 
 export type DeliveryChannel = "in_app" | "os" | "telegram" | "email_digest";
@@ -562,7 +563,7 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
      * A goal this goal waited on (`blocked_by`) ENDED, and that is news:
      * closed and NOTHING else holds it now (the last-open-blocker rule), or
      * dropped (it did not deliver: the goal waits until its owner re-plans).
-     * Producer: the `session-unblock-notify` reactor
+     * Producer: `builtin:ended-goal-tells-waiting`
      * (`notifications/session-unblock-reactor.ts`, code-core F6 — one rule
      * for "a blocker ended"), off the status door's `track.update` status
      * move; re-derived from the rows. `sourceId` is the WAITING goal — where
@@ -610,6 +611,39 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
     bodyTemplate:
       "{{criterionStatement}} — failed in {{runs}} runs, so the goal stopped proposing new ones. Grade it, change it, or switch the loop on again to retry.",
     defaultChannels: ["in_app", "os"],
+    ttl: 0,
+    actions: [
+      {
+        id: "view",
+        label: "Open goal",
+        variant: "primary",
+        handler: { type: "navigate-object", kind: "track" },
+      },
+    ],
+  },
+  {
+    /**
+     * A goal's counted check read as met while it was not: it had counted one
+     * space, not the whole project. The pod counted again and the check no
+     * longer passes. Or it was met, and is not any more (the hourly re-check,
+     * `goal-recheck.ts`): once per change. `lines` hold both numbers. One a
+     * person had accepted on a wrong count stays as they decided, and the
+     * lines say so. The built-in
+     * rule `builtin:recounted-goal-told` sends it, on the fact the recount
+     * owes (`services/tracks/goal-recount.ts`); its words are
+     * `goal-recount-notice.ts`. A goal already ended is NOT reopened:
+     * reopening it is the owner's act. `sourceId` is the goal.
+     */
+    type: "track.recounted",
+    category: "data",
+    label: "Goal check no longer met",
+    icon: "target",
+    priority: "high",
+    titleTemplate: "{{trackName}}: {{headline}}",
+    bodyTemplate: "{{lines}} {{next}}",
+    // The rule's job may retry a move: one notice per fact.
+    dedupeWindowMs: NOTIFICATION_REPEAT_WINDOW_MS,
+    defaultChannels: ["in_app"],
     ttl: 0,
     actions: [
       {
@@ -1042,6 +1076,21 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
     needsYou: "from_system",
   },
   {
+    // An automation left out a conversation that not everybody who reads its
+    // work may read, said to its person (`left-out-conversation-notice.ts`).
+    type: "automation.conversation_left_out",
+    category: "ai",
+    label: "Automation left a conversation out",
+    icon: "lock",
+    priority: "normal",
+    titleTemplate: "{{title}}",
+    bodyTemplate: "{{body}}",
+    defaultChannels: ["in_app"],
+    ttl: 0,
+    dedupeWindowMs: windowMs("leftOutConversationTold"),
+    needsYou: "from_system",
+  },
+  {
     // An automation the system flipped to status='error' has silently stopped
     // running — surface it so the user can fix/re-enable it (absence-is-invisible
     // otherwise). High (a dead automation means work isn't happening). Deduped per
@@ -1450,6 +1499,35 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
         handler: { type: "navigate-object", kind: "application_connection" },
       },
     ],
+  },
+  {
+    // What a start did with the built-in tools of a pod that already had some,
+    // once, to its admins (`services/capabilities/built-in-tools-notice.ts`).
+    type: "system.built_in_tools",
+    category: "system",
+    needsYou: "informational",
+    label: "Built-in tools changed",
+    icon: "package",
+    priority: "normal",
+    titleTemplate: "Check this pod's built-in tools",
+    bodyTemplate: "{{summary}}",
+    defaultChannels: ["in_app"],
+    ttl: 0,
+  },
+  {
+    // The stored files of private conversations were moved, once, to who keeps
+    // them. Written by migration 0605 in the same transaction (title and
+    // body already filled in); nothing else sends it.
+    type: "system.conversation_files_closed",
+    category: "system",
+    needsYou: "informational",
+    label: "Files from conversations closed",
+    icon: "lock",
+    priority: "normal",
+    titleTemplate: "Files from your conversations have left their spaces",
+    bodyTemplate: "{{summary}}",
+    defaultChannels: ["in_app"],
+    ttl: 0,
   },
   {
     // An update of a space waits, said to whoever can accept it
@@ -1899,7 +1977,7 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
      * (Asana's rule, and the reason the reactor re-derives `openBlockerIds`
      * instead of reacting to the close alone). A blocker is a session that
      * closed or a GOAL that closed (code-core F6). Producer: the
-     * `session-unblock-notify` reactor (`session-unblock-reactor.ts`).
+     * unblock rules (`session-unblock-reactor.ts`).
      */
     type: "session.unblocked",
     category: "system",
@@ -1965,7 +2043,7 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
      * A GOAL this session waited on (`blocked_by`) was DROPPED: it did not
      * deliver, so the session waits until its owner re-plans. A goal that
      * closed is `session.unblocked` instead, once nothing else holds the
-     * session (code-core F6). Producer: the `session-unblock-notify` reactor
+     * session (code-core F6). Producer: `builtin:ended-goal-tells-waiting`
      * (`notifications/session-unblock-reactor.ts`). `sourceId` is the
      * waiting session.
      */

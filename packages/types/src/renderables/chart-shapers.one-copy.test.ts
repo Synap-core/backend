@@ -13,15 +13,14 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 import * as shapers from "./chart-shapers.js";
+import roots from "./__fixtures__/chart-shaper-roots.json";
 
 const MONOREPO = join(import.meta.dirname, "..", "..", "..", "..", "..");
-// The repos that draw or freeze charts: each must be checked out.
-const ROOTS = [
-  "synap-backend/packages",
-  "synap-app/packages",
-  "browser/electron",
-  "relay-app/src",
-].map((r) => join(MONOREPO, r));
+// The repos that draw or freeze charts: each must be checked out. The two CI
+// does not lay out are demanded by `chart-shapers.scan-roots.test.ts`.
+const ROOTS = [...roots.besideInCi, ...roots.absentInCi].map((r) =>
+  join(MONOREPO, r)
+);
 // The IS draws no chart; scanned when present, skipped in a checkout without it
 // (the gate trees) — same contract as `vocabulary/tool-labels.test.ts`.
 const OPTIONAL_ROOTS = ["synap-intelligence-service/apps"]
@@ -64,10 +63,10 @@ const files = [...ROOTS, ...OPTIONAL_ROOTS].flatMap((r) => sources(r));
 
 describe("chart shapers: one implementation", () => {
   it("hunts every shaper and scans a real tree (non-vacuity)", () => {
-    // Every scanned repo must be checked out (the monorepo layout), or the scan
+    // A scanned repo must be checked out (the monorepo layout), or the scan
     // would pass by not looking — same loud rule as the socket-event tripwire.
-    for (const root of ROOTS)
-      expect(existsSync(root), `missing ${root}`).toBe(true);
+    for (const root of roots.besideInCi)
+      expect(existsSync(join(MONOREPO, root)), `missing ${root}`).toBe(true);
     for (const n of [
       "buildSeries",
       "buildDistribution",

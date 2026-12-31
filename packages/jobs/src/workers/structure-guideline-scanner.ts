@@ -93,6 +93,7 @@ import {
 } from "@synap/database";
 import {
   PROPOSAL_REJECTION_REASONS,
+  isImportLeftOutDrop,
   IMPORT_SOURCE_VALUES,
 } from "@synap-core/types";
 import { createLogger } from "@synap-core/core";
@@ -254,7 +255,9 @@ export function correctionsFromProposal(
   )?.dispositions;
   if (!dispositions || typeof dispositions !== "object") return out;
   for (const [itemRef, disp] of Object.entries(dispositions)) {
-    if (disp?.status !== "reject") continue;
+    // An import's left-out passage starts dropped: nobody corrected anything.
+    if (disp?.status !== "reject" || isImportLeftOutDrop(row.data, itemRef))
+      continue;
     const kind = entityKindForItem(row.data, itemRef);
     push(
       kind

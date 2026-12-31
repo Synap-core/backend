@@ -37,8 +37,10 @@ import { useT } from "../../../lib/i18n/locale-provider";
 import { CopyButton, ErrorNote } from "../copy-button";
 import { ResourceRowError } from "../../(admin)/components/resource-row";
 import { CellByKey, RenderedObject } from "../object/content/rendered-object";
+import { FillGrowsContext } from "../object/content/fill-height";
 import { RendererSkeleton } from "../object/content/module-frame";
-import type { DrawFailure } from "../object/content/draw-failure";
+import { readFailure, type DrawFailure } from "../object/content/draw-failure";
+import { HIDDEN_CODES } from "../object/content/markdown-model";
 import { DocumentContentSection } from "../object/content/content-block";
 import { useDocumentContent } from "../object/content/use-document-content";
 import { useObjectRenderer } from "../object/content/use-object-renderer";
@@ -82,8 +84,14 @@ import {
   MAP_KEY,
   pageKey,
   preselectedCandidate,
+  declaredCellRow,
+  DECLARED_KEY,
+  cellRunsHere,
+  homeCellToRead,
+  type HomeCellRead,
   viewKey,
   visibleHomeViews,
+  homeReadSpace,
   WHITEBOARD_KEY,
   type HomeChoice,
   type HomePageChoice,
@@ -103,6 +111,12 @@ export interface HomeScope {
   name: string;
   /** The space it reads in: the space itself, the project's own space (a goal's project's), or a kind's home space (the one its views are listed in). */
   workspaceId: string | null;
+  /**
+   * Where the DRAWN Home reads, when that is not `workspaceId` (`homeReadSpace`):
+   * `null` = the whole pod. A kind's Home counts the kind pod-wide, as its
+   * Records tab does (founder, 27 Dec 2026). Omitted = `workspaceId`.
+   */
+  readsIn?: string | null;
 }
 
 /** The word the Home's copy uses for what owns it (`track` reads as "goal"). */
@@ -118,11 +132,31 @@ function homeAnchor(scope: HomeScope) {
 
 /** The Home's state, read through the one resolution. */
 export function useHomeState(scope: HomeScope): HomeState {
-  return homeState(
-    useObjectRenderer(homeSubject(scope.of, scope.id), {
-      workspaceId: scope.workspaceId,
-    })
+  const read = useObjectRenderer(homeSubject(scope.of, scope.id), {
+    workspaceId: scope.workspaceId,
+  });
+  return homeState(read, useHomeCellRead(homeCellToRead(read)));
+}
+
+/** One cell's own row, wherever it is installed (`CellByKey` reads the same). */
+function useHomeCellRead(cellKey: string | null): HomeCellRead | undefined {
+  const query = trpc.widgetDefinitions.get.useQuery(
+    { typeKey: cellKey ?? "" },
+    { enabled: cellKey !== null, retry: false }
   );
+  if (cellKey === null) return undefined;
+  if (query.error) {
+    const code = query.error.data?.code;
+    // Not this reader's to see, or gone: it cannot be shown here.
+    if (code && HIDDEN_CODES.has(code)) return { state: "ok", row: null };
+    return {
+      state: "failed",
+      failure: readFailure("cell", query.error),
+      retry: () => void query.refetch(),
+    };
+  }
+  if (query.isLoading) return { state: "loading" };
+  return { state: "ok", row: query.data };
 }
 
 /**
@@ -184,12 +218,20 @@ export function homeAccessOf(
 
 type ScopeHomeProps = Parameters<typeof DrawnHome>[0];
 
-/** The Home of a space, a project or a goal: what is bound, else the invitation. */
+/**
+ * The Home of a space, a project or a goal: what is bound, else the
+ * invitation. Its frame grows with its cell (`FillGrowsContext`): a Home is
+ * read by scrolling the page, never a box inside it.
+ */
 export function ScopeHome({
   read,
   ...props
 }: Omit<ScopeHomeProps, "read"> & { read?: HomeState }) {
-  return read ? <DrawnHome {...props} read={read} /> : <ReadHome {...props} />;
+  return (
+    <FillGrowsContext.Provider value={true}>
+      {read ? <DrawnHome {...props} read={read} /> : <ReadHome {...props} />}
+    </FillGrowsContext.Provider>
+  );
 }
 
 function ReadHome(props: Omit<ScopeHomeProps, "read">) {
@@ -295,7 +337,7 @@ function DrawnHome({
                 }
               : {}),
           }}
-          workspaceId={scope.workspaceId}
+          workspaceId={homeReadSpace(scope)}
           title={scope.name}
           fill
           fallback={
@@ -320,11 +362,7 @@ function DrawnHome({
     case "surface":
       if (home.surface.type === "view") {
         return (
-          <HomeView
-            viewId={home.surface.id}
-            title={home.title}
-            workspaceId={scope.workspaceId}
-          />
+          <HomeView viewId={home.surface.id} title={home.title} scope={scope} />
         );
       }
       if (home.surface.type === "document") {
@@ -402,7 +440,7 @@ function Invitation({
 }
 
 /**
- * A Home pod admin cannot draw (`isDrawableHomeCell`): EXPLAIN, naming the
+ * A Home pod admin cannot run (`cellRunsHere`): EXPLAIN, naming the
  * current Home when it is known (its title, else "The current Home"), with ONE
  * act to choose another (lane H3, finding 5d0bc7be). Never a dead block, and
  * never another surface drawn in its place: the Home stays what was set
@@ -512,14 +550,17 @@ function HomeReadFailed({
  * A view opened as the Home: drawn by the renderer the one resolution picks
  * for it (`RenderedObject`, subject `view`), else a door to its own page.
  */
-function HomeView({
+export function HomeView({
   viewId,
   title,
-  workspaceId,
+  scope,
+  failed,
 }: {
   viewId: string;
   title: string | null;
-  workspaceId: string | null;
+  scope: Pick<HomeScope, "workspaceId" | "readsIn">;
+  /** Drawn when the view cannot be (default: the failure, or its door). */
+  failed?: ReactNode;
 }) {
   const t = useT(SCOPE_HOME_CATALOGS);
   const query = trpc.views.get.useQuery({ id: viewId }, { retry: false });
@@ -539,10 +580,12 @@ function HomeView({
   if (query.isLoading) return <RendererSkeleton fill subject="view" />;
   if (query.error || !view) {
     return (
-      <ResourceRowError
-        message={t("home.failedRead")}
-        onRetry={() => void query.refetch()}
-      />
+      failed ?? (
+        <ResourceRowError
+          message={t("home.failedRead")}
+          onRetry={() => void query.refetch()}
+        />
+      )
     );
   }
   const name = view.name?.trim() || title || t("home.untitled");
@@ -562,24 +605,32 @@ function HomeView({
         viewType: view.type?.trim() ?? "",
         render: viewBindingRender(view.config),
       }}
-      workspaceId={view.workspaceId ?? workspaceId}
+      workspaceId={homeReadSpace(scope, view.workspaceId)}
       title={name}
       fill
-      fallback={door}
+      fallback={failed ?? door}
     />
   );
 }
 
+/** What a document's read holds when there is something to show. */
+const DRAWN_PAGES: ReadonlySet<string> = new Set(["page", "content"]);
+
 /** A page (a document) opened as the Home, run in the isolated frame. */
-function HomePage({
+export function HomePage({
   documentId,
   title,
+  failed,
 }: {
   documentId: string;
   title: string | null;
+  /** Drawn when the page cannot be (default: its own state, with Retry). */
+  failed?: ReactNode;
 }) {
   const t = useT(SCOPE_HOME_CATALOGS);
   const page = useDocumentContent(documentId);
+  if (failed && page.content && !DRAWN_PAGES.has(page.content.kind))
+    return <>{failed}</>;
   // Bare: a stored page runs full size and fills the Home (no section card);
   // `title` only names its frame.
   return (
@@ -853,18 +904,30 @@ function HomePickerBody({
   );
   // The pages and documents of the scope's space: a page runs in its frame, a
   // document is read. Two reads (one per kind), merged; a failure of either is
-  // said, never an empty list.
+  // said, never an empty list. Each read is narrowed to the space ON THE POD
+  // (`workspaceId`): pod-wide, a busy pod's 20 most recent pages need not
+  // hold this space's, nor the page its template ships.
   const isKind = scope.of === "profile";
   // A kind's Home is a view or a cell in a binding: no page, no whiteboard,
   // no space map to choose from.
   const pagesEnabled = canPickView && Boolean(scope.workspaceId) && !isKind;
   const pageReads = [
     trpc.documents.list.useQuery(
-      { type: "html", limit: HOME_PAGES_LIMIT, offset: 0 },
+      {
+        type: "html",
+        limit: HOME_PAGES_LIMIT,
+        offset: 0,
+        workspaceId: scope.workspaceId ?? undefined,
+      },
       { enabled: pagesEnabled, retry: false, staleTime: 30_000 }
     ),
     trpc.documents.list.useQuery(
-      { type: "markdown", limit: HOME_PAGES_LIMIT, offset: 0 },
+      {
+        type: "markdown",
+        limit: HOME_PAGES_LIMIT,
+        offset: 0,
+        workspaceId: scope.workspaceId ?? undefined,
+      },
       { enabled: pagesEnabled, retry: false, staleTime: 30_000 }
     ),
   ];
@@ -891,11 +954,22 @@ function HomePickerBody({
   const unbound = home.state === "unbound";
   // The row the Home is now: the pick starts there, and it cannot be set again.
   const currentKey = currentHomeKey(home, mapCellKey);
+  const declared = scope.of === "workspace" ? (declaredHome ?? null) : null;
+  const declaredRead = useHomeCellRead(
+    declared?.kind === "cell" ? declared.cellKey : null
+  );
+  const declaredCellKey = declaredCellRow(
+    declared,
+    mapCellKey,
+    () => declaredRead?.state === "ok" && cellRunsHere(declaredRead.row)
+  );
   const startKey = preselectedCandidate({
+    declaredCellKey,
     of: scope.of,
     unbound,
-    declared: scope.of === "workspace" ? (declaredHome ?? null) : null,
+    declared,
     viewIds: choices.map((c) => c.id),
+    pageIds: pages.map((p) => p.id),
     mapCellKey,
     current: currentKey,
   });
@@ -1020,7 +1094,9 @@ function HomePickerBody({
         }
       : selected === MAP_KEY && mapCellKey
         ? { kind: "cell", cellKey: mapCellKey }
-        : null;
+        : selected === DECLARED_KEY && declaredCellKey
+          ? { kind: "cell", cellKey: declaredCellKey }
+          : null;
   if (homeChoice) {
     // The Home it already is: said, and nothing to set.
     const isCurrent = selected !== null && selected === currentKey;
@@ -1074,7 +1150,7 @@ function HomePickerBody({
             <HomeView
               viewId={selectedView.id}
               title={selectedView.name || null}
-              workspaceId={scope.workspaceId}
+              scope={scope}
             />
           </PickerPreviewFrame>
         </PickerPreview>
@@ -1095,13 +1171,26 @@ function HomePickerBody({
         </PickerPreview>
       );
     }
-    if (selected === MAP_KEY && mapCellKey) {
+    const previewCellKey =
+      selected === MAP_KEY
+        ? mapCellKey
+        : selected === DECLARED_KEY
+          ? declaredCellKey
+          : null;
+    if (previewCellKey) {
       return (
-        <PickerPreview name={mapName} meta={t("home.pick.live")}>
+        <PickerPreview
+          name={
+            selected === DECLARED_KEY
+              ? humanizeToken(previewCellKey.split(":").pop() ?? previewCellKey)
+              : mapName
+          }
+          meta={t("home.pick.live")}
+        >
           <PickerPreviewFrame>
             <CellByKey
-              key={mapCellKey}
-              cellKey={mapCellKey}
+              key={previewCellKey}
+              cellKey={previewCellKey}
               identity={{
                 ...(homeAnchor(scope) ? { anchor: homeAnchor(scope)! } : {}),
               }}
@@ -1193,10 +1282,13 @@ function HomePickerBody({
                     <LayoutGrid className="h-4 w-4" aria-hidden />,
                     c.name || humanizeToken(c.type),
                     humanizeToken(c.type),
-                    // The template's declared start page: suggested.
+                    // The template's declared start page: suggested when the
+                    // space has no Home, else tagged as coming with it.
                     suggested === viewKey(c.id)
                       ? t("home.pick.suggested")
-                      : undefined
+                      : declared?.kind === "view" && declared.viewId === c.id
+                        ? t("home.pick.fromTemplate")
+                        : undefined
                   )
                 )}
                 {hidden === 0 && viewsTotal > choices.length && (
@@ -1244,7 +1336,15 @@ function HomePickerBody({
                 pageKey(p.id),
                 <FileText className="h-4 w-4" aria-hidden />,
                 p.title || t("home.untitled"),
-                pageTypeName(p.type)
+                pageTypeName(p.type),
+                // The page the template ships: suggested when the space has
+                // no Home, else tagged as coming with it (as a view is).
+                suggested === pageKey(p.id)
+                  ? t("home.pick.suggested")
+                  : declared?.kind === "document" &&
+                      declared.documentId === p.id
+                    ? t("home.pick.fromTemplate")
+                    : undefined
               )
             )}
             {shownPages.length < pages.length && (
@@ -1271,6 +1371,16 @@ function HomePickerBody({
             mapName,
             t("home.pick.map.meta", { kind: homeNoun(scope) }),
             suggested === MAP_KEY ? t("home.pick.suggested") : undefined
+          )}
+        {declaredCellKey &&
+          row(
+            DECLARED_KEY,
+            <LayoutGrid className="h-4 w-4" aria-hidden />,
+            humanizeToken(declaredCellKey.split(":").pop() ?? declaredCellKey),
+            t("home.pick.fromTemplate.meta"),
+            suggested === DECLARED_KEY
+              ? t("home.pick.suggested")
+              : t("home.pick.fromTemplate")
           )}
         {row(
           AI_KEY,

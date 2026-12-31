@@ -275,12 +275,12 @@ function CalibrationInner() {
     <PageShell>
       {/* Exceptions' Calibration tab (founder, 10–11 Dec 2026). */}
       <ExceptionsHeader tab="calibration" />
-      <p className="mb-4 max-w-2xl text-[13px] text-foreground/65">
+      <p className="mb-4 max-w-2xl type-caption text-foreground/65">
         {t("description")}
       </p>
 
       {allClear && (
-        <p className="mb-4 text-[13px] text-foreground/65">{t("allClear")}</p>
+        <p className="mb-4 type-caption text-foreground/65">{t("allClear")}</p>
       )}
 
       <div className="mb-4">{kindSwitch}</div>
@@ -289,7 +289,7 @@ function CalibrationInner() {
         title={kindLabel(kind)}
         // The explanation wraps (a card's hint is a one-line caption).
         above={
-          <p className="px-1 pb-2 text-[11.5px] leading-relaxed text-foreground/65">
+          <p className="px-1 pb-2 type-meta leading-relaxed text-foreground/65">
             {t(`hint.${kind}`)}
           </p>
         }

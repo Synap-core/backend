@@ -8,7 +8,7 @@
  * every caller THROWS on anything but a clean apply — inside a plan a skipped
  * step is a failed plan.
  *
- *   project  → `projectsRouter.create` / `.update` (as the approver, exactly
+ *   project  → `createProjectGoverned` / `projectsRouter.update` (as the approver, exactly
  *              like the `project/create` executor — the approval IS the human
  *              decision, so the agent gravity gate does not re-run here; it
  *              was surfaced to the reviewer at propose time instead)
@@ -47,6 +47,7 @@ import {
   focusSessions,
   links,
   liveLinkWhere,
+  workspaces,
   type db,
 } from "@synap/database";
 import type { LinkEndpointType } from "@synap/database/schema";
@@ -152,23 +153,28 @@ export function buildPlanCallers(ctx: PlanCallerContext): PlanCallers {
 
   return {
     projectCaller: {
-      create: async ({ name, description }) => {
-        const { projectsRouter } = await import("../routers/projects.js");
-        const out = (await projectsRouter.createCaller(routerCtx()).create({
+      create: async ({ name, description, evidenceEntityIds }) => {
+        const { createProjectGoverned } =
+          await import("../services/projects/create-project.js");
+        const out = await createProjectGoverned({
+          userId,
+          workspaceId,
+          door: "trpc",
           name,
           ...(description ? { description } : {}),
-        })) as { status?: string; projectId?: string };
-        if (out.status === "created" && out.projectId) {
+          ...(evidenceEntityIds ? { evidenceEntityIds } : {}),
+          // Who asked stays on the project; the approval already decided.
+          askedByAgentUserId: ctx.proposal.agentUserId,
+        });
+        if (out.status === "created") {
           return { id: out.projectId, linked: false };
         }
         // The door reuses an ACTIVE project of the exact same name. Not this
         // run's row: it is reported `linked` and never compensated.
-        if (out.status === "deduped" && out.projectId) {
+        if (out.status === "deduped") {
           return { id: out.projectId, linked: true };
         }
-        throw new Error(
-          `project "${name}" did not apply (${out.status ?? "no status"})`
-        );
+        throw new Error(`project "${name}" did not apply (${out.status})`);
       },
       setSubject: async ({ projectId, subjectEntityId }) => {
         const { projectsRouter } = await import("../routers/projects.js");
@@ -304,13 +310,28 @@ export function buildPlanCallers(ctx: PlanCallerContext): PlanCallers {
       create: async (input) => {
         const { startTrack } =
           await import("../services/tracks/tracks-service.js");
+        // Unreadable is refused, never started as a goal written by hand.
+        const { readGoalOrigin } =
+          await import("../services/tracks/goal-template.js");
+        const goalOrigin = readGoalOrigin(input.goalOrigin);
+        if (input.goalOrigin && !goalOrigin)
+          throw new Error(
+            `goal "${input.name}" names a template that cannot be read`
+          );
         const out = await startTrack({
           projectId: input.projectId,
           name: input.name,
+          ...(goalOrigin
+            ? { goalOrigin, id: input.id, params: input.params }
+            : {}),
           ...(input.direction ? { direction: input.direction } : {}),
           ...(input.kpi ? { kpi: input.kpi } : {}),
           ...(input.criteria ? { criteria: input.criteria } : {}),
           ...(input.workKind ? { workKind: input.workKind } : {}),
+          ...(input.uncertainty ? { uncertainty: input.uncertainty } : {}),
+          ...(input.dropConditions
+            ? { dropConditions: input.dropConditions }
+            : {}),
           ...(input.endState ? { endState: input.endState } : {}),
           ...(input.parentGoalId ? { parentGoalId: input.parentGoalId } : {}),
           // The plan's owner starts it, as a person: the approval (or a
@@ -495,7 +516,33 @@ export function buildPlanCallers(ctx: PlanCallerContext): PlanCallers {
         entityId,
         sessionId,
         expectedLabel,
+        home,
       }) => {
+        // What the card said, while the person may still write there and no
+        // more people read that space than the card said; else kept for the
+        // person alone.
+        const { canWrite, userPrincipal } = await import("../access/door.js");
+        const { isPodReadableWorkspace } =
+          await import("../routers/workspaces/helpers.js");
+        const placed = !workspaceId && !entityId ? home?.workspaceId : null;
+        const asShown = async (id: string) => {
+          const [space] = await database
+            .select({ settings: workspaces.settings })
+            .from(workspaces)
+            .where(eq(workspaces.id, id))
+            .limit(1);
+          return (
+            !!space &&
+            (home?.openToPod === true ||
+              !isPodReadableWorkspace(space.settings))
+          );
+        };
+        const storedIn =
+          placed &&
+          (await canWrite(userPrincipal(userId), { workspace: placed })) &&
+          (await asShown(placed))
+            ? placed
+            : workspaceId;
         const { draftingAgentOf, materializeApprovedDocument } =
           await import("../services/proposals/materialize-approved-document.js");
         const { id } = await materializeApprovedDocument({
@@ -503,7 +550,8 @@ export function buildPlanCallers(ctx: PlanCallerContext): PlanCallers {
           title,
           content,
           userId,
-          workspaceId,
+          workspaceId: storedIn,
+          sessionId: sessionId ?? ctx.proposal.sessionId ?? null,
           sourceProposalId: ctx.proposal.id,
           // The plan's author: a plan filed before `submitCaptureGraph`
           // refused question definitions is refused here, not stored raw.
@@ -529,7 +577,7 @@ export function buildPlanCallers(ctx: PlanCallerContext): PlanCallers {
             await import("../services/focus-sessions/record-session-artifact.js");
           const artifactId = await recordSessionArtifact({
             sessionId,
-            workspaceId,
+            workspaceId: storedIn,
             userId,
             kind: "document",
             refId: id,

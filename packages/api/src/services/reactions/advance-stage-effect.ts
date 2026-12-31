@@ -8,6 +8,10 @@
  * a check gate holds on that stage's work is released instead, through the
  * gate's own release (`resumeCheckGateIfMet`).
  *
+ * A step whose subject could not be written throws, and the retry finds the
+ * step taken: it brings the subject there (`planSubjectLeftBehind`), an act,
+ * so it never competes with the reach of the stage left.
+ *
  * What holds the step, and why a grade fires the same rule without a move:
  * `focus-sessions/advance-if-stage-met.ts`.
  *
@@ -18,13 +22,17 @@ import type { ReactionEffect } from "@synap/jobs/utils/reaction-effects.js";
 import { advanceSessionStage } from "../focus-sessions/advance-stage.js";
 import {
   planStageWorkStep,
+  planSubjectLeftBehind,
   stageMetAdvanceInput,
   stageMetAdvanceOutcome,
   stageMetResumeOutcome,
   stageMetSay,
+  writeSubjectLeftBehind,
   type StageWorkStep,
+  type SubjectLeftBehind,
 } from "../focus-sessions/advance-if-stage-met.js";
 import { resumeCheckGateIfMet } from "../focus-sessions/evaluations/evaluate.js";
+import { toEffectOutcome } from "./reach-stage-status-effect.js";
 
 export const advanceStageReactionEffect: ReactionEffect = {
   key: "advance_stage",
@@ -32,6 +40,27 @@ export const advanceStageReactionEffect: ReactionEffect = {
     if (t.subjectType !== "slot" || !t.sessionId) return [];
     const slotKey = (t as { slotKey?: unknown }).slotKey;
     if (typeof slotKey !== "string" || !slotKey) return [];
+    const behind = await planSubjectLeftBehind(t.sessionId, t.transitionId);
+    if (behind) {
+      return [
+        {
+          kind: "act",
+          target: {
+            subjectType: "focus_session",
+            subjectId: behind.session.id,
+          },
+          to: `subject_follows:${behind.toStage}`,
+          toCategory: "active",
+          expectedFrom: null,
+          ownerUserId: behind.session.userId,
+          detail: behind as unknown as Record<string, unknown>,
+          say: {
+            name: behind.title,
+            applied: `Moved “${behind.title}” to ${behind.label}: its session had moved on to that step.`,
+          },
+        },
+      ];
+    }
     const step = await planStageWorkStep(t.sessionId, { slotKey });
     if (!step) return [];
     return [
@@ -48,7 +77,10 @@ export const advanceStageReactionEffect: ReactionEffect = {
     ];
   },
   async apply(write, ctx) {
-    const step = write.detail as unknown as StageWorkStep;
+    const step = write.detail as unknown as StageWorkStep | SubjectLeftBehind;
+    if (step.kind === "subject") {
+      return toEffectOutcome(await writeSubjectLeftBehind(step, ctx.cause));
+    }
     if (step.kind === "resume") {
       return stageMetResumeOutcome(
         await resumeCheckGateIfMet({

@@ -17,8 +17,8 @@
  *
  * Exactly one next item is the door's and the database's job (unique index
  * 0523), so a retried or doubled job is harmless: it answers `exists`.
- * A created item is emitted to the reactors (`action: create`), as the
- * automation `entity_create` output does, so rules see it.
+ * A created item owes its `entity.create` in the door's own transaction, so
+ * rules hear of it.
  */
 
 import { createLogger } from "@synap-core/core";
@@ -30,7 +30,7 @@ import {
   listLateRepeatCandidates,
   type CreateNextOccurrenceResult,
 } from "@synap/database";
-import { emitSideEffects } from "@synap/events";
+import { dispatchOwed } from "@synap/events";
 import type { RepeatNextJob } from "@synap-core/types/repeat";
 
 /** One item's next item (payload `RepeatNextJob`); drained, no producer left (see the header). */
@@ -45,24 +45,14 @@ export const REPEAT_PAST_DUE_SCAN_CRON = "7 * * * *";
 const logger = createLogger({ module: "repeat-next" });
 
 /**
- * A next item that was made is told to the reactors (`action: create`), so
- * rules see it. Shared with the `create_next_occurrence` effect (api).
+ * Deliver the fact a new next item owes, at once. Shared with the
+ * `create_next_occurrence` effect (api).
  */
 export async function announceNextOccurrence(
   result: CreateNextOccurrenceResult
 ): Promise<void> {
   if (result.status !== "created") return;
-  await emitSideEffects({
-    subjectType: "entity",
-    action: "create",
-    subjectId: result.nextId,
-    userId: result.created.userId,
-    workspaceId: result.created.workspaceId,
-    data: {
-      profileSlug: result.created.profileSlug,
-      createdProperties: result.created.propertyKeys,
-    },
-  });
+  await dispatchOwed(result.factId);
 }
 
 /** One item's next item. */

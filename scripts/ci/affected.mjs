@@ -23,6 +23,19 @@
  * Package source goes through the graph, packages/types, packages/database
  * (its src) and packages/core included.
  *
+ * ── THE NEAR TIER (25 Dec 2026): a PR whose base has the merge queue ─────────
+ * Its queue entry runs EVERY test file on the combined tree before it lands,
+ * so its own run gives the early answer, not the proof: 1 follows imports
+ * NEAR_HOPS step(s) instead of all of them, and 2 is left to the queue. 3, 4
+ * and the full suite below are unchanged.
+ * Why: packages/api's import cycle made most selections ~3,300 of ~5,900 test
+ * files, in 8 shards; PR shards and queue shards each took ~31% of the org's
+ * 60 runners, which ran full all day, so every merge waited for a runner.
+ * Replayed on the PR runs of 24-25 Dec: ~1,030 files, 26% of the predicted
+ * test time. Of the 40 selected runs red on a new failure, 38 stay red on the
+ * near tier; the other 2 were one flaky file each. 2 hops: 44% of the time,
+ * the same 38.
+ *
  * ── THE FULL SUITE (FULL, one reason each) ───────────────────────────────────
  *   package.json, pnpm-lock.yaml, pnpm-workspace.yaml, .npmrc
  *                        what is installed, and which packages exist: every
@@ -122,11 +135,15 @@ export const NARROWED = [
  * collects (package.json files, the lockfile, the workspace, .npmrc, vitest
  * configs: the plan names test files, and only the full mode's floors see a
  * package collecting more or fewer). A full tier they cause runs the
- * committed 4-shard plan in the full mode (ci-changes.mjs withPlan).
+ * committed 8-shard plan in the full mode (ci-changes.mjs withPlan). A change
+ * to that plan itself runs on it: a plan that does not fit falls back to a
+ * split by count (test-ratchet-shards.mjs planFits), a file it does not name
+ * is placed by hash, and test-ratchet-shards.tripwire.test.ts checks the fit.
  * Measured on #522's own run 40930625305: main collects packages/auth's
  * compiled dist/*.test.js too (4 files, 18 tests), the plan named its 2
- * src files (9 tests). The shard plans (`shard-plan.json`, and a push's
- * `shard-plan-8.json`) are here too: the shard jobs read them. And so is any
+ * src files (9 tests). The shard plans (`shard-plan-8.json`, the full
+ * mode's; `shard-plan.json`, what cost-sized plans are priced from) are here
+ * too. And so is any
  * file a vitest config imports (the graph's `configImports`, selectTier): a
  * shared config decides collection as much as the config itself. Its limit:
  * a file such a file imports in turn is not.
@@ -199,6 +216,12 @@ export function packageJsonInert(before, after) {
       return false;
   return true;
 }
+
+/**
+ * Import steps the near tier follows (header, "THE NEAR TIER"): 1 = the tests
+ * that import a changed file, or import a file that reads one by path.
+ */
+export const NEAR_HOPS = 1;
 
 /** The known-red baseline: when it changes, every file it names runs. */
 export const BASELINE = "scripts/test-ratchet-baseline.txt";
@@ -404,7 +427,9 @@ const cap = (xs, n = 8) =>
  * `collectionInert` lists the changed package.json files whose diff touches
  * only INERT_PACKAGE_KEYS (ci-changes.mjs reads both sides): they are package
  * config edges, not full-suite paths. Every tripwire is added, as a PR runs
- * them (so an empty change selects exactly every tripwire).
+ * them (so an empty change selects exactly every tripwire). `near`: the near
+ * tier (header, "THE NEAR TIER"), only for a change the merge queue will test
+ * whole.
  * Returns { scope: "full" | "selected", tests, e2e, why }:
  *   tests  scope=selected: every test file to run (sorted), tripwires included
  *   why    what forced the full suite, or what was selected and from what
@@ -412,7 +437,7 @@ const cap = (xs, n = 8) =>
 export function selectTier(
   files,
   g,
-  { baseBaseline = [], collectionInert = [] } = {}
+  { baseBaseline = [], collectionInert = [], near = false } = {}
 ) {
   const inert = new Set(collectionInert.filter((f) => PACKAGE_JSON.test(f)));
   // A file a vitest config imports decides collection like the config.
@@ -465,14 +490,15 @@ export function selectTier(
       why: [`full suite: ${cap(full)}`],
     };
 
-  const r = reach(graphed, g.imports);
+  const r = reach(graphed, g.imports, near ? { hops: NEAR_HOPS } : {});
   const selected = new Set(r.tests);
   const fromGraph = selected.size;
   // A changed test file always runs itself (even one the graph cannot read).
   for (const f of graphed) if (TEST_FILE.test(f)) selected.add(f);
-  // Tests that name a changed file's package by path.
+  // Tests that name a changed file's package by path (the near tier leaves
+  // them to the queue; a test that reads the changed FILE is in the graph).
   const touched = new Set(
-    graphed.map((f) => packageOf(f, g.dirs)).filter(Boolean)
+    near ? [] : graphed.map((f) => packageOf(f, g.dirs)).filter(Boolean)
   );
   const byRef = g.refs
     .filter((x) => !selected.has(x.file) && x.reads.some((q) => touched.has(q)))
@@ -495,7 +521,9 @@ export function selectTier(
       graphed.length
         ? `changed: ${graphed.length} file(s)`
         : "no package source changed",
-      `${fromGraph} test file(s) the change reaches through imports or reads by path (scripts/ci/import-graph.mjs)`,
+      near
+        ? `${fromGraph} test file(s) within ${NEAR_HOPS} import step(s) of the change, or that read it by path (the near tier: the merge queue runs every test file before this lands)`
+        : `${fromGraph} test file(s) the change reaches through imports or reads by path (scripts/ci/import-graph.mjs)`,
       ...(byRef.length
         ? [`${byRef.length} test file(s) that name a changed package by path`]
         : []),

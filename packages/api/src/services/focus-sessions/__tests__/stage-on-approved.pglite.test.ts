@@ -105,7 +105,6 @@ vi.mock("@synap/jobs", async (importOriginal) => ({
 }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
   dispatchLifecycleTransition: vi.fn(async () => undefined),
   getBoss: () => ({ send: async () => null }),
 }));
@@ -124,7 +123,7 @@ vi.mock("../../../utils/permission-check.js", async (importOriginal) => {
   };
 });
 vi.mock("../../../lib/event-helpers.js", () => ({
-  logEvent: async () => undefined,
+  logRequested: async () => undefined,
 }));
 vi.mock("../../proposals/expire-lapsed-proposals.js", () => ({
   expireSessionEphemerals: async () => 0,
@@ -149,9 +148,17 @@ vi.mock("../../../utils/split-brain-service.js", async (importOriginal) => ({
 }));
 
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
+import { whileWritesFail } from "../../../__tests__/while-writes-fail.js";
+import { registerInertProposalRules } from "../../../__tests__/inert-proposal-rules.js";
 import { advanceSessionStage } from "../advance-stage.js";
+import { moveStatus } from "../../lifecycle/move-status.js";
+import {
+  loadStartStanding,
+  renderPlaybookMethod,
+} from "../../playbooks/playbook-method.js";
 import { updateFocusSession } from "../update-session.js";
 import {
+  stageReopensSubject,
   writeGatePassStatuses,
   writeStageReachedStatus,
 } from "../stage-subject-status.js";
@@ -169,6 +176,8 @@ import { reachStageStatusReactionEffect } from "../../reactions/reach-stage-stat
 
 // apps/api fills the effect's slot at boot; here, once.
 registerReactionEffect(reachStageStatusReactionEffect);
+// The proposal rules' effects are stubbed (`inert-proposal-rules.ts`).
+registerInertProposalRules();
 const REACH = "builtin:approved-output-reaches-status";
 
 const migration = (f: string) =>
@@ -284,6 +293,11 @@ const movesOf = async (id: string) =>
 beforeAll(async () => {
   await h.init();
   await h.client!.exec(pgliteAllTablesDdl());
+  // The unique claim of an act once per fact (0531; the DDL emits no index).
+  await h.client!.exec(
+    `create unique index write_receipts_claim_uq
+       on write_receipts (principal, door, key, request_hash)`
+  );
   await q(
     `insert into users (id, name, email, user_type) values ($1, 'Founder', 'f@x', 'human')`,
     [USER]
@@ -417,7 +431,7 @@ describe("a run leaves a finished status only on a person's word", () => {
       stageWrite: "door",
       ...extra,
     });
-    return { out, status: await statusOf(post) };
+    return { out, status: await statusOf(post), runId: run.id, post };
   };
 
   it.each([
@@ -435,19 +449,61 @@ describe("a run leaves a finished status only on a person's word", () => {
     expect(status).toBe("Published");
   });
 
-  it("a person refused the gate that declares this way back: the record goes back", async () => {
-    const { out, status } = await step({ personRefused: true });
-    expect(out.subjectStatus).toMatchObject({
+  it("a person refused the gate: the record goes back only from where the request said it stood", async () => {
+    const said = (from: string) => ({
+      personRefused: {
+        saidReopens: { from, to: "In Draft", label: `${from} → In Draft` },
+      },
+    });
+    const covered = await step(said("Published"));
+    expect(covered.out.subjectStatus).toMatchObject({
       status: "written",
       value: "In Draft",
     });
-    expect(status).toBe("In Draft");
+    expect(covered.status).toBe("In Draft");
+
+    // It moved on since the request was filed, or the request did not say so.
+    for (const extra of [
+      said("Archived"),
+      { personRefused: { saidReopens: null } },
+    ]) {
+      const { out, status, runId } = await step(extra);
+      expect(out.changed).toBe(true);
+      expect(out.subjectStatus).toMatchObject({ reason: "subject_finished" });
+      expect(status).toBe("Published");
+      // The run hears why at its next kickoff.
+      expect(await loadStartStanding(runId, () => undefined)).toMatch(
+        /already Published, so it was not moved/
+      );
+    }
   });
 
-  it("a person passed the gate of the step that reopens it: it is their word", async () => {
+  it("held, then the person reopens it: the next kickoff does not say it still stands there", async () => {
+    const { runId, post } = await step({
+      personRefused: { saidReopens: null },
+    });
+    const moved = await moveStatus({
+      entityId: post,
+      to: "In Draft",
+      actor: { kind: "human", userId: USER },
+    });
+    expect(moved.status).toBe("moved");
+    const kickoff = renderPlaybookMethod({
+      standing: await loadStartStanding(runId, () => undefined),
+    });
+    expect(kickoff).toMatch(
+      /^When this run last tried to move its record \(read where it stands now/
+    );
+  });
+
+  it("a person passed the gate: their yes covers only what the request said it reopens", async () => {
     const post = await seedPost("Published");
     const session = await runOn(post, "rework", [], CHASE);
-    const pass = (personsWord?: boolean) =>
+    const reopens = await stageReopensSubject({ session, stage: "rework" });
+    expect(reopens).toMatchObject({ from: "Published", to: "In Draft" });
+    expect(reopens!.label).toBe("Published → In Draft");
+    expect(await stageReopensSubject({ session, stage: "publish" })).toBeNull();
+    const pass = (personsWord?: { saidReopens: unknown }) =>
       writeGatePassStatuses({
         session,
         gatedStage: "rework",
@@ -459,7 +515,15 @@ describe("a run leaves a finished status only on a person's word", () => {
     expect((await pass()).entered).toMatchObject({
       reason: "subject_finished",
     });
-    expect((await pass(true)).entered).toMatchObject({ status: "written" });
+    // The request said nothing, or another status (finished since it was filed).
+    for (const saidReopens of [null, { ...reopens, from: "Archived" }]) {
+      expect((await pass({ saidReopens })).entered).toMatchObject({
+        reason: "subject_finished",
+      });
+    }
+    expect((await pass({ saidReopens: reopens })).entered).toMatchObject({
+      status: "written",
+    });
     expect(await statusOf(post)).toBe("In Draft");
   });
 });
@@ -629,6 +693,47 @@ describe("approval signal 1 is ONE built-in reaction: the doors owe the slot's m
     expect(await causesOf(post)).toEqual([REACH]);
   });
 
+  /** A run whose merged pull request reaches "Scripted". */
+  async function mergedRun() {
+    const post = await seedPost("Briefed");
+    const session = await runOn(post, "merged", [prSlot()], MERGE_STAGES);
+    await satisfyPullRequestByMerge({
+      sessionId: session.id,
+      userId: USER,
+      pr: parsePullRequestRef(PR_URL)!,
+    });
+    return { post, session };
+  }
+
+  it("delivered again after a person moved it back, the status stays theirs", async () => {
+    const { post, session } = await mergedRun();
+    expect(await react(session.id)).toMatchObject({ applied: 1 });
+    const back = await moveStatus({
+      entityId: post,
+      to: "Briefed",
+      actor: { kind: "human", userId: USER },
+    });
+    expect(back.status).toBe("moved");
+    expect(await react(session.id)).toMatchObject({ applied: 0, proposed: 0 });
+    expect(await statusOf(post)).toBe("Briefed");
+    expect((await movesOf(post)).map(([to]) => to)).toEqual([
+      "Scripted",
+      "Briefed",
+    ]);
+  });
+
+  /** RED when `writeSubjectStatusValue` answers `failed` for any error. */
+  it("a write that failed fails the job, is tried again by the retry, and lands once", async () => {
+    const { post, session } = await mergedRun();
+    await whileWritesFail(h.client, "entities", () =>
+      expect(react(session.id)).rejects.toThrow()
+    );
+    expect(await statusOf(post)).toBe("Briefed");
+    expect(await react(session.id)).toMatchObject({ applied: 1 });
+    expect(await react(session.id)).toMatchObject({ applied: 0 });
+    expect(await movesOf(post)).toEqual([["Scripted", session.id]]);
+  });
+
   it("a humanOnly status: written as the PERSON whose attestation approved the work", async () => {
     const post = await seedPost("In Draft");
     const session = await runOn(
@@ -689,6 +794,16 @@ describe("approval signal 1 is ONE built-in reaction: the doors owe the slot's m
     await satisfyClaimsByEvidence({ sessionId: session.id, userId: USER });
     expect(await react(session.id)).toMatchObject({ applied: 0, proposed: 1 });
     expect(await statusOf(post)).toBe("In Draft");
+    // Rejected, then the move is delivered again: it is not asked twice.
+    await q(`update proposals set status = 'rejected' where target_id = $1`, [
+      post,
+    ]);
+    expect(await react(session.id)).toMatchObject({ applied: 0, proposed: 0 });
+    const { rows } = await q<{ status: string }>(
+      `select status from proposals where target_id = $1`,
+      [post]
+    );
+    expect(rows).toEqual([{ status: "rejected" }]);
   });
 
   it("NEGATIVE: a stage still owed another output reaches nothing", async () => {

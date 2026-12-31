@@ -1,7 +1,7 @@
 /**
  * An import run reaches `commit` when its LAST import graph is decided and at
  * least one applied (`apply-approval.ts`; a rejection that settles the last
- * pending one, `import-run-declined-reactor.ts`), and its criterion
+ * pending one, `close-declined-import-run-effect.ts`), and its criterion
  * `items-accounted` ("every item built or named as skipped", the Import
  * playbook's) is graded from the run's own counts, so the run does not stay
  * ungraded and its agent can close it.
@@ -28,7 +28,7 @@
  */
 
 import { createLogger } from "@synap-core/core";
-import { opRef } from "@synap-core/types/proposals";
+import { isImportLeftOutDrop, opRef } from "@synap-core/types/proposals";
 import {
   db,
   focusSessions,
@@ -61,6 +61,8 @@ export function accountImportItems(input: {
   operations: unknown;
   materialized: unknown;
   dispositions?: Record<string, { status?: string }> | null;
+  /** `data.quality`: which items are passages the import left out. */
+  quality?: unknown;
   filesFailed?: number | null;
 }): ImportItemAccount {
   const ops = Array.isArray(input.operations) ? input.operations : [];
@@ -75,6 +77,8 @@ export function accountImportItems(input: {
     const o = op as { op?: unknown; ref?: unknown };
     if (o.op !== "create_entity") continue;
     const key = typeof o.ref === "string" && o.ref ? o.ref : opRef(items);
+    // A passage the import left out, never taken back: not an item of it.
+    if (isImportLeftOutDrop(input, key)) continue;
     items++;
     if (byOp[key]?.op === "create_entity") built++;
     else if (input.dispositions?.[key]?.status === "reject") skipped++;
@@ -122,6 +126,7 @@ export interface ImportRunGraph {
   operations: unknown;
   materialized: unknown;
   dispositions?: Record<string, { status?: string }> | null;
+  quality?: unknown;
   filesFailed?: number | null;
 }
 
@@ -143,6 +148,7 @@ export function accountImportRun(
       operations: g.operations,
       materialized: applied ? g.materialized : null,
       dispositions: g.dispositions ?? null,
+      quality: g.quality,
       filesFailed: g.filesFailed ?? null,
     });
     sum.items += a.items;
@@ -202,6 +208,7 @@ export async function commitImportRun(args: {
             { status?: string }
           > | null>`${proposals.data} -> 'dispositions'`,
           filesFailed: drizzleSql<unknown>`${proposals.data} #> '{quality,counts,filesFailed}'`,
+          quality: drizzleSql<unknown>`jsonb_build_object('foldedRecords', ${proposals.data} #> '{quality,foldedRecords}')`,
         })
         .from(proposals)
         .where(
@@ -231,6 +238,7 @@ export async function commitImportRun(args: {
           isCurrent && current?.dispositions
             ? { ...(g.dispositions ?? {}), ...current.dispositions }
             : g.dispositions,
+        quality: g.quality,
         filesFailed: typeof g.filesFailed === "number" ? g.filesFailed : null,
       };
     });

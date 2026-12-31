@@ -16,8 +16,18 @@ import { TRPCError } from "@trpc/server";
 import { deriveGatePairFromOperations } from "@synap/governance-policy";
 import { assertCaptureProjectPinVisible } from "../services/capture-agent/resolve-capture-project.js";
 import { captureGraphMemberVerdict } from "../services/capture-agent/capture-graph-governance.js";
+import {
+  allLeftOut,
+  propertyRefusalOf,
+  refusedFields,
+  writeKeepingValid,
+  type RefusedProperty,
+} from "../services/capture-agent/refused-properties.js";
 import { buildRuleLoopCallers } from "../utils/rule-loop-callers.js";
 import { router, mergeRouters, podProcedure } from "../trpc.js";
+import { assertKeyMayWrite } from "../utils/assert-key-may-write.js";
+import { submitPersonCapture } from "../services/capture-agent/submit-person-capture.js";
+import type { PersonCaptureAi } from "../services/capture-agent/submit-person-capture.js";
 import type { Context } from "../context.js";
 import { entitiesRouter } from "./entities.js";
 import { requireUserId } from "../utils/user-scoped.js";
@@ -135,13 +145,11 @@ import {
   entityVectors,
   entities as entitiesTable,
   drizzleSql,
-  RelationRepository,
   ProfileResolutionService,
   PropertyDefRepository,
   EntityUpsertService,
   reservedEntityKindReason,
   type EntityProvenance,
-  PropertyValidationError,
   workspaces,
   workspaceMembers,
   projects,
@@ -203,14 +211,22 @@ import { searchService } from "@synap/search";
 import { createLogger } from "@synap-core/core";
 import { randomUUID } from "crypto";
 import { writeRelationAsDependency } from "../services/links/dependency-links.js";
+import { createRelationOwing } from "../services/links/relation-writer.js";
 import { nameCapturedSubject } from "../services/captures/captured-subject.js";
 import { computeCaptureGraphIdempotencyKey } from "../utils/pending-capture-dedup.js";
 import { markServiceCredentialError } from "../utils/credential-auto-repair.js";
-import { emitSideEffects } from "@synap/events";
 import {
-  eventRepository,
+  dispatchOwed,
+  oweEvent,
+  oweEvents,
+  type OwedEvent,
+  type OwedFact,
+} from "@synap/events";
+import { oweWithNoWrite } from "../utils/nudge-fact.js";
+import { commitEntityWrite, echoAs } from "../services/entities/entity-fact.js";
+import { setBodyOwingFact } from "../services/entity-body/create-document-fact.js";
+import {
   linkEntityToProject,
-  EntityBodyService,
   getRequestGrant,
   assertNoUnfiledAskDefinition,
 } from "@synap/database";
@@ -257,6 +273,7 @@ import {
   isCaptureUpdateOp,
   type CaptureUpdateResult,
 } from "../utils/capture-update-arm.js";
+import { targetsOf } from "@synap-core/types/property-render";
 
 const logger = createLogger({ module: "capture-router" });
 
@@ -288,9 +305,9 @@ function readCapturedLink(
  *     the returned `documentId`;
  *   - short content → returned as `inlineContent` for the caller to place into
  *     `properties.content`.
- * The service owns the Document + Storage half only; the Typesense side-effect
- * (which `materializeContentDocument` used to fire internally) stays a caller
- * concern and is fired here. A materialization failure folds back to inline
+ * The document's `document.create` fact (search indexing, webhooks) is owed in
+ * its own transaction (`setBodyOwingFact`). A materialization failure folds
+ * back to inline
  * inside the service, so capture is never blocked. The prior path stamped the
  * document with default `human` provenance — preserved here.
  */
@@ -299,8 +316,9 @@ export async function resolveCapturedBody(params: {
   title?: string;
   userId: string;
   workspaceId?: string | null;
-  db: unknown;
-  eventRepo: typeof eventRepository;
+  /** The capture's session; null when there is none. */
+  sessionId: string | null;
+  db: Pick<typeof db, "transaction">;
   /**
    * The agent whose capture this is (`ctx.agentUserId`). The body keeps its
    * `human` stamp (above), so the body door cannot see the agent: its words
@@ -308,34 +326,23 @@ export async function resolveCapturedBody(params: {
    */
   agentUserId: string | null | undefined;
 }): Promise<{ documentId?: string; inlineContent?: string }> {
-  const { content, title, userId, workspaceId, db, eventRepo } = params;
+  const { content, title, userId, workspaceId } = params;
   if (!content) return {};
   assertNoUnfiledAskDefinition([content], params.agentUserId, "write", "body");
-  const body = await new EntityBodyService(db, eventRepo).setBody({
-    // Storage-path key only (mirrors the old random-uuid path — the entity does
-    // not exist yet at this pre-create point).
-    entityId: randomUUID(),
-    userId,
-    workspaceId: workspaceId ?? null,
-    title: title || undefined,
-    provenance: { createdByKind: "human", createdByUserId: userId },
-    text: content,
-  });
-  if (body.documentId) {
-    const documentId = body.documentId;
-    emitSideEffects({
-      subjectType: "document",
-      action: "create",
-      subjectId: documentId,
+  const body = await setBodyOwingFact(
+    params.db,
+    {
+      // Storage-path key only (mirrors the old random-uuid path — the entity does
+      // not exist yet at this pre-create point).
+      entityId: randomUUID(),
       userId,
-      workspaceId: workspaceId ?? undefined,
-    }).catch((err) =>
-      logger.warn(
-        { err, documentId },
-        "Document Typesense indexing failed (document still persisted)"
-      )
-    );
-  }
+      workspaceId: workspaceId ?? null,
+      title: title || undefined,
+      provenance: { createdByKind: "human", createdByUserId: userId },
+      text: content,
+    },
+    params.sessionId
+  );
   return { documentId: body.documentId, inlineContent: body.inlineContent };
 }
 
@@ -738,6 +745,7 @@ interface RawEffectiveProperty {
   required?: boolean;
   constraints?: { enum?: unknown[]; [k: string]: unknown } | null;
   targetProfileId?: string | null;
+  targetProfileIds?: string[] | null;
 }
 
 export interface AccessibleProfileLike {
@@ -756,9 +764,12 @@ function typedPropertyHint(
   const enumVals = prop.constraints?.enum;
   if (Array.isArray(enumVals) && enumVals.length) {
     type = `enum(${enumVals.join("|")})`;
-  } else if (prop.targetProfileId) {
-    const target = slugByProfileId.get(prop.targetProfileId);
-    type = target ? `link->${target}` : "link";
+  } else if (targetsOf(prop).length > 0) {
+    const targets = targetsOf(prop).flatMap((id) => {
+      const slug = slugByProfileId.get(id);
+      return slug ? [slug] : [];
+    });
+    type = targets.length ? `link->${targets.join("|")}` : "link";
   }
   return `${prop.slug}:${type}${prop.required ? "*" : ""}`;
 }
@@ -1066,10 +1077,6 @@ const captureBaseRouter = router({
       // project-linking, session `produced` links, property→relation sync,
       // identity-signal registration, and emit chain every other creator gets.
       const database = await getDb();
-      // Shared singleton — a fresh EventRepository has no registered hooks, so
-      // its emitCompleted() append would silently never reach the
-      // realtime/materialization/sync hooks.
-      const eventRepo = eventRepository;
 
       // Long-form thought body → real versioned document (storage + v1 +
       // Typesense), linked via documentId. Short content is kept inline as
@@ -1081,8 +1088,8 @@ const captureBaseRouter = router({
         userId,
         workspaceId,
         db: database,
-        eventRepo,
         agentUserId: ctx.agentUserId,
+        sessionId: ctx.sessionId ?? null,
       });
       if (inlineContent !== undefined) {
         properties = { ...properties, content: inlineContent };
@@ -1121,20 +1128,29 @@ const captureBaseRouter = router({
         // Defensive: if the enrich fails (e.g. the matched entity isn't
         // writable by this caller), fall through to a normal create rather
         // than failing the capture.
+        const matched = identity.entity;
+        const nonEmptyProperties = Object.fromEntries(
+          Object.entries(properties).filter(
+            ([, v]) => v !== undefined && v !== null && v !== ""
+          )
+        );
+        let refused: RefusedProperty[] = [];
         try {
-          const nonEmptyProperties = Object.fromEntries(
-            Object.entries(properties).filter(
-              ([, v]) => v !== undefined && v !== null && v !== ""
-            )
-          );
           if (Object.keys(nonEmptyProperties).length > 0) {
-            await entitiesCaller.update({
-              id: identity.entity.id,
-              properties: nonEmptyProperties,
-              source: "user",
-            });
+            await writeKeepingValid(
+              nonEmptyProperties,
+              salvageProperties,
+              refused,
+              (kept) =>
+                entitiesCaller.update({
+                  id: matched.id,
+                  properties: kept,
+                  source: "user",
+                })
+            );
           }
         } catch (enrichErr) {
+          refused = allLeftOut(nonEmptyProperties, {}, enrichErr, refused);
           logger.warn(
             { userId, entityId: identity.entity.id, err: enrichErr },
             "Thought dedup enrich failed — returning matched entity unenriched"
@@ -1157,15 +1173,15 @@ const captureBaseRouter = router({
           // Additive: signals this capture merged into an existing entity
           // instead of creating a new one.
           deduplicated: true as const,
+          ...refusedFields(refused),
         };
       }
 
       const originalProfileSlug = profileSlug;
       // Additive provenance: degradedFrom set only when the final item fallback
-      // runs; propertiesDropped set only when the same-profile retry salvaged
-      // the typed profile by dropping its properties.
+      // runs; `refused` holds every value the record went without, and why.
       let degradedFrom: string | undefined;
-      let propertiesDropped: true | undefined;
+      let refused: RefusedProperty[] = [];
 
       let entityId: string;
       // Shared pin rule (R1/R3/R4): pod identity unpinned; process kinds use ambient.
@@ -1182,26 +1198,31 @@ const captureBaseRouter = router({
       };
       try {
         const pin = await pinFor(profileSlug);
-        const created = await entitiesCaller.create({
-          profileSlug,
-          title,
+        const created = await writeKeepingValid(
           properties,
-          documentId,
-          source: "user",
-          ...(pin.targetWorkspaceId
-            ? { targetWorkspaceId: pin.targetWorkspaceId }
-            : {}),
-          workspaceScoped: pin.workspaceScoped,
-        });
+          salvageProperties,
+          refused,
+          (kept) =>
+            entitiesCaller.create({
+              profileSlug,
+              title,
+              properties: kept,
+              documentId,
+              source: "user",
+              ...(pin.targetWorkspaceId
+                ? { targetWorkspaceId: pin.targetWorkspaceId }
+                : {}),
+              workspaceScoped: pin.workspaceScoped,
+            })
+        );
         entityId = (created as { id: string }).id;
       } catch (err) {
-        // A PropertyValidationError means the PROFILE is valid but one of the
-        // typed properties failed schema validation — salvage the typed profile
-        // by retrying ONCE with the same profileSlug and properties stripped to
-        // the generic item-safe set, instead of throwing the profile away.
-        const cause =
-          err instanceof TRPCError ? (err.cause ?? undefined) : undefined;
-        if (cause instanceof PropertyValidationError) {
+        refused = allLeftOut(properties, salvageProperties, err, refused);
+        // Leaving the refused values out did not help (a required field is
+        // missing): the PROFILE is still valid, so retry ONCE with the same
+        // profileSlug and the generic item-safe set, instead of throwing the
+        // profile away.
+        if (propertyRefusalOf(err)) {
           try {
             logger.warn(
               { err, userId, profileSlug },
@@ -1220,7 +1241,6 @@ const captureBaseRouter = router({
               workspaceScoped: pin.workspaceScoped,
             });
             entityId = (salvaged as { id: string }).id;
-            propertiesDropped = true;
           } catch (retryErr) {
             // Same-profile retry still failed — last resort: fall back to item.
             logger.warn(
@@ -1283,8 +1303,8 @@ const captureBaseRouter = router({
         mode,
         // Additive: original AI-chosen slug, only when the item fallback ran.
         ...(degradedFrom ? { degradedFrom } : {}),
-        // Additive: true when the same-profile retry succeeded sans properties.
-        ...(propertiesDropped ? { propertiesDropped: true as const } : {}),
+        // Additive: what the record went without, as it was sent, and why.
+        ...refusedFields(refused),
       };
     }),
 
@@ -3554,14 +3574,10 @@ const captureBaseRouter = router({
             : {}),
         },
       };
-      // Shared singleton — a fresh EventRepository has no registered hooks, so
-      // its emitCompleted() append would silently never reach the
-      // realtime/materialization/sync hooks.
-      const eventRepo = eventRepository;
-      const relationRepo = new RelationRepository(database, eventRepo);
-      const entitiesCaller = entitiesRouter.createCaller(
-        ctx as unknown as Context
-      );
+      const entitiesCaller = entitiesRouter.createCaller({
+        ...ctx,
+        factSource: "capture",
+      } as unknown as Context);
 
       // Capture is the post-approval DIRECT write (the user already reviewed the
       // AI's structure output), so it materializes through the SHARED composite
@@ -4147,6 +4163,9 @@ const captureBaseRouter = router({
       // entity — recorded on the receipt so a revert restores it instead of
       // leaving the capture's values behind on somebody's entity.
       const identityMergeDiffs: EntityPropertyDiff[] = [];
+      // What each matched entity did not take, by the op's tempId: said on its
+      // record in the reply.
+      const mergeRefused = new Map<string, RefusedProperty[]>();
       for (const e of input.entities) {
         if (e.existingEntityId) continue;
         const identity = await resolveIdentity(database, {
@@ -4170,6 +4189,8 @@ const captureBaseRouter = router({
           )
         );
         if (Object.keys(nonEmptyProperties).length > 0) {
+          let refused: RefusedProperty[] = [];
+          let written = false;
           try {
             const readProperties = async () => {
               const [row] = await database
@@ -4180,11 +4201,19 @@ const captureBaseRouter = router({
               return (row?.properties ?? {}) as Record<string, unknown>;
             };
             const priorProperties = await readProperties();
-            const enriched = await entitiesCaller.update({
-              id: identity.entity.id,
-              properties: nonEmptyProperties,
-              source: "user",
-            });
+            const matchedId = identity.entity.id;
+            const enriched = await writeKeepingValid(
+              nonEmptyProperties,
+              {},
+              refused,
+              (kept) =>
+                entitiesCaller.update({
+                  id: matchedId,
+                  properties: kept,
+                  source: "user",
+                })
+            );
+            written = true;
             if ((enriched as { status?: string }).status === "updated") {
               // Diff against what was STORED (validation may normalize).
               const stored = await readProperties();
@@ -4193,18 +4222,25 @@ const captureBaseRouter = router({
                 priorProperties,
                 Object.fromEntries(
                   Object.keys(nonEmptyProperties)
-                    .filter((key) => key in stored)
+                    .filter(
+                      (key) =>
+                        key in stored && !refused.some((r) => r.key === key)
+                    )
                     .map((key) => [key, stored[key]])
                 )
               );
               if (diff) identityMergeDiffs.push(diff);
             }
           } catch (err) {
+            // A read that fails after the update went through left nothing out.
+            if (!written)
+              refused = allLeftOut(nonEmptyProperties, {}, err, refused);
             logger.warn(
               { err, entityId: identity.entity.id },
               "capture.execute: identity-match enrich failed (linking anyway)"
             );
           }
+          mergeRefused.set(e.tempId, refused);
         }
         resolvedExistingIds.set(e.tempId, identity.entity.id);
         autoLinkedTempIds.add(e.tempId);
@@ -4342,6 +4378,7 @@ const captureBaseRouter = router({
         ? entitiesRouter.createCaller({
             ...ctx,
             governanceProposalId: captureReceiptId,
+            factSource: "capture",
           } as unknown as Context)
         : entitiesCaller;
 
@@ -4360,8 +4397,8 @@ const captureBaseRouter = router({
             userId,
             workspaceId,
             db: database,
-            eventRepo,
             agentUserId: ctx.agentUserId,
+            sessionId: ctx.sessionId ?? null,
           });
           const properties: Record<string, unknown> = {
             ...(op.properties ?? {}),
@@ -4371,32 +4408,38 @@ const captureBaseRouter = router({
           // the materialized document link + content survive a downgrade.
           const salvageProperties: Record<string, unknown> =
             inlineContent !== undefined ? { content: inlineContent } : {};
+          let refused: RefusedProperty[] = [];
           try {
-            const created = await materializeEntitiesCaller.create({
-              profileSlug: op.profileSlug,
-              title: op.title,
-              description: op.description,
+            const created = await writeKeepingValid(
               properties,
-              documentId,
-              source: "user",
-              ...(pin.targetWorkspaceId
-                ? { targetWorkspaceId: pin.targetWorkspaceId }
-                : {}),
-              workspaceScoped: pin.workspaceScoped,
-            });
+              salvageProperties,
+              refused,
+              (kept) =>
+                materializeEntitiesCaller.create({
+                  profileSlug: op.profileSlug,
+                  title: op.title,
+                  description: op.description,
+                  properties: kept,
+                  documentId,
+                  source: "user",
+                  ...(pin.targetWorkspaceId
+                    ? { targetWorkspaceId: pin.targetWorkspaceId }
+                    : {}),
+                  workspaceScoped: pin.workspaceScoped,
+                })
+            );
             return {
               id: (created as { id: string }).id,
               profileSlug: op.profileSlug,
+              ...refusedFields(refused),
               ...(documentId ? { documentId } : {}),
             };
           } catch (err) {
-            // PropertyValidationError = valid profile, invalid property. Salvage
-            // the typed profile by retrying ONCE with the same slug, properties
-            // stripped, before falling back to item. The door wraps the original
-            // error in a TRPCError; the original is preserved as `.cause`.
-            const cause =
-              err instanceof TRPCError ? (err.cause ?? undefined) : undefined;
-            if (cause instanceof PropertyValidationError) {
+            refused = allLeftOut(properties, salvageProperties, err, refused);
+            // Leaving the refused values out did not help (a required field is
+            // missing). The profile is still valid: retry ONCE with the same
+            // slug, properties stripped, before falling back to item.
+            if (propertyRefusalOf(err)) {
               try {
                 logger.warn(
                   { err, profileSlug: op.profileSlug },
@@ -4417,7 +4460,7 @@ const captureBaseRouter = router({
                 return {
                   id: (salvaged as { id: string }).id,
                   profileSlug: op.profileSlug,
-                  propertiesDropped: true as const,
+                  ...refusedFields(refused),
                   ...(documentId ? { documentId } : {}),
                 };
               } catch (retryErr) {
@@ -4450,6 +4493,7 @@ const captureBaseRouter = router({
               id: (fallback as { id: string }).id,
               profileSlug: FALLBACK_CAPTURE_KIND,
               degradedFrom: op.profileSlug,
+              ...refusedFields(refused),
               ...(documentId ? { documentId } : {}),
             };
           }
@@ -4470,7 +4514,8 @@ const captureBaseRouter = router({
               ? { proposalId: captureReceiptId }
               : {},
           })) ??
-          relationRepo.create(
+          // The edge and its `relation.create` fact commit together.
+          createRelationOwing(
             {
               id: randomUUID(),
               sourceEntityId: rel.sourceEntityId,
@@ -4483,7 +4528,13 @@ const captureBaseRouter = router({
                 ? { sourceProposalId: captureReceiptId }
                 : {}),
             },
-            userId
+            {
+              actingUserId: userId,
+              agentUserId: ctx.agentUserId ?? null,
+              sessionId: ctx.sessionId ?? null,
+              origin: ctx.origin,
+              proposalId: ctx.governanceProposalId,
+            }
           ),
       };
 
@@ -4612,8 +4663,10 @@ const captureBaseRouter = router({
         ),
         // Additive: original slug when this entity was downgraded to an item.
         ...(e.degradedFrom ? { degradedFrom: e.degradedFrom } : {}),
-        // Additive: true when the typed profile was salvaged sans properties.
-        ...(e.propertiesDropped ? { propertiesDropped: true as const } : {}),
+        // Additive: what the record went without, as it was sent, and why.
+        ...refusedFields(
+          mergeRefused.get(e.ref ?? "") ?? e.refusedProperties ?? []
+        ),
         // Additive: true when this op auto-linked onto an existing entity via
         // a strong identity match (email/phone/url/…) instead of the caller's
         // own `existingEntityId`.
@@ -5156,6 +5209,30 @@ const captureBaseRouter = router({
         }
       }
 
+      // `capture.complete`: what this capture landed, one fact. It commits with
+      // the receipt's record of it (below); its log row and the capture share an id.
+      const captureEventId = randomUUID();
+      const completeFact: Omit<
+        OwedFact,
+        "subjectType" | "action" | "delivery"
+      > | null =
+        created.length > 0
+          ? {
+              id: captureEventId,
+              subjectId: captureEventId,
+              userId,
+              workspaceId: workspaceId ?? null,
+              data: {
+                workspaceId: workspaceId ?? undefined,
+                entityIds: created.map((c) => c.entityId),
+                profileSlugs: [...new Set(created.map((c) => c.profileSlug))],
+                entityCount: created.filter((c) => !c.linked).length,
+                linkedCount: created.filter((c) => c.linked).length,
+              },
+            }
+          : null;
+      const complete: { owed: OwedEvent | null } = { owed: null };
+
       // Record the COMPLETE set of what this capture wrote on its receipt —
       // entities, relations, facets, merge overwrites. Stamped here, after the
       // capture's last write (the kept raw file above): stamping earlier would
@@ -5169,6 +5246,16 @@ const captureBaseRouter = router({
               propertyDiffs: identityMergeDiffs,
             }),
             baseData: captureReceipt.data,
+            alsoInTransaction: completeFact
+              ? async (tx) => {
+                  complete.owed = await oweEvent(tx, {
+                    ...completeFact,
+                    subjectType: "capture",
+                    action: "complete",
+                    delivery: "full",
+                  });
+                }
+              : undefined,
             // The kept raw FILE is a source too — it can be one the plan-key
             // match did not name (linked by hash). UNION: `dataPatch` replaces.
             ...(sourceFile &&
@@ -5185,6 +5272,7 @@ const captureBaseRouter = router({
               : {}),
           });
         } catch (err) {
+          complete.owed = null;
           logger.warn(
             { err, userId, proposalId: captureReceipt.id },
             "capture.execute: receipt materialized record not stamped — this capture cannot be fully undone (capture preserved)"
@@ -5223,57 +5311,26 @@ const captureBaseRouter = router({
         }
       }
 
-      // Emit capture.complete event — enables automation triggers + event log audit trail
-      if (created.length > 0) {
-        const captureEventId = randomUUID();
-        const entityIds = created.map((c) => c.entityId);
-        const profileSlugs = [...new Set(created.map((c) => c.profileSlug))];
-        const eventData = {
-          workspaceId: workspaceId ?? undefined,
-          entityIds,
-          profileSlugs,
-          entityCount: created.filter((c) => !c.linked).length,
-          linkedCount: created.filter((c) => c.linked).length,
-        };
-
-        // Per-entity side-effects: search indexing, embeddings, webhooks.
-        // source='capture' in data so event consumers can distinguish provenance.
-        for (const c of created) {
-          if (!c.linked) {
-            emitSideEffects({
-              subjectType: "entity",
-              action: "create",
-              subjectId: c.entityId,
-              userId,
-              workspaceId: workspaceId ?? undefined,
-              data: { source: "capture", profileSlug: c.profileSlug },
-            }).catch(() => {});
-          }
+      if (complete.owed) {
+        await dispatchOwed(complete.owed);
+      } else if (completeFact) {
+        // No receipt to commit it with (its insert or its stamp failed, logged
+        // above): the capture landed all the same, and its rules must hear it.
+        try {
+          await oweWithNoWrite((tx) =>
+            oweEvent(tx, {
+              ...completeFact,
+              subjectType: "capture",
+              action: "complete",
+              delivery: "full",
+            })
+          );
+        } catch (err) {
+          logger.error(
+            { err, userId },
+            "capture.complete could not be owed: rules on this capture did not hear it"
+          );
         }
-
-        // pg-boss side-effects → automation-trigger-matcher receives capture.complete.completed
-        emitSideEffects({
-          subjectType: "capture",
-          action: "complete",
-          subjectId: captureEventId,
-          userId,
-          workspaceId: workspaceId ?? undefined,
-          data: eventData,
-        }).catch(() => {}); // fire-and-forget
-
-        // Event log → audit trail + sync replication
-        eventRepository
-          .append({
-            id: captureEventId,
-            version: "v1",
-            type: "capture.complete.completed",
-            subjectType: "capture",
-            data: eventData,
-            userId,
-            source: "api",
-            timestamp: new Date(),
-          })
-          .catch(() => {}); // non-blocking
       }
 
       await recordFiledReceipt(
@@ -5437,14 +5494,8 @@ const captureBaseRouter = router({
       const workspaceId = ctx.workspaceId;
 
       const database = await getDb();
-      // Shared singleton — a fresh EventRepository has no registered hooks, so
-      // its emitCompleted() append would silently never reach the
-      // realtime/materialization/sync hooks.
-      const eventRepo = eventRepository;
       const profileService = new ProfileResolutionService(database);
       const propDefRepo = new PropertyDefRepository(database);
-      const upsertService = new EntityUpsertService(database, eventRepo);
-      const relationRepo = new RelationRepository(database, eventRepo);
       // ONE batch: every role this apply attaches announces it, so a
       // propose-mode activator ("Qualify a lead") files ONE proposal for the
       // whole graph instead of one per record.
@@ -5573,19 +5624,50 @@ const captureBaseRouter = router({
         try {
           // workspaceId may be null — pod-wide profiles resolve entityScope
           // inside EntityRepository and may still persist with workspace_id=null.
-          const result = await upsertService.upsert({
-            profileSlug: entity.profileSlug,
-            title: entity.title,
-            properties,
-            source,
-            externalId,
-            signals,
-            workspaceId,
-            userId,
-            provenance,
-            projectId: ctx.projectId,
-            batchId,
-          });
+          // A created record and its fact commit together; the upsert's own
+          // echo is the fact's one `events` row (`echoAs`).
+          const fact = { id: randomUUID(), at: new Date() };
+          const landed = await commitEntityWrite(
+            database,
+            async (tx, events) => {
+              const upserted = await new EntityUpsertService(
+                tx as unknown as typeof database,
+                echoAs(events, "entity.create.completed", fact)
+              ).upsert({
+                profileSlug: entity.profileSlug,
+                title: entity.title,
+                properties,
+                source,
+                externalId,
+                signals,
+                workspaceId,
+                userId,
+                provenance,
+                projectId: ctx.projectId,
+                batchId,
+              });
+              const owed =
+                upserted.action === "created"
+                  ? await oweEvent(tx, {
+                      ...fact,
+                      subjectType: "entity",
+                      action: "create",
+                      subjectId: upserted.entity.id,
+                      userId,
+                      workspaceId: workspaceId ?? null,
+                      data: {
+                        source: "import",
+                        profileSlug: entity.profileSlug,
+                      },
+                      delivery: "full",
+                    })
+                  : null;
+              return { upserted, owed };
+            }
+          );
+          await landed.afterCommit();
+          if (landed.result.owed) await dispatchOwed(landed.result.owed);
+          const result = landed.result.upserted;
           tempToReal[entity.tempId] = result.entity.id;
           created.push({
             tempId: entity.tempId,
@@ -5632,7 +5714,7 @@ const captureBaseRouter = router({
             }) =>
               // `blocks` / `depends_on` ⇒ THE dependency edge.
               (await writeRelationAsDependency({ ...rel, userId })) ??
-              relationRepo.create(
+              createRelationOwing(
                 {
                   id: randomUUID(),
                   sourceEntityId: rel.sourceEntityId,
@@ -5641,7 +5723,13 @@ const captureBaseRouter = router({
                   workspaceId,
                   userId,
                 },
-                userId
+                {
+                  actingUserId: userId,
+                  agentUserId: ctx.agentUserId ?? null,
+                  sessionId: ctx.sessionId ?? null,
+                  origin: ctx.origin,
+                  proposalId: ctx.governanceProposalId,
+                }
               ),
           },
           {
@@ -5677,63 +5765,10 @@ const captureBaseRouter = router({
         "Capture executeWithSchema completed"
       );
 
-      // Emit capture.complete event (same contract as capture.execute)
       if (created.length > 0) {
-        const captureEventId = randomUUID();
-        const entityIds = created.map((c) => c.entityId);
-        const profileSlugs = [...new Set(created.map((c) => c.profileSlug))];
-        const eventData = {
-          workspaceId: workspaceId ?? undefined,
-          entityIds,
-          profileSlugs,
-          entityCount: created.filter((c) => c.action !== "linked").length,
-          linkedCount: created.filter((c) => c.action === "linked").length,
-        };
-
-        // Per-entity side-effects: search indexing, embeddings, webhooks.
-        for (const c of created) {
-          if (c.action === "created") {
-            emitSideEffects({
-              subjectType: "entity",
-              action: "create",
-              subjectId: c.entityId,
-              userId,
-              workspaceId: workspaceId ?? undefined,
-              data: { source: "import", profileSlug: c.profileSlug },
-            }).catch(() => {});
-          }
-        }
-
-        emitSideEffects({
-          subjectType: "capture",
-          action: "complete",
-          subjectId: captureEventId,
-          userId,
-          workspaceId: workspaceId ?? undefined,
-          data: eventData,
-        }).catch(() => {}); // fire-and-forget
-
-        eventRepository
-          .append({
-            id: captureEventId,
-            version: "v1",
-            type: "capture.complete.completed",
-            subjectType: "capture",
-            data: eventData,
-            userId,
-            source: "api",
-            timestamp: new Date(),
-          })
-          .catch(() => {}); // non-blocking
-
-        // Hydration welcome — Gap 3 of onboarding: Orchestrator posts a short
-        // proactive summary in the user's personal channel after they finish
-        // the import review. Handled async by the hydration-summary-post worker
-        // (delayed ~6s so /home renders first). Fire-and-forget.
-        //
-        // Aggregate per-profile + per-source counts and new-property counts
-        // from the input + created arrays so the worker can render a
-        // specific, human-tuned message without hitting the DB.
+        // The counts the import's summary is written from: `hydration.imported`
+        // (owed below) carries them, and the built-in rule that hears it posts
+        // the summary in the person's chat (`welcome-import-effect.ts`).
         const entitiesByProfile: Record<string, number> = {};
         for (const c of created) {
           entitiesByProfile[c.profileSlug] =
@@ -5746,22 +5781,57 @@ const captureBaseRouter = router({
           sourcesSummary[src] = (sourcesSummary[src] ?? 0) + 1;
         }
 
-        emitSideEffects({
-          subjectType: "hydration",
-          action: "imported",
-          subjectId: randomUUID(),
-          userId,
-          workspaceId: workspaceId ?? undefined,
-          data: {
-            entitiesByProfile,
-            sourcesSummary,
-            propertiesCreated,
-            totalCreated: created.filter((c) => c.action === "created").length,
-            totalMatched: created.filter(
-              (c) => c.action === "matched" || c.action === "linked"
-            ).length,
-          },
-        }).catch(() => {}); // fire-and-forget
+        // The end of the run, in two facts: the capture's (the same contract as
+        // `capture.execute`), then the import's. Each record committed with its
+        // own fact above, so these share no write.
+        const captureEventId = randomUUID();
+        try {
+          await oweWithNoWrite((tx) =>
+            oweEvents(tx, [
+              {
+                id: captureEventId,
+                subjectType: "capture",
+                action: "complete",
+                subjectId: captureEventId,
+                userId,
+                workspaceId: workspaceId ?? null,
+                data: {
+                  workspaceId: workspaceId ?? undefined,
+                  entityIds: created.map((c) => c.entityId),
+                  profileSlugs: [...new Set(created.map((c) => c.profileSlug))],
+                  entityCount: created.filter((c) => c.action !== "linked")
+                    .length,
+                  linkedCount: created.filter((c) => c.action === "linked")
+                    .length,
+                },
+                delivery: "full",
+              },
+              {
+                subjectType: "hydration",
+                action: "imported",
+                subjectId: randomUUID(),
+                userId,
+                workspaceId: workspaceId ?? null,
+                data: {
+                  entitiesByProfile,
+                  sourcesSummary,
+                  propertiesCreated,
+                  totalCreated: created.filter((c) => c.action === "created")
+                    .length,
+                  totalMatched: created.filter(
+                    (c) => c.action === "matched" || c.action === "linked"
+                  ).length,
+                },
+                delivery: "full",
+              },
+            ])
+          );
+        } catch (err) {
+          logger.error(
+            { err, userId },
+            "capture.complete and hydration.imported could not be owed: rules and the welcome message did not hear this import"
+          );
+        }
       }
 
       return {
@@ -5855,6 +5925,160 @@ const captureAnswerRouter = router({
           restructureInput(claim.refine, input.answer, input.sessionId)
         );
     }),
+
+  /**
+   * Keep a thought (⌘K, Tab): the person's words are SAVED FIRST, always; AI
+   * then organises them and the organised version WAITS FOR THEIR YES as one
+   * proposal (founder, 29 Dec 2026). The same door as REST `POST
+   * /capture/structure` for a person (`submitPersonCapture`).
+   *
+   * Deliberately NOT behind `aiRateLimitMiddleware`: that throws before
+   * anything is stored. The structurer inside carries its own limit; a refusal
+   * of it keeps the words (marked for the sweep) and says so.
+   *
+   *   structured     — AI organised them: `proposalId` waits for the person's
+   *                    yes (`applied` true only when a rule of theirs already
+   *                    said yes);
+   *   kept_as_typed  — the words are saved as typed. `why`:
+   *                    `ai_unavailable`: `ai` says so in the deck's words
+   *                    ("paused" and "out of credits" stay distinct; `kind`
+   *                    "unknown" when no state is proven);
+   *                    `question`: AI asks something first, in the room
+   *                    `sessionId`; `nothing_found`: nothing to organise;
+   *                    `filing_failed`: tried again later.
+   * If storing the words fails this THROWS: never claims they were kept.
+   */
+  submit: podProcedure
+    .input(
+      z.object({
+        text: z.string().trim().min(1).max(8000),
+        /**
+         * The framed view asking, as pod admin's frame host stamps it (the
+         * pattern of `intelligence.runCommand`): an identity, never a trust
+         * claim. An untrusted view writes nothing.
+         */
+        viewContext: z
+          .object({
+            viewId: z.string().uuid().optional(),
+            typeKey: z.string().max(200).optional(),
+          })
+          .optional(),
+      })
+    )
+    .mutation(
+      async ({
+        ctx,
+        input,
+      }): Promise<
+        | {
+            result: "structured";
+            sessionId: string | null;
+            proposalId: string | null;
+            applied: boolean;
+          }
+        | {
+            result: "kept_as_typed";
+            why:
+              "ai_unavailable" | "question" | "nothing_found" | "filing_failed";
+            sourceDocumentId: string;
+            sessionId: string | null;
+            ai: PersonCaptureAi | null;
+          }
+      > => {
+        const userId = requireUserId(ctx.userId);
+        if (ctx.agentUserId) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message:
+              "capture.submit is the person's door: an agent captures through synap_capture.",
+          });
+        }
+        if (input.viewContext) {
+          const { resolveViewTrust } =
+            await import("../services/view-trust-service.js");
+          const trust = await resolveViewTrust(
+            input.viewContext,
+            userId,
+            ctx.workspaceId ?? null
+          );
+          if (!trust.trusted) {
+            throw new TRPCError({
+              code: "FORBIDDEN",
+              message:
+                "This view is not trusted to keep a thought for you: keep it from the capture bar.",
+            });
+          }
+        }
+        // Before anything is stored: a key bounded by a grant keeps words only
+        // when it may write a document in this space.
+        await assertKeyMayWrite({
+          subjectType: "document",
+          action: "create",
+          workspaceId: ctx.workspaceId ?? null,
+        });
+        const caller = captureBaseRouter.createCaller(ctx);
+        const outcome = await submitPersonCapture({
+          userId,
+          workspaceId: ctx.workspaceId ?? null,
+          input: { text: input.text },
+          structure: (i) =>
+            caller.structure(i as Parameters<typeof caller.structure>[0]),
+        });
+        // `submitPersonCapture` stored the text first (it is always text-only
+        // here), so a source id is always present past this point.
+        const sourceDocumentId = outcome.sourceDocumentId;
+        switch (outcome.kind) {
+          case "filed":
+            return {
+              result: "structured",
+              sessionId:
+                outcome.graph.scope.sessionId ??
+                (outcome.structure.sessionId as string | null | undefined) ??
+                null,
+              proposalId: outcome.graph.proposalId ?? null,
+              applied: outcome.graph.applied,
+            };
+          case "not_filed":
+            if (!sourceDocumentId) break;
+            return {
+              result: "kept_as_typed",
+              why: outcome.ai
+                ? "ai_unavailable"
+                : outcome.structure.followUp != null
+                  ? "question"
+                  : "nothing_found",
+              sourceDocumentId,
+              sessionId:
+                (outcome.structure.sessionId as string | null | undefined) ??
+                null,
+              ai: outcome.ai,
+            };
+          case "structure_failed":
+            if (!sourceDocumentId) break;
+            return {
+              result: "kept_as_typed",
+              why: "ai_unavailable",
+              sourceDocumentId,
+              sessionId: null,
+              ai: outcome.ai,
+            };
+          case "filing_failed":
+            if (!sourceDocumentId) break;
+            return {
+              result: "kept_as_typed",
+              why: "filing_failed",
+              sourceDocumentId,
+              sessionId: null,
+              ai: null,
+            };
+        }
+        // Unreachable for text input; never claim words were kept without a row.
+        throw new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          message: "Your words could not be saved, so nothing was kept.",
+        });
+      }
+    ),
   // ── end answerFollowUp
 });
 

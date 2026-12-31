@@ -2,8 +2,8 @@
  * Automation Run Reaper
  *
  * Failsafe for the ONE reliability defect in the automation pipeline: an
- * `automation_runs` row is written `status:'running'` BEFORE the job is enqueued,
- * and the happy-path completed/failed writes live only inside the executor. Any
+ * `automation_runs` row is born `status:'running'`, and the happy-path
+ * completed/failed writes live only inside the executor. Any
  * setup-window throw (cycle check, session open) or worker death (redeploy
  * SIGTERM / OOM) between those two points orphans the row as "running" forever
  * with zero step rows. This cron finalizes such stale rows and closes the
@@ -206,7 +206,6 @@ export async function handleAutomationRunReaper(): Promise<void> {
       await settleAutomationRunCounters({
         automationId,
         status: "failed",
-        reason: STALE_RUN_ERROR_MESSAGE,
       });
     }
 

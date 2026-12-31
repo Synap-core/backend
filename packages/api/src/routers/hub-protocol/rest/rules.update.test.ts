@@ -58,6 +58,14 @@ vi.mock("@synap/database", async (importOriginal) => {
   return {
     ...actual,
     db: {
+      // The status door runs in a transaction.
+      transaction: async function (
+        fn: (tx: unknown) => Promise<unknown>
+      ): Promise<unknown> {
+        return fn(this);
+      },
+      // Who wrote the words, said to the transaction.
+      execute: async () => [],
       // The proposal door's one statement (`WITH … UPDATE`).
       $with: () => ({ as: () => ({}) }),
       with() {

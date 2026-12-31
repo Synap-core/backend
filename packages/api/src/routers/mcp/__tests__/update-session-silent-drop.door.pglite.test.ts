@@ -48,12 +48,8 @@ vi.mock("../../../utils/permission-check.js", async (importOriginal) => {
     checkPermissionOrPropose: async () => ({ granted: true }),
   };
 });
-vi.mock("@synap/events", async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  return { ...actual, emitSideEffects: async () => undefined };
-});
 vi.mock("../../../lib/event-helpers.js", () => ({
-  logEvent: async () => undefined,
+  logRequested: async () => undefined,
 }));
 vi.mock("../../../services/focus-sessions/session-nudges.js", () => ({
   loadSessionNudges: async () => undefined,
@@ -162,6 +158,31 @@ describe("synap_update_session: an outcome is filed, or the reply says why not",
       ["focus_session.slot_asked.completed", id]
     );
     expect(Number(asked.rows[0]!.n)).toBe(2);
+  });
+
+  it("an outcome owned by the person returns ONE reviewUrl (the Review page narrowed to the session); an agent-owned one does not", async () => {
+    vi.stubEnv("PUBLIC_URL", "https://pod.acme.synap.live");
+    try {
+      const id = await session();
+      const asked = await call({ sessionId: id, outcomes: [outcome("r1")] });
+      expect(asked.reviewUrl).toBe(
+        `https://pod-admin.acme.synap.live/review?session=${id}`
+      );
+      const own = await call({
+        sessionId: id,
+        outcomes: [
+          {
+            key: "mine",
+            kind: "file",
+            label: "Write the summary",
+            owner: "agent",
+          },
+        ],
+      });
+      expect(own.reviewUrl).toBeUndefined();
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("the withdrawn slot's own key again: said, exactly, and nothing is revived", async () => {

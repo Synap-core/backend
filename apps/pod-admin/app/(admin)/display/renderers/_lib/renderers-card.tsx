@@ -313,14 +313,14 @@ function ReadyRow({
       {(view.notes.length > 0 || view.door) && (
         <div className="flex flex-col gap-1 px-3">
           {view.notes.map((n) => (
-            <p key={n.key} className="text-[12.5px] text-foreground/75">
+            <p key={n.key} className="type-meta text-foreground/75">
               {say(n)}
             </p>
           ))}
           {view.door === "auto-update" && (
             <Link
               href={AUTO_UPDATE_HREF}
-              className="inline-flex w-fit items-center gap-1.5 rounded-sm text-[12.5px] font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+              className="inline-flex w-fit items-center gap-1.5 rounded-sm type-meta font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
             >
               {t("renderers.update.autoOff.door")} <ArrowRight size={13} />
             </Link>
@@ -331,7 +331,7 @@ function ReadyRow({
       {view.error && (
         <div className="flex flex-col gap-2 px-3">
           {view.error.byPassAt && (
-            <p className="text-[12px] text-foreground/65">
+            <p className="type-meta text-foreground/65">
               {t("renderers.refused.byPass", {
                 when: formatRelative(view.error.byPassAt, Date.now(), {
                   locale,
@@ -347,7 +347,7 @@ function ReadyRow({
         </div>
       )}
       {view.proposalId && (
-        <p className="px-3 text-[12.5px] text-foreground/75">
+        <p className="px-3 type-meta text-foreground/75">
           {t("renderers.proposed")}
         </p>
       )}
@@ -383,7 +383,7 @@ function WhatsNew({
         aria-expanded={open}
         aria-controls={listId}
         onClick={() => setOpen((v) => !v)}
-        className="inline-flex w-fit items-center gap-1 rounded-sm text-[12.5px] font-medium text-foreground/75 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+        className="inline-flex w-fit items-center gap-1 rounded-sm type-meta font-medium text-foreground/75 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
       >
         {say(whatsNew.title)}
         <ChevronDown
@@ -399,7 +399,7 @@ function WhatsNew({
           {whatsNew.changes.map((c) => (
             <li
               key={`${c.date}:${c.summary}`}
-              className="text-[12.5px] leading-relaxed text-foreground/75"
+              className="type-meta leading-relaxed text-foreground/75"
             >
               <span className="mr-2 text-foreground/55">
                 {/* Noon, so the day never shifts with the reader's zone. */}

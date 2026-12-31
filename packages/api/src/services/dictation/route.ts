@@ -57,7 +57,7 @@ export type RoutedTranscription =
 export async function transcribeSpeech(
   context: ServiceResolutionContext,
   input: { content: string; mimeType: string; language?: string },
-  options: { signal?: AbortSignal; lane?: SpeechLane } = {}
+  options: { signal?: AbortSignal; lane?: SpeechLane; caller?: string } = {}
 ): Promise<RoutedTranscription> {
   const service = async () =>
     (await resolveIntelligenceService(context)).client;
@@ -135,12 +135,18 @@ export async function transcribeSpeech(
 /** The pod's engine, once its turn comes; busy when the line turns the clip away. */
 async function onPodInLine(
   input: { content: string; mimeType: string; language?: string },
-  options: { signal?: AbortSignal; lane?: SpeechLane }
+  options: { signal?: AbortSignal; lane?: SpeechLane; caller?: string }
 ): Promise<TranscribeOutcome> {
+  const lane = options.lane ?? "instant";
   const turn = await podSpeechQueue.run(
-    options.lane ?? "instant",
-    () => transcribeOnPod(input, { signal: options.signal }),
-    { signal: options.signal }
+    lane,
+    () =>
+      transcribeOnPod(
+        // The instant lane decodes greedily (fast); packs keep the beam search.
+        { ...input, mode: lane === "pack" ? "best" : "fast" },
+        { signal: options.signal }
+      ),
+    { signal: options.signal, caller: options.caller }
   );
   return turn.ran ? turn.value : engineBusy();
 }

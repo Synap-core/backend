@@ -3,6 +3,7 @@ import {
   AI_GATE_VERBS,
   AI_INSIDE_VERBS,
   AI_MARKET_VERBS,
+  AI_WEB_VERBS,
   AI_PRESET_ALWAYS_ASKS,
   AI_PRESET_EXCLUSIONS,
   AI_PRESET_WIDENINGS,
@@ -147,10 +148,11 @@ describe("the permission wave (19 Dec 2026): it asks instead of being refused", 
 
   it("the latest widening names exactly what this wave added", () => {
     // 22 Dec 2026 (decision 689e87e9): the personality asks.
-    expect(AI_PRESET_WIDENINGS.at(-1)).toEqual([
+    expect(AI_PRESET_WIDENINGS[2]).toEqual([
       "personality.create",
       "personality.update",
     ]);
+    expect(AI_PRESET_WIDENINGS.at(-1)).toEqual(["web.search"]);
     expect(AI_PRESET_WIDENINGS[0]).toBe(AI_INSIDE_VERBS);
   });
 
@@ -174,7 +176,7 @@ describe("the permission wave (19 Dec 2026): it asks instead of being refused", 
     // Every always-ask act came in through one widening, none twice.
     const fromWidenings = AI_PRESET_WIDENINGS.slice(1)
       .flat()
-      .filter((p) => !AI_MARKET_VERBS.includes(p));
+      .filter((p) => !AI_MARKET_VERBS.includes(p) && !AI_WEB_VERBS.includes(p));
     expect([...fromWidenings].sort()).toEqual(
       Object.keys(AI_PRESET_ALWAYS_ASKS).sort()
     );
@@ -477,7 +479,8 @@ describe("Read & suggest holds what always proposes (review of #2216, fx-2225)",
   const rs = () => agentAccessPreset("read-suggest").role.grant.permissions;
 
   it("holds the marketplace verbs and every act that always asks, so each is a proposal, never a refusal", () => {
-    for (const v of AI_MARKET_VERBS) expect(rs(), v).toContain(v);
+    for (const v of [...AI_MARKET_VERBS, ...AI_WEB_VERBS])
+      expect(rs(), v).toContain(v);
     for (const act of Object.keys(AI_PRESET_ALWAYS_ASKS))
       expect(rs(), act).toContain(act);
   });

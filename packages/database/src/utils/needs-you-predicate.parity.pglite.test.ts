@@ -319,6 +319,18 @@ const ROWS: ReadonlyArray<{
     session: LIVE,
     slot: { ...ASK, owner: "agent" },
   },
+  // An agent's own open deliverable has NO owner (unblocking deletes it, never
+  // writes 'agent'): the predicate is NULL, and `NOT NULL` counted it.
+  {
+    rulesOut: "an open slot with no owner counted as owed (NOT NULL is NULL)",
+    session: LIVE,
+    slot: { label: "Landing copy", key: "landing-copy" } as NeedsYouSlotFacts,
+  },
+  {
+    rulesOut: "an open slot with a null owner counted as owed",
+    session: LIVE,
+    slot: { ...ASK, owner: null },
+  },
   {
     rulesOut: "retired read as owed",
     session: LIVE,
@@ -723,6 +735,46 @@ const ROWS: ReadonlyArray<{
     session: LIVE,
     slot: { ...ASK, owedSince: 5 },
   },
+  // ── Later (isSetAside): the person's own stamp wins until its time ──────
+  {
+    rulesOut: "a future Later ignored (the badge counted it)",
+    session: LIVE,
+    slot: { ...ASK, laterUntil: new Date(NOW.getTime() + DAY).toISOString() },
+  },
+  {
+    rulesOut: "a future Later on a stopped session read as Stopped",
+    session: { startedAt: ago(20 * DAY) },
+    slot: { ...ASK, laterUntil: new Date(NOW.getTime() + DAY).toISOString() },
+  },
+  {
+    rulesOut: "a future Later on a system ask taken from from_system",
+    session: LIVE,
+    slot: {
+      owner: "human",
+      askCause: { kind: "decision" },
+      laterUntil: new Date(NOW.getTime() + DAY).toISOString(),
+    },
+  },
+  {
+    rulesOut: "a lapsed Later still set aside",
+    session: LIVE,
+    slot: { ...ASK, laterUntil: ago(DAY) },
+  },
+  {
+    rulesOut: "a Later stamped exactly now still set aside",
+    session: LIVE,
+    slot: { ...ASK, laterUntil: NOW.toISOString() },
+  },
+  {
+    rulesOut: "an unreadable Later stamp read as set aside",
+    session: LIVE,
+    slot: { ...ASK, laterUntil: "next week" },
+  },
+  {
+    rulesOut: "a numeric Later stamp read as set aside",
+    session: LIVE,
+    slot: { ...ASK, laterUntil: NOW.getTime() + DAY },
+  },
   // ── blocks an open PR: never aged, never Stopped (plan 2c8fca91 §4) ─────
   {
     rulesOut: "a 9-day ask blocking an open PR aged into Review later",
@@ -809,6 +861,31 @@ describe("needsYouSlotClassSql === classifyOwedAsk", () => {
         cls: classifyOwedAsk(slot, factsOf(session), NOW),
       });
     }
+  });
+
+  it("a session with 1 ask and 4 ownerless open slots counts 1 and lists 1", async () => {
+    // Live session a6bfde70: 5 counted, 1 listed. Every slot of the session is
+    // classed (as \`countNeedsYouOwed\` does), the count is what the rule lists.
+    const session = LIVE;
+    const slots: Array<Record<string, unknown>> = [
+      { ...ASK, label: "the ask" },
+      { label: "doc a", key: "doc-a" },
+      { label: "doc b", key: "doc-b" },
+      { label: "branch", key: "branch" },
+      { label: "pull request", key: "pr", owner: null },
+    ];
+    const id = await insertSession(session, slots);
+    const rows = await run(drizzleSql`
+      select ${needsYouSlotClassSql("fs", NOW)} as c
+      from focus_sessions fs, jsonb_array_elements(fs.expected_outputs) as slot
+      where fs.id = ${id}::uuid`);
+    const counted = rows.filter((r) => r.c === "needs_you").length;
+    const listed = slots.filter(
+      (sl) =>
+        classifyOwedAsk(sl as never, factsOf(session), NOW) === "needs_you"
+    ).length;
+    expect({ counted, listed }).toEqual({ counted: 1, listed: 1 });
+    expect(rows.filter((r) => r.c !== null)).toHaveLength(1);
   });
 
   it("one page read (the joined event clocks) agrees on every row", async () => {
@@ -1170,6 +1247,28 @@ describe("sessionStoppedOnItsAsksWhere — the reaper's arm (decision E1)", () =
       );
     }
     expect(await stopped(quiet, [ASK, { owner: "human" }])).toBe(false);
+  });
+
+  it("never one with an ask the person set aside (Later in the future); an expired, unreadable or absent Later is reaped as before", async () => {
+    const future = new Date(NOW.getTime() + DAY).toISOString();
+    // A future Later keeps the session, even beside a plain confirm.
+    expect(await stopped(quiet, [{ ...ASK, laterUntil: future }])).toBe(false);
+    expect(
+      await stopped(quiet, [ASK, { ...ASK, label: "b", laterUntil: future }])
+    ).toBe(false);
+    // Past, exactly now, unreadable (not a toISOString stamp, as in the rule)
+    // and absent: reaped. An unreadable stamp never protects an ask forever.
+    expect(await stopped(quiet, [{ ...ASK, laterUntil: ago(DAY) }])).toBe(true);
+    expect(
+      await stopped(quiet, [{ ...ASK, laterUntil: NOW.toISOString() }])
+    ).toBe(true);
+    expect(await stopped(quiet, [{ ...ASK, laterUntil: "next week" }])).toBe(
+      true
+    );
+    expect(await stopped(quiet, [{ ...ASK, laterUntil: "2099-01-01" }])).toBe(
+      true
+    );
+    expect(await stopped(quiet, [ASK])).toBe(true);
   });
 
   it("never one whose confirm the closing agent kept owed past it", async () => {

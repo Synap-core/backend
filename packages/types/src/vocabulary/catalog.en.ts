@@ -33,6 +33,7 @@ import type {
   StepRunnerKindLabelRows,
   StepFieldLabelRows,
   DeviceStatusLabelRows,
+  CalendarPeriodLabelRows,
   NeedLabelRows,
   IntentLabelRows,
   AgentWakeStateLabelRows,
@@ -42,6 +43,11 @@ import type {
   ImportStatusLabelRows,
 } from "./index.js";
 import type { ObjectKindRows } from "./object-kinds.js";
+import type {
+  ToolLabelMood,
+  TOOL_LABEL_ROWS,
+  TOOL_VERB_ROWS,
+} from "./tool-label-rows.js";
 
 /** Every slug the noun catalog holds: the registry's kinds and the backend-only nouns. */
 export type NounSlug = (keyof ObjectKindRows | keyof ObjectNounRows) & string;
@@ -70,6 +76,8 @@ type WaitKindKey = `waitKind.${keyof WaitKindLabelRows & string}`;
 type StepRunnerKey = `stepRunner.${keyof StepRunnerKindLabelRows & string}`;
 type StepFieldKey = `stepField.${keyof StepFieldLabelRows & string}`;
 type DeviceStatusKey = `deviceStatus.${keyof DeviceStatusLabelRows & string}`;
+type CalendarPeriodKey =
+  `calendarPeriod.${keyof CalendarPeriodLabelRows & string}`;
 type NeedKey = `need.${keyof NeedLabelRows & string}`;
 type IntentKey = `intent.${keyof IntentLabelRows & string}`;
 type AgentWakeRefusalKey =
@@ -78,6 +86,13 @@ type AgentWakeRefusalKey =
   | `agentWake.fix.${keyof AgentWakeRefusalFixRows & string}`;
 type AgentRunsOnKey = `agentRunsOn.${keyof AgentRunsOnLabelRows & string}`;
 type ImportStatusKey = `importStatus.${keyof ImportStatusLabelRows & string}`;
+
+/** A tool's whole-name words, per mood: `toolLabel.<tool>.<mood>`. */
+type ToolLabelKey =
+  `toolLabel.${keyof typeof TOOL_LABEL_ROWS & string}.${ToolLabelMood}`;
+/** A tool verb's phrase over a kind's noun bundle: `toolVerb.<verb>.<mood>`. */
+type ToolVerbKey =
+  `toolVerb.${keyof typeof TOOL_VERB_ROWS & string}.${ToolLabelMood}`;
 
 /**
  * The door's sentences. Each English text reproduces what the door returned
@@ -94,6 +109,8 @@ export const vocabularySentencesEn = {
   "vocabulary.title.noVerb": "Request: {Obj}",
   "vocabulary.title.noVerb.named": 'Request: {Obj} "{name}"',
   "vocabulary.title.lead": "{verb}: {name}",
+  // A name that alone does not say what it is ("Goal: Train twice a week").
+  "vocabulary.nameWithKind": "{Obj}: {name}",
   // A capability asked for one of the person's computers
   // (`buildInstallationTitle`): what, and on which computer.
   "vocabulary.title.onComputer": '{verb} "{name}" on {computer}',
@@ -226,9 +243,13 @@ export const vocabularySentencesEn = {
   "vocabulary.packageNoun.template.other": "Templates",
   "vocabulary.packageNoun.pack.one": "Pack",
   "vocabulary.packageNoun.pack.other": "Packs",
+  // `resolveWholeCompanyLabel`: where something lands when no one space holds
+  // it, in a member's word for the pod (founder G1).
+  "vocabulary.place.wholeCompany": "Your whole company",
   // `resolveGrantPermissionSentence`: a permission the person reads as its
   // act, not as a verb and a subject.
   "vocabulary.grant.packageInstall": "Add packs and templates to your pod",
+  "vocabulary.grant.libraryCreate": "Add to your Library",
   // `resolveNeedsYouItemCount` for a kind no table names: its words are a
   // humanized token, counted with English plural rules.
   "vocabulary.needsYou.count.uncurated":
@@ -301,6 +322,22 @@ export const vocabularySentencesEn = {
   "vocabulary.memberRole.admin": "Admin",
   "vocabulary.memberRole.editor": "Editor",
   "vocabulary.memberRole.viewer": "Viewer",
+  // `resolveSignInWayLabel`: the ways to make a pod account (invite page, Settings).
+  "vocabulary.signInWay.passkey.noun": "Passkey",
+  "vocabulary.signInWay.passkey.action": "Create a passkey",
+  "vocabulary.signInWay.password.noun": "Password",
+  "vocabulary.signInWay.password.action": "Create a password",
+  "vocabulary.signInWay.synap_cloud.noun": "Synap Cloud",
+  "vocabulary.signInWay.synap_cloud.action": "Continue with Synap Cloud",
+  // The working line (`deriveTurnActivity`): what the assistant is doing
+  // while a reply streams, and the words of a tool nobody named.
+  "vocabulary.working.starting": "Getting ready",
+  "vocabulary.working.reading": "Reading your records",
+  "vocabulary.working.thinking": "Thinking",
+  "vocabulary.working.writing": "Writing",
+  "vocabulary.workingOnIt.progressive": "Working on it",
+  "vocabulary.workingOnIt.past": "Worked on it",
+  "vocabulary.workingOnIt.imperative": "Work on it",
   "vocabulary.list.and": "{head} and {last}",
   "vocabulary.list.comma": ", ",
   "vocabulary.list.semicolon": "; ",
@@ -308,6 +345,8 @@ export const vocabularySentencesEn = {
   // or chip, and after a verb in a sentence.
   "vocabulary.place.pod.heading": "Everywhere in your pod",
   "vocabulary.place.pod.phrase": "everywhere in your pod",
+  "vocabulary.place.podPlace.heading": "Your pod (outside any space)",
+  "vocabulary.place.podPlace.phrase": "in your pod, outside any space",
   "vocabulary.place.unbounded.heading": "Anywhere you can reach",
   "vocabulary.place.unbounded.phrase": "anywhere you can reach",
   "vocabulary.place.in": "in {where}",
@@ -319,6 +358,14 @@ export const vocabularySentencesEn = {
   "vocabulary.documentFormat.pdf": "PDF",
   "vocabulary.documentFormat.docx": "Word document",
   "vocabulary.documentFormat.other": "File",
+  // What a space template's heading is called (`space-heading-words.ts`).
+  "vocabulary.spaceHeading.getClients": "Get clients",
+  "vocabulary.spaceHeading.make": "Make",
+  "vocabulary.spaceHeading.deliver": "Deliver",
+  "vocabulary.spaceHeading.run": "Run",
+  "vocabulary.spaceHeading.learn": "Learn",
+  "vocabulary.spaceHeading.forYou": "For you",
+  "vocabulary.spaceHeading.crafts": "Crafts",
   "vocabulary.place.count": "{n} {nouns}",
   "vocabulary.place.projects.someOne": "a {noun}",
   "vocabulary.place.projects.named": "{noun} {names}",
@@ -357,11 +404,14 @@ export type VocabularyEn = Readonly<
     | StepRunnerKey
     | StepFieldKey
     | DeviceStatusKey
+    | CalendarPeriodKey
     | NeedKey
     | IntentKey
     | AgentWakeRefusalKey
     | AgentRunsOnKey
-    | ImportStatusKey,
+    | ImportStatusKey
+    | ToolLabelKey
+    | ToolVerbKey,
     string
   >
 > &
@@ -382,6 +432,7 @@ export interface VocabularyTables {
   readonly stepRunners: Readonly<Record<string, string>>;
   readonly stepFields: Readonly<Record<string, string>>;
   readonly deviceStatuses: Readonly<Record<string, string>>;
+  readonly calendarPeriods: Readonly<Record<string, string>>;
   readonly needs: Readonly<Record<string, string>>;
   readonly intents: Readonly<Record<string, string>>;
   readonly agentWakeStates: Readonly<Record<string, string>>;
@@ -389,7 +440,15 @@ export interface VocabularyTables {
   readonly agentWakeRefusalFixes: Readonly<Record<string, string>>;
   readonly agentRunsOn: Readonly<Record<string, string>>;
   readonly importStatuses: Readonly<Record<string, string>>;
+  readonly toolLabels: Readonly<
+    Record<string, Readonly<Record<ToolLabelMood, string>>>
+  >;
+  readonly toolVerbs: Readonly<
+    Record<string, Readonly<Record<ToolLabelMood, string>>>
+  >;
 }
+
+const TOOL_MOODS = ["progressive", "past", "imperative"] as const;
 
 /**
  * The English catalog, derived from the tables. A needs-you count becomes a
@@ -438,6 +497,9 @@ export function buildVocabularyEn(tables: VocabularyTables): VocabularyEn {
   for (const [status, label] of Object.entries(tables.deviceStatuses)) {
     words[`deviceStatus.${status}`] = label;
   }
+  for (const [period, label] of Object.entries(tables.calendarPeriods)) {
+    words[`calendarPeriod.${period}`] = label;
+  }
   for (const [slug, label] of Object.entries(tables.needs)) {
     words[`need.${slug}`] = label;
   }
@@ -458,6 +520,17 @@ export function buildVocabularyEn(tables: VocabularyTables): VocabularyEn {
   }
   for (const [token, label] of Object.entries(tables.importStatuses)) {
     words[`importStatus.${token}`] = label;
+  }
+  for (const [tool, row] of Object.entries(tables.toolLabels)) {
+    for (const mood of TOOL_MOODS)
+      words[`toolLabel.${tool}.${mood}`] = row[mood];
+  }
+  // A verb over a noun: the message reads the noun bundle (`list` takes the plural).
+  for (const [verb, row] of Object.entries(tables.toolVerbs)) {
+    for (const mood of TOOL_MOODS) {
+      words[`toolVerb.${verb}.${mood}`] =
+        `${row[mood]} ${verb === "list" ? "{objs}" : "{obj}"}`;
+    }
   }
   return { ...words, ...vocabularySentencesEn } as VocabularyEn;
 }

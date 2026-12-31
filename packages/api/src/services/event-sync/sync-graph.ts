@@ -37,6 +37,12 @@ export interface SyncIdentity {
   externalId: string;
   /** Where the record lives upstream; null when the provider exposes no link. */
   url: string | null;
+  /**
+   * Set on a record folded onto another by a shared universal code
+   * (`foldSameAsTwins`): its link only FILLS what the first record left
+   * empty, it never owns a value (`declared-record-kinds.ts`).
+   */
+  fillOnly?: true;
 }
 
 export interface SyncGraphEntity {
@@ -50,6 +56,12 @@ export interface SyncGraphEntity {
    * linked to it on write, so a later sync of any of them finds it.
    */
   alsoIdentities?: SyncIdentity[];
+  /**
+   * The universal codes the record carries, as identity-signal values
+   * (`same-as.ts`): another record of the same kind holding one is the same
+   * record. Absent = none.
+   */
+  sameAs?: string[];
   /**
    * The raw item this entity was EXTRACTED from (an event's attendee, a
    * thread's correspondent, a contact's company). Absent = the entity IS an
@@ -185,6 +197,9 @@ export function mergeSyncGraph(into: SyncGraph, next: SyncGraph): SyncGraph {
     }
     for (const [k, v] of Object.entries(e.properties)) {
       if (prior.properties[k] === undefined) prior.properties[k] = v;
+    }
+    if (e.sameAs?.length) {
+      prior.sameAs = [...new Set([...(prior.sameAs ?? []), ...e.sameAs])];
     }
     if (isDerivedIdentity(prior.identity) && !isDerivedIdentity(e.identity)) {
       prior.identity = e.identity;
@@ -353,6 +368,74 @@ export function foldEventTwins(graph: SyncGraph): SyncGraph {
       ...(e.alsoIdentities ?? []),
     ];
     foldedInto.set(e.ref, into.ref);
+  }
+  if (foldedInto.size === 0) return graph;
+  const relations: SyncGraphRelation[] = [];
+  const seen = new Set<string>();
+  for (const r of graph.relations) {
+    const moved = {
+      ...r,
+      sourceRef: foldedInto.get(r.sourceRef) ?? r.sourceRef,
+      targetRef: foldedInto.get(r.targetRef) ?? r.targetRef,
+    };
+    const k = relationKey(moved);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    relations.push(moved);
+  }
+  return {
+    entities,
+    relations,
+    ...(graph.records ? { records: graph.records } : {}),
+  };
+}
+
+/**
+ * Fold records that are the SAME record — one kind, one universal code in
+ * common (`same-as.ts`) — into the first one, as a new graph: two services'
+ * records of one recording read in the same page would otherwise propose two
+ * entities. The later record's identity rides on the first (`alsoIdentities`,
+ * marked `fillOnly`: its link never owns a value), its relations move to the
+ * first's ref (deduped), its properties only FILL what the first left empty,
+ * and its codes join the first's. A record with no code is never folded.
+ */
+export function foldSameAsTwins(graph: SyncGraph): SyncGraph {
+  const entities: SyncGraphEntity[] = [];
+  /** `<kind>|<code>` → the kept record that holds it. */
+  const keptByCode = new Map<string, SyncGraphEntity>();
+  const foldedInto = new Map<string, string>();
+  for (const e of graph.entities) {
+    const twin = e.sameAs
+      ?.map((code) => keptByCode.get(`${e.profileSlug}|${code}`))
+      .find((kept) => kept !== undefined);
+    if (!twin) {
+      const copy = {
+        ...e,
+        properties: { ...e.properties },
+        ...(e.sameAs ? { sameAs: [...e.sameAs] } : {}),
+      };
+      entities.push(copy);
+      for (const code of copy.sameAs ?? []) {
+        keptByCode.set(`${copy.profileSlug}|${code}`, copy);
+      }
+      continue;
+    }
+    for (const [k, v] of Object.entries(e.properties)) {
+      if (twin.properties[k] === undefined) twin.properties[k] = v;
+    }
+    twin.alsoIdentities = [
+      ...(twin.alsoIdentities ?? []),
+      { ...e.identity, fillOnly: true },
+      ...(e.alsoIdentities ?? []).map((id) => ({
+        ...id,
+        fillOnly: true as const,
+      })),
+    ];
+    twin.sameAs = [...new Set([...(twin.sameAs ?? []), ...(e.sameAs ?? [])])];
+    for (const code of twin.sameAs) {
+      keptByCode.set(`${twin.profileSlug}|${code}`, twin);
+    }
+    foldedInto.set(e.ref, twin.ref);
   }
   if (foldedInto.size === 0) return graph;
   const relations: SyncGraphRelation[] = [];

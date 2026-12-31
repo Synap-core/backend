@@ -24,6 +24,8 @@
  *           for every surface of the inspection.
  *   tokens  hard-coded colours and fonts in the stored code (inspect-lint).
  *   a11y    static accessibility lint of the stored HTML (inspect-lint).
+ *   layout  a whiteboard view only: its layout faults (`checkBoardLayout`),
+ *           what `synap_read_board` answers.
  *   render  always unavailable here: the pod has no browser. A screenshot
  *           and the console errors come from the person's computer.
  */
@@ -48,11 +50,13 @@ import {
 } from "@synap-core/types/cell-bridge";
 import { blockCellKey, readLegacyBlock } from "@synap-core/types/blocks";
 import { permits } from "@synap/governance-policy/grants";
+import type { BoardLayoutReport } from "@synap-core/types/whiteboard";
 import { scopedDb } from "../../access/scoped-db.js";
 import type { AccessContext } from "../../access/context.js";
 import type { Principal } from "../../access/door.js";
 import { getUserWorkspaceIds } from "../../utils/workspace-membership.js";
 import { rowsOf } from "../../utils/execute-rows.js";
+import { releasedBodyFor } from "../document-patch/read-document-at.js";
 import {
   callerPrincipal,
   callerReadsLens,
@@ -161,10 +165,15 @@ export interface SurfaceInspection {
   tokens: Section<LintReport<TokenFinding>>;
   a11y: Section<LintReport<A11yFinding>>;
   render: { status: "unavailable"; reason: string };
+  /** A whiteboard only: its layout faults. */
+  layout?: BoardLayoutReport;
 }
 
 const RENDER_UNAVAILABLE_REASON =
   "no headless renderer on the pod: the screenshot and console errors come from the person's computer";
+
+const BOARD_CELLS_NOT_INSPECTED =
+  "a whiteboard's cells are not inspected from the board: inspect one by its cell id (synap_read_board gives it as `cellInstanceId`)";
 
 const notFound = (what: string) =>
   new TRPCError({ code: "NOT_FOUND", message: `${what} not found.` });
@@ -185,6 +194,8 @@ interface Page {
   storageKey: string | null;
   size: number;
   metadata: Record<string, unknown> | null;
+  /** The release's text, for a reader of released versions only; else null. */
+  releasedText: string | null;
 }
 
 interface Target {
@@ -192,16 +203,23 @@ interface Target {
   /** The cell types it draws with (one for a cell, the placed ones for a view). */
   cells: Array<{ key: string; type: CellType | null }>;
   page: Page | null;
+  /** The view is a whiteboard: its pieces are on the board, not in its config. */
+  board?: true;
   /** The space the read log is read in (a view's, a cell lens); null = every space the caller reads. */
   logSpace: string | null;
 }
 
+/**
+ * The page at the version its reader gets (`releasedBodyFor`): with no release
+ * for a reader of releases only, the read's own NOT_FOUND (NO_RELEASE).
+ */
 async function loadPage(
   access: AccessContext,
   documentId: string
 ): Promise<Page | null> {
   const doc = await scopedDb(access).findFirst<{
     id: string;
+    userId: string;
     title: string;
     type: string;
     mimeType: string | null;
@@ -214,6 +232,7 @@ async function loadPage(
     where: eq(documents.id, documentId),
     columns: {
       id: true,
+      userId: true,
       title: true,
       type: true,
       mimeType: true,
@@ -232,13 +251,15 @@ async function loadPage(
         "This document is not a page: only an HTML page (type html) runs in a frame and can be inspected.",
     });
   }
+  const released = await releasedBodyFor(access.userId, doc);
   return {
     id: doc.id,
     title: doc.title,
     workspaceId: doc.workspaceId,
     storageKey: doc.storageKey,
-    size: doc.size,
+    size: released ? Buffer.byteLength(released.content) : doc.size,
     metadata: (doc.metadata ?? null) as Record<string, unknown> | null,
+    releasedText: released?.content ?? null,
   };
 }
 
@@ -298,11 +319,18 @@ async function resolveTarget(
     const view = await scopedDb(ctx.access).findFirst<{
       id: string;
       name: string;
+      type: string;
       config: unknown;
       workspaceId: string | null;
     }>(views, {
       where: eq(views.id, id),
-      columns: { id: true, name: true, config: true, workspaceId: true },
+      columns: {
+        id: true,
+        name: true,
+        type: true,
+        config: true,
+        workspaceId: true,
+      },
     });
     if (!view) throw notFound("View");
     assertKeyReaches(principal, view.workspaceId);
@@ -324,6 +352,7 @@ async function resolveTarget(
       },
       cells,
       page: null,
+      ...(view.type === "whiteboard" ? { board: true as const } : {}),
       logSpace: view.workspaceId,
     };
   }
@@ -634,7 +663,9 @@ async function readsSection(
       reason:
         notLogged.length > 0
           ? `nothing here reads through the frame read door (${notLogged.map((n) => `${n.key}: ${n.reason}`).join("; ")})`
-          : "this view places no cells, so there is no frame read to show",
+          : target.board
+            ? BOARD_CELLS_NOT_INSPECTED
+            : "this view places no cells, so there is no frame read to show",
     };
   }
   try {
@@ -722,9 +753,11 @@ async function lintSources(target: Target): Promise<{
       });
     } else {
       try {
-        const text = (
-          await storage.downloadBuffer(target.page.storageKey)
-        ).toString("utf-8");
+        const text =
+          target.page.releasedText ??
+          (await storage.downloadBuffer(target.page.storageKey)).toString(
+            "utf-8"
+          );
         sources.push({ label, text, language: "html" });
       } catch (err) {
         notLinted.push({
@@ -782,7 +815,8 @@ function lintSection<F>(
   notLinted: Array<{ source: string; reason: string }>,
   accepts: (s: LintSource) => boolean,
   lint: (s: LintSource) => F[],
-  skippedReason: string
+  skippedReason: string,
+  emptyReason = "this view places no cells, so there is no code to lint"
 ): Section<LintReport<F>> {
   const linted = sources.filter(accepts);
   const skipped = sources
@@ -795,7 +829,7 @@ function lintSection<F>(
       reason:
         all.length > 0
           ? `nothing could be linted (${all.map((n) => `${n.source}: ${n.reason}`).join("; ")})`
-          : "this view places no cells, so there is no code to lint",
+          : emptyReason,
     };
   }
   return {
@@ -804,6 +838,30 @@ function lintSection<F>(
     linted: linted.map((s) => s.label),
     notLinted: all,
   };
+}
+
+// ── A board's layout ───────────────────────────────────────────────────────
+
+/** What `synap_read_board` answers as `layout`; a failed read says so. */
+async function boardLayout(
+  ctx: InspectContext,
+  target: Target
+): Promise<BoardLayoutReport> {
+  try {
+    const { readBoardScene } =
+      await import("../whiteboards/read-board-scene.js");
+    const read = await readBoardScene({
+      viewId: target.surface.id!,
+      userId: ctx.userId,
+      confinedWorkspaceId: ctx.keyWorkspaceId ?? null,
+    });
+    return read.layout;
+  } catch (err) {
+    return {
+      status: "unavailable",
+      reason: `the board could not be read: ${errorText(err)}`,
+    };
+  }
 }
 
 // ── The door ───────────────────────────────────────────────────────────────
@@ -820,10 +878,12 @@ export async function inspectSurface(
 ): Promise<SurfaceInspection> {
   const target = await resolveTarget(ctx, input);
   const days = clampInspectDays(input.days);
-  const [reads, lint] = await Promise.all([
+  const [reads, lint, layout] = await Promise.all([
     readsSection(ctx, target, days),
     lintSources(target),
+    target.board ? boardLayout(ctx, target) : undefined,
   ]);
+  const emptyReason = target.board ? BOARD_CELLS_NOT_INSPECTED : undefined;
   return {
     surface: target.surface,
     reads,
@@ -832,15 +892,18 @@ export async function inspectSurface(
       lint.notLinted,
       () => true,
       lintTokens,
-      ""
+      "",
+      emptyReason
     ),
     a11y: lintSection(
       lint.sources,
       lint.notLinted,
       (s) => s.language === "html",
       lintA11y,
-      "a module (JS/JSX) source: the accessibility lint reads HTML only"
+      "a module (JS/JSX) source: the accessibility lint reads HTML only",
+      emptyReason
     ),
     render: { status: "unavailable", reason: RENDER_UNAVAILABLE_REASON },
+    ...(layout ? { layout } : {}),
   };
 }

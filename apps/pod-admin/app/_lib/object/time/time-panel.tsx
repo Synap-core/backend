@@ -11,12 +11,12 @@
  *   acts      `activity.list({ subject })`, the requests and their decisions
  *   comments  `comments.list` (open threads)
  *
- * Its versions are the Versions section (`versions-section.tsx`, versions
- * plan b24e4f1a): releases first, read through `documents.versions.list`
+ * Its versions are the line of circles that leads the panel
+ * (`version-circles.tsx`), read through `documents.versions.list`
  * (`use-document-versions.ts`), so no release is dropped by a row cap. A
  * version opens on the document's page, read-only (`?at=`, the page's
- * address); "Make release" is offered to whoever may edit the document
- * (`documents.get`'s `canEdit`, the page's own read), and the pod decides.
+ * address). The page's header opens this panel (`version-chip.tsx`), beside
+ * the page or, where nothing opens beside, in a sheet over it.
  *
  * Each source fails ALONE: the others still draw, and the failed one says so
  * with its own Try again (`source failed`, never "nothing happened"). The
@@ -24,34 +24,23 @@
  */
 
 import { useMemo, useState, useSyncExternalStore } from "react";
-import { Button } from "@heroui/react";
-import { History } from "lucide-react";
 import type { ActivityRow } from "@synap-core/types/activity";
-import {
-  proposalRequesterParts,
-  type ProposalRequesterFacts,
-} from "@synap-core/types/proposals";
-import { proposalHeading } from "@synap-core/types/proposals/readings";
 import { trpc } from "../../../../lib/trpc";
 import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
-import { LG_UP, useMediaQuery } from "../../../../lib/use-media-query";
-import { useBeside } from "../../beside/beside-host";
 import { HISTORY_LINE_READ } from "../history/history-line-model";
 import { pendingChangesInput } from "../proposed/proposed-changes-model";
-import type { WaitingProposal } from "../history/history-line";
 import { TIME_CATALOGS } from "./copy";
 import { TimePanelView } from "./time-panel-view";
 import {
   timeModel,
   type Source,
   type ThreadFacts,
-  type TimeActor,
   type TimeFilter,
-  type WaitingFacts,
 } from "./time-panel-model";
 import { useDocumentVersions } from "./use-document-versions";
 import { useVersionAddress } from "./use-version-address";
-import { VersionsSection } from "./versions-section";
+import { VersionCircles } from "./version-circles";
+import { waitingOf } from "./waiting-facts";
 
 /** A read as a source: loading, failed with its own retry, or its items. */
 function sourceOf<Q extends { isError: boolean; refetch: () => unknown }, T>(
@@ -61,27 +50,6 @@ function sourceOf<Q extends { isError: boolean; refetch: () => unknown }, T>(
   if (query.isError)
     return { status: "failed", retry: () => void query.refetch() };
   return items ? { status: "ok", items } : { status: "loading" };
-}
-
-/** The waiting request's requester, as the feed names it. */
-function waitingActor(p: WaitingProposal): TimeActor {
-  const parts = proposalRequesterParts(p as ProposalRequesterFacts);
-  const kind = parts.actor?.role === "agent" ? "agent" : "person";
-  return { kind, name: parts.actor?.name ?? null, you: false };
-}
-
-function waitingFacts(p: WaitingProposal): WaitingFacts {
-  const payload = p.request?.data ?? p.data;
-  return {
-    id: p.id,
-    createdAt: p.createdAt,
-    heading: proposalHeading(p, payload).heading,
-    actor: waitingActor(p),
-    session:
-      p.sessionId && p.sessionGoal
-        ? { id: p.sessionId, title: p.sessionGoal }
-        : null,
-  };
 }
 
 function subscribeOnline(onChange: () => void): () => void {
@@ -102,7 +70,14 @@ function useOnline(): boolean {
   );
 }
 
-export function TimePanel({ documentId }: { documentId: string }) {
+export function TimePanel({
+  documentId,
+  onLeave,
+}: {
+  documentId: string;
+  /** The page moved to a version: a panel lying over the page closes. */
+  onLeave?: () => void;
+}) {
   const me = trpc.users.me.useQuery(undefined, { staleTime: 300_000 });
   const waiting = trpc.proposals.list.useQuery(
     pendingChangesInput(documentId),
@@ -125,11 +100,7 @@ export function TimePanel({ documentId }: { documentId: string }) {
         {
           waiting: sourceOf(
             waiting,
-            waiting.data
-              ? (
-                  (waiting.data.items ?? []) as unknown as WaitingProposal[]
-                ).map(waitingFacts)
-              : undefined
+            waiting.data ? waitingOf(waiting.data) : undefined
           ),
           acts: sourceOf(
             acts,
@@ -158,30 +129,9 @@ export function TimePanel({ documentId }: { documentId: string }) {
 
   const viewerId = me.data?.id ?? null;
   const versions = useDocumentVersions(documentId, viewerId);
-  // Make release is offered only to who the pod lets release (an owner or
-  // admin of the space), never to every editor: it comes with the list read.
-  const canRelease = versions.canRelease;
   const t = useT(TIME_CATALOGS);
   const locale = useConsoleLocale();
   const { address, go } = useVersionAddress();
-  // The release just made: its row takes focus once the list shows it.
-  const [landedId, setLandedId] = useState<string | null>(null);
-  const renderVersions = (capped: boolean) => (
-    <VersionsSection
-      documentId={documentId}
-      model={versions.model}
-      t={t}
-      locale={locale}
-      canRelease={canRelease}
-      reading={address}
-      capped={capped}
-      onOpen={go}
-      loadMore={versions.loadMore}
-      loadingMore={versions.loadingMore}
-      landedId={landedId}
-      onReleased={setLandedId}
-    />
-  );
 
   return (
     <TimePanelView
@@ -189,49 +139,25 @@ export function TimePanel({ documentId }: { documentId: string }) {
       filter={filter}
       onFilter={setFilter}
       online={online}
-      versions={renderVersions}
+      versions={
+        <VersionCircles
+          documentId={documentId}
+          model={versions.model}
+          waiting={waitingOf(waiting.data)}
+          t={t}
+          locale={locale}
+          // Offered only to who the pod lets release (an owner or admin of
+          // the space), never to every editor: it comes with the list read.
+          canRelease={versions.canRelease}
+          reading={address}
+          onOpen={(next) => {
+            go(next);
+            onLeave?.();
+          }}
+          loadMore={versions.loadMore}
+          loadingMore={versions.loadingMore}
+        />
+      }
     />
-  );
-}
-
-/**
- * The Time door on a document's page header: opens the time panel beside the
- * page. Nothing where nothing opens beside (no host, a window under 1024 px,
- * the person switched it off): a page's door never changes the page.
- */
-export function TimeDoor({ documentId }: { documentId: string }) {
-  const door = useBeside();
-  const t = useT(TIME_CATALOGS);
-  const wide = useMediaQuery(LG_UP);
-  // The object door's own read (one cache answers both): a dot while a
-  // change waits, said in words for a screen reader; nothing while it loads
-  // or when the read failed (the page's chip says that failure).
-  const waiting = trpc.proposals.list.useQuery(
-    pendingChangesInput(documentId),
-    { staleTime: 30_000 }
-  );
-  const waits = (waiting.data?.items?.length ?? 0) > 0;
-  if (!door || !door.on || !wide) return null;
-  return (
-    <Button
-      size="sm"
-      variant="light"
-      radius="full"
-      data-time-door=""
-      data-time-waits={waits ? "" : undefined}
-      title={t("door.title")}
-      startContent={<History aria-hidden className="h-3.5 w-3.5" />}
-      onPress={() => void door.open("time", documentId)}
-    >
-      {t("door.time")}
-      {waits && (
-        <span
-          data-time-door-dot=""
-          className="ml-0.5 inline-block h-1.5 w-1.5 rounded-full bg-primary"
-        >
-          <span className="sr-only">{t("door.waits")}</span>
-        </span>
-      )}
-    </Button>
   );
 }

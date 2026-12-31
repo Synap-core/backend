@@ -100,8 +100,9 @@ export function resolveProjectsPhrase(
 }
 
 /**
- * A place as a heading or a chip: "Everywhere in your pod", "Anywhere you can
- * reach", "Sales and Finance", "3 spaces", "Project Acme".
+ * A place as a heading or a chip: "Everywhere in your pod", "Your pod
+ * (outside any space)", "Anywhere you can reach", "Sales and Finance", "3
+ * spaces", "Project Acme".
  */
 export function resolvePlaceLabel(
   place: Place,
@@ -112,6 +113,8 @@ export function resolvePlaceLabel(
   switch (place.kind) {
     case "pod":
       return sentences(loc)("vocabulary.place.pod.heading");
+    case "podPlace":
+      return sentences(loc)("vocabulary.place.podPlace.heading");
     case "unbounded":
       return sentences(loc)("vocabulary.place.unbounded.heading");
     case "spaces":
@@ -126,8 +129,9 @@ export function resolvePlaceLabel(
 }
 
 /**
- * A place after a verb, in a sentence: "everywhere in your pod", "anywhere
- * you can reach", "in Sales and Finance", "in project Acme".
+ * A place after a verb, in a sentence: "everywhere in your pod", "in your
+ * pod, outside any space", "anywhere you can reach", "in Sales and Finance",
+ * "in project Acme".
  */
 export function resolvePlacePhrase(
   place: Place,
@@ -139,6 +143,8 @@ export function resolvePlacePhrase(
   switch (place.kind) {
     case "pod":
       return t("vocabulary.place.pod.phrase");
+    case "podPlace":
+      return t("vocabulary.place.podPlace.phrase");
     case "unbounded":
       return t("vocabulary.place.unbounded.phrase");
     case "spaces":

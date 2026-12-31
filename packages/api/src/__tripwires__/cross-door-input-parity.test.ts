@@ -916,6 +916,50 @@ const ACKNOWLEDGED_GAPS: Gap[] = [
     reason:
       "INTERNAL ONLY — same rule; a model must never file under the owner's name. CHECKABLE: `SERVER_DERIVED_PARAMS` in `contracts/capability-execute.ts`.",
   },
+  // ── `liveRead`: the one caller that may run a live source's verbs ──────────
+  {
+    service: "execute-capability",
+    param: "liveRead",
+    door: "routers/capabilities.ts:execute",
+    reason:
+      'INTERNAL ONLY. It marks the live read of a source (`connectors.liveRecords`), the one caller allowed to run a verb a `mode: "live"` mapping names; every other caller is refused those verbs. A client able to set it would lift the lock itself. CHECKABLE: it is one of `SERVER_DERIVED_PARAMS` in `contracts/capability-execute.ts`, and the schema-freshness test fails if it ever appears in the published client contract.',
+  },
+  {
+    service: "execute-capability",
+    param: "liveRead",
+    door: "routers/hub-protocol/rest/capabilities-execute.ts:/capabilities/execute",
+    reason:
+      "INTERNAL ONLY — the door an AGENT KEY reaches: an agent able to set it would read a live source's content, which the lock exists to prevent. CHECKABLE: `SERVER_DERIVED_PARAMS` in `contracts/capability-execute.ts`.",
+  },
+  {
+    service: "execute-capability",
+    param: "liveRead",
+    door: "routers/mcp/handlers/capability.ts:synap_run_capability",
+    reason:
+      "INTERNAL ONLY — same rule; the caller is a language model. CHECKABLE: `SERVER_DERIVED_PARAMS` in `contracts/capability-execute.ts`.",
+  },
+  // ── `requireReadOnly`: a source's read refuses a verb that may write ───────
+  {
+    service: "execute-capability",
+    param: "requireReadOnly",
+    door: "routers/capabilities.ts:execute",
+    reason:
+      "INTERNAL ONLY. Connection sync (`readVerbPage`) says it about itself: the verb it runs is named by a tool row's mapping, so one that may change something is refused before the gate. A person running a verb means that verb, write or not. It can only NARROW. CHECKABLE: it is one of `SERVER_DERIVED_PARAMS` in `contracts/capability-execute.ts`, and the schema-freshness test fails if it ever appears in the published client contract.",
+  },
+  {
+    service: "execute-capability",
+    param: "requireReadOnly",
+    door: "routers/hub-protocol/rest/capabilities-execute.ts:/capabilities/execute",
+    reason:
+      "INTERNAL ONLY — same rule as the tRPC door; an agent's write already meets the gate. CHECKABLE: `SERVER_DERIVED_PARAMS` in `contracts/capability-execute.ts`.",
+  },
+  {
+    service: "execute-capability",
+    param: "requireReadOnly",
+    door: "routers/mcp/handlers/capability.ts:synap_run_capability",
+    reason:
+      "INTERNAL ONLY — same rule; the caller is a language model. CHECKABLE: `SERVER_DERIVED_PARAMS` in `contracts/capability-execute.ts`.",
+  },
   // ── `intentRequest`: what a POD APP asked, resolved by the Hub door only ──
   {
     service: "execute-capability",
@@ -952,6 +996,28 @@ const ACKNOWLEDGED_GAPS: Gap[] = [
     door: "routers/mcp/handlers/capability.ts:synap_run_capability",
     reason:
       "INTERNAL ONLY — same rule; a model must never claim an automation run's identity. CHECKABLE: `SERVER_DERIVED_PARAMS` in `contracts/capability-execute.ts`.",
+  },
+  // ── `asksFirstWrites`: the run is a step of an automation that asks first ──
+  {
+    service: "execute-capability",
+    param: "asksFirstWrites",
+    door: "routers/capabilities.ts:execute",
+    reason:
+      "INTERNAL ONLY. It says the run is a step of an automation stamped to ask first (`automationAsksFirst`), which makes the gate propose a write verb even for its owner AND makes the door file that proposal although the automation executor suppresses proposals. Only the executor, through the jobs IoC slot, reads the stamp from the automation row. A browser run is the person acting in person and is never forced to propose itself. CHECKABLE: it is one of `SERVER_DERIVED_PARAMS` in `contracts/capability-execute.ts`, and the schema-freshness test fails if it ever appears in the published client contract.",
+  },
+  {
+    service: "execute-capability",
+    param: "asksFirstWrites",
+    door: "routers/hub-protocol/rest/capabilities-execute.ts:/capabilities/execute",
+    reason:
+      "INTERNAL ONLY — the door an AGENT KEY reaches. An agent's write verb already proposes at the approval rows; the field belongs to an automation run, which a key is not. CHECKABLE: `SERVER_DERIVED_PARAMS` in `contracts/capability-execute.ts`.",
+  },
+  {
+    service: "execute-capability",
+    param: "asksFirstWrites",
+    door: "routers/mcp/handlers/capability.ts:synap_run_capability",
+    reason:
+      "INTERNAL ONLY — same rule; a model is never an automation run. CHECKABLE: `SERVER_DERIVED_PARAMS` in `contracts/capability-execute.ts`.",
   },
   // ── `viewContext`: a framed view's identity, stamped by a FRAME HOST ──────
   {

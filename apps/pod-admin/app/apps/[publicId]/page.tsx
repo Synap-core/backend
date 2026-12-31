@@ -16,7 +16,8 @@
  *
  * A POD APP (spec 17 PB4 — it connected at the pod's sign-in door) is named as
  * the consent names it (a Synap app by its name, any other app by its
- * domain), and its page holds the connection's two settings: what it may do
+ * domain), and its page holds the browsers signed in to it, each with Sign out
+ * (`apps.signIns`, one live key per browser), and the connection's two settings: what it may do
  * and where (design A's three lines over `apps.accessOffer`, saved through
  * `apps.updateAccess` with proof of presence and an Undo receipt; it may
  * narrow, widen within its ask, and hold projects), and
@@ -63,6 +64,7 @@ import {
   type PodAppInfo,
 } from "../_lib/pod-app-view";
 import { AppAccessSection } from "../_lib/app-access-section";
+import { AppSignInsSection } from "../_lib/app-sign-ins-section";
 import { hereNow, signInHref } from "../../../lib/sign-in-href";
 import { ResourceRowError } from "../../(admin)/components/resource-row";
 import { personError } from "../../_lib/person-error";
@@ -518,6 +520,11 @@ function PodAppSettings({
         // A Synap app by its name, any other app by its domain (as the consent).
         appName={pod.verified ? app.name : pod.domain}
         onChanged={onChanged}
+      />
+
+      <AppSignInsSection
+        publicId={app.public_id}
+        appName={pod.verified ? app.name : pod.domain}
       />
 
       <section className="mt-6" aria-labelledby="pod-writes">

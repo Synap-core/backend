@@ -31,6 +31,8 @@ const h = vi.hoisted(() => {
     },
     db: null as unknown,
     triggers: [] as Array<Record<string, unknown>>,
+    /** Open real transactions (a rollback is under test). */
+    realTransactions: false,
     async init(): Promise<unknown> {
       if (!state.db) {
         const { PGlite } = await import("@electric-sql/pglite");
@@ -39,9 +41,10 @@ const h = vi.hoisted(() => {
         const client = new PGlite();
         state.client = client as unknown as typeof state.client;
         const db = drizzle(client, { schema });
+        const open = db.transaction.bind(db);
         (db as unknown as { transaction: unknown }).transaction = async (
           fn: (tx: unknown) => Promise<unknown>
-        ) => fn(db);
+        ) => (state.realTransactions ? open(fn as never) : fn(db));
         state.db = db;
       }
       return state.db;
@@ -79,12 +82,12 @@ vi.mock("@synap/jobs", async (importOriginal) => ({
 }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
+  dispatchOwed: vi.fn(async () => 0),
   dispatchLifecycleTransition: vi.fn(async () => undefined),
   getBoss: () => ({ send: async () => null }),
 }));
 vi.mock("../../../lib/event-helpers.js", () => ({
-  logEvent: async () => undefined,
+  logRequested: async () => undefined,
 }));
 vi.mock("../../../utils/domain-event-bridge.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -207,8 +210,11 @@ const eventsOf = async (id: string) =>
       session_id: string | null;
       data: any;
     }>(
-      `select type, source, session_id, data from events where subject_id = $1`,
-      [id]
+      // Owed with the stamp (`event_outbox`); its delivery appends the log row.
+      `select type, payload->>'source' as source, payload->>'sessionId' as session_id,
+              payload->'data' as data
+       from event_outbox where type = $2 and subject_key = $1`,
+      [`proposal:${id}`, FAILURE_HANDLED_EVENT_TYPE]
     )
   ).rows;
 
@@ -308,6 +314,18 @@ describe("a failure the AI can fix is handed back to it", () => {
     }
   );
 
+  it("one that already removed records stays with the person: the AI is never told nothing was applied", async () => {
+    const { sessionId } = await session();
+    const id = await failed({ errorClass: "validation", sessionId });
+    await q(
+      `update proposals set data = data || '{"outcomes":{"r1":{"outcome":"applied","at":"2026-12-29"}}}'::jsonb where id = $1`,
+      [id]
+    );
+    expect((await handBackFailedApproval(id)).status).toBe("stamped");
+    expect((await rowOf(id)).data.failure.handling.owner).toBe("person");
+    expect(h.triggers).toHaveLength(0);
+  });
+
   it("the same failure handled again does nothing the second time", async () => {
     const { sessionId, channelId } = await session();
     const id = await failed({ errorClass: "validation", sessionId });
@@ -362,6 +380,24 @@ describe("a failure that stays with the person", () => {
     });
     expect(h.triggers).toHaveLength(0);
     expect(await needsYouClassOf(id)).toBeNull();
+  });
+
+  it("a stamp whose fact cannot be owed is not written: the row stays as it failed", async () => {
+    const id = await failed({ errorClass: "missing_field", sessionId: null });
+    h.realTransactions = true;
+    await q(
+      `alter table event_outbox add constraint refuse_fact check (type <> '${FAILURE_HANDLED_EVENT_TYPE}') not valid`
+    );
+    try {
+      expect(await handBackFailedApproval(id)).toMatchObject({
+        status: "failed",
+      });
+    } finally {
+      await q(`alter table event_outbox drop constraint refuse_fact`);
+      h.realTransactions = false;
+    }
+    expect((await rowOf(id)).data.failure).not.toHaveProperty("handling");
+    expect(await eventsOf(id)).toEqual([]);
   });
 
   it("a session no longer active: the person's, said as unreachable", async () => {

@@ -33,6 +33,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { createHash } from "node:crypto";
 import {
   GRANT_SUBJECT_CATALOG,
   assertPermissions,
@@ -59,6 +60,8 @@ interface KeyRow {
   id: string;
   userId: string;
   instanceId: string | null;
+  keyType?: string;
+  oauthFamilyId?: string;
   status: "valid" | "revoked" | "expired";
 }
 
@@ -143,6 +146,7 @@ vi.mock("@synap/database", async () => {
                 row.consumedAt = payload.consumedAt ?? new Date();
                 return Promise.resolve([
                   {
+                    codeHash: hash,
                     clientId: row.clientId,
                     userId: row.userId,
                     redirectUri: row.redirectUri,
@@ -158,6 +162,10 @@ vi.mock("@synap/database", async () => {
             }
           ),
         }),
+      }),
+      // The person's live connection of an app: nobody here holds one.
+      select: () => ({
+        from: () => ({ where: () => ({ limit: async () => [] }) }),
       }),
       query: {
         oauthClients: {
@@ -179,6 +187,8 @@ vi.mock("@synap/database", async () => {
     and: (...args: unknown[]) => ({ _and: args }),
     eq: (a: unknown, b: unknown) => ({ _eq: [a, b] }),
     isNull: (a: unknown) => ({ _isNull: a }),
+    inArray: (a: unknown, b: unknown) => ({ _inArray: [a, b] }),
+    or: (...args: unknown[]) => ({ _or: args }),
     gt: (a: unknown, b: unknown) => ({ _gt: [a, b] }),
     CONTROL_PLANE_ISSUER_SCOPES: schema.CONTROL_PLANE_ISSUER_SCOPES,
     TrustedIssuerService: class {
@@ -190,6 +200,13 @@ vi.mock("@synap/database", async () => {
     },
   };
 });
+
+// Whether the person holds access to the pod is read for real on PGlite in
+// services/pod-app.invariants.pglite.test.ts; everyone here does.
+vi.mock("@synap/database/person-devices", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap/database/person-devices")>()),
+  personHoldsPodAccess: async () => true,
+}));
 
 // The key service /revoke reads and revokes through. Backed by `store.keys`
 // so a revoke is OBSERVABLE (the key's status flips), not merely a spy call.
@@ -270,6 +287,10 @@ vi.mock("../../services/app-connect.js", () => ({
   }),
   nameAppAccess: async () => null,
   reconsentViewOf: async () => null,
+  // A remembered consent (28 Dec 2026): no connection is held here, so neither
+  // is reached; named so the imports resolve.
+  assertOwnerCredential: () => undefined,
+  recordRememberedConsent: async () => undefined,
 }));
 
 // The pod admin's pod-app policy (PB4). Read for real (pod_settings) in
@@ -309,6 +330,7 @@ const refresh = vi.hoisted(() => ({
   rotate: vi.fn(),
   find: vi.fn(),
   revokeFamily: vi.fn(),
+  revokeSignIn: vi.fn(),
   confirmGrace: vi.fn(),
 }));
 vi.mock("./refresh.js", async () => {
@@ -321,7 +343,7 @@ vi.mock("./refresh.js", async () => {
   }
   return {
     RefreshTokenReuseError,
-    startRefreshFamily: (c: unknown) => refresh.start(c),
+    startRefreshFamily: (c: unknown, opts: unknown) => refresh.start(c, opts),
     redeemRefreshToken: (raw: string, clientId: string) =>
       refresh.redeem(raw, clientId),
     rotateRefreshToken: (prev: unknown, id: string) => refresh.rotate(prev, id),
@@ -331,6 +353,8 @@ vi.mock("./refresh.js", async () => {
     findRefreshToken: (raw: string) => refresh.find(raw),
     revokeRefreshFamily: (t: unknown, reason: string) =>
       refresh.revokeFamily(t, reason),
+    revokeSignInOfKey: (key: unknown, reason: string) =>
+      refresh.revokeSignIn(key, reason),
   };
 });
 
@@ -2081,6 +2105,9 @@ describe("CIMD clients", () => {
       ownerUserId: HUMAN_ID,
       oauthClientId: APP_ID,
       instanceId: `oauth:${APP_ID}:${HUMAN_ID}`,
+      // One more signed-in browser (0592): its own family, new.
+      familyId: expect.stringMatching(/^[0-9a-f-]{36}$/),
+      isNew: true,
     });
     // An app gets what it was approved, never mcp.* (I2).
     expect(body.scope).toBe("entity.post.read");
@@ -2171,11 +2198,16 @@ describe("CIMD clients", () => {
     // Flipped on purpose in PB3 (was: no refresh_token): a pod app's code
     // starts a refresh family for its connection.
     expect(body.refresh_token).toBe("RT-1");
-    expect(refresh.start).toHaveBeenCalledWith({
-      clientId: APP_ID,
-      userId: HUMAN_ID,
-      appId: APP_ROW_ID,
-    });
+    // The family its access key was minted for (0592).
+    const [[minted]] = appConnect.mint.mock.calls;
+    expect(refresh.start).toHaveBeenCalledWith(
+      { clientId: APP_ID, userId: HUMAN_ID, appId: APP_ROW_ID },
+      {
+        familyId: minted.familyId,
+        // The code's row: a sign-out everywhere deletes it (refresh.ts).
+        codeHash: createHash("sha256").update(code).digest("hex"),
+      }
+    );
   });
 
   it("synap_app.manageUrl is null when POD_ADMIN_URL is unset or invalid; the app id stays", async () => {
@@ -2529,6 +2561,7 @@ describe("CIMD clients", () => {
       ownerUserId: HUMAN_ID,
       oauthClientId: APP_ID,
       instanceId: `oauth:${APP_ID}:${HUMAN_ID}`,
+      familyId: "family-1",
       plainKey: expect.stringMatching(/^derived-key:/),
     });
     const successorId = minted.plainKey.slice("derived-key:".length);
@@ -2631,6 +2664,7 @@ describe("CIMD clients", () => {
       ownerUserId: HUMAN_ID,
       oauthClientId: APP_ID,
       instanceId: `oauth:${APP_ID}:${HUMAN_ID}`,
+      familyId: "family-1",
     });
     expect(refresh.rotate).not.toHaveBeenCalled();
     expect(body.refresh_token).toBe("RT-2");
@@ -2748,6 +2782,43 @@ describe("CIMD clients", () => {
       expect(((await res.json()) as any).error).toBe("unauthorized_client");
     }
     expect(refresh.revokeFamily).not.toHaveBeenCalled();
+  });
+
+  it("/revoke with a pod app's ACCESS key ends its whole sign-in (0592), not only the key", async () => {
+    store.users.set(HUMAN_ID, { id: HUMAN_ID, userType: "human" });
+    store.keys.set("synap_hub_live_PERSONKEY", {
+      id: "person-key-1",
+      userId: HUMAN_ID,
+      instanceId: `oauth:${APP_ID}:${HUMAN_ID}`,
+      keyType: "app_person",
+      oauthFamilyId: "family-1",
+      status: "valid",
+    });
+    refresh.revokeSignIn.mockResolvedValue(true);
+    const res = await revokeToken({
+      token: "synap_hub_live_PERSONKEY",
+      client_id: APP_ID,
+    });
+    expect(res.status).toBe(200);
+    expect(refresh.revokeSignIn).toHaveBeenCalledWith(
+      expect.objectContaining({ oauthFamilyId: "family-1", userId: HUMAN_ID }),
+      expect.any(String)
+    );
+
+    // Its family is gone from the store: the key itself is still retired.
+    refresh.revokeSignIn.mockResolvedValue(false);
+    await revokeToken({ token: "synap_hub_live_PERSONKEY" });
+    expect(store.keys.get("synap_hub_live_PERSONKEY")!.status).toBe("revoked");
+
+    // Another client's: refused, nothing ended.
+    refresh.revokeSignIn.mockClear();
+    store.keys.get("synap_hub_live_PERSONKEY")!.status = "valid";
+    const wrong = await revokeToken({
+      token: "synap_hub_live_PERSONKEY",
+      client_id: "https://other.example.com/c.json",
+    });
+    expect(wrong.status).toBe(400);
+    expect(refresh.revokeSignIn).not.toHaveBeenCalled();
   });
 
   it("/revoke hinted refresh_token but holding an ACCESS key still retires the key (the hint only orders)", async () => {
@@ -3136,6 +3207,53 @@ describe("S6/A8 — synap_space_hint is forwarded to the consent screen as space
       )
     );
     expect(target.searchParams.has("space_hint")).toBe(false);
+  });
+});
+
+// ─── synap_sign_in=cloud — the app's one-tap Synap Cloud sign-in hint ────────
+
+describe("synap_sign_in is forwarded to the consent screen as a hint, for pod apps only", () => {
+  const consentTarget = async (res: Response) => {
+    expect(res.status).toBe(302);
+    return new URL(res.headers.get("location")!);
+  };
+
+  it("`cloud` is carried to the consent screen", async () => {
+    cacheApp();
+    const target = await consentTarget(
+      await authorizeApp({ synap_sign_in: "cloud" })
+    );
+    expect(target.searchParams.get("synap_sign_in")).toBe("cloud");
+  });
+
+  it("any other value is dropped, and no hint means none carried", async () => {
+    for (const other of ["Cloud", "password", "cloud ", "1", ""]) {
+      cacheApp();
+      const target = await consentTarget(
+        await authorizeApp({ synap_sign_in: other })
+      );
+      expect(target.searchParams.has("synap_sign_in")).toBe(false);
+    }
+    cacheApp();
+    const none = await consentTarget(await authorizeApp({}));
+    expect(none.searchParams.has("synap_sign_in")).toBe(false);
+  });
+
+  it("an MCP client's hint is dropped", async () => {
+    const { body: client } = await register();
+    const target = await consentTarget(
+      await oauthApp.request(
+        authorizeUrl({
+          response_type: "code",
+          client_id: client.client_id,
+          redirect_uri: CALLBACK,
+          code_challenge: CHALLENGE,
+          code_challenge_method: "S256",
+          synap_sign_in: "cloud",
+        })
+      )
+    );
+    expect(target.searchParams.has("synap_sign_in")).toBe(false);
   });
 });
 

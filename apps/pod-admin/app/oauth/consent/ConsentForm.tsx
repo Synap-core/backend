@@ -46,9 +46,7 @@ import {
   FIRST_PARTY_CLIENT_NAMES,
   buildObjectActionTitle,
   humanizeToken,
-  resolveOAuthScopeLabel,
 } from "@synap-core/types/vocabulary";
-import { SIGNED_IN_APPS_COPY } from "@synap-core/types/sign-in";
 import { formatRelative } from "../../../lib/format";
 import { trpc } from "../../../lib/trpc";
 import { useDecideOAuthAuthorization } from "../../_lib/presence/use-request-doors";
@@ -86,7 +84,8 @@ import {
   type ReconsentChange,
 } from "./consent-access";
 import { AccessLines } from "./AccessLines";
-import { consentT } from "./copy";
+import { consentT, scopeWords, setPodKindNames } from "./copy";
+import { actsAsNote, refusalWords, signInWords } from "./server-words";
 import { AskConsent, askCurrentOf, askHeading, askViewOf } from "./AskConsent";
 import {
   allowPayload,
@@ -155,7 +154,7 @@ function signInWithPodCredential(): void {
 
 /** Who to start again from when the request itself is not valid. */
 function requesterName(clientId: string): string {
-  return FIRST_PARTY_CLIENT_NAMES[clientId] ?? "the app that sent you here";
+  return FIRST_PARTY_CLIENT_NAMES[clientId] ?? consentT()("invalid.requester");
 }
 
 export type Step =
@@ -283,6 +282,7 @@ export function ConsentForm({
       ? (context.data?.clientName ?? app.domain)
       : app.domain
     : "";
+  setPodKindNames(app?.kindNames);
   const t = consentT();
   // The short ask: the contract's (v1.1: only when the connection names a
   // project) when the pod sends it, else today's pairs.
@@ -303,6 +303,8 @@ export function ConsentForm({
                   ? [...(contract?.places.write.suggestedSpaceIds ?? [])]
                   : [],
             projects: [],
+            // A short ask never reaches the pod place (an added write never joins it).
+            podPlace: false,
           },
         })
       : null;
@@ -375,7 +377,15 @@ export function ConsentForm({
               setStep({ kind: "denied" });
               return;
             }
-            setStep({ kind: "error", message: personError(err) });
+            setStep({
+              kind: "error",
+              message:
+                refusalWords(
+                  err,
+                  clientDomain(params.clientId),
+                  personError(err)
+                ) ?? personError(err),
+            });
           },
         }
       );
@@ -387,7 +397,9 @@ export function ConsentForm({
   // once, once, and the person lands back in the app. The server re-derives
   // the approval; `prompt=consent`, an app's ask for one more thing or a
   // changed document show the screen.
-  const podApproved = podApprovedInput !== null;
+  // Never inside a frame: a page that draws this one cannot ride its
+  // automatic Allow (`frame-ancestors` already keeps other origins out).
+  const podApproved = podApprovedInput !== null && !isFramed();
   const autoAllowed = useRef(false);
   const [autoAllowing, setAutoAllowing] = useState(false);
   useEffect(() => {
@@ -406,6 +418,7 @@ export function ConsentForm({
   // "Sign in with Synap": every sentence below comes from the server, derived
   // from the grant the person would receive — never written here.
   const appSignIn = context.data?.appSignIn ?? null;
+  const signInSaid = appSignIn ? signInWords(appSignIn) : null;
   // A Synap app (desktop, Relay) signing the person in on this device. Its
   // name comes from the server (the vocabulary door); a loopback redirect is
   // this computer, anything else the app's own link on a phone.
@@ -445,7 +458,7 @@ export function ConsentForm({
         <div className="flex flex-col gap-1">
           <p className="text-xs font-semibold uppercase tracking-[0.06em] text-foreground/65">
             {firstParty
-              ? "Sign-in request"
+              ? t("firstParty.eyebrow")
               : app && (askView || confirming)
                 ? t("eyebrow.access")
                 : t("eyebrow.connection")}
@@ -454,13 +467,17 @@ export function ConsentForm({
             <>
               <h1 className="font-heading text-xl font-medium leading-tight tracking-tight text-foreground">
                 {firstParty.reconfirm
-                  ? "Confirm it's you"
-                  : `Sign in to ${firstParty.name}`}
+                  ? t("firstParty.confirm")
+                  : t("firstParty.title", { name: firstParty.name })}
               </h1>
               <p className="text-sm leading-relaxed text-foreground/65">
-                {firstParty.onComputer ? "On this computer" : "On your phone"}
-                {podHost ? `, to ${podHost}` : ""}
-                {identity ? ` as ${identity}` : ""}.
+                {t(
+                  firstParty.onComputer
+                    ? "firstParty.computer"
+                    : "firstParty.phone"
+                )}
+                {podHost ? t("firstParty.to", { host: podHost }) : ""}
+                {identity ? t("firstParty.as", { identity }) : ""}.
               </p>
             </>
           ) : app ? (
@@ -491,13 +508,12 @@ export function ConsentForm({
                 {/* Registered by an unauthenticated DCR call — attacker-choosable
                       display text. React escapes it; it is NEVER rendered as markup.
                       An app sign-in's name is its owner's app name on this pod. */}
-                {appSignIn ? "Sign in to" : "Connect"}{" "}
-                {context.data?.clientName ?? "an application"}
+                {t(appSignIn ? "generic.signIn" : "generic.connect", {
+                  name: context.data?.clientName ?? t("generic.anApp"),
+                })}
               </h1>
               <p className="text-sm leading-relaxed text-foreground/65">
-                {appSignIn
-                  ? appSignIn.headline
-                  : "It is asking to connect to your Synap pod."}
+                {signInSaid ? signInSaid.headline : t("generic.asks")}
               </p>
             </>
           )}
@@ -513,7 +529,10 @@ export function ConsentForm({
             onContinue={signInWithPodCredential}
           />
         ) : autoAllowing && step.kind !== "error" ? (
-          <PodApprovedNotice name={appName || params.clientId} />
+          <PodApprovedNotice
+            name={appName || params.clientId}
+            remembered={context.data?.podConsent?.source === "remembered"}
+          />
         ) : (
           <>
             {podApprovalLapsed && step.kind !== "denied" ? (
@@ -538,8 +557,12 @@ export function ConsentForm({
                 />
               ) : (
                 <Problem
-                  title="This authorization request isn't valid"
-                  message={readableError(context.error.message)}
+                  title={t("invalid.title")}
+                  message={refusalWords(
+                    context.error,
+                    clientDomain(params.clientId),
+                    readableError(context.error.message)
+                  )}
                   hint={invalidRequestHint(params.clientId)}
                 />
               ))}
@@ -615,19 +638,24 @@ export function ConsentForm({
               step.kind !== "error" && (
                 <>
                   <div className="flex flex-col gap-2.5 rounded-lg bg-foreground/[0.03] px-4 py-3 ring-1 ring-inset ring-foreground/10">
-                    <Row label="Application" value={context.data.clientName} />
+                    <Row
+                      label={t("row.application")}
+                      value={context.data.clientName}
+                    />
                     {/* Any client can register itself a minute before asking — a
                     fresh registration for a familiar name is worth a pause. */}
                     <Row
-                      label="Registered"
-                      value={formatRelative(context.data.registeredAt)}
+                      label={t("row.registered")}
+                      value={formatRelative(context.data.registeredAt, {
+                        style: "long",
+                      })}
                     />
                     {/* An app sign-in names WHO registered the app on this pod —
                     the person decides whether to trust it as that member. */}
                     {appSignIn ? (
                       <Row
-                        label="Registered by"
-                        value={appSignIn.registeredBy}
+                        label={t("row.registeredBy")}
+                        value={signInSaid?.registeredBy ?? ""}
                       />
                     ) : null}
                     {/* The host the authorization code is actually delivered to —
@@ -641,7 +669,7 @@ export function ConsentForm({
                     anchor. */}
                     <div className="flex flex-col gap-1 pt-0.5">
                       <span className="text-sm text-foreground/65">
-                        Sends you back to
+                        {t("facts.sendsBack")}
                       </span>
                       <HostName
                         host={context.data.redirectHost}
@@ -651,11 +679,11 @@ export function ConsentForm({
                     {appSignIn ? (
                       <div className="flex flex-col gap-2 pt-1.5">
                         <p className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-[0.04em] text-foreground/65">
-                          <ShieldCheck className="h-3 w-3" aria-hidden /> It
-                          will act as you
+                          <ShieldCheck className="h-3 w-3" aria-hidden />{" "}
+                          {t("row.actsAsYou")}
                         </p>
                         <ul className="flex flex-col gap-2">
-                          {appSignIn.spaces.map((space) => (
+                          {signInSaid?.spaces.map((space) => (
                             <li
                               key={space.workspaceId}
                               className="flex items-start gap-2"
@@ -675,17 +703,17 @@ export function ConsentForm({
                           ))}
                         </ul>
                         <p className="text-xs leading-relaxed text-foreground/75">
-                          {appSignIn.cannot}
+                          {signInSaid?.cannot}
                         </p>
                         <p className="text-xs leading-relaxed text-foreground/65">
-                          {appSignIn.note}
+                          {signInSaid?.note}
                         </p>
                       </div>
                     ) : (
                       <div className="pt-1.5">
                         <p className="mb-2 flex items-center gap-1.5 text-xs font-medium uppercase tracking-[0.04em] text-foreground/65">
-                          <ShieldCheck className="h-3 w-3" aria-hidden /> It
-                          will be able to
+                          <ShieldCheck className="h-3 w-3" aria-hidden />{" "}
+                          {t("row.willBeAbleTo")}
                         </p>
                         <ul className="flex flex-col gap-2">
                           {context.data.scopes.map((s) => (
@@ -696,7 +724,7 @@ export function ConsentForm({
                                 strokeWidth={2.4}
                               />
                               <span className="text-xs leading-relaxed text-foreground/75">
-                                {resolveOAuthScopeLabel(s)}
+                                {scopeWords(s)}
                               </span>
                             </li>
                           ))}
@@ -715,7 +743,7 @@ export function ConsentForm({
                       isLoading={busy && step.approve}
                       onPress={() => act(true)}
                     >
-                      Allow
+                      {t("act.allow")}
                     </Button>
                     <Button
                       variant="flat"
@@ -726,17 +754,17 @@ export function ConsentForm({
                       isLoading={busy && !step.approve}
                       onPress={() => act(false)}
                     >
-                      Decline
+                      {t("act.decline")}
                     </Button>
                   </div>
 
                   <p className="text-center text-xs leading-relaxed text-foreground/65">
-                    You can revoke this connection at any time from{" "}
+                    {t("revoke.generic")}{" "}
                     <a
                       href="/my-connections"
                       className="text-foreground/65 underline underline-offset-2"
                     >
-                      Connected
+                      {t("revoke.link")}
                     </a>
                     .
                   </p>
@@ -753,12 +781,12 @@ export function ConsentForm({
                 </span>
                 <div className="flex flex-col gap-1">
                   <p className="text-sm font-medium text-foreground">
-                    Declined
+                    {t("denied.title")}
                   </p>
                   <p className="max-w-[18rem] text-xs text-foreground/65">
                     {askView || (app && app.approved.length > 0)
-                      ? "Nothing was added; what it already has stays. You can close this tab."
-                      : "Nothing was connected. You can close this tab."}
+                      ? t("denied.kept")
+                      : t("denied.none")}
                   </p>
                 </div>
               </div>
@@ -766,10 +794,7 @@ export function ConsentForm({
 
             {step.kind === "error" && showsErrorScreen(step, app) && (
               <div className="flex flex-col gap-4">
-                <Problem
-                  title="Couldn't complete the authorization"
-                  message={step.message}
-                />
+                <Problem title={t("failed.title")} message={step.message} />
                 <Button
                   color="primary"
                   radius="md"
@@ -777,7 +802,7 @@ export function ConsentForm({
                   className="font-medium"
                   onPress={() => setStep({ kind: "idle" })}
                 >
-                  Try again
+                  {t("act.tryAgain")}
                 </Button>
               </div>
             )}
@@ -798,6 +823,7 @@ function isLoopbackHost(host: string): boolean {
  * (`prompt=login` / `max_age`): nothing on this screen can be decided yet.
  */
 export function ReconfirmingNotice() {
+  const t = consentT();
   return (
     <div
       role="status"
@@ -806,21 +832,38 @@ export function ReconfirmingNotice() {
       <Spinner size="sm" />
       <div className="flex flex-col gap-0.5">
         <span className="text-sm font-medium text-foreground">
-          Confirming it&apos;s you…
+          {t("reconfirm.title")}
         </span>
         <span className="text-xs text-foreground/65">
-          Taking you to sign in again. You come back here after.
+          {t("reconfirm.body")}
         </span>
       </div>
     </div>
   );
 }
 
+/** Is this page drawn inside another page? (Unknown counts as framed.) */
+function isFramed(): boolean {
+  try {
+    return typeof window !== "undefined" && window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
 /**
- * An app a pod admin approved for the whole pod: the page allows it at once
- * and sends the person back to the app; nothing is asked of them.
+ * An app a pod admin approved for the whole pod, or one this person already
+ * allowed: the page allows it at once and sends the person back to the app;
+ * nothing is asked of them.
  */
-export function PodApprovedNotice({ name }: { name: string }) {
+export function PodApprovedNotice({
+  name,
+  remembered = false,
+}: {
+  name: string;
+  /** The person already accepted this app: signing in is enough. */
+  remembered?: boolean;
+}) {
   const t = consentT();
   return (
     <div
@@ -833,7 +876,7 @@ export function PodApprovedNotice({ name }: { name: string }) {
           {t("podApproved.connecting", { name })}
         </span>
         <span className="text-xs text-foreground/65">
-          {t("podApproved.why")}
+          {t(remembered ? "podApproved.remembered" : "podApproved.why")}
         </span>
       </div>
     </div>
@@ -867,6 +910,7 @@ export function PodCredentialNotice({
   name: string;
   onContinue: () => void;
 }) {
+  const t = consentT();
   return (
     <div className="flex flex-col gap-3">
       <div
@@ -874,19 +918,17 @@ export function PodCredentialNotice({
         className="flex flex-col gap-1 rounded-lg bg-foreground/[0.03] px-4 py-3 ring-1 ring-inset ring-foreground/10"
       >
         <span className="text-sm font-medium text-foreground">
-          Confirm with your password or passkey
+          {t("podCred.title")}
         </span>
         <span className="text-xs leading-relaxed text-foreground/65">
-          {name} asks you to confirm it&apos;s you. Synap Cloud can&apos;t
-          confirm that here, because it can sign you in without asking.
+          {t("podCred.why", { name })}
         </span>
         <span className="text-xs leading-relaxed text-foreground/65">
-          Only sign in with Synap Cloud? Make the change from this console, in
-          your browser.
+          {t("podCred.cloudOnly")}
         </span>
       </div>
       <Button color="primary" className="self-start" onPress={onContinue}>
-        Use your password or passkey
+        {t("podCred.button")}
       </Button>
     </div>
   );
@@ -918,30 +960,37 @@ export function FirstPartyConsent({
   onDecide: (approve: boolean) => void;
 }) {
   const Glyph = onComputer ? Monitor : Smartphone;
+  const t = consentT();
   return (
     <>
       <div className="flex flex-col gap-2.5 rounded-lg bg-foreground/[0.03] px-4 py-3 ring-1 ring-inset ring-foreground/10">
         <p className="flex items-center gap-1.5 text-sm font-medium text-foreground/85">
           <Glyph className="h-3.5 w-3.5" aria-hidden />
-          {reconfirm
-            ? `${name} is already signed in.`
-            : `${name} will act as you.`}
+          {t(reconfirm ? "firstParty.signedIn" : "firstParty.willAct", {
+            name,
+          })}
         </p>
         <p className="text-xs leading-relaxed text-foreground/75">
-          {reconfirm
-            ? `It asks before it changes a key, a connection or a secret. Only continue if you just asked ${name} to do that.`
-            : `It can do what you can do in Synap. Only continue if you just opened ${name} and asked it to sign in.`}
+          {t(reconfirm ? "firstParty.noteConfirm" : "firstParty.noteSignIn", {
+            name,
+          })}
         </p>
         {domain ? (
           <div className="flex flex-col gap-1 pt-0.5">
-            <span className="text-sm text-foreground/65">Published by</span>
+            <span className="text-sm text-foreground/65">
+              {t("firstParty.publishedBy")}
+            </span>
             <HostName host={domain} className="text-sm text-foreground/90" />
           </div>
         ) : null}
         <div className="flex flex-col gap-1 pt-0.5">
-          <span className="text-sm text-foreground/65">Sends you back to</span>
+          <span className="text-sm text-foreground/65">
+            {t("facts.sendsBack")}
+          </span>
           {onComputer ? (
-            <span className="text-sm text-foreground/90">This computer</span>
+            <span className="text-sm text-foreground/90">
+              {t("firstParty.thisComputer")}
+            </span>
           ) : (
             <HostName
               host={redirectHost}
@@ -961,7 +1010,7 @@ export function FirstPartyConsent({
           isLoading={busy && step.kind === "working" && step.approve}
           onPress={() => onDecide(true)}
         >
-          {reconfirm ? "Confirm" : "Sign in"}
+          {reconfirm ? t("act.confirm") : t("firstParty.signIn")}
         </Button>
         <Button
           variant="flat"
@@ -972,13 +1021,13 @@ export function FirstPartyConsent({
           isLoading={busy && step.kind === "working" && !step.approve}
           onPress={() => onDecide(false)}
         >
-          Cancel
+          {t("sheet.cancel")}
         </Button>
       </div>
       <p className="text-center text-xs leading-relaxed text-foreground/65">
-        You can sign it out any time from{" "}
+        {t("firstParty.signOutBefore")}{" "}
         <Link href="/my-connections" className="underline underline-offset-2">
-          {SIGNED_IN_APPS_COPY.title}
+          {t("firstParty.signOutLink")}
         </Link>
         .
       </p>
@@ -1204,7 +1253,7 @@ export function AppConsent({
       <div className="flex flex-col gap-1">
         {/* Who its token acts as, in the server's words (`actsAs`). */}
         <p className="text-xs leading-relaxed text-foreground/65">
-          {app.actsAs.note}
+          {actsAsNote(app.actsAs, appName)}
         </p>
         <div className="flex flex-wrap items-baseline gap-x-1.5 text-xs text-foreground/65">
           <span>{t("facts.sendsBack")}</span>
@@ -1214,7 +1263,8 @@ export function AppConsent({
           />
           <span aria-hidden>·</span>
           <span>
-            {t("facts.firstSeen")} {formatRelative(registeredAt)}
+            {t("facts.firstSeen")}{" "}
+            {formatRelative(registeredAt, { style: "long" })}
           </span>
         </div>
       </div>
@@ -1670,9 +1720,7 @@ export function OfferUnread({
       <ResourceRowError
         message={t("readFailed.title")}
         hint={
-          <p className="text-[12px] text-foreground/65">
-            {t("readFailed.hint")}
-          </p>
+          <p className="type-meta text-foreground/65">{t("readFailed.hint")}</p>
         }
         retrying={retrying}
         onRetry={onRetry}

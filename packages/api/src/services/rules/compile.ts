@@ -36,7 +36,7 @@
  * and both are now REPAIRED in `packages/types/src/automations/sentence.ts`:
  *
  *   • CRON KEY (fixed). `toBackendTrigger` wrote only `triggerConfig.cron`
- *     while the runtime (`jobs/.../automation-cron-scheduler.ts`) and the insert
+ *     while the runtime (`jobs/.../automation-schedule-waits.ts`) and the insert
  *     door's `nextRunAt` both read `.expression`, so a scheduled rule could
  *     never fire. It now writes `expression` as authoritative and keeps `cron`
  *     for backward compatibility. The check below therefore PASSES for cron
@@ -98,7 +98,7 @@ export type RuleCompileResult =
   | { ok: false; failure: RuleCompileFailure };
 
 /**
- * The cron key the RUNTIME reads — `automation-cron-scheduler.ts` and the
+ * The cron key the RUNTIME reads — `automation-schedule-waits.ts` and the
  * insert door's `nextRunAt` computation both read `triggerConfig.expression`.
  * A cron trigger without it is unschedulable. Pinned against the scheduler's
  * own source by `rule-compiler-emits-executor-true-nodes.test.ts`.

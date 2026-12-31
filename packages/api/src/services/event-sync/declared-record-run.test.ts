@@ -22,7 +22,6 @@ const h = vi.hoisted(() => ({
   decision: vi.fn(),
   upsert: vi.fn(),
   relCreate: vi.fn(),
-  emit: vi.fn(),
   /** Every fact owed (`oweEvent`): progress signals and each sync write's. */
   owe: vi.fn(),
   /** What happened, in order: a write's transaction, its owe, the log, the dispatch. */
@@ -55,7 +54,8 @@ const h = vi.hoisted(() => ({
   owned: new Set<string>(),
   findApproved: vi.fn(),
   lookup: vi.fn(),
-  record: vi.fn(),
+  /** The log row of each owed write (`auditLog`). */
+  log: vi.fn(),
   dbUpdate: vi.fn(),
   findRejected: vi.fn(),
   relationExists: vi.fn(),
@@ -114,11 +114,10 @@ vi.mock("../../utils/pending-capture-dedup.js", async (importOriginal) => {
   return { ...actual, findRejectedConnectionSyncImport: h.findRejected };
 });
 
-vi.mock("../../utils/domain-mutation.js", async (importOriginal) => {
-  const actual =
-    await importOriginal<typeof import("../../utils/domain-mutation.js")>();
-  return { ...actual, recordDomainMutation: h.record };
-});
+vi.mock("../../utils/audit-log.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  auditLog: h.log,
+}));
 
 vi.mock("./sync-state-store.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./sync-state-store.js")>();
@@ -185,7 +184,12 @@ vi.mock("../connector-import-bridge.js", () => ({
   submitSyncGraphToImport: h.submit,
 }));
 
-vi.mock("../../utils/entity-link-idempotency.js", () => ({
+vi.mock("../../utils/entity-link-idempotency.js", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("../../utils/entity-link-idempotency.js")
+  >()),
+  // No record was removed here (declared-record-real-path has those).
+  removedExternalIds: async () => new Set<string>(),
   makeExternalLinkIdempotency: () => ({
     namespace: "connection-sync",
     provider: "google",
@@ -212,7 +216,6 @@ vi.mock("@synap/events", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@synap/events")>();
   return {
     ...actual,
-    emitSideEffects: h.emit,
     getBoss: () => ({ send: h.send }),
     // The progress SIGNAL is owed through the outbox (W-b); recorded here,
     // its delivery is the outbox's (owed-events.test.ts).
@@ -324,6 +327,7 @@ vi.mock("@synap/database", async (importOriginal) => {
 
 import { entityExternalLinks } from "@synap/database";
 import {
+  enqueueConnectionSync,
   getConnectionSyncStatus,
   runConnectionSync,
 } from "./connection-sync.js";
@@ -430,8 +434,8 @@ beforeEach(() => {
   h.relTx = [];
   h.dispatched = [];
   h.failOwe = null;
-  h.record.mockImplementation(async (o: { owed?: { id: string } }) => {
-    h.steps.push(`record:${o.owed?.id ?? "unowed"}`);
+  h.log.mockImplementation(async (o: { id?: string }) => {
+    h.steps.push(`record:${o.id ?? "unowed"}`);
     return null;
   });
   h.sync = { enabled: true, kinds: {} };
@@ -498,6 +502,7 @@ beforeEach(() => {
   recordKindLookup.properties = lookup;
   recordKindLookup.canWrite = canWrite;
   recordKindLookup.writableSpaces = writableSpaces;
+  recordKindLookup.homeSpaces = vi.fn(async () => []);
 });
 
 describe("first run: proposed for review, as every source is", () => {
@@ -921,5 +926,76 @@ describe("a provider with neither code nor a declaration runs nothing", () => {
     h.sync = { enabled: true, kinds: {} };
     const res = await runConnectionSync({ provider: PROVIDER });
     expect(res).toEqual({ skipped: true, reason: "no_sync_kinds_registered" });
+  });
+});
+
+describe("a live kind is never copied", () => {
+  const LIVE = { ...MAPPING, mode: "live" };
+  const OTHER_KEY = "record.album";
+  const OTHER = {
+    ...MAPPING,
+    read: { ...MAPPING.read, verb: "acme_list_albums" },
+    record: { ...MAPPING.record, kind: "album" },
+  };
+
+  it.each(["cron", "manual", "connect"] as const)(
+    "a %s run reads nothing, takes no lease and files nothing for it, while a kept kind of the same source runs",
+    async (reason) => {
+      h.sync = {
+        enabled: true,
+        kinds: { [KEY]: { mapping: LIVE }, [OTHER_KEY]: { mapping: OTHER } },
+      };
+      const res = await runConnectionSync({ provider: PROVIDER, reason });
+      expect(res.connections?.[0]?.kinds[KEY]).toEqual({
+        skipped: true,
+        reason: "live",
+      });
+      // No state of its own was ever written (no lease, no phase).
+      expect(h.state[KEY]).toBeUndefined();
+      // Only the kept kind's verb was called.
+      const verbs = h.executeCapability.mock.calls.map(
+        (c) => (c[0] as { verbId: string }).verbId
+      );
+      expect(verbs.length).toBeGreaterThan(0);
+      expect(new Set(verbs)).toEqual(new Set(["acme_list_albums"]));
+      expect(h.state[OTHER_KEY]).toBeDefined();
+    }
+  );
+
+  it("an enqueue does not mark it as fetching", async () => {
+    h.sync = { enabled: true, kinds: { [KEY]: { mapping: LIVE } } };
+    await enqueueConnectionSync({
+      provider: PROVIDER,
+      connectionId: "conn-1",
+      reason: "manual",
+    });
+    expect(h.state[KEY]).toBeUndefined();
+  });
+
+  it("the status says it is live", async () => {
+    h.toolRows = [
+      {
+        id: "tool-1",
+        name: PROVIDER,
+        workspaceId: null,
+        metadata: {
+          sync: { enabled: true, kinds: { [KEY]: { mapping: LIVE } } },
+        },
+      },
+    ];
+    const rows = await getConnectionSyncStatus({ provider: PROVIDER });
+    expect(rows.find((r) => r.kind === KEY)).toMatchObject({ mode: "live" });
+  });
+
+  it("an older reader of the declaration refuses `mode` (strict), so it copies nothing", async () => {
+    const { syncKindMappingSchema } = await import("./sync-mapping.js");
+    const { mode: _m, ...withoutMode } = LIVE;
+    expect(syncKindMappingSchema.safeParse(LIVE).success).toBe(true);
+    expect(syncKindMappingSchema.parse(withoutMode)).toMatchObject({
+      mode: "keep",
+    });
+    expect(
+      syncKindMappingSchema.safeParse({ ...LIVE, mode: "elsewhere" }).success
+    ).toBe(false);
   });
 });

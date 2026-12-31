@@ -54,7 +54,9 @@ export function sameAccess(a: AccessInput, b: AccessInput): boolean {
       x.read.spaces.length > 0 ||
       projects === "all" ||
       projects.length > 0;
-    const writePlace = x.write.spaces.length + x.write.projects.length > 0;
+    const podPlace = [...(x.write.podPlace ?? [])].sort();
+    const writePlace =
+      x.write.spaces.length + x.write.projects.length + podPlace.length > 0;
     const sorted = (l: string[] | "all") =>
       l === "all" ? "all" : [...l].sort();
     return JSON.stringify({
@@ -75,6 +77,7 @@ export function sameAccess(a: AccessInput, b: AccessInput): boolean {
       write: {
         spaces: sorted(x.write.spaces),
         projects: sorted(x.write.projects),
+        podPlace,
       },
     });
   };

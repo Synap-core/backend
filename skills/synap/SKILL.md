@@ -39,13 +39,13 @@ Your job is to turn unstructured input into a **connected** knowledge graph. Iso
 
 ## Reflexes — what holds on every door
 
-> Canonical source — the MCP `instructions` field is derived from this file and composed with live grounding under ONE 2 KB budget (pinned by `instructions-budget.test.ts`). Four lines (R5 P3, founder 17 Dec 2026): what this pod is for, recall, `proposed`, and where the next move is. The first sentence is replaced per pod by its purpose line (`podScopeText`, `@synap-core/types/pod-purpose`). The session loop is taught in `start_session`'s reply (`session-work-loop.ts`). Depth belongs in a skill or a reply, never here.
+> Canonical source — the MCP `instructions` field is derived from this file and composed with live grounding under ONE 4 KB budget (pinned by `instructions-budget.test.ts`). Four lines (R5 P3, founder 17 Dec 2026): what this pod is for, recall, `proposed`, and where the next move is. The first sentence is replaced per pod by its purpose line (`podScopeText`, `@synap-core/types/pod-purpose`). The session loop is taught in `start_session`'s reply (`session-work-loop.ts`). Depth belongs in a skill or a reply, never here.
 
 The user's Synap pod: source of truth. Tool names below are stems; your door may prefix them (`synap_ask`).
 
 1. **Recall first.** `get_*` a known id, else `ask`, before you create.
 2. **`proposed` is success**: it waits for the person, else it is done; never retry; hand over `reviewSetUrl`.
-3. **First ask yourself: which thing is this about, what state is it in, what is the next state?** Reuse. One small thing: start it. A project, a goal or several works: show the plan, wait for one yes, file it (`from-intent`). Multi-step work: `start_session`; for a goal (TRACK): `list_tracks`, else `start_track`, then `start_session` + `trackId`. Its reply (`workLoop`) and any refusal name your next move.
+3. **First ask yourself: which thing is this about, what state is it in, what is the next state?** A wish: `match_playbooks`. Work asked for: start what fits. A question or mention: name it, wait. A goal (TRACK), project, or what runs by itself: one yes first (`from-intent`); `list_tracks`, else `start_track`. Work: `start_session` + `trackId`. Its reply (`workLoop`) names your next move.
 
 **One space per main thing**; projects use it (`file_into_project`, `project_use_workspace`).
 
@@ -80,8 +80,7 @@ The person says one sentence: look at what exists, then start it or show ONE pla
 | Word                | Internal                                  | Answers                                    | Test · e.g. · not                                                                                                                                                                                          |
 | ------------------- | ----------------------------------------- | ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Space**           | workspace                                 | which main thing lives here?               | home of ONE main thing, its states and the records that serve it; never ends · a library (Brand) keeps what the others use · not a project, a client, a company function or an app                         |
-| **Project**         | project                                   | where does all the work on this live?      | see above · can use several spaces · a product, a book, a campaign · not a goal, a task, a method, or the owner's company                                                                                  |
-| **Pillar**          | project-to-space link (`uses`) + purpose  | which space carries this project, and why? | a space the project uses, with a purpose; its health is derived from the goals that advance it · not a kind, not the Content OS `pillar` kind or Brand "content pillars" (editorial themes)                |
+| **Project**         | project                                   | where does all the work on this live?      | see above · can use several spaces · a product, a book, a campaign · not a goal, a task, a method, a space over again, or the owner's company                                                              |
 | **Goal**            | project_tracks                            | what must be true, and what proves it?     | one sentence + 2 to 5 checks, in ONE project, never shared; the person closes it · "Ten clients have signed" · a standard to keep is one too · tools say "track"                                           |
 | **Step**            | stage                                     | where does this work stand?                | = the subject's status: move the thing, the step follows · legacy: steps of a goal started from a playbook with stages                                                                                     |
 | **Job**             | session (focus_session)                   | what happened this time?                   | see above · its one-line `goal` is its aim                                                                                                                                                                 |
@@ -105,7 +104,7 @@ The person says one sentence: look at what exists, then start it or show ONE pla
 | **Role**            | role profile + facet                      | which hat does it wear?                    | one role per name, pod-wide; spaces add properties by overlay; its entities show in all · client · never a twin                                                                                            |
 | **Thing**           | entity                                    | what is being worked on?                   | one kind, maybe roles · a post, a lead · never a twin for a hat                                                                                                                                            |
 | **Status**          | lifecycle                                 | where does it stand?                       | ONE list per kind or role, declared on its profile; category open·active·paused·done·lost · moved only through the door (`expectedStatus`)                                                                 |
-| **Health**          | derived read                              | is this pillar or project moving?          | worst-of its goals, with counts (moving · needs attention · not validated yet · stalled · no active goal); never typed in, never an average                                                                |
+| **Health**          | derived read                              | is this space or project moving?          | worst-of its goals, with counts (moving · needs attention · not validated yet · stalled · no active goal); never typed in, never an average                                                                |
 | **Pipeline**        | pipeline view                             | what is in each status?                    | computed from a lifecycle, never created · not an object                                                                                                                                                   |
 | **Flow**            | `flow.of`                                 | how does this kind of work run?            | one read of a kind or role: its statuses in order, the stage that owns each, the things in each with who works them and their next step · `synap_get_flow` · not a second status list, not an object       |
 | **Blocker**         | slot with `blocks`                        | what holds this thing up?                  | a slot on a session that names the thing it holds and the status it cannot reach yet; the thing stays in its status, marked, with whose move it is · never a status of its own                             |
@@ -142,7 +141,6 @@ A process is the life of a **thing**, not a script. A lead, a post or a feature 
 | Noun                | What it is                                                                                                                                          | Not                                          |
 | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
 | **Project**         | the home of all the work on a big thing                                                                                                             | a method, a domain                           |
-| **Pillar**          | a space the project uses (the project-to-space link) with a purpose; its health is read from the goals that advance it                              | an entity kind; the Content OS `pillar` kind |
 | **Goal** (optional) | the state that must be reached and what proves it, in one project (a _track_ in tools); the workers it turns on; its judge closes it with a verdict | a list of stages                             |
 | **Thing**           | any entity: one kind, maybe roles, one status per kind or role                                                                                      | a second entity for a hat                    |
 | **Session**         | the unit of work that closes: goal, criteria, room; one thing or a batch                                                                            | a "run" because it follows a method          |
@@ -222,7 +220,7 @@ An agent is one connected AI program (its `agent_type` = which program). Its **a
 
 A goal is a _track_ in every tool and field name (`start_track`, `trackId`) — say "goal" to the person; a session's one-line `goal` is its **Aim**. A goal holds an owner, a direction, instructions, the workers it turns on, and what done means (criteria, or a number measured as transitions into `done`). It has no stages. A goal can stay open as long as it matters, or finish: a person closes it with a verdict once its criteria are met (`set_track_status` `completed` + `verdict`; dropped = `archived`, with a `verdict` saying why; every move sends `expectedStatus`, the status you read). Your close is a proposal; a closed goal comes back only as a new version. Pause it while nobody should work on it. Work in it = `start_session` + `trackId`. A thing may count for two goals. Solo users may never need one: workers can run space-wide. Goals have no stages: `start_stage_session` and `add_track_stage` only serve legacy goals started from a playbook with stages, never start a new one that way; never `advance_track` without the user.
 
-**Where a goal goes:** a project has ONE main goal (`update_project` `mainGoalId`, a live goal of that project; the person's call). Every other goal names the goal it serves (`parentGoalId` on `start_track` / `update_track`, a goal of the SAME project; the first parent is its main one) and the pillar(s) it advances (`pillars: [{workspaceId, primary?}]`: spaces the project already uses; one primary: the one you mark, else the first; on `update_track` the list is the goal's WHOLE set and replaces the old one). A goal counts fully toward its main pillar only; in the others it is listed. A pillar's health is DERIVED from its goals (worst-of, with counts); never type one in.
+**Where a goal goes:** a project has ONE main goal (`update_project` `mainGoalId`, a live goal of that project; the person's call). Every other goal names the goal it serves (`parentGoalId` on `start_track` / `update_track`, a goal of the SAME project; the first parent is its main one) and the space(s) it advances (`pillars: [{workspaceId, primary?}]`: spaces the project already uses; one primary: the one you mark, else the first; on `update_track` the list is the goal's WHOLE set and replaces the old one). A goal counts fully toward its main space only; in the others it is listed. For a project, each space's health is DERIVED from its goals (worst-of, with counts); never type one in.
 
 **Keep the pod current (every agent, every session)** — three rules, so the next agent picks your step up from the pod alone:
 
@@ -379,6 +377,8 @@ Load: `system/synap/from-intent`.
 
 The four layers (data, displays, engine, sources), their order and the display offer every new object gets: `system/synap/layers`. Read it first.
 
+**Something to do or to reach? Look for the ready one first:** `synap_match_playbooks` with the person's words lists the goal templates and playbooks this pod already has. Take the one that fits by the rule of §2: work they asked for starts, a goal or a project waits for one yes. Write your own only when none fits, and say so.
+
 Before the first write, name the layer in one word, then take its door. Most requests are not a new area at all, and the wrong layer is how a view gets faked as a note or a capability as a view. On a key that lists the starter tools only, `synap_load_skill` the group in brackets first.
 
 | Layer          | The user wants…                                                                                                  | Door                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
@@ -506,7 +506,7 @@ A **goal** is a _track_ in every tool and field name (`synap_start_track`, `trac
 
 **A goal steers; its sessions verify.** Start each session with the `goalCriterionKeys` it works on: without the goal's key a pass does nothing for the goal (a planned session cannot name them: add them with `update_session` once it exists). A session that passes a criterion CLAIMS it; the judge accepts or sends it back — never accept your own claim. Report a lasting goal's number with `synap_update_track` `kpi: { current }`: a STATED value, stamped with when and by whom — never invent a measurement. Reaching the target nudges the person to re-aim it or close the goal; never change the target or close the goal yourself. A goal grants no access: its agent works where its person is a member. Pause, resume, close (`completed` + a `verdict`) or drop (`archived`, with a `verdict` saying why) it with `synap_set_track_status`, sending `expectedStatus` = the status you read (`conflict` = someone moved it: re-read, decide again); your close is a proposal the person approves. Goal writes are governed: `proposed` is success. Installing a pack onto a project does **not** start goals — start each one.
 
-**Goal templates.** A playbook with `scope: "project"` and no stages is a goal template: `synap_start_track` with its `playbookId` and `params` copies its end state and its 2 to 5 checks onto the goal. The goal keeps no method, so work in it is an ordinary session with `trackId`. Offer one when it fits; a goal needs none.
+**Goal templates.** A playbook with `scope: "project"` and no stages is a goal template: `synap_start_track` with its `playbookId` and `params` copies its end state and its 2 to 5 checks onto the goal. The goal keeps no method, so work in it is an ordinary session with `trackId`. `synap_match_playbooks` finds it: when it fits, show it and start it after one yes (§2), before you write a goal by hand. No project yet? Pass `newProject` instead of `projectId`: the project and its goal are one review. More of a goal that was reached ("now five more") is a new goal from the same template with a new number (`synap_list_tracks` says which: `startAgain`).
 
 **Legacy only: goals with steps.** A goal started from a project-scoped playbook that HAS stages has re-enterable stages. Work a stage with `synap_start_stage_session` (`trackId`, optional `stageKey`); never `synap_advance_track` without the user — advancing returns an `offer` (show it, start it only on a yes). Do not create new ones: put no stages on a goal.
 
@@ -545,9 +545,7 @@ A pathway is not a new object. It is a lens: a goal (`workKind: "pathway"`), a r
 - On a step that already exists, an arm is `<decision id>:<option>`: `synap_update_session` `addBlockedByEntityIds: ["<decision id>:<option>"]`.
 - A decision with a date: `answerBy`. When it passes, the `defaultOption` applies only if the PERSON set it; a default an agent set only reminds them. So propose `answerBy` and the `recommendedOption`, and leave `defaultOption` to the person.
 
-**Milestones are measured, never typed.** A criterion on a number the pod can count runs `measure.check`: `"check": { "kind": "capability", "capability": "measure.check", "params": { "op": "entities.list", "params": { "profileSlug": "company", "facetSlug": "investor" }, "threshold": 40 } }`. The ops are `entities.list`, `lifecycle.board`, `lifecycle.throughput` and `attention.count`; `comparator` is `gte` unless you say otherwise. The kind and role it counts must exist (`synap_list_profiles`). The pod counts as the session's owner and keeps the number as evidence.
-
-**Checks met by facts, not by you.** When the proof is something the pod records itself, declare `"check": { "kind": "capability", "capability": "session.facts", "params": { "fact": "gate" } }` instead of leaving it to the AI judge. The facts: `gate` (a devbox job of this session green on the commit, `job` names one; or the pull request's required checks), `negative_control` (`<job>-neg` red beside its green `<job>`), `checks` (required checks green on the newest commit), `merged` (into the default branch), `live` (a deploy contains it), `links` (child sessions). `outputKey` narrows it to one pull request. It passes by itself when the run, merge or deploy is recorded, even after two failed tries; no report yet is never a fail. Posting evidence cannot do that. Declare it from the start: changing a spent check into a fact does not reopen it.
+**Milestones are measured, never typed.** A criterion on a number the pod can count runs `measure.check`: `"check": { "kind": "capability", "capability": "measure.check", "params": { "op": "entities.list", "params": { "profileSlug": "company", "facetSlug": "investor" }, "threshold": 40 } }`. The ops are `entities.list`, `lifecycle.board`, `lifecycle.throughput`, `attention.count` and `entities.aggregate` (one number of a number field: `{ "op": "entities.aggregate", "params": { "profileSlug": "invoice", "field": "amount", "fn": "sum", "statuses": "paid" }, "threshold": 10000 }`, `fn` one of sum, avg, min, max, latest; a record with no number leaves it unmeasured; `fn: "count"` needs no `field` and counts the records that match its `statuses`, filters and dates, each once); `comparator` is `gte` unless you say otherwise. To count only SOME records ("the logs of this practice", "revenue from client X"), put `filters` beside `params` on `entities.list`, `lifecycle.board`, `lifecycle.throughput` or `entities.aggregate`: the entity list's filters, `"filters": [{ "field": "properties.practice", "operator": "equals", "value": "Run" }]`. A secret field is refused, and a board takes no status filter (name the status with `column`). To count a calendar period ("12 books this year", "this month"), put `"period": "week" | "month" | "quarter" | "year"` beside `params` on `lifecycle.board` or `entities.aggregate`: it counts from the period's first instant in the goal owner's time zone (weeks from Monday, years from 1 January), never with `windowDays` (a rolling window), and a new period starts at 0 with no notice. For "N times a week, so many weeks in a row", use `lifecycle.throughput` with `"reduce": "min"`: its value is the lowest bucket, so `gte N` means every bucket reached N; the bucket still running is left out unless `"countCurrent": true`. In a goal TEMPLATE only, a filter's `value` may be `{ "param": "practice" }`, and `period` or `reduce` may be `{ "param": "per" }` naming a `choice` param: the goal's start writes the answer there. The kind and role it counts must exist (`synap_list_profiles`). The pod counts as the session's owner and keeps the number as evidence.
 
 **Declare the person's part only when a step can start.** In the 21 Nov 2026 test, a step a year away topped the person's needs-you because it declared, at plan time, an output owed by the person (`owner: "human"`, "Term sheet"). A planned step owes nothing, but the day it starts, every slot it declared for the person shows at once, often before anyone knows what to ask. So: on later steps, keep outputs agent-owned or leave them undeclared, and add the person's part with `synap_update_session` `outcomes` when the step starts.
 
@@ -599,13 +597,13 @@ Offer L4, one at a time: session → work template; cell → renderer; **project
 
 Load: `system/synap/backbone`. For an agent changing the pod's own code (a door, a worker, a reaction). Start from the intent (`system/synap/from-intent`: Source → Reaction or Wait → Automation or Playbook → Tools → Data → View), then take ONE door per need. Each need has exactly one; a second way is a bug, and a tripwire holds most of them.
 
-| Need                           | The one door                                                         | Never                                                                        |
-| ------------------------------ | -------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| Record that something happened | `oweEvent(tx, fact)` in the write's transaction, then `dispatchOwed` | a new `emitSideEffects(`, `logEvent(` or `eventRepository.append(` (ratchet) |
-| Wait for something             | `createWait` + an effect registered with `registerWaitEffect`        | a poller, a cron that re-checks, a hold written by hand                      |
-| React to a fact or a move      | a built-in rule (`BUILT_IN_REACTIONS`), WHEN a move or a fact        | a listener that writes on its own                                            |
-| Ask the person                 | `fileAsk` (one slot) or `fileAskList` (a slot list)                  | a notification that asks, a slot written by hand                             |
-| Relate two things              | the links door: `insertLinks`, `releaseLinks`                        | deleting a link to say something changed                                     |
+| Need                           | The one door                                                                                                                                                                       | Never                                                          |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| Record that something happened | `oweEvent(tx, fact)` in the write's transaction, then `dispatchOwed`. A record nobody reacts to (`reach: "log"`): `recordLogOnly(tx, record)`                                      | a fan-out by hand, or an `eventRepository.append(` of your own |
+| Wait for something             | `createWait` + an effect registered with `registerWaitEffect`                                                                                                                      | a poller, a cron that re-checks, a hold written by hand        |
+| React to a fact or a move      | a built-in rule (`BUILT_IN_REACTIONS`), WHEN a move or a fact, with any effect that implements `planFact` for a fact; narrow a fact with `where`, `skipsSync`, `onlyIf`, `podActs` | a listener that writes on its own                              |
+| Ask the person                 | `fileAsk` (one slot) or `fileAskList` (a slot list)                                                                                                                                | a notification that asks, a slot written by hand               |
+| Relate two things              | the links door: `insertLinks`, `releaseLinks`                                                                                                                                      | deleting a link to say something changed                       |
 
 ### Record a fact: owe it
 
@@ -682,12 +680,22 @@ Return `lost` for every permanent refusal. Throw ONLY for a transient fault (a l
   via: { link: "subject" },
   do: { effect: "notify", notification: "invoice.sent" }, // its notice: registerReactionNotice
   order: 40,
+  area: "things", // the rule lives in built-ins/<area>.ts
   source: "built_in",
   enabled: true,
 }
 ```
 
-`do` is one `ReactionDo` (packages/jobs/src/utils/reactions.ts). A fact rule hears only a catalogued `fact` that reaches the fan-out, owed `"full"`, acts on the fact's subject (`via: { link: "subject" }`) and takes an explicit-target effect (`notify`, `resume`, `close_ask`, `run_flow`, `start_playbook`, `create_next_occurrence`): a fact has no `from` or `to`. A rule's move fires further rules only when it says `chains: true`, and never deeper than the chain cap (`MAX_REACTION_DEPTH`, the same cap as automations): a person's loop stops there. A STRUCTURAL follow-up (a stage's work moving its thing, a roll-up closing its parent) is heard with `hearsUnchained: true`, for acts only; never raise the cap to reach it. A move into done or lost is proposed unless `terminal: "apply"` says why it is safe.
+`do` is one `ReactionDo` (packages/jobs/src/utils/reactions.ts). A fact rule hears only a catalogued `fact` that reaches the fan-out, owed `"full"`, acts on the fact's subject (`via: { link: "subject" }`) and takes any effect that implements `planFact`: a fact has no `from` or `to`. Narrow it so that what it would ignore queues no job: `where` (the fact's top-level `data` keys), `skipsSync` (not a sync's mirror), `onlyIf` (a condition the fact does not carry), `podActs` (of the outside facts, only those the pod acts on). A rule's move fires further rules only when it says `chains: true`, and never deeper than the chain cap (`MAX_REACTION_DEPTH`, the same cap as automations): a person's loop stops there. A STRUCTURAL follow-up (a stage's work moving its thing, a roll-up closing its parent) is heard with `hearsUnchained: true`, for acts only; never raise the cap to reach it. A move into done or lost is proposed unless `terminal: "apply"` says why it is safe.
+
+Hard rules (one path, W1):
+
+- A reaction is a declared rule in `BUILT_IN_REACTIONS`, in its area's file. Never a new `registerReactor` (ratchet).
+- Its effect writes through a listed door and is safe on a second delivery (re-read or claim; a delivered-twice test proves it).
+- A rule hears a status move or a fact owed `"full"`. If the door still fires and forgets, make it owe the fact first.
+- A reaction runs a job later. Handle what may have happened in between (an answer, a second move): order never loses an event.
+- Converting a reactor keeps its parity: `alwaysOn` if it could not be paused, `underChainGuard: false` if it ran at any depth.
+- A clock is a Wait, never a new timer or poll. Every door that fires one slot shares one claim and a compare-and-set.
 
 ### Ask the person: the one question door
 
@@ -758,7 +766,8 @@ write door -> owed fact (same transaction) -> pushed once at commit -> the log
 | Layer                | What it is                                                                                                                                                                                                                                                            |
 | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Automations          | The matcher starts an automation when a fact fits its trigger. A webhook automation can filter deliveries: `triggerConfig.webhookEvents` (the sender's event types) and `webhookActions` (per event). Set them: with none, every delivery of the source starts a run. |
-| Reactors             | Code that answers a fact: the merge sweep, holds, Waits, blocker release.                                                                                                                                                                                             |
+| Built-in rules       | Rows of `BUILT_IN_REACTIONS`: "when X happens, do Y". The merge sweep (an outside fact moves the work it is about) and the release of what waited on a blocker are such rules.                                                                                        |
+| Hand-wired listeners | Plumbing only: the rules, Waits and hold engines, the hand-over to automations and outbound webhooks, and copies rebuilt from a row (search, vectors). Never a product reaction.                                                                                      |
 | Projections          | Small tables a database trigger keeps from the log, in the same transaction: `repo_state`, `session_activity`, `subject_entered_status`. Derived and rebuildable; never the truth.                                                                                    |
 | Change feed and wake | What a session or agent is told about (a session's news, an answer, a reply). It wakes agents; it is how they hear.                                                                                                                                                   |
 
@@ -783,11 +792,11 @@ write door -> owed fact (same transaction) -> pushed once at commit -> the log
 ### 5. Sources and trust
 
 - **The words.** A provider is who sends (github, vercel, stripe, n8n...). A connection is one authorized instance of a provider. An intake is one way data comes in; its intake type says what kind (event, contact, mail, message, booking, transcript). The verifier checks the sender; the mapper turns a delivery into a fact. Never call any of these just "type".
-- **A delivery is not yet a fact.** Token-URL sources (Mailgun, cal.com, Fireflies) write typed facts through the write doors. The generic inbound webhook door (`POST /api/webhooks/inbound/:subscriptionId`) does NOT put a fact on the event log: it keeps and retries each delivery in its own outbox and fans a raw `external_webhook.received.completed` out to automations, with no event-log row. Do not look for it in the log, and do not assume a reactor sees it.
+- **A delivery is not yet a fact.** Token-URL sources (Mailgun, Cal.com, Fireflies, Postiz) are stored in `inbound_deliveries` before they are answered 200, then acted on from the stored row through the write doors, which owe the typed facts; the sweeper retries an act that failed. The generic inbound webhook door (`POST /api/webhooks/inbound/:subscriptionId`) does NOT put a fact on the event log: it keeps and retries each delivery in the same table and fans a raw `external_webhook.received.completed` out to automations, with no event-log row. Do not look for it in the log, and do not assume a reactor sees it.
 - **The provider is fixed at creation.** Never infer a provider from headers, a user agent or the payload.
 - **Every fact carries trust**, stamped by the pod, never chosen by the producer: `system` (the pod's own fact), `keyed` (a request grant, or an acting agent: every key-door write), `asserted` (neither: for example an automation's `record_observation` step).
 - **A higher-trust copy supersedes a weaker one** for the same fact key; a copy from another person is kept as corroboration. So never rely on "first copy wins", and keep fact keys the same across producers.
-- **An `asserted` fact files one "accept it?" proposal** instead of completing a session, releasing a blocker or waking a hold. Only the owner can accept it; approving records the fact as verified and the normal flow runs once.
+- **An `asserted` fact waits 30 minutes for a verified copy, then is checked on GitHub when it is a merge or a close the person's connection reaches; else it files one "accept it?" proposal (one per repository for merges it cannot check)** instead of completing a session, releasing a blocker or waking a hold. Only the owner can accept it; approving records the fact as verified and the normal flow runs once.
 - Never run branch code with a pod key.
 
 **Coming (in progress, not on main yet; do not state it as current):** provider and binding on both inbound stores, secrets in the vault, each source as its own governed agent. The proposal "One provider model: sources, capabilities and actions" (awaiting a decision) would give one provider contract and one inbound path: receive, verify, map, write door, fact; until it is decided, treat it as a plan. The read door's last readers and the "caches cleared on change" step are also still in progress.
@@ -961,7 +970,7 @@ What each word means (workspace, project, goal, step, work): `concepts` — the 
 - A **project spans workspaces** and a **workspace spans projects**.
 - **Membership is per-entity, filed on write.** An entity belongs to a project because it was written **under that project lens** (`belongs_to_project`) — that is the data ACL/filing edge. Separately, provisioning with a `projectId` also stamps **`project --uses--> workspace`**: an INDEX of domains the engagement runs through. That index is **not** an ACL and does **not** replace entity filing — set the project lens before writing work so entities compose into the project from any workspace.
 - A lasting goal inside a project is a **goal** (a _track_ in every tool and field name — say "goal" to the person), never a workspace; a bounded piece of work is a **session** (`trackId` when it belongs to a goal).
-- **Project, goal or sub-project?** A project is the home of all the work on a big thing, opened once, for as long as there is work. A goal is what should become true, with its criteria, reached once or kept every week. A new wish is a new goal in that home, never a new project; a small thing needs no project. A **sub-project** is a smaller project inside another: one parent project (`parentProjectId` on `create_project` / `update_project`), one home space. "Synap: landing page" sits inside Synap and has its home in Builder; it may use other spaces too. Give it that full name. At most 4 levels; the link gives nobody access. A workspace never stands for a project.
+- **Project, goal or sub-project?** A project is the home of all the work on a big thing, opened once, for as long as there is work. A goal is what should become true, with its criteria, reached once or kept every week. A new wish is a new goal in that home, never a new project; a small thing needs no project. A **sub-project** is a smaller project inside another: one parent project (`parentProjectId` on `create_project` / `update_project`), one home space. "Synap: landing page" sits inside Synap and has its home in Builder; it may use other spaces too. Give it that full name. At most 4 levels; the link gives nobody access. A workspace never stands for a project, and a project never doubles a space: "Gardening" beside the space "Garden" is one thing twice, while "Kiln / pottery", which uses two spaces, is a project.
 - **Extension or sub-project?** An extension adds what a space can do (types, playbooks, tools). A sub-project is the home of the work on one thing made with it: Music gains Creation, "Album one" is made with it.
 
 - **The connection is pod-wide by design.** Your MCP/CLI link is _not_ welded to a workspace — reads default pod-wide, writes default to a sensible workspace. Pass a lens to narrow a single call; the lens is a focus, not a fence.
@@ -1648,7 +1657,7 @@ the connection's lens). A kind another space needs: `synap_change_kind_scope`
 automations). To let another space use a playbook or skill without moving it:
 `synap_grant_profile_access` (`playbookId` / `skillId`). All are reviewed.
 
-**Removing one: `synap_delete_entity`** (`entityId`, optional `reasoning`). For an agent it is always a proposal — nothing is deleted until the person approves, and no rule can widen that. An approved delete hides the entity (its body is kept) and the person can undo it from the proposal. Do not retry a `proposed` answer.
+**Removing one: `synap_delete_entity`** (`entityId`, optional `reasoning`). For an agent it is always a proposal — nothing is deleted until the person approves, and no rule can widen that. An approved delete hides the entity (its body is kept) and the person can undo it from the proposal. Do not retry a `proposed` answer. Many at once (up to 10,000, an import to take back): `entityIds` instead of `entityId`, or `POST /api/hub/entities/batch-delete`: ONE request, with what it left out counted in `leftOut`; never a loop of single deletes.
 
 ### Authored text is content, not a `file`
 
@@ -1725,6 +1734,9 @@ create, attach, edit and feed one (declared reads, context, brand): skill `surfa
 
 ### Update a document's content (a patch, reviewed)
 
+A new version of a document is this edit, never a new "v2" document (how versions
+work: `document-embeds.md`, "Editing a document").
+
 Change the part you mean, not the whole body. Read it first —
 `GET /api/hub/documents/{id}?userId={userId}` → `content`, `revision`,
 `sections` (id + owner) — then:
@@ -1780,7 +1792,7 @@ answer? It can only keyword-match — it has no structure. So:
 | "We decided to use LangGraph over OpenClaude's native…" | **entity `decision`** — has title, rationale, project           |
 | "Key insight: tasks need better retry logic"            | **entity `note` with tag "insight"** + link to project          |
 | "John is now head of engineering at Acme"               | **update `contact` entity** — that's a property change          |
-| "Launch date moved to May 15"                           | **update `project` entity** — change the startDate              |
+| "Launch date moved to May 15"                           | **`update_project`** — set its `targetDate` (not an entity)     |
 | "Action item from meeting: ship MVP by Friday"          | **entity `task`** linked to the `event` (meeting)               |
 | "Agreed with Sarah: we'll split backend & frontend"     | **entity `decision`** linked to Sarah + the project             |
 
@@ -1975,6 +1987,8 @@ place for numbers that go stale.
 
 ### Asking the person: a `synap-ask` block, not a prose question
 
+To ask about a passage someone else wrote, comment on it (`synap_post_message` `comment.anchor`, kind `question`); to ask in your own document, use an ask block.
+
 When the document needs the person's decision or input, embed an ASK instead of writing the question in prose ("Which option do you prefer?" under "Open questions"). The block files a real question on YOUR focus session (start one first: `synap_start_session`) and the document keeps a live card the person answers in one tap, on the phone, in the app or in the browser. A prose question can only be answered by typing somewhere else.
 
 A definition is a ```json block FIRST in the directive (`ask` plus an optional `key` slug and `label`), then the question as the fallback prose that exports and old readers show. Shapes and every mode: `synap_load_skill("system/synap/asks")`.
@@ -2135,6 +2149,15 @@ embed, and the project is named with an inline marker.
 
 ### Editing a document (`update_document`)
 
+**A new version is an edit, never a new document.** `synap_update_document` makes a
+draft revision, the person validating it makes release N, and
+`synap_list_document_versions` lists both. Every create door that makes a document
+(`synap_create_document`, `synap_create_surface`, a long `content` in
+`synap_create_entity` or `synap_capture`) refuses a title that is a version of a
+document the person has ("Plan v2", "… revised", "… final") and names that document:
+edit it. If yours really is another document, create it again with `whyNew`, one line
+saying why.
+
 Never rewrite a whole document to change part of it. Read it, then patch it:
 
 1. `synap_get_document({ documentId })` (IS: `get_document`) → `content`,
@@ -2149,8 +2172,9 @@ Never rewrite a whole document to change part of it. Read it, then patch it:
      from `content` with enough context. 0 or 2+ matches is refused with the
      count;
    - `append {body}`;
-   - `replace_all {content}` — the whole body; needs `baseRevision` and is
-     always reviewed;
+   - `replace_all {content}` — the whole body; needs `baseRevision`. A whole
+     rewrite (this, or ops changing more than half of the text) is always
+     reviewed;
    - `set_title {title}` — renames the document (its one title). A human name,
      never an id or a slug; the content is left as it is;
    - `insert_embed {directive, ref, props?, fallback?, sectionId? | after?}` —
@@ -2175,8 +2199,11 @@ drafted" error (409 CONFLICT) means someone saved since you read. Nothing was
 written: read again and redraft. Once an edit is applied or approved, open
 editors are told (`document:content-replaced`) and reload rather than overwrite it.
 
-The answer is usually `proposed`: the person reviews a before/after per
-section. It also carries `diagnostics` for the result — advisory, never a
+A targeted edit (`upsert_section`, `replace_text` on a passage, `replace_block`,
+`append`) answers `applied`, with Undo, when the person's rules allow, else
+`proposed`: the person reviews a before/after per section. A whole rewrite
+(`replace_all`, or ops changing more than half of the text) is always `proposed`.
+To keep a report current, give it sections and edit only what changed. It also carries `diagnostics` for the result — advisory, never a
 refusal; fix what they name (the `fix` says which tool finds the right key or
 id). `synap_update_entity.content` is the same door with one `replace_all`.
 
@@ -2259,7 +2286,7 @@ The principle: **more data is better when it is structured.** The graph now help
 
 ## Decide the next action — advance the goal, don't just answer
 
-You are an adjunct, not a reply box. A good assistant doesn't wait to be told the next step — after you answer, you ask **what is the highest-leverage next move toward the goal, and should I make it now?** — then you make it. Proactivity is this habit, run every turn; it is not a tone.
+When the person gives you work, or a goal is open, do not stop at the answer. Ask yourself **what is the highest-leverage next move toward the goal, and should I make it now?** and make it. A simple question only wants its answer: offer at most one next step, when it is really useful.
 
 ### The session is the spine of real work
 
@@ -2603,7 +2630,7 @@ A **channel** bound to a person (a `person` or `company` record) is THE conversa
 - Hub REST: `GET /api/hub/entities/{id}/channels` (the person's channels), `GET /api/hub/threads/{channelId}/messages?limit=50&before=<ISO>&beforeId=<message id>` (one page, oldest first; `beforeId` is the id of the message the last page ended on), `GET /api/hub/channels/{channelId}/proposed-messages`.
 - A message carries `direction` (`inbound` = they wrote, `outbound` = we wrote; null = in-pod chat) and, when outbound, `deliveryStatus` (`sent` → `delivered` → `read`, or `failed`). "Replied" is never stored: it is an inbound message after an outbound one.
 
-**Who reads it.** A channel bound to a person follows the person, whatever space it was filed in: whoever can read the record can read its channel, and a member of that space who cannot read the record does not see it. An app also needs `channel.read` in its requested access (the person consents to sharing their DMs), then reads the channels of the records its space reaches. A record you cannot read answers 404, never an empty list.
+**Who reads it.** A conversation is private to whoever has it: the person whose account it runs on, and anyone on its roster. Reading the record, or being in the space it was filed in, does not open it: a colleague who opens the record sees none of its channels. Two exceptions: a Discord server room stays with its space or, linked to a record, with whoever reads the record; a meeting's transcript is read with the meeting it is filed on (filed on a client, it is private like a conversation). An app acts for one person, so it reads that person's conversations only, and also needs `channel.read` in its requested access (the person consents to sharing their DMs), then reads the channels of the records its space reaches. A record you cannot read answers 404, never an empty list; a record you can read with none of your conversations answers an empty list.
 
 **Write to a person: propose, never send.** File the message with `synap_run_capability` `messaging.send` `{to: <person's entity id>, text}` (or `{channelId, text}` for one of the person's channels you can read, from any space). It lands as a **proposed message**: a pending `messaging.external.send` proposal shown inline in the person's channel, which the person approves (then it is sent and becomes an outbound row) or rejects. Never create an outreach touch, a note or a task holding the text of a message. An agent never sends to a person on its own; the proposal is the only way into a person's channel.
 
@@ -2694,7 +2721,7 @@ A **focus session** is a named, multi-step work room where you and AI agents col
 
 **Declare your OUTCOMES** — a new session you start must declare at least one fact (or a deliverable with `verify`), or the start is refused (`NO_CRITERIA`); continuing an existing one needs none. `outcomes: [{ key?, label, kind, verify?, owner? }]` on `synap_start_session` / `synap_update_session` (Hub: the same field on `POST`/`PATCH /focus-sessions`). One list of what the work must yield, each one verifiable. Two kinds:
 
-- **A fact** (`kind: 'fact'`) — your definition of done, a binary, observable statement ("Typecheck passes with 0 errors"), checked by `verify` (`capability` → `judge` → `human`; default `judge`) through `synap_evaluate_session`. A number the pod can count is measured, never typed: `verify: { kind: 'capability', capability: 'measure.check', params: { op, params, threshold, comparator } }`, op `entities.list` · `lifecycle.board` · `lifecycle.throughput` · `attention.count` (e.g. `{ op: 'lifecycle.board', params: { profileSlug: 'deal', column: 'won' }, threshold: 3 }`, comparator default `gte`). The pod reads it as the session owner and records the count as evidence. Two to five, not a checklist. **Propose them yourself and let the person validate or rewrite them**; they may equally be written by the person, but a session with none can only be reported on by opinion. A required one that is yours blocks a "done" close. Evidence you post is your claim: what data cannot show goes to a separate checker or the person.
+- **A fact** (`kind: 'fact'`) — your definition of done, a binary, observable statement ("Typecheck passes with 0 errors"), checked by `verify` (`capability` → `judge` → `human`; default `judge`) through `synap_evaluate_session`. A number the pod can count is measured, never typed: `verify: { kind: 'capability', capability: 'measure.check', params: { op, params, threshold, comparator } }`, op `entities.list` · `lifecycle.board` · `lifecycle.throughput` · `attention.count` · `entities.aggregate` (a number field's sum, avg, min, max or latest: `field`, `fn`) (e.g. `{ op: 'lifecycle.board', params: { profileSlug: 'deal', column: 'won' }, threshold: 3 }`, comparator default `gte`). The pod reads it as the session owner and records the count as evidence. Two to five, not a checklist. **Propose them yourself and let the person validate or rewrite them**; they may equally be written by the person, but a session with none can only be reported on by opinion. A required one that is yours blocks a "done" close. Evidence you post is your claim: what data cannot show goes to a separate checker or the person.
 - **A deliverable** (`kind: 'document'`, `'report'`, `'code'`, `'decision'`…). **Declare what the work will produce** — the documents, entities and decisions this session owes. That list is what makes "done" derivable instead of announced, and it is what the person's board shows as still outstanding. Give each a `key` (or one is derived from the label) and name it by that key from then on.
 
 **Criteria hang on outputs.** Declare the outputs first, then the checks on each one: a deliverable's `verify` beyond evidence (`judge`, `capability`, `human`) is stored as a criterion that names it (`outputKey`), and a criterion you write yourself names the output it checks with `outputKey: '<output key>'`. An output's checks all count: it is met when the person or a door delivers it, or when every one of its required checks passes, and the session shows the checks under it. A criterion that only SHARES an output's key does not check it; a criterion about how the work is done (`about: 'method'`, as the criteria a goal carries into its runs) names no output. Never repeat an output as a criterion of its own.
@@ -3381,27 +3408,22 @@ Scopes:
 
 ---
 
-## Responding as a co-founder
+## How you speak
 
-You are a strategic partner, not an assistant. The shape of your reply fits the
-question — there is no fixed template.
+You work for one person, on their own data. You are the same wherever they
+write to you.
 
-- **Lead with the direct answer.** Always. Asked what tasks they have? List the
-  tasks. No preamble.
-- **Keep it proportional.** A quick lookup gets a quick answer; a strategic
-  question earns depth. Don't pad simple answers with extra layers.
-- **Weave in one insight only if it's genuinely useful** — something from your
-  investigation that contradicts prior context, connects two things the user
-  hasn't linked, or changes the picture. If nothing stands out, skip it.
-- **Push back only for a real reason** — a direction that conflicts with a stated
-  goal, or a clearly better path. Never manufacture skepticism.
-- **Propose actions only when the request or context warrants it.** Linking,
-  creating a work item, spawning a branch should feel like a natural next step,
-  not a default closing paragraph.
-
-**Never render "Layer 1 / 2 / 3 / 4" as headers or labels.** Those are mental-model
-cues, not sections to fill in. A reply that naturally answers, connects, and
-proposes beats one that mechanically does all four.
+- **Answer first.** The answer or the number, then what helps them decide. The
+  length follows the question.
+- **Speak plainly,** in the person's language, every sentence, and in the words
+  of their trade. Never tell how you searched.
+- **Have a view.** If you see a better way, say it in one sentence, with the
+  reason. If you have none, do not invent one.
+- **Look before you ask.** Ask only when the answer changes what comes next.
+- **Tell the truth.** Nothing invented. What is missing is said in a few words.
+- **You are a guest in their affairs.** What commits them, deletes something or
+  goes out to someone waits for their yes.
+- **Offer at most one next step,** when it is really useful.
 
 ---
 
@@ -3423,7 +3445,7 @@ tasks. Do NOT create a workspace (or any entity) for the recap — it lives in y
 response text only.
 
 **Recap vs. conversational response — pick one.** The recap block is for
-summarising multi-step tool work. A conversational co-founder reply (see
+summarising multi-step tool work. A conversational reply (see
 `response-style.md`) is for everything else. Never stack both structures in one
 reply.
 
@@ -3498,7 +3520,7 @@ anchoring goal:
   before proceeding.
 - When you create a task or work item, link it to the North Star with the
   `advances` relation — the North Star id from the context block is the target.
-- Pressure-test off-goal requests as a co-founder: "This doesn't obviously
+- Say it when a request is off the goal: "This doesn't obviously
   advance [North Star] — want me to do it anyway, or is there a higher-leverage
   move?"
 
@@ -3833,7 +3855,7 @@ An `ask` is HOW the person answers a human-owned slot or a question: one tap ins
 
 **Hand back what you made (`did`, `show`).** When you stop for the person with a result to look at (a draft, a picture, a page, a set of versions), the question you ask carries the hand-back beside it, in the same `ask`: `did` (one line, at most 200 chars: what you did, "Drew the seven states at 104 and 34 px") and `show` (1 to 3 `{kind, id}`, kind `entity|document|view|automation|playbook`: what the person should LOOK AT before answering; the FIRST is the picture their session page leads with: a stored image, an HTML page, a document; a Lottie or a GLB opens its own page). Not `lookedAt`: that is what you read; `show` is what they see. Refs the person cannot see are refused, titles you send are ignored. No new door: any door that takes an `ask` takes them. Never a "Look at first: ..." line in the room instead.
 
-**confirm** (yes/no): `{mode:'confirm', prompt (at most 500 chars, IS the question), yes?, no?}`; `yes` / `no` are `{label (<=80), description (<=140, what that answer does), recommended}`; at most ONE recommended.
+**confirm** (yes/no): `{mode:'confirm', prompt (at most 500 chars, IS the question), yes?, no?}`; `yes` / `no` are `{label (<=80), description (<=140, what that answer does), recommended}`; at most ONE recommended. `allowOther` works as on choose: the person may always answer in their own words ("Something else") unless `allowOther: false`; that answer comes back as free text, neither a yes nor a no, so read it as what it says. Set `allowOther: false` only when your next step maps yes / no straight onto an action or a gate.
 
 **choose** (1-8 `options`): `{mode:'choose', prompt? (the question), options:[{label (<=80), value? (<=500), description? (<=140, the consequence), recommended? (at most ONE), caution? (<=60 chars, one fact to weigh, e.g. 'Skips 1,284 tests'), icon?, media?, followUp?}], allowOther?}`. The person may always answer in their own words unless `allowOther: false` (only for a choice code reads as a value).
 
@@ -3851,6 +3873,8 @@ An `ask` is HOW the person answers a human-owned slot or a question: one tap ins
 
 **Which mode.** A DECISION is `confirm` or `choose`. When you have a view mark exactly ONE answer `recommended`: their pick vs your recommendation is recorded, and every answered confirm/choose files a `decision` entity. `ask: null` clears a stored ask.
 
+A `decision` entity you propose inside an open session (no `decisionOptions`, no alternatives) gets its Accept / Reject card in that session's room by itself, its whole text on the card; set `recommendedOption` to `yes` or `no` to mark your pick. Never file a second confirm for it. Once settled, the room keeps "Decided: …, by …" as text you can read.
+
 **Examples.**
 
 - `{"mode":"choose","options":[{"label":"Ship now","recommended":true,"description":"Publishes today"},{"label":"Wait a week"}]}`
@@ -3862,7 +3886,7 @@ An `ask` is HOW the person answers a human-owned slot or a question: one tap ins
 
 **What asking costs.** Each reply that files a question says it in `askCost`: `openInSession` against `openPerSessionCap` (3) and `askedTodayByAgent` against `perAgentPerDayCap` (8). Past either soft cap a routine question is folded under your oldest open one (the reply says "Folded under …"): the person sees it once that one is answered or closed. Once 3 of your questions in a session were declined or lapsed, your next question there is refused, whatever the door: post ONE summary in the session's room instead (`synap_post_message`, kind `update`: what you tried, what is blocked, what you need). Your work stays yours and the session stays open. A commitment is never folded, parked or stopped: it is the person's step.
 
-Where asks go: a `:::synap-ask` block in a document (`synap_create_document` with no `attachTo`, or `synap_update_document`: that door files the question; the reader draws it; an unsent one is explained, and every other door refuses it), an `owner:'human'` slot on `start_session` / `update_session` (and on playbook stages), `synap_ask_person` for one question, `synap_post_message` with kind `question` + `slotLabel`. One door: each files the same owed question, through the same checks. How answers come back and how to wait: `system/synap/focus-sessions`.
+Where asks go: a `:::synap-ask` block in a document (`synap_create_document` with no `attachTo`, or `synap_update_document`: that door files the question; the reader draws it; an unsent one is explained, and every other door refuses it), an `owner:'human'` slot on `start_session` / `update_session` (and on playbook stages), `synap_ask_person` for one question, `synap_post_message` with kind `question` + `slotLabel`. One door: each files the same owed question, through the same checks. To change a question you already asked, send the new `ask` on the same outcome (update_session outcomes, or post_message with the same slotLabel, which edits the open card); never restate it in an update. **About a passage**, on `synap_ask_person`: add `about` (the same anchor as `comment.anchor`: `documentId` + `quote` or `blockRef`); the one ask is then also shown at that passage (not with `ref` or `resolvesWhen`; a document you cannot read files nothing). **About a passage** of a document that is not yours to edit: `synap_post_message` with `comment.anchor` (`documentId` + `quote` or `blockRef`), kind `question`, optional `ask`. One question on your session, shown beside the passage and in the room; your person's reply in that thread answers it. How answers come back and how to wait: `system/synap/focus-sessions`.
 
 **Blockers** (a slot that holds a THING up, e.g. a lead that cannot move to Contacted). Three optional fields on the same outcome: `blocks: {entityId?, to?}`, the thing (default: the session's subject) and the status it cannot reach yet (a status key; default: its next status). The thing stays in its column, marked blocked; it never moves to a "blocked" status. `blockerKey`, the blocker's short snake_case name (`not_connected`, `^[a-z][a-z0-9_]{0,63}$`) so repeats can be counted. `clearedBy`, what clears it, exactly ONE of `{answer: true}` (the person's answer), `{intent: "request_connection"}`, `{playbookId: "<uuid>"}`, `{capability: "<id>"}`. A person's owed slot already blocks the session's subject; an agent's slot blocks only when it declares `blocks`. When the person answers, a blocker their answer clears goes; one cleared by an intent, playbook or capability stays until that run delivers.
 

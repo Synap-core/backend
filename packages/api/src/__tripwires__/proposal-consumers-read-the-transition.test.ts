@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "fs";
 import { join } from "path";
+import { BUILT_IN_REACTIONS } from "@synap/jobs/utils/reactions.js";
 
 /**
  * TRIPWIRE — the pod's own consumers of a proposal decision read the
@@ -17,13 +18,15 @@ import { join } from "path";
  * proposals, expiries and withdrawals. The consumers:
  *   - process-sync: a rejected stage gate's `onFail`, and the worker backlog
  *     release on any move out of `pending`;
- *   - the `connection-sync-approval` reactor: a move into `approved`;
+ *   - the rule that keeps an approved connection syncing: a move into
+ *     `approved`;
  *   - hold-resume's wait check on `proposal:<id>`: its reactor sends it on
  *     the transition, so the review door sends none.
  *
  * WHAT IS PROVEN ELSEWHERE (runtime): exactly once per move, in
  *   - jobs `process-sync.test.ts` (onFail and the backlog release);
- *   - events `side-effects.sync-origin.test.ts` (connection sync, pod-wide);
+ *   - `proposal-rules-delivered-twice.pglite.test.ts` (connection sync,
+ *     pod-wide);
  *   - jobs `hold-resume.pglite.test.ts` (the wait check).
  *
  * WHY SOURCE-LEVEL: the review door and the composite approval need
@@ -37,7 +40,6 @@ const packages = join(__dirname, "..", "..", "..");
 const read = (rel: string) => readFileSync(join(packages, rel), "utf8");
 
 const approval = read("api/src/routers/proposals/apply-approval.ts");
-const sideEffects = read("events/src/side-effects.ts");
 const processSync = read("jobs/src/utils/process-sync.ts");
 
 /** The body of `emitProposalReviewed`, up to the next top-level function. */
@@ -55,13 +57,13 @@ describe("built-in consumers of a proposal decision read its transition", () => 
     expect(processSync).toMatch(/TRANSITION_EVENT_TYPES\.proposal/);
   });
 
-  it("the connection-sync reactor matches the transition into approved, not the review door's event", () => {
-    const at = sideEffects.indexOf('id: "connection-sync-approval"');
-    expect(at).toBeGreaterThan(0);
-    const reactor = sideEffects.slice(at, sideEffects.indexOf("};", at));
-    expect(reactor).toMatch(/payload\.action === "transition"/);
-    expect(reactor).toMatch(/payload\.data\?\.to === "approved"/);
-    expect(reactor).not.toMatch(/payload\.action === "approved"/);
+  it("the connection-sync rule hears the transition into approved, not the review door's event", () => {
+    const rules = BUILT_IN_REACTIONS.filter(
+      (r) => r.do.effect === "keep_connection_syncing"
+    );
+    expect(rules.map((r) => r.when)).toEqual([
+      { subjectType: "proposal", to: ["approved"] },
+    ]);
   });
 
   it("the approval path enqueues no connection-sync job itself (a pod-wide one is the transition's too)", () => {

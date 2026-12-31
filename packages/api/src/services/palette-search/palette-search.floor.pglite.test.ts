@@ -320,3 +320,66 @@ describe("palette.search's database floor", () => {
     expect(ids(inProject)).toEqual([]);
   });
 });
+
+describe("the spaces the door names", () => {
+  const OPEN = randomUUID(); // STRANGER's, pod-visible
+  const HIDDEN = randomUUID(); // STRANGER's, private
+  const OLD = randomUUID(); // OWNER's, archived
+  const SYSTEM = randomUUID(); // OWNER's, a system space
+
+  beforeEach(async () => {
+    await q(
+      `insert into workspaces (id, owner_id, name, settings, archived_at, system_slug) values
+         ($1,$5,'Open','{"workspaceVisibility":"pod_visible"}'::jsonb,null,null),
+         ($2,$5,'Hidden','{}'::jsonb,null,null),
+         ($3,$6,'Old','{}'::jsonb,now(),null),
+         ($4,$6,'Pod Admin','{}'::jsonb,null,'pod-admin')`,
+      [OPEN, HIDDEN, OLD, SYSTEM, STRANGER, OWNER]
+    );
+    for (const ws of [OLD, SYSTEM]) {
+      await q(
+        `insert into workspace_members (id, workspace_id, user_id, role)
+         values (gen_random_uuid(), $1, $2, 'owner')`,
+        [ws, OWNER]
+      );
+    }
+  });
+
+  const named = async (p: Principal) =>
+    (await defaultPaletteDeps.spaces(p)).map((s) => s.id).sort();
+
+  it("member and pod-visible ones; never private, archived or system", async () => {
+    expect(await named(userPrincipal(OWNER))).toEqual(sorted(A, B, OPEN));
+  });
+
+  it("a key bound to one space is named that space alone", async () => {
+    const bound = await key({ permissions: ["entity.read"], bound: A });
+    expect(await named(bound)).toEqual([A]);
+  });
+
+  it("an agent lists its person's spaces, at most as an editor", async () => {
+    // AGENT acts for OWNER (it installed it); OWNER owns OWNED.
+    const OWNED = randomUUID();
+    await q(`update users set created_by_user_id = $1 where id = $2`, [
+      OWNER,
+      AGENT,
+    ]);
+    await q(
+      `insert into workspaces (id, owner_id, name, settings) values ($1,$2,'Owned','{}'::jsonb)`,
+      [OWNED, OWNER]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role)
+       values (gen_random_uuid(), $1, $2, 'owner')`,
+      [OWNED, OWNER]
+    );
+    const { listReadableWorkspaces } =
+      await import("../workspaces/readable-workspaces.js");
+    const roleIn = async (userId: string) =>
+      (await listReadableWorkspaces(userId)).find(
+        (l) => l.workspace.id === OWNED
+      )?.role;
+    expect(await roleIn(OWNER)).toBe("owner");
+    expect(await roleIn(AGENT)).toBe("editor");
+  });
+});

@@ -704,6 +704,21 @@ export function useDrawsCell(
 }
 
 /**
+ * Whether the cell drawing `subject` declared it draws a document edit over
+ * the document (`proposed-edit`, frame contract 54): the check `CellByKey`
+ * makes before it hands one over, from the same read. False while it is read.
+ */
+export function useDrawsProposedEdit(
+  subject: RendererSubject,
+  workspaceId: string | null
+): boolean {
+  const { state, drawn } = useDrawnRenderer(subject, { workspaceId });
+  const cellKey = state.state === "resolved" ? drawn.cellKey : null;
+  const cell = useCellDefinition(cellKey ?? "");
+  return cellKey !== null && cellDeclaresInput(cell.data, "proposed-edit");
+}
+
+/**
  * A frame identity naming only its anchor (none: an empty identity), and,
  * when the page shows the selected step beside the flow (`hostSelects`), the
  * host filter that asks the frame for it (`MAP_HOST_SELECTS`: a frame that
@@ -717,6 +732,29 @@ export function frameAnchorIdentity(
     ...(anchor ? { anchor } : {}),
     ...(hostSelects ? { filters: { ...MAP_HOST_SELECTS } } : {}),
   };
+}
+
+/** What a cell drawing `subject` is told it draws. */
+export function subjectIdentity(
+  subject: RendererSubject,
+  anchor?: FrameAnchor | null,
+  hostSelects = false
+): Omit<ModuleFrameIdentity, "typeKey"> {
+  switch (subject.kind) {
+    case "view":
+      return { viewId: subject.viewId };
+    case "document":
+      // A document a request would create has no id yet: its frame is anchored
+      // to nothing and draws its proposed body.
+      return subject.documentId ? { documentId: subject.documentId } : {};
+    case "entity":
+      return { entityId: subject.entityId, profileSlug: subject.profileSlug };
+    default:
+      return frameAnchorIdentity(
+        subjectFrameAnchor(subject, anchor),
+        hostSelects
+      );
+  }
 }
 
 /** A surface the object opens on, as the page is handed it to draw. */
@@ -839,7 +877,11 @@ export function RenderedObject({
    */
   narrow?: CellFrameViewNarrow | null;
 }) {
-  const { state, drawn } = useDrawnRenderer(subject, { workspaceId });
+  const { state, drawn } = useDrawnRenderer(
+    subject,
+    { workspaceId },
+    { asChosen: Boolean(proposed) }
+  );
   const words: RendererWordSubject =
     subject.kind === "view"
       ? "view"
@@ -897,21 +939,7 @@ export function RenderedObject({
   // The one resolution's cell, or the one the person picked over it.
   const cellKey = drawn.cellKey;
   if (cellKey) {
-    const identity: Omit<ModuleFrameIdentity, "typeKey"> =
-      subject.kind === "view"
-        ? { viewId: subject.viewId }
-        : subject.kind === "document"
-          ? // A document a request would create has no id yet: its frame
-            // is anchored to nothing and draws its proposed body.
-            subject.documentId
-            ? { documentId: subject.documentId }
-            : {}
-          : subject.kind === "entity"
-            ? { entityId: subject.entityId, profileSlug: subject.profileSlug }
-            : frameAnchorIdentity(
-                subjectFrameAnchor(subject, anchor),
-                hostSelects
-              );
+    const identity = subjectIdentity(subject, anchor, hostSelects);
     const fallbackNode = own(false);
     return (
       <div className="flex flex-col gap-3">

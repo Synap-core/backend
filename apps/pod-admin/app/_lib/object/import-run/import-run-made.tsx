@@ -48,12 +48,12 @@ import {
 type T = ReturnType<typeof importRunT>;
 
 const LINK =
-  "min-w-0 break-words rounded-sm text-[13px] text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
+  "min-w-0 break-words rounded-sm type-caption text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
 const ROW =
   "flex flex-wrap items-baseline gap-x-2 gap-y-0.5 border-b border-foreground/[0.05] py-2 last:border-b-0";
-const QUIET = "text-[12px] text-foreground/65 [overflow-wrap:anywhere]";
+const QUIET = "type-meta text-foreground/65 [overflow-wrap:anywhere]";
 const MARK =
-  "inline-flex items-baseline gap-1 rounded-md bg-foreground/[0.05] px-2 py-0.5 text-[12.5px] text-foreground/85";
+  "inline-flex items-baseline gap-1 rounded-md bg-foreground/[0.05] px-2 py-0.5 type-meta text-foreground/85";
 const SHOW_ALL = "-ml-3 self-start";
 
 export function ImportRunMadeSection({
@@ -82,7 +82,7 @@ export function ImportRunMadeSection({
     >
       {made.total > 0 && (
         <div data-made-kinds="" className="flex flex-col gap-1.5">
-          <p className="text-[13px] font-medium tabular-nums text-foreground">
+          <p className="type-caption font-medium tabular-nums text-foreground">
             {t("made.total", { n: made.total })}
           </p>
           <Capped
@@ -119,7 +119,7 @@ export function ImportRunMadeSection({
                     {p.name}
                   </Link>
                 ) : (
-                  <span className="text-[13px]">{p.name}</span>
+                  <span className="type-caption">{p.name}</span>
                 )}
                 {p.reused && <span className={QUIET}>{t("made.reused")}</span>}
               </li>
@@ -141,7 +141,7 @@ export function ImportRunMadeSection({
                     {v.name}
                   </Link>
                 ) : (
-                  <span className="text-[13px]">{v.name}</span>
+                  <span className="type-caption">{v.name}</span>
                 )}
                 {v.viewType && (
                   <span className={QUIET}>{humanizeToken(v.viewType)}</span>
@@ -169,7 +169,7 @@ function MadeList<X>({
 }) {
   return (
     <div className="flex flex-col gap-1">
-      <h4 className="flex items-baseline gap-2 text-[12.5px] font-medium text-foreground/80">
+      <h4 className="flex items-baseline gap-2 type-meta font-medium text-foreground/80">
         {heading}
         <span className="tabular-nums text-foreground/65">{count}</span>
       </h4>

@@ -1262,7 +1262,9 @@ export function aiTurnHold(p: {
 }
 
 /** {@link PodAiPull}, read; a failed read is `unknown` (and logged). */
-async function readPodAiPull(log: Record<string, unknown>): Promise<PodAiPull> {
+export async function readPodAiPull(
+  log: Record<string, unknown>
+): Promise<PodAiPull> {
   try {
     const { availability, sync } = await readPodAiAvailability();
     if (sync?.outcome !== "ok" || !availability) return "unknown";
@@ -1759,6 +1761,8 @@ async function askToKeepGoing(p: {
   const ask: SlotAsk = {
     mode: "confirm",
     prompt,
+    // Closed: only a typed no stops the continuation (`said.type === "confirm"`).
+    allowOther: false,
     // The answer wakes the asking agent (`session-answer.ts`): it is the one
     // that goes on or stops.
     yes: { description: "The agent picks up where it stopped" },

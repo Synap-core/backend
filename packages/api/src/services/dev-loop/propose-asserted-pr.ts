@@ -8,8 +8,9 @@
  * withdraws the outcome a pull request names, and not a hold, a Wait or a
  * blocker's release (`readFactRows` reads trusted rows only).
  *
- * When one of them WOULD have acted, this files ONE proposal for the person,
- * for the fact (`proposeAcceptFact`, generic: one per fact key, filed under a
+ * When one of them WOULD have acted, and no verified copy came in the time it is
+ * given (`observations/wait-before-asking.ts`), this files ONE proposal for the
+ * person, for the fact (`proposeAcceptFact`, generic: one per fact key, filed under a
  * lock). The words that name this family of facts are here, in a module that
  * already carries the dev-flow vocabulary, never in the generic layer.
  *
@@ -27,6 +28,12 @@ import {
   producerDataOf,
   proposeAcceptFact,
 } from "../observations/accept-unverified-fact.js";
+import { listAcceptFact } from "../observations/accept-fact-list.js";
+import type { UncheckedWhy } from "../../connectors/github-change.js";
+import {
+  podAdminUrl,
+  sourcesConnectUrl,
+} from "../../utils/pod-admin-origin.js";
 import {
   resolveOpenSlots,
   type MergeSweepOutcome,
@@ -103,16 +110,53 @@ function sayings(
 }
 
 /**
- * Files the ONE proposal of an unverified fact when something would have
- * acted on it; returns what the sweep would have reported (`proposed` per open
- * slot, or the outcome that needs no proposal).
+ * What the person reads when GitHub could not be asked about a repository's
+ * merges: why, and the door that lets the pod check them by itself.
  */
-export async function proposeAssertedFact(
+export function uncheckedWords(
+  repo: string,
+  why: UncheckedWhy
+): { title: string; intro: string } {
+  const link = (label: string, url: string | null) =>
+    url ? `[${label}](${url})` : label;
+  const [ask, how] = {
+    not_connected: [
+      "Connect GitHub so the pod can check them by itself.",
+      `${link("Connect GitHub", sourcesConnectUrl({ service: "github" }))}: once it reaches ${repo}, the pod checks these itself and this request ends.`,
+    ],
+    not_covered: [
+      "Let your GitHub connection reach it so the pod can check them by itself.",
+      `${link("Manage your GitHub connection", podAdminUrl("/settings/review#code-host"))}: once it reaches ${repo}, the pod checks these itself and this request ends.`,
+    ],
+    unreadable: [
+      "GitHub gave the pod no answer about them.",
+      "The pod asks again every hour, and this request ends when GitHub answers.",
+    ],
+  }[why] as [string, string];
+  return {
+    title: `${repo}: merges can't be checked. ${ask}`,
+    intro:
+      `A source that holds only a shared secret reported what is listed below, and work waits on it. The pod did not act on it.\n\n${how}\n\n` +
+      `Or decide now: approve only if every line is true (leave out the ones that are not). The pod then records them as verified and carries on.`,
+  };
+}
+
+/** What an unverified fact would have moved, had the pod trusted it. */
+interface AssertedJudgement {
+  outcomes: MergeSweepOutcome[];
+  slots: Array<Omit<MergeSweepOutcome, "result">>;
+  holdTarget: string | null;
+  automationNames: string[];
+  wouldAct: boolean;
+}
+
+/** Would anything act on this fact, now? Reads only: it files and moves nothing. */
+export async function judgeAssertedFact(
   input: ProposeAssertedInput
-): Promise<MergeSweepOutcome[]> {
+): Promise<AssertedJudgement> {
   const { userId, kind, event, fact } = input;
   const outcomes: MergeSweepOutcome[] = [];
-  const slots: Array<Omit<MergeSweepOutcome, "result">> = [];
+  const slots: AssertedJudgement["slots"] = [];
   if (kind && event) {
     const sweepInput: SweepInput = {
       userId,
@@ -150,9 +194,35 @@ export async function proposeAssertedFact(
     eventType: fact.type,
     data: fact.data,
   });
-  const wouldAct =
-    slots.length > 0 || holdTarget !== null || automationNames.length > 0;
-  if (!wouldAct) return outcomes;
+  return {
+    outcomes,
+    slots,
+    holdTarget,
+    automationNames,
+    wouldAct:
+      slots.length > 0 || holdTarget !== null || automationNames.length > 0,
+  };
+}
+
+/**
+ * Files the ONE proposal of an unverified fact when something would have
+ * acted on it; returns what the sweep would have reported (`proposed` per open
+ * slot, or the outcome that needs no proposal), and the proposal when one stands
+ * (`created`: this call filed it). One per fact, or one per repository for what
+ * GitHub could not be asked about (`unchecked`).
+ */
+export async function proposeAssertedFact(
+  input: ProposeAssertedInput,
+  /** Set: GitHub could not be asked, so it joins its repository's one request. */
+  unchecked?: UncheckedWhy
+): Promise<{
+  outcomes: MergeSweepOutcome[];
+  proposal: { id: string; created: boolean } | null;
+}> {
+  const { userId, kind, event, fact } = input;
+  const { outcomes, slots, holdTarget, automationNames, wouldAct } =
+    await judgeAssertedFact(input);
+  if (!wouldAct) return { outcomes, proposal: null };
 
   const said = sayings(kind, event, fact.data);
   const { says, quoted } = said;
@@ -161,7 +231,7 @@ export async function proposeAssertedFact(
       ? `${said.settles}, and lets ${automationNames.map((n) => `"${n}"`).join(", ")} move the records it names`
       : said.settles;
   const subjectRef = text(fact.data.subjectRef) ?? fact.eventId;
-  const { proposalId } = await proposeAcceptFact({
+  const filing = {
     userId,
     eventId: fact.eventId,
     factKey: fact.factKey,
@@ -174,15 +244,26 @@ export async function proposeAssertedFact(
       occurredAt: fact.occurredAt,
       workspaceId: fact.workspaceId,
     },
-    title: `An unverified source says ${says}: accept it?`,
-    reasoning:
-      `A source that holds only a shared secret reported that ${says}. ` +
-      `The pod recorded it but did not act on it: accepting it would settle ${settles}. ` +
-      `Approve if it is true: the pod then records it as verified and carries on.` +
-      (quoted ? `\n\n${quoted}` : ""),
-  });
+  };
+  const { proposalId, created } =
+    unchecked && event
+      ? await listAcceptFact({
+          ...filing,
+          ...uncheckedWords(event.repo, unchecked),
+          place: event.repo.toLowerCase(),
+          name: says,
+        })
+      : await proposeAcceptFact({
+          ...filing,
+          title: `An unverified source says ${says}: accept it?`,
+          reasoning:
+            `A source that holds only a shared secret reported that ${says}. ` +
+            `The pod recorded it but did not act on it: accepting it would settle ${settles}. ` +
+            `Approve if it is true: the pod then records it as verified and carries on.` +
+            (quoted ? `\n\n${quoted}` : ""),
+        });
   for (const base of slots) {
     outcomes.push({ ...base, result: "proposed", proposalId });
   }
-  return outcomes;
+  return { outcomes, proposal: { id: proposalId, created } };
 }

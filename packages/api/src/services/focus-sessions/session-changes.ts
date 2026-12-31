@@ -27,7 +27,11 @@
  *                          NOT the pod's recall notices (role `assistant`,
  *                          author `human`), NOT agent posts, NOT a teammate.
  *                          A reply that IS an answer is reported once, as
- *                          `answer`, when both kinds are asked for.
+ *                          `answer`, when both kinds are asked for. When the
+ *                          message is a SCREEN COMMENT (the root of a
+ *                          `session` comment thread) or the owner's reply in
+ *                          one, it carries `comment` (`SessionCommentWake`):
+ *                          the thread, what was on screen, how to reply IN it.
  *   - `session_message`  — a COORDINATION POST another session's agent
  *                          addressed to this session (`sessionPost`, the
  *                          inbox predicate in `session-inbox.ts`): `intent`,
@@ -98,6 +102,15 @@
  *                          reason for a hold's wake)}, the reason `fenced`
  *                          (it quotes a lane's summary or a pauser's words).
  *                          `at` = when it fired.
+ *   - `rules_changed`    — a standing rule of the person's changed (created,
+ *                          edited, approved, archived, strength): derived from
+ *                          `skill_versions`, the one row the database writes
+ *                          per change whatever door made it
+ *                          (`services/knowhow/rule-changes.ts`). Only on an
+ *                          OPEN session the reader owns; at most ONE per read,
+ *                          the latest, and none without a cursor or floor.
+ *                          Read `synap_standing` again. A hard delete leaves
+ *                          no version row, so it is not reported.
  *
  * WAKE VERDICT (plan 07f8a997 W1): every event carries `wake`, THE wake rule
  * (`isWakeWorthy`, `@synap-core/types/focus-sessions`) applied for the
@@ -106,7 +119,7 @@
  * (unless the reading agent decided it), a PR merged or closed, checks that
  * finished, a blocker that ended, a signal, a `status_moved` that is a
  * pause the pod resumed (actor system, from `paused` to a live status: a
- * hold's `until` met), and the pod waking the session (`session_woken`). False: `stage_moved`, `hold_set`, any other move.
+ * hold's `until` met), and the pod waking the session (`session_woken`). False: `stage_moved`, `hold_set`, `rules_changed`, any other move.
  *
  * CURSOR: `since` is EXCLUSIVE over each event's `at` (millisecond ISO — the
  * database's microseconds are truncated BEFORE the comparison, or a row would
@@ -167,6 +180,7 @@ import {
 } from "@synap-core/types";
 import { DEPENDENCY_LINK_TYPE } from "@synap-core/types/connections";
 import {
+  OPEN_SESSION_STATUSES,
   SESSION_CHANGE_KINDS,
   isWakeWorthy,
   resolveSessionTitle,
@@ -187,10 +201,18 @@ import {
   type SessionAnswerItem,
 } from "./list-session-answers.js";
 import { sessionReadableWhere } from "../../access/session-visibility.js";
+import { readLatestRuleChange } from "../knowhow/rule-changes.js";
 import { eventVisibleWhere } from "../../access/event-visibility.js";
 import { extractProposalName } from "../proposals/fingerprint.js";
 import { fenceUntrustedData } from "../agent-dispatch/binding-call.js";
 import { stageLedgerEventId } from "./stage-ledger-event.js";
+import { heldRooms } from "./conversation-holder.js";
+import {
+  readCommentAnchor,
+  sessionCommentWake,
+  type ScreenLocator,
+  type SessionCommentWake,
+} from "@synap-core/types/comment-anchor";
 import type {
   SessionPostIntent,
   SessionPostMeta,
@@ -201,6 +223,7 @@ import {
   addressedToSessionWhere,
   unreadSessionPostWhere,
 } from "./session-inbox.js";
+import { leaveUnreadableRequestsUnnamed } from "../proposals/record-gate.js";
 
 // The kinds and the ONE wake rule live in `@synap-core/types` (plan 07f8a997
 // W1): the CLI, synap-bridge and the apps read the same list.
@@ -303,6 +326,10 @@ type SessionChangeEventBody =
       untrusted: true;
       fenced: string;
       message: { id: string; text: string; authorId: string };
+      /** The session's own room, or the room of the object it holds. */
+      channelId: string;
+      /** The message opens, or replies in, a screen-comment thread. */
+      comment?: SessionCommentWake;
     })
   | (EventBase & {
       kind: "session_message";
@@ -379,6 +406,8 @@ type SessionChangeEventBody =
         delivered: boolean;
       };
     })
+  /** Only that the rules moved: their words come from `synap_standing`. */
+  | (EventBase & { kind: "rules_changed" })
   | (EventBase & {
       kind: "signal_raised";
       signal: {
@@ -865,6 +894,7 @@ export async function listSessionChanges(p: {
       updatedAt: true,
       expectedOutputs: true,
       createdAt: true,
+      workspaceId: true,
     },
   });
   if (!session) return null;
@@ -941,7 +971,10 @@ export async function listSessionChanges(p: {
         )
       )
       .orderBy(asc(decidedAt), asc(proposals.id))
-      .limit(limit + 1);
+      .limit(limit + 1)
+      .then((found) =>
+        leaveUnreadableRequestsUnnamed(found, { userId: p.userId })
+      );
     sourceHasMore ||= rows.length > limit;
     for (const r of rows.slice(0, limit)) {
       const reason = r.rejectionReason?.trim() ? r.rejectionReason : null;
@@ -972,19 +1005,31 @@ export async function listSessionChanges(p: {
     }
   }
 
-  if (p.kinds.has("owner_message") && session.channelId) {
+  // The session's own room, and the room of the object it is in charge of.
+  const ownerRooms = !p.kinds.has("owner_message")
+    ? []
+    : [
+        ...(session.channelId ? [session.channelId] : []),
+        ...(session.status === "active"
+          ? (await heldRooms(session.id, ownerId)).map((r) => r.channelId)
+          : []),
+      ];
+  if (ownerRooms.length > 0) {
     const sentAt = msIso(messages.timestamp);
     const rows = await db
       .select({
         id: messages.id,
+        channelId: messages.channelId,
         content: messages.content,
         userId: messages.userId,
+        metadata: messages.metadata,
+        parentId: messages.parentId,
         at: sentAt,
       })
       .from(messages)
       .where(
         and(
-          eq(messages.channelId, session.channelId),
+          inArray(messages.channelId, ownerRooms),
           // The owner TYPING — the same predicate migration 0341 notifies on.
           eq(messages.role, MessageRole.USER),
           eq(messages.authorType, MessageAuthorType.HUMAN),
@@ -1010,8 +1055,56 @@ export async function listSessionChanges(p: {
         e.kind === "answer" && e.answer.messageId ? [e.answer.messageId] : []
       )
     );
-    for (const r of rows.slice(0, limit)) {
+    const page = rows.slice(0, limit);
+    // A SCREEN COMMENT (a `session` thread root, read through the ONE
+    // parser) wakes with what was on screen; the owner's reply in one, with
+    // its root's screen. One read for the page's reply roots.
+    const sessionScreen = (metadata: unknown): ScreenLocator | null => {
+      const read = readCommentAnchor(
+        (metadata as { anchor?: unknown } | null)?.anchor
+      );
+      return read?.kind === "session" && read.anchor.sessionId === session.id
+        ? read.anchor.screen
+        : null;
+    };
+    const rootIds = [
+      ...new Set(page.flatMap((r) => (r.parentId ? [r.parentId] : []))),
+    ];
+    const rootScreens = new Map<string, ScreenLocator>();
+    if (rootIds.length > 0) {
+      const roots = await db
+        .select({ id: messages.id, metadata: messages.metadata })
+        .from(messages)
+        .where(
+          and(
+            inArray(messages.channelId, ownerRooms),
+            inArray(messages.id, rootIds),
+            isNull(messages.parentId),
+            isNull(messages.deletedAt)
+          )
+        );
+      for (const root of roots) {
+        const screen = sessionScreen(root.metadata);
+        if (screen) rootScreens.set(root.id, screen);
+      }
+    }
+    for (const r of page) {
       if (answerIds.has(r.id)) continue; // reported once, as its answer
+      const ownScreen = r.parentId ? null : sessionScreen(r.metadata);
+      const replyScreen = r.parentId ? rootScreens.get(r.parentId) : undefined;
+      const comment = ownScreen
+        ? sessionCommentWake({
+            threadId: r.id,
+            reply: false,
+            screen: ownScreen,
+          })
+        : replyScreen && r.parentId
+          ? sessionCommentWake({
+              threadId: r.parentId,
+              reply: true,
+              screen: replyScreen,
+            })
+          : null;
       cursored.push({
         kind: "owner_message",
         id: r.id,
@@ -1019,6 +1112,8 @@ export async function listSessionChanges(p: {
         untrusted: true,
         fenced: fenceUntrustedData(r.content, "synap session owner message"),
         message: { id: r.id, text: r.content, authorId: r.userId },
+        channelId: r.channelId!,
+        ...(comment ? { comment } : {}),
       });
     }
   }
@@ -1367,6 +1462,27 @@ export async function listSessionChanges(p: {
             : null,
           reason,
         },
+      });
+    }
+  }
+
+  if (
+    p.kinds.has("rules_changed") &&
+    floor &&
+    ownerId === p.userId &&
+    (OPEN_SESSION_STATUSES as readonly string[]).includes(session.status)
+  ) {
+    const change = await readLatestRuleChange({
+      personUserId: p.userId,
+      workspaceId: session.workspaceId,
+      after: floor,
+    });
+    if (change) {
+      cursored.push({
+        kind: "rules_changed",
+        // Per session: in a conversation's feed one id names one event.
+        id: `rules:${session.id}:${change.versionId}`,
+        at: change.at,
       });
     }
   }

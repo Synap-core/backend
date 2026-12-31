@@ -76,7 +76,7 @@ export function useTakeBack<R extends ApprovalRowLike>(
       confirmColor="warning"
       isPending={revoke.isPending}
     >
-      {actError && <p className="text-[12.5px] text-status-down">{actError}</p>}
+      {actError && <p className="type-meta text-status-down">{actError}</p>}
     </ConfirmModal>
   );
 

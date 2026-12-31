@@ -17,7 +17,6 @@ import { healthRouter } from "./routers/health.js";
 import { webhooksRouter } from "./routers/webhooks.js";
 import { documentsRouter } from "./routers/documents.js";
 import { capturesRouter } from "./routers/captures.js";
-import { contentRouter } from "./routers/content.js";
 import { filesRouter } from "./routers/files.js";
 import { inboxRouter } from "./routers/inbox.js";
 import { intelligenceRegistryRouter } from "./routers/intelligence-registry.js";
@@ -59,6 +58,7 @@ import { personalitiesRouter } from "./routers/personalities.js";
 import { knowhowRouter } from "./routers/knowhow.js";
 import { presenceRouter } from "./routers/presence.js";
 import { governanceRulesRouter } from "./routers/governance-rules.js";
+import { handsOffWindowsRouter } from "./routers/hands-off-windows.js";
 import { governanceCeilingsRouter } from "./routers/governance-ceilings.js";
 import { guidelinesRouter } from "./routers/guidelines.js";
 import { govConfigRouter } from "./routers/gov-config.js";
@@ -78,6 +78,7 @@ import { proactiveRouter } from "./routers/proactive.js";
 import { consoleThemeRouter } from "./routers/console-theme.js";
 import { podHealthRouter } from "./routers/pod-health.js";
 import { podPurposeRouter } from "./routers/pod-purpose.js";
+import { podContentLanguageRouter } from "./routers/pod-content-language.js";
 import { backupsRouter } from "./routers/backups.js";
 import { syncManagementRouter } from "./routers/sync-management.js";
 import { trustedIssuersRouter } from "./routers/trusted-issuers.js";
@@ -152,7 +153,6 @@ export const coreRouter = router({
   integrations: webhooksRouter,
   documents: documentsRouter,
   captures: capturesRouter,
-  content: contentRouter,
   storage: filesRouter,
   notifications: inboxRouter,
   intelligenceRegistry: intelligenceRegistryRouter,
@@ -216,6 +216,8 @@ export const coreRouter = router({
   knowhow: knowhowRouter,
   presence: presenceRouter,
   governanceRules: governanceRulesRouter,
+  // The person's hands-off window over deploy approvals (0595).
+  handsOffWindows: handsOffWindowsRouter,
   governanceCeilings: governanceCeilingsRouter,
   guidelines: guidelinesRouter,
   govConfig: govConfigRouter,
@@ -240,6 +242,7 @@ export const coreRouter = router({
   // Pod admin › Pod health: resource readings, alert thresholds, host actions.
   podHealth: podHealthRouter,
   podPurpose: podPurposeRouter,
+  podContentLanguage: podContentLanguageRouter,
   backups: backupsRouter,
   sync: syncManagementRouter,
   trustedIssuers: trustedIssuersRouter,

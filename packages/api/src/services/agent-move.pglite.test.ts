@@ -59,10 +59,6 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 vi.mock("../utils/audit-log.js", () => ({ auditLog: async () => null }));
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: async () => undefined,
-}));
 // The pod admin is named, not derived from memberships this test never sets.
 vi.mock("../utils/workspace-role.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),

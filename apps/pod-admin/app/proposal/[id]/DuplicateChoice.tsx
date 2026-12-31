@@ -72,7 +72,7 @@ function TwinDoor({
         <span className="truncate font-medium text-foreground">{name}</span>
       </Pill>
       <span
-        className={`text-[12px] ${
+        className={`type-meta ${
           duplicateIsSample(candidate) ? "text-warning" : "text-foreground/55"
         }`}
       >
@@ -102,7 +102,7 @@ export function TwinDoors({
       data-review-twins=""
       className="flex flex-wrap items-center gap-x-3 gap-y-1.5"
     >
-      <span className="text-[12px] font-medium text-foreground/65">
+      <span className="type-meta font-medium text-foreground/65">
         Looks like
       </span>
       {candidates.map((c) => (
@@ -113,7 +113,7 @@ export function TwinDoors({
         />
       ))}
       {truncated && (
-        <span className="text-[12px] text-foreground/55">and more</span>
+        <span className="type-meta text-foreground/55">and more</span>
       )}
     </div>
   );
@@ -122,7 +122,7 @@ export function TwinDoors({
 /** The quiet mark for a duplicate lookup that failed: never read as "no twin". */
 export function DuplicateUnchecked() {
   return (
-    <span className="inline-flex items-center gap-1.5 text-[12px] text-foreground/60">
+    <span className="inline-flex items-center gap-1.5 type-meta text-foreground/60">
       <CopyX aria-hidden className="h-3.5 w-3.5" />
       {DUPLICATE_UNCHECKED_LINE}
     </span>
@@ -148,7 +148,7 @@ function PickTwin({
       value={value ?? ""}
       onValueChange={onChange}
       isDisabled={disabled}
-      classNames={{ label: "text-[12px] text-foreground/65" }}
+      classNames={{ label: "type-meta text-foreground/65" }}
     >
       {twins.map((twin) => (
         <Radio
@@ -197,9 +197,7 @@ export function TwinVerbs({
         />
       )}
       {several && pickedId === null && (
-        <span className="text-[12px] text-foreground/60">
-          {PICK_TWIN_FIRST}
-        </span>
+        <span className="type-meta text-foreground/60">{PICK_TWIN_FIRST}</span>
       )}
       <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,11rem),1fr))] gap-2">
         {verbs.map((verb) => {
@@ -214,12 +212,12 @@ export function TwinVerbs({
               isDisabled={busy}
               onPress={() => onResolve(verb.resolution)}
             >
-              <span className="inline-flex items-center gap-1.5 text-[13.5px] font-medium">
+              <span className="inline-flex items-center gap-1.5 type-caption font-medium">
                 {primary && <Check aria-hidden size={15} />}
                 {verb.label}
               </span>
               <span
-                className={`text-[11.5px] font-normal leading-snug ${
+                className={`type-meta font-normal leading-snug ${
                   primary ? "opacity-85" : "text-foreground/60"
                 }`}
               >
@@ -267,7 +265,7 @@ export function TwinStopVerbs({
         aria-label="Already in your pod"
         className="flex flex-wrap items-center gap-x-3 gap-y-1.5"
       >
-        <span className="text-[12px] font-medium text-foreground/65">
+        <span className="type-meta font-medium text-foreground/65">
           Already in your pod
         </span>
         {twins.map((twin) => {
@@ -303,12 +301,12 @@ export function TwinStopVerbs({
               isDisabled={busy}
               onPress={() => onAnswer(verb.verb)}
             >
-              <span className="inline-flex items-center gap-1.5 text-[13.5px] font-medium">
+              <span className="inline-flex items-center gap-1.5 type-caption font-medium">
                 {primary && <Check aria-hidden size={15} />}
                 {verb.label}
               </span>
               <span
-                className={`text-[11.5px] font-normal leading-snug ${
+                className={`type-meta font-normal leading-snug ${
                   primary ? "opacity-85" : "text-foreground/60"
                 }`}
               >
@@ -376,7 +374,7 @@ export function ItemTwinChoice({
           </Radio>
         ))}
       </RadioGroup>
-      <span className="text-[12px] text-foreground/60">
+      <span className="type-meta text-foreground/60">
         {waitingForPick ? PICK_TWIN_FIRST : verb.hint}
       </span>
     </div>

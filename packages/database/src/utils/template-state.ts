@@ -82,6 +82,7 @@ export interface TemplateStatePatch {
   declinedItems?: string[] | null;
   heldForDataChanges?: string[] | null;
   heldForDataChangesUnreadable?: true | null;
+  given?: TemplateState["given"] | null;
 }
 
 /** Promoted columns a reader can pass for a row whose settings lack the key. */
@@ -182,7 +183,26 @@ function parsePacks(v: unknown): TemplatePackEntry[] | undefined {
       ...(e.off !== undefined ? { off: parseOff(e.off) } : {}),
       ...(e.started === true ? { started: true as const } : {}),
       ...(isNotAdded(e.notAdded) ? { notAdded: e.notAdded } : {}),
+      ...(strings(e.overrides)?.length
+        ? { overrides: strings(e.overrides)! }
+        : {}),
     });
+  }
+  return out;
+}
+
+function parseGiven(v: unknown): TemplateState["given"] {
+  if (!isObject(v)) return undefined;
+  const out: NonNullable<TemplateState["given"]> = {};
+  for (const [slug, e] of Object.entries(v)) {
+    if (!isObject(e) || !str(e.version)) continue;
+    out[slug] = {
+      version: str(e.version)!,
+      ...(e.catalog === null || str(e.catalog)
+        ? { catalog: str(e.catalog) ?? null }
+        : {}),
+      ...(e.newer === true ? { newer: true as const } : {}),
+    };
   }
   return out;
 }
@@ -227,6 +247,8 @@ function normalize(t: Record<string, unknown>): TemplateState {
   if (held) out.heldForDataChanges = held;
   if (t.heldForDataChangesUnreadable === true)
     out.heldForDataChangesUnreadable = true;
+  const given = parseGiven(t.given);
+  if (given) out.given = given;
   return out;
 }
 
@@ -332,6 +354,11 @@ export function mergeTemplateState(
     else next[key] = value;
   }
   const out = next as unknown as TemplateState;
+  // A version is the version OF a template: a space that takes another one has
+  // none of it until an apply earns it. One whose template was not named keeps
+  // it: only its name was missing.
+  if (base.slug && out.slug !== base.slug && patch.version === undefined)
+    out.version = null;
   if (out.state !== "failed") {
     delete out.failedLayer;
     delete out.failedStep;
@@ -373,14 +400,20 @@ export function withPack(
     firstInstall?: string;
     /** What this apply could not add; `null` or a version earned clears it. */
     notAdded?: TemplatePackNotAdded | null;
+    /** The keys it overrides (`template-overrides.ts`); absent = keep. */
+    overrides?: readonly string[];
   },
   now: string
 ): TemplatePackEntry[] {
   const list = packs ?? [];
   const existing = list.find((p) => p.slug === pack.slug);
+  const kept = existing?.notAdded;
   const notAdded =
     pack.notAdded === undefined && !pack.version
-      ? existing?.notAdded
+      ? // An apply that starts again has not brought that version whole.
+        kept && pack.started
+        ? { at: kept.at, by: kept.by, items: kept.items }
+        : kept
       : pack.notAdded;
   const entry: TemplatePackEntry = {
     slug: pack.slug,
@@ -403,6 +436,9 @@ export function withPack(
       ? { started: true as const }
       : {}),
     ...(notAdded ? { notAdded } : {}),
+    ...((pack.overrides ?? existing?.overrides)?.length
+      ? { overrides: [...(pack.overrides ?? existing!.overrides!)] }
+      : {}),
   };
   return [...list.filter((p) => p.slug !== pack.slug), entry];
 }
@@ -609,6 +645,7 @@ export function upsertPack(
     version?: string | null;
     started?: boolean;
     firstInstall?: string;
+    overrides?: readonly string[];
   },
   opts: WriteTemplateStateOptions = {}
 ): Promise<TemplateState | null> {

@@ -23,12 +23,15 @@ import {
   appAccessWithin,
   appScopesCompareCost,
   candidateAccess,
+  compareAppScopes,
   expandAppAccess,
   grantScopesForAccess,
   isPodWideReadPermission,
   KindsRequestError,
   LIFT_PROBE_BUDGET,
   liftApprovedRequests,
+  NO_SPACE_ID,
+  normalizeAppAccess,
   pairsOfRequests,
   parseAppAccess,
   parsePermission,
@@ -1022,5 +1025,139 @@ describe("liftApprovedRequests — bounded work (LIFT_PROBE_BUDGET, review of #1
     expect(liftApprovedRequests(uniform, { examples: false })).toEqual(
       liftApprovedRequests(uniform)
     );
+  });
+});
+
+// The pod place (decision 097415a5): `write.podPlace`, minted as its own
+// `[NO_SPACE_ID]` scope, lifted and read back without loss.
+describe("the pod place in an app's access", () => {
+  const MAKE_VIEW = "view.create";
+  const MAKE_PERSON = "entity.person.create";
+  const access: AppAccess = {
+    version: 2,
+    permissions: [R_NOTE, MAKE_PERSON],
+    read: { spaces: "all", projects: [] },
+    write: { spaces: [A], projects: [], podPlace: [MAKE_VIEW, MAKE_PERSON] },
+  };
+  const podReq = (permission: string): GrantRequest => {
+    const [subject, a, b] = permission.split(".");
+    return b === undefined
+      ? { subject: subject!, action: a!, workspaceId: null }
+      : { subject: subject!, qualifier: a!, action: b, workspaceId: null };
+  };
+
+  it("mints the pod-place writes as one scope of their own, at [NO_SPACE_ID] only", () => {
+    const scopes = grantScopesForAccess(access);
+    const at = scopes.filter((s) => s.workspaceIds?.includes(NO_SPACE_ID));
+    expect(at).toEqual([
+      { permissions: [MAKE_VIEW, MAKE_PERSON], workspaceIds: [NO_SPACE_ID] },
+    ]);
+    // A write held only at the pod place is not minted in space A.
+    expect(
+      scopes.some((s) =>
+        permits(s, { subject: "view", action: "create", workspaceId: A })
+      )
+    ).toBe(false);
+    // ...and is minted at the pod place.
+    expect(scopes.some((s) => permits(s, podReq(MAKE_VIEW)))).toBe(true);
+    // CONTROL: without the pod place, no scope permits a write in no space.
+    const without = grantScopesForAccess({
+      ...access,
+      write: { spaces: [A], projects: [] },
+    });
+    expect(without.some((s) => permits(s, podReq(MAKE_PERSON)))).toBe(false);
+  });
+
+  it("round trips: stored, read back, expanded and lifted from its pairs, losslessly", () => {
+    const stored = JSON.parse(JSON.stringify(normalizeAppAccess(access)));
+    const read = parseAppAccess(stored);
+    expect(read).toEqual(normalizeAppAccess(access));
+    expect(sameAppAccess(read!, access)).toBe(true);
+    const pairs = expandAppAccess(access);
+    expect(
+      pairs.filter((p) => p.where.kind === "podPlace").map((p) => p.permission)
+    ).toEqual([MAKE_VIEW, MAKE_PERSON]);
+    // The pairs as the wire carries them, lifted back.
+    const requests = pairs.map((p) =>
+      p.where.kind === "podPlace"
+        ? {
+            permission: p.permission,
+            workspaceId: null,
+            scope: "podPlace" as const,
+          }
+        : p.where.kind === "space"
+          ? { permission: p.permission, workspaceId: p.where.id }
+          : {
+              permission: p.permission,
+              workspaceId: null,
+              scope: "pod" as const,
+            }
+    );
+    const lifted = liftApprovedRequests(requests);
+    expect("access" in lifted, JSON.stringify(lifted)).toBe(true);
+    if ("access" in lifted) {
+      expect(sameAppAccess(lifted.access, access)).toBe(true);
+      expect(normalizeAppAccess(lifted.access).write.podPlace).toEqual([
+        MAKE_VIEW,
+        MAKE_PERSON,
+      ]);
+    }
+  });
+
+  it("a pod-place pair reads at the pod place; a null write with no scope stays unplaceable", () => {
+    const { pairs, unplaceable } = pairsOfRequests([
+      { permission: MAKE_VIEW, workspaceId: null, scope: "podPlace" },
+      { permission: MAKE_PERSON, workspaceId: null },
+    ]);
+    expect(pairs).toEqual([
+      { permission: MAKE_VIEW, where: { kind: "podPlace" } },
+    ]);
+    expect(unplaceable).toEqual([
+      { permission: MAKE_PERSON, workspaceId: null },
+    ]);
+    expect(candidateAccess(pairs).write.podPlace).toEqual([MAKE_VIEW]);
+    expect(candidateAccess(pairs).permissions).toEqual([]);
+    expect(scopesOfPairs(pairs)).toEqual([
+      { permissions: [MAKE_VIEW], workspaceIds: [NO_SPACE_ID] },
+    ]);
+  });
+
+  // Rules out: a pod-wide read standing for the pod place, or the reverse.
+  it("compares place by place: a pod-wide read never covers a pod-place write", () => {
+    const readOnly: AppAccess = {
+      ...access,
+      write: { spaces: [A], projects: [] },
+    };
+    expect(appAccessWithin(access, readOnly)).toBe(false);
+    expect(appAccessWithin(readOnly, access)).toBe(true);
+    const { widens } = compareAppScopes(
+      grantScopesForAccess(readOnly),
+      grantScopesForAccess(access)
+    );
+    expect(widens.map((p) => p.where)).toContainEqual({ kind: "podPlace" });
+  });
+
+  it("the canonical form drops a pod-place entry off the list, and parse refuses a malformed one", () => {
+    const n = normalizeAppAccess({
+      ...access,
+      write: {
+        spaces: [A],
+        projects: [],
+        podPlace: [" view.create ", "view.create", "view.read", "view.delete"],
+      },
+    });
+    expect(n.write.podPlace).toEqual([MAKE_VIEW]);
+    expect(
+      normalizeAppAccess({
+        ...access,
+        write: { spaces: [A], projects: [], podPlace: [] },
+      }).write
+    ).toEqual({ spaces: [A], projects: [] });
+    const ok = JSON.parse(JSON.stringify(normalizeAppAccess(access)));
+    for (const podPlace of ["view.create", [""], [1], null])
+      expect(
+        parseAppAccess({ ...ok, write: { ...ok.write, podPlace } }),
+        JSON.stringify(podPlace)
+      ).toBeNull();
   });
 });

@@ -1,15 +1,16 @@
 /**
- * A cron automation's next slot is a Wait (W1-S5b, R3 "time as events"):
+ * A cron automation's next slot is a Wait (R3 "time as events"):
  * origin `schedule`, subject the automation, until the slot, then `run_flow`.
- * Its firing is a `wait.fired` fact on the log, on time, and runs through the
- * same claim the minute poll takes, so the two start one run. Doors that move
- * the schedule re-sync it ({@link syncScheduleWaits}); every write here is
- * best effort, the poll and the waits tick's coverage pass are the net.
+ * Its firing is a `wait.fired` fact on the log and the only thing that starts
+ * the slot's run. The status door (`setAutomationStatus`) and an edited
+ * schedule re-sync it ({@link syncScheduleWaits}); every write here is best
+ * effort, the waits tick's coverage pass is the net.
  */
 import { and, eq, inArray } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { createLogger } from "@synap-core/core";
 import { isUuid } from "@synap-core/types/property-render";
+import { nextCronRunAtFor } from "@synap/shared-utils";
 import { waitUntilNeedsZone, type WaitEffect } from "@synap-core/types/waits";
 import type * as schema from "../../schema/index.js";
 import { automations } from "../../schema/automations.js";
@@ -77,7 +78,7 @@ export function scheduleWaitSlotOf(
 /**
  * Arm one slot's Wait (idempotent: the one already waiting on that slot is
  * returned, `exists`). Never throws: a refused or failed arm is logged and
- * answered null (the poll and the coverage pass are the net). Inside a
+ * answered null (the coverage pass is the net). Inside a
  * caller's transaction it runs in its own savepoint, so a failure never
  * aborts the caller's write.
  */
@@ -91,14 +92,14 @@ export async function armScheduleWait(
     if (r.status === "invalid") {
       logger.warn(
         { automationId: s.automationId, message: r.message },
-        "schedule wait: its slot could not be armed (the poll still fires it)"
+        "schedule wait: its slot could not be armed"
       );
     }
     return r;
   } catch (err) {
-    logger.warn(
+    logger.error(
       { err, automationId: s.automationId },
-      "schedule wait: arming failed (the poll and the coverage pass are the net)"
+      "schedule wait: arming failed (the coverage pass is the net)"
     );
     return null;
   }
@@ -144,7 +145,8 @@ export function sameScheduleSlot(a: Date | null, b: Date | null): boolean {
 /**
  * RE-SYNC one automation's slot Wait after a door moved its schedule or its
  * status (create, activate, edit, pause, archive): read the row as it now
- * stands; an active cron row with a slot gets that slot's Wait, and every
+ * stands; an active cron row gets its slot's Wait (one that holds no slot is
+ * given its next one from now, never a missed one), and every
  * other waiting schedule Wait of it ends `cancelled` (`schedule_moved` when
  * another slot replaced it, `schedule_stopped` when nothing is scheduled).
  * Never throws (logged): the Wait's own standing check, when it fires, and
@@ -161,7 +163,7 @@ export async function syncScheduleWaits(
     // write never aborts the caller's.
     await (db as Db).transaction((tx) => syncInTx(tx, automationId, now));
   } catch (err) {
-    logger.warn(
+    logger.error(
       { err, automationId },
       "schedule wait: re-sync failed (its standing check and the coverage pass are the net)"
     );
@@ -178,17 +180,26 @@ async function syncInTx(
       id: automations.id,
       status: automations.status,
       triggerType: automations.triggerType,
+      triggerConfig: automations.triggerConfig,
       nextRunAt: automations.nextRunAt,
       createdBy: automations.createdBy,
       workspaceId: automations.workspaceId,
     })
     .from(automations)
     .where(eq(automations.id, automationId))
-    .limit(1);
+    .limit(1)
+    // Held to the end: a slot moved meanwhile must not have its Wait cancelled.
+    .for("no key update");
   const slot =
     row?.status === "active" && row.triggerType === "cron"
-      ? (row.nextRunAt ?? null)
+      ? (row.nextRunAt ?? nextCronRunAtFor(row.triggerConfig, now))
       : null;
+  if (row && slot && !row.nextRunAt) {
+    await db
+      .update(automations)
+      .set({ nextRunAt: slot, updatedAt: new Date() })
+      .where(eq(automations.id, row.id));
+  }
   for (const w of await waitingScheduleWaits(db, [automationId])) {
     if (slot && sameScheduleSlot(w.slot, slot)) continue;
     await cancelWait(

@@ -12,9 +12,11 @@
  * reach they had: one of the space's stays that space's, by a share with it.
  *
  * Called only by a person's own yes (an update's tick): never by an update
- * itself, never by an agent.
+ * itself, never by an agent. Who did it and from where is recorded
+ * (`skill-opened-record.ts`), and `undoSkillOpening` puts it all back.
  */
 import { TRPCError } from "@trpc/server";
+import type { AnyColumn } from "drizzle-orm";
 import {
   and,
   capabilities,
@@ -23,20 +25,37 @@ import {
   eq,
   getWorkspaceMembership,
   grantSpaceAccess,
+  gt,
   inArray,
+  isNotNull,
   isNull,
   links,
   liveLinkWhere,
   mcpServers,
   ne,
+  notInArray,
   or,
+  revokeSpaceAccess,
   secrets,
   skills,
   tools,
   withSpaceGrants,
 } from "@synap/database";
+import { dispatchOwed } from "@synap/events";
 
-import { keepGivenOnTheMove } from "./automations-given.js";
+import {
+  AUTOMATIONS_GIVEN_KEY,
+  givenBackIn,
+  keepGivenOnTheMove,
+  readAutomationsGiven,
+} from "./automations-given.js";
+import {
+  lastOpening,
+  mayUndoOpening,
+  recordReach,
+  type Moved,
+  type OpenedRecord,
+} from "./skill-opened-record.js";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type Reader = typeof db | Tx;
@@ -57,16 +76,85 @@ const cannot = (name: string, why: string) =>
   });
 
 interface Opening {
-  skillId: string;
-  containers: string[];
-  tools: string[];
+  skill: Moved & { scope: string | null };
+  containers: Moved[];
+  tools: Moved[];
   /** Tool servers carry no link: the capability's key names them. */
-  servers: string[];
+  servers: Moved[];
   homes: string[];
+  /** Everything the capability holds, moving or not. */
+  parts: string[];
   /** What becomes pod-wide, by what must stay unique there. */
   arriving: Array<{ as: string; id: string; name: string }>;
   /** The capability's other skills: kept to the space each is in. */
   siblings: Array<{ id: string; scope: string | null; home: string | null }>;
+}
+
+/** A capability's key: the column, or the record of one installed before it. */
+const containerKey = drizzleSql<
+  string | null
+>`coalesce(${capabilities.templateKey}, ${capabilities.metadata}->>'templateKey')`;
+
+/** The first of these that a space (null: the whole pod) already has. */
+async function takenAt(
+  reader: Reader,
+  space: string | null,
+  of: {
+    tools: string[];
+    refs: string[];
+    keys: string[];
+    skills: string[];
+    servers: string[];
+  }
+): Promise<{ name: string } | undefined> {
+  const at = (column: AnyColumn) =>
+    space === null ? isNull(column) : eq(column, space);
+  const [tool] = of.tools.length
+    ? await reader
+        .select({ name: tools.name })
+        .from(tools)
+        .where(
+          and(
+            at(tools.workspaceId),
+            of.refs.length
+              ? or(
+                  inArray(tools.name, of.tools),
+                  inArray(tools.credentialRef, of.refs)
+                )
+              : inArray(tools.name, of.tools)
+          )
+        )
+        .limit(1)
+    : [];
+  const [container] = of.keys.length
+    ? await reader
+        .select({ name: capabilities.name })
+        .from(capabilities)
+        .where(
+          and(
+            at(capabilities.workspaceId),
+            inArray(capabilities.templateKey, of.keys)
+          )
+        )
+        .limit(1)
+    : [];
+  const [skill] = of.skills.length
+    ? await reader
+        .select({ name: skills.name })
+        .from(skills)
+        .where(and(at(skills.workspaceId), inArray(skills.name, of.skills)))
+        .limit(1)
+    : [];
+  const [server] = of.servers.length
+    ? await reader
+        .select({ name: mcpServers.name })
+        .from(mcpServers)
+        .where(
+          and(at(mcpServers.workspaceId), inArray(mcpServers.slug, of.servers))
+        )
+        .limit(1)
+    : [];
+  return tool ?? container ?? server ?? skill;
 }
 
 /** Everything that would move, or the refusal. Writes nothing. */
@@ -113,10 +201,7 @@ async function planOpening(
           id: capabilities.id,
           name: capabilities.name,
           workspaceId: capabilities.workspaceId,
-          // The column, or the record of one installed before it.
-          templateKey: drizzleSql<
-            string | null
-          >`coalesce(${capabilities.templateKey}, ${capabilities.metadata}->>'templateKey')`,
+          templateKey: containerKey,
         })
         .from(capabilities)
         .where(
@@ -193,6 +278,7 @@ async function planOpening(
           id: mcpServers.id,
           slug: mcpServers.slug,
           name: mcpServers.name,
+          home: mcpServers.workspaceId,
         })
         .from(mcpServers)
         .where(
@@ -263,60 +349,13 @@ async function planOpening(
     ...(skill.workspaceId ? [skill.name] : []),
     ...siblings.flatMap((s) => (s.home ? [s.name] : [])),
   ];
-  const [tool] = names.length
-    ? await reader
-        .select({ name: tools.name })
-        .from(tools)
-        .where(
-          and(
-            isNull(tools.workspaceId),
-            refs.length
-              ? or(
-                  inArray(tools.name, names),
-                  inArray(tools.credentialRef, refs)
-                )
-              : inArray(tools.name, names)
-          )
-        )
-        .limit(1)
-    : [];
-  const [container] = keys.length
-    ? await reader
-        .select({ name: capabilities.name })
-        .from(capabilities)
-        .where(
-          and(
-            isNull(capabilities.workspaceId),
-            inArray(capabilities.templateKey, keys)
-          )
-        )
-        .limit(1)
-    : [];
-  const [sameName] = skillNames.length
-    ? await reader
-        .select({ name: skills.name })
-        .from(skills)
-        .where(
-          and(isNull(skills.workspaceId), inArray(skills.name, skillNames))
-        )
-        .limit(1)
-    : [];
-  const [server] = servers.length
-    ? await reader
-        .select({ name: mcpServers.name })
-        .from(mcpServers)
-        .where(
-          and(
-            isNull(mcpServers.workspaceId),
-            inArray(
-              mcpServers.slug,
-              servers.map((s) => s.slug)
-            )
-          )
-        )
-        .limit(1)
-    : [];
-  const taken = tool ?? container ?? server ?? sameName;
+  const taken = await takenAt(reader, null, {
+    tools: names,
+    refs,
+    keys,
+    skills: skillNames,
+    servers: servers.map((s) => s.slug),
+  });
   if (taken)
     throw cannot(
       skill.name,
@@ -324,11 +363,12 @@ async function planOpening(
     );
 
   return {
-    skillId: skill.id,
-    containers: containers.map((c) => c.id),
-    tools: moving.map((t) => t.id),
-    servers: servers.map((s) => s.id),
+    skill: { id: skill.id, home: skill.workspaceId, scope: skill.scope },
+    containers: containers.map((c) => ({ id: c.id, home: c.workspaceId })),
+    tools: moving.map((t) => ({ id: t.id, home: t.workspaceId })),
+    servers: servers.map((s) => ({ id: s.id, home: s.home })),
     homes: [...homes],
+    parts: parts.map((p) => p.id),
     arriving: [
       ...moving.flatMap((t) => [
         { as: `tool:${t.name}`, id: t.id, name: t.name },
@@ -381,38 +421,56 @@ export async function assertSkillsCanOpen(input: {
   }
 }
 
-/** Opens it, whole or not at all. */
+/** Opens it, whole or not at all, and records who did and from where. */
 export async function openSkillEverywhere(input: {
   skillId: string;
   userId: string;
 }): Promise<void> {
-  const plan = await db.transaction(async (tx) => {
+  const done = await db.transaction(async (tx) => {
     const plan = await planOpening(tx, input);
     const everywhere = { workspaceId: null, updatedAt: new Date() };
+    const ids = (moved: Moved[]) => moved.map((m) => m.id);
+    let keys: Moved[] = [];
     if (plan.containers.length > 0) {
-      await keepGivenOnTheMove(tx, plan.containers);
+      await keepGivenOnTheMove(tx, ids(plan.containers));
       await tx
         .update(capabilities)
         .set(everywhere)
-        .where(inArray(capabilities.id, plan.containers));
-      await tx
-        .update(secrets)
-        .set(everywhere)
-        .where(inArray(secrets.capabilityId, plan.containers));
+        .where(inArray(capabilities.id, ids(plan.containers)));
+      keys = await tx
+        .select({ id: secrets.id, home: secrets.workspaceId })
+        .from(secrets)
+        .where(
+          and(
+            inArray(secrets.capabilityId, ids(plan.containers)),
+            isNotNull(secrets.workspaceId)
+          )
+        );
+      if (keys.length > 0)
+        await tx
+          .update(secrets)
+          .set(everywhere)
+          .where(inArray(secrets.id, ids(keys)));
     }
     if (plan.tools.length > 0)
       await tx
         .update(tools)
         .set(everywhere)
-        .where(inArray(tools.id, plan.tools));
+        .where(inArray(tools.id, ids(plan.tools)));
     if (plan.servers.length > 0)
       await tx
         .update(mcpServers)
         .set(everywhere)
-        .where(inArray(mcpServers.id, plan.servers));
+        .where(inArray(mcpServers.id, ids(plan.servers)));
+    const [had] = await withSpaceGrants(tx, "skill", [plan.skill]);
+    const siblings: OpenedRecord["siblings"] = [];
     for (const sibling of plan.siblings) {
       if (sibling.home === null) continue;
-      if (sibling.scope === "workspace")
+      const [before] = await withSpaceGrants(tx, "skill", [sibling]);
+      const shared =
+        sibling.scope === "workspace" &&
+        !before!.sharedWith.includes(sibling.home);
+      if (shared)
         await grantSpaceAccess(tx, {
           objectType: "skill",
           objectId: sibling.id,
@@ -420,17 +478,366 @@ export async function openSkillEverywhere(input: {
           grantedBy: input.userId,
         });
       await tx.update(skills).set(everywhere).where(eq(skills.id, sibling.id));
+      siblings.push({ ...sibling, home: sibling.home, shared });
     }
     await tx
       .update(skills)
       .set({ ...everywhere, scope: "pod" })
-      .where(eq(skills.id, plan.skillId));
-    return plan;
+      .where(eq(skills.id, plan.skill.id));
+    const owed = await recordReach(tx, {
+      userId: input.userId,
+      record: {
+        did: "opened",
+        skill: plan.skill,
+        spaces: [...new Set([plan.skill.home ?? [], had!.sharedWith].flat())],
+        containers: plan.containers,
+        tools: plan.tools,
+        servers: plan.servers,
+        keys,
+        parts: plan.parts,
+        siblings,
+      },
+    });
+    return { plan, owed };
   });
-  if (plan.servers.length > 0) {
-    // Dynamic: the channels router pulls a large graph.
-    const { invalidateMcpCache } =
-      await import("../../routers/channels/helpers.js");
-    for (const space of [null, ...plan.homes]) invalidateMcpCache(space);
+  await dispatchOwed([done.owed]);
+  if (done.plan.servers.length > 0)
+    await forgetServersOf([null, ...done.plan.homes]);
+}
+
+const notBack = (why: string) =>
+  new TRPCError({
+    code: "CONFLICT",
+    message: `This can't be undone: ${why}. Nothing changed.`,
+  });
+
+/**
+ * Puts back what the skill's last opening moved, each thing in the space it
+ * came from, whole or not at all, with the tool servers and keys its capability
+ * got meanwhile. What was removed since stays removed. It is
+ * refused when something it would leave behind or take away has come since: the
+ * sentence says what. The door has checked that a person asks.
+ */
+export async function undoSkillOpening(input: {
+  skillId: string;
+  userId: string;
+}): Promise<void> {
+  const done = await db.transaction(async (tx) => {
+    const [skill] = await tx
+      .select({ scope: skills.scope, ownerId: skills.userId })
+      .from(skills)
+      .where(eq(skills.id, input.skillId))
+      .for("update")
+      .limit(1);
+    if (!skill)
+      throw new TRPCError({ code: "NOT_FOUND", message: "Skill not found" });
+    const opened = await lastOpening(tx, input.skillId);
+    if (!opened || skill.scope !== "pod")
+      throw notBack("no opening of this skill to every space is on record");
+    if (
+      !(await mayUndoOpening(tx, opened, {
+        userId: input.userId,
+        skillOwnerId: skill.ownerId,
+      }))
+    )
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: "Only a person who could open this skill can undo it.",
+      });
+    const { record } = opened;
+    await assertNothingCameSince(tx, record);
+    const later = await cameLater(tx, opened);
+    await assertPlacesFree(tx, record, later.servers);
+
+    const now = { updatedAt: new Date() };
+    for (const { id, home } of record.containers) {
+      if (!home) continue;
+      const [row] = await tx
+        .select({ metadata: capabilities.metadata })
+        .from(capabilities)
+        .where(eq(capabilities.id, id))
+        .for("update")
+        .limit(1);
+      if (!row) continue;
+      const given = readAutomationsGiven(row.metadata);
+      await tx
+        .update(capabilities)
+        .set({
+          ...now,
+          workspaceId: home,
+          ...(given
+            ? {
+                metadata: drizzleSql`jsonb_set(${capabilities.metadata}, ${`{${AUTOMATIONS_GIVEN_KEY}}`}::text[], ${JSON.stringify(givenBackIn(home, given))}::jsonb, true)`,
+              }
+            : {}),
+        })
+        .where(eq(capabilities.id, id));
+    }
+    for (const { id, home } of [...record.keys, ...later.keys])
+      await tx
+        .update(secrets)
+        .set({ ...now, workspaceId: home })
+        .where(eq(secrets.id, id));
+    // A way to connect added since goes with its tool.
+    for (const { id, home } of record.tools)
+      await tx
+        .update(tools)
+        .set({ ...now, workspaceId: home })
+        .where(or(eq(tools.id, id), eq(tools.methodOf, id)));
+    for (const { id, home } of [...record.servers, ...later.servers])
+      await tx
+        .update(mcpServers)
+        .set({ ...now, workspaceId: home })
+        .where(eq(mcpServers.id, id));
+    for (const { id, home, shared } of record.siblings) {
+      await tx
+        .update(skills)
+        .set({ ...now, workspaceId: home })
+        .where(eq(skills.id, id));
+      if (shared)
+        await revokeSpaceAccess(tx, {
+          objectType: "skill",
+          objectId: id,
+          workspaceId: home,
+        });
+    }
+    await tx
+      .update(skills)
+      .set({
+        ...now,
+        workspaceId: record.skill.home,
+        scope: record.skill.scope as (typeof skills.$inferSelect)["scope"],
+      })
+      .where(eq(skills.id, input.skillId));
+    const owed = await recordReach(tx, {
+      userId: input.userId,
+      record: { ...record, did: "undone" },
+    });
+    return { servers: [...record.servers, ...later.servers], owed };
+  });
+  await dispatchOwed([done.owed]);
+  if (done.servers.length > 0)
+    await forgetServersOf([null, ...done.servers.map((s) => s.home)]);
+}
+
+/**
+ * The tool servers and keys its capability got after the opening: they go to
+ * its space with it. One that was the whole pod's before stays so.
+ */
+async function cameLater(
+  tx: Tx,
+  { record, at }: { record: OpenedRecord; at: Date }
+): Promise<{ servers: Moved[]; keys: Moved[] }> {
+  const servers: Moved[] = [];
+  const keys: Moved[] = [];
+  for (const { id, home } of record.containers) {
+    if (home === null) continue;
+    const [container] = await tx
+      .select({ key: containerKey })
+      .from(capabilities)
+      .where(eq(capabilities.id, id))
+      .limit(1);
+    if (container?.key)
+      servers.push(
+        ...(
+          await tx
+            .select({ id: mcpServers.id })
+            .from(mcpServers)
+            .where(
+              and(
+                isNull(mcpServers.workspaceId),
+                drizzleSql`${mcpServers.metadata}->>'sourceCapability' = ${container.key}`,
+                gt(mcpServers.createdAt, at)
+              )
+            )
+        )
+          .filter((s) => !record.servers.some((was) => was.id === s.id))
+          .map((s) => ({ id: s.id, home }))
+      );
+    keys.push(
+      ...(
+        await tx
+          .select({ id: secrets.id })
+          .from(secrets)
+          .where(
+            and(
+              isNull(secrets.workspaceId),
+              eq(secrets.capabilityId, id),
+              gt(secrets.createdAt, at)
+            )
+          )
+      ).map((k) => ({ id: k.id, home }))
+    );
   }
+  return { servers, keys };
+}
+
+/** Its place in a space was taken meanwhile: both stay, and it is said. */
+async function assertPlacesFree(
+  tx: Tx,
+  record: OpenedRecord,
+  laterServers: Moved[]
+): Promise<void> {
+  const moved = [
+    record.skill,
+    ...record.siblings,
+    ...record.containers,
+    ...record.tools,
+    ...record.servers,
+    ...laterServers,
+  ];
+  for (const home of new Set(moved.flatMap((m) => m.home ?? []))) {
+    const going = (things: Moved[]) =>
+      things.filter((m) => m.home === home).map((m) => m.id);
+    const read = async <T>(
+      ids: string[],
+      rows: (ids: string[]) => Promise<T[]>
+    ) => (ids.length ? rows(ids) : []);
+    const goingTools = await read(going(record.tools), (ids) =>
+      tx
+        .select({ name: tools.name, ref: tools.credentialRef })
+        .from(tools)
+        .where(inArray(tools.id, ids))
+    );
+    const goingKeys = await read(going(record.containers), (ids) =>
+      tx
+        .select({ key: containerKey })
+        .from(capabilities)
+        .where(inArray(capabilities.id, ids))
+    );
+    const goingSkills = await read(
+      going([record.skill, ...record.siblings]),
+      (ids) =>
+        tx
+          .select({ name: skills.name })
+          .from(skills)
+          .where(inArray(skills.id, ids))
+    );
+    const goingServers = await read(
+      going([...record.servers, ...laterServers]),
+      (ids) =>
+        tx
+          .select({ slug: mcpServers.slug })
+          .from(mcpServers)
+          .where(inArray(mcpServers.id, ids))
+    );
+    const taken = await takenAt(tx, home, {
+      tools: goingTools.map((t) => t.name),
+      refs: goingTools.flatMap((t) => t.ref ?? []),
+      keys: goingKeys.flatMap((c) => c.key ?? []),
+      skills: goingSkills.map((s) => s.name),
+      servers: goingServers.map((s) => s.slug),
+    });
+    if (taken)
+      throw notBack(
+        `the space it came from has another "${taken.name}" now. Remove or rename one of them first`
+      );
+  }
+}
+
+/** Refuses an undo that would not leave things as they were. */
+async function assertNothingCameSince(
+  tx: Tx,
+  record: OpenedRecord
+): Promise<void> {
+  const ids = (moved: Array<{ id: string }>) => moved.map((m) => m.id);
+  // Everything it moved is still pod-wide, and was opened no further.
+  const others = record.siblings.length
+    ? await tx
+        .select({
+          id: skills.id,
+          name: skills.name,
+          scope: skills.scope,
+          home: skills.workspaceId,
+        })
+        .from(skills)
+        .where(inArray(skills.id, ids(record.siblings)))
+        .for("update")
+    : [];
+  for (const now of others) {
+    const was = record.siblings.find((s) => s.id === now.id)!;
+    if (now.scope !== was.scope)
+      throw notBack(
+        `who can use "${now.name}", of the same capability, changed since. Undo that first`
+      );
+  }
+  const elsewhere = [
+    ...others,
+    ...(record.containers.length
+      ? await tx
+          .select({ name: capabilities.name, home: capabilities.workspaceId })
+          .from(capabilities)
+          .where(inArray(capabilities.id, ids(record.containers)))
+      : []),
+    ...(record.tools.length
+      ? await tx
+          .select({ name: tools.name, home: tools.workspaceId })
+          .from(tools)
+          .where(inArray(tools.id, ids(record.tools)))
+      : []),
+    ...(record.servers.length
+      ? await tx
+          .select({ name: mcpServers.name, home: mcpServers.workspaceId })
+          .from(mcpServers)
+          .where(inArray(mcpServers.id, ids(record.servers)))
+      : []),
+  ].find((row) => row.home !== null);
+  if (elsewhere) throw notBack(`"${elsewhere.name}" was moved since`);
+
+  const left = record.containers.filter((c) => c.home !== null);
+  if (left.length > 0) {
+    const [added] = await tx
+      .select({ id: links.fromId })
+      .from(links)
+      .where(
+        and(
+          eq(links.toType, "capability"),
+          inArray(links.toId, ids(left)),
+          eq(links.linkType, "member_of"),
+          liveLinkWhere(),
+          notInArray(links.fromId, [record.skill.id, ...record.parts])
+        )
+      )
+      .limit(1);
+    if (added)
+      throw notBack(
+        "its capability got new parts since, which would stay behind"
+      );
+  }
+  if (record.tools.length === 0) return;
+  const users = await tx
+    .select({ skillId: links.fromId, toolId: links.toId })
+    .from(links)
+    .where(
+      and(
+        eq(links.fromType, "skill"),
+        eq(links.toType, "tool"),
+        inArray(links.toId, ids(record.tools)),
+        eq(links.linkType, "requires"),
+        liveLinkWhere(),
+        notInArray(links.fromId, [record.skill.id, ...record.parts])
+      )
+    );
+  if (users.length === 0) return;
+  const rows = await tx
+    .select({ id: skills.id, name: skills.name, home: skills.workspaceId })
+    .from(skills)
+    .where(inArray(skills.id, [...new Set(users.map((u) => u.skillId))]));
+  // One in the tool's own space keeps it.
+  const cut = users.some((u) => {
+    const home = record.tools.find((t) => t.id === u.toolId)!.home;
+    const row = rows.find((r) => r.id === u.skillId);
+    return row && row.home !== home;
+  });
+  if (cut) throw notBack("a skill of another space uses its tools now");
+}
+
+/** The tool servers these spaces read are read again. */
+async function forgetServersOf(
+  spaces: ReadonlyArray<string | null>
+): Promise<void> {
+  // Dynamic: the channels router pulls a large graph.
+  const { invalidateMcpCache } =
+    await import("../../routers/channels/helpers.js");
+  for (const space of spaces) invalidateMcpCache(space);
 }

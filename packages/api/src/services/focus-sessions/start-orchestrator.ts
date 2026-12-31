@@ -457,6 +457,8 @@ function orchestratorSlots(n: number): ExpectedOutput[] {
       unblocks: `The ${n} held sessions resume and each gets its part`,
       ask: {
         mode: "confirm",
+        // Closed: words would read as "not a no" and let the plan go on.
+        allowOther: false,
         prompt: "Go ahead with the merged plan?",
         stakes: "commitment",
       },

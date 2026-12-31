@@ -7,7 +7,7 @@
  * test. Only the current and the next step are open; the rest are one quiet
  * row. A skipped step can be reopened; nothing here is a stored "done".
  */
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button, Spinner } from "@heroui/react";
 import { CheckCircle2, Circle, MinusCircle } from "lucide-react";
 import { resolveServiceName } from "@synap-core/types/service-marks";
@@ -33,6 +33,13 @@ import type {
 /** Lists cap here, with a "Show all" (ui-composition: lists are capped). */
 export const WELCOME_LIST_CAP = 4;
 
+/** Every tappable control here has a 44 px hit area (the app's `min-h-11`). */
+const HIT = "min-h-11 min-w-11";
+/** A heading that takes focus from code: ring shown, never in the tab order. */
+const FOCUS_RING =
+  "rounded-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
+const PAGE_TITLE_ID = "welcome-title";
+
 export interface WelcomeViewProps {
   setup: MemberSetup;
   accounts: Read<AccountsFact>;
@@ -57,11 +64,31 @@ export function WelcomeView(props: WelcomeViewProps) {
   const { setup } = props;
   const loading = setup.steps.every((s) => s.state === "checking");
 
+  // After "Skip" the button the person pressed is gone: send focus to the
+  // next step's heading (or the page title when nothing is left to do).
+  const focusAfterSkip = useRef(false);
+  useEffect(() => {
+    if (!focusAfterSkip.current) return;
+    focusAfterSkip.current = false;
+    const next = setup.current
+      ? document.getElementById(`welcome-${setup.current}`)
+      : null;
+    (next ?? document.getElementById(PAGE_TITLE_ID))?.focus();
+  });
+  const onSkip = (id: WelcomeStepId) => {
+    focusAfterSkip.current = true;
+    props.onSkip(id);
+  };
+
   if (setup.complete) {
     return (
       <div className="flex flex-col items-start gap-3" data-welcome="done">
         <CheckCircle2 aria-hidden className="h-8 w-8 text-success" />
-        <h1 className="font-heading type-title font-medium text-foreground">
+        <h1
+          id={PAGE_TITLE_ID}
+          tabIndex={-1}
+          className={`font-heading type-title font-medium text-foreground ${FOCUS_RING}`}
+        >
           {t("done.title")}
         </h1>
         <p className="type-caption leading-relaxed text-foreground/65">
@@ -73,6 +100,7 @@ export function WelcomeView(props: WelcomeViewProps) {
           color="primary"
           radius="md"
           size="md"
+          className={HIT}
         >
           {t("done.home")}
         </Button>
@@ -85,18 +113,34 @@ export function WelcomeView(props: WelcomeViewProps) {
   return (
     <div className="flex flex-col gap-4" data-welcome="steps">
       <div className="flex flex-col gap-1.5">
-        <h1 className="font-heading type-title font-medium text-foreground">
+        <h1
+          id={PAGE_TITLE_ID}
+          tabIndex={-1}
+          className={`font-heading type-title font-medium text-foreground ${FOCUS_RING}`}
+        >
           {t("page.title")}
         </h1>
         <p className="type-caption leading-relaxed text-foreground/65">
           {t("page.lead")}
         </p>
       </div>
-      {loading ? (
-        <div className="flex items-center gap-3 text-sm text-foreground/65">
-          <Spinner size="sm" /> {t("state.loading")}
-        </div>
-      ) : null}
+      {/* One live region that is always there (a region added together with
+          its text is often not announced): it says loading, then where to start. */}
+      <div role="status" aria-live="polite">
+        {loading ? (
+          <div className="flex items-center gap-3 text-sm text-foreground/65">
+            <Spinner size="sm" /> {t("state.loading")}
+          </div>
+        ) : setup.current ? (
+          <p className="sr-only">
+            {t("state.ready", {
+              n: setup.steps.findIndex((s) => s.id === setup.current) + 1,
+              of: setup.steps.length,
+              title: t(TITLE[setup.current]),
+            })}
+          </p>
+        ) : null}
+      </div>
       <ol className="flex flex-col gap-3">
         {setup.steps.map((step, i) => (
           <li key={step.id} data-step={step.id} data-state={step.state}>
@@ -108,6 +152,7 @@ export function WelcomeView(props: WelcomeViewProps) {
                 isCurrent={setup.current === step.id}
                 lead={leadId === step.id}
                 {...props}
+                onSkip={onSkip}
               />
             ) : (
               <QuietStep
@@ -170,6 +215,7 @@ function QuietStep({
             size="sm"
             variant="light"
             radius="md"
+            className={HIT}
             onPress={() => onReopen(step.id)}
           >
             {t("step.reopen")}
@@ -205,7 +251,8 @@ function LiveStep(
         </p>
         <h2
           id={`welcome-${step.id}`}
-          className="type-row-title font-medium text-foreground"
+          tabIndex={-1}
+          className={`type-row-title font-medium text-foreground ${FOCUS_RING}`}
         >
           {t(TITLE[step.id])}
         </h2>
@@ -227,7 +274,7 @@ function LiveStep(
           size="sm"
           variant="light"
           radius="md"
-          className="self-start"
+          className={`self-start ${HIT}`}
           onPress={() => props.onSkip(step.id)}
         >
           {t("step.skip")}
@@ -264,7 +311,7 @@ function Capped<T>({
           size="sm"
           variant="light"
           radius="md"
-          className="self-start"
+          className={`self-start ${HIT}`}
           onPress={() => setAll(true)}
         >
           {t("list.showAll", { n: items.length })}
@@ -316,6 +363,7 @@ function AccountsBody({
                 })}
                 size="sm"
                 radius="md"
+                className={HIT}
                 color={
                   lead && o.providerId === firstToConnect
                     ? "primary"

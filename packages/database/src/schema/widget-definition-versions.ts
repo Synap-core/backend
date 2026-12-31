@@ -11,9 +11,9 @@
  *
  * Who makes a version live (founder decisions, 6 and 7 Dec 2026), ENFORCED
  * since slice V3: an owner or admin of the cell's space (a pod admin for a
- * pod-wide cell), any version including their own. An agent always proposes
- * (`defineCell` refuses an acting agent); a space editor proposes too (the
- * governance gate asks `manage` of a person for `cell/define`, the review
+ * pod-wide cell), any version including their own. An agent's cell is made or
+ * proposed as the pod's settings say; a space editor proposes (the governance
+ * gate asks `manage` of a person for `cell/define`, the review
  * ladder's cell rung admits only an owner or admin). The rule and the doors:
  * `@synap/api` `services/cells/cell-live-rule.ts`. Installs a person approves
  * (stamped `installed`) keep their own gates.

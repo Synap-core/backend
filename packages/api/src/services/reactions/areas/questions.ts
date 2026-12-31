@@ -7,6 +7,7 @@ import {
   askReactionEffect,
   routeAnswerReactionEffect,
 } from "../answer-router.js";
+import { askDecisionReactionEffect } from "../ask-decision-effect.js";
 import { convergeAsksReactionEffect } from "../converge-asks-effect.js";
 import { settleMergedAsksReactionEffect } from "../settle-merged-asks-effect.js";
 
@@ -19,6 +20,8 @@ export const QUESTIONS_REACTION_EFFECTS: readonly ReactionEffect[] = [
   // fix the pod owner picked.
   askReactionEffect,
   routeAnswerReactionEffect,
+  // A decision an agent proposed asks its person; a decided one stops asking.
+  askDecisionReactionEffect,
   // One card per cause (`builtin:ended-ask-settles-merged`,
   // `builtin:ended-session-frees-merged`): the asks merged into one that
   // ended are settled by it, or the next one becomes the card.

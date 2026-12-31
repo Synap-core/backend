@@ -1,16 +1,16 @@
 /**
- * THE PROMISE OF TEMPLATE LEVEL 2: "neither a start nor an accepted update of
- * a space's template loses an edit" (`@synap-core/core/template-level`, which
- * also says what it does not cover). The catalog sends this pod templates that
- * count on it, so a protection that goes missing turns this file red.
+ * WHAT EACH TEMPLATE LEVEL PROMISES (`@synap-core/core/template-level`, which
+ * says each promise and what it does not cover). The catalog sends this pod
+ * templates that count on it, so a protection that goes missing turns this
+ * file red.
  *
  * Two halves:
- *   - one space's life, here: installed, edited, started, updated, updated
+ *   - level 2, one space's life, here: installed, edited, started, updated, updated
  *     again. Real: `applyTemplate`, the start's proof and re-sync, the page's
  *     choices, on PGlite. Stubbed: the catalog, the setup of a capability, the
  *     dependency lookup, the data-change ledger, the job queue, the event delivery;
- *   - what other suites already prove (`PROVEN_ELSEWHERE`): each is named, and
- *     removing, renaming or skipping one is red here. They run in the same
+ *   - what other suites already prove (`PROVEN`, level by level): each is
+ *     named, and removing, renaming or skipping one is red here. They run in the same
  *     full suite, so one that fails is red there.
  */
 import {
@@ -113,10 +113,6 @@ vi.mock(
 vi.mock("../utils/audit-log.js", () => ({ auditLog: vi.fn() }));
 vi.mock("../utils/split-brain-service.js", () => ({
   isPodReadOnly: vi.fn().mockResolvedValue(false),
-}));
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: async () => undefined,
 }));
 vi.mock("@synap/jobs", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -504,10 +500,6 @@ describe("level 2: neither a start nor an accepted update of a space's template 
     h.setUp.length = 0;
   });
 
-  it("is the level this pod declares", () => {
-    expect(TEMPLATE_LEVEL).toBeGreaterThanOrEqual(2);
-  });
-
   it("a start, a yes with nothing ticked, a start, and the next yes keep every edit, and ask nothing twice", async () => {
     const id = await editedSpace();
     await start(id, V1);
@@ -603,10 +595,10 @@ describe("level 2: neither a start nor an accepted update of a space's template 
   }, 120_000);
 });
 
-/** Each protection the space above cannot show, and the test that proves it. */
-const PROVEN_ELSEWHERE: Array<
-  [protection: string, file: string, titles: string[]]
-> = [
+type Proven = Array<[protection: string, file: string, titles: string[]]>;
+
+/** Level 2: each protection the space above cannot show, and what proves it. */
+const NO_EDIT_LOST: Proven = [
   [
     "a start loses nothing on a type built into Synap",
     "packages/database/src/utils/ensure-system-profiles-keeps-edits.pglite.test.ts",
@@ -703,25 +695,289 @@ const PROVEN_ELSEWHERE: Array<
   ],
 ];
 
+/** Level 3: a goal is worked from its first step to its checks. */
+const GOAL_IS_WORKED: Proven = [
+  [
+    "the next step comes from the playbooks the goal names for a check",
+    "packages/api/src/services/tracks/__tests__/goal-next-steps.pglite.test.ts",
+    [
+      "marks the first check an AI can move, with the call that starts its playbook",
+      "the goal's own playbook never stands in for the ones a check names",
+      "a run without its record was no turn, a second one is: never offered for ever",
+      "a kind whose records cannot be listed is never called missing",
+    ],
+  ],
+  [
+    "every playbook of the templates beside this repo: the start offered is one the pod takes, or the record comes first and then it is (of one that launches by itself, only the call is read)",
+    "packages/api/src/services/tracks/__tests__/goal-next-steps.templates.pglite.test.ts",
+    ["$name", "both cases were met"],
+  ],
+  [
+    "a start without its record is refused with the way to make one",
+    "packages/api/src/services/focus-sessions/param-slots.retire.test.ts",
+    [
+      "names the record by its label and the way to come by one",
+      "a role is given to a record, and what else is needed is said",
+    ],
+  ],
+  [
+    "an agent that starts a playbook gets its main text",
+    "packages/api/src/services/focus-sessions/__tests__/create-session.playbook-slots.pglite.test.ts",
+    [
+      "with %s, its rules and its values stand in the reply",
+      "one longer than its room says what is left out and how to read it",
+    ],
+  ],
+  [
+    "a run starts at the step its record has reached",
+    "packages/api/src/services/focus-sessions/__tests__/fitting-start.pglite.test.ts",
+    [
+      "says so: in the reply, and in what the run is told at its kickoff",
+      "a lead already qualified starts at the step that reaches it (a role)",
+      "never past a gate the status does not speak for: a scheduled post starts at Schedule",
+    ],
+  ],
+  [
+    "a step that finishes its record needs the proof of the steps skipped",
+    "packages/api/src/services/focus-sessions/__tests__/final-step-proof.pglite.test.ts",
+    [
+      "Send → Paid without proof is refused, and names the check of the skipped step",
+      "with the proof posted, Send → Paid opens",
+      "a person by hand is never held, by either door",
+    ],
+  ],
+  [
+    "a check reads the record as it stands, and what the run closed with as a claim beside it",
+    "packages/api/src/services/focus-sessions/__tests__/grade-ended-run.pglite.test.ts",
+    [
+      "is graded once, and the agent is told so, with what a fail means",
+      "a claim the record contradicts does not pass, and is shown as a claim",
+      "two rightly dropped leads pass, so a goal that starts its own runs goes on",
+    ],
+  ],
+  [
+    "a graded run is told what holds its close: a failed check, a question owed, never the person's own check",
+    "packages/api/src/services/focus-sessions/__tests__/person-check.pglite.test.ts",
+    [
+      "nothing does once only the person's own check is left",
+      "a failed check does, by name",
+      "so does a question the person still owes",
+    ],
+  ],
+  [
+    "a check reads the documents the run made",
+    "packages/api/src/services/focus-sessions/evaluations/judge-material.test.ts",
+    [
+      "the judge receives the produced document's body and the entity's text",
+      "the document an outcome points at reaches the judge, under its slot",
+    ],
+  ],
+  [
+    "a template that is sent is what is applied, the second time too",
+    "packages/api/src/services/template-apply/template-apply.contract.pglite.test.ts",
+    [
+      "an update sent before this pod's catalog has it lands, and a third send changes nothing",
+      "the preview says what the send will do, not what the catalog holds",
+    ],
+  ],
+];
+
+/** Level 4: a space's Home may be a page its template ships. */
+const PAGE_HOME: Proven = [
+  [
+    "a template's page is stored as an HTML page with its declared reads, and the space opens on it",
+    "packages/database/src/utils/template-documents.pglite.test.ts",
+    [
+      "(7) a page Home: the page is stored as an HTML page with its declared reads, and the space opens on it",
+      "(8) the create door refuses a page Home it cannot open, before any write",
+    ],
+  ],
+  [
+    "an update opens the space on the page it ships, else its fallback view",
+    "packages/api/src/services/template-apply/template-home.pglite.test.ts",
+    [
+      "the page the space holds becomes its Home, by its id",
+      "a page the person deleted is not the Home: its fallback view is",
+    ],
+  ],
+];
+
+/**
+ * Level 5: a goal template's counted check takes its window and filter values
+ * from the goal's answers, filters, and reads a number field.
+ */
+const GOAL_CHECK_GRAMMAR: Proven = [
+  [
+    "a package's goal template may name a param in a filter's value or its window, and one it does not declare is refused",
+    "packages/api/src/schemas/goal-template.test.ts",
+    [
+      "is accepted when it names a declared param, and a literal still is",
+      "is refused when the param is not declared",
+      "is accepted when it names a declared number param, and a literal still is",
+    ],
+  ],
+  [
+    "the goal's start writes the answers into the check's window",
+    "packages/api/src/services/tracks/__tests__/tracks.pglite.test.ts",
+    [
+      "copies the answer as the check's window, and the default when none is given",
+      "refuses a window out of range or not whole, and a required one left out, and starts nothing",
+    ],
+  ],
+  [
+    "a filtered check counts only what matches, through the list's filter door",
+    "packages/api/src/services/tracks/__tests__/goal-check-filters.pglite.test.ts",
+    [
+      "the start writes the answer into the filter, and the check counts only that practice's logs",
+      "a filter on a secret field is refused: unmeasured, never a count",
+      "a record the owner may not read still refuses a filtered check: unmeasured, never failed",
+    ],
+  ],
+  [
+    "a check reads a number field of the goal's project",
+    "packages/api/src/services/tracks/__tests__/goal-number-field.pglite.test.ts",
+    ["sums the goal's project across spaces, and says it summed"],
+  ],
+];
+
+/** Level 6: the person's go answer to a stage-end question moves the run. */
+const STAGE_GO_ANSWER: Proven = [
+  [
+    "a package's stage may say which answer goes on, and one no answer can give is refused",
+    "packages/api/src/services/runs/__tests__/stage-end-ask.test.ts",
+    ["names a declared option, or the write door refuses it"],
+  ],
+  [
+    "the go answer moves the run through the answer door; any other answer leaves it",
+    "packages/api/src/services/runs/__tests__/stage-end-ask.pglite.test.ts",
+    ["$said: the run stands on $stage"],
+  ],
+];
+
+/**
+ * Level 7: a goal template's counted check counts over a calendar period in
+ * the owner's zone, and over N periods in a row.
+ */
+const GOAL_CALENDAR: Proven = [
+  [
+    "a package's goal template may name a choice param in its period or reduce, and one that offers a value the check does not take is refused",
+    "packages/api/src/schemas/goal-template.test.ts",
+    [
+      "is accepted when it names a declared choice param whose options the check takes, and a literal still is",
+      "is refused when the param is not declared, not a choice, or offers a value the check does not take",
+    ],
+  ],
+  [
+    "a period counts from its first instant in the goal owner's zone; a new one starts at 0, untold, and asks a yes again",
+    "packages/api/src/services/tracks/__tests__/goal-calendar-period.pglite.test.ts",
+    [
+      '"this month" on the 1st reads only this month in the owner\'s zone',
+      "a goal met in December is not taken back on 1 January, and nobody is told",
+      "a yes given in December is asked again on 1 January; a check with no period keeps its rule",
+      "the start writes the person's choice into the check's period",
+    ],
+  ],
+  [
+    "N in a row: every ended bucket of the throughput must reach the bar, filtered",
+    "packages/api/src/services/tracks/__tests__/goal-calendar-period.pglite.test.ts",
+    [
+      "3, 3, 2 with min and at least 3 is unmet; the running week and another practice are left out",
+    ],
+  ],
+  [
+    "a count of records: each matching record once, in its period",
+    "packages/api/src/services/tracks/__tests__/goal-calendar-period.pglite.test.ts",
+    ["a post moved from Published to Measured still counts once in its week"],
+  ],
+];
+
+/** Level 8: a template may give a kind its page, and the page may read a record's members. */
+const KIND_PAGE: Proven = [
+  [
+    "a template's page for its kind is bound by the real apply: set on install, replaced on update, kept once the person picks another",
+    "packages/api/src/services/template-apply/template-kind-pages.apply.pglite.test.ts",
+    [
+      "is set on install, replaced on update, and kept once the person picks another",
+    ],
+  ],
+  [
+    "the page cell keeps its presentation and the relations.members read its source names",
+    "packages/api/src/services/template-apply/template-kind-pages.apply.pglite.test.ts",
+    [
+      "the page cell keeps presentation page and the read relations.members its code names",
+    ],
+  ],
+  [
+    "a package that declares a page for a kind or a cell it does not ship is refused",
+    "packages/api/src/routers/hub-protocol/rest/packages.kind-pages.test.ts",
+    [
+      "a cell the package does not ship: refused",
+      "a kind the package does not declare: refused",
+    ],
+  ],
+  [
+    "relations.members is a read this pod answers",
+    "packages/api/src/services/surfaces/frame-read-ops.relation-members.test.ts",
+    [
+      "reads the record's page in the door's space and answers the procedure's own",
+    ],
+  ],
+];
+
+/** What each level above 1 rests on. A level with no proof cannot be declared. */
+const PROVEN: Record<number, Proven> = {
+  2: NO_EDIT_LOST,
+  3: GOAL_IS_WORKED,
+  4: PAGE_HOME,
+  5: GOAL_CHECK_GRAMMAR,
+  6: STAGE_GO_ANSWER,
+  7: GOAL_CALENDAR,
+  8: KIND_PAGE,
+};
+
 const ROOT = resolve(import.meta.dirname, "../../../..");
 /** Is a test of that title in `source`, and does it run? */
 function runs(file: string, title: string): boolean {
   const source = file.replace(/^\s*\/\/.*$/gm, "");
+  // One of these on a group, or an `only` anywhere, can silence any test here.
   if (
-    /\b(it|test|describe)(\.\w+)*\.(skip|only|todo|skipIf|runIf|fails)\b/.test(
-      source
-    )
+    /\bdescribe(\.\w+)*\.(skip|todo|skipIf|runIf)\b/.test(source) ||
+    /\b(it|test|describe)(\.\w+)*\.only\b/.test(source)
   )
     return false;
   return [`"${title}"`, `'${title}'`, `\`${title}\``].some((quoted) => {
-    const at = source.indexOf(quoted);
+    const before = source.slice(0, Math.max(0, source.indexOf(quoted)));
     // `it("…"`, or `it.each([…])("…"`.
-    return at >= 0 && /(\bit|\))\(\s*$/.test(source.slice(0, at));
+    if (!/(\bit|\))\(\s*$/.test(before)) return false;
+    // The call this title belongs to, however it is spelled: held back by
+    // nothing, and not chosen by a condition (`(x ? it.skip : it)("…"`).
+    const call = [
+      ...before.matchAll(/\b(?:it|test)(?:\.\w+)*(?=\s*[(<`)])/g),
+    ].at(-1);
+    return (
+      !!call &&
+      !/\.(skip|todo|skipIf|runIf|fails)\b/.test(call[0]) &&
+      before[call.index + call[0].length] !== ")"
+    );
   });
 }
 
-describe("level 2: what other suites prove is still there", () => {
-  it.each(PROVEN_ELSEWHERE)("%s", (_protection, file, titles) => {
+describe("what other suites prove is still there", () => {
+  it("each level up to the one this pod declares says what holds it", () => {
+    expect(Object.keys(PROVEN).map(Number)).toEqual(
+      Array.from({ length: TEMPLATE_LEVEL - 1 }, (_, i) => i + 2)
+    );
+  });
+
+  it.each(
+    Object.entries(PROVEN).flatMap(([level, proven]) =>
+      proven.map(([protection, file, titles]) => ({
+        protection: `level ${level}: ${protection}`,
+        file,
+        titles,
+      }))
+    )
+  )("$protection", ({ file, titles }) => {
     const path = resolve(ROOT, file);
     expect(existsSync(path), file).toBe(true);
     const source = readFileSync(path, "utf8");
@@ -734,6 +990,24 @@ describe("level 2: what other suites prove is still there", () => {
     expect(runs('it("other", fn)', "kept")).toBe(false);
     expect(runs('it.skip("kept", fn)', "kept")).toBe(false);
     expect(runs('it.skip.each([1])("kept", fn)', "kept")).toBe(false);
+    expect(runs('it.runIf(x)(\n  "kept", fn)', "kept")).toBe(false);
+    expect(runs('it.runIf(x)("other", fn); it("kept", fn)', "kept")).toBe(true);
+    expect(runs('it.each<Row>([1])("kept", fn)', "kept")).toBe(true);
+    // A test before it that runs says nothing of this one.
+    for (const held of [
+      "it.skip.each<Row>([1])",
+      "test.skip.each([1])",
+      "test.runIf(x)",
+      "(x ? it : it.skip)",
+      "(x ? it.skip : it)",
+    ])
+      expect(runs(`it("a", fn); ${held}("kept", fn)`, "kept"), held).toBe(
+        false
+      );
+    expect(runs('it.only("other", fn); it("kept", fn)', "kept")).toBe(false);
+    expect(runs('describe.skip("d", () => { it("kept", fn) })', "kept")).toBe(
+      false
+    );
     expect(runs('  // it("kept", fn)', "kept")).toBe(false);
     expect(runs('const said = "kept";', "kept")).toBe(false);
   });

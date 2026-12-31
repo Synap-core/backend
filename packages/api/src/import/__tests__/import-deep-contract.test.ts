@@ -83,30 +83,30 @@ describe("the vault guidance reaches the model", () => {
 
 describe("a record drawn out of a note meets the contract", () => {
   const body = [
-    "# Physique",
-    "## The strong force",
-    "- Holds the nucleus together, stronger than electromagnetism.",
-    "- Carried by gluons between quarks.",
+    "# Cuisine",
+    "## The stiff dough",
+    "- Holds the dough ball together, stronger than fermentation.",
+    "- Carried by bigas between grains.",
   ].join("\n");
 
   it("a note copying a section is not made; its links land on the source note, never on itself", async () => {
     const res = await deepStructureImportItems(
-      [item({ title: "Physique", body, sourceFile: "Physique.md" })],
+      [item({ title: "Cuisine", body, sourceFile: "Cuisine.md" })],
       clientBy({
-        Physique: {
+        Cuisine: {
           entities: [
             {
               tempId: "copy",
               profileSlug: "note",
-              title: "The strong force",
+              title: "The stiff dough",
               content:
-                "- Holds the nucleus together, stronger than electromagnetism.\n- Carried by gluons between quarks.",
+                "- Holds the dough ball together, stronger than fermentation.\n- Carried by bigas between grains.",
               confidence: 1,
             },
             {
               tempId: "who",
               profileSlug: "person",
-              title: "Murray Gell-Mann",
+              title: "Nadia Ferro",
               confidence: 1,
             },
           ],
@@ -123,10 +123,7 @@ describe("a record drawn out of a note meets the contract", () => {
       deps
     );
     const made = creates(res.operations);
-    expect(made.map((o) => o.title).sort()).toEqual([
-      "Murray Gell-Mann",
-      "Physique",
-    ]);
+    expect(made.map((o) => o.title).sort()).toEqual(["Cuisine", "Nadia Ferro"]);
     expect(res.stats.extractedDropped["section-copy"]).toBe(1);
     const rels = res.operations.filter(
       (o) => o.op === "create_relation"

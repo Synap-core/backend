@@ -48,9 +48,7 @@ export function DangerZone({
           key="danger"
           aria-label={title}
           {...DISCLOSURE_INDICATOR_PROPS}
-          title={
-            <span className="text-[12.5px] text-status-down">{title}</span>
-          }
+          title={<span className="type-meta text-status-down">{title}</span>}
         >
           <ul className="flex flex-col gap-3 pb-2">
             {actions.map((action) => (
@@ -59,10 +57,10 @@ export function DangerZone({
                 className="flex flex-wrap items-center justify-between gap-3 rounded-lg p-3 ring-1 ring-inset ring-status-down/30"
               >
                 <div className="flex min-w-0 flex-col gap-0.5">
-                  <p className="text-[13px] font-medium text-foreground">
+                  <p className="type-caption font-medium text-foreground">
                     {action.label}
                   </p>
-                  <p className="text-[12px] text-foreground/65">
+                  <p className="type-meta text-foreground/65">
                     {action.description}
                   </p>
                 </div>

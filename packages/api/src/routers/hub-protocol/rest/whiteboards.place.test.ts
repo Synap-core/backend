@@ -181,6 +181,8 @@ vi.mock(
     >()),
     readableBoardDocuments: async (_userId: string, ids: readonly string[]) =>
       m.docRows.filter((d) => ids.includes(d.id as string)),
+    // Page pictures go through the same read rule: none stored here.
+    readableBoardPagePictures: async () => [],
   })
 );
 vi.mock("../../../utils/document-edit-access.js", async (importOriginal) => ({
@@ -688,6 +690,44 @@ describe("url embeds: the browser's embed rule, on the server", () => {
   });
 });
 
+describe("the receipt's `layout`: the faults of what was just placed", () => {
+  const two = {
+    resources: [
+      { kind: "note", text: "One" },
+      { kind: "note", text: "Two" },
+    ],
+  };
+
+  it("two pieces landing on each other come back as an overlap", async () => {
+    // Revert: `result.layout = layoutAfterWrite(...)` in `placeOnBoard`.
+    const body = await (await place(two)).json();
+    expect(body.layout).toMatchObject({
+      status: "faults",
+      covers: { scope: "placed", judged: 2 },
+      faults: [{ code: "overlap", count: 2 }],
+    });
+    expect(body.layout.faults[0].shapes).toEqual(
+      expect.arrayContaining(body.created.shapeIds)
+    );
+  });
+
+  it("side by side, it says there is no fault", async () => {
+    const body = await (
+      await place({ ...two, options: { layout: "flow" } })
+    ).json();
+    expect(body.layout.status).toBe("ok");
+    expect(body.layout.say).toContain("No layout fault found");
+  });
+
+  it("nothing written yet: unavailable, never `no fault`", async () => {
+    // Revert: `layout: LAYOUT_NOT_WRITTEN` in `placeOnBoard`.
+    m.verdicts["whiteboard/place"] = proposed("prop-l");
+    const body = await (await place(two)).json();
+    expect(body.created.status).toBe("proposed");
+    expect(body.layout).toMatchObject({ status: "unavailable" });
+  });
+});
+
 describe("changing and removing shapes: a proposal by default", () => {
   it("update and remove go through checkPermissionOrPropose and, proposed, write nothing", async () => {
     m.verdicts["whiteboard/update_shapes"] = proposed("prop-u");
@@ -776,6 +816,16 @@ describe("changing and removing shapes: a proposal by default", () => {
       ],
     });
     expect(res.status).toBe(200);
+  });
+
+  it("an arrow to a shape the board does not hold is refused before governance", async () => {
+    const res = await place({
+      resources: [{ kind: "arrow", from: "shape:s", to: "shape:nope" }],
+    });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ reason: "shape_not_found" });
+    expect(m.gateCalls).toHaveLength(0);
+    expect(m.applies).toHaveLength(0);
   });
 
   it("an unknown frame refuses before governance (frame_not_found)", async () => {

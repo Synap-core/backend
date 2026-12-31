@@ -90,6 +90,11 @@ export interface TemplatePackEntry {
   started?: true;
   /** What its last apply could not add. Absent = nothing was refused. */
   notAdded?: TemplatePackNotAdded;
+  /**
+   * The keys it overrides on this space (`workspace.name`, `home`,
+   * `profiles.<slug>.displayName`): the base's own updates leave them.
+   */
+  overrides?: string[];
 }
 
 export interface TemplatePackNotAdded {
@@ -97,6 +102,11 @@ export interface TemplatePackNotAdded {
   /** Who ran that apply: the items were worded for them, and name things. */
   by: string;
   items: TemplatePackNotAddedItem[];
+  /**
+   * The version that apply brought, when all it could not add waits on the
+   * person's setup. Gone once another apply starts.
+   */
+  setupFor?: string;
 }
 
 export interface TemplatePackNotAddedItem {
@@ -160,6 +170,18 @@ export interface TemplateState {
    */
   heldForDataChanges?: string[];
   heldForDataChangesUnreadable?: true;
+  /**
+   * Per template (the space's own, each extension), by slug: the version last
+   * given to this space, and the one the catalog offered at that moment
+   * (`null` = none). `catalog` is kept only when what was given may be ahead of
+   * it (a body sent to the pod): then nothing that runs by itself puts that
+   * catalog version here. Absent = an ordinary install, or an old copy.
+   * `newer` = the live catalog said so: this pod's copy of it was behind.
+   */
+  given?: Record<
+    string,
+    { version: string; catalog?: string | null; newer?: true }
+  >;
   /** When this state was last written ("" = unknown, a legacy record). */
   at: string;
 }
@@ -316,8 +338,9 @@ export type WorkspacePrimarySurface =
 
 /**
  * What a space's start page can be at RUNTIME: a persisted-layout surface, or
- * a document (a markdown or HTML page) it opens on. A document id means
- * nothing on another pod, so a template cannot declare one and
+ * a document (a markdown or HTML page, `HOME_DOCUMENT_TYPES`) it opens on. A
+ * document id means nothing on another pod, so a template names the page it
+ * ships by its slug ({@link WorkspacePrimarySurfaceDocumentReference}), and
  * `WorkspaceLayoutConfig.primarySurface` (the retired mirror) never holds one.
  */
 export type WorkspaceStartPage =
@@ -342,9 +365,40 @@ export type WorkspacePrimarySurfaceViewReference =
       title?: string;
     };
 
-/** Package/template input. Resolved to `WorkspacePrimarySurface` before write. */
+/**
+ * Authoring-time page reference (founder, 29 Dec 2026): a template's Home may
+ * be a document the template ships (`definition.documents[]`, an HTML page or
+ * a markdown document), named by its `documentSlug` and resolved at install
+ * to the space's `{kind: "document", documentId}`, as a view name is resolved
+ * to its id. `fallback` is the view the space opens on when the page is not
+ * in the space (the person deleted it, or it was never made).
+ */
+export type WorkspacePrimarySurfaceDocumentReference = {
+  kind: "document";
+  documentSlug: string;
+  title?: string;
+  fallback?: WorkspacePrimarySurfaceViewReference;
+};
+
+/**
+ * Package/template input. Resolved before write: a view reference to
+ * `WorkspacePrimarySurface`, a document reference to a `WorkspaceStartPage`.
+ */
 export type WorkspacePrimarySurfaceDefinition =
-  WorkspacePrimarySurface | WorkspacePrimarySurfaceViewReference;
+  | WorkspacePrimarySurface
+  | WorkspacePrimarySurfaceViewReference
+  | WorkspacePrimarySurfaceDocumentReference;
+
+/**
+ * A page a template declares for one of its kinds: a record of `kind` opens on
+ * the cell `cell` (`cell:<slug>:<key>`, one of the template's own `cells[]`).
+ * Applied as the space's binding of that kind's page, only where the person
+ * has not chosen another (`template-kind-pages.ts`).
+ */
+export interface WorkspaceKindPage {
+  kind: string;
+  cell: string;
+}
 
 export interface WorkspaceLayoutConfig {
   pinnedApps?: string[]; // App IDs pinned to the top of the activity bar
@@ -354,6 +408,8 @@ export interface WorkspaceLayoutConfig {
    * to workspace home, descriptor = replace.
    */
   primarySurface?: WorkspacePrimarySurface | null;
+  /** The pages this template declares for its kinds (`WorkspaceKindPage`). */
+  kindPages?: WorkspaceKindPage[];
   /**
    * Legacy compatibility value. Importers normalize it to a native
    * `primarySurface`; new definitions should not author this field.

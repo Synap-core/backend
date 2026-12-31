@@ -42,6 +42,7 @@ import { EXTERNAL_DISPATCH_SOURCE } from "../connectors/external-dispatch-consta
 import { keepRowAsRecorded } from "../routers/proposals/failure-classification.js";
 import { createPendingProposal } from "../utils/permission-check.js";
 import { DeliveryService } from "./DeliveryService.js";
+import { writeSettingsOwing } from "./workspace-settings-fact.js";
 
 const logger = createLogger({ module: "delivery-settings" });
 
@@ -95,18 +96,23 @@ export async function applyDeliveryPreferences(args: {
   personId: string | null;
   actorUserId: string;
 }): Promise<Record<string, unknown>> {
-  const row = await new WorkspaceRepository(
-    await getDb(),
-    eventRepository
-  ).mergeDelivery(
-    args.workspaceId,
-    {
-      preferences: args.preferences,
-      targets: args.personId ? outsideTargetsOf(args.preferences) : [],
-      personId: args.personId,
-    },
-    args.actorUserId
-  );
+  const { value: row } = await writeSettingsOwing({
+    workspaceId: args.workspaceId,
+    userId: args.actorUserId,
+    changedKeys: ["deliveryPreferences", "deliveryTargets"],
+    write: async (tx, events) => ({
+      wrote: true,
+      value: await new WorkspaceRepository(tx as never, events).mergeDelivery(
+        args.workspaceId,
+        {
+          preferences: args.preferences,
+          targets: args.personId ? outsideTargetsOf(args.preferences) : [],
+          personId: args.personId,
+        },
+        args.actorUserId
+      ),
+    }),
+  });
   return ((row.settings ?? {}) as Record<string, unknown>)
     .deliveryPreferences as Record<string, unknown>;
 }
@@ -117,11 +123,19 @@ export async function allowDeliveryTarget(args: {
   target: string;
   personId: string;
 }): Promise<void> {
-  await new WorkspaceRepository(await getDb(), eventRepository).mergeDelivery(
-    args.workspaceId,
-    { preferences: {}, targets: [args.target], personId: args.personId },
-    args.personId
-  );
+  await writeSettingsOwing({
+    workspaceId: args.workspaceId,
+    userId: args.personId,
+    changedKeys: ["deliveryTargets"],
+    write: async (tx, events) => ({
+      wrote: true,
+      value: await new WorkspaceRepository(tx as never, events).mergeDelivery(
+        args.workspaceId,
+        { preferences: {}, targets: [args.target], personId: args.personId },
+        args.personId
+      ),
+    }),
+  });
 }
 
 /**

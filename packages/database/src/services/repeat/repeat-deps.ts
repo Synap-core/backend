@@ -91,8 +91,7 @@ export function defaultRepeatNextDeps(
         ),
       ];
     },
-    async create(input, tx) {
-      const handle = tx ?? db;
+    async create(input, tx, echo) {
       const { entity } = await materializeEntity(
         {
           ...(input.profileId ? { profileId: input.profileId } : {}),
@@ -105,16 +104,17 @@ export function defaultRepeatNextDeps(
           userId: input.userId,
         },
         {
-          db: handle,
+          db: tx,
           eventRepo,
           provenance: {
             createdByKind: "system",
             createdByUserId: input.userId,
           },
+          echo,
         }
       );
       for (const projectId of input.projectIds) {
-        await linkEntityToProject(handle, {
+        await linkEntityToProject(tx, {
           entityId: entity.id,
           projectId,
           userId: input.userId,

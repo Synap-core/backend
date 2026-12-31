@@ -26,8 +26,6 @@ import { z } from "zod";
 import {
   db,
   eq,
-  getDb,
-  eventRepository,
   workspaces,
   WorkspaceRepository,
   type WorkspaceSpaceBrief,
@@ -42,6 +40,7 @@ import {
   type SpaceBriefFieldChange,
   type SpaceBriefPatch,
 } from "@synap-core/types/space-brief";
+import { writeSettingsOwing } from "./workspace-settings-fact.js";
 import { checkPermissionOrPropose } from "../utils/permission-check.js";
 import { meaningfulWords } from "./discover/space-intents.js";
 
@@ -202,16 +201,25 @@ export async function applySpaceBriefPatchNow(
       normalizeSpaceBrief(next)
     );
     if (changes.length === 0) return { changes };
-    const repo = new WorkspaceRepository(await getDb(), eventRepository);
-    if (
-      await repo.replaceSpaceBrief(
-        workspaceId,
-        { expected: raw, brief: next },
-        userId
-      )
-    ) {
-      return { changes };
-    }
+    // The write and its `workspace.update` fact commit together; a lost
+    // compare-and-set owes nothing (`writeSettingsOwing`).
+    const { wrote } = await writeSettingsOwing({
+      workspaceId,
+      userId,
+      changedKeys: ["onboarding"],
+      write: async (tx, events) => ({
+        wrote: await new WorkspaceRepository(
+          tx as never,
+          events
+        ).replaceSpaceBrief(
+          workspaceId,
+          { expected: raw, brief: next },
+          userId
+        ),
+        value: null,
+      }),
+    });
+    if (wrote) return { changes };
   }
   throw new TRPCError({
     code: "CONFLICT",

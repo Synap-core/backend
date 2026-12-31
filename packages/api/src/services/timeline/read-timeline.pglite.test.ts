@@ -124,7 +124,7 @@ async function devFact(
   );
 }
 
-/** A slot history row as the ask doors write it (`logEvent`, on the session). */
+/** A slot history row as the ask doors write it (on the session). */
 async function slotRow(
   sessionId: string,
   user: string,
@@ -199,6 +199,11 @@ beforeAll(async () => {
   await q(
     `insert into users (id, email, name, user_type) values ($1, $2, 'Antoine', 'human')`,
     [USER, `${USER}@test`]
+  );
+  // A person reads pod-wide rows through their seat (`podReaderWhere`).
+  await q(
+    `insert into pod_members (id, user_id, pod_role) values (gen_random_uuid(), $1, 'member')`,
+    [USER]
   );
 
   await session(S.mine, USER, [
@@ -1035,6 +1040,31 @@ describe("an automatic receipt's failure: answered by its agent, never by the pe
     expect(
       answered.some((e) => e.actor.kind === "human" && e.actor.id === USER)
     ).toBe(false);
+  });
+});
+
+describe("a message waiting to go out, in a session", () => {
+  it("is its person's: another one's draft says nothing here", async () => {
+    const sessionId = randomUUID();
+    await session(sessionId, USER);
+    const draft = (id: string, person: string) =>
+      q(
+        `insert into proposals (id, session_id, status, target_type, created_by, subject_user_id, data, created_at)
+         values ($1, $2, 'pending', 'messaging', $3, $3, '{"summary":"Send a LinkedIn message to Dana"}'::jsonb, $4)`,
+        [id, sessionId, person, at(-3)]
+      );
+    const own = randomUUID();
+    await draft(own, USER);
+    await draft(randomUUID(), "a-colleague");
+    const t = await readTimeline(
+      { kind: "session", id: sessionId },
+      { userId: USER, isHubProtocol: true }
+    );
+    expect(
+      t!.events
+        .filter((e) => e.kind === "decision_asked")
+        .map((e) => (e.refs as { proposalId?: string }).proposalId)
+    ).toEqual([own]);
   });
 });
 

@@ -43,6 +43,17 @@ import {
   type McpToolContext,
   type McpHandlerMap,
 } from "./shared.js";
+import { withSimilarWarning } from "../../../services/document-siblings/find-siblings.js";
+import {
+  namedSpaceOf,
+  readWhyNew,
+  reasonWithWhyNew,
+  recordBodies,
+  siblingGate,
+  surfaceDocument,
+  type NewDocument,
+} from "./document-siblings.js";
+import { documentHomeFor } from "../../../services/document-home/document-home.js";
 import type { ToolArgs } from "../define-tool.js";
 import { toolError, fullUuidError } from "../tool-errors.js";
 import { TRPCError } from "@trpc/server";
@@ -324,6 +335,38 @@ export async function createEntityData(
   }
 }
 
+/**
+ * `synap_delete_entity` with `entityIds`: ONE request over them all, a thin
+ * door over hub `entities.deleteEntities` (services/entities/delete-pack.ts).
+ * Always a proposal, for any caller.
+ */
+async function deleteMany(ctx: McpToolContext, ids: readonly string[]) {
+  const { toolName, args, userId, agentUserId, lensCaller } = ctx;
+  if (args.entityId || args.permanent === true) {
+    return toolError(
+      "entityIds goes alone: no entityId, and no permanent (deleting for good is asked one record at a time)."
+    );
+  }
+  for (const id of ids) {
+    const badId = fullUuidError(toolName, "entityIds", id);
+    if (badId) return badId;
+  }
+  const reasoning = readReasoning(args);
+  const result = await lensCaller.entities.deleteEntities({
+    entityIds: [...ids],
+    userId,
+    ...(agentUserId ? { agentUserId } : {}),
+    ...(reasoning ? { reasoning } : {}),
+  });
+  return ok({
+    ...result,
+    landed:
+      result.status === "proposed"
+        ? "Nothing is deleted yet. If the person approves, the entities are hidden (soft delete, their bodies kept), except any a person changed meanwhile; one Undo puts them all back."
+        : "Nothing was filed: none of these entities can be asked for (see leftOut).",
+  });
+}
+
 export const entityHandlers = {
   synap_create_entity: async (ctx) => {
     requireScope(ctx.apiKeyScopes, "mcp.write", ctx.toolName);
@@ -332,7 +375,25 @@ export const entityHandlers = {
     if (ctx.args.title.length > TITLE_HARD_MAX) {
       return toolError(titleTooLongReason(ctx.args.title.length));
     }
-    return ok(await createEntityData(ctx));
+    // A long `content` becomes a document: a new version of one is an edit.
+    const { args } = ctx;
+    const whyNew = readWhyNew(args.whyNew);
+    const siblings = await siblingGate(ctx, recordBodies(ctx, [args]), whyNew);
+    if (siblings.refusal) return siblings.refusal;
+    const created = await createEntityData(
+      whyNew
+        ? {
+            ...ctx,
+            args: {
+              ...args,
+              reasoning: reasonWithWhyNew(readReasoning(args), whyNew),
+            },
+          }
+        : ctx
+    );
+    return ok(
+      withSimilarWarning(created, siblings.similar, "synap_delete_entity")
+    );
   },
   synap_update_entity: async (ctx) => {
     const {
@@ -477,16 +538,17 @@ export const entityHandlers = {
    * and the MCP attribution gate (`shouldRejectUnattributedWrite`) makes every
    * MCP write an agent's. On approval the row gets `deletedAt` (its body
    * document is kept) and the reviewer can undo it (`proposals.revert`,
-   * restore-delete). The hard delete (`adminDelete`, tRPC `documents.delete`)
+   * restore-delete). The hard delete (`adminDelete`)
    * is never reachable from here.
    */
   synap_delete_entity: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes, agentUserId, lensCaller } =
       ctx;
     requireScope(apiKeyScopes, "mcp.write", toolName);
+    if (args.entityIds?.length) return deleteMany(ctx, args.entityIds);
     const entityId = args.entityId;
-    // The input takes "": refused here with a plain sentence.
-    if (entityId === "") {
+    // The input takes "" or nothing: refused here with a plain sentence.
+    if (!entityId) {
       return toolError("entityId is required.");
     }
     const badId = fullUuidError(toolName, "entityId", entityId);
@@ -589,6 +651,19 @@ export const entityHandlers = {
         'A `type: "html"` page is not an entity\'s body (`entityId`; a body is read as markdown): pass `attachTo: {kind: "entity", id}` to attach the page to the entity as one of its surfaces.'
       );
     }
+    // A new version of a document is an EDIT, never a new document: a title
+    // that is another version of a document the person has is refused before
+    // anything is written (`document-siblings/`). `whyNew` says it is another
+    // document. Markdown only: a page may be generated from its document, and
+    // a link has no body to edit.
+    const checksSiblings = args.type !== "html" && args.url === undefined;
+    const whyNew = readWhyNew(args.whyNew);
+    const gate = (doc: NewDocument) =>
+      siblingGate(ctx, checksSiblings ? [doc] : [], whyNew);
+    const reasoning = reasonWithWhyNew(
+      readReasoning(args) ?? "Created via MCP",
+      whyNew
+    );
     // A document FOR one object (`attachTo`): the surface door makes it and
     // attaches it in one governed act. Kept apart from
     // `entityId`, the entity's ONE body.
@@ -610,16 +685,25 @@ export const entityHandlers = {
         bodyWorkspaceId: requestedWorkspaceId,
       });
       if (offKey) throw new Error(offKey.error);
+      const anchor = args.attachTo;
+      const siblings = await gate(
+        surfaceDocument(ctx, {
+          anchor,
+          title: args.title,
+          workspaceId: requestedWorkspaceId,
+        })
+      );
+      if (siblings.refusal) return siblings.refusal;
       const outcome = (await createSurface(
         {
           userId,
           agentUserId: agentUserId ?? null,
           sessionId: sessionId ?? null,
-          reasoning: readReasoning(args) ?? "Created via MCP",
+          reasoning,
           door: toolName,
         },
         {
-          anchor: args.attachTo,
+          anchor,
           body: args.type === "html" ? "html" : "document",
           title: args.title,
           spec: {
@@ -637,7 +721,7 @@ export const entityHandlers = {
       if (outcome.status === "refused" || outcome.status === "denied") {
         throw new Error(String(outcome.error ?? outcome.reason));
       }
-      return ok(outcome);
+      return ok(withSimilarWarning(outcome, siblings.similar));
     }
     const replaceBody = args.replaceBody === true;
     // Refuse an attach that would replace a body BEFORE the document exists,
@@ -653,13 +737,36 @@ export const entityHandlers = {
           { keyType: ctx.keyType, keyWorkspaceId: ctx.keyWorkspaceId }
         )
       : undefined;
+    // Confined workspace (service-key clamp) — not the raw model-supplied id;
+    // a body takes its entity's space instead (`bodyPlacementFor`).
+    const workspaceId = placement
+      ? placement.workspaceId
+      : (namedSpaceOf(ctx) ?? (args.workspaceId === null ? null : undefined));
+    const siblings = await gate({
+      title: args.title,
+      forAnObject: !!attachEntityId,
+      sessionId,
+      // Where the hub door will store it, by the same rule.
+      space: async () =>
+        (
+          await documentHomeFor({
+            userId,
+            agentUserId,
+            named: workspaceId,
+            sessionId,
+            focus: requestedWorkspaceId,
+          })
+        ).workspaceId,
+    });
+    if (siblings.refusal) return siblings.refusal;
     const result = await caller.documents.createDocument({
       userId,
       // Idempotency: a retry with the same key/content returns the prior doc.
       idempotencyKey: args.idempotencyKey,
-      // Confined workspace (service-key clamp) — not the raw model-supplied id;
-      // a body takes its entity's space instead (`bodyPlacementFor`).
-      workspaceId: placement ? placement.workspaceId : requestedWorkspaceId,
+      workspaceId,
+      ...(requestedWorkspaceId
+        ? { focusWorkspaceId: requestedWorkspaceId }
+        : {}),
       title: args.title,
       content: args.content ?? "",
       // The same door diagnoses an html page and puts what will not run in
@@ -670,7 +777,7 @@ export const entityHandlers = {
       // agent-appropriate "here's a file" path when there's no local binary.
       ...(args.url ? { url: args.url } : {}),
       // The agent's own words win over the machine string.
-      reasoning: readReasoning(args) ?? "Created via MCP",
+      reasoning,
       ...(agentUserId ? { agentUserId } : {}),
       ...(args.expectedLabel !== undefined
         ? { expectedLabel: args.expectedLabel }
@@ -690,11 +797,12 @@ export const entityHandlers = {
     // router, not a side effect of the document write.
     // OUTPUT LEDGER: recorded inside `documents.createDocument` (the hub door
     // this call goes through), so MCP and the IS REST door share one producer.
-    if (!attachEntityId) return ok(result);
+    const receipt = withSimilarWarning(result, siblings.similar);
+    if (!attachEntityId) return ok(receipt);
     return ok(
       withPlacementWarning(
         await attachCreatedDocument({
-          created: result,
+          created: receipt,
           entityId: attachEntityId,
           replaceBody,
           userId,

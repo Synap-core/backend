@@ -76,6 +76,20 @@ export interface UIPreferences {
    * by `showsOperations` / `consoleViewFor` (`@synap-core/types/console`).
    */
   console?: ConsoleViewPreferences;
+  /**
+   * The setup offers the person answered "Not now" to (founder, 29 Dec 2026,
+   * decision 6fa8eb11): offer keys `kind:id` / `kind:slug`, newest last, at
+   * most 500. Written by `connectors.declineSetupOffers`; `setupOffers` leaves
+   * them out.
+   */
+  declinedSetupOffers?: string[];
+  /**
+   * When the Control Plane told this pod it recorded the person's Synap Cloud
+   * access itself, at their invite's acceptance (ISO instant). Written by the
+   * accept door; the invite's Done screen hides "Link Synap Cloud" when set.
+   * Absent = unknown: the step is offered.
+   */
+  cloudLinkRecordedAt?: string;
 }
 
 /** `uiPreferences.console`: the person's own "Show pod operations" choice. */
@@ -110,13 +124,35 @@ export interface IntelligenceServicePreferences {
 /** The most repositories one grant names (the door refuses more). */
 export const GITHUB_GRANT_MAX_REPOSITORIES = 20;
 
+/** GitHub's host: the one code host a grant names today. */
+export const GITHUB_HOST = "github.com";
+
+/** One repository on its code host. */
+export interface CodeRepo {
+  /** The code host (`github.com`). */
+  host: string;
+  /** The repository on that host (`owner/name`). */
+  repo: string;
+}
+
 /**
- * `user_preferences.agent_github_push` (0539, design 2763e190 G2b): the
- * person lets their agents push to GitHub from their computers, through a
- * token the pod hands to one live claimed run at a time (`POST
- * /api/hub/focus-sessions/:id/github-pass`). Null = not allowed. Written only
- * by the person-only door (`preferences.setAgentGithubPush`); an agent never
- * grants it.
+ * `user_preferences.agent_code_push` (0591, Plan 3 D1): the person lets their
+ * agents push code from their computers, through a token the pod hands to one
+ * live claimed run at a time (`POST /api/hub/focus-sessions/:id/code-pass`).
+ * Null = not allowed. Written only by the person-only door
+ * (`preferences.setAgentCodePush`); an agent never grants it.
+ */
+export interface AgentCodePushGrant {
+  /** The repositories agents may push to, 1 to 20. */
+  repos: CodeRepo[];
+  /** When the person allowed it (ISO). */
+  grantedAt: string;
+}
+
+/**
+ * `user_preferences.agent_github_push` (0539): the grant before it named a
+ * code host. Written beside {@link AgentCodePushGrant}; the later of the two
+ * is the person's word.
  */
 export interface AgentGithubPushGrant {
   /** The repositories (`owner/name`) agents may push to, 1 to 20. */
@@ -141,7 +177,9 @@ export interface UserPreference {
   homeLastSeenAt: Date | null;
   /** The agent that orchestrates this person's work; null = Synap AI (0534). */
   orchestratorAgentId: string | null;
-  /** Agents may push to these repositories; null = not allowed (0539). */
+  /** Agents may push to these repositories; null = not allowed (0591). */
+  agentCodePush: AgentCodePushGrant | null;
+  /** The same grant before it named a code host (0539). */
   agentGithubPush: AgentGithubPushGrant | null;
   updatedAt: Date;
 }
@@ -161,6 +199,7 @@ export interface NewUserPreference {
   onboardingStep?: string | null;
   homeLastSeenAt?: Date | null;
   orchestratorAgentId?: string | null;
+  agentCodePush?: AgentCodePushGrant | null;
   agentGithubPush?: AgentGithubPushGrant | null;
   updatedAt?: Date;
 }

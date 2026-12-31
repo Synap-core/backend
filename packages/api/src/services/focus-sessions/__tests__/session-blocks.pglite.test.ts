@@ -1,6 +1,6 @@
 /**
  * THE BLOCKED FACT, driven through the real producers on PGlite: a run's end
- * report (`reportRunnerState`), the push grant (`setAgentGithubPush`) and the
+ * report (`reportRunnerState`), the push grant (`setAgentCodePush`) and the
  * pass's refusal (`recordRunPassReason`), with `session_blocks` and the outbox
  * read back.
  *
@@ -47,7 +47,7 @@ import {
   resetRunnerReportDebounce,
 } from "../session-runners.js";
 import { readOpenBlocks } from "../session-blocks.js";
-import { setAgentGithubPush } from "../../github/github-pass.js";
+import { setAgentCodePush } from "../../github/github-pass.js";
 
 const OWNER = randomUUID();
 const AGENT = randomUUID();
@@ -169,9 +169,9 @@ describe("the blocked fact", () => {
     expect(await types(s)).toEqual([BLOCKED, RUN_ENDED, RUN_ENDED]);
     expect(await readOpenBlocks([s])).toHaveLength(1);
 
-    await setAgentGithubPush({
+    await setAgentCodePush({
       userId: OWNER,
-      repositories: ["Synap-core/backend"],
+      repos: [{ host: "github.com", repo: "Synap-core/backend" }],
     });
     // `types` sorts: "block_lifted" sorts before "blocked".
     expect(await types(s)).toEqual([LIFTED, BLOCKED, RUN_ENDED, RUN_ENDED]);

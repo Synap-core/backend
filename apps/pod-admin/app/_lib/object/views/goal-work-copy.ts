@@ -13,6 +13,35 @@ export const en = {
   "goal.work.showAll": "Show all {n}",
   "goal.work.showLess": "Show fewer",
   "goal.work.empty": "No open job is filed in this goal.",
+  "goal.work.emptyPaused":
+    "This goal is paused: its jobs are on hold until you resume it.",
+  "goal.work.emptyWaits": "Every open job waits on you, above.",
+  "goal.work.emptyPausedWaits":
+    "This goal is paused. Its open jobs wait on you, above, and on a resume.",
+  "goal.rail.paused": "Paused: nothing moves until it is resumed.",
+  "goal.doneWhen.title": "Done when",
+  "goal.act.takeBack": "Take back",
+  // A criterion row's own words are the shared goal catalog's (`goalCopy`,
+  // `goal.view.*`, `@synap-core/types/goal`), which relay reads too.
+  /** A criterion's acceptance and the judge's note, in one line. */
+  "goal.acceptance.withNote": "{label}: {note}",
+  /** How a write answered: held for review (a success), or nothing to do. */
+  "goal.notice.proposed": "Proposed for review — it applies once approved.",
+  "goal.notice.unchanged": "Nothing to change — it already was.",
+  /** The pasteable summary's end state line. */
+  "goal.summary.doneWhen": "{label}: {endState}",
+  "goal.who.title": "Who’s on it",
+  "goal.who.failed": "Who’s on it couldn’t be read.",
+  "goal.loading": "Loading goal…",
+  "goal.fact.project": "Project",
+  "goal.fact.kind": "Kind of work",
+  "goal.id.goal": "Goal id",
+  "goal.id.project": "Project id",
+  "goal.done.declared": "Declared.",
+  "goal.done.accepted": "Accepted.",
+  "goal.done.sentBack": "Sent back.",
+  "goal.done.reopened": "A new version is open.",
+  "goal.done.move": "{label}: done.",
   "goal.work.failed": "Its jobs couldn’t be loaded.",
   "goal.work.retry": "Try again",
   "goal.work.truncated":
@@ -47,6 +76,8 @@ export const en = {
   // The next move of a criterion (concept 3adcbe61, slice 4).
   "goal.next.see": "Next: {what}",
   "goal.next.how": "How to move it",
+  /** The same, named for one check (a screen reader's label). */
+  "goal.next.howFor": "{how}: {statement}",
   "goal.next.judge":
     "{named, select, yes {Waits on {name} to accept it.} other {Waits on the goal’s judge to accept it.}}",
   /** Followed by the session's title, a link. */
@@ -82,6 +113,9 @@ export const en = {
     "No playbook fits this check yet. A person judges it: start a job for it, and judge it there.",
   "goal.next.noneOutside":
     "No playbook fits this check. Someone outside decides it: record their answer.",
+  "goal.note.readers": "Everybody who can see this goal can read it.",
+  "goal.next.noneOwn":
+    "This check is yours to answer: accept it once it is true.",
   "goal.next.startPlain": "Start a job",
   "goal.next.startNamed": "Start {name}",
   "goal.next.failed": "The playbooks for this check couldn’t be loaded.",
@@ -96,6 +130,32 @@ export const fr: Catalog<typeof en> = {
   "goal.work.showAll": "Tout afficher ({n})",
   "goal.work.showLess": "Afficher moins",
   "goal.work.empty": "Aucun travail ouvert n’est rattaché à cet objectif.",
+  "goal.work.emptyPaused":
+    "Cet objectif est en pause : ses travaux sont suspendus jusqu’à la reprise.",
+  "goal.work.emptyWaits": "Chaque travail ouvert vous attend, ci-dessus.",
+  "goal.work.emptyPausedWaits":
+    "Cet objectif est en pause. Ses travaux ouverts vous attendent, ci-dessus, et attendent une reprise.",
+  "goal.rail.paused": "En pause : rien n’avance tant qu’il n’est pas repris.",
+  "goal.doneWhen.title": "Terminé quand",
+  // Not "Reprendre": on this page it also means resuming a paused goal.
+  "goal.act.takeBack": "Retirer ma réponse",
+  "goal.acceptance.withNote": "{label} : {note}",
+  "goal.notice.proposed":
+    "Proposé pour relecture : la modification s’applique une fois approuvée.",
+  "goal.notice.unchanged": "Rien à changer : c’était déjà le cas.",
+  "goal.summary.doneWhen": "{label} : {endState}",
+  "goal.who.title": "Qui y travaille",
+  "goal.who.failed": "Impossible de lire qui y travaille.",
+  "goal.loading": "Chargement de l’objectif…",
+  "goal.fact.project": "Projet",
+  "goal.fact.kind": "Type de travail",
+  "goal.id.goal": "Identifiant de l’objectif",
+  "goal.id.project": "Identifiant du projet",
+  "goal.done.declared": "Déclaré.",
+  "goal.done.accepted": "Accepté.",
+  "goal.done.sentBack": "Renvoyé.",
+  "goal.done.reopened": "Une nouvelle version est ouverte.",
+  "goal.done.move": "{label} : fait.",
   "goal.work.failed": "Ses travaux n’ont pas pu être chargés.",
   "goal.work.retry": "Réessayer",
   "goal.work.truncated":
@@ -129,6 +189,7 @@ export const fr: Catalog<typeof en> = {
   "goal.menu.giveHome": "Lui donner un accueil",
   "goal.next.see": "Ensuite : {what}",
   "goal.next.how": "Comment le faire avancer",
+  "goal.next.howFor": "{how} : {statement}",
   "goal.next.judge":
     "{named, select, yes {En attente de l’accord de {name}.} other {En attente de l’accord du juge de l’objectif.}}",
   "goal.next.workedIn": "En cours dans",
@@ -166,6 +227,10 @@ export const fr: Catalog<typeof en> = {
     "Aucun playbook ne convient encore à ce critère. Une personne en juge : démarrez un travail, puis jugez-le là.",
   "goal.next.noneOutside":
     "Aucun playbook ne convient à ce critère. Quelqu’un d’extérieur en décide : notez sa réponse.",
+  "goal.note.readers":
+    "Toute personne qui voit cet objectif peut lire cette note.",
+  "goal.next.noneOwn":
+    "C’est à vous de répondre à ce critère : acceptez-le quand c’est vrai.",
   "goal.next.startPlain": "Démarrer un travail",
   "goal.next.startNamed": "Démarrer {name}",
   "goal.next.failed": "Les playbooks de ce critère n’ont pas pu être chargés.",

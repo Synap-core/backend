@@ -65,6 +65,8 @@ export const FILE_ASK_DOORS = [
   "decision_reactor",
   /** A criterion's grade, declared up front. */
   "criterion_grade",
+  /** A criterion's grade, brought by the answer to a question that named it. */
+  "criterion_question",
   /** Pod care's card (a disk filling up). */
   "pod_care",
   /** The agent-template self-heal's card. */
@@ -126,6 +128,8 @@ export interface FileAskContext {
    * request, and the question is filed as asked.
    */
   openAccessRequestId?: string;
+  /** Permission questions of this write that keep their own card. */
+  keepOwnCard?: ReadonlySet<string>;
   /**
    * The same person's open asks with a cause (`askCauseKeyOf`) in their other
    * sessions, oldest first, each one a card they see: check 1d joins one.
@@ -431,6 +435,7 @@ function foldIntoAccessRequest(
   const id = context.openAccessRequestId;
   if (!id || slot.blockedReason !== "permission" || slot.owner !== "human")
     return slot;
+  if (context.keepOwnCard?.has(slot.label)) return slot;
   return {
     ...slot,
     retiredAt: at,
@@ -679,7 +684,7 @@ function questionWords(text: unknown): string {
   return norm(text)
     .replace(/^check:\s*/, "")
     .replace(/\s+/g, " ")
-    .replace(/[\s?!.]+$/, "");
+    .replace(/(?<![\s?!.])[\s?!.]+$/, "");
 }
 
 /** What a slot asks, in words: its label and the ask's own prompt. */

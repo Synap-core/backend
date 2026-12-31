@@ -21,6 +21,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { Button, Checkbox } from "@heroui/react";
 import { Check } from "lucide-react";
+import type { PROPOSAL_ITEM_FILED_OFF } from "@synap-core/types/proposals";
 import {
   humanizeToken,
   resolveObjectNounPlural,
@@ -45,9 +46,9 @@ type T = ReturnType<typeof proposalPageT>;
 
 const ROW =
   "flex min-w-0 flex-col gap-0.5 border-b border-foreground/[0.06] py-2.5 last:border-b-0";
-const QUIET = "text-[12px] text-foreground/65 [overflow-wrap:anywhere]";
+const QUIET = "type-meta text-foreground/65 [overflow-wrap:anywhere]";
 const LINK =
-  "rounded-sm text-[12px] text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
+  "rounded-sm type-meta text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
 
 /** A step's name: a kind's plural through the vocabulary, Records from the catalog. */
 export function vaultStepName(t: T, step: VaultStepKey): string {
@@ -84,7 +85,7 @@ export function VaultStepIndicator({
   }, [current]);
   return (
     <nav aria-label={t("vault.steps")} data-vault-steps={current}>
-      <ol className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[12.5px]">
+      <ol className="flex flex-wrap items-center gap-x-1.5 gap-y-1 type-meta">
         {steps.map((step, i) => {
           const name = vaultStepName(t, step);
           return (
@@ -100,7 +101,7 @@ export function VaultStepIndicator({
                   variant="light"
                   radius="md"
                   data-vault-step-door={step}
-                  className="h-7 min-w-0 gap-1 px-1.5 text-[12.5px] text-foreground/75"
+                  className="h-7 min-w-0 gap-1 px-1.5 type-meta text-foreground/75"
                   startContent={<Check aria-hidden size={13} />}
                   onPress={() => onStep(step)}
                 >
@@ -113,7 +114,7 @@ export function VaultStepIndicator({
                   aria-current="step"
                   className="flex items-center gap-1.5 rounded-sm font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                 >
-                  <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-primary/15 px-1 text-[11px] tabular-nums text-primary">
+                  <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-primary/15 px-1 type-label tabular-nums text-primary">
                     {i + 1}
                   </span>
                   {name}
@@ -152,7 +153,11 @@ export function VaultNext({ onNext }: { onNext: () => void }) {
  * The person's presses, written through the per-item doors; held on the
  * page until the request is read again (a failed write lets go and says so).
  */
-function useVaultTicks(proposalId: string) {
+export function useVaultTicks(
+  proposalId: string,
+  /** What an untick is filed with, when it is not the person's denial. */
+  reasonCode?: typeof PROPOSAL_ITEM_FILED_OFF
+) {
   const utils = trpc.useUtils();
   const reject = trpc.proposals.rejectItem.useMutation();
   const restore = trpc.proposals.restoreItem.useMutation();
@@ -174,9 +179,10 @@ function useVaultTicks(proposalId: string) {
     };
     const input = { proposalId, itemRef: ref };
     if (tickDoor(ticked) === "restoreItem") restore.mutate(input, settle);
-    else reject.mutate(input, settle);
+    else reject.mutate(reasonCode ? { ...input, reasonCode } : input, settle);
   };
-  return { ticks, set, failed };
+  const pending = reject.isPending || restore.isPending;
+  return { ticks, set, failed, pending };
 }
 
 /**
@@ -216,12 +222,12 @@ export function VaultStepBody({
       className="flex min-w-0 flex-col gap-2"
     >
       {!empty && (
-        <p className="text-[13px] text-foreground/80">
+        <p className="type-caption text-foreground/80">
           {t(step === "projects" ? "vault.projects.lead" : "vault.views.lead")}
         </p>
       )}
       {failed && (
-        <p role="alert" className="text-[12.5px] text-status-down">
+        <p role="alert" className="type-meta text-status-down">
           {t("item.failed")}
         </p>
       )}
@@ -253,7 +259,7 @@ export function VaultStepBody({
       )}
       {/* What the pod held back, and why: said once, in its step. */}
       {withheld && (
-        <p data-vault-withheld="" className="text-[12.5px] text-foreground/70">
+        <p data-vault-withheld="" className="type-meta text-foreground/70">
           {withheld}
         </p>
       )}
@@ -280,7 +286,7 @@ function CappedRows<R extends { ref: string }>({
           size="sm"
           variant="light"
           radius="md"
-          className="-ml-3 self-start text-[12.5px] text-foreground/70"
+          className="-ml-3 self-start type-meta text-foreground/70"
           onPress={() => setAll(true)}
         >
           {t("vault.showAll", { n: rows.length })}
@@ -314,10 +320,10 @@ function ProjectRow({
         onValueChange={onTick}
         data-item-ref={row.ref}
       >
-        <span className="text-[13.5px] text-foreground">{row.name}</span>
+        <span className="type-caption text-foreground">{row.name}</span>
       </Checkbox>
       <span className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 pl-7">
-        <span className="text-[12px] text-foreground/75">
+        <span className="type-meta text-foreground/75">
           {t(`vault.signal.${row.signal}`)}
         </span>
         <span className={QUIET}>{t("vault.notes", { n: row.notes })}</span>
@@ -374,10 +380,10 @@ function ViewRow({
         onValueChange={onTick}
         data-item-ref={row.ref}
       >
-        <span className="text-[13.5px] text-foreground">{row.name}</span>
+        <span className="type-caption text-foreground">{row.name}</span>
       </Checkbox>
       <span className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 pl-7">
-        <span className="text-[12px] text-foreground/75">
+        <span className="type-meta text-foreground/75">
           {humanizeToken(row.viewType)}
         </span>
         {lists && <span className={QUIET}>{lists}</span>}

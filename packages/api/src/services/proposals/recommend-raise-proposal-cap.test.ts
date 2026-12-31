@@ -15,7 +15,6 @@ const {
   queues,
   mockInsertPendingProposal,
   mockNotifyPodWideProposal,
-  mockEmitSideEffects,
   mockCountPending,
   mockAgentProposalCap,
 } = vi.hoisted(() => ({
@@ -26,7 +25,6 @@ const {
   },
   mockInsertPendingProposal: vi.fn(),
   mockNotifyPodWideProposal: vi.fn().mockResolvedValue(undefined),
-  mockEmitSideEffects: vi.fn().mockResolvedValue(undefined),
   mockCountPending: vi.fn(),
   mockAgentProposalCap: vi.fn(),
 }));
@@ -94,7 +92,7 @@ vi.mock("@synap-core/core", async (importOriginal) => ({
   createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }));
 
-vi.mock("@synap/events", () => ({ emitSideEffects: mockEmitSideEffects }));
+vi.mock("@synap/events", () => ({}));
 
 vi.mock("../../notifications/notify-pod-wide-proposal.js", () => ({
   notifyPodWideProposal: mockNotifyPodWideProposal,
@@ -134,7 +132,6 @@ beforeEach(() => {
     deduped: false,
   });
   mockNotifyPodWideProposal.mockResolvedValue(undefined);
-  mockEmitSideEffects.mockResolvedValue(undefined);
 });
 
 describe("recommendRaiseProposalCapForAllAgents", () => {

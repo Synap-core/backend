@@ -41,7 +41,6 @@ vi.mock("@synap/events", async (importOriginal) => {
   // after-commit delivery is not run.
   return {
     ...actual,
-    emitSideEffects: async () => undefined,
     dispatchOwed: async () => 0,
   };
 });

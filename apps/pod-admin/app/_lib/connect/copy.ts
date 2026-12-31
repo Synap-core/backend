@@ -20,6 +20,10 @@ export const en = {
     "Synap’s access to your {service} account expired or was turned off. Sign in again to use it.",
   "connected.line": "Your {service} account is connected.",
   "connected.manage": "Manage your {service} account",
+  "connect.another": "Connect another {service} account",
+  "accounts.one": "1 account connected",
+  "accounts.many": "{n} accounts connected",
+  "waiting.lineNew": "Waiting for the new account…",
   "waiting.mark": "Signing in",
   "waiting.line": "Waiting for your {service} sign-in…",
   "waiting.why":
@@ -66,6 +70,19 @@ export const en = {
     "Synap stops reaching your {service} account, and what uses it stops working until you connect it again. Nothing already saved in the pod is deleted.",
   "disconnect.failed": "It wasn’t disconnected. Try again.",
   "disconnect.gone": "{service} was already disconnected.",
+  "frame.title": "{service} sign-in",
+  "frame.loading": "Opening the {service} sign-in…",
+  "frame.why":
+    "Sign in to {service} below. You go back to your app by yourself once it is done.",
+  "frame.fallback":
+    "The {service} sign-in didn’t open here. Open it in a new tab instead.",
+  "frame.error": "The {service} sign-in didn’t work. Try again.",
+  "frame.closed": "The {service} sign-in was closed before it finished.",
+  "frame.unconfirmed":
+    "{service} says you signed in, but this pod doesn’t see the account yet.",
+  "frame.check": "Check again",
+  "frame.back": "Back to the app",
+  "frame.backFailed": "The app couldn’t be reached from here. Try again.",
 };
 
 export const fr: Catalog<typeof en> = {
@@ -78,6 +95,10 @@ export const fr: Catalog<typeof en> = {
     "L’accès de Synap à votre compte {service} a expiré ou a été coupé. Reconnectez-vous pour l’utiliser.",
   "connected.line": "Votre compte {service} est connecté.",
   "connected.manage": "Gérer votre compte {service}",
+  "connect.another": "Connecter un autre compte {service}",
+  "accounts.one": "1 compte connecté",
+  "accounts.many": "{n} comptes connectés",
+  "waiting.lineNew": "En attente du nouveau compte…",
   "waiting.mark": "Connexion en cours",
   "waiting.line": "En attente de votre connexion à {service}…",
   "waiting.why":
@@ -126,6 +147,19 @@ export const fr: Catalog<typeof en> = {
     "Synap n’accède plus à votre compte {service}, et ce qui l’utilise ne fonctionne plus jusqu’à une nouvelle connexion. Rien de ce qui est déjà enregistré dans le pod n’est supprimé.",
   "disconnect.failed": "La déconnexion n’a pas eu lieu. Réessayez.",
   "disconnect.gone": "{service} était déjà déconnecté.",
+  "frame.title": "Connexion à {service}",
+  "frame.loading": "Ouverture de la connexion {service}…",
+  "frame.why":
+    "Connectez-vous à {service} ci-dessous. Vous retournez à votre app tout seul une fois terminé.",
+  "frame.fallback":
+    "La connexion {service} ne s’est pas ouverte ici. Ouvrez-la plutôt dans un nouvel onglet.",
+  "frame.error": "La connexion à {service} n’a pas abouti. Réessayez.",
+  "frame.closed": "La connexion à {service} a été fermée avant la fin.",
+  "frame.unconfirmed":
+    "{service} indique que vous êtes connecté, mais ce pod ne voit pas encore le compte.",
+  "frame.check": "Vérifier à nouveau",
+  "frame.back": "Retour à l’app",
+  "frame.backFailed": "L’app n’a pas pu être jointe d’ici. Réessayez.",
 };
 
 /** The connect panel's translator, in the ambient catalog locale. */

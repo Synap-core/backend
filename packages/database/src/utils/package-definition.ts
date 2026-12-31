@@ -11,6 +11,7 @@
  * for fine-grained operations. Templates use PackageDefinition.
  */
 
+import type { RecordClause } from "@synap-core/types/automations";
 import type { GuidanceDeclaration } from "@synap-core/types/guidance";
 import type { WorkspaceDefinitionInput } from "./create-workspace-from-definition.js";
 import type {
@@ -55,6 +56,7 @@ export interface PackageAutomation {
     eventPattern?: string;
     cron?: string;
     filters?: Record<string, unknown>;
+    record?: RecordClause;
   };
   flow?: {
     nodes: Array<Record<string, unknown>>;
@@ -117,6 +119,8 @@ export interface PackagePlaybook {
   expectedOutputs?: Array<Record<string, unknown>>;
   /** Free-form → `playbooks.metadata` (never a `marketSource` link). */
   metadata?: Record<string, unknown>;
+  /** Its own page: `cell:<slug>:<key>` of one of this package's `cells[]`. */
+  page?: string;
 }
 
 // ─── Loop seeding ──────────────────────────────────────────────────────────
@@ -222,6 +226,10 @@ export interface PackageDefinition {
   workspaceName?: string;
   /** Names this template gave its space before (`template-item-name.ts`). */
   formerWorkspaceNames?: string[];
+  /** Names this template gave the Home bento before. */
+  formerBentoNames?: string[];
+  /** What an overlay overrides on its base (`template-overrides.ts`). */
+  overrides?: WorkspaceDefinitionInput["overrides"];
   /** Names of the items this template no longer ships. */
   removedItems?: { playbooks?: string[]; views?: string[] };
   description?: string;
@@ -276,6 +284,16 @@ export interface PackageDefinition {
    */
   rules?: WorkspaceSpaceTemplateRule[];
   /**
+   * Personalities this template brings (founder, 26 Dec 2026, option A):
+   * written POD-WIDE by a marketplace install that a person clicked or
+   * approved, the approval card showing each one's full words; an install by a
+   * key alone never writes one. A slug the pod already holds (a person's, a
+   * pod-wide one, an archived one) is left as it is and reported on the
+   * install. Applied by `installPackagePersonalities`
+   * (`services/personalities/personalities.ts`), never by layer 2.
+   */
+  personalities?: PackagePersonality[];
+  /**
    * Template-composition dependencies — other templates this package needs. The
    * install resolver installs missing built-in `workspace` dependencies first
    * and, for a `compose` dependency, layers this package additively onto the
@@ -299,6 +317,24 @@ export interface PackageDefinition {
    * PACKAGE_TYPE. Browser ProjectDetail reads it; Relay ignores workbench layout.
    */
   projectSurface?: WorkspaceDefinitionInput["layoutConfig"];
+}
+
+// ─── Personalities ────────────────────────────────────────────────────────
+
+/**
+ * A personality a package carries: the fields of a person's own write
+ * (`PersonalityUpsertInputSchema`, `services/personalities/personalities.ts`)
+ * that travel between pods — its slug, its name, its words and the skills
+ * (and rules) it loads by slug. Ids (`contextRefs`) are pod-local and stay
+ * out. Parsed by `PackagePersonalitySchema`, a `pick` of that same schema.
+ */
+export interface PackagePersonality {
+  slug: string;
+  name: string;
+  /** Its words: what the turn's prompt wears. */
+  instructions?: string;
+  /** Skill (and rule) slugs it loads. */
+  skills?: string[];
 }
 
 // ─── Card (frame-cell) definitions ────────────────────────────────────────
@@ -339,14 +375,19 @@ export interface PackageCellDef {
   /** View types this cell can render — see `widget_definitions.view_renderer_view_types`. */
   viewTypes?: string[];
   /**
-   * Sandboxed-frame egress allowlist. A LIVE workspace's authoring door
-   * (`widgetDefinitions.upsert`) never lets an author set this — egress is a
-   * grant a human approves at INSTALL time, not something a Card's own author
-   * can widen — so an export of an authored Card carries this only if some
-   * other path (e.g. re-exporting an already-installed cell — see the
-   * exporter's authored-vs-installed note) ever populated it.
+   * Sandboxed-frame egress allowlist: the origins a person allowed, either when
+   * they installed the cell's package or when they saved the Card themselves
+   * (`widgetDefinitions.upsert`, never from an agent or a key). An export
+   * carries it as a declaration only: whoever installs the package is asked
+   * again.
    */
   externalHosts?: string[];
   /** Renderer slot (`ContentKind`) this cell fills. */
   contentKind?: string;
+  /**
+   * How a host presents it (`content`, `control`, or `page`: the cell IS the
+   * page of the record it is placed for). A template cell that is a kind's
+   * page declares `page`.
+   */
+  presentation?: "content" | "control" | "page";
 }

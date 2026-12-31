@@ -79,6 +79,10 @@ vi.mock("@heroui/react", () => ({
     </button>
   ),
 }));
+vi.mock("../../../../_lib/knowhow/skill-opened", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  SkillOpened: ({ skillId }: { skillId: string }) => <i>Opened {skillId}</i>,
+}));
 vi.mock("../../../../_lib/object/object-page", () => ({
   ObjectPage: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
@@ -163,6 +167,27 @@ const ticked = () =>
   [...box.querySelectorAll("label")]
     .filter((l) => l.querySelector("input")!.checked)
     .map((l) => l.textContent);
+
+it("one space stopped and another waits for a key: both are said", async () => {
+  h.plan = {
+    ...plan([]),
+    unfinished: "Its last update stopped half way.",
+    waitsForSetup: ["Google"],
+  };
+  await draw();
+  expect(box.textContent).toContain("Its last update stopped half way.");
+  expect(box.textContent).toContain("Waits for: Google.");
+});
+
+it("a space that waits for a key says which, and is finished from here", async () => {
+  h.plan = { ...plan([]), waitsForSetup: ["Apify API token", "Google"] };
+  await draw();
+  expect(box.textContent).toContain(
+    "Waits for: Apify API token, Google. Once they are there, update here to finish."
+  );
+  await press(/^Update/);
+  expect(h.sent).toMatchObject([{ slug: "crm", expectedVersion: "h-2" }]);
+});
 
 describe.each([
   ["the whole space's page", undefined],
@@ -260,6 +285,21 @@ describe.each([
     await press(/^See the choices left/);
     expect(box.textContent).toContain("Box late");
     expect(ticked()).toEqual([]);
+  });
+
+  it("the receipt has the Undo of a skill opened to every space", async () => {
+    h.plan = plan([
+      choice("reach:s1:scope:pod"),
+      choice("reach:s2:agents:"),
+      choice("reach:s3:scope:pod"),
+    ]);
+    await draw();
+    await tick("reach:s1");
+    await tick("reach:s2");
+    await press(/^Update/);
+    expect([...box.querySelectorAll("i")].map((i) => i.textContent)).toEqual([
+      "Opened s1",
+    ]);
   });
 
   it("a box they ticked that did not land is still asked: never said as updated", async () => {

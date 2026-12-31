@@ -47,6 +47,7 @@ import {
   resolveActionLabel,
 } from "../../vocabulary/index.js";
 import { captureTitle, captureView } from "./capture.js";
+import { deletePackTitle } from "./delete-pack.js";
 import { importTitle, isImportGraph } from "./import.js";
 import { readingKindOf } from "./registry.js";
 import {
@@ -55,6 +56,7 @@ import {
   proposalSubjectName,
 } from "./subject.js";
 import { statusMoveView } from "./status-move.js";
+import { credentialUpdateView } from "./credential-update.js";
 
 export interface ProposalHeading {
   /** What approving does, as a sentence: the verb, the kind and the name. */
@@ -115,6 +117,7 @@ const SPACE_FIELD_OPERATIONS = new Set([
   "set_primary_surface",
   "set_identity_icon",
   "set_intelligence_service",
+  "set_pod_visibility",
 ]);
 
 /**
@@ -142,11 +145,32 @@ function changedFieldNames(
   return keys.map((k) => humanizeToken(k.replace(/Id$/, "")).toLowerCase());
 }
 
-/** `subProject` / `movesTo`: what the pod wrote for the reader (`goal-*-words`). */
+/**
+ * `subProject` / `movesTo`: what the pod wrote for the reader (`goal-*-words`),
+ * the summary with it. A revise cannot plant them: `keepGoalRequest` drops both.
+ */
 function saysMoreThanTheGoal(payload: unknown): boolean {
   if (!payload || typeof payload !== "object") return false;
   const { movesTo, subProject } = payload as Record<string, unknown>;
   return typeof movesTo === "string" || typeof subProject === "string";
+}
+
+function viewCopyTitle(
+  p: { targetType?: string | null },
+  payload: unknown
+): string | null {
+  if (p.targetType !== "share" || !payload || typeof payload !== "object") {
+    return null;
+  }
+  const { op, viewName, inviteEmail } = payload as Record<string, unknown>;
+  return op === "share_view" &&
+    typeof viewName === "string" &&
+    typeof inviteEmail === "string"
+    ? proposalsT()("proposals.reading.viewCopy.heading", {
+        name: viewName,
+        email: inviteEmail,
+      })
+    : null;
 }
 
 export function proposalHeading(
@@ -225,6 +249,8 @@ export function proposalHeading(
       data: payload,
     })?.title ??
     toolRunTitle ??
+    // Many records removed at once: what goes, counted by kind.
+    deletePackTitle(p.data, payload) ??
     describeDevDeployProposal({ proposalType: p.proposalType, data: payload })
       ?.title ??
     null;
@@ -232,7 +258,7 @@ export function proposalHeading(
   // the import of a process's app (`playbook_app`) keeps the generic title.
   const capture =
     !special && readingKindOf(p) === "capture" ? captureView(p, payload) : null;
-  const saves = capture ? captureTitle(capture, p.request?.summary) : null;
+  const saves = capture ? captureTitle(capture) : null;
   // An import says how many files it brings in ("Import 239 files"), never
   // the capture's word it shares a type with (`./import.ts`).
   const imported =
@@ -258,6 +284,24 @@ export function proposalHeading(
     !special && name && readingKindOf(p) === "release"
       ? proposalsT()("proposals.reading.release.heading", { name })
       : null;
+  // A copy of a view for one person says what goes and to whom ("Send a copy
+  // of "Open deals" to zoe@example.com"), never "Create Share".
+  const viewCopy = !special ? viewCopyTitle(p, payload) : null;
+  // A credential request says which one, and whether it adds or replaces.
+  const credential =
+    !special && readingKindOf(p) === "credentialUpdate"
+      ? credentialUpdateView(payload)
+      : null;
+  const credentialTitle = credential?.name
+    ? proposalsT()(
+        credential.adds
+          ? "proposals.reading.credential.add"
+          : credential.needsKey
+            ? "proposals.reading.credential.replaceKey"
+            : "proposals.reading.credential.change",
+        { name: credential.name }
+      )
+    : null;
   // A goal's request that opens a sub-project or moves the goal is titled by
   // the pod, for this reader ("Move "X" from A to B"): the payload then holds
   // that in words, not the ids behind it.
@@ -286,6 +330,8 @@ export function proposalHeading(
     imported ??
     moveTitle ??
     releaseTitle ??
+    viewCopy ??
+    credentialTitle ??
     goalAsk ??
     setTitle;
   const heading =
@@ -293,6 +339,7 @@ export function proposalHeading(
     buildObjectActionTitle({
       action,
       objectKind: kind,
+      ofRecord: p.targetType === "entity",
       objectName: name ?? undefined,
     });
   return {
@@ -310,6 +357,8 @@ export function proposalHeading(
       imported ??
       moveTitle ??
       releaseTitle ??
+      viewCopy ??
+      credentialTitle ??
       goalAsk ??
       setTitle ??
       (name ? buildObjectActionTitle({ action, objectName: name }) : heading),

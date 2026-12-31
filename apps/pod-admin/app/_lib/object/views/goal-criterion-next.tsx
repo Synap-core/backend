@@ -18,7 +18,7 @@
 import { Button } from "@heroui/react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { GOAL_VIEW_COPY, type GoalCriterionRow } from "@synap-core/types/goal";
+import { goalCopy, type GoalCriterionRow } from "@synap-core/types/goal";
 import { readDuplicateCheck } from "@synap-core/types/proposals";
 import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
 import {
@@ -89,6 +89,7 @@ export function CriterionNext({
   primary,
   onStarted,
   onAcceptWithSource,
+  onAcceptOwn,
   onAsking,
 }: {
   goalId: string;
@@ -102,10 +103,13 @@ export function CriterionNext({
   onStarted: (sessionId: string) => void;
   /** Its judge records an outside decision here (`row.acceptWithSource`). */
   onAcceptWithSource?: () => void;
+  /** Its judge answers their own check here (`row.acceptOwn`). */
+  onAcceptOwn?: () => void;
   /** Its start form opened or closed: the page keeps to that one job. */
   onAsking?: (open: boolean) => void;
 }) {
   const t = useT(GOAL_WORK_CATALOGS);
+  const tGoal = useT(goalCopy);
   const read = trpc.tracks.criterionPlaybooks.useQuery(
     { id: goalId, criterionKey: row.key },
     { retry: false, staleTime: 60_000 }
@@ -486,16 +490,28 @@ export function CriterionNext({
       {...look(primary && !lead && !settled)}
       onPress={onAcceptWithSource}
     >
-      {GOAL_VIEW_COPY.acceptWithSource}
+      {tGoal("goal.view.acceptWithSource")}
+    </Button>
+  );
+  const own = onAcceptOwn && (
+    <Button
+      size="sm"
+      radius="md"
+      {...look(primary && !lead && !settled)}
+      onPress={onAcceptOwn}
+    >
+      {tGoal("goal.view.acceptOwn")}
     </Button>
   );
   const none = source
     ? "goal.next.noneOutside"
-    : playbooks.length > 0
-      ? "goal.next.noneStarts"
-      : judgedByPerson
-        ? "goal.next.noneHuman"
-        : "goal.next.none";
+    : own && playbooks.length === 0
+      ? "goal.next.noneOwn"
+      : playbooks.length > 0
+        ? "goal.next.noneStarts"
+        : judgedByPerson
+          ? "goal.next.noneHuman"
+          : "goal.next.none";
   return (
     <div
       ref={box}
@@ -513,7 +529,8 @@ export function CriterionNext({
         )}
         {lead && !settled && act(lead, primary)}
         {source}
-        {!lead && !source && !settled && (
+        {own}
+        {!lead && !source && !own && !settled && (
           <Button
             size="sm"
             radius="md"

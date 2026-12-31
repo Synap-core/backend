@@ -169,10 +169,96 @@ export function ApprovalWhoMark({
   );
 }
 
+/** Who a grouped row is for: every agent is "All agents", the filter's word. */
+function groupedWho(row: ApprovalRowLike, anyAgent: string): string {
+  return row.principalKind === "any" ? anyAgent : humanizePrincipal(row);
+}
+
+/**
+ * who · where · from, a grouped row's second line: the agent a door to its
+ * page. An origin the pod did not record is left out (mark the exception,
+ * never "Not recorded" on every row).
+ */
+function WhoWhereFrom({
+  row,
+  who,
+  where,
+}: {
+  row: ApprovalRowLike;
+  who: string;
+  where: string;
+}) {
+  const t = useT(CATALOGS);
+  const origin = approvalOrigin(row, APPROVAL_HREFS);
+  return (
+    <>
+      {row.agentUserId ? (
+        <Link
+          href={agentHref(row.agentUserId)}
+          data-approval-agent=""
+          className="text-foreground/85 underline-offset-2 hover:underline"
+        >
+          {who}
+        </Link>
+      ) : (
+        who
+      )}
+      {" · "}
+      {where}
+      {origin.key === "unknown" ? null : ` · ${t(`origin.${origin.key}`)}`}
+    </>
+  );
+}
+
+/**
+ * Rows that say the same who · where · from, folded (`groupApprovals`): one
+ * agent's posture written for every action reads as one line, "N actions",
+ * opening in place onto its rows, each with its own menu.
+ */
+export function ApprovalGroupLine({
+  row,
+  count,
+  where,
+  open,
+  onToggle,
+  ai = false,
+  children,
+}: {
+  /** The group's first row: its who · where · from is every row's. */
+  row: ApprovalRowLike;
+  /** How many rows it folds. */
+  count: number;
+  where: string;
+  open: boolean;
+  onToggle: () => void;
+  ai?: boolean;
+  /** Its rows, drawn when open. */
+  children: ReactNode;
+}) {
+  const t = useT(CATALOGS);
+  const who = groupedWho(row, t("filter.anyAgent"));
+  return (
+    <div data-approval-group="">
+      <ResourceRow
+        leading={<ApprovalWhoMark row={row} who={who} ai={ai} />}
+        primary={t("group.actions", { n: count })}
+        secondary={<WhoWhereFrom row={row} who={who} where={where} />}
+        onSelect={onToggle}
+        expanded={open}
+        wrap
+      />
+      {open ? (
+        <div className="ml-6 divide-y divide-foreground/[0.05] border-l border-foreground/[0.08] pl-2">
+          {children}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 /**
  * An exception in its mode's group: its who mark, then who · where · from,
- * then its menu. An origin the pod did not record is left out (mark the
- * exception, never "Not recorded" on every row).
+ * then its menu.
  */
 function GroupedApprovalLine({
   row,
@@ -189,10 +275,7 @@ function GroupedApprovalLine({
 }) {
   const t = useT(CATALOGS);
   const router = useRouter();
-  const origin = approvalOrigin(row, APPROVAL_HREFS);
-  // Every agent is "All agents", the filter's word above the list.
-  const who =
-    row.principalKind === "any" ? t("filter.anyAgent") : humanizePrincipal(row);
+  const who = groupedWho(row, t("filter.anyAgent"));
   const items = approvalMenu(row, APPROVAL_HREFS, !!onTakeBack);
   const word = (i: ApprovalMenuItem) =>
     i.key === "takeBack"
@@ -209,26 +292,7 @@ function GroupedApprovalLine({
       <ResourceRow
         leading={<ApprovalWhoMark row={row} who={who} ai={ai} />}
         primary={title}
-        secondary={
-          <>
-            {row.agentUserId ? (
-              <Link
-                href={agentHref(row.agentUserId)}
-                data-approval-agent=""
-                className="text-foreground/85 underline-offset-2 hover:underline"
-              >
-                {who}
-              </Link>
-            ) : (
-              who
-            )}
-            {" · "}
-            {where}
-            {origin.key === "unknown"
-              ? null
-              : ` · ${t(`origin.${origin.key}`)}`}
-          </>
-        }
+        secondary={<WhoWhereFrom row={row} who={who} where={where} />}
         wrap
         actions={
           items.length > 0 ? (

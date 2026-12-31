@@ -46,7 +46,10 @@ import {
   isProposalUndecided,
   type ProposalStatusValue,
 } from "@synap-core/types/proposals/attention";
-import type { ProviderConnectView } from "../../../../_lib/connect/provider-connect-model";
+import {
+  isCodeHostProvider,
+  type ProviderConnectView,
+} from "../../../../_lib/connect/provider-connect-model";
 import {
   readLandingParams,
   type LandingAsk,
@@ -160,6 +163,7 @@ export function offerDoor(offer: OfferInput, intake: string | null): OfferDoor {
             step: "service",
             service: offer.providerId,
             intent: intake,
+            add: true,
           }),
         };
       }
@@ -240,6 +244,29 @@ export function sameServiceFamily(a: string, b: string): boolean {
   const fa = resolveServiceFamily(a);
   const fb = resolveServiceFamily(b);
   return fa !== null && fa === fb;
+}
+
+/**
+ * The provider the connect step opens for the service the address names. A
+ * family key that is not itself a provider (`google`) opens the one provider of
+ * that family; null = several or none, so the grid shows the family's tools.
+ * Anything else is left as named, as is every name while the providers are
+ * unread (`null`) and a code host (not a broker provider).
+ */
+export function connectTargetOf(
+  service: string,
+  providerIds: readonly string[] | null
+): string | null {
+  if (
+    !providerIds ||
+    isCodeHostProvider(service) ||
+    providerIds.includes(service) ||
+    resolveServiceFamily(service) !== service
+  ) {
+    return service;
+  }
+  const family = providerIds.filter((id) => sameServiceFamily(service, id));
+  return family.length === 1 ? family[0]! : null;
 }
 
 /** What the grid's tools half draws for the read of `connectors.intakeOffers`. */
@@ -354,6 +381,40 @@ export function scratchAnswers(
   );
 }
 
+// ─── Follow events: a service that posts straight to the pod ────────
+
+/** The services that can post their events to the pod and become typed facts. */
+export type FollowService = "github";
+
+/** The service a grid (`?service=`) follows events of, else null. */
+export function followServiceOf(
+  service: string | null | undefined
+): FollowService | null {
+  return resolveServiceFamily(service) === "github" ? "github" : null;
+}
+
+export type FollowAnswer =
+  | { service: FollowService; refused: false; href: string }
+  /** A member's: told who can set it up, no door. */
+  | { service: FollowService; refused: true };
+
+/** "Follow events" beside connecting the account: a pod admin's, a member is told so. */
+export function followAnswer(
+  service: string | null | undefined,
+  isPodAdmin: boolean,
+  intent: string | null
+): FollowAnswer | null {
+  const follow = followServiceOf(service);
+  if (!follow) return null;
+  return isPodAdmin
+    ? {
+        service: follow,
+        refused: false,
+        href: flowHref({ step: "follow", intent, service: follow }),
+      }
+    : { service: follow, refused: true };
+}
+
 // ─── Step 3 and the landing ─────────────────────────────────────────
 
 /** One row of `connectors.providers`: only what the landing reads. */
@@ -426,7 +487,15 @@ export function webhookFormReady(name: string, workspaceId: string): boolean {
 // ─── The flow in the address ────────────────────────────────────────
 
 export type FlowStep =
-  "grid" | "service" | "vault" | "webhook" | "feed" | "api" | "done" | "synced";
+  | "grid"
+  | "service"
+  | "vault"
+  | "webhook"
+  | "follow"
+  | "feed"
+  | "api"
+  | "done"
+  | "synced";
 
 export interface FlowState {
   step: FlowStep;
@@ -440,6 +509,8 @@ export interface FlowState {
    * the service whose tools it shows (`?service=`).
    */
   service: string | null;
+  /** `add=1`: add ANOTHER account of a service that is already connected. */
+  add?: boolean;
 }
 
 /** Steps written as `?step=`; the grid is the bare address. */
@@ -447,6 +518,7 @@ const WRITTEN_STEPS: readonly FlowStep[] = [
   "service",
   "vault",
   "webhook",
+  "follow",
   "feed",
   "api",
   "done",
@@ -456,10 +528,11 @@ const WRITTEN_STEPS: readonly FlowStep[] = [
 const NEEDS_SERVICE: readonly FlowStep[] = [
   "service",
   "vault",
+  "follow",
   "done",
   "synced",
 ];
-const ADMIN_ONLY: readonly FlowStep[] = ["webhook", "feed", "api"];
+const ADMIN_ONLY: readonly FlowStep[] = ["webhook", "follow", "feed", "api"];
 
 /**
  * The step the address names (`?intent=&step=&service=`), so Back works and a
@@ -489,8 +562,11 @@ export function readFlow(
   if (!raw) return { ...grid, service };
   if (!WRITTEN_STEPS.includes(raw)) return grid;
   if (ADMIN_ONLY.includes(raw) && !viewer.isPodAdmin) return grid;
+  // `follow` names a service that posts its events (GitHub), nothing else.
+  if (raw === "follow" && !followServiceOf(service)) return grid;
   if (NEEDS_SERVICE.includes(raw)) {
-    return service ? { step: raw, intent, service } : grid;
+    const add = params.get("add") === "1" ? { add: true } : {};
+    return service ? { step: raw, intent, service, ...add } : grid;
   }
   return { step: raw, intent, service: null };
 }
@@ -499,6 +575,7 @@ export function flowHref(flow: {
   step: FlowStep;
   intent?: string | null;
   service?: string | null;
+  add?: boolean;
 }): string {
   const q = new URLSearchParams();
   if (flow.intent) q.set("intent", flow.intent);
@@ -509,9 +586,33 @@ export function flowHref(flow: {
   ) {
     q.set("service", flow.service);
   }
+  if (flow.add) q.set("add", "1");
   const s = q.toString();
   return s ? `/sources/add?${s}` : "/sources/add";
 }
+
+/** The same step, keeping where the flow goes back to once connected. */
+export function withReturn(
+  href: string,
+  returnTo: string | null,
+  appReturn: AppReturn | null = null
+): string {
+  const back: Record<string, string> | null = returnTo
+    ? { return: returnTo }
+    : appReturn
+      ? { return: appReturn.url, app: appReturn.app }
+      : null;
+  if (!back) return href;
+  return `${href}${href.includes("?") ? "&" : "?"}${new URLSearchParams(back)}`;
+}
+
+/** An app's id and the https address it asked to be sent back to. */
+export interface AppReturn {
+  app: string;
+  url: string;
+}
+
+const APP_ID = /^[A-Za-z0-9_-]{1,200}$/;
 
 // ─── The connect step's link: an ask to answer, an approval, a way back ──
 
@@ -527,6 +628,15 @@ export interface ConnectParams {
   ask: LandingAsk | null;
   proposalId: string | null;
   returnTo: string | null;
+  /**
+   * An APP's https address to go back to (`return` + `app`, from the pod's
+   * providers door for an app). Only read here, never followed: the pod
+   * checks it against the app's registered redirect URIs first
+   * (`connectors.appReturn`).
+   */
+  appReturn: AppReturn | null;
+  /** `replaces`: a reconnect, of this broker connection alone. */
+  replaces?: string;
 }
 
 export function readConnectParams(params: {
@@ -537,16 +647,31 @@ export function readConnectParams(params: {
     source[k] = params.get(k) ?? undefined;
   }
   const p = readLandingParams(source);
-  return { ask: p.ask, proposalId: p.proposalId, returnTo: p.returnTo };
+  const replaces = params.get("replaces")?.trim();
+  const app = params.get("app")?.trim() ?? "";
+  const url = params.get("return") ?? "";
+  return {
+    ask: p.ask,
+    proposalId: p.proposalId,
+    returnTo: p.returnTo,
+    appReturn:
+      !p.returnTo && APP_ID.test(app) && url.startsWith("https://")
+        ? { app, url }
+        : null,
+    ...(replaces ? { replaces } : {}),
+  };
 }
 
 /** Where the connect step goes once the account is connected. */
 export function afterConnectHref(
-  flow: { intent: string | null },
+  flow: { intent: string | null; add?: boolean },
   service: string,
   returnTo: string | null
 ): string {
-  return returnTo ?? flowHref({ step: "done", service, intent: flow.intent });
+  return (
+    returnTo ??
+    flowHref({ step: "done", service, intent: flow.intent, add: flow.add })
+  );
 }
 
 /** The install proposal as the connect step reads it. */
@@ -623,6 +748,13 @@ export function backHref(flow: FlowState): string {
     case "webhook":
     case "done":
       return flowHref({ step: "grid", intent: flow.intent });
+    // Back to the service's own tools, where Follow events was offered.
+    case "follow":
+      return flowHref({
+        step: "grid",
+        intent: flow.intent,
+        service: flow.service,
+      });
     // The source is made: Back would add it twice, so it goes to the list.
     case "synced":
       return "/sources";
@@ -644,6 +776,7 @@ export function stepPosition(step: FlowStep | "minted"): {
     case "service":
     case "vault":
     case "webhook":
+    case "follow":
     case "feed":
     case "api":
       return { n: 2, total: 3 };
@@ -804,7 +937,7 @@ export function httpUrlOf(raw: string): string | null {
 /** The source's name: its address without the scheme (what a person reads). */
 export function sourceNameOf(url: string): string {
   const u = new URL(url);
-  const path = u.pathname.replace(/\/+$/, "");
+  const path = u.pathname.replace(/(?<!\/)\/+$/, "");
   return `${u.host}${path}`.slice(0, 255);
 }
 
@@ -913,7 +1046,9 @@ export const FIRST_SYNC_LATE_MS = 2 * 60 * 1000;
  *   late        still no check after {@link FIRST_SYNC_LATE_MS}: the first
  *               fetch did not start; the scheduled one will run it
  *   synced      a check ran; `at` is when
- *   failed      the check failed (`detail` is the pod's reason, or null)
+ *   failed      the check failed (`detail` is the pod's reason, or null);
+ *               `retrying` while the source is still followed: the pod
+ *               tries again at its next turn
  *   paused      followed but paused: no check will run
  *   notFollowed the source has no subscription (removed since, or never made)
  */
@@ -923,7 +1058,7 @@ export type FirstSyncView =
   | { state: "running" }
   | { state: "late" }
   | { state: "synced"; at: Date }
-  | { state: "failed"; detail: string | null }
+  | { state: "failed"; detail: string | null; retrying: boolean }
   | { state: "paused" }
   | { state: "notFollowed" };
 
@@ -940,14 +1075,55 @@ export function firstSyncView(
   const sub = read.data[0];
   if (!sub) return { state: "notFollowed" };
   if (sub.status === "error") {
-    return { state: "failed", detail: sub.errorMessage?.trim() || null };
+    return {
+      state: "failed",
+      detail: sub.errorMessage?.trim() || null,
+      retrying: false,
+    };
   }
   if (sub.status === "paused") return { state: "paused" };
   if (sub.lastFetchedAt) {
     return { state: "synced", at: new Date(sub.lastFetchedAt) };
   }
+  // Still followed: a temporary failure, tried again at its next turn.
+  if (sub.errorMessage?.trim()) {
+    return {
+      state: "failed",
+      detail: sub.errorMessage.trim(),
+      retrying: true,
+    };
+  }
   const age = now.getTime() - new Date(sub.createdAt).getTime();
   return { state: age > FIRST_SYNC_LATE_MS ? "late" : "running" };
+}
+
+/**
+ * Why a feed's read failed, in a person's terms, from the pod's own line
+ * ("Fetch: The feed answered: 429 Too Many Requests"). The generic error
+ * filter hides any line with an HTTP status (nothing a person can act on), so
+ * a feed's status is named here instead. Null when the line names none of
+ * these: the caller shows the line itself if it is readable.
+ */
+export type FeedFailure =
+  "rateLimited" | "notFound" | "refused" | "serverError" | "unreachable";
+
+export function feedFailureOf(detail: string | null): FeedFailure | null {
+  if (!detail) return null;
+  const status =
+    /\b(?:answered|status(?: code)?|HTTP|responded(?: with)?)\D{0,12}([1-5]\d\d)\b/i.exec(
+      detail
+    )?.[1];
+  if (status === "429") return "rateLimited";
+  if (status === "404" || status === "410") return "notFound";
+  if (status === "401" || status === "403") return "refused";
+  if (status?.startsWith("5")) return "serverError";
+  if (
+    /\bE(?:NOTFOUND|CONNREFUSED|CONNRESET|TIMEDOUT)\b|timed out|could not be reached|fetch failed/i.test(
+      detail
+    )
+  )
+    return "unreachable";
+  return null;
 }
 
 /** How often the step asks again while the first sync has not answered. */

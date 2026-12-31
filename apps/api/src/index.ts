@@ -280,7 +280,6 @@ const app = new Hono();
 // credentialless public doors get their own policy, mounted OUTSIDE it
 // (`public-door-transport.ts`).
 import { hasConfiguredOrigins, isAllowedOrigin } from "./cors-origin.js";
-import { mountAdminEventStream } from "./admin-event-stream.js";
 import {
   httpCacheHeadersMiddleware,
   podEdgeCorsMiddleware,
@@ -789,9 +788,9 @@ function applyPackageUpdateOpen(
 }
 
 app.get("/open/:type/:id", (c) => {
-  // `project` / `workspace` are lens targets (not rows the app "opens" as a
-  // surface) — the browser deep-link handler switches the active lens and lands
-  // on that lens's home dashboard. Backs clickable statusline links (synap-cli).
+  // `project` / `workspace` are lens targets: a signed-in human lands on that
+  // lens's Home in pod-admin. Backs the statusline links (synap-cli) and a
+  // space picked in an app's command bar (`@synap-core/react`, `podUrl`).
   const type = c.req.param("type").trim().toLowerCase();
   const id = normalizeOpenId(c.req.param("id"));
   if (type === "update") return applyPackageUpdateOpen(c, type, id);
@@ -1115,10 +1114,6 @@ if (config.server.localMode) {
   );
 }
 
-// Raw pod-wide event fanout (admin dashboard) — pod-admin only; see
-// admin-event-stream.ts.
-mountAdminEventStream(app);
-
 // tRPC routes — session auth on every call except the public procedures
 // (health.*, setup.*, invite preview/accept). See trpc-session-gate.ts. The
 // session is a Kratos one or a Synap app's device token, and no other bearer
@@ -1237,14 +1232,11 @@ app.route("/api/code-host", codeHostEventsRouter);
 // Unified inbound webhook surface — all third-party providers under /api/webhooks/*
 // Auth is per-provider (HMAC, Bearer token, or static secret — handled inside each router).
 // /api/webhooks/messaging  → Unipile (messaging events)
-// /api/webhooks/n8n        → N8N inbox ingestion
 // /api/webhooks/kratos     → Ory Kratos identity updates
 // /api/webhooks/intelligence → IS analysis callbacks
-import { n8nWebhookRouter } from "./webhooks/n8n.js";
 import { kratosWebhookRouter } from "./webhooks/kratos.js";
 import { intelligenceWebhookRouter } from "./webhooks/intelligence.js";
 app.route("/api/webhooks", webhooksInboundRouter);
-app.route("/api/webhooks/n8n", n8nWebhookRouter);
 app.route("/api/webhooks/kratos", kratosWebhookRouter);
 app.route("/api/webhooks/intelligence", intelligenceWebhookRouter);
 

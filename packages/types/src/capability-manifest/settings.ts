@@ -247,7 +247,8 @@ export function folderPathProblem(value: unknown): string | null {
     return "an absolute folder path (/…, ~/… or {home}/…)";
   if (value.split(/[\\/]/).includes(".."))
     return "a folder path with no .. segment";
-  const bare = value.length > 1 ? value.replace(/[\\/]+$/, "") : value;
+  const bare =
+    value.length > 1 ? value.replace(/(?<![\\/])[\\/]+$/, "") : value;
   if (
     (TOO_BROAD_FOLDERS as readonly string[]).includes(bare || "/") ||
     /^[A-Za-z]:\\?$/.test(bare)
@@ -1196,7 +1197,7 @@ export function settingText(value: unknown): string {
  * ({@link settingArgument}).
  */
 export function expandHome(path: string, home: string): string {
-  const base = home.replace(/\/+$/, "") || "/";
+  const base = home.replace(/(?<!\/)\/+$/, "") || "/";
   const m = /^(~|\{home\})(\/.*)?$/.exec(path);
   if (!m) return path;
   return m[2] ? `${base === "/" ? "" : base}${m[2]}` : base;

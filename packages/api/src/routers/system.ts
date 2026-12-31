@@ -3,7 +3,6 @@
  *
  * This router provides meta-information about the Synap system:
  * - System capabilities (event types, handlers, tools, routers)
- * - Event publishing for testing/debugging
  * - System statistics
  *
  * Used by the admin dashboard to visualize and interact with the system.
@@ -23,7 +22,7 @@ import {
   router,
 } from "../trpc.js";
 import { EventTypeSchemas } from "@synap-core/core";
-import { getAllEventTypes, getBoss, getEventCatalog } from "@synap/events";
+import { getAllEventTypes, getEventCatalog } from "@synap/events";
 import { getAllGeneratedEventTypes, parseEventType } from "@synap/events";
 import {
   OBSERVATION_NAMESPACES,
@@ -31,9 +30,9 @@ import {
 } from "./hub-protocol/observations.js";
 import { testConnection } from "@synap/search";
 import { dynamicToolRegistry } from "@synap/ai";
-import { createSynapEvent } from "@synap-core/core";
 import { eventRepository, readBackupStatus, podAdmins } from "@synap/database";
 import { eventStreamManager } from "../event-stream-manager.js";
+import { auditEventData } from "../access/audit-event-data.js";
 import { eventVisibleWhereFor } from "../access/event-visibility.js";
 import { db, eq, and, desc, gte, lt, lte, sqlDrizzle } from "@synap/database";
 import {
@@ -48,8 +47,6 @@ import {
 import { count, inArray, notAnAppAgent } from "@synap/database";
 import { revokeApiKeys } from "@synap/database/api-key-revocation";
 import crypto from "node:crypto";
-import { exec as execCb } from "node:child_process";
-import { promisify } from "node:util";
 import { windowMs } from "@synap-core/types/time";
 import { access, readFile } from "node:fs/promises";
 import {
@@ -58,17 +55,18 @@ import {
 } from "../utils/cors-cache.js";
 import { getTrustedIssuerSeedHealth } from "../utils/startup-health.js";
 import { disconnectAllUserConnections } from "../services/capabilities/capability-nango-sync.js";
+import { revokePageSharesOf } from "../services/sharing/page-share-rows.js";
 import { kratosAdmin } from "@synap/auth";
+import { removeAgentsOfPerson } from "../services/agents-of-person.js";
 import {
-  agentAddsOf,
-  closeOpenAgentAdds,
-} from "../services/host-jobs/host-jobs.js";
+  accountsAbove,
+  assertAccountNotAbove,
+  podAdminRolesOf,
+} from "../utils/workspace-role.js";
 import {
   listServerFaultsForCaller,
   readServerFaultForCaller,
 } from "../services/server-faults/read.js";
-
-const execAsync = promisify(execCb);
 
 /**
  * THE audit log's read window (decision T5, the time plan c083faca: a
@@ -143,9 +141,6 @@ export const systemRouter = router({
       description: undefined as string | undefined,
     }));
 
-    // Get SSE stats
-    const sseStats = eventStreamManager.getStats();
-
     return {
       eventTypes,
       workers, // Expose workers
@@ -156,7 +151,6 @@ export const systemRouter = router({
         totalHandlers: workers.length,
         totalTools: toolsStats.totalTools,
         totalRouters: routerNames.length,
-        connectedSSEClients: sseStats.totalClients,
         toolsBySource: toolsStats.toolsBySource,
         routersBySource: { core: routerNames.length },
       },
@@ -260,59 +254,6 @@ export const systemRouter = router({
       return {
         hasSchema: true,
         fields,
-      };
-    }),
-
-  /**
-   * Publish an event to the system
-   *
-   * This procedure allows manual event publishing for testing and debugging.
-   * The event is validated, stored in the event store, and dispatched to pg-boss workers.
-   */
-  publishEvent: podAdminProcedure
-    .input(
-      z.object({
-        type: z.string().min(1),
-        data: z.record(z.string(), z.unknown()),
-        userId: z.string().min(1).optional(), // Optional: defaults to authenticated user
-        subjectId: z.string().uuid().optional(),
-        source: z
-          .enum(["api", "automation", "sync", "migration", "system"])
-          .optional(),
-        correlationId: z.string().uuid().optional(),
-        causationId: z.string().uuid().optional(),
-      })
-    )
-    .mutation(async ({ input, ctx }) => {
-      // Use authenticated user's ID unless explicitly overridden by pod admin
-      const eventUserId = input.userId || ctx.userId;
-      // Create the event
-      const event = createSynapEvent({
-        type: input.type,
-        data: input.data,
-        userId: eventUserId,
-        subjectId: input.subjectId,
-        source: input.source || "system",
-        correlationId: input.correlationId,
-        causationId: input.causationId,
-      });
-
-      // Store in event repository (this will also broadcast via SSE hook)
-      const storedEvent = await eventRepository.append(event);
-
-      // Dispatch to pg-boss side-effects queue for async processing
-      const { getBoss } = await import("@synap/jobs");
-      await getBoss().send("side-effects", {
-        eventType: input.type,
-        ...input.data,
-        userId: input.userId,
-      });
-
-      return {
-        success: true,
-        eventId: storedEvent.id,
-        timestamp: storedEvent.timestamp.toISOString(),
-        message: `Event ${storedEvent.eventType} published successfully`,
       };
     }),
 
@@ -676,7 +617,7 @@ export const systemRouter = router({
         : 0;
 
     // Get system stats
-    const sseStats = eventStreamManager.getStats();
+    const streams = eventStreamManager.getSubscriberStats();
     const toolsStats = dynamicToolRegistry.getStats();
     // Phase 4: Handlers are independent, no registry count available
     const handlersStats = 0;
@@ -702,7 +643,7 @@ export const systemRouter = router({
         totalEventsLast5Min: recentEvents.length,
       },
       connections: {
-        activeSSEClients: sseStats.totalClients,
+        activeSSEClients: streams.totalSubscribers,
         activeHandlers: handlersStats,
       },
       tools: {
@@ -720,64 +661,6 @@ export const systemRouter = router({
       })),
     };
   }),
-
-  /**
-   * Get database tables
-   *
-   * Returns a list of all tables in the public schema with their row counts.
-   */
-  getDatabaseTables: podAdminProcedure.query(async () => {
-    const tables = await db.execute(sqlDrizzle`
-        SELECT
-          table_name as name,
-          (SELECT count(*) FROM information_schema.columns WHERE table_name = t.table_name) as column_count,
-          (SELECT n_live_tup FROM pg_stat_user_tables WHERE relname = t.table_name) as estimated_rows
-        FROM information_schema.tables t
-        WHERE table_schema = 'public'
-        ORDER BY table_name;
-      `);
-    console.log(`[SystemRouter] Found ${tables.length} tables`);
-    return [...tables] as unknown[];
-  }),
-
-  /**
-   * Get database table rows
-   *
-   * Returns raw data from a specific table with pagination.
-   */
-  getDatabaseTableRows: podAdminProcedure
-    .input(
-      z.object({
-        tableName: z.string(),
-        limit: z.number().min(1).max(100).default(50),
-        offset: z.number().min(0).default(0),
-      })
-    )
-    .query(async ({ input }) => {
-      // Validate table name to prevent SQL injection (whitelisting)
-      const validTables = await db.execute(sqlDrizzle`
-        SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'
-      `);
-
-      const isValid = validTables.some(
-        (t: Record<string, unknown>) => t.table_name === input.tableName
-      );
-      if (!isValid) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: `Invalid table name: ${input.tableName}`,
-        });
-      }
-
-      // Safe query using sql.raw is risky if input is not validated, but we validated it against the schema above.
-      // However, parameters cannot be used for identifiers.
-      // Since we validated input.tableName exists in information_schema, it is safe to interpolate.
-      const query = sqlDrizzle.raw(
-        `SELECT * FROM "${input.tableName}" LIMIT ${input.limit} OFFSET ${input.offset}`
-      );
-      const rows = await db.execute(query);
-      return rows as unknown[];
-    }),
 
   /**
    * Get service health status
@@ -900,6 +783,25 @@ export const systemRouter = router({
       }
     }
 
+    // 5b. The browser that prints pages and draws their pictures: the same rule.
+    {
+      const { probePageRender } = await import("../services/pdf/page-print.js");
+      const start = Date.now();
+      const state = await probePageRender();
+      if (state !== "off") {
+        services.push({
+          name: "page-render",
+          status: state === "ok" ? "healthy" : "unhealthy",
+          ...(state === "ok"
+            ? { latency: Date.now() - start }
+            : {
+                message:
+                  "PAGE_RENDER_URL is set but the browser did not answer at /pressure within 3 s",
+              }),
+        });
+      }
+    }
+
     // 6. Trusted issuers startup seed check
     const issuerSeed = getTrustedIssuerSeedHealth();
     services.push({
@@ -953,53 +855,6 @@ export const systemRouter = router({
       },
     };
   }),
-
-  /**
-   * Fetch service logs via docker compose (best effort).
-   */
-  getServiceLogs: podAdminProcedure
-    .input(
-      z.object({
-        service: z.string().regex(/^[a-z0-9-_]+$/i),
-        tail: z.number().min(20).max(1000).default(200),
-      })
-    )
-    .query(async ({ input }) => {
-      const composeFiles = [
-        "/opt/synap/deploy/docker-compose.yml",
-        `${process.cwd()}/docker-compose.yml`,
-        `${process.cwd()}/deploy/docker-compose.yml`,
-      ];
-
-      const composeFile =
-        (await firstExistingFile(composeFiles)) ?? "docker-compose.yml";
-
-      const cmd = `docker compose -f "${composeFile}" logs --tail=${input.tail} "${input.service}"`;
-      try {
-        const { stdout, stderr } = await execAsync(cmd, {
-          timeout: 15_000,
-          maxBuffer: 1024 * 1024 * 8,
-        });
-        const text = [stdout, stderr].filter(Boolean).join("\n").trim();
-        return {
-          service: input.service,
-          tail: input.tail,
-          logs: text || "No logs returned.",
-          command: cmd,
-        };
-      } catch (error) {
-        return {
-          service: input.service,
-          tail: input.tail,
-          logs: "",
-          command: cmd,
-          error:
-            error instanceof Error
-              ? error.message
-              : "Unable to fetch logs in this runtime environment.",
-        };
-      }
-    }),
 
   /**
    * Get Data Pod Stats
@@ -1125,8 +980,11 @@ export const systemRouter = router({
         userId: z.string().uuid().optional(),
       })
     )
-    .mutation(async ({ input }) => {
-      const targets =
+    .mutation(async ({ ctx, input }) => {
+      if (input.mode === "single" && input.userId) {
+        await assertAccountNotAbove(ctx.userId, input.userId);
+      }
+      const found =
         input.mode === "all_humans"
           ? await db.query.users.findMany({
               where: eq(users.userType, "human"),
@@ -1138,6 +996,18 @@ export const systemRouter = router({
                 columns: { id: true, email: true, name: true },
               })
             : [];
+      // All humans: never the accounts of people who outrank the caller.
+      const above =
+        input.mode === "all_humans"
+          ? new Set(
+              accountsAbove(
+                await podAdminRolesOf(),
+                ctx.userId,
+                found.map((u) => u.id)
+              )
+            )
+          : new Set<string>();
+      const targets = found.filter((u) => !above.has(u.id));
 
       if (targets.length === 0) {
         throw new TRPCError({
@@ -1338,157 +1208,6 @@ export const systemRouter = router({
     };
   }),
 
-  /** Recent jobs, optionally filtered by state and/or queue name. */
-  listJobs: podAdminProcedure
-    .input(
-      z.object({
-        state: z
-          .enum([
-            "created",
-            "retry",
-            "active",
-            "completed",
-            "cancelled",
-            "failed",
-          ])
-          .optional(),
-        queueName: z.string().optional(),
-        limit: z.number().min(1).max(200).default(50),
-      })
-    )
-    .query(async ({ input }) => {
-      // Build a parameterized WHERE clause via drizzle's sql composition.
-      const conditions: ReturnType<typeof sqlDrizzle>[] = [];
-      if (input.state) {
-        conditions.push(sqlDrizzle`state = ${input.state}`);
-      }
-      if (input.queueName) {
-        conditions.push(sqlDrizzle`name = ${input.queueName}`);
-      }
-
-      const whereClause =
-        conditions.length === 0
-          ? sqlDrizzle.empty()
-          : sqlDrizzle`WHERE ${sqlDrizzle.join(conditions, sqlDrizzle` AND `)}`;
-
-      const rows = (await db.execute(sqlDrizzle`
-        SELECT
-          id::text AS id,
-          name AS queue,
-          state,
-          retry_count AS "retryCount",
-          retry_limit AS "retryLimit",
-          created_on AS "createdOn",
-          started_on AS "startedOn",
-          completed_on AS "completedOn",
-          (CASE
-            WHEN length(data::text) > 500
-              THEN left(data::text, 500) || '…'
-            ELSE data::text
-           END) AS "dataPreview",
-          (CASE
-            WHEN output IS NULL THEN NULL
-            WHEN length(output::text) > 500
-              THEN left(output::text, 500) || '…'
-            ELSE output::text
-           END) AS "outputPreview"
-        FROM pgboss.job
-        ${whereClause}
-        ORDER BY created_on DESC
-        LIMIT ${input.limit}
-      `)) as unknown as Array<{
-        id: string;
-        queue: string;
-        state: string;
-        retryCount: number;
-        retryLimit: number;
-        createdOn: Date;
-        startedOn: Date | null;
-        completedOn: Date | null;
-        dataPreview: string | null;
-        outputPreview: string | null;
-      }>;
-
-      return rows;
-    }),
-
-  /** Full job row including untruncated data + output. */
-  getJobDetails: podAdminProcedure
-    .input(z.object({ id: z.string() }))
-    .query(async ({ input }) => {
-      const rows = (await db.execute(sqlDrizzle`
-        SELECT
-          id::text AS id,
-          name AS queue,
-          state,
-          priority,
-          retry_count AS "retryCount",
-          retry_limit AS "retryLimit",
-          retry_delay AS "retryDelay",
-          retry_backoff AS "retryBackoff",
-          created_on AS "createdOn",
-          start_after AS "startAfter",
-          started_on AS "startedOn",
-          completed_on AS "completedOn",
-          keep_until AS "keepUntil",
-          singleton_key AS "singletonKey",
-          dead_letter AS "deadLetter",
-          policy,
-          data,
-          output
-        FROM pgboss.job
-        WHERE id = ${input.id}::uuid
-        LIMIT 1
-      `)) as unknown as Array<Record<string, unknown>>;
-
-      if (rows.length === 0) {
-        throw new TRPCError({ code: "NOT_FOUND", message: "Job not found" });
-      }
-      return rows[0];
-    }),
-
-  /** Re-enqueue a failed/cancelled job via pg-boss API. */
-  retryJob: podAdminProcedure
-    .input(z.object({ id: z.string() }))
-    .mutation(async ({ input }) => {
-      const rows = (await db.execute(sqlDrizzle`
-        SELECT name FROM pgboss.job WHERE id = ${input.id}::uuid LIMIT 1
-      `)) as unknown as Array<{ name: string }>;
-      if (rows.length === 0) {
-        throw new TRPCError({ code: "NOT_FOUND", message: "Job not found" });
-      }
-      try {
-        await getBoss().retry(rows[0].name, input.id);
-      } catch (err) {
-        throw new TRPCError({
-          code: "INTERNAL_SERVER_ERROR",
-          message: `Retry failed: ${err instanceof Error ? err.message : String(err)}`,
-        });
-      }
-      return { ok: true };
-    }),
-
-  /** Cancel an active/queued job via pg-boss API. */
-  cancelJob: podAdminProcedure
-    .input(z.object({ id: z.string() }))
-    .mutation(async ({ input }) => {
-      const rows = (await db.execute(sqlDrizzle`
-        SELECT name FROM pgboss.job WHERE id = ${input.id}::uuid LIMIT 1
-      `)) as unknown as Array<{ name: string }>;
-      if (rows.length === 0) {
-        throw new TRPCError({ code: "NOT_FOUND", message: "Job not found" });
-      }
-      try {
-        await getBoss().cancel(rows[0].name, input.id);
-      } catch (err) {
-        throw new TRPCError({
-          code: "INTERNAL_SERVER_ERROR",
-          message: `Cancel failed: ${err instanceof Error ? err.message : String(err)}`,
-        });
-      }
-      return { ok: true };
-    }),
-
   // ─────────────────────────────────────────────────────────────────────
   // Server errors (0392) — the exact cause of each 5xx, keyed by the errorId
   // its client got. Pod owner or admin only: the ONE read door
@@ -1625,7 +1344,6 @@ export const systemRouter = router({
             subjectId: eventsTable.subjectId,
             userId: eventsTable.userId,
             data: eventsTable.data,
-            metadata: eventsTable.metadata,
             source: eventsTable.source,
             correlationId: eventsTable.correlationId,
             // The keyset position at microsecond precision (a Date keeps ms).
@@ -1772,13 +1490,10 @@ export const systemRouter = router({
             subjectId: ev.subjectId,
             userId: ev.userId,
             workspaceId: typeof wsId === "string" ? wsId : null,
-            // The shapes the repository read answered (`EventRecord`), so
-            // the console's types are unchanged.
             source: ev.source as string,
             correlationId: ev.correlationId ?? null,
-            data: ev.data as Record<string, unknown>,
-            metadata: (ev.metadata ?? undefined) as
-              Record<string, unknown> | undefined,
+            /** A fixed list of fields; none for what people write. */
+            data: auditEventData(ev),
           };
         }),
         actors: actorMap,
@@ -1818,6 +1533,8 @@ export const systemRouter = router({
    *
    * Safety rails:
    *   - Cannot delete yourself (FORBIDDEN).
+   *   - A pod admin's account: the pod's owner only, as `removeFromPod`. The
+   *     owner's: nobody, until the pod is handed over (FORBIDDEN).
    *   - Cannot delete the last remaining pod admin (BAD_REQUEST).
    *   - Pod-admin only.
    */
@@ -1839,6 +1556,7 @@ export const systemRouter = router({
       if (!target) {
         throw new TRPCError({ code: "NOT_FOUND", message: "User not found" });
       }
+      await assertAccountNotAbove(ctx.userId, input.userId);
 
       // Last-pod-admin guard. We only run this check when the target is
       // currently a pod admin themselves — deleting a non-admin can never
@@ -1856,6 +1574,22 @@ export const systemRouter = router({
         });
       }
 
+      const podRole = (id: string) =>
+        podAdminSeats.find((a) => a.userId === id)?.role;
+      if (podRole(input.userId) === "owner") {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "The pod's owner cannot be deleted. Hand the pod over to somebody else first.",
+        });
+      }
+      if (podRole(input.userId) && podRole(ctx.userId) !== "owner") {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Only the pod's owner can delete a pod admin's account.",
+        });
+      }
+
       // Connections live outside the pod database (the broker grant), so they
       // are removed first and outside the transaction.
       try {
@@ -1870,6 +1604,9 @@ export const systemRouter = router({
         });
       }
 
+      // The pages sent to them by name, while their address is still known.
+      await revokePageSharesOf(input.userId, ctx.userId);
+
       // All cascades + the user delete in one transaction so a partial failure
       // doesn't leave orphaned rows pointing at a deleted user id.
       await db.transaction(async (tx) => {
@@ -1878,38 +1615,12 @@ export const systemRouter = router({
           .delete(workspaceMembers)
           .where(eq(workspaceMembers.userId, input.userId));
 
-        // 2. Agent users this human spawned. Identified via
-        //    users.agent_metadata->>'createdByUserId' = <target.id>. Their
-        //    api keys are cleaned up alongside.
-        const childAgents = await tx
-          .select({ id: users.id })
-          .from(users)
-          .where(
-            and(
-              eq(users.userType, "agent"),
-              eq(users.createdByUserId, input.userId)
-            )
-          );
-        const childAgentIds = childAgents.map((row) => row.id);
-        if (childAgentIds.length > 0) {
-          // Through the revoke door first: a hard DELETE alone leaves the
-          // keys validating from the verification cache for up to 30s.
-          await revokeApiKeys(tx, {
-            where: inArray(apiKeys.userId, childAgentIds),
-            revokedBy: ctx.userId,
-            reason: "Owner deleted",
-          });
-          await tx
-            .delete(apiKeys)
-            .where(inArray(apiKeys.userId, childAgentIds));
-          // An add of these agents waiting for a computer never runs now.
-          await closeOpenAgentAdds(
-            agentAddsOf(childAgentIds),
-            "The agent was removed.",
-            tx
-          );
-          await tx.delete(users).where(inArray(users.id, childAgentIds));
-        }
+        // 2. The agents this person made, with their keys
+        //    (`removeAgentsOfPerson`, the one home shared with removeFromPod).
+        await removeAgentsOfPerson(tx, input.userId, {
+          revokedBy: ctx.userId,
+          reason: "Owner deleted",
+        });
 
         // 3. API keys owned directly by the target.
         await revokeApiKeys(tx, {

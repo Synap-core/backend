@@ -66,6 +66,7 @@ import {
   ProfileResolutionService,
   columnsForValue,
   setAutomationStatus,
+  liveRelationWhere,
 } from "@synap/database";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { AUTOMATION_STATUSES } from "@synap-core/types/units";
@@ -116,6 +117,8 @@ export type RevertTarget =
   | {
       kind: "property";
       entityId: string;
+      /** The key is this role's (`entity_facets`), not the record's own. */
+      facetId?: string;
       key: string;
       /** The value the run wrote — restore only while the key still holds it. */
       after: unknown;
@@ -426,7 +429,7 @@ async function inspectEntity(
     const [linked] = await reader
       .select({ n: count() })
       .from(relations)
-      .where(and(...relationConditions));
+      .where(and(...relationConditions, liveRelationWhere()));
     if ((linked?.n ?? 0) > 0) {
       return skip(
         target,
@@ -828,6 +831,19 @@ async function inspectProperty(
   reader: Reader,
   target: Extract<RevertTarget, { kind: "property" | "entity_body" }>
 ): Promise<RevertSkip | null> {
+  if (target.kind === "property" && target.facetId) {
+    const [role] = await reader
+      .select({
+        properties: entityFacets.properties,
+        deletedAt: entityFacets.deletedAt,
+      })
+      .from(entityFacets)
+      .where(eq(entityFacets.id, target.facetId))
+      .for("update");
+    if (!role || role.deletedAt)
+      return skip(target, "not_found", "the record no longer wears this role");
+    return inspectKey(target, role.properties);
+  }
   const [row] = await reader
     .select({
       properties: entities.properties,
@@ -888,7 +904,15 @@ async function inspectProperty(
     }
     return null;
   }
-  const props = (row.properties ?? {}) as Record<string, unknown>;
+  return inspectKey(target, row.properties);
+}
+
+/** A key is put back only while it still holds what the run left there. */
+function inspectKey(
+  target: Extract<RevertTarget, { kind: "property" }>,
+  properties: unknown
+): RevertSkip | null {
+  const props = (properties ?? {}) as Record<string, unknown>;
   if (target.absentAfter) {
     return Object.prototype.hasOwnProperty.call(props, target.key)
       ? skip(target, "edited_since", `"${target.key}" was set again since`)
@@ -1040,6 +1064,25 @@ async function apply(
         );
       return;
     case "property": {
+      if (target.facetId) {
+        // A role's status is moved through its own door and never recorded
+        // here (`stampFacetUpdate`): its columns stay.
+        const [role] = await tx
+          .select({ properties: entityFacets.properties })
+          .from(entityFacets)
+          .where(eq(entityFacets.id, target.facetId))
+          .limit(1);
+        const fields = {
+          ...((role?.properties ?? {}) as Record<string, unknown>),
+        };
+        if (target.absentBefore) delete fields[target.key];
+        else fields[target.key] = target.before;
+        await tx
+          .update(entityFacets)
+          .set({ properties: fields, updatedAt: now })
+          .where(eq(entityFacets.id, target.facetId));
+        return;
+      }
       const [row] = await tx
         .select({
           properties: entities.properties,

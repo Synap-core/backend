@@ -25,11 +25,15 @@
  *   4. AUDIENCE — `triggerConfig.audience`, optional: whose events a POD-WIDE
  *      automation answers to (decision 782c862e, founder 2026-11-16).
  *
+ *   5. SAVE SPACE — `triggerConfig.saveWorkspaceId`, optional: the one space a
+ *      POD-WIDE automation saves to when its run is in no space.
+ *
  * Pure + zero-dep — safe in browser, Electron, React Native, Node and CLI.
  */
 
 import type { PlaybookRunNodeDef } from "./flow.js";
 import { WORKER_SKIP_REASONS } from "../workers/index.js";
+import { isUuid } from "../property-render/structured-value.js";
 
 // ── 1. Mode ─────────────────────────────────────────────────────────────────
 
@@ -154,6 +158,9 @@ export const AUTOMATION_SKIP_REASONS = {
   /** The flow's precondition read false for this event, so it did nothing.
    *  Run row (the executor's precondition gate). */
   conditionNotMet: "condition_not_met",
+  /** Its list was empty and no step did anything else. Run row. Worded for
+   *  the person: it reads "Nothing to work on". */
+  nothingToWorkOn: "nothing_to_work_on",
   /** The run used its `maxAiDispatchesPerRun`; the remaining items did not
    *  run. Step + run `error_message` (see `ai-dispatch-guardrails.ts`). */
   aiDispatchCapReached: "ai_dispatch_cap_reached",
@@ -227,4 +234,36 @@ export function readAutomationAudience(
     };
   }
   return { ok: true, value: raw as AutomationAudience };
+}
+
+// ── 5. Save space ───────────────────────────────────────────────────────────
+
+/**
+ * The space a POD-WIDE automation (`workspace_id IS NULL`) saves to when its
+ * run is in no space. Writes only: the run still reads only things with no
+ * space. A run in a space saves there and ignores this. Kept on
+ * `triggerConfig` so a change bumps the version and lapses the owner's
+ * approval of the definition (`automationDefinitionHash`). Read by the
+ * executor (`@synap/jobs`), validated by the create / update doors.
+ */
+export const AUTOMATION_SAVE_SPACE_KEY = "saveWorkspaceId" as const;
+
+export type AutomationSaveSpaceRead =
+  { ok: true; value: string | null } | { ok: false; error: string };
+
+/** Read + validate `triggerConfig.saveWorkspaceId`. Absent / null ⇒ none. */
+export function readAutomationSaveSpace(
+  triggerConfig: unknown
+): AutomationSaveSpaceRead {
+  const raw = (triggerConfig as Record<string, unknown> | null | undefined)?.[
+    AUTOMATION_SAVE_SPACE_KEY
+  ];
+  if (raw === undefined || raw === null) return { ok: true, value: null };
+  if (typeof raw !== "string" || !isUuid(raw)) {
+    return {
+      ok: false,
+      error: `triggerConfig.${AUTOMATION_SAVE_SPACE_KEY} must be a space id (got ${JSON.stringify(raw)}).`,
+    };
+  }
+  return { ok: true, value: raw };
 }

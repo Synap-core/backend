@@ -42,7 +42,7 @@
  * no link: a link is never guessed.
  *
  * THE MARK, `systemData.falMediaBackfill` on the bookmark (system state, not a
- * property: the `run-event-end.ts` stamp), is written for every outcome a
+ * property), is written for every outcome a
  * retry cannot change (held, reused, proposed, a permanent failure such as
  * `expired`), so a second run skips the bookmark without a request. A passing
  * failure (timeout, 5xx, the store down) is NOT marked: the next run retries
@@ -73,6 +73,7 @@ import {
   drizzleSql,
   entities,
   relations,
+  liveRelationWhere,
 } from "@synap/database";
 import {
   COPY_IMAGE_MAX_BYTES,
@@ -432,7 +433,13 @@ async function postsLinkedTo(
         )
       )
     )
-    .where(and(eq(entities.type, "post"), isNull(entities.deletedAt)));
+    .where(
+      and(
+        eq(entities.type, "post"),
+        isNull(entities.deletedAt),
+        liveRelationWhere()
+      )
+    );
   const out = new Map<string, Set<string>>();
   for (const r of rows) {
     const bookmark = r.post === r.source ? r.target : r.source;

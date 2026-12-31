@@ -161,6 +161,10 @@ import {
   getOAuthConsentContext,
   type AuthorizeParams,
 } from "../routers/oauth/consent.js";
+import {
+  consentedDocumentHolds,
+  loadPersonTokenApp,
+} from "../routers/oauth/app-client.js";
 import { oauthKeyInstanceId } from "../routers/oauth/config.js";
 import { computeS256Challenge } from "../routers/oauth/protocol.js";
 import {
@@ -173,6 +177,7 @@ import { resolveKeyIdentity } from "../access/key-identity.js";
 import { apiKeyService } from "./api-keys.js";
 import { attachGrantsOrRevoke } from "./key-grant.js";
 import { grantsForApprovedRequests, revokeApp } from "./app-connect.js";
+import { AppAccessInputSchema } from "./app-access-input.js";
 import { registerPlaybooksRoutes } from "../routers/hub-protocol/rest/playbooks.js";
 
 const ISSUER = "https://pod.test.synap.live";
@@ -183,6 +188,8 @@ const LOOKALIKE = `https://content-studio.synap.live.evil.com${DOC}`;
 /** A Synap app that asks to read decisions everywhere (decision e1b59d38 B). */
 const DEVPLANE = `https://devplane.synap.live${DOC}`;
 const DECISIONS = "entity.decision.read";
+/** A Synap app that asks to create people at the POD PLACE too (097415a5). */
+const CHAT = `https://chat.synap.live${DOC}`;
 /** The cached document's hash (`oauth_clients.metadata_sha256`), v1. */
 const docSha = (clientId: string, version = 1) =>
   createHash("sha256").update(`${clientId}#${version}`).digest("hex");
@@ -215,6 +222,7 @@ const DECLARED: Record<string, string[]> = {
   [UNVERIFIED]: [READ, CREATE, APPROVE, PLAYBOOK_READ, PLAYBOOK_RUN],
   [LOOKALIKE]: [READ, CREATE, APPROVE],
   [DEVPLANE]: [READ, CREATE, DECISIONS],
+  [CHAT]: [READ, CREATE],
 };
 
 /** OWNER ticks Content OS + Ecosystem; Finance (theirs too) is left out. */
@@ -521,6 +529,12 @@ describe("the consent screen says 'saved as you' for every pod app", () => {
     expect(ctx.app?.verified).toBe(true);
     expect(ctx.app?.actsAs).toEqual({
       kind: "person",
+      facts: {
+        trusted: false,
+        canApprove: true,
+        canDelete: false,
+        asksOrdinaryApproval: false,
+      },
       note: "What you do in Content Studio is saved as you, right away — not sent for review, approving changes included. It cannot delete, or create keys. You can sign it out any time from Connected.",
     });
     // The review verb is offered where OWNER may give a write.
@@ -537,6 +551,12 @@ describe("the consent screen says 'saved as you' for every pod app", () => {
       expect(ctx.app?.verified, clientId).toBe(false);
       expect(ctx.app?.actsAs, clientId).toEqual({
         kind: "person",
+        facts: {
+          trusted: false,
+          canApprove: false,
+          canDelete: false,
+          asksOrdinaryApproval: false,
+        },
         note: "What you do in Content Studio is saved as you, right away — not sent for review. It cannot approve changes, delete, or create keys. You can sign it out any time from Connected.",
       });
       // It asked for proposal.approve; it is not offered.
@@ -772,6 +792,18 @@ describe("an app that is not a Synap app is bound to the document the person con
       clientId,
       docSha(clientId, version),
     ]);
+  /** A document that now lists one more redirect URI: its structure changed. */
+  const setRedirects = (clientId: string, extra: boolean, version: number) =>
+    q(
+      `update oauth_clients set metadata_sha256 = $2, redirect_uris = $3 where client_id = $1`,
+      [
+        clientId,
+        docSha(clientId, version),
+        extra
+          ? [callbackOf(clientId), `${callbackOf(clientId)}/second`]
+          : [callbackOf(clientId)],
+      ]
+    );
 
   it("consent records the document's hash on the person's connection", async () => {
     await connect(OWNER, UNVERIFIED, PAIRS);
@@ -782,15 +814,87 @@ describe("an app that is not a Synap app is bound to the document the person con
     expect(conn.rows[0]!.metadata.consentedDocumentSha256).toBe(
       docSha(UNVERIFIED)
     );
+    // And its structural hash, the name the person saw and what the app asked.
+    expect(conn.rows[0]!.metadata).toMatchObject({
+      consentedStructuralSha256: expect.stringMatching(/^[0-9a-f]{64}$/),
+      consentedClientName: "Content Studio",
+      // The review verb it declared is never offered to an app that is not a Synap app.
+      consentedAsk: {
+        permissions: [READ, CREATE, PLAYBOOK_READ, PLAYBOOK_RUN].sort(),
+      },
+    });
   });
 
-  it("its document changes: the live token is dead on its next request, a refresh is refused, and re-consenting restores it", async () => {
+  it("only its reasons, name or permissions change (the whole document's hash does): the live token and its refresh keep working", async () => {
+    const body = await connect(OWNER, UNVERIFIED, PAIRS);
+    const row = await keyRow(body.access_token);
+    await setDoc(UNVERIFIED, 2);
+    await q(
+      `update oauth_clients set client_name = 'Content Studio 2', requested_permissions = requested_permissions || $2::text[] where client_id = $1`,
+      [UNVERIFIED, [DECISIONS]]
+    );
+    try {
+      expect((await write(body.access_token, CONTENT)).decision).toMatchObject({
+        granted: true,
+      });
+      await expect(
+        resolveKeyIdentity({ id: row.id, userId: OWNER, linkedUserId: null })
+      ).resolves.toBeDefined();
+      expect((await refresh(body.refresh_token, UNVERIFIED)).status).toBe(200);
+    } finally {
+      await q(
+        `update oauth_clients set client_name = 'Content Studio', requested_permissions = $2 where client_id = $1`,
+        [UNVERIFIED, DECLARED[UNVERIFIED]]
+      );
+      await setDoc(UNVERIFIED, 1);
+      await connect(OWNER, UNVERIFIED, PAIRS);
+    }
+  });
+
+  it("a connection stored before the structural hash (only the whole document's) holds while that hash matches, is not written to when used, and ends when the document changes", async () => {
+    await connect(OWNER, UNVERIFIED, PAIRS);
+    await q(
+      `update apps set metadata = metadata - 'consentedStructuralSha256' - 'consentedAsk' - 'consentedClientName' where owner_user_id = $1 and oauth_client_id = $2`,
+      [OWNER, UNVERIFIED]
+    );
+    const read = async () =>
+      (
+        await q<{
+          id: string;
+          public_id: string;
+          oauthClientId: string;
+          metadata: Record<string, unknown>;
+        }>(
+          `select id, public_id, oauth_client_id as "oauthClientId", metadata from apps where owner_user_id = $1 and oauth_client_id = $2 and revoked_at is null`,
+          [OWNER, UNVERIFIED]
+        )
+      ).rows[0]!;
+    expect(await consentedDocumentHolds(await read())).toBe(true);
+    expect((await read()).metadata.consentedStructuralSha256).toBeUndefined();
+    // Using it (a token's request) is a read: nothing is recorded on it.
+    expect(await loadPersonTokenApp((await read()).public_id)).not.toBeNull();
+    expect((await read()).metadata.consentedStructuralSha256).toBeUndefined();
+    // The whole document moves on: the person consents once more, which records it.
+    await setDoc(UNVERIFIED, 2);
+    try {
+      expect(await consentedDocumentHolds(await read())).toBe(false);
+      await connect(OWNER, UNVERIFIED, PAIRS);
+      expect((await read()).metadata.consentedStructuralSha256).toMatch(
+        /^[0-9a-f]{64}$/
+      );
+    } finally {
+      await setDoc(UNVERIFIED, 1);
+      await connect(OWNER, UNVERIFIED, PAIRS);
+    }
+  });
+
+  it("its redirect URIs change: the live token is dead on its next request, a refresh is refused, and re-consenting restores it", async () => {
     const body = await connect(OWNER, UNVERIFIED, PAIRS);
     const row = await keyRow(body.access_token);
     expect((await write(body.access_token, CONTENT)).decision).toMatchObject({
       granted: true,
     });
-    await setDoc(UNVERIFIED, 2);
+    await setRedirects(UNVERIFIED, true, 2);
     try {
       await expect(
         resolveKeyIdentity({ id: row.id, userId: OWNER, linkedUserId: null })
@@ -805,7 +909,7 @@ describe("an app that is not a Synap app is bound to the document the person con
         { granted: true }
       );
     } finally {
-      await setDoc(UNVERIFIED, 1);
+      await setRedirects(UNVERIFIED, false, 1);
       await connect(OWNER, UNVERIFIED, PAIRS);
     }
   });
@@ -813,7 +917,7 @@ describe("an app that is not a Synap app is bound to the document the person con
   it("a connection consented before 12 Nov (no recorded document) must be connected again", async () => {
     const body = await connect(OWNER, LOOKALIKE, PAIRS);
     await q(
-      `update apps set metadata = metadata - 'consentedDocumentSha256' where owner_user_id = $1 and oauth_client_id = $2`,
+      `update apps set metadata = metadata - 'consentedDocumentSha256' - 'consentedStructuralSha256' where owner_user_id = $1 and oauth_client_id = $2`,
       [OWNER, LOOKALIKE]
     );
     const next = await refresh(body.refresh_token, LOOKALIKE);
@@ -1072,6 +1176,149 @@ describe("a pod-wide read: asked in the document, ticked once, held with no spac
     expect(await livePairs(row.id)).toEqual([
       "Content OS:entity.person.create",
       "Content OS:entity.person.read",
+    ]);
+  });
+});
+
+// ─── the pod place (decision 097415a5) ──────────────────────────────────────
+
+describe("the pod place: a write the app declared there, given by the pod's owner", () => {
+  const NIL = "00000000-0000-0000-0000-000000000000";
+  beforeAll(async () => {
+    // Its document declares people's CREATE at the pod place too
+    // (`synap_requests[].podPlace: true`, 0582).
+    await q(
+      `insert into oauth_clients (client_id, client_kind, client_name, redirect_uris, scopes,
+         requested_permissions, requested_templates, requested_pod_place, metadata_fetched_at, metadata_expires_at, created_at)
+       values ($1, 'cimd', 'Chat', $2, '{}', $3, '{}', $4, now(), now() + interval '1 hour', now())`,
+      [CHAT, [callbackOf(CHAT)], DECLARED[CHAT], [CREATE]]
+    );
+  });
+
+  /** Reads and writes in Content OS; CREATE also at the pod place when asked. */
+  const accessOf = (podPlace: string[]) => ({
+    version: 2 as const,
+    permissions: [READ, CREATE],
+    read: { spaces: [CONTENT], projects: [] },
+    write: {
+      spaces: [CONTENT],
+      projects: [],
+      ...(podPlace.length > 0 ? { podPlace } : {}),
+    },
+  });
+
+  /** The full consent (v2 `access`) + the code exchange: the /token answer. */
+  async function connectWith(
+    person: string,
+    access: ReturnType<typeof accessOf>
+  ) {
+    // Through the wire schema the doors parse with (`apiKeys`, `apps`): a
+    // field it does not know would be stripped before the service sees it.
+    const wire = AppAccessInputSchema.parse(access);
+    expect(wire.write.podPlace).toEqual(access.write.podPlace);
+    const { redirectTo } = await decideOAuthAuthorization(
+      { ...params(CHAT), approve: true, access: wire },
+      person,
+      { authenticated: true, userId: person } as never
+    );
+    const code = new URL(redirectTo).searchParams.get("code")!;
+    const res = await tokenRequest({
+      grant_type: "authorization_code",
+      code,
+      client_id: CHAT,
+      redirect_uri: callbackOf(CHAT),
+      code_verifier: VERIFIER,
+    });
+    expect(res.status).toBe(200);
+    return res.body;
+  }
+
+  /** Every live scope of a key: its permissions and its space list. */
+  const liveScopes = async (keyId: string) =>
+    (
+      await q<{ permissions: string[]; workspace_ids: string[] | null }>(
+        `select permissions, workspace_ids from grants where api_key_id = $1 and revoked_at is null`,
+        [keyId]
+      )
+    ).rows
+      .map((g) => ({
+        permissions: [...g.permissions].sort(),
+        workspaceIds: g.workspace_ids,
+      }))
+      .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+
+  const EXPECTED = [
+    { permissions: [CREATE, READ].sort(), workspaceIds: [CONTENT] },
+    { permissions: [CREATE], workspaceIds: [NIL] },
+  ].sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+
+  it("the consent offers it to the pod's owner only; an app that declares none is offered as before", async () => {
+    const owner = await getOAuthConsentContext(params(CHAT), OWNER);
+    expect(owner.app?.access?.places.write.podPlace).toEqual([CREATE]);
+    const asked = owner.app?.access?.asked.permissions ?? [];
+    expect(asked.find((i) => i.permission === CREATE)?.podPlace).toBe(true);
+    expect(asked.find((i) => i.permission === READ)).not.toHaveProperty(
+      "podPlace"
+    );
+    // MEMBER is not the pod's owner: no pod place on their screen.
+    const member = await getOAuthConsentContext(params(CHAT), MEMBER);
+    expect(JSON.stringify(member.app?.access)).not.toContain("podPlace");
+    // An app whose document declares no pod place: no trace of it.
+    const old = await getOAuthConsentContext(params(VERIFIED), OWNER);
+    expect(JSON.stringify(old.app?.access)).not.toContain("podPlace");
+  });
+
+  let first: any;
+  it("minted: exactly what was ticked, the pod place in a scope of its own", async () => {
+    first = await connectWith(OWNER, accessOf([CREATE]));
+    const row = await keyRow(first.access_token);
+    expect(await liveScopes(row.id)).toEqual(EXPECTED);
+    expect(first.synap_grant).toContainEqual(
+      expect.objectContaining({
+        permission: CREATE,
+        workspaceId: null,
+        scope: "podPlace",
+        place: { kind: "podPlace" },
+      })
+    );
+    // Read on every request through the reach rule: the pod place stays.
+    const status = await apiKeyService.getApiKeyStatus(first.access_token);
+    const id = await resolveKeyIdentity((status as any).record);
+    expect(
+      id.grant?.scopes
+        .filter((s) => s.workspaceIds?.includes(NIL))
+        .map((s) => [...s.permissions])
+    ).toEqual([[CREATE]]);
+    // Writes stay where they were given: Finance never was.
+    const finance = await write(first.access_token, FINANCE);
+    expect(finance.decision).toMatchObject({ denied: true });
+    expect(finance.decision.reason).toMatch(/grant does not allow/);
+  });
+
+  it("a refresh keeps it", async () => {
+    const next = await refresh(first.refresh_token, CHAT);
+    expect(next.status).toBe(200);
+    const row = await keyRow(next.body.access_token);
+    expect(await liveScopes(row.id)).toEqual(EXPECTED);
+  });
+
+  it("a member who is not the pod's owner never gets it", async () => {
+    // Refused on the consent: not on offer to them.
+    await expect(connectWith(MEMBER, accessOf([CREATE]))).rejects.toThrow(
+      /Not on offer/
+    );
+    // Given without it, then stored with it behind the consent's back: the
+    // mint (on a refresh) still leaves it out.
+    const pair = await connectWith(MEMBER, accessOf([]));
+    await q(
+      `update apps set approved_access = $1::jsonb where owner_user_id = $2 and oauth_client_id = $3 and revoked_at is null`,
+      [JSON.stringify(accessOf([CREATE])), MEMBER, CHAT]
+    );
+    const next = await refresh(pair.refresh_token, CHAT);
+    expect(next.status).toBe(200);
+    const row = await keyRow(next.body.access_token);
+    expect(await liveScopes(row.id)).toEqual([
+      { permissions: [CREATE, READ].sort(), workspaceIds: [CONTENT] },
     ]);
   });
 });

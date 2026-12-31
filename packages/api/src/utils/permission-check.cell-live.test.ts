@@ -4,7 +4,7 @@
  * only as an owner or admin of its space.
  *
  *  - `cell/define` asks `manage` of a person (owner, admin), `write` of an
- *    agent (it always proposes: rung 2.09) and of every other write;
+ *    agent (rung 2.09 or the pod's settings decide it) and of every other write;
  *  - an editor's own `cell/define` is FILED as their proposal, and the
  *    "someone else can approve it" probe counts only owners and admins, even
  *    under `any_editor`;
@@ -84,7 +84,7 @@ vi.mock("@synap/database/agent-governance", async (importOriginal) => ({
 vi.mock("@synap/jobs", () => ({
   broadcastNotification: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock("@synap/events", () => ({ emitSideEffects: vi.fn() }));
+vi.mock("@synap/events", () => ({}));
 vi.mock("../notifications/NotificationService.js", () => ({
   NotificationService: { fromProposal: vi.fn().mockResolvedValue(undefined) },
 }));
@@ -92,7 +92,7 @@ vi.mock("../notifications/notify-pod-wide-proposal.js", () => ({
   notifyPodWideProposal: vi.fn(),
 }));
 vi.mock("../lib/event-helpers.js", () => ({
-  logEvent: vi.fn().mockResolvedValue("event-1"),
+  logRequested: vi.fn().mockResolvedValue("event-1"),
 }));
 
 import { checkPermissionOrPropose } from "./permission-check.js";

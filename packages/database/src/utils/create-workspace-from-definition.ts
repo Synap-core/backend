@@ -12,6 +12,8 @@
 import { getDb, sql } from "../client-pg.js";
 import { eq, sql as drizzleSql } from "drizzle-orm";
 import { EventRepository } from "../repositories/event-repository.js";
+import { holdNoticesUntilCommit } from "./request-write-context.js";
+import type { MessageFactTx } from "./emit-message-event.js";
 import { WorkspaceRepository } from "../repositories/workspace-repository.js";
 import { WorkspaceMemberRepository } from "../repositories/workspace-member-repository.js";
 import { templateStateSettings, writeTemplateState } from "./template-state.js";
@@ -30,7 +32,10 @@ import {
   leftOutItems,
   type LeftOutItems,
 } from "./leave-out-deleted-types.js";
-import { resolvePropertyTargetProfiles } from "./resolve-property-target-profiles.js";
+import {
+  declaredTargetConstraints,
+  resolvePropertyTargetProfiles,
+} from "./resolve-property-target-profiles.js";
 import { resolvePropertyRelationDefs } from "./resolve-property-relation-defs.js";
 import {
   applyTemplatePropertyRoles,
@@ -63,9 +68,11 @@ import { ProfileRelationRepository } from "../repositories/profile-relation-repo
 import { entityTemplates } from "../schema/entity-templates.js";
 import type {
   WorkspaceLayoutConfig,
-  WorkspacePrimarySurface,
   WorkspaceSettings,
 } from "../schema/workspaces.js";
+import type { WorkspaceStartPage } from "@synap-core/types/workspaces/settings";
+import { isHomeDocumentType } from "@synap-core/types/workspaces";
+import { parseDeclaredReads } from "@synap-core/types/cell-bridge";
 import { createLogger } from "@synap-core/core";
 import { resolveWorkspacePrimarySurface } from "./workspace-primary-surface.js";
 import { seedKindTitleKey, seedRefAliasIndex } from "./seed-refs.js";
@@ -148,6 +155,13 @@ export interface CreateFromDefinitionOptions {
    * base (`collectBaseProfileSlugs`). Absent ⇒ declared + system slugs only.
    */
   dependencyProfiles?: ReadonlyArray<DependencyProfileDeclaration>;
+  /**
+   * Owe the new space's fact in the transaction that inserts its row, so the
+   * space and its announcement commit together or not at all. Handed in by the
+   * caller (this package cannot import the event door). Not called on a resume
+   * past the "workspace" step: that row exists, and its fact was owed with it.
+   */
+  oweBirth?: (tx: MessageFactTx, workspaceId: string) => Promise<unknown>;
 }
 
 /** One profile as a dependency's template declares it. */
@@ -422,6 +436,20 @@ function collectCrossRefErrors(
     if (documentSlugs.has(d.slug))
       errors.push(`Document slug '${d.slug}' is duplicated`);
     documentSlugs.add(d.slug);
+    if (d.type !== undefined && !isHomeDocumentType(d.type))
+      errors.push(
+        `Document '${d.slug}': type '${String(d.type)}' is not 'markdown' or 'html'`
+      );
+    if (d.reads !== undefined) {
+      if (d.type !== "html")
+        errors.push(
+          `Document '${d.slug}': only an html page declares reads (type: html)`
+        );
+      else {
+        const parsed = parseDeclaredReads(d.reads);
+        if (!parsed.ok) errors.push(`Document '${d.slug}': ${parsed.error}`);
+      }
+    }
   }
   if (externallyResolved.size === 0) {
     for (const item of def.layoutConfig?.sidebarItems ?? []) {
@@ -431,6 +459,22 @@ function collectCrossRefErrors(
           `sidebarItem '${item.label ?? item.documentSlug ?? "(document)"}': documentSlug '${item.documentSlug ?? ""}' not in definition.documents`
         );
       }
+    }
+    // A page Home (founder, 29 Dec 2026) names a page this template ships; an
+    // HTML page Home declares what it reads.
+    const home = def.layoutConfig?.primarySurface;
+    if (home?.kind === "document") {
+      const doc = (def.documents ?? []).find(
+        (d) => d?.slug === home.documentSlug
+      );
+      if (!doc)
+        errors.push(
+          `layoutConfig.primarySurface: documentSlug '${home.documentSlug}' not in definition.documents`
+        );
+      else if (doc.type === "html" && doc.reads === undefined)
+        errors.push(
+          `layoutConfig.primarySurface: the page '${home.documentSlug}' is the Home and declares no reads`
+        );
     }
   }
 
@@ -459,7 +503,7 @@ export interface CreateFromDefinitionResult {
    * caller makes it the space's Home through the one store (`setScopeHome`).
    * Absent when the definition has no `primarySurface` key.
    */
-  startPage?: WorkspacePrimarySurface | null;
+  startPage?: WorkspaceStartPage | null;
 }
 
 /**
@@ -958,35 +1002,40 @@ export async function createWorkspaceFromDefinition(
   // 1. Create workspace
   const workspaceRepo = new WorkspaceRepository(dbConn, eventRepo);
   if (!stepDone("workspace")) {
-    await workspaceRepo.create(
-      {
-        id: workspaceId,
-        name: workspaceName ?? definition.workspaceName ?? "New Workspace",
-        ownerId: userId,
-        settings: {
-          ...settings,
-          ...templateStateSettings(
-            {
-              slug: packageSlug ?? null,
-              state: "building",
-              completedSteps: [],
-              // Named by its template (not by the person installing it).
-              ...(packageSlug &&
-              definition.workspaceName &&
-              (workspaceName ?? definition.workspaceName) ===
-                definition.workspaceName
-                ? {
-                    nameFromTemplate: definition.workspaceName,
-                    builtByTemplate: true as const,
-                  }
-                : {}),
-            },
-            provisioningStartedAt
-          ),
-        } as Record<string, unknown>,
-      },
-      userId
+    const row = {
+      id: workspaceId,
+      name: workspaceName ?? definition.workspaceName ?? "New Workspace",
+      ownerId: userId,
+      settings: {
+        ...settings,
+        ...templateStateSettings(
+          {
+            slug: packageSlug ?? null,
+            state: "building",
+            completedSteps: [],
+            // Named by its template (not by the person installing it).
+            ...(packageSlug &&
+            definition.workspaceName &&
+            (workspaceName ?? definition.workspaceName) ===
+              definition.workspaceName
+              ? {
+                  nameFromTemplate: definition.workspaceName,
+                  builtByTemplate: true as const,
+                }
+              : {}),
+          },
+          provisioningStartedAt
+        ),
+      } as Record<string, unknown>,
+    };
+    // The repository's own notice waits for the commit.
+    const { release } = await holdNoticesUntilCommit(() =>
+      dbConn.transaction(async (tx) => {
+        await new WorkspaceRepository(tx, eventRepo).create(row, userId);
+        await opts.oweBirth?.(tx, workspaceId);
+      })
     );
+    await release();
     completedSteps.push("workspace");
   } else if (isResume) {
     // When resuming (populating an existing workspace), update the workspace
@@ -1453,12 +1502,7 @@ export async function createWorkspaceFromDefinition(
           // Merge targetProfileSlug into constraints for entity_id properties,
           // and fold the `enumValues` authoring spelling into `constraints.enum`.
           const propConstraints: Record<string, unknown> =
-            buildStoredConstraints(
-              prop,
-              prop.targetProfileSlug
-                ? { targetProfileSlug: prop.targetProfileSlug }
-                : undefined
-            );
+            buildStoredConstraints(prop, declaredTargetConstraints(prop));
           const propDef = await propDefRepo.create({
             slug: prop.slug,
             valueType: prop.valueType as PropertyValueType,
@@ -2294,7 +2338,7 @@ export async function createWorkspaceFromDefinition(
   // exist. It is NOT written into `settings.layout` (the retired mirror): it
   // is handed back as `startPage` and the api caller makes it the space's Home
   // through the one store (`setScopeHome`; this package cannot import the api).
-  let startPage: WorkspacePrimarySurface | null | undefined;
+  let startPage: WorkspaceStartPage | null | undefined;
   if (
     definition.layoutConfig &&
     Object.prototype.hasOwnProperty.call(
@@ -2316,7 +2360,8 @@ export async function createWorkspaceFromDefinition(
     try {
       startPage = resolveWorkspacePrimarySurface(
         definition.layoutConfig.primarySurface ?? null,
-        candidates
+        candidates,
+        documentIdBySlug
       );
     } catch (err) {
       await handleStepError("layout.primarySurface", err);

@@ -148,6 +148,13 @@ export interface ResolveAgentGovernanceInput {
   subjectType: string;
   action: string;
   /**
+   * The door's own act, when the write is judged as a lighter one (an agent's
+   * change to its own pending whiteboard pieces is judged as a placement): a
+   * person's rule on it that is STRICTER than the judged act's wins. It never
+   * widens anything.
+   */
+  alsoRuledAs?: { subjectType: string; action: string };
+  /**
    * Per-channel capability grant (chat door, when inside a multiplayer channel).
    * Automation writes are never channel writes → omitted → no per-channel tightening.
    */
@@ -160,6 +167,8 @@ export interface ResolveAgentGovernanceInput {
    * payload carried no profile slug.
    */
   subjectEntityId?: string | null;
+  /** The kinds of a write over many records (`packKinds`): rung 1 asks for each. */
+  subjectKinds?: readonly (string | null)[] | null;
   /** `uo_validated` of a user_observation subject (chat door). Automation omits. */
   subjectUoValidated?: boolean | null;
   /** Force a proposal even on an otherwise auto-approved write (chat door). Automation omits. */
@@ -3046,7 +3055,7 @@ async function resolveForPrincipal(input: PrincipalInput): Promise<{
     action,
     subjectDocumentId: input.subjectDocumentId,
   });
-  const ruleMatch = await resolveGovernanceRule({
+  const judgedRule = await resolveGovernanceRule({
     db,
     agentUserId,
     workspaceId,
@@ -3066,6 +3075,21 @@ async function resolveForPrincipal(input: PrincipalInput): Promise<{
     ruleSubject: input.ruleSubject,
     orchestratorOf: await orchestratorProofFor(input, agentMetadata),
   });
+  const doorRule = input.alsoRuledAs
+    ? await resolveGovernanceRule({
+        db,
+        agentUserId,
+        workspaceId,
+        ...input.alsoRuledAs,
+        includeAgentPrincipal: input.preferAgentMetadataAutoApproveFor,
+      })
+    : undefined;
+  const ruleMatch =
+    doorRule &&
+    verdictStrictness(doorRule.verdict) >
+      verdictStrictness(judgedRule?.verdict ?? "auto")
+      ? doorRule
+      : judgedRule;
 
   // (c.55) Rungs 2.08 / 2.09's I/O half: is this write's floor family
   // switched on (its pod class row)? Read only for a write in a family.
@@ -3116,6 +3140,7 @@ async function resolveForPrincipal(input: PrincipalInput): Promise<{
     // capabilities only where `readAgentLimit` says so.
     agentCapabilities: limit.permissions,
     subjectKind,
+    subjectKinds: input.subjectKinds,
     writesRequireProposal: agentMetadata?.writesRequireProposal === true,
     isAgentOwnedWorkspace,
     channelCapabilities: input.channelCapabilities,
@@ -3680,6 +3705,8 @@ export function reasonToRung(reason: string): string {
       return "admin-actions";
     case PROPOSE_REASON.SCOPE_IDENTITY_CHANGE:
       return "force-propose";
+    case PROPOSE_REASON.HOME_SPACE_CHANGE:
+      return "home-space-change";
     case PROPOSE_REASON.PROJECT_FILING:
       return "project-filing";
     case PROPOSE_REASON.AGENT_SET_OFF_AUTOMATION:
@@ -3688,6 +3715,10 @@ export function reasonToRung(reason: string): string {
       return "withdraws-persons-ask";
     case PROPOSE_REASON.RELEASES_BLOCKER_NOT_ITS_OWN:
       return "releases-blocker-not-its-own";
+    case PROPOSE_REASON.WHOLE_REWRITE:
+      return "whole-rewrite";
+    case PROPOSE_REASON.PAGE_CODE_CHANGE:
+      return "page-code";
     case PROPOSE_REASON.APPROVED_SKILL_EDIT:
       return "approved-skill-edit";
     case PROPOSE_REASON.CRITERIA_CHANGE:

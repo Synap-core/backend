@@ -57,11 +57,11 @@ import {
   inArray,
   drizzleSql,
   eventRepository,
-  RelationRepository,
   ProjectMemberRepository,
   WorkspaceRepository,
   getActingAgentUserId,
-  personOfOwner,
+  liveRelationWhere,
+  personOwnsSpace,
 } from "@synap/database";
 import {
   entities,
@@ -81,6 +81,14 @@ import { checkPermissionOrPropose } from "../../utils/permission-check.js";
 import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
 import { grantWriteDenial } from "../../utils/grant-write-check.js";
 import { auditLog } from "../../utils/audit-log.js";
+import {
+  createRelationOwing,
+  deleteRelationOwing,
+} from "../links/relation-writer.js";
+import { addProjectMemberOwing } from "../project-member-fact.js";
+import { writeSettingsOwing } from "../workspace-settings-fact.js";
+import { recordLogOnly } from "@synap/events";
+import { commitEntityWrite } from "../entities/entity-fact.js";
 import { generateShareToken, hashToken } from "../../utils/share-token.js";
 import {
   inviteTokenColumns,
@@ -89,10 +97,12 @@ import {
 import {
   emailInvite,
   INVITE_TTL_MS,
+  type InviteEmailIssue,
 } from "../../routers/workspaces/helpers.js";
 import { VISIBLE_TO } from "../../utils/project-scope.js";
+import { SHARE_PIN_KEY } from "../../utils/view-share-pin.js";
 import { sharePageBase } from "../../utils/deep-links.js";
-import { isPublicCopyText } from "@synap-core/types/documents";
+import { isPublicCopyDrawn } from "@synap-core/types/documents";
 import { assertAnchorAdmin } from "./anchor-admin.js";
 import { isPublicationLive } from "./publication-live.js";
 import {
@@ -321,7 +331,7 @@ async function loadTarget(
 
 /**
  * Does pod admin's public copy page draw this entity's body (a text
- * document, `isPublicCopyText`)? What decides whether its page is handed out
+ * document or a web page, `isPublicCopyDrawn`)? What decides whether its page is handed out
  * as a publication's link when no showcase site is set (`sharePageBase`).
  */
 async function entityBodyDrawn(
@@ -334,7 +344,7 @@ async function entityBodyDrawn(
     .innerJoin(documents, eq(documents.id, entities.documentId))
     .where(eq(entities.id, entityId))
     .limit(1);
-  return isPublicCopyText(row?.type);
+  return isPublicCopyDrawn(row?.type);
 }
 
 async function loadAnchor(
@@ -594,6 +604,8 @@ export interface PersonInvite {
   emailSent: boolean;
   /** Why the email of a NEW invite did not go; null when it went or none was attempted. */
   emailError: string | null;
+  /** `emailError` as a key (`InviteEmailIssue`); null when it is null. */
+  emailIssue: InviteEmailIssue | null;
   /**
    * The invite link's token — present ONCE, on a signed-in person's fresh
    * invite only (never for an agent's approved share or an API key), so the
@@ -686,17 +698,16 @@ export async function applyShare(
         and(
           eq(relations.sourceEntityId, target.id),
           eq(relations.targetEntityId, anchor.id),
-          eq(relations.type, VISIBLE_TO)
+          eq(relations.type, VISIBLE_TO),
+          liveRelationWhere()
         )
       )
       .limit(1);
     if (edge) {
       exposed = "exists";
     } else {
-      const edgeRow = await new RelationRepository(
-        database,
-        eventRepository
-      ).create(
+      // The edge and its `relation.create` fact commit together.
+      const edgeRow = await createRelationOwing(
         {
           id: randomUUID(),
           sourceEntityId: target.id,
@@ -707,7 +718,11 @@ export async function applyShare(
           agentUserId: opts.agentUserId ?? undefined,
           sourceProposalId: opts.sourceProposalId,
         },
-        opts.userId,
+        {
+          actingUserId: opts.userId,
+          agentUserId: opts.agentUserId ?? null,
+          proposalId: opts.sourceProposalId ?? null,
+        },
         // This IS the share door: the only writer allowed to mint `visible_to`.
         { exposureShareDoor: true }
       );
@@ -743,7 +758,7 @@ export async function applyShare(
             : {
                 metadata: {
                   ...target.metadata,
-                  exposurePinnedProject: true,
+                  [SHARE_PIN_KEY]: true,
                 },
               }),
           updatedAt: new Date(),
@@ -877,6 +892,7 @@ async function invitePerson(
       expiresAt: null,
       emailSent: false,
       emailError: null,
+      emailIssue: null,
     };
   }
   const [open] = await database
@@ -899,6 +915,7 @@ async function invitePerson(
       expiresAt: open.expiresAt,
       emailSent: false,
       emailError: null,
+      emailIssue: null,
     };
   }
 
@@ -937,6 +954,7 @@ async function invitePerson(
     expiresAt: row!.expiresAt,
     emailSent: sent.sent,
     emailError: sent.sent ? null : sent.reason,
+    emailIssue: sent.sent ? null : sent.issue,
     ...(opts.mintToken ? { token } : {}),
   };
 }
@@ -1066,27 +1084,42 @@ export async function unshareResource(
   let removed = false;
   if (target.kind === "entity") {
     const edges = await database
-      .select({ id: relations.id, userId: relations.userId })
+      .select({
+        id: relations.id,
+        userId: relations.userId,
+        workspaceId: relations.workspaceId,
+      })
       .from(relations)
       .where(
         and(
           eq(relations.sourceEntityId, target.id),
           eq(relations.targetEntityId, anchor.id),
-          eq(relations.type, VISIBLE_TO)
+          eq(relations.type, VISIBLE_TO),
+          liveRelationWhere()
         )
       );
-    const repo = new RelationRepository(database, eventRepository);
     for (const edge of edges) {
       // The repository deletes by (id, owner); the edge's own owner is passed
       // so an anchor admin can remove an edge someone else minted. The ACTOR
-      // is recorded in the sharing audit row below.
-      await repo.delete(edge.id, edge.userId ?? actor.userId);
+      // is the fact's user and is recorded in the sharing audit row below.
+      // Each edge's delete and its `relation.delete` fact commit together.
+      await deleteRelationOwing(
+        {
+          id: edge.id,
+          ownerUserId: edge.userId ?? actor.userId,
+          type: VISIBLE_TO,
+          sourceEntityId: target.id,
+          targetEntityId: anchor.id,
+          workspaceId: edge.workspaceId,
+        },
+        { actingUserId: actor.userId, agentUserId: agentOf(actor) }
+      );
       removed = true;
     }
   } else if (target.kind === "view") {
     if (target.projectId === anchor.id && target.exposedAt) {
-      const pinnedByShare = target.metadata.exposurePinnedProject === true;
-      const { exposurePinnedProject: _drop, ...metadata } = target.metadata;
+      const pinnedByShare = target.metadata[SHARE_PIN_KEY] === true;
+      const { [SHARE_PIN_KEY]: _drop, ...metadata } = target.metadata;
       await database
         .update(views)
         .set({
@@ -1299,10 +1332,31 @@ async function removeGuestsGrantedBy(
         eq(projectMembers.role, "guest")
       )
     );
-  const repo = new ProjectMemberRepository(database, eventRepository);
-  for (const g of guests) {
-    await repo.remove({ projectId: anchor.id, userId: g.userId }, actor.userId);
-  }
+  // Each seat's removal and its `projectMember.delete` record (the catalog
+  // binds it to the log: nobody reacts to it) commit together.
+  const removed = await commitEntityWrite(database, async (tx, events) => {
+    const repo = new ProjectMemberRepository(tx, events);
+    for (const g of guests) {
+      await repo.remove(
+        { projectId: anchor.id, userId: g.userId },
+        actor.userId
+      );
+      await recordLogOnly(tx, {
+        type: "projectMember.delete.completed",
+        subjectType: "projectMember",
+        subjectId: g.userId,
+        userId: actor.userId,
+        agentUserId: agentOf(actor),
+        workspaceId: anchor.workspaceId,
+        data: {
+          projectId: anchor.id,
+          role: "guest",
+          revokedShareId: shareId,
+        },
+      });
+    }
+  });
+  await removed.afterCommit();
   return guests.length;
 }
 
@@ -1520,21 +1574,20 @@ export async function redeemLink(
     .limit(1);
   if (!anchor) throw LINK_UNAVAILABLE();
 
-  let memberId: string;
   try {
-    const member = await new ProjectMemberRepository(
-      database,
-      eventRepository
-    ).add(
-      {
+    // The seat and its `projectMember.create` fact commit together; the log
+    // row is the fact's one events row.
+    await addProjectMemberOwing({
+      member: {
         projectId,
         userId: actor.userId,
         role: "guest",
         grantedViaShareId: link.id,
       },
-      actor.userId
-    );
-    memberId = member.id;
+      actingUserId: actor.userId,
+      workspaceId: anchor.workspaceId,
+      auditData: { projectId, role: "guest", grantedViaShareId: link.id },
+    });
   } catch (err) {
     // A concurrent redeem won the (project, user) unique index: same outcome.
     const [raced] = await database
@@ -1554,15 +1607,6 @@ export async function redeemLink(
     .update(resourceShares)
     .set({ lastAccessedAt: new Date() })
     .where(eq(resourceShares.id, link.id));
-  auditLog({
-    subjectType: "projectMember",
-    action: "create",
-    phase: "completed",
-    subjectId: memberId,
-    userId: actor.userId,
-    workspaceId: anchor.workspaceId,
-    data: { projectId, role: "guest", grantedViaShareId: link.id },
-  });
   return { status: "joined", projectId };
 }
 
@@ -1763,7 +1807,8 @@ export async function listShares(
       .where(
         and(
           eq(relations.targetEntityId, anchor.id),
-          eq(relations.type, VISIBLE_TO)
+          eq(relations.type, VISIBLE_TO),
+          liveRelationWhere()
         )
       )
       .orderBy(desc(relations.createdAt))
@@ -1804,7 +1849,8 @@ export async function listShares(
         .where(
           and(
             eq(relations.sourceEntityId, target.id),
-            eq(relations.type, VISIBLE_TO)
+            eq(relations.type, VISIBLE_TO),
+            liveRelationWhere()
           )
         )
         .limit(cap);
@@ -2008,15 +2054,12 @@ export async function ownsWorkspace(
   workspaceId: string
 ): Promise<boolean> {
   const [ws] = await database
-    .select({ ownerId: workspaces.ownerId })
+    .select({ id: workspaces.id })
     .from(workspaces)
     .where(eq(workspaces.id, workspaceId))
     .limit(1);
   if (!ws) throw notFound("Workspace");
-  return (
-    ws.ownerId === userId ||
-    (await personOfOwner(database, userId)) === ws.ownerId
-  );
+  return personOwnsSpace(database, workspaceId, userId);
 }
 
 async function assertWorkspaceOwner(
@@ -2086,10 +2129,19 @@ export async function setExposurePolicy(
   if (doors !== null) {
     stored = { ...(stored ?? {}), [PUBLIC_DOORS_KEY]: doors };
   }
-  const updated = await new WorkspaceRepository(
-    database,
-    eventRepository
-  ).setExposurePolicy(workspaceId, stored, actor.userId);
+  const { value: updated } = await writeSettingsOwing({
+    workspaceId,
+    userId: actor.userId,
+    agentUserId: agentOf(actor),
+    changedKeys: ["exposurePolicy"],
+    write: async (tx, events) => ({
+      wrote: true,
+      value: await new WorkspaceRepository(
+        tx as never,
+        events
+      ).setExposurePolicy(workspaceId, stored, actor.userId),
+    }),
+  });
   auditLog({
     subjectType: "sharing",
     action: "update",
@@ -2142,14 +2194,23 @@ export async function setPublicDoors(
     ) ?? {};
   const next: Record<string, unknown> =
     enabled === null ? rest : { ...rest, [PUBLIC_DOORS_KEY]: enabled };
-  const updated = await new WorkspaceRepository(
-    database,
-    eventRepository
-  ).setExposurePolicy(
+  const { value: updated } = await writeSettingsOwing({
     workspaceId,
-    Object.keys(next).length > 0 ? next : null,
-    actor.userId
-  );
+    userId: actor.userId,
+    agentUserId: agentOf(actor),
+    changedKeys: ["exposurePolicy"],
+    write: async (tx, events) => ({
+      wrote: true,
+      value: await new WorkspaceRepository(
+        tx as never,
+        events
+      ).setExposurePolicy(
+        workspaceId,
+        Object.keys(next).length > 0 ? next : null,
+        actor.userId
+      ),
+    }),
+  });
   auditLog({
     subjectType: "sharing",
     action: "update",

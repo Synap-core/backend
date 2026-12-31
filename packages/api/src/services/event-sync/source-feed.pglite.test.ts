@@ -60,6 +60,7 @@ const OTHER_CONN = randomUUID();
 const id = () => randomUUID();
 const ENT = { A: id(), B: id(), C: id(), D: id(), E: id(), F: id() };
 const CH1 = id();
+const PROFILE_TRACK = id();
 const EV = {
   head: id(),
   extracted: id(),
@@ -147,6 +148,7 @@ beforeAll(async () => {
     pgliteSchemaDdl([
       schema.events,
       schema.proposals,
+      schema.profiles,
       schema.entities,
       schema.channels,
       schema.entityExternalLinks,
@@ -158,6 +160,16 @@ beforeAll(async () => {
       [entityId, OWNER, `Entity ${key}`]
     );
   }
+  // A record of a declared kind whose slug the vocabulary also uses as a noun
+  // (`track` is "Goal" there): the feed names the kind by its OWN name.
+  await q(
+    `insert into profiles (id, slug, display_name, scope, is_active) values ($1, 'track', 'Track', 'system', true)`,
+    [PROFILE_TRACK]
+  );
+  await q(`update entities set profile_id = $1 where id = $2`, [
+    PROFILE_TRACK,
+    ENT.C,
+  ]);
   await q(
     `insert into channels (id, user_id, title, channel_type) values ($1, $2, 'Q1 invoice', 'external')`,
     [CH1, OWNER]
@@ -433,7 +445,7 @@ describe("the feed: one row per incoming item, newest first", () => {
       outcome: "merged",
       kind: "contact",
       item: { provider: "google", externalId: "p-9", url: null },
-      landed: { id: ENT.C, title: "Entity C" },
+      landed: { id: ENT.C, title: "Entity C", kindName: "Track" },
     });
     expect(byId.get(EV.message)).toMatchObject({
       outcome: "created",
@@ -500,6 +512,7 @@ describe("the feed: one row per incoming item, newest first", () => {
         lastRunAt: ago(15 * MIN).toISOString(),
         error: null,
         failure: null,
+        members: null,
         proposalId: null,
         skippedBy: { "intake_rule:promotions": 3 },
       },
@@ -511,6 +524,32 @@ describe("the feed: one row per incoming item, newest first", () => {
       "created",
       "waiting",
     ]);
+  });
+
+  it("a kind whose records hold others says how far those are, and why they stopped", async () => {
+    const state: KindSyncState = {
+      ...CONNECTION.states.get("email.thread"),
+      members: {
+        parents: { a: { gen: 1, done: "t", count: 4 }, b: { gen: 0 } },
+        error: "The rule holds them",
+        failure: { errorClass: "validation" },
+      },
+    };
+    const page = await feed({
+      kind: "email.thread",
+      conn: { ...CONNECTION, states: new Map([["email.thread", state]]) },
+    });
+    expect(page.kinds[0]).toMatchObject({
+      phase: "synced",
+      error: null,
+      members: {
+        parents: { done: 1, known: 2 },
+        read: 4,
+        filling: true,
+        error: "The rule holds them",
+        failure: { remedy: "our_bug" },
+      },
+    });
   });
 
   it("filters by what the item became", async () => {

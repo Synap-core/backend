@@ -24,6 +24,8 @@ import {
   areaLevelLabel,
   grantSubjectNoun,
   isKindQualifiedGrantSubject,
+  levelAbove,
+  requestLines,
   type AccessAreaId,
   type AccessChangeLine,
   type AccessLevelMark,
@@ -44,13 +46,7 @@ import {
 import { consolePath } from "@synap-core/types/console";
 import { agentHref, computerHref } from "../../../lib/console-nav";
 import type { StatusKind } from "../../(admin)/components/status-pill";
-import {
-  andList,
-  areaWord,
-  changeSentences,
-  sourceHref,
-  type AccessT,
-} from "./access-view";
+import { andList, areaWord, sourceHref, type AccessT } from "./access-view";
 
 /** A relative time inside a sentence: its first letter in lower case. */
 function midSentence(when: string): string {
@@ -108,10 +104,25 @@ export interface AccessRequestLike {
     readonly described: readonly AccessChangeLine[];
     readonly ceilingRaise: {
       readonly computer: AccessSource;
-      readonly levels: Readonly<Partial<Record<AccessAreaId, AreaLevel>>>;
+      /** Exactly what it gains, permission by permission. */
+      readonly permissions: readonly string[];
     } | null;
     readonly levels: Readonly<Record<AccessAreaId, AreaLevel>>;
   } | null;
+}
+
+/**
+ * What this page showed, sent with Allow: the pod refuses it (CONFLICT) when
+ * the request, or what its computer would gain, is no longer that.
+ */
+export function shownOf(r: Pick<AccessRequestLike, "lines" | "preview">): {
+  permissions: string[];
+  computer: string[];
+} {
+  return {
+    permissions: r.lines.map((l) => l.permission),
+    computer: [...(r.preview?.ceilingRaise?.permissions ?? [])],
+  };
 }
 
 /** The request's page path (`/access/requests/<id>`), the console's one spelling. */
@@ -200,6 +211,63 @@ export function titleClauses(
   return `${clauses.slice(0, -1).join(t("list.comma"))}${t(
     "access.request.title.and"
   )}${clauses[clauses.length - 1]}`;
+}
+
+// ─── The computer's limit, permission by permission ──────────────────────
+
+type CeilingRaise = NonNullable<
+  NonNullable<AccessRequestLike["preview"]>["ceilingRaise"]
+>;
+
+/** One sentence per level: "Mac and its agents go up to See in …". */
+function exactRaiseSentences(
+  t: AccessT,
+  computer: AccessSource,
+  lines: readonly RequestLine[],
+  locale?: Locale
+): string[] {
+  return TITLE_LEVELS.flatMap((level) => {
+    const at = lines.filter((l) => l.level === level);
+    return at.length === 0
+      ? []
+      : [
+          t("access.editor.change.ceiling", {
+            computer: computer.name,
+            level: areaLevelLabel(level, locale),
+            things: thingsText(t, things(at, locale)),
+          }),
+        ];
+  });
+}
+
+/** Does an area rising to its level already say this permission's rise? */
+const saidByArea = (
+  line: RequestLine,
+  raise: Readonly<Partial<Record<AccessAreaId, AreaLevel>>>
+): boolean =>
+  !!line.area && !levelAbove(line.level, raise[line.area] ?? "none");
+
+/**
+ * "Allow less…": what the computer's keys must gain for the levels chosen,
+ * beyond the areas the dialog already says rise (one it partly holds). Empty
+ * = nothing more to say or to consent to.
+ */
+export function lessRaiseSentences(
+  t: AccessT,
+  raise: CeilingRaise | null,
+  changed: Readonly<Partial<Record<AccessAreaId, AreaLevel>>>,
+  areasRaised: Readonly<Partial<Record<AccessAreaId, AreaLevel>>>,
+  locale?: Locale
+): string[] {
+  if (!raise) return [];
+  return exactRaiseSentences(
+    t,
+    raise.computer,
+    requestLines(raise.permissions).filter(
+      (l) => saidByArea(l, changed) && !saidByArea(l, areasRaised)
+    ),
+    locale
+  );
 }
 
 // ─── The Review page (5A) ─────────────────────────────────────────────────
@@ -380,19 +448,19 @@ export function requestView(
     effect.push(t("access.request.effect.sameKey"));
     if (r.holder.kind === "computer")
       effect.push(t("access.request.effect.agents", { computer: holderName }));
-    // The computer's limit, in the editor's words. Not the area altitude
-    // ("will also change Agents and tools"): Allow adds exactly the lines
-    // above, so an area sentence only repeats them, coarser, and reads a
-    // partly held area as all of it. "Same key" is said above in the
-    // request's own words.
-    effect.push(
-      ...changeSentences(
-        t,
-        holderName,
-        r.preview!.described.filter((l) => l.key === "ceiling"),
-        locale
-      )
-    );
+    // What its computer gains, permission by permission: Allow raises
+    // exactly these, never an area, so no area is named. "Same key" is said
+    // above in the request's own words.
+    const raise = r.preview!.ceilingRaise;
+    if (raise)
+      effect.push(
+        ...exactRaiseSentences(
+          t,
+          raise.computer,
+          requestLines(raise.permissions),
+          locale
+        )
+      );
   }
 
   const outcome =
@@ -476,13 +544,17 @@ export function allowPendingProposalId(result: {
 
 /**
  * A refused Allow from a row: PRECONDITION_FAILED means the page must say
- * something first (the computer's limit rises, or the key ended), so the
- * person is sent to the Review page; anything else failed, nothing changed.
+ * something first (the computer's limit rises, or the key ended), CONFLICT
+ * that the request is no longer what the row showed; both send the person to
+ * the Review page. Anything else failed, nothing changed.
  */
 export function allowRefusal(
   err: { data?: { code?: string | null } | null } | null | undefined
 ): "review" | "failed" {
-  return err?.data?.code === "PRECONDITION_FAILED" ? "review" : "failed";
+  const code = err?.data?.code;
+  return code === "PRECONDITION_FAILED" || code === "CONFLICT"
+    ? "review"
+    : "failed";
 }
 
 // ─── "Refused lately" (2A) ───────────────────────────────────────────────
@@ -495,6 +567,8 @@ export interface RefusedLatelyLike {
   readonly count: number;
   readonly lastSeenAt: string;
   readonly requestId: string | null;
+  /** What that request asks; null = none open. */
+  readonly requestPermissions: readonly string[] | null;
 }
 
 export interface RefusedRowView {
@@ -507,8 +581,14 @@ export interface RefusedRowView {
   /** The key's open request: the row's Allow and its door; null = none. */
   readonly requestId: string | null;
   readonly href: string | null;
-  /** Allow is present only with an open request (absent, never disabled). */
+  /**
+   * Allow is present only when this row's sentence names what would be granted
+   * (a "see" row) and that is all the open request asks (absent, never
+   * disabled); else the row links to the request's page.
+   */
   readonly canAllow: boolean;
+  /** The permissions this row's sentence names: what its Allow sends. */
+  readonly shown: readonly string[];
 }
 
 const REFUSED_LEVELS: readonly Exclude<AreaLevel, "none">[] = [
@@ -556,14 +636,26 @@ export function refusedRowsView(
     for (const level of REFUSED_LEVELS) {
       const at = lines.filter((l) => l.level === level);
       if (at.length === 0) continue;
+      const nouns = things(at, locale);
+      const shown = at.map((l) => l.permission);
+      const asked = r.requestPermissions;
       out.push({
         key: `${r.id}:${level}`,
-        sentence: triedSentence(t, level, thingsText(t, things(at, locale))),
+        sentence: triedSentence(t, level, thingsText(t, nouns)),
         meta,
         level,
         requestId: r.requestId,
         href: r.requestId ? accessRequestHref(r.requestId) : null,
-        canAllow: r.requestId !== null,
+        shown,
+        // Only a "see" sentence names what is granted: "change" reads the same
+        // for create and update, and "approve" also stands for delete.
+        canAllow:
+          level === "see" &&
+          r.requestId !== null &&
+          !!asked &&
+          nouns.length <= TITLE_THINGS_SHOWN &&
+          asked.length === shown.length &&
+          asked.every((p) => shown.includes(p)),
       });
     }
   }

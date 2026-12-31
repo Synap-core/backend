@@ -196,6 +196,10 @@ import {
 import { refuseFlaggedCapabilityRecipient } from "./send-recipient-consent.js";
 import { isVerbRefusal } from "./verb-refusal.js";
 import {
+  liveSourceVerbColumn,
+  refuseLiveSourceVerb,
+} from "../event-sync/live-verbs.js";
+import {
   describeComputeStart,
   readComputeRun,
 } from "../compute/compute-contract.js";
@@ -613,6 +617,20 @@ export async function executeCapability(input: {
    */
   observability?: "full" | "mirror";
   /**
+   * The LIVE read of a source (`connectors.liveRecords`): the one caller that
+   * may run a verb a `mode: "live"` mapping names (`event-sync/live-verbs.ts`);
+   * every other caller is refused it.
+   * INTERNAL ONLY (see `SERVER_DERIVED_PARAMS`).
+   */
+  liveRead?: boolean;
+  /**
+   * The caller only reads (connection sync: `readVerbPage`, whose verb is named
+   * by a tool row's mapping, which is data): a verb that may change something
+   * is refused before the gate, whatever approval it holds.
+   * INTERNAL ONLY (see `SERVER_DERIVED_PARAMS`).
+   */
+  requireReadOnly?: boolean;
+  /**
    * Optional caller idempotency key (C1). Correlates a logical invocation across
    * retries on BOTH paths: it is stamped onto a `capability.run` proposal (approved
    * run + retry), AND it keys the DIRECT-run path's `capability_run_receipts` CAS
@@ -669,6 +687,17 @@ export async function executeCapability(input: {
    */
   automationRun?: AutomationRunContext | null;
   /**
+   * The run is a step of an automation stamped to ask first
+   * (`metadata.governance.forceProposeWrites`, `automationAsksFirst`; founder,
+   * 27 Dec 2026, session dacc0961): the gate proposes a WRITE verb even for its
+   * owner, and the proposal is FILED even though the caller suppresses
+   * proposals (`suppressProposal`): asking is the whole point of the stamp.
+   * Its own field, not inside `automationRun`, so it holds for a run with no
+   * session of its own. Set only by the automation executor from the
+   * automation row. Tighten-only. INTERNAL ONLY (see `SERVER_DERIVED_PARAMS`).
+   */
+  asksFirstWrites?: boolean;
+  /**
    * The FRAMED VIEW that asked for this run (frame contract 24: a command bar
    * drawn by a renderer cell), as the host stamped it: an IDENTITY, never a
    * trust claim. Its trust is resolved here, server-side (`resolveViewTrust`:
@@ -713,6 +742,8 @@ export async function executeCapability(input: {
       // and a send intent's recipient is read through its input map (below).
       intent: skills.intent,
       inputMap: skills.inputMap,
+      // Whether a live source is read through this verb (`live-verbs.ts`).
+      liveSource: liveSourceVerbColumn,
     })
     .from(skills)
     .where(
@@ -732,6 +763,18 @@ export async function executeCapability(input: {
 
   if (!skillRow) {
     return capabilityNotFound({ verbId, skillId, toolId: input.toolId });
+  }
+
+  // A verb a live source is read through runs for the live read only: refused
+  // here, before the gate can file a proposal that could never run.
+  const liveRefusal = refuseLiveSourceVerb(skillRow, input.liveRead);
+  if (liveRefusal) return liveRefusal;
+  if (input.requireReadOnly && !verbOnlyReads(skillRow)) {
+    return {
+      kind: "error",
+      message: `"${skillRow.name}" may change something at the service, and a source is only ever read: nothing was run. Name a verb that reads (a GET, or one declared read-only).`,
+      errorClass: "permission",
+    };
   }
 
   // A builtin's parameter aliases (`device` for `computer`) become the word it
@@ -896,6 +939,8 @@ export async function executeCapability(input: {
     // A trial run's session refuses every write (the gate's trial rung).
     sessionId: input.sessionId ?? null,
     readOnly: autoRuns,
+    // A run of an automation stamped to ask first proposes a write verb.
+    asksFirstWrites: input.asksFirstWrites === true,
     // An intent action proposes when it reaches outside the pod, whoever
     // asked (an app or an agent drafting for the person).
     intentRun: !!input.intentRequest,
@@ -987,6 +1032,10 @@ export async function executeCapability(input: {
   }
   // SELF-GATED builtin (channels wave, lane D): the review is the verb's OWN
   // proposal, filed by its inner gate, never a generic capability-run here.
+  // An asked-first automation run (`asksFirstWrites`, always suppressed) does
+  // not come here on purpose: it runs as the owner with no agent, and not
+  // every inner gate files for a person (the design door refuses), so it gets
+  // the generic proposal below, which runs nothing before the yes.
   if (
     decision.decision === "propose" &&
     !input.suppressProposal &&
@@ -1043,7 +1092,12 @@ export async function executeCapability(input: {
       );
       return { kind: "error", message, repair: paramCheck.repair };
     }
-    if (input.suppressProposal) {
+    // ASKS FIRST (founder, 27 Dec 2026, session dacc0961): an automation
+    // stamped to ask first files its proposal even though an unattended caller
+    // suppresses proposals; its owner said yes to being asked for each write.
+    // Every other unattended run keeps the refusal below (no proposal floods).
+    const asksFirst = input.asksFirstWrites === true;
+    if (input.suppressProposal && !asksFirst) {
       const enable = await resolveRefusalBlock({
         skillId: skillRow.id,
         skillName: skillRow.name,
@@ -1085,8 +1139,10 @@ export async function executeCapability(input: {
         targetId: skillRow.id,
         proposalType: CAPABILITY_RUN_PROPOSAL_TYPE,
         // Provenance COLUMN (not `data`) — `proposals.session_id`, soft FK +
-        // index. NULL when the caller had no session, by design.
-        sessionId: input.sessionId ?? null,
+        // index. NULL when the caller had no session, by design. An
+        // automation's asked-first write files in the run's session, like its
+        // output steps' proposals.
+        sessionId: input.sessionId ?? input.automationRun?.sessionId ?? null,
         data: {
           skillId: skillRow.id,
           verbId: verbId ?? null,
@@ -1240,6 +1296,7 @@ export async function executeCapability(input: {
       observability: input.observability ?? "full",
       automationRun: input.automationRun ?? null,
       readRecipe: readRecipe ? { fingerprint: readRecipe.fingerprint } : null,
+      ...(input.liveRead ? { liveRead: true } : {}),
     });
     return (
       notDoneAnswer(skillRow, once, input.agentUserId) ??
@@ -1259,6 +1316,7 @@ export async function executeCapability(input: {
     sessionId: input.sessionId ?? null,
     automationRun: input.automationRun ?? null,
     readRecipe: readRecipe ? { fingerprint: readRecipe.fingerprint } : null,
+    ...(input.liveRead ? { liveRead: true } : {}),
   });
   const metered = {
     metadata: skillRow.metadata,
@@ -1626,6 +1684,19 @@ export function capabilityVerbHasExternalEffect(
 }
 
 /**
+ * Does this verb only READ? A builtin says so by its list (its own writes are
+ * local, so "no external effect" is not enough for it); every other verb by
+ * its authored declaration or its wire method, as above.
+ */
+export function verbOnlyReads(
+  skill: Parameters<typeof capabilityVerbHasExternalEffect>[0]
+): boolean {
+  return skill.kind === "builtin"
+    ? READ_ONLY_BUILTIN_VERBS.has(skill.name)
+    : !capabilityVerbHasExternalEffect(skill);
+}
+
+/**
  * Run a DIRECT WRITE/external verb AT MOST ONCE. The direct-path analog of the
  * proposal path's `dispatchExternalOnce`, using a `capability_run_receipts` CAS
  * claim instead of the `proposals.external_dispatched_at` column:
@@ -1694,6 +1765,7 @@ async function runDirectWriteVerbOnce(opts: {
   automationRun?: AutomationRunContext | null;
   /** A read recipe run let through without approval (`readRecipeRunAtAsk`). */
   readRecipe?: { fingerprint: string } | null;
+  liveRead?: boolean;
 }): Promise<ExecuteCapabilityResult> {
   const key = resolveWriteIdempotencyKey(
     opts.idempotencyKey,
@@ -1818,6 +1890,7 @@ async function runDirectWriteVerbOnce(opts: {
     sessionId: opts.sessionId ?? null,
     automationRun: opts.automationRun ?? null,
     readRecipe: opts.readRecipe ?? null,
+    ...(opts.liveRead ? { liveRead: true } : {}),
   });
   const metered = {
     metadata: opts.skillRow.metadata,
@@ -2080,6 +2153,12 @@ export interface ResolvedSkillRow {
    */
   intent: string | null;
   inputMap: unknown;
+  /**
+   * Whether a live source is read through this verb (`liveSourceVerbColumn`):
+   * REQUIRED so every loader must select it; `runResolvedSkill` refuses the
+   * run unless it is the live read.
+   */
+  liveSource: boolean;
 }
 
 /**
@@ -2175,6 +2254,11 @@ export async function runResolvedSkill(
   if (compute.kind === "refused") {
     return { kind: "error", message: compute.message };
   }
+  // A LIVE source's verbs run for its live read only. Every run reaches this
+  // runner (a direct run, an approved proposal, `skills.run`), so the lock is
+  // here, not at one door.
+  const liveRefusal = refuseLiveSourceVerb(skill, ctx.liveRead);
+  if (liveRefusal) return liveRefusal;
   let lease: { id: string; expiresAt: Date } | null = null;
   if (compute.kind === "start") {
     const release = await resolveReleaseVerb(
@@ -2252,35 +2336,40 @@ export async function runResolvedSkill(
     // once, for both doors (run-media.ts). Before the write-back; a failure
     // is reported on the result (`heldMedia`, one failed item per media),
     // never an error of the run: `holdDeclaredRunMedia` never throws.
-    const heldMedia = await holdDeclaredRunMedia({
-      skillName: skill.name,
-      metadata: skill.metadata,
-      parameters,
-      result: outcome.result,
-      userId: ctx.userId,
-      workspaceId: ctx.workspaceId,
-      agentUserId: ctx.agentUserId ?? null,
-      sessionId: ctx.sessionId ?? null,
-    });
+    // A live read keeps nothing: no pod file, no id written back.
+    const heldMedia = ctx.liveRead
+      ? null
+      : await holdDeclaredRunMedia({
+          skillName: skill.name,
+          metadata: skill.metadata,
+          parameters,
+          result: outcome.result,
+          userId: ctx.userId,
+          workspaceId: ctx.workspaceId,
+          agentUserId: ctx.agentUserId ?? null,
+          sessionId: ctx.sessionId ?? null,
+        });
     if (heldMedia) extras.heldMedia = heldMedia;
     // Same one place, same reason: both doors (direct run, approved proposal)
     // record the outside id on the object the run named (verb-write-back.ts).
-    const writeBack = await applyVerbWriteBack({
-      metadata: skill.metadata,
-      parameters,
-      result: outcome.result,
-      userId: ctx.userId,
-    }).catch((err: unknown): VerbWriteBackReport => {
-      logger.error(
-        { err, skillId: skill.id },
-        "verb write-back failed after a delivered run"
-      );
-      return {
-        status: "failed",
-        entityId: null,
-        reason: err instanceof Error ? err.message : String(err),
-      };
-    });
+    const writeBack = ctx.liveRead
+      ? null
+      : await applyVerbWriteBack({
+          metadata: skill.metadata,
+          parameters,
+          result: outcome.result,
+          userId: ctx.userId,
+        }).catch((err: unknown): VerbWriteBackReport => {
+          logger.error(
+            { err, skillId: skill.id },
+            "verb write-back failed after a delivered run"
+          );
+          return {
+            status: "failed",
+            entityId: null,
+            reason: err instanceof Error ? err.message : String(err),
+          };
+        });
     if (writeBack) extras.writeBack = writeBack;
     // A destroy ends the lease of the machine it names, whoever ran it.
     if (compute.kind === "release" && compute.mode === "destroy") {
@@ -2352,6 +2441,8 @@ async function runResolvedSkillInner(
       governanceReason: string | null;
       intentRequest: Record<string, unknown> | null;
     } | null;
+    /** The live read of a source: the only run of a live source's verbs (`live-verbs.ts`). */
+    liveRead?: boolean;
   }
 ): Promise<
   | { kind: "run"; skillId: string; result: unknown }

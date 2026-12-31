@@ -4,7 +4,7 @@
  *
  * PURE: the page's three reads in, rows out — tested at the seam.
  *   • `profiles.list` — every active kind the viewer can see.
- *   • `entities.adminListProfiles` — pod-wide live-record counts BY SLUG.
+ *   • `entities.countByProfileAll` — pod-wide live-record counts BY SLUG.
  *     Twins (several rows on one slug) therefore share ONE count: the records
  *     carry a slug, not a row, so the count is said once per slug and every
  *     twin row says it is shared.
@@ -20,6 +20,10 @@ import type { StatusKind } from "../../components/status-pill";
 export const KINDS_TITLE = "Kinds";
 export const KINDS_DESCRIPTION =
   "The kinds of things your pod holds, how many of each, and what needs tidying.";
+
+/** Why a kind carries a pill; its words come from the catalog (`pill.<reason>`). */
+export type KindPillReason = "reserved" | "duplicate" | "noRecords";
+export type KindPill = { kind: StatusKind; reason: KindPillReason };
 
 export interface ProfileLike {
   id: string;
@@ -135,7 +139,7 @@ export interface KindRow {
   records: number | null;
   /** Other rows on the same slug — the count above is theirs too. */
   twinCount: number;
-  pill: { kind: StatusKind; label: string } | null;
+  pill: KindPill | null;
   profile: ProfileLike;
 }
 
@@ -147,10 +151,10 @@ export function kindPill(
   id: string,
   slug: string,
   f: SchemaFindings
-): { kind: StatusKind; label: string } | null {
-  if (f.reservedIds.has(id)) return { kind: "down", label: "Reserved" };
-  if (f.twins.has(slug)) return { kind: "stale", label: "Duplicate slug" };
-  if (f.zeroRecordIds.has(id)) return { kind: "stale", label: "No records" };
+): KindPill | null {
+  if (f.reservedIds.has(id)) return { kind: "down", reason: "reserved" };
+  if (f.twins.has(slug)) return { kind: "stale", reason: "duplicate" };
+  if (f.zeroRecordIds.has(id)) return { kind: "stale", reason: "noRecords" };
   return null;
 }
 
@@ -245,12 +249,17 @@ export function tidyItems(
     const row = byId.get(id);
     if (!row) continue;
     const ws = row.profile.workspaceId;
+    // Retire files its proposal in the kind's own space: a kind that belongs
+    // to no one space (shared, system, personal) has none to file it in.
+    const retirable = row.profile.scope === "workspace" && !!ws;
     items.push({
       key: `zero:${id}`,
       title: row.name,
-      sentence: `No record in the pod is a ${row.name}. Retiring hides the kind everywhere; nothing is deleted and it can be brought back.`,
+      sentence: retirable
+        ? `${row.name} has no records in the pod. Retiring hides the kind everywhere; nothing is deleted and it can be brought back.`
+        : `${row.name} has no records in the pod. It belongs to no single space, so it can’t be retired from this page.`,
       action:
-        row.profile.scope === "workspace" && ws
+        retirable && ws
           ? { kind: "retire", profileId: id, workspaceId: ws }
           : { kind: "none" },
       focusId: id,

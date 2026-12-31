@@ -39,10 +39,6 @@ vi.mock("../cells/define-cell.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../cells/define-cell.js")>()),
   defineCell: async () => defined.next,
 }));
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@synap/events")>()),
-  emitSideEffects: () => undefined,
-}));
 
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { proposalExecRegistry } from "../../routers/proposals/execution-registry.js";

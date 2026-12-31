@@ -16,6 +16,7 @@
  * closes through the ONE close door.
  */
 import { createLogger } from "@synap-core/core";
+import { isImportSession } from "@synap-core/types/imports";
 import {
   readSessionRunManifest,
   type RunReplacedBy,
@@ -59,8 +60,24 @@ export async function markRunReplaced(input: {
   }
 }
 
+/**
+ * True iff the session was opened for the import or capture itself: a curate
+ * import, or a room `ensureIntakeSession` minted (`intake.door`). An
+ * `import.graph` is also filed in the session its author already works in (an
+ * agent's capture in a run); that session has none of these and is not the
+ * import's to close. `intake` alone proves nothing: a clarification is
+ * remembered under it on any session.
+ */
+export function isImportOwnRun(metadata: unknown): boolean {
+  if (isImportSession(metadata)) return true;
+  const intake = (metadata as { intake?: { door?: unknown } } | null)?.intake;
+  return typeof intake?.door === "string";
+}
+
 /** What the settle step needs from the pod (injectable for tests). */
 export interface SettleRunDeps {
+  /** Was this session opened by an import or a capture, for its own run? */
+  isOwnRun: (sessionId: string) => Promise<boolean>;
   /** The proposal's run session, null when it has none. */
   proposalSession: (proposalId: string) => Promise<string | null>;
   /** How many undecided proposals the session still holds. */
@@ -76,6 +93,7 @@ export interface SettleRunDeps {
 /**
  * After an `import.graph` proposal ENDED without being applied (withdrawn,
  * superseded): its run closes when nothing else in it waits for a decision.
+ * Only a run opened for the import itself: any other session goes on.
  * A superseded one names the run that replaced it, and records it. Never
  * throws: the proposal's end already stands.
  */
@@ -91,6 +109,7 @@ export async function settleImportRunOfEndedProposal(
   const runId = input.sessionId;
   if (!runId) return;
   try {
+    if (!(await deps.isOwnRun(runId))) return;
     if ((await deps.undecidedInSession(runId)) > 0) return;
     const next = input.supersededBy
       ? await deps.proposalSession(input.supersededBy)
@@ -123,6 +142,15 @@ export async function settleImportRunOfEndedProposal(
 }
 
 const defaultDeps: SettleRunDeps = {
+  async isOwnRun(sessionId) {
+    const { db, focusSessions, eq } = await import("@synap/database");
+    const [row] = await db
+      .select({ metadata: focusSessions.metadata })
+      .from(focusSessions)
+      .where(eq(focusSessions.id, sessionId))
+      .limit(1);
+    return isImportOwnRun(row?.metadata);
+  },
   async proposalSession(proposalId) {
     const { db, proposals, eq } = await import("@synap/database");
     const [row] = await db

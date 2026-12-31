@@ -96,7 +96,6 @@ vi.mock("@synap/events", async (importOriginal) => ({
   // Not about events: the fact an entity door owes in its write's
   // transaction is stubbed (durable events E-gamma).
   ...(await import("../../../__tests__/owed-facts.js")).stubOwedFacts(),
-  emitSideEffects: async () => {},
   getBoss: () => ({ send: async () => null }),
 }));
 vi.mock("@synap-core/core", async (importOriginal) => {
@@ -355,6 +354,27 @@ describe("a file held through the approval gate gets its links after approval", 
     ]);
     expect(await channelRows(file!.id)).toEqual([
       { channel_id: CHANNEL, user_id: OWNER },
+    ]);
+  });
+
+  it("approved: a file of a private conversation is linked to it, in no space", async () => {
+    const chat = randomUUID();
+    await q(
+      `insert into channels (id, user_id, workspace_id, channel_type, status, title, external_source, external_id)
+       values ($1, $2, $3, 'external', 'active', 'Dana', 'telegram', $4)`,
+      [chat, OWNER, WS, `chat-${chat}`]
+    );
+    const { item, record } = await proposeHeldFile(chat, 82);
+    await approve(item.proposalId!, record);
+    const [file] = (
+      await q<{ id: string; space: string | null }>(
+        `select id, coalesce(workspace_id, home_workspace_id) as space from entities where type = 'file' and document_id = $1`,
+        [item.documentId]
+      )
+    ).rows;
+    expect(file!.space).toBeNull();
+    expect(await channelRows(file!.id)).toEqual([
+      { channel_id: chat, user_id: OWNER },
     ]);
   });
 

@@ -1,17 +1,20 @@
 /**
- * R1 — a role ATTACH reaches the automation matcher (`entity_facet.attach`,
- * the event a role's `created` activator compiles to) from EVERY path, once:
- * the facet door (`FacetRepository.attach`) announces each NEW row through the
- * boot-wired emitter (`registerFacetAttachEmitter`). Driven on PGlite through
- * the real doors, reading what reaches `emitSideEffects` (the fan-out).
+ * R1: a role ATTACH owes its fact (`entity_facet.attach`, the event a role's
+ * `created` activator compiles to) and its entity's refresh from EVERY path,
+ * once, in the insert's own transaction: the facet door
+ * (`FacetRepository.attach`) owes them for each NEW row through the door wired
+ * at boot (`registerRoleAttachFacts`). Driven on PGlite through the real doors,
+ * reading the `event_outbox` rows; only their delivery is stubbed.
  *
- * Paths: the router create AS a role (its adapter attaches in a transaction
- * and announces after commit), capture/sync's `EntityUpsertService`, and a
- * direct door call (merge, the team bridge, the materializer all call it so).
- * Discriminating rows: the router path announces EXACTLY once (a router emit
- * beside the door's would double it); an idempotent re-attach announces
- * nothing; a sync upsert's attach carries `origin: "sync"` (or a first sync
- * of 200 contacts would start 200 processes).
+ * Paths: the router create AS a role (its adapter attaches in the create's
+ * transaction), the router's `attachFacet`, capture/sync's
+ * `EntityUpsertService`, the merge, the team bridge and a direct door call (the
+ * materializer's). Discriminating rows: each path owes EXACTLY one (a caller
+ * that owed beside the door would double it); an idempotent re-attach owes
+ * nothing; a sync upsert's attach carries `origin: "sync"` (or a first sync of
+ * 200 contacts would start 200 processes); a refused fact leaves no role.
+ *
+ * Revert that turns them red: in `insertOwingAttach`, drop the `owe` call.
  */
 
 import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
@@ -38,7 +41,7 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
+  dispatchOwed: vi.fn(async () => 0),
   getBoss: () => ({ send: async () => null }),
 }));
 vi.mock("../../utils/permission-check.js", async (importOriginal) => ({
@@ -51,7 +54,7 @@ vi.mock("../proposals/review-authority.js", async (importOriginal) => ({
 }));
 vi.mock("../../lib/event-helpers.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  logEvent: vi.fn(async () => undefined),
+  logRequested: vi.fn(async () => undefined),
 }));
 vi.mock("../../utils/domain-event-bridge.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -60,10 +63,6 @@ vi.mock("../../utils/domain-event-bridge.js", async (importOriginal) => ({
 vi.mock("../../utils/audit-log.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   auditLog: vi.fn(async () => undefined),
-}));
-vi.mock("../../utils/domain-mutation.js", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  recordDomainMutation: vi.fn(async () => null),
 }));
 vi.mock("../../utils/split-brain-service.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -88,7 +87,8 @@ import { SQL } from "drizzle-orm";
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { type db as DatabaseHandle } from "@synap/database";
-import { emitSideEffects } from "@synap/events";
+import { dispatchOwed } from "@synap/events";
+import { auditLog } from "../../utils/audit-log.js";
 
 const USER = "user-1";
 type Database = typeof DatabaseHandle;
@@ -139,24 +139,37 @@ async function freshDb() {
   );
   const database = drizzle(client, { schema }) as unknown as Database;
   holder.db = database;
+  current = client;
   return { client, database };
 }
 
-type Emit = {
+interface Owed {
   subjectType: string;
   action: string;
   data: Record<string, unknown>;
   origin?: string;
+  podWideSubject?: true;
+  workspaceId: string | null;
+}
+/** The database of the running suite. */
+let current: PGlite;
+/** Everything owed since the last `forget`, in owe order. */
+const owed = async (): Promise<Owed[]> =>
+  (
+    await current.query<{ payload: Owed; workspace_id: string | null }>(
+      `select payload, workspace_id from event_outbox order by seq`
+    )
+  ).rows.map((row) => ({ ...row.payload, workspaceId: row.workspace_id }));
+const attaches = async () =>
+  (await owed()).filter(
+    (f) => f.subjectType === "entity_facet" && f.action === "attach"
+  );
+const forget = async () => {
+  await current.exec(`delete from event_outbox`);
+  vi.mocked(dispatchOwed).mockClear();
 };
-const attaches = (): Emit[] =>
-  vi
-    .mocked(emitSideEffects)
-    .mock.calls.map((c) => c[0] as Emit)
-    .filter((p) => p.subjectType === "entity_facet" && p.action === "attach");
-/** The fan-out is fire-and-forget behind an origin lookup. */
-const settle = () => new Promise((r) => setTimeout(r, 30));
 
-describe("a role attach is announced once, from every path (R1)", () => {
+describe("a role attach owes its fact once, from every path (R1)", () => {
   let client: PGlite;
   let database: Database;
   let personProfileId: string;
@@ -184,14 +197,14 @@ describe("a role attach is announced once, from every path (R1)", () => {
            coalesce(workspace_id, '00000000-0000-0000-0000-000000000000'::uuid))
          where deleted_at is null`
     );
-    const { registerFacetAttachEmitter } = await import("./helpers.js");
-    registerFacetAttachEmitter();
+    const { registerRoleAttachFacts } = await import("./helpers.js");
+    registerRoleAttachFacts();
     // Every schema table on PGlite: ~3s alone, ~30s on a loaded machine.
   }, 120_000);
 
-  beforeEach(() => vi.mocked(emitSideEffects).mockClear());
+  beforeEach(forget);
 
-  it("router: entities.create AS a lead announces the attach EXACTLY once", async () => {
+  it("router: entities.create AS a lead owes the attach EXACTLY once", async () => {
     const { entitiesRouter } = await import("../entities.js");
     const caller = entitiesRouter.createCaller({
       db: database,
@@ -204,15 +217,44 @@ describe("a role attach is announced once, from every path (R1)", () => {
       title: "Ada Lovelace",
     } as never)) as { status: string; id: string };
     expect(res.status).toBe("created");
-    await settle();
-    expect(attaches()).toHaveLength(1);
-    expect(attaches()[0]!.data).toMatchObject({
+    expect(await attaches()).toHaveLength(1);
+    expect((await attaches())[0]!.data).toMatchObject({
       entityId: res.id,
       profileSlug: "lead",
     });
   }, 60_000);
 
-  it("capture/sync upsert of a lead announces it; a SYNC upsert says so", async () => {
+  it("router: attachFacet owes it once, under the id its log row takes", async () => {
+    const { entitiesRouter } = await import("../entities.js");
+    const personId = randomUUID();
+    await client.query(
+      `insert into entities (id, user_id, type, title, profile_id, properties)
+       values ($1, $2, 'person', 'Annie Easley', $3, '{}'::jsonb)`,
+      [personId, USER, personProfileId]
+    );
+    vi.mocked(auditLog).mockClear();
+    const res = (await entitiesRouter
+      .createCaller({
+        db: database,
+        authenticated: true,
+        userId: USER,
+        workspaceId: null,
+      } as never)
+      .attachFacet({ entityId: personId, profileSlug: "lead" } as never)) as {
+      status: string;
+    };
+    expect(res.status).toBe("attached");
+    const { rows } = await client.query<{ id: string }>(
+      `select id from event_outbox where type = 'entity_facet.attach.completed'`
+    );
+    expect(rows).toHaveLength(1);
+    expect(auditLog).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "attach", id: rows[0]!.id })
+    );
+    expect(dispatchOwed).toHaveBeenCalledTimes(1);
+  }, 60_000);
+
+  it("capture/sync upsert of a lead owes it; a SYNC upsert says so", async () => {
     const { EntityUpsertService } = await import("@synap/database");
     const svc = new EntityUpsertService(
       database as never,
@@ -229,15 +271,14 @@ describe("a role attach is announced once, from every path (R1)", () => {
       userId: USER,
       provenance: { createdByKind: "system", createdByUserId: USER },
     } as never);
-    await settle();
-    expect(attaches()).toHaveLength(1);
-    expect(attaches()[0]!.data).toMatchObject({
+    expect(await attaches()).toHaveLength(1);
+    expect((await attaches())[0]!.data).toMatchObject({
       entityId: res.entity.id,
       profileSlug: "lead",
     });
-    expect(attaches()[0]!.origin).toBeUndefined();
+    expect((await attaches())[0]!.origin).toBeUndefined();
 
-    vi.mocked(emitSideEffects).mockClear();
+    await forget();
     await svc.upsert({
       profileSlug: "lead",
       title: "Katherine Johnson",
@@ -250,12 +291,11 @@ describe("a role attach is announced once, from every path (R1)", () => {
       provenance: { createdByKind: "system", createdByUserId: USER },
       origin: "sync",
     } as never);
-    await settle();
-    expect(attaches()).toHaveLength(1);
-    expect(attaches()[0]!.origin).toBe("sync");
+    expect(await attaches()).toHaveLength(1);
+    expect((await attaches())[0]!.origin).toBe("sync");
   }, 60_000);
 
-  it("a direct door attach (merge / team bridge / materializer) announces it; a re-attach does not", async () => {
+  it("a direct door attach (the materializer's) owes it, then delivers it; a re-attach does not", async () => {
     const { FacetRepository } = await import("@synap/database");
     const personId = randomUUID();
     await client.query(
@@ -271,18 +311,17 @@ describe("a role attach is announced once, from every path (R1)", () => {
       { entityId: personId, profileSlug: "lead", userId: USER },
       USER
     );
-    await settle();
-    expect(attaches()).toHaveLength(1);
-    expect(attaches()[0]!.data).toMatchObject({
+    expect(await attaches()).toHaveLength(1);
+    expect((await attaches())[0]!.data).toMatchObject({
       entityId: personId,
       profileSlug: "lead",
     });
+    expect(dispatchOwed).toHaveBeenCalledTimes(1);
     await repo.attach(
       { entityId: personId, profileSlug: "lead", userId: USER },
       USER
     );
-    await settle();
-    expect(attaches()).toHaveLength(1);
+    expect(await attaches()).toHaveLength(1);
   }, 60_000);
 
   // « Lead → client » W1: a SHARED role (pod-wide facet) attached from a
@@ -290,55 +329,88 @@ describe("a role attach is announced once, from every path (R1)", () => {
   // and says the subject is pod-wide, so the matcher also reaches the other
   // spaces' rules — the Operations « Onboard a client » activator on a client
   // attached from the CRM. A space-bound facet says nothing: its space only.
-  it("a pod-wide role attached from a space is announced as a pod-wide subject; a space-bound one is not", async () => {
-    const { notifyFacetAttached } = await import("@synap/database");
+  it("a pod-wide role attached from a space is owed as a pod-wide subject; a space-bound one is not", async () => {
+    const { insertOwingAttach } = await import("@synap/database");
     const CRM = randomUUID();
-    const facet = (workspaceId: string | null) =>
-      ({
-        id: randomUUID(),
-        entityId: randomUUID(),
-        workspaceId,
-        status: null,
-      }) as never;
-    type Sent = Emit & { workspaceId?: string | null };
-    const all = () =>
-      vi.mocked(emitSideEffects).mock.calls.map((c) => c[0] as Sent);
+    const attach = (workspaceId: string | null, profileSlug: string) =>
+      insertOwingAttach(database, async () => ({
+        facet: {
+          id: randomUUID(),
+          entityId: randomUUID(),
+          workspaceId,
+          status: null,
+        } as never,
+        profileSlug,
+        userId: USER,
+        context: { fallbackWorkspaceId: CRM },
+      }));
 
-    await notifyFacetAttached({
-      facet: facet(null),
-      profileSlug: "client",
-      userId: USER,
-      context: { fallbackWorkspaceId: CRM },
-    });
-    await settle();
-    expect(attaches()).toHaveLength(1);
-    expect(attaches()[0]).toMatchObject({
+    await attach(null, "client");
+    expect(await attaches()).toHaveLength(1);
+    expect((await attaches())[0]).toMatchObject({
       workspaceId: CRM,
       podWideSubject: true,
     });
     // The parent refresh is the entity's own update: not flagged.
-    const refresh = all().find((p) => p.subjectType === "entity")!;
+    const refresh = (await owed()).find((f) => f.subjectType === "entity")!;
     expect(refresh).toMatchObject({ workspaceId: CRM });
     expect(refresh).not.toHaveProperty("podWideSubject");
 
-    vi.mocked(emitSideEffects).mockClear();
-    await notifyFacetAttached({
-      facet: facet(CRM),
-      profileSlug: "deal-owner",
-      userId: USER,
-      context: { fallbackWorkspaceId: CRM },
-    });
-    await settle();
-    expect(attaches()).toHaveLength(1);
-    expect(attaches()[0]).toMatchObject({ workspaceId: CRM });
-    expect(attaches()[0]).not.toHaveProperty("podWideSubject");
+    await forget();
+    await attach(CRM, "deal-owner");
+    expect(await attaches()).toHaveLength(1);
+    expect((await attaches())[0]).toMatchObject({ workspaceId: CRM });
+    expect((await attaches())[0]).not.toHaveProperty("podWideSubject");
   }, 60_000);
 
-  // A role MOVED by a merge is not a new role. The announcement still goes
-  // out (listeners see the role arrive), marked `origin: "merge"`; the
+  it("a refused fact leaves no role; a caller's transaction survives a re-attach", async () => {
+    const { FacetRepository, registerFacetFactDoor } =
+      await import("@synap/database");
+    const personId = randomUUID();
+    await client.query(
+      `insert into entities (id, user_id, type, title, profile_id, properties)
+       values ($1, $2, 'person', 'Dorothy Vaughan', $3, '{}'::jsonb)`,
+      [personId, USER, personProfileId]
+    );
+    const silent = { append: async () => undefined } as never;
+    const lead = { entityId: personId, profileSlug: "lead", userId: USER };
+    const roles = async () =>
+      (
+        await client.query(
+          `select id from entity_facets where entity_id = $1`,
+          [personId]
+        )
+      ).rows.length;
+    registerFacetFactDoor({
+      owe: async () => {
+        throw new Error("no outbox");
+      },
+      dispatch: async () => undefined,
+    });
+    await expect(
+      new FacetRepository(database as never, silent).attach(lead, USER)
+    ).rejects.toThrow("no outbox");
+    expect(await roles()).toBe(0);
+
+    const { registerRoleAttachFacts } = await import("./helpers.js");
+    registerRoleAttachFacts();
+    await database.transaction(async (tx) => {
+      const repo = new FacetRepository(tx as never, silent);
+      const first = await repo.attach(lead, USER);
+      const again = await repo.attach(lead, USER);
+      expect(again.id).toBe(first.id);
+    });
+    expect(await roles()).toBe(1);
+    expect(await attaches()).toHaveLength(1);
+    // Inside a caller's open transaction the outbox listener delivers it.
+    expect(dispatchOwed).not.toHaveBeenCalled();
+  }, 60_000);
+
+  // A role MOVED by a merge is not a new role. Its fact is still owed
+  // (listeners see the role arrive), marked `origin: "merge"`; the
   // activator a role's `created` compiles to does not fire on it — so merging
   // two duplicate people, one of them a lead, files no "Qualify a lead".
-  it("merge: a lead moved onto the survivor is announced as merge, and the activator does not fire", async () => {
+  it("merge: a lead moved onto the survivor is owed as merge, and the activator does not fire", async () => {
     const { mergeEntities } = await import("@synap/database");
     const { automationTriggerMatches } =
       await import("@synap/jobs/workers/automation-trigger-matcher.js");
@@ -365,8 +437,7 @@ describe("a role attach is announced once, from every path (R1)", () => {
       { entityId: loserId, profileSlug: "lead", userId: USER },
       USER
     );
-    await settle();
-    vi.mocked(emitSideEffects).mockClear();
+    await forget();
 
     await mergeEntities(
       database as never,
@@ -376,9 +447,8 @@ describe("a role attach is announced once, from every path (R1)", () => {
         userId: USER,
       } as never
     );
-    await settle();
 
-    const moved = attaches();
+    const moved = await attaches();
     expect(moved).toHaveLength(1);
     expect(moved[0]!.data).toMatchObject({
       entityId: winnerId,
@@ -414,23 +484,16 @@ describe("a role attach is announced once, from every path (R1)", () => {
 });
 
 /**
- * BOOT WEDGE (fresh desktop pod, 2026-10-16). The startup backfill
- * (`backfillAllWorkspacesTeamPersonBridge` → `backfillTeamPersonBridge`)
- * attaches `team-member` INSIDE `ensureTeamPersonForMember`'s transaction, so
- * the door's announcement runs inside it too. The emitter used to `await` a
- * slug lookup on the GLOBAL `db` — another connection — and a single-session
- * database never serves another connection while a transaction is open: the
- * desktop pod's pglite-socket serves only the transaction's owner, and
- * in-process PGlite (here) queues every non-transaction query behind the
- * transaction mutex. The attach waited on the read, the read waited on the
- * attach's transaction: boot hung forever. The slug now rides the event.
+ * BOOT WEDGE (fresh desktop pod, 2026-10-16). The startup backfill attaches
+ * `team-member` INSIDE `ensureTeamPersonForMember`'s transaction. A
+ * single-session database (the desktop pod's pglite-socket, in-process PGlite
+ * here) never serves another connection while a transaction is open, so
+ * anything the attach awaited on the GLOBAL `db` hung boot forever. So the owe
+ * writes in the attach's transaction, reads nothing, and nothing is delivered
+ * inside it (`dispatchOwed` claims on the global `db`).
  *
- * Driven through the REAL boot door on a REAL single-session engine, with the
- * REAL boot-wired emitter and the global `db` pointed at the SAME engine.
  * Cannot see: the socket shim itself, a postgres.js pool, or the
- * CONNECT_TIMEOUT cascade new connections hit once the shim is wedged — it
- * proves no awaited read leaves the transaction on this path, which is the
- * cause; the shim's affinity is the amplifier.
+ * CONNECT_TIMEOUT cascade new connections hit once the shim is wedged.
  */
 describe("the boot team-person backfill completes on a single-session engine", () => {
   let client: PGlite;
@@ -458,13 +521,13 @@ describe("the boot team-person backfill completes on a single-session engine", (
               ($2, 'team-member', 'Team member', 'role', 'workspace', $3, 'system', '{person}')`,
       [randomUUID(), randomUUID(), OWNER]
     );
-    const { registerFacetAttachEmitter } = await import("./helpers.js");
-    registerFacetAttachEmitter();
+    const { registerRoleAttachFacts } = await import("./helpers.js");
+    registerRoleAttachFacts();
   }, 120_000);
 
-  beforeEach(() => vi.mocked(emitSideEffects).mockClear());
+  beforeEach(forget);
 
-  it("attaches team-member inside the bridge transaction and announces it, without wedging", async () => {
+  it("attaches team-member inside the bridge transaction and owes it, without wedging", async () => {
     const { backfillTeamPersonBridge } = await import("@synap/database");
     const WEDGED = Symbol("wedged");
     // A deadlock never resolves; any bound discriminates. Generous for a
@@ -478,8 +541,10 @@ describe("the boot team-person backfill completes on a single-session engine", (
     ]);
     expect(outcome).not.toBe(WEDGED);
     expect(outcome).toMatchObject({ created: 1, errors: 0 });
-    await settle();
-    expect(attaches()).toHaveLength(1);
-    expect(attaches()[0]!.data).toMatchObject({ profileSlug: "team-member" });
+    expect(await attaches()).toHaveLength(1);
+    expect((await attaches())[0]!.data).toMatchObject({
+      profileSlug: "team-member",
+    });
+    expect(dispatchOwed).not.toHaveBeenCalled();
   }, 60_000);
 });

@@ -18,7 +18,7 @@
  *   - the entity is never changed.
  *
  * Stubbed, only at infrastructure seams: `checkPermissionOrPropose` (an agent
- * proposes, a person is granted — the call is asserted), `emitSideEffects`,
+ * proposes, a person is granted — the call is asserted), the fan-out,
  * the EventRepository append.
  */
 
@@ -26,6 +26,7 @@ import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
 
 vi.setConfig({ testTimeout: 120_000 });
 
@@ -43,6 +44,7 @@ const h = vi.hoisted(() => ({
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
   },
   permCalls: [] as Array<Record<string, unknown>>,
+  delivered: [] as string[],
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -83,9 +85,17 @@ vi.mock("../../../utils/permission-check.js", () => ({
 }));
 
 vi.mock("@synap/events", () => ({
-  // The goal's facts are OWED and delivered (durable-events E2, FULL).
-  oweAndDispatch: async () => null,
-  emitSideEffects: async () => {},
+  // The goal's facts: what is delivered, in the order it is.
+  oweEvent: async (
+    _tx: unknown,
+    f: { subjectType: string; action: string }
+  ) => ({
+    id: `${f.subjectType}.${f.action}`,
+  }),
+  dispatchOwed: async (owed: { id: string }) => {
+    h.delivered.push(owed.id);
+    return 1;
+  },
 }));
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
@@ -101,29 +111,6 @@ const AGENT = "agent-1";
 const WS = randomUUID();
 const PROJECT = randomUUID();
 const OTHER_PROJECT = randomUUID();
-
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    const pk = c.primary
-      ? ` primary key${type === "uuid" ? " default gen_random_uuid()" : ""}`
-      : "";
-    const def =
-      c.name === "created_at" || c.name === "updated_at"
-        ? " default now()"
-        : c.name === "metadata" ||
-            c.name === "settings" ||
-            c.name === "properties"
-          ? " default '{}'::jsonb"
-          : "";
-    return `"${c.name}" ${type}${pk}${def}`;
-  });
-  return `create table if not exists "${cfg.name}" (${cols.join(", ")});`;
-}
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -209,7 +196,9 @@ beforeAll(async () => {
     const name = getTableConfig(t).name;
     // The REAL shapes for these two come from their migrations below.
     if (name === "project_tracks" || name === "track_participants") continue;
-    await h.client!.exec(ddlFor(t));
+    await h.client!.exec(
+      pgliteTableDdl(t).replace("create table", "create table if not exists")
+    );
   }
   await h.client!.exec(`
     create table project_tracks (
@@ -281,6 +270,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   h.permCalls.length = 0;
+  h.delivered.length = 0;
 });
 
 describe("convertEntityToGoal — an OKR", () => {
@@ -428,6 +418,8 @@ describe("convertEntityToGoal — an OKR", () => {
       verdict: "met",
       verdictBy: USER,
     });
+    // Its close is never heard of before the goal itself.
+    expect(h.delivered).toEqual(["track.create", "track.update"]);
     expect(res.track.endState).toContain(
       "Key results:\n- Qualified leads: target 40 per month\n- Open rate: target 45%\n- Paying subscribers: target 200"
     );

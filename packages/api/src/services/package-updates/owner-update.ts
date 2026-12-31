@@ -57,6 +57,7 @@ import {
   answerFor,
   readHalves,
   recordHalf,
+  tellAnew,
   UPDATE_LOCK,
   type AdminAnswer,
   type AdminHalf,
@@ -79,7 +80,12 @@ import { BASE_DEFAULTS_SLUG } from "../template-apply/base-defaults.js";
 import { recordRefusedVersion } from "../template-apply-finisher.js";
 import { templateApplyWarningFor } from "../template-health.js";
 import { presentOwners } from "./space-writers.js";
-import { listSpacePackages, type InstalledPackage } from "./standing.js";
+import {
+  asChoiceFor,
+  isAcceptable,
+  listSpacePackages,
+  type InstalledPackage,
+} from "./standing.js";
 
 const logger = createLogger({ module: "owner-update" });
 
@@ -87,11 +93,18 @@ interface OwnerCall {
   workspaceId: string;
   slug: string;
 }
+/**
+ * `true`: not an update that waits, but the catalog's version chosen over
+ * another one the space has (`catalog-choice.ts`). The same owner, page and
+ * writes; what differs is that nothing offered it.
+ */
+type Choice = boolean;
 
 /** The caller, proven to be this space's owner, and the update they name. */
 async function ownedUpdate(
   ctx: Pick<Context, "userId"> & { agentUserId?: string | null },
-  { workspaceId, slug }: OwnerCall
+  { workspaceId, slug }: OwnerCall,
+  choice: Choice = false
 ): Promise<{ userId: string; pkg: InstalledPackage }> {
   const userId = ctx.userId as string;
   const [live] = await db
@@ -106,17 +119,22 @@ async function ownedUpdate(
       message:
         "Only the owner of this space can review and accept its updates here.",
     });
-  const pkg = (await listSpacePackages()).find(
+  const pkg = (await listSpacePackages())
     // Synap's own defaults are the pod's, on every space.
-    (p) =>
-      p.slug !== BASE_DEFAULTS_SLUG &&
-      p.slug === slug &&
-      p.workspaceIds.includes(workspaceId)
-  );
+    .filter((p) => p.slug !== BASE_DEFAULTS_SLUG && p.slug === slug)
+    .flatMap((p) =>
+      choice
+        ? (asChoiceFor(p, workspaceId) ?? [])
+        : p.workspaceIds.includes(workspaceId)
+          ? [p]
+          : []
+    )[0];
   if (!pkg)
     throw new TRPCError({
       code: "NOT_FOUND",
-      message: `No update waits for "${slug}" in this space.`,
+      message: choice
+        ? `There is no choice to make about "${slug}" on this space.`
+        : `No update waits for "${slug}" in this space.`,
     });
   return { userId, pkg };
 }
@@ -212,9 +230,10 @@ async function whyUnfinished(workspaceId: string): Promise<string | null> {
 
 export async function getOwnSpaceUpdatePlan(
   ctx: Pick<Context, "userId"> & { agentUserId?: string | null },
-  input: OwnerCall
+  input: OwnerCall,
+  choice: Choice = false
 ): Promise<PackageUpdatePlan> {
-  const { userId, pkg } = await ownedUpdate(ctx, input);
+  const { userId, pkg } = await ownedUpdate(ctx, input, choice);
   const { plan, half } = await ownerPlan(userId, pkg, input.workspaceId);
   const said = await readHalves(
     input.workspaceId,
@@ -222,9 +241,12 @@ export async function getOwnSpaceUpdatePlan(
     pkg.latestVersion ?? ""
   );
   const admin = said.admin && answerFor(said.admin, half);
-  // Both answered and still here: why, for the one whose space it is.
+  // Both answered and still here: why, for the one whose space it is. One that
+  // only waits for their setup says that instead (`waitsForSetup`).
   const unfinished =
-    admin && !said.owner ? await whyUnfinished(input.workspaceId) : null;
+    admin && !said.owner && !plan.waitsForSetup
+      ? await whyUnfinished(input.workspaceId)
+      : null;
   return {
     ...plan,
     ...(unfinished ? { unfinished } : {}),
@@ -243,8 +265,8 @@ const landedOn = async (slug: string, workspaceId: string): Promise<boolean> =>
   (await listSpacePackages()).every(
     (p) =>
       p.slug !== slug ||
-      !p.workspaceIds.includes(workspaceId) ||
-      p.hasUpdate !== true
+      (!p.differsIn?.includes(workspaceId) &&
+        (!p.workspaceIds.includes(workspaceId) || !isAcceptable(p)))
   );
 
 /**
@@ -260,6 +282,8 @@ async function writeAsOwner(input: {
   /** `said: "no"` with nothing shown: nothing was left for an admin. */
   answer?: Pick<AdminAnswer, "said" | "choices" | "ticked">;
   itemChoicesMade: boolean;
+  /** The version the owner chose over the one the space has. */
+  chosenVersion?: string;
 }) {
   const { ownerId, pkg, workspaceId, held, answer } = input;
   const admin = answer?.said;
@@ -333,6 +357,7 @@ async function writeAsOwner(input: {
       workspaceId,
       itemChoicesMade: input.itemChoicesMade,
       withinSpace: { workspaceId, held, ...(admin ? { admin } : {}) },
+      chosenVersion: input.chosenVersion,
     }
   );
   return { reply, notes };
@@ -364,11 +389,12 @@ const DONE = {
 
 export async function applyOwnSpaceUpdate(
   ctx: Pick<Context, "userId"> & { agentUserId?: string | null },
-  input: ApplySpacePackageUpdateInput
+  input: ApplySpacePackageUpdateInput,
+  choice: Choice = false
 ): Promise<PackageUpdateApplyResult> {
-  await ownedUpdate(ctx, input);
+  await ownedUpdate(ctx, input, choice);
   const result = await withAdvisoryLock(UPDATE_LOCK, input.slug, () =>
-    applyOwnUnderLock(ctx, input)
+    applyOwnUnderLock(ctx, input, choice)
   );
   const { syncSpaceUpdateNotices } = await import("./space-update-notices.js");
   await syncSpaceUpdateNotices();
@@ -377,11 +403,16 @@ export async function applyOwnSpaceUpdate(
 
 async function applyOwnUnderLock(
   ctx: Pick<Context, "userId"> & { agentUserId?: string | null },
-  input: ApplySpacePackageUpdateInput
+  input: ApplySpacePackageUpdateInput,
+  choice: Choice
 ): Promise<PackageUpdateApplyResult> {
   const { workspaceId, expectedVersion } = input;
-  const { userId, pkg } = await ownedUpdate(ctx, input);
-  if (pkg.hasUpdate === false && pkg.latestVersion === expectedVersion)
+  const { userId, pkg } = await ownedUpdate(ctx, input, choice);
+  if (
+    !isAcceptable(pkg) &&
+    pkg.hasUpdate === false &&
+    pkg.latestVersion === expectedVersion
+  )
     return DONE;
   assertUpdateStillWaits(pkg, expectedVersion);
   const at = { workspaceId, slug: pkg.slug, version: expectedVersion };
@@ -444,6 +475,7 @@ async function applyOwnUnderLock(
     held,
     ...(admin ? { answer: said.admin } : {}),
     itemChoicesMade: answeredAll,
+    ...(choice ? { chosenVersion: expectedVersion } : {}),
   });
   if (ids.length > 0)
     await archiveItemChoices({
@@ -460,10 +492,19 @@ async function applyOwnUnderLock(
   if (
     answeredAll &&
     ((waits && !ownPartFailed) || (await landedOn(pkg.slug, workspaceId)))
-  )
-    await recordHalf(at, {
-      owner: { said: "yes", by: userId, at: new Date().toISOString() },
-    });
+  ) {
+    await recordHalf(
+      at,
+      { owner: { said: "yes", by: userId, at: new Date().toISOString() } },
+      // All of their part is written: what is left is an ordinary update,
+      // which a pod admin is asked about.
+      { settles: choice }
+    );
+    // It waited for their key, and was nobody else's. Now an admin's part of it
+    // is asked, also of one who was told of this version before, or said
+    // "Not now" to it: this part does wait for an answer.
+    if (pkg.hasUpdate !== true) await tellAnew(at);
+  }
   return {
     status: "applied",
     receipt: null,
@@ -523,7 +564,7 @@ export async function sayNotNow(
       slug: input.slug,
       workspaceId: input.workspaceId,
     });
-    if (pkg.hasUpdate && pkg.latestVersion)
+    if (isAcceptable(pkg) && pkg.latestVersion)
       await answerForNow(
         userId,
         pkg.slug,

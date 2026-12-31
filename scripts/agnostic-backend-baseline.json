@@ -4,7 +4,7 @@
   "groups": {
     "dev": {
       "label": "Remove when the Dev flow pack lands: the dev flow moves to a Builder-space pack (founder decision 27 Nov 2026; task 'Remove the hardcoded dev-flow code once the Dev flow pack matches it', proposal 35f45501). Target total: 0.",
-      "total": 1495,
+      "total": 1459,
       "files": {
         "packages/api/src/routers/devplane.ts": 51,
         "packages/api/src/routers/focus-sessions.ts": 3,
@@ -33,7 +33,7 @@
         "packages/api/src/services/dev-loop/pod-deployed.ts": 7,
         "packages/api/src/services/dev-loop/pr-session-resolver.ts": 42,
         "packages/api/src/services/dev-loop/pr-state.ts": 48,
-        "packages/api/src/services/dev-loop/run-observation.ts": 18,
+        "packages/api/src/services/dev-loop/run-observation.ts": 16,
         "packages/api/src/services/dev-loop/session-outcome-door.ts": 1,
         "packages/api/src/services/dev-loop/sweep-notice.ts": 6,
         "packages/api/src/services/dev-loop/work-release.ts": 63,
@@ -58,7 +58,7 @@
         "packages/api/src/services/morning-brief/delivered-digest.ts": 15,
         "packages/api/src/services/observations/fact-key.ts": 17,
         "packages/api/src/services/observations/record-observation-from-automation.ts": 2,
-        "packages/api/src/services/observations/record-observation.ts": 27,
+        "packages/api/src/services/observations/record-observation.ts": 25,
         "packages/api/src/services/proposals/proposal-needs-you.ts": 1,
         "packages/api/src/services/retrieval/composite-rerank.ts": 1,
         "packages/api/src/services/status/dev-signals.ts": 38,
@@ -70,10 +70,9 @@
         "packages/database/src/utils/ensure-system-profiles.ts": 32,
         "packages/database/src/utils/owed-slot-predicate.ts": 6,
         "packages/database/src/utils/workspace-client-projection.ts": 2,
-        "packages/jobs/src/workers/dev-loop-worker.ts": 26,
         "packages/jobs/src/workers/focus-session-reaper.ts": 2,
         "packages/jobs/src/workers/hold-resume.ts": 58,
-        "packages/jobs/src/workers/index.ts": 7,
+        "packages/jobs/src/workers/index.ts": 1,
         "packages/types/src/agents/index.ts": 12,
         "packages/types/src/design-board/verbs.ts": 1,
         "packages/types/src/events/dev-hold.ts": 66,

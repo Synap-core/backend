@@ -498,7 +498,10 @@ async function applyRejectedGateOnFail(
   ) {
     return [];
   }
-  const payload = (p.data ?? {}) as { stageKey?: unknown };
+  const payload = (p.data ?? {}) as {
+    stageKey?: unknown;
+    refusalReopens?: unknown;
+  };
   const stageKey =
     typeof payload.stageKey === "string" ? payload.stageKey : null;
   if (!stageKey) return [];
@@ -548,7 +551,10 @@ async function applyRejectedGateOnFail(
       toStage: target,
       userId: s.userId,
       stageWrite: "door",
-      ...(p.reviewedBy ? { personRefused: true } : {}),
+      // Their no covers what the request said it reopens, no more.
+      ...(p.reviewedBy
+        ? { personRefused: { saidReopens: payload.refusalReopens ?? null } }
+        : {}),
     });
     logger.info(
       { sessionId: s.id, from: stageKey, to: target },

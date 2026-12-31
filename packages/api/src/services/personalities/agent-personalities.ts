@@ -53,6 +53,7 @@ import {
   wearablePersonalityRows,
   type PersonalityView,
 } from "./personalities.js";
+import type { ReachDelivery } from "../knowhow/agent-reach.js";
 
 /** An agent's personalities, as its page reads them. */
 export interface AgentPersonalitiesView {
@@ -436,6 +437,16 @@ export interface PersonalityUsage {
     name: string | null;
     synapAi?: true;
     isDefault: boolean;
+    /**
+     * How it receives know-how (`reachDelivery`): a connected agent's default
+     * reaches it through the standing read, when it starts work.
+     */
+    delivery: ReachDelivery;
+    /**
+     * A connected agent whose default this is, and whose words can never be
+     * sent to it (`AgentReach.personalityTooLong`).
+     */
+    personalityTooLong?: true;
   }[];
   /**
    * The playbooks whose runner names it (`runner: { role: <slug> }`): the
@@ -483,6 +494,7 @@ export async function personalityUsage(
       agentType: users.agentType,
       createdByUserId: users.createdByUserId,
       isPersonalAgent: users.isPersonalAgent,
+      createdVia: users.createdVia,
     })
     .from(users)
     .where(
@@ -531,7 +543,9 @@ export async function personalityUsage(
     resolved.scope === "person"
       ? owner === access.userId
       : !owner || !ownersWithOwn.has(owner);
-  const agents = agentRows
+  const { reachDelivery, readPersonalityTooLong } =
+    await import("../knowhow/agent-reach.js");
+  const listed = agentRows
     .filter((a) => a.agentType !== MACHINE_AGENT_TYPE)
     .map((a) => {
       const isDefault = a.agentRole === slug && wearsThisOne(a.createdByUserId);
@@ -540,6 +554,8 @@ export async function personalityUsage(
         name: a.name,
         ...(a.isPersonalAgent ? { synapAi: true as const } : {}),
         isDefault,
+        delivery: reachDelivery(a),
+        row: a,
         held: heldIds.has(a.id),
       };
     })
@@ -547,6 +563,15 @@ export async function personalityUsage(
     .map(({ held: _held, ...a }) => a)
     .sort((a, b) => (a.name ?? "").localeCompare(b.name ?? ""));
 
+  const agents: PersonalityUsage["agents"] = await Promise.all(
+    listed.map(async ({ row, ...a }) =>
+      a.isDefault &&
+      a.delivery === "connects" &&
+      (await readPersonalityTooLong(access.userId, row))
+        ? { ...a, personalityTooLong: true as const }
+        : a
+    )
+  );
   // Narrowed in SQL to the rows whose runner text holds the slug, then
   // checked exactly (`runnerNamesPersonality`).
   const needle = `%${JSON.stringify(slug)}%`;

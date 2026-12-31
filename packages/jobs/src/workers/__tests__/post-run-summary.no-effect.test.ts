@@ -22,6 +22,8 @@ const h = vi.hoisted(() => ({
   run: null as unknown,
   /** The previous settled run, read by the `changes` gate. */
   previous: null as unknown,
+  /** The `where` of that second read. */
+  previousWhere: null as unknown,
   reads: 0,
   automation: null as unknown,
   steps: [] as unknown[],
@@ -37,7 +39,11 @@ vi.mock("@synap/database", async (importOriginal) => {
         // First read: the run itself. A second read is the `changes` gate
         // peeking the previous settled run.
         automationRuns: {
-          findFirst: async () => (h.reads++ === 0 ? h.run : h.previous),
+          findFirst: async (query: { where?: unknown }) => {
+            if (h.reads++ === 0) return h.run;
+            h.previousWhere = query.where;
+            return h.previous;
+          },
         },
         automations: { findFirst: async () => h.automation },
         automationStepRuns: { findMany: async () => h.steps },
@@ -47,6 +53,8 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 
+import { PgDialect } from "drizzle-orm/pg-core";
+import type { SQL } from "drizzle-orm";
 import { ChannelRepository } from "@synap/database";
 import {
   postRunSummary,
@@ -201,10 +209,101 @@ describe("postRunSummary: a run that did nothing posts nothing", () => {
     expect(h.transaction).toHaveBeenCalledTimes(1);
   });
 
+  it("default mode: the first success after a failure is narrated even when it did nothing", async () => {
+    h.run = runWith("completed");
+    h.previous = { status: "failed" };
+    h.steps = [step("route", "completed"), step("write", "skipped")];
+    await postRunSummary("run-1");
+    expect(h.transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it("a recovery says so, in its text, with or without an effect; a plain success does not", async () => {
+    const posted: string[] = [];
+    h.transaction = (async (write: (tx: unknown) => Promise<unknown>) =>
+      write({
+        update: () => ({
+          set: () => ({
+            where: () => ({ returning: async () => [{ id: "run-1" }] }),
+          }),
+        }),
+        insert: () => ({
+          values: async (v: { content: string }) => void posted.push(v.content),
+        }),
+      })) as never;
+    for (const [previous, node] of [
+      ["failed", "route"],
+      ["failed", "write"],
+      ["completed", "write"],
+    ] as const) {
+      h.reads = 0;
+      h.previous = { status: previous };
+      h.run = runWith("completed");
+      h.steps = [step(node, "completed")];
+      await postRunSummary("run-1");
+    }
+    expect(posted).toHaveLength(3);
+    expect(posted[0]).toContain(" recovered — ");
+    expect(posted[1]).toContain(" recovered — ");
+    expect(posted[2]).toContain(" ran — ");
+  });
+
+  it("looks past a cancelled run for the one that says whether it recovered", async () => {
+    h.run = runWith("completed");
+    h.steps = [step("write", "completed")];
+    await postRunSummary("run-1");
+    expect(new PgDialect().sqlToQuery(h.previousWhere as SQL).params).toContain(
+      "cancelled"
+    );
+  });
+
+  it("default mode: a success that did nothing after a success stays quiet", async () => {
+    h.run = runWith("completed");
+    h.previous = { status: "completed" };
+    h.steps = [step("route", "completed"), step("write", "skipped")];
+    await postRunSummary("run-1");
+    expect(h.transaction).not.toHaveBeenCalled();
+  });
+
   it("a failed run is narrated even when it wrote nothing", async () => {
     h.run = runWith("failed");
     h.steps = [step("route", "failed")];
     await postRunSummary("run-1");
     expect(h.transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it("tells the channel that triggered it no error text and no record's name; its owner's feed keeps both", async () => {
+    const posted: string[] = [];
+    h.transaction = (async (write: (tx: unknown) => Promise<unknown>) =>
+      write({
+        update: () => ({
+          set: () => ({
+            where: () => ({ returning: async () => [{ id: "run-1" }] }),
+          }),
+        }),
+        insert: () => ({
+          values: async (v: unknown) => void posted.push(JSON.stringify(v)),
+        }),
+      })) as never;
+    const post = async (channelId?: string) => {
+      h.reads = 0;
+      (h.automation as Automation).triggerConfig = (
+        channelId ? { channelId } : null
+      ) as never;
+      h.run = { ...runWith("failed"), errorMessage: "Dupin has no address" };
+      h.steps = [
+        {
+          ...step("write", "completed"),
+          output: { status: "created", entityId: "e-1", title: "Dupin" },
+        },
+        { ...step("call", "failed"), errorMessage: "Dupin has no address" },
+      ];
+      await postRunSummary("run-1");
+    };
+    await post("shared-room");
+    await post();
+    expect(posted).toHaveLength(2);
+    expect(posted[0]).toContain("failed at step");
+    expect(posted[0]).not.toContain("Dupin");
+    expect(posted[1]).toContain("Dupin has no address");
   });
 });

@@ -598,7 +598,23 @@ export async function assertPodAdmin(userId: string): Promise<void> {
 }
 
 export { t };
-export const router = t.router as typeof t.router;
+
+/**
+ * `t.router`, refusing an entry that is not there yet. tRPC skips an undefined
+ * entry without a word, and in the bundle an import circle can build a router
+ * before its sub-router exists: the whole sub-router then answers 404 "No
+ * procedure found". That took the person's rules out of every AI turn
+ * (26 Dec 2026). Thrown at import, so the boot check stops it before a release.
+ */
+export const router = ((record: Record<string, unknown>) => {
+  const missing = Object.keys(record).filter((k) => record[k] === undefined);
+  if (missing.length > 0) {
+    throw new Error(
+      `Router built before its entries exist (import circle): ${missing.join(", ")}`
+    );
+  }
+  return t.router(record as never);
+}) as unknown as typeof t.router;
 export const middleware = t.middleware as typeof t.middleware;
 export const mergeRouters = t.mergeRouters as typeof t.mergeRouters;
 

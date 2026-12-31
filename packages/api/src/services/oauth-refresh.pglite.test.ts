@@ -13,8 +13,9 @@
  * Pinned (spec 17 §12 PB3): R1 rotation, R2 reuse ⇒ family + live key
  * revoked, R3 concurrent redeem ⇒ no family revoke, R4 revoked app
  * ⇒ invalid_grant, R5 narrowed approval ⇒ narrower key, R6 30-day idle
- * expiry; plus /revoke with a refresh token, one live family per connection,
- * the GC bound, and the token's plaintext living only in the response.
+ * expiry; plus /revoke with a refresh token, one live family per signed-in
+ * browser (0592: a refresh, a reuse and a sign-out touch one browser only; the
+ * cap; a key from before 0592), the GC bound, and the token's plaintext living only in the response.
  * PB3b: the reuse grace (a replay by the same client within 30 s gets the
  * same pair; past it, a used successor, another client, a revoked app: no).
  *
@@ -23,7 +24,7 @@
  * recorders. `createPendingProposal` inserts on the transaction it is given.
  */
 
-import { describe, it, expect, beforeAll, vi } from "vitest";
+import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { createHash, createHmac, randomUUID } from "node:crypto";
 
 // Before refresh.ts loads: its successor key derives from JWT_SECRET (PB3b).
@@ -109,21 +110,22 @@ import { computeS256Challenge } from "../routers/oauth/protocol.js";
 import { oauthApp } from "../routers/oauth/routes.js";
 import { decideOAuthAuthorization } from "../routers/oauth/consent.js";
 import { oauthKeyInstanceId } from "../routers/oauth/config.js";
+import { claimAuthorizationCode } from "../routers/oauth/store.js";
 import { apiKeyService } from "./api-keys.js";
+import { APP_OAUTH_DEAD_KEYS_KEPT } from "./app-key-slot.js";
+import { mintAppOAuthAccessKey, revokeApp } from "./app-connect.js";
 import {
-  APP_OAUTH_DEAD_KEYS_KEPT,
-  mintAppOAuthAccessKey,
-  revokeApp,
-} from "./app-connect.js";
-import {
+  MAX_LIVE_SIGN_INS,
   REFRESH_REUSE_GRACE_MAX_SECONDS,
   REFRESH_SUCCESSOR_WAIT_MS,
   RefreshTokenReuseError,
   confirmGraceSuccessor,
+  listConnectionSignIns,
   redeemRefreshToken,
   refreshReuseGraceMs,
   revokeConnectionRefreshTokens,
   rotateRefreshToken,
+  startRefreshFamily,
   successorAccessToken,
   successorRefreshToken,
   withinReuseGrace,
@@ -226,6 +228,13 @@ beforeAll(async () => {
     `alter table grants add foreign key (api_key_id) references api_keys(id) on delete cascade`
   );
 }, 120_000);
+
+// The file shares one connection, and since 0592 a sign-in no longer ends the
+// earlier ones: each test starts signed in nowhere (grants go with their keys).
+beforeEach(async () => {
+  await q(`delete from oauth_refresh_tokens`);
+  await q(`delete from api_keys`);
+});
 
 const HUMAN_CTX = { authenticated: true, userId: OWNER } as never;
 
@@ -510,6 +519,73 @@ describe("R4 — a revoked app gets no key", () => {
   });
 });
 
+describe("a person with no access to the pod gets no key", () => {
+  /** Out of every space, by a door that knows nothing of app sign-ins. */
+  const withoutAccess = async <T>(run: () => Promise<T>): Promise<T> => {
+    const seats = (
+      await q<{ id: string; workspace_id: string; role: string }>(
+        `delete from workspace_members where user_id = $1 returning id, workspace_id, role`,
+        [OWNER]
+      )
+    ).rows;
+    expect(seats.length).toBeGreaterThan(0);
+    // Owning a live space is access too: their spaces go to someone else.
+    const owned = (
+      await q<{ id: string }>(
+        `update workspaces set owner_id = 'someone-else' where owner_id = $1 returning id`,
+        [OWNER]
+      )
+    ).rows;
+    try {
+      return await run();
+    } finally {
+      for (const w of owned) {
+        await q(`update workspaces set owner_id = $1 where id = $2`, [
+          OWNER,
+          w.id,
+        ]);
+      }
+      for (const s of seats) {
+        await q(
+          `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, $4)`,
+          [s.id, s.workspace_id, OWNER, s.role]
+        );
+      }
+    }
+  };
+  const keyCount = async () =>
+    (await q(`select id from api_keys where instance_id = $1`, [SLOT()])).rows
+      .length;
+
+  it("a refresh is refused and mints nothing; the spent token stays spent once they are back", async () => {
+    const { refresh: rt } = await connect();
+    const before = await keyCount();
+    const refused = await withoutAccess(() => refresh(rt));
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toBe("invalid_grant");
+    expect(await keyCount()).toBe(before);
+    await usedSecondsAgo(rt, 31);
+    expect((await refresh(rt)).body.error).toBe("invalid_grant");
+  });
+
+  it("a sign-in approved before the removal redeems to nothing", async () => {
+    const code = await consent([{ permission: READ, workspaceId: BRAND }]);
+    const before = await keyCount();
+    const refused = await withoutAccess(() =>
+      tokenRequest({
+        grant_type: "authorization_code",
+        code,
+        client_id: STUDIO,
+        redirect_uri: STUDIO_CB,
+        code_verifier: VERIFIER,
+      })
+    );
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toBe("invalid_grant");
+    expect(await keyCount()).toBe(before);
+  });
+});
+
 describe("a server failure mid-refresh leaves the token unspent (review S1)", () => {
   // The failures are the pod's own (a table gone, a constraint): a DB blip
   // AFTER the claim, once inside the mint (the key exists by then) and once
@@ -602,6 +678,7 @@ describe("a family revoked while a refresh is minting", () => {
       ownerUserId: redeemed.userId,
       oauthClientId: redeemed.clientId,
       instanceId: `oauth:${STUDIO}:${OWNER}`,
+      familyId: redeemed.familyId,
     });
     expect(await valid(minted.accessToken)).toBe(true);
     await revokeConnectionRefreshTokens(appId);
@@ -728,14 +805,190 @@ describe("/revoke (RFC 7009) accepts a refresh token", () => {
   });
 });
 
-describe("one live family per connection", () => {
-  it("a new authorization code ends the connection's previous family", async () => {
+describe("one live family, and one live key, per signed-in browser (0592)", () => {
+  it("two browsers refresh in turn: neither cuts the other off", async () => {
+    let a = await connect();
+    let b = await connect();
+    // Signing in on B left A's key and family alone.
+    expect(await valid(a.access)).toBe(true);
+    expect(await liveRefreshRows()).toHaveLength(2);
+    for (let i = 0; i < 3; i++) {
+      const ra = await refresh(a.refresh);
+      expect(ra.status).toBe(200);
+      expect(await valid(a.access)).toBe(false); // its own key, rotated
+      expect(await valid(b.access)).toBe(true);
+      a = {
+        ...a,
+        access: ra.body.access_token,
+        refresh: ra.body.refresh_token,
+      };
+      const rb = await refresh(b.refresh);
+      expect(rb.status).toBe(200);
+      expect(await valid(a.access)).toBe(true);
+      b = {
+        ...b,
+        access: rb.body.access_token,
+        refresh: rb.body.refresh_token,
+      };
+    }
+    expect(await liveSlotKeys()).toHaveLength(2);
+    expect(await liveRefreshRows()).toHaveLength(2);
+  });
+
+  it("a stolen token replayed on A ends A's family and key; B stays signed in", async () => {
+    const a = await connect();
+    const b = await connect();
+    const ra = await refresh(a.refresh);
+    await usedSecondsAgo(a.refresh, 31);
+    expect((await refresh(a.refresh)).body.error).toBe("invalid_grant");
+    expect(await valid(ra.body.access_token)).toBe(false);
+    expect((await refresh(ra.body.refresh_token)).status).toBe(400);
+
+    expect(await valid(b.access)).toBe(true);
+    const rb = await refresh(b.refresh);
+    expect(rb.status).toBe(200);
+    expect(await valid(rb.body.access_token)).toBe(true);
+  });
+
+  it("/revoke on A, by its refresh token or its access key, signs A out and never B", async () => {
+    for (const by of ["refresh", "access"] as const) {
+      const a = await connect();
+      const b = await connect();
+      const res = await revokeRequest({ token: a[by], client_id: STUDIO });
+      expect(res.status).toBe(200);
+      expect(await valid(a.access)).toBe(false);
+      // By the access key too: a refresh would otherwise mint the next one.
+      expect((await refresh(a.refresh)).body.error).toBe("invalid_grant");
+      expect(await valid(b.access)).toBe(true);
+      expect((await refresh(b.refresh)).status).toBe(200);
+    }
+  });
+
+  it("a key from before 0592 (no family): another browser's sign-in keeps it, its own refresh replaces it", async () => {
     const old = await connect();
+    await q(
+      `update api_keys set oauth_family_id = null where instance_id = $1`,
+      [SLOT()]
+    );
+    const b = await connect();
+    expect(await valid(old.access)).toBe(true);
+
+    const r = await refresh(old.refresh);
+    expect(r.status).toBe(200);
+    expect(await valid(old.access)).toBe(false);
+    expect(await valid(r.body.access_token)).toBe(true);
+    expect(await valid(b.access)).toBe(true);
+    const marked = await q<{ oauth_family_id: string | null }>(
+      `select oauth_family_id from api_keys where instance_id = $1 and is_active`,
+      [SLOT()]
+    );
+    expect(marked.rows).toHaveLength(2);
+    expect(marked.rows.every((k) => k.oauth_family_id !== null)).toBe(true);
+  });
+
+  it("a key from before 0592 dies with its own sign-out", async () => {
+    const old = await connect();
+    await q(
+      `update api_keys set oauth_family_id = null where instance_id = $1`,
+      [SLOT()]
+    );
+    await revokeRequest({ token: old.refresh, client_id: STUDIO });
+    expect(await valid(old.access)).toBe(false);
+  });
+
+  it("past the cap, the sign-in renewed longest ago ends, with its key, and only that one", async () => {
+    const oldest = await connect();
+    const second = await connect();
+    const app = await connection();
+    await q(
+      `update oauth_refresh_tokens set created_at = now() - case when token_hash = $1
+         then interval '9 days' else interval '8 days' end where app_id = $2`,
+      [sha256(oldest.refresh), app.id]
+    );
+    // Fill up to the cap with other browsers.
+    for (let i = 2; i < MAX_LIVE_SIGN_INS; i++) {
+      await q(
+        `insert into oauth_refresh_tokens (id, token_hash, family_id, client_id, user_id, app_id, expires_at, created_at)
+         values ($1, $2, $1, $3, $4, $5, now() + interval '20 days', now() - interval '1 day')`,
+        [randomUUID(), `fill-${randomUUID()}`, STUDIO, OWNER, app.id]
+      );
+    }
+    expect(await liveRefreshRows()).toHaveLength(MAX_LIVE_SIGN_INS);
+    expect(await valid(oldest.access)).toBe(true); // at the cap, not past it
+
     const fresh = await connect();
-    expect((await refresh(old.refresh)).body.error).toBe("invalid_grant");
-    const next = await refresh(fresh.refresh);
-    expect(next.status).toBe(200);
-    expect(await liveRefreshRows()).toHaveLength(1);
+    expect(await liveRefreshRows()).toHaveLength(MAX_LIVE_SIGN_INS);
+    expect(await valid(oldest.access)).toBe(false);
+    expect((await refresh(oldest.refresh)).body.error).toBe("invalid_grant");
+    expect(await valid(second.access)).toBe(true);
+    expect((await refresh(second.refresh)).status).toBe(200);
+    expect(await valid(fresh.access)).toBe(true);
+  });
+
+  it("a sign-in whose app is revoked between its mint and its first refresh token starts nothing", async () => {
+    await connect();
+    const app = await connection();
+    const familyId = randomUUID();
+    const conn = { clientId: STUDIO, userId: OWNER, appId: app.id };
+    const code = await consent([{ permission: READ, workspaceId: BRAND }]);
+    const { codeHash } = (await claimAuthorizationCode(code))!;
+    const minted = await mintAppOAuthAccessKey({
+      appId: app.id,
+      ownerUserId: OWNER,
+      oauthClientId: STUDIO,
+      instanceId: SLOT(),
+      familyId,
+      isNew: true,
+    });
+    await q(`update apps set revoked_at = now() where id = $1`, [app.id]);
+    try {
+      await expect(
+        startRefreshFamily(conn, { familyId, codeHash })
+      ).rejects.toMatchObject({ code: "invalid_grant" });
+    } finally {
+      await q(`update apps set revoked_at = null where id = $1`, [app.id]);
+    }
+    // Even with the app connected again, neither the family nor the key is back.
+    expect((await refreshRows()).some((r) => r.family_id === familyId)).toBe(
+      false
+    );
+    expect(await valid(minted.accessToken)).toBe(false);
+  });
+
+  it("lists each browser with when it signed in, kept across refreshes", async () => {
+    const a = await connect();
+    await connect();
+    const app = await connection();
+    const before = await listConnectionSignIns(app.id);
+    expect(before).toHaveLength(2);
+    expect(before.every((s) => s.signedInAt !== null)).toBe(true);
+    await refresh(a.refresh);
+    const after = await listConnectionSignIns(app.id);
+    expect(after).toHaveLength(2);
+    // A renewed last, so it comes first; its sign-in date did not move.
+    const again = before.find((s) => s.familyId === after[0]!.familyId)!;
+    expect(after[0]!.signedInAt).toEqual(again.signedInAt);
+    expect(after[0]!.renewedAt.getTime()).toBeGreaterThan(
+      again.renewedAt.getTime()
+    );
+  });
+
+  it("an abandoned browser's expired key is swept a day later; the other keeps its two dead keys", async () => {
+    await connect(); // never used again
+    await q(
+      `update api_keys set expires_at = now() - interval '25 hours', created_at = now() - interval '26 hours' where instance_id = $1`,
+      [SLOT()]
+    );
+    let { refresh: rt } = await connect();
+    for (let i = 0; i < 4; i++) rt = (await refresh(rt)).body.refresh_token;
+    const keys = (
+      await q<{ is_active: boolean }>(
+        `select is_active from api_keys where instance_id = $1`,
+        [SLOT()]
+      )
+    ).rows;
+    expect(keys.filter((k) => k.is_active)).toHaveLength(1);
+    expect(keys).toHaveLength(1 + APP_OAUTH_DEAD_KEYS_KEPT);
   });
 });
 
@@ -1102,6 +1355,7 @@ describe("PB3b — the reuse grace: the same client, within 30 s, gets the same 
       ownerUserId: redeemed.userId,
       oauthClientId: redeemed.clientId,
       instanceId: `oauth:${STUDIO}:${OWNER}`,
+      familyId: redeemed.familyId,
       plainKey: successorAccessToken(successorId),
     });
     const successor = await rotateRefreshToken(redeemed, successorId);
@@ -1116,8 +1370,7 @@ describe("PB3b — the reuse grace: the same client, within 30 s, gets the same 
     async () => {
       const { refresh: rt } = await connect();
       await redeemRefreshToken(rt, STUDIO);
-      // This test's family only: the file shares one connection, and each
-      // connect() ends the earlier tests' families (startRefreshFamily).
+      // This test's family only: each test starts signed in nowhere.
       const live = (await refreshRows()).filter((r) => r.revoked_at === null);
       expect(live).toHaveLength(1);
       const familyId = live[0]!.family_id;

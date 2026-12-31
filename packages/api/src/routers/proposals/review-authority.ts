@@ -25,16 +25,23 @@ import { patternMatches, permits } from "@synap/governance-policy/grants";
 import { workspaceMembers, workspaces } from "@synap/database/schema";
 import type { WorkspaceSettings } from "@synap/database/schema";
 import { isPodAdmin } from "../../utils/workspace-role.js";
-import { isSpaceManageRole } from "@synap-core/types/workspaces";
 import { isAgentCaller } from "../../services/library/agent-door.js";
+import { makesCellLive } from "../../services/cells/cell-live-rule.js";
 import {
-  makesCellLive,
-  roleMakesCellLive,
-} from "../../services/cells/cell-live-rule.js";
+  approvalPolicyOf,
+  approverSeatRoles,
+  DEFAULT_APPROVAL_POLICY,
+  mayApprove,
+  type ProposalApprovalPolicy,
+} from "../../services/proposals/who-may-approve.js";
 import {
   proposalSessionIds,
   proposalSessionGate,
 } from "../../services/proposals/session-content-redaction.js";
+import {
+  recordGate,
+  recordOwnerDecides,
+} from "../../services/proposals/record-gate.js";
 import {
   installProposalScope,
   proposalInstallsPackage,
@@ -42,35 +49,35 @@ import {
 
 export { proposalInstallsPackage };
 
-export type ProposalApprovalPolicy =
-  "admins_only" | "any_editor" | "owner_and_admins";
+export type { ProposalApprovalPolicy };
 
 /**
- * The ROLE/POLICY rung of the ladder — "does this member's role satisfy the
- * workspace's approval policy?". It is only ONE rung: the agent-class floor,
- * the ownership rungs and the pod-wide branch all live in
- * `computeCanReviewApprovalFromFacts`, which is the single ladder body every
- * caller reaches (see its docstring for the call sites and the guarantee).
+ * The ROLE/POLICY rung of the ladder as a boolean — "does this member's seat,
+ * or being the proposal's own person, satisfy the workspace's approval
+ * policy?" — answered by THE rule (`services/proposals/who-may-approve.ts`,
+ * `mayApprove` on its `policy` rung), with no pod-admin seat. The ladder
+ * itself asks `mayApprove` directly (it also needs the pod-admin answer); the
+ * floors and the other rungs live in `computeCanReviewApprovalFromFacts`.
+ *
+ * Workspace `owner` is the TOP role and satisfies every policy. `isOwner`
+ * means "the approver IS the proposal's own person" (sourceId === userId, or
+ * the owner of the proposing agent), NOT "workspace owner".
  */
 export function canReviewProposal(args: {
   policy: ProposalApprovalPolicy;
   memberRole: string | undefined;
   isOwner: boolean;
 }): boolean {
-  // Workspace `owner` is the TOP role — it satisfies every policy (owner ≥ admin
-  // ≥ editor). The previous ladder matched only `=== "admin"`, so an actual
-  // workspace OWNER was locked out of approving agent proposals under the default
-  // `owner_and_admins` policy: `isOwner` here means "approver IS the proposer"
-  // (sourceId === userId), NOT "workspace owner" — and agent proposals carry
-  // sourceId = the agent, so that flag never helps the human owner. Net effect was
-  // the 403 "Not authorized to approve this proposal" for the workspace owner.
-  const isAdmin = args.memberRole === "admin" || args.memberRole === "owner";
-  const isEditor = args.memberRole === "editor" || isAdmin;
-  return args.policy === "admins_only"
-    ? isAdmin
-    : args.policy === "any_editor"
-      ? isEditor
-      : /* owner_and_admins */ args.isOwner || isAdmin;
+  return (
+    mayApprove({
+      rung: "policy",
+      policy: args.policy,
+      inSpace: true,
+      seat: { role: args.memberRole },
+      ownsIt: args.isOwner,
+      viewerIsPodAdmin: false,
+    }) !== null
+  );
 }
 
 /**
@@ -87,7 +94,16 @@ export type ReviewAuthorityReason =
   | "editor"
   | "not-authorized"
   /** The subject is a session the viewer may not read — see the session rung. */
-  | "session-only";
+  | "session-only"
+  /** The proposal names a record the viewer may not read: the record rung. */
+  | "record-only"
+  /**
+   * A part of the proposal could not be shown to the viewer, and nothing more
+   * is known about it: it says nothing of a record or of an owner.
+   */
+  | "not-shown"
+  /** The viewer owns the record, which this space does not hold: the owner rung. */
+  | "record-owner";
 
 /**
  * Format the reviewer-authority reason from the EXACT inputs `canReviewProposal`
@@ -109,8 +125,12 @@ export function formatReviewAuthorityReason(args: {
   if (!args.allowed) return "not-authorized";
   if (args.isAgentOwner) return "agent-owner";
   if (args.isOwner) return "owner";
-  const isAdmin = args.memberRole === "admin" || args.memberRole === "owner";
-  if (isAdmin) return "admin";
+  // Narration only: the seat that admitted them, read from the rule's list.
+  const managing = approverSeatRoles({
+    rung: "space-manage",
+    policy: args.policy,
+  });
+  if (managing.includes(args.memberRole ?? "")) return "admin";
   return "editor";
 }
 
@@ -130,11 +150,28 @@ export function reviewAuthorityRequirement(
 ): string {
   if (
     proposal &&
-    (proposalMakesCellLive(proposal) || proposalInstallsPackage(proposal))
+    (proposalMakesCellLive(proposal) ||
+      proposalInstallsPackage(proposal) ||
+      proposalPurgesRecord(proposal))
   ) {
     return "admin";
   }
-  return policy === "any_editor" ? "editor" : "admin";
+  // The lowest seat the rule admits under this policy.
+  return approverSeatRoles({ rung: "policy", policy }).includes("editor")
+    ? "editor"
+    : "admin";
+}
+
+/**
+ * Does approving this proposal delete a record for good (the purge rung)?
+ * An AI's request (`requestEntityPurge`) is stored as an `entity` proposal of
+ * type `purge`; its executor (`entity/purge`) refuses anyone but a pod admin.
+ */
+export function proposalPurgesRecord(proposal: {
+  targetType?: string | null;
+  proposalType?: string | null;
+}): boolean {
+  return proposal.targetType === "entity" && proposal.proposalType === "purge";
 }
 
 /**
@@ -228,10 +265,29 @@ export type ReviewAuthorityFacts = {
    * are owner-only.
    */
   subjectSessionUnreadable: boolean;
+  /**
+   * It names a record that exists and that the viewer may not read
+   * (`services/proposals/record-gate.ts`), judged for the person or the key
+   * exactly as the session rung is.
+   */
+  recordUnreadable: boolean;
+  /** An approval would apply a part the viewer was not shown, or was not judged. */
+  partNotShown: boolean;
+  /**
+   * The viewer owns the record it is about, the record is neither kept in nor
+   * filed for the proposal's space, and they could make this change themselves
+   * today (`recordOwnerDecidesWhere`).
+   */
+  recordOwnerDecides: boolean;
 };
 
 /** The proposal fields the ladder and its resolvers read. */
 type ReviewedProposal = {
+  /**
+   * Its id: the owner rung reads the stored row by it. Absent (a caller that
+   * does not pass it) means the owner is not admitted: stricter, never wider.
+   */
+  id?: string;
   workspaceId: string | null;
   data: unknown;
   agentUserId?: string | null;
@@ -307,6 +363,9 @@ async function sessionRungAsPerson(
  *      refused before anything else.
  *   1b. session rung — the proposal's session (subject or `session_id`) is
  *       one the viewer may not read.
+ *   1c. record rung — the proposal names a record the viewer may not read.
+ *   1d. record-owner rung, the one that ADMITS: the owner of a record this
+ *       space does not hold, for a change they could make themselves.
  *   2. ownership — `data.sourceId === viewer`, or the viewer owns the acting
  *      agent (`agentCreatedByUserId`), itself floored by the agent class.
  *   3a. pod-wide (no workspace) — owner, else pod-admin, else refuse.
@@ -336,6 +395,28 @@ export function computeCanReviewApprovalFromFacts(args: {
   facts: ReviewAuthorityFacts;
 }): { allowed: boolean; reason: ReviewAuthorityReason } {
   const { proposal, userId, purpose, facts } = args;
+  // THE RULE (`services/proposals/who-may-approve.ts`) decides every
+  // admission below; the ladder only picks the rung and applies the floors.
+  const inSpace = Boolean(proposal.workspaceId);
+  const rule = (
+    rung: "policy" | "space-manage" | "pod-admin-only",
+    ownsIt: boolean,
+    place: boolean = inSpace
+  ) =>
+    mayApprove({
+      rung,
+      policy: facts.policy,
+      inSpace: place,
+      seat: { role: facts.memberRole },
+      ownsIt,
+      viewerIsPodAdmin: facts.viewerIsPodAdmin,
+    });
+  const decidedBy = (
+    basis: ReturnType<typeof mayApprove>
+  ): { allowed: boolean; reason: ReviewAuthorityReason } =>
+    basis
+      ? { allowed: true, reason: "admin" }
+      : { allowed: false, reason: "not-authorized" };
 
   // CLASS FLOOR — before any ladder, and only for `approve`. This is the rung
   // the owner-only floor below could not reach: it denies an agent principal
@@ -352,6 +433,16 @@ export function computeCanReviewApprovalFromFacts(args: {
     return { allowed: false, reason: "session-only" };
   }
 
+  // RECORD RUNG: the same sentence for the records a proposal names. A role in
+  // the proposal's space says nothing about a record kept outside it.
+  if (facts.recordUnreadable) {
+    return { allowed: false, reason: "record-only" };
+  }
+  // What an approval applies was shown, or it is not theirs to decide.
+  if (facts.partNotShown) {
+    return { allowed: false, reason: "not-shown" };
+  }
+
   // CELL RUNG (founder, 7 Dec 2026, `services/cells/cell-live-rule.ts`):
   // deciding a proposal that makes a cell version live is an OWNER's or
   // ADMIN's act in its space (a pod admin's for a pod-wide cell), whatever the
@@ -361,14 +452,7 @@ export function computeCanReviewApprovalFromFacts(args: {
   // person (`reject-bar-equals-approve-bar-for-humans.test.ts`: one
   // `viewerCanReview` gates both buttons). It only ever NARROWS.
   if (proposalMakesCellLive(proposal)) {
-    if (!proposal.workspaceId) {
-      return facts.viewerIsPodAdmin
-        ? { allowed: true, reason: "admin" }
-        : { allowed: false, reason: "not-authorized" };
-    }
-    return roleMakesCellLive(facts.memberRole) || facts.viewerIsPodAdmin
-      ? { allowed: true, reason: "admin" }
-      : { allowed: false, reason: "not-authorized" };
+    return decidedBy(rule("space-manage", false));
   }
 
   // INSTALL RUNG (decision 8ec6b558: a pod member's install is a request):
@@ -388,14 +472,19 @@ export function computeCanReviewApprovalFromFacts(args: {
   // pod-wide whatever space they name, so only a pod admin decides them.
   if (proposalInstallsPackage(proposal)) {
     const scope = installProposalScope(proposal);
-    if (scope.scope === "pod") {
-      return facts.viewerIsPodAdmin
-        ? { allowed: true, reason: "admin" }
-        : { allowed: false, reason: "not-authorized" };
-    }
-    return isSpaceManageRole(facts.memberRole) || facts.viewerIsPodAdmin
-      ? { allowed: true, reason: "admin" }
-      : { allowed: false, reason: "not-authorized" };
+    return scope.scope === "pod"
+      ? decidedBy(rule("pod-admin-only", false))
+      : decidedBy(rule("space-manage", false, true));
+  }
+
+  // PURGE RUNG: deleting a record for good is a pod admin's act (the executor
+  // and `entities.adminDelete` require it), so a request from a member, or from
+  // their AI, is decided by a pod admin only, never by the member who asked:
+  // without the rung the owner rung below handed them an Approve that failed.
+  // Both purposes (one `viewerCanReview` gates both buttons). It only ever
+  // NARROWS.
+  if (proposalPurgesRecord(proposal)) {
+    return decidedBy(rule("pod-admin-only", false));
   }
 
   const proposalData = proposal.data as Record<string, unknown> | null;
@@ -443,25 +532,34 @@ export function computeCanReviewApprovalFromFacts(args: {
     // pod-admin — the SAME two authorities `revise`'s pod-wide downgrade path
     // already trusts. Solo-capture UX (approving your own pod-wide proposals)
     // is preserved.
-    if (isOwner) {
+    const podWide = rule("policy", isOwner);
+    if (podWide === "own") {
       return { allowed: true, reason: isAgentOwner ? "agent-owner" : "owner" };
     }
-    if (facts.viewerIsPodAdmin) {
-      return { allowed: true, reason: "admin" };
-    }
-    return { allowed: false, reason: "not-authorized" };
+    return decidedBy(podWide);
   }
 
-  const allowed = canReviewProposal({
+  // The role/policy rung. A pod admin decides a space proposal like the
+  // space's managers do: they can see it (`proposal-visibility.ts`), and a
+  // managed pod's operator is a pod admin who may hold no seat, or only
+  // `admin`, in the space. The rule answers seat, then own, then pod admin.
+  const basis = mayApprove({
+    rung: "policy",
     policy: facts.policy,
-    memberRole: facts.memberRole,
-    isOwner,
+    inSpace: true,
+    seat: { role: facts.memberRole },
+    ownsIt: isOwner,
+    viewerIsPodAdmin: facts.viewerIsPodAdmin,
   });
-  // A pod admin decides a space proposal like the space's managers do: they
-  // can see it (`proposal-visibility.ts`), and a managed pod's operator is a
-  // pod admin who may hold no seat, or only `admin`, in the space.
-  if (!allowed && facts.viewerIsPodAdmin) {
+  if (basis === "pod-admin-role") {
     return { allowed: true, reason: "admin" };
+  }
+  const allowed = basis !== null;
+  // RECORD-OWNER RUNG: the person whose record it is decides what is asked of
+  // it from a space that does not hold it. Last, so a verdict anybody had
+  // before keeps its reason; never an agent, for either purpose.
+  if (!allowed && facts.recordOwnerDecides && !facts.viewerIsAgent) {
+    return { allowed: true, reason: "record-owner" };
   }
   const reason = formatReviewAuthorityReason({
     hasWorkspace: true,
@@ -498,13 +596,20 @@ async function resolveReviewAuthorityFacts(args: {
       actingAgentUserId
     )
   );
+  const { recordUnreadable, partNotShown, ownerDecides } = await recordFactsFor(
+    [proposal],
+    userId,
+    actingAgentUserId
+  );
+  const recordOwnerDecidesIt = ownerDecides(proposal);
   const proposalData = proposal.data as Record<string, unknown> | null;
   const sourceIdMatches = proposalData?.sourceId === userId;
 
   // The agent-class lookup is needed when it can flip the verdict: always for
   // `approve` (it is the floor), and for `reject` only when an ownership rung
   // could fire at all.
-  const ownerRungReachable = sourceIdMatches || Boolean(proposal.agentUserId);
+  const ownerRungReachable =
+    sourceIdMatches || Boolean(proposal.agentUserId) || recordOwnerDecidesIt;
   const viewerIsAgent =
     (purpose === "approve" && Boolean(actingAgentUserId)) ||
     (purpose === "approve" || ownerRungReachable
@@ -527,12 +632,15 @@ async function resolveReviewAuthorityFacts(args: {
 
   if (!proposal.workspaceId) {
     return {
-      policy: "owner_and_admins",
+      policy: DEFAULT_APPROVAL_POLICY,
       memberRole: undefined,
       viewerIsAgent,
       viewerIsPodAdmin: await isPodAdmin(userId),
       agentCreatedByUserId,
       subjectSessionUnreadable,
+      recordUnreadable: recordUnreadable(proposal),
+      partNotShown: partNotShown(proposal),
+      recordOwnerDecides: recordOwnerDecidesIt,
     };
   }
 
@@ -542,9 +650,9 @@ async function resolveReviewAuthorityFacts(args: {
     .where(eq(workspaces.id, proposal.workspaceId))
     .limit(1);
 
-  const settings = ws?.settings as WorkspaceSettings | undefined;
-  const policy = (settings?.aiGovernance?.proposalApprovalPolicy ??
-    "owner_and_admins") as ProposalApprovalPolicy;
+  const policy = approvalPolicyOf(
+    ws?.settings as WorkspaceSettings | undefined
+  );
 
   const membership = await getWorkspaceMembership(
     db,
@@ -560,6 +668,46 @@ async function resolveReviewAuthorityFacts(args: {
     viewerIsPodAdmin: await isPodAdmin(userId),
     agentCreatedByUserId,
     subjectSessionUnreadable,
+    recordUnreadable: recordUnreadable(proposal),
+    partNotShown: partNotShown(proposal),
+    recordOwnerDecides: recordOwnerDecidesIt,
+  };
+}
+
+/**
+ * The two record facts for a page of proposals, in a fixed number of reads.
+ * Like the session rung ({@link sessionRungAsPerson}), a person deciding
+ * through a limited key is judged as the person; an agent stays bounded by
+ * its key, and never holds the owner's right.
+ */
+async function recordFactsFor<R extends ReviewedProposal>(
+  rows: readonly R[],
+  userId: string,
+  actingAgentUserId?: string | null
+): Promise<{
+  recordUnreadable: (row: R) => boolean;
+  partNotShown: (row: R) => boolean;
+  ownerDecides: (row: R) => boolean;
+}> {
+  const viaAgent = Boolean(actingAgentUserId || getActingAgentUserId());
+  const read = () => recordGate(rows, userId);
+  const asPerson =
+    !viaAgent &&
+    Boolean(getRequestGrant()) &&
+    !(await isAgentPrincipal(userId));
+  const gate = await (asPerson ? runWithoutGrant(read) : read());
+  const owned = viaAgent
+    ? new Set<string>()
+    : await recordOwnerDecides(
+        rows.flatMap((r) => (r.id && r.workspaceId ? [r.id] : [])),
+        userId
+      );
+  // A row this page never judged is refused, never passed.
+  const judged = new Set(rows);
+  return {
+    recordUnreadable: (row) => gate.undecidable.has(row),
+    partNotShown: (row) => !judged.has(row) || gate.notShown.has(row),
+    ownerDecides: (row) => Boolean(row.id && owned.has(row.id)),
   };
 }
 
@@ -595,6 +743,7 @@ export async function resolveBatchedReviewAuthorityFacts(args: {
   rows: ReadonlyArray<
     Pick<
       ReviewedProposal,
+      | "id"
       | "workspaceId"
       | "agentUserId"
       | "targetType"
@@ -608,6 +757,7 @@ export async function resolveBatchedReviewAuthorityFacts(args: {
   (
     row: Pick<
       ReviewedProposal,
+      | "id"
       | "workspaceId"
       | "agentUserId"
       | "targetType"
@@ -633,11 +783,9 @@ export async function resolveBatchedReviewAuthorityFacts(args: {
       .from(workspaces)
       .where(inArray(workspaces.id, wsIds));
     for (const w of wsRows) {
-      const s = w.settings as WorkspaceSettings | undefined;
       policyByWs.set(
         w.id,
-        (s?.aiGovernance?.proposalApprovalPolicy ??
-          "owner_and_admins") as ProposalApprovalPolicy
+        approvalPolicyOf(w.settings as WorkspaceSettings | undefined)
       );
     }
     const memberRows = await db.query.workspaceMembers.findMany({
@@ -665,6 +813,12 @@ export async function resolveBatchedReviewAuthorityFacts(args: {
     ? runWithoutGrant(readSessions)
     : readSessions());
 
+  const recordFacts = await recordFactsFor(
+    rows as readonly ReviewedProposal[],
+    userId,
+    actingAgentUserId
+  );
+
   // These facts serve the APPROVE verdict (`resolveViewerReviewVerdicts`), so
   // an acting agent floors the class exactly as in the mutation resolver.
   const viewerIsAgent = Boolean(actingAgentUserId) || viewerIsAgentPrincipal;
@@ -689,7 +843,7 @@ export async function resolveBatchedReviewAuthorityFacts(args: {
   }
 
   return (row) => ({
-    policy: policyByWs.get(row.workspaceId ?? "") ?? "owner_and_admins",
+    policy: policyByWs.get(row.workspaceId ?? "") ?? DEFAULT_APPROVAL_POLICY,
     memberRole: roleByWs.get(row.workspaceId ?? ""),
     viewerIsAgent,
     viewerIsPodAdmin,
@@ -697,6 +851,9 @@ export async function resolveBatchedReviewAuthorityFacts(args: {
       ? (creatorByAgentId.get(row.agentUserId) ?? null)
       : undefined,
     subjectSessionUnreadable: sessionBlocks(row),
+    recordUnreadable: recordFacts.recordUnreadable(row as ReviewedProposal),
+    partNotShown: recordFacts.partNotShown(row as ReviewedProposal),
+    recordOwnerDecides: recordFacts.ownerDecides(row as ReviewedProposal),
   });
 }
 
@@ -997,6 +1154,15 @@ export function reviewRefusalMessage(
   reason: ReviewAuthorityReason,
   action: string
 ): string {
+  if (reason === "not-shown") {
+    return `This request holds something that cannot be shown to you here, so you cannot ${action} it`;
+  }
+  if (reason === "record-only") {
+    const who = "the record's owner, or somebody who may open it";
+    return action === "approve" || action === "reject"
+      ? `This request is about a record you cannot open. It stays open for somebody who may decide it: ${who}`
+      : `This request is about a record you cannot open. Only ${who} can ${action} it`;
+  }
   return reason === "session-only"
     ? `Only people in this session can ${action} this proposal`
     : `Not authorized to ${action} this proposal`;
@@ -1024,7 +1190,10 @@ export function reviewRefusalMessage(
  * `proposal-decision-grant.tripwire`.
  */
 export function assertMayDecideProposal(
-  verb: "approve" | "reject",
+  // `approve_ordinary`: the narrower in-app right (`proposal.approve_ordinary`,
+  // services/proposals/ordinary-approval.ts); `proposal.approve` never covers
+  // it and it never covers `approve`: a gate verb is matched by name only.
+  verb: "approve" | "reject" | "approve_ordinary",
   act: string = verb,
   grant: KeyGrant | undefined = getRequestGrant(),
   target?: ProposalGrantTarget

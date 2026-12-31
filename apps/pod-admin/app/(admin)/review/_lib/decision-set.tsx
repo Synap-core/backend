@@ -17,6 +17,7 @@
  */
 
 import { useState } from "react";
+import Link from "next/link";
 import { TRPCClientError } from "@trpc/client";
 import { Button } from "@heroui/react";
 import { Check } from "lucide-react";
@@ -83,6 +84,10 @@ function DecisionSet({ ids }: { ids: readonly string[] }) {
   const t = useT(CATALOGS);
   const utils = trpc.useUtils();
   const [all, setAll] = useState(false);
+  // The press asks once, in a sentence, before it writes N decisions.
+  const [confirming, setConfirming] = useState(false);
+  // How many one press accepted, when every one of them was written.
+  const [receipt, setReceipt] = useState<number | null>(null);
   const [failures, setFailures] = useState<
     Array<{ id: string; title: string; error: string }>
   >([]);
@@ -121,7 +126,8 @@ function DecisionSet({ ids }: { ids: readonly string[] }) {
   async function acceptAll() {
     if (!property || !accepted) return;
     const sent = waiting;
-    setFailures([]);
+    setConfirming(false);
+    setReceipt(null);
     try {
       const res = await accept.mutateAsync({
         items: sent.map((e) => ({
@@ -146,6 +152,7 @@ function DecisionSet({ ids }: { ids: readonly string[] }) {
         }))
       );
       const n = sent.length - left.length;
+      setReceipt(n > 0 && left.length === 0 ? n : null);
       showReceipt({
         title:
           n === 0
@@ -159,7 +166,9 @@ function DecisionSet({ ids }: { ids: readonly string[] }) {
     } catch (err) {
       if (err instanceof TRPCClientError && redirectToLoginIfUnauthorized(err))
         return;
-      // Some may be written already: never "nothing changed".
+      // The old list no longer describes this press; the re-read below lists
+      // what still waits. Some may be written already: never "nothing changed".
+      setFailures([]);
       showReceipt({
         title: t("decisions.failed"),
         description: personError(err, t("decisions.failedHint")),
@@ -174,20 +183,31 @@ function DecisionSet({ ids }: { ids: readonly string[] }) {
   }
 
   const shown = all ? waiting : waiting.slice(0, ROW_CAP);
+  const receiptShown =
+    receipt !== null && waiting.length === 0 && failures.length === 0;
+  // Accept all acts on every decision named; with some unread it would
+  // silently leave them out, so it is not offered until all are read.
+  const canAccept = waiting.length > 0 && !!accepted && !readError;
   return (
     <SectionCard
       variant="flat"
-      title={t("decisions.heading", { n: waiting.length })}
+      title={
+        receiptShown
+          ? t("decisions.title")
+          : t("decisions.heading", { n: waiting.length })
+      }
+      hideTitle={receiptShown}
       actions={
-        waiting.length > 0 &&
-        accepted && (
+        canAccept &&
+        !confirming && (
           <Button
             size="sm"
             radius="md"
             color="primary"
+            className="max-sm:h-10"
             startContent={<Check className="h-4 w-4" aria-hidden />}
             isLoading={accept.isPending}
-            onPress={() => void acceptAll()}
+            onPress={() => setConfirming(true)}
           >
             {t("decisions.accept", { n: waiting.length })}
           </Button>
@@ -203,10 +223,67 @@ function DecisionSet({ ids }: { ids: readonly string[] }) {
           }}
         />
       )}
-      {!readError && waiting.length === 0 && (
+      {confirming && canAccept && (
+        <div
+          role="group"
+          aria-label={t("decisions.accept", { n: waiting.length })}
+          className="flex flex-col gap-2"
+        >
+          <p className="type-caption text-foreground">
+            {t("decisions.confirm", { n: waiting.length })}
+            {waiting.length > shown.length &&
+              ` ${t("decisions.unseen", { n: waiting.length - shown.length })}`}
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              radius="md"
+              color="primary"
+              className="max-sm:h-10"
+              isLoading={accept.isPending}
+              onPress={() => void acceptAll()}
+            >
+              {t("decisions.confirmYes", { n: waiting.length })}
+            </Button>
+            <Button
+              size="sm"
+              radius="md"
+              variant="light"
+              className="max-sm:h-10"
+              isDisabled={accept.isPending}
+              onPress={() => setConfirming(false)}
+            >
+              {t("decisions.cancel")}
+            </Button>
+          </div>
+        </div>
+      )}
+      {!readError && waiting.length > 0 && !accepted && (
+        <p className="type-meta text-foreground/65">
+          {t("decisions.noAccept")}
+        </p>
+      )}
+      {receiptShown && (
+        <div className="flex flex-wrap items-center gap-2">
+          <p role="status" className="type-caption text-foreground">
+            {t("decisions.receipt", { n: receipt })}
+          </p>
+          <Button
+            as={Link}
+            href="/review"
+            size="sm"
+            radius="md"
+            variant="flat"
+            className="max-sm:h-10"
+          >
+            {t("decisions.back")}
+          </Button>
+        </div>
+      )}
+      {!readError && !receiptShown && waiting.length === 0 && (
         <ResourceRowEmpty message={t("decisions.clear")} />
       )}
-      {!lifecycle.error && gone > 0 && (
+      {!lifecycle.error && !receiptShown && gone > 0 && (
         <p className="type-meta text-foreground/65">
           {t("decisions.gone", { n: gone })}
         </p>
@@ -241,7 +318,12 @@ function DecisionSet({ ids }: { ids: readonly string[] }) {
         ))}
       </ul>
       {waiting.length > ROW_CAP && (
-        <Button size="sm" variant="light" onPress={() => setAll((v) => !v)}>
+        <Button
+          size="sm"
+          variant="light"
+          className="max-sm:h-10"
+          onPress={() => setAll((v) => !v)}
+        >
           {all ? t("list.showFewer") : t("list.showAll", { n: waiting.length })}
         </Button>
       )}

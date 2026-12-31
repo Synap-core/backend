@@ -18,6 +18,7 @@ import {
 } from "@synap-core/types/fact-catalog";
 import {
   OperationalEventTypes,
+  catalogEntryOf,
   getEventCatalog,
   getFactCatalog,
   isValidEventType,
@@ -66,12 +67,29 @@ describe("fact catalog entries", () => {
     }
   );
 
-  it.each(entries.filter(([, e]) => e.reach === "fan-out"))(
-    "%s reaches the fan-out, so it is authorable as a trigger",
-    (_key, e) => {
-      expect(() => validateEventPattern(e.type)).not.toThrow();
+  /** Acts outside the pod: the first word is the provider. */
+  const families = entries.filter(([, e]) => e.type.startsWith("*."));
+
+  it.each(
+    entries.filter(([, e]) => e.reach === "fan-out" && !e.type.startsWith("*."))
+  )("%s reaches the fan-out, so it is authorable as a trigger", (_key, e) => {
+    expect(() => validateEventPattern(e.type)).not.toThrow();
+  });
+
+  it("an act outside the pod is heard, and never a trigger: a rule that sends could answer its own send", () => {
+    expect(families.map(([, e]) => e.type).sort()).toEqual([
+      "*.action.completed",
+      "*.send.completed",
+    ]);
+    for (const [, e] of families) {
+      expect(e.reach).toBe("fan-out");
+      expect(e.reachesMatcher).toBe(false);
+      const member = e.type.replace("*", "linkedin");
+      expect(catalogEntryOf(member)?.type).toBe(e.type);
+      expect(() => validateEventPattern(member)).toThrow();
     }
-  );
+    expect(catalogEntryOf("linkedin.transition.completed")).toBeUndefined();
+  });
 
   it('the logged half is all `reach: "log"` (so the parity tripwire may skip it)', () => {
     for (const [key, e] of entries)

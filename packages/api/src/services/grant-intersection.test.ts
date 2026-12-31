@@ -198,3 +198,48 @@ describe("boundByAgentLimit: an outside AI's turn stays within its one limit", (
     ).toBe(true);
   });
 });
+
+describe("the pod place never meets a pin (decision 097415a5)", () => {
+  const NIL = "00000000-0000-0000-0000-000000000000";
+  it("an app's pod-place scope met with a project-pinned ceiling is left out, never a scope no check can parse", () => {
+    const met = intersectKeyGrants(
+      {
+        clientId: null,
+        scopes: [
+          {
+            permissions: ["entity.person.create"],
+            projectIds: ["2b1c2a4e-5b6d-4e8f-9a0b-1c2d3e4f5a6b"],
+          },
+        ],
+      },
+      {
+        clientId: "app_x",
+        scopes: [
+          { permissions: ["entity.person.create"], workspaceIds: [NIL] },
+        ],
+      }
+    );
+    expect(met.scopes.some((s) => s.workspaceIds?.includes(NIL))).toBe(false);
+    expect(met.scopes).toEqual([
+      {
+        permissions: [],
+        workspaceIds: null,
+        projectIds: null,
+        entityIds: null,
+      },
+    ]);
+  });
+
+  it("met with an unpinned ceiling it stays the pod place", () => {
+    const met = intersectKeyGrants(
+      { clientId: null, scopes: [{ permissions: ["entity.person.create"] }] },
+      {
+        clientId: "app_x",
+        scopes: [
+          { permissions: ["entity.person.create"], workspaceIds: [NIL] },
+        ],
+      }
+    );
+    expect(met.scopes.map((s) => s.workspaceIds)).toEqual([[NIL]]);
+  });
+});

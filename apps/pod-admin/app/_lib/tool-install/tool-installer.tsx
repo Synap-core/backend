@@ -128,12 +128,12 @@ export function Installer({ placement }: { placement: ToolPlacement }) {
     return (
       <SectionCard title={t("install.title")}>
         <div className="flex flex-col gap-2">
-          <p className="text-[12.5px] text-foreground/75">
+          <p className="type-meta text-foreground/75">
             {t("install.noComputers")}
           </p>
           <Link
             href="/my-devices"
-            className={`inline-flex w-fit items-center gap-1.5 rounded-sm text-[12.5px] font-medium text-primary hover:underline ${FOCUS_RING}`}
+            className={`inline-flex w-fit items-center gap-1.5 rounded-sm type-meta font-medium text-primary hover:underline ${FOCUS_RING}`}
           >
             {t("install.openComputers")} <ArrowRight size={13} />
           </Link>
@@ -261,11 +261,11 @@ export function Installer({ placement }: { placement: ToolPlacement }) {
         {computer && computer.canInstall !== false && (
           <>
             <div className="flex flex-col gap-2 border-t border-foreground/[0.07] pt-3">
-              <p className="text-[12.5px] font-medium text-foreground">
+              <p className="type-meta font-medium text-foreground">
                 {t("install.settingsTitle")}
               </p>
               {placement.settingsProblem ? (
-                <p role="alert" className="text-[12.5px] text-status-down">
+                <p role="alert" className="type-meta text-status-down">
                   {t("install.settingsBroken", {
                     problem: placement.settingsProblem,
                   })}
@@ -289,13 +289,13 @@ export function Installer({ placement }: { placement: ToolPlacement }) {
                   isDisabled={pending}
                 />
               ) : (
-                <p className="text-[12.5px] text-foreground/65">
+                <p className="type-meta text-foreground/65">
                   {t("install.noSettings")}
                 </p>
               )}
             </div>
             <div className="flex flex-col gap-2 rounded-lg bg-foreground/[0.03] p-3 ring-1 ring-inset ring-foreground/10">
-              <p className="text-[12.5px] font-medium text-foreground">
+              <p className="type-meta font-medium text-foreground">
                 {t("consent.title", { computer: computer.name })}
               </p>
               <ToolConsent
@@ -311,7 +311,7 @@ export function Installer({ placement }: { placement: ToolPlacement }) {
         {answer?.status === "refused" && (
           <div
             role="alert"
-            className="flex items-start gap-2 text-[12.5px] text-status-down"
+            className="flex items-start gap-2 type-meta text-status-down"
           >
             <CircleAlert size={14} className="mt-0.5 shrink-0" />
             <span>
@@ -395,7 +395,7 @@ function Done({
           />
         )}
         <div className="flex flex-col gap-2">
-          <p className="text-[12.5px] leading-relaxed text-foreground/75">
+          <p className="type-meta leading-relaxed text-foreground/75">
             {proposed
               ? t("install.proposed")
               : answer.addedToPod
@@ -407,14 +407,14 @@ function Done({
           {proposed ? (
             <Link
               href={navHref("review", { focus: answer.proposalId })}
-              className={`inline-flex w-fit items-center gap-1.5 rounded-sm text-[12.5px] font-medium text-primary hover:underline ${FOCUS_RING}`}
+              className={`inline-flex w-fit items-center gap-1.5 rounded-sm type-meta font-medium text-primary hover:underline ${FOCUS_RING}`}
             >
               {t("install.openReview")} <ArrowRight size={13} />
             </Link>
           ) : (
             <Link
               href={myComputerHref(computerId)}
-              className={`inline-flex w-fit items-center gap-1.5 rounded-sm text-[12.5px] font-medium text-primary hover:underline ${FOCUS_RING}`}
+              className={`inline-flex w-fit items-center gap-1.5 rounded-sm type-meta font-medium text-primary hover:underline ${FOCUS_RING}`}
             >
               {t("install.openComputer", { computer: computerName })}{" "}
               <ArrowRight size={13} />

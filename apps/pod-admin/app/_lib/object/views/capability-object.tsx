@@ -144,6 +144,8 @@ import {
 } from "../../presence/use-presence-grace";
 import { RenderedObject } from "../content/rendered-object";
 import type { ObjectFrame } from "./object-frame";
+import { ObjectVersions } from "./object-versions";
+import { versionsT } from "./versions-copy";
 
 export function CapabilityObject({
   id,
@@ -524,7 +526,13 @@ export function CapabilityObject({
     </ul>
   );
 
-  return frame.object({
+  const subject = {
+    kind: "engine",
+    objectKind: "capability",
+    slot: "detail",
+    objectId: id,
+  } as const;
+  const normal = frame.object({
     header: {
       kind: "capability",
       title: card?.name ?? cap.name,
@@ -635,7 +643,7 @@ export function CapabilityObject({
         )}
         <section className="flex flex-col gap-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-[13px] font-medium text-foreground">
+            <h2 className="type-caption font-medium text-foreground">
               {objectViewsT()("cap.actions")}
             </h2>
             {canToggle && offCount > 1 && (
@@ -643,7 +651,7 @@ export function CapabilityObject({
                 {graceLeft !== null && (
                   <span
                     data-presence-grace=""
-                    className="text-[11.5px] text-foreground/65"
+                    className="type-meta text-foreground/65"
                   >
                     Confirmed for {formatGraceLeft(graceLeft)}
                   </span>
@@ -665,17 +673,17 @@ export function CapabilityObject({
             )}
           </div>
           {canToggle && offCount > 1 && (
-            <p className="text-[12.5px] text-foreground/65">
+            <p className="type-meta text-foreground/65">
               Turns on {offCount} actions. One confirmation.
             </p>
           )}
           {parent && (
-            <p className="text-[12.5px] text-foreground/65">
+            <p className="type-meta text-foreground/65">
               {toolsT()("addOn.why", { base: parent.name })}
             </p>
           )}
           {!canToggle && verbs.length > 0 && (
-            <p className="text-[12.5px] text-foreground/65">
+            <p className="type-meta text-foreground/65">
               {whoTurnsVerbsOn(workspaceId ? spaceName : null)}
             </p>
           )}
@@ -685,13 +693,13 @@ export function CapabilityObject({
               className="flex flex-col gap-2 rounded-lg border border-foreground/[0.06] px-3 py-2.5"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-[12.5px] font-medium text-foreground">
+                <h3 className="type-meta font-medium text-foreground">
                   {objectViewsT()("tool.approvals.title")}
                 </h3>
                 {viewerIsPodAdmin && (
                   <Link
                     href={approvalsHref}
-                    className="text-[12px] font-medium text-primary underline-offset-2 hover:underline"
+                    className="type-meta font-medium text-primary underline-offset-2 hover:underline"
                   >
                     {objectViewsT()("tool.approvals.all")}
                   </Link>
@@ -713,7 +721,7 @@ export function CapabilityObject({
                     onSet={setToolEveryone}
                   />
                   {!viewerIsPodAdmin && (
-                    <p className="text-[11.5px] text-foreground/65">
+                    <p className="type-meta text-foreground/65">
                       {objectViewsT()("tool.approvals.whoSets")}
                     </p>
                   )}
@@ -737,12 +745,7 @@ export function CapabilityObject({
             bundle's `defaults.capability`), else here. Its acts above stay
             the host's. */}
         <RenderedObject
-          subject={{
-            kind: "engine",
-            objectKind: "capability",
-            slot: "detail",
-            objectId: id,
-          }}
+          subject={subject}
           workspaceId={workspaceId}
           title={card?.name ?? cap.name}
           fallback={
@@ -772,6 +775,24 @@ export function CapabilityObject({
       ...(card ? { raw: card } : {}),
     },
   });
+  return (
+    <ObjectVersions
+      frame={frame}
+      kind="capability"
+      id={id}
+      title={card?.name ?? cap.name}
+      subject={subject}
+      workspaceId={workspaceId}
+      loading="Loading tool…"
+      mark={
+        providerConnect && connectActionOf(providerConnect.view)
+          ? versionsT()("mark.notConnected")
+          : null
+      }
+    >
+      {normal}
+    </ObjectVersions>
+  );
 }
 
 const AddOnIcon = kindIcon("capability");
@@ -796,10 +817,10 @@ function AddOnsSection({
       data-addons=""
       aria-label={t("addOns.title")}
     >
-      <h2 className="text-[13px] font-medium text-foreground">
+      <h2 className="type-caption font-medium text-foreground">
         {t("addOns.title")}
       </h2>
-      <p className="text-[12.5px] text-foreground/65">
+      <p className="type-meta text-foreground/65">
         {t("addOns.why", { base })}
       </p>
       <div className="-mx-2 divide-y divide-foreground/[0.05]">
@@ -846,10 +867,10 @@ function AccessSection({
       className="flex flex-col gap-2"
       aria-label={t("access.title")}
     >
-      <h2 className="text-[13px] font-medium text-foreground">
+      <h2 className="type-caption font-medium text-foreground">
         {t("access.title")}
       </h2>
-      {!canToggle && <p className="text-[12.5px] text-foreground/65">{who}</p>}
+      {!canToggle && <p className="type-meta text-foreground/65">{who}</p>}
       <ul className="-mx-2 flex flex-col">
         {tools.map((tool) => {
           const service = resolveServiceName(tool.name);
@@ -861,10 +882,10 @@ function AccessSection({
             >
               <div className="flex min-h-10 items-center gap-3">
                 <div className="flex min-w-0 flex-1 flex-col">
-                  <span className="truncate text-[13px] text-foreground">
+                  <span className="truncate type-caption text-foreground">
                     {t("access.row", { service })}
                   </span>
-                  <span className="text-[11.5px] text-foreground/65">
+                  <span className="type-meta text-foreground/65">
                     {t("access.why", { service })}
                   </span>
                 </div>
@@ -877,13 +898,13 @@ function AccessSection({
                     aria-label={t("access.turnOn", { service })}
                   />
                 ) : (
-                  <span className="shrink-0 text-[12px] text-status-down">
+                  <span className="shrink-0 type-meta text-status-down">
                     {t("access.off")}
                   </span>
                 )}
               </div>
               {refusals[tool.id] && (
-                <p className="text-[12px] text-status-down" role="alert">
+                <p className="type-meta text-status-down" role="alert">
                   {refusals[tool.id]}
                 </p>
               )}
@@ -932,7 +953,7 @@ function VerbRow({
         <div className="flex min-w-0 flex-1 flex-col">
           <span className="flex min-w-0 items-center gap-2">
             <span
-              className="truncate text-[13px] text-foreground"
+              className="truncate type-caption text-foreground"
               title={verb.verbId}
             >
               {name}
@@ -941,13 +962,13 @@ function VerbRow({
               size="sm"
               radius="sm"
               variant="flat"
-              className="h-5 shrink-0 text-[10.5px]"
+              className="h-5 shrink-0 type-label"
             >
               {verb.type}
             </Chip>
           </span>
           {verb.description && (
-            <span className="line-clamp-2 text-[11.5px] text-foreground/65">
+            <span className="line-clamp-2 type-meta text-foreground/65">
               {verb.description}
             </span>
           )}
@@ -974,7 +995,7 @@ function VerbRow({
         )}
       </div>
       {refusal && (
-        <p className="text-[12px] text-status-down" role="alert">
+        <p className="type-meta text-status-down" role="alert">
           {refusal}
         </p>
       )}

@@ -46,6 +46,8 @@ import {
   db,
   eq,
   focusSessions,
+  listSubjectMoves,
+  readSessionStageHistory,
   recordReactionOutcomes,
   type ReactionLogEntry,
 } from "@synap/database";
@@ -74,7 +76,12 @@ import {
 } from "./advance-stage.js";
 import { isOwedSlot } from "./owed-outputs.js";
 import { readStageOutcomes } from "./stage-outputs-approved.js";
-import { readReachedMoveTarget } from "./stage-subject-status.js";
+import {
+  readReachedMoveTarget,
+  writeGatePassStatuses,
+  writeStageSubjectStatus,
+  type StageSubjectStatusOutcome,
+} from "./stage-subject-status.js";
 
 const logger = createLogger({ module: "focus-sessions/advance-if-stage-met" });
 
@@ -156,6 +163,8 @@ export async function planStageWorkStep(
   if (!here?.key || !left) return null;
   if (!resume) {
     if (resolveStageGate(left)?.kind === "awaits") return null;
+    // A legacy approval stamp is a person's mark: never written by itself.
+    if (LEGACY_STAMPS.has(here.key)) return null;
     const gate = resolveStageGate(here);
     if (gate && gate.kind !== "check") return null;
   }
@@ -228,6 +237,114 @@ export async function planStageWorkStep(
     toStageName: here.name ?? here.key,
     met: stage.outcomes.filter((o) => o.met).map((o) => o.label),
   };
+}
+
+/** A subject its run left behind: the step landed, the subject's write did not. */
+export interface SubjectLeftBehind {
+  kind: "subject";
+  session: StageAdvanceSession & { userId: string };
+  fromStage: string | null;
+  toStage: string;
+  /** A check gate passed on the way: the stage left reaches its status first. */
+  gated: boolean;
+  /** The thing's title and where it goes, in words. */
+  title: string;
+  label: string;
+}
+
+/**
+ * The advance THIS fact made whose subject did not follow (the advance door
+ * threw after its stage was written), or null: the stage ledger says the fact
+ * brought the session where it stands, and nobody moved the subject since. So
+ * a retry after everything landed finds nothing. Read only.
+ */
+export async function planSubjectLeftBehind(
+  sessionId: string,
+  transitionId: string
+): Promise<SubjectLeftBehind | null> {
+  const [s] = await db
+    .select({
+      id: focusSessions.id,
+      userId: focusSessions.userId,
+      status: focusSessions.status,
+      currentStage: focusSessions.currentStage,
+      stageHistory: focusSessions.stageHistory,
+      workspaceId: focusSessions.workspaceId,
+      projectId: focusSessions.projectId,
+      channelId: focusSessions.channelId,
+      playbookId: focusSessions.playbookId,
+      subjectEntityId: focusSessions.subjectEntityId,
+    })
+    .from(focusSessions)
+    .where(eq(focusSessions.id, sessionId))
+    .limit(1);
+  const entry = readSessionStageHistory(s?.stageHistory).at(-1);
+  if (
+    !s?.subjectEntityId ||
+    !entry ||
+    s.status !== "active" ||
+    entry.stageKey !== s.currentStage ||
+    entry.bySystem?.transitionId !== transitionId
+  ) {
+    return null;
+  }
+  const proc = await loadSessionProcess({
+    sessionId: s.id,
+    playbookId: s.playbookId,
+  });
+  const here = proc?.stages.find((x) => x?.key === entry.stageKey);
+  if (!here) return null;
+  const gated = resolveStageGate(here)?.kind === "check";
+  const left = proc?.stages.find((x) => x?.key === entry.fromStage);
+  const reached = stageOnApproved(left);
+  const value = here.subjectStatus?.trim() || (gated ? reached : null);
+  if (!value) return null;
+  const target = await readReachedMoveTarget({
+    session: s,
+    subjectEntityId: s.subjectEntityId,
+    value,
+  });
+  if (!target || target.current === value) return null;
+  // Moved since by anyone else (the stage left's own status aside): theirs.
+  const since = Date.parse(entry.enteredAt);
+  const moves = await listSubjectMoves(db, [
+    { subjectType: "entity", subjectId: s.subjectEntityId },
+  ]);
+  if (moves.some((m) => m.to !== reached && Date.parse(m.recordedAt) > since)) {
+    return null;
+  }
+  return {
+    kind: "subject",
+    session: s,
+    fromStage: entry.fromStage,
+    toStage: here.key,
+    gated,
+    title: target.title,
+    label: target.label,
+  };
+}
+
+/** Bring the subject where its run stands, as the advance would have. */
+export async function writeSubjectLeftBehind(
+  b: SubjectLeftBehind,
+  cause: TransitionCause
+): Promise<StageSubjectStatusOutcome> {
+  const by = {
+    session: b.session,
+    userId: b.session.userId,
+    actor: { kind: "system" as const, userId: b.session.userId },
+    cause,
+    rethrowFault: true,
+  };
+  if (!b.gated) return writeStageSubjectStatus({ ...by, toStage: b.toStage });
+  const pass = await writeGatePassStatuses({
+    ...by,
+    gatedStage: b.toStage,
+    fromStage: b.fromStage,
+  });
+  return pass.entered.status === "skipped" && pass.reached
+    ? pass.reached
+    : pass.entered;
 }
 
 /** The advance door's input for a planned step: the system's, compare-and-set. */

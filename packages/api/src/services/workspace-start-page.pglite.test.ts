@@ -55,12 +55,8 @@ vi.mock("../utils/permission-check.js", () => ({
   previewPermissionDecision: vi.fn(async () => ({ decision: "allow" })),
   proposedMessageFor: vi.fn(() => "proposed"),
 }));
-vi.mock("../utils/domain-mutation.js", () => ({
-  recordDomainMutation: vi.fn(async () => undefined),
-}));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(),
   getBoss: vi.fn(),
 }));
 vi.mock("../utils/audit-log.js", () => ({ auditLog: vi.fn() }));
@@ -922,7 +918,7 @@ describe("a document is a Home too: a space's through setPrimarySurface, a proje
     expect(await spaceDocHomes()).toEqual(before);
   });
 
-  it("a template cannot declare a document (its id means nothing on another pod); a runtime start page can", async () => {
+  it("a template names its page Home by slug, never by id (an id means nothing on another pod); a runtime start page names it by id", async () => {
     const {
       workspacePrimarySurfaceSchema,
       workspaceRuntimePrimarySurfaceSchema,
@@ -932,6 +928,22 @@ describe("a document is a Home too: a space's through setPrimarySurface, a proje
     expect(workspaceRuntimePrimarySurfaceSchema.safeParse(doc).success).toBe(
       true
     );
+    // Founder, 29 Dec 2026: the authoring form, the page the template ships.
+    const bySlug = {
+      kind: "document",
+      documentSlug: "money-home",
+      fallback: { kind: "view", viewName: "Money" },
+    };
+    expect(workspacePrimarySurfaceSchema.safeParse(bySlug).success).toBe(true);
+    expect(workspaceRuntimePrimarySurfaceSchema.safeParse(bySlug).success).toBe(
+      false
+    );
+    expect(
+      workspacePrimarySurfaceSchema.safeParse({
+        ...bySlug,
+        fallback: { kind: "cell", cellKey: "x" },
+      }).success
+    ).toBe(false);
   });
 
   it("a template EXPORT drops a document Home with its stated reason (no start-page form)", async () => {

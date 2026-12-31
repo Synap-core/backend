@@ -192,6 +192,10 @@ export const en = {
     "Part of it couldn’t be read, so something may be missing.",
   "agent.knows.connects":
     "It connects by itself. Its rules are sent when it starts work. It loads a skill when it asks for one.",
+  "agent.knows.connectsPrompt":
+    "It connects by itself. Its rules are sent with every prompt. It loads a skill when it asks for one.",
+  "agent.knows.connectsRun":
+    "It connects by itself. Its rules are sent at each run. It loads a skill when it asks for one.",
   "agent.knows.space": "Space",
   "agent.knows.noSpace": "Outside any space",
   "agent.knows.onlyItsPerson": "Only its person",
@@ -318,10 +322,32 @@ export const en = {
   "act.reply.readFailed": "Its question couldn’t be read.",
   "act.reply.noRoom":
     "The AI asked you a question, but its conversation couldn’t be found.",
+  "criterion.held.ai": "Could not be graded: AI unavailable",
+  "criterion.held.no_service": "Could not be graded: no AI service",
+  "criterion.held.no_other_judge": "No other AI here to grade it",
+  "criterion.held.stopped": "Not graded: the AI was unavailable",
+  "act.grade.again": "Have it graded again",
+  "act.grade.open": "Grade it yourself",
+  "act.grade.openStopped": "Grade it, or have it graded again",
   "act.grade.ask": "Grade this check yourself:",
   "act.grade.pass": "Pass",
   "act.grade.fail": "Fail",
   "act.grade.note": "Add a note",
+  "act.grade.spent":
+    "The AI’s automatic checks ran out on this check, so it is yours to grade. Your grade moves the work on, and you can change it later.",
+  "act.grade.failSure":
+    "Fail says this check is not met. You can change the grade later.",
+  "act.grade.failConfirm": "Confirm Fail",
+  "act.grade.cancel": "Cancel",
+  "act.grade.receipt.pass": "Graded Pass. You can change it.",
+  "act.grade.receipt.fail": "Graded Fail. You can change it.",
+  "act.grade.change": "Change grade",
+  "grade.readFailed":
+    "Whether this check waits for your grade couldn’t be read.",
+  "needs.title": "Needs you",
+  "needs.waiting": "{n} waiting on you",
+  "needs.showAll": "Show all {n}",
+  "needs.failed": "What this session is waiting on you for couldn’t be read.",
   "act.grade.noteLabel": "Note with your grade",
   "act.grade.notePlaceholder": "Why (optional), sent with Pass or Fail",
   "act.terminal":
@@ -525,6 +551,10 @@ export const fr: Catalog<typeof en> = {
     "Une partie n’a pas pu être lue : il peut manquer quelque chose.",
   "agent.knows.connects":
     "Il se connecte seul. Ses règles lui sont envoyées quand il commence à travailler. Il charge une compétence quand il la demande.",
+  "agent.knows.connectsPrompt":
+    "Il se connecte seul. Ses règles lui sont envoyées avec chaque message. Il charge une compétence quand il la demande.",
+  "agent.knows.connectsRun":
+    "Il se connecte seul. Ses règles lui sont envoyées à chaque exécution. Il charge une compétence quand il la demande.",
   "agent.knows.space": "Espace",
   "agent.knows.noSpace": "Hors de tout espace",
   "agent.knows.onlyItsPerson": "Sa personne seulement",
@@ -622,7 +652,7 @@ export const fr: Catalog<typeof en> = {
     "Hors de « Tout approuver » : chacune vous demande de choisir, ou de voir ce qu’elle change, avant de s’appliquer. Ouvrez-la pour répondre.",
   "sweep.hold.not_a_proposal": "Ce n’est pas une demande",
   "sweep.hold.cluster": "Regroupe plusieurs demandes",
-  "sweep.hold.undecidable": "Vous ne pouvez pas décider celle-ci",
+  "sweep.hold.undecidable": "Vous ne pouvez pas décider de celle-ci",
   "sweep.hold.needs_input": "Vous demande de choisir",
   "sweep.hold.unnamed": "Ouvrez-la pour voir ce qu’elle change",
   "sweep.hold.not_loaded": "Pas encore chargée",
@@ -650,10 +680,32 @@ export const fr: Catalog<typeof en> = {
   "act.reply.readFailed": "Impossible de lire sa question.",
   "act.reply.noRoom":
     "L’IA vous a posé une question, mais sa conversation est introuvable.",
+  "criterion.held.ai": "Évaluation impossible : IA indisponible",
+  "criterion.held.no_service": "Évaluation impossible : aucun service d’IA",
+  "criterion.held.no_other_judge": "Aucune autre IA ici pour l’évaluer",
+  "criterion.held.stopped": "Non évalué : l’IA était indisponible",
+  "act.grade.again": "Relancer l’évaluation",
+  "act.grade.open": "L’évaluer vous-même",
+  "act.grade.openStopped": "L’évaluer, ou relancer l’évaluation",
   "act.grade.ask": "Évaluez ce contrôle vous-même :",
   "act.grade.pass": "Réussi",
   "act.grade.fail": "Échoué",
   "act.grade.note": "Ajouter une note",
+  "act.grade.spent":
+    "Les contrôles automatiques de l’IA sont épuisés sur ce contrôle : c’est à vous de l’évaluer. Votre évaluation fait avancer le travail, et vous pourrez la modifier.",
+  "act.grade.failSure":
+    "Échoué indique que ce contrôle n’est pas rempli. Vous pourrez modifier l’évaluation.",
+  "act.grade.failConfirm": "Confirmer Échoué",
+  "act.grade.cancel": "Annuler",
+  "act.grade.receipt.pass": "Évalué Réussi. Vous pouvez modifier l’évaluation.",
+  "act.grade.receipt.fail": "Évalué Échoué. Vous pouvez modifier l’évaluation.",
+  "act.grade.change": "Modifier l’évaluation",
+  "grade.readFailed":
+    "Impossible de lire si ce contrôle attend votre évaluation.",
+  "needs.title": "Attend votre réponse",
+  "needs.waiting": "{n} en attente de vous",
+  "needs.showAll": "Tout afficher ({n})",
+  "needs.failed": "Impossible de lire ce que cette session attend de vous.",
   "act.grade.noteLabel": "Note avec votre évaluation",
   "act.grade.notePlaceholder":
     "Pourquoi (facultatif), envoyé avec Réussi ou Échoué",

@@ -21,6 +21,7 @@ import {
   and,
   desc,
   eq,
+  gte,
   inArray,
   ChannelRepository,
   objectRoomLensIs,
@@ -32,10 +33,16 @@ import {
   ChannelType,
   entities,
   agents,
+  projects,
+  projectTracks,
   type Channel,
 } from "@synap/database/schema";
 import { AccessContext, scopedDb } from "../../access/index.js";
-import { loadReadableDocument } from "../../utils/document-edit-access.js";
+import {
+  canEditDocument,
+  loadReadableDocument,
+} from "../../utils/document-edit-access.js";
+import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
 import type { ObjectRoomType } from "../../utils/channel-visibility.js";
 import { randomUUID } from "crypto";
 
@@ -53,13 +60,41 @@ type EntityRow = typeof entities.$inferSelect;
 export async function assertObjectReadable(
   userId: string,
   ref: ObjectRef
-): Promise<{ workspaceId: string | null; ownerId: string }> {
+): Promise<{
+  workspaceId: string | null;
+  ownerId: string;
+  title: string | null;
+}> {
+  if (ref.type === "track") {
+    const reader = scopedDb(AccessContext.operator({ userId }));
+    const goal = await reader.findFirst<typeof projectTracks.$inferSelect>(
+      projectTracks,
+      { where: eq(projectTracks.id, ref.id) }
+    );
+    const project = goal
+      ? await reader.findFirst<typeof projects.$inferSelect>(projects, {
+          where: eq(projects.id, goal.projectId),
+        })
+      : undefined;
+    if (!goal || !project) {
+      throw new TRPCError({ code: "NOT_FOUND", message: "Goal not found" });
+    }
+    return {
+      workspaceId: project.workspaceId ?? null,
+      ownerId: project.userId,
+      title: goal.name,
+    };
+  }
   if (ref.type === "document") {
     const doc = await loadReadableDocument(userId, ref.id);
     if (doc.deletedAt) {
       throw new TRPCError({ code: "NOT_FOUND", message: "Document not found" });
     }
-    return { workspaceId: doc.workspaceId ?? null, ownerId: doc.userId };
+    return {
+      workspaceId: doc.workspaceId ?? null,
+      ownerId: doc.userId,
+      title: doc.title ?? null,
+    };
   }
   const entity = await scopedDb(
     AccessContext.operator({ userId })
@@ -67,7 +102,35 @@ export async function assertObjectReadable(
   if (!entity || entity.deletedAt) {
     throw new TRPCError({ code: "NOT_FOUND", message: "Entity not found" });
   }
-  return { workspaceId: entity.workspaceId ?? null, ownerId: entity.userId };
+  return {
+    workspaceId: entity.workspaceId ?? null,
+    ownerId: entity.userId,
+    title: entity.title ?? null,
+  };
+}
+
+/** May `userId` change the object (the editor floor)? */
+export async function isObjectEditor(
+  userId: string,
+  object: ObjectRef
+): Promise<boolean> {
+  if (object.type === "document") {
+    const doc = await loadReadableDocument(userId, object.id);
+    return (await canEditDocument(userId, doc)).allowed;
+  }
+  const { workspaceId, ownerId } = await assertObjectReadable(userId, object);
+  try {
+    // A goal's floor is its project's: the owner counts only without a space
+    // (`tracks-service.assertProjectWrite`).
+    await assertWorkspaceWrite(db, userId, {
+      workspaceId,
+      ownerId: object.type === "track" && workspaceId ? undefined : ownerId,
+    });
+    return true;
+  } catch (err) {
+    if (err instanceof TRPCError && err.code === "FORBIDDEN") return false;
+    throw err;
+  }
 }
 
 /**
@@ -126,6 +189,30 @@ export async function archiveObjectChannels(
         eq(channels.status, ChannelStatus.ACTIVE),
         eq(channels.contextObjectType, type),
         inArray(channels.contextObjectId, [...ids])
+      )
+    );
+}
+
+/**
+ * Open an object's rooms again when the object is RESTORED: the inverse of
+ * {@link archiveObjectChannels}. Only the rooms its delete archived (at or
+ * after `since`, when it was deleted): one a person had archived before stays.
+ */
+export async function reopenObjectChannels(
+  type: ObjectRef["type"],
+  id: string,
+  since: Date
+): Promise<void> {
+  await db
+    .update(channels)
+    .set({ status: ChannelStatus.ACTIVE, updatedAt: new Date() })
+    .where(
+      and(
+        eq(channels.channelType, ChannelType.GROUP),
+        eq(channels.status, ChannelStatus.ARCHIVED),
+        eq(channels.contextObjectType, type),
+        eq(channels.contextObjectId, id),
+        gte(channels.updatedAt, since)
       )
     );
 }

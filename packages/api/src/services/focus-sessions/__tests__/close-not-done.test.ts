@@ -11,6 +11,7 @@ import {
   hasOpenRequiredWork,
   notDoneAtCloseError,
   openRequiredWork,
+  ungradedLine,
 } from "../close-not-done.js";
 
 const criterion = { key: "tests-pass", statement: "Tests pass" };
@@ -64,6 +65,70 @@ describe("openRequiredWork", () => {
       ],
     });
     expect(w.outcomes.map((o) => o.key)).toEqual(["tests"]);
+  });
+
+  it("the refusal names what a check's evidence goes under, where it is not its key", () => {
+    const evidence = (key: string, evidenceKey: string) => ({
+      key,
+      statement: key,
+      check: { kind: "evidence", evidenceKey },
+    });
+    const work = openRequiredWork({
+      criteria: [
+        evidence("payment-matched", "payment-reference"),
+        evidence("invoice", "invoice"),
+        evidence("spent", "other-name"),
+      ],
+      latest: [],
+      agentMovable: new Set(["payment-matched", "invoice"]),
+      expectedOutputs: [],
+    });
+    const { message } = notDoneAtCloseError(work);
+    expect(message).toContain(
+      'payment-matched (evidence: "payment-reference") (not graded)'
+    );
+    expect(message).toContain("invoice (not graded)");
+    // Its tries are spent: no evidence is asked for any more.
+    expect(message).not.toContain("other-name");
+  });
+
+  it("a check's grade card is that check: it waits on the person, never holds", () => {
+    const work = openRequiredWork({
+      criteria: [{ ...criterion, check: { kind: "human" } }],
+      latest: [],
+      agentMovable: new Set(),
+      expectedOutputs: [
+        {
+          key: "check-tests-pass",
+          kind: "criterion",
+          criterionKey: "tests-pass",
+          label: "Check: Tests pass",
+          owner: "human",
+          status: "pending",
+        },
+        {
+          key: "sign-off",
+          label: "Sign-off",
+          owner: "human",
+          status: "pending",
+        },
+        {
+          key: "disguised",
+          kind: "criterion",
+          // An agent asked it: without an asker it is a failed check's old card.
+          askedBy: "agent-1",
+          label: "Send the contract",
+          owner: "human",
+          status: "pending",
+        },
+      ],
+    });
+    expect(work.waiting.criteria.map((c) => c.key)).toEqual(["tests-pass"]);
+    // What the person really owes still does, whatever kind an agent gave it.
+    expect(work.owedByPerson.map((o) => o.key)).toEqual([
+      "sign-off",
+      "disguised",
+    ]);
   });
 
   it("a criterion checking the person's own slot waits on the person", () => {
@@ -162,6 +227,7 @@ describe("openRequiredWork", () => {
     });
     expect(err.code).toBe("NOT_DONE");
     expect(err.message).toContain("tests-pass (failed)");
+    expect(err.message).not.toContain("graded after the close");
     expect(err.message).toContain("sign-off");
     expect(err.message).toContain("synap_evaluate_session");
     expect(err.message).toContain("wait for the person");
@@ -244,5 +310,32 @@ describe("the close reason", () => {
     expect(closeReasonFields("cancelled", "r")).toEqual({ cancelReason: "r" });
     expect(closeReasonFields("failed", "r")).toEqual({});
     expect(closeReasonFields("closed", undefined)).toEqual({});
+  });
+});
+
+describe("what the closer tells the person about grades on their way", () => {
+  const open = (key: string) => ({
+    key,
+    statement: key,
+    verdict: "unmeasured" as const,
+  });
+  const work = {
+    criteria: [open("a"), open("b"), open("later")],
+    gradedAfterClose: ["a", "b"],
+  };
+
+  it("how many, that it is now, and where; what nobody grades stays apart", () => {
+    const said = ungradedLine(work, "https://pod.test/open/s1")!;
+    expect(said).toContain(
+      "Tell the person that these 2 checks are being graded right now and that the result will be on the session's page, https://pod.test/open/s1; never call them open or unmeasured."
+    );
+    expect(said).toContain("Not graded after the close: later.");
+  });
+
+  it("before the close, or with nothing to grade: no such promise", () => {
+    expect(ungradedLine(work, null)).not.toContain("Tell the person");
+    expect(
+      ungradedLine({ criteria: [open("later")] }, "https://pod.test/open/s1")
+    ).not.toContain("being graded");
   });
 });

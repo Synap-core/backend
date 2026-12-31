@@ -46,9 +46,11 @@ import {
   deriveProposalProjectId,
   getActingAgentUserId,
   getRequestGrant,
+  isApprovedAct,
   recordWriteSessionFiling,
   derivedReceiptProjectFor,
   getNamedSessionId,
+  runWithoutBoundingKey,
   callingKeyAttribution,
   computeProposalDedupHash,
   podGovernanceModeOf,
@@ -107,6 +109,7 @@ import type {
   DuplicateCheck,
   RequiredLinkCheck,
 } from "@synap-core/types/proposals";
+import { packKinds } from "@synap-core/types/proposals/item-pack";
 import type { ExpectedOutput } from "@synap/playbooks";
 import type { FailureErrorClass } from "@synap-core/types/failures";
 import {
@@ -114,6 +117,7 @@ import {
   resolveActionLabel,
   resolveObjectNoun,
   resolveObjectNounPlural,
+  resolveRecordKind,
   resolvePackageNoun,
   humanizeToken,
 } from "@synap-core/types/vocabulary";
@@ -166,20 +170,25 @@ import { isDoNotContactSetWrite } from "../services/channels/do-not-contact-fiel
 import { stampWritingRunner } from "../services/focus-sessions/session-runners.js";
 import { assertRunNotFenced } from "../services/focus-sessions/run-fence.js";
 import { normalizeExpectedLabel } from "../services/focus-sessions/expected-label.js";
-import { logEvent } from "../lib/event-helpers.js";
+import { logRequested } from "../lib/event-helpers.js";
 import { AGENT_WRITE_EVENT_KIND } from "../lib/run-event-kinds.js";
 import { openLink, openPath } from "./deep-links.js";
 // TYPE-ONLY: the value import is deferred inside the cap refusal (that module
 // imports this one, so a runtime import here would be a cycle).
 import type { RaiseProposalCapRequest } from "../services/proposals/recommend-raise-proposal-cap.js";
+import { isPersonalTarget } from "@synap/database";
 import { propertyLinkLevel } from "./profile-schema-write-access.js";
 import { profileOwnershipRequirement } from "./profile-pod-wide-fields.js";
 import { isPodAdmin } from "./workspace-role.js";
 import {
-  CELL_LIVE_ROLES,
   cellLiveRuleMessage,
   makesCellLive,
 } from "../services/cells/cell-live-rule.js";
+import {
+  approvalPolicyOf,
+  approverSeatRoles,
+  type ProposalApprovalPolicy,
+} from "../services/proposals/who-may-approve.js";
 import {
   grantWriteDenial,
   type GrantWriteInput,
@@ -653,7 +662,7 @@ export async function resolveActingChannelId(
 export function requestedEventTypeFor(
   targetType: string,
   proposalType: string
-): string {
+): `${string}.requested` {
   const subject = targetType.endsWith("s")
     ? targetType.slice(0, -1)
     : targetType;
@@ -779,6 +788,7 @@ type EntityPreviousData = {
   description?: string | null;
   profileSlug?: string | null;
   documentId?: string | null;
+  homeWorkspaceId?: string | null;
   properties?: Record<string, unknown>;
 };
 
@@ -843,7 +853,7 @@ export async function getEffectiveGovernance(
      * otherwise).
      */
     podMode: "optimistic" | "careful" | "custom";
-    proposalApprovalPolicy: "owner_and_admins" | "any_editor" | "admins_only";
+    proposalApprovalPolicy: ProposalApprovalPolicy;
     /**
      * Whether rung 2.5 proposes EVERY destructive action: true unless the
      * pod's `@internal` row is on, which applies a soft delete or an archive
@@ -929,8 +939,7 @@ export async function getEffectiveGovernance(
   );
 
   const settings = effective.settings;
-  const proposalApprovalPolicy =
-    settings?.aiGovernance?.proposalApprovalPolicy ?? "owner_and_admins";
+  const proposalApprovalPolicy = approvalPolicyOf(settings);
 
   // The rules every agent gets: never an agent- or class-scoped row, never a
   // rule naming one object (0420).
@@ -1127,13 +1136,23 @@ function judgedWriteOf(opts: {
   subjectType: string;
   action: string;
   releasesSessionBlocker?: SessionBlockerRelease;
+  changesOwnPendingPieces?: boolean;
 }): {
   subjectType: string;
   action: string;
   /** Rung 0's write for a release: the session update door's, exactly. */
   grantWrite?: GrantWriteInput;
   subjectEntityId?: string;
+  /** The door's own act, whose stricter rule still wins (`alsoRuledAs`). */
+  alsoRuledAs?: { subjectType: string; action: string };
 } {
+  if (opts.changesOwnPendingPieces && opts.subjectType === "whiteboard") {
+    return {
+      subjectType: "whiteboard",
+      action: "place",
+      alsoRuledAs: { subjectType: opts.subjectType, action: opts.action },
+    };
+  }
   const release = opts.releasesSessionBlocker;
   if (!release) return { subjectType: opts.subjectType, action: opts.action };
   return {
@@ -1218,6 +1237,17 @@ export interface PermissionCheckBaseOpts {
    * Any other link type has no cover and is judged as the delete it is.
    */
   releasesSessionBlocker?: SessionBlockerRelease;
+  /**
+   * This `whiteboard/update_shapes` or `delete_shapes` touches ONLY pieces the
+   * acting agent placed for this person and the person has not kept (founder,
+   * 28 Dec 2026). Set ONLY by `placeOnBoard`, from the board itself
+   * (`ownPendingBlockers`), and judged again under the board's lock. Revising a
+   * piece nobody kept is still PLACING it, so every rung (the key's grant, its
+   * spaces, the role, the agent's limit, floors, rules, the ceiling) judges it
+   * as `whiteboard/place`; a person's stricter rule on the act itself wins
+   * (`alsoRuledAs`). What is FILED keeps the door's own act.
+   */
+  changesOwnPendingPieces?: boolean;
   /**
    * The workspace a proposal or auto-approve receipt is FILED in, when it is
    * not the governance home: a shared role's row names no space, so its write
@@ -1308,7 +1338,11 @@ export interface PermissionCheckBaseOpts {
    * callers for scope/identity-bearing writes that must always be reviewed
    * (e.g. promoting an entity workspace→pod-wide, or changing its profile TYPE).
    * Honored only on the AI/agent governance paths — a trusted operator is the
-   * authority and is never forced to self-propose. RBAC/CBAC denials still take
+   * authority and is never forced to self-propose. (One exception lives
+   * OUTSIDE this gate: a run of an automation stamped
+   * `metadata.governance.forceProposeWrites` asks first even for its owner,
+   * judged by `decideAutomationWrite` and the capability gate; founder, 27 Dec
+   * 2026, session dacc0961. A person's direct writes stay never forced.) RBAC/CBAC denials still take
    * precedence over the forced proposal.
    */
   forcePropose?: boolean;
@@ -1564,7 +1598,10 @@ export async function checkPermissionOrPropose(
 export async function previewPermissionDecision(
   opts: PermissionCheckOpts
 ): Promise<PermissionDecisionPreview> {
-  const result = await evaluatePermission(withNamedSession(opts), true);
+  // A dry run records no refusal on a delegated turn's bounding key.
+  const result = await runWithoutBoundingKey(() =>
+    evaluatePermission(withNamedSession(opts), true)
+  );
   if ("__dryRunPropose" in result) return { decision: "propose" };
   if ("denied" in result) return { decision: "deny", reason: result.reason };
   if (result.granted === true) return { decision: "execute" };
@@ -1750,6 +1787,7 @@ function anonymousPolicyInput(facts: AnonymousPolicyFacts): AgentPolicyInput {
     // table above for why the corresponding rung no-ops.
     agentCapabilities: undefined, // rung 1
     subjectKind: undefined, // rung 1 — read only alongside agentCapabilities
+    subjectKinds: undefined, // rung 1 — the same, for a write over many records
     isAgentOwnedWorkspace: undefined, // rung 3
     writesRequireProposal: undefined, // rung 5 — no reachable source
     channelCapabilities: undefined, // rungs 2.7-tighten + 7
@@ -1884,8 +1922,8 @@ async function evaluatePermission(
   // (`judged.grantWrite`); every other write as its own door.
   const grantDenied = await grantWriteDenial({
     ...(judged.grantWrite ?? {
-      subjectType,
-      action,
+      subjectType: judged.subjectType,
+      action: judged.action,
       workspaceId:
         opts.grantWorkspaceId !== undefined
           ? opts.grantWorkspaceId
@@ -1954,8 +1992,10 @@ async function evaluatePermission(
   // admin of its space (founder, 7 Dec 2026, `services/cells/cell-live-rule.ts`),
   // so `cell/define` asks `manage` of a person. An editor then lands on the
   // "member with an insufficient role" branch below and PROPOSES. An agent
-  // keeps `write`: it always proposes a cell (rung 2.09), and its approval is
-  // owner/admin only (`review-authority.ts`).
+  // keeps `write`: it proposes a cell (rung 2.09) unless the pod's settings
+  // yield that rung, and then only for a person who could make the cell live
+  // themselves (`personMakesCellLive` below). Its approval is owner/admin only
+  // (`review-authority.ts`).
   const cellLiveWrite = makesCellLive(subjectType, action);
   const requiredPermission =
     cellLiveWrite && !agentUserId
@@ -1978,7 +2018,21 @@ async function evaluatePermission(
         asAgent: !!agentUserId,
       });
 
-      if (!result.allowed) {
+      // A member whose role is not enough, replaying exactly what somebody who
+      // may decide it approved: that yes is the consent, so it is not asked
+      // for again. Every other rung still runs.
+      const approved =
+        !result.allowed &&
+        !agentUserId &&
+        !!result.role &&
+        isApprovedAct({
+          subjectType,
+          action,
+          targetId: data?.id,
+          workspaceId,
+        });
+
+      if (!result.allowed && !approved) {
         const isMembershipMiss = result.reason === WORKSPACE_MEMBERSHIP_MISS;
         if (isMembershipMiss && agentUserId) {
           return { denied: true, reason: AGENT_PERSON_NOT_MEMBER };
@@ -2053,17 +2107,18 @@ async function evaluatePermission(
             .from(workspaces)
             .where(eq(workspaces.id, workspaceId))
             .limit(1);
-          const settings = ws?.settings as WorkspaceSettings | undefined;
-          const policy =
-            settings?.aiGovernance?.proposalApprovalPolicy ??
-            "owner_and_admins";
-          // A cell version is approved by an owner or admin whatever the
-          // space's policy (the review ladder's cell rung).
-          const reviewerRoles: string[] = cellLiveWrite
-            ? [...CELL_LIVE_ROLES]
-            : policy === "any_editor"
-              ? ["owner", "admin", "editor"]
-              : ["owner", "admin"];
+          // THE RULE's seats (`services/proposals/who-may-approve.ts`): a
+          // cell version on the space-manage rung whatever the space's
+          // policy, any other write on the policy rung. Only a SEATED
+          // reviewer other than the proposer counts here.
+          const reviewerRoles = [
+            ...approverSeatRoles({
+              rung: cellLiveWrite ? "space-manage" : "policy",
+              policy: approvalPolicyOf(
+                ws?.settings as WorkspaceSettings | undefined
+              ),
+            }),
+          ];
           const reviewerRows = await db
             .select({ userId: workspaceMembers.userId })
             .from(workspaceMembers)
@@ -2404,6 +2459,10 @@ async function evaluatePermission(
     // A create the duplicate door found a possible twin of (B2c): an AI write
     // is filed anyway, as a proposal, and the reviewer decides. A person's own
     // create is never forced (B2e) — `isAiWrite` keeps the human path out.
+    // (The one exception to "never forced" is not here: a run of an automation
+    // stamped `forceProposeWrites` asks first even for its owner, decided in
+    // `decideAutomationWrite` and the capability gate; founder, 27 Dec 2026,
+    // session dacc0961. A person's direct writes stay never forced.)
     const isAgentPossibleDuplicate =
       isAiWrite && opts.possibleDuplicate === true;
 
@@ -2499,8 +2558,10 @@ async function evaluatePermission(
         // A blocker release is judged as its session's update (`judged`).
         subjectType: judged.subjectType,
         action: judged.action,
+        ...(judged.alsoRuledAs ? { alsoRuledAs: judged.alsoRuledAs } : {}),
         channelCapabilities,
         subjectProfileSlug,
+        subjectKinds: packKinds(judged.action, data),
         subjectEntityId:
           judged.subjectEntityId ??
           (typeof data?.id === "string"
@@ -2537,7 +2598,7 @@ async function evaluatePermission(
       // An OUTSIDE AI's Synap AI turn (decision 4): the ladder above judged
       // Synap AI; the outside AI's own write mode applies too, the stricter
       // of the two. Tighten only: a write that would apply proposes instead.
-      const gov: typeof ladder =
+      const judgedGov: typeof ladder =
         ladder.decision === "execute" &&
         !ladder.labPod &&
         (await outsideAgentWriteModeAsks({
@@ -2551,6 +2612,30 @@ async function evaluatePermission(
               reasonCode: "GOVERNANCE_RULE",
             }
           : ladder;
+      // The settings let the agent define the cell, but never past its person:
+      // an editor's agent proposes, as the editor does (`cell-live-rule.ts`).
+      // Tighten only. A pod-wide cell already asked for a pod admin at the door
+      // (`cellDefineScopeRefusal`).
+      const personMakesCellLive =
+        judgedGov.decision === "execute" && cellLiveWrite && workspaceId
+          ? await verifyWorkspaceAccess({
+              userId,
+              workspaceId,
+              requiredPermission: "manage",
+            })
+          : null;
+      const gov: typeof ladder =
+        personMakesCellLive && !personMakesCellLive.allowed
+          ? {
+              decision: "propose",
+              reason: roleExceedSentence({
+                action,
+                subjectType,
+                role: personMakesCellLive.role ?? "member",
+                proposer: "agent",
+              }),
+            }
+          : judgedGov;
 
       if (gov.decision === "deny") {
         // Refused by the agent's own LIMIT (rung 1): recorded like a key's
@@ -3431,7 +3516,7 @@ function buildRendererSetSummary(data: Record<string, unknown>): string | null {
 
   // Kind-level (the `profile` subject): slot + profileSlug are both present.
   if (typeof data.slot === "string" && typeof data.profileSlug === "string") {
-    const noun = resolveObjectNoun(data.profileSlug);
+    const noun = resolveRecordKind(data.profileSlug);
     const slotWord = humanizeToken(data.slot).toLowerCase();
     // The per-object exception binds the renderer for ONE entity, not for the
     // kind. Saying "the Task detail renderer" there would tell the reviewer
@@ -3448,7 +3533,7 @@ function buildRendererSetSummary(data: Record<string, unknown>): string | null {
       typeof data.entityTitle === "string" && data.entityTitle.trim()
         ? `"${data.entityTitle.trim()}"`
         : typeof data.profileSlug === "string"
-          ? `one ${resolveObjectNoun(data.profileSlug)}`
+          ? `one ${resolveRecordKind(data.profileSlug)}`
           : "one object";
     return `${verb} the detail renderer for ${subject} to "${cellName}"`;
   }
@@ -4379,6 +4464,7 @@ export async function notifyProposalCreated(
             `${input.proposalType} ${input.targetType}`,
           agentUserId: input.agentUserId ?? undefined,
           sessionId: proposal.sessionId,
+          onlyFor: isPersonalTarget(input.targetType) ? input.userId : null,
         },
     proposalId: proposal.id,
   });
@@ -4757,7 +4843,7 @@ export async function agentProposalCap(agentUserId: string): Promise<number> {
   const recentRows = await db
     .select({
       status: proposals.status,
-      isPartial: drizzleSql<boolean>`coalesce(jsonb_path_exists(${proposals.data}, '$.dispositions.*.status ? (@ == "reject")'), false)`,
+      isPartial: drizzleSql<boolean>`coalesce(jsonb_path_exists(${proposals.data}, '$.dispositions.* ? (@.status == "reject" && !(@.reasonCode == "not_confirmed"))'), false)`,
     })
     .from(proposals)
     .where(
@@ -5306,7 +5392,7 @@ async function createProposal(args: {
     async (tx) => {
       let reqEventId = requestedEventId;
       if (!reqEventId) {
-        reqEventId = await logEvent(
+        reqEventId = await logRequested(
           userId,
           requestedEventTypeFor(singularType, action),
           { targetId, ...(targetName ? { targetName } : {}), summary },
@@ -5743,6 +5829,7 @@ export async function captureEntityPreviousData(
         preview: entities.preview,
         type: entities.type,
         documentId: entities.documentId,
+        homeWorkspaceId: entities.homeWorkspaceId,
         properties: entities.properties,
       })
       .from(entities)
@@ -5758,6 +5845,8 @@ export async function captureEntityPreviousData(
       snapshot.profileSlug = entity.type ?? null;
     if (data.documentId !== undefined)
       snapshot.documentId = entity.documentId ?? null;
+    if (data.homeWorkspaceId !== undefined)
+      snapshot.homeWorkspaceId = entity.homeWorkspaceId ?? null;
 
     // Snapshot only the property keys the proposal sets or deletes, so the
     // before-map stays scoped to what actually changes.

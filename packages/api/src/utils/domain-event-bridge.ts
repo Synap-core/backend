@@ -135,6 +135,11 @@ function mapToSocketEvent(
       event: "document:deleted",
       workspaceIdRequired: true,
     },
+    // Listed again, which clients read as an update, as for an entity.
+    "document.restore.completed": {
+      event: EventNames.DOCUMENT_UPDATED,
+      workspaceIdRequired: true,
+    },
     "workspaceMembers.add.completed": {
       event: "workspace:member_added",
       workspaceIdRequired: true,

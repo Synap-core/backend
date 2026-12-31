@@ -15,6 +15,7 @@
  *   POST   /focus-sessions/:id/outputs — record an existing object as an output
  *   POST   /focus-sessions/:id/outputs/delegate — hand a declared slot to an agent
  *   POST   /focus-sessions/:id/outputs/answer — the person answers a slot (human keys only)
+ *   POST   /focus-sessions/:id/outputs/attest — the person closes an act ask (human keys only)
  *   GET    /focus-sessions/:id/answers — poll the owner's answers since a cursor
  *   POST   /focus-sessions/:sessionId/complete-run — close running playbook_run
  *
@@ -22,6 +23,10 @@
  * so getCaller() (which creates a hubProtocolRouter caller) cannot reach it.
  */
 
+import {
+  isReservedOutputLabel,
+  RESERVED_OUTPUT_LABEL_REFUSAL,
+} from "../../../services/session-document/label.js";
 import type { OwedEvent } from "@synap/events";
 import { isDeepStrictEqual } from "node:util";
 import { grantWriteDenial } from "../../../utils/grant-write-check.js";
@@ -34,6 +39,8 @@ import {
   upsertOutcomes,
 } from "../../../services/focus-sessions/outcome-declarations.js";
 import { z } from "@hono/zod-openapi";
+import type { Context } from "hono";
+import { GITHUB_HOST } from "@synap-core/types/preferences/model";
 import {
   goalCriterionKeysSchema,
   sessionEvidenceSchema,
@@ -53,6 +60,7 @@ import {
   playbookRuns,
   drizzleSql,
   liveRunStatusWhere,
+  ownerAndActor,
   getRequestGrant,
   getRequestApiKeyId,
   getRequestClientKey,
@@ -71,6 +79,7 @@ import {
   runSupersededBody,
 } from "../../../services/focus-sessions/run-fence.js";
 import {
+  GITHUB_TOKEN_USERNAME,
   GithubPassError,
   mintGithubPass,
 } from "../../../services/github/github-pass.js";
@@ -108,7 +117,10 @@ import {
   AskAnswerValueSchema,
   AskResolvesWhenSchema,
   AskSchema,
+  ASK_CHANGED_PREFIX,
+  ASK_INVALID_PREFIX,
   PROVIDE_SECRET_USES,
+  SLOT_MOVED_ON_PHRASES,
 } from "@synap-core/types/ask";
 import {
   completeFocusSession,
@@ -176,6 +188,10 @@ import {
   SESSION_ARTIFACT_KINDS,
 } from "../../../services/focus-sessions/record-session-artifact.js";
 import { isOutputRefVisible } from "../../../services/focus-sessions/assert-output-ref-visible.js";
+import {
+  mayWriteInSession,
+  type WritableSession,
+} from "../../../services/focus-sessions/may-write-in-session.js";
 import { sessionTargetsSchema } from "../../../services/focus-sessions/session-targets-wire.js";
 import type { FollowOutcome } from "../../../services/focus-sessions/follow-playbook.js";
 import type { StageSubjectStatusOutcome } from "../../../services/focus-sessions/stage-subject-status.js";
@@ -186,6 +202,7 @@ import {
   answerDoorInputIssue,
   answerGrantWrite,
   answerSessionSlot,
+  attestSessionSlot,
   correctRelayedAnswer,
   describeAnswerRefusal,
   describeRelayRefusal,
@@ -240,6 +257,7 @@ import {
   postOwnCriteriaChangeNotice,
 } from "../../../services/focus-sessions/update-session.js";
 import { fileAskList } from "../../../services/focus-sessions/file-ask-list.js";
+import { barePermissionAskRefusal } from "../../../services/focus-sessions/bare-permission-ask.js";
 import {
   readSessionUndoSnapshot,
   stampSessionUpdate,
@@ -253,16 +271,19 @@ import { ErrorSchema, uuidParam, uuidQueryParam } from "./_codecs/_openapi.js";
 import { registerOpenApi } from "./_codecs/_register.js";
 import { CliOutdatedSchema } from "./_codecs/computer.js";
 import {
+  actingUserIdFor,
   confineWorkspaceOrForbidden,
   errCode,
   hasScope,
   httpStatusForTrpcError,
   isUuid,
   logger,
+  provenAgentOf,
   rejectAgentReviewer,
   resolveActingContext,
   resolveRowActingContext,
   type HubHono,
+  type HubVariables,
   readJsonBody,
 } from "./_shared.js";
 import { jsonGoverned } from "../proposal-response.js";
@@ -921,6 +942,8 @@ const BlockOutputBodySchema = z.object({
 
 const UnblockOutputBodySchema = z.object({
   expectedLabel: z.string().min(1).max(500),
+  /** The `askVersion` of the card handed back (absent there = 1). */
+  askVersion: z.number().int().positive().optional(),
 });
 
 /**
@@ -960,6 +983,71 @@ const AnswerOutputBodySchema = z
   });
 
 /**
+ * The person's "I did it" on an `act` ask: the label, bound to the ask they
+ * saw. The tRPC twin's input (`focusSessions.attestOutput`).
+ */
+const AttestOutputBodySchema = z.object({
+  expectedLabel: z.string().min(1).max(500),
+  askFingerprint: z.string().min(1).max(64).optional(),
+  askVersion: z.number().int().positive().optional(),
+});
+
+/**
+ * The attest door's refusals, named. The words are the tRPC twin's
+ * (`slotOwnershipResult`) and the answer door's (`describeAnswerRefusal`); a
+ * slot that has already moved on (done, retired, taken back by the agent, the
+ * ask changed) is a 409 here, a stale tap and not a bad request.
+ */
+function attestRefusal(
+  result: Exclude<
+    Awaited<ReturnType<typeof attestSessionSlot>>,
+    { status: "attested" }
+  >,
+  expectedLabel: string,
+  sessionId: string
+): { status: 400 | 404 | 409; error: string } {
+  switch (result.status) {
+    case "already_done":
+      return {
+        status: 409,
+        error: `"${expectedLabel}" ${SLOT_MOVED_ON_PHRASES.alreadyDone}`,
+      };
+    case "retired":
+      return {
+        status: 409,
+        error: `"${expectedLabel}" ${SLOT_MOVED_ON_PHRASES.retired}: there is nothing left to attest`,
+      };
+    case "not_owed_by_you":
+      return {
+        status: 409,
+        error: `"${expectedLabel}" ${SLOT_MOVED_ON_PHRASES.notOwedByYou} — an agent still owes it`,
+      };
+    case "answer_required":
+      return {
+        status: 400,
+        error: `${ASK_INVALID_PREFIX} "${expectedLabel}" asks for an answer — answer it rather than marking it done`,
+      };
+    case "ask_changed":
+      return {
+        status: 409,
+        error: `${ASK_CHANGED_PREFIX} the question on "${expectedLabel}" changed since you opened it — here is the current one`,
+      };
+    default: {
+      const refusal = describeAnswerRefusal(result, expectedLabel, sessionId);
+      return {
+        status:
+          refusal.code === "NOT_FOUND"
+            ? 404
+            : refusal.code === "CONFLICT"
+              ? 409
+              : 400,
+        error: refusal.message,
+      };
+    }
+  }
+}
+
+/**
  * An agent RELAYS the person's chat words to the question it asked — the
  * Hub twin of MCP `synap_relay_answer`; the ONE schema lives beside the
  * service (`relaySessionAnswer`).
@@ -970,11 +1058,30 @@ const RelayAnswerBodySchema = RelaySessionAnswerInputSchema;
 /** `POST /focus-sessions/:id/run-claim` (0510): the run's process, as its X-Synap-Process. */
 const RunClaimBodySchema = z.object({ process: z.string().min(1).max(300) });
 
-/** `POST /focus-sessions/:id/github-pass` (design 2763e190 G2b): the run that asks. */
-const GithubPassBodySchema = z.object({
+/** The repositories a run narrows its pass to (`owner/name`). */
+const PassRepositoriesSchema = z
+  .array(z.string().min(3).max(201))
+  .min(1)
+  .max(20)
+  .optional();
+
+const passRun = {
   process: z.string().min(1).max(300),
   epoch: z.number().int().min(1),
-  repositories: z.array(z.string().min(3).max(201)).min(1).max(20).optional(),
+};
+
+/**
+ * `POST /focus-sessions/:id/code-pass` (Plan 3 D1): the run that asks. Strict:
+ * a misnamed `repos` must be refused, never read as "every granted one".
+ */
+const CodePassBodySchema = z
+  .object({ ...passRun, repos: PassRepositoriesSchema })
+  .strict();
+
+/** `POST /focus-sessions/:id/github-pass`: the same ask, before it named a code host. */
+const GithubPassBodySchema = z.object({
+  ...passRun,
+  repositories: PassRepositoriesSchema,
 });
 
 const SessionAnswersWaitQuerySchema = z.object({
@@ -1143,6 +1250,34 @@ async function subjectFromQuery(c: {
 /** `GET /focus-sessions/owed`'s page: 1–200 slots, default 50 (tRPC `owed`). */
 const OWED_DOOR_DEFAULT_LIMIT = 50;
 const OWED_DOOR_MAX_LIMIT = 200;
+
+/** May this request name the session's owner: themselves, or a key that may. */
+const namesOwner = (
+  c: { get: (k: string) => unknown },
+  session: { userId: string }
+): boolean => actingUserIdFor(c, session.userId) !== null;
+
+/**
+ * Does this request take part in the session: a key that may name its owner, or
+ * `mayWriteInSession`.
+ */
+async function takesPart(
+  c: { get: (k: string) => unknown },
+  session: WritableSession,
+  userId: string
+): Promise<boolean> {
+  return (
+    namesOwner(c, session) ||
+    mayWriteInSession(session, { userId, agentUserId: provenAgentOf(c) })
+  );
+}
+
+/**
+ * The AI service reporting on a turn it ran (what the turn used, how it
+ * ended): its own key, whoever the turn was for.
+ */
+const isAiService = (c: { get: (k: string) => unknown }): boolean =>
+  c.get("keyType") === "is_internal";
 
 export function registerFocusSessionsRoutes(app: HubHono): void {
   // ── OpenAPI metadata ─────────────────────────────────────────────────────
@@ -1679,6 +1814,50 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
 
   registerOpenApi(app, {
     method: "post",
+    path: "/focus-sessions/:id/outputs/attest",
+    tags: ["FocusSessions"],
+    summary: 'Close an "act" ask: "I did it" (people only)',
+    description:
+      "The person says they did the thing an agent handed them (signed it, " +
+      "sent it): the slot is closed as done, the receipt is posted in the " +
+      "session room as the person, and the agent that handed it over is " +
+      "woken. Only for an `act` ask or an ask-less slot a person owes; an " +
+      "ask that wants an answer is refused (400 `ask_invalid:`: answer it " +
+      "through `/outputs/answer`). Refused (403) for an agent key. 409 when " +
+      "the slot has already moved on (done, retired, not the person's) or " +
+      "its ask changed (`ask_changed:`). `askFingerprint` / `askVersion` bind " +
+      "the tap to the ask the person saw. Emits " +
+      "`focus_session.slot_attested.completed`.",
+    request: {
+      params: z.object({ id: z.string().uuid() }),
+      body: AttestOutputBodySchema,
+    },
+    responses: {
+      200: {
+        description: "Closed",
+        schema: z.object({
+          ok: z.boolean(),
+          expectedLabel: z.string(),
+          kind: z.string(),
+          messageId: z.string().nullable(),
+          questionId: z.string().nullable(),
+          wokeAgentType: z.string().nullable(),
+          triggered: z.boolean(),
+        }),
+      },
+      400: { description: "Bad request", schema: ErrorSchema },
+      403: { description: "Forbidden", schema: ErrorSchema },
+      404: { description: "Not found", schema: ErrorSchema },
+      409: {
+        description: "The slot already moved on, or its ask changed",
+        schema: ErrorSchema,
+      },
+      500: { description: "Internal error", schema: ErrorSchema },
+    },
+  });
+
+  registerOpenApi(app, {
+    method: "post",
     path: "/focus-sessions/:id/answers/relay",
     tags: ["FocusSessions"],
     summary: "Relay the person's answer from a chat (agents only)",
@@ -1841,17 +2020,36 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
     },
   });
 
+  // One pass, two doors: `code-pass` names its code host; `github-pass` is the
+  // same answer in the words of the workers installed before it (Plan 3 D1).
+  const passResponses = {
+    400: { description: "Bad request", schema: ErrorSchema },
+    403: { description: "Refused", schema: ErrorSchema },
+    409: { description: "Not the live claimed run", schema: ErrorSchema },
+    412: { description: "The pod is not enrolled", schema: ErrorSchema },
+    424: {
+      description:
+        "The Control Plane refused the token (`code: GITHUB_MINT_REFUSED`, its own code in `cpCode`)",
+      schema: ErrorSchema,
+    },
+    429: { description: "Too many passes", schema: ErrorSchema },
+    500: { description: "Internal error", schema: ErrorSchema },
+    502: { description: "The Control Plane failed", schema: ErrorSchema },
+    503: { description: "No Control Plane", schema: ErrorSchema },
+  };
+
   registerOpenApi(app, {
     method: "post",
-    path: "/focus-sessions/:id/github-pass",
+    path: "/focus-sessions/:id/code-pass",
     tags: ["FocusSessions"],
-    summary: "Get a GitHub token for the live claimed run",
+    summary: "Get a code host token for the live claimed run",
     description:
-      "Design 2763e190 G2b: a worker run asks for a GitHub App token narrowed " +
-      "to the repositories its person allowed agents to push to " +
-      "(`repositories` narrows them further; default: all of them), with " +
-      "write access to push a branch and open its change for review (the " +
-      "answer's `permissions`), valid at most one hour. Answered " +
+      "Design 2763e190 G2b: a worker run asks for a token of its code host " +
+      "(`host`, GitHub today) narrowed to the repositories its person " +
+      "allowed agents to push to (`repos` narrows them further; default: " +
+      "all of them), with write access to push a branch and open its change " +
+      "for review, valid at most one hour. Git signs in over https to " +
+      "`host` with `username` and `secret`. Answered " +
       "only for the LIVE CLAIMED run: the process and `epoch` of its " +
       "run-claim. 409 `RUN_SUPERSEDED` for a stale epoch or a replaced run " +
       "(stop, do not push); 409 `RUN_NOT_CLAIMED` / `RUN_NOT_LIVE`; 403 " +
@@ -1860,8 +2058,37 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       "is allowed, `SESSION_NOT_YOURS`; 412 `GITHUB_POD_NOT_ENROLLED`; 424 " +
       "`GITHUB_MINT_REFUSED` with the Control Plane's own `cpCode` when it " +
       "answered a refusal (e.g. `GITHUB_MINT_DISABLED`). The " +
-      "token is never stored or logged by the pod: keep it in memory and " +
+      "secret is never stored or logged by the pod: keep it in memory and " +
       "never print it.",
+    request: {
+      params: z.object({ id: z.string().uuid() }),
+      body: CodePassBodySchema,
+    },
+    responses: {
+      200: {
+        description: "The pass",
+        schema: z.object({
+          host: z.string(),
+          username: z.string(),
+          secret: z.string(),
+          expiresAt: z.string(),
+          repos: z.array(z.string()),
+        }),
+      },
+      ...passResponses,
+    },
+  });
+
+  registerOpenApi(app, {
+    method: "post",
+    path: "/focus-sessions/:id/github-pass",
+    tags: ["FocusSessions"],
+    summary: "Get a GitHub token for the live claimed run (older name)",
+    description:
+      "The older name of `POST /focus-sessions/{id}/code-pass`, kept for the " +
+      "workers already installed: the same pass, checks, refusals and limit, " +
+      "with GitHub's words in the ask (`repositories`) and the answer. Use " +
+      "`code-pass`.",
     request: {
       params: z.object({ id: z.string().uuid() }),
       body: GithubPassBodySchema,
@@ -1876,19 +2103,7 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
           permissions: z.record(z.string(), z.string()),
         }),
       },
-      400: { description: "Bad request", schema: ErrorSchema },
-      403: { description: "Refused", schema: ErrorSchema },
-      409: { description: "Not the live claimed run", schema: ErrorSchema },
-      412: { description: "The pod is not enrolled", schema: ErrorSchema },
-      424: {
-        description:
-          "The Control Plane refused the token (`code: GITHUB_MINT_REFUSED`, its own code in `cpCode`)",
-        schema: ErrorSchema,
-      },
-      429: { description: "Too many passes", schema: ErrorSchema },
-      500: { description: "Internal error", schema: ErrorSchema },
-      502: { description: "The Control Plane failed", schema: ErrorSchema },
-      503: { description: "No Control Plane", schema: ErrorSchema },
+      ...passResponses,
     },
   });
 
@@ -2969,6 +3184,27 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         patch.agentUserId !== undefined
           ? resolvedAgentUserId
           : await resolveCaptureActorUserId(c, resolvedAgentUserId);
+      // A PERMISSION QUESTION WITH NO REQUEST is refused to the agent that
+      // wrote it (`bare-permission-ask.ts`), before the membrane.
+      let permissionRequestId: string | undefined;
+      let keepOwnCard: ReadonlySet<string> | undefined;
+      if (agentUserId && patch.expectedOutputs !== undefined) {
+        const stored = Array.isArray(existing.expectedOutputs)
+          ? (existing.expectedOutputs as ExpectedOutput[])
+          : [];
+        const permissionAsk = await barePermissionAskRefusal({
+          sessionId: id,
+          before: stored,
+          after: mergeExpectedOutputs(stored, patch.expectedOutputs, {
+            keepUnlisted: true,
+          }),
+        });
+        if (permissionAsk.refusal) {
+          return c.json({ error: permissionAsk.refusal }, 400);
+        }
+        permissionRequestId = permissionAsk.requestId;
+        keepOwnCard = permissionAsk.keepOwnCard;
+      }
       const goalCriteriaOfAdoption = async (
         pending: boolean
       ): Promise<{ goalCriteria?: string }> => {
@@ -3495,7 +3731,19 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
           mergeExpectedOutputs(stored, patch.expectedOutputs, {
             keepUnlisted: !!agentUserId,
           }),
-          { door: "hub_patch", provenance: { askedBy: agentUserId ?? null } }
+          {
+            door: "hub_patch",
+            provenance: { askedBy: agentUserId ?? null },
+            ...(permissionRequestId
+              ? {
+                  context: {
+                    now: new Date(),
+                    openAccessRequestId: permissionRequestId,
+                    keepOwnCard,
+                  },
+                }
+              : {}),
+          }
         );
       }
       // Shallow-merge, exactly like the `metadata` bag below — `verificationReport`
@@ -4052,10 +4300,16 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       if (!row) return c.json({ error: `Focus session ${id} not found` }, 404);
       const { listSessionEvaluations, summarizeEvaluations } =
         await import("../../../services/focus-sessions/evaluations/record.js");
-      const history = await listSessionEvaluations({
-        sessionId: id,
-        userId: acting.userId,
-      });
+      const { gradesForReader } =
+        await import("../../../services/tracks/goal-count-reader.js");
+      const history = await gradesForReader(
+        await listSessionEvaluations({
+          sessionId: id,
+          userId: acting.userId,
+        }),
+        readCriteria(row.criteria),
+        acting.userId
+      );
       return c.json({
         ...summarizeEvaluations(row.criteria, history),
         history,
@@ -4822,6 +5076,8 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         notFound: `Focus session ${id} not found`,
       });
       if (!acting.ok) return c.json({ error: acting.error }, acting.status);
+      if (!isAiService(c) && !(await takesPart(c, session, acting.userId)))
+        return c.json({ error: `Focus session ${id} not found` }, 404);
 
       await createLinks([
         {
@@ -4881,12 +5137,15 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         notFound: `Focus session ${id} not found`,
       });
       if (!acting.ok) return c.json({ error: acting.error }, acting.status);
+      if (!isAiService(c) && !(await takesPart(c, session, acting.userId)))
+        return c.json({ error: `Focus session ${id} not found` }, 404);
 
       const { ensureSessionChannel } =
         await import("../../../services/focus-sessions/ensure-session-channel.js");
       const channelId = await ensureSessionChannel({
         sessionId: session.id,
-        userId: acting.userId,
+        // The room belongs to the session's person, whoever asks for it.
+        userId: (await ownerAndActor(db, session.userId)).ownerId,
         workspaceId: session.workspaceId,
         goal: session.goal,
       });
@@ -4912,29 +5171,20 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
    * Record an EXISTING object as this session's output. Parity door for the
    * tRPC `focusSessions.attachOutput`.
    *
-   * FLOOR — WORKSPACE MEMBERSHIP, not the owner floor the tRPC door uses. This
-   * is a DELIBERATE asymmetry, kept in parity with `POST .../used` directly
-   * above rather than tightened here in passing: this door is walked by an
-   * AGENT acting on a session it did not open (the IS records what a run
-   * produced), so an owner floor would refuse the ledger write the door exists
-   * to make. The tRPC door is the HUMAN surface, where the caller IS the owner
-   * and anything else is a cross-user write. Membership is still a real floor —
-   * `resolveRowActingContext` binds to the ROW's workspace, never a body-supplied
-   * one — and the ledger row records who produced it either way. A pod-personal
-   * session has no workspace to be a member of: there the floor IS the owner. Tightening
-   * this to an owner floor is a decision about the whole hub session surface
-   * (`/used`, PATCH, `/complete-run` all share it), not about this handler.
+   * FLOOR — A PART IN THE SESSION (`mayWriteInSession`): its owner or their
+   * agent; or, with the right to write in its space, an agent it was handed to
+   * (which records what it made on a session it did not open) or a person seated
+   * in its room, themselves. Anybody else: "not found".
    *
-   * The row's OWNER is still `session.userId`, and the `refId` floor below is
-   * evaluated against that owner — so a member cannot use this door to surface
-   * an object the session's owner cannot see.
+   * The row's OWNER is still `session.userId`. The object must be visible to
+   * that owner and to whoever attaches it.
    *
    * Ungoverned, like `POST .../used` directly above: both write a PROVENANCE
    * row about work that already happened, not a domain mutation. Routing this
    * through `checkPermissionOrPropose` would mint a `focus_session/update`
    * proposal no executor re-applies — a silent no-op on approval, which is
-   * worse than an honest ungoverned ledger write. Scope + workspace membership
-   * are the floor, and the row records WHO produced it either way.
+   * worse than an honest ungoverned ledger write. The scope and the
+   * floor above hold, and the row records WHO produced it either way.
    */
   /**
    * POST /focus-sessions/:id/outputs/delegate
@@ -5137,6 +5387,17 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
                 error: `"${parsed.data.expectedLabel}" is already delivered`,
               },
               400
+            );
+          case "ask_revised":
+            return c.json(
+              {
+                error: describeAnswerRefusal(
+                  result,
+                  parsed.data.expectedLabel,
+                  id
+                ).message,
+              },
+              409
             );
           case "ref_unreachable":
           case "ask_refused":
@@ -5395,6 +5656,76 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       });
     } catch (err) {
       logger.error({ err, id }, "focus-sessions.answerOutput failed");
+      return c.json(
+        { error: err instanceof Error ? err.message : "Unknown error" },
+        httpStatusForTrpcError(err) as never
+      );
+    }
+  });
+
+  /**
+   * POST /focus-sessions/:id/outputs/attest
+   *
+   * The person closes an `act` ask ("I signed it", "I sent it") — the Hub twin
+   * of tRPC `focusSessions.attestOutput`, and the SAME service
+   * (`attestSessionSlot`), so the one rule for who may stamp a slot `done`
+   * lives in one place. The answer door refuses an `act` ask (it closes
+   * through attest), which left a person's app token with no way to close it.
+   *
+   * A PERSON'S door, as `/outputs/answer`: an AGENT key is refused (403), an
+   * agent attesting that a human did the thing is the self-graded homework the
+   * attestation exists to refuse. Grant rung: `answerGrantWrite`, the answer
+   * doors' (`session.update` on the session's own space and project).
+   */
+  app.post("/focus-sessions/:id/outputs/attest", async (c) => {
+    if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
+      return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
+    }
+    if (c.get("agentUserId")) {
+      return c.json(
+        { error: "Only the person can attest — an agent key cannot." },
+        403
+      );
+    }
+    const id = c.req.param("id");
+    const denial = await grantWriteDenial(await answerGrantWrite(id));
+    if (denial) return c.json({ error: denial }, 403);
+    if (!isUuid(id)) {
+      return c.json({ error: `Focus session ${id} not found` }, 404);
+    }
+    const raw = await c.req.json().catch(() => null);
+    const parsed = AttestOutputBodySchema.safeParse(raw);
+    if (!parsed.success) {
+      return c.json(
+        { error: "Invalid request body", details: parsed.error.flatten() },
+        400
+      );
+    }
+    try {
+      const acting = await resolveActingContext(c, {});
+      if (!acting.ok) return c.json({ error: acting.error }, acting.status);
+      const result = await attestSessionSlot({
+        sessionId: id,
+        userId: acting.userId,
+        expectedLabel: parsed.data.expectedLabel,
+        askFingerprint: parsed.data.askFingerprint,
+        askVersion: parsed.data.askVersion,
+      });
+      if (result.status !== "attested") {
+        const refusal = attestRefusal(result, parsed.data.expectedLabel, id);
+        return c.json({ error: refusal.error }, refusal.status);
+      }
+      return c.json({
+        ok: true as const,
+        expectedLabel: result.expectedLabel,
+        kind: result.kind,
+        messageId: result.messageId,
+        questionId: result.questionId,
+        wokeAgentType: result.wokeAgentType,
+        triggered: result.triggered,
+      });
+    } catch (err) {
+      logger.error({ err, id }, "focus-sessions.attestOutput failed");
       return c.json(
         { error: err instanceof Error ? err.message : "Unknown error" },
         httpStatusForTrpcError(err) as never
@@ -5734,106 +6065,135 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
   });
 
   /**
+   * POST /focus-sessions/:id/code-pass    `{process, epoch, repos?}`
    * POST /focus-sessions/:id/github-pass  `{process, epoch, repositories?}`
    *
-   * THE GitHub pass (design 2763e190 G2b, `services/github/github-pass.ts`):
-   * a token narrowed to the person's allowed repositories, for the live
-   * claimed run only. `Cache-Control: no-store`; the token is never logged.
+   * THE code pass (design 2763e190 G2b, `services/github/github-pass.ts`): a
+   * token narrowed to the person's allowed repositories, for the live claimed
+   * run only. `Cache-Control: no-store`; the token is never logged. The two
+   * doors differ by their words alone (`door`): the body's repositories key
+   * and the answer's shape.
    */
-  app.post("/focus-sessions/:id/github-pass", async (c) => {
-    c.header("Cache-Control", "no-store");
-    if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
-      return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
-    }
-    const id = c.req.param("id");
-    if (!isUuid(id)) {
-      return c.json({ error: `Focus session ${id} is not a session id.` }, 400);
-    }
-    const apiKeyId = getRequestApiKeyId();
-    const agentUserId = (c.get("agentUserId") as string | undefined) ?? null;
-    if (!apiKeyId || !agentUserId) {
-      return c.json(
-        {
-          code: "SESSION_NOT_YOURS",
-          error: "A GitHub pass is for an agent's run, asked with its key.",
-        },
-        403
-      );
-    }
-    const body = GithubPassBodySchema.safeParse(
-      await c.req.json().catch(() => null)
-    );
-    const proc = body.success ? parseProcessIdentity(body.data.process) : null;
-    if (!body.success || !proc) {
-      return c.json(
-        {
-          error:
-            'Send {process: "<host>:<pid>:<launchedAtMs>", epoch: <the run-claim epoch>, repositories?: ["owner/name", ...]}.',
-        },
-        400
-      );
-    }
-    try {
-      const acting = await resolveActingContext(c, {});
-      if (!acting.ok) return c.json({ error: acting.error }, acting.status);
-      const [place] = await db
-        .select({
-          workspaceId: focusSessions.workspaceId,
-          projectId: focusSessions.projectId,
-          metadata: focusSessions.metadata,
-        })
-        .from(focusSessions)
-        .where(
-          and(eq(focusSessions.id, id), eq(focusSessions.userId, acting.userId))
-        )
-        .limit(1);
-      if (place) {
-        // The pass leads to writes on the session's work: the key's grant
-        // must allow a session update where it counts (the claim's check).
-        const write = {
-          subjectType: "focus_session",
-          action: "update",
-          projectId: place.projectId,
-          data: { id },
-        } as const;
-        const denial = await grantWriteDenial({
-          ...write,
-          workspaceId: await sessionGrantWorkspaceId(place, write),
-        });
-        if (denial) return c.json({ error: denial }, 403);
+  const passDoor =
+    (door: "code-pass" | "github-pass") =>
+    async (c: Context<{ Variables: HubVariables }>) => {
+      c.header("Cache-Control", "no-store");
+      if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
+        return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
       }
-      const pass = await mintGithubPass({
-        sessionId: id,
-        ownerId: acting.userId,
-        agentUserId,
-        apiKeyId,
-        processKey: proc.key,
-        epoch: body.data.epoch,
-        repositories: body.data.repositories,
-        workspaceId: place?.workspaceId ?? null,
-      });
-      return c.json(pass);
-    } catch (err) {
-      if (err instanceof GithubPassError) {
-        if (err.code === "RUN_SUPERSEDED" && err.fence) {
-          return c.json(runSupersededBody(err.fence), 409);
-        }
+      const id = c.req.param("id") ?? "";
+      if (!isUuid(id)) {
         return c.json(
-          {
-            code: err.code,
-            error: err.message,
-            ...(err.cpCode ? { cpCode: err.cpCode } : {}),
-          },
-          err.status
+          { error: `Focus session ${id} is not a session id.` },
+          400
         );
       }
-      logger.error({ id }, "focus-sessions.github-pass failed");
-      return c.json(
-        { error: err instanceof Error ? err.message : "Unknown error" },
-        httpStatusForTrpcError(err) as never
-      );
-    }
-  });
+      const apiKeyId = getRequestApiKeyId();
+      const agentUserId = (c.get("agentUserId") as string | undefined) ?? null;
+      if (!apiKeyId || !agentUserId) {
+        return c.json(
+          {
+            code: "SESSION_NOT_YOURS",
+            error: "A code pass is for an agent's run, asked with its key.",
+          },
+          403
+        );
+      }
+      const raw: unknown = await c.req.json().catch(() => null);
+      const code = CodePassBodySchema.safeParse(raw);
+      const github = GithubPassBodySchema.safeParse(raw);
+      const ask =
+        door === "code-pass"
+          ? code.success && { ...code.data, asked: code.data.repos }
+          : github.success && {
+              ...github.data,
+              asked: github.data.repositories,
+            };
+      const proc = ask ? parseProcessIdentity(ask.process) : null;
+      if (!ask || !proc) {
+        return c.json(
+          {
+            error: `Send {process: "<host>:<pid>:<launchedAtMs>", epoch: <the run-claim epoch>, ${door === "code-pass" ? "repos" : "repositories"}?: ["owner/name", ...]}.`,
+          },
+          400
+        );
+      }
+      try {
+        const acting = await resolveActingContext(c, {});
+        if (!acting.ok) return c.json({ error: acting.error }, acting.status);
+        const [place] = await db
+          .select({
+            workspaceId: focusSessions.workspaceId,
+            projectId: focusSessions.projectId,
+            metadata: focusSessions.metadata,
+          })
+          .from(focusSessions)
+          .where(
+            and(
+              eq(focusSessions.id, id),
+              eq(focusSessions.userId, acting.userId)
+            )
+          )
+          .limit(1);
+        if (place) {
+          // The pass leads to writes on the session's work: the key's grant
+          // must allow a session update where it counts (the claim's check).
+          const write = {
+            subjectType: "focus_session",
+            action: "update",
+            projectId: place.projectId,
+            data: { id },
+          } as const;
+          const denial = await grantWriteDenial({
+            ...write,
+            workspaceId: await sessionGrantWorkspaceId(place, write),
+          });
+          if (denial) return c.json({ error: denial }, 403);
+        }
+        const pass = await mintGithubPass({
+          sessionId: id,
+          ownerId: acting.userId,
+          agentUserId,
+          apiKeyId,
+          processKey: proc.key,
+          epoch: ask.epoch,
+          repositories: ask.asked,
+          workspaceId: place?.workspaceId ?? null,
+        });
+        return c.json(
+          door === "code-pass"
+            ? {
+                host: GITHUB_HOST,
+                username: GITHUB_TOKEN_USERNAME,
+                secret: pass.token,
+                expiresAt: pass.expiresAt,
+                repos: pass.repositories,
+              }
+            : pass
+        );
+      } catch (err) {
+        if (err instanceof GithubPassError) {
+          if (err.code === "RUN_SUPERSEDED" && err.fence) {
+            return c.json(runSupersededBody(err.fence), 409);
+          }
+          return c.json(
+            {
+              code: err.code,
+              error: err.message,
+              ...(err.cpCode ? { cpCode: err.cpCode } : {}),
+            },
+            err.status
+          );
+        }
+        logger.error({ id }, `focus-sessions.${door} failed`);
+        return c.json(
+          { error: err instanceof Error ? err.message : "Unknown error" },
+          httpStatusForTrpcError(err) as never
+        );
+      }
+    };
+  app.post("/focus-sessions/:id/code-pass", passDoor("code-pass"));
+  app.post("/focus-sessions/:id/github-pass", passDoor("github-pass"));
 
   app.post("/focus-sessions/:id/outputs", async (c) => {
     if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
@@ -5858,6 +6218,9 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       expectedLabel,
       workspaceId: fallbackWorkspaceId,
     } = parsed.data;
+    if (isReservedOutputLabel(expectedLabel)) {
+      return c.json({ error: RESERVED_OUTPUT_LABEL_REFUSAL }, 400);
+    }
     try {
       // Load by id, bind to the row's workspace (membership check) — the same
       // two steps `/used` and the PATCH door take.
@@ -5871,6 +6234,13 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         notFound: `Focus session ${id} not found`,
       });
       if (!acting.ok) return c.json({ error: acting.error }, acting.status);
+
+      // Who takes part in the session: its owner (or a key that may name them),
+      // an agent it was handed to, a person seated in its room.
+      const forOwner = namesOwner(c, session);
+      if (!forOwner && !(await takesPart(c, session, acting.userId))) {
+        return c.json({ error: `Focus session ${id} not found` }, 404);
+      }
 
       // MEMBERSHIP FLOOR on the FALLBACK lens. `resolveRowActingContext` above
       // membership-checks the SESSION's workspace, but the body's
@@ -5893,13 +6263,14 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
 
       // The object the output POINTS AT must already be visible to the SESSION
       // OWNER — otherwise attaching it and re-reading the room leaks its live
-      // title. Same floor, same reason, as the tRPC door.
-      const refVisible = await isOutputRefVisible({
-        userId: session.userId,
-        kind,
-        refId,
-      });
-      if (!refVisible) {
+      // title. Same floor, same reason, as the tRPC door. Somebody else who
+      // attaches it must see it too: the room says its title to them.
+      const refVisible = async (userId: string) =>
+        isOutputRefVisible({ userId, kind, refId });
+      if (
+        !(await refVisible(session.userId)) ||
+        (!forOwner && !(await refVisible(acting.userId)))
+      ) {
         return c.json({ error: `No ${kind} ${refId} you can access` }, 404);
       }
 
@@ -5988,6 +6359,8 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         notFound: `Focus session ${sessionId} not found`,
       });
       if (!acting.ok) return c.json({ error: acting.error }, acting.status);
+      if (!isAiService(c) && !(await takesPart(c, session, acting.userId)))
+        return c.json({ error: `Focus session ${sessionId} not found` }, 404);
 
       // Find the running playbook_run for this session.
       const [run] = await db

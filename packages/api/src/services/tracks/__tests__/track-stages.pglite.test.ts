@@ -16,7 +16,7 @@
  *
  * Stubbed, only at infrastructure seams: `checkPermissionOrPropose` (proposes
  * for an agent, grants a human), the stage-gate proposal insert, `createLinks`,
- * `emitSideEffects`, the EventRepository append, `ensureSessionChannel`,
+ * the fan-out, the EventRepository append, `ensureSessionChannel`,
  * realtime, `resolveSessionProjectPlacement` (echoes the pin), the blocked-slot
  * guidance read.
  *
@@ -46,7 +46,6 @@ const h = vi.hoisted(() => ({
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
   },
   permCalls: [] as Array<Record<string, unknown>>,
-  emits: [] as Array<Record<string, unknown>>,
   notifications: [] as Array<Record<string, unknown>>,
 }));
 
@@ -118,16 +117,7 @@ vi.mock("../../links/links-service.js", () => ({
   createLinks: async () => [],
 }));
 vi.mock("@synap/events", () => ({
-  // The goal's facts are OWED and delivered (durable-events E2, FULL):
-  // `oweAndDispatch` is the door they reach, recorded as the emit was.
-  oweAndDispatch: async (p: Record<string, unknown>) => {
-    h.emits.push(p);
-    return null;
-  },
-  emitSideEffects: async (p: Record<string, unknown>) => {
-    h.emits.push(p);
-  },
-  // A slot born with an ask owes its record; this suite reads none.
+  // The goal's facts and a slot's ask are owed; this suite reads none.
   oweEvent: async () => ({ id: "owed" }),
   dispatchOwed: async () => 0,
 }));
@@ -153,7 +143,10 @@ vi.mock("../../focus-sessions/block-guidelines.js", async (orig) => ({
 }));
 
 import type { PgTable } from "drizzle-orm/pg-core";
-import { pgliteSchemaDdl } from "../../../__tests__/pglite-ddl.js";
+import {
+  pgliteRecordRuleDdl,
+  pgliteSchemaDdl,
+} from "../../../__tests__/pglite-ddl.js";
 import {
   channelMembers,
   channels,
@@ -325,14 +318,20 @@ beforeAll(async () => {
       channelMembers,
     ] as unknown as PgTable[])
   );
+  // The requests its doors list are asked for the records they name.
+  await h.client!.exec(pgliteRecordRuleDdl());
   // The needs-you clock reads the agent clock's projection (0550): its
   // table and triggers, from the migrations, as on a pod.
   await installEventProjections((s) => h.client!.exec(s));
   // A KNOWN principal (Sites W2 S2): an id with no `users` row is an unknown
   // principal and reads no pod-level row (pod-wide globals, pod-visible
-  // workspaces) — `podReaderWhere`. This fixture models provisioned users.
+  // workspaces) — `podReaderWhere`. Nor does a person with no seat, so this
+  // fixture's people are pod members.
   await h.client!.exec(
     `insert into users (id, email) values ('${USER}', '${USER}@example.test')`
+  );
+  await h.client!.exec(
+    `insert into pod_members (id, user_id, pod_role) values (gen_random_uuid(), '${USER}', 'member')`
   );
   // The REAL 0272 + 0274 shape — defaults are what the repo relies on.
   await h.client!.exec(`
@@ -393,7 +392,6 @@ beforeAll(async () => {
 
 beforeEach(() => {
   h.permCalls.length = 0;
-  h.emits.length = 0;
   h.notifications.length = 0;
 });
 
@@ -938,19 +936,22 @@ describe("M4 params update", () => {
   });
 });
 
+/** The project as a goal write needs it. */
+const GOAL_PROJECT = { id: PROJECT, workspaceId: null };
+
 describe("M4 params write is a SQL merge, not a whole-bag overwrite", () => {
   it("a write from a STALE read keeps the answer another writer landed in between", async () => {
     const stale = (await getTrack(trackId, human))!;
     // Another writer answers `audience` after `stale` was read…
-    await applyTrackParams(stale, { audience: "agencies" }, USER);
+    await applyTrackParams(stale, GOAL_PROJECT, { audience: "agencies" }, USER);
     // …then this writer, still holding `stale`, answers `budget` only.
-    await applyTrackParams(stale, { budget: "900" }, USER);
+    await applyTrackParams(stale, GOAL_PROJECT, { budget: "900" }, USER);
     expect((await getTrack(trackId, human))!.params).toEqual({
       audience: "agencies",
       budget: 900,
     });
     // A null clears exactly that key.
-    await applyTrackParams(stale, { budget: null }, USER);
+    await applyTrackParams(stale, GOAL_PROJECT, { budget: null }, USER);
     expect((await getTrack(trackId, human))!.params).toEqual({
       audience: "agencies",
     });
@@ -1373,6 +1374,7 @@ describe("0302 emergent stages", () => {
     const { applyTrackStageAdd } = await import("../tracks-service.js");
     await applyTrackStageAdd(
       stale,
+      GOAL_PROJECT,
       { name: "One", key: "one" },
       {
         userId: USER,
@@ -1382,6 +1384,7 @@ describe("0302 emergent stages", () => {
     await expect(
       applyTrackStageAdd(
         stale,
+        GOAL_PROJECT,
         { name: "Two", key: "two" },
         {
           userId: USER,

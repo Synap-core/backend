@@ -34,6 +34,7 @@
  * defaulted — a default would silently move a workspace rule pod-wide.
  */
 
+import { getRequestClientName } from "@synap/database";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { createHubProtocolCallerContext } from "../../hub-protocol/utils.js";
@@ -303,14 +304,19 @@ export const ruleHandlers = {
    * THE STANDING RULES on request (K2 W1): the block `synap_orient` and
    * `synap_start_session` hand an agent that connects
    * (`services/knowhow/standing-delivery.ts`), for the space of the session
-   * it names, else the space it pins or its focus. Its words, stamped
-   * `on-request` when sent.
+   * it names, else the space it pins or its focus. Its words, stamped when
+   * sent with how the client gets them (`standingChannelOf`: the bridge
+   * `prompt`, a worker `run`, else `on-request`).
    */
   synap_standing: async (ctx) => {
     const { toolName, args, userId, agentUserId } = ctx;
     requireScope(ctx.apiKeyScopes, "mcp.read", toolName);
-    const { sessionSpaceFor, stampStandingServed, standingBlockFor } =
-      await import("../../../services/knowhow/standing-delivery.js");
+    const {
+      sessionSpaceFor,
+      stampStandingServed,
+      standingBlockFor,
+      standingChannelOf,
+    } = await import("../../../services/knowhow/standing-delivery.js");
     let workspaceId = ctx.requestedWorkspaceId ?? null;
     if (args.sessionId !== undefined) {
       const space = isUuid(args.sessionId)
@@ -325,6 +331,7 @@ export const ruleHandlers = {
       personUserId: userId,
       workspaceId,
       knownVersion: args.standingVersion,
+      author: args.author === "me" ? "me" : undefined,
     });
     if (!standing) {
       return ok({
@@ -334,11 +341,30 @@ export const ruleHandlers = {
           : "This key acts for a person, not an agent: standing rules are served to agents.",
       });
     }
-    if (standing.status === "served" && agentUserId) {
+    // The stamp says which version of ALL its rules an agent holds: a part of
+    // them (`author`) is not one.
+    if (standing.status === "served" && agentUserId && !standing.author) {
       await stampStandingServed({
         agentUserId,
-        channel: "on-request",
-        version: standing.version,
+        channel: standingChannelOf(getRequestClientName()),
+        // A block straight from standingBlockFor always carries its version;
+        // only withoutPersonalityWords drops it.
+        version: standing.version!,
+        personUserId: userId,
+        rules: standing.rules,
+        // The caller's own: an unknown id returned above.
+        sessionId: args.sessionId as string | undefined,
+      });
+    } else if (standing.status === "served" && agentUserId) {
+      const { recordStandingDelivery } =
+        await import("../../../services/knowhow/delivery-record.js");
+      recordStandingDelivery({
+        agentUserId,
+        channel: standingChannelOf(getRequestClientName()),
+        version: standing.version!,
+        personUserId: userId,
+        sessionId: args.sessionId as string | undefined,
+        ruleIds: standing.rules.map((r) => r.id),
       });
     }
     return ok({ standing });

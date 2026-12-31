@@ -307,7 +307,16 @@ export async function wearablePersonalityRows(
 }
 
 export type TurnPersonalityResolution =
-  | { ok: true; personality: TurnPersonality | null }
+  | {
+      ok: true;
+      personality: TurnPersonality | null;
+      /**
+       * The slug the channel or the space SET that the person can no longer
+       * wear (archived, or not theirs). The turn wears none, and a caller that
+       * reports what is missing says so: it is not "no personality chosen".
+       */
+      missing?: string;
+    }
   | { ok: false; error: string };
 
 /**
@@ -366,7 +375,19 @@ export async function resolveTurnPersonality(opts: {
   if (!PersonalitySlugSchema.safeParse(inherited).success)
     return { ok: true, personality: null };
   const row = await liveRowFor(userId, inherited);
-  return { ok: true, personality: row ? toTurnPersonality(row) : null };
+  if (row) return { ok: true, personality: toTurnPersonality(row) };
+  // One word of free text looks like a slug: missing only when a personality
+  // of that slug exists (or did, archived).
+  const [stored] = await db
+    .select({ id: personalities.id })
+    .from(personalities)
+    .where(eq(personalities.slug, inherited))
+    .limit(1);
+  return {
+    ok: true,
+    personality: null,
+    ...(stored ? { missing: inherited } : {}),
+  };
 }
 
 /**
@@ -668,4 +689,182 @@ export async function insertPodPersonality(input: {
     .onConflictDoNothing()
     .returning();
   return row ?? null;
+}
+
+// ── Personalities a marketplace template brings ─────────────────────────────
+
+/**
+ * One personality a package carries: the fields of a person's own write that
+ * travel between pods (`PackagePersonality`, @synap/database), parsed by the
+ * SAME schema a person's write is (its bounds, its slug rule, its defaults).
+ */
+const PackagePersonalitySchema = PersonalityUpsertInputSchema.pick({
+  slug: true,
+  name: true,
+  instructions: true,
+  skills: true,
+});
+export type PackagePersonalityEntry = z.infer<typeof PackagePersonalitySchema>;
+
+/**
+ * THE parser of a package's `personalities[]` (carried untrusted on every
+ * door). A malformed entry is counted, never thrown; a slug named twice keeps
+ * its first entry.
+ */
+export function readPackagePersonalities(raw: unknown): {
+  entries: PackagePersonalityEntry[];
+  malformed: number;
+} {
+  const entries: PackagePersonalityEntry[] = [];
+  let malformed = 0;
+  if (!Array.isArray(raw)) return { entries, malformed };
+  const seen = new Set<string>();
+  for (const item of raw) {
+    const parsed = PackagePersonalitySchema.safeParse(item);
+    if (!parsed.success) {
+      malformed++;
+      continue;
+    }
+    if (seen.has(parsed.data.slug)) continue;
+    seen.add(parsed.data.slug);
+    entries.push({ ...parsed.data, skills: [...new Set(parsed.data.skills)] });
+  }
+  return { entries, malformed };
+}
+
+/** Why a personality a package brings was not added. */
+export type PackagePersonalitySkip =
+  /** A personality of that slug is on the pod: a person's, a pod-wide one, or an archived one. */
+  | "taken"
+  /** This package added it on an earlier install: left as it is. */
+  | "already-here"
+  /** The approved card did not show these words (the catalog changed since, or it was filed before cards showed them). */
+  | "not-shown"
+  /** No person clicked or approved this install (a key, an agent, a dependency). */
+  | "no-person"
+  /** The installer is not a pod admin. */
+  | "not-pod-admin";
+
+export interface PackagePersonalitiesResult {
+  added: { slug: string; name: string }[];
+  skipped: { slug: string; name: string; reason: PackagePersonalitySkip }[];
+  /** Entries that did not parse (left out). */
+  malformed?: number;
+}
+
+const sameWords = (a: PackagePersonalityEntry, b: PackagePersonalityEntry) =>
+  a.slug === b.slug &&
+  a.name === b.name &&
+  a.instructions === b.instructions &&
+  JSON.stringify(a.skills) === JSON.stringify(b.skills);
+
+/**
+ * What a package's personalities come to when nothing may be written: every
+ * one skipped for `reason`. Writes nothing.
+ */
+export function packagePersonalitiesNotWritten(
+  raw: unknown,
+  reason: PackagePersonalitySkip
+): PackagePersonalitiesResult {
+  const { entries, malformed } = readPackagePersonalities(raw);
+  return {
+    added: [],
+    skipped: entries.map((p) => ({ slug: p.slug, name: p.name, reason })),
+    ...(malformed > 0 ? { malformed } : {}),
+  };
+}
+
+/**
+ * Add the personalities a MARKETPLACE TEMPLATE brings, pod-wide, origin
+ * `package` (founder, 26 Dec 2026, option A: "The install approval covers it.
+ * One card showing each personality's full words. Marketplace templates only,
+ * pod-wide. An API key install never writes one."). Its ONE caller is the
+ * template install of `services/capabilities/marketplace-install.ts`, and only
+ * when a person clicked Install or approved the request (tripwire
+ * `personality-writes-person-only`).
+ *
+ * NEVER revives, overwrites or wins over a personality the pod already holds:
+ * a slug any row carries (a person's own, a pod-wide one, an archived one)
+ * is skipped and reported. `shown`, on an approval, is what the request card
+ * showed: only a personality with exactly those words is added.
+ */
+export async function installPackagePersonalities(input: {
+  personalities: unknown;
+  packageSlug: string;
+  packageVersion: string | null;
+  actorUserId: string;
+  /** The words the approved card showed; absent = the person's own click. */
+  shown?: unknown;
+}): Promise<PackagePersonalitiesResult> {
+  const { entries, malformed } = readPackagePersonalities(input.personalities);
+  const result: PackagePersonalitiesResult = {
+    added: [],
+    skipped: [],
+    ...(malformed > 0 ? { malformed } : {}),
+  };
+  if (entries.length === 0) return result;
+  if (!(await isPodAdmin(input.actorUserId)))
+    return {
+      ...result,
+      skipped: entries.map((p) => ({
+        slug: p.slug,
+        name: p.name,
+        reason: "not-pod-admin",
+      })),
+    };
+  const shown =
+    input.shown === undefined
+      ? null
+      : readPackagePersonalities(input.shown).entries;
+  for (const p of entries) {
+    const skip = (reason: PackagePersonalitySkip) =>
+      result.skipped.push({ slug: p.slug, name: p.name, reason });
+    if (shown && !shown.some((s) => sameWords(s, p))) {
+      skip("not-shown");
+      continue;
+    }
+    // Any row of the slug, whoever's, archived or not: the slug is taken.
+    const [held] = await db
+      .select({
+        scope: personalities.scope,
+        origin: personalities.origin,
+        metadata: personalities.metadata,
+      })
+      .from(personalities)
+      .where(eq(personalities.slug, p.slug))
+      .limit(1);
+    if (held) {
+      const from = (held.metadata as { package?: { slug?: unknown } }).package
+        ?.slug;
+      skip(
+        held.scope === "pod" &&
+          held.origin === "package" &&
+          from === input.packageSlug
+          ? "already-here"
+          : "taken"
+      );
+      continue;
+    }
+    const [row] = await db
+      .insert(personalities)
+      .values({
+        slug: p.slug,
+        name: p.name,
+        instructions: p.instructions,
+        skills: p.skills,
+        scope: "pod",
+        ownerUserId: null,
+        origin: "package",
+        updatedByUserId: input.actorUserId,
+        metadata: {
+          package: { slug: input.packageSlug, version: input.packageVersion },
+        },
+      })
+      // A pod-wide row of the slug written meanwhile: never overwritten.
+      .onConflictDoNothing()
+      .returning({ slug: personalities.slug });
+    if (row) result.added.push({ slug: p.slug, name: p.name });
+    else skip("taken");
+  }
+  return result;
 }

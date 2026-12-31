@@ -23,7 +23,7 @@ export function registerRoleExecutors(): void {
   //
   // REPLAY, not reconstruct: `rolesRouter.create` runs `roleRepo.create` (which
   // mints the id and writes the event via EventRepository) AND
-  // `recordDomainMutation` — the ONE side-effect door. A hand-rolled
+  // owes the `role.create` fact with the row. A hand-rolled
   // `db.insert(roles)` here would silently drop both.
   //
   // IDENTITY: replays as the APPROVER. `roleRepo.create` stamps

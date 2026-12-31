@@ -147,8 +147,12 @@ const READERS: Record<string, Reader> = {
     reads: 1,
     why: "one view's trust, by id",
   },
+  "packages/api/src/utils/grant-write-check.ts": {
+    reads: 1,
+    why: "the space a view an update names already lives in, by id (a permission check: a hidden view is still checked where it lives)",
+  },
   "packages/api/src/services/cells/place-cell-on-view.ts": {
-    reads: 2,
+    reads: 4,
     why: "the view a cell is placed on",
   },
   "packages/api/src/services/reversibility/safe-revert.ts": {
@@ -216,13 +220,17 @@ const READERS: Record<string, Reader> = {
     reads: 4,
     why: "the template reconcile matches live views by name, and knows a renamed one: a hidden one missed would be made a second time",
   },
+  "packages/api/src/services/template-apply/template-home.ts": {
+    reads: 1,
+    why: "the one view a template names as the space's Home, found among the space's views by name or slug; nobody browses it",
+  },
   "packages/api/src/services/template-apply/template-item-moves.ts": {
     reads: 2,
     why: "which view another template takes over, and which one a template dropped: a hidden one is still that template's",
   },
   "packages/database/src/utils/template-names.ts": {
-    reads: 4,
-    why: "which view is which template item, the lock on the one renamed and on its space, and whether another view has its old name: a hidden one is still the template's",
+    reads: 5,
+    why: "which view is which template item, the lock on the one renamed and on its space, whether another view has its old name, and which bento is the Home bento's (read with all the space's views, so a name a view holds is never taken): a hidden one is still the template's",
   },
   "packages/database/src/utils/create-workspace-from-definition.ts": {
     reads: 3,

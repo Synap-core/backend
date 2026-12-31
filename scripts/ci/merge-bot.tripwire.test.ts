@@ -39,7 +39,9 @@ import {
   MERGE_BOT_LOGIN,
   NOT_MERGEABLE,
   RERUN_CHECK_NAME,
+  COMPANION_MARKER,
   commitCarriers,
+  companionHolds,
   descendantNumbers,
   dependabotOnly,
   dependsState,
@@ -69,6 +71,8 @@ import {
 } from "./merge-bot.mjs";
 // @ts-expect-error — plain ESM script, no declarations
 import { REQUIRED_CHECKS } from "./release-gate-wait.mjs";
+// @ts-expect-error — plain ESM script, no declarations
+import { evaluateAll, parseCompanions } from "../layout/layout.mjs";
 
 const REPO = fileURLToPath(new URL("../..", import.meta.url));
 const SID = "4a33beb9-716a-4b54-a0ac-51255a973db5";
@@ -119,6 +123,7 @@ const LANDED = { state: "landed", behind: [] };
 const SOURCE_FILES = [{ filename: "packages/api/src/x.ts" }];
 const decide = (p: Pr, over: Pr = {}) =>
   enqueueDecision({
+    companions: [],
     pr: p,
     checks: greenChecks(),
     depends: LANDED,
@@ -1341,6 +1346,8 @@ if ((m = /compare\\/([0-9a-f]+)\\.\\.\\.([0-9a-f]+)\\?per_page=1$/.exec(path))) 
 }
 if ((m = /commits\\/([0-9a-f]+)\\/check-runs\\?check_name=/.exec(path))) say({ check_runs: (data.markers || {})[m[1]] || [] });
 if ((m = /commits\\/([0-9a-f]+)\\/check-runs/.exec(path))) say({ check_runs: (data.checks || {})[m[1]] || [] });
+// The bot's own runs: by default a sweep has just finished.
+if (path.includes("workflows/merge-bot.yml/runs?status=success")) { if (data.botRuns === null) die("gh: HTTP 502"); say({ workflow_runs: data.botRuns || [{ event: "workflow_dispatch", conclusion: "success", updated_at: "2999-01-01T00:00:00Z" }] }); }
 if (path.includes("runs?branch=main&event=push")) { if (data.mainRuns === null) die("gh: HTTP 502"); say({ workflow_runs: data.mainRuns || [] }); }
 if ((m = /runs\\?event=pull_request&head_sha=([0-9a-f]+)/.exec(path))) say({ workflow_runs: (data.prRuns || {})[m[1]] || [] });
 if (path.includes("pulls?state=closed&base=main")) { if (data.merged === null) die("gh: HTTP 502"); say(data.merged || []); }
@@ -1421,6 +1428,7 @@ async function bot(data: Pr, env: Pr = {}) {
     }),
     // The resolver's results, as layout.mjs evaluateAll returns them.
     dependsOf: async (p: Pr) => (data.depends ?? {})[p.number] ?? [],
+    companionsOf: async (p: Pr) => (data.companions ?? {})[p.number] ?? [],
     now: env.now ?? NOW,
   });
   const calls: Call[] = readFileSync(logFile, "utf8")
@@ -1783,6 +1791,63 @@ describe(
       expect(r.enqueued).toEqual([1]);
       expect(mutations(calls, "convertPullRequestToDraft")).toEqual([]);
     });
+
+    const ownRun = {
+      vars: { GITHUB_EVENT_NAME: "workflow_run" },
+      payload: {
+        workflow_run: { id: 9, event: "pull_request", head_sha: sha("1") },
+      },
+    };
+    const minAgo = (n: number) => new Date(NOW - n * 60_000).toISOString();
+    it("a PR's CI run judges EVERY PR when no sweep finished in the last 15 min, and closes or updates no stale one", async () => {
+      const alone = await bot(queueData(), ownRun);
+      const sweep = await bot(queueData());
+      for (const botRuns of [
+        [],
+        // The 30 Dec day: the sweeps cancelled, the PRs' own passes fine.
+        [
+          {
+            event: "workflow_dispatch",
+            conclusion: "cancelled",
+            updated_at: minAgo(2),
+          },
+          { event: "push", conclusion: "cancelled", updated_at: minAgo(4) },
+          {
+            event: "workflow_run",
+            conclusion: "success",
+            updated_at: minAgo(1),
+          },
+          {
+            event: "workflow_dispatch",
+            conclusion: "success",
+            updated_at: minAgo(16),
+          },
+        ],
+        // Its own runs unreadable: every PR, never none.
+        null,
+      ]) {
+        const due = await bot({ ...queueData(), botRuns }, ownRun);
+        expect(due.out).toMatch(/sweep \(none finished in the last 15 min\)/);
+        expect([...due.r.enqueued].sort()).toEqual(
+          [...sweep.r.enqueued].sort()
+        );
+        expect(due.r.swept).toBeUndefined();
+      }
+      expect(sweep.r.enqueued.length).toBeGreaterThan(alone.r.enqueued.length);
+      expect(alone.r.enqueued).toEqual([1]);
+    });
+
+    it.each(["schedule", "workflow_dispatch", "push"])(
+      "a %s pass that finished 14 min ago is recent enough: the PR's run judges that PR only",
+      async (event) => {
+        const botRuns = [
+          { event, conclusion: "success", updated_at: minAgo(14) },
+        ];
+        const { r, out } = await bot({ ...queueData(), botRuns }, ownRun);
+        expect(out).toMatch(/CI run 9 of/);
+        expect(r.enqueued).toEqual([1]);
+      }
+    );
 
     const victimData = (over: Pr = {}) => ({
       prs: [
@@ -2869,5 +2934,94 @@ describe("merge-bot: what it must never do", () => {
     expect(need.size).toBeGreaterThanOrEqual(6);
     expect(need).toContain("scripts/pod-observation.mjs");
     for (const f of need) expect(sparse).toContain(f);
+  });
+});
+
+describe("merge-bot: the app lands first (a Companion in app-bases holds)", () => {
+  // Through the real resolver, app-bases answered by a fake client.
+  const holds = async (
+    body: string,
+    app: { status?: string; fails?: number } = {}
+  ) => {
+    const read = async () => {
+      if (app.fails)
+        throw Object.assign(new Error(`HTTP ${app.fails}`), {
+          status: app.fails,
+        });
+    };
+    const gh = {
+      commitSha: async () => (await read(), sha("c")),
+      compare: async () => ({ status: app.status, ahead_by: 1 }),
+      pull: async () => (
+        await read(),
+        { state: "open", base: { ref: "main" } }
+      ),
+    };
+    return companionHolds(await evaluateAll(parseCompanions(body), gh));
+  };
+  const LINE = "Companion: app-bases@lane/x";
+
+  it("present and on app-bases main: does not hold", async () => {
+    for (const status of ["behind", "identical"])
+      expect(await holds(LINE, { status })).toEqual([]);
+  });
+
+  it("present and not landed: holds, with the reason", async () => {
+    for (const status of ["ahead", "diverged"]) {
+      const held = await holds(LINE, { status });
+      expect(held).toHaveLength(1);
+      expect(decide(pr(), { companions: held }).reasons.join()).toMatch(
+        /Companion: app-bases@lane\/x: .*not on main yet/
+      );
+    }
+    expect(await holds("Companion: app-bases#412")).toHaveLength(1);
+  });
+
+  it("app-bases unreadable, or the branch gone: holds, never read as landed", async () => {
+    for (const fails of [403, 404, 500])
+      expect(await holds(LINE, { fails })).toHaveLength(1);
+    expect(await holds("Companion: app-bases@x y")).toHaveLength(1);
+  });
+
+  it("no Companion line, or one for another repo: unaffected", async () => {
+    expect(await holds("no line here")).toEqual([]);
+    expect(await holds("Companion: relay@lane/x", { status: "ahead" })).toEqual(
+      []
+    );
+  });
+
+  const held = {
+    dep: { line: LINE, label: "app-bases@lane/x", dir: "synap-app" },
+    status: "waiting",
+    detail: "not on main yet",
+  };
+  const data = (over: Pr = {}) => ({
+    prs: [pr({ number: 1, id: "PR_1", headRefOid: sha("1"), ...over })],
+    checks: { [sha("1")]: greenOn(sha("1")) },
+    companions: { 1: [held] },
+  });
+  const comments = (calls: Call[]) =>
+    calls.filter((c) => isWrite(c) && c.args.join(" ").includes("/comments"));
+
+  it("end to end: not enqueued, told why once", async () => {
+    const first = await bot(data());
+    expect(first.r.enqueued).toEqual([]);
+    expect(comments(first.calls)).toHaveLength(1);
+    const body = JSON.parse(comments(first.calls)[0].input).body;
+    expect(body.startsWith(COMPANION_MARKER)).toBe(true);
+    expect(body).toContain(LINE);
+    const again = await bot(
+      data({
+        comments: { nodes: [{ body, createdAt: "2026-10-29T10:00:00Z" }] },
+      })
+    );
+    expect(again.r.enqueued).toEqual([]);
+    expect(comments(again.calls)).toHaveLength(0);
+  });
+
+  it("end to end: landed, it is enqueued and nothing is said", async () => {
+    const r = await bot({ ...data(), companions: { 1: [] } });
+    expect(r.r.enqueued).toEqual([1]);
+    expect(comments(r.calls)).toHaveLength(0);
   });
 });

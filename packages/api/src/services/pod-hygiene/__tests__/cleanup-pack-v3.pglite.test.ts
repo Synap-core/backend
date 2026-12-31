@@ -96,10 +96,6 @@ vi.mock("../../../utils/workspace-role.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   isPodAdmin: vi.fn(async (userId: string) => h.admins.has(userId)),
 }));
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
-}));
 vi.mock(
   "../../../notifications/mark-proposal-notifications-actioned.js",
   () => ({ markProposalNotificationsActioned: vi.fn() })

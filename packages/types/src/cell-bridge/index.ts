@@ -163,13 +163,18 @@ export {
   type FrameDictatedMessage,
 } from "./frame-dictation.js";
 export {
+  comparePaletteRows,
   PALETTE_BROWSE_SCORE,
   PALETTE_DEFAULT_LIMIT,
+  PALETTE_KIND_TIERS,
   PALETTE_MAX_LIMIT,
+  PALETTE_NAME_MATCH_FLOOR,
+  PALETTE_REST_TIER,
   PALETTE_SCORE_FLOOR,
   PALETTE_SOURCES,
   PALETTE_SOURCE_STATES,
   PALETTE_TOP_FLOOR,
+  paletteRowTier,
   paletteSearchAnswer,
   type PaletteFilters,
   type PaletteKindRow,
@@ -180,6 +185,20 @@ export {
   type PaletteSourceStatus,
   type PaletteUnderstood,
 } from "./palette-search.js";
+export {
+  PALETTE_ROUTE_MAX_SUGGESTIONS,
+  PALETTE_ROUTE_SESSION_CAP,
+  PALETTE_ROUTE_TRACK_CAP,
+  PALETTE_ROUTE_BECAUSE,
+  PALETTE_ROUTE_KINDS,
+  paletteRouteAnswer,
+  type PaletteRouteAnswer,
+  type PaletteRouteBecause,
+  type PaletteRouteKind,
+  type PaletteRouteSessionSuggestion,
+  type PaletteRouteSuggestion,
+  type PaletteRouteTrackSuggestion,
+} from "./palette-route.js";
 export {
   POD_BRIDGE_CONTRACT,
   unmetRendererBundleRequirements,
@@ -296,11 +315,18 @@ export {
   type SpaceHealthTier,
   type CellBridgeParamValue,
   type CellBridgeReadOp,
+  ENTITY_AGGREGATE_FNS,
+  type EntityAggregateFn,
+  type EntityAggregateAnswer,
   type CellFrameViewNarrow,
   CELL_FRAME_NARROW_SEARCH_MAX,
   parseCellFrameViewNarrow,
   CELL_BRIDGE_SYNAP_ONLY_READ_OPS,
   isCellBridgeSynapOnlyReadOp,
+  CELL_BRIDGE_PERSON_ONLY_READ_OPS,
+  isCellBridgePersonOnlyReadOp,
+  SOURCE_LIVE_CURSOR_MAX_CHARS,
+  PALETTE_ROUTE_QUERY_MAX_CHARS,
   RECENT_OPENED_MAX,
   RECENT_OPENED_DEFAULT,
   RECENT_OPENED_KINDS,
@@ -371,6 +397,7 @@ export {
   mergeEngineMaps,
   parseMapSelection,
   RELATIONS_FROM_PAGE_MAX,
+  RELATIONS_MEMBERS_PAGE_MAX,
   relationsFromAnswer,
   type RelationsFromAnswer,
   type RelationsFromEdge,
@@ -495,6 +522,36 @@ export {
   type WorkGraphFrameSession,
   type WorkGraphFrameWindow,
 } from "./work-graph.js";
+export {
+  SOURCE_IMAGE_MAX_BYTES,
+  type SourceImageAnswer,
+  type SourceLiveAnswer,
+  type SourceLiveFailure,
+  type SourceLiveItem,
+} from "./source-reads.js";
+export {
+  SESSION_OPEN_ASKS_DEFAULT_LIMIT,
+  SESSION_OPEN_ASKS_MAX_LIMIT,
+  SESSION_OPEN_ASKS_SCAN_MAX,
+  sessionOpenAsksAnswer,
+  type OpenAskSlotRow,
+  type SessionOpenAsk,
+  type SessionOpenAsksAnswer,
+} from "./session-open-asks.js";
+export {
+  DOCUMENT_THREADS_REPLIES_MAX,
+  documentThreadsAnswer,
+  documentThreadsAuthorIds,
+  type DocumentThread,
+  type DocumentThreadAnchor,
+  type DocumentThreadAsk,
+  type DocumentThreadAuthor,
+  type DocumentThreadReply,
+  type DocumentThreadsAnswer,
+  type DocumentThreadsListingRow,
+  type DocumentThreadsMessageRow,
+  type DocumentThreadsThreadRow,
+} from "./document-threads.js";
 export { BOARD_FRAME_READS } from "./board-reads.js";
 export {
   ROOM_SURFACE_CHANNEL_READS,
@@ -518,6 +575,7 @@ export {
   FRAME_TOKEN_PREFIX,
   buildCellFrameCsp,
   buildCellModuleFrameCsp,
+  buildPrintedPageCsp,
   cellFrameHeadBlock,
   frameTokensCss,
   frameUsesTokens,
@@ -536,15 +594,18 @@ export {
 } from "./frame-token-names.js";
 export {
   CELL_FRAME_LINK_DOOR,
+  FRAME_CONNECT_SOURCE_KIND,
   FRAME_NAVIGATE_TYPE,
   FRAME_OPEN_KINDS,
   FRAME_OPEN_SLUG,
   FRAME_OPEN_SLUG_KINDS,
   FRAME_SURFACE_OPEN_TYPE,
   frameExternalLink,
+  parseFrameConnectSource,
   parseFrameNavigate,
   parseFrameOpen,
   resolveFrameLink,
+  type FrameConnectSource,
   type FrameExternalLink,
   type FrameLinkAction,
   type FrameNavigateMessage,
@@ -565,6 +626,12 @@ export {
   type FrameModuleAnswer,
   type FrameModuleRequest,
 } from "./frame-modules.js";
+export {
+  FRAME_UNSAVED_STATES,
+  FRAME_UNSAVED_TYPE,
+  parseFrameUnsaved,
+  type FrameUnsavedState,
+} from "./frame-unsaved.js";
 export {
   CELL_FRAME_HOTKEY_SCRIPT,
   FRAME_HOTKEY_COMMAND_BAR,
@@ -754,6 +821,7 @@ export {
 export {
   CELL_BRIDGE_ACT_OP,
   CELL_BRIDGE_MAX_PROPERTIES_CHARS,
+  CELL_BRIDGE_MAX_STRUCTURE_CHARS,
   CELL_BRIDGE_MAX_PROPERTY_KEYS,
   CELL_BRIDGE_MAX_WRITE_STRING,
   CELL_BRIDGE_MAX_WRITE_TEXT,
@@ -763,6 +831,8 @@ export {
   CELL_BRIDGE_WRITE_NEEDS_TYPE,
   CELL_BRIDGE_WRITE_ONE_OF,
   CELL_BRIDGE_WRITE_OPS,
+  CELL_BRIDGE_WRITE_WAIT_MS,
+  CELL_BRIDGE_WRITE_WAIT_OVER,
   CELL_BRIDGE_WRITE_OP_NAMES,
   cellBridgeUnknownWrite,
   cellBridgeWriteRefusal,
@@ -782,8 +852,10 @@ export {
   type CellBridgeFieldValue,
   type CellBridgeFieldsOf,
   type CellBridgeJsonValue,
+  type CaptureTextAnswerData,
   type CellBridgeMutateResult,
   type CellBridgeWriteOp,
+  type KeepLinkAnswerData,
   type CellBridgeWritePayload,
 } from "./write-ops.js";
 export {
@@ -961,3 +1033,8 @@ export {
   type PageStartMemory,
   type PageStartNote,
 } from "./page-starts.js";
+export {
+  PAGE_PICTURE_NONE_REASONS,
+  type PagePictureAnswer,
+  type PagePictureNoneReason,
+} from "./page-picture.js";

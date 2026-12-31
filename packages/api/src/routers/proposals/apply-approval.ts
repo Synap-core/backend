@@ -60,6 +60,7 @@ import {
   normalizeProposalSource,
   isRequestShapedProposalData,
   opRef,
+  PROPOSAL_ITEM_FILED_OFF,
   buildApprovalComment,
   buildRequestFromProposal,
   type Proposal,
@@ -85,6 +86,10 @@ import {
   assertPresenceForApproval,
   type ApprovalSetProof,
 } from "../../services/presence/gate.js";
+import {
+  decidesAsRecordOwner,
+  stampDecidedAsRecordOwner,
+} from "../../services/proposals/record-gate.js";
 import type { PresenceProof } from "@synap-core/types/presence";
 import {
   redactDeepForStorage,
@@ -92,6 +97,11 @@ import {
 } from "../../utils/redact-secrets.js";
 import { registerApproveExecutors } from "./approve-executors.js";
 import { assertAppSignInMayApprove } from "../../services/app-sign-in-policy.js";
+import {
+  ordinaryPassHolds,
+  type OrdinaryApprovalPass,
+} from "../../services/proposals/ordinary-pass.js";
+import { liveKindsOfImport } from "../../services/capabilities/connection-live.js";
 import {
   assertMayDecideProposal,
   assertMayDecideProposalAt,
@@ -129,6 +139,7 @@ import {
 } from "../../utils/materialize-composite.js";
 import { buildPlanCallers } from "../../utils/plan-callers.js";
 import { approvalIdempotency } from "../../services/proposals/approval-idempotency.js";
+import { DELETE_PACK_PROPOSAL_TYPE } from "@synap-core/types/proposals/item-pack";
 import { handOffBackgroundApproval } from "../../services/proposals/approval-runs.js";
 import { CAPABILITY_RUN_PROPOSAL_TYPE } from "../../services/proposals/proposal-class.js";
 import {
@@ -246,7 +257,7 @@ export function emitProposalReviewed(
     void deliverOwedReview(proposalId, status);
   }
   // The bell settle and the waiting channel's message are reactions on the
-  // move itself (`proposal-settle-reactor.ts`), owed with it for every door;
+  // move itself (`settle-proposal-effect.ts`), owed with it for every door;
   // this only delivers them now. A pause that waits on this decision is
   // checked by hold-resume on the same move.
   void deliverOwedProposalMove(proposalId);
@@ -655,6 +666,11 @@ export async function applyProposalApproval(args: {
   /** Which door approves, for the presence audit. */
   door?: string;
   /**
+   * The pass of an ordinary approval inside a trusted app (`ordinary-pass.ts`),
+   * issued only by `approve-in-app.ts`. Nothing else may pass it.
+   */
+  ordinary?: OrdinaryApprovalPass;
+  /**
    * The ONE door that checked the proof itself, for a request it decides in
    * the same call (the OAuth consent's `app/connect`, W3 slice 2). Nothing
    * else may pass it: the tripwire `presence-gate-every-door` pins its callers.
@@ -672,16 +688,22 @@ export async function applyProposalApproval(args: {
   // Approval is the human step — an agent caller (agent key, the IS internal
   // key, or an acting agent in the ALS) never applies one, whichever door.
   refuseAgentProposalApprover(args.ctx);
-  assertMayDecideProposal("approve");
-  // D3: this door has the proposal, so it NAMES it — a key bounded to some
-  // spaces / projects / objects approves only there (a person's app sign-in
-  // token "cannot approve outside these spaces"). A signed-in session holds
-  // no grant and is unaffected.
-  assertMayDecideProposalAt(
-    "approve",
-    "approve",
-    await withProposalTargetPlace(args.proposal)
-  );
+  // An ORDINARY approval inside a trusted pod app (`approve-in-app.ts`) already
+  // asked the narrower `proposal.approve_ordinary` right on this proposal's own
+  // space; its pass is the only way past `proposal.approve`, and is bound to
+  // this one proposal (`ordinary-pass.ts`).
+  if (!ordinaryPassHolds(args.ordinary, args.proposal.id)) {
+    assertMayDecideProposal("approve");
+    // D3: this door has the proposal, so it NAMES it — a key bounded to some
+    // spaces / projects / objects approves only there (a person's app sign-in
+    // token "cannot approve outside these spaces"). A signed-in session holds
+    // no grant and is unaffected.
+    assertMayDecideProposalAt(
+      "approve",
+      "approve",
+      await withProposalTargetPlace(args.proposal)
+    );
+  }
   // A person signed in to an app may approve its OWN AI's proposals unless
   // the app's owner turned that off (PR #29 M2, app-sign-in-policy.ts).
   const viaApp = await assertAppSignInMayApprove(args.proposal);
@@ -689,6 +711,8 @@ export async function applyProposalApproval(args: {
   // Before it, approving a rejected, withdrawn, expired or reverted proposal
   // re-ran its executor and flipped it to approved.
   assertProposalMayBeApproved(args.proposal);
+  // A source switched to live after this import was filed keeps nothing.
+  await assertImportNotLive(args.proposal);
   // Proof of presence (W3): a sensitive approval needs the person's fresh
   // signature over a challenge naming THIS proposal — before anything applies,
   // and before a large graph is handed to the background job.
@@ -713,14 +737,15 @@ export async function applyProposalApproval(args: {
   // approval keeps this one, and nothing else in `data` can pose as it.
   args = await withoutKeptApproval(args);
 
-  // A LARGE graph, or a run of a verb that declares itself async (report
+  // A LARGE graph, a removal of many records, or a run of a verb that declares itself async (report
   // 48dbf93b: the run outlived the approve request), is applied by the
   // background job — every gate above has already run, here, in the request.
   // One being applied right now is joined (background caller) or refused
   // (synchronous caller), never applied a second time alongside.
   if (
     isCompositeProposalData(args.proposal.data as StoredProposalData) ||
-    args.proposal.proposalType === CAPABILITY_RUN_PROPOSAL_TYPE
+    args.proposal.proposalType === CAPABILITY_RUN_PROPOSAL_TYPE ||
+    args.proposal.proposalType === DELETE_PACK_PROPOSAL_TYPE
   ) {
     const handedOff = await handOffBackgroundApproval({
       proposal: args.proposal,
@@ -734,6 +759,21 @@ export async function applyProposalApproval(args: {
   }
 
   return completeProposalApproval(args, viaApp);
+}
+
+/**
+ * Refuse the approval of a connection's import for a kind the source now reads
+ * live: nothing of a live source is copied into the pod, so the person rejects
+ * the request instead (PRECONDITION_FAILED).
+ */
+async function assertImportNotLive(proposal: { data: unknown }): Promise<void> {
+  const live = await liveKindsOfImport(proposal.data);
+  if (live.length === 0) return;
+  throw new TRPCError({
+    code: "PRECONDITION_FAILED",
+    message:
+      "This source is read live now, so what it found earlier is not kept in the pod. Reject this request.",
+  });
 }
 
 /** {@link applyProposalApproval}'s args, the row without `data.autoApply`. */
@@ -762,6 +802,8 @@ export async function completeProposalApproval(
   viaApp: { publicId: string; name: string } | null,
   options?: { onProgress?: MaterializeOptions["onProgress"] }
 ): Promise<ProposalExecutorResult> {
+  // Read before it applies: a delete takes the record this right hangs on.
+  const asRecordOwner = await decidesAsRecordOwner(args.proposal, args.userId);
   const result = await applyProposalApprovalInner(args, options?.onProgress);
 
   // THE POSTCONDITION: an approval that applied leaves the proposal approved
@@ -770,6 +812,10 @@ export async function completeProposalApproval(
   if (result.success && !result.queued) {
     await assertApprovalLanded(args.proposal, args.userId);
     await stampLanded(args.proposal.id, result);
+  }
+
+  if (asRecordOwner && result.success && !result.alreadyApproved) {
+    await stampDecidedAsRecordOwner(args.proposal.id);
   }
 
   // VISIBLE: an approval made inside an app is recorded as such on the
@@ -1830,6 +1876,8 @@ async function applyProposalApprovalInner(
     if (dispositions) {
       for (const [itemRef, disp] of Object.entries(dispositions)) {
         if (disp.status !== "reject") continue;
+        // Filed off by the producer: nobody denied it.
+        if (disp.reasonCode === PROPOSAL_ITEM_FILED_OFF) continue;
         if (!disp.reason && !disp.reasonCode) continue;
         await emitAiCorrection({
           action: "reject",
@@ -1878,6 +1926,11 @@ async function applyProposalApprovalInner(
     isDocumentContentProposalData(payload)
   ) {
     const { documents } = await import("@synap/database/schema");
+    // The approver writes the document: their own edit floor on it, as the
+    // patch path asks.
+    const { loadEditableDocument } =
+      await import("../../utils/document-edit-access.js");
+    await loadEditableDocument(userId, proposal.targetId);
 
     const document = await db.query.documents.findFirst({
       columns: { workingState: false },
@@ -2738,6 +2791,10 @@ async function applyProposalApprovalInner(
       input,
       ctx,
       deps: approveDeps,
+      ...(ordinaryPassHolds(args.ordinary, proposal.id)
+        ? { thisRunOnly: true as const }
+        : {}),
+      ...(onProgress ? { onProgress } : {}),
     },
     async (proposalId, errorMessage, failure, err) => {
       // Guard against a concurrent winner: if another approval attempt already
@@ -2774,11 +2831,13 @@ async function applyProposalApprovalInner(
       //
       // No receipt here: a graph (the only payload with a plan of ops) returned
       // or threw in the composite branch above and never reaches this dispatch.
+      //
+      // Merged into the row as it is NOW, never the copy this approval read:
+      // an item pack wrote what it applied (`data.outcomes`) while it ran, and
+      // writing the old copy back lost it, so neither a second approval nor an
+      // undo knew what the first had done.
       const nextData = failure
-        ? {
-            ...((proposal.data as Record<string, unknown> | null) ?? {}),
-            failure: failureRecord({ ...failure, errorId }),
-          }
+        ? drizzleSql`COALESCE(${proposals.data}, '{}'::jsonb) || ${JSON.stringify({ failure: failureRecord({ ...failure, errorId }) })}::jsonb`
         : undefined;
       await transitionProposal(db, {
         to: ProposalStatus.APPROVAL_FAILED,

@@ -5,7 +5,7 @@
  * proposal 73537ae8: three decisions, titled "Import" on the review page).
  */
 import { describe, expect, it } from "vitest";
-import { captureTitle, captureView } from "./capture.js";
+import { captureView } from "./capture.js";
 import { proposalHeading } from "./title.js";
 
 const entity = (ref: string, profileSlug: string, title: string) => ({
@@ -69,9 +69,13 @@ describe("the capture title says what it saves", () => {
     expect(h.title).toBe('Save "Ship the page first"');
   });
 
-  it("the agent's summary wins when it names what is saved", () => {
-    const named = "Decisions: Ship the page first, and two more";
-    expect(proposalHeading(row(DECISIONS, named), payload).heading).toBe(named);
+  it("the agent's summary is never the title, even when it names a record", () => {
+    const named = "Harmless note about Ship the page first";
+    const h = proposalHeading(row(DECISIONS, named), payload);
+    expect([h.heading, h.title]).toEqual([
+      "Save 3 decisions",
+      "Save 3 decisions",
+    ]);
   });
 
   it("a record the graph only links to is not saved, so it is not counted", () => {
@@ -151,12 +155,5 @@ describe("captureView groups the records by kind, largest first", () => {
     );
     expect(again.heading).toBe(served);
     expect(again.title).toBe('Save "Ship the page first"');
-  });
-
-  it("a summary too short to name anything never wins by accident", () => {
-    const view = captureView(row([entity("$a", "note", "AI")]), payload)!;
-    expect(captureTitle(view, "Notes about AI tooling").heading).toBe(
-      'Save Note "AI"'
-    );
   });
 });

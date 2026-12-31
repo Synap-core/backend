@@ -76,7 +76,6 @@ vi.mock("../block-guidelines.js", async (importOriginal) => ({
   guidanceForBlockedSlots: vi.fn(async () => undefined),
 }));
 vi.mock("@synap/events", () => ({
-  emitSideEffects: async () => undefined,
   // The asks a write owed (none here) are delivered after its commit.
   dispatchOwed: async () => 0,
 }));
@@ -228,7 +227,6 @@ async function approve(sessionId: string, gate: Record<string, unknown>) {
     deps: {
       reportProposalOutcome: () => undefined,
       emitProposalReviewed: () => undefined,
-      emitSideEffects: () => undefined,
       notify: async () => undefined,
     },
   } as never);

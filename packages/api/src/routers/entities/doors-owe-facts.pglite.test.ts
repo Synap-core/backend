@@ -86,7 +86,6 @@ vi.mock("@synap/events", async (importOriginal) => {
     ...captureOwedFacts(actual, () => undefined, {
       failType: () => h.failOwe,
     }),
-    emitSideEffects: async () => undefined,
     getBoss: () => ({ send: async () => null }),
     // Delivered after commit on a pod; here the row stays owed to be read.
     dispatchOwed: async () => 0,
@@ -103,7 +102,7 @@ vi.mock("../../utils/audit-log.js", async (importOriginal) => ({
     return null;
   },
 }));
-vi.mock("../../utils/domain-mutation.js", async (importOriginal) => {
+vi.mock("../../utils/fan-out-origin.js", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const resolve = actual.resolveFanOutOrigin as (
     ...a: unknown[]

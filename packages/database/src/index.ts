@@ -58,12 +58,14 @@ export * from "./utils/preferences.js";
 export * from "./utils/document-version-storage.js";
 export * from "./utils/claim-document-revision.js";
 export * from "./utils/html-page.js";
+export * from "./utils/page-preview.js";
 export * from "./utils/skill-version-context.js";
 export * from "./utils/ask-definition-guard.js";
 export * from "./utils/document-content-replaced.js";
 export * from "./utils/document-body-text.js";
 export * from "./utils/entity-project-membership.js";
 export * from "./utils/project-guardrails.js";
+export * from "./utils/place-double.js";
 export * from "./utils/reserved-profile-slugs.js";
 export * from "./utils/agent-place-index.js";
 export * from "./utils/project-twins.js";
@@ -122,6 +124,7 @@ export {
 export * from "./utils/facet-visibility.js";
 export * from "./utils/home-space-visibility.js";
 export * from "./utils/pod-membership.js";
+export { handOverNamedSpaces } from "./utils/space-owner.js";
 export * from "./utils/pod-role.js";
 export * from "./utils/invite-acceptance.js";
 export * from "./utils/user-visible-where.js";
@@ -420,8 +423,15 @@ export {
   type WriteTemplateStateOptions,
 } from "./utils/template-state.js";
 
-// A template's authored start page → the space's own view (name/slug → id).
+// A template's authored start page → the space's own view (name/slug → id),
+// or the page it ships (documentSlug → id, from the space's template documents).
 export { resolveWorkspacePrimarySurface } from "./utils/workspace-primary-surface.js";
+export { templateDocumentsOfSpace } from "./utils/template-documents.js";
+export {
+  registerTemplateBodyWriter,
+  writeTemplateDocumentBody,
+  type TemplateBodyWrite,
+} from "./utils/template-body-writer.js";
 
 // A template's `meta.intent` → `settings.intent` (object-first homes).
 export {
@@ -454,6 +464,13 @@ export {
   GENERAL_SPACE_VISIBILITY,
   podHasDomainSpace,
 } from "./utils/ensure-general-space.js";
+export {
+  POD_CONTENT_LANGUAGE_SETTING,
+  claimPodContentLanguage,
+  contentLanguageIsSet,
+  contentLanguageOf,
+  readPodContentLanguage,
+} from "./utils/pod-content-language.js";
 export {
   seedRefAliasIndex,
   seedKindTitleKey,
@@ -496,6 +513,13 @@ export {
   type TemplateNamesSource,
 } from "./utils/template-names.js";
 export {
+  HOME_OVERRIDE,
+  SPACE_NAME_OVERRIDE,
+  kindNameOverride,
+  overriddenByPacks,
+  overriddenKeys,
+} from "./utils/template-overrides.js";
+export {
   accessKey,
   addTemplateGiven,
   AUTOMATIONS_LISTED,
@@ -509,6 +533,11 @@ export {
   leftSays,
   recordTemplateGiven,
   saidNoTo,
+  setTemplateGivenValue,
+  removeTemplateGivenValue,
+  START_HOME_KEY,
+  KIND_PAGE_PREFIX,
+  kindPageKey,
   saysPrint,
   undatedNos,
   templateItemChoiceId,
@@ -543,6 +572,9 @@ export {
 } from "./utils/resolve-profile-for-apply.js";
 export {
   markProfileRetired,
+  addProfileSynonyms,
+  synonymsWith,
+  PROFILE_SYNONYMS_MAX,
   setProfilePresentation,
   PRESENTATION_FROM_CATALOG_KEY,
   withCatalogPresentationStamp,
@@ -602,12 +634,14 @@ export {
   settleTransitionOutbox,
   listDueTransitions,
   listUndeliveredTransitionsOf,
+  readTransitionOutboxBacklog,
   type ClaimedTransition,
 } from "./services/lifecycle/transition-outbox.js";
 export {
   EVENT_OUTBOX_MAX_ATTEMPTS,
   insertEventOutbox,
   foldEventOutboxSignal,
+  releaseOwedEvent,
   claimOwedEvent,
   settleOwedEvent,
   listDueOwedEvents,
@@ -618,6 +652,8 @@ export {
   undeliveredOwedData,
   pruneOwedEvents,
   countParkedEvents,
+  readEventOutboxBacklog,
+  putBackParkedEvents,
   summarizeParkedEventTypes,
   owedEventLogged,
   type ParkedEventTypeSummary,
@@ -635,16 +671,23 @@ export {
   settleInboundDelivery,
   listDueInboundDeliveries,
   pruneInboundDeliveries,
+  readInboundDeliveryBacklog,
+  putBackGivenUpInboundDeliveries,
   INBOUND_DELIVERY_MAX_ATTEMPTS,
   INBOUND_DELIVERY_SOURCES,
   type InboundDeliverySource,
   type RecordInboundDeliveryInput,
 } from "./services/inbound-delivery-outbox.js";
 export {
+  OUTBOX_SWEEP_GRACE_SECONDS,
+  type OutboxBacklog,
+} from "./services/outbox/engine.js";
+export {
   claimObservationKey,
   settleObservationKey,
   supersedeObservationKey,
   findObservationCopy,
+  hasActingObservation,
   lockLegacyObservationKey,
   observationCopiesOfUser,
   recordObservationCopy,
@@ -712,6 +755,9 @@ export {
   isLate,
   repeatKindFields,
   defaultRepeatNextDeps,
+  registerNextItemFactDoor,
+  type NextItemFact,
+  type NextItemFactDoor,
   type CreateNextOccurrenceInput,
   type CreateNextOccurrenceResult,
   type RepeatNextDeps,
@@ -751,7 +797,6 @@ export {
   PAUSED_WITH_PLAYBOOK,
   setAutomationStatus,
   type AutomationColumnsPatch,
-  type AutomationStatusWriter,
   type SetAutomationStatusInput,
 } from "./services/lifecycle/automation-status.js";
 export {
@@ -760,6 +805,8 @@ export {
   listReactionOutcomes,
   reactionLogEventType,
   recordReactionOutcomes,
+  withoutLoggedSkips,
+  reactionsLeftBy,
   type ReactionLogEntry,
   type ReactionLogRow,
   type ReactionOutcome,
@@ -826,7 +873,7 @@ export {
   type StageChildWaitBackfillCounts,
   type StageChildWaitSubject,
 } from "./services/waits/stage-child-waits.js";
-// A cron automation's slot is a Wait (W1-S5b): armed by the doors that move
+// A cron automation's slot is a Wait: armed by the doors that move
 // its schedule, fired by @synap/jobs' `run_flow` effect.
 export {
   SCHEDULE_WAIT_ORIGIN,
@@ -839,6 +886,8 @@ export {
   type ScheduleWaitSlot,
   type WaitingScheduleWait,
 } from "./services/waits/schedule-waits.js";
+// An event's end is a Wait while a session is bound to it; api moves the session.
+export { armEventEndWait } from "./services/waits/event-end-waits.js";
 // A question's `resolvesWhen` is a Wait (plan b4e8769a A7): bound by every
 // slot door through `oweSlotTransitions` (in-package, `bindAskWaits`); only
 // what @synap/jobs' evaluator reads is exported.
@@ -871,6 +920,7 @@ export {
   assertHoldWaitRefOwned,
   listHolds,
   listSubjectMoves,
+  personSetSince,
   type CurrentHold,
   type HoldFilter,
   type HoldSubjectRef,
@@ -950,14 +1000,19 @@ export * from "./projectors/index.js";
 export * from "./utils/permissions.js";
 export * from "./utils/automation-owner-access.js";
 export * from "./utils/automation-principal.js";
+export * from "./utils/automation-playbook-pin.js";
 export * from "./utils/insert-automation.js";
 export * from "./utils/playbook-run-starters.js";
 export * from "./utils/owner-person.js";
+export * from "./utils/outside-conversations.js";
+export * from "./utils/personal-proposal-targets.js";
+export * from "./utils/space-owner.js";
 export * from "./utils/person-time-zone.js";
 export * from "./utils/usable-in-space.js";
 export {
   subjectKeptPrivate,
   subjectReachInSpace,
+  subjectsFromElsewhereWhere,
   type SubjectReach,
 } from "./utils/subject-reach.js";
 export * from "./utils/preferences.js";

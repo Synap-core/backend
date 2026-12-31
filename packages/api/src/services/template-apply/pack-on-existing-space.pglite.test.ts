@@ -93,10 +93,6 @@ vi.mock("../../utils/audit-log.js", () => ({ auditLog: vi.fn() }));
 vi.mock("../../utils/split-brain-service.js", () => ({
   isPodReadOnly: vi.fn().mockResolvedValue(false),
 }));
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: async () => undefined,
-}));
 vi.mock("@synap/jobs", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   getBoss: () => ({ send: async () => undefined }),
@@ -641,6 +637,36 @@ describe("what an extension could not add", () => {
       (await entryOf(workspaceId, "club-events")).notAdded
     ).toBeUndefined();
     await q(`delete from skills`);
+  });
+
+  it("complete but for such a guide, and needed by another install: it is not touched", async () => {
+    const { workspaceId } = await install(club());
+    const withGuide = {
+      ...clubEvents(),
+      skills: [{ slug: "system/club/host", mode: "on-demand" }],
+    };
+    await install(withGuide);
+    const before = await entryOf(workspaceId, "club-events");
+    expect(before.notAdded?.items).toHaveLength(1);
+    // The catalog's is newer: applied again, its new type would come.
+    h.catalog = {
+      club: club(),
+      "club-events": {
+        ...clubEvents(),
+        profiles: [
+          type("club-event", "Club event"),
+          type("club-late", "Late entry"),
+        ],
+      },
+    };
+    expect((await install(clubKit())).workspaceId).toBe(workspaceId);
+    expect(await q(`select title from entities`)).toEqual([
+      { title: "Summer party" },
+    ]);
+    expect(
+      await q(`select slug from profiles where slug = 'club-late'`)
+    ).toEqual([]);
+    expect(await entryOf(workspaceId, "club-events")).toEqual(before);
   });
 
   it("a choice that waits for the person is not something refused", async () => {

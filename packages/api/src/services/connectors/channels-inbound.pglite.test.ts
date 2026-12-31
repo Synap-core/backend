@@ -37,9 +37,10 @@ const h = vi.hoisted(() => ({
     exec: (sql: string) => Promise<unknown>;
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
   },
-  emitSideEffects: vi.fn(async (_p: unknown) => undefined),
   /** The fact type whose owe fails now (`captureOwedFacts`'s `failType`). */
   failOwe: null as string | null,
+  /** Every fact owed. */
+  onOwed: vi.fn(async (_p: unknown) => undefined),
   send: vi.fn(async (..._a: unknown[]) => "job-1"),
   connector: null as unknown,
 }));
@@ -66,14 +67,11 @@ vi.mock("@synap/events", async (importOriginal) => {
   const { captureOwedFacts } = await import("../../__tests__/owed-facts.js");
   return {
     ...actual,
-    // `external_message.*` is OWED with the message row (W-b): each owed
-    // fact is read where the older emit was.
-    ...captureOwedFacts(actual, (f) => h.emitSideEffects(f), {
+    // `external_message.*` is OWED with the message row (W-b).
+    ...captureOwedFacts(actual, (f) => h.onOwed(f), {
       failType: () => h.failOwe,
     }),
-    emitSideEffects: (p: unknown) => h.emitSideEffects(p),
     getBoss: () => ({ send: (...a: unknown[]) => h.send(...a) }),
-    dispatchInboundDelivery: vi.fn(),
     // Delivered after commit on a pod; here the rows stay owed.
     dispatchOwed: async () => 0,
   };
@@ -110,12 +108,16 @@ vi.mock("../calcom/map-booking-to-graph.js", () => ({
 import { SQL } from "drizzle-orm";
 import { PgDialect, getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
+import { dispatchInboundDelivery } from "@synap/events";
 import {
   extractIdentitySignals,
   registerIdentitySignals,
   db as pgDb,
 } from "@synap/database";
-import { webhooksInboundRouter } from "../../routers/webhooks-inbound.js";
+import {
+  registerInboundWebhookHandlers,
+  webhooksInboundRouter,
+} from "../../routers/webhooks-inbound.js";
 import { runMessagingHistoryImport } from "./messaging-history-import.js";
 import { openPersonChannel } from "./inbound-recorder.js";
 import { BUILTIN_VERBS } from "../capabilities/builtin-verbs.js";
@@ -195,7 +197,8 @@ const profiles: Record<string, unknown> = {};
 const conversations: Array<Record<string, unknown>> = [];
 const chatMessages: Record<string, FakeMsg[]> = {};
 const fake = {
-  parseWebhook: async (_h: unknown, raw: string) => JSON.parse(raw),
+  verifyWebhook: async () => true,
+  parseWebhook: async (raw: string) => JSON.parse(raw),
   getProfile: vi.fn(async (_acc: string, id: string) => profiles[id] ?? null),
   // A chat id starting "group-" is a group chat (no single counterpart).
   getChat: vi.fn(async (_acc: string, chatId: string) => ({
@@ -295,8 +298,8 @@ async function messagesIn(channelId: string) {
   );
   return rows;
 }
-const sideEffects = (action: string) =>
-  h.emitSideEffects.mock.calls
+const owedFacts = (action: string) =>
+  h.onOwed.mock.calls
     .map((c) => c[0] as { action: string; data: Record<string, unknown> })
     .filter((p) => p.action === action);
 
@@ -331,6 +334,7 @@ beforeAll(async () => {
     "channels_external_source_id_unique",
     "channels_external_pending_uniq",
     "entity_identity_signals_type_value_idx",
+    "inbound_deliveries_source_delivery_uq",
   ]) {
     await h.client!.exec(baselineIndex(name));
   }
@@ -339,6 +343,7 @@ beforeAll(async () => {
     [WS, OWNER]
   );
   h.connector = fake;
+  registerInboundWebhookHandlers();
 });
 
 beforeEach(async () => {
@@ -349,6 +354,7 @@ beforeEach(async () => {
     "entity_identity_signals",
     "messaging_accounts",
     "proposals",
+    "inbound_deliveries",
   ]) {
     await h.client!.exec(`delete from "${t}"`);
   }
@@ -369,7 +375,7 @@ beforeEach(async () => {
   for (const k of Object.keys(profiles)) delete profiles[k];
   for (const k of Object.keys(chatMessages)) delete chatMessages[k];
   conversations.length = 0;
-  h.emitSideEffects.mockClear();
+  h.onOwed.mockClear();
   h.send.mockClear();
   fake.getProfile.mockClear();
   fake.getChat.mockClear();
@@ -402,7 +408,7 @@ describe("a message lands once in the person's channel", () => {
       }),
       msg("chat-marie", "m1", { direction: "outbound", sentAt: T(1) }),
     ];
-    h.emitSideEffects.mockClear();
+    h.onOwed.mockClear();
     const result = await runMessagingHistoryImport(
       { accountExternalId: "acc-1", userId: OWNER },
       { connector: fake as never, sleep: async () => {} }
@@ -425,7 +431,7 @@ describe("a message lands once in the person's channel", () => {
       Date.parse(T(5))
     );
     // History is not news: no automation event, no webhook fan-out.
-    expect(h.emitSideEffects).not.toHaveBeenCalled();
+    expect(h.onOwed).not.toHaveBeenCalled();
     // Progress is kept on the account.
     const { rows: acc } = await q<{ metadata: Record<string, unknown> }>(
       `select metadata from messaging_accounts where id = $1`,
@@ -487,8 +493,8 @@ describe("a message lands once in the person's channel", () => {
     ).toBe(200);
 
     expect(await messagesIn(channelId)).toHaveLength(1);
-    expect(sideEffects("received")).toEqual([]);
-    expect(sideEffects("sent")).toEqual([]);
+    expect(owedFacts("received")).toEqual([]);
+    expect(owedFacts("sent")).toEqual([]);
   });
 
   it("a message the owner sent from their phone is outbound, fires `sent` (source provider), and the reply after it is a reply", async () => {
@@ -505,7 +511,7 @@ describe("a message lands once in the person's channel", () => {
     const [ch] = await channelOf("chat-new");
     expect(ch?.context_object_id).toBe(MARIE);
     expect(fake.getChat).toHaveBeenCalledTimes(1);
-    const sent = sideEffects("sent");
+    const sent = owedFacts("sent");
     expect(sent).toHaveLength(1);
     expect(sent[0]!.data).toMatchObject({
       source: "provider",
@@ -513,11 +519,11 @@ describe("a message lands once in the person's channel", () => {
       entityId: MARIE,
       messageId: "o1",
     });
-    expect(sideEffects("received")).toEqual([]);
+    expect(owedFacts("received")).toEqual([]);
 
     await webhook(msg("chat-new", "i1", { from: "ACoMarie", sentAt: T(2) }));
     const rows = await messagesIn(ch!.id);
-    const received = sideEffects("received");
+    const received = owedFacts("received");
     expect(received).toHaveLength(1);
     expect(received[0]!.data).toMatchObject({
       isReply: true,
@@ -529,7 +535,7 @@ describe("a message lands once in the person's channel", () => {
 
   it("an inbound message with no outbound before it is not a reply", async () => {
     await webhook(msg("chat-cold", "c1", { from: "ACoMarie", sentAt: T(1) }));
-    const [received] = sideEffects("received");
+    const [received] = owedFacts("received");
     expect(received!.data.isReply).toBeUndefined();
   });
 });
@@ -782,8 +788,8 @@ describe("review fixes (#698)", () => {
     expect(pending.created).toBe(true);
     const proposalId = randomUUID();
     await q(
-      `insert into proposals (id, created_by, workspace_id, target_type, target_id, proposal_type, data, status)
-       values ($1,$2,$3,'messaging',$4,'messaging.external.send',$5::jsonb,'pending')`,
+      `insert into proposals (id, created_by, subject_user_id, workspace_id, target_type, target_id, proposal_type, data, status)
+       values ($1,$2,$2,$3,'messaging',$4,'messaging.external.send',$5::jsonb,'pending')`,
       [
         proposalId,
         OWNER,
@@ -888,9 +894,9 @@ describe("review fixes (#698)", () => {
     await q(
       `update messages set deleted_at = now() where external_message_id = 'd1'`
     );
-    h.emitSideEffects.mockClear();
+    h.onOwed.mockClear();
     await webhook(msg("chat-del", "d2", { from: "ACoMarie", sentAt: T(2) }));
-    const [received] = sideEffects("received");
+    const [received] = owedFacts("received");
     expect(received!.data.isReply).toBeUndefined();
   });
 });
@@ -922,9 +928,9 @@ describe("a message sent outside the pod closes the drafts it replaces (contract
   ): Promise<string> {
     const id = randomUUID();
     await q(
-      `insert into proposals (id, created_by, workspace_id, target_type, target_id, proposal_type, data, status,
+      `insert into proposals (id, created_by, subject_user_id, workspace_id, target_type, target_id, proposal_type, data, status,
                               external_dispatched_at, created_at, updated_at)
-       values ($1,$2,$3,'messaging',$4,'messaging.external.send',$5::jsonb,$6,$7,$8,$8)`,
+       values ($1,$2,$2,$3,'messaging',$4,'messaging.external.send',$5::jsonb,$6,$7,$8,$8)`,
       [
         id,
         OWNER,
@@ -1177,20 +1183,26 @@ describe("an external message's fact is owed with its row (durable events W-b)",
     // The owe fails INSIDE the insert's transaction: no row, no fact.
     h.failOwe = "external_message.received.completed";
     try {
-      await webhook(delivered()).catch(() => undefined);
+      expect(await webhook(delivered())).toBe(200);
     } finally {
       h.failOwe = null;
     }
     expect(await rowsOf()).toEqual([]);
     expect(await owedOf()).toBe(0);
-    expect(sideEffects("received")).toEqual([]);
+    expect(owedFacts("received")).toEqual([]);
 
-    // The provider's redelivery lands both, together.
-    expect(await webhook(delivered())).toBe(200);
+    // Stored, so our own retry lands both, together (the provider resends
+    // nothing after a 200).
+    const [stored] = (
+      await q<{ id: string }>(
+        `update inbound_deliveries set claimed_until = null returning id`
+      )
+    ).rows;
+    expect(await dispatchInboundDelivery(stored!.id)).toBe(true);
     expect(await rowsOf()).toHaveLength(1);
     expect(await owedOf()).toBe(1);
-    expect(sideEffects("received")).toHaveLength(1);
-    expect(sideEffects("received")[0]!.data).toMatchObject({
+    expect(owedFacts("received")).toHaveLength(1);
+    expect(owedFacts("received")[0]!.data).toMatchObject({
       entityId: MARIE,
       messageId: "owe-1",
     });

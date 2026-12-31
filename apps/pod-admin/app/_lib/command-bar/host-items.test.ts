@@ -16,6 +16,7 @@ const words: HostItemsWords = {
   themeKeywords: ["theme"],
   apps: "Your apps",
   pinned: "Pinned",
+  cells: "Cells",
 };
 
 const app = (n: number) => ({
@@ -58,6 +59,26 @@ describe("the theme switch", () => {
     expect(d.setTheme).not.toHaveBeenCalled();
     expect(d.push).not.toHaveBeenCalled();
     expect(d.openExternal).not.toHaveBeenCalled();
+  });
+});
+
+describe("cells", () => {
+  it("a kept one is found by its name and opens its own page; Synap's own are not rows", () => {
+    const { items, targets } = hostItems({
+      theme: "system",
+      pinned: [],
+      external: [],
+      cells: [
+        { typeKey: "episode-x7k2", name: "Random episode", workspaceId: "s1" },
+        { typeKey: "entity-card", name: "Card", workspaceId: null },
+      ],
+      words,
+    });
+    const cells = items.filter((i) => i.group === "Cells");
+    expect(cells.map((i) => i.label)).toEqual(["Random episode"]);
+    const d = doors();
+    for (const i of cells) runHostItem(targets, i.id, d);
+    expect(d.push.mock.calls).toEqual([["/open/cell/episode-x7k2"]]);
   });
 });
 

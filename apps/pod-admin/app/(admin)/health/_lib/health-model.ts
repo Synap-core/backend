@@ -283,6 +283,8 @@ export function serviceName(t: T, service: string): string {
       return t("service.typesense");
     case "browserless":
       return t("service.browserless");
+    case "page-render":
+      return t("service.page-render");
     case "rsshub":
       return t("service.rsshub");
     default:
@@ -432,6 +434,8 @@ function readingName(t: T, r: Reading): string {
     case "search":
     case "console":
     case "vaultKey":
+    case "closedFiles":
+    case "eventLog":
       return t(`reading.${r.kind}`);
     default:
       return humanizeToken(r.kind);
@@ -547,6 +551,20 @@ function readingDetail(
     }
     case "vaultKey":
       return t("detail.vaultKey");
+    case "closedFiles": {
+      const files = num(d.files);
+      return files === null ? null : t("detail.closedFiles", { files });
+    }
+    case "eventLog": {
+      const rows = num(d.rows);
+      const pct = num(d.usedPct);
+      return rows !== null && pct !== null
+        ? t("detail.eventLog", {
+            rows: formatNumber(rows, { locale }),
+            pct: formatNumber(pct, { locale }),
+          })
+        : null;
+    }
     case "backup": {
       const status = str(d.status);
       if (status === "never" || !status) return t("detail.backup.never");

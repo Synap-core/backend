@@ -145,6 +145,7 @@ import { signalsRouter } from "./signals.js";
 import { NOTIFICATION_REGISTRY_MAP } from "../notifications/registry.js";
 import { loadSessionLiveness } from "../services/runs/session-liveness.js";
 import { installEventProjections } from "@synap/database/testing/event-projections";
+import { pgliteRecordRuleDdl } from "../__tests__/pglite-ddl.js";
 
 const USER = "user-1";
 const PF1 = randomUUID(); // F1: the cap
@@ -325,6 +326,8 @@ beforeAll(async () => {
   ]) {
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   }
+  // The requests its doors list are asked for the records they name.
+  await h.client!.exec(pgliteRecordRuleDdl());
   // The events log's projections (0548), as a pod has them: triggers and keys.
   await installEventProjections((s) => h.client!.exec(s));
   await q(

@@ -135,13 +135,13 @@ export function MarketplaceModalHost({
               {t("modal.back")}
             </Button>
           )}
-          <ModalHeader className="min-w-0 flex-1 truncate p-0 text-[14px] font-medium text-foreground">
+          <ModalHeader className="min-w-0 flex-1 truncate p-0 type-row-title font-medium text-foreground">
             {t("modal.title")}
           </ModalHeader>
           <Link
             href={asPage}
             prefetch={false}
-            className="rounded-sm px-2 text-[12.5px] font-normal text-foreground/65 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+            className="rounded-sm px-2 type-meta font-normal text-foreground/65 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
           >
             {t("modal.asPage")}
           </Link>

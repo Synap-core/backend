@@ -34,7 +34,15 @@ export function importRunFacts(
   mode: "deep" | "shallow",
   aiStructure: boolean | undefined,
   deepMeta: StructureRunMeta | null | undefined
-): Pick<SessionRunManifest, "engine" | "model" | "provider" | "promptVersion"> {
+): Pick<
+  SessionRunManifest,
+  | "engine"
+  | "model"
+  | "provider"
+  | "promptVersion"
+  | "importEngine"
+  | "engineFallback"
+> {
   if (mode === "deep") return runFactsFromStructureMeta(deepMeta ?? undefined);
   // Absent means deterministic (D4): only an explicit opt-in reads with a model.
   if (aiStructure !== true) {

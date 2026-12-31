@@ -40,7 +40,7 @@ export function CodeValue({ text, lines }: { text: string; lines: number }) {
     <span className="flex w-full min-w-0 flex-col gap-1">
       <pre
         data-record-code=""
-        className="max-w-full overflow-x-auto whitespace-pre rounded-md bg-foreground/[0.04] px-3 py-2 font-mono text-[12px] leading-relaxed text-foreground/90 ring-1 ring-inset ring-foreground/10"
+        className="max-w-full overflow-x-auto whitespace-pre rounded-md bg-foreground/[0.04] px-3 py-2 font-mono type-meta leading-relaxed text-foreground/90 ring-1 ring-inset ring-foreground/10"
       >
         <code>
           {folded
@@ -52,7 +52,7 @@ export function CodeValue({ text, lines }: { text: string; lines: number }) {
         <Button
           size="sm"
           variant="light"
-          className="self-start px-1 text-[12.5px] text-foreground/70"
+          className="self-start px-1 type-meta text-foreground/70"
           onPress={() => setAll(true)}
         >
           {t("record.showAllLines", { lines })}
@@ -94,7 +94,7 @@ function TextValue({
         <Button
           size="sm"
           variant="light"
-          className="h-6 min-w-0 px-1 text-[12px] text-foreground/70"
+          className="h-6 min-w-0 px-1 type-meta text-foreground/70"
           onPress={() => setAll(true)}
         >
           {t("record.showAll")}
@@ -105,11 +105,11 @@ function TextValue({
 }
 
 /** Another object the pod did not name: said, never a bare id. */
-function UnnamedValue() {
+function UnnamedValue({ closed }: { closed?: true }) {
   const t = proposalPageT();
   return (
     <span data-record-unnamed="" className="text-foreground/75">
-      {t("record.otherItem")}
+      {t(closed ? "record.closedItem" : "record.otherItem")}
     </span>
   );
 }
@@ -164,7 +164,7 @@ export function Value({
       );
     }
     case "unnamed":
-      return <UnnamedValue />;
+      return <UnnamedValue closed={value.closed} />;
     case "changes":
       return (
         <span className="flex w-full min-w-0 flex-col">
@@ -207,7 +207,7 @@ export function CodeSide({
       : value;
   return (
     <div className="flex w-full min-w-0 flex-col gap-1">
-      <span className="text-[11px] text-foreground/70">
+      <span className="type-label text-foreground/70">
         {t(side === "before" ? "record.before" : "record.after")}
       </span>
       <Value value={shown} title={title} />

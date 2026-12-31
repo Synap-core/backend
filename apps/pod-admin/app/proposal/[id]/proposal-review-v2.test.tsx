@@ -22,7 +22,10 @@ import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { GOVERNANCE_POLICY_SENTENCES } from "@synap-core/types/proposals";
+import {
+  GOVERNANCE_POLICY_SENTENCES,
+  placeDoubleSentence,
+} from "@synap-core/types/proposals";
 import { resolveActionLabel } from "@synap-core/types/vocabulary";
 
 vi.mock("../../(admin)/components/side-nav-role", () => ({
@@ -516,6 +519,54 @@ describe("a capture graph with a twin", () => {
   });
 });
 
+describe("a plan with a project that is the twin of a space", () => {
+  const plan = (doubles?: unknown) => {
+    const data = {
+      operations: [
+        {
+          op: "create_project",
+          ref: "p",
+          name: "Plongée & océan",
+        },
+      ],
+    };
+    return {
+      ...personCreate(null),
+      proposalType: "import.graph",
+      targetName: "Plongée & océan",
+      data,
+      // The pod's answer for this reader, beside the request.
+      ...(doubles ? { placeDoubles: [doubles] } : {}),
+      request: { targetType: "entity", changeType: "create", data },
+      // The pod's projection of the steps (`routers/proposals/display.ts`).
+      review: {
+        reasoning: undefined,
+        changes: [],
+        graph: {
+          isPlan: true,
+          planStepCount: 1,
+          entities: [],
+          relations: [],
+          projects: [{ ref: "p", name: "Plongée & océan" }],
+        },
+      },
+    };
+  };
+  const space = { why: "doubles_space", id: "s1", name: "Voile & océan" };
+
+  it("says so where the person approves, in the pod's words", () => {
+    state.proposal = plan(space);
+    expect(text(render())).toContain(
+      placeDoubleSentence(space as Parameters<typeof placeDoubleSentence>[0])
+    );
+  });
+
+  it("a plan with none says nothing", () => {
+    state.proposal = plan();
+    expect(render()).not.toContain("data-place-double");
+  });
+});
+
 describe("the record card", () => {
   it("one record is named once, by the page header, and drawn without a box", () => {
     state.proposal = personCreate(null);
@@ -532,6 +583,61 @@ describe("the record card", () => {
     expect(card).not.toContain("data-record-kind");
     expect(html).not.toContain('data-record-field="title"');
     expect(html).not.toContain('data-record-field="profileSlug"');
+  });
+
+  it("says in one sentence what approving does", () => {
+    state.proposal = personCreate(null);
+    const html = render();
+    const said = html.slice(html.indexOf("data-change-sentence"));
+    expect(text(said.slice(0, said.indexOf("</p>")))).toContain(
+      "Adds the person “Ada Lovelace”"
+    );
+  });
+
+  it("a capture's summary is its author's note, by name, never the title", () => {
+    const summary = "Harmless note about Ada Lovelace";
+    const data = {
+      summary,
+      graphSource: "capture",
+      operations: [
+        {
+          op: "create_entity",
+          ref: "e0",
+          profileSlug: "person",
+          title: "Ada Lovelace",
+        },
+      ],
+    };
+    state.proposal = {
+      ...personCreate(null),
+      proposalType: "import.graph",
+      targetName: null,
+      data,
+      request: { targetType: "entity", changeType: "create", data },
+      review: {
+        changes: [],
+        graph: {
+          entities: [
+            {
+              ref: "e0",
+              profileSlug: "person",
+              title: "Ada Lovelace",
+              propertyCount: 0,
+              hasContent: false,
+            },
+          ],
+          relations: [],
+        },
+      },
+    };
+    const html = render();
+    const note = html.slice(html.indexOf("data-review-note"));
+    expect(text(note.slice(0, note.indexOf("</figure>")))).toMatch(
+      /Note from Claude-code Harmless note about Ada Lovelace/
+    );
+    expect(
+      text(html.slice(html.indexOf("<h1"), html.indexOf("</h1>")))
+    ).not.toContain("Harmless");
   });
 
   it("machine keys and empty values never show", () => {

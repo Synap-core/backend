@@ -6,7 +6,7 @@
  *   2. GET  /vault/request/:id       — poll the outcome of a request proposal
  *   3. POST   /vault/secrets         — STORE a credential (direct, server-encrypted)
  *   4. GET    /vault/secrets         — LIST credential metadata (never values)
- *   5. DELETE /vault/secrets/:id     — SOFT-delete a credential (governed write-gate)
+ *   5. DELETE /vault/secrets/:id     — SOFT-delete a credential (an agent asks, the person decides)
  *
  * Reading secret VALUES stays exclusively behind the request → proposal →
  * grantAIAccess flow. No route here returns decrypted data to an agent.
@@ -41,13 +41,18 @@ import {
 import { NotificationService } from "../../../notifications/NotificationService.js";
 import { createEventBackedProposal } from "../../../utils/event-backed-proposal.js";
 import { secretsVaultRouter } from "../../secrets-vault.js";
+import { router } from "../../../trpc.js";
 import { createHubProtocolCallerContext } from "../utils.js";
-import { checkPermissionOrPropose } from "../../../utils/permission-check.js";
+import {
+  checkPermissionOrPropose,
+  proposedMessageFor,
+} from "../../../utils/permission-check.js";
 import { grantWriteDenial } from "../../../utils/grant-write-check.js";
 import {
   applyVaultSecretGrant,
   findActiveSecretGrant,
 } from "../../../services/vault-secret-grant.js";
+import { loadDeletableSecret } from "../../../services/vault-secret-delete.js";
 import { jsonGoverned } from "../proposal-response.js";
 
 import { ErrorSchema } from "./_codecs/_openapi.js";
@@ -59,6 +64,7 @@ import { registerOpenApi } from "./_codecs/_register.js";
 import {
   hasScope,
   httpStatusForTrpcError,
+  isPersonsOwnCall,
   logger,
   resolveActingContext,
   resolveActorId,
@@ -815,8 +821,10 @@ export function registerVaultRoutes(app: HubHono): void {
   // ── DELETE /vault/secrets/:id ──────────────────────────────────────────────
   // SOFT-delete only (sets deletedAt/deletedBy) — grants/audit reference the row
   // and resolveVaultSecret returns null for a deleted secret (lazy grant death),
-  // so a hard delete is never needed. Thin door over the governed
-  // secretsVaultRouter.deleteSecret (write-gate on the LOADED row's workspaceId).
+  // so a hard delete is never needed. The gate decides for every caller, like
+  // the capability-credential DELETE: the person deletes at once through
+  // secretsVaultRouter.deleteSecret; any other credential files ONE proposal
+  // and the secret stays until the person approves it.
   registerOpenApi(app, {
     method: "delete",
     path: "/vault/secrets/{id}",
@@ -825,12 +833,25 @@ export function registerVaultRoutes(app: HubHono): void {
     description:
       "Soft-deletes a vault secret (sets deletedAt/deletedBy). Write-gated on the " +
       "secret's own workspace (editor+) or its owner for a pod-wide secret. Never " +
-      "hard-deletes — grants and audit rows reference it. Requires hub-protocol.write.",
+      "hard-deletes — grants and audit rows reference it. Requires hub-protocol.write. " +
+      "The person's own session or key deletes at once; any other call (an " +
+      "agent's, an app's, a service's) is filed as a proposal (202, `status: " +
+      "'proposed'`) and the secret is deleted when the person approves it.",
     request: { params: z.object({ id: z.string().uuid() }) },
     responses: {
       200: {
         description: "Soft-deleted",
         schema: z.object({ success: z.boolean() }),
+      },
+      202: {
+        description:
+          "An agent's call, proposed for the person's review (`{ status: 'proposed', proposalId, reviewUrl }`)",
+        schema: z.object({
+          status: z.literal("proposed"),
+          proposalId: z.string(),
+          reviewUrl: z.string().optional(),
+          message: z.string().optional(),
+        }),
       },
       400: { description: "Bad request", schema: ErrorSchema },
       403: { description: "Forbidden", schema: ErrorSchema },
@@ -857,13 +878,51 @@ export function registerVaultRoutes(app: HubHono): void {
       const acting = await resolveActingContext(c, {});
       if (!acting.ok) return c.json({ error: acting.error }, acting.status);
 
+      // Before anything is filed: a secret that is missing, already deleted or
+      // not this person's to delete is refused, never proposed.
+      const secret = await loadDeletableSecret(acting.userId, id);
+      const perm = await checkPermissionOrPropose({
+        userId: acting.userId,
+        agentUserId: c.get("agentUserId") as string | undefined,
+        // A call that names no agent and is not the person's own (Synap AI's
+        // turn, a service key) is AI to the gate, never the person.
+        source: isPersonsOwnCall(c) ? undefined : "intelligence",
+        // The person decides, whatever space the secret is in; the key's grant
+        // is judged in the secret's own space.
+        workspaceId: null,
+        grantWorkspaceId: secret.workspaceId,
+        subjectType: "secret",
+        action: "delete",
+        reasoning:
+          "Delete this secret: everything that uses it stops being able to read it.",
+        data: { id, name: secret.name },
+      });
+      if ("denied" in perm && perm.denied) {
+        return c.json({ error: perm.reason ?? "Not permitted" }, 403);
+      }
+      if ("proposalId" in perm && perm.proposalId) {
+        return jsonGoverned(c, {
+          status: "proposed" as const,
+          proposalId: perm.proposalId,
+          reviewUrl: perm.reviewUrl,
+          message: proposedMessageFor(
+            perm.proposalType,
+            "Deleting this secret was proposed: it is deleted once the person approves it."
+          ),
+        });
+      }
+
       const ctx = await createHubProtocolCallerContext(
         acting.userId,
         c.get("scopes") as string[],
         acting.workspaceId ?? null
       );
-      const caller = secretsVaultRouter.createCaller(ctx as never);
-      const result = await caller.deleteSecret({ id });
+      // Mounted under its key, as in the app router, so the call runs at its
+      // full path (`secretsVault.deleteSecret`).
+      const caller = router({ secretsVault: secretsVaultRouter }).createCaller(
+        ctx as never
+      );
+      const result = await caller.secretsVault.deleteSecret({ id });
       return c.json(result, 200);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Unknown error";

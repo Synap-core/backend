@@ -17,6 +17,8 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Button } from "@heroui/react";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { REQUEST_CATALOGS } from "../../../_lib/request/copy";
+import { openIn } from "../../../../lib/open-in";
+import type { AskAboutView } from "./ask-detail";
 
 const FENCE = /```[^\n`]*\n?([\s\S]*?)```/g;
 
@@ -62,12 +64,12 @@ function Part({ part }: { part: ContextPart }) {
   return part.kind === "code" ? (
     <pre
       data-ask-command
-      className="m-0 select-all whitespace-pre-wrap break-all rounded-md bg-foreground/[0.05] px-3 py-2 font-mono text-[12px] leading-relaxed text-foreground/85 ring-1 ring-inset ring-foreground/10"
+      className="m-0 select-all whitespace-pre-wrap break-all rounded-md bg-foreground/[0.05] px-3 py-2 font-mono type-meta leading-relaxed text-foreground/85 ring-1 ring-inset ring-foreground/10"
     >
       {part.text}
     </pre>
   ) : (
-    <p className="whitespace-pre-wrap text-pretty break-words text-[13px] leading-relaxed text-foreground/75">
+    <p className="whitespace-pre-wrap text-pretty break-words type-caption leading-relaxed text-foreground/75">
       {part.text}
     </p>
   );
@@ -140,5 +142,37 @@ function ClampedWhy({ context }: { context: string }): ReactNode {
         </Button>
       )}
     </div>
+  );
+}
+
+/**
+ * Where the question was asked, as one plain line under it: "On <title> ·
+ * <heading>", a link to the document (or item). Pod admin has no address for a
+ * passage inside a document, so the passage is named, the link opens the page.
+ * Nothing when it was asked nowhere in particular.
+ */
+export function AskAboutLine({
+  about,
+}: {
+  about: AskAboutView | null;
+}): ReactNode {
+  const t = useT(REQUEST_CATALOGS);
+  if (!about) return null;
+  const href = openIn({
+    kind: "object",
+    objectKind: about.kind,
+    id: about.id,
+  }).href;
+  const title = about.title ?? t(`ask.about.${about.kind}`);
+  return (
+    <p data-ask-about="" className="min-w-0 type-caption text-foreground/75">
+      <a
+        href={href}
+        className="rounded-sm underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+      >
+        {t("ask.about", { title })}
+        {about.passage ? ` · ${about.passage}` : ""}
+      </a>
+    </p>
   );
 }

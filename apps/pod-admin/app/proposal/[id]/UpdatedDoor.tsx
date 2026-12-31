@@ -12,6 +12,7 @@ import {
   nounParams,
   resolveActionLabel,
   resolveNoun,
+  resolveRecordNoun,
 } from "@synap-core/types/vocabulary";
 import { ExitLink } from "../../../lib/exit-link";
 import { openIn } from "../../../lib/open-in";
@@ -29,31 +30,44 @@ export function updatedDoorLabel(
 ): string {
   return proposalPageT()("updated.open", {
     verb: resolveActionLabel("open", "imperative"),
-    ...nounParams(resolveNoun(kind || updated.kind)),
+    ...nounParams(
+      kind && updated.kind === "entity"
+        ? resolveRecordNoun(kind)
+        : resolveNoun(kind || updated.kind)
+    ),
   });
 }
 
 export function UpdatedDoor({
   updated,
   kind,
+  changeId = null,
 }: {
   updated: { kind: string; id: string };
   /** The object's own kind (a profile slug: `finding`), when the pod named it. */
   kind?: string | null;
+  /**
+   * The waiting request the object's page opens on, in review
+   * (`?change=`, `proposalOpenTarget`); null opens the object as it is.
+   */
+  changeId?: string | null;
 }) {
+  const exit = openIn({
+    kind: "object",
+    objectKind: updated.kind,
+    id: updated.id,
+  });
   // The change's title is the drawer's and the record card's: said once
   // there. Here only the door.
   return (
     <span
       data-updated-object={updated.id}
-      className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1 text-[13px]"
+      className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1 type-caption"
     >
       <ExitLink
-        exit={openIn({
-          kind: "object",
-          objectKind: updated.kind,
-          id: updated.id,
-        })}
+        exit={
+          changeId ? { ...exit, href: `${exit.href}?change=${changeId}` } : exit
+        }
         label={updatedDoorLabel(updated, kind)}
       />
     </span>

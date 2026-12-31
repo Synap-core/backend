@@ -132,9 +132,7 @@ describe("content is drawn, never injected", () => {
   });
 
   it("reads content only through a door floored to the viewer", () => {
-    // `documents.getGlobal` / `getInWorkspace` and `files.getDownloadUrl` are
-    // admin doors with no user floor: a pod admin would see a member's private
-    // document the pod itself would not show them.
+    // Pod admin reads content through the viewer's own doors, never one of these.
     const hits = FILES.filter((f) =>
       /\bdocuments\.(?:getGlobal|getInWorkspace)\b|\bfiles\.getDownloadUrl\b/.test(
         f.body
@@ -171,7 +169,7 @@ describe("content is drawn, never injected", () => {
     expect(modelBody).toContain("flowchart: { htmlLabels: false }");
   });
 
-  it("runs code only in exactly two frames, never same-origin", () => {
+  it("runs code only in exactly two frames, never same-origin; the connect frame is the one remote page", () => {
     // A third <iframe> (or a srcdoc anywhere else) would be a frame whose
     // sandbox nobody tests. `allow-same-origin` anywhere in app code would
     // hand a page the console's origin. Comments are stripped before the
@@ -196,12 +194,39 @@ describe("content is drawn, never injected", () => {
       "command-bar",
       "command-bar-frame.tsx"
     );
+    // The public copy page (`/d/<token>`) hands a published page's srcdoc to
+    // the page frame's OWN sandbox element (`SandboxedFrame`): no `<iframe>`
+    // of its own either, and nothing answers its reads (asserted below).
+    const publishedPage = join(
+      "app",
+      "_lib",
+      "public-copy",
+      "published-page-frame.tsx"
+    );
+    // The broker's Connect UI (`/sources/add`, a person who came from an app):
+    // a REMOTE page at one trusted origin, never stored content. It keeps its
+    // own origin (the broker's host, set by the operator), so its sandbox may
+    // say `allow-same-origin`, and only that one file may. The address, the
+    // origin and the CSP are pinned by `lib/connect-frame.test.ts` and
+    // `lib/frame-csp.test.ts`; here: an address, never a srcdoc.
+    const connectFrame = join("app", "_lib", "connect", "connect-frame.tsx");
     const code = FILES.filter((f) => !f.test);
     const frames = code.filter((f) =>
       /<iframe\b|\bsrcDoc\b|createElement\(\s*["']iframe["']/i.test(f.body)
     );
     expect(frames.map((f) => f.path).sort()).toEqual(
-      [door, moduleDoor, commandBar].sort()
+      [door, moduleDoor, commandBar, publishedPage, connectFrame].sort()
+    );
+    const connectBody = code.find((f) => f.path === connectFrame)?.body ?? "";
+    expect(connectBody).toContain("sandbox={CONNECT_FRAME_SANDBOX}");
+    expect(connectBody).toContain("src={src}");
+    expect(connectBody).not.toMatch(/srcDoc|dangerouslySetInnerHTML/i);
+    const publishedBody =
+      code.find((f) => f.path === publishedPage)?.body ?? "";
+    expect(publishedBody).toContain("<SandboxedFrame");
+    expect(publishedBody).toContain('reads="none"');
+    expect(publishedBody).not.toMatch(
+      /<iframe\b|createElement\(\s*["']iframe["']|createPageFrameHost|\btrpc\b/i
     );
     const barBody = code.find((f) => f.path === commandBar)?.body ?? "";
     expect(barBody).toContain("<ModuleSandbox");
@@ -220,7 +245,9 @@ describe("content is drawn, never injected", () => {
     // srcdoc only: the module frame never takes a `src` address.
     expect(moduleBody).not.toMatch(/<iframe\b[^>]*\ssrc=/);
     const sameOrigin = code.filter((f) => /allow-same-origin/.test(f.body));
-    expect(sameOrigin.map((f) => f.path)).toEqual([]);
+    expect(sameOrigin.map((f) => f.path)).toEqual([
+      join("lib", "connect-frame.ts"),
+    ]);
   });
 
   it("mounts the frame only on a page, in a cell embed and in a proposal's preview", () => {
@@ -310,8 +337,30 @@ describe("content is drawn, never injected", () => {
       "content",
       "rendered-object.tsx"
     );
+    // A published copy a stranger opens (`/d/<token>`): the page in its
+    // published form, answered from its publish-time snapshot, no bridge
+    // (`public-copy-page.dom.test.tsx`).
+    const publishedSite = join(
+      "app",
+      "_lib",
+      "public-copy",
+      "published-page-frame.tsx"
+    );
+    // A page made from a document, before it is made: the console's own pure
+    // renderer's output, reading nothing: small and inert in the panel, its
+    // real size in the full page
+    // (`personalize.dom.test.tsx`).
+    const madePageSite = join(
+      "app",
+      "_lib",
+      "object",
+      "content",
+      "made-page.tsx"
+    );
     expect(sites.sort()).toEqual(
       [
+        madePageSite,
+        publishedSite,
         pageSite,
         embedSite,
         previewDoor,
@@ -340,6 +389,20 @@ describe("content is drawn, never injected", () => {
     expect(html.wrappers).toContain("CellByKey");
     expect(html.mounters).toEqual(
       [
+        // The preview of the Page panel and of its full page, ONE frame: only
+        // one of the two is open (`personalize.dom.test.tsx`).
+        join("app", "_lib", "personalize", "page-preview.tsx"),
+        // The same page as its PDF will be, a step of its Share: ONE frame,
+        // inert, reading nothing.
+        join("app", "_lib", "personalize", "pdf-step.tsx"),
+        // The templates of a type (at most six), each the document in it:
+        // inert, reading nothing, still while settings change.
+        join("app", "_lib", "personalize", "template-gallery.tsx"),
+        // The public copy page itself, ONE frame per page.
+        join("app", "_lib", "public-copy", "public-copy-page.tsx"),
+        // A page shared with one person (`/shared/<id>`): the same published
+        // frame, nothing answering its reads; ONE frame per page.
+        join("app", "_lib", "shared-page", "shared-page.tsx"),
         join("app", "_lib", "space-map", "space-map.tsx"),
         // The work map (a project's goals page; the goal page no longer mounts
         // it, its sessions are listed in Moving): the bundle's
@@ -381,6 +444,9 @@ describe("content is drawn, never injected", () => {
         // A scope's Home bound to a page: its page runs as a record's
         // attached page does (`DocumentContentSection`; `scope-home.test.tsx`).
         join("app", "_lib", "scope-home", "scope-home.tsx"),
+        // The page chosen for an object, in the whole view: ONE frame per
+        // page (`object-versions.dom.test.tsx`).
+        join("app", "_lib", "object", "views", "object-versions.tsx"),
         // A document's Look picker: the selected look's preview, ONE frame
         // while the picker is open (`look-picker.test.tsx`).
         join("app", "_lib", "look-picker", "look-picker.tsx"),
@@ -391,11 +457,6 @@ describe("content is drawn, never injected", () => {
         join("app", "_lib", "object", "time", "version-reading.tsx"),
         join("app", "open", "_views", "document-view.tsx"),
         join("app", "open", "_views", "entity-body.tsx"),
-        // A record drawn by a cell that IS its page (frame contract 37,
-        // founder 16 Dec 2026): the page slot's cell, placed by `frame.page`
-        // through `CellByKey`, ONE frame per page, only when that cell
-        // declares `presentation: page` (`entity-view-page.test.tsx`).
-        join("app", "open", "_views", "entity-view.tsx"),
         join("app", "proposal", "[id]", "LiveObject.tsx"),
         join("app", "proposal", "[id]", "ProposedObject.tsx"),
         join("app", "proposal", "[id]", "ToolRunArguments.tsx"),
@@ -494,12 +555,6 @@ describe("content is drawn, never injected", () => {
         // conversation page or beside panel, with today's transcript as its
         // fallback (`channel-room.test.ts`, `channel-view.test.tsx`).
         join("app", "open", "_views", "channel-room.tsx"),
-        // A record drawn by a cell that IS its page (frame contract 37,
-        // founder 16 Dec 2026): its page slot's cell placed by `frame.page`,
-        // one frame per page, only for a cell that declares `presentation:
-        // page`; any other cell stays in `entity-body.tsx`
-        // (`entity-view-page.test.tsx`).
-        join("app", "open", "_views", "entity-view.tsx"),
         join("app", "(admin)", "home", "_lib", "member-cards.tsx"),
         // The icon picker cell on the header mark of a space or project.
         join("app", "_lib", "identity-mark", "editable-identity-mark.tsx"),
@@ -521,6 +576,9 @@ describe("content is drawn, never injected", () => {
         // the bundle's `defaults.<kind>`, else the page's own body, one
         // frame per page (`engine-home-renderer.test.ts`).
         join("app", "_lib", "object", "views", "process-object.tsx"),
+        // ...or the page chosen for the object, in the whole view: that cell
+        // instead of the body's, never both (`object-versions.dom.test.tsx`).
+        join("app", "_lib", "object", "views", "object-versions.tsx"),
         join("app", "_lib", "object", "views", "automation-object.tsx"),
         join("app", "_lib", "object", "views", "run-object.tsx"),
         join("app", "_lib", "object", "views", "capability-object.tsx"),
@@ -608,6 +666,9 @@ describe("content is drawn, never injected", () => {
         join("app", "_lib", "beside", "beside-panel.tsx"),
         join("app", "open", "_views", "automation-view.tsx"),
         join("app", "open", "_views", "capability-view.tsx"),
+        // A record: its body (`EntityBody`) or the page chosen for it
+        // (`ObjectVersions`), one frame at a time.
+        join("app", "open", "_views", "entity-view.tsx"),
         join("app", "open", "_views", "playbook-view.tsx"),
         join("app", "open", "_views", "run-view.tsx"),
         // The cell page draws its version's Preview (`CellVersionPreview`).
@@ -666,6 +727,8 @@ describe("content is drawn, never injected", () => {
         join("app", "open", "_views", "channel-view.tsx"),
         // (`entity-view.tsx` is a first-order site now: it places the page
         // cell itself, frame contract 37.)
+        // A member's space page: its Home and its map tab, as a project's
+        // (`map-view.test.tsx`).
         join("app", "open", "_views", "map-view.tsx"),
         // A project's hosted page (lane G2): its Home (`ScopeHome`) and its
         // map tab (`SpaceMap`), one frame each, only the open tab mounted

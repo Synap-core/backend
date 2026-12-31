@@ -12,6 +12,7 @@
  * faked.
  */
 import crypto from "node:crypto";
+import { readFileSync } from "node:fs";
 import jwt from "jsonwebtoken";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -222,6 +223,91 @@ describe("POST/DELETE /setup-peer — one issuer door + target binding (C3)", ()
       body: JSON.stringify({ peerUrl: "https://other.example.test" }),
     });
     expect(res.status).toBe(401);
+  });
+
+  describe("the body is read only after the token is verified", () => {
+    /** A chunked body that counts the bytes anyone pulled from it. */
+    function countedBody(text: string) {
+      const bytes = new TextEncoder().encode(text);
+      const seen = { pulled: 0 };
+      let sent = false;
+      const stream = new ReadableStream<Uint8Array>(
+        {
+          pull(controller) {
+            if (sent) return controller.close();
+            sent = true;
+            seen.pulled += bytes.byteLength;
+            controller.enqueue(bytes);
+          },
+        },
+        { highWaterMark: 0 }
+      );
+      return { stream, seen };
+    }
+    const send = (
+      method: "POST" | "DELETE",
+      stream: ReadableStream<Uint8Array>,
+      jwtToken?: string
+    ) =>
+      syncReceiveApp.request("/setup-peer", {
+        method,
+        headers: {
+          "content-type": "application/json",
+          ...(jwtToken ? { authorization: `Bearer ${jwtToken}` } : {}),
+        },
+        body: stream,
+        duplex: "half",
+      } as RequestInit);
+    const peerBody = JSON.stringify({
+      peerUrl: PEER,
+      direction: "push",
+      authToken: "test-secret-sync-token",
+    });
+
+    it.each(["POST", "DELETE"] as const)(
+      "%s with no token is 401 before one byte is read",
+      async (method) => {
+        const { stream, seen } = countedBody(peerBody);
+        const res = await send(method, stream);
+        expect(res.status).toBe(401);
+        expect(seen.pulled).toBe(0);
+      }
+    );
+
+    it.each(["POST", "DELETE"] as const)(
+      "%s with a token for another pod is 401 before one byte is read",
+      async (method) => {
+        const { stream, seen } = countedBody(peerBody);
+        const res = await send(
+          method,
+          stream,
+          token({
+            aud: "https://pod-c.example.test",
+            action: method === "POST" ? "add" : "remove",
+          })
+        );
+        expect(res.status).toBe(401);
+        expect(seen.pulled).toBe(0);
+        expect(m.upsert).not.toHaveBeenCalled();
+      }
+    );
+
+    it("a good token and a chunked body is read and acted on", async () => {
+      const { stream, seen } = countedBody(peerBody);
+      const res = await send("POST", stream, token());
+      expect(res.status).toBe(200);
+      expect(seen.pulled).toBeGreaterThan(0);
+      expect(m.upsert).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("sync keeps no body limit of its own: the app's streamed cap is its bound", () => {
+    // Hono's `bodyLimit` buffers a chunked body whole before the handler (so
+    // before the caller is checked). `/api/sync/` is capped at 20 MB by
+    // `requestSizeLimit` in apps/api security.ts instead.
+    const src = readFileSync(new URL("./sync.ts", import.meta.url), "utf8");
+    expect(src).not.toMatch(/hono\/body-limit/);
+    expect(src).not.toMatch(/\bbodyLimit\s*\(/);
   });
 
   it("fails closed when the pod does not know its own URL", async () => {

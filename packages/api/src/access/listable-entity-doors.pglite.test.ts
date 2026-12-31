@@ -47,6 +47,9 @@
  *    doors; both carry the rule today).
  *  - Typesense itself is not run: raw hits are hand-built here and only the
  *    database intersect (`withoutUnlistableEntityHits`) is real.
+ *  - the count of a view's rows a teammate sees (services/sharing/view-copy.ts)
+ *    carries the rule, but it counts among ids `views.execute` already listed
+ *    for the sharer, so no row here tells it with the rule from without.
  *  - Production Postgres plans (the rule is uncorrelated subqueries; sizes on
  *    a real pod are not measured here).
  */
@@ -93,7 +96,6 @@ vi.mock("../utils/split-brain-service.js", () => ({
 }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: async () => {},
   getBoss: () => ({ send: async () => null }),
   // Durable events: a door owes its fact in its write; not under test here.
   oweEvent: async () => ({
@@ -123,6 +125,7 @@ import { and, inArray } from "drizzle-orm";
 import { entitiesRouter } from "../routers/entities.js";
 import { viewsRouter } from "../routers/views.js";
 import { projectsRouter } from "../routers/projects.js";
+import { userPrincipal } from "./door.js";
 import { withoutUnlistableEntityHits } from "../services/retrieval/listable-search-hits.js";
 import {
   matchRuleScopeFilters,
@@ -324,6 +327,27 @@ async function datedDeals(): Promise<void> {
   }
 }
 
+let numbered = false;
+/** The deal kind declares a number, `amount`; every deal row holds 1. */
+async function numberedDeals(): Promise<void> {
+  if (numbered) return;
+  numbered = true;
+  const def = randomUUID();
+  await q(
+    `insert into property_defs (id, slug, value_type, profile_id, workspace_id) values ($1,'amount','number',$2,null)`,
+    [def, DEAL]
+  );
+  await q(
+    `insert into profile_properties (profile_id, property_def_id, required, display_order, is_lifecycle)
+     values ($1,$2,false,0,false)`,
+    [DEAL, def]
+  );
+  await q(
+    `update entities set properties = properties || '{"amount": 1}'::jsonb where profile_id = $1`,
+    [DEAL]
+  );
+}
+
 /** LISTING doors, each with the call that exercises it. */
 const LISTING: Record<string, Fixture> = {
   list: {
@@ -397,6 +421,21 @@ const LISTING: Record<string, Fixture> = {
   count: {
     count: async (c) =>
       ((await c.count!({ profileSlug: "deal" })) as { total: number }).total,
+    expected: 4,
+  },
+  // One number under the count's WHERE (`entityListConditions`): every
+  // seeded deal holds 1, so the sum is the four real deals, never 8.
+  aggregate: {
+    count: async (c) => {
+      await numberedDeals();
+      const r = (await c.aggregate!({
+        profileSlug: "deal",
+        field: "amount",
+        fn: "sum",
+      })) as { value: number | null; counted: number };
+      expect(r.counted).toBe(4);
+      return r.value ?? -1;
+    },
     expected: 4,
   },
   // The time window (decision 34706bfd): every seeded deal is dated in it,
@@ -516,20 +555,25 @@ describe("net 2 — views, raw search, matcher, the update door", () => {
       document: { id },
       textMatch: 1,
     });
+    // A hit with no row rule of its own (the catalogue of agents) passes.
     const doc = {
       id: "d1",
-      collection: "documents",
+      collection: "agents",
       document: {},
       textMatch: 1,
     };
-    const res = await withoutUnlistableEntityHits({
-      results: [...SEEDED.map(hit), doc, hit("not-a-uuid")],
-      found: SEEDED.length + 2,
-      searchTimeMs: 1,
-    });
+    const res = await withoutUnlistableEntityHits(
+      {
+        results: [...SEEDED.map(hit), doc, hit("not-a-uuid")],
+        found: SEEDED.length + 2,
+        searchTimeMs: 1,
+      },
+      userPrincipal(A)
+    );
     const kept = res.results.map((r) => r.id);
     expect(new Set(kept)).toEqual(new Set([...VISIBLE, "d1"]));
-    expect(res.hiddenFromListing).toBe(5);
+    // The id that names no record is dropped, not "hidden from the list".
+    expect(res.hiddenFromListing).toBe(4);
     expect(res.found).toBe(SEEDED.length + 2 - 5);
   });
 
@@ -765,7 +809,6 @@ const MARK_RE =
 
 /** Files that build an entity floor for something that is not a listing. */
 const WITHHELD_FILES: Record<string, string> = {
-  "access/entity-read-floor.ts": "defines the access floor (never filtered)",
   "access/grant-read.ts":
     "a pod-wide edge's two ends, by id, under the person's floor (podWideLinkWhere): which edges a grant reads, not a listing",
   "access/registry.ts": "the entities VisibilityRule: by-id + writes too",
@@ -799,7 +842,13 @@ const WITHHELD_FILES: Record<string, string> = {
     "the single link writer: its endpoint-visibility check (by id, under the caller's floor) before writing an edge, never a listing",
   "routers/resource-state.ts": "the person's own pinned/recent items, by id",
   "routers/subscriptions.ts": "names subjects of reactions",
+  "notifications/run-subject-refused-notice.ts":
+    "the title of one run's subject, by id, for the one person told, when they read it",
   "services/capabilities/builtin-verbs.ts": "searchCollection for dedup",
+  "services/event-sync/declared-record-kinds.ts":
+    "the record that holds a universal code (dedup)",
+  "services/proposals/record-gate.ts":
+    "which of the records a request names this reader may read, by id: ids only, no row is listed",
   "services/whiteboards/place-on-board.ts":
     "reference check by id (entity cards the agent names): not a listing, by-id reads stay open",
   "services/capabilities/capability-run-subject.ts": "proposal title",
@@ -820,6 +869,8 @@ const WITHHELD_FILES: Record<string, string> = {
     "one design, by id (design.read / design.apply, GET /designs/:id)",
   "services/diagnose/index.ts": "diagnose one object, by id",
   "services/diagnose/resolve-object-kind.ts": "resolves one id's kind",
+  "services/entities/delete-pack.ts":
+    "write targets: the records one removal request names, by id, through the write floor",
   "services/entities/request-purge.ts":
     "write target: the ONE record a delete-for-good request names, by id, through the write floor (entityWriteVisibleWhere, the key's grant included): a record the caller cannot see is the same NOT_FOUND as an unknown id",
   "services/entities/update-entities.ts": "batch-update targets",
@@ -831,6 +882,8 @@ const WITHHELD_FILES: Record<string, string> = {
   "services/library/read-text-search.ts": "documents collection",
   "services/lifecycle/homes.ts":
     "its listings go through status-groups (which carries the rule)",
+  "utils/read-only-words.ts":
+    "one record by id: may the refused mover read it (the words of a refusal)",
   "services/lifecycle/status-write-floor.ts":
     "write target: may the mover write the one entity a status move names",
   "services/links/dependency-links.ts": "dependency endpoint state",
@@ -852,17 +905,23 @@ const WITHHELD_FILES: Record<string, string> = {
     "a message sent outside: the one recipient its send names, by id, under the viewer's access predicate (review.outbound)",
   "services/proposals/redecide-graph-revision.ts":
     "the capture duplicate door's record scope, re-run for a revised graph (dedup)",
+  "services/proposals/role-content-redaction.ts":
+    "which of the roles a request changes, by id, the viewer may read now: it decides whether the request's words are shown and undone; no record is returned, so a demo record's request stays readable",
   "services/retrieval/grant-bounded-search-hits.ts":
     "narrows hits a door already passed through withoutUnlistableEntityHits (search.search applies the rule first)",
   "services/routing/start-work-offers.ts":
     "the subject of the work an applied request offers: the entities it landed, by id",
   "services/runs/index.ts": "one run's produced records, by id",
+  "services/playbooks/record-state.ts":
+    "the record an offer is about, by id, under the person's floor: read for whether a playbook fits its state; its row and title go to nobody, only which playbooks are offered",
   "services/runs/run-record-for-key.ts":
     "a one-shot run's subject, by id: may the key read the run's record",
   "services/status/status-facts.ts":
     "a step's wait: the asked things and the one each step names, by id",
   "services/status/status-floor.ts":
     "statusOf's read floor: the named ids, and who a realtime status event about one subject reaches, by id",
+  "services/document-home/document-home.ts":
+    "the title of the one record a session is about, by id: said to the writer of a document stored beside it",
   "services/event-sync/storybook-refs.ts":
     "the app / brand identity a Storybook sync names, by id (link target gate)",
   "services/surfaces/renderer-usage.ts":
@@ -873,6 +932,8 @@ const WITHHELD_FILES: Record<string, string> = {
     "move: a bound key's write targets' spaces, by id (TF-1)",
   "utils/identity-resolve-response.ts": "strong-match recheck, by id (dedup)",
   "utils/project-subject.ts": "a project's subject name + bind gate",
+  "utils/record-write-rule.ts":
+    "write target: may somebody note on this one person that they want no contact, by id",
 };
 
 const API_SRC = join(__dirname, "..");
@@ -933,10 +994,15 @@ const WITHHELD_JOBS_FILES: Record<string, string> = {
   "utils/enqueue-entity-embeddings.ts":
     "operator re-enqueue of embedding jobs over every live entity: a maintenance write that shows nobody a list (like workers/entity-embedding.ts)",
   "utils/process-sync.ts": "one subject, by id",
+  "utils/record-clause.ts":
+    "an event's own records, by id: whether a rule's filter matches them, for an owner who may read them; their rows go to nobody, not even the run",
+  "utils/run-space.ts":
+    "write target: may a run in no space change this one record, by id; its row goes to nobody, only a reason without its name",
   "workers/ai-workers.ts": "one entity, by id",
   "workers/automation-dry-run.ts":
     "an edit's before-state: one entity, by id, in the run's space",
-  "workers/cross-channel-notifier.ts": "one subject, by id",
+  "workers/closed-files-in-search.ts":
+    "finds which files to take out of search, by the mark a migration left on them: it shows no record to anybody, and what it counts is a number",
   "workers/document-passages.ts":
     "re-embeds the entities that own one document, by document id",
   "workers/entity-embedding.ts": "indexes one row, by id",

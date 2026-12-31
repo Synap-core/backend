@@ -65,7 +65,8 @@
 
 import { randomUUID } from "crypto";
 import { z } from "zod";
-import { slotKeyAt, slotRefAt } from "./slot-keys.js";
+import { findSlotIndex, slotKeyAt, slotRefAt } from "./slot-keys.js";
+import { askRevised } from "./ask-version.js";
 import {
   db,
   messages,
@@ -100,7 +101,11 @@ import {
   ASK_LIMITS,
   AskAnswerValueSchema,
   RELAY_SURFACE_MAX_CHARS,
+  askCardSlotOf,
+  askCardView,
   askFingerprint,
+  decisionChoiceLabel,
+  decisionTapRoomLine,
   effectiveAskStakes,
   effectiveSlotAsk,
   isDeclinedValue,
@@ -110,6 +115,7 @@ import {
   ASK_CHANGED_PREFIX,
   ASK_INVALID_PREFIX,
   SLOT_MOVED_ON_PHRASES,
+  type Ask,
   type AskAnswerValue,
   type AskAnswerRefusalCode,
   type AskStakes,
@@ -125,11 +131,13 @@ import {
   type RoomPostMeta,
 } from "../messaging/room-post-kind.js";
 import { resolveRoomSession } from "../messaging/room-session.js";
+import { holderSessionOf } from "./conversation-holder.js";
 import {
   postChannelMessage,
   postedMessageIdFor,
 } from "../messaging/post-message.js";
 import { findNewestSlotThreadSeed } from "./slot-thread.js";
+import { typedYesNo } from "./typed-yes-no.js";
 import { triggerAutoRespond } from "../../utils/trigger-auto-respond.js";
 import {
   roomPostLacks,
@@ -156,6 +164,7 @@ import { isTerminalSessionStatus } from "./session-statuses.js";
 import { MESSAGE_WAKE_META_KEY } from "./session-metadata.js";
 import {
   endAnswerWakes,
+  recordAnswerReached,
   takeAnswerWakes,
   type AnswerWakeTake,
 } from "./session-wake-waits.js";
@@ -182,6 +191,7 @@ import { criterionVerdictOf } from "./evaluations/record.js";
 import {
   answerExpectedOutput,
   selectSlotToAnswer,
+  retiredQuestionSaid,
   SLOT_ANSWER_TEXT_MAX,
   type AnswerExpectedOutputResult,
 } from "./answer-slot.js";
@@ -222,6 +232,7 @@ const logger = createLogger({ module: "session-answer" });
 async function storeWholeQuote(p: {
   userId: string;
   workspaceId: string | null;
+  sessionId: string;
   /** The slot or question it answers, for the title. */
   about: string | null;
   words: string;
@@ -233,6 +244,7 @@ async function storeWholeQuote(p: {
     content: p.words,
     userId: p.userId,
     workspaceId: p.workspaceId,
+    sessionId: p.sessionId,
     sourceProposalId: null,
     // The person's own words: kept as written.
     draftedByAgentUserId: null,
@@ -256,6 +268,8 @@ export interface OpenQuestion {
   confirmationId: string | null;
   /** The ask version the card shows (`roomPost.askVersion`; absent = 1). */
   askVersion: number;
+  /** The session holding its slot, when not the room's (`roomPost.askSessionId`). */
+  askSessionId?: string;
   timestamp: Date;
 }
 
@@ -268,6 +282,76 @@ export interface OpenQuestion {
 export function openRoomQuestionConditions(): SQL[] {
   // ONE rule, shared with the reapers (`@synap/database` open-room-question).
   return sharedOpenRoomQuestionConditions(messages);
+}
+
+/**
+ * The newest OPEN question in a room whose slot asks a CONFIRM, still owed
+ * and unanswered: what the owner's typed yes or no answers ({@link
+ * typedYesNo}). `null` when there is none, or when an approval card
+ * (`confirmationId`, answered only from the card) is newer than any: a bare
+ * "yes" there is never sent past it to an older question.
+ */
+async function findOpenConfirmQuestion(
+  channelId: string,
+  roomSessionId: string | null
+): Promise<OpenQuestion | null> {
+  const rows = await db
+    .select({
+      id: messages.id,
+      content: messages.content,
+      metadata: messages.metadata,
+      routedTeammateId: messages.routedTeammateId,
+      timestamp: messages.timestamp,
+    })
+    .from(messages)
+    .where(
+      and(eq(messages.channelId, channelId), ...openRoomQuestionConditions())
+    )
+    .orderBy(desc(messages.timestamp))
+    // Bounded as `findOpenQuestion`'s slot filter.
+    .limit(50);
+  const slotsOf = new Map<string, ExpectedOutput[]>();
+  for (const row of rows) {
+    const meta = readRoomPostMeta(row.metadata);
+    if (!meta) continue;
+    if (meta.confirmationId) return null;
+    const sessionId = meta.askSessionId ?? roomSessionId;
+    if (!sessionId || !meta.slotLabel) continue;
+    let outputs = slotsOf.get(sessionId);
+    if (!outputs) {
+      const held = await db.query.focusSessions.findFirst({
+        where: eq(focusSessions.id, sessionId),
+        columns: { expectedOutputs: true },
+      });
+      outputs = Array.isArray(held?.expectedOutputs)
+        ? (held.expectedOutputs as ExpectedOutput[])
+        : [];
+      slotsOf.set(sessionId, outputs);
+    }
+    const slot =
+      outputs[
+        findSlotIndex(outputs, { key: meta.slotKey, label: meta.slotLabel })
+      ];
+    if (
+      slot?.ask?.mode !== "confirm" ||
+      slot.answer ||
+      slot.retiredAt ||
+      slot.owner !== "human"
+    ) {
+      continue;
+    }
+    return {
+      id: row.id,
+      content: row.content,
+      agentUserId: row.routedTeammateId ?? null,
+      slotLabel: meta.slotLabel,
+      confirmationId: null,
+      askVersion: meta.askVersion ?? 1,
+      ...(meta.askSessionId ? { askSessionId: meta.askSessionId } : {}),
+      timestamp: row.timestamp,
+    };
+  }
+  return null;
 }
 
 /**
@@ -314,6 +398,7 @@ export async function findOpenQuestion(
       slotLabel: meta.slotLabel ?? null,
       confirmationId: meta.confirmationId ?? null,
       askVersion: meta.askVersion ?? 1,
+      ...(meta.askSessionId ? { askSessionId: meta.askSessionId } : {}),
       timestamp: row.timestamp,
     };
   }
@@ -419,7 +504,7 @@ async function dropRelayedQuestionStamp(
   const dropped = await executor
     .update(messages)
     .set({
-      metadata: drizzleSql`${messages.metadata} #- ${roomPostPath("answer")}::text[] #- ${roomPostPath("state")}::text[]`,
+      metadata: drizzleSql`${messages.metadata} #- ${roomPostPath("answer")}::text[] #- ${roomPostPath("state")}::text[] #- ${roomPostPath("settledBy")}::text[]`,
     })
     .where(
       and(
@@ -499,9 +584,42 @@ async function findRoomQuestion(
     slotLabel: meta.slotLabel ?? null,
     confirmationId: meta.confirmationId ?? null,
     askVersion: meta.askVersion ?? 1,
+    ...(meta.askSessionId ? { askSessionId: meta.askSessionId } : {}),
     timestamp: row.timestamp,
     meta,
   };
+}
+
+/**
+ * ONE agent question of a SESSION, by id or `Q-<id8>`: in its own room, or in
+ * a room its ask was asked in (`metadata.askRooms`). A question naming another
+ * session (`roomPost.askSessionId`) is that session's, wherever it sits.
+ */
+async function findSessionQuestion(
+  session: { id: string; channelId: string | null; metadata: unknown },
+  messageId: string
+): Promise<(OpenQuestion & { meta: RoomPostMeta }) | null> {
+  const asked = (session.metadata as { askRooms?: unknown } | null)?.askRooms;
+  const rooms = [
+    ...(session.channelId ? [session.channelId] : []),
+    ...(Array.isArray(asked)
+      ? asked.filter((r): r is string => typeof r === "string")
+      : []),
+  ];
+  for (const room of rooms) {
+    const found = await findRoomQuestion(
+      room,
+      QUESTION_SHORT_ID_RE.test(messageId)
+        ? ((await resolveQuestionShortId(room, messageId)) ?? "")
+        : messageId
+    );
+    if (!found) continue;
+    const mine = found.askSessionId
+      ? found.askSessionId === session.id
+      : room === session.channelId;
+    if (mine) return found;
+  }
+  return null;
 }
 
 // ── Who is woken ─────────────────────────────────────────────────────────────
@@ -754,7 +872,16 @@ async function wakeOnAnswer(
   p: Parameters<typeof wake>[0] & { answeredAt: Date }
 ): Promise<boolean> {
   const { answeredAt, ...input } = p;
-  if (!input.target || !input.slotLabel) return wake(input);
+  if (!input.slotLabel) return wake(input);
+  const slotLabel = input.slotLabel;
+  // Woken: say the agent has this answer, for a run-end job still queued.
+  const reached = async (woke: boolean) => {
+    if (woke) {
+      await recordAnswerReached(input.sessionId, slotLabel, answeredAt);
+    }
+    return woke;
+  };
+  if (!input.target) return reached(await wake(input));
   // The run a gate refused ended on this YES: its Wait must not wake the
   // agent later either, so it is ended here, untaken by any wake.
   if (await refusedRunStopsAnswer(input)) {
@@ -774,9 +901,9 @@ async function wakeOnAnswer(
       { err, sessionId: input.sessionId },
       "answer: taking the blocked run's wake failed — the door wakes the agent itself"
     );
-    return wake(input);
+    return reached(await wake(input));
   }
-  const woke = take.waking || (await wake(input));
+  const woke = await reached(take.waking || (await wake(input)));
   if (!woke) return false;
   try {
     await endAnswerWakes(take.claimed, "answer_woke");
@@ -802,6 +929,7 @@ async function endAnswerWakesWithoutWake(
   answeredAt: Date,
   outcomeCode: "answer_turn" | "answer_relayed" | "answer_run_refused"
 ): Promise<void> {
+  await recordAnswerReached(sessionId, slotLabel, answeredAt);
   try {
     const take = await takeAnswerWakes(sessionId, slotLabel, answeredAt);
     await endAnswerWakes(take.claimed, outcomeCode);
@@ -1076,7 +1204,10 @@ async function wasRefusedAsRevised(
  *     (`resolveAnswer`): a closed choose, a form, a confirm, a provide, an act
  *     all refuse it — the person answers those from the card, never by typing
  *     "the EU one" and having it handed to the agent as if it were the pick.
- *     A choose with `allowOther` accepts it, as the typed text answer.
+ *     A choose with `allowOther` accepts it, as the typed text answer. ONE
+ *     exception (founder, 28 Dec 2026): a confirm takes a reply that is only
+ *     a yes or a no ({@link typedYesNo}) as that tap. A confirm's own words
+ *     ("Something else") come from its card, never from a room reply.
  *   - "ASK ABOUT IT" THREAD: the person opened a thread about this step
  *     (`askAboutSlot`) during the slot's current owed episode, before this
  *     question — the question is the agent's reply in that conversation, and
@@ -1144,7 +1275,15 @@ async function readRoomReplyAsAnswer(p: {
   if (resolveAskResolution(ask) === "legacy") {
     return { keepOwed: false, text: p.text };
   }
-  const resolved = resolveAnswer(ask, { type: "text" }, p.text);
+  const yesNo = ask?.mode === "confirm" ? typedYesNo(p.text) : null;
+  // A confirm may take the person's own words from its card, but a plain room
+  // reply that is not a yes or a no stays conversation: the slot stays owed.
+  if (ask?.mode === "confirm" && yesNo === null) return { keepOwed: true };
+  const resolved =
+    yesNo === null
+      ? resolveAnswer(ask, { type: "text" }, p.text)
+      : // The tap it stands for: its summary, never "Yes — yes".
+        resolveAnswer(ask, { type: "confirm", confirmed: yesNo }, "");
   if ("refused" in resolved) return { keepOwed: true };
   return {
     keepOwed: false,
@@ -1173,12 +1312,36 @@ export async function recordOwnerRoomReply(p: {
   wake: boolean;
 }): Promise<OwnerRoomReplyResult> {
   try {
-    const session = await resolveRoomSession(p.channelId);
+    // An object's room (a goal's, a record's) is no session's room: there the
+    // person's words are for the session in charge of the object.
+    const roomSession =
+      (await resolveRoomSession(p.channelId)) ??
+      (await holderSessionOf(p.channelId));
+    // A bare yes or no answers the newest open CONFIRM card (founder, 28 Dec
+    // 2026), even when a newer question in words is open beside it.
+    const question =
+      (typedYesNo(p.content) !== null
+        ? await findOpenConfirmQuestion(p.channelId, roomSession?.id ?? null)
+        : null) ?? (await findOpenQuestion(p.channelId));
+    // A question asked outside its session's room is answered on THAT session,
+    // by a key that may answer its asks.
+    let session: { id: string; userId: string } | null = roomSession;
+    if (question?.askSessionId) {
+      const [held] = await db
+        .select({ id: focusSessions.id, userId: focusSessions.userId })
+        .from(focusSessions)
+        .where(eq(focusSessions.id, question.askSessionId))
+        .limit(1);
+      const denied = held
+        ? await grantWriteDenial(await answerGrantWrite(held.id))
+        : null;
+      if (held && !denied) session = held;
+      else if (!roomSession) return { status: "no_session" };
+    }
     if (!session) return { status: "no_session" };
     // v1: the OWNER only — see the module docblock (open AI-principal decision).
     if (session.userId !== p.userId) return { status: "not_owner" };
 
-    const question = await findOpenQuestion(p.channelId);
     // A redelivery of a refused reply: the card may show the new version by
     // now, which these words never saw.
     if (await wasRefusedAsRevised(p.channelId, p.messageId)) {
@@ -1245,10 +1408,12 @@ export async function recordOwnerRoomReply(p: {
         })
       : null;
     // A reply that answers a slot is exactly-once under the SLOT's lock, and
-    // the room projector stamps the card from the slot. Any other reply (no
-    // slot, or one that stays owed) claims the card itself.
+    // the room projector stamps the card from the slot. A reply to a question
+    // about no slot claims the card itself. A reply the slot's ask refused
+    // (kept owed) stamps nothing: the card stays open, the person still
+    // answers it there (founder, 28 Dec 2026: never "answered" unless it was).
     const bySlot = !!reading && !reading.keepOwed && !reading.noSlot;
-    if (!bySlot) {
+    if (!bySlot && !reading?.keepOwed) {
       const claimed = await claimQuestionAnswered(question.id, {
         messageId: p.messageId,
         answeredBy: p.userId,
@@ -1261,11 +1426,10 @@ export async function recordOwnerRoomReply(p: {
     let slot: OwnerRoomReplySlotStatus | undefined;
     let answeredValue: SlotAnswerValue | undefined;
     if (reading?.keepOwed) {
-      // The reply answered the agent's QUESTION (claimed above, and the
-      // asker is still woken below) — but it is not an answer the slot's
-      // ask accepts, or it is conversation inside an "ask about it"
-      // thread. The slot stays the person's; the step itself is where
-      // they answer it.
+      // The reply reaches the agent that asked (woken below) — but it is not
+      // an answer the slot's ask accepts, or it is conversation inside an
+      // "ask about it" thread. The slot stays the person's and its card
+      // stays open: the step itself is where they answer it.
       slot = "kept_owed";
     } else if (reading && question.slotLabel) {
       const answered = await answerExpectedOutput({
@@ -1488,6 +1652,54 @@ export async function answerGrantWrite(sessionId: string): Promise<{
   };
 }
 
+/**
+ * What the person's answer says in the room, as them: its words, except on a
+ * slot that asks a decision, where it says the decision ("Antoine decided
+ * “Pricing model”: Accept", founder 28 Dec 2026) so the room's text, which
+ * every AI reads, keeps what was decided and not a bare "Yes". A note they
+ * added follows. Never throws: the answer's own words stand instead.
+ */
+async function answerRoomWords(p: {
+  slot: ExpectedOutput;
+  ask: Ask | null | undefined;
+  value: SlotAnswerValue | undefined;
+  text: string;
+  userId: string;
+}): Promise<string> {
+  if (!p.slot.decisionId || !p.value || isDeclinedValue(p.value)) {
+    return p.text;
+  }
+  try {
+    // Lazy: the closer imports the room projector.
+    const { ownerWords } = await import("./close-ask.js");
+    const { locale } = await ownerWords(p.userId);
+    const choice = decisionChoiceLabel(p.ask, p.value, p.text, locale);
+    if (!choice) return p.text;
+    const [person] = await db
+      .select({ name: users.name })
+      .from(users)
+      .where(eq(users.id, p.userId))
+      .limit(1);
+    const head = summarizeAnswer(p.ask, p.value, "");
+    const note =
+      head && p.text.startsWith(`${head} — `)
+        ? p.text.slice(head.length + 3).trim()
+        : "";
+    const { heading } = askCardView(askCardSlotOf(p.slot));
+    const line = decisionTapRoomLine(
+      { name: person?.name ?? null, title: heading, choice },
+      locale
+    );
+    return note ? `${line}\n\n${note}` : line;
+  } catch (err) {
+    logger.warn(
+      { err, decisionId: p.slot.decisionId },
+      "answer: the decision's room words failed — the answer's own words are posted"
+    );
+    return p.text;
+  }
+}
+
 export async function answerSessionSlot(p: {
   sessionId: string;
   /** Owner floor AND the answering person. */
@@ -1525,6 +1737,13 @@ export async function answerSessionSlot(p: {
    */
   requireOpenAsk?: boolean;
   /**
+   * A REPLY in a document's comment thread (`answerFromThread`): read as a
+   * room reply is. Under a yes / no, a typed yes or no stands for that tap,
+   * and other words stay conversation (`other_not_allowed`): the person's own
+   * words ("Other…") come from the card.
+   */
+  fromReply?: boolean;
+  /**
    * The `askVersion` of the card the person answered (the card's or slot's;
    * absent there = 1). A revised question refuses (`ask_revised`), here
    * before anything is granted or posted, and again under the lock.
@@ -1550,7 +1769,14 @@ export async function answerSessionSlot(p: {
     ? (session.expectedOutputs as ExpectedOutput[])
     : [];
   const chosen = selectSlotToAnswer(outputs, p.expectedLabel);
-  if ("refused" in chosen) return { status: chosen.refused };
+  if ("refused" in chosen) {
+    return chosen.refused === "retired"
+      ? {
+          status: "retired",
+          said: retiredQuestionSaid(outputs, p.expectedLabel),
+        }
+      : { status: chosen.refused };
+  }
   const slot = outputs[chosen.index]!;
   const label = slot.label;
   // Every write below names the slot by KEY: labels are not unique, so its
@@ -1567,7 +1793,7 @@ export async function answerSessionSlot(p: {
   // A decision slot stored without an ask answers its derived confirm.
   const ask = effectiveSlotAsk(slot);
   const seenAsk = askFingerprint(ask);
-  if (p.askVersion !== undefined && (slot.askVersion ?? 1) !== p.askVersion) {
+  if (askRevised(slot, p.askVersion)) {
     return { status: "ask_revised" };
   }
   if (p.askFingerprint !== undefined && p.askFingerprint !== seenAsk) {
@@ -1598,9 +1824,24 @@ export async function answerSessionSlot(p: {
         }
       : undefined;
 
+  const replyYesNo =
+    p.fromReply && !pending && ask?.mode === "confirm" && p.value === undefined
+      ? typedYesNo(p.text ?? "")
+      : undefined;
+  if (replyYesNo === null) {
+    return {
+      status: "ask_invalid",
+      code: "other_not_allowed",
+      message:
+        "A reply in words under a yes / no stays conversation: answer yes or no, or use the card's Other….",
+    };
+  }
   const resolved = pending
     ? resolveAnswer(ask, pending.value, pending.text)
-    : resolveAnswer(ask, p.value, p.text);
+    : replyYesNo !== undefined
+      ? // The tap it stands for: its summary, never "Yes — yes".
+        resolveAnswer(ask, { type: "confirm", confirmed: replyYesNo }, "")
+      : resolveAnswer(ask, p.value, p.text);
   if ("refused" in resolved) return resolved.refused;
   let summary = pending ? pending.text : resolved.text;
   const value = resolved.value;
@@ -1779,7 +2020,13 @@ export async function answerSessionSlot(p: {
     try {
       await postChannelMessage({
         channelId: session.channelId,
-        content: text,
+        content: await answerRoomWords({
+          slot,
+          ask,
+          value,
+          text,
+          userId: p.userId,
+        }),
         role: "user",
         triggerAI: false,
         userId: p.userId,
@@ -1926,6 +2173,8 @@ export async function attestSessionSlot(p: {
    * before.
    */
   askFingerprint?: string;
+  /** The version of the question the person saw (see `askRevised`). */
+  askVersion?: number;
 }): Promise<AttestSessionSlotResult> {
   // The fingerprint is compared INSIDE the attest door's locked read.
   const attested = await attestExpectedOutput({
@@ -1933,6 +2182,7 @@ export async function attestSessionSlot(p: {
     userId: p.userId,
     expectedLabel: p.expectedLabel,
     askFingerprint: p.askFingerprint,
+    askVersion: p.askVersion,
   });
   if (attested.status !== "attested") return attested;
 
@@ -2018,6 +2268,8 @@ export async function notMineSessionSlot(p: {
   /** Owner floor AND the person handing it back. */
   userId: string;
   expectedLabel: string;
+  /** The version of the question the person saw (see `askRevised`). */
+  askVersion?: number;
 }): Promise<BlockExpectedOutputResult> {
   const session = await db.query.focusSessions.findFirst({
     where: and(
@@ -2179,7 +2431,7 @@ export function describeAnswerRefusal(
     case "retired":
       return {
         code: "BAD_REQUEST",
-        message: `"${expectedLabel}" ${SLOT_MOVED_ON_PHRASES.retired} with its cancelled session`,
+        message: `"${expectedLabel}" ${SLOT_MOVED_ON_PHRASES.retired}${"said" in result && result.said ? `: ${result.said}` : "."}`,
       };
     case "empty_answer":
       return { code: "BAD_REQUEST", message: "The answer is empty" };
@@ -2583,6 +2835,7 @@ export async function relaySessionAnswer(p: {
       expectedOutputs: true,
       agentIds: true,
       workspaceId: true,
+      metadata: true,
     },
   });
   if (!session) return { status: "not_found" };
@@ -2594,15 +2847,7 @@ export async function relaySessionAnswer(p: {
   let question: OpenQuestion | null = null;
   let label = wantedLabel;
   if (p.messageId) {
-    const found = session.channelId
-      ? await findRoomQuestion(
-          session.channelId,
-          QUESTION_SHORT_ID_RE.test(p.messageId)
-            ? ((await resolveQuestionShortId(session.channelId, p.messageId)) ??
-                "")
-            : p.messageId
-        )
-      : null;
+    const found = await findSessionQuestion(session, p.messageId);
     if (!found) return { status: "no_such_question" };
     if (found.meta.answer || found.meta.closed || found.meta.pendingRelay) {
       return notOpen(found.meta.answer);
@@ -2698,6 +2943,7 @@ export async function relaySessionAnswer(p: {
     provenance.quoteDocumentId = await storeWholeQuote({
       userId: p.userId,
       workspaceId: session.workspaceId ?? null,
+      sessionId: session.id,
       about: slot?.label ?? question?.content ?? null,
       words,
     });
@@ -3017,7 +3263,8 @@ async function pendingRelayQuestionId(
 
 /**
  * The ask a relayed answer was given to, rebuilt from its snapshot, to pose
- * it again. A confirm and a choose come back whole (minus `allowOther`); a
+ * it again. A confirm comes back closed (`allowOther: false`), a choose whole (minus
+ * `allowOther`); a
  * form / provide / act snapshot does not keep its fields, so the slot is
  * re-asked in words. Pure.
  */
@@ -3029,8 +3276,12 @@ function askFromSnapshot(
     ? { lookedAt: snapshot.lookedAt.map((r) => ({ ...r })) }
     : {};
   if (snapshot.mode === "confirm") {
+    // The snapshot does not keep `allowOther`: a rebuilt yes/no stays CLOSED,
+    // so a closed one (a decision's Accept/Reject, a plan approval) never
+    // comes back taking words that its reader would take for a yes.
     return {
       mode: "confirm",
+      allowOther: false,
       ...(snapshot.prompt ? { prompt: snapshot.prompt } : {}),
       ...lookedAt,
     };
@@ -3085,6 +3336,7 @@ export async function correctRelayedAnswer(p: {
       expectedOutputs: true,
       workspaceId: true,
       status: true,
+      metadata: true,
     },
   });
   if (!session) return { status: "not_found" };
@@ -3220,8 +3472,8 @@ export async function correctRelayedAnswer(p: {
     if (!corrected) return { status: "no_relayed_answer" };
     reopenDecisionId = corrected.decisionId;
     result = corrected.done;
-  } else if (p.questionId && session.channelId) {
-    const found = await findRoomQuestion(session.channelId, p.questionId);
+  } else if (p.questionId) {
+    const found = await findSessionQuestion(session, p.questionId);
     const answer = found?.meta.answer;
     if (
       !found ||

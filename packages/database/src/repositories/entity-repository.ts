@@ -84,8 +84,8 @@ export class EntityCreateRejectedError extends PropertyValidationError {
 export interface CreateEntityInput {
   /**
    * When the profile is a ROLE (the role adapter attaches it as a facet):
-   * what the caller knows about that attach — session, sync origin, the
-   * authorizing proposal, its lens. Rides the attach announcement.
+   * what the caller knows about that attach (session, sync origin, its lens).
+   * Rides the attach's facts.
    */
   facetEmitContext?: FacetAttachContext;
 
@@ -187,11 +187,9 @@ export interface UpdateEntityInput {
   /**
    * Suppress the repository's standard `entities.update.completed` event.
    *
-   * Callers that emit their own domain event (e.g. the automation executor
-   * wraps updates in an automation-context event via `emitSideEffects()`)
-   * pass `skipEvent: true` to avoid double-emission while still benefiting
-   * from validation, indexing, and the workspace lens. Downstream
-   * materializers react to the caller's event, not the repo's.
+   * A caller that owes its own fact in the same transaction (the automation
+   * executor's update, whose fact names the run as its cause) passes
+   * `skipEvent: true`: that fact's delivery appends the write's one row.
    */
   skipEvent?: boolean;
 }
@@ -326,7 +324,8 @@ export async function validateEntityCreateProperties(
           })),
           profile.id,
           refusedOptionsOf(facetValidation.issues),
-          data.workspaceId ?? null
+          data.workspaceId ?? null,
+          facetValidation.issues
         );
       }
       unmodeled.push(...facetValidation.unmodeled);
@@ -411,7 +410,8 @@ export async function validateEntityCreateProperties(
         errors,
         profileId,
         refusedOptionsOf(validationResult.issues),
-        data.workspaceId ?? null
+        data.workspaceId ?? null,
+        validationResult.issues
       );
     }
 
@@ -432,6 +432,18 @@ export async function validateEntityCreateProperties(
     unmodeled,
     modeled,
   };
+}
+
+/**
+ * A write the door has decided on a live record: the governance gate granted
+ * it to this caller in `spaceId`. It admits a record another member owns only
+ * while the record is in that space, so one moved out or deleted meanwhile is
+ * not written. `null`: a pod-wide record, its owner's alone, unless the door
+ * decided it for this caller on the record of `ofOwner`.
+ */
+export interface EntityWriteDecision {
+  spaceId: string | null;
+  ofOwner?: string;
 }
 
 export class EntityRepository extends BaseRepository<
@@ -670,6 +682,7 @@ export class EntityRepository extends BaseRepository<
             properties: roleFacetProperties,
             skipValidation: true,
             skipEvent: true,
+            emitContext: data.facetEmitContext,
             createdByKind: provenance.createdByKind,
             createdByUserId: provenance.createdByUserId,
             agentUserId: provenance.agentUserId,
@@ -682,12 +695,7 @@ export class EntityRepository extends BaseRepository<
       });
       if (attachedFacet) {
         const outerFacetRepo = new FacetRepository(this.db, this.eventRepo);
-        await outerFacetRepo.emitAttachCompletedEvent(
-          attachedFacet,
-          roleFacetProfile.slug,
-          userId,
-          data.facetEmitContext
-        );
+        await outerFacetRepo.emitAttachCompletedEvent(attachedFacet, userId);
       }
     } else {
       const [row] = await this.db
@@ -781,18 +789,39 @@ export class EntityRepository extends BaseRepository<
   /**
    * Update an existing entity with profile-based validation
    * Emits: entity.update.completed (`echo`: see `create`)
+   *
+   * Finds only `userId`'s own records, unless the caller hands in the space
+   * it decided the write in (`decided`): who may write is the door's question,
+   * never this one's.
    */
   async update(
     id: string,
     data: UpdateEntityInput,
     userId: string,
-    echo?: EchoReceipt
+    echo?: EchoReceipt,
+    decided?: EntityWriteDecision
   ): Promise<WrittenEntity> {
+    // Its owner's record, or one still in the space the caller decided for.
+    const writable = and(
+      eq(entities.id, id),
+      decided ? isNull(entities.deletedAt) : undefined,
+      decided?.spaceId
+        ? or(
+            eq(entities.userId, userId),
+            eq(entities.workspaceId, decided.spaceId)
+          )
+        : decided?.ofOwner
+          ? and(
+              inArray(entities.userId, [userId, decided.ofOwner]),
+              isNull(entities.workspaceId)
+            )
+          : eq(entities.userId, userId)
+    );
     // Same advisory contract as create() — see WrittenEntity.
     const unmodeled: UnmodeledProperty[] = [];
     // 1. Get existing entity
     const existing = await this.db.query.entities.findFirst({
-      where: and(eq(entities.id, id), eq(entities.userId, userId)),
+      where: writable,
     });
 
     if (!existing) {
@@ -938,7 +967,8 @@ export class EntityRepository extends BaseRepository<
             })),
             validationProfileId,
             refusedOptionsOf(blocking.issues),
-            lensWorkspaceId
+            lensWorkspaceId,
+            blocking.issues
           );
           refusal.message = `Property validation failed: ${blocking.errors.join(", ")}`;
           throw refusal;
@@ -1002,7 +1032,7 @@ export class EntityRepository extends BaseRepository<
         properties: updatedProperties,
         updatedAt: new Date(),
       } as Partial<NewEntity>)
-      .where(and(eq(entities.id, id), eq(entities.userId, userId)))
+      .where(writable)
       .returning();
 
     if (!entity) {
@@ -1081,7 +1111,8 @@ export class EntityRepository extends BaseRepository<
   async delete(
     id: string,
     userId: string,
-    options: DeleteEntityOptions = {}
+    options: DeleteEntityOptions = {},
+    echo?: EchoReceipt
   ): Promise<void> {
     const { deleteDocument = true } = options;
 
@@ -1124,7 +1155,8 @@ export class EntityRepository extends BaseRepository<
         type: entity.type,
         // Document cascade info is in event data, not entity record
       },
-      userId
+      userId,
+      echo
     );
   }
 }

@@ -388,9 +388,10 @@ describe("on the wire", () => {
     vi.unstubAllGlobals();
   });
   const bodies = () =>
-    fetchMock.mock.calls.map(
-      (c) => JSON.parse(c[1].body as string) as Record<string, unknown>
-    );
+    fetchMock.mock.calls
+      // The emits; the audience also asks who is listening.
+      .filter((c) => String(c[0]).endsWith("/bridge/emit"))
+      .map((c) => JSON.parse(c[1].body as string) as Record<string, unknown>);
 
   /** The log row `emitLifecycleTransition` appends, hold and words included. */
   function transitionRow(
@@ -568,7 +569,7 @@ describe("on the wire", () => {
       ...transitionRow("entity", E_MINE),
       eventType: "entity.update.completed",
     });
-    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(bodies()).toHaveLength(1));
     // Give a wrongly-pushed second row the time to arrive.
     await new Promise((r) => setTimeout(r, 200));
     expect(bodies()).toHaveLength(1);

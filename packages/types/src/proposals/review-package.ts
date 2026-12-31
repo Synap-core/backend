@@ -79,9 +79,19 @@ export function reviewPackageRank(pkg: ReviewPackage): number {
 
 /**
  * How a Review page groups (B-4): by package (default), by the work (session
- * first: the joined view of B-5), by the agent that asked, or by time.
+ * first: the joined view of B-5), by the agent that asked, by time, or by the
+ * project the work belongs to (founder, Dec 2026: "approve one project's, or
+ * all of them"). `project` is appended: the default and the order of the
+ * others do not move, and a client that does not know it reads a saved
+ * `project` as no choice (`isReviewGroupBy`).
  */
-export const REVIEW_GROUP_BYS = ["package", "work", "agent", "time"] as const;
+export const REVIEW_GROUP_BYS = [
+  "package",
+  "work",
+  "agent",
+  "time",
+  "project",
+] as const;
 export type ReviewGroupBy = (typeof REVIEW_GROUP_BYS)[number];
 export const DEFAULT_REVIEW_GROUP_BY: ReviewGroupBy = "package";
 
@@ -276,6 +286,8 @@ const BY_PAIR: Readonly<Record<string, ReviewPackage>> = {
   "agent/updateCapabilities": "access",
   "app/connect": "access",
   "vault/grant": "access",
+  "secret/delete": "access",
+  "connection/delete_account": "access",
   // A person's yes to a fact an unverified source reported: a question,
   // answered once, that what waits on the fact goes on after.
   "observation/observation.accept": "questions",
@@ -316,6 +328,7 @@ const BY_PROPOSAL_TYPE: Readonly<Record<string, ReviewPackage>> = {
   "messaging.external.send": "data-changes",
   cleanup_pack: "data-changes",
   update_pack: "data-changes",
+  delete_pack: "data-changes",
   merge: "data-changes",
   user_edit: "data-changes",
 };

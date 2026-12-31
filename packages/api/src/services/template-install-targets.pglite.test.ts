@@ -341,7 +341,11 @@ describe("an extension switched off on its space is never applied again", () => 
       { slug: "base-one", kind: "workspace", relation: "compose" },
     ],
   };
-  const baseWith = async (slug: string, off?: unknown) => {
+  const baseWith = async (
+    slug: string,
+    off?: unknown,
+    version: string | null = "h-row"
+  ) => {
     const id = await space({ slug: "base-one" });
     await q(
       `update workspaces set settings = settings || $2::jsonb where id = $1`,
@@ -356,7 +360,7 @@ describe("an extension switched off on its space is never applied again", () => 
             packs: [
               {
                 slug,
-                version: "h-row",
+                version,
                 installedAt: "t0",
                 ...(off === undefined ? {} : { off }),
               },
@@ -424,10 +428,23 @@ describe("an extension switched off on its space is never applied again", () => 
     }
   );
 
-  it("the same extension without `off` is applied as before", async () => {
+  it("the same extension without `off` is there: left untouched, and nothing says it is off", async () => {
     await publish("base-one", ["base"], {});
     await publish("the-ext", ["company"], COMPOSES);
     const base = await baseWith("the-ext");
+
+    const res = await requireTemplate("the-ext", "require");
+
+    const ext = res.installed.find((d) => d.slug === "the-ext");
+    expect(ext).toMatchObject({ action: "found", workspaceId: base });
+    expect(ext?.message ?? "").not.toContain("switched off");
+    expect(h.reconciled).toEqual([]);
+  });
+
+  it("the same extension whose install never ended is applied", async () => {
+    await publish("base-one", ["base"], {});
+    await publish("the-ext", ["company"], COMPOSES);
+    const base = await baseWith("the-ext", undefined, null);
 
     const res = await requireTemplate("the-ext", "require");
 

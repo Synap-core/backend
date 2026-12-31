@@ -18,7 +18,8 @@
  * VISIBILITY. Every batch is AND-ed with the viewer's canonical read predicate
  * (the same floors `enrichProposalsForDisplay`'s name batches use), and an
  * entity resolves only under the proposal's own lens (pod-wide, or its own
- * workspace). An id the viewer may not read gets NO entry — absent means
+ * workspace), but for the records of a publish into a site, which may come from
+ * several spaces. An id the viewer may not read gets NO entry — absent means
  * unknown, never a guess; an object with no name of its own gets `name: null`.
  *
  * Kinds are vocabulary object kinds (`entity`, `session`, `project`,
@@ -45,6 +46,7 @@ import {
   skills,
   tools,
   views,
+  getRequestApiKeyId,
 } from "@synap/database";
 import {
   documents,
@@ -95,12 +97,19 @@ export interface CollectedIdRef {
   path: string;
   id: string;
   table: RefTable;
+  /** Named to a signed-in person who may read it, whatever its space. */
+  anySpace?: true;
 }
 
 /** Deep enough for `parameters.spaceGrant.agentUserId`, bounded for a hostile payload. */
 const MAX_DEPTH = 4;
 /** Per payload — a bulk `entityIds` list past this resolves its first N. */
 const MAX_REFS_PER_PAYLOAD = 50;
+/**
+ * The records of a publish into a site (`SITE_PUBLISH_MAX_RECORDS`): ALL of
+ * them, the person must see each one they put on the public web.
+ */
+const MAX_SITE_RECORDS = 200;
 
 /**
  * Key stem (`automationId` → `automation`) → table. Lower-cased; a stem not
@@ -123,6 +132,9 @@ const STEM_TABLE: Readonly<Record<string, RefTable>> = {
   space: "workspace",
   sourceworkspace: "workspace",
   targetworkspace: "workspace",
+  homeworkspace: "workspace",
+  previoushomeworkspace: "workspace",
+  previousdocument: "document",
   automation: "automation",
   rule: "automation",
   playbook: "playbook",
@@ -187,6 +199,24 @@ export function collectIdRefs(
 ): CollectedIdRef[] {
   const out: CollectedIdRef[] = [];
   if (!payload) return out;
+  if (payload.op === "publish_records" && Array.isArray(payload.entityIds)) {
+    const { entityIds, records: _records, ...rest } = payload;
+    return [
+      ...(entityIds as unknown[]).slice(0, MAX_SITE_RECORDS).flatMap((id, i) =>
+        typeof id === "string" && isLikelyUUID(id)
+          ? [
+              {
+                path: `entityIds.${i}`,
+                id,
+                table: "entity" as const,
+                anySpace: true as const,
+              },
+            ]
+          : []
+      ),
+      ...collectIdRefs({ ...rest, op: undefined }),
+    ];
+  }
   const walk = (
     node: Record<string, unknown>,
     prefix: string,
@@ -443,6 +473,9 @@ export async function resolveObjectRefs(
     cell: byId(cellRows.map((r) => ({ id: r.id, name: text(r.name) }))),
   };
 
+  // Beyond the proposal's space only for a signed-in person: a key may be bound
+  // to one space, and its person's other spaces are not its to name.
+  const byKey = getRequestApiKeyId() !== undefined;
   return collected.map((refs, idx) => {
     const lensWorkspaceId = rows[idx]!.workspaceId;
     const out: Record<string, ProposalObjectRef> = {};
@@ -453,7 +486,9 @@ export async function resolveObjectRefs(
         // the same lens `resolveEntityTitle` applies to the subject chip.
         if (
           !meta ||
-          (meta.workspaceId !== null && meta.workspaceId !== lensWorkspaceId)
+          (!(ref.anySpace && !byKey) &&
+            meta.workspaceId !== null &&
+            meta.workspaceId !== lensWorkspaceId)
         ) {
           continue;
         }

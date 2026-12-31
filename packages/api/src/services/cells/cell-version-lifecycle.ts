@@ -18,7 +18,7 @@
  *  - list / get: the versions and where each stands. "In review" is derived
  *    from the pending proposals that name a draft; no status is stored.
  *
- * Who: a draft is a PERSON's (an agent proposes with `synap_create_cell`). A
+ * Who: a draft is a PERSON's (an agent uses `synap_create_cell`). A
  * person who may write in the cell's space keeps drafts and sends them for
  * review; a pod-wide cell's drafts are a pod admin's (as defining one is).
  * Only `cellLiveRefusal` decides who makes one live.
@@ -94,8 +94,8 @@ type CellRow = WidgetDefinition;
 type Definition = Record<CellVersionField, unknown>;
 
 const AGENT_DRAFT_REFUSAL =
-  "A cell draft is a person's. An agent proposes a cell with synap_create_cell " +
-  "(REST: POST /api/hub/cells/define); a person approves it.";
+  "A cell draft is a person's. An agent defines a cell with synap_create_cell " +
+  "(REST: POST /api/hub/cells/define).";
 
 async function loadCell(cellId: string): Promise<CellRow> {
   const [row] = await defaultDb

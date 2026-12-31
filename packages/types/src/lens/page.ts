@@ -133,6 +133,11 @@ export interface LensPage<T = LensPageSignal> {
   /** The health read failed: `status: null` then means NOT MEASURED. */
   statusUnreadable: boolean;
   /**
+   * Halves not read because the key is bounded by a grant (a pod app's token);
+   * absent = the whole read. Never read a withheld half as "nothing here".
+   */
+  withheld?: string[];
+  /**
    * The next-hour start tier (`next-moves.ts`) — present only when the read
    * asked for it (`picks: true`, pod / workspace scope). Absent = not asked,
    * never "nothing to do".

@@ -12,10 +12,26 @@ import {
 export const en = {
   "approve.applied": "Request approved",
   "approve.noEffect": "Approved, but nothing changed",
+  "approve.notNeeded": "Nothing was done",
+  // Every part was declined, each for a reason of its own.
+  "approve.noneApplied": "Approved, but none of it went through",
   "approve.partial": "Approved, but not all of it",
   "approve.partialHint":
     "{n, plural, one {# part wasn’t applied.} other {# parts weren’t applied.}}",
   "approve.already": "Already approved: nothing changed",
+  // An approved share: what is known of the invitation's email.
+  "approve.mail.no_mailer":
+    "The person invited hasn’t been told: email can’t be sent from here.",
+  "approve.mail.no_answer":
+    "The invitation email may still arrive, but nothing confirmed it.",
+  "approve.mail.not_sent":
+    "The person invited hasn’t been told: the invitation email didn’t go.",
+  // Where a link comes from. A project share has no stop here yet, and an open
+  // invitation is never made twice: said as it is, no button is named.
+  "approve.link.page":
+    "For a link to send yourself, stop sharing the page with them, then invite them again.",
+  "approve.link.project":
+    "There is no link to copy for this invitation. It ends in 7 days; inviting them again after that gives a new link.",
   // A capture that filed part of itself: what landed and what needs the
   // person, never "nothing changed" (founder, 3 Dec 2026).
   "approve.partialApply": "{filed} of {total} filed",
@@ -61,17 +77,33 @@ export const en = {
   "batchApprove.none": "Nothing approved",
   "batchApprove.failedHint":
     "{n, plural, one {# couldn’t be approved: the reason is listed on the page.} other {# couldn’t be approved: the reasons are listed on the page.}}",
+  "batchApprove.notNeededHint":
+    "{n, plural, one {# was no longer needed, so nothing was done for it.} other {# were no longer needed, so nothing was done for them.}}",
   "batchApprove.needsInputHint":
     "{n, plural, one {# needs your input: it is listed on the page.} other {# need your input: they are listed on the page.}}",
+  "batchApprove.unmailedHint":
+    "{n, plural, one {# invitation may not have been emailed.} other {# invitations may not have been emailed.}}",
 } as const;
 
 export const fr: Catalog<typeof en> = {
   "approve.applied": "Demande approuvée",
   "approve.noEffect": "Approuvée, mais rien n’a changé",
+  "approve.notNeeded": "Rien n’a été fait",
+  "approve.noneApplied": "Approuvée, mais rien n’a pu être appliqué",
   "approve.partial": "Approuvée en partie",
   "approve.partialHint":
     "{n, plural, one {# élément n’a pas été appliqué.} other {# éléments n’ont pas été appliqués.}}",
   "approve.already": "Déjà approuvée : rien n’a changé",
+  "approve.mail.no_mailer":
+    "La personne invitée n’est pas prévenue : l’envoi d’e-mails n’est pas possible ici.",
+  "approve.mail.no_answer":
+    "L’e-mail d’invitation peut encore arriver, mais rien ne le confirme.",
+  "approve.mail.not_sent":
+    "La personne invitée n’est pas prévenue : l’e-mail d’invitation n’est pas parti.",
+  "approve.link.page":
+    "Pour un lien à envoyer vous-même, arrêtez le partage de la page avec cette personne, puis invitez-la à nouveau.",
+  "approve.link.project":
+    "Il n’y a pas de lien à copier pour cette invitation. Elle prend fin dans 7 jours ; inviter à nouveau la personne ensuite donne un nouveau lien.",
   "approve.partialApply": "{filed} sur {total} classés",
   "approve.needsYou":
     "{n, plural, one {# attend votre action} other {# attendent votre action}} : ouvrez la demande pour corriger.",
@@ -115,8 +147,12 @@ export const fr: Catalog<typeof en> = {
   "batchApprove.none": "Aucune demande approuvée",
   "batchApprove.failedHint":
     "{n, plural, one {# n’a pas pu être approuvée : la raison est indiquée sur la page.} other {# n’ont pas pu être approuvées : les raisons sont indiquées sur la page.}}",
+  "batchApprove.notNeededHint":
+    "{n, plural, one {# n’était plus nécessaire : rien n’a été fait.} other {# n’étaient plus nécessaires : rien n’a été fait.}}",
   "batchApprove.needsInputHint":
     "{n, plural, one {# attend votre réponse : elle est indiquée sur la page.} other {# attendent votre réponse : elles sont indiquées sur la page.}}",
+  "batchApprove.unmailedHint":
+    "{n, plural, one {# invitation n’a peut-être pas été envoyée par e-mail.} other {# invitations n’ont peut-être pas été envoyées par e-mail.}}",
 };
 
 /** The receipt's translator, in the ambient catalog locale. */

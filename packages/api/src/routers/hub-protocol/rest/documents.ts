@@ -2,6 +2,7 @@
  * Hub Protocol REST — documents
  */
 
+import { sessionOfWrite } from "../_middleware/session.js";
 import { z } from "@hono/zod-openapi";
 
 import { ErrorSchema } from "./_codecs/_openapi.js";
@@ -33,6 +34,11 @@ import {
   bodyPlacementFor,
   withPlacementWarning,
 } from "../../../services/entity-body/body-placement.js";
+import { documentHomeFor } from "../../../services/document-home/document-home.js";
+import {
+  findDocumentSiblings,
+  withSimilarWarning,
+} from "../../../services/document-siblings/find-siblings.js";
 import type { Context } from "hono";
 import type { HubVariables } from "./_shared.js";
 
@@ -188,7 +194,7 @@ export function registerDocumentsRoutes(app: HubHono): void {
       if ("error" in actorResolution)
         return c.json({ error: actorResolution.error }, 400);
       // resolveActorId kept for its validation side-effect; return value unused.
-      const sessionId = body.sessionId ?? c.get("sessionId") ?? null;
+      const sessionId = (await sessionOfWrite(c, body.sessionId)) ?? null;
       const caller = await getCaller(c, {
         workspaceId,
         userId: acting.userId,
@@ -212,12 +218,48 @@ export function registerDocumentsRoutes(app: HubHono): void {
             }
           )
         : undefined;
-      const result = await caller.documents.createDocument({
+      // Named = in the body, or the key is bound to it. The request's ambient
+      // space is a focus: the space of the work comes first.
+      const keyBound = !!c.get("keyWorkspaceId");
+      const named =
+        typeof body.workspaceId === "string" || keyBound
+          ? workspaceId
+          : body.workspaceId === null
+            ? null
+            : undefined;
+      const placedIn = placement ? placement.workspaceId : named;
+      // A new version of a document the person has: SAID on the receipt, never
+      // refused (the MCP doors refuse). The callers of this route run
+      // unattended, and nobody would answer a refusal. Looked up before the
+      // create, which would find itself.
+      const type = body.type ?? "markdown";
+      const siblings =
+        body.title && !body.url && (type === "markdown" || type === "text")
+          ? await findDocumentSiblings({
+              userId: acting.userId,
+              agentUserId: resolvedAgentUserId,
+              title: body.title,
+              sessionId,
+              forAnObject: !!body.entityId,
+              space: async () =>
+                (
+                  await documentHomeFor({
+                    userId: acting.userId,
+                    agentUserId: resolvedAgentUserId,
+                    named: placedIn,
+                    sessionId,
+                    focus: workspaceId,
+                  })
+                ).workspaceId,
+            })
+          : { same: [], similar: [] };
+      const created = await caller.documents.createDocument({
         userId: acting.userId,
-        workspaceId: placement ? placement.workspaceId : workspaceId,
+        workspaceId: placedIn,
+        ...(workspaceId ? { focusWorkspaceId: workspaceId } : {}),
         title: body.title,
         content: body.content ?? "",
-        type: body.type ?? "markdown",
+        type,
         reasoning: body.reasoning,
         ...(resolvedAgentUserId ? { agentUserId: resolvedAgentUserId } : {}),
         ...(body.expectedLabel ? { expectedLabel: body.expectedLabel } : {}),
@@ -229,6 +271,13 @@ export function registerDocumentsRoutes(app: HubHono): void {
           : {}),
         ...(body.reads !== undefined ? { reads: body.reads } : {}),
       });
+      // A retry answered with the first document is not its own sibling.
+      const result = withSimilarWarning(
+        created,
+        [...siblings.same, ...siblings.similar].filter(
+          (d) => d.id !== created.id
+        )
+      );
       if (!body.entityId) return jsonGoverned(c, result);
       return jsonGoverned(
         c,
@@ -440,9 +489,10 @@ export function registerDocumentsRoutes(app: HubHono): void {
   /**
    * PATCH /documents/:documentId — full replacement, an ALIAS onto the patch
    * door (hub `createDocumentProposal` → `applyDocumentPatch` with one
-   * `replace_all` op). `document.update` is not in `DEFAULT_AUTO_APPROVE` and
-   * an agent's `replace_all` is forced to a proposal, so an agent's edit is
-   * always reviewed; the accepted version carries the drafting agent as author.
+   * `replace_all` op). An agent's `replace_all` is forced to a proposal, so an
+   * agent's full replacement is always reviewed (targeted ops on
+   * `POST .../patch` follow the person's rules); the accepted version carries
+   * the drafting agent as author.
    */
   app.patch("/documents/:documentId", async (c) => {
     if (!hasScope(c.get("scopes"), "hub-protocol.write")) {
@@ -490,7 +540,7 @@ export function registerDocumentsRoutes(app: HubHono): void {
         return c.json({ error: "`content` is required." }, 400);
       }
 
-      const sessionId = body.data.sessionId ?? c.get("sessionId") ?? null;
+      const sessionId = (await sessionOfWrite(c, body.data.sessionId)) ?? null;
       const caller = await getCaller(c, {
         userId: acting.userId,
         sourceMessageId,
@@ -546,7 +596,7 @@ export function registerDocumentsRoutes(app: HubHono): void {
       );
       if ("error" in actorResolution)
         return c.json({ error: actorResolution.error }, 400);
-      const sessionId = body.sessionId ?? c.get("sessionId") ?? null;
+      const sessionId = (await sessionOfWrite(c, body.sessionId)) ?? null;
       const caller = await getCaller(c, {
         userId: acting.userId,
         sourceMessageId: body.sourceMessageId,
@@ -626,7 +676,7 @@ export function registerDocumentsRoutes(app: HubHono): void {
       );
       if ("error" in actorResolution)
         return c.json({ error: actorResolution.error }, 400);
-      const sessionId = body.sessionId ?? c.get("sessionId") ?? null;
+      const sessionId = (await sessionOfWrite(c, body.sessionId)) ?? null;
       const caller = await getCaller(c, {
         userId: acting.userId,
         sourceMessageId: body.sourceMessageId,

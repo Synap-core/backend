@@ -98,6 +98,13 @@ describe("approval links and the console origin check", () => {
     expect(isPodAdminOrigin("https://shop.alice.pod.synap.live", req)).toBe(
       false
     );
+    // A UI lab's preview slots run unreleased pod-admin builds: they may read,
+    // never approve a key or an OAuth consent.
+    for (const n of [1, 2, 3]) {
+      expect(
+        isPodAdminOrigin(`https://preview-${n}.alice.pod.synap.live`, req)
+      ).toBe(false);
+    }
   });
 
   it("a flat pod's approval link names its own console", () => {
@@ -182,6 +189,30 @@ describe("sourcesConnectUrl (the Sources step an AI's connect ask links)", () =>
       );
     }
   );
+
+  it("carries an app's already-checked https address with the app's id, never beside a path", () => {
+    const url = new URL(
+      sourcesConnectUrl({
+        service: "gmail",
+        appReturn: { appId: "app_1", url: "https://menteo.example/after" },
+      })!
+    );
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      step: "service",
+      service: "gmail",
+      return: "https://menteo.example/after",
+      app: "app_1",
+    });
+    const both = new URL(
+      sourcesConnectUrl({
+        service: "gmail",
+        returnTo: "/sources",
+        appReturn: { appId: "app_1", url: "https://menteo.example/after" },
+      })!
+    );
+    expect(both.searchParams.get("return")).toBe("/sources");
+    expect(both.searchParams.has("app")).toBe(false);
+  });
 
   it("is null when the pod has no public URL", () => {
     delete process.env.PUBLIC_URL;

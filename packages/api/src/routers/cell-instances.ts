@@ -29,8 +29,6 @@ import {
   and,
   desc,
   getDb,
-  eventRepository,
-  RelationRepository,
   RelationDefRepository,
   SYSTEM_RELATION_TYPES,
   drizzleSql,
@@ -39,6 +37,7 @@ import {
   entities,
 } from "@synap/database";
 import { requireUserId } from "../utils/user-scoped.js";
+import { createRelationOwing } from "../services/links/relation-writer.js";
 import { assertHtmlPage } from "../services/document-patch/html-page-check.js";
 import { assertWorkspaceWrite } from "../utils/workspace-write-access.js";
 import {
@@ -446,14 +445,8 @@ export const cellInstancesRouter = router({
         }
       }
 
-      const database = await getDb();
-      // Shared singleton — a fresh EventRepository has no registered hooks, so
-      // its emitCompleted() append would silently never reach the
-      // realtime/materialization/sync hooks.
-      const eventRepo = eventRepository;
-      const relationRepo = new RelationRepository(database, eventRepo);
-
-      const relation = await relationRepo.create(
+      // The edge and its `relation.create` fact commit together.
+      const relation = await createRelationOwing(
         {
           sourceKind: "cell",
           sourceCellId: input.cellId,
@@ -463,7 +456,12 @@ export const cellInstancesRouter = router({
           workspaceId: effectiveWorkspaceId,
           userId,
         },
-        userId
+        {
+          actingUserId: userId,
+          agentUserId: ctx.agentUserId ?? null,
+          sessionId: ctx.sessionId ?? null,
+          origin: ctx.origin,
+        }
       );
       // The cell is ATTACHED to the entity (links `attaches`, the one store
       // of an object's surfaces): the relation above is the typed graph edge

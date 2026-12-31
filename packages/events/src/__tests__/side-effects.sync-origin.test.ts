@@ -1,8 +1,8 @@
 /**
  * A sync-origin emit is still INDEXED and EMBEDDED, still reaches the
  * automation matcher carrying `origin` (the matcher decides which automations
- * skip), and does NOT enqueue outbound webhook delivery or cross-thread
- * notifications.
+ * skip), and does NOT enqueue outbound webhook delivery. (A built-in rule that
+ * skips it says so: `skipsSync`, jobs `reactions.shape.test.ts`.)
  *
  * The reactor set is DERIVED from the live registry: every registered reactor
  * either makes the same match decision with and without `origin: "sync"`, or is
@@ -35,7 +35,7 @@ vi.mock("@synap-core/core", () => ({
   config: { server: { vectorSearchEnabled: true } },
 }));
 
-const { emitSideEffects, getReactors, SKIPS_SYNC_ORIGIN } =
+const { fanOutSideEffects, getReactors, SKIPS_SYNC_ORIGIN } =
   await import("../side-effects.js");
 
 const BASE = {
@@ -53,15 +53,15 @@ function queuesSent(): string[] {
 
 beforeEach(() => send.mockClear());
 
-describe("emitSideEffects — origin: 'sync'", () => {
+describe("fanOutSideEffects — origin: 'sync'", () => {
   it("still enqueues search-index AND entity-embedding for a sync write", async () => {
-    await emitSideEffects({ ...BASE, origin: "sync" });
+    await fanOutSideEffects({ ...BASE, origin: "sync" });
     expect(queuesSent()).toContain("search-index");
     expect(queuesSent()).toContain("entity-embedding");
   });
 
   it("forwards origin to the automation matcher job (top-level, not in data)", async () => {
-    await emitSideEffects({ ...BASE, origin: "sync" });
+    await fanOutSideEffects({ ...BASE, origin: "sync" });
     const matchCall = send.mock.calls.find(
       (c) => c[0] === "automation-trigger-match"
     );
@@ -72,23 +72,21 @@ describe("emitSideEffects — origin: 'sync'", () => {
   });
 
   it("an ordinary write carries no origin to the matcher", async () => {
-    await emitSideEffects({ ...BASE });
+    await fanOutSideEffects({ ...BASE });
     const job = send.mock.calls.find(
       (c) => c[0] === "automation-trigger-match"
     )![1] as Record<string, unknown>;
     expect("origin" in job).toBe(false);
   });
 
-  it("a sync write enqueues no outbound webhook delivery or cross-thread notify; an ordinary update enqueues both", async () => {
-    await emitSideEffects({ ...BASE, action: "update", origin: "sync" });
+  it("a sync write enqueues no outbound webhook delivery; an ordinary update enqueues one", async () => {
+    await fanOutSideEffects({ ...BASE, action: "update", origin: "sync" });
     expect(queuesSent()).not.toContain("webhook-delivery");
-    expect(queuesSent()).not.toContain("cross-thread-notify");
     expect(queuesSent()).toContain("search-index");
 
     send.mockClear();
-    await emitSideEffects({ ...BASE, action: "update" });
+    await fanOutSideEffects({ ...BASE, action: "update" });
     expect(queuesSent()).toContain("webhook-delivery");
-    expect(queuesSent()).toContain("cross-thread-notify");
   });
 
   it("only the reactors named in SKIPS_SYNC_ORIGIN change their match decision because of origin", () => {
@@ -96,7 +94,7 @@ describe("emitSideEffects — origin: 'sync'", () => {
     const ids = reactors.map((r) => r.id);
     // Non-vacuity: the registry this scan walks is the real one, and every
     // named skipper is registered.
-    expect(reactors.length).toBeGreaterThanOrEqual(7);
+    expect(reactors.length).toBeGreaterThanOrEqual(5);
     expect(ids).toContain("search-index");
     for (const id of SKIPS_SYNC_ORIGIN) expect(ids).toContain(id);
 
@@ -115,58 +113,5 @@ describe("emitSideEffects — origin: 'sync'", () => {
         }
       }
     }
-  });
-});
-
-describe("connection-sync-approval reactor (on the proposal's transition)", () => {
-  /** A proposal's move, as the dispatcher fans it out (`emitLifecycleTransition`). */
-  const moved = (to: string, workspaceId: string | null = "ws-1") => ({
-    subjectType: "proposal",
-    action: "transition",
-    subjectId: "prop-1",
-    userId: "user-1",
-    workspaceId,
-    data: { subjectType: "proposal", subjectId: "prop-1", from: "pending", to },
-  });
-
-  it("enqueues the approval worker for a move into approved (keyed per proposal)", async () => {
-    await emitSideEffects(moved("approved"));
-    const call = send.mock.calls.find(
-      (c) => c[0] === "connection-sync-approval"
-    );
-    expect(call).toBeDefined();
-    expect(call![1]).toEqual({ proposalId: "prop-1", userId: "user-1" });
-    expect(call![2]).toMatchObject({
-      singletonKey: "connection-sync-approval:prop-1",
-      // A bare key dedups nothing on this standard queue (pg-boss job_i4).
-      singletonSeconds: 3600,
-    });
-  });
-
-  it("a POD-WIDE approval enqueues too: the transition has no workspace gate", async () => {
-    await emitSideEffects(moved("approved", null));
-    expect(queuesSent()).toContain("connection-sync-approval");
-  });
-
-  it("one approval = its transition + the old `proposal.approved` event ⇒ exactly ONE enqueue", async () => {
-    await emitSideEffects(moved("approved"));
-    await emitSideEffects({
-      subjectType: "proposal",
-      action: "approved",
-      subjectId: "prop-1",
-      userId: "user-1",
-      workspaceId: "ws-1",
-      data: { proposalStatus: "approved" },
-    });
-    expect(
-      queuesSent().filter((q) => q === "connection-sync-approval")
-    ).toHaveLength(1);
-  });
-
-  it("does not enqueue for any other move (rejected, auto_approved, reverted)", async () => {
-    for (const to of ["rejected", "auto_approved", "reverted"]) {
-      await emitSideEffects(moved(to));
-    }
-    expect(queuesSent()).not.toContain("connection-sync-approval");
   });
 });

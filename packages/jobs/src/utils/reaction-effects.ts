@@ -6,8 +6,8 @@
  *
  * An effect whose door lives in @synap/api (the done door of an outcome) is
  * registered at boot by apps/api (`registerReactionEffect`), the pattern of
- * `registerHoldResumeFollowUp`. Unfilled, the worker skips its writes with
- * `effect_unavailable`, logged: fail-closed, never a guess.
+ * `registerHoldResumeFollowUp`. Unfilled, the worker writes nothing, logs
+ * `effect_unavailable` and fails the job, which is retried: never a guess.
  */
 import {
   HoldRefusedError,
@@ -128,7 +128,15 @@ export interface ReactionEffect {
  * The effect never derives it from the move that fired it, so the same
  * effect serves both.
  */
-export interface EffectTarget {
+export type EffectTarget =
+  | MovableTarget
+  /** An automation: it can be told about, no status door moves it. */
+  | { subjectType: "automation"; subjectId: string }
+  /** An automation's run: it can be told about, no status door moves it. */
+  | { subjectType: "automation_run"; subjectId: string };
+
+/** A target a status door moves. */
+export interface MovableTarget {
   subjectType: TransitionSubjectType;
   subjectId: string;
 }
@@ -144,6 +152,13 @@ export function targetsOfVia(
   t: { subjectType: string; subjectId: string },
   via: ReactionDeclaration["via"]
 ): EffectTarget[] {
+  if (
+    via.link === "subject" &&
+    (t.subjectType === "automation" || t.subjectType === "automation_run")
+  )
+    return t.subjectId
+      ? [{ subjectType: t.subjectType, subjectId: t.subjectId }]
+      : [];
   // A fact's subject may be something no door moves (a message): no target.
   const subjectType = (TRANSITION_SUBJECT_TYPES as readonly string[]).includes(
     t.subjectType

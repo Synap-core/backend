@@ -22,7 +22,7 @@ vi.mock("../../utils/intelligence-routing.js", () => ({
   }),
 }));
 
-const { embedQuery } = await import("./hybrid-recall.js");
+const { embedQuery, hybridRecall } = await import("./hybrid-recall.js");
 
 const fetchMock = vi.fn();
 
@@ -58,5 +58,31 @@ describe("embedQuery — the pod's embedding model", () => {
   it("sends no model when none is set", async () => {
     await embedQuery("pricing");
     expect(sentBody()).toEqual({ text: "pricing" });
+  });
+});
+
+describe("hybridRecall — was the vector half expected and missing?", () => {
+  const recall = () =>
+    hybridRecall({
+      query: "ideal client",
+      userId: "u",
+      limit: 5,
+      facetVisibilityScope: {} as never,
+    });
+
+  it("the provider fails: down", async () => {
+    fetchMock.mockResolvedValue(new Response("", { status: 503 }));
+    expect(await recall()).toMatchObject({
+      usedVector: false,
+      vectorDown: true,
+    });
+  });
+
+  it("nothing to embed is not down", async () => {
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({})));
+    expect(await recall()).toMatchObject({
+      usedVector: false,
+      vectorDown: false,
+    });
   });
 });

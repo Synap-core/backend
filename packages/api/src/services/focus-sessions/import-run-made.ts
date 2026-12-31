@@ -13,7 +13,7 @@
  *      `data.materialized.byOp[ref]` names an entity this run created;
  *   2. per approved proposal carrying a `vaultStructure`, its projects and
  *      views with what each became (`byOp[ref].projectId` / `viewId`).
- * Then the playbook, by name, among the active playbooks the caller sees.
+ * Then the playbook, by its key, among the active playbooks the caller sees.
  *
  * `null` when no proposal of the run is approved yet (nothing made).
  */
@@ -23,10 +23,39 @@ import { AccessContext } from "../../access/context.js";
 import { scopedDb } from "../../access/scoped-db.js";
 import { rowsOf } from "../../utils/execute-rows.js";
 
-/** The playbook the invitation runs (a pod playbook, found by its name). */
-export const HOME_PLAYBOOK_NAME = "Make a surface";
+/** The key of the playbook the invitation runs, in the template that ships it. */
+const HOME_PLAYBOOK_KEY = "make-a-surface";
+/**
+ * Its name, for a pod that made it by hand before a template shipped it: that
+ * one has no key. Remove this once no pod holds such a copy.
+ */
+const HOME_PLAYBOOK_NAME = "Make a surface";
 /** Kinds listed on the result page (the rest are summed into the total). */
 const KINDS_MAX = 50;
+
+/** The active playbook the caller sees that makes a Home: the keyed one first. */
+export async function findHomePlaybook(
+  database: Pick<typeof db, "select">,
+  userId: string
+): Promise<string | null> {
+  const key = drizzleSql`${playbooks.metadata} #>> '{marketSource,key}'`;
+  const [row] = await database
+    .select({ id: playbooks.id })
+    .from(playbooks)
+    .where(
+      and(
+        scopedDb(AccessContext.operator({ userId })).predicate(playbooks),
+        eq(playbooks.status, "active"),
+        drizzleSql`(${key} = ${HOME_PLAYBOOK_KEY} or lower(${playbooks.name}) = lower(${HOME_PLAYBOOK_NAME}))`
+      )
+    )
+    .orderBy(
+      drizzleSql`(${key} is not distinct from ${HOME_PLAYBOOK_KEY}) desc`,
+      playbooks.createdAt
+    )
+    .limit(1);
+  return row?.id ?? null;
+}
 
 export interface ImportRunMade {
   /** Records created by the run, all kinds. */
@@ -118,22 +147,10 @@ export async function readImportRunMade(args: {
 
   // The invitation: the pod's "Make a surface" playbook, when the caller sees
   // an active one, asked to make the home of THIS import's space.
-  const [playbook] =
+  const playbookId =
     total > 0 && workspaceId
-      ? await database
-          .select({ id: playbooks.id })
-          .from(playbooks)
-          .where(
-            and(
-              scopedDb(
-                AccessContext.operator({ userId: args.userId })
-              ).predicate(playbooks),
-              eq(playbooks.status, "active"),
-              drizzleSql`lower(${playbooks.name}) = lower(${HOME_PLAYBOOK_NAME})`
-            )
-          )
-          .limit(1)
-      : [];
+      ? await findHomePlaybook(database, args.userId)
+      : null;
   const kindsLine = byKind
     .slice(0, 8)
     .map((k) => `${k.n} ${k.kind}`)
@@ -158,6 +175,6 @@ export async function readImportRunMade(args: {
     projects,
     views,
     workspaceId,
-    homeInvite: playbook ? { playbookId: playbook.id, params: { what } } : null,
+    homeInvite: playbookId ? { playbookId, params: { what } } : null,
   };
 }

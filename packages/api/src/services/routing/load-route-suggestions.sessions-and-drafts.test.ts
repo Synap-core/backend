@@ -124,10 +124,10 @@ describe("draft-process offer", () => {
     });
     expect(draft.signals).toEqual([]);
     const process = resolveObjectNoun("playbook").toLowerCase();
-    expect(draft.reason).toBe(`No ${process} is set up for goals yet`);
-    // The same words as the web/relay offer: the plural kind noun (`track`
-    // reads "Goals" since the goal words, W5).
-    expect(draft.candidate.name).toBe(`Draft a ${process} for goals`);
+    expect(draft.reason).toBe(`No ${process} is set up for tracks yet`);
+    // The RECORD kind's own noun: the pod's own `track` is a goal, this kind
+    // (a profile with a lifecycle) is not.
+    expect(draft.candidate.name).toBe(`Draft a ${process} for tracks`);
   });
 
   it("is NOT offered when a playbook is built for the kind", async () => {
@@ -146,6 +146,25 @@ describe("draft-process offer", () => {
     const got = await suggestionsFor(m);
     expect(got.map((s) => s.candidate.kind)).toEqual(["playbook"]);
     expect(lifecycle).not.toHaveBeenCalled();
+  });
+
+  it("is NOT offered for a record its playbook no longer fits: one IS set up for the kind", async () => {
+    const built = {
+      id: "pb-track",
+      name: "Prepare track",
+      goalTemplate: "prep",
+      subjectProfileSlug: "track",
+    };
+    // Judged on the record's state, none fits; asked for the kind, there is one.
+    const playbooks = vi.fn(async (args: { entityId?: string }) =>
+      args.entityId ? [] : [built]
+    );
+    const lifecycle = vi.fn(async () => "track-status");
+    expect(await suggestionsFor(base({ playbooks, lifecycle }))).toEqual([]);
+    expect(playbooks).toHaveBeenLastCalledWith({
+      profileSlug: "track",
+      workspaceId: WS,
+    });
   });
 
   it("is NOT offered for a kind with no lifecycle", async () => {

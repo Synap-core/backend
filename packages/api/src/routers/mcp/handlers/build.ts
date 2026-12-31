@@ -8,6 +8,10 @@
  * captured locals → `ctx` fields) changed.
  */
 
+import {
+  START_RULE,
+  STARTABLES_UNREAD,
+} from "../../../services/playbooks/start-rule.js";
 import { withProposalTargetPlace } from "../../../access/proposal-target-place.js";
 import { hiddenViewsNote } from "../../../services/extensions/hidden.js";
 import { ASK_SKILL_HINT } from "../tools/ask-wire-schema.js";
@@ -31,7 +35,11 @@ import {
 } from "../../hub-protocol/rest/_shared.js";
 import { revisionReplyFields } from "../../hub-protocol/rest/_codecs/proposal.js";
 import { proposals } from "@synap/database/schema";
-import { checkCellPlacement } from "../../../services/cells/place-cell-on-view.js";
+import {
+  agentMayPlace,
+  checkCellPlacement,
+  requestCellPlacement,
+} from "../../../services/cells/place-cell-on-view.js";
 import type { RendererRef } from "@synap/database";
 import {
   RENDERER_TARGETS,
@@ -57,6 +65,7 @@ import {
 import { readRunsDigest } from "../../../services/playbooks/runs-digest.js";
 import { AccessContext, scopedDb } from "../../../access/index.js";
 import { assertKeyMayWrite } from "../../../utils/assert-key-may-write.js";
+import { sessionReviewUrlField } from "../../../utils/pod-admin-origin.js";
 import { skillsRouter as regularSkillsRouter } from "../../skills.js";
 import { skillAuthoringProblem } from "../../../services/skills/skill-authoring.js";
 import {
@@ -89,6 +98,13 @@ import {
   PLAYBOOK_STAGES_PAGE_DEFAULT,
   PLAYBOOK_STAGES_PAGE_MAX,
 } from "./shared.js";
+import { withSimilarWarning } from "../../../services/document-siblings/find-siblings.js";
+import {
+  readWhyNew,
+  reasonWithWhyNew,
+  siblingGate,
+  surfaceDocument,
+} from "./document-siblings.js";
 import type { ToolArgs } from "../define-tool.js";
 import type { PlaybookStageInput } from "../../../schemas/playbook-stage.js";
 import {
@@ -406,6 +422,94 @@ export function matchScopeNote(p: {
   return why + project;
 }
 
+/**
+ * What else can be started, beside the ranked rows: every goal template and
+ * playbook the caller may use, by name and what it is for. `undefined` when
+ * there is nothing more to offer.
+ */
+async function alsoStartable(p: {
+  userId: string;
+  agentUserId?: string | null;
+  /** The ranked rows the reply already carries. */
+  ranked: ReadonlyArray<{ id: string }>;
+  /** The record asked about: what does not fit its state is not listed. */
+  entityId?: string;
+}) {
+  const { readStartables, startableLine, startableRow } =
+    await import("../../../services/playbooks/startable.js");
+  let found: Awaited<ReturnType<typeof readStartables>>;
+  try {
+    found = await readStartables(p);
+  } catch (err) {
+    // The ranked rows still stand; "nothing else" would be a guess.
+    logger.warn({ err }, "match_playbooks: startable list NOT read");
+    return STARTABLES_UNREAD;
+  }
+  if (!found) return undefined;
+  const rest = (rows: typeof found.goals) =>
+    rows.filter((r) => !p.ranked.some((m) => m.id === r.id));
+  const goals = rest(found.goals);
+  const unfit = p.entityId
+    ? await (
+        await import("../../../services/playbooks/record-state.js")
+      ).unfitForRecord({
+        userId: p.userId,
+        entityId: p.entityId,
+        offered: found.work,
+      })
+    : new Set<string>();
+  const work = rest(found.work).filter((w) => !unfit.has(w.id));
+  if (goals.length + work.length === 0) return undefined;
+  const listedGoals = goals.slice(0, ALSO_GOALS_LISTED).map((g) => ({
+    ...startableRow(g),
+    ...paramsOf(g.params),
+  }));
+  // One line a playbook, "id name: what it is for": there can be a hundred,
+  // and the reply is capped whole. What the rest of the reply leaves is their
+  // budget: the "for" shortens first, so every NAME is still offered; then
+  // the last names go, counted.
+  const size = (v: unknown) => JSON.stringify(v).length;
+  const budget = ALSO_REPLY_BUDGET - size(p.ranked) - size(listedGoals);
+  const lines = (cap: number) =>
+    work.map((w) => {
+      const line = cap > 0 ? startableLine(w.description, cap) : undefined;
+      return `${w.id} ${w.name}${line ? `: ${line}` : ""}`;
+    });
+  const listed =
+    ALSO_WORK_LINE_CAPS.map(lines).find((rows) => size(rows) <= budget) ??
+    lines(0);
+  while (listed.length > 0 && size(listed) > budget) listed.pop();
+  return {
+    howTo: `\`playbooks\` share a word with the request; these may fit it better. Choose by meaning, in any language. ${START_RULE} \`work\`: synap_start_session with templateId (the id before its name), and subjectEntityId when it is about one record. A goal: synap_start_track with playbookId and params (newProject when its project does not exist). None fits: say so, and make your own.`,
+    goals: listedGoals,
+    work: listed,
+    ...(goals.length > ALSO_GOALS_LISTED
+      ? { moreGoals: goals.length - ALSO_GOALS_LISTED }
+      : {}),
+    ...(work.length > listed.length
+      ? { moreWork: work.length - listed.length }
+      : {}),
+  };
+}
+
+/** The "what it is for" of a listed playbook, in characters: the longest that fits. */
+const ALSO_WORK_LINE_CAPS = [60, 40, 25];
+/** The whole reply but its notes; `REPLY_CAP_CHARS` caps it at 16,000. */
+const ALSO_REPLY_BUDGET = 14_000;
+const ALSO_GOALS_LISTED = 24;
+
+/** A goal template's questions, by name: what `params` answers. */
+function paramsOf(params: unknown): { params?: Record<string, string> } {
+  if (!Array.isArray(params) || params.length === 0) return {};
+  return {
+    params: Object.fromEntries(
+      (params as Array<{ name?: string; label?: string }>)
+        .filter((q) => q.name)
+        .map((q) => [q.name!, q.label ?? q.name!])
+    ),
+  };
+}
+
 export const buildHandlers = {
   synap_create_cell: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes, agentUserId } = ctx;
@@ -515,9 +619,14 @@ export const buildHandlers = {
         ...(advice.length > 0 ? { advice } : {}),
       });
     }
-    // Granted (operator authority) → apply inline via the ONE door.
+    // Granted (by the person's role, or by the pod's settings for an agent) →
+    // apply inline via the ONE door.
     const { defineCell } =
       await import("../../../services/cells/define-cell.js");
+    // The tile changes a view: for an agent, the settings on that decide.
+    const placeNow = placeOn
+      ? await agentMayPlace(placeOn, { userId, agentUserId })
+      : false;
     const result = await defineCell({
       name: args.name,
       rendererSource: args.rendererSource,
@@ -525,11 +634,32 @@ export const buildHandlers = {
       description: args.description,
       viewTypes: args.viewTypes,
       contentKind: args.contentKind,
-      placeOn: args.placeOn,
+      placeOn: placeNow ? args.placeOn : undefined,
       ...declaredFields,
       userId,
     });
-    return ok({ status: result.changeType, ...result });
+    const placement =
+      placeOn && !placeNow
+        ? await requestCellPlacement({
+            viewId: placeOn.viewId,
+            cellId: result.id,
+            typeKey: result.typeKey,
+            userId,
+            updateView: (change) =>
+              ctx.caller.views.updateView({
+                ...change,
+                ...(agentUserId ? { agentUserId } : {}),
+                ...(readReasoning(args)
+                  ? { reasoning: readReasoning(args) }
+                  : {}),
+              }),
+          })
+        : undefined;
+    return ok({
+      status: result.changeType,
+      ...result,
+      ...(placement ? { placement } : {}),
+    });
   },
   synap_promote_cell_to_renderer: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes, agentUserId, caller } = ctx;
@@ -683,24 +813,46 @@ export const buildHandlers = {
       bodyWorkspaceId: ((args.spec ?? {}) as SurfaceSpec).workspaceId,
     });
     if (offKey) return surfaceAnswer(toolName, offKey);
+    const spec = (args.spec ?? {}) as SurfaceSpec;
+    // A document that is a new version of an existing one is an edit of it
+    // (the rule of `synap_create_document`); a link has no body to edit.
+    const whyNew = readWhyNew(args.whyNew);
+    const siblings = await siblingGate(
+      ctx,
+      args.body === "document" && spec.url === undefined
+        ? [
+            surfaceDocument(ctx, {
+              anchor: args.anchor,
+              title: args.title,
+              workspaceId: spec.workspaceId,
+            }),
+          ]
+        : [],
+      whyNew
+    );
+    if (siblings.refusal) return siblings.refusal;
+    const reasoning = reasonWithWhyNew(readReasoning(args), whyNew);
     const outcome = await createSurface(
       {
         userId,
         agentUserId: agentUserId ?? null,
         sessionId: sessionId ?? null,
-        ...(readReasoning(args) ? { reasoning: readReasoning(args) } : {}),
+        ...(reasoning ? { reasoning } : {}),
         door: toolName,
       },
       {
         anchor: args.anchor,
         body: args.body,
         title: args.title,
-        spec: (args.spec ?? {}) as SurfaceSpec,
+        spec,
         ...(args.slot !== undefined ? { slot: args.slot } : {}),
         ...(args.label !== undefined ? { label: args.label } : {}),
       }
     );
-    return surfaceAnswer(toolName, outcome);
+    return surfaceAnswer(
+      toolName,
+      withSimilarWarning(outcome, siblings.similar)
+    );
   },
   /**
    * Put an existing surface on one object, or take it off (`detach: true`):
@@ -741,6 +893,34 @@ export const buildHandlers = {
             ...(args.position !== undefined ? { position: args.position } : {}),
           });
     return surfaceAnswer(toolName, outcome);
+  },
+  /**
+   * Put something on the person's screen: `showSurface`, the service Hub
+   * `POST /ui/focus` calls. The person is the key's, never an argument.
+   */
+  synap_show_surface: async (ctx) => {
+    const { toolName, args, userId, apiKeyScopes, agentUserId } = ctx;
+    requireScope(apiKeyScopes, "mcp.write", toolName);
+    const { showSurface, surfaceOf } =
+      await import("../../../services/surfaces/show.js");
+    const result = await showSurface(
+      { userId, agentUserId: agentUserId ?? null, keyType: ctx.keyType },
+      surfaceOf(args.kind, args.id.trim())
+    );
+    if (!result.ok) return toolError(`Tool '${toolName}': ${result.message}`);
+    return ok({
+      shown: result.shown,
+      ...(result.shown === "sent_to_screen"
+        ? {
+            note: "Sent to their desktop app. That is not proof they saw it.",
+          }
+        : {
+            note:
+              result.shown === "no_screen"
+                ? "No desktop app of theirs is connected: give them the link or the answer in your reply."
+                : "The pod could not tell whether a screen is connected: also say it in your reply.",
+          }),
+    });
   },
   synap_propose_app_from_playbook: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes, agentUserId } = ctx;
@@ -886,6 +1066,9 @@ export const buildHandlers = {
         return ok({
           id: one.result.id,
           name: one.result.name,
+          // Its main text whole: a start's reply that had no room for it
+          // sends the reader here (`buildMainTextSection`).
+          goalTemplate: one.result.goalTemplate,
           stages: page,
           paging,
           ...(page.length === stages.length ? revision : {}),
@@ -1054,6 +1237,16 @@ export const buildHandlers = {
     // The agent door's envelope: default 5 rows, trimmed goals, no row carried
     // by a shared word alone (the UI keeps the full pool).
     const result = compactPlaybookMatches(matched, args.limit);
+    // Words miss a wish said another way or in another language: with a
+    // person's words, the rest of what can be started rides along by name.
+    const also = args.intentText?.trim()
+      ? await alsoStartable({
+          userId,
+          agentUserId,
+          ranked: result,
+          ...(args.entityId?.trim() ? { entityId: args.entityId } : {}),
+        })
+      : undefined;
     // Only reshape in the AMBIGUOUS case (auto-picked among several member
     // workspaces) — the explicit-workspaceId and resolved-entity-workspace
     // paths stay byte-identical to the prior array shape.
@@ -1065,9 +1258,14 @@ export const buildHandlers = {
         projectId:
           args.projectId && isUuid(args.projectId) ? args.projectId : undefined,
       });
-      return ok({ playbooks: result, scopedWorkspaceId: matchWsId, note });
+      return ok({
+        playbooks: result,
+        ...(also ? { alsoStartable: also } : {}),
+        scopedWorkspaceId: matchWsId,
+        note,
+      });
     }
-    return ok(result);
+    return ok(also ? { playbooks: result, alsoStartable: also } : result);
   },
   synap_create_playbook: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes, requestedWorkspaceId } = ctx;
@@ -1647,6 +1845,62 @@ export const buildHandlers = {
           `Tool '${toolName}': pass either channelId / toSessionId (a post) or comment (a comment on an object), not both.`
         );
       }
+      // A QUESTION in a comment is one session ask at that passage, and the
+      // thread root points to it (`askInComment`).
+      if (args.kind === "question" || args.ask !== undefined) {
+        if (
+          !agentUserId ||
+          comment.anchor === undefined ||
+          comment.replyTo !== undefined
+        ) {
+          return toolError(
+            `Tool '${toolName}': a question in a comment starts a thread: pass comment.anchor (no replyTo), with an agent key. In a thread already open, reply in words.`
+          );
+        }
+        if (args.slotLabel !== undefined || args.resolvesWhen !== undefined) {
+          return toolError(
+            `Tool '${toolName}': a question in a comment files its own ask: slotLabel and resolvesWhen do not go with comment.`
+          );
+        }
+        const parsedAsk = AskSchema.optional().safeParse(args.ask);
+        if (!parsedAsk.success) {
+          return toolError(
+            `Tool '${toolName}': invalid ask — ${parsedAsk.error.issues[0]?.message ?? "does not match the ask schema"}.${ASK_SKILL_HINT}`
+          );
+        }
+        const namedSessionId: unknown = args.sessionId;
+        if (
+          namedSessionId !== undefined &&
+          typeof namedSessionId !== "string"
+        ) {
+          return toolError(`Tool '${toolName}': sessionId must be a string.`);
+        }
+        const { askInComment } =
+          await import("../../../services/comments/comments.js");
+        const { ask, posted } = await askInComment({
+          userId,
+          agentUserId,
+          anchor: comment.anchor as never,
+          content: args.content,
+          ...(parsedAsk.data ? { ask: parsedAsk.data } : {}),
+          idempotencyKey: args.idempotencyKey,
+          ...(namedSessionId ? { namedSessionId } : {}),
+          verifiedSessionId: ctx.sessionId,
+        });
+        if (ask.status !== "asked" || !posted) {
+          return ok({ success: false, ...ask });
+        }
+        const { sessionId, slotKey } = ask.askRef;
+        return ok({
+          success: true,
+          ...posted,
+          status: "asked",
+          sessionId,
+          slotKey,
+          ...sessionReviewUrlField(sessionId),
+          next: `Wait for the answer with synap_wait_for_answer({sessionId: "${sessionId}"}).`,
+        });
+      }
       const { postComment } =
         await import("../../../services/comments/comments.js");
       const posted = await postComment({
@@ -1659,7 +1913,13 @@ export const buildHandlers = {
         content: args.content,
         idempotencyKey: args.idempotencyKey,
       });
-      return ok({ success: true, ...posted });
+      return ok({
+        success: true,
+        ...posted,
+        ...(args.answers
+          ? { warnings: ["answers goes with channelId: not recorded."] }
+          : {}),
+      });
     }
     // A COORDINATION POST — a typed message to ANOTHER session's agent
     // (`intent` / `toSessionId`). The pod derives the sender, the target room
@@ -1700,6 +1960,7 @@ export const buildHandlers = {
         ...(agentUserId ? { agentUserId } : {}),
         sessionPost: resolved.meta,
         settleSessionPost: resolved.settle,
+        ...(args.answers ? { answers: args.answers } : {}),
       });
       // The wake was decided in the insert's transaction (`settle`).
       const { meta } = resolved;
@@ -1727,9 +1988,9 @@ export const buildHandlers = {
     // slot cannot carry. Only meaningful on a question about a slot.
     let ask: SlotAsk | undefined;
     if (args.ask !== undefined) {
-      if (args.kind !== "question" || args.slotLabel === undefined) {
+      if (args.kind !== "question") {
         return toolError(
-          `Tool '${toolName}': ask goes with kind 'question' and a slotLabel — it becomes that output's ask.`
+          `Tool '${toolName}': ask goes with kind 'question' — it becomes that question's ask.`
         );
       }
       // The ONE ask schema (per-mode rules), stricter than the open object
@@ -1742,12 +2003,9 @@ export const buildHandlers = {
       }
       ask = parsedAsk.data as SlotAsk;
     }
-    if (
-      args.resolvesWhen !== undefined &&
-      (args.kind !== "question" || args.slotLabel === undefined)
-    ) {
+    if (args.resolvesWhen !== undefined && args.kind !== "question") {
       return toolError(
-        `Tool '${toolName}': resolvesWhen goes with kind 'question' and a slotLabel — it closes that question on its own.`
+        `Tool '${toolName}': resolvesWhen goes with kind 'question' — it closes that question on its own.`
       );
     }
     // WHAT ANSWERS IT WITHOUT THE PERSON (A7), checked BEFORE posting: a
@@ -1803,19 +2061,37 @@ export const buildHandlers = {
       // The owed slot a question is about — the owner's reply is recorded on it.
       slotLabel: args.slotLabel,
       ...(ask ? { ask } : {}),
+      ...(args.answers ? { answers: args.answers } : {}),
       ...(resolvesWhen ? { resolvesWhen } : {}),
+      // With no slotLabel the post service vets it on the ask it files.
+      ...(!args.slotLabel && args.resolvesWhen !== undefined
+        ? { resolvesWhen: args.resolvesWhen as never }
+        : {}),
       userId,
       // `userId` is the human OWNER even on an agent key. Pass the agent
       // principal so the row records WHICH agent posted — otherwise every agent
       // in a shared channel writes an identical-looking message.
       ...(agentUserId ? { agentUserId } : {}),
     });
+    // A question for the person: the one link to the session that holds it.
+    const askedOnSession =
+      args.kind === "question"
+        ? (result.slot?.sessionId ??
+          (
+            await (
+              await import("../../../services/messaging/room-session.js")
+            ).resolveRoomSession(args.channelId)
+          )?.id)
+        : undefined;
     return ok({
       ...result,
+      ...sessionReviewUrlField(askedOnSession),
       ...(resolvesWhen ? { resolvesWhen } : {}),
       ...(derivedNote ? { derived: derivedNote } : {}),
       // A derived proposal already decided: posted anyway, the asker warned.
-      ...(lifeWarning ? { warnings: [lifeWarning] } : {}),
+      ...(lifeWarning
+        ? { warnings: [...(result.warnings ?? []), lifeWarning] }
+        : {}),
     });
   },
   synap_revise_proposal: async (ctx) => {
@@ -2128,7 +2404,7 @@ export const buildHandlers = {
       // The schema takes "" names: a blank one is refused here.
       if (types !== null && !types.every((t) => t.trim() !== "")) {
         return toolError(
-          `Tool '${toolName}': agentTypes must be a list of agent type names (e.g. ['code']), or null for every agent.`
+          `Tool '${toolName}': agentTypes must be a list of agent type names (e.g. ['coding-agent'] = every agent that connects and writes code), or null for every agent.`
         );
       }
       patch.agentTypes =

@@ -79,6 +79,7 @@
 
 import { createLogger } from "@synap-core/core";
 import {
+  pagePreviewKeys,
   DocumentRepository,
   EntityRepository,
   documentVersionSnapshotFromUpload,
@@ -432,6 +433,31 @@ async function assertOwnedDocument(input: {
 }
 
 /**
+ * Would {@link attachSourceBlob} attach it for this person? It writes only
+ * their own document onto their own record. Asked before an approval changes
+ * anything, so a request is never half applied.
+ */
+export async function mayAttachSourceBlob(input: {
+  database: typeof DbType;
+  userId: string;
+  entityId: string;
+  staged: StagedSourceBlob;
+}): Promise<boolean> {
+  const { database, userId, entityId, staged } = input;
+  const [doc, entity] = await Promise.all([
+    database.query.documents.findFirst({
+      where: eq(documentsTable.id, staged.documentId),
+      columns: { userId: true },
+    }),
+    database.query.entities.findFirst({
+      where: eq(entitiesTable.id, entityId),
+      columns: { userId: true },
+    }),
+  ]);
+  return doc?.userId === userId && entity?.userId === userId;
+}
+
+/**
  * PHASE 2 — attach a staged blob to an entity.
  *
  * Two writes, deliberately separate:
@@ -656,6 +682,10 @@ export async function discardSourceBlob(input: {
   }
   const ownerId = doc.userId;
 
+  const { storage: previewStore } = await import("@synap/storage");
+  await Promise.allSettled(
+    pagePreviewKeys(doc.metadata).map((key) => previewStore.delete(key))
+  );
   if (doc.storageKey) {
     try {
       const { storage } = await import("@synap/storage");

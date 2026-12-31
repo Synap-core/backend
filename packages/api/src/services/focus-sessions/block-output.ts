@@ -64,7 +64,8 @@ import {
   type SlotRef,
 } from "./slot-keys.js";
 import { updateExpectedOutputsLocked } from "./delegate-output.js";
-import { reconcileOwedSince } from "./update-session.js";
+import { askRevised } from "./ask-version.js";
+import { reconcileOwedSince, vetAskNextTime } from "./update-session.js";
 import {
   derivedResolvesWhenNote,
   vetAskResolvesWhen,
@@ -103,6 +104,7 @@ import {
   readAskCost,
   readBlockAskContext,
 } from "./file-ask-context.js";
+import { barePermissionAskRefusal } from "./bare-permission-ask.js";
 import { recheckMergedAsks } from "./merged-asks.js";
 import type { AskCost } from "@synap-core/types/ask/envelope";
 import {
@@ -187,10 +189,14 @@ export interface UnblockExpectedOutputParams {
   sessionId: string;
   userId: string;
   expectedLabel: string;
+  /** The version of the question the person saw (see `askRevised`). */
+  askVersion?: number;
 }
 
 export type BlockExpectedOutputResult =
   | { status: "not_found" }
+  /** Unblock only: the question was revised after the person saw it. */
+  | { status: "ask_revised" }
   /** No declared slot carries that label. */
   | { status: "unknown_label" }
   /** The slot is already satisfied — handing a delivered thing over is a no-op. */
@@ -373,6 +379,25 @@ export async function blockExpectedOutput(
     }
   }
 
+  // "Automate this next time" opens a proposal: the same ONE vet every ask door
+  // runs (`vetAskNextTime`), so a foreign or decided proposalId is dropped and
+  // said back, never stamped on the card.
+  const nextTimeNotes: string[] = [];
+  if (params.ask?.mode === "act" && params.ask.nextTime?.proposalId) {
+    params = {
+      ...params,
+      ask: await vetAskNextTime(
+        params.ask,
+        slot.label,
+        {
+          sessionId: params.sessionId,
+          author: params.agentUserId ?? params.userId,
+        },
+        nextTimeNotes
+      ),
+    };
+  }
+
   // ONE door for the ref floor — the same `isOutputRefVisible` the attach-output
   // doors apply. Checked BEFORE the lock: a refusal must change nothing.
   if (params.ref || params.ask?.lookedAt?.length || params.ask?.show?.length) {
@@ -462,6 +487,29 @@ export async function blockExpectedOutput(
       ...(params.askCause ? { askCause: params.askCause } : {}),
     },
   });
+
+  // A PERMISSION QUESTION WITH NO REQUEST is refused to the agent
+  // (`bare-permission-ask.ts`). A system cause names no agent's question.
+  if (params.agentUserId && !params.askCause) {
+    const permissionAsk = await barePermissionAskRefusal({
+      sessionId: params.sessionId,
+      before: loaded.outputs,
+      after: stampBlocked(
+        loaded.outputs,
+        slotRef,
+        params.blockedReason,
+        params.why,
+        undefined,
+        params.ref,
+        params.ask,
+        params.unblocks
+      ),
+      knownRequestId: askContext.openAccessRequestId,
+    });
+    if (permissionAsk.refusal) {
+      return { status: "ask_refused", reason: permissionAsk.refusal };
+    }
+  }
 
   // Re-derived INSIDE the lock from the REQUESTED label, never from the array
   // this call read before it — the TOCTOU the delegation door documents.
@@ -651,6 +699,7 @@ export async function blockExpectedOutput(
     ...(foldedAdvice.length > 0 ? { folded: true as const } : {}),
     ...(askCost ? { askCost } : {}),
     ...(unblocksAdvice ||
+    nextTimeNotes.length > 0 ||
     lifeWarning ||
     envelopeAdvice.length > 0 ||
     parkedAdvice.length > 0 ||
@@ -660,6 +709,7 @@ export async function blockExpectedOutput(
       ? {
           warnings: [
             ...(unblocksAdvice ? [unblocksAdvice] : []),
+            ...nextTimeNotes,
             ...(lifeWarning ? [lifeWarning] : []),
             ...mergedAdvice,
             ...parkedAdvice,
@@ -702,12 +752,23 @@ export async function unblockExpectedOutput(
   const { slot } = loaded;
   const slotRef = slotRefAt(loaded.outputs, loaded.outputs.indexOf(slot));
 
-  const locked: { before?: ExpectedOutput } = {};
+  const locked: { before?: ExpectedOutput; revised?: boolean } = {};
   const stamped = await updateExpectedOutputsLocked(
     params.sessionId,
     (current) => {
       locked.before = current[findSlotIndex(current, slotRef)];
-      return stampUnblocked(current, slotRef);
+      if (askRevised(locked.before, params.askVersion)) {
+        locked.revised = true;
+        return null;
+      }
+      const at = findSlotIndex(current, slotRef);
+      const next = stampUnblocked(current, slotRef);
+      // The receipt the room projector stamps the slot's cards from.
+      return locked.before?.owner === "human"
+        ? next.map((o, i) =>
+            i === at ? { ...o, handedBackAt: new Date().toISOString() } : o
+          )
+        : next;
     },
     {
       actor: workUnitActorOf(params.userId, null),
@@ -715,7 +776,12 @@ export async function unblockExpectedOutput(
       ...(opts.owe ? { owe: (tx) => opts.owe!(tx, locked.before) } : {}),
     }
   );
+  if (locked.revised) return { status: "ask_revised" };
   if (!stamped) return { status: "not_found" };
+  // Converged now, as the answer and attest doors do: the room's card and a
+  // thread at the passage read "handed back" when this returns.
+  const { projectRoomAsksNow } = await import("./room-projector.js");
+  await projectRoomAsksNow(params.sessionId);
 
   return {
     status: "unblocked",

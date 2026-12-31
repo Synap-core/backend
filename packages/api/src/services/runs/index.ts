@@ -30,7 +30,6 @@ import {
   drizzleSql,
   automations,
   automationRuns,
-  automationStepRuns,
   playbooks,
   playbookRuns,
   focusSessions,
@@ -61,6 +60,9 @@ import { authoredByUser } from "../agent-identity-service.js";
 import { accessScopeWhere } from "../../utils/project-scope.js";
 import { sessionReadableWhere } from "../../access/session-visibility.js";
 import { grantReadPredicate } from "../../access/grant-read.js";
+import { AccessContext } from "../../access/index.js";
+import { playbookRunTexts } from "./playbook-run-texts.js";
+import { listedError, readRunContent } from "./run-content.js";
 import {
   runSubjectColumn,
   runSubjectMatches,
@@ -129,6 +131,7 @@ import {
   capabilityRunEventWhere,
   capabilityRunProposalWhere,
 } from "./capability-run-where.js";
+import { leaveUnreadableRequestsUnnamed } from "../proposals/record-gate.js";
 
 const CAPTURE_PROPOSAL_TYPE = "capture.graph";
 
@@ -472,7 +475,6 @@ async function listAutomationRuns(
       subjectEntityId: automationRuns.subjectEntityId,
       error: automationRuns.errorMessage,
       stopReason: automationRuns.stopReason,
-      outputSummary: automationRuns.outputSummary,
       triggeredBy: automationRuns.triggeredBy,
       stepsCompleted: automationRuns.stepsCompleted,
       stepsFailed: automationRuns.stepsFailed,
@@ -534,11 +536,9 @@ async function listAutomationRuns(
     channelId: r.channelId ?? null,
     correlationId: null,
     replayOf: r.replayOf ?? null,
-    summary:
-      typeof r.outputSummary?.summary === "string"
-        ? (r.outputSummary.summary as string)
-        : null,
-    error: r.error ?? null,
+    // Run content: `getRun` gives it, by the reader's rights.
+    summary: null,
+    error: listedError(r.error) ?? null,
     stopReason: r.stopReason ?? null,
     triggeredBy: r.triggeredBy ?? null,
     stepsCompleted: r.stepsCompleted ?? null,
@@ -729,8 +729,8 @@ async function playbookLedgerRunRows(
       startedAt: playbookRuns.startedAt,
       completedAt: playbookRuns.completedAt,
       workspaceId: playbookRuns.workspaceId,
-      summary: playbookRuns.summary,
-      error: playbookRuns.error,
+      // The run's own words: only to who may read its session.
+      ...playbookRunTexts(userId),
       stopReason: playbookRuns.stopReason,
       // The run's room lives on its session (playbook → 1 channel per run).
       channelId: focusSessions.channelId,
@@ -874,6 +874,13 @@ async function listCaptureRuns(
     .orderBy(desc(proposals.createdAt))
     .limit(limit);
 
+  // A run that is a request names no record the viewer may not read.
+  const wordsOf = new Map(
+    (await leaveUnreadableRequestsUnnamed(rows, { userId })).map((r) => [
+      r.id,
+      (r.data ?? {}) as Record<string, unknown>,
+    ])
+  );
   return rows.map((r) => {
     const data = (r.data ?? {}) as Record<string, unknown>;
     const materialized = (data.materialized ?? {}) as {
@@ -903,7 +910,9 @@ async function listCaptureRuns(
       correlationId: r.correlationId ?? null,
       replayOf: null,
       summary:
-        typeof data.summary === "string" ? (data.summary as string) : null,
+        typeof wordsOf.get(r.id)?.summary === "string"
+          ? (wordsOf.get(r.id)!.summary as string)
+          : null,
       error: null,
       stopReason: null,
       triggeredBy: null,
@@ -1005,6 +1014,13 @@ async function listCapabilityRuns(
     .orderBy(desc(proposals.createdAt))
     .limit(limit);
 
+  // A run that is a request names no record the viewer may not read.
+  const wordsOf = new Map(
+    (await leaveUnreadableRequestsUnnamed(rows, { userId })).map((r) => [
+      r.id,
+      (r.data ?? {}) as Record<string, unknown>,
+    ])
+  );
   // An approved run of a BOX skill only QUEUED it: the box run row below is
   // that run (its live status, log and files), so the proposal is not listed
   // a second time as a "completed" run.
@@ -1039,8 +1055,8 @@ async function listCapabilityRuns(
         // surface a compact one-line form so the Activity feed shows the result
         // (mirrors capture's `data.summary`), not a blank row.
         summary:
-          data.runResult !== undefined
-            ? `Result: ${JSON.stringify(data.runResult).slice(0, 200)}`
+          wordsOf.get(r.id)?.runResult !== undefined
+            ? `Result: ${JSON.stringify(wordsOf.get(r.id)!.runResult).slice(0, 200)}`
             : null,
         error: null,
         stopReason: null,
@@ -1386,14 +1402,20 @@ async function listAgentWriteRuns(
     .orderBy(desc(proposals.createdAt))
     .limit(limit);
 
+  // A run that is a request names no record the viewer may not read.
+  const wordsOf = new Map(
+    (await leaveUnreadableRequestsUnnamed(rows, { userId })).map((r) => [
+      r.id,
+      (r.data ?? {}) as Record<string, unknown>,
+    ])
+  );
   const receiptRuns: UnifiedRun[] = rows.map((r) => {
-    const data = (r.data ?? {}) as Record<string, unknown>;
     // The model sometimes volunteers a rationale on an auto-approved write
     // (permission-check threads it into `data.reasoning`) — it is the single
     // most useful line to show, so prefer it over the bare action label.
     const reasoning =
-      typeof data.reasoning === "string" && data.reasoning
-        ? (data.reasoning as string)
+      typeof wordsOf.get(r.id)?.reasoning === "string"
+        ? (wordsOf.get(r.id)!.reasoning as string) || null
         : null;
     return {
       // Mirrors capture: the correlationId IS the run's identity when present.
@@ -2593,30 +2615,22 @@ async function getRunDetail(
       id
     );
     if (!run) return null;
-    const steps = await db
-      .select()
-      .from(automationStepRuns)
-      .where(eq(automationStepRuns.runId, run.id));
-    // Detail-only fields not carried on the list-row: the full trigger payload,
-    // the complete outputSummary JSONB (list keeps only outputSummary.summary),
-    // and the definition snapshot — the source of the human node labels.
-    const [meta] = await db
-      .select({
-        triggerPayload: automationRuns.triggerPayload,
-        outputSummary: automationRuns.outputSummary,
-        definitionSnapshot: automationRuns.definitionSnapshot,
-        pathTaken: automationRuns.pathTaken,
-      })
-      .from(automationRuns)
-      .where(eq(automationRuns.id, run.id))
-      .limit(1);
+    // Detail-only fields not carried on the list-row: the run's content
+    // (trigger payload, outputSummary, error texts, steps), as this reader may
+    // read it, and the definition snapshot — the source of the node labels.
+    const read = await readRunContent(
+      AccessContext.operator({ userId }),
+      run.id
+    );
+    if (!read) return null;
+    const { run: meta, steps } = read;
     // nodeId → human label / node type, from the snapshot the run executed (no
     // new query — the snapshot rides on the run row). Falls back to the nodeId
     // per step; nodeType is null where the snapshot has none.
     const definitionSnapshot = parseRunDefinitionSnapshot(
-      meta?.definitionSnapshot
+      meta.definitionSnapshot
     );
-    const pathTaken = parseRunPathTaken(meta?.pathTaken);
+    const pathTaken = parseRunPathTaken(meta.pathTaken);
     // The session the worker opened for this run, when the viewer may read it
     // (D1). Newest first: a run whose first delivery was retried may have been
     // re-opened.
@@ -2672,13 +2686,21 @@ async function getRunDetail(
       })
       .sort(byAtAsc);
     return {
-      run: { ...run, flowType: "automation" },
+      run: {
+        ...run,
+        flowType: "automation",
+        error: meta.errorMessage ?? null,
+        summary:
+          typeof meta.outputSummary?.summary === "string"
+            ? meta.outputSummary.summary
+            : null,
+      },
       activity,
       trigger: {
         triggeredBy: run.triggeredBy,
-        payload: meta?.triggerPayload ?? null,
+        payload: meta.triggerPayload ?? null,
       },
-      outputSummary: meta?.outputSummary ?? null,
+      outputSummary: meta.outputSummary ?? null,
       playbookDetail: null,
       sessionId: runSession?.id ?? null,
       // The flow definition this run executed — lets the UI render the graph.

@@ -44,6 +44,10 @@ import type { ProposalStatusFilter } from "../../routers/hub-protocol/rest/_code
 import type { GraphRedecision } from "./redecide-graph-revision.js";
 import { ownAgentUserFilter } from "../agent-identity-service.js";
 import {
+  isSharingRequest,
+  SHARING_REQUEST_PINNED,
+} from "./sharing-requests.js";
+import {
   reviewPackageOfRow,
   type ReviewPackage,
 } from "./review-package-of-row.js";
@@ -430,11 +434,26 @@ export const PROTECTED_FIELDS_BY_TYPE: Readonly<
  * and listing, where its install reaches, and every word of its card are read
  * from the catalog when it is filed. Its settings (`params`, the setup
  * repair) are the author's to change.
+ *
+ * `delete`, `delete_pack`, `purge`: the records it names are all there is to
+ * approve (with, for many, when it was asked and how many of which kind), so
+ * nothing in it is revisable. Withdraw it and ask again.
  */
 export const REVISABLE_FIELDS_BY_TYPE: Readonly<
   Record<string, readonly string[]>
 > = {
   "capability.install": ["params"],
+  // An agent's ask to add or change a credential: only the key a person hands
+  // over (the approval checks that they did) is written onto it.
+  add_credential: ["newKeySecretId", "newKeyIsNew"],
+  update_credential: ["newKeySecretId", "newKeyIsNew"],
+  delete: [],
+  delete_pack: [],
+  purge: [],
+  // A step's request: the step, and the finished record an answer reopens
+  // (`reopens`, `refusalReopens`), are what the person answers and what their
+  // answer is checked against. Nothing in it is the author's to change.
+  "playbook.stage_gate": [],
 };
 
 /** The first field a patch changes that is not one it may. */
@@ -488,10 +507,22 @@ const PROTECTED_TYPE_REASON: Readonly<Record<string, string>> = {
     "it names who the message goes to and through which account; the person approves that. Withdraw it and file a new one to write to someone else.",
   "inbound_source.connect":
     "it is what the person approves: which source gets a new secret and which host project receives it. Withdraw it and file inbound_source.connect again.",
+  add_credential:
+    "it is what the person approves: which credential is added, and where. Withdraw it and file it again.",
+  update_credential:
+    "it is what the person approves: which credential changes, and how. Withdraw it and file the change again.",
   "installation.request":
     "it is what the person approves: which tool goes on which computer, at which version, with which settings. Withdraw it and ask again.",
   "capability.install":
     "it is what the person approves: which package is installed, from which source, and how far its install reaches. Withdraw it and ask to install the other package.",
+  delete_pack:
+    "it is what the person approves: which records are deleted, how many, and since when their own changes are kept. Withdraw it and ask again with the other records.",
+  delete:
+    "it names what the person approves deleting. Withdraw it and ask to delete the other one.",
+  purge:
+    "it names what the person approves deleting for good. Withdraw it and ask to delete the other one.",
+  "playbook.stage_gate":
+    "it is what the person answers: which step, and what their answer changes on the record.",
   "personality.create":
     "it names which personality the person approves making. Withdraw it and propose the other one.",
   "personality.update":
@@ -752,6 +783,23 @@ const PROTECTED_FIELD_REASON: Record<
   __editBase:
     "it is the version the edit was proposed on (server-only); its approval writes only if that version still holds, so propose the edit again to base it on the current one",
 };
+
+/** Does this revision change the stored request in any way? */
+function revisesAnything(
+  params: MergeProposalRevisionParams,
+  stored: unknown
+): boolean {
+  const { patch, summary, reasoning, workspaceId, projectId } = params;
+  return (
+    summary !== undefined ||
+    reasoning !== undefined ||
+    workspaceId !== undefined ||
+    projectId !== undefined ||
+    !!patch?.textEdits?.length ||
+    (!!patch &&
+      patchChangesOther(patch, patchedLevel(stored, patch), []) !== null)
+  );
+}
 
 export interface ComputeRevisedEnvelopeParams {
   /**
@@ -1358,6 +1406,16 @@ export async function mergeProposalRevision(
     }
     if (reopening) assertReopenable(existing.data);
 
+    // What shares something is approved as it was filed, whoever asks. Here,
+    // after authority and the status check, so a refusal is no oracle; the
+    // whole payload sent back unchanged ("Save & Approve") changes nothing.
+    if (isSharingRequest(existing) && revisesAnything(params, existing.data)) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: SHARING_REQUEST_PINNED,
+      });
+    }
+
     // Stale-content guard, inside the lock (after authority, so an unauthorized
     // caller still reads NOT_FOUND and learns nothing from the version).
     assertReviewedRevision(params.expectedRevision, existing.revisionHistory);
@@ -1734,6 +1792,7 @@ async function validateRevisedOperations(
       workspaceId: proposals.workspaceId,
       subjectUserId: proposals.subjectUserId,
       createdBy: proposals.createdBy,
+      agentUserId: proposals.agentUserId,
       data: proposals.data,
     })
     .from(proposals)
@@ -1754,11 +1813,14 @@ async function validateRevisedOperations(
   }
   const { validateCompositeOperations } =
     await import("../capture-agent/submit-capture-graph.js");
+  const { draftingAgentOf } =
+    await import("./materialize-approved-document.js");
   return validateCompositeOperations(db, {
     operations: (candidate as { operations: never }).operations,
     userId: row.subjectUserId ?? row.createdBy ?? params.actorId ?? "",
     workspaceId:
       params.workspaceId !== undefined ? params.workspaceId : row.workspaceId,
+    agentUserId: draftingAgentOf(row.agentUserId, row.subjectUserId),
   });
 }
 

@@ -347,8 +347,9 @@ export async function getChannelStack(input: {
       )
     )
     .limit(AUTOMATION_SCAN_CAP);
-  // An `everyone` automation whose person cannot see this channel's space is
-  // dropped, exactly as the matcher drops it.
+  // An `everyone` automation whose person cannot see this channel's space, or
+  // any other person's one on a channel in no space, is dropped, exactly as the
+  // matcher drops it.
   const automationRows = await dropAudienceOutsideOwnerFloor(
     scannedRows,
     viewerActorIds,

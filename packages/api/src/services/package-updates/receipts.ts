@@ -30,7 +30,7 @@ import {
   type PackageUpdateReceipt,
 } from "@synap-core/types/package-updates";
 
-import { logEvent } from "../../lib/event-helpers.js";
+import { recordLogOnly } from "@synap/events";
 
 const UNDO_WINDOW_MS = PACKAGE_UPDATE_UNDO_WINDOW_DAYS * 24 * 60 * 60 * 1000;
 
@@ -114,10 +114,12 @@ export async function recordPackageUpdateReceipt(
     changes: pending.changes,
     ...(pending.whole ? { whole: true as const } : {}),
   };
-  const at = new Date();
-  const id = await logEvent(pending.userId, PACKAGE_UPDATED_EVENT_TYPE, data, {
+  const { id, at } = await recordLogOnly(db, {
+    type: PACKAGE_UPDATED_EVENT_TYPE,
     subjectType: "package",
     subjectId: pending.slug,
+    userId: pending.userId,
+    data,
     source: pending.source === "automatic" ? "system" : "api",
   });
   const [by] = await db
@@ -221,14 +223,15 @@ export async function recordPackageUpdateUndone(args: {
   userId: string;
   changes: PackageUpdateChange[];
 }): Promise<void> {
-  await logEvent(
-    args.userId,
-    PACKAGE_UPDATE_UNDONE_EVENT_TYPE,
-    {
+  await recordLogOnly(db, {
+    type: PACKAGE_UPDATE_UNDONE_EVENT_TYPE,
+    subjectType: "package",
+    subjectId: args.receipt.slug,
+    userId: args.userId,
+    data: {
       receiptId: args.receipt.id,
       slug: args.receipt.slug,
       changes: args.changes,
     },
-    { subjectType: "package", subjectId: args.receipt.slug }
-  );
+  });
 }

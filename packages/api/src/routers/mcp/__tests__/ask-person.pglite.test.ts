@@ -113,10 +113,6 @@ vi.mock("../../../notifications/NotificationService.js", async (orig) => {
     },
   };
 });
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: async () => undefined,
-}));
 vi.mock("../../../services/focus-sessions/session-nudges.js", () => ({
   loadSessionNudges: async () => undefined,
 }));
@@ -584,6 +580,28 @@ describe("synap_ask_person, on PGlite", () => {
     const signal = signalFromOwedSlot(owed!);
     expect(signal.needsYouClass).toBe("needs_you");
     expect(signal.priority).toBe("P0");
+  });
+
+  it("the reply carries ONE reviewUrl: the pod-admin Review page narrowed to the session the question is on", async () => {
+    vi.stubEnv("PUBLIC_URL", "https://pod.acme.synap.live");
+    try {
+      const out = await askPerson(OUTSIDE, {
+        question: "Archive the old campaign today?",
+        ask: ASK,
+        why: "It is finished",
+        consequence: "Archives it",
+        reversible: true,
+        answerBy: IN_TWO_DAYS,
+      });
+      // Asked, or folded under an earlier question once the standing session is
+      // past its soft cap: both replies carry the same link.
+      expect(["asked", "folded"]).toContain(out.status);
+      expect(out.reviewUrl).toBe(
+        `https://pod-admin.acme.synap.live/review?session=${out.sessionId as string}`
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 

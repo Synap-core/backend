@@ -29,6 +29,12 @@ export interface ObjectPageProps {
   factColumns?: 2 | 3 | 4;
   /** The body when the page has no tabs; above the tabs when it has them. */
   children?: ReactNode;
+  /**
+   * A tab strip the page draws itself (its tab lives in state, not the
+   * address): drawn above `children`, 12px from them. The sections around
+   * stay 24px apart; a strip belongs to what it switches.
+   */
+  strip?: ReactNode;
   /** First tab is the default (no param). Omit for a single-body page. */
   tabs?: UrlTab[];
   /** The tab shown with no `?tab=` when it is not the first (`UrlTabs`). */
@@ -61,6 +67,7 @@ export function ObjectPage({
   facts,
   factColumns,
   children,
+  strip,
   tabs,
   defaultTab,
   rail,
@@ -71,7 +78,14 @@ export function ObjectPage({
   const hasFacts = Boolean(facts && facts.length > 0);
   const body = (
     <>
-      {children}
+      {strip ? (
+        <div className="flex flex-col gap-3">
+          {strip}
+          {children}
+        </div>
+      ) : (
+        children
+      )}
       {tabs && tabs.length > 0 && (
         // `UrlTabs` reads `useSearchParams`, which must sit under Suspense;
         // the default tab is what the reader would see first anyway.

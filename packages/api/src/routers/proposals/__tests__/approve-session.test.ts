@@ -28,7 +28,11 @@ const h = vi.hoisted(() => ({
   apply: vi.fn(
     async (_args: {
       proposal: { id: string };
-    }): Promise<{ success: boolean; queued?: true }> => ({ success: true })
+    }): Promise<{
+      success: boolean;
+      queued?: true;
+      effect?: { applied: "none"; reason: string };
+    }> => ({ success: true })
   ),
 }));
 
@@ -72,10 +76,6 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 vi.mock("@synap/storage", () => ({ storage: {} }));
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@synap/events")>()),
-  emitSideEffects: vi.fn(),
-}));
 vi.mock("../../channels.js", () => ({ channelsRouter: {} }));
 vi.mock("../../../utils/split-brain-service.js", () => ({
   isPodReadOnly: vi.fn().mockResolvedValue(false),
@@ -85,6 +85,16 @@ vi.mock("../review-authority.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../review-authority.js")>()),
   computeCanReviewApproval: async () => ({ allowed: true, reason: "owner" }),
 }));
+// A project that doubles a space has its own suite (`place-double.pglite.test.ts`).
+vi.mock(
+  "../../../services/projects/place-double.js",
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import("../../../services/projects/place-double.js")
+    >()),
+    placeDoublesOf: async () => [],
+  })
+);
 // Everything AFTER the gates. A refused item must never reach it.
 vi.mock("../apply-approval.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../apply-approval.js")>()),
@@ -330,5 +340,35 @@ describe("approveSession — the session page approves what it showed", () => {
       code: "BAD_REQUEST",
     });
     expect(applied()).toEqual([]);
+  });
+});
+
+describe("a request that ended as no longer needed", () => {
+  const why = "It has moved on, so nothing was started.";
+  const ended = {
+    success: false,
+    effect: { applied: "none" as const, reason: why },
+  };
+
+  it("is no failure of Approve all: it says nothing was applied, and why", async () => {
+    h.apply.mockResolvedValueOnce(ended);
+    const res = await caller.batchApprove({ proposalIds: [PLAYBOOK] });
+    expect(results(res)).toEqual([
+      {
+        proposalId: PLAYBOOK,
+        success: true,
+        effect: { applied: "none", reason: why },
+        refusals: [why],
+      },
+    ]);
+  });
+
+  it("an approval that failed with no reason is still a failure", async () => {
+    h.apply.mockResolvedValueOnce({ success: false });
+    const res = await caller.batchApprove({ proposalIds: [PLAYBOOK] });
+    expect(results(res)[0]).toMatchObject({
+      success: false,
+      errorCode: "INTERNAL_SERVER_ERROR",
+    });
   });
 });

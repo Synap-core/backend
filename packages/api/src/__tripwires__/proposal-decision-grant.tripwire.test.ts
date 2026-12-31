@@ -34,8 +34,13 @@ import { join, relative } from "path";
 const SRC = join(__dirname, "..");
 const read = (rel: string) => readFileSync(join(SRC, rel), "utf8");
 
-const DECIDES: Record<string, "approve" | "reject"> = {
+const DECIDES: Record<string, "approve" | "reject" | "approve_ordinary"> = {
   approve: "approve",
+  // The narrow in-app lane of a trusted pod app (`approve-in-app.ts`): its own
+  // right, never `proposal.approve`.
+  approveInApp: "approve_ordinary",
+  // Its no, under the same right (`reject-in-app.ts`).
+  rejectInApp: "approve_ordinary",
   batchApprove: "approve",
   approveSession: "approve",
   revert: "approve", // executes writes with the reviewer's authority
@@ -58,8 +63,8 @@ const NOT_A_DECISION: Record<string, string> = {
   withdraw: "the PROPOSER retracting their own request — no review",
   submit: "files a proposal; deciding it is a separate door",
   createDocumentEdit: "files a document-edit proposal",
-  muteRejectionCluster: "the viewer's own inbox preference",
-  unmuteRejectionCluster: "the viewer's own inbox preference",
+  muteRejectionCluster: "a pod admin hides a refused shape; decides nothing",
+  unmuteRejectionCluster: "a pod admin shows it again; decides nothing",
   askAi: "asks a question about a proposal; changes nothing",
   later: "the caller sets a request aside for themselves; nothing is decided",
   clearLater: "the caller takes back their own Later",
@@ -182,7 +187,9 @@ describe("C — Hub REST decision routes delegate to a gated procedure", () => {
   const routes = tsFiles(restDir).flatMap((f) => {
     const s = readFileSync(f, "utf8");
     const hits = [
-      ...s.matchAll(/app\.(?:post|patch|put)\(\s*"\/proposals\/:id\/(\w+)"/g),
+      ...s.matchAll(
+        /app\.(?:post|patch|put)\(\s*"\/proposals\/:id\/([\w-]+)"/g
+      ),
     ];
     return hits.map((m, i) => ({
       action: m[1],
@@ -192,7 +199,7 @@ describe("C — Hub REST decision routes delegate to a gated procedure", () => {
 
   it("sees approve, reject and revert (non-vacuity)", () => {
     expect(routes.map((r) => r.action)).toEqual(
-      expect.arrayContaining(["approve", "reject", "revert"])
+      expect.arrayContaining(["approve", "reject", "revert", "approve-in-app"])
     );
   });
 

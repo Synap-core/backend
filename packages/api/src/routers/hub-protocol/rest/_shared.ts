@@ -38,7 +38,10 @@ import {
 } from "@synap/database";
 import { apiKeys } from "@synap/database/schema";
 
-import { hubProtocolRouter } from "../index.js";
+// Type only: the value is loaded where it is used. A static import closed a
+// circle (its sub-routers reach this file), and the bundle then built the hub
+// router before `skills`, which was missing without a word (26 Dec 2026).
+import type { hubProtocolRouter } from "../index.js";
 import { createHubProtocolCallerContext } from "../utils.js";
 import { userVisibleWhere } from "../../../utils/user-visible-where.js";
 import { authoredByUser } from "../../../services/agent-identity-service.js";
@@ -332,6 +335,22 @@ export const AGENT_CANNOT_PURGE =
   "Purging needs a human session or a personal access token (--api-key <PAT>)";
 
 /**
+ * Is this Hub call the person at their own controls? The fence's one rule
+ * (`isPersonOwnCredential`), read off the request the auth door resolved.
+ */
+export function isPersonsOwnCall(
+  c: Context<{ Variables: HubVariables }>
+): boolean {
+  return isPersonOwnCredential({
+    keyType: c.get("keyType") as string | undefined,
+    keyHubId: c.get("keyHubId"),
+    principalKind: c.get("keyPrincipal")?.kind,
+    agentUserId: c.get("agentUserId"),
+    externalUserId: c.get("externalUserId"),
+  });
+}
+
+/**
  * SECURITY — refuse a HARD PURGE (`POST /workspaces/:id/purge`,
  * `POST /projects/:id/purge`) by any caller that is not the person at their
  * own controls (founder S3, 2026-10-20; finding c26c9a96, 2026-12-15). Purge
@@ -357,16 +376,7 @@ export function rejectAgentPurger(
 ): Response | null {
   const agentUserId = c.get("agentUserId");
   const keyType = c.get("keyType") as string | undefined;
-  if (
-    isPersonOwnCredential({
-      keyType,
-      keyHubId: c.get("keyHubId"),
-      principalKind: c.get("keyPrincipal")?.kind,
-      agentUserId,
-      externalUserId: c.get("externalUserId"),
-    })
-  )
-    return null;
+  if (isPersonsOwnCall(c)) return null;
   logger.warn(
     { agentUserId, keyType, what },
     "a credential that is not the person's own attempted a hard purge — blocked"
@@ -629,6 +639,18 @@ function isOwnAgentPrincipal(
   return (
     !!agentUserId && !c.get("externalUserId") && requestedUserId === agentUserId
   );
+}
+
+/**
+ * The agent the caller's KEY proves, or the one the pod signed for this turn of
+ * the AI service; none under an outside end-user.
+ */
+export function provenAgentOf(c: {
+  get: (k: string) => unknown;
+}): string | null {
+  const agentUserId = c.get("agentUserId") as string | undefined;
+  if (c.get("externalUserId")) return null;
+  return agentUserId ?? getDelegatedTurnAgent()?.agentUserId ?? null;
 }
 
 /**
@@ -1142,5 +1164,6 @@ export async function getCaller(
     // provenance, never the session a question may be filed on.
     (c.get("sessionId") as string | undefined) ?? null
   );
+  const { hubProtocolRouter } = await import("../index.js");
   return hubProtocolRouter.createCaller(ctx as any);
 }

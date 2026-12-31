@@ -72,7 +72,7 @@ vi.mock("@synap/events", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   // The answer's `slot_answered` is OWED and delivered by the outbox
   // (durable-events E2, FULL): captured at the real door, beside the rows
-  // `logEvent` still writes.
+  // `logRequested` still writes.
   const { captureOwedFacts } = await import("../../../__tests__/owed-facts.js");
   return {
     ...actual,
@@ -83,7 +83,6 @@ vi.mock("@synap/events", async (importOriginal) => {
       },
       { failType: () => h.failOwe }
     ),
-    emitSideEffects: async () => undefined,
   };
 });
 vi.mock("../../../notifications/expo-push.js", () => ({
@@ -105,7 +104,7 @@ vi.mock("../../../utils/channel-visibility.js", async (importOriginal) => {
   };
 });
 vi.mock("../../../lib/event-helpers.js", () => ({
-  logEvent: async (
+  logRequested: async (
     _userId: string,
     type: string,
     data: Record<string, unknown>

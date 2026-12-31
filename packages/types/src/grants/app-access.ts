@@ -8,7 +8,8 @@
  *   { version: 2,
  *     permissions: string[],
  *     read:  { spaces: "all" | id[], projects: "all" | id[] },
- *     write: { spaces: id[],          projects: id[] } }
+ *     write: { spaces: id[],          projects: id[],
+ *              podPlace?: permission[] } }
  *
  *  - A permission whose action is `read` holds where `read` says; every
  *    other permission (a write, a gate verb, `*`) holds where `write` says.
@@ -17,6 +18,10 @@
  *  - Reads with All spaces are live and include future spaces (F2): today's
  *    pod-wide read (`isPodWideReadPermission`, decision e1b59d38 "B").
  *    Writes are Select only: `write` never says "all".
+ *  - The POD PLACE (decision 097415a5, 25 Dec 2026): `write.podPlace` lists
+ *    the writes that also reach the rows in no space, one more place the
+ *    person ticks (`isPodPlaceWritePermission` only). It is minted as a scope
+ *    of its own, `[NO_SPACE_ID]`, never beside a space or a project.
  *
  * Until W3 writes it from the consent screen, a v2 access is only ever the
  * LIFT of an app's `approved_requests` pairs (`liftApprovedRequests`), and a
@@ -32,11 +37,15 @@
  * Pure: no I/O.
  */
 
-import { isPodWideReadPermission } from "./pod-wide.js";
+import {
+  isPodPlaceWritePermission,
+  isPodWideReadPermission,
+} from "./pod-wide.js";
 import { permissionWithin } from "./algebra.js";
 import {
   GRANT_ACTIONS,
   InvalidPermissionError,
+  NO_SPACE_ID,
   parsePermission,
   patternMatches,
   permits,
@@ -91,6 +100,16 @@ export interface AppAccess {
   readonly write: {
     readonly spaces: readonly string[];
     readonly projects: readonly string[];
+    /**
+     * The writes that also hold at the POD PLACE, the rows in no space
+     * (decision 097415a5): each an `isPodPlaceWritePermission`. Its own list
+     * beside `permissions`, as `read.pinned` is: a write held here and in
+     * spaces is in both, one held only here is only here, so a reader that
+     * does not know this part sees less, never more (fail closed). A write
+     * added later never joins it (`addPermissionsToAccess`). Absent = none
+     * (the canonical form omits an empty one).
+     */
+    readonly podPlace?: readonly string[];
   };
 }
 
@@ -121,11 +140,13 @@ export function isReadPermission(permission: string): boolean {
 
 /**
  * One place a pair holds in, the unit both forms are compared in: a space,
- * the pod (a read in every space, live), a project, or every project.
+ * the pod (a read in every space, live), the pod place (a write at the rows
+ * in no space), a project, or every project.
  */
 export type AccessWhere =
   | { readonly kind: "space"; readonly id: string }
   | { readonly kind: "pod" }
+  | { readonly kind: "podPlace" }
   | { readonly kind: "project"; readonly id: string }
   | { readonly kind: "all-projects" };
 
@@ -135,13 +156,14 @@ export interface AccessPair {
   readonly where: AccessWhere;
 }
 
-/** The pair's place as a stable key ("space:<id>", "pod", "project:<id>", "all-projects"). */
+/** The pair's place as a stable key ("space:<id>", "pod", "podPlace", "project:<id>", "all-projects"). */
 export function accessWhereKey(where: AccessWhere): string {
   switch (where.kind) {
     case "space":
     case "project":
       return `${where.kind}:${where.id}`;
     case "pod":
+    case "podPlace":
     case "all-projects":
       return where.kind;
     default:
@@ -177,7 +199,21 @@ export function expandAppAccess(access: AppAccess): AccessPair[] {
   const pinned = pinnedReadsOf(access);
   for (const permission of pinned.permissions)
     for (const id of pinned.spaces) add(permission, { kind: "space", id });
+  for (const permission of podPlaceWritesOf(access))
+    add(permission, { kind: "podPlace" });
   return [...out.values()];
+}
+
+/**
+ * The pod-place writes an access holds (`AppAccess.write.podPlace`), in
+ * canonical form: trimmed, each once, only `isPodPlaceWritePermission` (any
+ * other is dropped: fail closed; the consent refuses it first,
+ * `appAccessBeyond`).
+ */
+export function podPlaceWritesOf(access: AppAccess): readonly string[] {
+  return [
+    ...new Set((access.write.podPlace ?? []).map((p) => p.trim())),
+  ].filter(isPodPlaceWritePermission);
 }
 
 /**
@@ -223,6 +259,9 @@ export function pairsOfRequests(
           break;
         case "pod":
           wheres = [{ kind: "pod" }];
+          break;
+        case "podPlace":
+          wheres = [{ kind: "podPlace" }];
           break;
         case "projects":
           wheres = place.ids.map((id) => ({ kind: "project" as const, id }));
@@ -286,8 +325,11 @@ export type LiftResult =
  * The v2 form a connection's pairs suggest, before it is checked: the same
  * permissions; reads in the union of the spaces of its read pairs, or "all"
  * when any read is pod-wide; writes in the union of the spaces of its write
- * pairs; no projects (no pair names one). Each tier unions its own spaces,
- * so "read A in Sales, write B in Finance" stays exactly that.
+ * pairs; no projects (no pair names one); the pod-place pairs as
+ * `write.podPlace` (a pod-place pair is always a pod-place write,
+ * `parseRequestPlace`), not in `permissions` unless a space pair holds it
+ * too. Each tier unions its own spaces, so "read A in Sales, write B in
+ * Finance" stays exactly that.
  */
 export function candidateAccess(pairs: readonly AccessPair[]): AppAccess {
   const permissions: string[] = [];
@@ -295,12 +337,17 @@ export function candidateAccess(pairs: readonly AccessPair[]): AppAccess {
   const writeSpaces: string[] = [];
   const readProjects: string[] = [];
   const writeProjects: string[] = [];
+  const podPlace: string[] = [];
   let readAll = false;
   let readAllProjects = false;
   const push = (list: string[], id: string) => {
     if (!list.includes(id)) list.push(id);
   };
   for (const { permission, where } of pairs) {
+    if (where.kind === "podPlace") {
+      push(podPlace, permission);
+      continue;
+    }
     push(permissions, permission);
     const read = isReadPermission(permission);
     switch (where.kind) {
@@ -328,7 +375,11 @@ export function candidateAccess(pairs: readonly AccessPair[]): AppAccess {
       spaces: readAll ? "all" : readSpaces,
       projects: readAllProjects ? "all" : readProjects,
     },
-    write: { spaces: writeSpaces, projects: writeProjects },
+    write: {
+      spaces: writeSpaces,
+      projects: writeProjects,
+      ...(podPlace.length > 0 ? { podPlace } : {}),
+    },
   };
 }
 
@@ -336,10 +387,11 @@ const SAMPLE = 5;
 
 /**
  * The grant scopes a connection's PAIRS make, read as what they mean: one
- * scope per space with the permissions approved there, one per project, and
- * one unpinned scope for the pod-wide reads. The same scopes as the pre-W2
- * per-space grants (`grantsForPairs`, app-connect), plus a project pair as
- * its project's scope (no pair names a project today).
+ * scope per space with the permissions approved there, one per project, one
+ * unpinned scope for the pod-wide reads, and one `[NO_SPACE_ID]` scope for
+ * the pod-place writes. The same scopes as the pre-W2 per-space grants
+ * (`grantsForPairs`, app-connect), plus a project pair as its project's
+ * scope (no pair names a project today).
  */
 export function scopesOfPairs(
   pairs: readonly AccessPair[]
@@ -347,6 +399,7 @@ export function scopesOfPairs(
   const bySpace = new Map<string, string[]>();
   const byProject = new Map<string, string[]>();
   const pod: string[] = [];
+  const podPlace: string[] = [];
   const push = (map: Map<string, string[]>, id: string, p: string) => {
     const list = map.get(id) ?? [];
     if (!list.includes(p)) list.push(p);
@@ -362,6 +415,9 @@ export function scopesOfPairs(
         break;
       case "pod":
         if (!pod.includes(permission)) pod.push(permission);
+        break;
+      case "podPlace":
+        if (!podPlace.includes(permission)) podPlace.push(permission);
         break;
       case "all-projects":
         // No pair says "every project", and no scope pins it (fail closed).
@@ -380,6 +436,9 @@ export function scopesOfPairs(
       projectIds: [id],
     })),
     ...(pod.length > 0 ? [{ permissions: pod }] : []),
+    ...(podPlace.length > 0
+      ? [{ permissions: podPlace, workspaceIds: [NO_SPACE_ID] }]
+      : []),
   ];
 }
 
@@ -391,9 +450,14 @@ const OTHER_VERB = "<other-verb>";
 const OTHER_SPACE = "<another space>";
 const OTHER_PROJECT = "<another project>";
 
-/** One place a request is asked in (a row's space and/or project). */
+/**
+ * One place a request is asked in (a row's space and/or project). A
+ * `workspaceId` of null is a row in NO space, asked as such (`permits` reads
+ * an explicit null as the pod place; never `undefined`, which no pinned
+ * scope permits).
+ */
 interface PlaceProbe {
-  readonly workspaceId?: string;
+  readonly workspaceId: string | null;
   readonly projectId?: string;
 }
 
@@ -408,9 +472,12 @@ type PermissionProbe = Pick<GrantRequest, "subject" | "qualifier" | "action">;
  * one is answered the same by every scope. The probes are therefore: each
  * named subject (plus one unnamed), each named kind of a qualified subject
  * (plus one unnamed, plus "kind unknown"), each grant action, each named
- * verb (plus one unnamed gate verb); in each named space, no space (the pod),
- * each named project, and one unnamed space and project. Named first, so a
- * sample shows a real name before a stand-in.
+ * verb (plus one unnamed gate verb); in each named space, NO space (an
+ * explicit `workspaceId: null`: the row a pod-wide read and a pod-place
+ * write both reach; without it a `[NO_SPACE_ID]` scope would permit nothing
+ * here and a token refresh would drop it), each named project, and one
+ * unnamed space and project. Named first, so a sample shows a real name
+ * before a stand-in.
  */
 function probesFor(
   patterns: readonly string[],
@@ -458,18 +525,23 @@ function probesFor(
         permissions.push({ subject, qualifier, action });
     }
   const places: PlaceProbe[] = [];
-  for (const workspaceId of [...spaces, undefined, OTHER_SPACE])
+  for (const workspaceId of [...spaces, null, OTHER_SPACE])
     for (const projectId of [undefined, ...projects, OTHER_PROJECT])
       places.push({ workspaceId, projectId });
   return { permissions, places };
 }
 
-function whereOfProbe(place: PlaceProbe): AccessWhere {
-  if (place.workspaceId !== undefined)
+/**
+ * The place a difference at a probe is shown at. A row in no space is the
+ * pod for a read (a pod-wide read reaches it) and the pod place for any
+ * other permission (only a pod-place write reaches it).
+ */
+function whereOfProbe(place: PlaceProbe, permission: string): AccessWhere {
+  if (place.workspaceId !== null)
     return { kind: "space", id: place.workspaceId };
   if (place.projectId !== undefined)
     return { kind: "project", id: place.projectId };
-  return { kind: "pod" };
+  return isReadPermission(permission) ? { kind: "pod" } : { kind: "podPlace" };
 }
 
 /**
@@ -579,7 +651,7 @@ function permitDiffs(
           {
             subject: OTHER,
             action: OTHER_VERB,
-            workspaceId: pl.workspaceId ?? null,
+            workspaceId: pl.workspaceId,
             projectIds: pl.projectId === undefined ? null : [pl.projectId],
           }
         )
@@ -607,7 +679,7 @@ function permitDiffs(
     i: number
   ) => {
     if (into.size >= SAMPLE) return;
-    const pair = { permission, where: whereOfProbe(places[i]!) };
+    const pair = { permission, where: whereOfProbe(places[i]!, permission) };
     into.set(accessPairKey(pair), pair);
   };
   for (let r = 0; r < permissions.length; r++)
@@ -628,7 +700,8 @@ function permitDiffs(
 /**
  * Where scopes put the app, and as what: each space and project a scope
  * names, as `viewer` when it holds only reads there and `editor` otherwise,
- * and `pod` for an unpinned (pod-wide read) scope. The doors that read a
+ * `pod` for an unpinned (pod-wide read) scope, and `podPlace` for a scope
+ * at the pod place (rows in no space). The doors that read a
  * scope's PLACE rather than ask `permits` follow it: the spaces a facet or
  * capture door narrows to (`grantedWorkspaceIdsOf`). A pod-wide read permits
  * a read in space A, but it never names A.
@@ -656,6 +729,9 @@ function placementOf(
       case "unbounded":
         keys = ["pod"];
         break;
+      case "podPlace":
+        keys = ["podPlace"];
+        break;
       default:
         keys = assertNeverPlace(place);
     }
@@ -666,6 +742,7 @@ function placementOf(
 
 function whereOfPlacementKey(key: string): AccessWhere {
   if (key === "pod") return { kind: "pod" };
+  if (key === "podPlace") return { kind: "podPlace" };
   const [kind, ...rest] = key.split(":");
   return { kind: kind as "space" | "project", id: rest.join(":") };
 }
@@ -792,7 +869,7 @@ export function scopesWithinBound<T extends GrantScopeLike>(
         {
           subject: OTHER,
           action: OTHER_VERB,
-          workspaceId: pl.workspaceId ?? null,
+          workspaceId: pl.workspaceId,
           projectIds: pl.projectId === undefined ? null : [pl.projectId],
         }
       )
@@ -970,7 +1047,10 @@ const sameSet = (a: readonly string[], b: readonly string[]) =>
  *     (`pinnedReadsOf`);
  *   - its reads in its read projects (`projectIds`);
  *   - its writes in its write spaces;
- *   - its writes in its write projects.
+ *   - its writes in its write projects;
+ *   - its pod-place writes (`podPlaceWritesOf`) at the pod place, a scope
+ *     of their own whose space list is exactly `[NO_SPACE_ID]` (decision
+ *     097415a5): never beside a space or a project.
  * Reads and writes over the same list are one scope (as one approved space
  * is one scope today). Spaces and projects are NEVER in one scope: inside a
  * scope `permits` ANDs its limits (the intersection), and F3 is a union,
@@ -1032,6 +1112,11 @@ export function grantScopesForAccess(
     projects(reads, readProjects);
     projects(writes, access.write.projects);
   }
+
+  // The pod place: its own scope, alone.
+  const podPlace = podPlaceWritesOf(access);
+  if (podPlace.length > 0)
+    out.push({ permissions: [...podPlace], workspaceIds: [NO_SPACE_ID] });
   return out;
 }
 
@@ -1093,7 +1178,8 @@ function allOrIds(value: unknown): AccessAllOrIds | null {
 /**
  * Read a stored `apps.approved_access` value. Anything that is not a whole,
  * valid v2 access reads as null (the reader then lifts the pairs): a write
- * that says "all", a blank id, a missing tier, another version.
+ * that says "all", a blank id, a missing tier, another version, a malformed
+ * pod-place list.
  */
 export function parseAppAccess(raw: unknown): AppAccess | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
@@ -1122,6 +1208,13 @@ export function parseAppAccess(raw: unknown): AppAccess | null {
     if (!pinnedPermissions || !pinnedSpaces) return null;
     pinned = { permissions: pinnedPermissions, spaces: pinnedSpaces };
   }
+  // The pod-place writes, when present, must be a whole list too.
+  let podPlace: string[] | undefined;
+  if (write.podPlace !== undefined) {
+    const list = idList(write.podPlace);
+    if (!list) return null;
+    podPlace = list;
+  }
   return normalizeAppAccess({
     version: APP_ACCESS_VERSION,
     permissions,
@@ -1130,7 +1223,11 @@ export function parseAppAccess(raw: unknown): AppAccess | null {
       projects: readProjects,
       ...(pinned ? { pinned } : {}),
     },
-    write: { spaces: writeSpaces, projects: writeProjects },
+    write: {
+      spaces: writeSpaces,
+      projects: writeProjects,
+      ...(podPlace ? { podPlace } : {}),
+    },
   });
 }
 
@@ -1142,7 +1239,8 @@ export function parseAppAccess(raw: unknown): AppAccess | null {
  * includes every project (Q1, decision fc37f740) and a project list beside
  * it would say nothing more. A display shows such reads as "all" projects.
  * Pinned reads are kept only under All spaces, in `pinnedReadsOf`'s form,
- * and omitted when empty (so an access without them reads as before).
+ * and omitted when empty (so an access without them reads as before); the
+ * pod-place writes likewise, in `podPlaceWritesOf`'s form.
  */
 export function normalizeAppAccess(access: AppAccess): AppAccess {
   const once = (ids: readonly string[]) => [...new Set(ids)];
@@ -1155,6 +1253,7 @@ export function normalizeAppAccess(access: AppAccess): AppAccess {
         ? "all"
         : once(access.read.projects);
   const pinned = pinnedReadsOf(access);
+  const podPlace = podPlaceWritesOf(access);
   return {
     version: APP_ACCESS_VERSION,
     permissions: once(access.permissions.map((p) => p.trim())),
@@ -1166,6 +1265,7 @@ export function normalizeAppAccess(access: AppAccess): AppAccess {
     write: {
       spaces: once(access.write.spaces),
       projects: once(access.write.projects),
+      ...(podPlace.length > 0 ? { podPlace } : {}),
     },
   };
 }

@@ -33,6 +33,7 @@ import {
   conditionClauses,
   propertyLabel,
 } from "./rule-sentence-words.js";
+import { recordClauseWords } from "./record-clause.js";
 import { flowToConditions } from "./sentence.js";
 
 /**
@@ -75,6 +76,7 @@ function whenNoun(kinds: readonly string[], subject: string): string | null {
  *   ("entity.*", ["task"])                        → "Any task activity"
  *   ("invoice.update.completed", ["invoice"])     → "An invoice was updated"
  *   ("entity.transition.completed", [])           → "Something was moved"
+ *   ("entity.date_reached.completed", ["event"])  → "A date on an event arrived"
  *
  * `kinds` are the object kinds the rule concerns (profile slugs, else the
  * pattern's subject); several read "a person or company". Empty → the
@@ -89,6 +91,9 @@ export function eventPatternWhenText(
   // Full/action wildcard ("<subject>.*", "<subject>.<action>.*") — no single verb.
   if (!action || action === "*")
     return noun ? `Any ${noun} activity` : "Any activity";
+  // Not "<thing> was <verb>": it is the record's date that arrives.
+  if (action === "date_reached")
+    return noun ? `A date on ${withArticle(noun)} arrived` : "A date arrived";
   const past = resolveActionLabel(action, "past").toLowerCase();
   return `${noun ? sentenceStart(withArticle(noun)) : "Something"} was ${past}`;
 }
@@ -250,7 +255,7 @@ export function ruleWhenWords(
     typeof config.eventPattern === "string" ? config.eventPattern : "";
   const filters = (config.filters ?? {}) as Record<string, unknown>;
   const service = serviceOf(pattern, config);
-  const onlyIf = onlyIfClauses(filters);
+  const onlyIf = [...onlyIfClauses(filters), ...recordClauseWords(config)];
   const [subject = "", action = ""] = pattern.split(".");
   const firstParty =
     pattern.endsWith(".completed") || action === "*" || pattern.endsWith(".*");

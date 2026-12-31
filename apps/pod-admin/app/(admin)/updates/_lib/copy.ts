@@ -95,6 +95,42 @@ export const en = {
     "The server didn’t start it {when}: its update policy isn’t valid.",
   "now.refused.other": "The server didn’t start it {when}.",
   "now.failed": "The server couldn’t start it {when}. Try again.",
+  "now.confirm.title": "Update this pod now?",
+  "now.confirm.body":
+    "The pod restarts to install the latest {channel} release. It is away for a few minutes and comes back by itself; if the new release fails its checks, it returns to the current one.",
+  "now.confirm.cancel": "Cancel",
+  "now.help.waiting.any": "It starts by itself; nothing to do.",
+  "now.help.pinned.managed":
+    "Your adviser holds updates on this pod: ask them to lift the hold.",
+  "now.help.pinned.host":
+    "Whoever runs this server holds updates on this pod: ask them to lift the hold.",
+  "now.help.channel.managed":
+    "Your adviser chooses where this pod’s updates come from: ask them.",
+  "now.help.channel.host":
+    "Whoever runs this server chooses where this pod’s updates come from: ask them.",
+  "now.help.check.managed": "Your adviser can check it: ask them.",
+  "now.help.check.host": "Whoever runs this server can check it: ask them.",
+
+  "lab.status.upToDate": "Up to date",
+  "lab.status.updating": "Updating",
+  "lab.status.failed": "The last update failed",
+  "lab.status.unreadable": "Couldn’t read the last update",
+  "lab.build": "Build from {age} · updated at {time}",
+  "lab.build.none": "No update recorded yet",
+  "lab.summary.fast": "This lab installs every new build within minutes.",
+  "lab.summary.stable": "This lab installs tested releases only.",
+  "lab.summary.autoOff":
+    "Automatic updates are off on this lab: nothing installs until you choose Update now.",
+  "lab.channel.default":
+    "Set for you because this is a lab: new work reaches it the same hour it is merged.",
+  "lab.channel.chosenFast": "You chose every new build for this lab.",
+  "lab.channel.chosenStable":
+    "You chose tested releases only: new builds wait for a release.",
+  "lab.now.hint":
+    "Rarely needed: each new build arrives on its own. Use it if an update failed.",
+  "lab.change": "Change how often",
+  "lab.choice.fast": "Every new build (this lab)",
+  "lab.choice.stable": "Tested releases only",
 
   "renderers.title": "Renderers",
   "renderers.door":
@@ -237,6 +273,45 @@ export const fr: Catalog<typeof en> = {
     "Le serveur ne l’a pas lancée {when} : sa politique de mise à jour n’est pas valide.",
   "now.refused.other": "Le serveur ne l’a pas lancée {when}.",
   "now.failed": "Le serveur n’a pas pu la lancer {when}. Réessayez.",
+  "now.confirm.title": "Mettre ce pod à jour maintenant ?",
+  "now.confirm.body":
+    "Le pod redémarre pour installer la dernière version du canal {channel}. Il est indisponible quelques minutes puis revient de lui-même ; si la nouvelle version échoue à ses vérifications, il revient à l’actuelle.",
+  "now.confirm.cancel": "Annuler",
+  "now.help.waiting.any": "Elle démarre d’elle-même ; rien à faire.",
+  "now.help.pinned.managed":
+    "Votre conseiller gère les mises à jour de ce pod : demandez-lui de lever le blocage.",
+  "now.help.pinned.host":
+    "La personne qui gère ce serveur bloque les mises à jour de ce pod : demandez-lui de lever le blocage.",
+  "now.help.channel.managed":
+    "Votre conseiller choisit d’où viennent les mises à jour de ce pod : demandez-lui.",
+  "now.help.channel.host":
+    "La personne qui gère ce serveur choisit d’où viennent les mises à jour de ce pod : demandez-lui.",
+  "now.help.check.managed": "Votre conseiller peut vérifier : demandez-lui.",
+  "now.help.check.host":
+    "La personne qui gère ce serveur peut vérifier : demandez-lui.",
+
+  "lab.status.upToDate": "À jour",
+  "lab.status.updating": "Mise à jour en cours",
+  "lab.status.failed": "La dernière mise à jour a échoué",
+  "lab.status.unreadable": "Impossible de lire la dernière mise à jour",
+  "lab.build": "Version d’il y a {age} · mise à jour à {time}",
+  "lab.build.none": "Aucune mise à jour enregistrée",
+  "lab.summary.fast":
+    "Ce labo installe chaque nouvelle version en quelques minutes.",
+  "lab.summary.stable": "Ce labo n’installe que les versions testées.",
+  "lab.summary.autoOff":
+    "Les mises à jour automatiques sont désactivées sur ce labo : rien ne s’installe tant que vous ne choisissez pas Mettre à jour maintenant.",
+  "lab.channel.default":
+    "Réglé pour vous parce que c’est un labo : le nouveau travail l’atteint dans l’heure qui suit sa fusion.",
+  "lab.channel.chosenFast":
+    "Vous avez choisi chaque nouvelle version pour ce labo.",
+  "lab.channel.chosenStable":
+    "Vous avez choisi les versions testées uniquement : les nouvelles versions attendent une publication.",
+  "lab.now.hint":
+    "Rarement utile : chaque nouvelle version arrive d’elle-même. À utiliser si une mise à jour a échoué.",
+  "lab.change": "Changer la fréquence",
+  "lab.choice.fast": "Chaque nouvelle version (ce labo)",
+  "lab.choice.stable": "Versions testées uniquement",
 
   "renderers.title": "Affichages",
   "renderers.door":

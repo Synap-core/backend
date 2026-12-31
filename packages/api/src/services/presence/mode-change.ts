@@ -29,17 +29,24 @@ import {
 const logger = createLogger({ module: "presence-mode" });
 
 /**
- * Tell every pod admin about a change to the proof of presence, and by whom
- * (`security.presence_mode_changed`, `security.presence_sensitivity_changed`).
- * A notice that cannot be written is logged as an error; the change and its
- * event stand.
+ * THE door that tells every pod admin: a change to the proof of presence, and
+ * by whom (`security.presence_mode_changed`,
+ * `security.presence_sensitivity_changed`), or what a start did with the
+ * built-in tools (`system.built_in_tools`, nobody's act). A `notify` rule tells
+ * one owner of one thing, so it cannot. A notice that cannot be written is
+ * logged as an error; what it tells of stands.
  */
-export async function notifyPodAdmins(args: {
-  type:
-    "security.presence_mode_changed" | "security.presence_sensitivity_changed";
-  byUserId: string;
-  data: Record<string, unknown>;
-}): Promise<void> {
+export async function notifyPodAdmins(
+  args: { data: Record<string, unknown> } & (
+    | {
+        type:
+          | "security.presence_mode_changed"
+          | "security.presence_sensitivity_changed";
+        byUserId: string;
+      }
+    | { type: "system.built_in_tools"; byUserId?: undefined }
+  )
+): Promise<void> {
   const { type, byUserId } = args;
   try {
     // THE reader of the pod role (R3 W2). The notice is still homed in the
@@ -52,14 +59,15 @@ export async function notifyPodAdmins(args: {
         workspaceId: spaceId,
         userId: admin.userId,
         sourceType: "system",
-        sourceId: byUserId,
-        data: { ...args.data, byUserId },
+        ...(byUserId
+          ? { sourceId: byUserId, data: { ...args.data, byUserId } }
+          : { data: args.data }),
       });
     }
   } catch (err) {
     logger.error(
       { err, byUserId, type },
-      "the proof of presence changed, but the pod admins could not be notified"
+      "the pod admins could not be notified"
     );
   }
 }

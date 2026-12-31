@@ -97,6 +97,15 @@ vi.mock("../../routers/automations.js", () => ({
 
 const gateCalls: Array<Record<string, unknown>> = [];
 
+/** The "turn this on?" request: recorded, never filed for real. */
+const turnOnCalls: Array<Record<string, unknown>> = [];
+vi.mock("../capabilities/request-skill-turn-on.js", () => ({
+  requestAgentSkillTurnOn: async (args: Record<string, unknown>) => {
+    turnOnCalls.push(args);
+    return null;
+  },
+}));
+
 const { createRuleGoverned } = await import("./create.js");
 const { readRuleMetadata, RULE_METADATA_KEY } = await import("./index.js");
 
@@ -117,6 +126,7 @@ const metadataOfLastInsert = () => {
 beforeEach(() => {
   inserted.length = 0;
   gateCalls.length = 0;
+  turnOnCalls.length = 0;
   materializeCalls.length = 0;
   archived.length = 0;
   deleted.length = 0;
@@ -614,5 +624,33 @@ describe("the authored sentence reaches the materialized rule", () => {
     const meta = metadataOfLastInsert();
     expect(meta).not.toBeNull();
     expect(meta?.sentence).toBeUndefined();
+  });
+});
+
+// An agent's rule granted by an `auto` governance rule is born switched off
+// (`approved: false`) with no person having reviewed it. It must reach the
+// person through the one "turn this on?" request, like an agent's skill
+// (decision ebb095a9: a rule waiting for approval must not be invisible).
+describe("an agent's rule born off reaches the person", () => {
+  it("files the turn-on request for an agent's granted rule", async () => {
+    const result = await create({ intent: FACT, agentUserId: "agent-1" });
+    expect(result.status).toBe("created");
+    expect(inserted.at(-1)).toMatchObject({ approved: false });
+    expect(turnOnCalls).toHaveLength(1);
+    expect(turnOnCalls[0]).toMatchObject({
+      authorAgentUserId: "agent-1",
+      personReviewed: false,
+      skill: { id: inserted.at(-1)!.id, approved: false },
+    });
+  });
+
+  it("files nothing for a person's own rule (born on)", async () => {
+    await create({ intent: FACT });
+    expect(inserted.at(-1)).toMatchObject({ approved: true });
+    expect(turnOnCalls).toHaveLength(1);
+    expect(turnOnCalls[0]).toMatchObject({
+      authorAgentUserId: undefined,
+      skill: { approved: true },
+    });
   });
 });

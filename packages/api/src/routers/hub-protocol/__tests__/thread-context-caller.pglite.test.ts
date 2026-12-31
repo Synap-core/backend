@@ -206,6 +206,131 @@ describe("getThreadContext reads recent and linked items as the CALLER (F6)", ()
   });
 });
 
+describe("getThreadContext does not chain its reads (every AI turn waits for it)", () => {
+  it("reads the recent entities while the messages are still being read, and no session", async () => {
+    const real = h.client!.query.bind(h.client);
+    const asked: string[] = [];
+    let entitiesAsked!: () => void;
+    const entities = new Promise<true>((resolve) => {
+      entitiesAsked = () => resolve(true);
+    });
+    let together = false;
+    const spy = vi
+      .spyOn(h.client!, "query")
+      .mockImplementation(async (...args: Parameters<typeof real>) => {
+        const sql = args[0].toLowerCase();
+        asked.push(sql);
+        if (/from "entities"/.test(sql)) entitiesAsked();
+        if (/from "messages"/.test(sql))
+          together = await Promise.race([
+            entities,
+            new Promise<false>((r) => setTimeout(() => r(false), 2_000)),
+          ]);
+        return (await real(...args)) as never;
+      });
+    try {
+      await threadContextAs(A);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(asked.some((sql) => /from "messages"/.test(sql))).toBe(true);
+    expect(together).toBe(true);
+    // The channel's session was read for a field this door never returns.
+    expect(
+      asked.some((sql) =>
+        /^select "id", "title" from "focus_sessions"/.test(sql)
+      )
+    ).toBe(false);
+  });
+});
+
+describe("getThreadContext without the recent entities, and what a stranger never reaches", () => {
+  const LINKS = randomUUID(); // A's channel with an entity and a document attached
+  const ABOUT_PROPOSAL = randomUUID(); // A's channel bound to a proposal
+
+  beforeAll(async () => {
+    await q(
+      `insert into channels (id, user_id, workspace_id, channel_type, created_at, updated_at)
+       values ($1, $2, null, 'ai_thread', now(), now())`,
+      [LINKS, A]
+    );
+    await q(
+      `insert into channels (id, user_id, workspace_id, channel_type, context_object_type, context_object_id, created_at, updated_at)
+       values ($1, $2, null, 'ai_thread', 'proposal', $3, now(), now())`,
+      [ABOUT_PROPOSAL, A, randomUUID()]
+    );
+    for (const type of ["entity", "document"]) {
+      await q(
+        `insert into channel_context_items (id, channel_id, object_type, object_id, relationship_type) values ($1, $2, $3, $4, 'used_as_context')`,
+        [randomUUID(), LINKS, type, type === "entity" ? E_A : randomUUID()]
+      );
+    }
+  });
+
+  type Input = { threadId: string; includeRecentEntities?: boolean };
+
+  /** The door as `user`, with the tables it read. */
+  async function read(user: string, input: Input) {
+    const ctx = await createHubProtocolCallerContext(user, [
+      "hub-protocol.read",
+    ]);
+    const real = h.client!.query.bind(h.client);
+    const tables: string[] = [];
+    const spy = vi
+      .spyOn(h.client!, "query")
+      .mockImplementation(async (...args: Parameters<typeof real>) => {
+        tables.push(/from "(\w+)"/i.exec(args[0])?.[1] ?? "");
+        return (await real(...args)) as never;
+      });
+    try {
+      const answer = await contextRouter
+        .createCaller(ctx as never)
+        .getThreadContext(input)
+        .catch((error: { code?: string }) => ({ refused: error.code }));
+      return { answer, tables };
+    } finally {
+      spy.mockRestore();
+    }
+  }
+
+  it("a caller that wants no recent entities gets the same answer without them, and they are not read", async () => {
+    const full = await read(A, { threadId: ABOUT_PROPOSAL });
+    const lean = await read(A, {
+      threadId: ABOUT_PROPOSAL,
+      includeRecentEntities: false,
+    });
+    expect(full.answer).toMatchObject({
+      recentEntities: [expect.objectContaining({ id: E_A })],
+    });
+    expect(full.tables).toContain("entities");
+    expect(lean.answer).toEqual({ ...full.answer, recentEntities: [] });
+    expect(lean.tables).not.toContain("entities");
+  });
+
+  it.each([undefined, false])(
+    "someone with no right to the conversation is refused before anything of it is read (recent: %s)",
+    async (includeRecentEntities) => {
+      for (const threadId of [LINKS, ABOUT_PROPOSAL]) {
+        const { answer, tables } = await read(B, {
+          threadId,
+          includeRecentEntities,
+        });
+        expect(answer).toEqual({ refused: "NOT_FOUND" });
+        // Non-vacuity: the floor did look the channel up.
+        expect(tables).toContain("channels");
+        for (const table of [
+          "messages",
+          "channel_context_items",
+          "entities",
+          "documents",
+          "proposals",
+        ])
+          expect(tables).not.toContain(table);
+      }
+    }
+  );
+});
+
 describe("synap_get_thread_context fences text the caller did not type (F5)", () => {
   it("the owner reads their own message as written, an external one fenced", async () => {
     const out = await threadContextAs(A);

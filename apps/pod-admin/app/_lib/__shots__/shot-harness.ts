@@ -23,6 +23,8 @@ export interface ShotSpec {
   width: number;
   /** Viewport height of the PNG; 1000 when omitted. */
   height?: number;
+  /** The words' language; English when omitted. */
+  locale?: "en" | "fr";
   /** What the fake client answers. */
   reads: Reads;
   /** The page body, as pod admin mounts it. */
@@ -72,7 +74,7 @@ function polyfillBrowser(): void {
 /** Draws one shot. Returns the body HTML; throws when the shot proves nothing. */
 export async function renderShot(spec: ShotSpec): Promise<string> {
   polyfillBrowser();
-  setAmbientCatalogLocale("en");
+  setAmbientCatalogLocale(spec.locale ?? "en");
   (
     globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
   ).IS_REACT_ACT_ENVIRONMENT = true;

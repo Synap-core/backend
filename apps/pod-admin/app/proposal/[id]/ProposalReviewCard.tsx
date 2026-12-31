@@ -44,6 +44,7 @@
 
 import Link from "next/link";
 import {
+  useCallback,
   Fragment,
   useEffect,
   useState,
@@ -55,7 +56,9 @@ import {
   deriveDuplicateReview,
   isItemPackProposal,
   needsIdentityChoice,
+  proposalOpenTarget,
   proposalRequesterParts,
+  readPlaceDoubles,
   type ProposalPrincipalView,
   resolveProposalAction,
   type DuplicateItemChoice,
@@ -102,6 +105,7 @@ import {
   recordTextLayer,
   updatedSessionId,
   type ObjectLayerOp,
+  MARKET_INSTALL_PROPOSAL_TYPE,
 } from "@synap-core/types/proposals/readings";
 import { htmlReplaceCandidate } from "./document-update-model";
 import { documentChanges } from "../../_lib/object/content/document-changes-model";
@@ -114,6 +118,7 @@ import { proposalPageT, type OutcomeKey } from "./copy";
 import { DeferredWritesList } from "./DeferredWritesList";
 import { CleanupPackReview } from "./CleanupPackReview";
 import { deriveCleanupPackReview, isCleanupPack } from "./cleanup-pack-model";
+import { deriveDeletePackReview, isDeletePack } from "./delete-pack-model";
 import { deriveUpdatePackReview } from "./update-pack-model";
 import { FailedApproval, failureOwnsVerbs } from "./FailedApproval";
 import { SetupHandOver } from "./SetupHandOver";
@@ -184,13 +189,20 @@ import {
 } from "./vault-steps-model";
 import { VaultNext, VaultStepBody, VaultStepIndicator } from "./VaultSteps";
 import {
+  importAdditions,
   importApproveCount,
   importChangesOf,
+  readImportLeftOut,
   readImportQuality,
 } from "./import-review-model";
-import { ChangedByNote, ImportQualityLine } from "./ImportReviewNotes";
+import {
+  ChangedByNote,
+  ImportLeftOut,
+  ImportReviewHeader,
+} from "./ImportReviewNotes";
 import { dutyRequestRecord } from "./duty-request-model";
 import { PersonalityRequest } from "./PersonalityRequest";
+import { KnowledgeKeyRequest } from "./KnowledgeKeyRequest";
 import { RequestedGoalMove } from "../../_lib/object/goal-move/requested-goal-move";
 import { personalityRequestRecord } from "./personality-request-model";
 import {
@@ -203,6 +215,7 @@ import {
   proposalProfileSlug,
   proposalSubjectKind,
   failureHandlingView,
+  fieldsView,
   readProposal,
 } from "@synap-core/types/proposals/readings";
 import {
@@ -228,6 +241,9 @@ import {
 import { MadeSection } from "./MadeSection";
 import { StatusMoveRow } from "./StatusMoveRow";
 import { EmptyChange } from "./EmptyChange";
+import { RequestChange } from "./RequestChange";
+import { namedRemoval, RemovalView } from "./RemovalView";
+import { installRequestRecord } from "./install-request-model";
 import { requestEndsLine } from "@synap-core/types/ask";
 import {
   fateEndsAt,
@@ -236,7 +252,7 @@ import {
 import { SessionUpdateView } from "./SessionUpdateView";
 import { ProposedSession } from "./ProposedSession";
 import { ProposedStages } from "./ProposedStages";
-import { askingComputer, proposalWhy } from "./proposal-why";
+import { captureNote, askingComputer, proposalWhy } from "./proposal-why";
 import {
   ApprovalProgressLines,
   showApprovalProgressToast,
@@ -432,7 +448,14 @@ const NOTE_CLAMP_LINES = 3;
  * The requester's own words — theirs, not the system's: labelled with who
  * wrote them, quiet, clamped to three lines.
  */
-function RequesterNote({ text }: { text: string }) {
+function RequesterNote({
+  text,
+  from = null,
+}: {
+  text: string;
+  /** Who wrote it, named when its words could be taken for what changes. */
+  from?: string | null;
+}) {
   const [open, setOpen] = useState(false);
   const t = proposalPageT();
   const long =
@@ -440,12 +463,12 @@ function RequesterNote({ text }: { text: string }) {
     text.split("\n").length > NOTE_CLAMP_LINES;
   return (
     <figure data-review-note="" className="flex flex-col gap-1">
-      <figcaption className="text-[12.5px] font-medium text-foreground/70">
+      <figcaption className="type-meta font-medium text-foreground/70">
         {/* The head names who wrote it, once. */}
-        {t("review.note")}
+        {from ? t("review.noteFrom", { who: from }) : t("review.note")}
       </figcaption>
       <blockquote
-        className={`whitespace-pre-line border-l-2 border-foreground/10 pl-3 text-[12.5px] leading-relaxed text-foreground/80 ${
+        className={`whitespace-pre-line border-l-2 border-foreground/10 pl-3 type-meta leading-relaxed text-foreground/80 ${
           long && !open ? "line-clamp-3" : ""
         }`}
       >
@@ -455,7 +478,7 @@ function RequesterNote({ text }: { text: string }) {
         <button
           type="button"
           onClick={() => setOpen((v) => !v)}
-          className="self-start pl-3 text-[12px] text-foreground/70 underline decoration-foreground/20 underline-offset-2 hover:text-foreground"
+          className="self-start pl-3 type-meta text-foreground/70 underline decoration-foreground/20 underline-offset-2 hover:text-foreground"
         >
           {open ? "Show less" : "Show more"}
         </button>
@@ -561,7 +584,7 @@ function Outcome({
         {o.icon}
       </span>
       <div className="flex flex-col">
-        <span className="text-[15px] font-medium text-foreground">
+        <span className="type-body font-medium text-foreground">
           {resolveStatusLabel(status)}
         </span>
         {/* An ended request says who and why ONCE (its end line), then what
@@ -570,7 +593,7 @@ function Outcome({
         {ended && left.length > 0 ? (
           <LeftInPlace items={left} />
         ) : (
-          <span className="flex flex-wrap items-baseline gap-x-2 text-[13px] leading-relaxed text-foreground/70">
+          <span className="flex flex-wrap items-baseline gap-x-2 type-caption leading-relaxed text-foreground/70">
             {t(o.messageKey)}
             {open && (
               <span data-outcome-open={open.id}>
@@ -605,7 +628,7 @@ function EndLine({ ended }: { ended: ProposalEndLine }) {
   return (
     <span
       data-end-reason={ended.reason}
-      className="mt-1 flex min-w-0 flex-col gap-1 text-[13px] text-foreground/80"
+      className="mt-1 flex min-w-0 flex-col gap-1 type-caption text-foreground/80"
     >
       <span>{ended.text}</span>
       {ended.withdrawReason && (
@@ -659,7 +682,7 @@ function LeftInPlace({ items }: { items: readonly ProposalItemLeft[] }) {
   return (
     <span
       data-items-left={items.length}
-      className="mt-1 flex min-w-0 flex-col gap-1 text-[13px] leading-relaxed text-foreground/70"
+      className="mt-1 flex min-w-0 flex-col gap-1 type-caption leading-relaxed text-foreground/70"
     >
       <span>{t("outcome.partlyLeft", { n: items.length })}</span>
       {doors.length > 0 && (
@@ -687,7 +710,7 @@ function ApplyingNow({ run }: { run: ApprovalRun }) {
   return (
     <div aria-live="polite" className="flex flex-col gap-1.5">
       <span
-        className={`text-[14px] font-medium ${
+        className={`type-row-title font-medium ${
           copy.tone === "danger" ? "text-danger" : "text-foreground"
         }`}
       >
@@ -761,6 +784,7 @@ function BarOf({
 export function ProposalReviewBody({
   proposal: p,
   sourceExits,
+  workspaceName,
   onDecided,
   barClassName = "",
   afterDecision,
@@ -816,7 +840,7 @@ export function ProposalReviewBody({
    */
   story?: { story: RequestStory | null; read: StoryRead };
   sourceExits: ProposalSourceExit[];
-  /** Kept for the hosts' call; the head names no space (founder, 17 Nov 2026). */
+  /** Said by a deletion's and an install's card; the head names no space (founder, 17 Nov 2026). */
   workspaceName: string | null;
   onDecided: () => void;
   barClassName?: string;
@@ -834,6 +858,7 @@ export function ProposalReviewBody({
      title, and its body when the pod projected what it reads. */
   const reading = readProposal(p);
   const { appConnect, heading } = reading.heading;
+  const fields = reading.body.kind === "fields" ? reading.body.fields : null;
   /* An agent's ask to release a document version: one line, "Release this
      version?", and the bar's verbs named for it ("Release" / "Not now"). */
   const releaseAsk =
@@ -845,13 +870,16 @@ export function ProposalReviewBody({
      decision written through the pod's per-item doors, its outcome and Undo
      once applied (`CleanupPackReview`). The pack's own Approve / Reject stay
      the decision bar's. An update pack (a batch update's items) is reviewed
-     the same way; its target is the pack's own id, no object to read. */
+     the same way, and so are many records to delete; its target is the
+     pack's own id, no object to read. */
   const itemPack = !appConnect && isItemPackProposal(p);
   const cleanupPack = !itemPack
     ? null
     : isCleanupPack(p)
       ? deriveCleanupPackReview({ status, data: p.data }, new Date())
-      : deriveUpdatePackReview({ status, data: p.data });
+      : isDeletePack(p)
+        ? deriveDeletePackReview({ status, data: p.data })
+        : deriveUpdatePackReview({ status, data: p.data });
   const deferredWrites =
     appConnect || cleanupPack
       ? null
@@ -904,9 +932,28 @@ export function ProposalReviewBody({
   const reviewGraph = graph
     ? (p.review as { graph?: ProposalReviewGraph }).graph
     : undefined;
+  /* The items an import filed for its left-out passages. One still dropped
+     lives in the left-out list, never among the records; its link to its
+     note is not drawn either. */
+  const passageRefs = new Set(
+    readImportLeftOut(p.data)?.items.flatMap((i) => (i.ref ? [i.ref] : []))
+  );
+  const stillOut = leftOutRefs(p.data);
+  const hiddenRefs = new Set([...passageRefs].filter((r) => stillOut.has(r)));
   const graphItems =
     reviewGraph && !appConnect && !docChanges && !itemList
-      ? compositeItems(reviewGraph, payload, defs.definitionsFor)
+      ? compositeItems(
+          hiddenRefs.size === 0
+            ? reviewGraph
+            : {
+                ...reviewGraph,
+                relations: reviewGraph.relations.filter(
+                  (r) => !(r.sourceRef && hiddenRefs.has(r.sourceRef))
+                ),
+              },
+          payload,
+          defs.definitionsFor
+        )
       : [];
   /* A request to turn skills on: each skill drawn whole (its code or
      instructions, what it can reach), never only the names the payload
@@ -984,6 +1031,9 @@ export function ProposalReviewBody({
   // An agent's ask to make, edit or archive a personality, from the reading.
   const personality =
     reading.body.kind === "personality" ? reading.body.personality : null;
+  // An ask about a runbook kept by name: its key, space and words.
+  const knowledgeKey =
+    reading.body.kind === "knowledgeKey" ? reading.body.knowledgeKey : null;
   // An action on the outside world: drawn as a flow, from the reading.
   const outbound = reading.body.kind === "outbound" ? reading.body.flow : null;
   // An agent's ask to move a goal: the preview its mover would read.
@@ -999,7 +1049,8 @@ export function ProposalReviewBody({
     move ||
     outbound ||
     releaseAsk ||
-    personality
+    personality ||
+    knowledgeKey
       ? []
       : dutyAsk
         ? [dutyRequestRecord(dutyAsk)]
@@ -1069,6 +1120,15 @@ export function ProposalReviewBody({
   const records: ProposedRecord[] = singleObject
     ? drafted
         .map((r) => withoutSelfRefs(r, p.targetId ?? null))
+        .map((r) =>
+          p.proposalType === MARKET_INSTALL_PROPOSAL_TYPE
+            ? installRequestRecord(r, {
+                data: payload,
+                workspaceId: p.workspaceId ? String(p.workspaceId) : null,
+                spaceName: workspaceName,
+              })
+            : r
+        )
         // An upload alone is still something to see.
         .map((r) =>
           sessionUpdate || stagesAfter
@@ -1098,6 +1158,10 @@ export function ProposalReviewBody({
   >({});
   // The step a vault import's review stands on, once the person moved.
   const [vaultChosen, setVaultChosen] = useState<VaultStepKey | null>(null);
+  // An import's left-out list: open or not, and whether its door was pressed.
+  const [leftOutOpen, setLeftOutOpen] = useState(false);
+  const [leftOutAsked, setLeftOutAsked] = useState(false);
+  const leftOutShown = useCallback(() => setLeftOutAsked(false), []);
   const actionable = isActionable(status);
   // A large approval applies in the background: while it runs, the bar shows
   // its progress instead of the verbs, for anyone who opens the proposal.
@@ -1256,7 +1320,10 @@ export function ProposalReviewBody({
     governanceReason: p.governanceReason,
     reasoning: p.review.reasoning,
   });
-  const governanceReason = reasonMark(p.governanceReason);
+  // A capture's summary: what its author says, under their name.
+  const captureSays =
+    reading.body.kind === "capture" ? captureNote(p.data, why.proposer) : null;
+  const governanceReason = reasonMark(p.governanceReason, p.targetType);
   /* A move's pills already say what "Closes it" / "Reopens it" said: the
      reason's sentence sits behind the pill, never a second mark. */
   const moveSays =
@@ -1374,7 +1441,7 @@ export function ProposalReviewBody({
     ...(turnsOn ? records.map((r) => r.ref) : []),
   ]);
   // The items a person left out of a capture (`rejectItem`).
-  const leftOut = leftOutRefs(p.data);
+  const leftOut = stillOut;
   // An update card's door to the row it rewrites, on its frame.
   const doors = updateDoorsOf(reviewGraph);
   const updateDoor = (ref: string) => {
@@ -1394,7 +1461,7 @@ export function ProposalReviewBody({
     )
   );
   const groups = recordGroups(
-    vaultHeld ? records.filter((r) => !vaultHeld.has(r.ref)) : records,
+    records.filter((r) => !vaultHeld?.has(r.ref) && !hiddenRefs.has(r.ref)),
     (record) =>
       actingRefs.has(record.ref) ||
       itemByRef.has(record.ref) ||
@@ -1447,6 +1514,12 @@ export function ProposalReviewBody({
     <UpdatedDoor
       updated={objectDoor}
       kind={objectDoor.kind === "entity" ? defs.targetKind : null}
+      // A waiting document edit: the page opens in review, on this change.
+      changeId={
+        status === "pending" && docChanges
+          ? (proposalOpenTarget({ ...boardRequest, status })?.change ?? null)
+          : null
+      }
     />
   ) : undefined;
   /* An entity's change on its frame, or bare in its own view. */
@@ -1549,6 +1622,11 @@ export function ProposalReviewBody({
     records,
   });
 
+  /* A waiting deletion whose diff has no row: said from what the pod
+     measured of it, so it is not decided blind (nor left with no bar). */
+  const removal =
+    actionable && records.length === 0 ? namedRemoval(p.review) : null;
+
   /* What is asked: the change view, drawn first while it is to decide, and
      folded once it is decided (or under the live object it landed on). */
   const hasChange =
@@ -1562,7 +1640,9 @@ export function ProposalReviewBody({
     !!outbound ||
     !!releaseAsk ||
     !!personality ||
+    !!knowledgeKey ||
     !!goalMove ||
+    !!removal ||
     records.length > 0;
   const changeView = (
     <>
@@ -1578,6 +1658,7 @@ export function ProposalReviewBody({
         inFrame(
           <PersonalityRequest request={personality} framed={!!docLayer} />
         )}
+      {knowledgeKey && <KnowledgeKeyRequest request={knowledgeKey} />}
       {sessionUpdate &&
         (sessionLayerId ? (
           <ProposedSession
@@ -1592,18 +1673,18 @@ export function ProposalReviewBody({
         <Section label={pt("review.asksFor")}>
           {/* The ONE access sentence: what approving lets it do, as its
           page will say it once approved (access model B). */}
-          <p className="text-[13px] text-foreground/90">{appConnect.access}</p>
+          <p className="type-caption text-foreground/90">{appConnect.access}</p>
           <ul className="flex flex-col gap-1">
             {appConnect.lines.map((line) => (
               <li
                 key={line.workspaceId}
-                className="text-[13px] text-foreground/80"
+                className="type-caption text-foreground/80"
               >
                 {line.text}
               </li>
             ))}
           </ul>
-          <p className="text-[12.5px] text-foreground/75">
+          <p className="type-meta text-foreground/75">
             {pt("review.keyAfterApprove")}
           </p>
         </Section>
@@ -1614,7 +1695,7 @@ export function ProposalReviewBody({
       ) : docChanges ? (
         inFrame(
           withHunks((hunks) => {
-            const diff = (
+            const diffOf = (otherReadings: boolean) => (
               <DocumentUpdateChanges
                 payload={payload}
                 envelope={p.data}
@@ -1631,9 +1712,12 @@ export function ProposalReviewBody({
                 // is the document's History (D1 v2).
                 pageOnly={place === "object" && !decided}
                 // Each change decided on its own, where this reader decides it.
-                hunks={decidesHere ? hunks : null}
+                // The editor's "More" only reads: its marks decide.
+                hunks={decidesHere && !otherReadings ? hunks : null}
+                otherReadings={otherReadings}
               />
             );
+            const diff = diffOf(false);
             // The document's own editor draws the edit when its page says it
             // draws the document (`InlineDocumentEditProvider`) and this
             // reader decides it here; the diff page is its fallback.
@@ -1651,6 +1735,7 @@ export function ProposalReviewBody({
                 regions={docChanges}
                 hunks={hunks}
                 replaceDecisions={hunkDecisions.replace}
+                readings={diffOf(true)}
               >
                 {diff}
               </ProposedDocumentEditRendered>
@@ -1785,7 +1870,12 @@ export function ProposalReviewBody({
                         itemRefs={updateRefs.get(record.ref)}
                         door={updateDoor(record.ref)}
                         frame={frame}
-                        removable={removable.has(record.ref)}
+                        // A passage made a record is left out again in
+                        // the left-out list: its one door.
+                        removable={
+                          removable.has(record.ref) &&
+                          !passageRefs.has(record.ref)
+                        }
                         leftOut={leftOut.has(record.ref)}
                       >
                         {object}
@@ -1805,6 +1895,10 @@ export function ProposalReviewBody({
             ))}
           </div>
         )
+      ) : removal ? (
+        <ProposedFrame state={frame} layer={{ op: "delete" }}>
+          <RemovalView removal={removal} spaceName={workspaceName} />
+        </ProposedFrame>
       ) : null}
       {stagesAfter && p.targetId && (
         <ProposedStages
@@ -1849,10 +1943,14 @@ export function ProposalReviewBody({
      words, as theirs. */
   const whyView = ((reason && !toolRun) ||
     why.proposer ||
+    captureSays ||
     duplicate?.check.status === "unchecked") && (
     <section aria-label={pt("review.why")} className="flex flex-col gap-3">
       {reasonMarks && (
         <div className="flex flex-wrap items-center gap-2">{reasonMarks}</div>
+      )}
+      {captureSays && (
+        <RequesterNote text={captureSays} from={parts.actor?.name ?? null} />
       )}
       {why.proposer && <RequesterNote text={why.proposer} />}
     </section>
@@ -1882,6 +1980,7 @@ export function ProposalReviewBody({
   /* A vault import's Approve says what it applies: "Approve 41 of 46", the
      items not left out against all of them (the pod's dispositions). */
   const importQuality = place === "request" ? readImportQuality(p.data) : null;
+  const importLeftOut = place === "request" ? readImportLeftOut(p.data) : null;
   const importCount =
     importQuality &&
     status === "pending" &&
@@ -1896,6 +1995,14 @@ export function ProposalReviewBody({
           structure: vault?.structure ?? null,
         })
       : null;
+  const importAdds = importCount
+    ? importAdditions({
+        records,
+        dispositions: (p.data as { dispositions?: unknown } | null)
+          ?.dispositions,
+        structure: vault?.structure ?? null,
+      })
+    : [];
   const importVerbs = importCount
     ? {
         approve: pt("import.approveCount", {
@@ -1995,13 +2102,42 @@ export function ProposalReviewBody({
      object it landed on, live, with the change folded under it), then what
      it turns on, the parts' edges and any record twin still owing a
      choice. The request page and the object page draw the same one. */
+  /* A new project that is the twin of a space, or a space with a project's
+     name: said above the change, while it can still be decided, and only to
+     a person who can see that space (the pod answers per reader). */
+  const doubles = actionable ? readPlaceDoubles(p) : [];
   const nowChange = (
     <>
+      {fields && status === "pending" && (
+        <RequestChange row={p} fields={fields} />
+      )}
+      {doubles.map((d) => (
+        <p
+          key={`${d.newName ?? ""}:${d.id}`}
+          role="note"
+          data-place-double={d.why}
+          className="flex items-start gap-2 type-caption text-foreground"
+        >
+          <ShieldAlert
+            className="mt-0.5 h-4 w-4 shrink-0 text-warning"
+            aria-hidden
+          />
+          <span>
+            {doubles.length > 1 && d.newName ? `“${d.newName}”: ` : null}
+            {pt(
+              d.why === "doubles_space"
+                ? "review.doublesSpace"
+                : "review.doublesProject",
+              { name: d.name }
+            )}
+          </span>
+        </p>
+      ))}
       <LiveOrChange live={live} hasChange={hasChange}>
         {changeView}
       </LiveOrChange>
       {turnsOn && turnsOn.unreadSkills > 0 && (
-        <p className="text-[13px] text-foreground/80">
+        <p className="type-caption text-foreground/80">
           {pt("review.turnsOnUnread", { n: turnsOn.unreadSkills })}
         </p>
       )}
@@ -2076,13 +2212,7 @@ export function ProposalReviewBody({
           ) : hasChange ? (
             nowChange
           ) : (
-            <EmptyChange
-              proposalId={p.id}
-              changes={
-                (p.review as { changes?: readonly ProposalChangeInput[] })
-                  .changes
-              }
-            />
+            <EmptyChange proposalId={p.id} fields={fieldsView(p, payload)} />
           )}
         </div>
         {setupHandOver}
@@ -2170,7 +2300,7 @@ export function ProposalReviewBody({
           !vaultBefore &&
           !notTheirs &&
           !blindChange ? (
-            <p data-story-after="approve" className="text-[13.5px]">
+            <p data-story-after="approve" className="type-caption">
               {rt("story.approveDoes", { change: heading })}
             </p>
           ) : undefined
@@ -2211,7 +2341,19 @@ export function ProposalReviewBody({
           )
         }
       >
-        {importQuality && <ImportQualityLine quality={importQuality} />}
+        {importQuality && (
+          <ImportReviewHeader
+            quality={importQuality}
+            additions={importAdds}
+            leftOutCount={importLeftOut?.count ?? 0}
+            onShowLeftOut={() => {
+              // The list stands with the records: a vault step moves there.
+              if (vault) setVaultChosen("records");
+              setLeftOutOpen(true);
+              setLeftOutAsked(true);
+            }}
+          />
+        )}
         {vaultIndicator}
         {vault && vaultBefore ? (
           <VaultStepBody
@@ -2264,18 +2406,40 @@ export function ProposalReviewBody({
             {blindChange ? (
               <EmptyChange
                 proposalId={p.id}
-                changes={
-                  (p.review as { changes?: readonly ProposalChangeInput[] })
-                    .changes
-                }
+                fields={fieldsView(p, payload)}
                 onItsPage
               />
             ) : (
               nowChange
             )}
+            {importLeftOut && (
+              <ImportLeftOut
+                leftOut={importLeftOut}
+                open={leftOutOpen}
+                onOpenChange={setLeftOutOpen}
+                reveal={leftOutAsked}
+                onRevealed={leftOutShown}
+                decide={
+                  status === "pending" && actionable && decidesHere && graph
+                    ? { proposalId: p.id, dropped: stillOut }
+                    : null
+                }
+              />
+            )}
             {/* No bar stands over a change nothing draws, so the reason has
                 no bar to stand in: said here. */}
             {blindChange && notTheirs && <CannotDecide request={p} />}
+            {/* Reject alone: nobody approves what the page cannot draw. */}
+            {blindChange && !notTheirs && (
+              <BarOf
+                releaseDocumentId={null}
+                proposal={p}
+                mode={{ kind: "plain" }}
+                undo={undo}
+                onDecided={onDecided}
+                rejectOnly
+              />
+            )}
 
             {/* Why: ONE mark (its sentence on press), then the requester's own
               words, as theirs. Worded for every status: an approved proposal

@@ -44,16 +44,12 @@ function Box({
       }
     >
       <div className="flex min-w-0 flex-col">
-        <span className="truncate text-[13.5px] font-semibold">
-          {side.kind}
-        </span>
+        <span className="truncate type-caption font-semibold">{side.kind}</span>
         {side.detail && (
-          <span className="truncate text-[12.5px] opacity-80">
-            {side.detail}
-          </span>
+          <span className="truncate type-meta opacity-80">{side.detail}</span>
         )}
       </div>
-      <span className="text-[20px] font-semibold tabular-nums">
+      <span className="type-title font-semibold tabular-nums">
         {side.count}
       </span>
     </div>
@@ -80,14 +76,14 @@ function TitlesToggle({
         aria-expanded={open}
         aria-controls={id}
         onClick={() => setOpen((o) => !o)}
-        className="self-start text-[12.5px] font-medium text-primary underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
+        className="self-start type-meta font-medium text-primary underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
       >
         {open ? hide : see}
       </button>
       {open && (
         <ul
           id={id}
-          className="list-disc columns-1 gap-7 pl-5 text-[12.5px] text-foreground/80 sm:columns-2"
+          className="list-disc columns-1 gap-7 pl-5 type-meta text-foreground/80 sm:columns-2"
         >
           {list.titles.map((title, i) => (
             <li key={`${i}-${title}`} className="mb-1 break-inside-avoid">
@@ -129,12 +125,12 @@ export function DataChangePreviewBlock({
           {control?.(titleId)}
           <span
             id={titleId}
-            className="text-[13.5px] font-semibold text-foreground"
+            className="type-caption font-semibold text-foreground"
           >
             {words.title}
           </span>
         </div>
-        <span className="text-[12px] tabular-nums text-foreground/65">
+        <span className="type-meta tabular-nums text-foreground/65">
           {words.scope}
         </span>
       </div>
@@ -153,7 +149,7 @@ export function DataChangePreviewBlock({
           {words.notes.map((note) => (
             <li
               key={note}
-              className="flex items-center gap-2 text-[12.5px] text-foreground/70"
+              className="flex items-center gap-2 type-meta text-foreground/70"
             >
               <span
                 aria-hidden
@@ -173,13 +169,13 @@ export function DataChangePreviewBlock({
 
       {words.kept && (
         <div className="flex flex-col gap-2 border-t border-foreground/10 pt-3">
-          <div className="flex justify-between text-[13px] font-semibold text-foreground">
+          <div className="flex justify-between type-caption font-semibold text-foreground">
             <span>{words.kept.title}</span>
             <span className="tabular-nums">{words.kept.count}</span>
           </div>
           {words.kept.groups.map((g) => (
             <div key={g.reason} className="flex flex-col gap-1.5">
-              <div className="flex justify-between gap-3 rounded-md bg-foreground/[0.04] px-3 py-2 text-[12.5px] text-foreground/85">
+              <div className="flex justify-between gap-3 rounded-md bg-foreground/[0.04] px-3 py-2 type-meta text-foreground/85">
                 <span>{g.reason}</span>
                 <span className="font-semibold tabular-nums">{g.count}</span>
               </div>

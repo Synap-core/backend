@@ -109,6 +109,10 @@ export const en = {
   "attach.noSession":
     "A file needs a space to live in, and work started here has none yet. Keep it as a note.",
   "note.rowFile": "Keep as a note: {name}",
+  "attach.picture": "Add a picture",
+  "attach.noSpace":
+    "This work has no space to keep a picture in. Remove it to send your words.",
+  "attach.notPicture": "{name} is not a picture. Pick an image.",
   "attach.empty": "{name} is empty. Pick another file.",
   "attach.tooLarge":
     "{name} is larger than {limit}, the most one attached file can be here.",
@@ -260,6 +264,10 @@ export const fr: Catalog<typeof en> = {
   "attach.noSession":
     "Un fichier a besoin d’un espace où vivre, et un travail démarré ici n’en a pas encore. Gardez-le comme note.",
   "note.rowFile": "Garder comme note : {name}",
+  "attach.picture": "Ajouter une image",
+  "attach.noSpace":
+    "Ce travail n’a pas d’espace où garder une image. Retirez-la pour envoyer vos mots.",
+  "attach.notPicture": "{name} n’est pas une image. Choisissez une image.",
   "attach.empty": "{name} est vide. Choisissez un autre fichier.",
   "attach.tooLarge":
     "{name} dépasse {limit}, le maximum pour un fichier joint ici.",

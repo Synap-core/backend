@@ -37,7 +37,24 @@ import {
   ConnectionNotFoundError,
   ConnectionUnreadError,
 } from "../services/sources/read-connection.js";
-import { isSignedInPerson } from "../utils/signed-in-person.js";
+import {
+  assertSignedInPerson,
+  isSignedInPerson,
+} from "../utils/signed-in-person.js";
+import { isPodAdmin } from "../utils/workspace-role.js";
+import { requireUserId } from "../utils/user-scoped.js";
+import {
+  APP_RETURN_MAX_CHARS,
+  appReturnFor,
+} from "../connectors/app-return.js";
+import {
+  readTeamTools,
+  updateTeamTools,
+  TEAM_TOOLS_MAX,
+  TEAM_TOOL_KEY_MAX,
+  teamToolRefusal,
+  visibleProviders,
+} from "../connectors/team-tools.js";
 import { config, createLogger } from "@synap-core/core";
 import { TRPCError } from "@trpc/server";
 import {
@@ -61,6 +78,7 @@ import {
   capabilities,
   links,
   liveLinkWhere,
+  playbooks as playbooksTable,
   secrets,
   tools,
   workspaces,
@@ -89,6 +107,7 @@ import {
 import {
   annotatePendingInstall,
   annotateProviderPendingInstall,
+  installedProviderRefs,
   materializeConnectorTools,
   type MaterializeResult,
 } from "../connectors/materialize-tools.js";
@@ -98,9 +117,14 @@ import {
   reconcileLiveConnections,
   setConnectionKeepSyncing,
 } from "../services/capabilities/capability-nango-sync.js";
+import {
+  cancelConnectionReplacements,
+  requestConnectionReplacement,
+} from "../services/capabilities/connection-replacement.js";
 import { removeKeySource } from "../services/capabilities/capability-connections.js";
 import { resolveCapabilityNangoProviderKeys } from "../services/capabilities/capability-provider-resolution.js";
 import { refreshUnreadConnectionScopes } from "../services/capabilities/connection-scopes.js";
+import { refreshStaleAccountLabels } from "../services/capabilities/connection-account-label.js";
 import {
   deriveProviderConnection,
   providerConnectionMap,
@@ -116,7 +140,9 @@ import {
   rereadConnectionKind,
   setConnectionIntakeRules,
   setConnectionLandingSpace,
+  setConnectionPaused,
 } from "../services/capabilities/connection-intake.js";
+import { readConnectionLive } from "../services/capabilities/connection-live.js";
 import { isAgentCaller } from "../services/library/agent-door.js";
 import {
   SOURCE_FEED_MAX_LIMIT,
@@ -137,6 +163,18 @@ import {
 import { isPersonSession } from "../services/capabilities/market-source-visibility.js";
 import { findUserDefaultWorkspaceId } from "../utils/user-default-workspace.js";
 import { assertKeyMayWrite } from "../utils/assert-key-may-write.js";
+import {
+  listSetupOffers,
+  SetupOffersInputSchema,
+} from "../services/capabilities/setup-offers.js";
+import {
+  applySetupOffers,
+  ApplySetupOffersInputSchema,
+} from "../services/capabilities/apply-setup-offers.js";
+import {
+  DeclineSetupOffersInputSchema,
+  declineSetupOffers,
+} from "../services/capabilities/declined-setup-offers.js";
 import { ASK_INVALID_PREFIX } from "@synap-core/types/ask";
 import {
   resolveServiceName,
@@ -189,21 +227,9 @@ async function mirrorObservedConnections(
   let pendingInstall: MaterializeResult["pendingInstall"] = [];
   try {
     const refs = [...new Set(connections.map((c) => `nango://${c.provider}`))];
-    const existing = await db
-      .select({ ref: tools.credentialRef, capabilities: tools.capabilities })
-      .from(tools)
-      .where(
-        and(inArray(tools.credentialRef, refs), isNull(tools.workspaceId))
-      );
     // A tool without verbs is a template apply that has not landed (yet, or
     // pending approval): materialize again — the governed apply is idempotent.
-    const installed = new Set(
-      existing
-        .filter(
-          (t) => Array.isArray(t.capabilities) && t.capabilities.length > 0
-        )
-        .map((t) => t.ref)
-    );
+    const installed = await installedProviderRefs(refs);
     if (installed.size < refs.length) {
       pendingInstall = (await materializeConnectorTools(ctx, broker))
         .pendingInstall;
@@ -261,12 +287,14 @@ async function resolveConnectAnswerFor(
     sessionId: string;
     expectedLabel: string;
     askFingerprint: string;
+    askVersion?: number;
     providerId?: string;
   }
 ): Promise<{
   sessionId: string;
   expectedLabel: string;
   askFingerprint: string;
+  askVersion?: number;
   providerId: string;
 }> {
   if (ctx.agentUserId) {
@@ -281,6 +309,7 @@ async function resolveConnectAnswerFor(
     userId: ctx.userId,
     expectedLabel: input.expectedLabel,
     askFingerprint: input.askFingerprint,
+    askVersion: input.askVersion,
   });
   if ("status" in owed) {
     throw new TRPCError(
@@ -318,6 +347,7 @@ async function resolveConnectAnswerFor(
     sessionId: owed.session.id,
     expectedLabel: owed.expectedLabel,
     askFingerprint: owed.askFingerprint,
+    ...(input.askVersion !== undefined ? { askVersion: input.askVersion } : {}),
     providerId: match.uniqueKey,
   };
 }
@@ -526,22 +556,30 @@ async function listProviders(ctx: Context & { userId: string }) {
     resolved.broker,
     listed.connections
   );
+  // The team's choice of tools (`connectors/team-tools.ts`): a member sees the
+  // offered tools and the accounts they already hold; an owner or admin, all.
+  const teamTools = await readTeamTools();
+  const admin = teamTools.restricted && (await isPodAdmin(ctx.userId));
   return {
     providers: annotateProviderPendingInstall(
-      declared.integrations.map((i) => ({
-        id: i.uniqueKey,
-        provider: i.provider,
-        displayName: i.displayName,
-        // The ONE name a surface shows: the service, never the broker
-        // (Sources wave 9783abbc, defect 6).
-        sourceName: sourceDisplayName({
-          provider: i.uniqueKey,
-          capabilityName: i.displayName,
-          fallback: i.provider,
-        }),
-        ...deriveProviderConnection(providerConn, i.uniqueKey),
-        syncKinds: syncKindsByProvider.get(i.uniqueKey),
-      })),
+      visibleProviders(
+        declared.integrations.map((i) => ({
+          id: i.uniqueKey,
+          provider: i.provider,
+          displayName: i.displayName,
+          // The ONE name a surface shows: the service, never the broker
+          // (Sources wave 9783abbc, defect 6).
+          sourceName: sourceDisplayName({
+            provider: i.uniqueKey,
+            capabilityName: i.displayName,
+            fallback: i.provider,
+          }),
+          ...deriveProviderConnection(providerConn, i.uniqueKey),
+          syncKinds: syncKindsByProvider.get(i.uniqueKey),
+        })),
+        teamTools,
+        admin
+      ),
       pendingInstall
     ),
     connectorLimit: -1,
@@ -571,6 +609,61 @@ export const connectorsRouter = router({
   providers: protectedProcedure
     .input(cpUrlInput)
     .query(({ ctx }) => listProviders(ctx)),
+
+  /**
+   * "Outils proposés à l'équipe": the tools the pod's owner or admin lets the
+   * team connect their own accounts to (`connectors/team-tools.ts`).
+   * `restricted: false` = never chosen, every tool is offered. Any signed-in
+   * member reads it (they see only what is offered to them anyway);
+   * `canManage` says whether this caller may change it.
+   */
+  teamTools: protectedProcedure.query(async ({ ctx }) => ({
+    ...(await readTeamTools()),
+    canManage: await isPodAdmin(requireUserId(ctx.userId)),
+  })),
+
+  /**
+   * Where an APP asked to send the person back after they connect a tool
+   * (`connect?return=<https>&app=<id>`, built by the pod's providers door for
+   * an app). The address is followed only when it is one the app registered
+   * (`connectors/app-return.ts`: https, its origin equal to the origin of a
+   * registered redirect URI); `href: null` = stay in pod admin.
+   */
+  appReturn: protectedProcedure
+    .input(
+      z.object({
+        app: z.string().min(1).max(200),
+        return: z.string().min(1).max(APP_RETURN_MAX_CHARS),
+      })
+    )
+    .query(async ({ input }) => ({
+      href: await appReturnFor(input.app, input.return),
+    })),
+
+  /**
+   * Choose the offered tools: `offered` = the provider keys (`providers[].id`),
+   * `null` = offer every tool again. A pod admin signed in in person (never an
+   * agent, a key or a Hub call, as the dictation engines).
+   */
+  setTeamTools: podAdminProcedure
+    .input(
+      z.object({
+        offered: z
+          .array(z.string().min(1).max(TEAM_TOOL_KEY_MAX))
+          .max(TEAM_TOOLS_MAX)
+          .nullable(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      assertSignedInPerson(
+        ctx,
+        "Only a pod admin signed in to pod admin can choose the tools offered to the team."
+      );
+      return {
+        ...(await updateTeamTools(requireUserId(ctx.userId), input.offered)),
+        canManage: true,
+      };
+    }),
 
   /**
    * List the user's live connections. A failed read THROWS — an empty array
@@ -607,6 +700,10 @@ export const connectorsRouter = router({
           )
       );
     }
+    // Which account each connection is, by name: read for those with none (an
+    // existing connection needs no reconnect) or a day-old one. Not awaited:
+    // it calls a provider, and the list the broker answered must not wait.
+    void refreshStaleAccountLabels(ctx.userId!);
     return annotatePendingInstall(listed.connections, pendingInstall);
   }),
 
@@ -661,6 +758,12 @@ export const connectorsRouter = router({
           cpUrl: z.string().url().optional(),
           /** Restrict session to a single provider (skips Nango picker). */
           providerId: z.string().min(1).optional(),
+          /**
+           * RECONNECT: the caller's connection (broker id) this session
+           * replaces. It is revoked once the new one appears; every other
+           * account stays. Omitted = the session ADDS an account.
+           */
+          replaces: z.string().min(1).optional(),
           /** Workspace context for metadata (optional, defaults to user's primary workspace). */
           workspaceId: z.string().optional(),
           /** Answer this owed `provide` (connection) ask with the new connection. */
@@ -670,6 +773,8 @@ export const connectorsRouter = router({
               expectedLabel: z.string().min(1).max(500),
               /** `askFingerprint(ask)` of the ask the person is answering. */
               askFingerprint: z.string().min(1).max(64),
+              /** The `askVersion` of that ask (absent on the slot = 1). */
+              askVersion: z.number().int().positive().optional(),
             })
             .optional(),
         })
@@ -707,6 +812,49 @@ export const connectorsRouter = router({
         }
       }
 
+      // A reconnect is pinned to the replaced account's own provider.
+      let replacing: SyncConnectorConnection[] | null = null;
+      if (input?.replaces) {
+        const listed = await broker.listConnectionsResult(ctx.userId);
+        if (!listed.ok) {
+          throw new TRPCError({
+            code: "INTERNAL_SERVER_ERROR",
+            message: `Could not verify the connection (${listed.reason}): ${listed.error}`,
+          });
+        }
+        const own = listed.connections.find(
+          (c) => c.connectionId === input.replaces
+        );
+        if (!own) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Connection not found",
+          });
+        }
+        if (effectiveProvider !== "*" && effectiveProvider !== own.provider) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "That connection is for another service.",
+          });
+        }
+        effectiveProvider = own.provider;
+        replacing = listed.connections;
+      }
+
+      // The team's choice of tools (`connectors/team-tools.ts`): a member
+      // starts a NEW connection only to an offered tool. A reconnect of an
+      // account they hold, and an owner or admin, are never refused.
+      if (!replacing) {
+        const notOffered = await teamToolRefusal(ctx.userId, effectiveProvider);
+        if (notOffered) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: notOffered.error,
+            cause: { reasonCode: notOffered.code },
+          });
+        }
+      }
+
       let session: Awaited<ReturnType<ConnectionBroker["createSession"]>>;
       try {
         session = await broker.createSession(
@@ -734,6 +882,21 @@ export const connectorsRouter = router({
             "Could not start a connection session. A pod admin needs to check that the integration is fully configured.",
         });
       }
+      if (replacing) {
+        // The replaced account needs its registry row to carry the request.
+        await reconcileLiveConnections(ctx.userId, replacing);
+        await requestConnectionReplacement(
+          ctx.userId,
+          input!.replaces!,
+          replacing
+        );
+      } else {
+        // Adding an account: an abandoned reconnect must not claim it.
+        await cancelConnectionReplacements(
+          ctx.userId,
+          effectiveProvider === "*" ? undefined : effectiveProvider
+        );
+      }
       if (answerFor) {
         await recordProvideConnectIntent({
           sessionId: answerFor.sessionId,
@@ -741,6 +904,7 @@ export const connectorsRouter = router({
           label: answerFor.expectedLabel,
           provider: answerFor.providerId,
           askFingerprint: answerFor.askFingerprint,
+          askVersion: answerFor.askVersion,
         });
       }
       return {
@@ -787,7 +951,10 @@ export const connectorsRouter = router({
           message: outcome.error,
         });
       }
-      return { success: true };
+      return {
+        success: true,
+        ...(outcome.alreadyGone ? { alreadyGone: true as const } : {}),
+      };
     }),
 
   /**
@@ -1555,8 +1722,8 @@ export const connectorsRouter = router({
    */
   intakeOffers: protectedProcedure
     .input(IntakeOffersInputSchema)
-    .query(({ ctx, input }) =>
-      listIntakeOffers({
+    .query(async ({ ctx, input }) => {
+      const result = await listIntakeOffers({
         userId: ctx.userId,
         caller: ctx,
         intake: input.intake,
@@ -1564,7 +1731,140 @@ export const connectorsRouter = router({
         ...(isPersonSession(ctx)
           ? { readCodeHost: () => readCodeHostState(ctx.userId) }
           : {}),
-      })
+      });
+      // The team's choice of tools: an offer a member may not start is not
+      // drawn (what they already hold stays). `listProviders` already
+      // narrowed the broker's own; this narrows the installed and catalog
+      // offers that name the same provider.
+      const teamTools = await readTeamTools();
+      if (!teamTools.restricted || (await isPodAdmin(ctx.userId))) {
+        return result;
+      }
+      return {
+        ...result,
+        offers: result.offers.filter(
+          (o) =>
+            o.state === "connected" ||
+            !o.providerId ||
+            teamTools.offered.includes(o.providerId)
+        ),
+      };
+    }),
+
+  /**
+   * "Set up for you" after a tool is connected: the automations and playbooks
+   * that USE it (by `{ toolId }` or `{ provider }`). `inPod` = the caller's own
+   * that are not on (draft, paused, off) plus `alreadyOn`; `catalog` = packages
+   * not on the pod whose definition requires the tool's capability. Each level
+   * is `{ ok: false, reason }` when its read failed, never an empty list;
+   * `catalog.unmatchable` counts catalog rows that carry no definition.
+   * NOT_FOUND for a tool the caller cannot see.
+   */
+  setupOffers: protectedProcedure
+    .input(SetupOffersInputSchema)
+    .query(async ({ ctx, input }) => {
+      const result = await listSetupOffers(ctx, input);
+      if (result === "not_found")
+        throw new TRPCError({ code: "NOT_FOUND", message: "Tool not found" });
+      return result;
+    }),
+
+  /**
+   * Switch on the setup offers the person kept (`setupOffers` names them), each
+   * through its own existing door: `automations.activate`, `playbooks.update`
+   * (status active), `marketplace.install`. Every offer is re-matched against
+   * the offers the read returns now. Per offer: `applied`, `proposed` (a door
+   * filed a proposal: that is success, `proposalId` names it) or `failed`
+   * (`reason`). One failing never stops the others. NOT_FOUND for a tool the
+   * caller cannot see. What an applied offer does once on is judged per verb
+   * at run time (see `apply-setup-offers.ts`); `readOnly` echoes the read's claim.
+   */
+  applySetupOffers: protectedProcedure
+    .input(ApplySetupOffersInputSchema)
+    .mutation(async ({ ctx, input }) => {
+      const [
+        { automationsRouter },
+        { playbooksRouter },
+        { marketplaceRouter },
+      ] = await Promise.all([
+        import("./automations.js"),
+        import("./playbooks.js"),
+        import("./marketplace.js"),
+      ]);
+      const result = await applySetupOffers(ctx, input, {
+        activateAutomation: async (id, mode) => {
+          const caller = automationsRouter.createCaller(ctx);
+          if (mode) {
+            // The stamp first, so no run happens unasked. Not "updated" (an
+            // agent's edit proposes): that outcome is the answer, nothing is
+            // switched on.
+            const stamped = (await caller.update({
+              id,
+              metadata: {
+                governance: { forceProposeWrites: mode === "ask_first" },
+              },
+            })) as { status: string; proposalId?: string };
+            if (stamped.status !== "updated") return stamped;
+          }
+          return (await caller.activate({ id })) as {
+            status: string;
+            proposalId?: string;
+          };
+        },
+        activatePlaybook: async (id, mode) => {
+          let metadata: Record<string, unknown> | undefined;
+          if (mode) {
+            const [row] = await db
+              .select({ metadata: playbooksTable.metadata })
+              .from(playbooksTable)
+              .where(eq(playbooksTable.id, id))
+              .limit(1);
+            const governance =
+              (row?.metadata as { governance?: Record<string, unknown> } | null)
+                ?.governance ?? {};
+            metadata = {
+              governance: {
+                ...governance,
+                forceProposeWrites: mode === "ask_first",
+              },
+            };
+          }
+          const out = (await playbooksRouter.createCaller(ctx).update({
+            id,
+            status: "active",
+            ...(metadata ? { metadata } : {}),
+          })) as { status?: string; proposalId?: string };
+          return {
+            status: out.status ?? "applied",
+            proposalId: out.proposalId,
+          };
+        },
+        installPackage: ({ kind, slug, workspaceId }) =>
+          marketplaceRouter.createCaller(ctx).install({
+            kind: kind as never,
+            slug,
+            ...(workspaceId ? { workspaceId } : {}),
+          }) as Promise<{
+            status: string;
+            proposalId?: string;
+          }>,
+      });
+      if (result === "not_found")
+        throw new TRPCError({ code: "NOT_FOUND", message: "Tool not found" });
+      return result;
+    }),
+
+  /**
+   * "Not now" on the setup offers (decision 6fa8eb11): remembers these offers
+   * as declined for the caller, so `setupOffers` leaves them out from now on,
+   * including after a second account of the same tool. Nothing is switched off
+   * or removed: the automation or playbook keeps its own page, a package stays
+   * in the market. The caller's own preferences row only.
+   */
+  declineSetupOffers: protectedProcedure
+    .input(DeclineSetupOffersInputSchema)
+    .mutation(({ ctx, input }) =>
+      declineSetupOffers({ userId: ctx.userId }, input.offers)
     ),
 
   /**
@@ -1725,6 +2025,35 @@ export const connectorsRouter = router({
     }),
 
   /**
+   * Pause or resume ONE of the caller's connected sources: a paused source's
+   * scheduled sync reads nothing and writes nothing, for every kind it brings;
+   * resuming continues where it stopped. The person's rules and the "lands
+   * without asking" permission are untouched. A PERSON's act: an agent or an
+   * API key is refused (FORBIDDEN). Another user's or a deleted row is
+   * NOT_FOUND.
+   */
+  setPaused: protectedProcedure
+    .input(z.object({ connectionId: z.string().min(1), paused: z.boolean() }))
+    .mutation(async ({ ctx, input }) => {
+      if (!isPersonSession(ctx)) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "Only the person can pause or resume a source: an agent or a key cannot.",
+        });
+      }
+      const outcome = await setConnectionPaused({
+        userId: ctx.userId,
+        connectionId: input.connectionId,
+        paused: input.paused,
+      });
+      if (!outcome.ok) {
+        throw new TRPCError({ code: "NOT_FOUND", message: outcome.error });
+      }
+      return { paused: outcome.paused };
+    }),
+
+  /**
    * "Try before saving": one page (at most 50) of the kind read the way its
    * first import reads it, through the given rules (else the stored ones):
    * what would come in and what each rule would skip. Writes nothing. A
@@ -1755,6 +2084,59 @@ export const connectorsRouter = router({
       }
       const { ok: _ok, ...trial } = outcome;
       return trial;
+    }),
+
+  /**
+   * The list of a LIVE source (`mode: "live"`), read on demand and kept
+   * nowhere: one page of the kind, or with `parentId` the items of one of its
+   * records. A PERSON's read only (an agent, an API key or an app is FORBIDDEN:
+   * the service forbids giving its content to an AI). `status: "failed"` is a
+   * read that failed (with its remedy, never an empty list); a paused source
+   * is PRECONDITION_FAILED; a kind kept in the pod is BAD_REQUEST.
+   */
+  liveRecords: protectedProcedure
+    .input(
+      z.object({
+        connectionId: z.string().min(1),
+        kind: z.string().min(1),
+        parentId: z.string().min(1).max(200).optional(),
+        cursor: z.string().min(1).max(500).optional(),
+      })
+    )
+    .query(async ({ ctx, input }) => {
+      if (!isPersonSession(ctx)) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "Only the person can read a live source: an agent or a key cannot.",
+        });
+      }
+      const outcome = await readConnectionLive({
+        userId: ctx.userId,
+        connectionId: input.connectionId,
+        kind: input.kind,
+        ...(input.parentId !== undefined ? { parentId: input.parentId } : {}),
+        ...(input.cursor !== undefined ? { cursor: input.cursor } : {}),
+      });
+      if (outcome.ok) {
+        return {
+          status: "ok" as const,
+          items: outcome.items,
+          nextCursor: outcome.nextCursor,
+        };
+      }
+      if (outcome.reason === "failed") {
+        return { status: "failed" as const, failure: outcome.failure };
+      }
+      throw new TRPCError({
+        code:
+          outcome.reason === "not_found"
+            ? "NOT_FOUND"
+            : outcome.reason === "paused"
+              ? "PRECONDITION_FAILED"
+              : "BAD_REQUEST",
+        message: outcome.error,
+      });
     }),
 
   /**

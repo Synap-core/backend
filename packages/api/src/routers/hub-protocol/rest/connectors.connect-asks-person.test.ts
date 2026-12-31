@@ -66,6 +66,13 @@ vi.mock("@synap/database", async (importOriginal) => {
     },
   };
 });
+// Its own SQL is proven in reconcile-live-connections.pglite.test.ts.
+vi.mock("../../../services/capabilities/connection-replacement.js", () => ({
+  cancelConnectionReplacements: vi.fn(async () => undefined),
+  requestConnectionReplacement: vi.fn(async () => true),
+  readPendingReplacements: vi.fn(async () => []),
+  REPLACEMENT_WINDOW_MINUTES: 30,
+}));
 vi.mock("../../../access/guest-containment.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   isGuestPrincipal: vi.fn(async () => false),
@@ -80,6 +87,18 @@ vi.mock("../../../services/api-keys.js", () => ({
 vi.mock("../../../services/external-user-mapping.js", () => ({
   isSubTokenFeatureEnabled: () => false,
   resolveExternalUserMapping: vi.fn(),
+}));
+// The team's choice of tools reads the pod's settings (proven in
+// connectors/team-tools.pglite.test.ts): a pod that never chose.
+vi.mock("../../../connectors/team-tools.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  teamToolRefusal: async () => null,
+  readTeamTools: async () => ({
+    restricted: false,
+    offered: [],
+    changedBy: null,
+    changedAt: null,
+  }),
 }));
 vi.mock("../../../connectors/index.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),

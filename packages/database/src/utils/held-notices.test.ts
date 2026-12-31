@@ -1,8 +1,8 @@
 /**
  * Notices held until commit (request-write-context, concern NOTICES HELD UNTIL
- * COMMIT): a repository's event-bus append and a role attach's announcement
- * run on their OWN connection, so inside a caller's transaction they would
- * announce a row that may still roll back. Inside `holdNoticesUntilCommit`
+ * COMMIT): a repository's event-bus append and the delivery of what a role
+ * attach owed run on their OWN connection, so inside a caller's transaction
+ * they would act on a row that may still roll back. Inside `holdNoticesUntilCommit`
  * they wait for `release`; a throw drops them.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -11,8 +11,8 @@ import {
   sendOrHoldNotice,
 } from "./request-write-context.js";
 import {
-  notifyFacetAttached,
-  registerFacetAttachedEmitter,
+  insertOwingAttach,
+  registerFacetFactDoor,
 } from "./facet-attached-hook.js";
 import { BaseRepository } from "../repositories/base-repository.js";
 import type { EventRepository } from "../repositories/event-repository.js";
@@ -45,7 +45,13 @@ function probe() {
 
 const facet = { id: "f1", entityId: "e1" } as EntityFacet;
 
-afterEach(() => registerFacetAttachedEmitter(null));
+const attached = async () => ({ facet, profileSlug: "client", userId: "u1" });
+/** A database whose transaction commits when its callback resolves. */
+const handle = {
+  transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn({}),
+};
+
+afterEach(() => registerFacetFactDoor(null));
 
 describe("notices held until commit", () => {
   it("outside a held scope a notice goes out at once", async () => {
@@ -68,34 +74,59 @@ describe("notices held until commit", () => {
 
   it("a transaction that throws announces nothing", async () => {
     const { repo, append } = probe();
-    const emit = vi.fn();
-    registerFacetAttachedEmitter(emit);
+    const dispatch = vi.fn(async () => undefined);
+    registerFacetFactDoor({ owe: async () => "owed", dispatch });
     await expect(
       holdNoticesUntilCommit(async () => {
         await repo.announce("e1");
-        await notifyFacetAttached({
-          facet,
-          profileSlug: "client",
-          userId: "u1",
-        });
+        await insertOwingAttach(handle, attached);
         throw new Error("rolled back");
       })
     ).rejects.toThrow("rolled back");
     expect(append).not.toHaveBeenCalled();
-    expect(emit).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
   });
 
-  it("a role attach's announcement waits for release; its failure is logged, never thrown", async () => {
-    const emit = vi.fn(async () => {
-      throw new Error("fan-out down");
-    });
-    registerFacetAttachedEmitter(emit);
+  it("what a role attach owed is delivered at release, not before", async () => {
+    const dispatch = vi.fn(async () => undefined);
+    registerFacetFactDoor({ owe: async () => "owed", dispatch });
     const { release } = await holdNoticesUntilCommit(async () => {
-      await notifyFacetAttached({ facet, profileSlug: "client", userId: "u1" });
+      await insertOwingAttach(handle, attached);
+      expect(dispatch).not.toHaveBeenCalled();
     });
-    expect(emit).not.toHaveBeenCalled();
-    await expect(release()).resolves.toBeUndefined();
-    expect(emit).toHaveBeenCalledTimes(1);
+    await release();
+    expect(dispatch).toHaveBeenCalledExactlyOnceWith("owed");
+  });
+
+  it("outside a held scope it is delivered once the insert committed", async () => {
+    const steps: string[] = [];
+    registerFacetFactDoor({
+      owe: async () => steps.push("owe"),
+      dispatch: async () => steps.push("dispatch"),
+    });
+    await insertOwingAttach(
+      {
+        transaction: async (fn: (tx: unknown) => Promise<unknown>) => {
+          const done = await fn({});
+          steps.push("commit");
+          return done;
+        },
+      },
+      attached
+    );
+    expect(steps).toEqual(["owe", "commit", "dispatch"]);
+  });
+
+  it("a failed owe fails the attach", async () => {
+    registerFacetFactDoor({
+      owe: async () => {
+        throw new Error("no outbox");
+      },
+      dispatch: async () => undefined,
+    });
+    await expect(insertOwingAttach(handle, attached)).rejects.toThrow(
+      "no outbox"
+    );
   });
 
   it("release delivers in order, every one even after a failure, then throws the first", async () => {

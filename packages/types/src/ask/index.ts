@@ -9,7 +9,8 @@
  * AskUserQuestion, HumanLayer, Adaptive Cards, n8n, Step Functions — nobody
  * needed a sixth):
  *
- *   confirm  — yes / no (+ an optional note)
+ *   confirm  — yes / no (+ an optional note), or the person's own words
+ *              unless CLOSED (`confirmTakesOwnAnswer`)
  *   choose   — one of ≤ 8 offered options (≤ 1 recommended), or the person's
  *              own words unless the ask is CLOSED (`chooseTakesOwnAnswer`)
  *   form     — a small FLAT form. AI-authored credential fields (by type, key
@@ -717,8 +718,9 @@ export function askHandBack<R extends AskLookedAtRef>(
  * proposal it is. Only a proposal is pointed at: this field creates nothing,
  * and approving stays on the proposal's own page.
  *
- * Strict, so a misnamed key is refused, never dropped. The pod does not check
- * that the reader can open the proposal: its page applies its own access.
+ * Strict, so a misnamed key is refused, never dropped. The pod keeps
+ * `proposalId` only for a pending proposal the same author filed on the same
+ * session (`vetAskNextTimeProposals`); otherwise it drops that id and says so.
  */
 export const AskNextTimeSchema = z
   .object({
@@ -945,6 +947,13 @@ const AskModesSchema = z.discriminatedUnion("mode", [
     prompt: z.string().max(ASK_LIMITS.promptMaxChars).optional(),
     yes: AskConfirmAnswerSchema.optional(),
     no: AskConfirmAnswerSchema.optional(),
+    /**
+     * The person's own answer instead of a yes or a no ("Something else…").
+     * OPEN unless `false` (founder 2026-12-30), as a choose's. `false` closes
+     * it, for a yes / no that DRIVES something (a plan approval, a decision's
+     * accept / reject): there a reply in words would be neither.
+     */
+    allowOther: z.boolean().optional(),
     ...lookedAtField,
     ...handBackFields,
     ...stakesField,
@@ -1400,6 +1409,17 @@ export function chooseTakesOwnAnswer(
 }
 
 /**
+ * Does this confirm take the person's own words instead of a yes or a no?
+ * Yes unless it is CLOSED (`allowOther: false`). Asks whose yes / no drives an
+ * effect or a gate are filed closed.
+ */
+export function confirmTakesOwnAnswer(
+  ask: Extract<Ask, { mode: "confirm" }>
+): boolean {
+  return ask.allowOther !== false;
+}
+
+/**
  * Does this answer fit this ask? The ONE rule, pure — the pod's answer door and
  * every client call it, so a client never offers what the pod would refuse.
  *
@@ -1412,7 +1432,8 @@ export function chooseTakesOwnAnswer(
  *   ask is refused through the answer door, never attested.
  * - no ask ⇒ only free text (today's behaviour).
  * - `act` ⇒ refused (`wrong_door`): it resolves through the attest door.
- * - `confirm` ⇒ a confirm value.
+ * - `confirm` ⇒ a confirm value, or the person's own words unless the ask is
+ *   closed (`confirmTakesOwnAnswer`).
  * - `choose` ⇒ one of the OFFERED options (matched by value, else label), or
  *   the person's own words unless the ask is closed (`chooseTakesOwnAnswer`).
  * - `form` ⇒ keys the spec declares, every required field present, enum
@@ -1452,9 +1473,16 @@ export function validateAnswerAgainstAsk(
         'This ask is something to DO — say "I did this" (attest), not an answer.'
       );
     case "confirm":
-      return value.type === "confirm"
-        ? { ok: true, value }
-        : refuse("type_mismatch", "This ask takes a yes or a no.");
+      if (value.type === "confirm") return { ok: true, value };
+      if (value.type === "text") {
+        return confirmTakesOwnAnswer(ask)
+          ? { ok: true, value }
+          : refuse(
+              "other_not_allowed",
+              "Answer yes or no — this ask does not take another answer."
+            );
+      }
+      return refuse("type_mismatch", "This ask takes a yes or a no.");
     case "choose": {
       if (value.type === "text") {
         return chooseTakesOwnAnswer(ask)
@@ -2005,9 +2033,20 @@ export {
   ROOM_POST_SLOT_LABEL_MAX,
   readRoomPostMeta,
   type RoomPostRecord,
+  type RoomPostDecision,
   type RoomPostKind,
   type RoomPostMeta,
+  type AskSettledBy,
 } from "./room-post.js";
+
+/** A decision's card in the room, as text and as data — see `./decision-room.ts`. */
+export {
+  decisionRoomOptions,
+  decisionChoiceLabel,
+  decisionCardText,
+  decisionDecidedLine,
+  decisionTapRoomLine,
+} from "./decision-room.js";
 
 /** A decision entity's ask record → the shared outcome rule — see `./decision-record.ts`. */
 export {
@@ -2036,3 +2075,4 @@ export {
   type StoredAskSlot,
 } from "./embed.js";
 export { askEmbedCopy } from "./embed-copy.js";
+export { askAboutOf, type AskAbout, type SlotAnchor } from "./slot-anchor.js";

@@ -6,6 +6,7 @@
  * Skills are stored in the backend, executed in the Intelligence Service.
  */
 
+import { withoutWebhookToken } from "../services/tools/webhook-token.js";
 import { proofCheckedByApproval } from "../utils/presence-input.js";
 import {
   bornOnUnlessUnproved,
@@ -28,11 +29,13 @@ import {
   getActingAgentUserId,
   ownerAndActor,
   readPodInternalDefault,
+  setSkillVersionContext,
   userVisibleWhere,
   type OwnerAndActor,
   type SQL,
 } from "@synap/database";
 import { skills, tools } from "@synap/database/schema";
+import { liveSourceVerbColumn } from "../services/event-sync/live-verbs.js";
 import type { ProviderVerbSpec, SkillInputMap } from "@synap/database/schema";
 import type { CapabilityEnableOffer } from "../services/capabilities/propose-capability-enable.js";
 import {
@@ -78,11 +81,19 @@ import {
   type EditBase,
 } from "../services/proposals/edit-base.js";
 import { parseBoxDeclaration } from "../services/box-runs/box-spec.js";
+import { noteBuiltInRemoved } from "../services/capabilities/built-in-tools-seeded.js";
 import { declaredReadOnly } from "../services/capabilities/capability-drift.js";
 import { checkPodFilesAtAsk } from "../services/capabilities/file-parameters.js";
 import { describeParameterRepair } from "../services/capabilities/validate-verb-parameters.js";
 import { isQueuedBoxRunResult } from "../services/box-runs/box-runs.js";
 import { auditLog } from "../utils/audit-log.js";
+import {
+  readSkillOpening,
+  type SkillOpening,
+} from "../services/capabilities/skill-opened-record.js";
+import { undoSkillOpening } from "../services/capabilities/open-skill-everywhere.js";
+import { assertHumanSession } from "../services/sharing/share-service.js";
+import { shareActorFromCtx } from "./shares.js";
 import { setSkillApproved } from "../services/capabilities/set-skill-approved.js";
 import {
   leaveGuidesOff,
@@ -2218,6 +2229,8 @@ export const skillsRouter = router({
       // The write and its fact commit together (durable events W-d2), on
       // both paths.
       const { updated: _updated, owed } = await db.transaction(async (tx) => {
+        // Who wrote these words: the row keeps its owner whoever edits it.
+        await setSkillVersionContext(tx, { authorId: userId });
         let rows: Awaited<ReturnType<typeof writeSkillRow>>;
         if (filedBase) {
           const [current] = await tx
@@ -2391,6 +2404,9 @@ export const skillsRouter = router({
       //    (durable events W-d2).
       const owed = await db.transaction(async (tx) => {
         await tx.delete(skills).where(eq(skills.id, input.id));
+        // A removed built-in tool stays away: the next seed reads this.
+        if (existingSkill.kind === "builtin" && !existingSkill.workspaceId)
+          await noteBuiltInRemoved(tx, existingSkill.name);
         return oweEvent(tx, {
           subjectType: "skill",
           action: "delete",
@@ -2600,10 +2616,28 @@ export const skillsRouter = router({
       const startedAt = Date.now();
       let outcome: Awaited<ReturnType<typeof runResolvedSkill>>;
       try {
-        outcome = await runResolvedSkill(skill, input.input, {
-          userId,
-          workspaceId: skill.workspaceId ?? null,
-        });
+        // Whether a live source is read through this verb: the run is then
+        // refused (`runResolvedSkill`, `live-verbs.ts`). This door loads the
+        // whole row, so it reads the lock's column beside it.
+        const [lock] = await ctx.db
+          .select({ live: liveSourceVerbColumn })
+          .from(skills)
+          .where(eq(skills.id, skill.id));
+        // No lock row (the skill vanished): the run is refused, never opened.
+        if (!lock) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Skill not found",
+          });
+        }
+        outcome = await runResolvedSkill(
+          { ...skill, liveSource: lock.live },
+          input.input,
+          {
+            userId,
+            workspaceId: skill.workspaceId ?? null,
+          }
+        );
       } catch (err) {
         throw new TRPCError({
           code: "INTERNAL_SERVER_ERROR",
@@ -2718,6 +2752,34 @@ export const skillsRouter = router({
         agentUserId: ctx.agentUserId,
       })
     ),
+
+  /**
+   * Who opened this skill to every space, when and from where; null when
+   * nobody did, or the caller may not know (`readSkillOpening`).
+   */
+  opening: protectedProcedure
+    .input(z.object({ id: z.string().uuid() }))
+    .query(({ ctx, input }): Promise<SkillOpening | null> =>
+      readSkillOpening({
+        skillId: input.id,
+        userId: requireUserId(ctx.userId),
+      })
+    ),
+
+  /** Undo that opening: a person's act, as opening it is. */
+  undoOpening: protectedProcedure
+    .input(z.object({ id: z.string().uuid() }))
+    .mutation(async ({ ctx, input }) => {
+      assertHumanSession(
+        shareActorFromCtx({ ...ctx, userId: requireUserId(ctx.userId) }),
+        "Undoing a skill's opening to every space"
+      );
+      await undoSkillOpening({
+        skillId: input.id,
+        userId: requireUserId(ctx.userId),
+      });
+      return { undone: true as const };
+    }),
 
   /**
    * Install a skill from a URL (SKILL.md or SKILL.toml format)
@@ -2907,7 +2969,7 @@ export const skillsRouter = router({
       const requiredTools = toolIds.length
         ? await db.select().from(tools).where(inArray(tools.id, toolIds))
         : [];
-      return { skill, tools: requiredTools };
+      return { skill, tools: requiredTools.map(withoutWebhookToken) };
     }),
 
   /**

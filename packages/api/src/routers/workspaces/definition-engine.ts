@@ -14,6 +14,7 @@
 import { unfilteredAiFanoutError } from "@synap-core/types/automations";
 import { z } from "zod";
 import { validateTriggerFilters } from "@synap-core/types/automations/filter-operators";
+import { readTriggerRecordClause } from "@synap-core/types/automations";
 import { profilePresentationSchema } from "./profile-presentation-schema.js";
 import { protectedProcedure, credentialProcedure } from "../../trpc.js";
 import {
@@ -21,7 +22,6 @@ import {
   eq,
   and,
   workspaces,
-  workspaceMembers,
   entities,
   getDb,
   eventRepository,
@@ -34,16 +34,27 @@ import {
   workspaceIntentDefinitionSchema,
   podRoleOf,
   PROPERTY_ROLES,
+  getActingAgentUserId,
+  getWorkspaceMembership,
+  isNull,
 } from "@synap/database";
 import { TRPCError } from "@trpc/server";
+import { oweEvents, type OwedFact } from "@synap/events";
+import { auditLog } from "../../utils/audit-log.js";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
+import { assertSignedInPerson } from "../../utils/signed-in-person.js";
 import { resolvePreflightComposeTarget } from "../../services/preflight-compose-target.js";
 import { resolveDependencyProfiles } from "../../services/dependency-profiles.js";
 import { assertPackageTierAccess } from "../../utils/tier-check.js";
+import {
+  getWorkspaceRole,
+  requireAdminRole,
+} from "../../utils/workspace-role.js";
 import { resolveWorkspaceExtends } from "../../services/workspace-composition.js";
 import type { LayerTwoBody } from "../../services/template-apply/index.js";
 import { applyDefinitionSeeds } from "../../services/definition-seeds.js";
 import { workspacePrimarySurfaceSchema } from "../../schemas/workspace-primary-surface.js";
+import { workspaceKindPagesSchema } from "../../schemas/workspace-kind-pages.js";
 import {
   playbookDefinitionSchema,
   refusePodLocalPlaybookRefs,
@@ -83,6 +94,11 @@ const flowAutomationTriggerConfigSchema = z
     const result = validateTriggerFilters(config.filters);
     if (!result.ok) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: result.error });
+    }
+    // Shape and event only: the kind it names may come with this definition.
+    const record = readTriggerRecordClause(config);
+    if (!record.ok) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: record.error });
     }
   });
 
@@ -257,6 +273,7 @@ export const definitionEngineProcedures = {
                           .optional(),
                         // entity_id properties: which profile this field links to
                         targetProfileSlug: z.string().optional(),
+                        targetProfileSlugs: z.array(z.string()).optional(),
                         // entity_id properties: the relation_def slug a value creates
                         relation: z.string().optional(),
                         // What the field means for the kind (founder decision D1).
@@ -413,6 +430,7 @@ export const definitionEngineProcedures = {
               .object({
                 pinnedApps: z.array(z.string()).optional(),
                 primarySurface: workspacePrimarySurfaceSchema.nullish(),
+                kindPages: workspaceKindPagesSchema.optional(),
                 /** Legacy compatibility input. New definitions author
                  *  `primarySurface`; null remains an explicit home fallback. */
                 defaultApp: z.string().nullable().optional(),
@@ -930,6 +948,7 @@ export const definitionEngineProcedures = {
                       enumValues: z.array(z.string()).optional(),
                       constraints: z.record(z.string(), z.unknown()).optional(),
                       targetProfileSlug: z.string().optional(),
+                      targetProfileSlugs: z.array(z.string()).optional(),
                       // entity_id properties: the relation_def slug a value creates
                       relation: z.string().optional(),
                       // What the field means for the kind (founder decision D1).
@@ -1213,6 +1232,7 @@ export const definitionEngineProcedures = {
                           .record(z.string(), z.unknown())
                           .optional(),
                         targetProfileSlug: z.string().optional(),
+                        targetProfileSlugs: z.array(z.string()).optional(),
                         // entity_id properties: the relation_def slug a value creates
                         relation: z.string().optional(),
                         // What the field means for the kind (founder decision D1).
@@ -1311,6 +1331,7 @@ export const definitionEngineProcedures = {
             layoutConfig: z
               .object({
                 primarySurface: workspacePrimarySurfaceSchema.nullish(),
+                kindPages: workspaceKindPagesSchema.optional(),
               })
               .catchall(z.unknown())
               .optional(),
@@ -1361,16 +1382,8 @@ export const definitionEngineProcedures = {
           });
         }
 
-        // Verify membership
-        const membership = await db.query.workspaceMembers.findFirst({
-          where: and(
-            eq(workspaceMembers.workspaceId, input.workspaceId),
-            eq(workspaceMembers.userId, ctx.userId)
-          ),
-        });
-        if (!membership) {
-          throw new TRPCError({ code: "FORBIDDEN", message: "Access denied" });
-        }
+        // It adds kinds, relation types and records to the space.
+        requireAdminRole(await getWorkspaceRole(ctx.userId, input.workspaceId));
 
         const database = await getDb();
         // Shared singleton — a fresh EventRepository has no registered hooks, so
@@ -1660,38 +1673,64 @@ export const definitionEngineProcedures = {
       };
     }),
 
-  // Delete all entities (and their relations via CASCADE) for a workspace.
-  // Workspace itself, its metadata, profiles, views, and property_defs are preserved.
+  // Clear a space of its records: into the trash, each like any other deletion
+  // (it can be restored, and its fact is owed with it). Workspace, metadata,
+  // profiles, views and property_defs are preserved. The owner of the space
+  // only, signed in themselves.
   resetEntities: protectedProcedure
     .input(z.object({ workspaceId: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
       const dbConn = await getDb();
+      const refusal =
+        "Only the owner of this space can clear its records, signed in themselves. Nothing was deleted.";
 
-      // Verify caller is a member of this workspace
-      const membership = await dbConn
-        .select({ id: workspaceMembers.id })
-        .from(workspaceMembers)
-        .where(
-          and(
-            eq(workspaceMembers.workspaceId, input.workspaceId),
-            eq(workspaceMembers.userId, ctx.userId)
-          )
-        )
-        .limit(1);
-
-      if (!membership.length) {
-        throw new TRPCError({
-          code: "FORBIDDEN",
-          message: "Not a member of this workspace",
-        });
+      assertSignedInPerson(ctx, refusal);
+      const seat = getActingAgentUserId()
+        ? null
+        : await getWorkspaceMembership(dbConn, input.workspaceId, ctx.userId);
+      if (seat?.role !== "owner") {
+        throw new TRPCError({ code: "FORBIDDEN", message: refusal });
       }
 
-      // Hard-delete all entities for the workspace.
-      // relations rows cascade automatically (ON DELETE CASCADE on both FK columns).
-      const deleted = await dbConn
-        .delete(entities)
-        .where(eq(entities.workspaceId, input.workspaceId))
-        .returning({ id: entities.id });
+      const deleted = await dbConn.transaction(async (tx) => {
+        const now = new Date();
+        const rows = await tx
+          .update(entities)
+          .set({ deletedAt: now, updatedAt: now })
+          .where(
+            and(
+              eq(entities.workspaceId, input.workspaceId),
+              isNull(entities.deletedAt)
+            )
+          )
+          .returning({ id: entities.id, type: entities.type });
+        // Delivered by the outbox's own dispatcher: a whole space is too many
+        // to deliver within the request.
+        for (let i = 0; i < rows.length; i += 200) {
+          await oweEvents(tx, [
+            ...rows.slice(i, i + 200).map((row): OwedFact => ({
+              subjectType: "entity",
+              action: "delete",
+              subjectId: row.id,
+              userId: ctx.userId,
+              workspaceId: input.workspaceId,
+              data: { profileSlug: row.type },
+              delivery: "full",
+            })),
+          ]);
+        }
+        return rows;
+      });
+
+      await auditLog({
+        subjectType: "workspaces",
+        action: "update",
+        phase: "completed",
+        subjectId: input.workspaceId,
+        userId: ctx.userId,
+        workspaceId: input.workspaceId,
+        data: { id: input.workspaceId, clearedRecords: deleted.length },
+      });
 
       return { deletedCount: deleted.length };
     }),

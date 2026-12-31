@@ -28,6 +28,7 @@
  */
 import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 
 const h = vi.hoisted(() => ({
   client: null as null | {
@@ -44,6 +45,8 @@ const h = vi.hoisted(() => ({
   toolWorkspace: null as string | null,
   /** The upstream's current records. */
   items: [] as unknown[],
+  /** Every row written on `events`: repository echoes and log rows. */
+  rows: [] as Array<Record<string, unknown>>,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -60,9 +63,12 @@ vi.mock("@synap/database", async (importOriginal) => {
     getDb: async () => db,
     // The connection's rule verdict (its own suites): a steady run is "auto".
     resolveConnectionSyncDecision: (...a: unknown[]) => h.decision(...a),
-    // Not about events: the entity-event bus is left out.
+    // The entity-event bus: each append recorded, none stored.
     eventRepository: {
-      append: async () => ({ id: randomUUID() }),
+      append: async (e: Record<string, unknown>) => {
+        h.rows.push(e);
+        return e;
+      },
       emitCompleted: async () => undefined,
     },
   };
@@ -124,9 +130,9 @@ vi.mock("../../connectors/index.js", () => ({
 vi.mock("../capabilities/execute-capability.js", () => ({
   executeCapability: h.executeCapability,
 }));
-vi.mock("../../utils/domain-mutation.js", async (importOriginal) => ({
+vi.mock("../../utils/audit-log.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  recordDomainMutation: vi.fn(async () => null),
+  auditLog: vi.fn(async () => null),
 }));
 
 // The filing door: the proposal row, written as the SSOT insert writes it,
@@ -178,17 +184,27 @@ vi.mock(
   })
 );
 vi.mock("../../utils/audit-log.js", () => ({
-  auditLog: vi.fn(async () => ({ id: randomUUID() })),
+  auditLog: vi.fn(async (o: Record<string, unknown>) => {
+    if (o.phase === "completed") {
+      h.rows.push({ ...o, type: `${o.subjectType}.${o.action}.completed` });
+    }
+    return { id: randomUUID() };
+  }),
 }));
 vi.mock("../../utils/split-brain-service.js", () => ({
   isPodReadOnly: vi.fn().mockResolvedValue(false),
 }));
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  ...(await import("../../__tests__/owed-facts.js")).stubOwedFacts(),
-  emitSideEffects: async () => {},
-  getBoss: () => ({ send: async () => null }),
-}));
+// The REAL event outbox (0502): a fact stays owed (its delivery stubbed).
+vi.mock("@synap/events", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const { captureOwedFacts } = await import("../../__tests__/owed-facts.js");
+  return {
+    ...actual,
+    ...captureOwedFacts(actual, () => undefined),
+    dispatchOwed: async () => 0,
+    getBoss: () => ({ send: async () => null }),
+  };
+});
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
@@ -226,6 +242,16 @@ const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
 
 beforeAll(async () => {
   await h.client!.exec(pgliteAllTablesDdl());
+  await h.client!.exec(`DROP TABLE IF EXISTS "event_outbox"`);
+  await h.client!.exec(
+    readFileSync(
+      new URL(
+        "../../../../database/migrations/0502_event_outbox.sql",
+        import.meta.url
+      ),
+      "utf8"
+    )
+  );
   // The baseline's unique index the link door's ON CONFLICT names.
   for (const t of Object.values(schema) as unknown[]) {
     if (
@@ -271,12 +297,19 @@ beforeAll(async () => {
 }, 120_000);
 
 beforeEach(async () => {
-  for (const t of ["entity_external_links", "entities", "proposals"]) {
+  h.rows = [];
+  for (const t of [
+    "entity_external_links",
+    "entities",
+    "proposals",
+    "event_outbox",
+  ]) {
     await h.client!.exec(`delete from "${t}"`);
   }
   h.sync = { enabled: true, kinds: { [KEY]: { mapping: MAPPING } } };
   h.state = {};
   h.toolWorkspace = WS;
+  recordKindLookup.homeSpaces = async () => [];
   h.connections = [{ id: CONN, userId: OWNER }];
   h.findApproved.mockResolvedValue(null);
   h.proposalStatus.mockResolvedValue("approved");
@@ -392,6 +425,26 @@ describe("a declared record's later source change lands, on the real writers", (
     expect(link!.nango_connection_id).toBe(CONN);
     // The creating run stamped what the source wrote, by value.
     expect(link!.sync_hash).toMatch(/"v":1/);
+    // ONE `events` row for the created record, under its outbox id, carrying
+    // what the run's log row carried.
+    const owed = await q<{ id: string }>(
+      `select id from event_outbox where type = 'entity.create.completed' and subject_key = $1`,
+      [`entity:${made.id}`]
+    );
+    const rows = h.rows.filter(
+      (r) => r.type === "entity.create.completed" && r.subjectId === made.id
+    );
+    expect(owed).toHaveLength(1);
+    expect(rows.map((r) => r.id)).toEqual([owed[0]!.id]);
+    expect(rows[0]).toMatchObject({
+      workspaceId: WS,
+      source: "sync",
+      data: {
+        profileSlug: "track",
+        source: PROVIDER,
+        sync: { connectionId: CONN, kind: KEY, externalId: "track:t1" },
+      },
+    });
 
     await new Promise((r) => setTimeout(r, 15));
     h.items = [track({ name: "Song A (remaster)", plays: 12 })];
@@ -401,6 +454,35 @@ describe("a declared record's later source change lands, on the real writers", (
       title: "Song A (remaster)",
       properties: { artist: "Ana", plays: 12 },
     });
+  });
+
+  it("a record the owner may no longer write is left as it is by the refresh", async () => {
+    h.items = [track()];
+    await steadyRun();
+    const made = await record();
+    // It moved to a space of someone else, where the owner only reads.
+    await q(
+      `update entities set user_id = $2, workspace_id = $3 where id = $1`,
+      [made.id, randomUUID(), randomUUID()]
+    );
+    const before = recordKindLookup.canWrite;
+    recordKindLookup.canWrite = async (_user, space) => space === WS;
+    try {
+      await new Promise((r) => setTimeout(r, 15));
+      h.items = [track({ name: "Renamed upstream", plays: 99 })];
+      await steadyRun();
+      expect(await record()).toMatchObject({
+        id: made.id,
+        title: "Song A",
+        properties: { plays: 10 },
+      });
+      // Allowed again, the same change lands.
+      recordKindLookup.canWrite = async () => true;
+      await steadyRun();
+      expect(await record()).toMatchObject({ title: "Renamed upstream" });
+    } finally {
+      recordKindLookup.canWrite = before;
+    }
   });
 
   it("b) a first run is proposed and approved through the real executor; the source changes; the next run updates", async () => {
@@ -479,6 +561,194 @@ describe("a declared record's later source change lands, on the real writers", (
       title: "My title",
       properties: { plays: 12 },
     });
+  });
+});
+
+// ── A record a person removed from the pod ─────────────────────────────────────
+
+describe("a record removed from the pod does not come back with the next sync", () => {
+  const remove = (where = "true") =>
+    q(
+      `update entities set deleted_at = now() where type = 'track' and ${where}`
+    );
+  const live = () =>
+    q<{ title: string }>(
+      `select title from entities where type = 'track' and deleted_at is null order by title`
+    );
+  const asked = async () =>
+    (
+      await q<{ data: { operations: Array<{ title?: string }> } }>(
+        `select data from proposals where status = 'pending'`
+      )
+    ).flatMap((p) => p.data.operations.flatMap((o) => o.title ?? []));
+  /** A steady run whose rule applies updates but asks before a create. */
+  async function reviewedRun(only?: "create") {
+    h.state[KEY] = { phase: "synced", cursor: "2026-09-10T00:00:00.000Z" };
+    h.findApproved.mockResolvedValue({ id: "approved-import" });
+    h.decision.mockImplementation(async (d: { action: string }) => ({
+      verdict: only && d.action !== only ? "auto" : "propose",
+      source: "rule",
+      ruleId: "r1",
+    }));
+    await runConnectionSync({ provider: PROVIDER });
+  }
+  const leftOut = (n: number) => ({
+    created: 0,
+    skipped: n,
+    skippedBy: { removed_from_pod: n },
+  });
+  const two = () => [track(), track({ id: "t2", name: "Song B" })];
+
+  it("the rule applies by itself: nothing is made again, the others still follow", async () => {
+    h.items = two();
+    await steadyRun();
+    await remove(`title = 'Song A'`);
+    await new Promise((r) => setTimeout(r, 15));
+    h.items = [
+      track({ name: "Song A (remaster)" }),
+      track({ id: "t2", name: "Song B (remaster)" }),
+    ];
+    await steadyRun();
+    expect(await live()).toEqual([{ title: "Song B (remaster)" }]);
+    expect(h.state[KEY]).toMatchObject({ counts: leftOut(1) });
+    expect(
+      await q(`select id from entities where type = 'track'`)
+    ).toHaveLength(2);
+    expect(await asked()).toEqual([]);
+  });
+
+  it.each([
+    ["every write needs review", undefined],
+    ["only its creates need review", "create" as const],
+  ])("%s: it is not proposed as new; a really new one is", async (_n, only) => {
+    h.items = [track()];
+    await steadyRun();
+    await remove();
+    await reviewedRun(only);
+    expect(await asked()).toEqual([]);
+    // A deliberate re-import that brings nothing back says so.
+    expect(h.state[KEY]).toMatchObject({ counts: leftOut(1) });
+
+    h.items = two();
+    await reviewedRun(only);
+    expect(await asked()).toEqual(["Song B"]);
+    expect(await live()).toEqual([]);
+  });
+
+  it("an import that was UNDONE may be asked again", async () => {
+    h.items = [track()];
+    await firstRunApproved();
+    await q(`update proposals set status = 'reverted'`);
+    await q(
+      `update entities set source_proposal_id = (select id from proposals limit 1) where type = 'track'`
+    );
+    await remove();
+    await reviewedRun();
+    expect(await asked()).toEqual(["Song A"]);
+  });
+});
+
+// ── A pod-level kind's record is filed for the space that homes the kind ───────
+
+describe("a pod-level kind: records stay pod-wide and are filed for the kind's home space", () => {
+  const WS2 = randomUUID();
+  const homeOf = async () => {
+    const rows = await q<{
+      workspace_id: string | null;
+      home_workspace_id: string | null;
+    }>(
+      `select workspace_id, home_workspace_id from entities where type = 'track' and deleted_at is null`
+    );
+    expect(rows).toHaveLength(1);
+    return rows[0]!;
+  };
+
+  beforeAll(async () => {
+    await q(
+      `insert into workspaces (id, name, owner_id) values ($1, 'Radio', $2)`,
+      [WS2, OWNER]
+    );
+    await q(
+      `insert into workspace_members (workspace_id, user_id, role) values ($1, $2, 'owner')`,
+      [WS2, OWNER]
+    );
+  });
+
+  beforeEach(() => {
+    // No tool space and no chosen space: the kind is looked up pod-wide.
+    h.toolWorkspace = null;
+    recordKindLookup.homeSpaces = async () => [WS];
+  });
+
+  it("one declaring space: a steady run files the new record for it, workspace_id stays null", async () => {
+    h.items = [track()];
+    await steadyRun();
+    expect(await homeOf()).toEqual({
+      workspace_id: null,
+      home_workspace_id: WS,
+    });
+  });
+
+  it("one declaring space: the approved first import files it for the space too", async () => {
+    h.items = [track()];
+    await firstRunApproved();
+    expect(await homeOf()).toEqual({
+      workspace_id: null,
+      home_workspace_id: WS,
+    });
+  });
+
+  it("two declaring spaces: no home, on both paths, and nothing fails", async () => {
+    recordKindLookup.homeSpaces = async () => [WS, WS2];
+    h.items = [track()];
+    await steadyRun();
+    expect(await homeOf()).toEqual({
+      workspace_id: null,
+      home_workspace_id: null,
+    });
+    await h.client!.exec(`delete from "entity_external_links"`);
+    await h.client!.exec(`delete from "entities"`);
+    h.state = {};
+    await firstRunApproved();
+    expect(await homeOf()).toEqual({
+      workspace_id: null,
+      home_workspace_id: null,
+    });
+  });
+
+  it("a record that already exists keeps the home it has (or none)", async () => {
+    // Made with no home, then the kind gains one: the next run leaves it.
+    recordKindLookup.homeSpaces = async () => [];
+    h.items = [track()];
+    await steadyRun();
+    expect((await homeOf()).home_workspace_id).toBeNull();
+    recordKindLookup.homeSpaces = async () => [WS];
+    await new Promise((r) => setTimeout(r, 15));
+    h.items = [track({ name: "Song A (remaster)" })];
+    await steadyRun();
+    expect(await homeOf()).toEqual({
+      workspace_id: null,
+      home_workspace_id: null,
+    });
+    // And a person's filing elsewhere is never overwritten.
+    await q(`update entities set home_workspace_id = $1 where type = 'track'`, [
+      WS2,
+    ]);
+    await new Promise((r) => setTimeout(r, 15));
+    h.items = [track({ name: "Song A (v3)" })];
+    await steadyRun();
+    expect((await homeOf()).home_workspace_id).toBe(WS2);
+  });
+
+  it("the rule people gave under no space still applies: the run asks it with a null space and lands without asking", async () => {
+    h.decision.mockClear();
+    h.items = [track()];
+    await steadyRun();
+    expect(h.decision).toHaveBeenCalledWith(
+      expect.objectContaining({ workspaceId: null })
+    );
+    expect(await q(`select id from proposals`)).toHaveLength(0);
+    expect((await homeOf()).home_workspace_id).toBe(WS);
   });
 });
 

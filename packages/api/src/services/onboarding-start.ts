@@ -207,7 +207,7 @@ export async function readCloudAnswers(
 
   const cpUrl = (link.url ?? controlPlaneBaseUrl() ?? "")
     .trim()
-    .replace(/\/+$/, "");
+    .replace(/(?<!\/)\/+$/, "");
   if (!cpUrl) return { status: "not-linked" };
 
   let auth: Awaited<ReturnType<typeof podCpAuthHeaders>>;

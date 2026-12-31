@@ -11,8 +11,8 @@
  *   - `appId` / `composedFrom` written into the space (only where absent);
  *   - the seed bodies of a space built just now (positional on the create
  *     core's entity ids);
- *   - the log event / side-effects (`recordDomainMutation`) and pod-admin
- *     step of a new space;
+ *   - the pod-admin step of a new space (its `workspace.create` fact is owed
+ *     by the apply itself, for every door);
  *   - one error mapping (the typed refusals keep their codes; a build failure
  *     names its step).
  *
@@ -63,7 +63,6 @@ import {
 } from "../../services/capabilities/install-layers.js";
 import { emitChatEvent } from "../../utils/chat-realtime-broadcast.js";
 import { auditLog } from "../../utils/audit-log.js";
-import { recordDomainMutation } from "../../utils/domain-mutation.js";
 import { materializePodAdminsIntoWorkspace } from "../../utils/workspace-role.js";
 import { logger, isPodReadableWorkspace } from "./helpers.js";
 import { layerTwoFailedSentence } from "../../services/template-health.js";
@@ -80,6 +79,7 @@ export interface TrpcTemplateApplyInput {
   targetWorkspaceId?: string;
   identity: ApplyTemplateInput["identity"];
   catalogVersion?: ApplyTemplateInput["catalogVersion"];
+  fromCatalog?: ApplyTemplateInput["fromCatalog"];
   sentDefinition?: ApplyTemplateInput["sentDefinition"];
   itemChoicesMade?: ApplyTemplateInput["itemChoicesMade"];
   /** The space's owner, checked by the caller (`package-updates/owner-update.ts`). */
@@ -290,6 +290,7 @@ export async function applyTemplateForTrpc(
       targetWorkspaceId: input.targetWorkspaceId,
       identity,
       catalogVersion: input.catalogVersion,
+      fromCatalog: input.fromCatalog,
       sentDefinition: input.sentDefinition,
       itemChoicesMade: input.itemChoicesMade,
       withinSpace: input.withinSpace,
@@ -319,21 +320,6 @@ export async function applyTemplateForTrpc(
   }
 
   if (result.outcome === "created") {
-    // The log event + its side-effects through the ONE mutation door, on the
-    // `workspace` vocabulary the side-effects (and the Hub apply) use.
-    await recordDomainMutation({
-      subjectType: "workspace",
-      action: "create",
-      subjectId: result.workspaceId,
-      userId,
-      agentUserId: input.agentUserId,
-      workspaceId: result.workspaceId,
-      data: {
-        id: result.workspaceId,
-        packageSlug: identity.packageSlug,
-        createdBy: identity.createdBy ?? "user",
-      },
-    });
     // Pod owner/admins join a pod-visible space (same gate as
     // `workspaces.create`); the stored row is the visibility source.
     try {

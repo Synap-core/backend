@@ -100,6 +100,15 @@ describe("open writes the address in place (replaceState), one slot", () => {
     expect(narrow.replaced).toEqual([]);
   });
 
+  it("a document opens beside when asked, and only then", () => {
+    const w = fakeWindow();
+    const actions = createBesideActions(w.win, () => true);
+    expect(actions.open("document", ID)).toBe(false);
+    expect(w.replaced).toEqual([]);
+    expect(actions.open("document", ID, true)).toBe(true);
+    expect(w.replaced).toEqual([`/home?tab=a&beside=document%3A${ID}`]);
+  });
+
   it("the switch is read at the moment of the open: turned back on, the next open goes beside", () => {
     const w = fakeWindow();
     let on = false;

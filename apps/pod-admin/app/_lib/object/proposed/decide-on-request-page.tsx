@@ -22,9 +22,7 @@ export function DecideOnRequestPage({ proposalId }: { proposalId: string }) {
   }).href;
   return (
     <div data-decide-there="" className="flex flex-col gap-2">
-      <p className="text-[12.5px] text-foreground/80">
-        {t("decideThere.text")}
-      </p>
+      <p className="type-meta text-foreground/80">{t("decideThere.text")}</p>
       <div>
         <Button
           as="a"

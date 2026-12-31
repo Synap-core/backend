@@ -1,17 +1,14 @@
 /**
- * A document's versions as its time panel shows them (versions plan b24e4f1a,
- * Track 2 slice 4): releases first, the drafts behind "Show all revisions",
- * an agent's run of drafts folded into one row. Pure: `use-document-versions`
- * reads, this folds, `versions-section.tsx` draws.
+ * A document's versions as one line, oldest first (versions plan b24e4f1a),
+ * and where they stand, for the page's chip. Pure: `use-document-versions`
+ * reads, this folds, `version-circles.tsx` and `version-chip.tsx` draw.
  *
  * Two reads of the ONE version list (`documents.versions.list`):
  *   - its releases (`kind: "release"`), so no release is ever dropped by a
  *     page of drafts;
  *   - every row, newest first, paged (`nextCursor`), for the drafts.
- * A release MARKS a saved row; it adds none. So "newer revisions than the
- * release" is: the newest saved row is not the release the document points
- * at. Edits the working copy holds since its last save are no row yet: the
- * panel says when that save was, never more than it knows.
+ * A release MARKS a saved row; it adds none. Edits the working copy holds
+ * since its last save are no row yet.
  */
 
 import type { TimeActor } from "./time-panel-model";
@@ -72,18 +69,28 @@ export interface DraftEntry {
   message: string | null;
 }
 
-/** Consecutive drafts of ONE agent, folded: "12 agent edits by Claude". */
-export interface AgentRunEntry {
-  kind: "run";
-  key: string;
-  actor: TimeActor;
-  /** Newest first, as the list reads. */
-  drafts: DraftEntry[];
-  /** The newest draft's time. */
-  at: string;
-}
+/** One mark of the one-line history, oldest first. */
+export type LineMark =
+  | {
+      kind: "release";
+      id: string;
+      release: ReleaseEntry;
+      /** What its save changed, in the pod's one line; null when unsaid. */
+      message: string | null;
+    }
+  | DraftEntry
+  /** Older rows not read yet belong here. */
+  | { kind: "gap"; id: "gap" };
 
-export type RevisionEntry = DraftEntry | AgentRunEntry;
+/** What the line draws: a mark, or the drafts of a long stretch behind one. */
+export type LineItem =
+  | LineMark
+  | {
+      kind: "more";
+      id: string;
+      /** How many drafts it holds. */
+      n: number;
+    };
 
 export interface VersionsModel {
   status: "loading" | "failed" | "ok";
@@ -92,18 +99,123 @@ export interface VersionsModel {
   retry: (() => void) | null;
   /** The newest saved row: what "Make release" on the working copy marks. */
   lastSaved: { id: string; at: string } | null;
-  /** The release the document points at. */
-  current: { id: string; number: number; label: string | null } | null;
-  /** Saved rows newer than the current release exist. */
-  newerThanCurrent: boolean;
   /** Newest number first. */
   releases: ReleaseEntry[];
-  /** Drafts newest first, an agent's consecutive drafts folded. */
-  revisions: RevisionEntry[];
-  /** Older rows wait behind "Load older revisions". */
-  moreRevisions: boolean;
+  /** Every version oldest first, each release at its save's place. */
+  line: LineMark[];
   /** The number the next release gets (the pod assigns it; this says it ahead). */
   nextReleaseNumber: number;
+}
+
+/** Where a document's versions stand, for the chip on its page. */
+export type VersionChipState =
+  /** Not read yet, or the read failed (the panel says which). */
+  | { kind: "unread" }
+  /** Nothing saved. */
+  | { kind: "none" }
+  /** Saved, never released, and this reader may make the first release. */
+  | { kind: "unreleased" }
+  /** Saved, never released, and this reader may not. */
+  | { kind: "draft" }
+  /** Its release, and the agents' drafts saved after the last one. */
+  | { kind: "release"; release: ReleaseEntry; drafts: DraftEntry[] };
+
+/** The release the document points at, else its newest one. */
+function latestRelease(model: VersionsModel): ReleaseEntry | null {
+  return model.releases.find((r) => r.current) ?? model.releases[0] ?? null;
+}
+
+/** The version a page reads, placed among the document's versions. */
+export interface ReadingOn {
+  /** The version's own id, whatever ref the address used. */
+  id: string;
+  /** That version when it is a release. */
+  release: ReleaseEntry | null;
+  /** The document's release, when it is newer than the version read. */
+  newer: ReleaseEntry | null;
+}
+
+/**
+ * Where the version named by the page's address (`version-address.ts`: an
+ * id, a release number, a release label or `released`) stands. Null for the
+ * working copy, before the versions are read, and for a version the rows
+ * read so far do not hold: nothing is claimed about it.
+ */
+export function readingOn(
+  model: VersionsModel,
+  at: string | null
+): ReadingOn | null {
+  if (at === null || model.status !== "ok") return null;
+  const latest = latestRelease(model);
+  const release =
+    model.releases.find((r) => r.id === at) ??
+    (at === "released" ? latest : null) ??
+    model.releases.find((r) => String(r.number) === at) ??
+    model.releases.find((r) => r.label === at) ??
+    null;
+  if (release)
+    return {
+      id: release.id,
+      release,
+      newer: latest && latest.number > release.number ? latest : null,
+    };
+  const place = model.line.findIndex((m) => m.id === at);
+  if (place < 0) return null;
+  const released = latest
+    ? model.line.findIndex((m) => m.id === latest.id)
+    : -1;
+  return { id: at, release: null, newer: released > place ? latest : null };
+}
+
+export function chipState(
+  model: VersionsModel,
+  canRelease: boolean
+): VersionChipState {
+  if (model.status !== "ok") return { kind: "unread" };
+  if (model.line.length === 0) return { kind: "none" };
+  const release = latestRelease(model);
+  if (!release) return { kind: canRelease ? "unreleased" : "draft" };
+  const last = model.line.map((m) => m.kind).lastIndexOf("release");
+  const drafts = model.line
+    .slice(last + 1)
+    .filter(
+      (m): m is DraftEntry => m.kind === "draft" && m.actor.kind === "agent"
+    );
+  return { kind: "release", release, drafts };
+}
+
+/** Drafts a stretch between two releases shows before the rest fold. */
+export const LINE_DRAFTS = 5;
+
+/**
+ * The line's items: in a stretch of drafts longer than `LINE_DRAFTS`, the
+ * older ones fold behind one mark that counts them, so the line stays one
+ * short line. `open` keeps that mark (it closes the stretch again) and shows
+ * them all. A stretch one longer is drawn whole: folding one saves nothing.
+ */
+export function foldLine(line: readonly LineMark[], open: boolean): LineItem[] {
+  const out: LineItem[] = [];
+  let stretch: DraftEntry[] = [];
+  let after = "start";
+  const flush = () => {
+    const hidden = stretch.length - LINE_DRAFTS;
+    if (hidden > 1) {
+      out.push({ kind: "more", id: `more:${after}`, n: hidden });
+      out.push(...(open ? stretch : stretch.slice(hidden)));
+    } else out.push(...stretch);
+    stretch = [];
+  };
+  for (const mark of line) {
+    if (mark.kind === "draft") {
+      stretch.push(mark);
+      continue;
+    }
+    flush();
+    out.push(mark);
+    after = mark.id;
+  }
+  flush();
+  return out;
 }
 
 const iso = (d: Date | string | null | undefined): string => {
@@ -138,60 +250,47 @@ function releaserOf(row: VersionListRow, viewerId: string | null): TimeActor {
   };
 }
 
+const messageOf = (row: VersionListRow): string | null =>
+  row.message?.trim() || null;
+
 function draftOf(row: VersionListRow, viewerId: string | null): DraftEntry {
   return {
     kind: "draft",
     id: row.id,
     at: iso(row.createdAt),
     actor: versionActor(row, viewerId),
-    message: row.message?.trim() ? row.message.trim() : null,
+    message: messageOf(row),
   };
 }
 
 /**
- * The drafts of `rows` (newest first), each agent's consecutive drafts folded
- * into one run. A release between two drafts ends a run (it is a moment the
- * person marked), and so does another author. One draft alone stays a draft.
+ * Every version oldest first: the rows read, each release drawn as one, and
+ * before them the releases older than those rows (the releases read reaches
+ * further back), with the gap that says unread rows sit between.
  */
-export function foldRevisions(
+function lineOf(
   rows: readonly VersionListRow[],
+  releaseRows: readonly VersionListRow[],
+  releases: readonly ReleaseEntry[],
+  more: boolean,
   viewerId: string | null
-): RevisionEntry[] {
-  const out: RevisionEntry[] = [];
-  let run: { authorId: string; rows: VersionListRow[] } | null = null;
-  const flush = () => {
-    if (!run) return;
-    const drafts = run.rows.map((r) => draftOf(r, viewerId));
-    if (drafts.length === 1) out.push(drafts[0]!);
-    else
-      out.push({
-        kind: "run",
-        key: `run:${drafts[0]!.id}`,
-        actor: drafts[0]!.actor,
-        drafts,
-        at: drafts[0]!.at,
-      });
-    run = null;
+): LineMark[] {
+  const byId = new Map(releases.map((r) => [r.id, r]));
+  const markOf = (row: VersionListRow): LineMark => {
+    const release = byId.get(row.id);
+    return release
+      ? { kind: "release", id: row.id, release, message: messageOf(row) }
+      : draftOf(row, viewerId);
   };
-  for (const row of rows) {
-    if (row.kind === "release") {
-      flush();
-      continue;
-    }
-    if (row.authorKind === "ai") {
-      if (run && run.authorId === row.authorId) {
-        run.rows.push(row);
-        continue;
-      }
-      flush();
-      run = { authorId: row.authorId, rows: [row] };
-      continue;
-    }
-    flush();
-    out.push(draftOf(row, viewerId));
-  }
-  flush();
-  return out;
+  const read = new Set(rows.map((r) => r.id));
+  const older = releaseRows
+    .filter((r) => !read.has(r.id))
+    .sort((a, b) => iso(a.createdAt).localeCompare(iso(b.createdAt)));
+  return [
+    ...older.map(markOf),
+    ...(more ? [{ kind: "gap", id: "gap" } as const] : []),
+    ...[...rows].reverse().map(markOf),
+  ];
 }
 
 function pagesOf(read: VersionsRead): VersionListPage[] | null {
@@ -222,11 +321,8 @@ export function versionsModel(
     stale: false,
     retry,
     lastSaved: null,
-    current: null,
-    newerThanCurrent: false,
     releases: [],
-    revisions: [],
-    moreRevisions: false,
+    line: [],
     nextReleaseNumber: 1,
   };
   // Both reads are needed to say anything true: releases alone cannot say
@@ -256,26 +352,16 @@ export function versionsModel(
       previousNumber: previous?.releaseNumber ?? null,
     };
   });
-  const currentRow = releases.find((r) => r.current) ?? null;
   const newest = rows[0] ?? null;
+  const more = Boolean(allPages[allPages.length - 1]?.nextCursor);
 
   return {
     status: "ok",
     stale: failedRead !== undefined,
     retry,
     lastSaved: newest ? { id: newest.id, at: iso(newest.createdAt) } : null,
-    current: currentRow
-      ? {
-          id: currentRow.id,
-          number: currentRow.number,
-          label: currentRow.label,
-        }
-      : null,
-    newerThanCurrent:
-      currentRow !== null && newest !== null && newest.id !== currentRow.id,
     releases,
-    revisions: foldRevisions(rows, viewerId),
-    moreRevisions: Boolean(allPages[allPages.length - 1]?.nextCursor),
+    line: lineOf(rows, releaseRows, releases, more, viewerId),
     nextReleaseNumber: (releaseRows[0]?.releaseNumber ?? 0) + 1,
   };
 }

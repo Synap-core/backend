@@ -397,7 +397,9 @@ describe("a run that throws (a cycle, a setup-window error)", () => {
     const row = await rule(a);
     expect(row.status).toBe("error");
     expect(row.error_message).toMatch(/10 failed runs and no successes/);
-    expect(row.error_message).toMatch(/cycle/);
+    // The whole space reads it: it points at the run, which says why.
+    expect(row.error_message).toMatch(/Open its last run to see why/);
+    expect(row.error_message).not.toMatch(/cycle/);
   });
 });
 
@@ -428,7 +430,7 @@ describe("a run the reaper fails (worker died or hung)", () => {
     const row = await rule(a);
     expect(row.failure_count).toBe(10);
     expect(row.status).toBe("error");
-    expect(row.error_message).toMatch(/Timed out/);
+    expect(row.error_message).toMatch(/Open its last run to see why/);
   });
 
   it("a rule that HAS worked is turned off after ten reaped runs in a row that had started (the worked-then-broke breaker)", async () => {

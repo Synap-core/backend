@@ -66,7 +66,7 @@ async function fetchVersion(
   version: string
 ): Promise<PackageDefinitionOutput | null | typeof CATALOG_SILENT> {
   if (officialCatalogEnvOff()) return null;
-  const base = officialCatalogUrl().replace(/\/+$/, "");
+  const base = officialCatalogUrl().replace(/(?<!\/)\/+$/, "");
   try {
     const res = await fetch(
       `${base}/api/packages/${encodeURIComponent(slug)}/${encodeURIComponent(version)}`,

@@ -12,6 +12,11 @@ import { createLogger } from "@synap-core/core";
 import { isUuid } from "@synap-core/types/property-render";
 import { router, protectedProcedure } from "../trpc.js";
 import { AccessContext, scopedDb } from "../access/index.js";
+import {
+  listedError,
+  listedRunColumns,
+  readRunContent,
+} from "../services/runs/run-content.js";
 import { automationGoalsAndHealth } from "../services/playbooks/workers.js";
 // The `capabilities` table has NO access-registry VisibilityRule, so its floor is
 // the canonical `userVisibleWhere` (same predicate `resolveCapabilityMode` and the
@@ -19,6 +24,10 @@ import { automationGoalsAndHealth } from "../services/playbooks/workers.js";
 // all, a workspace one only to its members/owner.
 import { userVisibleWhere } from "../utils/user-visible-where.js";
 import { assertWorkspaceWrite } from "../utils/workspace-write-access.js";
+import {
+  assertOwnerChangesAutomation,
+  assertRunInputAllowed,
+} from "../services/automations/owner-rule.js";
 import {
   checkPermissionOrPropose,
   proposedMessageFor,
@@ -48,7 +57,7 @@ import {
 //
 // ⚠️ SUB-PATH, deliberately — same reason as the `events/unified` import above,
 // plus one of its own: 33 test files `vi.mock("@synap/events")` for its
-// pg-boss-backed `emitSideEffects`, and a mock replaces the WHOLE module, so a
+// pg-boss-backed delivery, and a mock replaces the WHOLE module, so a
 // barrel import of a pure constant table makes four unrelated suites fail at
 // IMPORT time with "No `getEventCatalog` export is defined on the mock". The
 // sub-path is not mocked, and `event-types.ts` pulls in nothing impure (the
@@ -65,10 +74,13 @@ import {
   type RunnableCapabilityAction,
 } from "../services/capabilities/action-projection.js";
 import { validateTriggerFilters } from "@synap-core/types/automations/filter-operators";
+import { recordClauseRefusal } from "../utils/record-clause-where.js";
 import {
+  keepRecordClause,
   actionPhrase,
   eventPatternWhenText,
   readAutomationAudience,
+  readAutomationSaveSpace,
   readMaxAiDispatchesPerDay,
   readMaxRunsPerDay,
   readWebhookFilter,
@@ -99,7 +111,6 @@ import {
   drizzleSql,
   automations,
   automationRuns,
-  automationStepRuns,
   channels,
   playbooks,
   skills,
@@ -117,7 +128,11 @@ import {
   syncScheduleWaits,
   withCronTimezone,
   syncPlaybookRunStarters,
+  verifyPermission,
+  pinAutomationPlaybooks,
+  playbookRefsStartedBy,
 } from "@synap/database";
+import { requiredPermissionFor } from "@synap/governance-policy";
 import type {
   AutomationColumnsPatch,
   InsertedAutomation,
@@ -730,6 +745,33 @@ function assertValidTriggerFilters(filters: unknown): void {
 }
 
 /**
+ * CREATE/UPDATE-DOOR GATE for `triggerConfig.record` ("...and the record
+ * matches"): the matcher's own reader, then the clause compiled as the matcher
+ * compiles it. `toCome`: a package not installed yet may bring the kind the
+ * clause names, so only its shape is judged; the install's create judges it.
+ */
+async function assertValidRecordClause(
+  triggerType: string,
+  triggerConfig: Record<string, unknown>,
+  createdBy: string,
+  toCome?: ToCome
+): Promise<void> {
+  if (triggerConfig.record === undefined || triggerConfig.record === null)
+    return;
+  const refuse = (message: string) =>
+    new TRPCError({ code: "BAD_REQUEST", message });
+  if (triggerType !== "event") {
+    throw refuse(
+      `triggerConfig.record asks about the record an event is about: a ${triggerType} trigger has none.`
+    );
+  }
+  const refusal = await recordClauseRefusal(triggerConfig, createdBy, {
+    shapeOnly: !!toCome,
+  });
+  if (refusal) throw refuse(refusal);
+}
+
+/**
  * CREATE/UPDATE-DOOR GATE for `triggerConfig.maxRunsPerDay` — the SAME reader
  * the trigger matcher enforces it with (`readMaxRunsPerDay`), so the door can
  * never store a cap the runtime would ignore.
@@ -755,13 +797,58 @@ function assertValidDailyCap(triggerConfig: unknown): void {
  * goes through `gateAgentAutomationChange`; nothing here bypasses either.
  */
 const TRIGGER_CONFIG_DESCRIPTION =
-  "Trigger settings. audience: whose events a POD-WIDE automation answers to — 'me' (default; the person's own events and their agents') or 'everyone' (any member's, in a space the person can see).";
+  "Trigger settings. audience: whose events a POD-WIDE automation answers to — 'me' (default; the person's own events and their agents') or 'everyone' (any member's, in a space the person can see). saveWorkspaceId: the space a POD-WIDE automation saves to when its run is in no space; without it such a run changes no record. record: an event trigger's '...and the record matches', { profileSlug, filters: [{ field, operator, value }] } in the view filter grammar; an update that omits it keeps it, null removes it.";
 
 function assertValidAudience(triggerConfig: unknown): void {
   const result = readAutomationAudience(triggerConfig);
   if (!result.ok) {
     throw new TRPCError({ code: "BAD_REQUEST", message: result.error });
   }
+}
+
+/**
+ * CREATE/UPDATE-DOOR GATE for `triggerConfig.saveWorkspaceId`: only on an
+ * automation that covers all spaces, naming a space the caller may write in.
+ * The run asks again for the owner (`decideAutomationWrite`): this only keeps
+ * a choice that could never work from being stored.
+ */
+async function assertValidSaveSpace(
+  database: AutomationDatabase,
+  triggerConfig: unknown,
+  automationWorkspaceId: string | null | undefined,
+  userId: string
+): Promise<void> {
+  const read = readAutomationSaveSpace(triggerConfig);
+  if (!read.ok) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: read.error });
+  }
+  if (read.value === null) return;
+  if (automationWorkspaceId) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message:
+        "triggerConfig.saveWorkspaceId is only for an automation that covers all spaces: this one belongs to a space and saves there.",
+    });
+  }
+  const access = await verifyPermission({
+    db: database,
+    userId,
+    workspace: { id: read.value },
+    requiredPermission: requiredPermissionFor("create"),
+  });
+  if (!access.allowed) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message:
+        "You cannot save to that space: it does not exist, or you may not write in it.",
+    });
+  }
+  // A key limited to some spaces points an automation at no other.
+  await assertKeyMayWrite({
+    subjectType: "entity",
+    action: "create",
+    workspaceId: read.value,
+  });
 }
 
 /**
@@ -889,8 +976,20 @@ async function checkAutomationDefinition(
   if (input.triggerType === "event") {
     assertValidTriggerFilters(input.triggerConfig.filters);
   }
+  await assertValidRecordClause(
+    input.triggerType,
+    input.triggerConfig,
+    createdBy,
+    toCome
+  );
   assertValidDailyCap(input.triggerConfig);
   assertValidAudience(input.triggerConfig);
+  await assertValidSaveSpace(
+    database,
+    input.triggerConfig,
+    input.workspaceId,
+    createdBy
+  );
   assertValidCronTimezone(input.triggerType, input.triggerConfig);
   assertValidWebhookFilter(input.triggerType, input.triggerConfig);
 
@@ -957,7 +1056,16 @@ async function prepareAutomationForMaterialization(
       adopt: true,
     }
   );
-  if (placed.adopted) input.workspaceId = placed.workspaceId;
+  if (placed.adopted) {
+    input.workspaceId = placed.workspaceId;
+    // Now a space's automation: a save space no longer applies.
+    await assertValidSaveSpace(
+      database,
+      input.triggerConfig,
+      input.workspaceId,
+      createdBy
+    );
+  }
 
   // Normalize template-friendly skill names before either proposal storage or
   // final materialization, so every persisted flow dispatches by stable id.
@@ -2637,6 +2745,7 @@ export const automationsRouter = router({
         rows,
         ...(input.entityId ? { entityId: input.entityId } : {}),
         profileSlug: input.profileSlug ?? "",
+        workspaceId: input.workspaceId,
       });
 
       const ranked = rankRouteCandidates({
@@ -3043,9 +3152,6 @@ export const automationsRouter = router({
       } else if (input.workspaceId) {
         // Operator direct write — enforce workspace RBAC (deny if not permitted),
         // but never propose. Pod-wide (no workspaceId) is owner-implicit.
-        const { verifyPermission } = await import("@synap/database");
-        const { requiredPermissionFor } =
-          await import("@synap/governance-policy");
         const result = await verifyPermission({
           db: database,
           userId: ctx.userId!,
@@ -3064,15 +3170,26 @@ export const automationsRouter = router({
       // unless its activation would apply without a person (`statusAtCreate`).
       // A person writing their own automation approves its definition (0466);
       // an agent's create, even one its rules let through, records none.
+      const writer = await personWritingId(ctx, agentUserId);
       const inserted = await insertAutomationAfterGovernance(
         database,
         input,
         owner,
         undefined,
         false,
-        await personWritingId(ctx, agentUserId)
+        writer
       );
       const automationId = inserted?.id ?? null;
+      // The person writing it stands behind the playbooks it starts, as they
+      // are now (`automation-playbook-pin.ts`).
+      if (automationId && writer) {
+        await pinAutomationPlaybooks(
+          database,
+          automationId,
+          playbookRefsStartedBy(input.flowDefinition),
+          input.workspaceId ?? null
+        );
+      }
 
       // B2a: an agent's create is born draft and could never run until a
       // person switched it on, with no card telling them so. File the
@@ -3222,6 +3339,12 @@ export const automationsRouter = router({
         workspaceId: existing.workspaceId,
         ownerId: existing.createdBy,
       });
+      await assertOwnerChangesAutomation(
+        database,
+        ctx.userId,
+        existing.createdBy,
+        input
+      );
       await assertKeyMayWrite({
         subjectType: "automation",
         action: "update",
@@ -3284,8 +3407,21 @@ export const automationsRouter = router({
             (input.triggerConfig as Record<string, unknown>).filters
           );
         }
+        // A clause the caller did not send was judged when it was stored: it
+        // never blocks an edit on a screen that cannot show it.
+        await assertValidRecordClause(
+          effectiveTriggerType,
+          input.triggerConfig,
+          existing.createdBy
+        );
         assertValidDailyCap(input.triggerConfig);
         assertValidAudience(input.triggerConfig);
+        await assertValidSaveSpace(
+          database,
+          input.triggerConfig,
+          existing.workspaceId,
+          ctx.userId!
+        );
         assertValidCronTimezone(
           effectiveTriggerType,
           input.triggerConfig as Record<string, unknown>
@@ -3474,7 +3610,11 @@ export const automationsRouter = router({
         const { triggerConfig } = await bindDeclaredWebhookSource({
           workspaceId: existing.workspaceId,
           triggerType,
-          triggerConfig: input.triggerConfig,
+          triggerConfig: keepRecordClause(
+            triggerType,
+            input.triggerConfig,
+            existing.triggerConfig
+          ),
         });
         updates.triggerConfig = await withCronTimezone(database, {
           triggerType,
@@ -3526,9 +3666,10 @@ export const automationsRouter = router({
       // trigger-only edit by the owner carries an approval forward only when
       // it still holds for the stored flow: it never stamps a flow an agent
       // changed that no person saw (security review B). Anyone else changing
-      // what runs (an agent's applied edit, an automation run's own step,
-      // another member; the flow, the trigger, `state` or `metadata`, which
-      // steer a run without being hashed) clears it (review C).
+      // what runs (an agent's applied edit, an automation run's own step:
+      // the flow, the trigger, `state` or `metadata`, which steer a run
+      // without being hashed) clears it (review C). Another member never
+      // gets here with such a change (`assertOwnerChangesAutomation`).
       const writer = await personWritingId(ctx, await actingAgentUserId(ctx));
       const ownerWrites = writer !== null && writer === existing.createdBy;
       const nextDefinition = {
@@ -3600,10 +3741,21 @@ export const automationsRouter = router({
       } else {
         await persist(database);
       }
-      // A cron slot is a Wait (S5b): an edited schedule or a status change
-      // moves it.
-      if (input.status !== undefined || triggerChanged) {
+      // A cron slot is a Wait: an edited schedule moves it (a status move
+      // re-syncs it in its own door).
+      if (triggerChanged) {
         await syncScheduleWaits(database, input.id);
+      }
+      // The owner saving the flow stands behind the playbooks it starts, as
+      // they are now: re-approves one another member edited or moved
+      // (`automation-playbook-pin.ts`).
+      if (ownerWrites && updates.flowDefinition !== undefined) {
+        await pinAutomationPlaybooks(
+          database,
+          input.id,
+          playbookRefsStartedBy(updates.flowDefinition),
+          existing.workspaceId
+        );
       }
 
       return {
@@ -3748,8 +3900,6 @@ export const automationsRouter = router({
           message: automationStatusConflict(existing.status),
         });
       }
-      // Its slot's Wait ends with it (S5b).
-      await syncScheduleWaits(database, input.id);
 
       return {
         status: "archived" as const,
@@ -3784,6 +3934,12 @@ export const automationsRouter = router({
         workspaceId: existing.workspaceId,
         ownerId: existing.createdBy,
       });
+      await assertOwnerChangesAutomation(
+        database,
+        ctx.userId,
+        existing.createdBy,
+        { status: "active" }
+      );
       await assertKeyMayWrite({
         subjectType: "automation",
         action: "activate",
@@ -3820,8 +3976,6 @@ export const automationsRouter = router({
           message: `This automation is no longer ${existing.status}; read it again. Nothing was changed.`,
         });
       }
-      // A cron row waits for its next slot as a Wait (S5b).
-      await syncScheduleWaits(database, input.id);
 
       return { status: "activated", nextRunAt: nextRunAt?.toISOString() };
     }),
@@ -3876,8 +4030,6 @@ export const automationsRouter = router({
           message: automationStatusConflict(existing.status),
         });
       }
-      // A paused automation's slot Wait ends (S5b).
-      await syncScheduleWaits(database, input.id);
 
       return { status: "paused" };
     }),
@@ -3955,13 +4107,18 @@ export const automationsRouter = router({
       }
 
       const rows = await database
-        .select()
+        .select(listedRunColumns())
         .from(automationRuns)
         .where(eq(automationRuns.automationId, input.automationId))
         .orderBy(desc(automationRuns.startedAt))
         .limit(input.limit ?? 20);
 
-      return { runs: rows };
+      return {
+        runs: rows.map((r) => ({
+          ...r,
+          errorMessage: listedError(r.errorMessage),
+        })),
+      };
     }),
 
   // ── Runs: get with step runs ────────────────────────────────────────────────
@@ -3974,34 +4131,31 @@ export const automationsRouter = router({
       })
     )
     .query(async ({ input, ctx }) => {
-      const database = await getDb();
-
-      const run = await scopedDb(AccessContext.from(ctx)).findFirst<
-        typeof automationRuns.$inferSelect
-      >(automationRuns, {
-        where: and(
-          eq(automationRuns.id, input.runId),
-          input.workspaceId
-            ? or(
-                isNull(automationRuns.workspaceId),
-                eq(automationRuns.workspaceId, input.workspaceId)
-              )
-            : undefined
-        ),
-      });
-      if (!run) {
+      const access = AccessContext.from(ctx);
+      const seen = await scopedDb(access).findFirst<{ id: string }>(
+        automationRuns,
+        {
+          columns: { id: true },
+          where: and(
+            eq(automationRuns.id, input.runId),
+            input.workspaceId
+              ? or(
+                  isNull(automationRuns.workspaceId),
+                  eq(automationRuns.workspaceId, input.workspaceId)
+                )
+              : undefined
+          ),
+        }
+      );
+      const read = seen && (await readRunContent(access, seen.id));
+      if (!read) {
         throw new TRPCError({
           code: "NOT_FOUND",
           message: "Run not found",
         });
       }
 
-      const steps = await database
-        .select()
-        .from(automationStepRuns)
-        .where(eq(automationStepRuns.runId, run.id));
-
-      return { run, steps };
+      return read;
     }),
 
   // ── AI: Diagnose run ────────────────────────────────────────────────────────
@@ -4286,6 +4440,17 @@ export const automationsRouter = router({
         }
       }
 
+      // A hand-started run reads as the owner: its input is the owner's to
+      // give (`assertRunInputAllowed`), except what a server door composed
+      // itself (`ctx.runInputFromDoor`).
+      await assertRunInputAllowed(
+        database,
+        ctx.userId,
+        existing.createdBy,
+        { subjectEntityId: input.subjectEntityId, payload: input.payload },
+        ctx.runInputFromDoor
+      );
+
       if (agentUserId) {
         const perm = await checkPermissionOrPropose({
           userId: ctx.userId!,
@@ -4332,9 +4497,10 @@ export const automationsRouter = router({
           triggeredBy: ctx.userId!,
           triggerPayload: {
             type: "manual",
-            triggeredBy: ctx.userId!,
             timestamp: new Date().toISOString(),
             ...(input.payload ?? {}),
+            // Last: whatever was typed, who started it stays on the start.
+            triggeredBy: ctx.userId!,
           },
           status: "running",
         })

@@ -1,3 +1,4 @@
+import { withoutWebhookToken } from "../../../services/tools/webhook-token.js";
 import { TRPCError } from "@trpc/server";
 import {
   db,
@@ -108,8 +109,11 @@ export function registerToolExecutors(): void {
               (innerData.executor as (typeof tools.$inferInsert)["executor"]) ??
               "is-agent",
             config: (innerData.config as Record<string, unknown> | null) ?? {},
+            // A webhook token is its own door's to make.
             metadata:
-              (innerData.metadata as Record<string, unknown> | null) ?? {},
+              withoutWebhookToken({
+                metadata: innerData.metadata as Record<string, unknown> | null,
+              }).metadata ?? {},
           })
           .returning();
       const methodRows = methods.data;
@@ -183,7 +187,7 @@ export function registerToolExecutors(): void {
   // `proposal.targetId` holds the same id. All three shapes are read.
   //
   // SECOND EFFECT: the direct path is `assertWorkspaceWrite` → `db.delete(tools)`
-  // → `auditLog` → `emitSideEffects`. Deleting the row here would skip the
+  // → `auditLog` → the owed fact. Deleting the row here would skip the
   // reactor bus AND the write floor. Replayed through `toolsRouter.delete`.
   //
   // IDENTITY: acts as the APPROVER — unlike `project/delete` / `skill/delete`,

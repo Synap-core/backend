@@ -126,7 +126,7 @@ function clip(text: string): string {
   const t = text
     .replace(/\s+/g, " ")
     .trim()
-    .replace(/[.;:]+$/, "");
+    .replace(/(?<![.;:])[.;:]+$/, "");
   return t.length > ITEM_MAX ? `${t.slice(0, ITEM_MAX - 1).trimEnd()}…` : t;
 }
 

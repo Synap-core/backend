@@ -20,7 +20,7 @@ import {
   ensureObjectChannelFor,
   ensurePrivateObjectThread,
 } from "../services/comments/object-channel.js";
-import { ObjectCommentAnchorSchema } from "../utils/message-anchor.js";
+import { CommentDoorAnchorSchema } from "@synap-core/types/comment-anchor";
 import { OBJECT_ROOM_CONTEXT_TYPES } from "../utils/channel-visibility.js";
 
 const ObjectRefSchema = z
@@ -30,15 +30,25 @@ const ObjectRefSchema = z
   })
   .strict();
 
+/** What a listing reads: an object's threads, or a work session's screen
+ *  comments (its room, `session` anchors only). */
+const CommentTargetSchema = z
+  .object({
+    type: z.enum([...OBJECT_ROOM_CONTEXT_TYPES, "session"]),
+    id: z.string().uuid(),
+  })
+  .strict();
+
 const ContentSchema = z.string().trim().min(1).max(COMMENT_CONTENT_MAX);
 
 export const commentsRouter = router({
-  /** Open a thread: a root comment anchored to part of the object. */
+  /** Open a thread: a root comment anchored to part of an object, or to the
+   *  screen the person saw while a work session ran (`session` anchor). */
   create: protectedProcedure
     .input(
       z
         .object({
-          anchor: ObjectCommentAnchorSchema,
+          anchor: CommentDoorAnchorSchema,
           content: ContentSchema,
           /** One user intent — a retry returns the first comment. */
           clientRequestId: z.string().min(1).max(200).optional(),
@@ -74,7 +84,8 @@ export const commentsRouter = router({
       })
     ),
 
-  /** Resolve or re-open a thread — its author or an editor of the object. */
+  /** Resolve or re-open a thread — its author or an editor of the object (a
+   *  session thread: the session's owner). */
   setResolved: protectedProcedure
     .input(
       z.object({ messageId: z.string().uuid(), resolved: z.boolean() }).strict()
@@ -87,12 +98,13 @@ export const commentsRouter = router({
       })
     ),
 
-  /** THE listing: an object's threads in one state + both counts. */
+  /** THE listing: an object's (or a session's) threads in one state + both
+   *  counts. */
   list: protectedProcedure
     .input(
       z
         .object({
-          object: ObjectRefSchema,
+          object: CommentTargetSchema,
           state: z.enum(["open", "resolved"]).default("open"),
         })
         .strict()

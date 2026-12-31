@@ -376,6 +376,13 @@ export const workspaceHandlers = {
       workspaceName: name,
     });
     if (domainVerdict.action === "refuse") return ok(domainVerdict.reply);
+    // A space with a project's name: an agent's waits for the person, who
+    // reads why. A template keeps its own name.
+    const { spaceDoublesProject, placeDoubleReply } =
+      await import("../../../services/projects/place-double.js");
+    const doubles = packageSlug
+      ? null
+      : await spaceDoublesProject(db, { userId, name });
     const { checkPermissionOrPropose, proposedMessageFor } =
       await import("../../../utils/permission-check.js");
     const perm = await checkPermissionOrPropose({
@@ -384,6 +391,7 @@ export const workspaceHandlers = {
       subjectType: "workspace",
       action: "create",
       source: "api",
+      ...(agentUserId && doubles ? { forcePropose: true } : {}),
       ...(readReasoning(args) ? { reasoning: readReasoning(args) } : {}),
       data: {
         name,
@@ -411,6 +419,7 @@ export const workspaceHandlers = {
           perm.proposalType,
           "Workspace creation proposed for review (workspace invent is governed) — it materializes on approval."
         ),
+        ...placeDoubleReply(doubles),
         proposalId: perm.proposalId,
         summary: perm.summary,
         reviewPath: perm.reviewPath,
@@ -451,6 +460,7 @@ export const workspaceHandlers = {
       workspaceId: applied.workspaceId,
       materializeStatus,
       created: materializeStatus === "created",
+      ...placeDoubleReply(doubles),
       ...(applied.layer2.status === "failed"
         ? {
             layer2: {

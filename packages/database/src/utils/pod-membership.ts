@@ -25,6 +25,9 @@ import {
   and,
   eq,
   exists,
+  gt,
+  inArray,
+  isNotNull,
   isNull,
   not,
   notExists,
@@ -33,6 +36,7 @@ import {
   type AnyColumn,
   type SQL,
 } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { db } from "../client-pg.js";
 import {
   podMembers,
@@ -41,6 +45,9 @@ import {
 } from "../schema/workspaces.js";
 import { projectMembers } from "../schema/project-members.js";
 import { users } from "../schema/users.js";
+import { membershipHolderIds } from "./owner-person.js";
+import { ownsSpaceWhere } from "./space-owner.js";
+import { resourceShares } from "../schema/sharing.js";
 
 /** The project role a guest membership carries (`project_members.role`). */
 export const GUEST_PROJECT_ROLE = "guest";
@@ -53,16 +60,21 @@ export const GUEST_PROJECT_ROLE = "guest";
 // `"<t>"."user_id"` there. Builder subqueries keep their own qualification.
 const ONE = drizzleSql`1`;
 
-function hasGuestProjectRole(userId: string | AnyColumn) {
+/** The person's own project seats, of one `role` when given. */
+function projectSeats(userId: string | AnyColumn, role?: string) {
   return db
     .select({ one: ONE })
     .from(projectMembers)
     .where(
       and(
         eq(projectMembers.userId, userId),
-        eq(projectMembers.role, GUEST_PROJECT_ROLE)
+        role ? eq(projectMembers.role, role) : undefined
       )
     );
+}
+
+function hasGuestProjectRole(userId: string | AnyColumn) {
+  return projectSeats(userId, GUEST_PROJECT_ROLE);
 }
 
 /**
@@ -95,10 +107,7 @@ export function podParticipantWhere(userId: string | AnyColumn): SQL {
         .where(eq(workspaceMembers.userId, userId))
     ),
     exists(
-      db
-        .select({ one: ONE })
-        .from(workspaces)
-        .where(eq(workspaces.ownerId, userId))
+      db.select({ one: ONE }).from(workspaces).where(ownsSpaceWhere(userId))
     )
   )!;
 }
@@ -126,40 +135,154 @@ export function podGuestWhere(userId: string | AnyColumn): SQL {
 }
 
 /**
- * A POD READER: may read the pod-level (non-exposure) floor — pod-visible /
- * pod-joinable workspaces and pod-wide (NULL-workspace) global rows.
+ * A PAGE RECIPIENT (0588): was sent at least one page by name, takes part in
+ * nothing on the pod and holds no project seat. The doors treat one as a guest
+ * (`AccessContext.audience`): they open their page and change nothing.
+ *
+ * REVOKED rows count: taking a page back must never leave the person with more
+ * than they had while they could read it. A participant, or a person with a
+ * project seat, keeps exactly what they have: being sent a page takes no right
+ * away.
+ *
+ * NOT in the read floors, on purpose: a person with no seat is already no pod
+ * reader (`podReaderWhere`), so no floor needs to know these rows.
+ */
+export function podPageRecipientWhere(userId: string | AnyColumn): SQL {
+  return and(
+    exists(
+      db
+        .select({ one: ONE })
+        .from(resourceShares)
+        .where(eq(resourceShares.granteeUserId, userId))
+    ),
+    notExists(projectSeats(userId)),
+    not(podParticipantWhere(userId))
+  )!;
+}
+
+/**
+ * A POD READER: may read the pod's common rows, the ones kept in no space
+ * (kinds, link types, widgets). NOT the spaces open to the pod: those are read
+ * by its members (`podVisibleWorkspaceWhere`).
  *
  *   participant                                   → reader
  *   not a participant, holds a guest role         → NOT a reader (a guest)
- *   not a participant, no guest role, KNOWN user  → reader (today's behaviour
- *                                                    for project-only viewer /
- *                                                    editor members and for a
- *                                                    signed-in user who has
- *                                                    joined nothing yet)
+ *   project-only viewer / editor, no guest role   → reader
+ *   a PERSON with no seat at all                  → NOT a reader: an account
+ *                                                    says who someone is, not
+ *                                                    that they belong here
+ *                                                    (founder, 26 Dec 2026)
+ *   an AGENT                                      → reader (it holds no seat of
+ *                                                    its own by design; its
+ *                                                    key's grant and its
+ *                                                    person's seats bound it)
  *   an id with no `users` row at all              → NOT a reader (an unknown /
  *                                                    anonymous principal reads
  *                                                    nothing)
  *
  * The participant probe comes first so the common case short-circuits.
+ * `userId` may be `users.id`, to list every reader (the people of the pod in no
+ * space, `channelsEverybodyReads`): the user-type probe reads its own alias of
+ * `users`, so it asks about the row being listed, never about the table
+ * compared with itself.
  */
-export function podReaderWhere(userId: string): SQL {
+/** `users` under its own name, for the probe of the row `podReaderWhere` asks about. */
+const readerUser = alias(users, "reader_user");
+
+export function podReaderWhere(userId: string | AnyColumn): SQL {
   return or(
     podParticipantWhere(userId),
     and(
       notExists(hasGuestProjectRole(userId)),
-      exists(db.select({ one: ONE }).from(users).where(eq(users.id, userId)))
+      or(
+        exists(projectSeats(userId)),
+        // `user_type` is NOT NULL, 'human' or 'agent'.
+        exists(
+          db
+            .select({ one: ONE })
+            .from(readerUser)
+            .where(
+              and(
+                eq(readerUser.id, userId),
+                drizzleSql`${readerUser.userType} IS DISTINCT FROM 'human'`
+              )
+            )
+        )
+      )
     )
   )!;
 }
 
 /**
- * "Is the caller a pod member?" — one CONJUNCT of the shared-role rule, never
- * the whole of it. Since decision B (2026-09-27) a pod-wide facet is NOT shared
- * with every pod member: it shares only with a pod member in a space the
- * facet's role is granted to (`podSharedFacetGrantWhere` /
- * `podSharedEntityIdsFor`, utils/facet-visibility.ts — the ONE predicate). An
- * un-faceted pod-wide entity stays owner-private.
+ * "Is the person `userId` stands for a member of the pod?" An agent holds no row
+ * of its own: it is read as the person it acts for, as its seats are
+ * (`membershipHolderIds`).
  */
+export function podMemberPersonWhere(userId: string | AnyColumn): SQL {
+  return exists(
+    db
+      .select({ one: ONE })
+      .from(podMembers)
+      .where(
+        and(
+          inArray(podMembers.userId, membershipHolderIds(userId)),
+          isNull(podMembers.removedAt)
+        )
+      )
+  );
+}
+
+/**
+ * A PRESENT participant: a live `pod_members` row, a space seat or a space of
+ * their own, and never REMOVED FROM THE POD (`removed_at`). One CONJUNCT of the
+ * shared-role rule, never the whole of it: a pod-wide facet shares only with a
+ * present participant who belongs to a space the facet's role is granted to
+ * (`podSharedFacetGrantWhere` / `podSharedEntityIdsFor`,
+ * utils/facet-visibility.ts — the ONE predicate). An un-faceted pod-wide entity
+ * stays owner-private.
+ *
+ * REMOVED, THEN INVITED AGAIN: one seat younger than the removal makes them
+ * present again, the mark itself stays. Somebody allowed to invite gave that
+ * seat after the removal. A removal is stamped when no seat is left, so the
+ * seats they hold then are the new ones. Older seats alone never count.
+ *
+ * A person invited to ONE space has a seat and no `pod_members` row, on purpose
+ * (the row is the invitation to the whole pod). An agent holds neither seat nor
+ * row, so for its own id this is false; it reads as its person.
+ */
+export function presentParticipantWhere(userId: string): SQL {
+  return and(
+    podParticipantWhere(userId),
+    notExists(
+      db
+        .select({ one: ONE })
+        .from(podMembers)
+        .where(
+          and(
+            eq(podMembers.userId, userId),
+            isNotNull(podMembers.removedAt),
+            notExists(
+              db
+                .select({ one: ONE })
+                .from(workspaceMembers)
+                .where(
+                  and(
+                    // The person's seats, as `memberWorkspaceIds` reads them.
+                    inArray(
+                      workspaceMembers.userId,
+                      membershipHolderIds(userId)
+                    ),
+                    gt(workspaceMembers.joinedAt, podMembers.removedAt)
+                  )
+                )
+            )
+          )
+        )
+    )
+  )!;
+}
+
+/** "Does the caller hold a LIVE `pod_members` row?" */
 export function podMemberWhere(userId: string): SQL {
   // A BUILDER subquery, not a raw template (Sites W2 S2 fix). The raw form
   // `sql\`EXISTS (SELECT 1 FROM ${podMembers} WHERE ${podMembers.userId} = …)\``

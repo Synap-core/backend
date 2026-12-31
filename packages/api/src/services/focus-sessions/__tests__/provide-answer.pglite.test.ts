@@ -111,10 +111,6 @@ vi.mock(
       }),
   })
 );
-vi.mock("@synap/events", async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  return { ...actual, emitSideEffects: async () => undefined };
-});
 vi.mock("../../../notifications/expo-push.js", () => ({
   sendExpoPush: async () => ({ sent: 1, revoked: 0, failed: 0 }),
 }));
@@ -129,7 +125,7 @@ vi.mock("../../../utils/channel-visibility.js", async () => {
   return { channelVisibilityWhere: () => sql`true` };
 });
 vi.mock("../../../lib/event-helpers.js", () => ({
-  logEvent: async () => "evt",
+  logRequested: async () => "evt",
 }));
 vi.mock("../../../utils/trigger-auto-respond.js", () => ({
   triggerAutoRespond: async () => true,
@@ -1438,7 +1434,9 @@ describe("provide asks — the server doors", () => {
       mode: "provide",
       provide: { kind: "connection", service: "gmail" },
     };
-    async function pending(opts: { startedMinutesAgo?: number } = {}) {
+    async function pending(
+      opts: { startedMinutesAgo?: number; askVersion?: number } = {}
+    ) {
       const { sessionId } = await seedSession([slotFor(connAsk)]);
       await recordProvideConnectIntent({
         sessionId,
@@ -1446,6 +1444,9 @@ describe("provide asks — the server doors", () => {
         label: LABEL,
         provider: "google-mail",
         askFingerprint: askFingerprint(connAsk),
+        ...(opts.askVersion !== undefined
+          ? { askVersion: opts.askVersion }
+          : {}),
       });
       if (opts.startedMinutesAgo !== undefined) {
         await q(
@@ -1546,6 +1547,38 @@ describe("provide asks — the server doors", () => {
       ).toBe(0);
       expect((await slotOf(sessionId)).answer).toBeUndefined();
       expect(await intents(sessionId)).toEqual({});
+    });
+
+    it.each([
+      [2, 0],
+      [1, 1],
+    ])(
+      "an intent made at version %i answers %i slot(s) of a version-1 ask",
+      async (askVersion, answeredCount) => {
+        const sessionId = await pending({ askVersion });
+        expect(
+          await answerPendingProvideConnects({
+            userId: OWNER,
+            provider: "google-mail",
+            connectionId: await conn(),
+          })
+        ).toBe(answeredCount);
+        expect(!!(await slotOf(sessionId)).answer).toBe(answeredCount === 1);
+      }
+    );
+
+    it("the connect door's slot read refuses another version", async () => {
+      const { sessionId } = await seedSession([slotFor(connAsk)]);
+      const read = (askVersion?: number) =>
+        loadOwedProvideAsk({
+          sessionId,
+          userId: OWNER,
+          expectedLabel: LABEL,
+          ...(askVersion !== undefined ? { askVersion } : {}),
+        });
+      expect(await read(2)).toEqual({ status: "ask_revised" });
+      expect(await read(1)).toMatchObject({ expectedLabel: LABEL });
+      expect(await read()).toMatchObject({ expectedLabel: LABEL });
     });
 
     it("an expired intent is dropped unanswered", async () => {

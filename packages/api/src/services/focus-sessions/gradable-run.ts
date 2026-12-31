@@ -41,6 +41,30 @@ export const claimOfRow = drizzleSql`coalesce(${focusSessions.metadata}, '{}'::j
 export const claimableRun = drizzleSql`(${claimOfRow} IS NULL OR coalesce(${claimOfRow} ->> 'retryable', '') = 'true')`;
 
 /**
+ * How the last run of a session stands, when the POD worked it (Synap AI, a
+ * one-shot generate) or an automation started it, and it was claimed: a run
+ * closed while still `queued` never started. Else null.
+ */
+export async function podRunStatus(session: {
+  id: string;
+  metadata: unknown;
+}): Promise<string | null> {
+  const [run] = await db
+    .select({ status: playbookRuns.status, holder: playbookRuns.holder })
+    .from(playbookRuns)
+    .where(eq(playbookRuns.sessionId, session.id))
+    .orderBy(
+      drizzleSql`${playbookRuns.startedAt} DESC NULLS LAST`,
+      desc(playbookRuns.id)
+    )
+    .limit(1);
+  if (!run?.holder?.claimedAt) return null;
+  const ranByPod =
+    run.holder.kind === "synap_ai" || run.holder.kind === "machine";
+  return ranByPod || startedByAutomation(session.metadata) ? run.status : null;
+}
+
+/**
  * The session's owner and the criteria to grade now, else null (see WHICH
  * RUNS and WHICH CRITERIA in `grade-ended-run.ts`).
  */
@@ -70,21 +94,11 @@ export async function gradableRun(
     (c) => c.check.kind === "judge"
   );
   if (!session || judged.length === 0) return null;
-  const [run] = await db
-    .select({ status: playbookRuns.status, holder: playbookRuns.holder })
-    .from(playbookRuns)
-    .where(eq(playbookRuns.sessionId, sessionId))
-    .orderBy(
-      drizzleSql`${playbookRuns.startedAt} DESC NULLS LAST`,
-      desc(playbookRuns.id)
-    )
-    .limit(1);
-  // A run closed while still `queued` is stamped `completed` too: only a
-  // claimed one ever started.
-  if (run?.status !== "completed" || !run.holder?.claimedAt) return null;
-  const ranByPod =
-    run.holder.kind === "synap_ai" || run.holder.kind === "machine";
-  if (!(ranByPod || startedByAutomation(session.metadata))) return null;
+  const ended = await podRunStatus({
+    id: sessionId,
+    metadata: session.metadata,
+  });
+  if (ended !== "completed") return null;
   const rows = await db
     .select({ criterionKey: sessionEvaluations.criterionKey })
     .from(sessionEvaluations)

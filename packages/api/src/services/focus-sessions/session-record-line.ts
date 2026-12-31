@@ -6,6 +6,11 @@
  *
  * Creates only: an object older than its session (attached, or its content
  * updated, here) was not made by it. Best-effort: never fails the write.
+ *
+ * ONE RECORD PER THING (founder, 28 Dec 2026): a decision an agent proposes
+ * here is asked in this room as its own card (the decision-ask reactor, the
+ * room projector), which says the whole decision; it gets no "Created
+ * decision" line beside it.
  */
 
 import {
@@ -44,6 +49,9 @@ async function readCreated(kind: "entity" | "document" | "view", id: string) {
         title: entities.title,
         noun: entities.type,
         createdAt: entities.createdAt,
+        properties: entities.properties,
+        createdByKind: entities.createdByKind,
+        agentUserId: entities.agentUserId,
       })
       .from(entities)
       .where(eq(entities.id, id))
@@ -80,13 +88,26 @@ export async function recordCreatedLine(input: {
     if (!session) return;
     const object = await readCreated(kind, refId);
     if (!object || object.createdAt < session.createdAt) return;
+    // A decision (`DECISION_PROFILE_SLUG`) only. Lazy: the reactor reaches
+    // the session doors.
+    if ("properties" in object && object.noun === "decision") {
+      const { decisionAskedInSession } =
+        await import("../decisions/decision-ask-reactor.js");
+      if (decisionAskedInSession(object, sessionId)) return;
+    }
     const title = object.title || input.title || "Untitled";
     const noun = resolveObjectNoun(object.noun).toLowerCase();
     await roomLine(
       session,
       `Created ${noun} ${title}`,
       `room-record:${sessionId}:${refId}`,
-      { action: "created", object: { kind, id: refId, title } }
+      {
+        action: "created",
+        object: { kind, id: refId, title },
+        ...(kind === "entity" && object.noun
+          ? { objectKind: object.noun }
+          : {}),
+      }
     );
   } catch (err) {
     logger.warn({ err, sessionId, kind, refId }, "record line failed");
@@ -99,7 +120,8 @@ export function linksOfSlots(slots: readonly ExpectedOutput[]): string[] {
   for (const slot of slots) {
     const ref = slot?.ref;
     if (!ref || !("url" in ref) || typeof ref.url !== "string") continue;
-    if (/^https?:\/\//i.test(ref.url)) out.add(ref.url.replace(/\/+$/, ""));
+    if (/^https?:\/\//i.test(ref.url))
+      out.add(ref.url.replace(/(?<!\/)\/+$/, ""));
   }
   return [...out];
 }

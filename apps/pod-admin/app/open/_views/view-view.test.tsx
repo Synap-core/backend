@@ -30,7 +30,7 @@ const { renderers, answered } = vi.hoisted(() => ({
 }));
 vi.mock("../../../lib/trpc", async () => ({
   trpc: {
-    // Share's person section (`shares.listShares` / `shares.share`): never opened here.
+    // Share's person section (`shares.viewPerson`): never opened here.
     shares: (
       await import("../../_lib/object/share/__tests__/shares-trpc-double")
     ).sharesTrpcDouble(),
@@ -51,7 +51,11 @@ vi.mock("../../../lib/trpc", async () => ({
       // The header's renderer switch: the cells' names.
       listMeta: answered(() => []),
     },
-    workspaces: { list: answered(() => []) },
+    workspaces: {
+      list: answered(() => []),
+      // Share with a person's act (not under test here).
+      addMember: { useMutation: () => ({ mutateAsync: async () => ({}) }) },
+    },
     profiles: { getEffectiveRenderers: answered(() => undefined) },
     views: {
       get: {
@@ -90,6 +94,7 @@ vi.mock("../../../lib/trpc", async () => ({
 
 import { CELL_MODULE_FRAME_SANDBOX } from "@synap-core/types/cell-bridge";
 import { ViewView } from "./view-view";
+import { BESIDE_FRAME } from "../../_lib/beside/beside-frame";
 import { installHostModulesForTest } from "../../_lib/object/content/host-modules-fixture";
 import { ConsoleRoleProvider } from "../../(admin)/components/side-nav-role";
 import { describeView, viewKind, widgetCount } from "./view-summary";
@@ -472,6 +477,15 @@ describe("/open/view: a board the pod's renderer bundle draws", () => {
     expect(out).not.toContain("<dl");
     // The frame runs once, under the bar.
     expect(out.indexOf("<iframe")).toBeGreaterThan(out.indexOf("</header>"));
+  });
+
+  it("beside another page, the same frame draws it under its name, with no reader window in the panel", () => {
+    answer = view({ type: "board" });
+    const out = renderToStaticMarkup(<ViewView id="v1" frame={BESIDE_FRAME} />);
+    expect(out.match(/<iframe\b/gi) ?? []).toHaveLength(1);
+    expect(out).toContain("Finding pipeline");
+    expect(out).not.toContain("data-reader");
+    expect(out).not.toContain("h-dvh");
   });
 
   // Catches: the card that names the view back under a failed draw: the

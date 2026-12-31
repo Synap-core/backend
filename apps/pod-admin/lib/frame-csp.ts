@@ -53,13 +53,11 @@
  * way.
  *
  * WHO MAY FRAME THE CONSOLE. `frame-ancestors` is in the enforced header of
- * every page, in every mode: the console itself and the Hub, which draws the
- * Pod Console in a frame (synap-app `AppFrame`). `POD_ADMIN_FRAME_ANCESTORS`
- * (space-separated origins) REPLACES the Hub entry, for another Hub address,
- * a preview, or a local one; `'self'` is always kept, and alone it closes
- * the console to every other origin. A value with no usable origin keeps the
- * default. Browsers that read `frame-ancestors` ignore an `X-Frame-Options`
- * a proxy adds (CSP3 §6.4.2.1).
+ * every page, in every mode: the console itself, and nobody else unless the
+ * operator says so. `POD_ADMIN_FRAME_ANCESTORS` (space-separated origins)
+ * adds origins that may draw the console in a frame; `'self'` is always kept.
+ * A value with no usable origin adds none. Browsers that read
+ * `frame-ancestors` ignore an `X-Frame-Options` a proxy adds (CSP3 §6.4.2.1).
  *
  * Not covered: published pages (rendered by the consuming site, report gap
  * G3), and pages excluded from the proxy matcher (`/login`, `/setup`, ...),
@@ -78,9 +76,6 @@ export const FRAME_CSP_POLICY = "frame-src 'none'";
 
 export const FRAME_ANCESTORS_ENV = "POD_ADMIN_FRAME_ANCESTORS" as const;
 
-/** Who frames the console besides itself, unless the setting says otherwise. */
-export const DEFAULT_FRAME_ANCESTOR = "https://hub.synap.live";
-
 /** One origin: scheme and host (with port), nothing that could end a rule. */
 const ORIGIN_SOURCE = /^https?:\/\/[^\s/;,'"?#@]+$/;
 
@@ -90,8 +85,7 @@ export function frameAncestorsRule(raw: string | undefined | null): string {
     .split(/\s+/)
     .map((source) => source.replace(/\/$/, ""))
     .filter((source) => source === "'self'" || ORIGIN_SOURCE.test(source));
-  const sources = listed.length > 0 ? listed : [DEFAULT_FRAME_ANCESTOR];
-  return `frame-ancestors ${[...new Set(["'self'", ...sources])].join(" ")}`;
+  return `frame-ancestors ${[...new Set(["'self'", ...listed])].join(" ")}`;
 }
 
 /** The env value, read into a mode; empty or unknown is the default. */
@@ -119,17 +113,22 @@ export const SHEET_FRAME_ANCESTORS = "frame-ancestors 'none'";
 export function frameCspHeaders(
   mode: FrameCspMode,
   sheet: boolean,
-  ancestors: string
+  ancestors: string,
+  /**
+   * The `frame-src` rule of this response. Only the connect page of a person
+   * who came from an app passes another (`lib/connect-frame.ts`: the Connect
+   * UI's origin and no other); every other response keeps `'none'`.
+   */
+  frameSrc: string = FRAME_CSP_POLICY
 ): { name: string; value: string }[] {
   const framedBy = sheet ? SHEET_FRAME_ANCESTORS : ancestors;
-  const enforced =
-    mode === "enforce" ? `${FRAME_CSP_POLICY}; ${framedBy}` : framedBy;
+  const enforced = mode === "enforce" ? `${frameSrc}; ${framedBy}` : framedBy;
   return [
     ...(mode === "report-only"
       ? [
           {
             name: "Content-Security-Policy-Report-Only",
-            value: FRAME_CSP_POLICY,
+            value: frameSrc,
           },
         ]
       : []),

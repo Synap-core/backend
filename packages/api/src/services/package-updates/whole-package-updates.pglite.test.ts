@@ -49,6 +49,7 @@ const h = vi.hoisted(() => ({
   playbooks: undefined as undefined | Array<Record<string, unknown>>,
   /** True, or the one space whose apply throws. */
   installFails: false as boolean | string,
+  podAdmin: false,
   /** The catalog's definition of a capability; null = the real read. */
   capability: null as null | Record<string, unknown>,
   /** The apply lands its version, as the real one does. */
@@ -137,6 +138,16 @@ vi.mock("../capabilities/marketplace-install.js", async (importOriginal) => {
     ) => h.capability ?? actual.resolveCatalogDefinition(...args),
   };
 });
+// Who the pod's admins are has its own suite: a choice asks it.
+vi.mock("../../utils/workspace-role.js", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../utils/workspace-role.js")>();
+  return {
+    ...actual,
+    isPodAdmin: async (userId: string) =>
+      h.podAdmin || actual.isPodAdmin(userId),
+  };
+});
 // Synap's defaults have their own suite (`base-defaults.pglite.test.ts`): here
 // every space is current with them.
 vi.mock("../template-apply/base-defaults.js", async (importOriginal) => ({
@@ -223,6 +234,7 @@ import * as schema from "@synap/database/schema";
 import { db } from "@synap/database";
 import { listWorkspaceTemplates } from "@synap-core/workspace-templates";
 import type { Context } from "../../types/context.js";
+import { getCatalogChoice, takeCatalogVersion } from "./catalog-choice.js";
 import { getPackageUpdatePlan, listPackageUpdates } from "./plan.js";
 import { listInstalledPackages } from "./standing.js";
 import { nameSpaceTemplate } from "./space-template-choice.js";
@@ -356,6 +368,7 @@ beforeEach(async () => {
   h.template = {};
   h.playbooks = undefined;
   h.installFails = false;
+  h.podAdmin = false;
   h.capability = null;
   h.lands = false;
   const at = "2026-10-20T00:00:00.000Z";
@@ -1357,6 +1370,246 @@ describe("an update that stopped", () => {
         unfinished: true,
         reason: expect.stringMatching(/stopped half way\. Accept it again/),
       });
+  });
+});
+
+describe("a space that is ahead of the catalog, or misses automations", () => {
+  const standing = async (slug: string) =>
+    (await listInstalledPackages()).find((p) => p.slug === slug)!;
+  const template = (patch: Record<string, unknown>) =>
+    q(
+      `update workspaces set settings = jsonb_set(settings, '{template}', (settings->'template') || $2::jsonb) where id = $1`,
+      [WS_BRAND, JSON.stringify(patch)]
+    );
+
+  /** As a body sent to the pod leaves it, over what the catalog lists now. */
+  async function ahead(newer?: true) {
+    const before = await standing("brand-library");
+    await template({
+      given: {
+        "brand-library": {
+          version: before.installedVersion,
+          catalog: before.latestVersion,
+          ...(newer ? { newer } : {}),
+        },
+      },
+    });
+    return before;
+  }
+  const choice = { slug: "brand-library", workspaceId: WS_BRAND };
+
+  it("no update of it is offered or applied, one or all; the reason says what is known", async () => {
+    const before = await standing("brand-library");
+    expect(before.hasUpdate).toBe(true);
+    await ahead();
+    expect(await standing("brand-library")).toMatchObject({
+      hasUpdate: false,
+      workspaceIds: [],
+      differsIn: [WS_BRAND],
+      reason: expect.stringContaining("it may be newer"),
+    });
+    expect(
+      (await listPackageUpdates()).updates.map((u) => u.slug)
+    ).not.toContain("brand-library");
+    await expect(getPackageUpdatePlan("brand-library")).rejects.toThrow(
+      /it may be newer/
+    );
+    // Only the live catalog makes it a fact.
+    await ahead(true);
+    expect((await standing("brand-library")).reason).toMatch(
+      /^It is newer than the catalog/
+    );
+    // Not finished: still not offered, and it does not read as done.
+    await template({ state: "layer-2-not-run" });
+    expect(await standing("brand-library")).toMatchObject({
+      hasUpdate: false,
+      reason: expect.stringContaining("Not finished"),
+    });
+    // The catalog moved since: that one is an update.
+    await template({
+      state: "active",
+      given: {
+        "brand-library": {
+          version: before.installedVersion,
+          catalog: "h-before",
+        },
+      },
+    });
+    expect((await standing("brand-library")).hasUpdate).toBe(true);
+  });
+
+  it("a person chooses the catalog's version for that space, after reading what is not known and what changes", async () => {
+    h.podAdmin = true;
+    const { latestVersion } = await ahead();
+    const read = await getCatalogChoice(person(), choice);
+    expect(read.differs).toContain("it may be newer");
+    expect(read.latestVersion).toBe(latestVersion);
+    expect(read.spaces).toHaveLength(1);
+
+    const yes = { ...choice, expectedVersion: latestVersion! };
+    // Not an agent, and not at a version they were not shown.
+    await expect(takeCatalogVersion(agent(), yes)).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+    await expect(
+      takeCatalogVersion(person(), { ...yes, expectedVersion: "h-other" })
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(h.installCalls).toEqual([]);
+
+    expect(await takeCatalogVersion(person(), yes)).toMatchObject({
+      status: "applied",
+    });
+    // That version, on that space; what follows is `owner-update.pglite`'s.
+    expect(h.installCalls).toMatchObject([
+      { workspaceId: WS_BRAND, chosenVersion: latestVersion },
+    ]);
+  });
+
+  describe("all of it is there but what waits for the person's setup", () => {
+    const WHY = "Needs setup: Apify API key.";
+    /** At `version`, as an apply that could not add one thing leaves it. */
+    const lacks = (slug: string, version: string, failed = false) =>
+      slug === "brand-library"
+        ? template({
+            state: "partial",
+            version: null,
+            pendingVersion: version,
+            needsSetup: [`capabilities:apify: ${WHY}`],
+            ...(failed ? { failures: ["capabilities:other: boom"] } : {}),
+          })
+        : template({
+            packs: [
+              {
+                slug,
+                version: null,
+                installedAt: "",
+                started: true,
+                notAdded: {
+                  at: "t",
+                  by: OWNER,
+                  items: [
+                    { name: "apify", why: WHY, setup: true },
+                    ...(failed ? [{ name: "other", why: "boom" }] : []),
+                  ],
+                  ...(failed ? {} : { setupFor: version }),
+                },
+              },
+            ],
+          });
+    const LATEST: Record<string, string> = {
+      "brand-library": "h-336546",
+      "business-model": "h-p2",
+    };
+    const listed = async () =>
+      (await listPackageUpdates()).updates.map((u) => u.slug);
+    const spaceName = async () =>
+      (
+        (await q(`select name from workspaces where id = $1`, [WS_BRAND]))
+          .rows[0] as { name: string }
+      ).name;
+
+    it("each such space is named with what it waits for, to a person who is in it", async () => {
+      const list = () => listPackageUpdates({ userId: OWNER });
+      await lacks("business-model", LATEST["business-model"]!);
+      const seen = await list();
+      expect(seen.spacesToSetUp).toEqual([
+        {
+          workspaceId: WS_BRAND,
+          name: await spaceName(),
+          slug: "business-model",
+          needs: ["Apify API key"],
+        },
+      ]);
+      expect(
+        (await getPackageUpdatePlan("business-model", { userId: OWNER }))
+          .waitsForSetup
+      ).toEqual(["Apify API key"]);
+      // Another update of it, or a part that failed: listed there, not here.
+      await lacks("business-model", "h-before");
+      expect((await list()).spacesToSetUp).toBeUndefined();
+
+      await lacks("business-model", LATEST["business-model"]!);
+      await q(`update workspaces set owner_id = $2 where id = $1`, [
+        WS_BRAND,
+        randomUUID(),
+      ]);
+      await q(`delete from workspace_members where workspace_id = $1`, [
+        WS_BRAND,
+      ]);
+      expect((await list()).spacesToSetUp).toBeUndefined();
+      expect(
+        (await getPackageUpdatePlan("business-model", { userId: OWNER }))
+          .waitsForSetup
+      ).toBeUndefined();
+    });
+
+    describe.each(["brand-library", "business-model"])("%s", (slug) => {
+      it("at the newest version: no update, not listed, and what waits is named", async () => {
+        await lacks(slug, LATEST[slug]!);
+        expect(await standing(slug)).toMatchObject({
+          hasUpdate: false,
+          installedVersion: LATEST[slug],
+          waitsForSetup: [`apify: ${WHY}`],
+          reason: expect.stringContaining("waits for your setup"),
+        });
+        expect(await listed()).not.toContain(slug);
+      });
+
+      it("…and once they set it up, the same version is accepted to finish it", async () => {
+        await lacks(slug, LATEST[slug]!);
+        expect((await getPackageUpdatePlan(slug)).slug).toBe(slug);
+        await applyPackageUpdate(person(), {
+          slug,
+          expectedVersion: LATEST[slug]!,
+          choices: {},
+        });
+        expect(h.installCalls).toMatchObject([{ slug, workspaceId: WS_BRAND }]);
+      });
+
+      it("a newer version exists: an ordinary update", async () => {
+        await lacks(slug, "h-before");
+        const now = await standing(slug);
+        expect(now).toMatchObject({
+          hasUpdate: true,
+          installedVersion: "h-before",
+        });
+        expect(now.unfinished).toBeUndefined();
+        expect(now.waitsForSetup).toBeUndefined();
+        expect(await listed()).toContain(slug);
+      });
+
+      it("a part failed: not finished, to accept again", async () => {
+        await lacks(slug, LATEST[slug]!, true);
+        expect(await standing(slug)).toMatchObject({
+          hasUpdate: true,
+          unfinished: true,
+        });
+        expect((await standing(slug)).waitsForSetup).toBeUndefined();
+        expect(await listed()).toContain(slug);
+      });
+    });
+  });
+
+  it("the update's page names the automations that are missing", async () => {
+    await template({
+      state: "partial",
+      version: (await standing("brand-library")).latestVersion,
+      failures: [
+        'automations:Digest: node "read" names verb "entity.query"',
+        "automations:Reminder: refused",
+        "playbooks:Qualify: refused",
+      ],
+    });
+    const sentence =
+      "2 automations are missing on this space: Digest, Reminder. Accept the update again to add them.";
+    expect(await standing("brand-library")).toMatchObject({
+      hasUpdate: true,
+      unfinished: true,
+      reason: sentence,
+    });
+    expect((await getPackageUpdatePlan("brand-library")).unfinished).toBe(
+      sentence
+    );
   });
 });
 

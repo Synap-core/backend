@@ -133,8 +133,8 @@ const CLASSIFIED: Record<string, { sites: number; why: string }> = {
     why: "settings || {template + its legacy mirror keys} (minus retired mirror keys)",
   },
   "packages/api/src/services/package-updates/update-halves.ts": {
-    sites: 2,
-    why: "jsonb_set on updateParts, in one statement; and keys of updateParts and updateNotices removed",
+    sites: 3,
+    why: "jsonb_set on updateParts, in one statement; keys of updateParts and updateNotices removed; and one key of updateNotices removed (tellAnew)",
   },
   "packages/api/src/services/package-updates/space-update-notices.ts": {
     sites: 1,
@@ -163,6 +163,10 @@ const CLASSIFIED: Record<string, { sites: number; why: string }> = {
   "packages/database/src/services/user-provisioning.ts": {
     sites: 2,
     why: "system-created pod-admin workspace: literal settings / {...stored, systemSlug, surfaceClass}",
+  },
+  "packages/database/src/utils/space-owner.ts": {
+    sites: 1,
+    why: "no settings (owner_id column only: the name follows the owner's seat)",
   },
   "packages/database/src/utils/ensure-general-space.ts": {
     sites: 1,

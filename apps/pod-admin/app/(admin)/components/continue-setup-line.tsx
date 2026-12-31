@@ -82,7 +82,7 @@ export function ContinueSetupLine() {
       className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-foreground/[0.06] px-4 py-1.5"
     >
       <StartStepTrail n={line.n} of={line.of} className="w-10 shrink-0" />
-      <p className="min-w-0 flex-1 text-[12.5px] text-foreground/75">
+      <p className="min-w-0 flex-1 type-meta text-foreground/75">
         {t("setup.line", {
           n: line.n,
           of: line.of,

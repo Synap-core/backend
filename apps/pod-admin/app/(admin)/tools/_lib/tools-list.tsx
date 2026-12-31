@@ -64,6 +64,7 @@ import {
   type ToolItem,
   type ToolsView,
 } from "./tools-model";
+import { RemovedTools } from "./removed-tools";
 import { useAllSkills } from "./use-all-skills";
 import { useMarketplaceModal } from "../../marketplace/_lib/marketplace-modal";
 import { opensBesideOnClick } from "../../../_lib/beside/beside-door";
@@ -249,7 +250,7 @@ export function ToolsList() {
         />
       )}
       {catalog.isError && compositions.isSuccess && (
-        <p className="text-[12px] text-status-stale" role="status">
+        <p className="type-meta text-status-stale" role="status">
           {t("failed.catalog")}
         </p>
       )}
@@ -285,10 +286,12 @@ export function ToolsList() {
       )}
 
       {settled && skills.capped && (
-        <p className="text-[11.5px] text-foreground/65">
+        <p className="type-meta text-foreground/65">
           {t("skills.capped", { n: skills.shown })}
         </p>
       )}
+
+      {settled && <RemovedTools />}
     </div>
   );
 }

@@ -8,18 +8,21 @@ import {
   eq,
   isNull,
   entities,
+  entityFacets,
   events,
   focusSessions,
   countWorkerPendingApprovals,
   subjectKeptPrivate,
   subjectReachInSpace,
   WORKER_HELD_OUTPUT_KEY,
+  playbookPinHolds,
   type PlaybookRunWorkerSpec,
 } from "@synap/database";
 import {
   DEFAULT_WORKER_MAX_PENDING_APPROVALS,
   WORKER_MAX_PENDING_APPROVALS_CEILING,
   WORKER_SKIP_REASONS,
+  isCreatedActivatorKey,
   isLinkActivatorKey,
   isScheduleActivatorKey,
   skippedByOnly,
@@ -44,6 +47,7 @@ import { isTerminalSessionStatus } from "@synap-core/types/focus-sessions";
 import { parseContextPath } from "../context-path.js";
 import { resolveInputMapping, resolveTemplate } from "../template-resolve.js";
 import { findInFlightRunSession } from "../../utils/run-in-flight.js";
+import { readPlaybookWorkLeft } from "../../utils/playbook-work-left.js";
 import { linkWouldLoop } from "../../utils/link-lineage.js";
 import { logger } from "../automation-executor-logger.js";
 import { runEntityVisibilityWhere } from "../entity-query-scope.js";
@@ -119,9 +123,17 @@ async function backStampEventSession(
  */
 async function subjectOfAnotherSpace(
   id: string,
-  at: { workspaceId: string; ownerId: string }
+  at: { workspaceId: string | null; ownerId: string }
 ): Promise<
-  { usable: { id: string; properties: unknown } } | { why: string } | null
+  | {
+      usable: {
+        id: string;
+        properties: unknown;
+        status: string | null;
+      };
+    }
+  | { why: string }
+  | null
 > {
   if (!isUuid(id)) return null;
   const [entity] = await db
@@ -131,19 +143,22 @@ async function subjectOfAnotherSpace(
       profileId: entities.profileId,
       workspaceId: entities.workspaceId,
       properties: entities.properties,
+      status: entities.status,
     })
     .from(entities)
     .where(and(eq(entities.id, id), isNull(entities.deletedAt)))
     .limit(1);
   if (!entity) return null;
   // Pod-wide, and the run floor did not admit it: another person's own.
-  const reach = entity.workspaceId
-    ? await subjectReachInSpace(db, {
-        entity,
-        workspaceId: at.workspaceId,
-        userId: at.ownerId,
-      })
-    : "elsewhere";
+  // A run in no space is about a record with no space, never one kept in one.
+  const reach =
+    entity.workspaceId && at.workspaceId
+      ? await subjectReachInSpace(db, {
+          entity,
+          workspaceId: at.workspaceId,
+          userId: at.ownerId,
+        })
+      : "elsewhere";
   if (reach === "usable") return { usable: entity };
   return {
     why:
@@ -214,7 +229,7 @@ export async function executePlaybookRun(
      *
      * - `"propose"` — a governed `playbook/run` PROPOSAL and NOTHING else: no
      *   session, no channel, no run row, no kickoff. Approval replays
-     *   `playbooks.run` → `runPlaybook`. One pending proposal per (rule,
+     *   `playbooks.run` → `runPlaybook`. One pending proposal per (playbook,
      *   subject): a repeat returns `{ status: "skipped", reason:
      *   "already_proposed" }`.
      *
@@ -232,7 +247,7 @@ export async function executePlaybookRun(
     worker?: PlaybookRunWorkerSpec;
   },
   context: StepContext,
-  workspaceId: string,
+  workspaceId: string | null,
   ownerId: string,
   // F2 safety floor: the chain context of the automation run spawning this
   // playbook's agent — forwarded to the spine, which stamps it onto the session.
@@ -247,7 +262,7 @@ export async function executePlaybookRun(
   // a propose-mode proposal so `proposals.list({ automationId })` finds it.
   attribution?: { nodeId: string; stepRunId: string }
 ): Promise<Record<string, unknown>> {
-  const mode = readPlaybookRunMode(data.mode);
+  let mode = readPlaybookRunMode(data.mode);
 
   // A hand-off names who does the RUN. An appointment waits for the person and
   // a proposal starts nothing, so neither can carry one: fail the step by name
@@ -288,6 +303,41 @@ export async function executePlaybookRun(
         parentSessionId,
       };
     }
+  }
+
+  // The playbook runs as the automation's OWNER, and anyone who writes in its
+  // space may edit it. Started on its own only while the owner still stands
+  // behind it (the pinned version and space, or only their own edits since:
+  // `automation-playbook-pin.ts`); otherwise the step lapses to a proposal
+  // the owner approves, and starts nothing.
+  // The playbook is read as the run door reads it (by id, else by name in
+  // this space): a node naming it only by name is pinned the same way. When
+  // it holds, the run starts that playbook at that version (`held`), never
+  // what is current when the run door reads it: an edit landing between
+  // this check and the start does not run as the owner.
+  const pinnedBy =
+    mode !== "propose" && (data.playbookId || data.playbookName)
+      ? automationContext?.automationId
+      : undefined;
+  const held = pinnedBy
+    ? await playbookPinHolds(db, {
+        automationId: pinnedBy,
+        ownerId,
+        workspaceId,
+        ...(data.playbookId ? { playbookId: data.playbookId } : {}),
+        ...(data.playbookName ? { playbookName: data.playbookName } : {}),
+      })
+    : null;
+  if (pinnedBy && !held) {
+    logger.info(
+      {
+        automationId: pinnedBy,
+        playbookId: data.playbookId,
+        playbookName: data.playbookName,
+      },
+      "playbook_run: the playbook changed since its owner pinned it — proposing instead of running"
+    );
+    mode = "propose";
   }
 
   // The confused-deputy guard protects an UNGOVERNED launch: an agent-produced
@@ -342,9 +392,10 @@ export async function executePlaybookRun(
   // person (write-side IDOR guard; the column has no FK).
   let resolvedSubjectId: string | undefined;
   let subjectProperties: Record<string, unknown> | null = null;
+  let subjectStatus: string | null = null;
   if (candidateSubjectId) {
     const here = await db.query.entities.findFirst({
-      columns: { id: true, properties: true },
+      columns: { id: true, properties: true, status: true },
       where: and(
         eq(entities.id, candidateSubjectId),
         runEntityVisibilityWhere(workspaceId, ownerId)
@@ -369,6 +420,9 @@ export async function executePlaybookRun(
         status: "skipped",
         reason: WORKER_SKIP_REASONS.subjectNotUsable,
         message: other.why,
+        // Whether it is the run's own record, never which one: the whole space
+        // reads this.
+        ownSubject: candidateSubjectId === context.trigger.subject,
       };
     }
     const subj = here ?? (other && "usable" in other ? other.usable : null);
@@ -376,6 +430,7 @@ export async function executePlaybookRun(
       resolvedSubjectId = subj.id;
       subjectProperties =
         (subj.properties as Record<string, unknown> | null) ?? null;
+      subjectStatus = subj.status ?? null;
     } else {
       logger.warn(
         { candidateSubjectId, workspaceId },
@@ -416,6 +471,34 @@ export async function executePlaybookRun(
       status: "skipped",
       reason: WORKER_SKIP_REASONS.onlyValues,
       property: data.worker.only.property,
+    };
+  }
+
+  // ── NO WORK LEFT: a `created` start leaves out a record the playbook is past. ─
+  // A paid invoice added to the books files no "Bill a client"; one moved to a
+  // finished status before this check, or an open one past every status the
+  // stages carry, is left out too. The rule is `workLeft` (`@synap/playbooks`),
+  // the one the session binding asks. The STORED `entity.create.completed` event
+  // carries `status` and `statusCategory` (the entity row,
+  // `BaseRepository.emitCompleted`), but the payload DISPATCHED to automations
+  // does not: the create door owes it with `data: { profileSlug, title, source }`
+  // (`routers/entities/create.ts`, `oweEvent`) and `owedSideEffect`
+  // (`events/src/owed-events.ts`) hands the matcher that `data` only. So the
+  // status is read off the record here (a role attach: off the role row, by the
+  // facet id in its fact). No lifecycle, or no status: not judged, it starts as
+  // before. `enters_status` is a different start and is not judged here.
+  if (
+    isCreatedActivatorKey(data.worker?.key) &&
+    !(await createdStartHasWork(
+      data.playbookId,
+      context,
+      subjectStatus,
+      workspaceId
+    ))
+  ) {
+    return {
+      status: "skipped",
+      reason: WORKER_SKIP_REASONS.noWorkLeft,
     };
   }
 
@@ -531,6 +614,7 @@ export async function executePlaybookRun(
       subjectId: resolvedSubjectId ?? null,
       pickedByRule: subjectPickedByRule(data.paramsMapping, resolvedParams),
       requestedByAgentUserId: automationContext.requestedByAgentUserId,
+      ...(data.worker ? { worker: data.worker } : {}),
       // The rule's OWN goal and agent ride with the proposal, so the run a
       // person approves is the run the rule described — not the playbook's
       // defaults. The goal's {{mustache}} is resolved NOW, against this
@@ -645,7 +729,7 @@ export async function executePlaybookRun(
 
     // The slot this appointment is FOR. The cron scheduler stamps the due moment
     // onto the trigger payload as `scheduledAt`
-    // (automation-cron-scheduler.ts: `triggerPayload.scheduledAt`); read THAT
+    // (automation-schedule-waits.ts: `triggerPayload.scheduledAt`); read THAT
     // rather than the clock, so a worker that picked the job up late still
     // records the scheduled moment. Any other trigger origin (manual test-run,
     // an event) has no such stamp and falls back to now, which is the honest
@@ -708,8 +792,10 @@ export async function executePlaybookRun(
   }
 
   const result = await playbookRunner({
-    playbookId: data.playbookId,
+    playbookId: held?.playbookId ?? data.playbookId,
     playbookName: data.playbookName,
+    // The version its owner stands behind (the pin check above).
+    ...(held ? { pinnedVersion: held.version } : {}),
     workspaceId,
     userId: ownerId,
     params: resolvedParams,
@@ -752,6 +838,12 @@ export async function executePlaybookRun(
     // grammars resolve the same string.
     goalTemplateOverride: data.goalOverride,
     chainContext,
+    // ASKS FIRST: the parent automation's writes ask first, so the session
+    // it starts asks first too (stamped like a stamped playbook's session).
+    // Omitted when unstamped so an ordinary node is byte-identical to before.
+    ...(automationContext?.asksFirstWrites === true
+      ? { forceProposeWrites: true }
+      : {}),
     // UNATTENDED: no caller to ask, exactly like `unenabledSkillPreflight`
     // above. A required param nobody supplied goes back to the AUTOMATION as a
     // refusal (founder decision E3, 2026-10-27): this step fails with the
@@ -846,8 +938,8 @@ function subjectPickedByRule(
   const from =
     resolved.entityId != null ? mapping?.entityId : mapping?.subjectId;
   if (typeof from !== "string") return false;
-  return [...from.matchAll(/\{\{(.+?)\}\}/g)].some(([, path]) =>
-    ["loop", "steps"].includes(parseContextPath(path!)?.[0] ?? "")
+  return [...from.matchAll(/\{\{([^{}\n\r\u2028\u2029]+)\}\}/g)].some(
+    ([, path]) => ["loop", "steps"].includes(parseContextPath(path!)?.[0] ?? "")
   );
 }
 
@@ -870,4 +962,43 @@ function batchOf(payload: Record<string, unknown>): {
       ? { batchSubjectKind: data.profileSlug }
       : {}),
   };
+}
+
+/**
+ * Does a `created` start have work left on its record? The record's status is
+ * its own column for `entity.create.completed`, the role row's for
+ * `entity_facet.attach.completed` (its fact carries the facet id). Any other
+ * event, a playbook that is not read, a kind with no declared lifecycle or a
+ * record with no status: not judged (true). Reads: what `readPlaybookWorkLeft`
+ * reads, and for a role the facet row.
+ */
+async function createdStartHasWork(
+  playbookId: string | undefined,
+  context: StepContext,
+  recordStatus: string | null,
+  workspaceId: string | null
+): Promise<boolean> {
+  const { eventType, data } = context.trigger.payload as {
+    eventType?: unknown;
+    data?: { facetId?: unknown };
+  };
+  let current: string | null;
+  if (eventType === "entity.create.completed") {
+    current = recordStatus;
+  } else if (
+    eventType === "entity_facet.attach.completed" &&
+    typeof data?.facetId === "string" &&
+    isUuid(data.facetId)
+  ) {
+    const facet = await db.query.entityFacets.findFirst({
+      columns: { status: true },
+      where: eq(entityFacets.id, data.facetId),
+    });
+    current = facet?.status ?? null;
+  } else {
+    return true;
+  }
+  if (current === null) return true;
+  const hasWorkAt = await readPlaybookWorkLeft(playbookId, workspaceId);
+  return hasWorkAt?.(current) ?? true;
 }

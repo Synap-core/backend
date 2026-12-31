@@ -11,7 +11,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const {
-  getSessionEdgesForMock,
+  edgesMock,
   openBlockerIdsMock,
   replacedBlockerDependentsMock,
   outputDependentsOfMock,
@@ -19,7 +19,7 @@ const {
   createMock,
   queue,
 } = vi.hoisted(() => ({
-  getSessionEdgesForMock: vi.fn(async (_id: string) => ({
+  edgesMock: vi.fn(async (_id: string) => ({
     blockedBy: [] as string[],
     unblocks: [] as string[],
   })),
@@ -48,9 +48,19 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 
 vi.mock("../../services/focus-sessions/session-blocked-by.js", () => ({
-  getSessionEdgesFor: getSessionEdgesForMock,
   openBlockerIds: openBlockerIdsMock,
   replacedBlockerDependents: replacedBlockerDependentsMock,
+}));
+
+// Which links count as waiting is covered on PGlite
+// (`session-unblock-wake.pglite.test.ts`).
+vi.mock("../../services/links/blocked-by-waits.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  waitingWhenItEnded: async (_kind: string, [id]: string[]) =>
+    (await edgesMock(id!)).unblocks.map((fromId) => ({
+      fromType: "session",
+      fromId,
+    })),
 }));
 
 vi.mock("../../services/focus-sessions/session-output-edges.js", () => ({
@@ -68,8 +78,8 @@ vi.mock("../NotificationService.js", () => ({
   NotificationService: { create: createMock },
 }));
 
-const { sessionUnblockNotifyReactor } =
-  await import("../session-unblock-reactor.js");
+const { hearUnblock, unblockHears } =
+  await import("../../__tests__/hear-unblock.js");
 
 const CLOSED = "closed-session";
 const DEPENDENT = "dependent-session";
@@ -90,17 +100,17 @@ beforeEach(() => {
   queue.length = 0;
 });
 
-describe("session-unblock-notify reactor", () => {
+describe("the unblock rules", () => {
   it("matches only the focus-session close event", () => {
-    expect(sessionUnblockNotifyReactor.match!(payload())).toBe(true);
+    expect(unblockHears(payload())).toBe(true);
     expect(
-      sessionUnblockNotifyReactor.match!({
+      unblockHears({
         ...payload(),
         action: "stage_changed",
       })
     ).toBe(false);
     expect(
-      sessionUnblockNotifyReactor.match!({
+      unblockHears({
         ...payload(),
         subjectType: "proposal",
       })
@@ -108,16 +118,16 @@ describe("session-unblock-notify reactor", () => {
   });
 
   it("stays silent when nothing was waiting on the closed session", async () => {
-    getSessionEdgesForMock.mockResolvedValueOnce({
+    edgesMock.mockResolvedValueOnce({
       blockedBy: [],
       unblocks: [],
     });
-    await sessionUnblockNotifyReactor.handler(payload(), {} as never);
+    await hearUnblock(payload());
     expect(createMock).not.toHaveBeenCalled();
   });
 
   it("stays silent while ANOTHER blocker is still open", async () => {
-    getSessionEdgesForMock.mockResolvedValueOnce({
+    edgesMock.mockResolvedValueOnce({
       blockedBy: [],
       unblocks: [DEPENDENT],
     });
@@ -126,14 +136,14 @@ describe("session-unblock-notify reactor", () => {
       { id: DEPENDENT, title: "waiting work", userId: "u", workspaceId: "ws" },
     ]);
     openBlockerIdsMock.mockResolvedValueOnce(["some-other-blocker"]);
-    await sessionUnblockNotifyReactor.handler(payload(), {} as never);
+    await hearUnblock(payload());
     expect(createMock).not.toHaveBeenCalled();
   });
 
   it("names both sessions by their NAME (title, else the goal's first line), never the goal paragraph", async () => {
     // Limitation: this fake db returns rows whatever the select asked for, so
     // it proves the naming rule, not that `title` is in the select (tsc does).
-    getSessionEdgesForMock.mockResolvedValueOnce({
+    edgesMock.mockResolvedValueOnce({
       blockedBy: [],
       unblocks: [DEPENDENT],
     });
@@ -156,7 +166,7 @@ describe("session-unblock-notify reactor", () => {
     ]);
     openBlockerIdsMock.mockResolvedValueOnce([]);
     queue.push([]);
-    await sessionUnblockNotifyReactor.handler(payload(), {} as never);
+    await hearUnblock(payload());
     expect(createMock.mock.calls[0]![0]).toMatchObject({
       data: {
         sessionTitle: "Relay theme follows system",
@@ -166,7 +176,7 @@ describe("session-unblock-notify reactor", () => {
   });
 
   it("notifies once when the LAST open blocker closes", async () => {
-    getSessionEdgesForMock.mockResolvedValueOnce({
+    edgesMock.mockResolvedValueOnce({
       blockedBy: [],
       unblocks: [DEPENDENT],
     });
@@ -176,7 +186,7 @@ describe("session-unblock-notify reactor", () => {
     ]);
     openBlockerIdsMock.mockResolvedValueOnce([]);
     queue.push([]); // no existing notification for this (dependent, blocker)
-    await sessionUnblockNotifyReactor.handler(payload(), {} as never);
+    await hearUnblock(payload());
     expect(createMock).toHaveBeenCalledTimes(1);
     expect(createMock.mock.calls[0]![0]).toMatchObject({
       type: "session.unblocked",
@@ -190,7 +200,7 @@ describe("session-unblock-notify reactor", () => {
 
   it("notifies a dependent that was waiting only on an OUTPUT of the closed session", async () => {
     // No declared blocker at all — the wait is entirely derived.
-    getSessionEdgesForMock.mockResolvedValueOnce({
+    edgesMock.mockResolvedValueOnce({
       blockedBy: [],
       unblocks: [],
     });
@@ -204,7 +214,7 @@ describe("session-unblock-notify reactor", () => {
     openBlockerIdsMock.mockResolvedValueOnce([]);
     openOutputBlockerIdsMock.mockResolvedValueOnce([]);
     queue.push([]);
-    await sessionUnblockNotifyReactor.handler(payload(), {} as never);
+    await hearUnblock(payload());
     expect(createMock).toHaveBeenCalledTimes(1);
     expect(createMock.mock.calls[0]![0]).toMatchObject({
       groupKey: `session.unblocked:${DEPENDENT}:${CLOSED}`,
@@ -213,7 +223,7 @@ describe("session-unblock-notify reactor", () => {
 
   it("stays silent while the dependent still waits on ANOTHER session's output", async () => {
     // The declared side is clear; the derived side is not. One rule, both kinds.
-    getSessionEdgesForMock.mockResolvedValueOnce({
+    edgesMock.mockResolvedValueOnce({
       blockedBy: [],
       unblocks: [DEPENDENT],
     });
@@ -223,12 +233,12 @@ describe("session-unblock-notify reactor", () => {
     ]);
     openBlockerIdsMock.mockResolvedValueOnce([]);
     openOutputBlockerIdsMock.mockResolvedValueOnce(["other-open-producer"]);
-    await sessionUnblockNotifyReactor.handler(payload(), {} as never);
+    await hearUnblock(payload());
     expect(createMock).not.toHaveBeenCalled();
   });
 
   it("sends ONE notification when a dependent waits both ways on the same session", async () => {
-    getSessionEdgesForMock.mockResolvedValueOnce({
+    edgesMock.mockResolvedValueOnce({
       blockedBy: [],
       unblocks: [DEPENDENT],
     });
@@ -242,12 +252,12 @@ describe("session-unblock-notify reactor", () => {
     openBlockerIdsMock.mockResolvedValueOnce([]);
     openOutputBlockerIdsMock.mockResolvedValueOnce([]);
     queue.push([]);
-    await sessionUnblockNotifyReactor.handler(payload(), {} as never);
+    await hearUnblock(payload());
     expect(createMock).toHaveBeenCalledTimes(1);
   });
 
   it("is idempotent — a replayed close event does not notify twice", async () => {
-    getSessionEdgesForMock.mockResolvedValueOnce({
+    edgesMock.mockResolvedValueOnce({
       blockedBy: [],
       unblocks: [DEPENDENT],
     });
@@ -257,14 +267,14 @@ describe("session-unblock-notify reactor", () => {
     ]);
     openBlockerIdsMock.mockResolvedValueOnce([]);
     queue.push([{ id: "already-told" }]); // durable row from the first delivery
-    await sessionUnblockNotifyReactor.handler(payload(), {} as never);
+    await hearUnblock(payload());
     expect(createMock).not.toHaveBeenCalled();
   });
 
   it("a REPLACEMENT closing frees the session that waited on the replaced step", async () => {
     // outcome --blocked_by--> stepA, closed(stepB) --replaces--> stepA: no
     // edge names stepB, yet stepB was what the outcome waited on.
-    getSessionEdgesForMock.mockResolvedValueOnce({
+    edgesMock.mockResolvedValueOnce({
       blockedBy: [],
       unblocks: [],
     });
@@ -276,7 +286,7 @@ describe("session-unblock-notify reactor", () => {
     openBlockerIdsMock.mockResolvedValueOnce([]);
     openOutputBlockerIdsMock.mockResolvedValueOnce([]);
     queue.push([]);
-    await sessionUnblockNotifyReactor.handler(payload(), {} as never);
+    await hearUnblock(payload());
     expect(replacedBlockerDependentsMock).toHaveBeenCalledWith(CLOSED);
     expect(createMock).toHaveBeenCalledTimes(1);
   });

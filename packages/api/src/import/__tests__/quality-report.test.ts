@@ -50,6 +50,17 @@ describe("buildImportQualityReport", () => {
     expect(f?.message).toContain("Read without the AI");
   });
 
+  it("names the ideas folded into their note, never silently gone", () => {
+    const q = buildImportQualityReport({
+      operations: [],
+      stats: { drawnBeforeFolded: ["Heavier generations decay"] },
+    });
+    expect(q.counts.drawnBeforeFolded).toBe(1);
+    const f = q.findings.find((x) => x.id === "folded-into-note");
+    expect(f?.metric).toBe(1);
+    expect(f?.message).toContain("Heavier generations decay");
+  });
+
   it("says how many links the AI proposed were left out", () => {
     const q = buildImportQualityReport({
       operations: [],
@@ -105,21 +116,21 @@ describe("buildImportQualityReport", () => {
 
   it("rewards kept folders + a folder-note hierarchy + content", () => {
     // A folder is never an entity (decision 1ca54306): the folder note
-    // `WineSafe` parents the folder's other notes.
+    // `TrailMate` parents the folder's other notes.
     const ops: CompositeProposalOperation[] = [
       {
         op: "create_entity",
         ref: "t1",
         profileSlug: "note",
-        title: "WineSafe",
-        properties: { folder: "Projects/WineSafe" },
+        title: "TrailMate",
+        properties: { folder: "Projects/TrailMate" },
       },
       {
         op: "create_entity",
         ref: "t2",
         profileSlug: "task",
         title: "Ship MVP",
-        properties: { folder: "Projects/WineSafe" },
+        properties: { folder: "Projects/TrailMate" },
       },
       {
         op: "create_relation",
@@ -162,7 +173,7 @@ describe("buildImportQualityReport", () => {
         ref: `t${i + 1}`,
         profileSlug: i % 2 === 0 ? "note" : "task",
         title: `Note ${i + 1}`,
-        properties: { folder: "Projects/WineSafe" },
+        properties: { folder: "Projects/TrailMate" },
       })
     );
     const q = buildImportQualityReport({

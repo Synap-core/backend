@@ -47,6 +47,7 @@ import {
   events,
   proposals,
   entities,
+  profiles,
   channels,
   entityExternalLinks,
   and,
@@ -60,6 +61,7 @@ import {
 import { ProposalStatus } from "@synap/database/schema";
 import { IMPORT_GRAPH_PROPOSAL_TYPES } from "../import/import-graph-proposal-types.js";
 import type { KindSyncState } from "./sync-state-store.js";
+import { membersSummary, type MembersSummary } from "./member-progress.js";
 import type { SkipSample } from "./skip-samples.js";
 import type { SyncSkipCounts } from "./sync-skips.js";
 import { DAY_MS } from "@synap-core/types/time";
@@ -165,6 +167,8 @@ export interface FeedLanding {
   id: string;
   title: string | null;
   profileSlug: string | null;
+  /** The record kind's own name ("Track"): a slug is not an object noun. */
+  kindName?: string | null;
   workspaceId: string | null;
   /** The record is no longer in the pod (deleted, or not visible to you). */
   gone?: true;
@@ -213,6 +217,16 @@ export interface SourceFeedKindSummary {
     retryAt?: string;
     setupUrl?: string;
   } | null;
+  /**
+   * The records inside this kind's records (its members): how far bringing
+   * them in is, and why it stopped. Null: the kind read none.
+   */
+  members:
+    | (MembersSummary & {
+        error: string | null;
+        failure: SourceFeedKindSummary["failure"];
+      })
+    | null;
   /** The decision on the import this kind last waited on, once decided. */
   lastImport?: { proposalId: string; decision: ImportDecision };
   /** The import waiting for review, if any. */
@@ -654,6 +668,7 @@ interface NamedRow {
 }
 
 interface EntityRow extends NamedRow {
+  kindName: string | null;
   recurring: boolean | null;
   nextOccurrence: string | null;
 }
@@ -661,6 +676,7 @@ interface EntityRow extends NamedRow {
 /** What the feed says of a landed record besides its name. */
 interface Landed {
   title: string | null;
+  kindName?: string | null;
   workspaceId: string | null;
   repeats?: { next: string | null };
 }
@@ -719,6 +735,7 @@ async function readLandings(
             id: entities.id,
             title: entities.title,
             workspaceId: entities.workspaceId,
+            kindName: profiles.displayName,
             // Two keys of the record's properties, never the whole payload.
             recurring: drizzleSql<
               boolean | null
@@ -728,6 +745,7 @@ async function readLandings(
             >`${entities.properties} ->> 'nextOccurrence'`,
           })
           .from(entities)
+          .leftJoin(profiles, eq(profiles.id, entities.profileId))
           .where(
             and(
               inArray(entities.id, entityIds),
@@ -780,6 +798,7 @@ async function readLandings(
         e.id,
         {
           title: e.title,
+          kindName: e.kindName,
           workspaceId: e.workspaceId,
           ...(e.recurring
             ? { repeats: { next: e.nextOccurrence ?? null } }
@@ -811,6 +830,7 @@ function landingOf(
     id: c.landing.id,
     title: found?.title ?? null,
     profileSlug: c.landing.profileSlug,
+    ...(found?.kindName ? { kindName: found.kindName } : {}),
     workspaceId: found?.workspaceId ?? null,
     ...(found ? {} : { gone: true as const }),
     ...(found?.repeats ? { repeats: found.repeats } : {}),
@@ -960,7 +980,16 @@ export async function readSourceFeed(
         phase: decided.phase,
         lastRunAt: state.lastRunAt ?? null,
         error: state.error ?? null,
-        failure: state.error ? feedFailure(state) : null,
+        failure: state.error ? feedFailure(state.failure) : null,
+        members: state.members
+          ? {
+              ...membersSummary(state.members),
+              error: state.members.error ?? null,
+              failure: state.members.error
+                ? feedFailure(state.members.failure)
+                : null,
+            }
+          : null,
         ...(decided.lastImport ? { lastImport: decided.lastImport } : {}),
         proposalId: state.proposalId ?? null,
         skippedBy: state.counts?.skippedBy ?? {},
@@ -975,9 +1004,8 @@ export async function readSourceFeed(
  * being ours), and the facts that remedy's action needs.
  */
 function feedFailure(
-  state: KindSyncState
+  f: KindSyncState["failure"]
 ): NonNullable<SourceFeedKindSummary["failure"]> {
-  const f = state.failure;
   const remedy =
     f?.remedy ??
     (f

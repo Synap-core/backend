@@ -3,6 +3,13 @@ import type { ProposalRevision } from "@synap/database";
 import { PAGE_ONLY_REVISION_REASON_CODE as REVIEWED_REVISION_REQUIRED } from "@synap-core/types/proposals";
 
 /**
+ * The token a decision naming an OLD revision is refused with (CONFLICT): the
+ * proposal was revised since the person saw it, so the client reads it again.
+ * Not `REVIEWED_REVISION_REQUIRED`, which refuses a call naming no revision.
+ */
+export const REVIEWED_REVISION_STALE = "REVIEWED_REVISION_STALE" as const;
+
+/**
  * Slice 5 — bind an approval to the version the reviewer actually saw
  * (PlanetScale deploy-request pattern). `revisionHistory` grows by one entry on
  * EVERY `mergeProposalRevision`, so its length is a monotonic version signal for
@@ -29,6 +36,7 @@ export function assertReviewedRevision(
       code: "CONFLICT",
       message:
         "This proposal changed since you reviewed it — reload to see the current version.",
+      cause: { reasonCode: REVIEWED_REVISION_STALE },
     });
   }
 }

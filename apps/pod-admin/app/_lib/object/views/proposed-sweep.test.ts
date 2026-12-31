@@ -12,6 +12,7 @@ import {
   sweepPlan,
   type SweepRow,
 } from "./proposed-sweep";
+import { PresenceDeclined } from "../../presence/presence-model";
 import { summarizeBatch } from "../../../(admin)/review/_lib/review-rows";
 
 const row = (id: string, over: Partial<SweepRow> = {}): SweepRow => ({
@@ -193,6 +194,28 @@ describe("runSweep — merge-queue style", () => {
     expect(sent[0]!.expectedRevisions.p0).toBe(1);
   });
 
+  it("a declined confirmation ends the run: no later call asks again", async () => {
+    const plan = sweepPlan(
+      Array.from({ length: PROPOSAL_BATCH_MAX * 2 + 1 }, (_, i) =>
+        row(`p${i}`)
+      ),
+      null
+    );
+    const run = async (err: Error) => {
+      let calls = 0;
+      const results = await runSweep(plan, async () => {
+        calls += 1;
+        throw err;
+      });
+      expect(results).toHaveLength(plan.sweep.length);
+      expect(results.every((r) => !r.success)).toBe(true);
+      return calls;
+    };
+    expect(await run(new PresenceDeclined("no"))).toBe(1);
+    // Any other failure is that call's own: the run goes on.
+    expect(await run(new Error("network"))).toBe(3);
+  });
+
   it("each refused item is named; the pod's answers for the others are kept", async () => {
     const plan = sweepPlan([row("a"), row("b"), row("c")], null);
     const results = await runSweep(plan, async (input) => ({
@@ -216,6 +239,7 @@ describe("runSweep — merge-queue style", () => {
     );
     expect(outcome).toEqual({
       approved: 2,
+      notNeeded: 0,
       failures: [
         {
           title: "Doc a",

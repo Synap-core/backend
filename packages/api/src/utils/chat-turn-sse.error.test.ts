@@ -145,3 +145,14 @@ describe("terminal error frame — carries the classification, not a constant", 
     expect(typeof frame.eventId).toBe("string");
   });
 });
+
+describe("terminal error frame — a limit of ours that says so", () => {
+  it("a bare TOO_MANY_REQUESTS stays unclassified and unrecoverable (fail-safe)", () => {
+    const frame = startedSequencer().error(
+      new TRPCError({ code: "TOO_MANY_REQUESTS", message: "slow down" })
+    );
+    expect(frame.code).toBe("unknown");
+    expect(frame.recoverable).toBe(false);
+    expect("retryAfterSeconds" in frame).toBe(false);
+  });
+});

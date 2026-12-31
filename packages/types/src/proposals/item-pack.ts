@@ -1,11 +1,13 @@
 /**
  * ITEM PACK — one proposal that carries N independent items, each reviewed on
- * its own. Two packs use it today:
+ * its own. Three packs use it today:
  *
  *   - `pod_hygiene/cleanup_pack` (items at the TOP LEVEL of `proposals.data`,
  *     shape in `../pod-hygiene/cleanup-pack.ts`);
  *   - `entity/update_pack` (filed through the gate, so its items sit inside
- *     the request-shaped envelope at `proposals.data.data`; shape below).
+ *     the request-shaped envelope at `proposals.data.data`; shape below);
+ *   - `entity/delete_pack` (filed the same way): many existing records to
+ *     remove with one approval; shape at the end.
  *
  * A board change (`whiteboard/update_shapes`, `delete_shapes`) shares its
  * review mechanic, its shapes as items (`proposalItemRefs`), but applies
@@ -51,6 +53,8 @@ export interface StoredItemOutcome {
   /** `reverting` / `reverted` only: who undoes it, and when it had been applied (ISO). */
   revertedBy?: string;
   appliedAt?: string;
+  /** `applied` only: an undo could not put it back (purged, removed again). */
+  lost?: true;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
@@ -116,6 +120,7 @@ export function readItemOutcomes(
           ? { revertedBy: o.revertedBy }
           : {}),
         ...(typeof o.appliedAt === "string" ? { appliedAt: o.appliedAt } : {}),
+        ...(o.lost === true ? { lost: true as const } : {}),
       };
     }
   }
@@ -170,8 +175,8 @@ export function readItemPackRefs(data: unknown): string[] {
   // with a `ref`), so a per-item drop on a pack is checked too.
   const items = Array.isArray(top?.items)
     ? top.items
-    : isUpdatePackData(top?.data)
-      ? (top.data as { items: unknown[] }).items
+    : isUpdatePackData(top?.data) || isDeletePackData(top?.data)
+      ? ((top!.data as { items?: unknown[] }).items ?? [])
       : Array.isArray(top?.deferredWrites)
         ? top.deferredWrites
         : [];
@@ -299,4 +304,237 @@ export function readUpdatePackItems(stored: unknown): {
     }
   }
   return { batchId: pack.batchId, items, unreadable };
+}
+
+// ── The delete pack (`entity/delete_pack`) ───────────────────────────────────
+
+export const DELETE_PACK_SCHEMA = "delete_pack/1";
+/** The proposal type it is filed under (target type `entity`). */
+export const DELETE_PACK_PROPOSAL_TYPE = "delete_pack";
+
+/**
+ * Records one removal request may hold. The bound is the stored request, not
+ * the apply (which goes chunk by chunk in the approval worker): an item is
+ * about 100 bytes and its outcome about as much, so 10,000 is a row of about
+ * 2 MB that the review page reads whole and every chunk rewrites. The body
+ * limit of the doors (10 MB) and the worker's 4 hours are both far beyond it.
+ */
+export const DELETE_PACK_MAX_ITEMS = 10_000;
+
+/** A record's name on its item is cut here: it is a label, never the record. */
+export const DELETE_PACK_NAME_MAX = 120;
+
+/**
+ * Why a record was left as it is at approval (`outcomes[ref].reason` of a
+ * `refused` item). Codes: each surface says them in the reader's language.
+ */
+export const DELETE_PACK_KEPT_REASONS = [
+  /** It was removed (or purged) by somebody else meanwhile. */
+  "gone",
+  /** A person changed it after the request was filed. */
+  "changed",
+  /** The approver may not remove it. */
+  "not_allowed",
+] as const;
+export type DeletePackKeptReason = (typeof DELETE_PACK_KEPT_REASONS)[number];
+
+export interface DeletePackItem {
+  /** The record's id: unique per pack, and the `rejectItem` key. */
+  ref: string;
+  /** Its name and kind when the request was filed, for the review surface. */
+  name: string | null;
+  kind: string | null;
+}
+
+export interface DeletePackKindCount {
+  kind: string | null;
+  count: number;
+  /** The kind's own display name when the request was filed. */
+  name?: string;
+}
+
+/** The records of one space (`id` null: in no space). Named by the reader. */
+export interface DeletePackSpaceCount {
+  id: string | null;
+  count: number;
+}
+
+/** The records a connected source brought and still syncs, and which sources. */
+export interface DeletePackSynced {
+  count: number;
+  providers: string[];
+}
+
+/** The gate payload of an `entity/delete_pack` proposal (`proposals.data.data`). */
+export interface DeletePackData {
+  schema: typeof DELETE_PACK_SCHEMA;
+  batchId: string;
+  /** ISO: a person's change after it keeps the record. */
+  filedAt: string;
+  /** Counted at filing, so a list row says them without the items. */
+  total: number;
+  /** Most records first. */
+  kinds: DeletePackKindCount[];
+  /** Most records first; absent when they all share one place. */
+  spaces?: DeletePackSpaceCount[];
+  /** Absent when no source syncs any of them. */
+  synced?: DeletePackSynced;
+  items: DeletePackItem[];
+}
+
+/** True for a delete pack's gate payload (a lean list row's has no `items`). */
+export function isDeletePackData(
+  data: unknown
+): data is Omit<DeletePackData, "items"> & { items?: DeletePackItem[] } {
+  const d = asRecord(data);
+  return d?.schema === DELETE_PACK_SCHEMA && typeof d.batchId === "string";
+}
+
+/** The records counted by kind, most first; the kind's slug breaks a tie. */
+export function countDeletePackKinds(
+  items: readonly Pick<DeletePackItem, "kind">[]
+): DeletePackKindCount[] {
+  const counts = new Map<string | null, number>();
+  for (const { kind } of items) counts.set(kind, (counts.get(kind) ?? 0) + 1);
+  return [...counts]
+    .map(([kind, count]) => ({ kind, count }))
+    .sort(
+      (a, b) => b.count - a.count || (a.kind ?? "").localeCompare(b.kind ?? "")
+    );
+}
+
+export interface ReadDeletePack {
+  filedAt: string | null;
+  total: number;
+  kinds: DeletePackKindCount[];
+  /** Empty when they all share one place. */
+  spaces: DeletePackSpaceCount[];
+  synced: DeletePackSynced | null;
+  items: DeletePackItem[];
+  /** Entries present but unreadable: counted, never dropped silently. */
+  unreadable: number;
+}
+
+/**
+ * Read a delete pack from a stored proposal row's `data` or from the bare gate
+ * payload; null when it is neither.
+ */
+export function readDeletePack(stored: unknown): ReadDeletePack | null {
+  const top = asRecord(stored);
+  const pack = isDeletePackData(top)
+    ? top
+    : isDeletePackData(top?.data)
+      ? top.data
+      : null;
+  if (!pack) return null;
+  const raw = Array.isArray(pack.items) ? (pack.items as unknown[]) : [];
+  const items: DeletePackItem[] = [];
+  for (const entry of raw) {
+    const item = asRecord(entry);
+    if (typeof item?.ref !== "string") continue;
+    items.push({
+      ref: item.ref,
+      name: typeof item.name === "string" ? item.name : null,
+      kind: typeof item.kind === "string" ? item.kind : null,
+    });
+  }
+  // What is shown is what would go: the stored counts speak only for a copy
+  // that left its records out (a list row).
+  const counted = Array.isArray(pack.items);
+  const kindRows = Array.isArray(pack.kinds) ? pack.kinds : [];
+  const named = (row: DeletePackKindCount): DeletePackKindCount => {
+    const name = kindRows.find((k) => k?.kind === row.kind)?.name;
+    return typeof name === "string" ? { ...row, name } : row;
+  };
+  return {
+    filedAt: typeof pack.filedAt === "string" ? pack.filedAt : null,
+    total:
+      !counted && typeof pack.total === "number" ? pack.total : items.length,
+    kinds:
+      !counted && Array.isArray(pack.kinds)
+        ? pack.kinds
+        : countDeletePackKinds(items).map(named),
+    spaces: Array.isArray(pack.spaces) ? pack.spaces : [],
+    synced: Array.isArray(pack.synced?.providers) ? pack.synced : null,
+    items,
+    unreadable: raw.length - items.length,
+  };
+}
+
+/**
+ * The kinds of the records a many-record request (`entity/update_pack`,
+ * `entity/delete_pack`) touches, each once; null when `action` is no such
+ * request. Its own id is a batch's, so nothing stored names a kind: a limit by
+ * kind must hold for EACH of these. A record with no kind reads as null.
+ */
+export function packKinds(
+  action: string,
+  data: unknown
+): (string | null)[] | null {
+  const kinds =
+    action === DELETE_PACK_PROPOSAL_TYPE
+      ? readDeletePack(data)?.items.map((item) => item.kind)
+      : action === "update_pack"
+        ? readUpdatePackItems(data).items.map((item) => item.subject.kind)
+        : undefined;
+  return kinds?.length ? [...new Set(kinds)] : null;
+}
+
+/**
+ * Did an approval apply part of this pack, whatever became of the request?
+ * What an undo already tried and could not put back no longer counts. SQL
+ * twin: `NOT_PARTLY_APPLIED` (`proposal-transition.ts`).
+ */
+export function hasAppliedItems(data: unknown): boolean {
+  return Object.values(readItemOutcomes(data)).some(
+    (o) => o.outcome === "applied" && !o.lost
+  );
+}
+
+/** A record the act removed, and the instant it wrote on it. */
+export interface RemovedRecord {
+  id: string;
+  at: string;
+}
+
+/** What a pack's approval removed and has not put back, from its outcomes. */
+export function removedByDeletePack(data: unknown): RemovedRecord[] {
+  return Object.entries(readItemOutcomes(data))
+    .filter(([, o]) => o.outcome === "applied" && !o.lost)
+    .map(([id, o]) => ({ id, at: o.at }));
+}
+
+/**
+ * The outcomes after an undo: each restored record reads undone, each one that
+ * could not come back is `lost`, so Undo is not offered for it for ever; a request
+ * that goes back to review (`reopen`) starts with none, so approving it again
+ * removes them again.
+ */
+export function outcomesAfterRestore(
+  data: unknown,
+  args: {
+    restored: readonly string[];
+    lost?: readonly string[];
+    userId: string;
+    reopen: boolean;
+  }
+): Record<string, StoredItemOutcome> {
+  if (args.reopen) return {};
+  const outcomes = readItemOutcomes(data);
+  const at = new Date().toISOString();
+  for (const id of args.restored) {
+    const was = outcomes[id];
+    if (!was) continue;
+    outcomes[id] = {
+      outcome: "reverted",
+      at,
+      revertedBy: args.userId,
+      appliedAt: was.at,
+    };
+  }
+  for (const id of args.lost ?? []) {
+    const was = outcomes[id];
+    if (was) outcomes[id] = { ...was, lost: true };
+  }
+  return outcomes;
 }

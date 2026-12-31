@@ -15,6 +15,8 @@
  * a guess, and never a person's name.
  */
 import { Lock } from "lucide-react";
+import Link from "next/link";
+import { consolePath } from "@synap-core/types/console";
 import { trpc } from "../../../lib/trpc";
 import {
   ambientCatalogLocale,
@@ -105,8 +107,18 @@ export function whyNotDecide(
   return t("cannotDecide.unknown");
 }
 
+/** Stands in for the space's name to find where the sentence places it. */
+const SPACE_MARK = "\uE000";
+
 /** The sentence as text, for a row's note. Mounted only for a refused request. */
-export function CannotDecideText({ request }: { request: UndecidableRequest }) {
+export function CannotDecideText({
+  request,
+  linkSpace = false,
+}: {
+  request: UndecidableRequest;
+  /** Draw the space's name as a link to it (the bar; a row's note stays text). */
+  linkSpace?: boolean;
+}) {
   const t = cannotDecideT();
   // The person's own spaces: a space they do not hold is never named.
   const spaces = trpc.workspaces.list.useQuery(undefined, {
@@ -116,7 +128,27 @@ export function CannotDecideText({ request }: { request: UndecidableRequest }) {
   const space = request.workspaceId
     ? spaces.data?.find((s) => s.id === request.workspaceId)
     : undefined;
-  return <>{whyNotDecide(request, space?.name ?? null, t)}</>;
+  const sentence = whyNotDecide(request, space?.name ?? null, t);
+  const href = space ? consolePath({ page: "space", id: space.id }) : null;
+  // The link goes where the catalog put {space}, never on the first word that
+  // happens to read like the space's name.
+  const parts =
+    space && linkSpace && href
+      ? whyNotDecide(request, SPACE_MARK, t).split(SPACE_MARK)
+      : [];
+  if (!space || !href || parts.length !== 2) return <>{sentence}</>;
+  return (
+    <>
+      {parts[0]}
+      <Link
+        href={href}
+        className="underline underline-offset-2 hover:text-foreground"
+      >
+        {space.name}
+      </Link>
+      {parts[1]}
+    </>
+  );
 }
 
 /** The sentence in place of the buttons. */
@@ -131,7 +163,7 @@ export function CannotDecide({ request }: { request: UndecidableRequest }) {
         className="mt-0.5 h-4 w-4 shrink-0 text-foreground/55"
       />
       <span>
-        <CannotDecideText request={request} />
+        <CannotDecideText request={request} linkSpace />
       </span>
     </p>
   );

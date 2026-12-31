@@ -43,6 +43,7 @@ import {
   eq,
   runWithProbeWrites,
   runWithActingAgent,
+  runWithBoundingKey,
   runWithCallingKey,
   runWithClientKey,
   runWithRunReport,
@@ -72,7 +73,6 @@ import {
   AppGrantClaimError,
   parseAppGrantClaim,
 } from "../../../services/app-grant-claim.js";
-import { resolveSynapAiCeiling } from "../../../services/synap-ai-ceiling.js";
 import { intersectKeyGrants } from "../../../services/grant-intersection.js";
 import {
   isPersonDeviceToken,
@@ -86,12 +86,13 @@ import {
   isSubTokenFeatureEnabled,
   resolveExternalUserMapping,
 } from "../../../services/external-user-mapping.js";
-import { authErrorResponse, shortenKeyId } from "../../../utils/auth-error.js";
 import {
-  GUEST_REFUSED_BODY,
-  isGuestPrincipal,
-} from "../../../access/guest-containment.js";
-import { reportNoPodAccess } from "../../../access/pod-access.js";
+  authErrorResponse,
+  OUTSIDE_USER_BLANK,
+  OUTSIDE_USER_UNAVAILABLE,
+  shortenKeyId,
+} from "../../../utils/auth-error.js";
+import { GUEST_REFUSED_BODY } from "../../../access/guest-containment.js";
 import { reportRunnerState } from "../../../services/focus-sessions/session-runners.js";
 import {
   readRequestRunFence,
@@ -104,7 +105,8 @@ import {
 } from "../../../utils/device-session.js";
 import type { HubVariables } from "../rest/_shared.js";
 import { hubAuthSkipped, hubRelativePath } from "./auth-skip.js";
-import { keyFenceRefusal } from "./fence-refusal.js";
+import { isCapabilityRun, keyFenceRefusal } from "./fence-refusal.js";
+import { guestOrReported, turnRights } from "./turn-rights.js";
 
 const logger = createLogger({ module: "hub-protocol-auth" });
 
@@ -131,11 +133,9 @@ async function refuseGuestPrincipal(
 ): Promise<Response | null> {
   const userId = c.get("userId") as string | undefined;
   if (!userId) return null;
-  if (await isGuestPrincipal(userId, c.req.raw)) {
-    return c.json(GUEST_REFUSED_BODY, 403);
-  }
-  await reportNoPodAccess(userId, c.req.raw, "hub");
-  return null;
+  return (await guestOrReported(userId, c.req.raw))
+    ? c.json(GUEST_REFUSED_BODY, 403)
+    : null;
 }
 
 /** The bearer token of an `Authorization` header — the ONE parser. */
@@ -241,17 +241,9 @@ async function authenticateIsDelegation(
       message: "The delegated operator header does not match the delegation.",
     });
   }
-  const operator = await db.query.users.findFirst({
-    where: eq(users.id, delegation.operatorUserId),
-    columns: { id: true },
-  });
-  if (!operator) {
-    return authErrorResponse(c, "key_revoked", {
-      message: "This delegation's operator is not a user of this pod.",
-    });
-  }
 
-  // One bucket per AI service, as the single is_internal key had.
+  // One bucket per AI service, as the single is_internal key had. Counted on
+  // every request, before the database is asked anything.
   if (
     !apiKeyService.checkRateLimit(
       `is-delegation:${delegation.audience}`,
@@ -266,8 +258,6 @@ async function authenticateIsDelegation(
   c.set("scopes", delegation.scopes);
   c.set("keyType", "is_internal");
   c.set("keyWorkspaceId", null);
-  const refused = await refuseGuestPrincipal(c);
-  if (refused) return refused;
   // A turn of the AI service is never the person at their controls: it
   // purges nothing, whatever its grant (finding c26c9a96).
   if (
@@ -281,6 +271,21 @@ async function authenticateIsDelegation(
       403
     );
   }
+  // What the database says of this turn's person and Synap AI: reads of the
+  // same turn that arrive together share one check, a write does its own
+  // (`turn-rights.ts`). Everything above and below runs on every request.
+  const rights = await turnRights(
+    token,
+    delegation,
+    c.req.method,
+    hubRelativePath(c.req.path)
+  );
+  if (rights.status === "unknown-operator") {
+    return authErrorResponse(c, "key_revoked", {
+      message: "This delegation's operator is not a user of this pod.",
+    });
+  }
+  if (rights.status === "guest") return c.json(GUEST_REFUSED_BODY, 403);
   // The turn's grant. FAIL CLOSED: a claim that does not parse is refused, never widened to `*`; a paused Synap AI is
   // refused; a ceiling that cannot be read throws (a failed read is not "none").
   //  1. A turn that names the person's Synap AI (`act.sub`, `resolveSynapAiCeiling` applies) reads under the ceiling
@@ -338,12 +343,7 @@ async function authenticateIsDelegation(
         "Synap AI has no access yet, so an app cannot chat through it: the person chooses what Synap AI may read (there is nothing for an agent to ask for).",
     });
   };
-  const ceiling = delegation.agentUserId
-    ? await resolveSynapAiCeiling(
-        delegation.operatorUserId,
-        delegation.agentUserId
-      )
-    : ({ status: "not-applicable" } as const);
+  const { ceiling } = rights;
   let grant: KeyGrant;
   let bounded: boolean;
   if (ceiling.status === "not-applicable") {
@@ -389,6 +389,15 @@ async function authenticateIsDelegation(
       bounded = false;
     }
   }
+  // The key whose grant bounds this turn (the person's Synap AI): what a
+  // refusal inside it asks to widen. Never the calling key (attribution).
+  const boundingKey =
+    ceiling.status === "ok"
+      ? {
+          keyId: ceiling.keyId,
+          permissions: ceiling.grant.scopes.flatMap((s) => [...s.permissions]),
+        }
+      : undefined;
   if (bounded) {
     // The same door fence an API key's grant meets (see the key path above).
     // Plus the turn's own conversation and the AI service's runtime reads
@@ -407,6 +416,26 @@ async function authenticateIsDelegation(
         c.req.query("channelId") ?? null
       )
     ) {
+      // Only a run the agent asked for files a request: a turn's background
+      // reads are refused every turn.
+      if (isCapabilityRun(c.req.method, rel)) {
+        const body = await c.req.json().catch(() => null);
+        return c.json(
+          await runWithBoundingKey(boundingKey, () =>
+            keyFenceRefusal({
+              method: c.req.method,
+              path: rel,
+              grant,
+              run: {
+                body,
+                sessionHeader: c.req.header("x-session-id"),
+                userId: delegation.operatorUserId,
+              },
+            })
+          ),
+          403
+        );
+      }
       const refusal = isDelegationDoorRefusal(
         c.req.method,
         rel,
@@ -453,7 +482,9 @@ async function authenticateIsDelegation(
           // beside Synap AI's (`outside-agent-write-mode.ts`, decision 4).
           () =>
             runWithTurnChannel(delegation.channelId, () =>
-              runWithTurnCallerAgent(delegation.callerAgentUserId, () => next())
+              runWithTurnCallerAgent(delegation.callerAgentUserId, () =>
+                runWithBoundingKey(boundingKey, () => next())
+              )
             )
         )
       )
@@ -605,8 +636,8 @@ export const hubAuthMiddleware = async (
       return c.json({ error: "Rate limit exceeded" }, 429);
     }
 
-    // Default — pass-through. Used both as the "feature disabled" path and
-    // as the safe fallback when the sub-token resolver fails for any reason.
+    // Default — pass-through: the "feature disabled" path, and every request
+    // that names no external user.
     let resolvedUserId = keyRecord.userId;
     const resolvedScopes = keyRecord.scope;
     // TRUE only once the X-External-User-Id remap below has actually resolved
@@ -632,6 +663,9 @@ export const hubAuthMiddleware = async (
       keyRecord.keyType !== APP_PERSON_KEY_TYPE
     ) {
       const externalUserId = c.req.header("x-external-user-id");
+      if (externalUserId !== undefined && !externalUserId.trim()) {
+        return c.json(OUTSIDE_USER_BLANK, 400);
+      }
       if (externalUserId) {
         // The source label is optional metadata (best-effort hint for the
         // auto-created user). We don't fetch the parent agent's type here —
@@ -644,6 +678,7 @@ export const hubAuthMiddleware = async (
           externalUserId,
           {
             parentOwnerUserId: keyRecord.userId,
+            seatWorkspaceId: keyRecord.workspaceId,
           }
         );
         if (mapping) {
@@ -652,12 +687,13 @@ export const hubAuthMiddleware = async (
           c.set("parentKeyId", keyRecord.id);
           c.set("externalUserId", externalUserId);
         } else {
-          // Lookup/create failed — never fail closed. Fall back to the
-          // parent key's owner with a warning so operators can investigate.
+          // Lookup/create failed: who this request is for is not known, so it
+          // is not run at all.
           logger.warn(
             { parentKeyId: keyRecord.id, externalUserId },
-            "Sub-token mapping unavailable — falling back to parent key owner"
+            "Sub-token mapping unavailable — request refused"
           );
+          return c.json(OUTSIDE_USER_UNAVAILABLE, 503);
         }
       }
     } else if (
@@ -829,6 +865,15 @@ export const hubAuthMiddleware = async (
             path: rel,
             grant: keyIdentity.grant!,
             keyId: keyRecord.id,
+            ...(isCapabilityRun(c.req.method, rel)
+              ? {
+                  run: {
+                    body: await c.req.json().catch(() => null),
+                    sessionHeader: c.req.header("x-session-id"),
+                    userId: c.get("userId") as string,
+                  },
+                }
+              : {}),
           }),
           403
         );

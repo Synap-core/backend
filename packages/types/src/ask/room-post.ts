@@ -58,12 +58,45 @@ export interface RoomPostRecord {
     title: string;
     url?: string;
   };
+  /** An entity's profile slug (`"decision"`, `"task"`), so a surface can draw it as one. */
+  objectKind?: string;
 }
+
+/**
+ * A DECISION's card in the room, as data (founder, 28 Dec 2026: the room shows
+ * the whole decision and what the person decided). Server-owned, stamped by
+ * the room projector on the card of a slot that asks a decision entity
+ * (`slot.decisionId`), and rewritten once it is decided. The card's text says
+ * the same words, so an AI reading the room's text gets them too.
+ */
+export interface RoomPostDecision {
+  /** The `decision` entity. */
+  entityId: string;
+  title: string;
+  /** What the decision says beyond its title. */
+  summary?: string;
+  /** What the person chooses between, as the card offers it. */
+  options: Array<{ label: string; recommended?: true }>;
+  /** Set once decided: the choice, in the card's words. */
+  chosen?: string;
+  decidedBy?: { id: string; name: string | null };
+  /** ISO. */
+  decidedAt?: string;
+}
+
+/**
+ * How a slot's card was settled: the person answered it (typed, tapped,
+ * relayed, or refused), did it ("I did this"), handed it back ("Not mine"),
+ * or it closed with no answer (`state` / `closed` say why).
+ */
+export type AskSettledBy = "answer" | "attested" | "handed_back" | "withdrawn";
 
 export interface RoomPostMeta {
   kind: RoomPostKind;
   /** Server-owned, on the pod's own system line (`kind: "update"`). */
   record?: RoomPostRecord;
+  /** Server-owned, on the card of a slot asking a decision (`RoomPostDecision`). */
+  decision?: RoomPostDecision;
   /** The owed slot a `question` is about — its declared label. */
   slotLabel?: string;
   /**
@@ -71,6 +104,11 @@ export interface RoomPostMeta {
    * matching a card to its slot prefers it and falls back to `slotLabel`.
    */
   slotKey?: string;
+  /**
+   * The session holding the slot, when it is NOT the room's own: a question
+   * asked in a room of no session (or of an ended one). Absent: the room's.
+   */
+  askSessionId?: string;
   /** The version of the ask this card shows. Absent = 1. */
   askVersion?: number;
   /**
@@ -112,6 +150,8 @@ export interface RoomPostMeta {
    * Its presence leaves the question not open.
    */
   state?: QuestionState;
+  /** Stamped by the room projector with `state`: what settled it. */
+  settledBy?: AskSettledBy;
 }
 
 /** Read the marker back off a message's metadata. Pure; `null` when absent. */

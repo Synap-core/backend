@@ -14,6 +14,7 @@ export {
   type RoomPostKind,
   type RoomPostMeta,
   type RoomPostRecord,
+  type RoomPostDecision,
 } from "@synap-core/types/ask";
 
 /** Which slot, and which version of its ask, a question post stands for. */

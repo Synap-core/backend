@@ -22,6 +22,59 @@ export const PALETTE_SCORE_FLOOR = 0.3;
 export const PALETTE_TOP_FLOOR = 0.5;
 /** The score of every row of a browse ("whiteboards": a kind or type, no words). */
 export const PALETTE_BROWSE_SCORE = 0.6;
+/**
+ * The score from which a row counts as a NAME match (founder, 28 Dec 2026,
+ * decision 1e35edc4). `rowScore` is `0.8 * max(title, 0.6 * snippet) + 0.2 *
+ * signal`: a row found only through its snippet or description scores at most
+ * 0.8 * 0.6 + 0.2 = 0.68, and a full title match at least 0.8 (signal 0). 0.7
+ * sits between the two bounds. A test in `score.test.ts` pins both bounds, so
+ * a change of the weights cannot move a row across the line unseen.
+ */
+export const PALETTE_NAME_MATCH_FLOOR = 0.7;
+/**
+ * Bigger objects first, among the same kind of match (founder, 26 Dec 2026,
+ * amended 28 Dec 2026 by decision 1e35edc4: a name match comes before a
+ * description match, whatever the kind): rows are ordered by the NAME-MATCH
+ * band, then by the TIER of their kind, then by score. Inside a band a project
+ * comes before a space, a space before a goal, a goal before everything else
+ * (playbooks, entities, documents, sessions, views... share the last tier and
+ * keep their score order). ONE table: the pod sorts by it, and a surface that
+ * draws more than the pod's order reads the same table, never its own.
+ */
+export const PALETTE_KIND_TIERS: Readonly<Record<string, number>> = {
+  project: 0,
+  space: 1,
+  goal: 2,
+};
+/** The tier of every kind the table does not name. */
+export const PALETTE_REST_TIER = 3;
+
+/** A row's tier (0 = biggest): lower comes first. */
+export function paletteRowTier(row: Pick<PaletteRow, "kind">): number {
+  return PALETTE_KIND_TIERS[row.kind] ?? PALETTE_REST_TIER;
+}
+
+/** 0 for a name match (score from the floor up), 1 for anything weaker. */
+function paletteNameBand(row: Pick<PaletteRow, "score">): number {
+  return row.score >= PALETTE_NAME_MATCH_FLOOR ? 0 : 1;
+}
+
+/**
+ * `Array.sort` order: name matches first, then bigger objects first, then best
+ * score first. The best name match leads; the kind order breaks ties between
+ * name matches.
+ */
+export function comparePaletteRows(
+  a: Pick<PaletteRow, "kind" | "score">,
+  b: Pick<PaletteRow, "kind" | "score">
+): number {
+  return (
+    paletteNameBand(a) - paletteNameBand(b) ||
+    paletteRowTier(a) - paletteRowTier(b) ||
+    b.score - a.score
+  );
+}
+
 export const PALETTE_DEFAULT_LIMIT = 20;
 export const PALETTE_MAX_LIMIT = 50;
 
@@ -60,7 +113,7 @@ export interface PaletteKindRow {
 
 export interface PaletteRow {
   id: string;
-  /** entity | document | view | channel | skill | rule | automation | session | goal | project */
+  /** entity | document | view | channel | skill | rule | automation | session | goal | project (| space, tier 1, once spaces are searched) */
   kind: string;
   title: string;
   /** A record's kind slug. */

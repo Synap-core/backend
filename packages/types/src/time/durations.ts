@@ -54,6 +54,11 @@ export const DURATIONS = {
    */
   hotRetention: { days: 90 },
   /**
+   * How long an automation's person is not told again that it leaves out their
+   * conversations: a daily one would be noise.
+   */
+  leftOutConversationTold: { days: 30 },
+  /**
    * How long the pod's record must read no paused thing lacking a Wait
    * before hold-resume's evaluation may switch off (W-off, decision F3).
    */
@@ -95,6 +100,17 @@ export const DURATIONS = {
    * Well under the sweeper's 30 s grace, so the push still beats it.
    */
   freshOwedMinAge: { seconds: 2 },
+  /**
+   * How long a new goal's fact waits for the rest of its birth (its people,
+   * its edges, a born-closed close). The start ends it as soon as the goal is
+   * whole; it runs out only when the start died, and the goal is then told.
+   */
+  goalBirthHold: { minutes: 2 },
+  /**
+   * How often a process re-reads whether a chat turn it runs was asked to stop.
+   * A safety net only: the stop is pushed (`chat-turn-stop-listener.ts`, api).
+   */
+  chatTurnStopFallbackCheck: { seconds: 15 },
   /** A conversation wait's floor poll (the bridge's push channel), same net. */
   conversationWaitFallbackPoll: { seconds: 60 },
   /**

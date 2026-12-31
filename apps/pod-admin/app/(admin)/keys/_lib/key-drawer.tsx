@@ -13,6 +13,8 @@ import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "@synap-core/api-types";
+import { NO_SPACE_PLACE } from "@synap-core/types/grants";
+import { resolvePlaceLabel } from "@synap-core/types/vocabulary";
 import { trpc } from "../../../../lib/trpc";
 import { agentAccessHref } from "../../../../lib/console-nav";
 import { formatRelative, readableError } from "../../../../lib/format";
@@ -106,9 +108,7 @@ export function KeyDrawer({
           <ResourceRowError
             message="Couldn't load this key's detail."
             hint={
-              <p className="text-[12.5px]">
-                {readableError(detail.error.message)}
-              </p>
+              <p className="type-meta">{readableError(detail.error.message)}</p>
             }
             onRetry={() => void detail.refetch()}
           />
@@ -137,7 +137,7 @@ export function KeyDrawer({
             <Section title="What it did on the pod">
               {detail.data.proposals.length === 0 &&
               detail.data.sessions.length === 0 ? (
-                <p className="text-[12.5px] text-foreground/75">
+                <p className="type-meta text-foreground/75">
                   No proposals filed and no sessions worked in with this key.
                 </p>
               ) : (
@@ -242,15 +242,18 @@ type Grant =
 function GrantCard({ grant }: { grant: Grant }) {
   const t = useT(KEYS_CATALOGS);
   const pins = [
-    grant.workspaces
-      ? `Spaces: ${grant.workspaces.map((w) => w.name ?? t("detail.unnamedSpace")).join(", ")}`
-      : "Every space",
+    // The pod place has no space list: never "Every space" (decision 097415a5).
+    grant.place.kind === "podPlace"
+      ? resolvePlaceLabel(NO_SPACE_PLACE)
+      : grant.workspaces
+        ? `Spaces: ${grant.workspaces.map((w) => w.name ?? t("detail.unnamedSpace")).join(", ")}`
+        : "Every space",
     grant.projectIds ? `${grant.projectIds.length} project(s)` : null,
     grant.entityIds ? `${grant.entityIds.length} object(s)` : null,
   ].filter(Boolean);
   return (
     <div className="flex flex-col gap-2 rounded-lg bg-foreground/[0.03] p-3">
-      <div className="flex flex-wrap items-center gap-2 text-[12px] text-foreground/75">
+      <div className="flex flex-wrap items-center gap-2 type-meta text-foreground/75">
         {grant.label && (
           <span className="font-medium text-foreground">{grant.label}</span>
         )}
@@ -265,10 +268,10 @@ function GrantCard({ grant }: { grant: Grant }) {
       <ul className="flex flex-col gap-1">
         {grant.permissions.map((p) => (
           <li key={p} className="flex items-baseline justify-between gap-3">
-            <span className="text-[13px] text-foreground">
+            <span className="type-caption text-foreground">
               {permissionLabel(p)}
             </span>
-            <code className="shrink-0 text-[11px] text-foreground/60">{p}</code>
+            <code className="shrink-0 type-label text-foreground/60">{p}</code>
           </li>
         ))}
       </ul>
@@ -284,9 +287,7 @@ function UsageBars({
 }) {
   if (days.length === 0) {
     return (
-      <p className="text-[12.5px] text-foreground/75">
-        Not used in this window.
-      </p>
+      <p className="type-meta text-foreground/75">Not used in this window.</p>
     );
   }
   const max = Math.max(...days.map((d) => d.calls));
@@ -316,7 +317,7 @@ function UsageBars({
           </div>
         ))}
       </div>
-      <div className="flex gap-3 text-[11.5px] text-foreground/70">
+      <div className="flex gap-3 type-meta text-foreground/70">
         <span>{total.toLocaleString()} calls</span>
         {failed > 0 && (
           <Chip size="sm" variant="flat" color="danger">
@@ -347,10 +348,10 @@ function ActivityRow({
       >
         <span className="mt-0.5 text-foreground/60">{icon}</span>
         <span className="flex min-w-0 flex-col">
-          <span className="truncate text-[13px] text-foreground">
+          <span className="truncate type-caption text-foreground">
             {primary}
           </span>
-          <span className="truncate text-[11.5px] text-foreground/65">
+          <span className="truncate type-meta text-foreground/65">
             {secondary}
           </span>
         </span>
@@ -362,7 +363,7 @@ function ActivityRow({
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="flex flex-col gap-2.5">
-      <h3 className="text-[11px] font-medium uppercase tracking-wide text-foreground/65">
+      <h3 className="type-label font-medium uppercase tracking-wide text-foreground/65">
         {title}
       </h3>
       {children}
@@ -372,7 +373,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 
 function Facts({ rows }: { rows: Array<[string, string | null | undefined]> }) {
   return (
-    <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-[12.5px]">
+    <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 type-meta">
       {rows
         .filter(([, v]) => v)
         .map(([k, v]) => (

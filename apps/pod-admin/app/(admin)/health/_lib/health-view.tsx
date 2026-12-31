@@ -154,8 +154,8 @@ function MachineReady({
         {tone && (
           <StatusPill kind={tone} label={markLabel(t, view.level) ?? ""} />
         )}
-        <p className="text-[15px] font-medium text-foreground">{sentence}</p>
-        {more && <p className="text-[13px] text-foreground/65">{more}</p>}
+        <p className="type-body font-medium text-foreground">{sentence}</p>
+        {more && <p className="type-caption text-foreground/65">{more}</p>}
       </div>
       <div>
         <Button
@@ -466,8 +466,8 @@ function ActionBlock({
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-col gap-0.5">
-        <h4 className="text-[13px] font-medium text-foreground">{title}</h4>
-        <p className="text-[12.5px] text-foreground/65">{body}</p>
+        <h4 className="type-caption font-medium text-foreground">{title}</h4>
+        <p className="type-meta text-foreground/65">{body}</p>
       </div>
       {result && (
         <div>
@@ -522,7 +522,7 @@ function ThresholdsForm({
           const problem = problems[m];
           return (
             <fieldset key={m} className="flex flex-col gap-1">
-              <legend className="text-[13px] font-medium text-foreground">
+              <legend className="type-caption font-medium text-foreground">
                 {metricName(t, m)}
               </legend>
               <div className="flex flex-wrap gap-3">
@@ -554,12 +554,12 @@ function ThresholdsForm({
                 />
               </div>
               {problem && (
-                <p role="alert" className="text-[12px] text-status-down">
+                <p role="alert" className="type-meta text-status-down">
                   {t(`problem.${problem}`)}
                 </p>
               )}
               {m === "disk" && (
-                <p className="text-[12px] text-foreground/65">
+                <p className="type-meta text-foreground/65">
                   {t("thresholds.diskNote")}
                 </p>
               )}

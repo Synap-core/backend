@@ -74,6 +74,16 @@ describe("initials", () => {
     expect(initials("claude")).toBe("CL");
     expect(initials("  ")).toBe("?");
   });
+
+  it.each([
+    ["CRM (crm-app.synap.live)", "CR"],
+    ["Synap AI Chat (chat.synap.live)", "SC"],
+    ["Claude (Web)", "CL"],
+    ["Codex — Studio", "CS"],
+    ["(beta)", "(B"],
+  ])("passes over brackets and signs: %s is %s", (name, expected) => {
+    expect(initials(name)).toBe(expected);
+  });
 });
 
 describe("reviewReadsWide — a review that shows text reads at a document's width", () => {

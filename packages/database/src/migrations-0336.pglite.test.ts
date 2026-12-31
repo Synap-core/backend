@@ -29,7 +29,7 @@
 
 import { describe, it, expect } from "vitest";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
@@ -44,6 +44,15 @@ const M0336_FILE = "0336_site_collections.sql";
 const M0336 = read(M0336_FILE);
 const M0276 = read("0276_exposure_substrate.sql");
 const BASELINE = read("0000_baseline_schema.sql");
+/** Later migrations that add `resource_shares` columns (0588, …), from the folder. */
+const LATER_SHARE_COLUMNS = readdirSync(resolve(HERE, "../migrations"))
+  .filter((f) => /^\d{4}_.*\.sql$/.test(f) && f > M0336_FILE)
+  .sort()
+  .map(read)
+  .filter((text) =>
+    text.includes('ALTER TABLE "resource_shares" ADD COLUMN IF NOT EXISTS')
+  )
+  .join("\n");
 
 /** `ALTER TABLE "t" ADD COLUMN IF NOT EXISTS "c"` pairs in a SQL text. */
 function addedColumns(
@@ -202,6 +211,7 @@ describe("migration 0336 — site collections", { timeout: 60_000 }, () => {
     );
     await pg.exec(M0336);
     await pg.exec(M0336);
+    await pg.exec(LATER_SHARE_COLUMNS);
     const declared = getTableConfig(resourceShares)
       .columns.map((c) => c.name)
       .sort();

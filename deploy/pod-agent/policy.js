@@ -40,6 +40,8 @@ const SELF_HOSTED_REFUSALS = Object.freeze([
 /** age recipients: X25519 (`age1…`) and plugin recipients (`age1<plugin>1…`). */
 const AGE_RECIPIENT_PATTERN = /^age1[0-9a-z]{20,200}$/;
 const COMMAND_NAME_PATTERN = /^[a-z][a-z0-9-]{0,63}$/;
+/** A command an owner refuses also refuses its variants. */
+const COMMAND_FAMILY = Object.freeze({ "lab-preview-slot": "lab-preview" });
 
 function policyFile(deployDir) {
   return path.join(deployDir, "state", POLICY_FILE);
@@ -121,10 +123,16 @@ function policyRefusal(code, message) {
  * `commandName`, or when an archive has nobody to encrypt it to (D15).
  */
 function assertCommandAllowed(policy, commandName) {
-  if (policy.refuse.has(commandName)) {
+  const family = COMMAND_FAMILY[commandName];
+  const refused = policy.refuse.has(commandName)
+    ? commandName
+    : family && policy.refuse.has(family)
+      ? family
+      : null;
+  if (refused) {
     throw policyRefusal(
       "POD_POLICY_REFUSED",
-      `This pod's owner policy refuses "${commandName}" commands` +
+      `This pod's owner policy refuses "${refused}" commands` +
         (policy.error ? ` (${policy.error}: policy file unusable)` : "") +
         " — see deploy/state/pod-agent-policy.json."
     );

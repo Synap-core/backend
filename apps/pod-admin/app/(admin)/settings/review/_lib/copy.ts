@@ -18,6 +18,11 @@ export const en = {
   "language.fr": "Français",
   "language.failed": "Couldn’t change the language",
   "language.failedHint": "Nothing changed. Try again.",
+  "podLanguage.title": "Language of your company’s names",
+  "podLanguage.hint":
+    "The language the names of your company’s spaces, kinds and fields are written in, read by every AI that works here. Your own screen language is separate.",
+  "podLanguage.unread": "Couldn’t read the company’s language",
+  "podLanguage.failed": "Couldn’t change the company’s language",
   "groupBy.title": "Group requests by",
   "groupBy.unread":
     "Your saved choice couldn’t be read; requests are grouped by kind of decision until it can.",
@@ -27,6 +32,7 @@ export const en = {
     "Each piece of work shows its questions and its changes together.",
   "groupBy.hint.agent": "Each AI shows what it asks for.",
   "groupBy.hint.time": "One list, newest first.",
+  "groupBy.hint.project": "Each project shows what waits in it.",
   "layout.title": "Layout of each kind of decision",
   "layout.hint":
     "Each kind of decision opens in its own shape. Switch any of them to a plain list.",
@@ -142,6 +148,11 @@ export const fr: Catalog<typeof en> = {
   "language.fr": "Français",
   "language.failed": "Impossible de changer la langue",
   "language.failedHint": "Rien n’a changé. Réessayez.",
+  "podLanguage.title": "Langue des noms de votre entreprise",
+  "podLanguage.hint":
+    "La langue dans laquelle sont écrits les noms des espaces, types et champs de votre entreprise, lue par chaque IA qui y travaille. La langue de votre écran est distincte.",
+  "podLanguage.unread": "Impossible de lire la langue de l’entreprise",
+  "podLanguage.failed": "Impossible de changer la langue de l’entreprise",
   "groupBy.title": "Regrouper les demandes par",
   "groupBy.unread":
     "Votre choix n’a pas pu être lu ; les demandes sont regroupées par type de décision en attendant.",
@@ -152,6 +163,7 @@ export const fr: Catalog<typeof en> = {
   "groupBy.hint.agent": "Chaque IA montre ce qu’elle demande.",
   "groupBy.hint.time":
     "Une seule liste, de la plus récente à la plus ancienne.",
+  "groupBy.hint.project": "Chaque projet montre ce qui l’attend.",
   "layout.title": "Présentation de chaque type de décision",
   "layout.hint":
     "Chaque type de décision s’ouvre dans sa propre forme. Passez-en n’importe lequel en simple liste.",

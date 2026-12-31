@@ -40,6 +40,8 @@ const h = vi.hoisted(() => ({
   viewsAsked: [] as unknown[],
   viewGet: null as unknown as Read,
   cellAsked: [] as unknown[],
+  /** What `widgetDefinitions.get` answers (null: still loading). */
+  cellRow: null as Read | null,
   contextAsked: [] as unknown[],
   attached: [] as unknown[],
   created: [] as unknown[],
@@ -86,7 +88,15 @@ vi.mock("../../../lib/trpc", () => {
           },
         },
       }),
-      renderers: { status: query(() => h.status) },
+      renderers: {
+        status: query(() => h.status),
+        // A frame that is drawn asks for its host modules: still loading.
+        hostModuleManifest: query(() => ({
+          isLoading: true,
+          error: null,
+          data: undefined,
+        })),
+      },
       profiles: { getEffectiveRenderers: query(() => h.effective) },
       views: {
         adminList: {
@@ -106,9 +116,18 @@ vi.mock("../../../lib/trpc", () => {
       },
       widgetDefinitions: {
         get: {
-          useQuery: (input: unknown) => {
+          useQuery: (input: unknown, opts?: { enabled?: boolean }) => {
+            if (opts?.enabled === false)
+              return { isLoading: false, error: null, data: undefined };
             h.cellAsked.push(input);
-            return { isLoading: true, error: null, data: undefined };
+            return {
+              ...(h.cellRow ?? {
+                isLoading: true,
+                error: null,
+                data: undefined,
+              }),
+              refetch: () => {},
+            };
           },
         },
       },
@@ -142,13 +161,26 @@ vi.mock("../../../lib/trpc", () => {
       documents: {
         get: query(() => ok(null)),
         list: {
-          useQuery: (input: { type: "html" | "markdown" }) => {
+          // As the pod answers: narrowed to `workspaceId` when sent, the
+          // most recent `limit` rows pod-wide when not.
+          useQuery: (input: {
+            type: "html" | "markdown";
+            limit: number;
+            workspaceId?: string;
+          }) => {
             h.docsAsked.push(input);
+            const rows = (
+              h.docs[input.type] as Array<{ workspaceId?: string }>
+            ).filter(
+              (d) => !input.workspaceId || d.workspaceId === input.workspaceId
+            );
             return {
               isLoading: false,
               isError: !!h.docsError,
               error: h.docsError,
-              data: h.docsError ? undefined : { documents: h.docs[input.type] },
+              data: h.docsError
+                ? undefined
+                : { documents: rows.slice(0, input.limit) },
               refetch: () => {},
             };
           },
@@ -258,6 +290,7 @@ import {
   homeViewChoices,
   homeViewsInput,
   isDrawableHomeCell,
+  homeCellToRead,
   pageKey,
   homeWhiteboard,
   homeWrite,
@@ -342,6 +375,7 @@ beforeEach(() => {
   h.viewGet = ok({ view: { id: HOME_VIEW, name: "Cockpit", type: "bento" } });
   h.viewsAsked = [];
   h.cellAsked = [];
+  h.cellRow = null;
   h.contextAsked = [];
   h.attached = [];
   h.created = [];
@@ -972,6 +1006,7 @@ describe("pre-selection is only a DECLARED default (pure)", () => {
     unbound: true,
     declared: null,
     viewIds: ["a", "b"],
+    pageIds: [] as string[],
     mapCellKey: MAP,
   };
   it("a project with no Home starts on the whiteboard; with a Home, nothing", () => {
@@ -1104,7 +1139,81 @@ describe("pre-selection is only a DECLARED default (pure)", () => {
   });
 });
 
+describe("a Home a template installed in its own space (27 Dec 2026)", () => {
+  // `renderers.status` lists pod-wide cells only: this one is never in it.
+  const KEY = "cell:music:home";
+  const shipped = () =>
+    ok({
+      "entity-detail": null,
+      sources: { "entity-detail": null },
+      attached: {
+        "entity-detail": {
+          surface: { type: "cell_instance", id: "ci-2" },
+          body: "cell",
+          cellKey: KEY,
+          props: {},
+        },
+        "entity-card": null,
+      },
+    });
+  const module = {
+    typeKey: KEY,
+    rendererType: "frame",
+    rendererSource: "export default function Home() { return null }",
+    workspaceId: SPACE,
+  };
+
+  it("is drawn: its own row says it runs here, whatever the pod-wide list holds", () => {
+    h.effective = shipped();
+    h.cellRow = ok(module);
+    const out = html(<Page scope={space} />);
+    expect(out).not.toContain("can’t be shown here");
+    expect(out).not.toContain(en["home.undrawable.choose"]);
+    expect(h.cellAsked).toContainEqual({ typeKey: KEY });
+  });
+
+  it("is offered in the picker of a space with no Home, and only when it runs", () => {
+    const declared: HomeChoice = { kind: "cell", cellKey: KEY };
+    h.cellRow = ok(module);
+    expect(html(<Page scope={space} open declared={declared} />)).toContain(
+      en["home.pick.fromTemplate.meta"]
+    );
+    h.cellRow = ok(null);
+    expect(html(<Page scope={space} open declared={declared} />)).not.toContain(
+      en["home.pick.fromTemplate.meta"]
+    );
+  });
+
+  it("while its row is read, or when that read failed, it is never called undrawable", () => {
+    h.effective = shipped();
+    expect(html(<Page scope={space} />)).not.toContain("can’t be shown here");
+    h.cellRow = {
+      isLoading: false,
+      error: { data: { code: "INTERNAL_SERVER_ERROR" } },
+      data: undefined,
+    };
+    const out = html(<Page scope={space} />);
+    expect(out).not.toContain("can’t be shown here");
+    expect(out).toContain(en["home.failedRead"]);
+  });
+
+  it("a row this reader cannot see, or with no source of its own, is explained", () => {
+    h.effective = shipped();
+    h.cellRow = {
+      isLoading: false,
+      error: { data: { code: "NOT_FOUND" } },
+      data: undefined,
+    };
+    expect(html(<Page scope={space} />)).toContain("can’t be shown here");
+    h.cellRow = ok({ ...module, rendererType: "builtin", rendererSource: "" });
+    expect(html(<Page scope={space} />)).toContain("can’t be shown here");
+  });
+});
+
 describe("a Home pod admin cannot draw (lane H3, finding 5d0bc7be)", () => {
+  beforeEach(() => {
+    h.cellRow = ok(null);
+  });
   const undrawable = () =>
     ok({
       "entity-detail": null,
@@ -1127,7 +1236,10 @@ describe("a Home pod admin cannot draw (lane H3, finding 5d0bc7be)", () => {
     expect(out).toContain(en["home.undrawable.choose"]);
     expect(filled(out)).toBe(1);
     expect(controls(out)).toBe(1);
-    expect(h.cellAsked).toEqual([]);
+    // Only its own row was asked, to know.
+    expect(new Set(h.cellAsked.map((x) => JSON.stringify(x)))).toEqual(
+      new Set([JSON.stringify({ typeKey: "cell:builder-workspace:home" })])
+    );
     // The invitation's act is not drawn (its sentence also says "Choose a
     // Home that works here": the button is what must be absent).
     expect(out).not.toContain(`>${en["home.invite.choose"]}</button>`);
@@ -1258,7 +1370,7 @@ describe("the model", () => {
     ).toEqual({ state: "cell", cellKey: "generated:space-cockpit" });
   });
 
-  it("a space package's frame module made for the desktop app is said, not drawn (finding 5d0bc7be)", () => {
+  it("a cell the pod-wide list does not vouch for waits for its own row", () => {
     const status = {
       ...NO_PACKS,
       bundle: BUNDLE,
@@ -1287,6 +1399,24 @@ describe("the model", () => {
         status,
       })
     ).toEqual({ state: "undrawable" });
+    const read = {
+      state: "resolved" as const,
+      resolution: {
+        kind: "cell" as const,
+        ref: { kind: "cell" as const, cellKey: "cell:builder-workspace:home" },
+        via: "attached-surface" as const,
+        readFailed: false,
+      },
+      status,
+    };
+    expect(homeCellToRead(read)).toBe("cell:builder-workspace:home");
+    expect(homeState(read, { state: "loading" })).toEqual({ state: "loading" });
+    expect(
+      homeState(read, {
+        state: "ok",
+        row: { rendererType: "frame", rendererSource: "export default 1" },
+      })
+    ).toEqual({ state: "cell", cellKey: "cell:builder-workspace:home" });
   });
 
   it("draws what this host runs: the bundle's cell, a page cell, an HTML cell", () => {
@@ -1342,6 +1472,64 @@ const doc = (id: string, title: string, type: string, workspaceId = SPACE) => ({
   workspaceId,
 });
 
+// Founder, 29 Dec 2026: typed views stay drawn only by the renderer bundles;
+// a Home that is a page (or a markdown document) pod admin draws itself, on
+// every pod, a self-hosted one with no bundle included.
+describe("with no renderer bundle (a self-hosted pod)", () => {
+  const NO_BUNDLE = { ...NO_PACKS, bundle: null, defaults: {}, installed: [] };
+
+  it("a page Home still draws, in pod admin's own isolated frame", () => {
+    h.status = ok(NO_BUNDLE);
+    h.effective = attachedHome({
+      surface: { type: "document", id: DOC_HTML },
+      body: "html",
+      title: "Money",
+    });
+    const out = html(<Page scope={space} />);
+    expect(out).toContain("data-home-document");
+    expect(h.sections).toHaveLength(1);
+    expect(h.sections[0]).toMatchObject({ frameTitle: "Money" });
+    expect(out).not.toContain(`>${en["home.invite.choose"]}</button>`);
+  });
+
+  it("negative control: a view Home is not drawn without a bundle, only its door", () => {
+    h.status = ok(NO_BUNDLE);
+    h.effective = attachedHome({
+      surface: { type: "view", id: HOME_VIEW },
+      body: "bento",
+      title: "Cockpit",
+    });
+    const out = html(<Page scope={space} />);
+    expect(out).toContain(`/open/view/${HOME_VIEW}`);
+    expect(out).not.toContain("data-home-document");
+    expect(h.sections).toHaveLength(0);
+  });
+
+  it("a page the template declared is pre-selected in the picker of a space with no Home", () => {
+    expect(
+      preselectedCandidate({
+        of: "workspace",
+        unbound: true,
+        declared: { kind: "document", documentId: DOC_HTML },
+        viewIds: [HOME_VIEW],
+        pageIds: [DOC_HTML],
+        mapCellKey: null,
+      })
+    ).toBe(pageKey(DOC_HTML));
+    // Not listed (another space's, or the person deleted it): nothing.
+    expect(
+      preselectedCandidate({
+        of: "workspace",
+        unbound: true,
+        declared: { kind: "document", documentId: DOC_HTML },
+        viewIds: [HOME_VIEW],
+        pageIds: [],
+        mapCellKey: null,
+      })
+    ).toBeNull();
+  });
+});
+
 describe("a page or a document is a Home too", () => {
   it("an attached document draws BARE and filling: no section title, its own title only names the frame", () => {
     h.effective = attachedHome({
@@ -1369,13 +1557,69 @@ describe("a page or a document is a Home too", () => {
     expect(out).toContain(en["home.pick.page.document"]);
     expect(h.docsAsked).toEqual(
       expect.arrayContaining([
-        { type: "html", limit: 20, offset: 0 },
-        { type: "markdown", limit: 20, offset: 0 },
+        { type: "html", limit: 20, offset: 0, workspaceId: SPACE },
+        { type: "markdown", limit: 20, offset: 0, workspaceId: SPACE },
       ])
     );
     const dialog = out.slice(out.indexOf('role="dialog"'));
     expect(filled(dialog)).toBe(0);
     expect(controls(out)).toBeLessThanOrEqual(15);
+  });
+
+  it("on a busy pod, the template's page is read in THIS space: listed, pre-selected and tagged Suggested", () => {
+    // 20 pages of other spaces changed since: pod-wide, the 20 most recent
+    // would not hold the space's own page.
+    h.docs = {
+      html: [
+        ...Array.from({ length: 20 }, (_, i) =>
+          doc(`busy-${i}`, `Busy ${i}`, "html", "other-space")
+        ),
+        doc(DOC_HTML, "Welcome", "html"),
+      ],
+      markdown: [],
+    };
+    const out = html(
+      <Page
+        scope={space}
+        open
+        declared={{ kind: "document", documentId: DOC_HTML }}
+      />
+    );
+    const dialog = out.slice(out.indexOf('role="dialog"'));
+    expect(dialog).toContain("Welcome");
+    expect(dialog).not.toContain("Busy 0");
+    // The page's own row: checked, and tagged Suggested.
+    const at = dialog.indexOf("Welcome");
+    const welcome = dialog.slice(
+      dialog.lastIndexOf("<button", at),
+      dialog.indexOf("</button>", at)
+    );
+    expect(welcome).toContain('aria-checked="true"');
+    expect(welcome).toContain(en["home.pick.suggested"]);
+    expect(filled(dialog)).toBe(1);
+  });
+
+  it("a space with a Home tags the template's page as coming with it", () => {
+    h.effective = attachedHome({
+      surface: { type: "view", id: HOME_VIEW },
+      body: "bento",
+      title: "Cockpit",
+    });
+    h.docs = { html: [doc(DOC_HTML, "Welcome", "html")], markdown: [] };
+    const out = html(
+      <Page
+        scope={space}
+        open
+        declared={{ kind: "document", documentId: DOC_HTML }}
+      />
+    );
+    const dialog = out.slice(out.indexOf('role="dialog"'));
+    const at = dialog.indexOf("Welcome");
+    const welcome = dialog.slice(
+      dialog.lastIndexOf("<button", at),
+      dialog.indexOf("</button>", at)
+    );
+    expect(welcome).toContain(en["home.pick.fromTemplate"]);
   });
 
   it("a document in another space is never offered", () => {

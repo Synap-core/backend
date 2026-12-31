@@ -1,8 +1,13 @@
 /**
  * A proposal's decision, through the real status door, transition outbox and
- * reactor on PGlite: approving owes the transition, its delivery settles the
+ * rule on PGlite: approving owes the transition, its delivery settles the
  * bell once and enqueues one channel message, and a redelivery changes
  * nothing. A reopened proposal keeps its bell row.
+ *
+ * The settle is the rule `builtin:decided-proposal-settles`. A delivery
+ * queues the move's reactions job (the REAL reactions reactor in the
+ * fan-out), and the test runs each queued job (`handleReactions`), a
+ * redelivery's included.
  */
 import { describe, it, expect, beforeAll, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -68,10 +73,16 @@ vi.mock("@synap/database", async (importOriginal) => {
 import { db, eq, proposals, transitionProposal } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
 import { dispatchLifecycleTransition } from "@synap/events";
+import { deliverOwedProposalMove } from "../proposal-settle-reactor.js";
+import { settleProposalReactionEffect } from "../../services/reactions/settle-proposal-effect.js";
 import {
-  deliverOwedProposalMove,
-  registerProposalSettleReactor,
-} from "../proposal-settle-reactor.js";
+  REACTIONS_QUEUE,
+  handleReactions,
+  registerReactionsReactor,
+  type ReactionsJobData,
+} from "@synap/jobs/workers/reactions.js";
+import { registerReactionEffect } from "@synap/jobs/utils/reaction-effects.js";
+import { registerInertProposalRules } from "../../__tests__/inert-proposal-rules.js";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -97,8 +108,21 @@ beforeAll(async () => {
       return "job";
     },
   };
-  registerProposalSettleReactor();
+  registerReactionsReactor();
+  // Only the settle rule is under test; the other proposal rules plan nothing.
+  registerInertProposalRules();
+  registerReactionEffect(settleProposalReactionEffect);
 }, 180_000);
+
+let ran = 0;
+/** Run every reactions job queued since the last call (pg-boss's worker). */
+async function runReactionJobs(): Promise<void> {
+  const jobs = sends.filter((s) => s.queue === REACTIONS_QUEUE);
+  for (const job of jobs.slice(ran)) {
+    await handleReactions(job.data as ReactionsJobData);
+  }
+  ran = jobs.length;
+}
 
 async function pendingProposal(): Promise<string> {
   const id = randomUUID();
@@ -155,6 +179,7 @@ describe("a proposal's decision settles as reactions", () => {
     expect((await bell(id)).status).toBe("unread");
 
     await deliverOwedProposalMove(id);
+    await runReactionJobs();
     const settled = await bell(id);
     expect(settled.status).toBe("actioned");
     expect((await owedMoves(id))[0]!.emitted).toBe(true);
@@ -171,6 +196,7 @@ describe("a proposal's decision settles as reactions", () => {
       [move!.id]
     );
     await dispatchLifecycleTransition(move!.id);
+    await runReactionJobs();
     expect(await bell(id)).toEqual(settled);
     const sent = messagesFor(id);
     // One job id, so pg-boss keeps one job.
@@ -186,6 +212,7 @@ describe("a proposal's decision settles as reactions", () => {
       where: eq(proposals.id, id),
     });
     await deliverOwedProposalMove(id);
+    await runReactionJobs();
     expect((await bell(id)).status).toBe("unread");
     expect(messagesFor(id)).toEqual([]);
   });

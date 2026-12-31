@@ -1,14 +1,14 @@
 "use client";
 
 /**
- * Add exception: who (every agent, or one), what (document edits, or one
- * tool), where (everywhere, or one space) and how (Asks first · Goes ahead ·
+ * Add exception: who (every agent, or one), what (document edits, new cells,
+ * or one tool), where (everywhere, or one space) and how (Asks first · Goes ahead ·
  * Never). The door is `governanceRules.create`, with the proof of presence
  * (`useCreateGovernanceRule`, a sensitive action); the pod checks who may
  * and whether that tool may ever go ahead, and its refusal is shown as it
  * said it. Asked step by step: the agent and the space pickers appear only
- * once "one agent" or "one space" is chosen. Document edits need no tool
- * read, so they stay choosable while the tools load or when that read fails.
+ * once "one agent" or "one space" is chosen. Document edits and new cells need no
+ * tool read, so they stay choosable while the tools load or when that read fails.
  */
 
 import { Radio, RadioGroup, Select, SelectItem, addToast } from "@heroui/react";
@@ -24,6 +24,7 @@ import { FormModal } from "../../components/form-modal";
 import {
   EMPTY_EXCEPTION_DRAFT,
   DOCUMENT_EDITS_KEY,
+  NEW_CELLS_KEY,
   createExceptionInput,
   targetFromKey,
   targetKey,
@@ -84,6 +85,7 @@ export function AddExceptionModal({
     setDraft((d) => ({ ...d, ...patch }));
   const targets = [
     { key: DOCUMENT_EDITS_KEY, label: t("add.documentEdits") },
+    { key: NEW_CELLS_KEY, label: t("add.newCells") },
     ...tools.data.map((c) => ({
       key: targetKey({ kind: "tool", toolId: c.id }),
       label: c.name || t("add.tool"),
@@ -244,10 +246,8 @@ export function ExceptionReason({
       href={href}
       className="flex flex-col gap-0.5 rounded-lg bg-foreground/[0.04] px-3 py-2 ring-1 ring-inset ring-foreground/10 transition-colors hover:bg-foreground/[0.07]"
     >
-      <span className="text-[11.5px] text-foreground/60">
-        {t("add.fromRule")}
-      </span>
-      <span className="text-[13px] text-foreground">{words}</span>
+      <span className="type-meta text-foreground/60">{t("add.fromRule")}</span>
+      <span className="type-caption text-foreground">{words}</span>
     </Link>
   );
 }

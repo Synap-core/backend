@@ -57,6 +57,7 @@ const render = (rows: ToolRuleRow[]) =>
       grid={toolsGrid(rows, index)}
       toolName={() => null}
       listHref={(a) => `/approvals?agent=${a}`}
+      listHere="/approvals?verdict=propose"
     />
   );
 
@@ -98,5 +99,46 @@ describe("Approvals › By tool", () => {
     ]);
     expect(html).toContain("data-tools-grid-empty");
     expect(html).not.toContain("data-tools-grid=");
+  });
+
+  it("names that it shows tools, and counts the rows on the pod's own actions with a door to the List", () => {
+    const agentAction = (targetPattern: string) =>
+      row({
+        principalKind: "agent",
+        agentUserId: AGENT,
+        agentLabel: "Scout",
+        targetKind: "action",
+        targetPattern,
+        verdict: "propose",
+      });
+    const html = render([
+      row({ verdict: "auto" }),
+      agentAction("document.update"),
+      agentAction("entity.create"),
+    ]);
+    expect(html).toContain("Approvals on tools only.");
+    expect(html).toContain("data-tools-grid-off");
+    expect(html).toContain(
+      "2 exceptions are on the pod’s own actions, not on a tool."
+    );
+    expect(html).toContain('href="/approvals?verdict=propose"');
+    // The agent has rows only on pod actions: no grid row of its own.
+    expect(html).not.toContain(`data-grid-principal="${AGENT}"`);
+  });
+
+  it("every row names a tool: no line about pod actions", () => {
+    const html = render([row({ verdict: "auto" })]);
+    expect(html).not.toContain("data-tools-grid-off");
+  });
+
+  it("only pod-action rows: the empty grid still points to them", () => {
+    const html = render([
+      row({ targetKind: "action", targetPattern: "entity.create" }),
+    ]);
+    expect(html).toContain("data-tools-grid-empty");
+    expect(html).toContain(
+      "1 exception is on one of the pod’s own actions, not on a tool."
+    );
+    expect(html).toContain("See it in the List");
   });
 });

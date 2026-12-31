@@ -7,6 +7,8 @@
  * Static routes BEFORE any /:id dynamic route (Hono rule).
  */
 
+import { sessionOfWrite } from "../_middleware/session.js";
+import type { Context } from "hono";
 import { createRoute, z } from "@hono/zod-openapi";
 import { AskSchema } from "@synap-core/types/ask";
 import {
@@ -27,6 +29,14 @@ import {
   resolveBroker,
 } from "../../../connectors/index.js";
 import { readBrokerTrustDiagnostics } from "../../../connectors/broker-trust-diagnostics.js";
+import {
+  readTeamTools,
+  teamToolRefusal,
+  visibleProviders,
+} from "../../../connectors/team-tools.js";
+import { appReturnFor } from "../../../connectors/app-return.js";
+import { sourcesConnectUrl } from "../../../utils/pod-admin-origin.js";
+import { sourceDisplayName } from "@synap-core/types/service-marks";
 import { isPodAdmin } from "../../../utils/workspace-role.js";
 import { AccessContext } from "../../../access/index.js";
 import {
@@ -39,11 +49,18 @@ import { SOURCE_FEED_MAX_LIMIT } from "../../../services/event-sync/source-feed.
 import { readSourceItems } from "../../../services/event-sync/source-items.js";
 import { triggerProviderAction } from "../../../connectors/external-dispatch.js";
 import { PROVIDER_PATH_MAX_CHARS } from "../../../connectors/provider-path.js";
-import { materializeConnectorTools } from "../../../connectors/materialize-tools.js";
+import {
+  materializeConnectorTools,
+  providersAwaitingInstall,
+} from "../../../connectors/materialize-tools.js";
 import {
   disconnectOwnedConnection,
   reconcileLiveConnections,
 } from "../../../services/capabilities/capability-nango-sync.js";
+import {
+  cancelConnectionReplacements,
+  requestConnectionReplacement,
+} from "../../../services/capabilities/connection-replacement.js";
 import {
   deriveProviderConnection,
   providerConnectionMap,
@@ -70,18 +87,124 @@ function brokerUnavailable(resolved: { reason: string; error: string }) {
 import { createHubProtocolCallerContext } from "../utils.js";
 import { grantWriteDenial } from "../../../utils/grant-write-check.js";
 import {
+  checkPermissionOrPropose,
+  proposedMessageFor,
+} from "../../../utils/permission-check.js";
+import { jsonGoverned } from "../proposal-response.js";
+import {
   ErrorSchema,
   uuidQueryParam,
   trpcErrorResponses,
 } from "./_codecs/_openapi.js";
 import {
   hasScope,
+  isPersonsOwnCall,
   logger,
   resolveActingContext,
   resolveActorId,
   type HubHono,
+  type HubVariables,
   httpStatusForTrpcError,
 } from "./_shared.js";
+
+/** The answer of a call that asks: the person decides, nothing is cut yet. */
+const DISCONNECT_PROPOSED = {
+  description:
+    "An agent's call, proposed for the person's review (`{ status: 'proposed', proposalId, reviewUrl }`)",
+  content: {
+    "application/json": {
+      schema: z
+        .object({
+          status: z.literal("proposed"),
+          proposalId: z.string(),
+          reviewUrl: z.string().optional(),
+          message: z.string().optional(),
+        })
+        .openapi("DisconnectProposed"),
+    },
+  },
+};
+
+/**
+ * The one body of both disconnect doors. The person's own session or key
+ * disconnects at once; any other credential (an agent's, Synap AI's turn, a
+ * service's) files ONE request and the account stays connected until the
+ * person approves it (`proposals/executors/connection.ts`). An account that is
+ * not the person's is a 404 either way, before anything is filed.
+ */
+async function disconnectAnswer(
+  c: Context<{ Variables: HubVariables }>,
+  connectionId: string
+): Promise<any> {
+  try {
+    const resolvedBroker = await resolveBroker("nango");
+    if (!resolvedBroker.ok) {
+      const unavailable = brokerUnavailable(resolvedBroker);
+      return c.json(unavailable.body, unavailable.status);
+    }
+    const target = {
+      broker: resolvedBroker.broker,
+      userId: c.get("userId") as string,
+      connectionId,
+    };
+    const refused = (outcome: { reason: string; error: string }) =>
+      c.json(
+        { error: outcome.error },
+        outcome.reason === "not_found" ? 404 : 503
+      );
+
+    const asks = !isPersonsOwnCall(c);
+    let name: string | null = null;
+    if (asks) {
+      const found = await disconnectOwnedConnection({
+        ...target,
+        checkOnly: true,
+      });
+      if (!found.ok) return refused(found);
+      name = found.provider
+        ? sourceDisplayName({ provider: found.provider })
+        : null;
+    }
+    const perm = await checkPermissionOrPropose({
+      userId: target.userId,
+      agentUserId: c.get("agentUserId") as string | undefined,
+      // A call that names no agent and is not the person's own is AI to the
+      // gate, never the person.
+      source: asks ? "intelligence" : undefined,
+      workspaceId: null,
+      subjectType: "connection",
+      action: "delete_account",
+      reasoning:
+        "Disconnect this account: Synap stops reading it and acting with it until it is connected again.",
+      data: { id: connectionId, ...(name ? { name } : {}) },
+    });
+    if ("denied" in perm && perm.denied) {
+      return c.json({ error: perm.reason ?? "Not permitted" }, 403);
+    }
+    if ("proposalId" in perm && perm.proposalId) {
+      return jsonGoverned(c, {
+        status: "proposed" as const,
+        proposalId: perm.proposalId,
+        reviewUrl: perm.reviewUrl,
+        message: proposedMessageFor(
+          perm.proposalType,
+          "Disconnecting this account was proposed: it stays connected until the person approves it."
+        ),
+      });
+    }
+
+    // Revoke + self-heal the registry, only for the caller's OWN connection.
+    const outcome = await disconnectOwnedConnection(target);
+    if (!outcome.ok) return refused(outcome);
+    return c.json({ success: true }, 200);
+  } catch (err) {
+    logger.error({ err, connectionId }, "connection disconnect failed");
+    return c.json(
+      { error: err instanceof Error ? err.message : "Unknown error" },
+      httpStatusForTrpcError(err)
+    );
+  }
+}
 
 /**
  * An agent's or a limited key's answer at the two connect doors: connecting
@@ -111,6 +234,55 @@ function asksPerson(c: { get: (k: string) => unknown }): boolean {
   });
 }
 
+/**
+ * The team's choice of tools (`connectors/team-tools.ts`) for a caller who
+ * asks the person to connect (an app's or a person's limited token): the same
+ * refusal the person would meet at the connect page, said here so no link to
+ * a refused page is handed out. An agent or the AI service only ASKS, for a
+ * person it does not stand for here: it is not refused (the person's own
+ * connect door is).
+ */
+async function toolNotOfferedFor(
+  c: { get: (k: string) => unknown },
+  service: string
+) {
+  if (c.get("keyType") === "is_internal") return null;
+  // An app (its grant names it) acts for the person who connected it, even
+  // when the pod holds it as an agent identity: it is refused like them.
+  if (c.get("agentUserId") && !getRequestGrant()?.clientId) return null;
+  return teamToolRefusal(c.get("userId") as string, service);
+}
+
+/**
+ * Is this an APP's token: a limited key, not the AI service's, that names the
+ * app it acts for (`grant.clientId`)? It
+ * reads the pod's tools in the app's own shape (`appToolList`).
+ */
+function appClientIdOf(c: { get: (k: string) => unknown }): string | null {
+  if (!asksPerson(c)) return null;
+  if (c.get("keyType") === "is_internal") return null;
+  // An app is named by its grant (`clientId`), whether the pod holds its key
+  // as the person's own or as the app's agent identity: a plain agent names none.
+  return getRequestGrant()?.clientId ?? null;
+}
+
+/** What an app is told about one tool: its name, where it stands, the way in. */
+const AppToolSchema = z
+  .object({
+    id: z.string(),
+    name: z.string(),
+    state: z.enum(["connected", "not_connected", "expired"]),
+    connectUrl: z.string().nullable(),
+    /**
+     * Present (true) only while the account IS connected but its install
+     * waits on a pod admin's approval. Optional on purpose: `state` keeps its
+     * three values, so an app that never heard of this field reads "connected"
+     * as before; one that has can say "waiting for an admin".
+     */
+    awaitingAdmin: z.literal(true).optional(),
+  })
+  .openapi("ConnectorAppTool");
+
 export function registerConnectorsRoutes(app: HubHono): void {
   // ── GET /connectors/providers ─────────────────────────────────────────────
   app.openapi(
@@ -119,7 +291,16 @@ export function registerConnectorsRoutes(app: HubHono): void {
       path: "/connectors/providers",
       tags: ["Connectors"],
       summary: "List available connector providers and connection status",
+      description:
+        "For an app's person token (`tool.read`) the answer is the tools the team offers, as `{ id, name, state, connectUrl }`: nothing of anyone else's, no connection id. `?return=` (an https address of the app, whose origin is one of its registered redirect URIs) is where pod admin sends the person back after they connect.",
+      request: {
+        query: z.object({ return: z.string().max(2000).optional() }),
+      },
       responses: {
+        400: {
+          description: "`return` is not an address this app registered",
+          content: { "application/json": { schema: ErrorSchema } },
+        },
         200: {
           description: "Provider list",
           content: {
@@ -127,13 +308,16 @@ export function registerConnectorsRoutes(app: HubHono): void {
               schema: z
                 .object({
                   providers: z.array(
-                    z.object({
-                      id: z.string(),
-                      provider: z.string(),
-                      displayName: z.string().optional(),
-                      connected: z.boolean(),
-                      connectionId: z.string().optional(),
-                    })
+                    z.union([
+                      z.object({
+                        id: z.string(),
+                        provider: z.string(),
+                        displayName: z.string().optional(),
+                        connected: z.boolean(),
+                        connectionId: z.string().optional(),
+                      }),
+                      AppToolSchema,
+                    ])
                   ),
                   // Discriminates "we couldn't check" from "nothing declared" —
                   // an empty `providers` alone conflates the two, which is the
@@ -217,6 +401,74 @@ export function registerConnectorsRoutes(app: HubHono): void {
         );
       }
       const providerConn = providerConnectionMap(listed.connections);
+
+      // An app's person token: the offered tools, in the app's own shape.
+      const appId = appClientIdOf(c);
+      if (appId) {
+        const asked = c.req.valid("query").return;
+        const back = asked ? await appReturnFor(appId, asked) : null;
+        if (asked && !back) {
+          return c.json(
+            {
+              error:
+                "`return` must be an https address on one of the redirect URIs your app registered.",
+              code: "RETURN_NOT_REGISTERED",
+            },
+            400
+          );
+        }
+        // Offered tools plus the accounts the person already holds, whoever
+        // they are: an app shows the team's list, never a pod admin's own.
+        const team = await readTeamTools();
+        // Read-only: which of the held accounts wait on an admin's approval.
+        // A failed read says nothing extra, never "connected" differently.
+        const awaiting = await providersAwaitingInstall(
+          listed.connections.map((conn) => conn.provider)
+        ).catch(() => new Set<string>());
+        const tools = visibleProviders(
+          declared.integrations.map((i) => ({
+            id: i.uniqueKey,
+            provider: i.provider,
+            displayName: i.displayName,
+            connected: providerConn.has(i.uniqueKey),
+          })),
+          team,
+          false
+        );
+        return c.json(
+          {
+            providers: tools.map((t) => {
+              const mine = listed.connections.filter(
+                (conn) => conn.provider === t.id
+              );
+              return {
+                id: t.id,
+                name: sourceDisplayName({
+                  provider: t.id,
+                  capabilityName: t.displayName,
+                  fallback: t.provider,
+                }),
+                state:
+                  mine.length === 0
+                    ? ("not_connected" as const)
+                    : mine.every((conn) => conn.hasError)
+                      ? ("expired" as const)
+                      : ("connected" as const),
+                connectUrl: sourcesConnectUrl({
+                  service: t.id,
+                  appReturn: back ? { appId, url: back } : null,
+                }),
+                ...(mine.length > 0 && awaiting.has(t.id)
+                  ? { awaitingAdmin: true as const }
+                  : {}),
+              };
+            }),
+            nangoStatus: "ok" as const,
+          },
+          200
+        );
+      }
+
       return c.json(
         {
           providers: declared.integrations.map((i) => ({
@@ -714,6 +966,8 @@ export function registerConnectorsRoutes(app: HubHono): void {
       if (asksPerson(c)) {
         const service = connectServiceOf(c.req.valid("json").provider);
         if (!service) return c.json(CONNECT_SERVICE_REQUIRED, 400);
+        const notOffered = await toolNotOfferedFor(c, service);
+        if (notOffered) return c.json(notOffered, 403);
         return c.json(connectNeedsPerson(service), 200);
       }
       const resolvedBroker = await resolveBroker("nango");
@@ -851,12 +1105,18 @@ export function registerConnectorsRoutes(app: HubHono): void {
           return c.json(
             {
               status: "provider_required" as const,
-              providers: integrations.map((i) => ({
-                id: i.uniqueKey,
-                provider: i.provider,
-                displayName: i.displayName,
-                connected: connSet.has(i.uniqueKey),
-              })),
+              // The team's choice of tools: a member is shown the offered
+              // ones and the accounts they already hold.
+              providers: visibleProviders(
+                integrations.map((i) => ({
+                  id: i.uniqueKey,
+                  provider: i.provider,
+                  displayName: i.displayName,
+                  connected: connSet.has(i.uniqueKey),
+                })),
+                await readTeamTools(),
+                await isPodAdmin(userId)
+              ),
             },
             200
           );
@@ -865,7 +1125,7 @@ export function registerConnectorsRoutes(app: HubHono): void {
         // ── Already connected? Return it instead of a fresh OAuth — UNLESS the
         // caller forces a reconnect (expired/revoked token: the record exists but
         // its credential is dead, which only forcing a fresh OAuth session fixes).
-        let existing = connections.find(
+        const existing = connections.find(
           (conn) => conn.provider === match.uniqueKey
         );
         if (existing && !forceReauth) {
@@ -888,22 +1148,8 @@ export function registerConnectorsRoutes(app: HubHono): void {
             unlocked = result.unlocked.filter(
               (u) => u.provider === match.uniqueKey
             );
-            // Mirror the connection into the registry → its first sync. The
-            // reconcile also revokes the connections a reconnect left behind
-            // (one per user and provider), so answer with the one it kept.
-            const reconciled = await reconcileLiveConnections(
-              userId,
-              connections
-            );
-            if (reconciled.ok && reconciled.superseded.length > 0) {
-              const gone = new Set(reconciled.superseded);
-              existing =
-                connections.find(
-                  (cn) =>
-                    cn.provider === match.uniqueKey &&
-                    !gone.has(cn.connectionId)
-                ) ?? existing;
-            }
+            // Mirror the connection into the registry → its first sync.
+            await reconcileLiveConnections(userId, connections);
           } catch (matErr) {
             logger.warn(
               { err: matErr, provider: match.uniqueKey },
@@ -922,10 +1168,31 @@ export function registerConnectorsRoutes(app: HubHono): void {
           );
         }
 
+        // A forced reconnect replaces the one account it can name: the only
+        // one of this provider, or the only dead one. Otherwise it adds.
+        const accounts = connections.filter(
+          (conn) => conn.provider === match.uniqueKey
+        );
+        const dead = accounts.filter((conn) => conn.hasError);
+        const reconnecting = !forceReauth
+          ? undefined
+          : accounts.length === 1
+            ? accounts[0]
+            : dead.length === 1
+              ? dead[0]
+              : undefined;
+
         // ── Not connected → provider-specific OAuth session.
         // Nango can LIST an integration and still REJECT it at session time (a
         // declared-but-incomplete config), which pre-validation cannot catch —
         // so the throw is mapped here rather than escaping as a vendor 500.
+        // The team's choice of tools: a member starts a NEW connection only
+        // to an offered tool. Replacing an account they already hold, and an
+        // owner or admin, are never refused.
+        if (!reconnecting) {
+          const notOffered = await teamToolRefusal(userId, match.uniqueKey);
+          if (notOffered) return c.json(notOffered, 403);
+        }
         let session;
         try {
           session = await connector.createSession(
@@ -952,6 +1219,16 @@ export function registerConnectorsRoutes(app: HubHono): void {
             },
             200
           );
+        }
+        if (reconnecting) {
+          await reconcileLiveConnections(userId, connections);
+          await requestConnectionReplacement(
+            userId,
+            reconnecting.connectionId,
+            connections
+          );
+        } else {
+          await cancelConnectionReplacements(userId, match.uniqueKey);
         }
         return c.json(
           {
@@ -1047,6 +1324,8 @@ export function registerConnectorsRoutes(app: HubHono): void {
       if (asksPerson(c)) {
         const service = connectServiceOf(c.req.valid("json").providerId);
         if (!service) return c.json(CONNECT_SERVICE_REQUIRED, 400);
+        const notOffered = await toolNotOfferedFor(c, service);
+        if (notOffered) return c.json(notOffered, 403);
         return c.json(connectNeedsPerson(service), 200);
       }
       const resolvedBroker = await resolveBroker("nango");
@@ -1129,6 +1408,10 @@ export function registerConnectorsRoutes(app: HubHono): void {
         }
       }
 
+      // The team's choice of tools (see POST /connectors/connect).
+      const notOffered = await teamToolRefusal(userId, effectiveProvider);
+      if (notOffered) return c.json(notOffered, 403);
+
       let session;
       try {
         session = await connector.createSession(
@@ -1149,6 +1432,10 @@ export function registerConnectorsRoutes(app: HubHono): void {
           httpStatusForTrpcError(err)
         ) as never;
       }
+      await cancelConnectionReplacements(
+        userId,
+        effectiveProvider === "*" ? undefined : effectiveProvider
+      );
       return c.json(
         {
           redirectUrl: session.redirectUrl,
@@ -1181,6 +1468,7 @@ export function registerConnectorsRoutes(app: HubHono): void {
             },
           },
         },
+        202: DISCONNECT_PROPOSED,
         500: {
           description: "Internal error",
           content: { "application/json": { schema: ErrorSchema } },
@@ -1198,36 +1486,7 @@ export function registerConnectorsRoutes(app: HubHono): void {
           403
         );
       }
-      const resolvedBroker = await resolveBroker("nango");
-      if (!resolvedBroker.ok) {
-        const unavailable = brokerUnavailable(resolvedBroker);
-        return c.json(unavailable.body, unavailable.status);
-      }
-      const { connectionId } = c.req.valid("param");
-      try {
-        // Revoke + self-heal the registry, only for the caller's OWN connection.
-        const outcome = await disconnectOwnedConnection({
-          broker: resolvedBroker.broker,
-          userId: c.get("userId") as string,
-          connectionId,
-        });
-        if (!outcome.ok) {
-          return c.json(
-            { error: outcome.error },
-            outcome.reason === "not_found" ? 404 : 503
-          );
-        }
-        return c.json({ success: true }, 200);
-      } catch (err) {
-        logger.error(
-          { err, connectionId },
-          "DELETE /connectors/connections failed"
-        );
-        return c.json(
-          { error: err instanceof Error ? err.message : "Unknown error" },
-          httpStatusForTrpcError(err)
-        ) as never;
-      }
+      return disconnectAnswer(c, c.req.valid("param").connectionId);
     }
   );
 
@@ -1265,6 +1524,7 @@ export function registerConnectorsRoutes(app: HubHono): void {
             },
           },
         },
+        202: DISCONNECT_PROPOSED,
         500: {
           description: "Internal error",
           content: { "application/json": { schema: ErrorSchema } },
@@ -1282,37 +1542,7 @@ export function registerConnectorsRoutes(app: HubHono): void {
           403
         );
       }
-      const resolvedBroker = await resolveBroker("nango");
-      if (!resolvedBroker.ok) {
-        const unavailable = brokerUnavailable(resolvedBroker);
-        return c.json(unavailable.body, unavailable.status);
-      }
-      // `provider` is accepted for compatibility; the provider key now comes from
-      // the caller's own live connection, which also proves ownership.
-      const { connectionId } = c.req.valid("json");
-      try {
-        const outcome = await disconnectOwnedConnection({
-          broker: resolvedBroker.broker,
-          userId: c.get("userId") as string,
-          connectionId,
-        });
-        if (!outcome.ok) {
-          return c.json(
-            { error: outcome.error },
-            outcome.reason === "not_found" ? 404 : 503
-          );
-        }
-        return c.json({ success: true }, 200);
-      } catch (err) {
-        logger.error(
-          { err, connectionId },
-          "POST /connectors/disconnect failed"
-        );
-        return c.json(
-          { error: err instanceof Error ? err.message : "Unknown error" },
-          httpStatusForTrpcError(err)
-        ) as never;
-      }
+      return disconnectAnswer(c, c.req.valid("json").connectionId);
     }
   );
 
@@ -1596,10 +1826,10 @@ export function registerConnectorsRoutes(app: HubHono): void {
           workspaceId,
           agentUserId: resolvedAgentUserId,
           // Session provenance resolution mirrors the canonical proposals door
-          // (`proposals.ts`): explicit body field > the VERIFIED `X-Session-Id`
-          // resolved once by the hub middleware > null. Null is the correct
-          // value for non-session agent activity — nothing is synthesised.
-          sessionId: sessionId ?? c.get("sessionId") ?? null,
+          // (`proposals.ts`): the body's, when it is the caller's, else the
+          // VERIFIED `X-Session-Id`, else null. Null is the correct value for
+          // non-session agent activity — nothing is synthesised.
+          sessionId: (await sessionOfWrite(c, sessionId)) ?? null,
         });
 
         // Gate routed to a reviewable proposal instead of executing.

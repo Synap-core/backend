@@ -52,6 +52,7 @@ vi.mock("@synap/database", async (importOriginal) => {
     // The write and its owed fact share one transaction (durable events).
     transaction: async (fn: (tx: unknown) => unknown): Promise<unknown> =>
       fn(db),
+    execute: async () => [],
   };
   return { ...actual, db, getDb: async () => db };
 });
@@ -65,7 +66,6 @@ vi.mock("../../../utils/permission-check.js", async (importOriginal) => ({
 vi.mock("../../../utils/audit-log.js", () => ({ auditLog: () => undefined }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: () => undefined,
   // Durable events: the owed fact is not under test here.
   oweEvent: async () => ({
     id: "owed-1",
@@ -386,6 +386,22 @@ describe("synap_update_skill — agentTypes", () => {
 
     await call({ id: SKILL_ID, agentTypes: null }, AGENT);
     expect(h.sets[1]).toMatchObject({ agentTypes: null });
+  });
+
+  it("a type nobody has is written, and warned about; a known one is not", async () => {
+    const warningsFor = async (types: string[]) =>
+      (
+        JSON.parse(
+          (await call({ id: SKILL_ID, agentTypes: types }, AGENT)).text
+        ) as { warnings?: string[] }
+      ).warnings;
+    expect((await warningsFor(["coder"]))?.[0]).toMatch(
+      /'coder'.*reaches nobody.*'coding-agent'/
+    );
+    expect(h.sets.at(-1)).toMatchObject({ agentTypes: ["coder"] });
+    expect((await warningsFor(["orchestrator"]))?.[0]).toContain("'meta'");
+    for (const known of ["coding-agent", "claude-code", "meta", "code"])
+      expect(await warningsFor([known]), known).toBeUndefined();
   });
 
   it("refuses a scope that is not a list of names, before the gate", async () => {

@@ -9,7 +9,9 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
+  POD_PLACE_WRITES,
   POD_WIDE_READ_SUBJECTS,
+  isPodPlaceWritePermission,
   isPodWideReadPermission,
   isPodWideReadScope,
 } from "./pod-wide.js";
@@ -122,5 +124,128 @@ describe("isPodWideReadScope", () => {
       isPodWideReadScope(scope(["playbook.read"], { workspaceIds: ["w"] }))
     ).toBe(false);
     expect(isPodWideReadScope(scope([]))).toBe(false);
+  });
+});
+
+// The pod place (decision 097415a5): the closed list of writes an app may hold
+// at the rows in no space. Each row names what it rules out.
+describe("isPodPlaceWritePermission", () => {
+  it("accepts each listed write, and an entity write of one named kind", () => {
+    for (const p of [
+      ...POD_PLACE_WRITES,
+      "entity.person.create",
+      "entity.company.update",
+      "entity.a-b_c1.create",
+    ])
+      expect(isPodPlaceWritePermission(p), p).toBe(true);
+  });
+
+  it("refuses a read, a delete, a gate verb, a wildcard and every make that is not a record", () => {
+    for (const p of [
+      "*",
+      "entity.*.create",
+      "entity.*.update",
+      "entity.person",
+      "entity.person.read",
+      "entity.person.delete",
+      "entity.delete",
+      "entity.person.merge",
+      "entity.deal.transition",
+      "entity.update_content",
+      "view",
+      "view.*",
+      "view.read",
+      "view.delete",
+      "document.read",
+      "document.delete",
+      "document.update_content",
+      "relation.update",
+      "relation.delete",
+      "workspace.create",
+      "package.install",
+      "playbook.create",
+      "playbook.run",
+      "skill.create",
+      "automation.create",
+      "proposal.approve",
+      "capability.run",
+      "",
+      "create",
+      "VIEW.create",
+      "view.create.extra",
+    ])
+      expect(isPodPlaceWritePermission(p), JSON.stringify(p)).toBe(false);
+  });
+
+  it("no pod-place write is a pod-wide read, nor the reverse", () => {
+    for (const p of POD_PLACE_WRITES)
+      expect(isPodWideReadPermission(p), p).toBe(false);
+    for (const subject of POD_WIDE_READ_SUBJECTS)
+      expect(isPodPlaceWritePermission(`${subject}.read`), subject).toBe(false);
+  });
+});
+
+// Like the pod-wide reads: ONE regex literal (the SDK's tripwire reads it from
+// the source) and an exported list, the same set both ways. Asked over every
+// subject × verb the list names, plus ones it must not, so a verb or subject
+// added to one side only is red.
+describe("POD_PLACE_WRITES is what the regex accepts", () => {
+  const listed = POD_PLACE_WRITES as readonly string[];
+  const subjects = [
+    ...new Set([
+      ...listed.map((p) => p.split(".")[0]!),
+      "workspace",
+      "playbook",
+      "skill",
+      "automation",
+      "package",
+      "proposal",
+    ]),
+  ];
+  const verbs = [
+    ...new Set([
+      ...listed.map((p) => p.split(".").at(-1)!),
+      "read",
+      "delete",
+      "run",
+      "approve",
+      "transition",
+      "install",
+      "*",
+    ]),
+  ];
+
+  it("two-segment permissions: accepted exactly when listed", () => {
+    for (const subject of subjects)
+      for (const verb of verbs) {
+        const p = `${subject}.${verb}`;
+        expect(isPodPlaceWritePermission(p), p).toBe(listed.includes(p));
+      }
+  });
+
+  it("an entity write of a named kind: accepted exactly when its every-kind form is listed", () => {
+    for (const verb of verbs) {
+      const p = `entity.note.${verb}`;
+      expect(isPodPlaceWritePermission(p), p).toBe(
+        listed.includes(`entity.${verb}`)
+      );
+    }
+  });
+
+  it("the literal sits on one line, under prettier-ignore, for the SDK tripwire", () => {
+    const src = readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), "pod-wide.ts"),
+      "utf8"
+    );
+    const fn = src.slice(
+      src.indexOf("export function isPodPlaceWritePermission")
+    );
+    const lines = fn.split("\n");
+    const at = lines.findIndex((l) => l.trim().startsWith("return /^"));
+    expect(at, "the regex line").toBeGreaterThan(0);
+    expect(lines[at - 1]!.trim()).toBe("// prettier-ignore");
+    expect(lines[at]!.trim()).toMatch(
+      /^return \/\^.*\$\/\.test\(permission\);$/
+    );
   });
 });

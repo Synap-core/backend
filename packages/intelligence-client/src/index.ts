@@ -29,6 +29,10 @@ export type {
   TranscriptionStatus,
   TranscribeOutcome,
   StructureFailure,
+  ImportLabelRequest,
+  ImportUnitLabel,
+  ImportLabelAnswer,
+  ImportLabelOutcome,
 } from "./intelligence-hub-client.js";
 
 export {

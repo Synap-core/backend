@@ -172,6 +172,15 @@ export const AI_MARKET_VERBS: readonly string[] = [
 ];
 
 /**
+ * Searching the web, asked for by name like the marketplace verbs (founder, 28
+ * Dec 2026: a default for every AI, so it looks instead of answering from
+ * memory). It writes nothing. The search runs the person's own provider under
+ * that provider's own gate; with none installed it answers what to add.
+ * Opening a page the AI names (`web.read`) is not in it.
+ */
+export const AI_WEB_VERBS: readonly string[] = ["web.search"];
+
+/**
  * The gate verbs (not read/create/update/delete) an AI holds by default:
  * "change anything" (founder Option A), minus every destructive, approving,
  * access-widening or administrative verb, which AI_PRESET_EXCLUSIONS names.
@@ -200,6 +209,7 @@ export const AI_GATE_VERBS: readonly string[] = [
   // Propose how to organise the person's Library (always a proposal).
   "library.organize",
   ...AI_MARKET_VERBS,
+  ...AI_WEB_VERBS,
   // Ask to import a messaging account's history (founder, 2026-11-03): a
   // proposal by default, run only once the person approves it.
   "messaging.import_history",
@@ -334,6 +344,14 @@ export const AI_PRESET_EXCLUSIONS: Readonly<Record<string, string>> = {
     "A delete: unlinking a conversation deletes it and its mirrored messages. An AI asks through the gate; the key grant never widens to it.",
   "capability.delete_credential":
     "A delete: removes a credential (a key or an account link). An AI asks through the gate; the key grant never widens to it.",
+  "secret.delete":
+    "A delete: removes one of the person's stored secrets. An AI asks through the gate; the key grant never widens to it.",
+  "capability.add_credential":
+    "A connection: a key a capability can act with. An AI asks through the gate; the key grant never widens to it.",
+  "capability.update_credential":
+    "A credential change: which key a capability acts with. An AI asks through the gate; the key grant never widens to it.",
+  "connection.delete_account":
+    "A delete: disconnects one of the person's accounts at the provider. An AI asks through the gate; the key grant never widens to it.",
   "messaging.delete_account":
     "A delete: disconnects the person's account at the provider. An AI asks through the gate; the key grant never widens to it.",
   "installation.request":
@@ -380,6 +398,8 @@ export const AI_PRESET_WIDENINGS: readonly (readonly string[])[] = [
   // 22 Dec 2026 (decision 689e87e9): personality.create, personality.update,
   // which always ask (HUMAN_GATE_EVENT_KEYS).
   AI_ALWAYS_ASKS_22_DEC,
+  // 28 Dec 2026 (decision f566dc16): search the web. Frozen.
+  ["web.search"],
 ];
 
 const AI_READ_PROPOSE_PERMISSIONS: readonly string[] =
@@ -417,6 +437,7 @@ const AI_READ_SUGGEST_PERMISSIONS: readonly string[] =
       actions.map((a) => `${s}.${a}`)
     ),
     ...AI_MARKET_VERBS,
+    ...AI_WEB_VERBS,
     ...Object.keys(AI_PRESET_ALWAYS_ASKS),
   ]);
 

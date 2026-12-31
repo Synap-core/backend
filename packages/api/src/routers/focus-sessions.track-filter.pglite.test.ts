@@ -177,3 +177,45 @@ describe("focusSessions.browse — trackId + includeTrackedRuns", () => {
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
 });
+
+describe("the goal page's read (pod admin `useGoalSessions`)", () => {
+  it("answers the goal's runs, paused and closed ones too, beside its sessions", async () => {
+    const T3 = randomUUID();
+    const [paused, closed, active, work] = Array.from({ length: 4 }, () =>
+      randomUUID()
+    ) as [string, string, string, string];
+    for (const [id, run, status] of [
+      [paused, true, "paused"],
+      [closed, true, "closed"],
+      [active, true, "active"],
+      [work, false, "active"],
+    ] as const) {
+      await session(id, { goal: "Bill a client", track: T3, run, mins: 5 });
+      await q(`update focus_sessions set status = $2 where id = $1`, [
+        id,
+        status,
+      ]);
+    }
+    const read = (more: object) =>
+      caller().list({
+        trackId: T3,
+        order: "open_first",
+        nextMove: true,
+        limit: 50,
+        ...more,
+      });
+    const rows = await read({ includeTrackedRuns: true });
+    expect(new Map(rows.map((r) => [r.id, r.status] as const))).toEqual(
+      new Map([
+        [paused, "paused"],
+        [closed, "closed"],
+        [active, "active"],
+        [work, "active"],
+      ])
+    );
+    // Open work first: the closed run is last.
+    expect(rows.at(-1)!.id).toBe(closed);
+    // Without the flag the door keeps every run out: what the page showed.
+    expect(setOf(await read({}))).toEqual(new Set([work]));
+  });
+});

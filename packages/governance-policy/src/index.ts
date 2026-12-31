@@ -797,6 +797,8 @@ export const HUMAN_GATE_EVENT_KEYS: readonly string[] = [
   // The update pack is the same shape (one review over N items) and is
   // `forcePropose`d at its one door; flooring it keeps a rule inert here too.
   "entity.update_pack" satisfies GateEventKey,
+  // The same shape for removals: one review over up to 10,000 records.
+  "entity.delete_pack" satisfies GateEventKey,
   // An agent's proposal to organise a person's Library (founder 2026-10-18:
   // an agent only PROPOSES Library organisation). Its door also passes
   // `forcePropose`; flooring the key here keeps any rule, whitelist or future
@@ -820,6 +822,10 @@ export const HUMAN_GATE_EVENT_KEYS: readonly string[] = [
   // never installs on a computer by itself (decision c78d8bcf): its install
   // ask reaches the gate, so this floor is live for it.
   "installation.request" satisfies GateEventKey,
+  // An agent adding or changing a capability's credential always asks the
+  // person (founder rule: an AI that connects something files a proposal).
+  "capability.add_credential" satisfies GateEventKey,
+  "capability.update_credential" satisfies GateEventKey,
   // Filed directly today (`createPendingProposal` / `insertPendingProposal`),
   // so these never reach the engine: the floor holds the day one does, and
   // refuses "Make a rule from this" for them.
@@ -928,10 +934,11 @@ type StructureDoor = Extract<
 
 /**
  * AGENT STRUCTURE WRITES — an agent adding to what the pod DOES or how it is
- * ORGANISED always proposes (D1/D2): a workspace, a cell definition or
- * placement, a renderer promotion, a playbook, an automation or its activation.
- * The narrow doors (Raycast, claude.ai) expose these, so the pod guarantees
- * review before any door does.
+ * ORGANISED proposes (D1/D2): a workspace, a cell definition or placement, a
+ * renderer promotion, a playbook, an automation or its activation. The pod's
+ * own switches yield the floor (`floorsYield`: an optimistic pod); no rule does.
+ * The narrow doors (Raycast, claude.ai) expose these, so the pod decides
+ * before any door does.
  *
  * Sibling of rung 2.08 with the same guarantees (above rules 2.8, ownership 3,
  * DEFAULT_AUTO_APPROVE 8; humans never reach the engine). Its
@@ -1149,6 +1156,7 @@ export type KnownGovernanceAction =
   | "recall"
   | "entities"
   | "delete"
+  | "delete_pack"
   | "purge"
   | "create"
   | "update"
@@ -1216,7 +1224,8 @@ export type KnownGovernanceAction =
 export function requiredPermissionFor(
   action: KnownGovernanceAction | (string & {})
 ): RequiredPermission {
-  if (action === "delete" || action === "purge") return "delete";
+  if (action === "delete" || action === "delete_pack" || action === "purge")
+    return "delete";
   if (READ_ACTIONS.includes(action)) return "read";
   if (
     action === "create" ||
@@ -1409,6 +1418,8 @@ const GRANT_ACTION_FOLDS: Readonly<Record<string, string>> = {
   // An update pack is N entity updates filed as one review: a key that may
   // update entities may ask for it.
   "entity/update_pack": "update",
+  // Its twin for removals: a key that may delete entities may ask for it.
+  "entity/delete_pack": "delete",
   // A status move is an ordinary update (founder decision 1, 2026-10-26, pod
   // decision 452726d6): a key or agent that may update a record may ASK to
   // move its status. The status door still governs each move — expectedStatus,
@@ -1613,6 +1624,11 @@ export interface AgentPolicyInput {
    * keeps reading `subjectProfileSlug` alone.
    */
   subjectKind?: string | null;
+  /**
+   * The kinds of a write over MANY records (an item pack): rung 1 asks for each
+   * and refuses when one is outside. Takes the place of the single kind.
+   */
+  subjectKinds?: readonly (string | null)[] | null;
   /**
    * The `uo_validated` property of a `user_observation` subject. Distinguishes
    * an EXPLICIT observation (user-stated, validated === true → auto-approve)
@@ -2138,16 +2154,16 @@ function decideForPrincipal(input: AgentPolicyInput): AgentPolicyVerdict {
 
   // 1. CBAC capability allowlist (empty/absent = unrestricted).
   const caps = input.agentCapabilities;
-  if (
-    caps &&
-    caps.length > 0 &&
-    !agentHasCapability(
-      eventKey,
-      subjectType,
-      caps,
-      input.subjectKind ?? input.subjectProfileSlug
-    )
-  ) {
+  const kinds = input.subjectKinds?.length
+    ? input.subjectKinds
+    : [input.subjectKind ?? input.subjectProfileSlug];
+  const outside =
+    caps && caps.length > 0
+      ? kinds.findIndex(
+          (kind) => !agentHasCapability(eventKey, subjectType, caps, kind)
+        )
+      : -1;
+  if (caps && outside >= 0) {
     return {
       verdict: "deny",
       reason: `Agent capability check failed for "${eventKey}". Allowed: ${caps.join(", ")}.`,
@@ -2155,7 +2171,7 @@ function decideForPrincipal(input: AgentPolicyInput): AgentPolicyVerdict {
       missingPermission: agentCapabilityPermission(
         subjectType,
         action,
-        input.subjectKind ?? input.subjectProfileSlug
+        kinds[outside]
       ),
     };
   }
@@ -2814,10 +2830,12 @@ export const REVERSIBILITY_DOOR_CLASS = {
   "automation/execute": "disruptive", // effect: runs steps now
   "automation/update": "disruptive", // struct (2.09)
   "bento/arrange": "reversible",
+  "capability/add_credential": "disruptive", // scope: a key a capability can act with
   "capability/attach": "disruptive", // egress
   "capability/create": "disruptive", // egress
   "capability/delete_credential": "disruptive", // destroy: a credential stops working
   "capability/renderer.set": "disruptive", // struct: how a capability renders everywhere
+  "capability/update_credential": "disruptive", // scope: which key a capability acts with
   "cell/create": "disruptive", // struct (2.09)
   "cell/define": "disruptive", // struct (2.09)
   "cell/install": "disruptive", // struct (2.09)
@@ -2843,6 +2861,7 @@ export const REVERSIBILITY_DOOR_CLASS = {
   "entity/create": "reversible",
   "entity/delete": "disruptive", // destroy
   // Delete for good (founder decision 3, 19 Dec 2026): no row is left to undo.
+  "entity/delete_pack": "disruptive", // destroy, many records in one review
   "entity/purge": "disruptive", // destroy, permanent
   "entity/renderer.set": "reversible", // one record's view
   // Undoing a restore is a delete, which an agent can only propose: not
@@ -2861,9 +2880,14 @@ export const REVERSIBILITY_DOOR_CLASS = {
   "focus_session/create": "reversible",
   "focus_session/grant_capability": "disruptive", // egress
   "focus_session/update": "reversible", // a criteria change is floored (2.1)
+  // Archiving or rewriting a runbook by name (`DELETE` / `PUT
+  // /knowledge/{key}`, the MCP global capture): the value it replaces is not
+  // kept, so no undo.
+  "knowledgeKey/archive": "disruptive", // destroy (soft: the row stays)
   // A pod-wide runbook (`POST /knowledge`): a create, archivable — the same
   // class as the document it folds to on the grant (S6).
   "knowledgeKey/create": "reversible",
+  "knowledgeKey/update": "disruptive", // struct (overwrites a runbook)
   "link/create": "reversible",
   "link/delete": "disruptive", // destroy (and un-filing)
   // An agent's proposal to ORGANISE the person's Library (groups, membership,
@@ -2871,6 +2895,7 @@ export const REVERSIBILITY_DOOR_CLASS = {
   // (founder 2026-10-18: an agent only PROPOSES Library organisation); classed
   // disruptive so no `@reversible` class rule can widen it either.
   "library/organize": "disruptive",
+  "connection/delete_account": "disruptive", // destroy: revokes the account at the provider
   "messaging/delete_account": "disruptive", // destroy: removes the account at the provider
   "messaging/import_history": "disruptive", // effect: reads every chat of an account into people's channels
   // A personality's instructions are prompt text agents wear (gov). Archiving
@@ -2909,6 +2934,7 @@ export const REVERSIBILITY_DOOR_CLASS = {
   "role/update": "disruptive", // scope (ADMIN)
   "rule/create": "disruptive", // gov: a standing instruction to agents
   "rule/update": "disruptive", // gov
+  "secret/delete": "disruptive", // destroy: a stored secret stops working
   "share/create": "disruptive", // scope (ADMIN)
   "skill/create": "disruptive", // egress
   "skill/delete": "disruptive", // destroy
@@ -2928,7 +2954,11 @@ export const REVERSIBILITY_DOOR_CLASS = {
   "vault/grant": "disruptive", // scope: a principal may now redeem a secret
   "view/create": "reversible",
   "view/update": "reversible",
-  "view/updateContent": "reversible",
+  // Replaces a whole board, the pieces a person kept included, and records
+  // nothing to restore the previous content: a proposal by default, like
+  // changing or removing shapes below (founder, 2026-11-13). An agent adds
+  // to a board through `whiteboard/place`; a person is never gated.
+  "view/updateContent": "disruptive",
   // An agent's NEW shapes on a whiteboard (services/whiteboards/
   // place-on-board.ts): applied at once, marked pending for the person to keep
   // or reject on the board (founder, 2026-11-13).
@@ -3045,10 +3075,12 @@ export const GATE_DOOR_REACH = {
   "automation/execute": "effect", // runs steps now
   "automation/update": "struct",
   "bento/arrange": "internal",
+  "capability/add_credential": "scope",
   "capability/attach": "egress",
   "capability/create": "egress",
   "capability/delete_credential": "destroy-hard",
   "capability/renderer.set": "struct",
+  "capability/update_credential": "scope",
   "cell/create": "struct",
   "cell/define": "struct",
   "cell/install": "struct",
@@ -3071,6 +3103,7 @@ export const GATE_DOOR_REACH = {
   "document/update": "internal",
   "entity/create": "internal",
   "entity/delete": "destroy-soft", // soft delete, restorable until purge
+  "entity/delete_pack": "destroy-soft", // N soft deletes, undone as one
   // The purge itself: the row and its documents are gone. Never yields to the
   // optimistic pod's `@internal` row (`isSoftDestroyWrite` reads soft only).
   "entity/purge": "destroy-hard",
@@ -3088,10 +3121,13 @@ export const GATE_DOOR_REACH = {
   "focus_session/create": "internal",
   "focus_session/grant_capability": "egress",
   "focus_session/update": "internal",
+  "knowledgeKey/archive": "destroy-soft", // the row stays, status archived
   "knowledgeKey/create": "internal",
+  "knowledgeKey/update": "internal",
   "link/create": "internal",
   "link/delete": "destroy-hard",
   "library/organize": "struct",
+  "connection/delete_account": "destroy-hard",
   "messaging/delete_account": "destroy-hard",
   "messaging/import_history": "outward", // reads an outside account's chats in
   // A personality is a standing instruction agents wear (as a rule is).
@@ -3132,6 +3168,7 @@ export const GATE_DOOR_REACH = {
   "role/update": "scope",
   "rule/create": "gov",
   "rule/update": "gov",
+  "secret/delete": "destroy-hard", // no door puts a deleted secret back yet
   "share/create": "scope",
   "skill/create": "egress",
   "skill/delete": "destroy-hard",
@@ -3247,7 +3284,8 @@ const INTERNAL_CLASS_NAMED_DOORS = [
  *   - archiving a personality (what agents wear is a person's to change,
  *     decision 689e87e9);
  *   - installing a marketplace cell type: an install, which asks in every
- *     mode (founder brief, 17 Dec 2026: "installs" are an always-ask floor).
+ *     mode (founder brief, 17 Dec 2026: "installs" are an always-ask floor);
+ *   - archiving a knowledge key (a runbook every agent recalls).
  */
 const INTERNAL_CLASS_WITHHELD_DOORS = [
   "playbook/set_run_choice",
@@ -3255,6 +3293,13 @@ const INTERNAL_CLASS_WITHHELD_DOORS = [
   // Archiving a personality takes away what agents wear: a person's act in
   // every mode (floored at 2.05, HUMAN_GATE_EVENT_KEYS).
   "personality/archive",
+  // One review over up to 10,000 records: a person's yes in every mode, though
+  // each is a soft delete (floored at 2.05, HUMAN_GATE_EVENT_KEYS).
+  "entity/delete_pack",
+  // Archiving a runbook kept by name takes it out of every agent's recall: a
+  // person's yes in every mode, though the row stays (rung 2.5 holds:
+  // destructive verb, not opened by the class).
+  "knowledgeKey/archive",
 ] as const satisfies readonly GateWriteDoor[];
 
 /** The event keys the `@internal` class row opens. DERIVED from the reach. */
@@ -3507,6 +3552,9 @@ export const GATE_WRITE_DOORS = {
   "automation/execute": "gate",
   "automation/update": "gate",
   "bento/arrange": "gate",
+  // `POST /capabilities/:id/credentials`: an agent ASKS to add one, on the same
+  // terms as `update_credential` below.
+  "capability/add_credential": "gate",
   "capability/attach": "gate",
   "capability/create": "gate",
   // `DELETE /capabilities/:id/credentials/:credentialId`: an agent ASKS to
@@ -3515,6 +3563,12 @@ export const GATE_WRITE_DOORS = {
   // (`routers/proposals/executors/capability-credential.ts`).
   "capability/delete_credential": "gate",
   "capability/renderer.set": "gate",
+  // `PATCH /capabilities/:id/credentials/:credentialId`: an agent ASKS to
+  // change a credential; a HUMAN_GATE_EVENT_KEYS floor keeps it asking. The
+  // request never holds a key: a person adds the new one on it, and approving
+  // applies it as them
+  // (`routers/proposals/executors/capability-credential.ts`).
+  "capability/update_credential": "gate",
   "cell/create": "gate",
   "cell/define": "gate",
   // `POST /cells/install` and `DELETE /cells/:typeKey` (Hub REST). Approved by
@@ -3567,6 +3621,9 @@ export const GATE_WRITE_DOORS = {
   "document/update": "gate",
   "entity/create": "gate+automation",
   "entity/delete": "gate",
+  // Many records removed with ONE approval (`services/entities/delete-pack.ts`).
+  // Always `forcePropose`d. Executor: `entity/delete_pack`.
+  "entity/delete_pack": "gate",
   // Delete for good, by approval only (founder decision 3, 19 Dec 2026): an
   // AI asks (`requestEntityPurge`, reached through the delete door with
   // `permanent`); the door files a pending proposal whoever calls it, and
@@ -3616,7 +3673,12 @@ export const GATE_WRITE_DOORS = {
   "focus_session/update": "gate+automation",
   // `POST /knowledge` (S6, 2026-10-20): a pod-wide runbook create, replayed on
   // approval by `routers/proposals/executors/knowledge-key.ts`.
+  // Archiving or rewriting an existing key by name (the one write of a key,
+  // `services/knowledge/write-knowledge-key.ts`), replayed on approval by the
+  // same executors file.
+  "knowledgeKey/archive": "gate",
   "knowledgeKey/create": "gate",
+  "knowledgeKey/update": "gate",
   "library/organize": "gate",
   "link/create": "gate",
   // Removing an edge — today only `project --uses--> workspace` (MCP
@@ -3631,6 +3693,11 @@ export const GATE_WRITE_DOORS = {
   // agent ASKS to disconnect the person's account at the provider (reconnecting
   // needs the person's own login); approving disconnects it as the approver,
   // who must own it (`routers/proposals/executors/messaging.ts`).
+  // `DELETE /connectors/connections/:id` and `POST /connectors/disconnect`: an
+  // agent ASKS to disconnect one of its person's accounts (`delete` always
+  // proposes); approving disconnects it as the approver, who must own it
+  // (`routers/proposals/executors/connection.ts`).
+  "connection/delete_account": "gate",
   "messaging/delete_account": "gate",
   "messaging/import_history": "gate",
   // A PERSONALITY (prompt text an agent wears on a turn). A person's own
@@ -3713,6 +3780,10 @@ export const GATE_WRITE_DOORS = {
   // also the door that ACTIVATES a draft, which is a recompile-and-refuse, not
   // a status flip.
   "rule/update": "gate",
+  // `DELETE /vault/secrets/:id`: an agent ASKS to delete one of its person's
+  // secrets (`delete` always proposes); approving deletes it as the approver,
+  // who must be able to write it (`routers/proposals/executors/vault.ts`).
+  "secret/delete": "gate",
   // SHARING (Sites W2) — expose a record to a project's guests, or mint a
   // link row. ADMIN-floored (`share.create` in ADMIN_ACTIONS_LIVE): an agent
   // always proposes. Approval is `services/sharing/share-executors.ts`, which

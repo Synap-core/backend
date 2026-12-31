@@ -35,12 +35,28 @@ export function resolvePackageNoun(
   );
 }
 
+/**
+ * "Your whole company": where an install lands when no one space holds it, in
+ * a member's word for the pod (founder G1). It says how far the install
+ * reaches, never who may open what it makes.
+ */
+export function resolveWholeCompanyLabel(
+  opts: { locale?: Locale } = {}
+): string {
+  return sentences(catalogLocaleOf(opts.locale))(
+    "vocabulary.place.wholeCompany"
+  );
+}
+
 /** Permissions read as their act (a sentence), keyed by their grant pattern. */
 const GRANT_PERMISSION_SENTENCES: Readonly<
   Record<string, keyof VocabularySentencesEn>
 > = {
   // L7 "Add to my pod": an app asks to install packages into the person's pod.
   "package.install": "vocabulary.grant.packageInstall",
+  // "Add to your Library" (founder, 29 Dec 2026): an app keeps a link in the
+  // person's Library only when the person gave it this.
+  "library.create": "vocabulary.grant.libraryCreate",
 };
 
 /**

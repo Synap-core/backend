@@ -12,13 +12,13 @@ import {
 import type { ImportItem } from "../import-items.js";
 
 const item = (body: string): ImportItem => ({
-  title: "Physic",
+  title: "Baking",
   path: [],
   metadata: {},
   body,
   links: [],
   labels: [],
-  sourceFile: "Physic.md",
+  sourceFile: "Baking.md",
 });
 
 type Op = { op: string; ref?: string; title?: string };
@@ -44,13 +44,13 @@ const run = async (body: string, entities: unknown[]) => {
   const made = (out.operations as unknown as Op[])
     .filter((o) => o.op === "create_entity" && o.ref !== "src0")
     .map((o) => o.title);
-  return { made, folded: out.stats.extractedDropped["restates-note"] };
+  return { made, folded: out.stats.extractedDropped["section-limit"] };
 };
 
 const FORCES = [
-  "The strong force holds the nucleus of every atom together.",
-  "The weak force changes the identity of a quark inside a proton.",
-  "Gravity has no equation that works in the quantum world at all.",
+  "The stiff dough holds the dough ball of every batch together.",
+  "The slack dough changes the identity of a grain inside a proton.",
+  "Hydration has no equation that works in the cold room at all.",
 ];
 const FILLER = "Another line of the same note, on the same subject. ".repeat(
   12
@@ -60,56 +60,61 @@ describe("a section of a note gives at most one record", () => {
   it("one section, three records: the one covering most of it is kept", async () => {
     const body = [...FORCES, FILLER].join("\n");
     const out = await run(body, [
-      record("Strong", FORCES[0]!),
-      record("Weak and gravity", `${FORCES[1]}\n${FORCES[2]}`),
-      record("Gravity", FORCES[2]!),
+      record("Stiff", FORCES[0]!),
+      record("Weak and hydration", `${FORCES[1]}\n${FORCES[2]}`),
+      record("Hydration", FORCES[2]!),
     ]);
-    expect(out).toEqual({ made: ["Weak and gravity"], folded: 2 });
+    expect(out).toEqual({ made: ["Weak and hydration"], folded: 2 });
   });
 
   it("several sections keep one record each", async () => {
     const body = ["## One", ...FORCES, "## Two", FILLER].join("\n");
     const out = await run(body, [
-      record("Strong", FORCES[0]!),
-      record("Weak", FORCES[1]!),
+      record("Stiff", FORCES[0]!),
+      record("Slack", FORCES[1]!),
       // One sentence: a longer quote covers most of this short note.
       record("Filler", "Another line of the same note, on the same subject."),
     ]);
-    expect(out).toEqual({ made: ["Weak", "Filler"], folded: 1 });
+    expect(out).toEqual({ made: ["Slack", "Filler"], folded: 1 });
   });
 
-  it("a section of two sentences gives none, its task kept", async () => {
+  // Round 30: a section that opens with its own heading is never folded for
+  // being short (an untitled fragment still is: import-titled-short-sections).
+  it("a titled section of two sentences keeps its idea and its task", async () => {
     const body = [
-      "## Gravitons",
-      "What about gravity, and how to link it to quantum theory?",
-      "- [ ] Read about the graviton this week",
+      "## Autolyses",
+      "What about hydration, and how to link it to fermentation theory?",
+      "- [ ] Read about the autolyse this week",
       "## Rest",
       FILLER,
     ].join("\n");
     const out = await run(body, [
       record(
-        "Gravity and quantum theory",
-        "What about gravity, and how to link it to quantum theory"
+        "Hydration and fermentation theory",
+        "What about hydration, and how to link it to fermentation theory"
       ),
-      record("Read about it", "Read about the graviton this week", "task"),
+      record("Read about it", "Read about the autolyse this week", "task"),
     ]);
-    expect(out).toEqual({ made: ["Read about it"], folded: 1 });
+    expect(out).toEqual({
+      made: ["Hydration and fermentation theory", "Read about it"],
+      folded: 0,
+    });
   });
 
   it("a heading with no text of its own opens the section below it", async () => {
     const body = [
-      "## Fermions: twelve of them",
+      "## Flours: twelve of them",
       "### The ones that make us",
-      "- Electron",
-      "- Quarks: up and down",
-      "- A proton is two up quarks and one down",
+      "- Rye",
+      "- Grains: oat and maize",
+      "- A crumb is two oat grains and one maize",
       "## Rest",
       FILLER,
     ].join("\n");
     const out = await run(body, [
-      record("Twelve fermions", "Fermions: twelve of them"),
-      record("Proton", "A proton is two up quarks and one down"),
+      record("Twelve flours", "Flours: twelve of them"),
+      record("Crumb", "A crumb is two oat grains and one maize"),
     ]);
-    expect(out).toEqual({ made: ["Proton"], folded: 1 });
+    expect(out).toEqual({ made: ["Crumb"], folded: 1 });
   });
 });

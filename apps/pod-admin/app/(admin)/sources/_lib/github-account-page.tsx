@@ -28,21 +28,21 @@
 import { useRouter } from "next/navigation";
 import { useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
-import {
-  Alert,
-  Button,
-  Dropdown,
-  DropdownItem,
-  DropdownMenu,
-  DropdownTrigger,
-  addToast,
-} from "@heroui/react";
-import { GitPullRequest, MoreHorizontal } from "lucide-react";
+import { Alert, Button, addToast } from "@heroui/react";
+import { GitPullRequest } from "lucide-react";
 import { trpc } from "../../../../lib/trpc";
 import { navHref } from "../../../../lib/console-nav";
 import { navWord } from "../../components/copy";
 import { formatRelative } from "../../../../lib/format";
 import { useT } from "../../../../lib/i18n/locale-provider";
+import {
+  ConnectionMenu,
+  ReconnectButton,
+} from "../../../_lib/connections/connection-menu";
+import {
+  controlsOf,
+  type ConnectionAction,
+} from "../../../_lib/connections/connection-model";
 import { ObjectPage } from "../../../_lib/object/object-page";
 import { objectPage } from "../../../_lib/object/content/markdown-model";
 import { ServiceMark } from "../../../_lib/object/service-mark";
@@ -101,6 +101,8 @@ export interface GithubAccountViewProps {
   installation: InstallationRead;
   onChooseSpace: () => void;
   onDisconnect: () => void;
+  /** The moves the server offers this caller (`connectors.connection`). */
+  actions?: readonly ConnectionAction[];
   /** The service step of the breadcrumb; null = it names no service. */
   serviceCrumb?: Crumb | null;
   /** The connection page's shared sections (last used, what uses it). */
@@ -114,6 +116,7 @@ export function GithubAccountView({
   installation,
   onChooseSpace,
   onDisconnect,
+  actions = ["disconnect"],
   serviceCrumb = null,
   extras,
 }: GithubAccountViewProps) {
@@ -125,8 +128,20 @@ export function GithubAccountView({
     installation.kind === "ready" ? installation.installation : null;
   const lastArrival = lastArrivalOf(row.intakes);
 
+  const controls = controlsOf(actions);
+  // A broken sign-in: Reconnect is the ONE filled button, through GitHub's
+  // own installation settings; otherwise the page's own next move.
+  const reconnect = (
+    <ReconnectButton
+      controls={controls}
+      href={found ? githubInstallationSettingsUrl(found) : null}
+      external
+    />
+  );
   const primaryAction =
-    view.move === "choose_space" ? (
+    controls.filled === "reconnect" && found ? (
+      reconnect
+    ) : view.move === "choose_space" ? (
       <Button color="primary" radius="md" onPress={onChooseSpace}>
         {t("move.choose_space")}
       </Button>
@@ -178,30 +193,10 @@ export function GithubAccountView({
         },
         primaryAction,
         overflow: (
-          <Dropdown placement="bottom-end">
-            <DropdownTrigger>
-              <Button
-                isIconOnly
-                size="sm"
-                variant="light"
-                radius="md"
-                aria-label={t("more.label")}
-                title={t("more.label")}
-              >
-                <MoreHorizontal className="h-4 w-4" aria-hidden />
-              </Button>
-            </DropdownTrigger>
-            <DropdownMenu aria-label={t("more.label")}>
-              <DropdownItem
-                key="disconnect"
-                className="text-danger"
-                color="danger"
-                onPress={onDisconnect}
-              >
-                {t("more.disconnect")}
-              </DropdownItem>
-            </DropdownMenu>
-          </Dropdown>
+          <ConnectionMenu
+            controls={controls}
+            handlers={{ disconnect: onDisconnect }}
+          />
         ),
         breadcrumb: [
           { label: navWord("sources"), href: navHref("sources") },
@@ -478,11 +473,13 @@ function ChooseSpaceModal({
 /** The page with its reads and writes (the route renders it for a `code_host` row). */
 export function GithubAccountPage({
   row,
+  actions,
   spaceName,
   serviceCrumb,
   extras,
 }: {
   row: GithubAccountRow;
+  actions: readonly ConnectionAction[];
   spaceName: string | null;
   serviceCrumb: Crumb | null;
   /** The connection page's shared sections (last used, what uses it). */
@@ -559,6 +556,7 @@ export function GithubAccountPage({
           setChoosing(true);
         }}
         onDisconnect={() => setDisconnecting(true)}
+        actions={actions}
       />
       {choosing && (
         <ChooseSpaceModal

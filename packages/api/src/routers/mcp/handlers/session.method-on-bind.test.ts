@@ -106,6 +106,8 @@ describe("synap_start_session with templateId", () => {
       subjectEntityId: null,
       // Where its record stood is kept on the session.
       sessionId: SID,
+      // What the rest of the reply leaves for it (the reply cap).
+      room: expect.any(Number),
     });
     expect(r.method).toEqual(METHOD);
   });
@@ -165,6 +167,8 @@ describe("synap_update_session with followPlaybookId", () => {
       subjectEntityId: null,
       // Where its record stood is kept on the session.
       sessionId: SID,
+      // What the rest of the reply leaves for it (the reply cap).
+      room: expect.any(Number),
     });
     expect(r.method).toEqual(METHOD);
   });
