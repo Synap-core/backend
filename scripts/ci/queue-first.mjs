@@ -49,7 +49,7 @@ import { pathToFileURL } from "node:url";
  * starts the runs already held). A constant, not a repository variable:
  * turning it off is a reviewed one-line PR.
  */
-export const DRAFTS_WAIT = false;
+export const DRAFTS_WAIT = true;
 /** The artifact a held run leaves (one name in both workflows). */
 export const HELD_ARTIFACT = "waits-for-merge-queue";
 /** The workflows that hold a draft's run. */
