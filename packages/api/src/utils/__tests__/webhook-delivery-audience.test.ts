@@ -68,6 +68,8 @@ vi.mock("@synap/database", async (importOriginal) => {
     eq: (_col: unknown, val: unknown) => ({ val }),
     and: () => ({}),
     drizzleSql: () => ({}),
+    // Nobody here holds a team role (webhook-delivery-space-member.pglite.test.ts).
+    withPersonGrantOf: (_db: unknown, _id: unknown, fn: () => unknown) => fn(),
   };
 });
 vi.mock("@synap/events", () => ({

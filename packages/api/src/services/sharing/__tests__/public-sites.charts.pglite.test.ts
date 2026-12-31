@@ -27,7 +27,16 @@
  *     switch is the 403.
  */
 
-import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
+import {
+  describe,
+  it,
+  expect,
+  beforeAll,
+  beforeEach,
+  vi,
+  onTestFinished,
+} from "vitest";
+import { HIDDEN_FIELDS } from "@synap-core/types/grants";
 import { randomUUID } from "node:crypto";
 
 const h = vi.hoisted(() => ({
@@ -381,6 +390,12 @@ describe("live charts", () => {
   };
 
   it("reads under the publisher's team role, without the fields hidden from them", async () => {
+    // Hidden fields are switched off in the product (`HIDDEN_FIELDS`): on here,
+    // so what this proves holds the day they are switched on.
+    HIDDEN_FIELDS.enabled = true;
+    onTestFinished(() => {
+      HIDDEN_FIELDS.enabled = false;
+    });
     const limited = randomUUID();
     const role = randomUUID();
     await world.user(limited);
