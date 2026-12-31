@@ -450,14 +450,13 @@ describe("/api/files uploads ask the person's team role", () => {
 });
 
 describe("an upload is linked only to a channel its person may post in", () => {
-  it("another person's conversation is refused on both lanes, before anything is stored", async () => {
-    const buffered = await upload(ED, "deal", THREAD);
-    expect(buffered.status).toBe(403);
-    expect(h.setBody).not.toHaveBeenCalled();
-    const presigned = await finalize(ED, "deal", THREAD);
-    expect(presigned.status).toBe(403);
-    expect(h.getMetadata).not.toHaveBeenCalled();
-    expect((await upload(ED, "deal", "not-a-channel")).status).toBe(403);
+  it("another person's conversation is not asked of the role: the file is kept, linked nowhere", async () => {
+    // A conversation the person does not read is not one the upload links to
+    // (main's rule: the link follows the read); what a role refuses is a post
+    // in one they DO read (below).
+    expect((await upload(ED, "deal", THREAD)).status).toBe(200);
+    expect((await finalize(ED, "deal", THREAD)).status).toBe(200);
+    expect((await upload(ED, "deal", "not-a-channel")).status).toBe(200);
   });
 
   it("CONTROL: the same uploads to the space's conversation, and its owner's to their own, reach the store", async () => {

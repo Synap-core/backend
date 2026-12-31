@@ -625,25 +625,21 @@ export const fileUploadApp = new Hono<{
 }>();
 
 /**
- * FORBIDDEN unless the person may post in the channel an upload is linked to:
- * they read it and their role lets them post there, as sending a message to it
- * asks. Asked before anything is stored; no channel named, nothing asked.
+ * FORBIDDEN when the person reads the channel an upload is linked to and their
+ * role does not let them post there, as sending a message to it asks. Asked
+ * before anything is stored. A channel they do not read (or none) is not asked
+ * here: the file is kept and linked nowhere, as the link itself decides.
  */
 async function assertMayLinkToChannel(
   userId: string,
   channelId: unknown
 ): Promise<void> {
-  if (!channelId) return;
   if (
     typeof channelId !== "string" ||
     !isUuid(channelId) ||
     !(await canRead(userPrincipal(userId), { table: channels, id: channelId }))
-  ) {
-    throw new TRPCError({
-      code: "FORBIDDEN",
-      message: "Channel not found or access denied",
-    });
-  }
+  )
+    return;
   await assertRoleMayPostToChannel(userId, channelId);
 }
 
