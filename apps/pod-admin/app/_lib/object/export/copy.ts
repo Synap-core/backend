@@ -24,7 +24,7 @@ import {
 
 export const en = {
   "share.running": "Making the PDF…",
-  "share.link.title": "Send a link",
+  "share.link.title": "Link for people who already have access",
   "share.link.audience.document":
     "Anyone who can already open this document can open the link. It gives no one new access.",
   "share.link.audience.page":
@@ -33,15 +33,15 @@ export const en = {
   "share.link.copied": "Link copied",
   "share.link.copyFailed":
     "Couldn’t copy the link. Copy it from your browser’s address bar.",
-  "share.public.title": "Public copy",
+  "share.public.title": "Public link",
   "share.public.explain":
     "A copy anyone with the link can read; updated when you publish again.",
   "share.public.checking": "Checking whether this can be shared publicly…",
   "share.public.unread": "Couldn’t check whether this can be shared publicly.",
   "share.public.notAllowed":
-    "Only people who can edit this document can share a public copy of it.",
+    "Only people who can edit this document can share it with a public link.",
   "share.public.notText":
-    "Only a text document can be shared as a public copy for now.",
+    "Only a text document can have a public link for now.",
   "share.public.refused.not_found":
     "This document can’t be found any more. Reload the page to see where it stands.",
   "share.public.refused.no_owner":
@@ -50,44 +50,64 @@ export const en = {
     "This document isn’t in a space, so no space allows sharing it publicly. Move it into a space first.",
   "share.public.refused.not_allowed":
     "This document can’t be shared publicly from here. Ask its owner to share it.",
-  "share.public.policyOff": "Public copies are off in this space.",
+  "share.public.policyOff": "Public links are off in this space.",
+  "share.public.policyOff.named": "Public links are off in {space}.",
+  "share.public.policyOff.ask": "{who} can allow them.",
+  "share.public.policyOff.askOwner": "Its owner can allow them.",
   "share.public.policyOff.member":
-    "Public copies are off in this space. Its owner can allow them.",
-  "share.public.allow": "Allow public copies in this space",
+    "Public links are off in this space. Its owner can allow them.",
+  "share.public.allow": "Allow public links in this space",
   "share.public.allow.desc":
-    "Anyone who can edit a document in this space will be able to publish a copy of it, with its title, that anyone with the link can read.",
-  "share.public.publish": "Publish a copy",
+    "Anyone who can edit a document in this space will be able to create a public link to a copy of it, with its title.",
+  "share.public.on":
+    "Public links stay on in {space} until you turn them off here. Those already created keep working.",
+  "share.public.on.unnamed":
+    "Public links stay on in this space until you turn them off here. Those already created keep working.",
+  "share.public.turnOff": "Turn them off",
+  "share.public.explain.closed": "A copy anyone with the link can read.",
+  "share.public.link.notHeld.closed":
+    "The link was shown when it was created, and can’t be shown again.",
+  "share.public.stop.consequence.closed":
+    "The link stops working for everyone. Public links are off in this space, so no new one can be created until they are allowed.",
+  "share.public.done.turnedOff": "Public links turned off in this space",
+  "share.public.failed.disallow":
+    "Public links couldn’t be turned off in this space.",
+  "share.public.failed.changed":
+    "The page just changed, so nothing was published. What you see is up to date now: check it, then try again.",
+  "share.public.publish": "Create a public link",
   "share.public.published": "Published {date}",
   "share.public.link.copy": "Copy public link",
   "share.public.link.copied": "Public link copied",
   "share.public.link.once":
-    "Copy this link now: it is shown only once. If you lose it, stop sharing and publish again.",
+    "Copy this link now: it is shown only once. If you lose it, stop sharing and create it again.",
   "share.public.link.notHeld":
-    "The link was shown when you published. To get a new one, stop sharing and publish again.",
+    "The link was shown when it was created. To get a new one, stop sharing and create it again.",
   "share.public.link.noAddress":
-    "No public web address is set up here, so the copy has no link to give.",
+    "No public web address is set up here, so there is no link to give.",
   "share.public.update": "Update the copy",
   "share.public.update.off":
-    "Public copies are now off in this space: this copy stays readable until you stop sharing it, but it can’t be updated.",
+    "Public links are now off in this space: this one keeps working until you stop sharing it, but its copy can’t be updated.",
   "share.public.pagesOff":
     "Public pages are switched off in this space, so the link shows nothing until its owner turns them on.",
   "share.public.stop": "Stop sharing",
-  "share.public.stop.question": "Stop sharing the public copy?",
+  "share.public.stop.question": "Stop sharing the public link?",
   "share.public.stop.consequence":
-    "The link stops working for everyone. Publishing again makes a new link.",
+    "The link stops working for everyone. Creating it again makes a new one.",
   "share.public.stop.confirm": "Stop sharing",
   "share.public.stop.cancel": "Keep sharing",
-  "share.public.done.published": "Copy published",
+  "share.public.done.published": "Public link created",
   "share.public.done.updated": "Copy updated",
-  "share.public.done.stopped": "Stopped sharing the copy",
-  "share.public.done.allowed": "Public copies allowed in this space",
+  "share.public.done.stopped": "Stopped sharing the public link",
+  "share.public.done.allowed": "Public links allowed in this space",
   "share.public.done.proposed": "Sent for review",
-  "share.public.failed.publish": "The copy couldn’t be published.",
-  "share.public.failed.stop": "The copy couldn’t be stopped.",
+  "share.public.failed.publish": "That didn’t work, so nothing was published.",
+  "share.public.failed.save":
+    "The page as it is now couldn’t be saved as a version, so nothing was published. Try again.",
+  "share.public.failed.stop": "The public link couldn’t be stopped.",
   "share.public.failed.allow":
-    "Public copies couldn’t be allowed in this space.",
+    "Public links couldn’t be allowed in this space.",
   "share.public.failed.refresh":
-    "Done, but the section couldn’t check the copy again. Close and reopen Share to see where it stands.",
+    "Done, but the public link couldn’t be checked again. Close and reopen Share to see where it stands.",
   "share.download.title": "Download a copy",
   "download.pdf": "PDF",
   "download.pdf.pod":
@@ -151,6 +171,8 @@ export const en = {
   "print.untitled": "Untitled document",
   "share.page.explain":
     "They open the page’s newest version and nothing else: not the document it was made from. Make it again and they keep that one until you send the new one.",
+  "share.page.explain.own":
+    "They open this version of the page and nothing else. Change the page and they keep it until you send the new one.",
   "share.page.checking": "Checking who this page is shared with…",
   "share.page.unread": "Couldn’t check who this page is shared with.",
   "share.page.notAllowed":
@@ -209,12 +231,63 @@ export const en = {
     "The page has no saved version to send. Make it again, then invite them.",
   "share.page.failed.notRead":
     "Couldn’t check the page’s newest version, so nothing was sent. Try again.",
+  "share.page.failed.pageChanged":
+    "The page just changed, so nothing was sent. What you see is up to date now: check it, then send it.",
+  "share.page.failed.notSaved":
+    "The page as it is now couldn’t be saved as a version, so nothing was sent. Try again.",
   "share.page.failed.version":
     "This version of the page can’t be opened, so nothing was sent. Make the page again, then send it.",
   "share.page.failed.ended":
     "Their access has ended, so nothing was sent. Invite them again.",
   "share.page.failed.unsure":
     "No confirmation came back: it may have happened or not. Check the list below, then try again.",
+  "share.sends.checking": "Checking what sharing this page sends…",
+  "share.sends.unread": "Couldn’t check what sharing this page sends.",
+  "share.sends.partOf.look":
+    "This page is how something else looks here, so it isn’t sent on its own.",
+  "share.sends.version": "Sends version {n} ({when}).",
+  "share.sends.release": "Sends release {n} ({when}).",
+  "share.sends.release.older": "The changes made since aren’t in it.",
+  "share.sends.now":
+    "Sends the page as it is now: it is saved as a version first.",
+  "share.sends.open": "Open it",
+  "share.sends.saving": "Saving a version…",
+  "share.sends.inviting": "Sending the invitation…",
+  "share.sends.data":
+    "A copy also holds data read here when you send it, never more than you can see: {what}.",
+  "share.sends.left":
+    "Left out of a copy, so the page shows nothing there: {what}.",
+  "share.sends.data.records": "records of the kind “{kind}”",
+  "share.sends.data.role": "with the role “{role}”",
+  "share.sends.data.limit": "{n} at most",
+  "share.sends.data.everyRecord": "records of every kind",
+  "share.sends.data.record": "single records",
+  "share.sends.data.counts": "counts of records",
+  "share.sends.data.document": "documents",
+  "share.sends.data.view": "views",
+  "share.sends.data.kinds": "the kinds of records",
+  "share.sends.data.boards": "boards and their stages",
+  "share.sends.data.links": "links between records",
+  "share.sends.data.work": "work under way and what waits on you",
+  "share.sends.data.tools": "automations and tools",
+  "share.sends.data.messages": "messages and comments",
+  "share.sends.data.figures": "figures about this space",
+  "share.sends.data.searches": "searches",
+  "share.sends.data.activity": "recent activity",
+  "share.sends.data.sources": "connected services",
+  "share.sends.data.pictures": "pictures",
+  "share.sends.data.people": "who is looking at it",
+  "share.sends.data.op": "what it reads as “{op}”",
+  "share.sends.limit.code":
+    "This page needs code from {hosts}, which never loads here, so it doesn’t run in a copy.",
+  "share.sends.limit.assets":
+    "Pictures, fonts or styles from {hosts} don’t show in a copy.",
+  "share.sends.limit.reads":
+    "This page asks for data without saying which, so a copy shows none.",
+  "share.sends.limit.acts":
+    "What changes or opens something here does nothing in a copy.",
+  "share.sends.limit.ids":
+    "The internal ids written in this page are blanked out in a copy, so a button that uses one may not work.",
   "share.person.title": "Share with a person",
   "share.person.email": "Email address",
   "share.person.invite": "Invite",
@@ -299,7 +372,7 @@ export const en = {
 
 export const fr: Catalog<typeof en> = {
   "share.running": "Création du PDF…",
-  "share.link.title": "Envoyer un lien",
+  "share.link.title": "Lien pour les personnes qui ont déjà accès",
   "share.link.audience.document":
     "Les personnes qui peuvent déjà ouvrir ce document peuvent ouvrir le lien. Il ne donne accès à personne d’autre.",
   "share.link.audience.page":
@@ -308,7 +381,7 @@ export const fr: Catalog<typeof en> = {
   "share.link.copied": "Lien copié",
   "share.link.copyFailed":
     "Impossible de copier le lien. Copiez-le depuis la barre d’adresse de votre navigateur.",
-  "share.public.title": "Copie publique",
+  "share.public.title": "Lien public",
   "share.public.explain":
     "Une copie que toute personne ayant le lien peut lire ; mise à jour quand vous la publiez à nouveau.",
   "share.public.checking":
@@ -316,9 +389,9 @@ export const fr: Catalog<typeof en> = {
   "share.public.unread":
     "Impossible de vérifier si ce document peut être partagé publiquement.",
   "share.public.notAllowed":
-    "Seules les personnes qui peuvent modifier ce document peuvent en partager une copie publique.",
+    "Seules les personnes qui peuvent modifier ce document peuvent le partager par un lien public.",
   "share.public.notText":
-    "Pour l’instant, seul un document texte peut être partagé en copie publique.",
+    "Pour l’instant, seul un document texte peut avoir un lien public.",
   "share.public.refused.not_found":
     "Ce document est introuvable. Rechargez la page pour voir où il en est.",
   "share.public.refused.no_owner":
@@ -328,44 +401,68 @@ export const fr: Catalog<typeof en> = {
   "share.public.refused.not_allowed":
     "Ce document ne peut pas être partagé publiquement d’ici. Demandez à son propriétaire de le partager.",
   "share.public.policyOff":
-    "Les copies publiques sont désactivées dans cet espace.",
+    "Les liens publics sont désactivés dans cet espace.",
+  "share.public.policyOff.named":
+    "Les liens publics sont désactivés dans {space}.",
+  "share.public.policyOff.ask": "{who} peut les autoriser.",
+  "share.public.policyOff.askOwner": "Son propriétaire peut les autoriser.",
   "share.public.policyOff.member":
-    "Les copies publiques sont désactivées dans cet espace. Son propriétaire peut les autoriser.",
-  "share.public.allow": "Autoriser les copies publiques dans cet espace",
+    "Les liens publics sont désactivés dans cet espace. Son propriétaire peut les autoriser.",
+  "share.public.allow": "Autoriser les liens publics dans cet espace",
   "share.public.allow.desc":
-    "Toute personne qui peut modifier un document de cet espace pourra en publier une copie, avec son titre, que toute personne ayant le lien peut lire.",
-  "share.public.publish": "Publier une copie",
-  "share.public.published": "Publiée le {date}",
+    "Toute personne qui peut modifier un document de cet espace pourra créer un lien public vers une copie, avec son titre.",
+  "share.public.on":
+    "Les liens publics restent activés dans {space} jusqu’à ce que vous les désactiviez ici. Ceux déjà créés continuent de fonctionner.",
+  "share.public.on.unnamed":
+    "Les liens publics restent activés dans cet espace jusqu’à ce que vous les désactiviez ici. Ceux déjà créés continuent de fonctionner.",
+  "share.public.turnOff": "Les désactiver",
+  "share.public.explain.closed":
+    "Une copie que toute personne ayant le lien peut lire.",
+  "share.public.link.notHeld.closed":
+    "Le lien a été affiché à sa création et ne peut plus l’être.",
+  "share.public.stop.consequence.closed":
+    "Le lien ne fonctionnera plus pour personne. Les liens publics sont désactivés dans cet espace : aucun autre ne pourra être créé tant qu’ils ne sont pas autorisés.",
+  "share.public.done.turnedOff": "Liens publics désactivés dans cet espace",
+  "share.public.failed.disallow":
+    "Les liens publics n’ont pas pu être désactivés dans cet espace.",
+  "share.public.failed.changed":
+    "La page vient de changer : rien n’a été publié. Ce que vous voyez est à jour, vérifiez puis réessayez.",
+  "share.public.publish": "Créer un lien public",
+  "share.public.published": "Publié le {date}",
   "share.public.link.copy": "Copier le lien public",
   "share.public.link.copied": "Lien public copié",
   "share.public.link.once":
-    "Copiez ce lien maintenant : il n’est affiché qu’une fois. Si vous le perdez, arrêtez le partage puis publiez à nouveau.",
+    "Copiez ce lien maintenant : il n’est affiché qu’une fois. Si vous le perdez, arrêtez le partage puis créez-le à nouveau.",
   "share.public.link.notHeld":
-    "Le lien a été affiché lors de la publication. Pour en obtenir un nouveau, arrêtez le partage puis publiez à nouveau.",
+    "Le lien a été affiché à sa création. Pour en obtenir un nouveau, arrêtez le partage puis créez-le à nouveau.",
   "share.public.link.noAddress":
-    "Aucune adresse web publique n’est configurée ici : la copie n’a pas de lien à donner.",
+    "Aucune adresse web publique n’est configurée ici : il n’y a pas de lien à donner.",
   "share.public.update": "Mettre à jour la copie",
   "share.public.update.off":
-    "Les copies publiques sont désormais désactivées dans cet espace : cette copie reste lisible jusqu’à ce que vous arrêtiez de la partager, mais elle ne peut plus être mise à jour.",
+    "Les liens publics sont désormais désactivés dans cet espace : celui-ci fonctionne jusqu’à ce que vous arrêtiez de le partager, mais sa copie ne peut plus être mise à jour.",
   "share.public.pagesOff":
     "Les pages publiques sont désactivées dans cet espace : le lien n’affiche rien tant que son propriétaire ne les active pas.",
   "share.public.stop": "Arrêter le partage",
-  "share.public.stop.question": "Arrêter de partager la copie publique ?",
+  "share.public.stop.question": "Arrêter de partager le lien public ?",
   "share.public.stop.consequence":
-    "Le lien cesse de fonctionner pour tout le monde. Publier à nouveau crée un nouveau lien.",
+    "Le lien cesse de fonctionner pour tout le monde. Le créer à nouveau en donne un nouveau.",
   "share.public.stop.confirm": "Arrêter le partage",
   "share.public.stop.cancel": "Continuer le partage",
-  "share.public.done.published": "Copie publiée",
+  "share.public.done.published": "Lien public créé",
   "share.public.done.updated": "Copie mise à jour",
-  "share.public.done.stopped": "Partage de la copie arrêté",
-  "share.public.done.allowed": "Copies publiques autorisées dans cet espace",
+  "share.public.done.stopped": "Partage du lien public arrêté",
+  "share.public.done.allowed": "Liens publics autorisés dans cet espace",
   "share.public.done.proposed": "Envoyé pour validation",
-  "share.public.failed.publish": "La copie n’a pas pu être publiée.",
-  "share.public.failed.stop": "Le partage de la copie n’a pas pu être arrêté.",
+  "share.public.failed.publish":
+    "Cela n’a pas fonctionné : rien n’a été publié.",
+  "share.public.failed.save":
+    "La page dans son état actuel n’a pas pu être enregistrée comme version : rien n’a été publié. Réessayez.",
+  "share.public.failed.stop":
+    "Le partage du lien public n’a pas pu être arrêté.",
   "share.public.failed.allow":
-    "Les copies publiques n’ont pas pu être autorisées dans cet espace.",
+    "Les liens publics n’ont pas pu être autorisés dans cet espace.",
   "share.public.failed.refresh":
-    "C’est fait, mais la copie n’a pas pu être vérifiée à nouveau. Fermez puis rouvrez Partager pour voir où elle en est.",
+    "C’est fait, mais le lien public n’a pas pu être vérifié à nouveau. Fermez puis rouvrez Partager pour voir où il en est.",
   "share.download.title": "Télécharger une copie",
   "download.pdf": "PDF",
   "download.pdf.pod":
@@ -435,6 +532,8 @@ export const fr: Catalog<typeof en> = {
   "print.untitled": "Document sans titre",
   "share.page.explain":
     "Elle ouvre la dernière version de la page et rien d’autre : pas le document dont elle est tirée. Si vous créez la page à nouveau, elle garde cette version jusqu’à ce que vous lui envoyiez la nouvelle.",
+  "share.page.explain.own":
+    "Elle ouvre cette version de la page et rien d’autre. Si vous modifiez la page, elle garde cette version jusqu’à ce que vous lui envoyiez la nouvelle.",
   "share.page.checking":
     "Vérification des personnes avec qui cette page est partagée…",
   "share.page.unread":
@@ -497,12 +596,64 @@ export const fr: Catalog<typeof en> = {
     "La page n’a aucune version enregistrée à envoyer. Créez-la à nouveau, puis invitez.",
   "share.page.failed.notRead":
     "Impossible de vérifier la dernière version de la page : rien n’a été envoyé. Réessayez.",
+  "share.page.failed.pageChanged":
+    "La page vient de changer : rien n’a été envoyé. Ce que vous voyez est à jour, vérifiez puis envoyez.",
+  "share.page.failed.notSaved":
+    "La page dans son état actuel n’a pas pu être enregistrée comme version : rien n’a été envoyé. Réessayez.",
   "share.page.failed.version":
     "Cette version de la page ne peut pas être ouverte : rien n’a été envoyé. Créez la page à nouveau, puis envoyez-la.",
   "share.page.failed.ended":
     "Son accès est terminé : rien n’a été envoyé. Invitez à nouveau cette personne.",
   "share.page.failed.unsure":
     "Aucune confirmation reçue : cela a peut-être eu lieu, ou non. Regardez la liste ci-dessous, puis réessayez.",
+  "share.sends.checking": "Vérification de ce que le partage envoie…",
+  "share.sends.unread":
+    "Impossible de vérifier ce que le partage de cette page envoie.",
+  "share.sends.partOf.look":
+    "Cette page est l’apparence d’un autre élément ici : elle ne s’envoie pas seule.",
+  "share.sends.version": "Envoie la version {n} ({when}).",
+  "share.sends.release": "Envoie la version publiée {n} ({when}).",
+  "share.sends.release.older": "Les changements faits depuis n’y sont pas.",
+  "share.sends.now":
+    "Envoie la page dans son état actuel : elle est d’abord enregistrée comme version.",
+  "share.sends.open": "L’ouvrir",
+  "share.sends.saving": "Enregistrement d’une version…",
+  "share.sends.inviting": "Envoi de l’invitation…",
+  "share.sends.data":
+    "Une copie contient aussi des données lues ici au moment de l’envoi, jamais plus que ce que vous pouvez voir : {what}.",
+  "share.sends.left":
+    "Absent de la copie, la page n’y affiche donc rien : {what}.",
+  "share.sends.data.records": "les fiches du type « {kind} »",
+  "share.sends.data.role": "avec le rôle « {role} »",
+  "share.sends.data.limit": "{n} au plus",
+  "share.sends.data.everyRecord": "les fiches de tous les types",
+  "share.sends.data.record": "des fiches précises",
+  "share.sends.data.counts": "des nombres de fiches",
+  "share.sends.data.document": "des documents",
+  "share.sends.data.view": "des vues",
+  "share.sends.data.kinds": "les types de fiches",
+  "share.sends.data.boards": "des tableaux et leurs étapes",
+  "share.sends.data.links": "les liens entre les fiches",
+  "share.sends.data.work": "le travail en cours et ce qui vous attend",
+  "share.sends.data.tools": "les automatisations et les outils",
+  "share.sends.data.messages": "des messages et des commentaires",
+  "share.sends.data.figures": "des chiffres sur cet espace",
+  "share.sends.data.searches": "des recherches",
+  "share.sends.data.activity": "l’activité récente",
+  "share.sends.data.sources": "des services connectés",
+  "share.sends.data.pictures": "des images",
+  "share.sends.data.people": "la personne qui la regarde",
+  "share.sends.data.op": "ce qu’elle lit sous le nom « {op} »",
+  "share.sends.limit.code":
+    "Cette page a besoin de code venant de {hosts}, qui n’est jamais chargé ici : elle ne fonctionne donc pas dans une copie.",
+  "share.sends.limit.assets":
+    "Les images, polices ou styles venant de {hosts} n’apparaissent pas dans une copie.",
+  "share.sends.limit.reads":
+    "Cette page demande des données sans dire lesquelles : une copie n’en montre aucune.",
+  "share.sends.limit.acts":
+    "Ce qui modifie ou ouvre quelque chose ici ne fait rien dans une copie.",
+  "share.sends.limit.ids":
+    "Les identifiants internes écrits dans cette page sont masqués dans une copie : un bouton qui en utilise un peut ne pas marcher.",
   "share.person.title": "Partager avec une personne",
   "share.person.email": "Adresse e-mail",
   "share.person.invite": "Inviter",

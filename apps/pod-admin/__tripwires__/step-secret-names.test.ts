@@ -5,12 +5,13 @@ import { isSecretField } from "../app/_lib/object/step-panel/redact";
 
 /**
  * The step panel masks a field by its NAME with its own rule
- * (`app/_lib/object/step-panel/redact.ts`): pod admin cannot import
- * `@synap/api` or `@synap/shared-utils`, where the pod's key rules live. So
- * the words are mirrored, and this pins the mirror: every word the pod's
- * rules name is a secret here too, and a rule that changes turns this red
- * until the panel's rule follows (widen it, then update the text pinned
- * below). The panel's rule is wider on purpose; it is never narrower.
+ * (`app/_lib/object/step-panel/redact.ts`), wider on purpose. The pod's rule
+ * (`isSecretPayloadKey`) lets a pointer to a credential through
+ * (`npmTokenVaultRef`): right for a stored payload, not for a screen. So the
+ * words are mirrored, and this pins the mirror: every word the pod's rules
+ * name is a secret here too, and a rule that changes turns this red until the
+ * panel's rule follows (widen it, then update the text pinned below). The
+ * panel's rule is never narrower.
  */
 
 const read = (path: string) =>
@@ -22,7 +23,7 @@ const read = (path: string) =>
 /** The pod's key rules, as written in their homes. */
 const POD_RULES: Array<{ file: string; rule: string }> = [
   {
-    file: "packages/api/src/utils/redact-secrets.ts",
+    file: "packages/types/src/property-render/secret-key.ts",
     rule: "/token|secret|password|passwd|passphrase|private[_-]?key|api[_-]?key|authorization|credential|cookie/i",
   },
   {
