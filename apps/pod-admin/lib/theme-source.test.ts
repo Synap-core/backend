@@ -130,7 +130,7 @@ describe("what ships with the console", () => {
   it("every bundled theme compiles", () => {
     const themes = bundledThemes();
     expect(themes.map((t) => t.id)).toEqual(
-      expect.arrayContaining(["classic", "menteo", "starter"])
+      expect.arrayContaining(["classic", "starter"])
     );
     for (const theme of themes) {
       const result = checkThemeText(theme.css);

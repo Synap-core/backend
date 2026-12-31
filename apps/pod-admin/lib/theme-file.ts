@@ -47,7 +47,7 @@ export const MAX_THEME_BYTES = 32 * 1024;
 export const PA_TOKENS = {
   /**
    * ONE dial for every other corner: Tailwind's fixed `rounded-sm|md|lg|xl|2xl|3xl`
-   * (580 uses) are multiplied by it. 1 = the console's own corners, 1.75 = Menteo's.
+   * (580 uses) are multiplied by it. 1 = the corners as written, 1.75 = the Modern look (the default).
    */
   "pa-radius-scale": "scale",
   /** HeroUI's three radii (pane / card / inner): `rounded-small|medium|large`. */
@@ -226,7 +226,7 @@ function checkValue(name: string, value: string): string | null {
   if (kind === "radius" && !RADIUS.test(value))
     return "a radius is a length such as 12px or 0.75rem";
   if (kind === "scale" && !(SCALE.test(value) && +value >= 0.5 && +value <= 3))
-    return "a corner scale is a number from 0.5 to 3 (1 = the console's own corners)";
+    return "a corner scale is a number from 0.5 to 3 (1 = the corners as written, 1.75 = the Modern look)";
   if (kind === "font" && !isFontStack(value))
     return 'a font stack lists family names only, e.g. "SF Pro Text", system-ui, sans-serif';
   return null;

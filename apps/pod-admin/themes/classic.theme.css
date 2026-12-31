@@ -3,8 +3,10 @@
    filled action, the logo yellow for AI, teal, sage and clay states, small corners, no glass.
    Modern, the console's own look, is what you get with no theme. This file sets EVERY value
    that differs from it, never a diff of one mode, so a later change to the defaults does not
-   leak into Classic. The faces stay the console's own (Geist, Fraunces, JetBrains Mono): the
-   console loads them itself, so the file names no font. */
+   leak into Classic. It sets the console's own look back too: the plain top wash, no chrome
+   fill, the fixed corners unscaled, the old transition and durations. The faces are the one
+   thing it cannot bring back: a theme cannot load a font file and the console ships none, so
+   Classic uses the system fonts, like Modern. */
 
 :root {
   /* Both modes: corners, motion, the AI surface. */
@@ -19,16 +21,24 @@
   --synap-radius-floating: 12px;
   --synap-radius-modal: 28px;
   --synap-radius-overlay: 22px;
+  /* Keycaps stay at 4 in frames (the small console radius below would otherwise reach them). */
+  --synap-radius-xs: 4px;
   /* No spring, no glass: the classic look had neither. */
   --synap-ease-spring: cubic-bezier(0.2, 0, 0, 1);
   --synap-press-scale: 0.98;
   --synap-glass-blur: 0px;
   --synap-glass-saturate: 100%;
 
-  /* The console: its own corners, the transition it had, the ochre wash at the top, no chrome fill. */
+  /* The console: its own corners (all three HeroUI radii at 8), the transition and durations it
+     had, the ochre wash at the top, no chrome fill. */
   --pa-radius-scale: 1;
+  --pa-radius-small: 8px;
+  --pa-radius-medium: 8px;
+  --pa-radius-large: 8px;
   --pa-ease: cubic-bezier(0.4, 0, 0.2, 1);
   --pa-dur-fast: 150ms;
+  --pa-dur-base: 160ms;
+  --pa-dur-slow: 220ms;
   --pa-bloom: radial-gradient(
     60% 50% at 50% -10%,
     var(--synap-primary-light) 0%,

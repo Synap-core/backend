@@ -1,12 +1,14 @@
 /**
  * The console's compiled theme read back as a frame's theme layer
- * (`lib/theme-frame.ts`): driven from the real compile of the shipped Menteo
- * theme (`compileTheme`, the stylesheet the layout injects), so the reader
+ * (`lib/theme-frame.ts`): driven from the real compile of the Menteo theme
+ * as pods stored it (`compileTheme`, the stylesheet the layout injects), so the reader
  * and the compiler cannot drift apart on the selectors.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FRAME_TOKEN_NAMES } from "@synap-core/types/cell-bridge";
-import { bundledThemes, checkThemeText } from "./theme-source";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { checkThemeText } from "./theme-source";
 import {
   THEME_STYLE_ID,
   personThemeFrameCss,
@@ -14,8 +16,11 @@ import {
 } from "./theme-frame";
 
 function compiledMenteo(): string {
-  const menteo = bundledThemes().find((t) => t.id === "menteo");
-  const result = checkThemeText(menteo!.css);
+  const menteo = readFileSync(
+    join(process.cwd(), "lib/__fixtures__/menteo-v2.theme.css"),
+    "utf8"
+  );
+  const result = checkThemeText(menteo);
   if (!result.ok) throw new Error(result.errors.join("; "));
   return result.css;
 }
@@ -23,7 +28,7 @@ function compiledMenteo(): string {
 describe("themeFrameDeclarations: the theme file's own --synap-* values, by mode", () => {
   it("reads every block the compiler writes, and nothing it derives", () => {
     const decls = themeFrameDeclarations(compiledMenteo());
-    // Menteo's light block, as written in themes/menteo.theme.css.
+    // Menteo's light block, as written in lib/__fixtures__/menteo-v2.theme.css.
     expect(decls.light["--synap-background"]).toBe("#f3f0e9");
     expect(decls.light["--synap-primary"]).toBe("#1d1c19");
     for (const block of [decls.vars, decls.light, decls.dark]) {

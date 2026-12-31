@@ -12,9 +12,11 @@ const { heroui } = require("@heroui/react");
 /**
  * Pod Admin theme — denser, calmer sibling of the Synap apps.
  *
- * Corners are the token SSOT's: HeroUI's three radii are
- * `--synap-radius-container`, the radius a renderer frame draws a card with,
- * so a theme moves the console and its frames together.
+ * Corners are the token SSOT's: HeroUI's three radii read `--pa-radius-*`,
+ * which default to `--synap-radius-control|container|floating` (globals.css),
+ * the radii a renderer frame draws with, so a theme moves the console and its
+ * frames together. Faces are the system stacks the tokens name (`--font-*`,
+ * globals.css): no font file ships with the console.
  *
  * COLOURS come from the ochre token SSOT (decision 53e110df): the mirrored
  * `app/synap-tokens.css` is read here and turned into HeroUI's palette by
@@ -38,20 +40,9 @@ const config: Config = {
   theme: {
     extend: {
       fontFamily: {
-        sans: [
-          "var(--font-sans)",
-          "Geist",
-          "ui-sans-serif",
-          "system-ui",
-          "sans-serif",
-        ],
-        heading: ["var(--font-heading)", "Fraunces", "Georgia", "serif"],
-        mono: [
-          "var(--font-mono)",
-          "JetBrains Mono",
-          "ui-monospace",
-          "monospace",
-        ],
+        sans: ["var(--font-sans)", "system-ui", "sans-serif"],
+        heading: ["var(--font-heading)", "system-ui", "sans-serif"],
+        mono: ["var(--font-mono)", "ui-monospace", "monospace"],
       },
       // Motion is part of a theme file's look (--pa-ease, --pa-dur-fast): every
       // bare `transition-*` follows it; the fallbacks are Tailwind's own defaults.
@@ -115,11 +106,11 @@ const config: Config = {
       defaultExtendTheme: "dark",
       layout: {
         radius: {
-          // Controls share `medium` with in-flow boxes, so the token scale's
-          // pill cannot ride it: all three are the container radius.
-          small: "var(--synap-radius-container)",
-          medium: "var(--synap-radius-container)",
-          large: "var(--synap-radius-container)",
+          // The theme's three radii (globals.css: control 12, container 18,
+          // floating 24 by default; a theme file sets them as --pa-radius-*).
+          small: "var(--pa-radius-small)",
+          medium: "var(--pa-radius-medium)",
+          large: "var(--pa-radius-large)",
         },
         borderWidth: {
           small: "1px",

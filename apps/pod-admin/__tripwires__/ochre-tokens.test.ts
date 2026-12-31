@@ -102,15 +102,23 @@ describe("the HeroUI theme is derived from the mirror", () => {
     expect(config).toContain('"app/synap-tokens.css"');
   });
 
-  it("the layout loads the mirror and the SSOT's body face", () => {
+  it("the layout loads the mirror, and the faces are the tokens' system stacks", () => {
     const layout = readFileSync(join(APP_ROOT, "app/layout.tsx"), "utf8");
     expect(layout).toContain('import "./synap-tokens.css";');
-    expect(layout).not.toMatch(/dm-sans/i);
-    for (const weight of ["400", "500", "600"]) {
-      expect(layout).toContain(`./fonts/geist-${weight}.woff2`);
-      expect(
-        existsSync(join(APP_ROOT, `app/fonts/geist-${weight}.woff2`))
-      ).toBe(true);
+    // No font file ships (founder, 31 Dec 2026: system fonts everywhere).
+    expect(layout).not.toMatch(/next\/font|\.woff2/);
+    expect(existsSync(join(APP_ROOT, "app/fonts"))).toBe(false);
+    // The console's faces are the token's, through the look token a theme sets.
+    const globals = readFileSync(join(APP_ROOT, "app/globals.css"), "utf8");
+    for (const [face, token] of [
+      ["sans", "body"],
+      ["heading", "heading"],
+      ["mono", "mono"],
+    ]) {
+      expect(globals).toContain(
+        `--pa-font-${face}: var(--synap-font-${token});`
+      );
+      expect(globals).toContain(`--font-${face}: var(--pa-font-${face});`);
     }
   });
 });

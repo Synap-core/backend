@@ -80,7 +80,11 @@ describe("a theme file holds tokens only", () => {
 });
 
 describe("the compiled stylesheet", () => {
-  const menteo = readFileSync(join(ROOT, "themes/menteo.theme.css"), "utf8");
+  // Menteo as pods stored it (it was a shipped example until it became the default look).
+  const menteo = readFileSync(
+    join(ROOT, "lib/__fixtures__/menteo-v2.theme.css"),
+    "utf8"
+  );
   const result = compileTheme(menteo, mirror);
 
   it("the Menteo theme compiles", () => {

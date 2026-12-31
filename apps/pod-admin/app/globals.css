@@ -20,21 +20,65 @@ body {
 }
 
 :root {
-  /* A faint wash at the top of the page, from the token SSOT
-   * (app/synap-tokens.css): the brand's own soft tint, in both modes. */
-  --pa-bloom: radial-gradient(
-    60% 50% at 50% -10%,
-    var(--synap-primary-light) 0%,
-    transparent 70%
-  );
-  /* Motion, press and glass ARE the token SSOT's: one name per value. A theme
-   * file may set either name; the --pa-* one wins in the console. */
+  /* The Modern look (Synap's default) is the console's own: every value below
+   * is a token of the SSOT (app/synap-tokens.css), so one name holds each
+   * value. A theme file may set the --pa-* name or the --synap-* one; the
+   * --pa-* one wins in the console. Classic (themes/classic.theme.css) sets
+   * the look before it back. */
+
+  /* The page's field: four pastel washes (peach, sky, sage, lilac), each the
+   * mode's own state wash, so it follows light and dark by itself. */
+  --pa-bloom:
+    radial-gradient(
+      60% 50% at 12% 0%,
+      var(--synap-warning-light) 0%,
+      transparent 70%
+    ),
+    radial-gradient(
+      50% 45% at 92% 8%,
+      var(--synap-info-light) 0%,
+      transparent 70%
+    ),
+    radial-gradient(
+      55% 50% at 85% 100%,
+      var(--synap-success-light) 0%,
+      transparent 70%
+    ),
+    radial-gradient(
+      45% 45% at 4% 95%,
+      var(--synap-ai-light) 0%,
+      transparent 70%
+    );
+  /* The top bar and the side nav: the paper at 55 %, blurred like glass. */
+  --pa-chrome-fill: color-mix(in srgb, var(--synap-paper) 55%, transparent);
+
+  /* Corners: the fixed rounded-sm…3xl are scaled by 1.75 (8px becomes 14px);
+   * HeroUI's three radii are the control, the container and the floating
+   * layer (12 / 18 / 24). */
+  --pa-radius-scale: 1.75;
+  --pa-radius-small: var(--synap-radius-control);
+  --pa-radius-medium: var(--synap-radius-container);
+  --pa-radius-large: var(--synap-radius-floating);
+
+  /* Faces: the reader's system ones, as the tokens name them. No font file
+   * ships with the console. */
+  --pa-font-sans: var(--synap-font-body);
+  --pa-font-heading: var(--synap-font-heading);
+  --pa-font-mono: var(--synap-font-mono);
+  --font-sans: var(--pa-font-sans);
+  --font-heading: var(--pa-font-heading);
+  --font-mono: var(--pa-font-mono);
+
+  /* Motion and press: fast acts at 160 ms, a panel at 260, a signature
+   * moment at 420. */
   --pa-ease: var(--synap-ease-standard);
   --pa-ease-spring: var(--synap-ease-spring);
   --pa-dur-fast: var(--synap-duration-fast);
-  --pa-dur-base: var(--synap-duration-base);
-  --pa-dur-slow: var(--synap-duration-slow);
+  --pa-dur-base: var(--synap-duration-slow);
+  --pa-dur-slow: var(--synap-duration-draw);
   --pa-press-scale: var(--synap-press-scale);
+
+  /* Glass: the backdrop of .pa-glass and .pa-chrome. */
   --pa-glass-blur: var(--synap-glass-blur);
   --pa-glass-saturate: var(--synap-glass-saturate);
 }
@@ -53,7 +97,7 @@ body {
 }
 /* The top bar and the side nav: a translucent fill a theme file sets
  * (--pa-chrome-fill) over the page's field, blurred like glass. With no theme
- * the fill is transparent and the blur is the token SSOT's glass blur. */
+ * the fill is the paper at 55 % and the blur is the token SSOT's glass blur. */
 .pa-chrome {
   background-color: var(--pa-chrome-fill, transparent);
   -webkit-backdrop-filter: blur(var(--pa-glass-blur, 0px))
