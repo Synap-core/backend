@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
- * The "All projects" menu in the space page's header: it names the filter
- * ("All projects" or the project), a loading list is a disabled button, a
+ * The "For one project" menu in the space page's header: each project opens
+ * the space as it sees it, a loading list is a disabled button, a
  * FAILED list is a sentence with Try again (never an empty menu), and a space with
  * no project has no menu to draw.
  */
@@ -9,7 +9,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { en } from "../scope-home/copy";
-import { ProjectFilterMenu } from "./project-filter-menu";
+import { ByProjectMenu } from "./by-project-menu";
+
+const h = vi.hoisted(() => ({ pushed: [] as string[] }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: (href: string) => void h.pushed.push(href) }),
+}));
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -35,40 +40,32 @@ const projects = [
   { id: "p-2", name: "Brand refresh" },
 ];
 
-describe("ProjectFilterMenu", () => {
-  it("reads All projects with no filter, the project's name with one", () => {
-    const all = mount(
-      <ProjectFilterMenu
-        read={{ state: "ready", projects }}
-        selected={null}
-        onSelect={() => {}}
-      />
+describe("ByProjectMenu", () => {
+  it("opens the space as the chosen project sees it", async () => {
+    const out = mount(
+      <ByProjectMenu spaceId="s-1" read={{ state: "ready", projects }} />
     );
-    expect(all.querySelector("button")?.textContent).toContain(
-      en["home.filter.all"]
+    act(() => out.querySelector("button")!.click());
+    await vi.waitFor(() =>
+      expect(document.querySelectorAll('[role="menuitem"]')).toHaveLength(2)
     );
-    act(() => root!.unmount());
-    const one = mount(
-      <ProjectFilterMenu
-        read={{ state: "ready", projects }}
-        selected={projects[1]}
-        onSelect={() => {}}
-      />
+    const second = [
+      ...document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+    ][1]!;
+    expect(second.textContent).toBe("Brand refresh");
+    act(() => second.click());
+    await vi.waitFor(() =>
+      expect(h.pushed).toEqual(["/projects/p-2/spaces/s-1"])
     );
-    expect(one.querySelector("button")?.textContent).toContain("Brand refresh");
   });
 
   it("a failed list is an error with Try again, never an empty menu", () => {
     const retry = vi.fn();
     const out = mount(
-      <ProjectFilterMenu
-        read={{ state: "failed", retry }}
-        selected={null}
-        onSelect={() => {}}
-      />
+      <ByProjectMenu spaceId="s-1" read={{ state: "failed", retry }} />
     );
     expect(out.textContent).toContain(en["home.filter.failed"]);
-    expect(out.textContent).not.toContain(en["home.filter.all"]);
+    expect(out.textContent).not.toContain(en["home.filter.open"]);
     const button = [...out.querySelectorAll("button")].find(
       (b) => b.textContent === "Try again"
     );
@@ -81,22 +78,14 @@ describe("ProjectFilterMenu", () => {
 
   it("a list still loading is a disabled button", () => {
     const out = mount(
-      <ProjectFilterMenu
-        read={{ state: "loading" }}
-        selected={null}
-        onSelect={() => {}}
-      />
+      <ByProjectMenu spaceId="s-1" read={{ state: "loading" }} />
     );
     expect(out.querySelector("button")?.hasAttribute("disabled")).toBe(true);
   });
 
   it("a space with no project has no menu", () => {
     const out = mount(
-      <ProjectFilterMenu
-        read={{ state: "ready", projects: [] }}
-        selected={null}
-        onSelect={() => {}}
-      />
+      <ByProjectMenu spaceId="s-1" read={{ state: "ready", projects: [] }} />
     );
     expect(out.querySelector("button")).toBeNull();
   });

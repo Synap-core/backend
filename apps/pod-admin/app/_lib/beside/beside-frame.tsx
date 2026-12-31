@@ -44,7 +44,6 @@ import {
 } from "../object/views/page-window-controls";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { openPath } from "../../open/open-shell";
-import { BESIDE_TAB_PARAM } from "./beside-model";
 import { CATALOGS } from "./copy";
 
 /**
@@ -182,5 +181,4 @@ export const BESIDE_FRAME: ObjectFrame = {
   // Another object reached from the panel ("Run again", a parent session)
   // opens as its page, as from the receiver card.
   pathFor: openPath,
-  tabParam: BESIDE_TAB_PARAM,
 };
