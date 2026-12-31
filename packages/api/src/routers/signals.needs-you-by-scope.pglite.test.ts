@@ -120,6 +120,8 @@ const DEAL = randomUUID();
 const W1 = randomUUID();
 const W2 = randomUUID();
 const W3 = randomUUID(); // viewer only: proposals unreadable
+const W4 = randomUUID(); // owner of an empty space: an exact 0
+const W5 = randomUUID(); // read only by the shared-read test
 const D1 = randomUUID();
 const D2 = randomUUID();
 
@@ -223,6 +225,8 @@ beforeAll(async () => {
     [W1, "owner"],
     [W2, "editor"],
     [W3, "viewer"],
+    [W4, "owner"],
+    [W5, "owner"],
   ] as const) {
     await q(
       `insert into workspaces (id, name, owner_id, settings) values ($1,$2,$3,'{}'::jsonb)`,
@@ -442,5 +446,58 @@ describe("countNeedsYouByScope", () => {
     const capped = await countNeedsYouByScope(ctx, SCOPES);
     expect(capped.byKind.get(W1)!.get("deal")).toBe(kind.needsYou);
     expect(capped.byKindTruncated.get(W1)!.get("deal")).toBe(false);
+  });
+
+  // After the capped test: the floor is still capped (W1's notification scan).
+  it("capped floor: a space with an exact 0 gets its kinds WITHOUT a read; counts stay exact", async () => {
+    h.owedReads = 0;
+    const scopes = {
+      spaces: [
+        { workspaceId: W1, profileSlugs: ["deal"] },
+        { workspaceId: W2, profileSlugs: ["deal"] },
+        { workspaceId: W4, profileSlugs: ["deal"] },
+      ],
+    };
+    const grouped = await countNeedsYouByScope(ctx, scopes);
+    // floor (1) + pod total (1) + 3 spaces + the kinds of W1 and W2 only.
+    // The old fallback also read W4's kind: 1 + 1 + 3 + 3 = 8.
+    expect(grouped.attentionReads).toBe(7);
+    // Non-vacuity: W4 really is an exact 0 per signals.count.
+    expect(await perScopeCount({ workspaceId: W4 })).toBe(0);
+    expect(grouped.bySpace.get(W4)).toBe(0);
+    expect(grouped.bySpaceTruncated.get(W4)).toBe(false);
+    expect(grouped.byKind.get(W4)!.get("deal")).toBe(0);
+    expect(grouped.byKindTruncated.get(W4)!.get("deal")).toBe(false);
+    // Spaces with items are read as before, exact.
+    for (const ws of [W1, W2]) {
+      expect(grouped.bySpace.get(ws)).toBe(
+        await perScopeCount({ workspaceId: ws })
+      );
+      expect(grouped.byKind.get(ws)!.get("deal")).toBe(
+        await perScopeCount({ workspaceId: ws, profileSlug: "deal" })
+      );
+    }
+    expect(grouped.bySpace.get(W1)).toBeGreaterThan(0);
+    // The capped space stays honest: a floor, flagged.
+    expect(grouped.bySpaceTruncated.get(W1)).toBe(true);
+    expect(grouped.truncated).toBe(true);
+  });
+
+  it("signals.list needs-you: a plain read and a kinds-filtered read of one scope share ONE attention read", async () => {
+    // Both read at the full cluster page and cut after, so they share a key
+    // (`attention-share`); the plain read used to key on `input.limit`.
+    h.owedReads = 0;
+    const plain = await signalsRouter
+      .createCaller(ctx)
+      .list({ lens: "needs-you", workspaceId: W5, limit: 5 } as never);
+    const filtered = await signalsRouter.createCaller(ctx).list({
+      lens: "needs-you",
+      workspaceId: W5,
+      limit: 5,
+      kinds: [SIGNAL_KINDS[0]],
+    } as never);
+    expect(plain.signals).toBeDefined();
+    expect(filtered.signals).toBeDefined();
+    expect(h.owedReads).toBe(1);
   });
 });
