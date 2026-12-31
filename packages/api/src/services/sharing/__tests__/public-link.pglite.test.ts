@@ -306,21 +306,18 @@ describe("the public link, copied again", () => {
     expect(h.audits).toEqual([]);
   });
 
-  it("is refused to a viewer, a stranger, an agent and every key", async () => {
+  // One row each: a refusal that is gone names whose it was.
+  it.each<[string, string, Record<string, unknown>]>([
+    ["a viewer", VI, {}],
+    ["a stranger", X, {}],
+    ["the owner's agent", A, { agentUserId: AG, keyType: "agent" }],
+    ["the owner's own API key", A, { keyType: "user_pat" }],
+    ["an outside app the owner connected", A, { keyType: "app_person" }],
+  ])("is refused to %s", async (_who, userId, over) => {
     await publish();
-    expect(await refused(caller(VI).publicLink(REF))).toBe("FORBIDDEN");
-    expect(await refused(caller(X).publicLink(REF))).toBe("FORBIDDEN");
-    expect(
-      await refused(
-        caller(A, { agentUserId: AG, keyType: "agent" }).publicLink(REF)
-      )
-    ).toBe("FORBIDDEN");
-    // The person's own API key, and an outside app they connected.
-    for (const keyType of ["user_pat", "app_person"]) {
-      expect(await refused(caller(A, { keyType }).publicLink(REF))).toBe(
-        "FORBIDDEN"
-      );
-    }
+    expect(await refused(caller(userId, over).publicLink(REF))).toBe(
+      "FORBIDDEN"
+    );
   });
 
   it("is in no list, status or audit line, in clear or as stored", async () => {
