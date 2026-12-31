@@ -142,10 +142,14 @@ describe("the proposal decision line", () => {
     await notify(id, "approved");
     expect(await lines(id)).toEqual([]);
     expect(emit).not.toHaveBeenCalled();
-    // Any other request about the account keeps its line.
+    // Any other request about the account is its person's too: no line in a
+    // room somebody else may read. An ordinary request keeps its line.
     const other = await proposal({ accountAct: "import_history" });
     await notify(other, "approved");
-    expect(await lines(other)).toHaveLength(1);
+    expect(await lines(other)).toHaveLength(0);
+    const plain = await proposal();
+    await notify(plain, "approved");
+    expect(await lines(plain)).toHaveLength(1);
   });
 
   it("posts once when the thread is the session's room", async () => {

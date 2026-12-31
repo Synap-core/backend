@@ -86,8 +86,12 @@ import {
   podSettings,
   projectTracks,
   projects,
+  podMembers,
   proposals,
   sessionRunners,
+  users,
+  workspaceMembers,
+  workspaces,
 } from "@synap/database/schema";
 import {
   backfillHoldWaits,
@@ -349,6 +353,12 @@ beforeAll(async () => {
     projects,
     projectTracks,
     proposals,
+    // A proposal's decision is read through the personal rule, which reads
+    // who people are and who is a pod admin.
+    users,
+    workspaces,
+    workspaceMembers,
+    podMembers,
   ]) {
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   }
