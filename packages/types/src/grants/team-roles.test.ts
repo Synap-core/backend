@@ -137,7 +137,11 @@ describe("what a role answers", () => {
     expect(systemRoleActs("editor")).toEqual({ "record.delete": "asks_first" });
     for (const key of ["owner", "admin", "viewer"] as const)
       expect(systemRoleActs(key)).toEqual({});
-    // Member changes no record: its base never does.
+    // Member asks first to change or delete a record; its base never does.
+    for (const act of ["record.change", "record.delete"] as const)
+      expect(
+        roleAnswer({ base: "viewer", acts: {}, systemKey: "member" }, act)
+      ).toBe("asks_first");
     expect(
       roleAnswer(
         { base: "viewer", acts: systemRoleActs("member") },

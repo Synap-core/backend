@@ -211,6 +211,11 @@ beforeAll(async () => {
      returning id`
   );
   CREW = crew[0]!.id;
+  const [viewerRow] = (
+    await q<{ id: string }>(
+      `select id from grant_roles where system_key = 'viewer'`
+    )
+  ).rows;
   for (const [id, email] of [
     [OWNER, "owner@x.test"],
     [ADMIN, "admin@x.test"],
@@ -244,8 +249,18 @@ beforeAll(async () => {
     ] as const)
       await q(
         `insert into workspace_members (workspace_id, user_id, role, team_role_id) values ($1, $2, $3, $4)`,
-        // Only EDITOR, only in SPACE, holds the custom role.
-        [id, userId, role, userId === EDITOR && id === SPACE ? CREW : null]
+        // Only EDITOR, only in SPACE, holds the custom role. The viewer was
+        // chosen: one from before team roles is a Member.
+        [
+          id,
+          userId,
+          role,
+          userId === EDITOR && id === SPACE
+            ? CREW
+            : userId === VIEWER
+              ? viewerRow!.id
+              : null,
+        ]
       );
   }
   const { rows } = await q<{ id: string }>(

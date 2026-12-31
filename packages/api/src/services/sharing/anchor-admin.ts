@@ -13,16 +13,26 @@ import { getWorkspaceMembership } from "@synap/database";
  * now aliases). It lives here, not in `routers/relations.ts`, so the two
  * doors cannot drift apart.
  */
+export async function isAnchorAdmin(
+  db: unknown,
+  userId: string,
+  anchor: { workspaceId: string | null; userId: string | null }
+): Promise<boolean> {
+  if (anchor.userId && anchor.userId === userId) return true; // anchor owner
+  if (anchor.workspaceId) {
+    const m = await getWorkspaceMembership(db, anchor.workspaceId, userId);
+    if (m && (m.role === "owner" || m.role === "admin")) return true;
+  }
+  return false;
+}
+
+/** The same, refused in words. */
 export async function assertAnchorAdmin(
   db: unknown,
   userId: string,
   anchor: { workspaceId: string | null; userId: string | null }
 ): Promise<void> {
-  if (anchor.userId && anchor.userId === userId) return; // anchor owner
-  if (anchor.workspaceId) {
-    const m = await getWorkspaceMembership(db, anchor.workspaceId, userId);
-    if (m && (m.role === "owner" || m.role === "admin")) return;
-  }
+  if (await isAnchorAdmin(db, userId, anchor)) return;
   throw new TRPCError({
     code: "FORBIDDEN",
     message:

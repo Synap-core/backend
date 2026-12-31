@@ -3905,6 +3905,11 @@ export const focusSessionsRouter = router({
       // The session's own space + project name the key's reach (D3), as on
       // the answer doors (PR #29).
       await assertKeyMayWrite(await answerGrantWrite(input.sessionId));
+      // Marking an ask done is an answer to it: the act `ask.answer`.
+      await assertRoleMayAnswerSession(
+        requireUserId(ctx.userId),
+        input.sessionId
+      );
       // The stamp, then the room receipt + the agent's wake
       // (`attestSessionSlot`, session-answer.ts).
       const result = await attestSessionSlot({

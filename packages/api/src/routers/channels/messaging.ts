@@ -9,6 +9,7 @@
  * - Context tracking via channel_context_items
  */
 
+import { assertRoleMayPostToChannel } from "../../utils/role-interaction.js";
 import { z } from "zod";
 import { withoutServerOwnedMessageMeta } from "@synap-core/types/agents";
 import { protectedProcedure } from "../../trpc.js";
@@ -920,6 +921,9 @@ export const messagingProcedures = {
         if (removed.length > 0) changed();
         return { action: "removed" as const };
       }
+      // A new reaction speaks in the room, as a message does; taking one's own
+      // away, or changing one's own message, is always one's own to do.
+      await assertRoleMayPostToChannel(ctx.userId, msg.channelId);
       const added = await db
         .insert(messageReactions)
         .values({

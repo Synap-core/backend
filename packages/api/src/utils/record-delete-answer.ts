@@ -26,6 +26,7 @@ import {
   eq,
   inArray,
   isNull,
+  ownedByPersonSql,
   projectIdsOfRecord,
   roleAnswerOf,
   type TeamRoleAnswer,
@@ -39,10 +40,33 @@ export interface RemovedRecord {
   entityId?: string | null;
 }
 
+/** Of these records, the ones that sit in no space and are the person's own. */
+async function ownInNoSpace(
+  personId: string,
+  ids: readonly string[]
+): Promise<Set<string>> {
+  if (ids.length === 0) return new Set();
+  const rows = await db
+    .select({ id: entities.id })
+    .from(entities)
+    .where(
+      and(
+        inArray(entities.id, [...ids]),
+        isNull(entities.workspaceId),
+        ownedByPersonSql(entities.userId, personId)
+      )
+    );
+  return new Set(rows.map((r) => r.id));
+}
+
 export async function recordDeleteAnswer(
   personId: string,
   record: { workspaceId: string | null; entityId?: string | null }
 ): Promise<TeamRoleAnswer | null> {
+  // One's own record that sits in no space is one's own to delete, wherever it
+  // is homed.
+  if (record.entityId && (await ownInNoSpace(personId, [record.entityId])).size)
+    return null;
   // Where the stored record sits, whatever space the door names.
   const sits = record.entityId
     ? await answeringSpaceOfRecord(db, record.entityId)
@@ -82,6 +106,7 @@ export async function assertRoleMayRemove(
   const homeless = records.flatMap((r) =>
     !r.workspaceId && r.entityId ? [r.entityId] : []
   );
+  const own = await ownInNoSpace(personId, homeless);
   const homes = new Map(
     homeless.length === 0
       ? []
@@ -96,7 +121,8 @@ export async function assertRoleMayRemove(
   );
   const inSpace = records.flatMap((r) => {
     const workspaceId =
-      r.workspaceId ?? (r.entityId ? homes.get(r.entityId) : null);
+      r.workspaceId ??
+      (r.entityId && !own.has(r.entityId) ? homes.get(r.entityId) : null);
     return workspaceId ? [{ ...r, workspaceId }] : [];
   });
   if (inSpace.length === 0) return;

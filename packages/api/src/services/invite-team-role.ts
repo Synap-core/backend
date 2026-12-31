@@ -180,8 +180,9 @@ export function inviteSpaceSeatRole(role: InviteRole): LegacyInviteRole {
  * The role an invite names, as it is now (a role changes after the invite is
  * sent). An invite from before 0608 names none: as Viewer it gives Member, who
  * posts and comments as an invited viewer did when it was sent (`wasChosen`);
- * as anything else it gives its `role` alone (null). Null also a role since archived or made unfit, which gives nothing
- * (`assertInviteStillGives` refuses it first).
+ * as anything else it gives its `role` alone (null). Null too for a role since
+ * archived or made unfit, which gives nothing (`assertInviteStillGives` refuses
+ * it first).
  */
 export async function inviteTeamRoleOf(
   invite: Pick<InviteGift, "teamRoleId" | "role">,

@@ -149,10 +149,16 @@ beforeAll(async () => {
      values ('pod', 'Poster', ARRAY['entity.*.read']::text[], true, 'viewer', '{"message.post":"goes_ahead"}'::jsonb, 'person')
      returning id`
   );
+  const [viewerRow] = (
+    await q<{ id: string }>(
+      `select id from grant_roles where system_key = 'viewer'`
+    )
+  ).rows;
   for (const [user, role, teamRoleId] of [
     [OWNER, "owner", null],
     [EDITOR, "editor", null],
-    [VIEWER, "viewer", null],
+    // Chosen: one from before team roles is a Member (`roles-update-day`).
+    [VIEWER, "viewer", viewerRow!.id],
     [POSTER, "viewer", rows[0]!.id],
   ] as const)
     await q(
