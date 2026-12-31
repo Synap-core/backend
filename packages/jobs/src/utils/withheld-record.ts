@@ -102,8 +102,6 @@ const WORK_WORDS: ReadonlySet<string> = new Set([
   "to",
   "fromCategory",
   "category",
-  "fromStage",
-  "toStage",
   "subjectType",
   "property",
   "actorKind",
@@ -129,6 +127,9 @@ const WORK_WORDS: ReadonlySet<string> = new Set([
   "beganAt",
 ]);
 
+/** The steps it moved between: only ones its playbook declares may travel. */
+const WORK_STEPS: ReadonlySet<string> = new Set(["fromStage", "toStage"]);
+
 /** A code, a number, a flag or a date, or an object of them: never a sentence. */
 function isPlainWord(value: unknown, deep = true): boolean {
   if (typeof value === "string") return /^\S{1,64}$/.test(value);
@@ -142,11 +143,13 @@ function isPlainWord(value: unknown, deep = true): boolean {
 
 /**
  * A session's or goal's trigger input without its words. `workId` is its
- * subject: a slot's own id spells the slot's name.
+ * subject: a slot's own id spells the slot's name. `playbookSteps` are the
+ * steps its playbook declares; a step named for this one session is not there.
  */
 export function workInputWithoutWords(
   input: Record<string, unknown>,
-  workId: string
+  workId: string,
+  playbookSteps: readonly string[]
 ): Record<string, unknown> {
   return {
     eventType: input.eventType,
@@ -157,7 +160,9 @@ export function workInputWithoutWords(
       Object.entries((input.data ?? {}) as Record<string, unknown>).filter(
         ([key, value]) =>
           (WORK_IDS.has(key) && (value === null || isUuid(value))) ||
-          (WORK_WORDS.has(key) && isPlainWord(value))
+          (WORK_WORDS.has(key) && isPlainWord(value)) ||
+          (WORK_STEPS.has(key) &&
+            (value === null || playbookSteps.includes(value as string)))
       )
     ),
     [WORDS_WITHHELD_KEY]: true,

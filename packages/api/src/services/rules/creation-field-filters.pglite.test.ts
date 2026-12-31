@@ -443,6 +443,43 @@ describe("an event about a record kept for its person", () => {
       }
     );
 
+    it("a step it moves to is named only when its playbook, one the space has, declares it", async () => {
+      const type = "focus_session.stage_changed.completed";
+      const mine = await automation({
+        filters: {},
+        config: { eventPattern: type },
+      });
+      const playbook = async (space: string | null) => {
+        const id = randomUUID();
+        await q(
+          `insert into playbooks (id, name, workspace_id, created_by, stages) values ($1, 'Offsite', $2, $3, '[{"key":"prep"}]'::jsonb)`,
+          [id, space, PERSON]
+        );
+        return id;
+      };
+      const id = await session([]);
+      for (const [playbookId, toStage] of [
+        [await playbook(WS), "prep"],
+        [await playbook(WS), "lake-house"],
+        [await playbook(randomUUID()), "prep"],
+        [null, "prep"],
+      ])
+        await handleAutomationTriggerMatch({
+          data: {
+            eventType: type,
+            subjectId: id,
+            userId: PERSON,
+            workspaceId: WS,
+            eventId: randomUUID(),
+            data: { sessionId: id, playbookId, toStage },
+          } as never,
+        });
+      const steps = (await inputsOf(mine)).map(
+        (input) => (input.data as { toStage?: string }).toStage ?? null
+      );
+      expect(steps.sort()).toEqual([null, null, null, "prep"].sort());
+    });
+
     it("a goal's event follows who reads the goal", async () => {
       const type = "track.signal.completed";
       const config = { eventPattern: type };

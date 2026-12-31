@@ -29,7 +29,8 @@ const events = Object.values(OperationalEventTypes)
 const handed = (eventType: string, data: Record<string, unknown>) =>
   workInputWithoutWords(
     { eventType, subjectId: `${WORK}/offsite`, data, userId: WORK },
-    WORK
+    WORK,
+    ["prep"]
   );
 
 describe("a session's or goal's event without its words", () => {
@@ -56,6 +57,18 @@ describe("a session's or goal's event without its words", () => {
       expect(input.data).toEqual({});
     }
   );
+
+  it("a step travels only when its playbook declares it", () => {
+    const moved = (data: Record<string, unknown>) =>
+      handed("focus_session.stage_changed.completed", data).data;
+    expect(moved({ fromStage: null, toStage: "prep" })).toEqual({
+      fromStage: null,
+      toStage: "prep",
+    });
+    expect(moved({ fromStage: "prep", toStage: "bens-exit" })).toEqual({
+      fromStage: "prep",
+    });
+  });
 
   it("an id that spells a name stays out", () => {
     const input = handed("slot.transition.completed", {

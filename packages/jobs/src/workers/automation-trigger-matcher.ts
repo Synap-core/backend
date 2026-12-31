@@ -30,6 +30,7 @@ import {
   focusSessions,
   projectTracks,
   playbookAutomations,
+  playbooks,
   skills,
   workspaceMembers,
   workspaces,
@@ -91,6 +92,7 @@ import { chainAllowsNextLink, decideDispatch } from "../utils/reactions.js";
 import { fireAutomationRun } from "../utils/automation-fire.js";
 import { sessionChainCause } from "../utils/run-session-chain.js";
 import { deriveEventSubjectEntityId } from "../utils/run-subject.js";
+import { declaredStageKeys } from "../utils/stage-declared.js";
 import {
   messageInputWithoutRecord,
   workInputWithoutWords,
@@ -1712,6 +1714,28 @@ export function workJudged(
 }
 
 /**
+ * The steps an event's playbook declares, as the people of `space` know them:
+ * a playbook of another space tells them nothing. None when it names none.
+ */
+async function playbookStepsOf(
+  playbookId: unknown
+): Promise<(space: string | null) => string[]> {
+  if (!isUuid(playbookId)) return () => [];
+  const [playbook] = await db
+    .select({ workspaceId: playbooks.workspaceId, stages: playbooks.stages })
+    .from(playbooks)
+    .where(eq(playbooks.id, playbookId));
+  if (!playbook) return () => [];
+  const steps = declaredStageKeys(
+    playbook.stages as Parameters<typeof declaredStageKeys>[0]
+  );
+  return (space) =>
+    playbook.workspaceId === null || playbook.workspaceId === space
+      ? steps
+      : [];
+}
+
+/**
  * Of the automations a message starts, those whose person may not read the
  * record it is filed on: their run is handed the message without it
  * (`messageInputWithoutRecord`). The person whose event it is reads their own.
@@ -2516,6 +2540,8 @@ export async function handleAutomationTriggerMatch(job: {
         runSpaceOf
       )
     : new Set<string>();
+  const stepsIn =
+    withoutWords.size > 0 ? await playbookStepsOf(data?.playbookId) : () => [];
 
   for (const { candidate, view } of eventRuns) {
     const { automation } = candidate;
@@ -2540,7 +2566,11 @@ export async function handleAutomationTriggerMatch(job: {
       withheld
         ? messageInputWithoutRecord(input)
         : work && withoutWords.has(automation.id)
-          ? workInputWithoutWords(input, work.id)
+          ? workInputWithoutWords(
+              input,
+              work.id,
+              stepsIn(runSpaceOf(automation.workspaceId))
+            )
           : input,
       withheld ? undefined : subjectEntityId,
       automation.triggerConfig
