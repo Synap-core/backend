@@ -37,6 +37,7 @@ import {
   secretUsages,
 } from "@synap/database/schema";
 import type { Tool } from "@synap/database/schema";
+import { assertMayNameKeys } from "../services/vault/may-name-key.js";
 import { requireUserId } from "../utils/user-scoped.js";
 import { userVisibleWhere } from "../utils/user-visible-where.js";
 import {
@@ -218,6 +219,17 @@ export const toolsRouter = router({
           message:
             "A tool with methods holds no credential of its own: each method carries its credentialRef and authBinding. Remove credentialRef and authBinding, or remove methods.",
         });
+      await assertMayNameKeys(
+        [
+          input.credentialRef,
+          ...(input.methods ?? []).map((m) => m.credentialRef),
+        ],
+        {
+          userId,
+          workspaceId: input.workspaceId,
+          what: `Tool "${input.name}"`,
+        }
+      );
       const perm = await checkPermissionOrPropose({
         userId,
         agentUserId: input.agentUserId,
@@ -337,6 +349,16 @@ export const toolsRouter = router({
       // tool's name/description/config.
       if (!existing.workspaceId) await requirePodAdmin(userId);
 
+      if (
+        input.credentialRef !== undefined &&
+        input.credentialRef !== existing.credentialRef
+      )
+        await assertMayNameKeys([input.credentialRef], {
+          userId,
+          workspaceId: existing.workspaceId,
+          what: `Tool "${existing.name}"`,
+        });
+
       // Distinguish an EXECUTION-changing update (credentialRef/config/executor/
       // kind/inputSchema — can re-point what the tool RUNS, i.e. a new egress
       // ability) from a benign CONFIG-only update (metadata/status/name/desc).
@@ -441,6 +463,12 @@ export const toolsRouter = router({
         })
         .where(eq(tools.id, input.id))
         .returning();
+      // A way to connect is governed by its tool: that one is reviewed again.
+      if (execChanged && existing.methodOf)
+        await db
+          .update(tools)
+          .set({ approved: false, updatedAt: new Date() })
+          .where(eq(tools.id, existing.methodOf));
       return {
         tool: withoutWebhookToken(tool as Tool),
         status: "updated" as const,

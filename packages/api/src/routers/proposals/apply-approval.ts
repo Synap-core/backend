@@ -45,6 +45,7 @@ import {
   proposalReviewFactType,
   ACTS_WITH_ACCOUNT_OF_KEY,
   personalRequestOwner,
+  runAsApprovedRequest,
 } from "@synap/database";
 import { proposals } from "@synap/database/schema";
 import { resolveDailyWriteCeiling } from "@synap/database/agent-governance";
@@ -154,6 +155,8 @@ import {
   type ReviewedPlan,
 } from "../../services/proposals/stamp-materialized.js";
 import { partialApplyOf } from "../../services/proposals/member-fixes.js";
+import { mayApproveOwn } from "../../connectors/askers-account.js";
+import { approvedRequestOf } from "../../services/proposals/approved-request.js";
 import { stampLanded } from "../../services/proposals/stamp-landed.js";
 import {
   attachSourceBlob,
@@ -888,7 +891,21 @@ export async function completeProposalApproval(
   await assertRunAccountAsShown(args.proposal);
   // Read before it applies: a delete takes the record this right hangs on.
   const asRecordOwner = await decidesAsRecordOwner(args.proposal, args.userId);
-  const result = await applyProposalApprovalInner(args, options?.onProgress);
+  // Whose request it is goes with the run, to where an account is resolved
+  // (`refusesAccountOf`): the background job and a retry come through here too.
+  const request = await approvedRequestOf(args.proposal, args.userId);
+  const result = await runAsApprovedRequest(
+    request.personId && request.personId !== args.userId
+      ? {
+          ...request,
+          personMayApprove: await mayApproveOwn(
+            args.proposal,
+            request.personId
+          ),
+        }
+      : request,
+    () => applyProposalApprovalInner(args, options?.onProgress)
+  );
 
   // THE POSTCONDITION: an approval that applied leaves the proposal approved
   // (or applied as a receipt), whichever of the ~100 branches ran. Checked
@@ -1566,7 +1583,7 @@ async function applyProposalApprovalInner(
           ...buildRuleLoopCallers({
             database: db,
             userId,
-            ownerUserId: proposal.subjectUserId,
+            ownerUserId: (await approvedRequestOf(proposal, userId)).personId,
             workspaceId: compositeCtx.workspaceId,
             auditSource: "rule_loop_approval",
             // The proposal's author (the actor `compositeCtx` already

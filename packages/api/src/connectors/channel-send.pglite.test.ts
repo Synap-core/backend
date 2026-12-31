@@ -170,6 +170,7 @@ vi.mock(
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import {
+  runAsApprovedRequest,
   runWithGrant,
   insertChannelMessage,
   isClientCommsFirewallTarget,
@@ -243,17 +244,21 @@ async function approve(proposalId: string) {
       [proposalId]
     )
   ).rows;
-  return executor().execute({
-    proposal: row as never,
-    payload: (row as { data: unknown }).data as never,
-    userId: OWNER,
-    input: { proposalId },
-    ctx: {} as never,
-    deps: {
-      emitProposalReviewed: () => undefined,
-      reportProposalOutcome: () => undefined,
-    } as never,
-  });
+  return runAsApprovedRequest(
+    { approvedBy: OWNER, personId: OWNER, workspaceId: null },
+    () =>
+      executor().execute({
+        proposal: row as never,
+        payload: (row as { data: unknown }).data as never,
+        userId: OWNER,
+        input: { proposalId },
+        ctx: {} as never,
+        deps: {
+          emitProposalReviewed: () => undefined,
+          reportProposalOutcome: () => undefined,
+        } as never,
+      })
+  );
 }
 
 async function proposalsOn(channelId: string) {

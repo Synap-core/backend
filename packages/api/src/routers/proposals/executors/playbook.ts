@@ -1,3 +1,7 @@
+import {
+  approvedRequestOf,
+  personStartingRequest,
+} from "../../../services/proposals/approved-request.js";
 import { TRPCError } from "@trpc/server";
 import {
   db,
@@ -193,6 +197,7 @@ export function registerPlaybookExecutors(): void {
         workspaceId,
         workspaceRole: ownerMembership.role,
         approvedAuthorAgentUserId: owner.agentUserId,
+        rulesOwnerUserId: (await approvedRequestOf(proposal, userId)).personId,
       } as unknown as Context);
       const createArgs = {
         ...(isLikelyUUID(proposal.targetId)
@@ -354,6 +359,9 @@ export function registerPlaybookExecutors(): void {
         userId,
         workspaceId,
         workspaceRole: membership.role,
+        // The rules this edit makes are the request's person's. With nobody
+        // recorded, an edit that touches a rule is refused by the door.
+        rulesOwnerUserId: (await approvedRequestOf(proposal, userId)).personId,
       } as unknown as Context);
 
       // Only the keys the proposal actually carries are replayed — an absent
@@ -400,11 +408,16 @@ export function registerPlaybookExecutors(): void {
       }
 
       // The replay must APPLY, never re-propose — see `assertApplied`.
-      assertApplied(
-        await playbookCaller.update(
-          patch as Parameters<typeof playbookCaller.update>[0]
-        )
+      const updated = await playbookCaller.update(
+        patch as Parameters<typeof playbookCaller.update>[0]
       );
+      assertApplied(updated);
+      const { TRIGGER_NOT_CHANGED } =
+        await import("../../../services/playbooks/playbook-activators.js");
+      // What the edit did not reach is said, never left out.
+      const refusals = (
+        (updated as { warnings?: string[] }).warnings ?? []
+      ).filter((w) => w.startsWith(TRIGGER_NOT_CHANGED));
 
       await transitionProposal(db, {
         to: ProposalStatus.APPROVED,
@@ -424,7 +437,10 @@ export function registerPlaybookExecutors(): void {
         "approved",
         userId
       );
-      return { success: true };
+      return {
+        success: true,
+        ...(refusals.length > 0 ? { refusals } : {}),
+      };
     },
   });
 
@@ -635,7 +651,7 @@ export function registerPlaybookExecutors(): void {
   // it now refuses only when THIS PROPOSAL did not carry what the playbook
   // needs. Proposals filed BEFORE the gate was widened carry nothing, so they
   // are still refused, with the same reason and a re-run instruction.
-  // OWNERSHIP of an approved run: the PERSON who approved it. An agent-started
+  // OWNERSHIP of an approved run: the request's own PERSON. An agent-started
   // session is a triage draft until the person accepts it (`draft-asks.ts`,
   // `triage.ts`); approving the run IS that acceptance. So the agent that asked
   // (`proposal.agentUserId`) rides on the session's ROSTER (`agentIds` — the
@@ -666,7 +682,7 @@ export function registerPlaybookExecutors(): void {
   // the visibility load, the editor+ `assertWorkspaceWrite` floor and the
   // subject IDOR guard all run again. Re-running the gated procedure does not
   // re-propose on the AGENT's policy: the caller ctx carries
-  // `governanceProposalId`, so `playbooks.run` gates on the approver (the human
+  // `governanceProposalId`, so `playbooks.run` gates on its person (the human
   // path); the agent that asked rides on the roster (see OWNERSHIP). (Until
   // 2026-10-12 this said the ctx's missing `agentUserId` did that — but the
   // INPUT `agentUserId` reached the gate, so every agent-filed run whose policy
@@ -734,6 +750,14 @@ export function registerPlaybookExecutors(): void {
           message: "No workspace access",
         });
       }
+
+      // The run is its person's: it starts as them, with their rights in this
+      // space (checked here, before the claim). The approver only allows it.
+      const runsAs = await personStartingRequest(proposal, userId);
+      const runnerRole =
+        runsAs === userId
+          ? membership.role
+          : (await getWorkspaceMembership(db, workspaceId, runsAs))?.role;
 
       // Re-read the playbook AT APPROVAL TIME and refuse the runs whose
       // arguments the gate discarded (see the ⚠️ note above).
@@ -853,11 +877,11 @@ export function registerPlaybookExecutors(): void {
       const playbookCaller = playbooksRouter.createCaller({
         db,
         authenticated: true as const,
-        userId,
+        userId: runsAs,
         workspaceId,
-        workspaceRole: membership.role,
+        workspaceRole: runnerRole,
         // "A decision exists for this write": `playbooks.run` then checks the
-        // APPROVER. Without it, a proposal filed by an agent whose policy is
+        // PERSON it runs as. Without it, a proposal filed by an agent whose policy is
         // "propose" re-proposed on every approval.
         governanceProposalId: proposal.id,
       } as unknown as Context);
@@ -876,7 +900,7 @@ export function registerPlaybookExecutors(): void {
         await import("../../../services/focus-sessions/hand-role.js");
       const approvedRole =
         typeof inner.handToAgentId === "string"
-          ? await roleAtApproval(userId, inner, roleRefusals)
+          ? await roleAtApproval(runsAs, inner, roleRefusals)
           : null;
       const rosterAgentIds = [
         ...new Set(
@@ -1028,7 +1052,7 @@ export function registerPlaybookExecutors(): void {
       // note above), so the dispatch is CAS-claimed. A thrown failure keeps the
       // claim and lands APPROVAL_FAILED rather than a false APPROVED.
       await dispatchExternalOnce(input.proposalId, async () => {
-        // The FIRST run proves the approver may run it; a re-propose there
+        // The FIRST run proves its person may run it; a re-propose there
         // means nothing was started, so the claim is released (see below).
         const firstSubject = subjects[0] ?? carriedSubjectId;
         const result = await runFor(firstSubject);

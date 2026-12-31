@@ -23,261 +23,52 @@ import {
   SLIDE_HEIGHTS,
   SLIDE_WIDTH,
   TEXT_STYLES,
-  isId,
-  plainRuns,
   type Deck,
   type DeckColor,
   type DeckSize,
-  type LineKind,
   type Slide,
   type SlideObject,
-  type TextLine,
-  type TextMark,
-  type TextRun,
-  type TextSource,
   type TextStyle,
 } from "./model.js";
 import { freshId } from "./ops.js";
-import type { PageRecipe } from "../made-page/recipe.js";
-import type { PageLanguage } from "../made-page/render.js";
+import {
+  NotOurs,
+  isTag,
+  madeBody,
+  notOurs,
+  oursInWords,
+  pieces,
+  runs,
+  sourceKey,
+  tree,
+  type MadeInput,
+  type Node,
+  type Ours,
+  type Piece,
+  type Tag,
+} from "../structure/made-markup.js";
+import { isId } from "../structure/read.js";
+import {
+  plainRuns,
+  type TableText,
+  type TextLine,
+  type TextRun,
+  type TextSource,
+} from "../structure/text.js";
 
-// ---------------------------------------------------------------------------
-// The markup, as a tree
-// ---------------------------------------------------------------------------
-
-interface Tag {
-  tag: string;
-  attrs: Record<string, string>;
-  children: Node[];
-}
-type Node = Tag | string;
-
-class NotOurs extends Error {}
-const notOurs = (): never => {
-  throw new NotOurs();
-};
-
-const ENTITIES: Record<string, string> = {
-  "&amp;": "&",
-  "&lt;": "<",
-  "&gt;": ">",
-  "&quot;": '"',
-  "&#39;": "'",
-};
-const unescape = (text: string): string =>
-  text.replace(/&(?:amp|lt|gt|quot|#39);/g, (e) => ENTITIES[e]!);
-
-const VOID = new Set(["br", "hr"]);
-const CLASSES = new Set([
-  "slide",
-  "stage",
-  "eyebrow",
-  "byline",
-  "notes",
-  "table",
-]);
-
-/** An attribute `renderPage` writes; any other is somebody's, and says something a deck would lose. */
-function ours(tag: string, name: string, value: string): boolean {
+const CLASSES = new Set(["slide", "stage", "eyebrow", "byline", "notes"]);
+const ours: Ours = (tag, name, value) => {
   switch (name) {
     case "class":
-      return CLASSES.has(value);
+      return CLASSES.has(value) || oursInWords(tag, name, value);
     case "data-slide":
     case "data-block-id":
     case "aria-label":
       return tag === "section" || tag === "aside";
-    case "href":
-    case "rel":
-      return tag === "a";
-    case "start":
-      return tag === "ol";
-    case "style":
-      return (
-        (tag === "td" || tag === "th") &&
-        /^text-align:(left|right|center)$/.test(value)
-      );
     default:
-      return false;
+      return oursInWords(tag, name, value);
   }
-}
-const TOKEN = /<(\/?)([a-z][a-z0-9]*)((?: [a-z-]+(?:="[^"]*")?)*)>|([^<]+)/gy;
-
-/** Deeper than any page `renderPage` draws; past it a reader would run out of stack. */
-const MAX_DEEP = 64;
-
-function tree(html: string): Node[] {
-  const root: Tag = { tag: "", attrs: {}, children: [] };
-  const open: Tag[] = [root];
-  TOKEN.lastIndex = 0;
-  while (TOKEN.lastIndex < html.length) {
-    const m = TOKEN.exec(html);
-    if (!m) return notOurs();
-    const [, closing, name, attributes, text] = m;
-    const parent = open[open.length - 1]!;
-    if (text !== undefined) parent.children.push(unescape(text));
-    else if (closing) {
-      if (open.length < 2 || parent.tag !== name) return notOurs();
-      open.pop();
-    } else {
-      const attrs: Record<string, string> = {};
-      for (const a of attributes!.matchAll(/ ([a-z-]+)(?:="([^"]*)")?/g))
-        if (ours(name!, a[1]!, a[2] ?? "")) attrs[a[1]!] = unescape(a[2] ?? "");
-        else return notOurs();
-      const tag: Tag = { tag: name!, attrs, children: [] };
-      parent.children.push(tag);
-      if (!VOID.has(name!)) open.push(tag);
-      if (open.length > MAX_DEEP) return notOurs();
-    }
-  }
-  return open.length === 1 ? root.children : notOurs();
-}
-
-const isTag = (node: Node | undefined): node is Tag =>
-  typeof node === "object" && node !== null;
-
-// ---------------------------------------------------------------------------
-// Words
-// ---------------------------------------------------------------------------
-
-const MARKS: Record<string, TextMark> = {
-  strong: "bold",
-  em: "italic",
-  u: "underline",
-  del: "strike",
-  mark: "highlight",
-  code: "code",
 };
-
-/** A break in the page's source, and the space around it, shows as one space. */
-function unbroken(text: string): string {
-  if (!text.includes("\n")) return text;
-  const parts = text.split("\n");
-  const last = parts.length - 1;
-  return parts
-    .map((part, i) =>
-      i === 0 ? part.trimEnd() : i === last ? part.trimStart() : part.trim()
-    )
-    .filter((part, i) => part !== "" || i === 0 || i === last)
-    .join(" ");
-}
-
-function runs(
-  nodes: Node[],
-  marks: Omit<TextRun, "text"> = {},
-  /** A code block's breaks are its own; elsewhere the page shows a space. */
-  keepBreaks = false
-): TextRun[] {
-  return nodes.flatMap((node): TextRun[] => {
-    if (!isTag(node))
-      return [{ text: keepBreaks ? node : unbroken(node), ...marks }];
-    if (node.tag === "br") return [{ text: "\n", ...marks }];
-    if (node.tag === "a")
-      return runs(node.children, { ...marks, href: node.attrs.href ?? "" });
-    const mark = MARKS[node.tag];
-    return mark ? runs(node.children, { ...marks, [mark]: true }) : notOurs();
-  });
-}
-
-const INLINE = new Set([...Object.keys(MARKS), "a", "br"]);
-const isInline = (node: Node) => !isTag(node) || INLINE.has(node.tag);
-
-type Table = {
-  rows: TextRun[][][];
-  align: ("left" | "right" | "center" | null)[];
-};
-/** What a slide's body holds, in order. */
-type Piece = { lines: TextLine[] } | { table: Table };
-
-function table(node: Tag): Table {
-  const rows: Tag[] = [];
-  const walk = (n: Tag) => {
-    for (const child of n.children) {
-      if (!isTag(child)) return notOurs();
-      if (child.tag === "tr") rows.push(child);
-      else walk(child);
-    }
-  };
-  walk(node);
-  const side = (cell: Node) => {
-    const m = isTag(cell)
-      ? /^text-align:(left|right|center)$/.exec(cell.attrs.style ?? "")
-      : null;
-    return (m?.[1] as "left" | "right" | "center" | undefined) ?? null;
-  };
-  return {
-    rows: rows.map((r) =>
-      r.children.map((c) => (isTag(c) ? runs(c.children) : notOurs()))
-    ),
-    align: (rows[0]?.children ?? []).map(side),
-  };
-}
-
-function pieces(nodes: Node[]): Piece[] {
-  const out: Piece[] = [];
-  const line = (l: TextLine) => {
-    const last = out[out.length - 1];
-    if (last && "lines" in last) last.lines.push(l);
-    else out.push({ lines: [l] });
-  };
-  const list = (node: Tag, level: number) => {
-    const kind: LineKind = node.tag === "ol" ? "ol" : "ul";
-    let number = Number(node.attrs.start ?? 1);
-    for (const item of node.children) {
-      if (!isTag(item) || item.tag !== "li") return notOurs();
-      let first = true;
-      const say = (words: TextRun[]) => {
-        line({
-          kind,
-          runs: words,
-          ...(level > 0 ? { level } : {}),
-          ...(first ? (kind === "ol" ? { number } : {}) : { bare: true }),
-        });
-        first = false;
-      };
-      let loose: Node[] = [];
-      const flush = () => {
-        if (loose.length > 0) say(runs(loose));
-        loose = [];
-      };
-      for (const child of item.children) {
-        if (isInline(child)) {
-          loose.push(child);
-          continue;
-        }
-        flush();
-        const block = child as Tag;
-        if (block.tag === "ul" || block.tag === "ol")
-          list(block, Math.min(3, level + 1));
-        else if (block.tag === "p" || /^h[2-6]$/.test(block.tag))
-          say(runs(block.children));
-        else walk([block], "p");
-      }
-      flush();
-      number += 1;
-    }
-  };
-  const walk = (children: Node[], paragraph: LineKind) => {
-    for (const node of children) {
-      if (!isTag(node)) return notOurs();
-      if (node.tag === "p")
-        line({ kind: paragraph, runs: runs(node.children) });
-      else if (/^h[2-6]$/.test(node.tag))
-        line({ kind: "sub", runs: runs(node.children) });
-      else if (node.tag === "ul" || node.tag === "ol") list(node, 0);
-      else if (node.tag === "blockquote") walk(node.children, "quote");
-      else if (node.tag === "pre") {
-        const code = node.children[0];
-        if (!isTag(code) || code.tag !== "code") return notOurs();
-        // Drawn as code already: its words carry no mark of their own.
-        line({ kind: "code", runs: runs(code.children, {}, true) });
-      } else if (node.tag === "div" && node.attrs.class === "table")
-        out.push({ table: table(node) });
-      else if (node.tag !== "hr") return notOurs();
-    }
-  };
-  walk(nodes, "p");
-  return out;
-}
 
 // ---------------------------------------------------------------------------
 // Places
@@ -309,7 +100,7 @@ function linesTall(
   }, 0);
 }
 
-function tableTall(t: Table, width: number, size: number) {
+function tableTall(t: TableText, width: number, size: number) {
   const columns = Math.max(1, t.align.length);
   return t.rows.reduce(
     (sum, row) =>
@@ -333,50 +124,19 @@ const MARGIN = 70;
 const GAP = 24;
 
 /**
- * What names a section of the document: its heading's words, as a slug, and a
- * number when another section before it has the same.
- */
-export function sourceKey(heading: string, taken: Map<string, number>): string {
-  const slug =
-    heading
-      .toLowerCase()
-      .normalize("NFKD")
-      .replace(/[^\p{Letter}\p{Number}]+/gu, "-")
-      .replace(/^-|-$/g, "")
-      .slice(0, 200) || "untitled";
-  const n = (taken.get(slug) ?? 0) + 1;
-  taken.set(slug, n);
-  return n === 1 ? slug : `${slug}-${n}`;
-}
-
-export interface MadeDeckInput {
-  /** The page as it is stored. */
-  html: string;
-  title: string;
-  recipe: PageRecipe;
-  lang: PageLanguage;
-}
-
-const BODY = "<body>";
-const END = "</body></html>";
-
-/**
  * The deck of a made page, or null when the page is not one `renderPage` drew.
  * It may hold more than a deck can (`readDeck` says so): the caller asks.
  */
-export function deckFromMade(input: MadeDeckInput): Deck | null {
-  const html = input.html.trimEnd();
-  const from = html.indexOf(BODY);
-  if (input.recipe.type !== "slides" || from < 0 || !html.endsWith(END))
-    return null;
-  const body = html.slice(from + BODY.length, -END.length);
+export function deckFromMade(input: MadeInput): Deck | null {
+  const body = madeBody(input.html, "<body>");
+  if (input.recipe.type !== "slides" || body === null) return null;
   const { template, settings } = input.recipe;
   const size = (settings.size === "4:3" ? "4:3" : "16:9") satisfies DeckSize;
   try {
     const taken = new Map<string, number>();
     const ids = new Set<string>();
     // One past the most a deck holds is enough for its reader to refuse it.
-    const nodes = tree(body).slice(0, MAX_SLIDES + 1);
+    const nodes = tree(body, ours).slice(0, MAX_SLIDES + 1);
     const slides = nodes.map((node, i): Slide => {
       if (
         !isTag(node) ||
@@ -443,7 +203,9 @@ function slideOf(input: {
   const heading = lead((t) => t.tag === (first ? "h1" : "h2"));
   const byline = lead((t) => t.attrs.class === "byline");
   const headingRuns = heading ? runs(heading.children) : [];
-  const body = pieces(rest);
+  const body = pieces(rest).filter(
+    (p): p is Exclude<Piece, { rule: true }> => !("rule" in p)
+  );
 
   const width = SLIDE_WIDTH - 2 * MARGIN;
   const align = centred ? "center" : "left";

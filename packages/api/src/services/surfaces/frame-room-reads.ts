@@ -24,6 +24,7 @@ import {
   CHAT_PROPOSALS_FRAME_MAX_LIMIT,
   CHAT_SLASHABLES_DEFAULT_LIMIT,
   CHAT_SLASHABLE_SOURCES,
+  FILE_IMAGE_FRAME_LARGE_MAX_BYTES,
   FILE_IMAGE_FRAME_MAX_BYTES,
   chatSlashablesAnswer,
   isFrameImageMimeType,
@@ -188,9 +189,14 @@ export const FILE_IMAGE_TOO_LARGE =
  */
 export async function readFrameImage(
   ctx: Context,
-  id: string
+  id: string,
+  /** The frame makes it smaller itself: a larger one is handed over. */
+  large = false
 ): Promise<FileImageAnswer> {
   const userId = requireUser(ctx);
+  const max = large
+    ? FILE_IMAGE_FRAME_LARGE_MAX_BYTES
+    : FILE_IMAGE_FRAME_MAX_BYTES;
   const { readableFileEntity } = await import("../../routers/file-upload.js");
   const readable = await readableFileEntity(userId, id);
   if (!readable.ok) {
@@ -210,16 +216,13 @@ export async function readFrameImage(
       message: FILE_IMAGE_NOT_DRAWABLE,
     });
   }
-  if (
-    typeof entity.size === "number" &&
-    entity.size > FILE_IMAGE_FRAME_MAX_BYTES
-  ) {
+  if (typeof entity.size === "number" && entity.size > max) {
     throw new TRPCError({ code: "BAD_REQUEST", message: FILE_IMAGE_TOO_LARGE });
   }
   const { storage } = await import("@synap/storage");
   const bytes = await storage.downloadBuffer(entity.storageKey);
   // The stored size can be absent or wrong: the bytes read are what count.
-  if (bytes.length > FILE_IMAGE_FRAME_MAX_BYTES) {
+  if (bytes.length > max) {
     throw new TRPCError({ code: "BAD_REQUEST", message: FILE_IMAGE_TOO_LARGE });
   }
   return {

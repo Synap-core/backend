@@ -76,6 +76,10 @@ import {
   triggerIsUnverifiedSource,
 } from "../../utils/observation-door.js";
 import { deterministicUuidV5 } from "../../utils/deterministic-uuid.js";
+import {
+  fieldIs,
+  storedFiltersWhere,
+} from "../../utils/stored-filter-words.js";
 import { asDb, commitOwedWrite } from "../../utils/owed-write.js";
 import {
   assertAgentWakeBudget,
@@ -380,7 +384,10 @@ export async function entityCreateDedupeSkip(input: {
           : entityInRunSpace(workspaceId, ownerId),
         eq(entities.type, profileSlug),
         isNull(entities.deletedAt),
-        drizzleSql`${entities.properties}->>${dedupeBy} = ${dedupeStr}`
+        await storedFiltersWhere({
+          stored: [fieldIs(dedupeBy, dedupeStr)],
+          kind: profileSlug,
+        })
       )
     )
     .limit(1);

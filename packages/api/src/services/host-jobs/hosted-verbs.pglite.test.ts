@@ -146,6 +146,7 @@ vi.mock("../installations/request-installation.js", async (importOriginal) => {
   };
 });
 
+import { runAsApprovedRequest } from "@synap/database";
 import { pickComputerSpec } from "@synap-core/types/capability-manifest";
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { registerHostJobsRoutes } from "../../routers/hub-protocol/rest/host-jobs.js";
@@ -339,6 +340,24 @@ describe("computer.run_recipe — the ask", () => {
     ).rejects.toMatchObject(
       refusal("NOT_INSTALLED", "target_missing", /synap_request_installation/)
     );
+  });
+
+  it("runs on the computer of the request's own person only", async () => {
+    // Asked by somebody else, approved by the computer's person.
+    const asked = (personId: string) => ({
+      approvedBy: PERSON,
+      personId,
+      workspaceId: SPACE,
+    });
+    await expect(
+      runAsApprovedRequest(asked("person-b"), () => run(ask(), ctx))
+    ).rejects.toMatchObject(
+      refusal("ACCOUNT_OF_ANOTHER", "permission", /somebody's own account/)
+    );
+    expect((await q(`SELECT 1 FROM host_jobs`)).rows).toHaveLength(0);
+    // Their own request, approved by them.
+    await runAsApprovedRequest(asked(PERSON), () => run(ask(), ctx));
+    expect((await q(`SELECT 1 FROM host_jobs`)).rows).toHaveLength(1);
   });
 
   it("never sends a run to a computer whose check failed", async () => {
@@ -554,8 +573,8 @@ describe("approving an agent's computer.run_recipe", () => {
   async function proposeRun(parameters: Record<string, unknown>) {
     const id = randomUUID();
     await q(
-      `INSERT INTO proposals (id, workspace_id, target_type, target_id, proposal_type, data, status, created_by, agent_user_id)
-       VALUES ($1, $2, 'capability', $3, 'capability.run', $4::jsonb, 'pending', $5, $5)`,
+      `INSERT INTO proposals (id, workspace_id, target_type, target_id, proposal_type, data, status, created_by, agent_user_id, subject_user_id)
+       VALUES ($1, $2, 'capability', $3, 'capability.run', $4::jsonb, 'pending', $5, $5, $6)`,
       [
         id,
         SPACE,
@@ -570,6 +589,7 @@ describe("approving an agent's computer.run_recipe", () => {
           connectionSelector: null,
         }),
         AGENT,
+        PERSON,
       ]
     );
     return id;

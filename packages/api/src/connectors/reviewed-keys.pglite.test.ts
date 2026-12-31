@@ -109,13 +109,18 @@ vi.mock("../utils/permission-check.js", async (importOriginal) => ({
   },
 }));
 
-import { runWithActingAgent, runWithGrant } from "@synap/database";
+import {
+  runAsApprovedRequest,
+  runWithActingAgent,
+  runWithGrant,
+} from "@synap/database";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import "../access/grant-read.js";
 import { proposalExecRegistry } from "../routers/proposals/execution-registry.js";
 import { registerCapabilityExecutors } from "../routers/proposals/executors/capability.js";
 import { executeCapability } from "../services/capabilities/execute-capability.js";
 import { buildSkillBridges } from "../services/skills/run-skill-in-sandbox.js";
+import { proposalHeading } from "@synap-core/types/proposals/readings";
 import { reviewedKeysFor, triggerProviderAction } from "./external-dispatch.js";
 import { readReviewedKeys } from "./reviewed-keys.js";
 
@@ -206,17 +211,22 @@ async function approve(proposalId: string): Promise<unknown> {
             agent_user_id as "agentUserId", data from proposals where id=$1`,
     [proposalId]
   );
-  return proposalExecRegistry.resolveExact("capability.run")!.execute({
-    proposal: rows[0] as never,
-    payload: rows[0]!.data as never,
-    userId: OWNER,
-    input: { proposalId },
-    ctx: {} as never,
-    deps: {
-      emitProposalReviewed: () => undefined,
-      reportProposalOutcome: () => undefined,
-    } as never,
-  });
+  const run = () =>
+    proposalExecRegistry.resolveExact("capability.run")!.execute({
+      proposal: rows[0] as never,
+      payload: rows[0]!.data as never,
+      userId: OWNER,
+      input: { proposalId },
+      ctx: {} as never,
+      deps: {
+        emitProposalReviewed: () => undefined,
+        reportProposalOutcome: () => undefined,
+      } as never,
+    });
+  return runAsApprovedRequest(
+    { approvedBy: OWNER, personId: OWNER, workspaceId: SPACE },
+    run
+  );
 }
 
 /** An agent asks through each door that files a run request. */
@@ -255,6 +265,16 @@ const DOORS: Array<[string, () => Promise<unknown>]> = [
       }),
   ],
 ];
+
+it("a direct tool call's request is titled with its tool", async () => {
+  await DOORS[1]![1]();
+  const { data } = await onlyProposal();
+  const { heading } = proposalHeading(
+    { targetType: "capability", proposalType: "capability.run", data },
+    data
+  );
+  expect(heading).toContain('"desk"');
+});
 
 describe.each(DOORS)("a request filed by %s", (_door, ask) => {
   it("records the key it is reviewed with, by reference", async () => {

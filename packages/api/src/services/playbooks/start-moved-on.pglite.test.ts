@@ -198,6 +198,8 @@ async function approve(id: string, approver: string = USER) {
       targetType: "playbook",
       proposalType: "run",
       agentUserId: null,
+      // Asked for whoever approves it here.
+      subjectUserId: approver,
       sourceMessageId: null,
       data,
     },

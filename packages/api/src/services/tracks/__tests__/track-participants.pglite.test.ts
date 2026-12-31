@@ -291,7 +291,7 @@ async function replay(
   data: Record<string, unknown>,
   approver: string,
   agentUserId: string | null,
-  subjectUserId: string | null = null
+  subjectUserId: string | null = approver
 ) {
   const proposalId = randomUUID();
   return proposalExecRegistry.resolveExact(key)!.execute({

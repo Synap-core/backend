@@ -830,6 +830,8 @@ export async function resolveBatchedReviewAuthorityFacts(args: {
       | "sessionId"
       | "proposalType"
       | "data"
+      | "subjectUserId"
+      | "createdBy"
     >
   >;
 }): Promise<
@@ -843,6 +845,9 @@ export async function resolveBatchedReviewAuthorityFacts(args: {
       | "targetId"
       | "sessionId"
       | "proposalType"
+      | "data"
+      | "subjectUserId"
+      | "createdBy"
     >
   ) => ReviewAuthorityFacts
 > {

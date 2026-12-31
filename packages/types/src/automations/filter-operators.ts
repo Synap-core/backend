@@ -14,30 +14,22 @@
  * sailed straight through into a runtime that could not evaluate it.
  *
  * The operator syntax was not invented by the authors: the executor's QUERY node
- * (`@synap/jobs` workers/query-dsl.ts) has always accepted
+ * has always accepted
  * `$gt/$gte/$lt/$lte/$ne` operator objects on its `filter` field. So the fix is
  * NOT a second dialect — it is ONE vocabulary, declared here, that BOTH the
  * runtime evaluator and the create-door validator import. Per the standing
  * repo rule (runtime-matches must never diverge from create-door-accepts), the
  * constant lives in `@synap-core/types` and every door imports DOWN to it.
  *
- * RELATIONSHIP TO query-dsl.ts (read before adding an operator)
- * ------------------------------------------------------------
- * `query-dsl.ts` compiles its operators to SQL over the `entities` table; this
- * module evaluates them IN MEMORY over an event payload. The two therefore share
- * the operator NAMES and the NUMERIC coercion rule, but they cannot share an
- * implementation — one emits `SQL`, the other returns `boolean`. Extracting a
- * common core would mean abstracting over "compare" itself, which buys nothing
- * and would drag `drizzle-orm` into `@synap-core/types` (a browser-safe package).
- * Sharing the VOCABULARY is what prevents drift; sharing the compiler is not
- * possible. `query-dsl.ts` imports `TRIGGER_FILTER_OPERATORS` from here so a new
- * operator name can never be added to one side alone.
+ * FACTS OF THE EVENT, not of a record
+ * -----------------------------------
+ * These operators are evaluated IN MEMORY over an event payload. A condition on
+ * a RECORD (a list, a view, a goal check, a trigger's `record`, a playbook
+ * start, a find step) is written in the shared view filters and compiled to SQL
+ * by the one compiler. The find step's older `filter` borrows some of these
+ * names; `@synap/jobs` utils/stored-filter-words.ts reads it into view filters.
  *
- * Two DELIBERATE differences from the SQL side, both forced:
- *   - `$in` is evaluable here but is NOT compiled by `query-dsl.ts` (it would
- *     need an `inArray`/`ANY` compile on a jsonb text extraction). A query node
- *     that uses `$in` logs a warning and drops the term rather than silently
- *     narrowing — see `query-dsl.ts`.
+ * One DELIBERATE difference from the SQL side:
  *   - `$eq`/`$ne` compare with strict `===` here, where SQL compares `->>` text.
  *     jsonb `->>` is text-typed by construction; an event payload is not. Using
  *     `String()` coercion here would CHANGE the meaning of every plain-value
@@ -46,8 +38,8 @@
  *     "identical to a plain value", so the matcher has one equality, not two.
  */
 
-/** The complete operator vocabulary. Adding a name here obliges BOTH the
- * in-memory evaluator below AND `query-dsl.ts`'s SQL compiler to account for it. */
+/** The complete operator vocabulary. Adding a name here obliges the
+ * in-memory evaluator below to account for it. */
 export const TRIGGER_FILTER_OPERATORS = [
   "$eq",
   "$ne",
@@ -57,13 +49,9 @@ export const TRIGGER_FILTER_OPERATORS = [
   "$lt",
   "$lte",
   // Relative time window, resolved against NOW at evaluation. See
-  // `TRIGGER_FILTER_WINDOWS`. Not compiled by `query-dsl.ts` — it takes that
-  // module's existing "in the shared vocabulary but not compiled to SQL"
-  // branch, which drops the term with a named warning rather than silently.
+  // `TRIGGER_FILTER_WINDOWS`.
   "$within",
-  // Substring (on a string) or membership (in an array). Neither is compiled by
-  // `query-dsl.ts`; both take its existing "in the shared vocabulary but not
-  // compiled to SQL" branch, which drops the term with a named warning.
+  // Substring (on a string) or membership (in an array).
   "$contains",
   "$starts_with",
 ] as const;
@@ -192,8 +180,8 @@ export function isWithinWindow(
 
 const OPERATOR_SET: ReadonlySet<string> = new Set(TRIGGER_FILTER_OPERATORS);
 
-/** Operators whose operand is compared NUMERICALLY (mirrors query-dsl.ts, whose
- * `numericPropertyExpr` casts the stored value to `numeric` for exactly these). */
+/** Operators whose operand is compared NUMERICALLY (as the find step
+ * does). */
 const NUMERIC_OPERATORS: ReadonlySet<string> = new Set([
   "$gt",
   "$gte",
@@ -202,7 +190,7 @@ const NUMERIC_OPERATORS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * The numeric-text shape `query-dsl.ts` accepts (`numericPropertyExpr`'s
+ * The numeric-text shape a find step orders by (`numericPropertyExpr`'s
  * `~ '^-?[0-9]+(\.[0-9]+)?$'`). Kept byte-identical in intent so a string
  * payload value compares the same way whether it is read from jsonb by SQL or
  * from an event payload by the matcher.

@@ -8112,6 +8112,7 @@
                   "enum": ["run", "propose", "appointment"]
                 },
                 "maxPendingApprovals": { "type": "integer" },
+                "record": {},
                 "unless": {
                   "type": "object",
                   "properties": {
@@ -8835,6 +8836,7 @@
                   "enum": ["run", "propose", "appointment"]
                 },
                 "maxPendingApprovals": { "type": "integer" },
+                "record": {},
                 "unless": {
                   "type": "object",
                   "properties": {
