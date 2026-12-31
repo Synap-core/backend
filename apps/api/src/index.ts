@@ -9,7 +9,6 @@
  */
 
 // Load environment variables from .env
-import { postgresIdentityLock, registerIdentityLock } from "@synap/database";
 import "dotenv/config";
 
 // Initialize OpenTelemetry tracing FIRST (before any other imports)
@@ -1430,9 +1429,6 @@ app.use("/trpc/*", async (c) => {
   markTrpcAnswer(c);
   return c.newResponse(res.body, res);
 });
-
-// One creation at a time per person and contact value, across processes.
-registerIdentityLock(postgresIdentityLock);
 
 // pg-boss is initialized in the server startup callback below
 
