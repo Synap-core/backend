@@ -128,7 +128,7 @@ vi.mock("../routers/proposals/apply-approval.js", async (importOriginal) => {
 
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
-import { db, type EventRecord } from "@synap/database";
+import { db, runWithGrant, type EventRecord } from "@synap/database";
 import { fileUploadApp } from "../routers/file-upload.js";
 import { registerCalendarFeedRoutes } from "../routers/hub-protocol/rest/calendar-feed.js";
 import type {
@@ -446,6 +446,53 @@ describe("a record's own conversation is read as the record is", () => {
         listChannelAudienceUserIds(db, ROOM)
       );
       expect(readers.sort(), poster).toEqual([OWNER, ED].sort());
+    }
+  });
+
+  it("nor does the key of whoever posts", async () => {
+    const readers = await runWithGrant(
+      {
+        clientId: null,
+        scopes: [
+          { permissions: ["entity.engagement.read"], workspaceIds: [W] },
+        ],
+      },
+      () => listChannelAudienceUserIds(db, ROOM)
+    );
+    expect(readers.sort()).toEqual([OWNER, ED].sort());
+  });
+
+  it("a limited person seated in the room: in it for a record they read, out of it for one they do not", async () => {
+    const read = { room: randomUUID(), record: randomUUID() };
+    await q(
+      `insert into entities (id, user_id, workspace_id, profile_id, type, title, properties, system_data)
+       values ($1,$2,$3,$4,'engagement','Site visit','{}'::jsonb,'{}'::jsonb)`,
+      [read.record, OWNER, W, ENGAGEMENT]
+    );
+    // They opened this one, and are seated by hand in the deal's.
+    await q(
+      `insert into channels (id, user_id, workspace_id, channel_type, scope, status, title, context_object_type, context_object_id)
+       values ($1,$2,null,'group','pod','active','About the visit','entity',$3)`,
+      [read.room, FW, read.record]
+    );
+    const seat = randomUUID();
+    await q(
+      `insert into channel_members (id, channel_id, member_id, member_kind, role) values ($1,$2,$3,'human','member')`,
+      [seat, ROOM, FW]
+    );
+    try {
+      expect(await listChannelAudienceUserIds(db, ROOM)).not.toContain(FW);
+      expect(await canJoinRoom(userPrincipal(FW), `channel:${ROOM}`)).toBe(
+        false
+      );
+      expect(await listChannelAudienceUserIds(db, read.room)).toContain(FW);
+      expect(await canJoinRoom(userPrincipal(FW), `channel:${read.room}`)).toBe(
+        true
+      );
+    } finally {
+      await q(`delete from channel_members where id = $1`, [seat]);
+      await q(`delete from channels where id = $1`, [read.room]);
+      await q(`delete from entities where id = $1`, [read.record]);
     }
   });
 
