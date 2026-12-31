@@ -161,8 +161,8 @@ export const en = {
     "The person this request is for is not in this space, so nothing was started.",
   "refusal.projectNotTheirs":
     "The person this request is for cannot open its project, so nothing was started.",
-  "refusal.sessionsOfAnother":
-    "These sessions belong to the person who asked: only they can approve this. Nothing was started.",
+  "refusal.workOfAnother":
+    "This work belongs to the person who asked: only they can approve this. Nothing was started.",
   "refusal.cannotOpenRun":
     "This would run something you cannot open, so nothing was started. Somebody who can open it has to approve it.",
   "refusal.homeNotTheirs":
@@ -650,8 +650,8 @@ export const fr: Catalog<typeof en> = {
     "La personne pour qui cette demande est faite n’est pas dans cet espace, rien n’a donc été lancé.",
   "refusal.projectNotTheirs":
     "La personne pour qui cette demande est faite ne peut pas ouvrir son projet, rien n’a donc été lancé.",
-  "refusal.sessionsOfAnother":
-    "Ces sessions sont celles de la personne qui a fait la demande : elle seule peut l’approuver. Rien n’a été lancé.",
+  "refusal.workOfAnother":
+    "Ce travail est celui de la personne qui a fait la demande : elle seule peut l’approuver. Rien n’a été lancé.",
   "refusal.cannotOpenRun":
     "Cette demande lancerait quelque chose que vous ne pouvez pas ouvrir, rien n’a donc été lancé. Une personne qui peut l’ouvrir doit l’approuver.",
   "refusal.homeNotTheirs":

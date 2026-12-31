@@ -13,7 +13,14 @@
  * TO the goal's owner seat (`goalOwnerToAsk`), who may not be who started it,
  * and in their words: the numbers only when they may read all that was counted.
  */
-import { and, db, eq, links, projectTracks } from "@synap/database";
+import {
+  and,
+  db,
+  eq,
+  links,
+  liveLinkWhere,
+  projectTracks,
+} from "@synap/database";
 import { REPLACES_LINK_TYPE } from "@synap-core/types/connections";
 import { trackStatusCategory } from "@synap-core/types/units";
 import { OperationalEventTypes } from "@synap/events/event-types";
@@ -78,7 +85,8 @@ async function reopenedNotice(goal: {
       and(
         eq(links.fromType, "track"),
         eq(links.fromId, goal.id),
-        eq(links.linkType, REPLACES_LINK_TYPE)
+        eq(links.linkType, REPLACES_LINK_TYPE),
+        liveLinkWhere()
       )
     )
     .limit(1);
