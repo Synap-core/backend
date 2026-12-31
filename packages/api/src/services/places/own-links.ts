@@ -55,3 +55,9 @@ export async function ownLinkAddresses(
     )
   );
 }
+
+/** A door as `entities.get` sends it: `host` only when the door must name it. */
+export function doorFields(door: LinkDoor | undefined) {
+  if (!door) return {};
+  return door.pinned ? { url: door.url } : { url: door.url, host: door.host };
+}

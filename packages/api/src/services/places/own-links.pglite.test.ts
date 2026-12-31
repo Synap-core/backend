@@ -57,7 +57,17 @@ describe("ownLinkAddresses", () => {
   it("gives the address of the reader's own link", async () => {
     const mine = link({});
     expect(await ownLinkAddresses([mine], ME)).toEqual(
-      new Map([[mine.id, { url: mine.url, host: "music.example" }]])
+      new Map([
+        [
+          mine.id,
+          {
+            url: mine.url,
+            host: "music.example",
+            provider: "acme",
+            pinned: false,
+          },
+        ],
+      ])
     );
   });
 
@@ -77,7 +87,6 @@ describe("ownLinkAddresses", () => {
           link({ status: "disconnected" }),
           link({ url: "javascript:alert(1)" }),
           link({ url: null }),
-          link({ url: "http://music.example/track/1" }),
           // A provider we know, off its own hosts.
           link({ provider: "spotify" }),
         ],

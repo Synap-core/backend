@@ -12,7 +12,7 @@
  * TWO ANSWERS, ONE LIST. {@link externalTargetFor} is the pinned one: a place
  * may be opened with NO click (`places.openTarget`), so only a provider whose
  * hosts we know answers. {@link linkDoorFor} is what a person may CLICK: the
- * same pin for a known provider, and for any other the stored https address
+ * same pin for a known provider, and for any other the stored web address
  * with its host named, because the product knows no tool by name (a Marketplace
  * tool's records must work with no change here).
  *
@@ -57,15 +57,22 @@ const PROVIDER_WEB_LOCATIONS: Record<string, readonly WebLocation[]> = {
   spotify: [{ host: "open.spotify.com" }],
 };
 
-function parseHttps(raw: string | null | undefined): URL | null {
+function parseWeb(raw: string | null | undefined): URL | null {
   const value = raw?.trim();
   if (!value) return null;
   try {
     const parsed = new URL(value);
-    return parsed.protocol === "https:" ? parsed : null;
+    return parsed.protocol === "https:" || parsed.protocol === "http:"
+      ? parsed
+      : null;
   } catch {
     return null;
   }
+}
+
+function parseHttps(raw: string | null | undefined): URL | null {
+  const parsed = parseWeb(raw);
+  return parsed?.protocol === "https:" ? parsed : null;
 }
 
 /**
@@ -94,24 +101,32 @@ export function externalTargetFor(
   return { webUrl: url.toString() };
 }
 
-/** An address a person may click, and the host to name when we cannot vouch for it. */
+/** An address a person may click. */
 export interface LinkDoor {
   url: string;
-  /** Present only for a provider we do not know: the door says where it goes. */
-  host?: string;
+  host: string;
+  /** The service that holds it; `null` for an address with no service. */
+  provider: string | null;
+  /** True: a host we know is this service's. False: the door names the host. */
+  pinned: boolean;
 }
 
+/** Pure: no read, no request. Callers decide whose link they ask about. */
 export function linkDoorFor(
-  provider: string,
+  provider: string | null,
   storedUrl: string | null | undefined
 ): LinkDoor | null {
+  const name = provider?.trim().toLowerCase() ?? "";
   // A known provider is pinned: off its hosts there is no door at all.
-  if (Object.hasOwn(PROVIDER_WEB_LOCATIONS, provider.trim().toLowerCase())) {
-    const target = externalTargetFor(provider, storedUrl);
-    return target ? { url: target.webUrl } : null;
+  if (Object.hasOwn(PROVIDER_WEB_LOCATIONS, name)) {
+    const target = externalTargetFor(name, storedUrl);
+    if (!target) return null;
+    const { host } = new URL(target.webUrl);
+    return { url: target.webUrl, host, provider, pinned: true };
   }
-  const url = parseHttps(storedUrl);
+  // Anyone else's keeps the web address as stored, http included.
+  const url = parseWeb(storedUrl);
   // A login inside an address reads as another site: never a door.
   if (!url || url.username || url.password) return null;
-  return { url: url.toString(), host: url.host };
+  return { url: url.toString(), host: url.host, provider, pinned: false };
 }
