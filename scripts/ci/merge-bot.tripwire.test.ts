@@ -3240,7 +3240,7 @@ describe("merge-bot: a fix names its problem (scripts/ci/fix-names.mjs)", () => 
 
   it("says nothing to a fix that names its problem (and has no repeat), a feat, or Dependabot", async () => {
     const named = await bot({
-      ...data({ body: "Fixes-finding: 630ff4f7" }),
+      ...data({ body: `Fixes-finding: 630ff4f7\nPod session: ${SID}\n` }),
       merged: [],
       search: [],
     });
@@ -3259,7 +3259,7 @@ describe("merge-bot: a fix names its problem (scripts/ci/fix-names.mjs)", () => 
 
   it("a PR long open that names its problem costs no history read, pass after pass", async () => {
     const old = data({
-      body: "Fixes-finding: 630ff4f7",
+      body: `Fixes-finding: 630ff4f7\nPod session: ${SID}\n`,
       createdAt: new Date(NOW - 5 * 3_600_000).toISOString(),
     });
     for (let pass = 0; pass < 2; pass++) {
