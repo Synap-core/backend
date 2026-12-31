@@ -47,6 +47,7 @@ import {
   eventRepository,
   matchVerdicts,
   registerIdentitySignals,
+  runWithGrant,
   db as pgDb,
 } from "@synap/database";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
@@ -161,6 +162,43 @@ describe("matchVerdicts", () => {
       ownLinked: new Set([hidden]),
     });
     expect(v.get(hidden)).toBe("held");
+  });
+});
+
+/** A key held to these permissions, wherever its person goes. */
+const keyWith = (...permissions: string[]) => ({
+  scopes: [{ permissions }],
+  clientId: null,
+});
+
+describe("an agent changes what its person and its key's grant both allow", () => {
+  it("a key that may not write contacts: the record is held, nothing is written", async () => {
+    const theirs = await person(ANA, null, "g-read@example.test");
+    const before = (await recordsOf(ANA)).length;
+    const out = await runWithGrant(keyWith("entity.person.read"), () =>
+      upsertAs(ANA, "g-read@example.test")
+    );
+    expect(out).toMatchObject({ action: "held", changed: false });
+    expect(out.entity.id).toBe(theirs);
+    expect(await recordsOf(ANA)).toHaveLength(before);
+    expect(await linksOn(theirs)).toEqual([]);
+  });
+
+  it("the same key allowed to update contacts: its own", async () => {
+    const mine = await person(ANA, null, "g-write@example.test");
+    const v = await runWithGrant(
+      keyWith("entity.person.read", "entity.person.update"),
+      () => matchVerdicts(pgDb as never, ANA, [mine])
+    );
+    expect(v.get(mine)).toBe("own");
+  });
+
+  it("never turns an unread record into a held one", async () => {
+    const hidden = await person(BEN, null, "g-hidden@example.test");
+    const v = await runWithGrant(keyWith("entity.person.read"), () =>
+      matchVerdicts(pgDb as never, ANA, [hidden])
+    );
+    expect(v.get(hidden)).toBe("none");
   });
 });
 

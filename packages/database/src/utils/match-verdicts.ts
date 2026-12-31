@@ -11,14 +11,23 @@
  * record they may not read that carries their own exact link (`ownLinked`) is
  * `held`, never a new copy at each run.
  *
+ * Under a key's grant, `own` also needs the grant to allow the change
+ * (`grant-change-check.ts`); otherwise it is `held`, never `none`.
+ *
  * An agent answers as its person; an agent nobody owns reads nothing. No read
  * floor registered in this process THROWS: a match judged without it would
  * make a new record at every run. A failed read throws.
  */
-import { inArray } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { entities } from "../schema/entities.js";
+import { profiles } from "../schema/profiles.js";
+import { projects } from "../schema/projects.js";
+import { liveRelationWhere, relations } from "../schema/relations.js";
 import { hasObjectRoomFloor, readableObjectIds } from "./channel-visibility.js";
+import { BELONGS_TO_PROJECT } from "./entity-project-membership.js";
+import { grantChangeCheck } from "./grant-change-check.js";
 import { personOfOwner } from "./owner-person.js";
+import { getRequestGrant } from "./request-write-context.js";
 import { rowWriteRefusal } from "./row-write-access.js";
 
 export type MatchVerdict = "own" | "held" | "none";
@@ -43,6 +52,8 @@ export async function matchVerdicts(
   const asked = [...new Set(ids)];
   if (asked.length === 0) return out;
   if (!hasObjectRoomFloor("entity")) throw new NoEntityReadFloorError();
+  const grant = getRequestGrant();
+  const grantAllows = grant ? grantChangeCheck() : undefined;
 
   const found = await personOfOwner(executor, asker);
   // An agent nobody owns reads nothing.
@@ -63,9 +74,15 @@ export async function matchVerdicts(
       id: entities.id,
       workspaceId: entities.workspaceId,
       userId: entities.userId,
+      type: entities.type,
+      slug: profiles.slug,
     })
     .from(entities)
+    .leftJoin(profiles, eq(entities.profileId, profiles.id))
     .where(inArray(entities.id, shown));
+  const filedIn = grant?.scopes.some((scope) => !!scope.projectIds)
+    ? await projectsOf(executor, shown)
+    : undefined;
   // One answer per space and per owner, however many records share them.
   const bySpace = new Map<string, Promise<boolean>>();
   const byOwner = new Map<string, Promise<boolean>>();
@@ -86,10 +103,47 @@ export async function matchVerdicts(
     id: string;
     workspaceId: string | null;
     userId: string;
+    type: string | null;
+    slug: string | null;
   }>) {
-    out.set(row.id, (await mayChange(row)) ? "own" : "held");
+    const allowed =
+      !grant ||
+      grantAllows!(grant, {
+        id: row.id,
+        kind: row.slug ?? row.type,
+        workspaceId: row.workspaceId,
+        projectIds: filedIn?.get(row.id) ?? null,
+      });
+    out.set(row.id, allowed && (await mayChange(row)) ? "own" : "held");
   }
   // A record gone meanwhile matches nothing.
   for (const id of shown) if (!out.has(id)) out.set(id, "none");
+  return out;
+}
+
+/** The projects each record is filed in. */
+async function projectsOf(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- any drizzle handle (db / tx)
+  executor: any,
+  ids: readonly string[]
+): Promise<Map<string, string[]>> {
+  const filed = (await executor
+    .select({
+      entityId: relations.sourceEntityId,
+      projectId: relations.targetEntityId,
+    })
+    .from(relations)
+    .innerJoin(projects, eq(projects.id, relations.targetEntityId))
+    .where(
+      and(
+        eq(relations.type, BELONGS_TO_PROJECT),
+        inArray(relations.sourceEntityId, [...ids]),
+        liveRelationWhere()
+      )
+    )) as Array<{ entityId: string; projectId: string }>;
+  const out = new Map<string, string[]>();
+  for (const { entityId, projectId } of filed) {
+    out.set(entityId, [...(out.get(entityId) ?? []), projectId]);
+  }
   return out;
 }

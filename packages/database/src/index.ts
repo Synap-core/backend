@@ -23,6 +23,12 @@ export {
   NoEntityReadFloorError,
   type MatchVerdict,
 } from "./utils/match-verdicts.js";
+export {
+  registerGrantChangeCheck,
+  NoGrantChangeCheckError,
+  type GrantChangeCheck,
+  type GrantChangeRow,
+} from "./utils/grant-change-check.js";
 
 // Export RLS functions
 export {
