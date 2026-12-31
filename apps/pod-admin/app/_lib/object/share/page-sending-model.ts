@@ -107,7 +107,7 @@ export interface ReadWord {
 export const READ_WORDS = {
   counts: ["entities.count", "entities.aggregate"],
   record: ["entities"],
-  document: ["documents", "page", "slides"],
+  document: ["documents", "page", "pageLayout", "slides"],
   view: ["views", "cellInstances"],
   kinds: ["profiles", "propertyDefs", "kinds", "relations.types"],
   boards: ["lifecycle", "flow", "project"],

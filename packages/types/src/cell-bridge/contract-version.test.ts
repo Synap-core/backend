@@ -185,7 +185,8 @@ import {
  * 71 adds the ordered members of a record (`relations.members`).
  * 72 adds the line the bar sends into a conversation (`sendLine.preview`,
  * `send_line`).
- * 75 adds what the bar makes (`create_document`, `create_view`).
+ * 73 adds a page edited by hand (`pageLayout.get`, `save_page`).
+ * 74 adds what the bar makes (`create_document`, `create_view`).
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -280,11 +281,12 @@ const RECORDED_SHAPES: Record<number, string> = {
   71: "a42357eaa7cb673ac20e38d6e0b7be3db33e8b33666d3ef56aa306d97cdaf448",
   // 72: printed by this test on the devbox, on top of #3187.
   72: "780f30fbd8eda9b8bb7dd09a17bcc35a7251e0e2dc4bc29f60bbc1d99b281b99",
-  // 75: TODO(frame contract 75): record the sha256 this test's failure message
+  // 73: this test's own shape code run in Node (the same script reproduces the
+  // recorded 72 hash); CI checks it.
+  73: "e33e4b2686c08de782e6917ae492508b3c901f1025a6a6f2d4925465f29f5f08",
+  // 74: TODO(frame contract 74): record the sha256 this test's failure message
   // prints ("the contract changed: bump ... and record <hash>") from CI's run;
   // the Mac runs no tests. Until then the shape test below is red on purpose.
-  // Open changes hold 73 and 74, and 75 is re-assigned at merge: the hash
-  // then also changes with what they add to the tables.
 };
 
 describe("the frame contract's version", () => {
@@ -551,7 +553,7 @@ describe("the frame contract's version", () => {
     ]);
     expect(CELL_BRIDGE_READ_OPS["chat.slashables"]).toEqual(["limit"]);
     expect(CELL_BRIDGE_READ_OPS["users.me"]).toEqual([]);
-    expect(CELL_BRIDGE_READ_OPS["files.image"]).toEqual(["id"]);
+    expect(CELL_BRIDGE_READ_OPS["files.image"]).toContain("id");
     expect(CELL_BRIDGE_READ_OPS["sessions.outputs"]).toEqual(["id"]);
     expect(CELL_BRIDGE_READ_OPS["chat.memberCandidates"]).toEqual([
       "channelId",
@@ -717,9 +719,9 @@ describe("the frame contract at 72 (the bar sends a line)", () => {
   });
 });
 
-describe("the frame contract at 75 (the bar makes)", () => {
-  it("is at least 75 from what the bar makes on (create_document: a title alone; create_view: a type, a name, a kind; both governed by the view's trust)", () => {
-    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(75);
+describe("the frame contract at 74 (the bar makes)", () => {
+  it("is at least 74 from what the bar makes on (create_document: a title alone; create_view: a type, a name, a kind; both governed by the view's trust)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(74);
     expect(CELL_BRIDGE_WRITE_OPS.create_document).toEqual({ title: "string" });
     expect(CELL_BRIDGE_WRITE_OPS.create_view).toEqual({
       type: "string!",
@@ -850,5 +852,19 @@ describe("the frame contract at 68", () => {
     expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(68);
     expect(CELL_BRIDGE_READ_OPS["comments.threads"]).toEqual(["state"]);
     expect(isCellBridgeSynapOnlyReadOp("comments.threads")).toBe(true);
+  });
+});
+
+describe("the frame contract at 73", () => {
+  it("is at least 73 from a page edited by hand on (its read, and its save by the person)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(73);
+    expect(CELL_BRIDGE_READ_OPS["pageLayout.get"]).toEqual(["documentId"]);
+    expect(CELL_BRIDGE_READ_OPS["files.image"]).toEqual(["id", "large"]);
+    expect(isCellBridgeSynapOnlyReadOp("pageLayout.get")).toBe(true);
+    expect(CELL_BRIDGE_WRITE_OPS.save_page).toEqual({
+      documentId: "uuid!",
+      baseRevision: "posint!",
+      page: "structure!",
+    });
   });
 });

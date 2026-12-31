@@ -632,9 +632,18 @@
  *      A bundle that reads `sendLine.preview` or declares `send_line` needs
  *      72: a pod on 71 refuses the op, so it holds the bundle.
  *
- *      (73 and 74 are taken by open changes; this one is 75 and is
- *      re-assigned at merge if they land differently.)
- *  75  the command bar makes something new. The writes `create_document`
+ *  73  a page edited by hand, as slides are: the read `pageLayout.get`
+ *      (`documentId`: its sections, columns and blocks, and the revision to
+ *      save against, for who may edit it; Synap-only) and the person-gesture
+ *      write `save_page` (`documentId`, `baseRevision`, `page`), sent only
+ *      for the document the frame was opened on, answered `{ revision }`, or
+ *      denied with `data.result: "conflict"` when the page changed since. A
+ *      bundle's `defaults.page` names the cell a page opens in. A bundle that
+ *      declares `save_page` needs 73: an older pod refuses the op and the
+ *      default, so it holds the bundle. And `files.image` takes `large`: a
+ *      picture up to 10 MB, for a frame that makes it smaller itself.
+ *
+ *  74  the command bar makes something new. The writes `create_document`
  *      (`title`, absent = the create door's own "Untitled") and `create_view`
  *      (`type` one of `CREATE_VIEW_FRAME_TYPES`, the views a person can
  *      create, a whiteboard included; `name`, absent = the type's own name;
@@ -650,7 +659,7 @@
  *      kind that cannot be made is `denied` with `BAD_REQUEST` before
  *      anything is sent.
  *
- *      A bundle that declares either write needs 75: a pod on 72 refuses the
+ *      A bundle that declares either write needs 74: a pod on 73 refuses the
  *      op, so it holds the bundle.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 75;
+export const CELL_BRIDGE_CONTRACT_VERSION = 74;

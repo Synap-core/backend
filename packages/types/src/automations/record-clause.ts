@@ -63,6 +63,38 @@ function unknownKey(raw: unknown, read: ViewFilter): string | undefined {
 }
 
 /**
+ * THE reader of a stored or sent clause, wherever it is kept (`where` names the
+ * place for the refusal): outside the grammar, or using a word this version
+ * would drop, it is refused.
+ */
+export function readRecordClause(
+  record: unknown,
+  where = "record"
+): RecordClauseRead {
+  const parsed = RecordClauseSchema.safeParse(record);
+  if (!parsed.success) {
+    const issues = parsed.error.issues.map((i) =>
+      [i.path.join("."), i.message].filter(Boolean).join(": ")
+    );
+    return {
+      ok: false,
+      error: `${where} is { profileSlug, filters: [{ field, operator, value }] }, in the view filter grammar: ${issues.join("; ")}. Fix it, or remove it (record: null).`,
+    };
+  }
+  const raw = (record as { filters: unknown[] }).filters;
+  for (const [i, filter] of parsed.data.filters.entries()) {
+    const unknown = unknownKey(raw[i], filter);
+    if (unknown) {
+      return {
+        ok: false,
+        error: `${where} uses "${unknown}" on a filter, which this version of the pod does not understand. Update the pod, or fix the clause (record: null removes it).`,
+      };
+    }
+  }
+  return { ok: true, clause: parsed.data };
+}
+
+/**
  * An event trigger's record clause: THE reader the save doors and the matcher
  * share, so nothing is stored that the matcher reads otherwise. Refuses a
  * clause outside the grammar, and one on an event with no record to read.
@@ -80,27 +112,7 @@ export function readTriggerRecordClause(
       error: `triggerConfig.record asks about the record an event is about, and "${String(config.eventPattern ?? "")}" has none to read. Use an event of ${RECORD_EVENT_FAMILIES.join(", ")} (not a deletion), or remove the clause (record: null).`,
     };
   }
-  const parsed = RecordClauseSchema.safeParse(config.record);
-  if (!parsed.success) {
-    const issues = parsed.error.issues.map((i) =>
-      [i.path.join("."), i.message].filter(Boolean).join(": ")
-    );
-    return {
-      ok: false,
-      error: `triggerConfig.record is { profileSlug, filters: [{ field, operator, value }] }, in the view filter grammar: ${issues.join("; ")}. Fix it, or remove it (record: null).`,
-    };
-  }
-  const raw = (config.record as { filters: unknown[] }).filters;
-  for (const [i, filter] of parsed.data.filters.entries()) {
-    const unknown = unknownKey(raw[i], filter);
-    if (unknown) {
-      return {
-        ok: false,
-        error: `triggerConfig.record uses "${unknown}" on a filter, which this version of the pod does not understand. Update the pod, or fix the clause (record: null removes it).`,
-      };
-    }
-  }
-  return { ok: true, clause: parsed.data };
+  return readRecordClause(config.record, "triggerConfig.record");
 }
 
 /**

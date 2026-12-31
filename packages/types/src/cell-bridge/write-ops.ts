@@ -111,7 +111,7 @@ export const CELL_BRIDGE_WRITE_OPS = {
   // Neither is a person-gesture op: both are governed by the view's trust.
   capture_text: { text: "text!" },
   keep_link: { url: "text!" },
-  // THE BAR MAKES SOMETHING NEW (frame contract 75: ⌘K "new"). Each goes to
+  // THE BAR MAKES SOMETHING NEW (frame contract 74: ⌘K "new"). Each goes to
   // the ONE door a person's own session calls, stamped with the frame's
   // identity (trust resolved by the pod, never the frame's claim; an
   // untrusted view writes nothing), in the page's space:
@@ -169,6 +169,13 @@ export const CELL_BRIDGE_WRITE_OPS = {
     baseRevision: "posint!",
     deck: "structure!",
   },
+  // A PAGE edited by hand, saved whole (frame contract 73; `pageLayout.get`
+  // reads it): a deck's own rules, for its sections, columns and blocks.
+  save_page: {
+    documentId: "uuid!",
+    baseRevision: "posint!",
+    page: "structure!",
+  },
 } as const;
 
 export type CellBridgeWriteOp = keyof typeof CELL_BRIDGE_WRITE_OPS;
@@ -211,6 +218,7 @@ export const CELL_BRIDGE_PERSON_WRITE_OPS: ReadonlySet<CellBridgeWriteOp> =
     "save_slides",
     // Frame contract 72: the bar sends a line in the person's name.
     "send_line",
+    "save_page",
   ]);
 
 /** True only for a person-gesture op (`CELL_BRIDGE_PERSON_WRITE_OPS`). */
@@ -338,7 +346,7 @@ export type CellBridgeWritePayload<Op extends CellBridgeWriteOp> =
  * `keep_link` answers `approved` with a `KeepLinkAnswerData`. Frame contract
  * 70: `send_line` answers `approved` with a `SendLineAnswerData`, or `denied`
  * with the pod's sentence, a `code` and `data.reason` (the pod's reasonCode).
- * Frame contract 75: `create_document` answers `approved` with a
+ * Frame contract 74: `create_document` answers `approved` with a
  * `CreateDocumentAnswerData`, `create_view` with a `CreateViewAnswerData`, or
  * `denied` with the pod's sentence (an untrusted view, a type or kind that
  * cannot be made); a view that waits for review is `proposed`.
@@ -465,7 +473,7 @@ export const CELL_BRIDGE_MAX_PROPERTY_KEYS = 50;
 export const CELL_BRIDGE_MAX_PROPERTIES_CHARS = 32 * 1024;
 /**
  * A `structure!` field: at most this many characters of JSON. The pod's own
- * reader of it may hold less (`MAX_DECK_CHARS`, `@synap-core/markdown-core/slides`).
+ * reader of it may hold less (`MAX_DECK_CHARS`, `MAX_PAGE_CHARS`, `@synap-core/markdown-core`).
  */
 export const CELL_BRIDGE_MAX_STRUCTURE_CHARS = 1_000_000;
 /** A string field: at most this many characters. */
@@ -483,6 +491,11 @@ export const CELL_BRIDGE_MAX_ATTACH_BASE64_CHARS =
   Math.ceil(CELL_BRIDGE_MAX_ATTACH_BYTES / 3) * 4;
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
 const MAX_DEPTH = 12;
+/**
+ * A `structure!` field nests deeper: the words of a page stand 13 levels in
+ * (section, row, column, block, line, run, each with its list).
+ */
+const MAX_STRUCTURE_DEPTH = 20;
 
 const SLUG64 = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor"]);
@@ -510,16 +523,17 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
 function jsonProblem(
   value: unknown,
   path: string,
-  depth: number
+  depth: number,
+  deepest = MAX_DEPTH
 ): string | null {
-  if (depth > MAX_DEPTH) return `${path} is nested too deeply.`;
+  if (depth > deepest) return `${path} is nested too deeply.`;
   if (value === null || typeof value === "string" || typeof value === "boolean")
     return null;
   if (typeof value === "number")
     return Number.isFinite(value) ? null : `${path} is not a finite number.`;
   if (Array.isArray(value)) {
     for (let i = 0; i < value.length; i += 1) {
-      const p = jsonProblem(value[i], `${path}[${i}]`, depth + 1);
+      const p = jsonProblem(value[i], `${path}[${i}]`, depth + 1, deepest);
       if (p) return p;
     }
     return null;
@@ -527,7 +541,7 @@ function jsonProblem(
   if (isPlainObject(value)) {
     for (const key of Object.keys(value)) {
       if (FORBIDDEN_KEYS.has(key)) return `${path} has a "${key}" key.`;
-      const p = jsonProblem(value[key], `${path}.${key}`, depth + 1);
+      const p = jsonProblem(value[key], `${path}.${key}`, depth + 1, deepest);
       if (p) return p;
     }
     return null;
@@ -663,7 +677,7 @@ export function pickBridgeFields(
         break;
       case "structure!": {
         const problem = isPlainObject(value)
-          ? jsonProblem(value, field, 0)
+          ? jsonProblem(value, field, 0, MAX_STRUCTURE_DEPTH)
           : `${field} must be an object.`;
         if (problem) return { ok: false, error: problem };
         const json = JSON.stringify(value);

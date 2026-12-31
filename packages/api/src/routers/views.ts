@@ -581,7 +581,7 @@ export async function assertBoardUnchanged(
   }
 }
 
-/** Why an untrusted framed view's `create_view` is refused (frame contract 75). */
+/** Why an untrusted framed view's `create_view` is refused (frame contract 74). */
 export const UNTRUSTED_VIEW_CREATE_VIEW =
   "This view is not trusted to make a view for you: make it from Views.";
 
@@ -651,7 +651,7 @@ export const viewsRouter = router({
          */
         projectId: z.string().uuid().optional(),
         /**
-         * The FRAMED VIEW asking (frame contract 75: the command bar makes a
+         * The FRAMED VIEW asking (frame contract 74: the command bar makes a
          * view, `create_view`), as pod admin's frame host stamps it: an
          * IDENTITY, never a trust claim. Its trust is resolved from the pod's
          * own rows (`resolveViewTrust`); an untrusted view writes nothing.
