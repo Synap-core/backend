@@ -43,6 +43,8 @@ import {
   APPLIED_PROPOSAL_STATUSES,
   listUndeliveredOwedOf,
   proposalReviewFactType,
+  isRunRequest,
+  ACTS_WITH_ACCOUNT_OF_KEY,
 } from "@synap/database";
 import { proposals } from "@synap/database/schema";
 import { resolveDailyWriteCeiling } from "@synap/database/agent-governance";
@@ -795,6 +797,40 @@ async function withoutKeptApproval<
 }
 
 /**
+ * A run applies only with the account its request showed: whose account it
+ * uses is read again, with the filing door's function, from what the row says
+ * now. If that is not the person the request names, nothing runs and the
+ * request is asked again.
+ */
+async function assertRunAccountAsShown(proposal: {
+  targetType: string;
+  proposalType: string;
+  targetId: string | null;
+  workspaceId: string | null;
+  subjectUserId: string | null;
+  data: unknown;
+}): Promise<void> {
+  if (!isRunRequest(proposal) || !proposal.subjectUserId) return;
+  const data = (proposal.data ?? {}) as Record<string, unknown>;
+  if (!Object.hasOwn(data, ACTS_WITH_ACCOUNT_OF_KEY)) return;
+  const { personWhoseAccountRunUses } =
+    await import("../../services/capabilities/run-account.js");
+  const now = await personWhoseAccountRunUses({
+    targetId: proposal.targetId ?? "",
+    data,
+    workspaceId: proposal.workspaceId,
+    asUserId: proposal.subjectUserId,
+  });
+  if (now !== data[ACTS_WITH_ACCOUNT_OF_KEY]) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message:
+        "Whose account this run would use is not the one this request showed, so nothing ran. Ask for it again.",
+    });
+  }
+}
+
+/**
  * The approval AFTER its gates: apply, then the reviewer's note, the
  * "approved in <app>" stamp and the session's expected outputs. The request
  * runs it for a small proposal; the `proposal-approve` job runs it for a large
@@ -812,6 +848,7 @@ export async function completeProposalApproval(
   // filing door's function.
   args = { ...args, proposal: await settledRunRequest(args.proposal) };
   assertNotPersonalRequestOfAnother(args.proposal, args.userId);
+  await assertRunAccountAsShown(args.proposal);
   // Read before it applies: a delete takes the record this right hangs on.
   const asRecordOwner = await decidesAsRecordOwner(args.proposal, args.userId);
   const result = await applyProposalApprovalInner(args, options?.onProgress);

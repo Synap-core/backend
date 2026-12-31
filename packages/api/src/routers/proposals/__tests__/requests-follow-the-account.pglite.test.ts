@@ -47,6 +47,7 @@ import { AccessContext, scopedDb } from "../../../access/index.js";
 import { proposalUserFloor } from "../scope-conditions.js";
 import { completeProposalApproval } from "../apply-approval.js";
 import { settlePersonalRequests } from "../../../services/proposals/settle-personal-requests.js";
+import { mergeProposalRevision } from "../../../services/proposals/proposals-service.js";
 import { resolveViewerReviewVerdicts } from "../review-authority.js";
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { registerProposalsRoutes } from "../../hub-protocol/rest/proposals.js";
@@ -670,5 +671,59 @@ describe("a request whose type runs with its person's account", () => {
         code: "REQUEST_TYPE_TARGET_MISMATCH",
       });
     }
+  });
+});
+
+describe("whose account a run uses, once it is revised", () => {
+  const fileOn = (path: string) =>
+    fileRun(MESSAGING_TOOL, {
+      capabilityKind: "tool",
+      capabilityId: MESSAGING_TOOL,
+      method: "POST",
+      path,
+    });
+
+  it("is read again by the revision: moved to another account, the request is that person's", async () => {
+    const run = await fileOn("/acc-ana/chats");
+    expect(accountOf(run)).toBe(ANA);
+    await mergeProposalRevision({
+      proposalId: run.id,
+      patch: { kind: "envelope", fields: { path: "/acc-ben/chats" } },
+      actorId: ANA,
+    });
+    const [after] = await db
+      .select({ data: proposals.data })
+      .from(proposals)
+      .where(eq(proposals.id, run.id));
+    expect(accountOf(after!)).toBe(BEN);
+  });
+
+  it("is read again at apply: not the one the request showed, nothing runs", async () => {
+    const run = await fileOn("/acc-ana/chats");
+    // What it says changed under it, and its reading did not follow.
+    await q(
+      `update proposals set data = jsonb_set(data, '{path}', '"/acc-ben/chats"') where id = $1`,
+      [run.id]
+    );
+    const [row] = await db
+      .select()
+      .from(proposals)
+      .where(eq(proposals.id, run.id));
+    await expect(
+      completeProposalApproval(
+        {
+          proposal: row!,
+          userId: ANA,
+          input: { proposalId: run.id },
+          ctx: { db, authenticated: true, userId: ANA } as never,
+        },
+        null
+      )
+    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    const [still] = await db
+      .select({ status: proposals.status })
+      .from(proposals)
+      .where(eq(proposals.id, run.id));
+    expect(still?.status).toBe("pending");
   });
 });

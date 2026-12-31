@@ -27,6 +27,8 @@ import {
   isUniqueViolation,
   ne,
   personalRequestVisibleWhere,
+  isRunRequest,
+  ACTS_WITH_ACCOUNT_OF_KEY,
 } from "@synap/database";
 import type { ProposalRevision } from "@synap/database";
 import { getRequestGrant } from "@synap/database";
@@ -1491,6 +1493,37 @@ export async function mergeProposalRevision(
           : (existing.workspaceId ?? null),
         tx
       );
+    }
+
+    // WHOSE ACCOUNT A REVISED RUN USES is read again from what it now says,
+    // in this transaction, by the filing door's own function: a revision that
+    // moves the run to another account moves the request to that person
+    // (`personal-proposal-targets.ts`). A read that fails refuses the revision.
+    if (
+      isRunRequest({
+        targetType: existing.targetType,
+        proposalType: existing.proposalType,
+      })
+    ) {
+      const { personWhoseAccountRunUses } =
+        await import("../capabilities/run-account.js");
+      const runData = merged as Record<string, unknown>;
+      if (existing.subjectUserId) {
+        runData[ACTS_WITH_ACCOUNT_OF_KEY] = await personWhoseAccountRunUses(
+          {
+            targetId: existing.targetId ?? "",
+            data: runData,
+            workspaceId:
+              params.workspaceId !== undefined
+                ? params.workspaceId
+                : (existing.workspaceId ?? null),
+            asUserId: existing.subjectUserId,
+          },
+          tx
+        );
+      } else {
+        delete runData[ACTS_WITH_ACCOUNT_OF_KEY];
+      }
     }
 
     // A revision that changes the PAYLOAD was checked before the lock by
