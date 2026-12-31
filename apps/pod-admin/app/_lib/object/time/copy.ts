@@ -8,12 +8,11 @@
 import type { Catalog } from "@synap-core/types/i18n";
 
 export const en = {
-  // The version chip on the title row (`version-chip.tsx`): the state, short.
+  // The narrow version chip (`version-column.tsx`): the state, short.
   "chip.release": "v{n}",
   "chip.unreleased": "No release yet",
   "chip.draft": "Draft",
   "chip.none": "No version yet",
-  "chip.drafts": "An agent saved drafts since",
   // The version read is older than the document's release: on the chip, on
   // the line after that version, and on the bar over it.
   "newer.exists": "A newer release exists: v{n}.",
@@ -86,6 +85,12 @@ export const en = {
   "line.open": "Open this version",
   "line.release": "Make this a release",
   "line.last": "the last saved version",
+  // The version column at a document's right edge (`version-column.tsx`):
+  // circles for the versions, a label beside each, a drawer for the list.
+  "column.label": "Versions",
+  "column.all": "All {n}",
+  "column.all.aria": "Show all {n} versions",
+  "column.invite": "{what}. You can make it a release.",
   // Make a release (the person's door; the pod decides who may).
   "release.make": "Make release",
   "release.make.aria": "Make release {n} from {name}",
@@ -148,7 +153,6 @@ export const fr: Catalog<typeof en> = {
   "chip.unreleased": "Aucune version validée",
   "chip.draft": "Brouillon",
   "chip.none": "Aucune version pour l’instant",
-  "chip.drafts": "Un agent a enregistré des brouillons depuis",
   "newer.exists": "Une version validée plus récente existe\u00a0: v{n}.",
   "newer.open": "L’ouvrir",
   "door.waits": "Une modification vous attend",
@@ -215,6 +219,10 @@ export const fr: Catalog<typeof en> = {
   "line.open": "Ouvrir cette version",
   "line.release": "En faire une version validée",
   "line.last": "la dernière version enregistrée",
+  "column.label": "Versions",
+  "column.all": "Voir les {n}",
+  "column.all.aria": "Afficher les {n} versions",
+  "column.invite": "{what}. Vous pouvez en faire une version validée.",
   "release.make": "Valider une version",
   "release.make.aria": "Valider la version {n} depuis {name}",
   "release.confirm.title": "Valider la version {n}",
