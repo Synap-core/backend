@@ -40,7 +40,7 @@ import {
   isPersonalRequest,
   personalRequestDataSql,
 } from "@synap/database";
-import { othersMayOpenSession } from "../../access/session-visibility.js";
+import { othersMayOpenSession } from "../../access/session-others.js";
 import { ITEMS_ACCOUNTED_KEY } from "./import-playbook.js";
 import { IMPORT_GRAPH_PROPOSAL_TYPES } from "./import-graph-proposal-types.js";
 import { moveImportRunStage } from "./run-stage.js";

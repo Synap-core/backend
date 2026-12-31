@@ -62,7 +62,7 @@
  * meant before this file.
  */
 
-import { othersMayOpenSession } from "../../access/session-visibility.js";
+import { othersMayOpenSession } from "../../access/session-others.js";
 import { createLogger } from "@synap-core/core";
 import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
 import {

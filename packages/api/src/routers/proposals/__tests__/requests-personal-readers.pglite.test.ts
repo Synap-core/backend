@@ -61,7 +61,7 @@ import { emitProposalReviewed } from "../apply-approval.js";
 import { renderProposalForPrompt } from "../render-for-prompt.js";
 import { proposalUserFloor } from "../scope-conditions.js";
 import { proposalsRouter } from "../../proposals.js";
-import { othersMayOpenSession } from "../../../access/session-visibility.js";
+import { othersMayOpenSession } from "../../../access/session-others.js";
 import { emitAiCorrection } from "../../../utils/ai-feedback-events.js";
 import { ordinaryApprovalVerdict } from "../../../services/proposals/ordinary-approval.js";
 import { pauseEarnedRuleAfterReverts } from "../../../services/proposals/recommend-tighten.js";

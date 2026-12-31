@@ -54,7 +54,7 @@
  * counts with.
  */
 
-import { othersMayOpenSession } from "../../access/session-visibility.js";
+import { othersMayOpenSession } from "../../access/session-others.js";
 import { createLogger } from "@synap-core/core";
 import {
   db,
