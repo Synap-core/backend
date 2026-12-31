@@ -646,6 +646,7 @@ describe("IS call budget", () => {
             ],
           },
         ],
+        criteria: [],
         metadata: {},
         userId: USER_ID,
       });
