@@ -9,8 +9,8 @@
  * Doors, all the share doors' own (never a second rule):
  *   Create a public link / Update the copy   `shares.publish` (a person's publish
  *                                      is direct; the link comes back ONCE)
- *   Copy public link                   `CopyButton`, said in Share's live
- *                                      region
+ *   Copy public link                   `shares.publicLink`, then `CopyButton`,
+ *                                      said in Share's live region
  *   Stop sharing                       `shares.revokePublication`, after a
  *                                      named confirm (the link dies for good;
  *                                      publishing again makes a new one)
@@ -20,14 +20,15 @@
  *                                      trip)
  *
  * The section's state lives in `usePublicCopy`, held ONCE per page outside
- * every popover (`WithShare`), so the link a publish handed out outlives a
- * popover that closes. Its shaping is `public-section-model.ts`. No filled
+ * every popover (`WithShare`), so a link the pod could not keep outlives a
+ * popover that closes. A web page draws the same state in steps
+ * (`public-step.tsx`). Its shaping is `public-section-model.ts`. No filled
  * button at rest: Copy link or Invite is the popover's one filled act
  * (the default-state budget); only the named confirm of Stop sharing fills
  * its destructive verb.
  */
 
-import { useCallback, useId, useState, type ReactNode } from "react";
+import { useId, useRef, useState } from "react";
 import { Button } from "@heroui/react";
 import { ambientCatalogLocale } from "@synap-core/types/i18n";
 import { formatAbsoluteDate } from "@synap-core/types/value-format";
@@ -46,35 +47,53 @@ import {
   type PublicCopyDocumentRead,
   type PublicCopyStatusRead,
   type PublicCopyStatusState,
+  type PublicLinkRead,
   type PublicSectionView,
 } from "./public-section-model";
 import { ResourceRowError } from "../../../(admin)/components/resource-row";
-import {
-  PageChanged,
-  PageNotSaved,
-  SentVersion,
-  type PageSending,
-} from "./page-sending";
-import { isShownChanged } from "./page-sending-model";
+import { PageChanged, PageNotSaved, type PageSending } from "./page-sending";
+import { isShownChanged, isUnknownDoor } from "./page-sending-model";
 
 /** What the section needs from its page: its state and its acts. */
 export interface PublicCopy {
   view: PublicSectionView;
   pending: PublicCopyAction | null;
   failure: PublicCopyFailure | null;
+  /** The failed act had turned public links on in the space first. */
+  turnedOn: boolean;
   /** The popover opened: the pod is asked about the public copy. */
   onOpen: () => void;
   onRetry: () => void;
-  onPublish: () => void;
+  /** Whether it was published. */
+  onPublish: () => Promise<boolean>;
+  /** Turn public links on in the space, then publish: one press. */
+  onAllowAndPublish: () => Promise<boolean>;
+  /** Another step is on screen: what failed on this one is not said there. */
+  onLeave: () => void;
   onAskStop: () => void;
   onCancelStop: () => void;
-  onStop: () => void;
+  /** Whether it was stopped. */
+  onStop: () => Promise<boolean>;
   onAllow: () => void;
   onTurnOff: () => void;
   onCopyResult: (ok: boolean) => void;
 }
 
+/** The space's rule could not be changed: nothing was published. */
+class NotTurnedOn extends Error {}
+
 /** What a failed act says, as a line and in the live region. */
+export function publicFailedWords(
+  failure: PublicCopyFailure,
+  turnedOn: boolean
+): string {
+  const t = exportT();
+  if (!turnedOn) return t(FAILED_WORDS[failure]);
+  return failure === "publish"
+    ? t("share.public.failed.afterOn")
+    : `${t("share.public.failed.on")} ${t(FAILED_WORDS[failure])}`;
+}
+
 const FAILED_WORDS = {
   publish: "share.public.failed.publish",
   stop: "share.public.failed.stop",
@@ -86,7 +105,7 @@ const FAILED_WORDS = {
 } as const satisfies Record<PublicCopyFailure, ExportCopyKey>;
 
 /** Why a copy is refused, and its one next step. */
-const REFUSED_WORDS = {
+export const REFUSED_WORDS = {
   not_found: "share.public.refused.not_found",
   no_owner: "share.public.refused.no_owner",
   pod_wide: "share.public.refused.pod_wide",
@@ -96,24 +115,15 @@ const REFUSED_WORDS = {
 /** The section as drawn, from its state: no reads. */
 export function PublicSection({
   copy,
-  sending = null,
-  opensAbove = false,
-  maySend = true,
   spaceName = null,
 }: {
   copy: PublicCopy;
-  /** A web page: the version Publish sends is said beside it. */
-  sending?: PageSending | null;
-  /** The same version can be opened from the section above (`SentVersion`). */
-  opensAbove?: boolean;
-  /** False: the copy there is, and Stop, but nothing new goes. */
-  maySend?: boolean;
   spaceName?: string | null;
 }) {
   const t = exportT();
   const headingId = useId();
   const { view, failure } = copy;
-  const failed = failure ? t(FAILED_WORDS[failure]) : null;
+  const failed = failure ? publicFailedWords(failure, copy.turnedOn) : null;
   return (
     <section
       aria-labelledby={headingId}
@@ -123,21 +133,7 @@ export function PublicSection({
       <h2 id={headingId} className="type-caption font-medium text-foreground">
         {t("share.public.title")}
       </h2>
-      <PublicBody
-        copy={copy}
-        t={t}
-        maySend={maySend}
-        version={
-          sending && (
-            <SentVersion
-              sending={sending}
-              door="public"
-              opensAbove={opensAbove}
-            />
-          )
-        }
-        spaceName={spaceName}
-      />
+      <PublicBody copy={copy} t={t} spaceName={spaceName} />
       {failed && (
         <p
           className="type-meta leading-relaxed text-danger"
@@ -156,15 +152,10 @@ const LINE = "type-meta leading-relaxed text-foreground/65";
 function PublicBody({
   copy,
   t,
-  maySend,
-  version,
   spaceName,
 }: {
   copy: PublicCopy;
   t: ReturnType<typeof exportT>;
-  maySend: boolean;
-  /** Which version Publish or Update sends. */
-  version: ReactNode;
   spaceName: string | null;
 }) {
   const { view, pending } = copy;
@@ -247,13 +238,12 @@ function PublicBody({
       return (
         <>
           <p className={LINE}>{t("share.public.explain")}</p>
-          {version}
           <Button
             size="sm"
             variant="bordered"
             radius="md"
             isLoading={pending === "publish"}
-            onPress={copy.onPublish}
+            onPress={() => void copy.onPublish()}
           >
             {t("share.public.publish")}
           </Button>
@@ -289,7 +279,7 @@ function PublicBody({
               variant="solid"
               radius="md"
               isLoading={pending === "stop"}
-              onPress={copy.onStop}
+              onPress={() => void copy.onStop()}
             >
               {t("share.public.stop.confirm")}
             </Button>
@@ -334,10 +324,22 @@ function PublicBody({
                 variant="flat"
                 onResult={copy.onCopyResult}
               />
-              <p className={LINE} data-public-link-once="">
-                {t("share.public.link.once")}
-              </p>
+              {view.once && (
+                <p className={LINE} data-public-link-once="">
+                  {t("share.public.link.once")}
+                </p>
+              )}
             </>
+          ) : view.linkState === "loading" ? (
+            <p className={LINE} role="status">
+              {t("share.public.link.checking")}
+            </p>
+          ) : view.linkState === "failed" ? (
+            <ResourceRowError
+              compact
+              message={t("share.public.link.unread")}
+              onRetry={copy.onRetry}
+            />
           ) : (
             <p className={LINE} data-public-link-not-held="">
               {t(
@@ -352,15 +354,14 @@ function PublicBody({
           {!view.canUpdate && (
             <p className={LINE}>{t("share.public.update.off")}</p>
           )}
-          {view.canUpdate && maySend && version}
           <div className="flex flex-wrap gap-2">
-            {view.canUpdate && maySend && (
+            {view.canUpdate && (
               <Button
                 size="sm"
                 variant="bordered"
                 radius="md"
                 isLoading={pending === "publish"}
-                onPress={copy.onPublish}
+                onPress={() => void copy.onPublish()}
               >
                 {t("share.public.update")}
               </Button>
@@ -439,6 +440,11 @@ export function usePublicCopy(
     enabled: opened && askable,
     retry: false,
   });
+  // The link itself, read only once Share is open on a live one.
+  const linkQuery = trpc.shares.publicLink.useQuery(input, {
+    enabled: opened && askable && statusQuery.data?.publication?.live === true,
+    retry: false,
+  });
   const publish = trpc.shares.publish.useMutation();
   const revoke = trpc.shares.revokePublication.useMutation();
   const setPolicy = trpc.shares.setPolicy.useMutation();
@@ -454,6 +460,7 @@ export function usePublicCopy(
   const [confirmingStop, setConfirmingStop] = useState(false);
   const [pending, setPending] = useState<PublicCopyAction | null>(null);
   const [failure, setFailure] = useState<PublicCopyFailure | null>(null);
+  const [turnedOn, setTurnedOn] = useState(false);
 
   const status: PublicCopyStatusState = !opened
     ? { state: "idle" }
@@ -466,10 +473,22 @@ export function usePublicCopy(
           }
         : { state: "loading" };
 
+  const linkRead: PublicLinkRead = linkQuery.data
+    ? {
+        state: "read",
+        link: linkQuery.data.link,
+        noAddress: linkQuery.data.missing === "no_address",
+      }
+    : isUnknownDoor(linkQuery.error)
+      ? // An older pod, which keeps none.
+        { state: "read", link: null, noAddress: false }
+      : { state: linkQuery.error ? "failed" : "loading" };
+
   const view = publicSectionView({
     document,
     webPage,
     status,
+    linkRead,
     heldLink,
     noAddress,
     confirmingStop,
@@ -477,14 +496,21 @@ export function usePublicCopy(
     failure,
   });
 
+  /** This press turned public links on, whatever came after. */
+  const ruleChanged = useRef(false);
   /**
    * Run one act: one at a time, its failure kept as a line, the read redone.
    * Never rejects: a failed act and a failed re-read each leave their line.
    */
-  const run = async (action: PublicCopyAction, act: () => Promise<void>) => {
-    if (pending) return;
+  const run = async (
+    action: PublicCopyAction,
+    act: () => Promise<void>
+  ): Promise<boolean> => {
+    if (pending) return false;
     setPending(action);
     setFailure(null);
+    setTurnedOn(false);
+    ruleChanged.current = false;
     let failed: PublicCopyFailure | null = null;
     try {
       await act();
@@ -495,18 +521,26 @@ export function usePublicCopy(
         ? "changed"
         : error instanceof PageNotSaved
           ? "save"
-          : action;
+          : error instanceof NotTurnedOn
+            ? "allow"
+            : action;
     }
     try {
-      await utils.shares.publicCopy.invalidate(input);
+      await Promise.all([
+        utils.shares.publicCopy.invalidate(input),
+        utils.shares.publicLink.invalidate(input),
+        utils.shares.sharedNow.invalidate({ documentId }),
+      ]);
     } catch {
       failed ??= "refresh";
     }
     setPending(null);
     if (failed) {
       setFailure(failed);
-      say(t(FAILED_WORDS[failed]));
+      setTurnedOn(ruleChanged.current);
+      say(publicFailedWords(failed, ruleChanged.current));
     }
+    return failed === null || failed === "refresh";
   };
 
   type Policy = Awaited<ReturnType<typeof utils.shares.getPolicy.fetch>>;
@@ -527,57 +561,78 @@ export function usePublicCopy(
 
   // The popover opened: the pod is asked, and a confirm or a failure left
   // from an earlier opening is not shown again.
-  const onOpen = useCallback(() => {
+  const onOpen = () => {
+    // Asked once already: read again, since others share it too.
+    if (opened && askable) void statusQuery.refetch();
     setOpened(true);
     setConfirmingStop(false);
     setFailure(null);
-  }, []);
+  };
+
+  /** `first`: what must hold before anything is published. */
+  const publishNow = async (first?: () => Promise<void>) => {
+    const wasLive = view.kind === "live";
+    const shown = await sending?.hold("public");
+    await first?.();
+    const out = await publish.mutateAsync({
+      ...input,
+      ...(shown ? { shown } : {}),
+    });
+    if (out.status === "proposed") {
+      say(t("share.public.done.proposed"));
+      return;
+    }
+    // The link comes back only when this publish made it (the first
+    // publish, or one after an agent's approved publish).
+    if (out.token) {
+      setHanded({ documentId, link: out.pageUrl ?? null });
+    }
+    say(
+      t(
+        wasLive && out.status === "republished"
+          ? "share.public.done.updated"
+          : "share.public.done.published"
+      )
+    );
+  };
 
   return {
     view,
     pending,
     failure,
+    turnedOn,
     onOpen,
     // Try again re-reads whatever failed: the document's read, the copy's
     // status, or both.
     onRetry: () => {
       if (document.state === "failed") void refetchDocument();
       if (statusQuery.error) void statusQuery.refetch();
+      if (linkQuery.error) void linkQuery.refetch();
     },
-    onPublish: () =>
-      void run("publish", async () => {
-        const wasLive = view.kind === "live";
-        const shown = await sending?.hold("public");
-        const out = await publish.mutateAsync({
-          ...input,
-          ...(shown ? { shown } : {}),
-        });
-        if (out.status === "proposed") {
-          say(t("share.public.done.proposed"));
-          return;
-        }
-        // The link comes back only when this publish made it (the first
-        // publish, or one after an agent's approved publish).
-        if (out.token) {
-          setHanded({ documentId, link: out.pageUrl ?? null });
-        }
-        say(
-          t(
-            wasLive && out.status === "republished"
-              ? "share.public.done.updated"
-              : "share.public.done.published"
-          )
-        );
-      }),
+    onPublish: () => run("publish", () => publishNow()),
+    onAllowAndPublish: () =>
+      run("publish", () =>
+        publishNow(async () => {
+          try {
+            await writeRule(allowPublicDocumentCopies);
+          } catch {
+            throw new NotTurnedOn();
+          }
+          ruleChanged.current = true;
+        })
+      ),
+    onLeave: () => setFailure(null),
     onAskStop: () => {
       setFailure(null);
       setConfirmingStop(true);
     },
     onCancelStop: () => setConfirmingStop(false),
     onStop: () =>
-      void run("stop", async () => {
+      run("stop", async () => {
         await revoke.mutateAsync(input);
         setHanded(null);
+        // Dead now, and never drawn again.
+        await utils.shares.publicLink.reset(input);
         setConfirmingStop(false);
         say(t("share.public.done.stopped"));
       }),

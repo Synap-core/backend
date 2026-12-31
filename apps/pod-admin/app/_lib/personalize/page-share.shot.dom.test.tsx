@@ -2,12 +2,13 @@
 /**
  * Share on a web page somebody wrote, drawn for the screenshot harness (the
  * readme in `app/_lib/__shots__`): the real panel over fixtures, made-up
- * content only. What its buttons do is `open/_views/document-share.dom.test.tsx`.
+ * content only. One drawing per state of the list and of each step. What its
+ * buttons do is `open/_views/document-share.dom.test.tsx`.
  */
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { useEffect, type ReactElement, type ReactNode } from "react";
+import { act, useEffect, type ReactElement, type ReactNode } from "react";
 import { beforeAll, describe, it, vi } from "vitest";
 
 vi.mock("next/navigation", () => ({
@@ -19,48 +20,78 @@ vi.mock("../../../lib/trpc", async () => {
   const mock = await import("../__shots__/mock-trpc");
   return { trpc: mock.trpc };
 });
-// The panel is drawn in place: its portal leaves the harness' host.
-vi.mock("@heroui/react", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@heroui/react")>()),
-  Popover: (p: { children: ReactNode }) => (
-    <div className="flex flex-col items-end gap-2">{p.children}</div>
-  ),
-  PopoverTrigger: (p: { children: ReactNode }) => <>{p.children}</>,
-  PopoverContent: (p: { children: ReactNode; className?: string }) => (
-    <div
-      className={`flex rounded-2xl bg-content1 shadow-medium ${p.className}`}
-    >
-      {p.children}
-    </div>
-  ),
-  Modal: (p: { hideCloseButton?: boolean; children: ReactNode }) =>
-    p.hideCloseButton ? <>{p.children}</> : null,
-  ModalContent: (p: { children: ReactNode }) => (
-    <div className="bg-content1">{p.children}</div>
-  ),
-}));
+// Beside its button the panel is drawn in place (its portal, and its measured
+// position, leave the harness' host); the phone's sheet is HeroUI's own.
+vi.mock("@heroui/react", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@heroui/react")>();
+  const { cloneElement, createContext, useContext } = await import("react");
+  const Panel = createContext({ isOpen: false, open: () => {} });
+  return {
+    ...real,
+    Popover: (p: {
+      isOpen: boolean;
+      onOpenChange: (open: boolean) => void;
+      children: ReactNode;
+    }) => (
+      <Panel value={{ isOpen: p.isOpen, open: () => p.onOpenChange(true) }}>
+        <div className="flex flex-col items-end gap-2">{p.children}</div>
+      </Panel>
+    ),
+    PopoverTrigger: (p: { children: ReactElement }) =>
+      cloneElement(p.children as ReactElement<{ onPress: () => void }>, {
+        onPress: useContext(Panel).open,
+      }),
+    PopoverContent: (p: { children: ReactNode; className?: string }) =>
+      useContext(Panel).isOpen ? (
+        <div
+          className={`flex rounded-2xl bg-content1 shadow-medium ${p.className}`}
+        >
+          {p.children}
+        </div>
+      ) : null,
+    Modal: (p: Parameters<typeof real.Modal>[0]) => (
+      <real.Modal
+        {...p}
+        disableAnimation
+        portalContainer={
+          document.querySelector<HTMLElement>("[data-shot-window]") ?? undefined
+        }
+      />
+    ),
+  };
+});
 
 import { ConsoleLocaleProvider } from "../../../lib/i18n/locale-provider";
 import { writtenPage } from "../../open/_views/__tests__/written-page";
 import { reads, type FixtureData, type Reads } from "../__shots__/mock-trpc";
 import { renderShot } from "../__shots__/shot-harness";
-import {
-  WithShare,
-  openShare,
-  type ShareState,
-} from "../object/share/share-menu";
+import { exportT } from "../object/export/copy";
+import { WithShare, type ShareState } from "../object/share/share-menu";
 import { PageShare } from "./page-share";
-import { PdfStep } from "./pdf-step";
 
 const PAGE = "aaaaaaaa-0000-4000-8000-000000000002";
 const SAVED = new Date(Date.now() - 5 * 60_000);
 
-const pod = (over: {
-  html?: string;
-  sending?: FixtureData<"shares.pageSending">;
-  publicCopy?: FixtureData<"shares.publicCopy">;
-  people?: FixtureData<"shares.listPageShares">["people"];
-}): Reads => {
+type Person = NonNullable<
+  FixtureData<"shares.listPageShares">["people"]
+>[number];
+const READY = {
+  kind: "ready" as const,
+  fileEntityId: "f1",
+  title: "Season plan",
+};
+const LINK = "https://pages.example/d/K7mQ2xR9";
+
+const pod = (
+  over: {
+    html?: string;
+    sending?: FixtureData<"shares.pageSending">;
+    publicCopy?: FixtureData<"shares.publicCopy">;
+    link?: FixtureData<"shares.publicLink">;
+    people?: Person[];
+    allowed?: boolean;
+  } = {}
+): Reads => {
   const html = over.html ?? writtenPage();
   return reads()
     .ok("documents.get", {
@@ -68,15 +99,14 @@ const pod = (over: {
       content: html,
       canShare: false,
     })
-    .ok("documents.getAt", {
-      document: { title: "Season plan", releasedVersionId: null },
-      content: html,
-    })
     .ok("documents.exportStatus", { pdfEngine: "ok", keep: "ok" })
-    .ok("surfaces.context", {})
+    .ok("shares.sharedNow", {
+      publicLink: !!over.publicCopy?.publication,
+      people: over.people?.length ?? 0,
+    })
     .ok("shares.listPageShares", {
       latestVersion: { id: "v2", number: 2, createdAt: SAVED },
-      allowed: true,
+      allowed: over.allowed ?? true,
       people: over.people ?? [],
       truncated: false,
     })
@@ -91,11 +121,13 @@ const pod = (over: {
       },
       ...over.sending,
     })
+    .ok("shares.publicLink", over.link ?? { link: LINK, missing: null })
     .ok("shares.publicCopy", {
       availability: "allowed",
       refusal: null,
       workspaceId: "s1",
       canAllowInSpace: false,
+      canTurnOffInSpace: false,
       askWho: null,
       publicPagesOn: true,
       publication: null,
@@ -103,74 +135,79 @@ const pod = (over: {
     });
 };
 
-/** The panel, opened. */
-function Opened({ share }: { share: ShareState }) {
+/** Presses each in turn, a row by its name (`data-share-row`) or by selector. */
+function Pressed({ at }: { at: readonly string[] }) {
   useEffect(() => {
-    openShare(share);
-    // Once: `share` is a new object each time it draws.
+    let stopped = false;
+    void (async () => {
+      for (const what of at) {
+        const found = () =>
+          document.querySelector<HTMLElement>(
+            /^[a-z0-9-]+$/i.test(what) ? `[data-share-row="${what}"]` : what
+          );
+        for (let i = 0; i < 30 && !found() && !stopped; i++)
+          await new Promise((r) => setTimeout(r, 2));
+        if (stopped) return;
+        await act(async () => found()?.click());
+      }
+    })();
+    return () => {
+      stopped = true;
+    };
+    // Once, when it is drawn.
   }, []);
-  return (
-    <PageShare
-      share={share}
-      pageId={PAGE}
-      made={null}
-      workspaceId="s1"
-      spaceName="Operations"
-    />
-  );
+  return null;
 }
-const Panel = () => (
-  <WithShare documentId={PAGE} webPage>
-    {(share) => <Opened share={share} />}
-  </WithShare>
-);
-/** A moment of a press, which the drawing cannot wait for. */
-const InState = ({
-  saving,
-  inviting,
-  changed,
+
+/** The page's bar, its Share pressed, then each of `at`. */
+const Panel = ({
+  at = [],
+  over = (share) => share,
+  closed = false,
 }: {
-  saving?: "person";
-  inviting?: boolean;
-  changed?: boolean;
+  at?: readonly string[];
+  /** A moment of a press, which the drawing cannot wait for. */
+  over?: (share: ShareState) => ShareState;
+  closed?: boolean;
 }) => (
   <WithShare documentId={PAGE} webPage>
     {(share) => (
-      <Opened
-        share={{
-          ...share,
-          sending: share.sending && {
-            ...share.sending,
-            saving: saving ?? null,
-          },
-          people: share.people && {
-            ...share.people,
-            email: "ana@example.com",
-            pending: saving || inviting ? { act: "invite" } : null,
-            failure: changed ? "pageChanged" : null,
-          },
-        }}
-      />
+      <div data-shot-window="" className="flex justify-end">
+        <PageShare
+          share={over(share)}
+          pageId={PAGE}
+          made={null}
+          spaceName="Operations"
+        />
+        {!closed && <Pressed at={["[data-shot-window] button", ...at]} />}
+      </div>
     )}
   </WithShare>
 );
-const ANA = [
-  {
-    shareId: "s1",
-    email: "ana@example.com",
-    name: "Ana Example",
-    status: "joined" as const,
-    behind: false,
-    expiresAt: null,
-  },
-];
 
-const OFF = { availability: "policy_denies" as const };
+const person = (
+  shareId: string,
+  name: string | null,
+  over: Partial<Person> = {}
+): Person => ({
+  shareId,
+  email: `${(name ?? "leo").split(" ")[0]!.toLowerCase()}@example.com`,
+  name,
+  status: "joined",
+  behind: false,
+  expiresAt: null,
+  ...over,
+});
+const ANA = person("ana", "Ana Example");
 const LIVE = {
   live: true,
   publishedAt: new Date(2026, 11, 30, 10),
   hasToken: true,
+  behind: false,
 };
+const OLD = { ...LIVE, behind: true };
+const OFF = { availability: "policy_denies" as const };
+const STOP = "[data-share-stop]";
 /** Every limit a copy can have, at once. */
 const LIMITED = `<html><head><link rel="stylesheet" href="https://fonts.example/a.css"><script src="https://code.example/a.js"></script></head><body><h1>Deals</h1><script>synap.query("entities.list");synap.mutate("entities.update",{id:"${PAGE}"})</script></body></html>`;
 
@@ -183,94 +220,157 @@ const STATES: {
   fr: string[];
 }[] = [
   {
-    state: "at-rest",
-    answers: pod({}),
-    shows: [
-      "Share with a person",
-      "Sends version 2",
-      "Create a public link",
-      "PDF",
-    ],
-    fr: ["Partager avec une personne", "Envoie la version 2"],
+    state: "01-button-both",
+    answers: pod({ publicCopy: { publication: LIVE }, people: [ANA] }),
+    element: <Panel closed />,
+    shows: ["Share", "1"],
+    fr: ["Partager", "1"],
   },
   {
-    state: "public-off-owner",
-    answers: pod({ publicCopy: { ...OFF, canAllowInSpace: true } }),
-    shows: [
-      "Public links are off in Operations.",
-      "Allow public links in this space",
-    ],
-    fr: ["Les liens publics sont désactivés dans Operations."],
+    state: "02-not-shared",
+    answers: pod(),
+    shows: ["Invite someone", "Public link", "Download as PDF"],
+    fr: ["Inviter une personne", "Télécharger en PDF"],
   },
   {
-    state: "public-off-other",
+    state: "03-public-link",
+    answers: pod({ publicCopy: { publication: LIVE } }),
+    shows: ["Shared now", "Anyone with the link", "Copy"],
+    fr: ["Partagé en ce moment", "Copier"],
+  },
+  {
+    state: "04-one-person",
+    answers: pod({ people: [ANA] }),
+    shows: ["Ana Example", "Can open it", "Invite someone else"],
+    fr: ["Ana Example", "Inviter une autre personne"],
+  },
+  {
+    state: "05-both",
+    answers: pod({ publicCopy: { publication: LIVE }, people: [ANA] }),
+    shows: ["Anyone with the link", "Ana Example"],
+    fr: ["Toute personne qui a le lien", "Ana Example"],
+  },
+  {
+    state: "06-changed-since",
+    answers: pod({
+      publicCopy: { publication: OLD },
+      people: [{ ...ANA, behind: true }],
+    }),
+    shows: ["Shows an older version", "Has an older version"],
+    fr: ["Montre une version plus ancienne"],
+  },
+  {
+    state: "07-many-people",
+    answers: pod({
+      publicCopy: { publication: LIVE },
+      people: [
+        ANA,
+        person("bo", null, { email: "bo@example.com", status: "invited" }),
+        person("cleo", "Cleo Martin", {
+          expiresAt: new Date(2027, 1, 14, 12),
+        }),
+        person("dan", "Dan Roche", { status: "expired" }),
+        person("eva", "Eva Lind"),
+        person("fay", "Fay Moss"),
+      ],
+    }),
+    shows: ["bo@example.com", "Invited", "Access ended", "Show all 6"],
+    fr: ["Cleo Martin", "bo@example.com"],
+  },
+  {
+    state: "08-checking",
+    answers: pod().loading("shares.listPageShares"),
+    shows: ["Checking who has this page"],
+    fr: ["Vérification : qui a cette page"],
+  },
+  {
+    state: "09-not-read",
+    answers: pod()
+      .failed("shares.listPageShares")
+      .failed("shares.publicCopy")
+      .failed("shares.sharedNow"),
+    shows: [
+      "Couldn’t check who this page is shared with.",
+      "Couldn’t check whether this page has a public link.",
+      "Retry",
+    ],
+    fr: ["Impossible de vérifier si cette page a un lien public."],
+  },
+  {
+    state: "10-links-off-member",
     answers: pod({ publicCopy: { ...OFF, askWho: "Ines Marin" } }),
-    shows: ["Ines Marin can allow them."],
+    shows: ["Public links are off in Operations. Ines Marin can allow them."],
     fr: ["Ines Marin peut les autoriser."],
   },
   {
-    state: "allowed-owner",
-    answers: pod({ publicCopy: { canTurnOffInSpace: true } }),
-    shows: ["Public links stay on in Operations", "Turn them off"],
-    fr: ["restent activés dans Operations", "Les désactiver"],
+    state: "11-a-look",
+    answers: pod({ sending: { partOf: "look" } }),
+    shows: ["how something else looks here", "Copy link for your team"],
+    fr: ["l’apparence d’un autre élément"],
   },
   {
-    state: "not-known-but-out",
-    answers: pod({ publicCopy: { publication: LIVE }, people: ANA }).failed(
-      "shares.pageSending"
+    state: "12-pdf-running",
+    answers: pod(),
+    element: (
+      <Panel
+        over={(share) => ({
+          ...share,
+          download: share.download && {
+            ...share.download,
+            state: { ...share.download.state, running: true },
+          },
+        })}
+      />
     ),
-    shows: [
-      "Couldn’t check what sharing this page sends.",
-      "Ana Example",
-      "Stop sharing",
-    ],
-    fr: ["Impossible de vérifier", "Ana Example", "Arrêter le partage"],
+    shows: ["Making the PDF"],
+    fr: ["Création du PDF"],
   },
   {
-    state: "saving",
-    answers: pod({}),
-    element: <InState saving="person" />,
-    shows: ["Saving a version…"],
-    fr: ["Enregistrement d’une version…"],
+    state: "13-pdf-ready",
+    answers: pod(),
+    element: (
+      <Panel
+        over={(share) => ({
+          ...share,
+          download: share.download && {
+            ...share.download,
+            receipt: READY,
+          },
+        })}
+      />
+    ),
+    shows: ["PDF ready", "Open"],
+    fr: ["PDF prêt", "Ouvrir"],
   },
   {
-    state: "inviting",
-    answers: pod({}),
-    element: <InState inviting />,
-    shows: ["Sending the invitation…"],
-    fr: ["Envoi de l’invitation…"],
+    state: "20-invite",
+    answers: pod(),
+    element: <Panel at={["invite"]} />,
+    shows: ["Add an end date", "Send invitation"],
+    fr: ["Ajouter une date de fin", "Envoyer l’invitation"],
   },
   {
-    state: "changed",
-    answers: pod({}),
-    element: <InState changed />,
-    shows: ["The page just changed, so nothing was sent."],
-    fr: ["La page vient de changer : rien n’a été envoyé."],
+    state: "21-invite-date",
+    answers: pod(),
+    element: (
+      <Panel
+        at={["invite", "[data-share-step=invite] form button[type=button]"]}
+        over={(share) => ({
+          ...share,
+          people: share.people && {
+            ...share.people,
+            email: "ana@example.com",
+          },
+        })}
+      />
+    ),
+    shows: ["Access ends on"],
+    fr: ["L’accès se termine le"],
   },
   {
-    state: "live",
+    state: "22-invite-data",
     answers: pod({
-      publicCopy: { publication: LIVE, canTurnOffInSpace: true },
-    }),
-    shows: [
-      "Published 30 Dec",
-      "Update the copy",
-      "Stop sharing",
-      "Turn them off",
-    ],
-    fr: ["Publié le 30 déc.", "Arrêter le partage", "Les désactiver"],
-  },
-  {
-    state: "live-rule-closed",
-    answers: pod({
-      publicCopy: { ...OFF, canAllowInSpace: true, publication: LIVE },
-    }),
-    shows: ["Published 30 Dec", "can’t be updated", "Stop sharing"],
-    fr: ["ne peut plus être mise à jour", "Arrêter le partage"],
-  },
-  {
-    state: "with-data",
-    answers: pod({
+      html: LIMITED,
       sending: {
         reads: [
           {
@@ -281,70 +381,160 @@ const STATES: {
             limit: "20",
             goesOut: true,
           },
-          { op: "views.execute", kind: null, goesOut: true },
           { op: "entities.list", kind: null, goesOut: false },
-          { op: "graph.of", kind: null, goesOut: false },
         ],
       },
     }),
-    shows: [
-      "records of the kind “Deal”, with the role “client”, 20 at most, views",
-      "records of every kind, links between records",
-    ],
-    fr: [
-      "les fiches du type « Deal », avec le rôle « client », 20 au plus, des vues",
-      "les fiches de tous les types, les liens entre les fiches",
-    ],
+    element: <Panel at={["invite"]} />,
+    shows: ["records of the kind “Deal”", "code from code.example"],
+    fr: ["les fiches du type « Deal »"],
   },
   {
-    state: "with-limits",
-    answers: pod({ html: LIMITED, sending: { reads: null } }),
-    shows: [
-      "code from code.example",
-      "from fonts.example",
-      "without saying which",
-      "does nothing in a copy",
-      "blanked out",
-    ],
-    fr: ["code venant de code.example", "ne fait rien dans une copie"],
-  },
-  {
-    state: "newer-than-saved",
-    answers: pod({
-      sending: {
-        versions: {
-          newest: { id: "v2", number: 2, createdAt: SAVED, isCurrent: false },
-          released: null,
-        },
-      },
-    }),
-    shows: ["Sends the page as it is now"],
-    fr: ["Envoie la page dans son état actuel"],
-  },
-  {
-    state: "a-look",
-    answers: pod({ sending: { partOf: "look" } }),
-    shows: ["how something else looks here", "Copy link"],
-    fr: ["l’apparence d’un autre élément", "Copier le lien"],
-  },
-  {
-    state: "pdf",
-    answers: pod({}),
+    state: "23-invite-failed",
+    answers: pod(),
     element: (
-      <div className="flex w-full flex-col rounded-2xl bg-content1 sm:w-[420px]">
-        <PdfStep
-          pageId={PAGE}
-          type="page"
-          written
-          workspaceId="s1"
-          startsAs={null}
-          onMake={() => {}}
-          onBack={() => {}}
-        />
-      </div>
+      <Panel
+        at={["invite"]}
+        over={(share) => ({
+          ...share,
+          people: share.people && {
+            ...share.people,
+            email: "ana@example.com",
+            failure: "pageChanged",
+          },
+        })}
+      />
     ),
-    shows: ["Make the PDF", "before anything in it runs"],
-    fr: ["Créer le PDF", "avant que quoi que ce soit"],
+    shows: ["The page just changed, so nothing was sent."],
+    fr: ["La page vient de changer : rien n’a été envoyé."],
+  },
+  {
+    state: "30-link-create",
+    answers: pod(),
+    element: <Panel at={["public"]} />,
+    shows: ["without an account", "Create link"],
+    fr: ["sans compte", "Créer le lien"],
+  },
+  {
+    state: "31-link-turn-on",
+    answers: pod({ publicCopy: { ...OFF, canAllowInSpace: true } }),
+    element: <Panel at={["public"]} />,
+    shows: [
+      "Public links are off in Operations. This turns them on for everyone",
+      "Turn on and create link",
+    ],
+    fr: ["Activer et créer le lien"],
+  },
+  {
+    state: "32-link",
+    answers: pod({ publicCopy: { publication: LIVE } }),
+    element: <Panel at={["public"]} />,
+    shows: ["Copy link", "Stop sharing"],
+    fr: ["Copier le lien", "Arrêter le partage"],
+  },
+  {
+    state: "33-link-old",
+    answers: pod({ publicCopy: { publication: OLD } }),
+    element: <Panel at={["public"]} />,
+    shows: ["The page changed since you shared it.", "Update"],
+    fr: ["La page a changé", "Mettre à jour"],
+  },
+  {
+    state: "34-link-old-turn-on",
+    answers: pod({
+      publicCopy: { ...OFF, canAllowInSpace: true, publication: OLD },
+    }),
+    element: <Panel at={["public"]} />,
+    shows: ["This turns them on for everyone", "Turn on and update"],
+    fr: ["Activer et mettre à jour"],
+  },
+  {
+    state: "35-link-not-kept",
+    answers: pod({
+      publicCopy: { publication: LIVE },
+      link: { link: null, missing: "not_kept" },
+    }),
+    element: <Panel at={["public"]} />,
+    shows: ["This link can’t be shown again.", "Stop sharing"],
+    fr: ["Ce lien ne peut plus être affiché."],
+  },
+  {
+    state: "36-link-owner",
+    answers: pod({
+      publicCopy: { publication: LIVE, canTurnOffInSpace: true },
+    }),
+    element: <Panel at={["public"]} />,
+    shows: ["Copy link", "Turn public links off in Operations"],
+    fr: ["Désactiver les liens publics dans Operations"],
+  },
+  {
+    state: "37-link-stop",
+    answers: pod({ publicCopy: { publication: LIVE } }),
+    element: <Panel at={["public", STOP]} />,
+    shows: ["Stop the public link?", "It can’t be brought back."],
+    fr: ["Arrêter le lien public ?"],
+  },
+  {
+    state: "40-person",
+    answers: pod({ people: [ANA] }),
+    element: <Panel at={["ana"]} />,
+    shows: ["Sees the newest version of this page.", "Copy their link"],
+    fr: ["Voit la dernière version", "Copier son lien"],
+  },
+  {
+    state: "41-person-old",
+    answers: pod({ people: [{ ...ANA, behind: true }] }),
+    element: <Panel at={["ana"]} />,
+    shows: ["as it was before your changes", "Send new"],
+    fr: ["d’avant vos changements"],
+  },
+  {
+    state: "42-person-no-email",
+    answers: pod({ people: [{ ...ANA, name: null, status: "invited" }] }),
+    element: (
+      <Panel
+        at={["ana"]}
+        over={(share) => ({
+          ...share,
+          people: share.people && {
+            ...share.people,
+            links: [
+              {
+                documentId: PAGE,
+                email: "ana@example.com",
+                url: "https://pages.example/invite/abc",
+              },
+            ],
+            outcome: {
+              kind: "copyLink",
+              email: "ana@example.com",
+              words: exportT()("share.page.copyLink", {
+                email: "ana@example.com",
+                mail: exportT()("share.page.mail.no_mailer"),
+              }),
+            },
+          },
+        })}
+      />
+    ),
+    shows: ["copy this link and send it yourself", "Copy their link"],
+    fr: ["Copier son lien"],
+  },
+  {
+    state: "43-person-expired-invite",
+    answers: pod({
+      people: [{ ...ANA, name: null, status: "invite_expired" }],
+    }),
+    element: <Panel at={["ana"]} />,
+    shows: ["Their invitation expired", "Invite again"],
+    fr: ["Inviter à nouveau"],
+  },
+  {
+    state: "44-person-stop",
+    answers: pod({ people: [ANA] }),
+    element: <Panel at={["ana", STOP]} />,
+    shows: ["Stop sharing with Ana Example?", "can no longer open this page."],
+    fr: ["ne pourra plus ouvrir cette page."],
   },
 ];
 
@@ -364,7 +554,7 @@ describe("Share on a web page, drawn", () => {
 
   it.each(
     STATES.flatMap((s) => [
-      ...([720, 390] as const).flatMap((width) =>
+      ...([1300, 390] as const).flatMap((width) =>
         (["light", "dark"] as const).map((theme) => ({
           ...s,
           width,
@@ -397,12 +587,12 @@ describe("Share on a web page, drawn", () => {
         screen: "page-share",
         state: `${theme}-${state}`,
         width,
-        height: width === 390 ? 1000 : 900,
+        height: width === 390 ? 844 : 620,
         locale,
         reads: answers.ok("users.me", { locale }),
         element: (
           <ConsoleLocaleProvider>
-            <div className="sm:p-4">{element ?? <Panel />}</div>
+            <div className="p-3">{element ?? <Panel />}</div>
           </ConsoleLocaleProvider>
         ),
         shows,

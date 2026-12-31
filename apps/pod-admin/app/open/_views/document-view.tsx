@@ -387,7 +387,6 @@ export function DocumentView({
             recipe: from.recipe,
             paper: from.paper,
           },
-          workspaceId: workspaceId ?? null,
           spaceName: spaceName ?? null,
         }
       : null;
