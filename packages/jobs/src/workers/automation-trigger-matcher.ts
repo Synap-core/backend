@@ -40,8 +40,8 @@ import {
   observationTrustClass,
   entities,
   isNull,
-  readableObjectIds,
 } from "@synap/database";
+import { readableObjectIds } from "@synap/database/channel-visibility";
 import type { AutomationTriggerConfig } from "@synap/database";
 import { matchMessageShape, type MessageEnvelope } from "@synap/database";
 import {
