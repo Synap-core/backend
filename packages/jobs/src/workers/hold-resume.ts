@@ -91,6 +91,7 @@ import {
   type CurrentHold,
   type SQL,
 } from "@synap/database";
+import { withoutPersonalRefs } from "../utils/personal-request-ref.js";
 import { readEvents } from "@synap/database/read-events";
 import {
   dispatchLifecycleTransition,
@@ -1167,6 +1168,7 @@ export async function handleHoldResume(
     // reading turns the switch back on. Every other hold is its Wait's.
     held = held.filter(({ h }) => waitOf(h) == null);
   }
+  held = await withoutPersonalRefs(held);
   const woken = Boolean(moved || data.devFact || data.waits || data.pausedOn);
   let resumed = 0;
   let failure: unknown = null;

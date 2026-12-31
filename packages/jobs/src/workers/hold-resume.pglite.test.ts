@@ -1144,6 +1144,21 @@ describe("a wait on the person (until.moves = answer: / proposal:)", () => {
     );
   });
 
+  it("resumed by a personal request, the session's record does not name it", async () => {
+    const waiter = await session();
+    const pid = await proposal(waiter);
+    await q(`update proposals set target_type = 'messaging' where id = $1`, [
+      pid,
+    ]);
+    await pauseOn(waiter, `proposal:${pid}`);
+    await q(`update proposals set status = 'approved' where id = $1`, [pid]);
+    await handleHoldResume({ waits: { proposalId: pid } });
+    expect(await statusOf("focus_sessions", waiter)).toBe("active");
+    expect((await lastOwed(waiter)).reason).toBe(
+      "What it waited on was decided."
+    );
+  });
+
   it("a proposal's transition is the ONE trigger of its waits: one check per move, keyed by the move", async () => {
     const sent: Array<{ queue: string; data: unknown; opts: unknown }> = [];
     const boss = {

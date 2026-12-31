@@ -3,12 +3,14 @@
  * approved what a run filed in a goal proposed, so the goal's counted checks
  * are measured again shortly after (`@synap/jobs` `goal-count-worker`, which
  * runs `recheckGoal`). Nothing for a proposal with no session, a session in no
- * goal, a goal that is over, or one that counts nothing.
+ * goal, a goal that is over, one that counts nothing, or a personal request.
  */
 import {
   db,
   eq,
   focusSessions,
+  isPersonalRequest,
+  personalRequestDataSql,
   projectTracks,
   proposals,
 } from "@synap/database";
@@ -32,13 +34,18 @@ export const countGoalReactionEffect: ReactionEffect = {
         name: projectTracks.name,
         status: projectTracks.status,
         criteria: projectTracks.criteria,
+        targetType: proposals.targetType,
+        proposalType: proposals.proposalType,
+        subjectUserId: proposals.subjectUserId,
+        data: personalRequestDataSql(),
       })
       .from(proposals)
       .innerJoin(focusSessions, eq(focusSessions.id, proposals.sessionId))
       .innerJoin(projectTracks, eq(projectTracks.id, focusSessions.trackId))
       .where(eq(proposals.id, fact.subjectId))
       .limit(1);
-    if (!row) return [];
+    // A personal request is its person's: it moves nothing a goal's people see.
+    if (!row || isPersonalRequest(row)) return [];
     if (!(LIVE_TRACK_STATUSES as readonly string[]).includes(row.status))
       return [];
     const counts = readGoalCriteria(row.criteria).some(

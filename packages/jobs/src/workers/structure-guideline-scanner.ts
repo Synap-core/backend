@@ -79,8 +79,10 @@ import {
   gte,
   desc,
   inArray,
+  not,
   or,
   drizzleSql,
+  personalRequestSql,
   proposals,
   insertPendingProposal,
   findCurrentGuideline,
@@ -529,6 +531,8 @@ const dbDeps: StructureGuidelineScanDeps = {
       .where(
         and(
           inArray(proposals.proposalType, [...EXTRACTION_PROPOSAL_TYPES]),
+          // What it files is the space's: a person's own import is not read.
+          not(personalRequestSql()),
           or(
             eq(proposals.status, ProposalStatus.REJECTED),
             // Only approved rows that carry a rejected item disposition.

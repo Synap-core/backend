@@ -37,7 +37,10 @@ import {
   eq,
   inArray,
   drizzleSql,
+  isPersonalRequest,
+  personalRequestDataSql,
 } from "@synap/database";
+import { othersMayOpenSession } from "../../access/session-visibility.js";
 import { ITEMS_ACCOUNTED_KEY } from "./import-playbook.js";
 import { IMPORT_GRAPH_PROPOSAL_TYPES } from "./import-graph-proposal-types.js";
 import { moveImportRunStage } from "./run-stage.js";
@@ -200,6 +203,10 @@ export async function commitImportRun(args: {
         .select({
           id: proposals.id,
           status: proposals.status,
+          targetType: proposals.targetType,
+          proposalType: proposals.proposalType,
+          subjectUserId: proposals.subjectUserId,
+          data: personalRequestDataSql(),
           // Only what the account reads: each operation's kind and ref.
           operations: drizzleSql<unknown>`(SELECT jsonb_agg(jsonb_build_object('op', o -> 'op', 'ref', o -> 'ref')) FROM jsonb_array_elements(CASE WHEN jsonb_typeof(${proposals.data} -> 'operations') = 'array' THEN ${proposals.data} -> 'operations' ELSE '[]'::jsonb END) AS o)`,
           materialized: drizzleSql<unknown>`jsonb_build_object('byOp', ${proposals.data} #> '{materialized,byOp}')`,
@@ -228,7 +235,15 @@ export async function commitImportRun(args: {
       return;
     }
     const current = args.approved;
-    const run: ImportRunGraph[] = graphs.map((g) => {
+    // The grade is read by everybody in the session: what one person imported
+    // from their own account is counted only where nobody else reads it.
+    const personal = graphs.some(isPersonalRequest);
+    const shared =
+      personal && (await othersMayOpenSession(args.sessionId, session.userId));
+    const counted = shared
+      ? graphs.filter((g) => !isPersonalRequest(g))
+      : graphs;
+    const run: ImportRunGraph[] = counted.map((g) => {
       const isCurrent = g.id === current?.proposalId;
       return {
         status: isCurrent ? "approved" : g.status,
