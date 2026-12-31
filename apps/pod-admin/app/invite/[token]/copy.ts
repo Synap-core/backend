@@ -21,6 +21,16 @@ export const en = {
   "done.signInAs":
     "Sign in to {where} as {email}{way, select, passkey { with your passkey.} password { with your company’s Synap password.} synap_cloud { with Synap Cloud.} other {.}}",
   "done.yourSynap": "your company’s Synap",
+  "done.in": "You’re in {name}",
+  "done.gave": "You can now work in {names}.",
+  "done.gaveNone":
+    "No space is shared with you yet. Ask {inviter}, who invited you, to add you to one.",
+  "done.apps.title": "The apps your team uses",
+  "done.apps.lead":
+    "Your team trusts these. Sign in to them with your account.",
+  "done.apps.open": "Open {name}",
+  "done.openPod": "Open {name}",
+  "done.address": "Show the pod address",
   // An ownership invite ("Change the owner", founder 15 Dec 2026).
   "owner.title": "Become the owner",
   "owner.line":
@@ -126,6 +136,16 @@ export const fr: Catalog<typeof en> = {
   "done.signInAs":
     "Connectez-vous sur {where} avec l’adresse {email}{way, select, passkey { et votre clé d’accès.} password { et le mot de passe du Synap de votre entreprise.} synap_cloud { via Synap Cloud.} other {.}}",
   "done.yourSynap": "le Synap de votre entreprise",
+  "done.in": "Vous êtes dans {name}",
+  "done.gave": "Vous pouvez maintenant travailler dans {names}.",
+  "done.gaveNone":
+    "Aucun espace n’est encore partagé avec vous. Demandez à {inviter}, qui vous a invité, de vous en ouvrir un.",
+  "done.apps.title": "Les apps de votre équipe",
+  "done.apps.lead":
+    "Votre équipe leur fait confiance. Connectez-vous-y avec votre compte.",
+  "done.apps.open": "Ouvrir {name}",
+  "done.openPod": "Ouvrir {name}",
+  "done.address": "Afficher l’adresse du pod",
   "owner.title": "Devenir propriétaire",
   "owner.line":
     "{inviter} vous invite à devenir propriétaire de ce pod. Vous deviendrez propriétaire de {where}, et {inviter} restera administrateur.",
