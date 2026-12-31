@@ -36,7 +36,10 @@ import * as database from "@synap/database";
 import { and, db, eq, inArray, proposals } from "@synap/database";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { createPendingProposal } from "../../../utils/permission-check.js";
-import { assertProposalVisibleTo } from "../../../utils/proposal-visibility.js";
+import {
+  assertProposalVisibleTo,
+  visibleProposalIds,
+} from "../../../utils/proposal-visibility.js";
 import { AccessContext, scopedDb } from "../../../access/index.js";
 import { proposalUserFloor } from "../scope-conditions.js";
 import { completeProposalApproval } from "../apply-approval.js";
@@ -137,9 +140,12 @@ async function fileRun(
 const accountOf = (row: { data: unknown }) =>
   (row.data as Record<string, unknown>).actsWithAccountOf;
 
-/** Who lists it, who opens its page, who reads it through the access layer. */
+/**
+ * Who lists it, who opens its page, who reads it through the access layer,
+ * who gets it from the page's batch twin.
+ */
 async function whoSees(id: string) {
-  const seen: Record<string, [boolean, boolean, boolean]> = {};
+  const seen: Record<string, [boolean, boolean, boolean, boolean]> = {};
   for (const [person, userId] of Object.entries(PEOPLE)) {
     const listed = await db
       .select({ id: proposals.id })
@@ -158,7 +164,8 @@ async function whoSees(id: string) {
       () => true,
       () => false
     );
-    seen[person] = [listed.length === 1, opens, scoped.length === 1];
+    const batch = (await visibleProposalIds([id], userId)).has(id);
+    seen[person] = [listed.length === 1, opens, scoped.length === 1, batch];
   }
   return seen;
 }
@@ -214,12 +221,12 @@ describe("a request that follows one person's account", () => {
       capabilityId: KEY_TOOL,
     });
     expect(await whoSees(theirs.id)).toEqual({
-      ADMIN: [false, false, false],
-      ANA: [true, true, true],
-      BEN: [false, false, false],
+      ADMIN: [false, false, false, false],
+      ANA: [true, true, true, true],
+      BEN: [false, false, false, false],
     });
     // The rule is about the account, not the kind of request.
-    expect((await whoSees(ordinary.id)).BEN).toEqual([true, true, true]);
+    expect((await whoSees(ordinary.id)).BEN).toEqual([true, true, true, true]);
   });
 
   it("a connection's import in no space is seen by its person only, not by a pod admin", async () => {
@@ -240,12 +247,12 @@ describe("a request that follows one person's account", () => {
         [id, randomUUID(), JSON.stringify(data), ANA]
       );
     expect(await whoSees(imported)).toEqual({
-      ADMIN: [false, false, false],
-      ANA: [true, true, true],
-      BEN: [false, false, false],
+      ADMIN: [false, false, false, false],
+      ANA: [true, true, true, true],
+      BEN: [false, false, false, false],
     });
     // An import with no connection behind it stays the pod admin's to see.
-    expect((await whoSees(plain)).ADMIN).toEqual([true, true, true]);
+    expect((await whoSees(plain)).ADMIN).toEqual([true, true, true, true]);
   });
 
   it("is never applied as another person", async () => {
