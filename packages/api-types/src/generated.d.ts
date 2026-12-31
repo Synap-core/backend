@@ -44,6 +44,7 @@ declare const STATUS_SIGNALS: readonly [
 	"late",
 	"approaching",
 	"hold_review_due",
+	"quiet",
 	"pr_green_unmerged",
 	"pr_red_idle",
 	"main_red_unowned"
@@ -19880,6 +19881,8 @@ export interface StoredEnumOption {
 	humanOnly?: boolean;
 	/** Days in this option before a thing is stuck (`utils/lifecycle-model.ts`). */
 	stuckAfterDays?: number;
+	/** Days with no exchange before a thing here is quiet (same file). */
+	quietAfterDays?: number;
 	/** The date property the option is bound to (`utils/lifecycle-model.ts`). */
 	dateBinding?: string;
 	/**
@@ -22848,7 +22851,7 @@ declare const OperationalEventTypes: {
 	};
 	readonly ENTITY_SIGNALED: {
 		readonly class: "fact";
-		readonly description: "Runs once when something passes its due date or is about to, stays too long in one status, or a pause is ready for review.";
+		readonly description: "Runs once when something is late or nearly due, stuck in one status, gone quiet (no contact), or its pause is due a review.";
 		readonly domain: "Entity";
 		readonly filterKeys: [
 			"signal",
@@ -60300,6 +60303,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				externalLinks?: {
 					createdAt: string;
 					externalId: string;
+					host?: string | undefined;
 					provider: string;
 					url?: string | undefined;
 				}[] | undefined;
@@ -69480,6 +69484,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						humanOnly: boolean;
 						key: string;
 						label: string;
+						quietAfterDays?: number | undefined;
 						requires?: ({
 							blockerKey: string;
 							clearedBy?: {
@@ -69554,6 +69559,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					humanOnly: boolean;
 					key: string;
 					label: string;
+					quietAfterDays?: number | undefined;
 					requires?: ({
 						blockerKey: string;
 						clearedBy?: {

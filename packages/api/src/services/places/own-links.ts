@@ -6,26 +6,31 @@
  * `resolve-open-target.ts`. A link with no connection row (a sentinel, a
  * deleted connection) has no provable owner: no address, fail closed.
  *
+ * WHICH addresses are a door is `external-target.ts` (`linkDoorFor`).
+ *
  * The caller has already authorized the read of the record itself.
  */
 import { and, drizzleSql, eq, getDb, inArray, secrets } from "@synap/database";
-import { isHttpUrl } from "@synap-core/types/navigation";
+
+import { linkDoorFor, type LinkDoor } from "./external-target.js";
 
 export interface StoredLink {
   id: string;
+  provider: string;
   url: string | null;
   status: string;
   nangoConnectionId: string;
 }
 
-/** Link id → its web address (http/https only), for the links `userId` may be shown. */
+/** Link id → its door, for the links `userId` may be shown. */
 export async function ownLinkAddresses(
   links: readonly StoredLink[],
   userId: string
-): Promise<Map<string, string>> {
-  const candidates = links.filter(
-    (l) => l.status === "active" && isHttpUrl(l.url)
-  );
+): Promise<Map<string, LinkDoor>> {
+  const candidates = links.flatMap((l) => {
+    const door = l.status === "active" ? linkDoorFor(l.provider, l.url) : null;
+    return door ? [{ ...l, door }] : [];
+  });
   if (candidates.length === 0) return new Map();
   // `secrets.id` is uuid, the link's connection id is text (it also holds
   // sentinels): compare as text, so a sentinel matches nothing.
@@ -46,7 +51,13 @@ export async function ownLinkAddresses(
   const mine = new Set(owned.map((s) => s.id));
   return new Map(
     candidates.flatMap((l) =>
-      mine.has(l.nangoConnectionId) && l.url ? [[l.id, l.url] as const] : []
+      mine.has(l.nangoConnectionId) ? [[l.id, l.door] as const] : []
     )
   );
+}
+
+/** A door as `entities.get` sends it: `host` only when the door must name it. */
+export function doorFields(door: LinkDoor | undefined) {
+  if (!door) return {};
+  return door.pinned ? { url: door.url } : { url: door.url, host: door.host };
 }

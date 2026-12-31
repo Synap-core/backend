@@ -12850,6 +12850,10 @@
                 "label": {
                   "description": "The words people read.",
                   "type": "string"
+                },
+                "quietAfterDays": {
+                  "description": "Days with no contact before a thing here is quiet (as in synap_declare_lifecycle).",
+                  "type": "number"
                 }
               },
               "required": ["key"]
@@ -12961,6 +12965,10 @@
                 },
                 "stuckAfterDays": {
                   "description": "Days in this option before a thing is stuck (open, active or paused options only).",
+                  "type": "number"
+                },
+                "quietAfterDays": {
+                  "description": "Days with no meeting, dated conversation or sent message before a thing here is quiet; edits do not count.",
                   "type": "number"
                 }
               },
