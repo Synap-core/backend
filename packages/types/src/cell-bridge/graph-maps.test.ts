@@ -1518,6 +1518,7 @@ describe("relations.members in the op table", () => {
     expect(
       pickBridgeParams("relations.members", {
         id: "11111111-1111-4111-8111-111111111111",
+        type: "has_track",
         limit: 100,
         offset: 300,
         workspaceId: "w",
@@ -1526,6 +1527,7 @@ describe("relations.members in the op table", () => {
       })
     ).toEqual({
       id: "11111111-1111-4111-8111-111111111111",
+      type: "has_track",
       limit: 100,
       offset: 300,
     });

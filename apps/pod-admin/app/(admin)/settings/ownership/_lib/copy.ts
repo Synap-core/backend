@@ -35,7 +35,8 @@ export const en = {
   "owner.pending": "Invited to own this pod · {expiry}",
   "owner.pending.copy": "Copy a new link",
   "owner.pending.copied": "New link copied. The previous link no longer works.",
-  "owner.pending.copyFailed": "Couldn’t copy the new link. Try again.",
+  "owner.pending.show":
+    "Here is the new link. The previous link no longer works.",
   "owner.pending.revoke": "Cancel the change",
   "owner.pending.revoked": "The change of owner is cancelled.",
 } as const;
@@ -72,8 +73,8 @@ export const fr: Catalog<typeof en> = {
   "owner.pending.copy": "Copier un nouveau lien",
   "owner.pending.copied":
     "Nouveau lien copié. L’ancien lien ne fonctionne plus.",
-  "owner.pending.copyFailed":
-    "Impossible de copier le nouveau lien. Réessayez.",
+  "owner.pending.show":
+    "Voici le nouveau lien. L’ancien lien ne fonctionne plus.",
   "owner.pending.revoke": "Annuler le changement",
   "owner.pending.revoked": "Le changement de propriétaire est annulé.",
 };

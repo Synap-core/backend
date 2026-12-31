@@ -48,6 +48,7 @@ import {
   db,
   eq,
   and,
+  inArray,
   drizzleSql,
   persistAssistantReply,
   agentOverridesForTurn,
@@ -82,6 +83,7 @@ import {
   outsideAgentTurnContent,
 } from "../../services/chat-turns/outside-agent-turn.js";
 import { appGrantClaimOf } from "../../services/app-grant-claim.js";
+import { entityReadVisibleWhere } from "../../access/entity-read-floor.js";
 import { rosterReadFor } from "../../access/session-visibility.js";
 import {
   planAnchoredCommentTurn,
@@ -750,45 +752,44 @@ export const sendMessageProcedure = protectedProcedure
       });
     }
 
-    // Link attachment entities to channel context
+    // Link attachment entities to channel context: the files the sender may
+    // read. Any other id is left out, like one that names nothing.
     if (input.attachmentEntityIds?.length) {
-      const attachmentMeta: Array<{
-        entityId: string;
-        fileName: unknown;
-        mimeType: unknown;
-      }> = [];
-
-      for (const attachEntityId of input.attachmentEntityIds) {
-        // Verify entity exists and is a `file` belonging to this user.
-        const entity = await db.query.entities.findFirst({
-          where: and(
-            eq(entitiesTable.id, attachEntityId),
-            eq(entitiesTable.type, "file")
-          ),
-          columns: { id: true, title: true, properties: true },
-        });
-        if (!entity) continue;
-
-        const props = entity.properties as Record<string, unknown>;
-        attachmentMeta.push({
-          entityId: attachEntityId,
+      const ids = [...new Set(input.attachmentEntityIds)];
+      const files = await db.query.entities.findMany({
+        where: and(
+          inArray(entitiesTable.id, ids),
+          eq(entitiesTable.type, "file"),
+          entityReadVisibleWhere(userId)
+        ),
+        columns: { id: true, title: true, properties: true },
+      });
+      const fileById = new Map(files.map((f) => [f.id, f]));
+      const attached = ids.flatMap((id) => fileById.get(id) ?? []);
+      const attachmentMeta = attached.map((file) => {
+        const props = file.properties as Record<string, unknown>;
+        return {
+          entityId: file.id,
           // Canonical `file` entities carry the filename as the entity title;
           // fall back to the legacy properties.fileName for older rows.
-          fileName: props.fileName ?? entity.title,
+          fileName: props.fileName ?? file.title,
           mimeType: props.mimeType,
-        });
+        };
+      });
 
-        // Link to channel context
+      if (attached.length > 0) {
         await db
           .insert(channelContextItems)
-          .values({
-            channelId,
-            objectType: "entity",
-            objectId: attachEntityId,
-            relationshipType: "used_as_context",
-            userId: userId,
-            workspaceId: channel.workspaceId,
-          })
+          .values(
+            attached.map((file) => ({
+              channelId,
+              objectType: "entity" as const,
+              objectId: file.id,
+              relationshipType: "used_as_context" as const,
+              userId,
+              workspaceId: channel.workspaceId,
+            }))
+          )
           .onConflictDoNothing();
       }
 

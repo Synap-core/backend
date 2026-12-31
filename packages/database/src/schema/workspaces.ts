@@ -308,6 +308,10 @@ export const invites = pgTable("invites", {
   token: text("token").notNull().unique(),
   // SHA-256 (hex) of the token: the ONE lookup key (`findInviteByToken`).
   tokenDigest: text("token_digest").unique(),
+  // Digests of this invite's earlier links that still open it (0612): a new
+  // link of a pod or space invite does not end the ones already sent. At most
+  // `MAX_EARLIER_LINKS`, digests only, never a token. NULL = none.
+  earlierTokenDigests: text("earlier_token_digests").array(),
 
   // Metadata
   invitedBy: text("invited_by").notNull(), // userId

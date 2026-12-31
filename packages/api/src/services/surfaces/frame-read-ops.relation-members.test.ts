@@ -76,6 +76,25 @@ describe("relations.members through the frame read table", () => {
     expect(answer).toEqual({ members: ["D", "E", "F"], total: 7 });
   });
 
+  it("passes the link type the page means on, and sends none when none is given", async () => {
+    await runFrameReadOp(
+      viewer,
+      "relations.members",
+      { id: PLAYLIST, type: "has_track", limit: 3 },
+      SPACE
+    );
+    await runFrameReadOp(
+      viewer,
+      "relations.members",
+      { id: PLAYLIST, limit: 3 },
+      SPACE
+    );
+    expect(h.calls.map((c) => c.input)).toEqual([
+      { entityId: PLAYLIST, type: "has_track", limit: 3, offset: 0 },
+      { entityId: PLAYLIST, limit: 3, offset: 0 },
+    ]);
+  });
+
   it("keeps the order across pages: each page starts where the last stopped, and the total is the same", async () => {
     const read = (offset: number) =>
       runFrameReadOp(

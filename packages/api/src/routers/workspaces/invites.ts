@@ -96,6 +96,7 @@ import {
   inviteTokenColumns,
   inviteTokenDigest,
   newInviteToken,
+  newLinkColumns,
 } from "./invite-token.js";
 import { disconnectAllUserConnections } from "../../services/capabilities/capability-nango-sync.js";
 import { endIdentitySessions } from "../../services/kratos-sessions.js";
@@ -122,7 +123,11 @@ import {
  * What a list of pending invites carries: never the link (decision B2: a
  * link is shown once, at creation; its token is kept only as a digest).
  */
-const INVITE_LIST_COLUMNS = { token: false, tokenDigest: false } as const;
+const INVITE_LIST_COLUMNS = {
+  token: false,
+  tokenDigest: false,
+  earlierTokenDigests: false,
+} as const;
 
 /**
  * Ask the CP to email an invite and record it there; KEEP the email's answer:
@@ -911,7 +916,7 @@ export const inviteProcedures = {
         notInArray(invites.type, [...READ_ONLY_INVITE_TYPES])
       ),
       // The recipient's own links (the apps accept by token); never a digest.
-      columns: { tokenDigest: false },
+      columns: { tokenDigest: false, earlierTokenDigests: false },
       with: { workspace: { columns: { name: true } } },
       orderBy: [desc(invites.createdAt)],
     });
@@ -1038,9 +1043,14 @@ export const inviteProcedures = {
 
   /**
    * "Copy a new link" (decision B2): the pod keeps only a digest of a link's
-   * token, so an old link cannot be shown again. This revokes the old link
-   * and mints a new one for the same invite (same person, role and space),
-   * valid for a fresh 7 days, and answers its token ONCE.
+   * token, so an old link cannot be shown again. This mints a new one for the
+   * same invite (same person, role and space), gives the invite a fresh 7
+   * days, and answers the new token ONCE.
+   *
+   * The links already sent for a pod or space invite keep working until it is
+   * accepted, withdrawn or expired (`newLinkColumns`). An invite to OWN the
+   * pod, and a record or page shared by email, keep one link: the new one ends
+   * the old one.
    */
   regenerateInvite: credentialProcedure
     .input(z.object({ id: z.string().uuid() }))
@@ -1053,27 +1063,52 @@ export const inviteProcedures = {
       await assertCanManageInvite(invite, ctx.userId);
       const token = newInviteToken();
       const expiresAt = new Date(Date.now() + INVITE_TTL_MS);
-      // A new link gives the role again: never more than the actor holds.
-      const [renewed] = await db.transaction(async (tx) => {
+      const keepsEarlierLinks =
+        !isReadOnlyInviteType(invite.type) && !isOwnershipInvite(invite);
+      // The row is read again under its lock: two new links asked for at once
+      // must both end up kept.
+      const renewed = await db.transaction(async (tx) => {
+        // A new link gives the role again: never more than the actor holds.
         await assertMayRenewInvite(ctx.userId, invite, tx);
-        return tx
-          .update(invites)
-          .set({ ...inviteTokenColumns(token), expiresAt })
+        const [current] = await tx
+          .select()
+          .from(invites)
           .where(eq(invites.id, invite.id))
-          .returning({ id: invites.id, expiresAt: invites.expiresAt });
+          .for("update");
+        if (!current) return undefined;
+        const [row] = await tx
+          .update(invites)
+          .set({
+            ...(keepsEarlierLinks
+              ? newLinkColumns(current, token)
+              : { ...inviteTokenColumns(token), earlierTokenDigests: null }),
+            expiresAt,
+          })
+          .where(eq(invites.id, invite.id))
+          .returning({
+            id: invites.id,
+            token: invites.token,
+            expiresAt: invites.expiresAt,
+          });
+        return row;
       });
       if (!renewed)
         throw new TRPCError({ code: "NOT_FOUND", message: "Invite not found" });
 
-      // The Control Plane keys its copy by token: the old one is revoked
-      // there, the new one synced (no email: the inviter copies the link).
+      // The Control Plane holds ONE record per invite, keyed by the token the
+      // row holds. While the earlier links live that token does not change, so
+      // the record only gets its new date, and an accept or a withdrawal still
+      // settles it. Otherwise the old one is revoked there and the new one
+      // synced (no email either way: the inviter copies the link).
       // A person invite (project, page) is pod-local: the CP holds no record.
       if (!isReadOnlyInviteType(invite.type)) {
-        void notifyCpInviteLifecycle({
-          inviteToken: invite.token,
-          event: "revoked",
-          actorUserId: ctx.userId,
-        });
+        if (!keepsEarlierLinks) {
+          void notifyCpInviteLifecycle({
+            inviteToken: invite.token,
+            event: "revoked",
+            actorUserId: ctx.userId,
+          });
+        }
         let workspaceName: string | null = null;
         if (invite.type === "workspace" && invite.workspaceId) {
           const ws = await db.query.workspaces.findFirst({
@@ -1084,7 +1119,7 @@ export const inviteProcedures = {
         }
         void notifyCpInviteSync({
           type: invite.type,
-          inviteToken: token,
+          inviteToken: renewed.token,
           email: invite.email,
           role: invite.role,
           workspaceId: invite.workspaceId,
@@ -1861,8 +1896,10 @@ export const inviteProcedures = {
         invite !== undefined &&
         (invite.type === "pod" || invite.type === "workspace") &&
         invite.expiresAt >= new Date();
+      // Asked with the token the CP knows this invite by, whichever of the
+      // invite's links the person opened.
       return {
-        hasAccount: live ? await askCpInviteAccountStatus(input.token) : null,
+        hasAccount: live ? await askCpInviteAccountStatus(invite.token) : null,
       };
     }),
 

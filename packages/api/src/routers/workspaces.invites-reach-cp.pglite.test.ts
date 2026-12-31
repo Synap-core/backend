@@ -260,6 +260,47 @@ describe("revokeInvite on a pod with no POD_SUBDOMAIN", () => {
   });
 });
 
+describe('"Copy a new link" keeps ONE record at the CP', () => {
+  it("the record gets the new date, is never revoked, and a withdrawal still ends it", async () => {
+    const created = await invite("nora@example.com");
+    await vi.waitFor(() =>
+      expect(callsTo("/internal/invites/sync")).toHaveLength(1)
+    );
+    cp.calls = [];
+    const renewed = await caller().regenerateInvite({ id: created.id });
+    await vi.waitFor(() =>
+      expect(callsTo("/internal/invites/sync")).toHaveLength(1)
+    );
+    expect(callsTo("/internal/invites/sync")[0]!.body).toMatchObject({
+      inviteToken: created.token,
+      email: "nora@example.com",
+      expiresAt: renewed.expiresAt.toISOString(),
+    });
+    expect(callsTo("/internal/invites/lifecycle")).toHaveLength(0);
+
+    // The new link asks about the invite by the token the CP knows.
+    cp.answers["/internal/invites/account-status"] = {
+      status: 200,
+      body: { hasAccount: true },
+    };
+    expect(
+      await caller().inviteAccountStatus({ token: renewed.token })
+    ).toEqual({ hasAccount: true });
+    expect(callsTo("/internal/invites/account-status")[0]!.body).toMatchObject({
+      inviteToken: created.token,
+    });
+
+    await caller().revokeInvite({ id: created.id });
+    await vi.waitFor(() =>
+      expect(callsTo("/internal/invites/lifecycle")).toHaveLength(1)
+    );
+    expect(callsTo("/internal/invites/lifecycle")[0]!.body).toMatchObject({
+      inviteToken: created.token,
+      event: "revoked",
+    });
+  });
+});
+
 describe("inviteAccountStatus (the invite page's server-side question)", () => {
   const anonymous = () =>
     workspacesRouter.createCaller({ db: h.db, authenticated: false } as never);

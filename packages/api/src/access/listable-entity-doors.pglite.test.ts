@@ -805,6 +805,8 @@ const WITHHELD_FILES: Record<string, string> = {
   "routers/connectors-trpc.ts":
     "`entitySources`: one record's sources, by id, not found otherwise; no record is listed",
   "routers/channels/messaging.ts": "messages collection, not entities",
+  "routers/channels/send-message.ts":
+    "the files a message names, by id, under the sender's floor: not a listing",
   "routers/entities.ts": "`get` — by id",
   "routers/entities/admin.ts":
     "operator data tool (adminList, WITHHELD above): every row is listed, probe and demo included, so it can be inspected and deleted; the read floor here only decides whose content the admin sees and searches",
@@ -833,6 +835,9 @@ const WITHHELD_FILES: Record<string, string> = {
   "routers/subscriptions.ts": "names subjects of reactions",
   "notifications/run-subject-refused-notice.ts":
     "the title of one run's subject, by id, for the one person told, when they read it",
+  "services/capabilities/builtin-verbs.ts": "searchCollection for dedup",
+  "services/event-sync/private-landing.ts":
+    "a sync's matching: one candidate record asked by id under the person's floor, not a listing",
   "services/event-sync/declared-record-kinds.ts":
     "the record that holds a universal code (dedup)",
   "services/team-roster-context.ts":

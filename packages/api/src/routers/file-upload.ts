@@ -794,6 +794,11 @@ async function finishUpload(p: {
   const createdEntityId = p.entityId;
   if (channelId) {
     try {
+      // Linked to a conversation its person reads; the file is kept either way.
+      const readsIt = await canRead(userPrincipal(userId), {
+        room: `channel:${channelId}`,
+      });
+      if (!readsIt) throw new Error("Channel not found");
       await db
         .insert(channelContextItems)
         .values({

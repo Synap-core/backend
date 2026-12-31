@@ -90,6 +90,7 @@ export interface WorkspaceInvite {
   teamRoleId: string | null;
   token: string;
   tokenDigest: string | null;
+  earlierTokenDigests: string[] | null;
   invitedBy: string;
   expiresAt: Date;
   createdAt: Date;
@@ -107,6 +108,7 @@ export interface NewWorkspaceInvite {
   teamRoleId?: string | null;
   token: string;
   tokenDigest?: string | null;
+  earlierTokenDigests?: string[] | null;
   invitedBy: string;
   expiresAt: Date;
   createdAt?: Date;
