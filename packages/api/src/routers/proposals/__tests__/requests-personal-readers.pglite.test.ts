@@ -69,6 +69,15 @@ import { applyCleanupPack } from "../executors/pod-hygiene.js";
 import { completeProposalApproval } from "../apply-approval.js";
 import { registerProposalExecutor } from "../execution-registry.js";
 import { listSessionOutputs } from "../../../services/focus-sessions/session-outputs.js";
+import { findCreatingProposals } from "../../../services/proposals/object-subject.js";
+import { pendingReviewSet } from "../../../services/proposals/pending-review-set.js";
+import { notifyUnseenApprovalFailure } from "../../../services/proposals/unseen-approval-failure.js";
+import { loadOpenRequiredWork } from "../../../services/focus-sessions/close-not-done.js";
+import {
+  cancelRecordMetadataSql,
+  stopSessionWork,
+} from "../../../services/focus-sessions/cancel-session.js";
+import { completeFocusSession } from "../../../services/focus-sessions/complete-session.js";
 import { loadDecisions } from "../../../services/session-document/closing-report.js";
 import { channelsRouter } from "../../channels.js";
 
@@ -706,5 +715,143 @@ describe("what an approved personal request made, on a session shared later", ()
     expect(colleague).not.toBe("null");
     expect(colleague).not.toContain(made);
     expect(colleague).not.toContain(BODY);
+  });
+});
+
+/**
+ * Ben asked for it on Ana's account: Ben (the filer) is told its id and where
+ * it stands; Cal, seated beside them, is told nothing.
+ */
+describe("what whoever asked is still told", () => {
+  const CAL = randomUUID();
+  const asked = async (status: string, session: string) => {
+    const [id, agent, target] = [randomUUID(), randomUUID(), randomUUID()];
+    await q(
+      `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, data, status, subject_user_id, created_by, agent_user_id, session_id)
+       values ($1,$2,'entity',$3,'create',$4::jsonb,$5,$6,$7,$7,$8)`,
+      [
+        id,
+        SPACE,
+        target,
+        JSON.stringify({
+          actsWithAccountOf: ANA,
+          summary: BODY,
+          expectedKey: "out",
+        }),
+        status,
+        BEN,
+        agent,
+        session,
+      ]
+    );
+    return { id, agent, target };
+  };
+  const session = async (owner: string) => {
+    const id = randomUUID();
+    await q(
+      `insert into focus_sessions (id, user_id, workspace_id, goal, status, expected_outputs) values ($1,$2,$3,'work','active','[{"key":"out","label":"Out","kind":"data"}]'::jsonb)`,
+      [id, owner, SPACE]
+    );
+    return id;
+  };
+  const row = async (id: string) =>
+    (await db.select().from(focusSessions).where(eq(focusSessions.id, id)))[0]!;
+
+  it("the review set counts it, with its id alone", async () => {
+    const at = await session(BEN);
+    const { id, agent } = await asked("pending", at);
+    const set = (userId: string) =>
+      pendingReviewSet({
+        agentUserId: agent,
+        userId,
+        sessionIds: [at],
+        leadIds: [],
+        limit: 10,
+      });
+    expect(await set(BEN)).toEqual({ ids: [id], pending: 1, facts: [] });
+    expect((await set(CAL)).pending).toBe(0);
+  });
+
+  it("its slot still waits at the close", async () => {
+    const at = await session(BEN);
+    await asked("pending", at);
+    const work = async (userId: string) =>
+      JSON.stringify(
+        await loadOpenRequiredWork({ ...(await row(at)), userId })
+      );
+    expect(await work(BEN)).toContain("proposal");
+    expect(await work(CAL)).not.toContain("proposal");
+  });
+
+  it("an accepted one is not unknown", async () => {
+    const at = await session(BEN);
+    const { id, target } = await asked("approved", at);
+    const found = async (viewer: string) =>
+      (
+        await findCreatingProposals(
+          db,
+          [{ id: target, sourceProposalId: id } as never],
+          viewer
+        )
+      ).get(target);
+    expect(await found(BEN)).toMatchObject({
+      id,
+      status: "approved",
+      visible: true,
+      reviewedBy: null,
+    });
+    expect(await found(CAL)).toBeUndefined();
+  });
+
+  it("a cancel names what it cannot stop, and keeps none of it", async () => {
+    const at = await session(BEN);
+    const { id } = await asked("approved", at);
+    const outcome = await stopSessionWork({
+      session: { id: at, userId: BEN, channelId: null },
+    });
+    expect(outcome.finished).toEqual([
+      { kind: "proposal", id, detail: "accepted", filerOnly: true },
+    ]);
+    const other = await stopSessionWork({
+      session: { id: at, userId: CAL, channelId: null },
+    });
+    expect(other.finished).toEqual([]);
+    await db
+      .update(focusSessions)
+      .set({
+        metadata: cancelRecordMetadataSql({
+          ...outcome,
+          at: "now",
+          by: BEN,
+          state: "done",
+        }),
+      })
+      .where(eq(focusSessions.id, at));
+    expect(JSON.stringify((await row(at)).metadata)).not.toContain(id);
+  });
+
+  it("a close says it still waits, and nothing of it", async () => {
+    const at = await session(BEN);
+    const { id } = await asked("pending", at);
+    const closed = await completeFocusSession({
+      sessionId: at,
+      userId: BEN,
+      terminalStatus: "closed",
+    });
+    expect(closed?.pendingProposals).toMatchObject([
+      { id, status: "waiting", summary: null, proposalType: null },
+    ]);
+    expect(JSON.stringify(closed?.pendingProposals)).not.toContain(BODY);
+  });
+
+  it("a failed approval is told to the account's person, not the filer", async () => {
+    const at = await session(BEN);
+    const { id } = await asked("approval_failed", at);
+    await notifyUnseenApprovalFailure(id, { sentence: "It did not apply." });
+    const told = (await q(
+      `select user_id from notifications where source_id = $1`,
+      [id]
+    )) as { rows: Array<{ user_id: string }> };
+    expect(told.rows.map((r) => r.user_id)).toEqual([ANA]);
   });
 });
