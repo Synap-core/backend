@@ -413,6 +413,46 @@ describe("the claim (option B)", () => {
     });
   });
 
+  it("a subagent's end ends its own rows only: its lead and the other subagents of the process go on", async () => {
+    const mine = await session();
+    const lead = await session();
+    const p = proc("laptop");
+    const helper = (n: number) => `claude-code-subagent:${CONV}/agent-${n}/x`;
+    const add = (s: string, name: string) =>
+      q(
+        `insert into session_runners (session_id, client_key, user_id, agent_user_id, api_key_id, harness, conversation_id, process_key, state, first_seen_at, last_seen_at)
+         values ($1, $2, $3, $4, $5, split_part($6::text, ':', 1), split_part($6::text, ':', 2), $7, 'busy', now(), now())`,
+        [s, `key:${KEY}|conv:${name}`, OWNER, AGENT, KEY, name, p]
+      );
+    await add(lead, `claude-code:${CONV}`);
+    await add(lead, helper(1));
+    await add(mine, helper(1));
+    await add(mine, helper(2));
+    const says = (name: string) =>
+      runWithCallingKey(KEY, () =>
+        runWithClientKey(
+          `key:${KEY}|conv:${name}`,
+          () => reportRunnerState({ personId: OWNER, agentUserId: AGENT }),
+          null,
+          p,
+          "ended"
+        )
+      );
+    const live = async () =>
+      (
+        await q<{ client_key: string }>(
+          `select client_key from session_runners where process_key = $1 and state = 'busy' order by client_key`,
+          [p]
+        )
+      ).map((r) => r.client_key.split("|conv:")[1]);
+
+    expect(await says(helper(1))).toBe(2);
+    expect(await live()).toEqual([`claude-code:${CONV}`, helper(2)].sort());
+    // The lead's own end is the process's: nothing of it is left running.
+    expect(await says(`claude-code:${CONV}`)).toBe(2);
+    expect(await live()).toEqual([]);
+  });
+
   it("a process with an ended row is never the one holding the session, whatever row of it is still in the window", async () => {
     // Rows an earlier pod left: the run's conversation row said `ended`, its
     // claim's row (no conversation, state unsaid) is still in the window.
