@@ -733,6 +733,44 @@ describe("the status watcher", () => {
   });
 });
 
+describe("the status watcher, for a person whose team role reads less", () => {
+  it("raises the signal and tells only a holder whose role reads the thing", async () => {
+    const LIMITED = "user-limited";
+    const MATE = "user-mate";
+    const role = randomUUID();
+    await q(
+      `insert into users (id, name, email, user_type, timezone) values
+         ($1, 'Limited', 'l@x.io', 'human', 'UTC'), ($2, 'Mate', 'm@x.io', 'human', 'UTC')`,
+      [LIMITED, MATE]
+    );
+    await q(
+      `insert into grant_roles (id, scope, name, permissions, for_people, base, acts, came_from)
+       values ($1,'pod','Field worker','{entity.engagement.read}'::text[],true,'editor','{}'::jsonb,'person')`,
+      [role]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role, team_role_id) values ($1,$2,$3,'editor',$4),($5,$2,$6,'editor',null)`,
+      [randomUUID(), W, LIMITED, role, randomUUID(), MATE]
+    );
+    const [theirs, mates] = [randomUUID(), randomUUID()];
+    for (const [id, owner, title] of [
+      [theirs, LIMITED, "Stark"],
+      [mates, MATE, "Wayne"],
+    ] as const) {
+      await thing({ id, owner, title, profile: DEAL, status: "negotiating" });
+      await moved(id, 5);
+    }
+    await runStatusWatcher(at(13));
+    expect(await signalEvents(theirs)).toHaveLength(1);
+    expect(await signalEvents(mates)).toHaveLength(1);
+    const told = await q<{ user_id: string }>(
+      `select user_id from notifications where source_id = any($1)`,
+      [[theirs, mates]]
+    );
+    expect(told.rows.map((n) => n.user_id)).toEqual([MATE]);
+  });
+});
+
 describe("the status watcher, when a tick fails half-way", () => {
   it("claims nothing it did not raise, so the next tick raises it; a thing that entered its step after its date counts from then", async () => {
     // Late by its date, but it entered "sent" three hours after NOW: it is

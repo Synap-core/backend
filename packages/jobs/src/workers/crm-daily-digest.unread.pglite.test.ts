@@ -24,8 +24,19 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 
 import { channels, messagingAccounts } from "@synap/database/schema";
+import * as schema from "@synap/database/schema";
+import {
+  drizzleSql,
+  getRequestPersonGrant,
+  registerGrantReadProvider,
+} from "@synap/database";
+import { getTableName } from "drizzle-orm";
+import type { PgTable } from "drizzle-orm/pg-core";
 import { pgliteTableDdl } from "@synap/database/testing/pglite-table-ddl";
-import { getUnreadThreadsForUser } from "./crm-daily-digest.js";
+import {
+  getOverdueFollowUpsForUser,
+  getUnreadThreadsForUser,
+} from "./crm-daily-digest.js";
 
 const q = (sql: string, params?: unknown[]) => h.client!.query(sql, params);
 
@@ -77,6 +88,48 @@ describe("the digest's unread conversations", () => {
         provider: "linkedin",
         preview: `a word from ${name}`,
       },
+    ]);
+  });
+});
+
+describe("the digest's overdue follow-ups", () => {
+  it("names no contact to a person whose team role does not read contacts", async () => {
+    const tables = (Object.values(schema) as unknown[]).filter(
+      (v): v is PgTable =>
+        !!v &&
+        typeof v === "object" &&
+        Symbol.for("drizzle:IsDrizzleTable") in v
+    );
+    for (const t of new Map(tables.map((t) => [getTableName(t), t])).values()) {
+      if (t === (channels as unknown) || t === (messagingAccounts as unknown))
+        continue;
+      await h.client!.exec(pgliteTableDdl(t));
+    }
+    const role = randomUUID();
+    const space = randomUUID();
+    await q(
+      `insert into grant_roles (id, scope, name, permissions, for_people, base, acts, came_from)
+       values ($1,'pod','Field worker','{entity.engagement.read}'::text[],true,'editor','{}'::jsonb,'person')`,
+      [role]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role, team_role_id) values ($1,$2,$3,'editor',$4),($5,$2,$6,'editor',null)`,
+      [randomUUID(), space, OWNER, role, randomUUID(), MATE]
+    );
+    for (const user of [OWNER, MATE])
+      await q(
+        `insert into entities (id, user_id, workspace_id, type, title, properties) values ($1,$2,$3,'person',$4,'{"nextFollowUpDate":"2026-12-01"}'::jsonb)`,
+        [randomUUID(), user, space, `Contact of ${user}`]
+      );
+    // The API registers its clause builder at load; here, one that reads what
+    // the person grant in force would refuse.
+    registerGrantReadProvider(() =>
+      getRequestPersonGrant() ? drizzleSql`false` : undefined
+    );
+    const now = new Date("2026-12-20T09:00:00Z");
+    expect(await getOverdueFollowUpsForUser(OWNER, "UTC", now)).toEqual([]);
+    expect(await getOverdueFollowUpsForUser(MATE, "UTC", now)).toEqual([
+      { title: `Contact of ${MATE}`, daysOverdue: 19 },
     ]);
   });
 });

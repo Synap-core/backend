@@ -171,7 +171,9 @@ export async function statusAudience(
   subject: StatusSubjectRef,
   after?: Promise<unknown>
 ): Promise<string[]> {
-  const mayRead = (userId: string) => canReadStatus(userId, subject);
+  // Their own team roles are part of the answer, so remembered with it.
+  const mayRead = (userId: string) =>
+    runForPerson(userId, null, () => canReadStatus(userId, subject));
   if (!MEMOISED.has(subject.type)) return readersOf(mayRead, after);
   const key = `${subject.type}:${subject.id}`;
   const now = Date.now();
@@ -261,8 +263,8 @@ async function readListeningUserIds(): Promise<string[] | null> {
 /**
  * Every listening account `mayRead` admits (every account of the pod when the
  * listening set cannot be read), asked OUTSIDE the request that made the
- * write (the writer's key grant never narrows another reader), each under
- * their OWN team roles: a push reaches them only if their read would.
+ * write (the writer's key grant never narrows another reader). `mayRead` asks
+ * each under their OWN team roles: a push reaches them only if their read would.
  * THROWS: a failed read is not "nobody".
  */
 function readersOf(
@@ -276,9 +278,7 @@ function readersOf(
     const ask = async (ids: string[]) => {
       for (let i = 0; i < ids.length; i += AUDIENCE_CONCURRENCY) {
         const part = ids.slice(i, i + AUDIENCE_CONCURRENCY);
-        const ok = await Promise.all(
-          part.map((id) => runForPerson(id, null, () => mayRead(id)))
-        );
+        const ok = await Promise.all(part.map(mayRead));
         part.forEach((id, j) => {
           if (ok[j]) readers.push(id);
         });
@@ -310,12 +310,14 @@ export function entityAudience(
   opts: { deleted?: boolean } = {}
 ): Promise<string[]> {
   if (!opts.deleted) return statusAudience({ type: "entity", id: entityId });
-  return readersOf(async (userId) => {
-    const rows = await db
-      .select({ id: entities.id })
-      .from(entities)
-      .where(and(eq(entities.id, entityId), entityReadVisibleWhere(userId)))
-      .limit(1);
-    return rows.length > 0;
-  });
+  return readersOf((userId) =>
+    runForPerson(userId, null, async () => {
+      const rows = await db
+        .select({ id: entities.id })
+        .from(entities)
+        .where(and(eq(entities.id, entityId), entityReadVisibleWhere(userId)))
+        .limit(1);
+      return rows.length > 0;
+    })
+  );
 }

@@ -195,10 +195,13 @@ export const PublicChartSchema = PublicChartSummarySchema.extend({
   data: z
     .unknown()
     .describe(
-      "The rows, in the shape the cellKey draws (e.g. [{x, y}] for chart-line). null only when `unavailable` says why there are none."
+      "The rows, in the shape the cellKey draws (e.g. [{x, y}] for chart-line). Empty when `unavailable` says why there are none."
     ),
   unavailable: z
-    .object({ code: z.enum(["publisher_left"]), message: z.string() })
+    .object({
+      code: z.enum(["publisher_left", "publisher_cannot_read"]),
+      message: z.string(),
+    })
     .optional()
     .describe(
       "Present when a live chart can no longer be read. Show `message` in place of the chart."

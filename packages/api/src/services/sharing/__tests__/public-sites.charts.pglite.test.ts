@@ -428,7 +428,7 @@ describe("live charts", () => {
     try {
       const r = await publishedBy(gone);
       expect(r.status).toBe(200);
-      expect(r.json.data).toBeNull();
+      expect(r.json.data).toEqual([]);
       expect(r.json.unavailable.code).toBe("publisher_left");
       expect(r.json.unavailable.message).toMatch(/has left/);
       expect(r.text).not.toMatch(UUID_RE);
@@ -437,6 +437,31 @@ describe("live charts", () => {
       const back = await publishedBy(A);
       expect(back.json.unavailable).toBeUndefined();
       expect(back.json.data.length).toBeGreaterThan(0);
+    }
+  });
+
+  it("a publisher whose role no longer reads the kind: a list for a site that ignores the flag, and the flag", async () => {
+    const limited = randomUUID();
+    const role = randomUUID();
+    await world.user(limited);
+    await world.q(
+      `insert into grant_roles (id, scope, name, permissions, for_people, base, acts)
+       values ($1,'pod','Reader','{entity.talk.read}'::text[],true,'editor','{}'::jsonb)`,
+      [role]
+    );
+    await world.q(
+      `insert into workspace_members (id, workspace_id, user_id, role, team_role_id) values ($1,$2,$3,'editor',$4)`,
+      [randomUUID(), W, limited, role]
+    );
+    const reads = h.reads;
+    try {
+      const r = await publishedBy(limited);
+      expect(r.status).toBe(200);
+      expect(r.json.data).toEqual([]);
+      expect(r.json.unavailable.code).toBe("publisher_cannot_read");
+      expect(h.reads).toBe(reads);
+    } finally {
+      expect((await publishedBy(A)).json.unavailable).toBeUndefined();
     }
   });
 

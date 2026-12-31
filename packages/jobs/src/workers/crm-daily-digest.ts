@@ -26,7 +26,9 @@ import {
   inArray,
   computeMessageHash,
   ChannelRepository,
+  grantReadClauseFor,
   listableEntityWhere,
+  withPersonGrantOf,
 } from "@synap/database";
 import {
   channels,
@@ -239,7 +241,7 @@ export function overdueFollowUpsOf(
     .map(({ title, daysOverdue }) => ({ title, daysOverdue }));
 }
 
-async function getOverdueFollowUpsForUser(
+export async function getOverdueFollowUpsForUser(
   userId: string,
   timeZone: string,
   now: Date,
@@ -254,20 +256,24 @@ async function getOverdueFollowUpsForUser(
     1
   );
   const followUp = drizzleSql`(${entities.properties}->>'nextFollowUpDate')`;
-  const candidates = await db.query.entities.findMany({
-    where: and(
-      eq(entities.userId, userId),
-      eq(entities.type, "person"),
-      drizzleSql`left(${followUp}, 10) ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'`,
-      drizzleSql`left(${followUp}, 10) <= ${horizon}`,
-      // THE listing rule: a demo contact never reaches the morning digest.
-      listableEntityWhere()
-    ),
-    columns: { title: true, properties: true },
-    // Room for the borderline rows the exact rule drops.
-    limit: limit * 4,
-    orderBy: drizzleSql`left(${followUp}, 10) ASC`,
-  });
+  const candidates = await withPersonGrantOf(db, userId, () =>
+    db.query.entities.findMany({
+      where: and(
+        eq(entities.userId, userId),
+        eq(entities.type, "person"),
+        // Their own contacts, as their team role (0597) reads them.
+        grantReadClauseFor(entities.id, userId),
+        drizzleSql`left(${followUp}, 10) ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'`,
+        drizzleSql`left(${followUp}, 10) <= ${horizon}`,
+        // THE listing rule: a demo contact never reaches the morning digest.
+        listableEntityWhere()
+      ),
+      columns: { title: true, properties: true },
+      // Room for the borderline rows the exact rule drops.
+      limit: limit * 4,
+      orderBy: drizzleSql`left(${followUp}, 10) ASC`,
+    })
+  );
   return overdueFollowUpsOf(candidates, timeZone, now, limit);
 }
 

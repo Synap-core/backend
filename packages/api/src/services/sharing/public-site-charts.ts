@@ -25,9 +25,10 @@
  * misses share one read). Live data holding a UUID fails closed.
  *
  * THE PUBLISHER'S ROLE bounds a live read as it bounds their own (team roles,
- * 0597), hidden fields included. A publisher who has LEFT the pod reads
- * nothing: the chart answers with no data and says why (`unavailable`), a
- * state of the chart, never a failure and never an empty result.
+ * 0597), hidden fields included. A publisher who has LEFT the pod, or whose
+ * role no longer reads the chart's kind, reads
+ * nothing: the chart answers with an empty list (what a site built before this
+ * draws as an empty chart) and says why (`unavailable`), never a failure.
  */
 
 import { createHash } from "node:crypto";
@@ -43,7 +44,11 @@ import {
 } from "@synap/database";
 import { cellInstances, resourceShares } from "@synap/database/schema";
 import { exists, gt, sql, type SQL } from "drizzle-orm";
-import { runForPerson } from "../../access/person-grant.js";
+import {
+  getRequestPersonGrant,
+  personReadsKind,
+  runForPerson,
+} from "../../access/person-grant.js";
 import { podAccessOf } from "../../access/pod-access.js";
 import { publicDoorsOpenFor } from "./public-doors-switch.js";
 import type { PublicShareClosed } from "./public-read.js";
@@ -88,7 +93,7 @@ export interface PublicChartList {
 
 /** Why a live chart has no data to show, in words for the page's visitor. */
 export interface PublicChartUnavailable {
-  code: "publisher_left";
+  code: "publisher_left" | "publisher_cannot_read";
   message: string;
 }
 
@@ -98,9 +103,15 @@ const PUBLISHER_LEFT: PublicChartUnavailable = {
     "This chart is no longer updated: the person who published it has left.",
 };
 
+const PUBLISHER_CANNOT_READ: PublicChartUnavailable = {
+  code: "publisher_cannot_read",
+  message:
+    "This chart is no longer updated: the person who published it can no longer see what it counts.",
+};
+
 export interface PublicChartView extends PublicChartSummary {
   props: Record<string, unknown>;
-  /** null only with `unavailable`. */
+  /** Empty with `unavailable`: a site that does not know it draws an empty chart. */
   data: unknown;
   unavailable?: PublicChartUnavailable;
   /** When the numbers were taken: the freeze (snapshot) or the read (live). */
@@ -296,19 +307,33 @@ export async function readSiteChart(
         const now = new Date(nowMs);
         if ((await podAccessOf(publisher)) !== "member") {
           return {
-            data: null,
+            data: [],
             capturedAt: now.toISOString(),
             unavailable: PUBLISHER_LEFT,
           };
         }
-        const fresh = await runForPerson(publisher, null, () =>
-          readLiveChartData(
-            { userId: publisher, workspaceId },
-            payload.cellKey,
-            payload.props,
-            now
+        const kind = payload.props.profileSlug;
+        const fresh = await runForPerson(publisher, null, async () =>
+          personReadsKind(
+            getRequestPersonGrant(),
+            typeof kind === "string" && kind ? kind : undefined,
+            workspaceId
           )
+            ? readLiveChartData(
+                { userId: publisher, workspaceId },
+                payload.cellKey,
+                payload.props,
+                now
+              )
+            : PUBLISHER_CANNOT_READ
         );
+        if (fresh === PUBLISHER_CANNOT_READ) {
+          return {
+            data: [],
+            capturedAt: now.toISOString(),
+            unavailable: PUBLISHER_CANNOT_READ,
+          };
+        }
         // Fail closed: an id reached the data since publish (e.g. a grouping
         // field now holds references). Never served, never cached.
         if (holdsUuid(fresh)) {

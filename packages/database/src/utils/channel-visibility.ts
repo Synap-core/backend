@@ -113,6 +113,11 @@ import {
   wholePodReaderWhere,
 } from "./user-visible-where.js";
 import { ownsSpaceWhere } from "./space-owner.js";
+import {
+  getRequestPersonGrant,
+  runOutsideRequestContext,
+} from "./request-write-context.js";
+import { seatedWithARole, withPersonGrantOf } from "./team-roles.js";
 
 /**
  * Shared-type channels, visible to all members of their workspace. An EXTERNAL
@@ -180,7 +185,8 @@ const OBJECT_ROOM_TABLES = {
 
 /**
  * Which of `ids` `userId` may read, by the registered floor of `type`: a
- * person's own rule for a reader below the API (an automation run). No floor
+ * person's own rule for a reader below the API (an automation run), under
+ * their own team roles (0597), whoever asks. No floor
  * registered in this process → none (fail closed).
  */
 export async function readableObjectIds(
@@ -196,10 +202,12 @@ export async function readableObjectIds(
   // Every table keys on a uuid `id`, the only column read here.
   const table = OBJECT_ROOM_TABLES[type] as typeof entities;
   const asked = alias(table, "asked");
-  const rows = await database
-    .select({ id: asked.id })
-    .from(asked)
-    .where(and(inArray(asked.id, [...ids]), floor(userId, asked.id)));
+  const rows = await withPersonGrantOf(database, userId, async () =>
+    database
+      .select({ id: asked.id })
+      .from(asked)
+      .where(and(inArray(asked.id, [...ids]), floor(userId, asked.id)))
+  );
   return new Set(rows.map((r) => r.id));
 }
 
@@ -375,7 +383,19 @@ export function channelVisibilityWhere(userId: string | AnyColumn): SQL {
   // shared; branch 4 alone would otherwise hand them every pod-wide Discord
   // server room and group channel, and this one predicate also gates message reads,
   // `sendMessage` and the realtime `channel:<id>` join.
-  return and(visible, not(podGuestWhere(userId)))!;
+  return and(visible, not(podGuestWhere(userId)), roleReadsTheRecord(userId))!;
+}
+
+/**
+ * A record's own room follows the record for somebody a team role (0597)
+ * narrows, even when they opened it or were seated in it: what is said there is
+ * about a record they do not read. Only for the person whose role is in force;
+ * an outside conversation stays with whoever has it.
+ */
+function roleReadsTheRecord(userId: string | AnyColumn): SQL | undefined {
+  if (typeof userId !== "string") return;
+  if (getRequestPersonGrant()?.personId !== userId) return;
+  return or(notObjectRoom(), followsItsObject(userId));
 }
 
 /** `db` from this package, or a test's PGlite drizzle handle (cast). */
@@ -419,13 +439,26 @@ export async function listChannelAudienceUserIds(
     )
     .limit(1);
   if (!room) return base;
-  const seen = new Set(base);
-  const everyone = await database.select({ id: users.id }).from(users);
-  for (const { id } of everyone) {
-    if (seen.has(id)) continue;
-    if (await canUserSeeChannel(database, channelId, id)) seen.add(id);
-  }
-  return [...seen];
+  // Each person's own answer: outside the request, so neither the roles nor the
+  // key of whoever posts count, and under their OWN team roles (0597). Who
+  // holds one is one read for them all; only those have theirs looked up, and
+  // are asked even when they opened the room or were seated in it.
+  return runOutsideRequestContext(async () => {
+    const everyone = (await database.select({ id: users.id }).from(users)).map(
+      (u) => u.id
+    );
+    const roled = await seatedWithARole(database, everyone);
+    const seen = new Set(base.filter((id) => !roled.has(id)));
+    for (const id of everyone) {
+      if (seen.has(id)) continue;
+      const asks = () => canUserSeeChannel(database, channelId, id);
+      const reads = roled.has(id)
+        ? await withPersonGrantOf(database, id, asks)
+        : await asks();
+      if (reads) seen.add(id);
+    }
+    return [...seen];
+  });
 }
 
 /**

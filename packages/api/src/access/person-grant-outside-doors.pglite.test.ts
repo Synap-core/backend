@@ -128,14 +128,18 @@ vi.mock("../routers/proposals/apply-approval.js", async (importOriginal) => {
 
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
-import { db, type EventRecord } from "@synap/database";
+import { db, runWithGrant, type EventRecord } from "@synap/database";
 import { fileUploadApp } from "../routers/file-upload.js";
 import { registerCalendarFeedRoutes } from "../routers/hub-protocol/rest/calendar-feed.js";
 import type {
   HubHono,
   HubVariables,
 } from "../routers/hub-protocol/rest/_shared.js";
+import { readableObjectIds } from "@synap/database/channel-visibility";
 import { hashToken } from "../utils/share-token.js";
+import { listChannelAudienceUserIds } from "../utils/channel-visibility.js";
+import { canJoinRoom, userPrincipal } from "./door.js";
+import { runWithPersonGrantOf } from "./person-grant.js";
 import { statusAudience } from "../services/status/status-floor.js";
 import { emitDomainEventToRealtime } from "../utils/domain-event-bridge.js";
 import { runSessionRecall } from "../services/focus-sessions/session-recall.js";
@@ -281,6 +285,12 @@ beforeEach(() => {
 });
 afterAll(() => vi.unstubAllGlobals());
 
+// The approval door is a large module: loaded here, not inside the first test
+// that approves, whose time limit it would eat on a busy machine.
+beforeAll(async () => {
+  await import("../routers/proposals/apply-approval.js");
+}, 120_000);
+
 const as = async (
   user: string,
   path: string,
@@ -417,6 +427,120 @@ describe("a link that reads as its person", () => {
     };
     expect(await feed(ED)).toContain(TITLE);
     expect(await feed(FW)).not.toContain(TITLE);
+  });
+});
+
+describe("a record's own conversation is read as the record is", () => {
+  const ROOM = randomUUID();
+  beforeAll(async () => {
+    await q(
+      `insert into channels (id, user_id, workspace_id, channel_type, scope, status, title, context_object_type, context_object_id)
+       values ($1,$2,null,'group','pod','active','About the contract','entity',$3)`,
+      [ROOM, OWNER, DEAL1]
+    );
+  });
+
+  it("its audience is each reader's own answer, the same whoever posts", async () => {
+    // FW posts (a limited role; ED reads), then ED and the owner (FW does not).
+    for (const poster of [FW, ED, OWNER]) {
+      const readers = await runWithPersonGrantOf(poster, () =>
+        listChannelAudienceUserIds(db, ROOM)
+      );
+      expect(readers.sort(), poster).toEqual([OWNER, ED].sort());
+    }
+  });
+
+  it("a recap names a record there only to readers of it, asked outside any request", async () => {
+    const reads = (user: string) =>
+      readableObjectIds(db, "entity", user, [DEAL1]);
+    expect(await reads(FW)).toEqual(new Set());
+    expect(await reads(ED)).toEqual(new Set([DEAL1]));
+  });
+
+  it("nor does the key of whoever posts", async () => {
+    const readers = await runWithGrant(
+      {
+        clientId: null,
+        scopes: [
+          { permissions: ["entity.engagement.read"], workspaceIds: [W] },
+        ],
+      },
+      () => listChannelAudienceUserIds(db, ROOM)
+    );
+    expect(readers.sort()).toEqual([OWNER, ED].sort());
+  });
+
+  it("a limited person seated in the room: in it for a record they read, out of it for one they do not", async () => {
+    const read = { room: randomUUID(), record: randomUUID() };
+    await q(
+      `insert into entities (id, user_id, workspace_id, profile_id, type, title, properties, system_data)
+       values ($1,$2,$3,$4,'engagement','Site visit','{}'::jsonb,'{}'::jsonb)`,
+      [read.record, OWNER, W, ENGAGEMENT]
+    );
+    // They opened this one, and are seated by hand in the deal's.
+    await q(
+      `insert into channels (id, user_id, workspace_id, channel_type, scope, status, title, context_object_type, context_object_id)
+       values ($1,$2,null,'group','pod','active','About the visit','entity',$3)`,
+      [read.room, FW, read.record]
+    );
+    const seat = randomUUID();
+    await q(
+      `insert into channel_members (id, channel_id, member_id, member_kind, role) values ($1,$2,$3,'human','member')`,
+      [seat, ROOM, FW]
+    );
+    try {
+      expect(await listChannelAudienceUserIds(db, ROOM)).not.toContain(FW);
+      expect(await canJoinRoom(userPrincipal(FW), `channel:${ROOM}`)).toBe(
+        false
+      );
+      expect(await listChannelAudienceUserIds(db, read.room)).toContain(FW);
+      expect(await canJoinRoom(userPrincipal(FW), `channel:${read.room}`)).toBe(
+        true
+      );
+    } finally {
+      await q(`delete from channel_members where id = $1`, [seat]);
+      await q(`delete from channels where id = $1`, [read.room]);
+      await q(`delete from entities where id = $1`, [read.record]);
+    }
+  });
+
+  it("looks up the role of those who hold one, not of every reader", async () => {
+    const queries = async () => {
+      const spy = vi.spyOn(
+        h.client as unknown as { query: () => unknown },
+        "query"
+      );
+      await listChannelAudienceUserIds(db, ROOM);
+      const n = spy.mock.calls.length;
+      spy.mockRestore();
+      return n;
+    };
+    await queries(); // each person is learned once per process
+    const before = await queries();
+    const crowd = Array.from({ length: 30 }, () => randomUUID());
+    for (const id of crowd) {
+      await q(
+        `insert into users (id, email, user_type) values ($1,$2,'human')`,
+        [id, `${id}@example.test`]
+      );
+      await q(
+        `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'editor')`,
+        [randomUUID(), W, id]
+      );
+    }
+    try {
+      // One question each (may they read it?), and nothing about their role.
+      expect((await queries()) - before).toBe(crowd.length);
+    } finally {
+      await q(`delete from workspace_members where user_id = any($1)`, [crowd]);
+      await q(`delete from users where id = any($1)`, [crowd]);
+    }
+  });
+
+  it("nor may they open its room; the colleague may", async () => {
+    const room = `channel:${ROOM}`;
+    expect(await canJoinRoom(userPrincipal(ED), room)).toBe(true);
+    expect(await canJoinRoom(userPrincipal(FW), room)).toBe(false);
   });
 });
 
