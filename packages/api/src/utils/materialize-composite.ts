@@ -1684,6 +1684,19 @@ export async function materializeCompositeGraph(
     op: CompositeUpdateOperation
   ): Promise<void> => {
     currentOpIndex = i;
+    // A personal connection's change to a record: asked again right here.
+    if (op.op === "update_entity" && options?.matchRule) {
+      const guard = options.matchRule.guardFor(op, op.ref);
+      if (guard && (await guard(op.entityId)) !== "own") {
+        await options.matchRule.held(op, op.ref, op.entityId);
+        heldRefs.add(op.ref);
+        leaveOut(
+          i,
+          "This record is read by others, so nothing was written on it."
+        );
+        return;
+      }
+    }
     if (!options?.updateCaller) {
       // Unreachable — the fail-closed preflight above already refused this
       // batch. Kept as a narrowing guard that THROWS (never skips).
@@ -3077,6 +3090,24 @@ export async function materializeCompositeGraph(
         const op = operations[i];
         if (op.op !== "create_document") continue;
         currentOpIndex = i;
+        // A document on a record a personal connection's rule leaves alone.
+        if (options?.matchRule) {
+          const onHeld = !!op.entityRef && heldRefs.has(op.entityRef);
+          const guard = op.entityId
+            ? options.matchRule.guardFor(op, op.ref)
+            : undefined;
+          if (
+            onHeld ||
+            (guard && op.entityId && (await guard(op.entityId)) !== "own")
+          ) {
+            heldRefs.add(op.ref);
+            leaveOut(
+              i,
+              "This record is read by others, so nothing was written on it."
+            );
+            continue;
+          }
+        }
         const entityId =
           op.entityId ??
           (op.entityRef

@@ -117,9 +117,10 @@ vi.mock("./intake/record-import-intake.js", async (importOriginal) => ({
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
-import { normalizeIdentitySignal } from "@synap/database";
+import { db, normalizeIdentitySignal } from "@synap/database";
 import { ImportOrchestrator } from "./import-orchestrator.js";
 import { syncConnectionToImport } from "./connector-import-bridge.js";
+import { connectionMatchRule } from "./event-sync/private-landing.js";
 
 const OWNER = randomUUID();
 const BASIC =
@@ -334,6 +335,18 @@ describe("a pull from a person's own connection", () => {
     );
     expect(titles).toContain("Fay");
     expect(titles).not.toContain("Ada");
+    // The summary says how many were left alone: a number, no names.
+    const summary = (analyzed as { summary?: string }).summary ?? "";
+    expect(summary).toContain("1 item left alone");
+    expect(summary).not.toContain("Ada");
+    // The link's fill-in update on that record is left out with it.
+    expect(
+      rows[0]!.data.operations.some(
+        (o) =>
+          o.op === "update_entity" &&
+          (o as { entityId?: string }).entityId === ADA
+      )
+    ).toBe(false);
   }, 120_000);
 
   it("carries the connection on its proposal and never keeps the connection syncing", async () => {
@@ -441,6 +454,82 @@ describe("a pull from a person's own connection", () => {
       proposalId: pulled.proposalId!,
     })) as { success?: boolean };
     expect(applied.success ?? true).toBe(true);
+  }, 120_000);
+
+  it("a connection the registry has no row for is judged as personal: a record others read is held", async () => {
+    await seedAda(SHARED);
+    const rule = await connectionMatchRule(
+      { connectionId: "u:pod:unregistered", kinds: ["Contact"] },
+      OWNER
+    );
+    expect(rule).not.toBeNull();
+    expect(await rule!.classify(db, ADA, undefined)).toBe("held");
+    expect(await rule!.classify(db, ADA, "Contact")).toBe("held");
+  });
+
+  it("a pull through the bridge that matches a record others read writes nothing on it and files only the other item", async () => {
+    await seedAda(null);
+    await q(`update secrets set account_hint = $2 where id = $1`, [
+      CONN,
+      "u:pod:acme",
+    ]);
+    await q(`delete from entities where type = 'note'`);
+    const note = await q<{ id: string }>(
+      `insert into profiles (id, slug, display_name, profile_kind, scope, entity_scope, workspace_id, is_active, ui_hints, applicable_kinds)
+       values (gen_random_uuid(),'note','note','kind','system','pod',null,true,'{}'::jsonb,null)
+       on conflict do nothing returning id`
+    );
+    const noteProfile =
+      note.rows[0]?.id ??
+      (await q<{ id: string }>(`select id from profiles where slug = 'note'`))
+        .rows[0]!.id;
+    const [{ id: NOTE }] = (
+      await q<{ id: string }>(
+        `insert into entities (id, user_id, workspace_id, profile_id, type, title, properties, version, created_at, updated_at)
+         values (gen_random_uuid(),$1,$2,$3,'note','Zed Quill','{}'::jsonb,1,now(),now()) returning id`,
+        [OWNER, SHARED, noteProfile]
+      )
+    ).rows;
+    const before = await person(NOTE!);
+    const connector = {
+      type: "nango",
+      kind: "sync",
+      read: async () => ({
+        kind: "sync" as const,
+        records: [
+          {
+            model: "Contact",
+            data: { name: "Zed Quill", detail: "from the source" },
+          },
+          { model: "Contact", data: { name: "Yan Other", detail: "new" } },
+        ],
+      }),
+    };
+    const pulled = await syncConnectionToImport({
+      ctx: ctx() as never,
+      connectionId: "u:pod:acme",
+      model: "Contact",
+      connector: connector as never,
+    });
+    const { rows } = await q<{
+      data: {
+        operations: Array<{ op: string; title?: string; entityId?: string }>;
+      };
+    }>(`select data from proposals where id = $1`, [pulled.proposalId]);
+    const ops = rows[0]!.data.operations;
+    // Filed: the item nobody holds. Not filed: the held item, nor a change on its record.
+    expect(
+      ops.some((o) => o.op === "create_entity" && o.title === "Yan Other")
+    ).toBe(true);
+    expect(ops.some((o) => o.title === "Zed Quill")).toBe(false);
+    expect(
+      ops.some((o) => o.op === "update_entity" && o.entityId === NOTE)
+    ).toBe(false);
+    await new ImportOrchestrator(ctx()).apply({
+      source: "connector_sync",
+      proposalId: pulled.proposalId!,
+    });
+    expect(await person(NOTE!)).toEqual(before);
   }, 120_000);
 
   it("an import without the connection's stamp writes on that record as before", async () => {

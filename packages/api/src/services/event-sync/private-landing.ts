@@ -428,11 +428,38 @@ export async function connectionMatchRule(
   };
 }
 
+/** The ref fields of an op that name another op's record (an edge, a document, a link). */
+const REF_FIELDS = [
+  "sourceRef",
+  "targetRef",
+  "entityRef",
+  "fromRef",
+  "toRef",
+  "toEntityRef",
+] as const;
+
+/** The existing record an op would change or attach to, when it names one by id. */
+function existingRecordOf(op: CompositeProposalOperation): string | null {
+  const id =
+    op.op === "create_entity"
+      ? op.existingEntityId
+      : op.op === "update_entity"
+        ? op.entityId
+        : op.op === "create_document"
+          ? op.entityId
+          : undefined;
+  return id && isUuid(id) ? id : null;
+}
+
 /**
  * An import's operations, filed for a personal connection (`connectionSync`
- * stamp): an op pinned to a record others read is left out, with the edges that
- * touch its ref; one pinned to a record the owner may not read is no match, so
- * the pin goes and the item is a new record. The approval asks again.
+ * stamp). Every op that would change or attach to an existing record
+ * (`create_entity` pinned to one, `update_entity`, `create_document` on one) is
+ * judged: a record others read leaves the op out, with every op that names its
+ * ref (an edge, a document on it); a pinned record its owner may not read is no
+ * match, so the pin goes and the item is a new record (an update or a document
+ * on such a record is left out). A record the rule gave no answer for is not
+ * the owner's own: it is treated as no match. The approval asks again.
  */
 export async function holdPersonalMatches(
   stamp: { connectionId: string; toolId?: string; kinds?: string[] },
@@ -441,29 +468,41 @@ export async function holdPersonalMatches(
 ): Promise<{ operations: CompositeProposalOperation[]; held: number }> {
   const rule = await connectionMatchRule(stamp, proposalPerson);
   if (!rule) return { operations, held: 0 };
-  const pinned = operations.flatMap((op) =>
-    op.op === "create_entity" &&
-    op.existingEntityId &&
-    isUuid(op.existingEntityId)
-      ? [op.existingEntityId]
-      : []
-  );
-  if (pinned.length === 0) return { operations, held: 0 };
+  const asked = [
+    ...new Set(operations.flatMap((op) => existingRecordOf(op) ?? [])),
+  ];
+  if (asked.length === 0) return { operations, held: 0 };
   const verdicts = await rule.classifyMany(
     db,
-    pinned.map((id) => ({ id, kind: undefined }))
+    asked.map((id) => ({ id, kind: undefined }))
   );
+  return applyFilingVerdicts(operations, verdicts);
+}
+
+/**
+ * What the filing does with each verdict (pure): `own` keeps the op; `held`
+ * leaves it out with everything that names its ref; `none`, and a record the
+ * rule gave no answer for, is no match: a pin goes off (a new record), an
+ * update or a document on it is left out.
+ */
+export function applyFilingVerdicts(
+  operations: CompositeProposalOperation[],
+  verdicts: ReadonlyMap<string, MatchVerdict>
+): { operations: CompositeProposalOperation[]; held: number } {
   const heldRefs = new Set<string>();
+  let held = 0;
   const next: CompositeProposalOperation[] = [];
   for (const op of operations) {
-    if (op.op === "create_entity" && op.existingEntityId) {
-      const verdict = verdicts.get(op.existingEntityId) ?? "own";
-      if (verdict === "held") {
-        if (op.ref) heldRefs.add(op.ref);
-        continue;
-      }
-      if (verdict === "none") {
-        next.push({ ...op, existingEntityId: undefined });
+    const id = existingRecordOf(op);
+    if (id) {
+      const verdict = verdicts.get(id) ?? "none";
+      if (verdict !== "own") {
+        if (op.op === "create_entity" && verdict === "none") {
+          next.push({ ...op, existingEntityId: undefined });
+          continue;
+        }
+        held += 1;
+        if ("ref" in op && op.ref) heldRefs.add(op.ref);
         continue;
       }
     }
@@ -472,10 +511,12 @@ export async function holdPersonalMatches(
   return {
     operations: next.filter(
       (op) =>
-        op.op !== "create_relation" ||
-        !(heldRefs.has(op.sourceRef) || heldRefs.has(op.targetRef))
+        !REF_FIELDS.some((f) => {
+          const ref = (op as unknown as Record<string, unknown>)[f];
+          return typeof ref === "string" && heldRefs.has(ref);
+        })
     ),
-    held: heldRefs.size,
+    held,
   };
 }
 

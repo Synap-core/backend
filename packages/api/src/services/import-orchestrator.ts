@@ -527,6 +527,12 @@ function describeNameMatchedText(plan: NameMatchTextPlan): string {
   return `${n} older ${n === 1 ? "record" : "records"} matched by name with other text (update proposed${unticked > 0 ? `, ${unticked} unticked` : ""})`;
 }
 
+/** How many items a personal connection's pull left alone at filing: a number only. */
+function describeLeftAlone(n: number): string {
+  if (n === 0) return "";
+  return `${n} ${n === 1 ? "item" : "items"} left alone (matched to ${n === 1 ? "a record" : "records"} others read)`;
+}
+
 /** Each file of the run (`input.items`) → the hash of the text it sent. */
 function fileHashesOf(
   items: ReadonlyArray<{ path: string; content: string }>
@@ -1638,6 +1644,18 @@ export class ImportOrchestrator {
     if (identities && nameText) {
       identities = withTextUpdates(identities, nameText.rows);
     }
+    // A personal connection's pull: an item matched to a record others read is
+    // left out at filing (the approval asks again); the summary says how many.
+    let leftAlone = 0;
+    if (input.connectionSync && operations && input.previewOnly !== true) {
+      const held = await holdPersonalMatches(
+        input.connectionSync,
+        userId,
+        operations
+      );
+      operations = held.operations;
+      leftAlone = held.held;
+    }
     const dispositions = {
       ...vault.dispositions,
       ...(nameText?.dispositions ?? {}),
@@ -1651,6 +1669,7 @@ export class ImportOrchestrator {
       ),
       reimport ? describeReimport(reimport.summary) : "",
       nameText ? describeNameMatchedText(nameText) : "",
+      describeLeftAlone(leftAlone),
     ]
       .filter(Boolean)
       .join(", ");
@@ -1666,13 +1685,6 @@ export class ImportOrchestrator {
           op.op === "update_entity"
       );
     if (nothingChanged) operations = [];
-    // A personal connection's pull: a record others read is left out at filing
-    // (the approval asks again).
-    if (input.connectionSync && operations && input.previewOnly !== true) {
-      operations = (
-        await holdPersonalMatches(input.connectionSync, userId, operations)
-      ).operations;
-    }
     const ops = operations ?? [];
     const filesNothing = input.previewOnly === true || nothingChanged;
 
