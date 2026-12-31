@@ -1,7 +1,8 @@
 /**
  * The team-person bridge under the match verdict, with the real resolver and
  * write rule on PGlite (an open read floor: the owner reads every record):
- *  - matched only by what the member signs in with, never by a name;
+ *  - matched only by what the member signs in with, never by a name; an
+ *    address a record holds only in its properties counts;
  *  - a record already linked to somebody else is no match: the owner gets
  *    their own;
  *  - a record the owner reads but may not change gets the pod's own fact,
@@ -22,8 +23,12 @@ import { registerObjectRoomFloor } from "../utils/channel-visibility.js";
 import { registerIdentitySignals } from "./identity-resolution-service.js";
 import { ensureTeamPersonForMember } from "./team-person-bridge.js";
 
-// Who may read is not this suite's subject: the owner reads every record.
-registerObjectRoomFloor("entity", () => sql`true`);
+// The owner reads every record but one another person keeps private.
+registerObjectRoomFloor(
+  "entity",
+  (userId, objectId) =>
+    sql`NOT EXISTS (SELECT 1 FROM entities kept WHERE kept.id = ${objectId} AND kept.title = 'Private' AND kept.user_id <> ${userId})`
+);
 
 const OWNER = randomUUID();
 const OTHER = randomUUID();
@@ -142,11 +147,28 @@ describe("the team-person bridge under the match verdict", () => {
     expect(events).toEqual([]);
   });
 
-  it("a name alone, or an address typed on a record but not held as its signal, never matches", async () => {
+  it("a name alone never matches", async () => {
     const named = await record(OWNER, { email: "typed@x.test" });
     const out = await ensure();
     expect(out.entityId).not.toBe(named);
     expect((await propsOf(named)).linkedUserId).toBeUndefined();
+  });
+
+  it("an older record, the address only in its properties: linked, never a second one", async () => {
+    const older = await record(OWNER, { email: " Sam@X.test" });
+    const out = await ensure();
+    expect(out.entityId).toBe(older);
+    expect((await propsOf(older)).linkedUserId).toBe(MEMBER);
+    expect(await q(`select 1 from entities`)).toHaveLength(1);
+  });
+
+  it("another's private record with that address is left alone, and nothing is told", async () => {
+    const theirs = await record(OTHER, { email: "sam@x.test" });
+    await q(`update entities set title = 'Private' where id = $1`, [theirs]);
+    const out = await ensure();
+    expect(out.entityId).not.toBe(theirs);
+    expect((await propsOf(theirs)).linkedUserId).toBeUndefined();
+    expect(events).toEqual([]);
   });
 
   it("a record the owner may change: linked as always", async () => {

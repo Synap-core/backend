@@ -8,7 +8,7 @@
  * Best-effort: never throws to membership callers; agents are skipped.
  */
 
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { createLogger } from "@synap-core/core";
 import {
@@ -31,6 +31,7 @@ import {
   registerIdentitySignals,
   type IdentitySignal,
 } from "./identity-resolution-service.js";
+import { matchVerdicts } from "../utils/match-verdicts.js";
 
 const logger = createLogger({ module: "team-person-bridge" });
 
@@ -101,6 +102,70 @@ export async function ensureTeamPersonForMember(
     return { entityId: null, action: "skipped", reason: "error" };
   }
 }
+
+/**
+ * A person record that holds the address only in its properties (its signal is
+ * written at its next save): the same email is the same person. Judged by the
+ * one rule, so a record the owner may not read is not there for them. The
+ * owner's own first, then one they may change, then the oldest.
+ */
+async function matchByAddress(
+  tx: Db,
+  ownerUserId: string,
+  email: string,
+  memberUserId: string
+): Promise<
+  | {
+      record: { id: string; properties: unknown };
+      verdict: "own" | "held";
+    }
+  | undefined
+> {
+  const rows = await tx
+    .select({
+      id: entities.id,
+      userId: entities.userId,
+      properties: entities.properties,
+    })
+    .from(entities)
+    .leftJoin(profiles, eq(entities.profileId, profiles.id))
+    .where(
+      and(
+        isNull(entities.deletedAt),
+        sql`coalesce(${profiles.slug}, ${entities.type}) = 'person'`,
+        sql`lower(trim(${entities.properties}->>'email')) = ${email.trim().toLowerCase()}`
+      )
+    )
+    .orderBy(asc(entities.createdAt), asc(entities.id))
+    .limit(ADDRESS_HOLDERS);
+  const free = rows.filter((row) => {
+    const linked = (row.properties as Record<string, unknown> | null)
+      ?.linkedUserId;
+    return !linked || linked === memberUserId;
+  });
+  if (free.length === 0) return undefined;
+  const verdicts = await matchVerdicts(
+    tx,
+    ownerUserId,
+    free.map((row) => row.id)
+  );
+  const rank = (row: (typeof free)[number]) => {
+    if (verdicts.get(row.id) !== "own") return 2;
+    return row.userId === ownerUserId ? 0 : 1;
+  };
+  // A stable sort: the oldest of the best rank.
+  const [best] = free
+    .filter((row) => verdicts.get(row.id) !== "none")
+    .sort((a, b) => rank(a) - rank(b));
+  if (!best) return undefined;
+  return {
+    record: { id: best.id, properties: best.properties },
+    verdict: verdicts.get(best.id) as "own" | "held",
+  };
+}
+
+/** How many records holding one address are judged. */
+const ADDRESS_HOLDERS = 50;
 
 async function ensureTeamPersonForMemberInner(
   db: Db,
@@ -180,13 +245,19 @@ async function ensureTeamPersonForMemberInner(
       // match. One the owner reads but may not change (`held`) gets the pod's
       // own fact about its member, linkedUserId, and nothing else; one they may
       // not read is never matched (the owner gets their own).
-      const matched =
+      const bySignal =
         resolution.match === "strong" && resolution.entity
           ? await tx.query.entities.findFirst({
               where: eq(entities.id, resolution.entity.id),
               columns: { id: true, properties: true },
             })
           : undefined;
+      const byAddress =
+        bySignal || !member.email?.trim()
+          ? undefined
+          : await matchByAddress(tx, ownerUserId, member.email, member.id);
+      const matched = bySignal ?? byAddress?.record;
+      const verdict = byAddress?.verdict ?? resolution.verdict;
       const linkedTo = (
         matched?.properties as Record<string, unknown> | null | undefined
       )?.linkedUserId;
@@ -194,7 +265,7 @@ async function ensureTeamPersonForMemberInner(
         typeof linkedTo === "string" &&
         linkedTo !== "" &&
         linkedTo !== member.id;
-      if (matched && !linkedElsewhere && resolution.verdict === "held") {
+      if (matched && !linkedElsewhere && verdict === "held") {
         if (linkedTo !== member.id) {
           await tx
             .update(entities)
@@ -216,7 +287,7 @@ async function ensureTeamPersonForMemberInner(
       }
       if (matched && !linkedElsewhere) {
         // Strong signal (external_id / email) → same human. Link, never create.
-        entityId = resolution.entity!.id;
+        entityId = byAddress?.record.id ?? resolution.entity!.id;
         action = "linked";
       } else {
         const silentEventRepo = createSilentEventRepo();

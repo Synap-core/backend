@@ -58,6 +58,12 @@ vi.mock("../utils/user-visible-where.js", () => ({
   ownerPrivateVisibleWhere: vi.fn(() => ({ __sql: "owner-private-visible" })),
 }));
 
+// Who may read and change is judged in the verdict suite.
+vi.mock("../utils/match-verdicts.js", () => ({
+  matchVerdicts: async (_db: unknown, _asker: string, ids: string[]) =>
+    new Map(ids.map((id) => [id, "own"])),
+}));
+
 import {
   userExternalIdSignal,
   detachTeamMemberFacet,
@@ -91,13 +97,27 @@ beforeEach(() => {
  * tx exposing `execute` (advisory lock), `query.entities.findFirst`, `update`,
  * plus the outer `query.users` / `query.workspaceMembers` lookups.
  */
-function makeEnsureDb(entityFind = vi.fn().mockResolvedValue(undefined)) {
+function makeEnsureDb(
+  entityFind = vi.fn().mockResolvedValue(undefined),
+  /** Records holding the member's address in their properties. */
+  byAddress: Array<Record<string, unknown>> = []
+) {
   const setWhere = vi.fn().mockResolvedValue(undefined);
   const update = vi.fn(() => ({ set: () => ({ where: setWhere }) }));
   const execute = vi.fn().mockResolvedValue(undefined);
+  const select = () => ({
+    from: () => ({
+      leftJoin: () => ({
+        where: () => ({
+          orderBy: () => ({ limit: async () => byAddress }),
+        }),
+      }),
+    }),
+  });
   const tx = {
     execute,
     update,
+    select,
     query: { entities: { findFirst: entityFind } },
   };
   const db = {
@@ -241,25 +261,25 @@ describe("ensureTeamPersonForMember", () => {
     );
   });
 
-  it("passes an owner-scoped userScope so the weak same-name path can run", async () => {
+  it("same name, no common address: not linked, and the other record is left alone", async () => {
     mocks.userFind.mockResolvedValue(HUMAN);
     mocks.workspaceMemberFind.mockResolvedValue({ userId: "owner-1" });
-    const { db } = makeEnsureDb();
+    mocks.resolveIdentity.mockResolvedValue({
+      match: "weak",
+      entity: { id: "namesake-1", title: "Alice", type: "person" },
+      candidates: [{ id: "namesake-1", title: "Alice", type: "person" }],
+      crossKindCandidates: [],
+    });
+    const { db, update } = makeEnsureDb();
 
-    await ensureTeamPersonForMember(db, {
+    const result = await ensureTeamPersonForMember(db, {
       memberUserId: "user-1",
       workspaceId: "ws-1",
       ownerUserId: "owner-1",
     });
 
-    expect(mocks.resolveIdentity).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({
-        userId: "owner-1",
-        kindSlug: "person",
-        userScope: expect.anything(),
-      })
-    );
+    expect(result).toEqual({ entityId: "new-person", action: "created" });
+    expect(update).not.toHaveBeenCalled();
   });
 
   it("creates a person when nothing resolves", async () => {
@@ -296,7 +316,13 @@ describe("ensureTeamPersonForMember", () => {
       .mockResolvedValueOnce({
         properties: { email: "alice@example.com", linkedUserId: "user-1" },
       });
-    const { db } = makeEnsureDb(entityFind);
+    const { db } = makeEnsureDb(entityFind, [
+      {
+        id: "existing-1",
+        userId: "owner-1",
+        properties: { email: "alice@example.com" },
+      },
+    ]);
 
     const result = await ensureTeamPersonForMember(db, {
       memberUserId: "user-1",
