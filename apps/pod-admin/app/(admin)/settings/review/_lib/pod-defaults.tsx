@@ -38,6 +38,7 @@ import {
 import { TRPCClientError } from "@trpc/client";
 import { trpc } from "../../../../../lib/trpc";
 import { navHref } from "../../../../../lib/console-nav";
+import { useConsoleRole } from "../../../components/side-nav-role";
 import { redirectToLoginIfUnauthorized } from "../../../../../lib/auth-redirect";
 import { SectionCard } from "../../../components/section-card";
 import { FormModal } from "../../../components/form-modal";
@@ -153,14 +154,16 @@ export function PodDefaults() {
         onRetry={() => void switchable.refetch()}
       />
     ));
-  const rulesDoor = (
+  // Exceptions is a pod admin's page, so only an admin gets the door.
+  const isAdmin = useConsoleRole() === "admin";
+  const rulesDoor = isAdmin ? (
     <Link
       href={navHref("approvals")}
       className="font-medium text-primary underline-offset-2 hover:underline"
     >
       {t("podDefaults.rulesDoor")}
     </Link>
-  );
+  ) : undefined;
   return (
     <SectionCard title={t("podDefaults.title")} hint={t("podDefaults.hint")}>
       <ul className="-mx-2 divide-y divide-foreground/[0.05]">
