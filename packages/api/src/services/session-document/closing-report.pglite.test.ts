@@ -49,12 +49,13 @@ vi.mock("@synap/database", async (importOriginal) => {
   const { drizzle } = await import("drizzle-orm/pglite");
   const client = new PGlite();
   h.client = client as unknown as typeof h.client;
+  // `recordSessionArtifact` reads `db.query.focusSessions` (relational API).
+  const db = drizzle(client, { schema });
   return {
     ...actual,
-    // `recordSessionArtifact` reads `db.query.focusSessions` (relational API).
-    db: drizzle(client, {
-      schema: { focusSessions: schema.focusSessions } as never,
-    }),
+    db,
+    // The goal's seats are read through it.
+    getDb: async () => db,
     eventRepository: { append: async () => undefined },
     uploadDocumentVersionSnapshot: async (i: {
       versionId: string;
