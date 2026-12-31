@@ -93,8 +93,9 @@ export const REMOVED_PA_TOKENS: ReadonlySet<string> = new Set([
  * (names without their `--` / `--synap-` prefix). A renderer frame receives
  * `--synap-*` only (`lib/theme-frame.ts`), so a look value reaches it through
  * this table and nowhere else. A theme that sets the `--synap-*` name itself
- * still wins. No frame token means the same as `--pa-ease-spring`,
- * `--pa-press-scale`, `--pa-bloom`, `--pa-chrome-fill` or `--pa-glass-*`.
+ * still wins. With no theme, the motion, press and glass names here default
+ * to their frame token (`app/globals.css`): one name per value. No frame token
+ * means the same as `--pa-radius-scale`, `--pa-bloom` or `--pa-chrome-fill`.
  */
 export const PA_FRAME_TOKENS = {
   "pa-radius-small": "radius-xs", // inner
@@ -104,9 +105,13 @@ export const PA_FRAME_TOKENS = {
   "pa-font-heading": "font-heading",
   "pa-font-mono": "font-mono",
   "pa-ease": "ease-standard",
+  "pa-ease-spring": "ease-spring",
   "pa-dur-fast": "duration-fast",
   "pa-dur-base": "duration-base",
   "pa-dur-slow": "duration-slow",
+  "pa-press-scale": "press-scale",
+  "pa-glass-blur": "glass-blur",
+  "pa-glass-saturate": "glass-saturate",
 } as const satisfies Partial<Record<PaToken, string>>;
 
 /** The token radii `--pa-radius-scale` multiplies (never the pill). */

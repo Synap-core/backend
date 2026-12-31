@@ -59,6 +59,7 @@ describe("newerExample", () => {
  * hash is of the text without its marker line). A hash change with the same version fails.
  */
 const SHIPPED: Record<string, { version: number; hash: string }> = {
+  classic: { version: 1, hash: "7632343da7665068" },
   menteo: { version: 2, hash: "09d2187bc7e3260c" },
   starter: { version: 1, hash: "137fda33580a8ed3" },
 };

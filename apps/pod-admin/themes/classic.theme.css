@@ -1,0 +1,172 @@
+/* @theme classic @version 1 */
+/* Classic: Synap's look until 31 Dec 2026, as a complete theme file (see README.md). Ochre as the
+   filled action, the logo yellow for AI, teal, sage and clay states, small corners, no glass.
+   Modern, the console's own look, is what you get with no theme. This file sets EVERY value
+   that differs from it, never a diff of one mode, so a later change to the defaults does not
+   leak into Classic. The faces stay the console's own (Geist, Fraunces, JetBrains Mono): the
+   console loads them itself, so the file names no font. */
+
+:root {
+  /* Both modes: corners, motion, the AI surface. */
+  --synap-ai-foreground: #1f1b17;
+  --synap-ai-surface: #ffdb23;
+  --synap-duration-fast: 120ms;
+  --synap-duration-slow: 220ms;
+  --synap-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --synap-radius-4: 16px;
+  --synap-radius-container: 8px;
+  --synap-radius-control: var(--synap-radius-pill);
+  --synap-radius-floating: 12px;
+  --synap-radius-modal: 28px;
+  --synap-radius-overlay: 22px;
+  /* No spring, no glass: the classic look had neither. */
+  --synap-ease-spring: cubic-bezier(0.2, 0, 0, 1);
+  --synap-press-scale: 0.98;
+  --synap-glass-blur: 0px;
+  --synap-glass-saturate: 100%;
+
+  /* The console: its own corners, the transition it had, the ochre wash at the top, no chrome fill. */
+  --pa-radius-scale: 1;
+  --pa-ease: cubic-bezier(0.4, 0, 0.2, 1);
+  --pa-dur-fast: 150ms;
+  --pa-bloom: radial-gradient(
+    60% 50% at 50% -10%,
+    var(--synap-primary-light) 0%,
+    transparent 70%
+  );
+  --pa-chrome-fill: transparent;
+}
+
+.light {
+  --synap-ai: #756201;
+  --synap-ai-hover: #5e4f01;
+  --synap-ai-ink: #6b5a02;
+  --synap-ai-light: rgba(255, 219, 35, 0.3);
+  --synap-background: #f0e8d6;
+  --synap-background-hover: rgba(50, 38, 22, 0.06);
+  --synap-background-press: rgba(50, 38, 22, 0.1);
+  --synap-background-surface: rgba(255, 252, 245, 0.48);
+  --synap-border-color: rgba(50, 38, 22, 0.1);
+  --synap-border-color-focus: #a86e2e;
+  --synap-border-color-hover: rgba(50, 38, 22, 0.16);
+  --synap-border-color-subtle: rgba(50, 38, 22, 0.05);
+  --synap-color: #1f1b17;
+  --synap-color-secondary: #3a3530;
+  --synap-elevation-card:
+    0 1px 1px -1px rgba(50, 38, 22, 0.1), 0 1px 2px rgba(50, 38, 22, 0.05);
+  --synap-elevation-card-hover:
+    0 4px 12px -4px rgba(50, 38, 22, 0.14), 0 1px 2px rgba(50, 38, 22, 0.06);
+  --synap-elevation-floating:
+    0 16px 48px rgba(50, 38, 22, 0.18), 0 2px 8px rgba(50, 38, 22, 0.1);
+  --synap-elevation-overlay: 0 8px 32px rgba(50, 38, 22, 0.12);
+  --synap-error: #9e4729;
+  --synap-error-ink: #8a3d22;
+  --synap-error-light: rgba(158, 71, 41, 0.1);
+  --synap-focus-ring: #a86e2e;
+  --synap-glass-background: rgba(252, 247, 238, 0.84);
+  --synap-glass-border: rgba(120, 95, 60, 0.12);
+  --synap-highlight: rgba(255, 252, 245, 0.56);
+  --synap-highlight-strong: rgba(255, 252, 245, 0.68);
+  --synap-image-outline: rgba(0, 0, 0, 0.1);
+  --synap-info: #2f6d69;
+  --synap-info-ink: #255551;
+  --synap-info-light: rgba(47, 109, 105, 0.12);
+  --synap-muted: #685f54;
+  --synap-overlay-background: rgba(52, 39, 22, 0.34);
+  --synap-paper: #fbf7ee;
+  --synap-primary: #a86e2e;
+  --synap-primary-button: #9d652c;
+  --synap-primary-button-text: #fbf7ee;
+  --synap-primary-hover: #5f3c13;
+  --synap-primary-ink: #5f3c13;
+  --synap-primary-light: rgba(168, 110, 46, 0.14);
+  --synap-secondary: #2f6d69;
+  --synap-secondary-hover: #1f5c58;
+  --synap-secondary-light: rgba(47, 109, 105, 0.12);
+  --synap-selection-bg: rgba(50, 38, 22, 0.05);
+  --synap-spatial-atmos-1: #f0e8d6;
+  --synap-spatial-atmos-2: #e6dbc4;
+  --synap-spatial-atmos-3: #d8caae;
+  --synap-spatial-atmos-tint-a: rgba(255, 232, 198, 0.55);
+  --synap-spatial-atmos-tint-b: rgba(184, 140, 95, 0.18);
+  --synap-spatial-input-surface: rgba(255, 252, 245, 0.7);
+  --synap-spatial-input-surface-hover: rgba(255, 252, 245, 0.84);
+  --synap-spatial-modal-backdrop-glow: rgba(255, 252, 245, 0.18);
+  --synap-spatial-modal-surface: rgba(255, 252, 245, 0.82);
+  --synap-spatial-surface-paper-2: rgba(245, 240, 228, 0.85);
+  --synap-spatial-surface-raised: rgba(255, 252, 245, 0.58);
+  --synap-spatial-surface-strong: rgba(255, 252, 245, 0.86);
+  --synap-success: #5e7351;
+  --synap-success-ink: #3f5136;
+  --synap-success-light: rgba(94, 115, 81, 0.14);
+  --synap-theme-shadow-base: rgba(58, 42, 18, 1);
+  --synap-warning: #e25500;
+  --synap-warning-ink: #9b3d00;
+  --synap-warning-light: rgba(226, 85, 0, 0.12);
+}
+
+.dark {
+  --synap-ai: #ffdb23;
+  --synap-ai-hover: #ffe885;
+  --synap-ai-ink: #ffdb23;
+  --synap-ai-light: rgba(255, 219, 35, 0.14);
+  --synap-background: #26211c;
+  --synap-background-hover: rgba(255, 238, 205, 0.12);
+  --synap-background-press: rgba(255, 238, 205, 0.16);
+  --synap-background-surface: rgba(255, 238, 205, 0.03);
+  --synap-border-color: rgba(255, 238, 205, 0.09);
+  --synap-border-color-focus: #c28a4a;
+  --synap-border-color-hover: rgba(255, 238, 205, 0.15);
+  --synap-border-color-subtle: rgba(255, 238, 205, 0.06);
+  --synap-color: #f4ecdc;
+  --synap-color-secondary: #d9cfbd;
+  --synap-elevation-card: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --synap-elevation-card-hover: 0 6px 16px -6px rgba(0, 0, 0, 0.5);
+  --synap-elevation-floating:
+    0 16px 48px rgba(0, 0, 0, 0.45), 0 2px 8px rgba(0, 0, 0, 0.2);
+  --synap-elevation-overlay: 0 8px 32px rgba(0, 0, 0, 0.35);
+  --synap-error: #db8867;
+  --synap-error-ink: #e59878;
+  --synap-error-light: rgba(217, 131, 97, 0.13);
+  --synap-focus-ring: #c28a4a;
+  --synap-glass-background: rgba(68, 58, 46, 0.94);
+  --synap-glass-border: rgba(255, 238, 205, 0.1);
+  --synap-highlight: rgba(255, 238, 205, 0.085);
+  --synap-highlight-strong: rgba(255, 238, 205, 0.14);
+  --synap-image-outline: rgba(255, 255, 255, 0.1);
+  --synap-info: #76b9b2;
+  --synap-info-ink: #8fc9c3;
+  --synap-info-light: rgba(118, 185, 178, 0.13);
+  --synap-muted: #b6aa96;
+  --synap-overlay-background: rgba(5, 4, 3, 0.54);
+  --synap-paper: #3a3128;
+  --synap-primary: #c28a4a;
+  --synap-primary-button: var(--synap-primary);
+  --synap-primary-button-text: #1f1b17;
+  --synap-primary-hover: #d9964a;
+  --synap-primary-ink: #e0a25b;
+  --synap-primary-light: rgba(194, 138, 74, 0.16);
+  --synap-secondary: #76b9b2;
+  --synap-secondary-hover: #8fcfc8;
+  --synap-secondary-light: rgba(118, 185, 178, 0.13);
+  --synap-selection-bg: rgba(255, 238, 205, 0.085);
+  --synap-spatial-atmos-1: #1d1812;
+  --synap-spatial-atmos-2: #15110d;
+  --synap-spatial-atmos-3: #0e0b08;
+  --synap-spatial-atmos-tint-a: rgba(184, 126, 62, 0.18);
+  --synap-spatial-atmos-tint-b: rgba(74, 54, 34, 0.42);
+  --synap-spatial-input-surface: rgba(255, 238, 205, 0.06);
+  --synap-spatial-input-surface-hover: rgba(255, 238, 205, 0.095);
+  --synap-spatial-modal-backdrop-glow: rgba(184, 126, 62, 0.14);
+  --synap-spatial-modal-surface: #443a2e;
+  --synap-spatial-surface-paper-2: rgba(61, 49, 33, 0.9);
+  --synap-spatial-surface-raised: rgba(255, 238, 205, 0.085);
+  --synap-spatial-surface-strong: #443a2e;
+  --synap-success: #a8ba91;
+  --synap-success-ink: #a8ba91;
+  --synap-success-light: rgba(168, 186, 145, 0.13);
+  --synap-theme-shadow-base: rgba(0, 0, 0, 1);
+  --synap-warning: #ff6a0d;
+  --synap-warning-ink: #ff9044;
+  --synap-warning-light: rgba(255, 106, 13, 0.16);
+}

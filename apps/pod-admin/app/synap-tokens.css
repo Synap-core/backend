@@ -50,57 +50,55 @@
   color-scheme: dark; /* native controls/scrollbars follow the theme */
 
   /* Brand / accent */
-  --synap-primary: #c28a4a; /* spatial ochre (dark) */
-  --synap-primary-hover: #d9964a;
-  --synap-primary-light: rgba(194, 138, 74, 0.16); /* spatial ochre-soft */
+  --synap-primary: #f3f0e9; /* ink (dark): the one filled action, never a hue (Menteo look, 2026-12-31) */
+  --synap-primary-hover: #ffffff;
+  --synap-primary-light: rgba(243, 240, 233, 0.14); /* selection film: ink at 14% (dark) */
   /* FILL of a filled primary button — what --synap-primary-button-text sits on.
-   * Measured with @synap-core/theme contrastRatio (2026-09-23):
-   *   DARK  aliases --synap-primary: #1f1b17 on #c28a4a = 5.73:1.
-   *   LIGHT one ochre step darker: #fbf7ee on #9d652c = 4.53:1. On --synap-primary
-   *         itself it is 3.98:1 (#a86e2e) — 3.71:1 on the retired #b07232 — both
-   *         under WCAG AA 4.5:1. --synap-primary is unchanged everywhere else.
+   * Menteo look (2026-12-31): the fill is the ink itself, never a hue.
+   *   DARK  aliases --synap-primary: #1b1a17 on #f3f0e9 = 15.29:1.
+   *   LIGHT #ffffff on #1d1c19 = 17.04:1.
    * A CONTRACT var: a theme that repaints --synap-primary repaints this too. */
   --synap-primary-button: var(--synap-primary);
-  --synap-primary-button-text: #1f1b17;
-  /* The readable (TEXT) ochre in dark. --synap-primary #c28a4a is the accent FILL (>= 3:1, non-text); text in ochre is this ink. 2026-10-27, lifted with the dark elevation ladder: >= 4.5:1 on every step (7.21 page / 5.75 card / 5.02 popover) and on its own --synap-primary-light wash up to the card (5.62 page / 4.53 card) */
-  --synap-primary-ink: #e0a25b;
-  --synap-secondary: #76b9b2; /* spatial teal (dark) */
-  --synap-secondary-hover: #8fcfc8;
-  --synap-secondary-light: rgba(118, 185, 178, 0.13);
+  --synap-primary-button-text: #1b1a17;
+  /* The readable (TEXT) primary: the ink itself (Menteo look, 2026-12-31). Dark: 15.29:1 page / 12.24 card / 11.04 popover, 10.30 on its own --synap-primary-light wash over the page / 8.09 over the card. */
+  --synap-primary-ink: #f3f0e9;
+  --synap-secondary: #a6c6e0; /* Menteo sky (dark) */
+  --synap-secondary-hover: #bcd5ea;
+  --synap-secondary-light: rgba(166, 198, 224, 0.14);
 
-  /* AI — the logo yellow (brand/src/tokens.ts gradient tip #ffdb23).
-   * DARK: the tip itself is the mark, the text and the fill. LIGHT: the tip is
-   * 1.12:1 on the cream page, so marks/text use a deep gold at the logo hue and
-   * the tip is a SURFACE (--synap-ai-surface) with dark ink on it.
+  /* AI — Menteo lilac (2026-12-31; was the logo yellow #ffdb23).
+   * Each mode has its mark/text value (--synap-ai, --synap-ai-ink) and a wash
+   * (--synap-ai-light). A filled AI surface that carries text is
+   * --synap-ai-surface (pale lilac, constant) with --synap-ai-foreground on it.
    * Measured in theme/src/contrast.test.ts. */
-  --synap-ai: #ffdb23;
-  --synap-ai-light: rgba(255, 219, 35, 0.14);
-  --synap-ai-hover: #ffe885;
-  /* Text ink partner for --synap-ai. DARK reuses the logo yellow: 11.00:1 on
-   * --synap-background #2b2620, 9.16 on the card film, 7.65 on its own wash. */
-  --synap-ai-ink: #ffdb23;
-  --synap-ai-surface: #ffdb23;
+  --synap-ai: #c6b8ef;
+  --synap-ai-light: rgba(198, 184, 239, 0.16);
+  --synap-ai-hover: #e3dcf4;
+  /* Text ink partner for --synap-ai. DARK reuses the lilac mark: 9.53:1 on
+   * --synap-background #1b1a17, 7.63 on the card, 6.78 on its own wash. */
+  --synap-ai-ink: #c6b8ef;
+  --synap-ai-surface: #e3dcf4;
 
   /* Status */
-  --synap-success: #a8ba91; /* spatial sage (dark) */
-  --synap-success-light: rgba(168, 186, 145, 0.13);
-  --synap-success-ink: #a8ba91; /* readable (TEXT/ICON) partner of --synap-success — the sage fill already reads as text here: 7.21:1 page / 6.01 film */
-  --synap-error: #db8867; /* spatial clay (dark), AA-corrected from #d98361, which read 4.38:1 on the card film; #db8867 clears 4.60 film / 5.52 page */
-  --synap-error-light: rgba(217, 131, 97, 0.13);
-  --synap-error-ink: #e59878; /* readable partner of --synap-error (the clay fill is for marks). 2026-10-27, lifted with the dark elevation ladder: >= 4.5:1 on every step (6.91 page / 5.51 card / 4.81 popover) and on its own --synap-error-light wash up to the card (5.64 page / 4.52 card) */
-  --synap-warning: #ff6a0d;
-  --synap-warning-light: rgba(255, 106, 13, 0.16);
-  --synap-warning-ink: #ff9044; /* readable partner of --synap-warning — 6.66 page / 5.54 film / 5.26 on its wash */
-  --synap-info: #76b9b2;
-  --synap-info-light: rgba(118, 185, 178, 0.13);
-  --synap-info-ink: #8fc9c3; /* readable partner of --synap-info — one teal step up: 8.07 page / 6.34 on its own wash */
+  --synap-success: #a9cdb2; /* Menteo sage (dark) */
+  --synap-success-light: rgba(169, 205, 178, 0.14);
+  --synap-success-ink: #bfdcc6; /* readable (TEXT/ICON) partner of --synap-success: 11.82:1 page / 9.47 card / 8.54 popover */
+  --synap-error: #e08a72; /* Menteo clay (dark): 6.67:1 page */
+  --synap-error-light: rgba(224, 138, 114, 0.14);
+  --synap-error-ink: #ea9e88; /* readable partner of --synap-error (the clay fill is for marks): 8.08:1 page / 6.47 card / 5.83 popover */
+  --synap-warning: #e8b08a;
+  --synap-warning-light: rgba(232, 176, 138, 0.16);
+  --synap-warning-ink: #f0c3a4; /* readable partner of --synap-warning: 10.81 page / 8.66 card / 7.81 popover */
+  --synap-info: #a6c6e0;
+  --synap-info-light: rgba(166, 198, 224, 0.14);
+  --synap-info-ink: #bcd5ea; /* readable partner of --synap-info (Menteo sky): 11.47 page / 9.19 card */
 
   /* Unit-state TONES — one fill + one ink per `UnitTone` of resolveUnitState
    * (@synap-core/types units/state.ts; relay's useToneFill / useToneInk read the
    * same pairs). FILL is a MARK (dot, rail, border, wash): >= 3:1 on the page.
    * INK is something READ: >= 4.5:1 on the page. Measured in both modes by
    * theme/src/tones.test.ts, which also fails if a UnitTone has no pair.
-   * The ai fill is --synap-ai in both modes: the light deep gold clears 3:1 (4.91). */
+   * The ai fill is --synap-ai in both modes: the light lilac clears 3:1 (6.55). */
   --synap-tone-primary-fill: var(--synap-primary);
   --synap-tone-primary-ink: var(--synap-primary-ink);
   --synap-tone-ai-fill: var(--synap-ai);
@@ -119,7 +117,7 @@
   --synap-tone-text-muted-ink: var(--synap-muted);
 
   /* Agent identity — 7-slot categorical scale for distinguishing AI agents.
-   * Slot 0 is --synap-ai (the logo yellow); these are slots 1..7. Muted, sophisticated
+   * Slot 0 is --synap-ai; these are slots 1..7. Muted, sophisticated
    * siblings of the warm paper-and-ink family, mutually distinguishable.
    * DARK: lighter/softer fills so the dark-ink orb glyph (--synap-primary-button-text)
    * stays legible on the fill. */
@@ -137,36 +135,37 @@
   --synap-identity-12: #c99f77; /* sienna/caramel */
 
   /* Background / surfaces */
-  /* AUTHORED page background, the ladder's floor. 2026-10-27: #2b2620 -> #26211c, so a card stands 1.25:1 off the page and a popover 1.15:1 off the card with every ink still >= 4.5:1 on the top step. Warm, never black. Every dark glass / paper / ink value below is tuned against THIS number.
+  /* AUTHORED page background, the ladder's floor (Menteo look, 2026-12-31: #1b1a17). A card stands 1.25:1 off the page and a popover 1.11:1 off the card, with every ink >= 4.5:1 on the top step. Warm, never black. Every dark glass / paper / ink value below is tuned against THIS number.
    * The dark ELEVATION LADDER, lighter as it rises: page < panel < card < raised (scripts/elevation-ladder.test.ts pins the order and the steps). */
-  --synap-background: #26211c;
-  --synap-background-surface: rgba(255, 238, 205, 0.03); /* The PANEL step of the dark elevation ladder (see background): a section / inset wash, 1.08:1 over the page in dark (was 6.5% = 1.20:1, above the card: the ladder ran backwards). */
-  --synap-background-hover: rgba(255, 238, 205, 0.12);
-  --synap-background-press: rgba(255, 238, 205, 0.16);
-  /* spatial paper, the CARD step of the dark elevation ladder (see background). Dark: opaque, 1.25:1 above the page (#26211c); was rgba(57,49,39,.92) = 1.16:1, which read muddy. Ink 10.8:1, secondary 8.3:1, muted 5.6:1 on it. */
-  --synap-paper: #3a3128;
+  --synap-background: #1b1a17;
+  --synap-background-surface: rgba(255, 255, 255, 0.04); /* The PANEL step of the dark elevation ladder (see background): a section / inset wash, 1.11:1 over the page in dark. */
+  --synap-background-hover: rgba(255, 255, 255, 0.07);
+  --synap-background-press: rgba(255, 255, 255, 0.11);
+  /* paper, the CARD step of the dark elevation ladder (see background). Dark: opaque #2e2c28, 1.25:1 above the page (Menteo's #24221f stood 1.10:1 and under the panel film). Ink 12.24:1, secondary 6.60:1, muted 5.11:1 on it. */
+  --synap-paper: #2e2c28;
 
   /* Text / ink */
-  --synap-color: #f4ecdc; /* spatial ink — 12.76:1 */
-  --synap-color-secondary: #d9cfbd; /* spatial ink-2 — 9.72:1 */
-  --synap-muted: #b6aa96; /* spatial ink-3 — 6.55:1 */
+  --synap-color: #f3f0e9; /* ink — 15.29:1 */
+  --synap-color-secondary: #b7b2a8; /* ink-2 — 8.24:1 */
+  --synap-muted: #a29c90; /* ink-3 — 6.38:1 on the page. Dark lifted from Menteo #8f8a7f, which held >= 4.5:1 only up to 1.13x above the page: the ladder's raised steps need it (4.58:1 on floating glass). Light one step darker than Menteo #6f6a60 (4.29:1 on the 5% hover film): 4.55:1 there. */
   --synap-muted-foreground: var(--synap-muted); /* DEPRECATED alias of --synap-muted */
 
   /* Borders */
-  --synap-border-color: rgba(255, 238, 205, 0.09); /* spatial hairline */
-  --synap-border-color-hover: rgba(255, 238, 205, 0.15); /* spatial hairline-2 */
-  --synap-border-color-subtle: rgba(255, 238, 205, 0.06);
-  --synap-border-color-focus: #c28a4a;
+  --synap-border-color: rgba(255, 255, 255, 0.1); /* spatial hairline */
+  --synap-border-color-hover: rgba(255, 255, 255, 0.16); /* spatial hairline-2 */
+  --synap-border-color-subtle: rgba(255, 255, 255, 0.06);
+  --synap-border-color-focus: #a6c6e0;
   /* Image/avatar edge — pure alpha (never tinted) so photos read true */
   --synap-image-outline: rgba(255, 255, 255, 0.1);
 
-  /* Glass / overlay — lifted with the page (was rgba(43,36,28,.78), which sat
-   * at 1.164:1 on #15110d but collapsed to 1.017:1 on #2b2620, i.e. visually
-   * identical to the page). Restored to 1.162:1. Depth stays luminance +
-   * hairline — no shadows added. */
-  --synap-glass-background: rgba(68, 58, 46, 0.94); /* spatial glass-strong */
-  --synap-glass-border: rgba(255, 238, 205, 0.1);
-  --synap-overlay-background: rgba(5, 4, 3, 0.54); /* spatial modal-backdrop */
+  /* Glass / overlay. Dark glass is the RAISED step of the ladder: 82% over the page stands 1.11:1 above the card (Menteo's rgba(42,40,36,.75) sat below the card). Depth stays luminance + hairline. */
+  --synap-glass-background: rgba(60, 57, 52, 0.82); /* spatial glass-strong */
+  --synap-glass-border: rgba(255, 255, 255, 0.08);
+  --synap-overlay-background: rgba(0, 0, 0, 0.4); /* spatial modal-backdrop */
+
+  /* ── Glass backdrop: what a glass surface does to what is behind it. ── */
+  --synap-glass-blur: 26px;
+  --synap-glass-saturate: 170%;
 
   /* Spatial chrome materials — MODE-DIVERGENT literals the spatial-shell chrome
    * paints (atmosphere, floating materials, inputs). Moved here from
@@ -175,60 +174,55 @@
    * The DERIVED `--synap-spatial-*` (color-mix) layer is spatial-derived.css.
    * The atmosphere + the four floating materials are CONTRACT vars — a theme
    * repaints them through @synap-core/theme, never with raw CSS. */
-  --synap-spatial-atmos-1: #1d1812; /* desk ground gradient, top */
-  --synap-spatial-atmos-2: #15110d; /* desk ground gradient, middle */
-  --synap-spatial-atmos-3: #0e0b08; /* desk ground gradient, bottom */
-  --synap-spatial-atmos-tint-a: rgba(184, 126, 62, 0.18);
-  --synap-spatial-atmos-tint-b: rgba(74, 54, 34, 0.42);
-  --synap-spatial-surface-raised: rgba(255, 238, 205, 0.085); /* alpha lift — 1.275:1 */
-  /* The three opaque-ish dark materials (surface-strong, modal-surface, surface-paper-2)
-   * were re-tuned in 2026-08 when --synap-background moved #15110d → #2b2620:
-   * each was authored to sit slightly LIGHTER than the old page, and against the
-   * new one they collapsed onto it (surface-strong 1.179:1 → 1.030:1,
-   * modal-surface 1.111:1 → 1.101:1 and flipped to RECESSED). Lifted so they read
-   * as floating material again — luminance + hairline, never a shadow. */
-  --synap-spatial-surface-strong: #443a2e; /* RAISED step: 1.15:1 over paper, 1.44:1 on #26211c */
-  --synap-spatial-input-surface: rgba(255, 238, 205, 0.06); /* alpha lift — 1.183:1 */
-  --synap-spatial-input-surface-hover: rgba(255, 238, 205, 0.095);
-  --synap-spatial-modal-surface: #443a2e; /* RAISED step (modal): 1.44:1 on #26211c */
-  --synap-spatial-modal-backdrop-glow: rgba(184, 126, 62, 0.14);
-  --synap-spatial-surface-paper-2: rgba(61, 49, 33, 0.9); /* nested surface — 1.164:1 on #2b2620 (was rgba(40,32,22,.90): 1.064:1) */
+  --synap-spatial-atmos-1: #151412; /* desk ground gradient, top */
+  --synap-spatial-atmos-2: #0f0f0d; /* desk ground gradient, middle */
+  --synap-spatial-atmos-3: #0a0a09; /* desk ground gradient, bottom */
+  --synap-spatial-atmos-tint-a: rgba(243, 240, 233, 0.06);
+  --synap-spatial-atmos-tint-b: rgba(10, 10, 9, 0.42);
+  --synap-spatial-surface-raised: rgba(255, 255, 255, 0.085); /* alpha lift — 1.27:1 */
+  /* The opaque dark materials (surface-strong, modal-surface) are the RAISED step of the ladder, in the page's neutral family: 1.11:1 over the card. Luminance + hairline, never a shadow. */
+  --synap-spatial-surface-strong: #36332f; /* RAISED step: 1.11:1 over paper, 1.39:1 on #1b1a17 */
+  --synap-spatial-input-surface: rgba(255, 255, 255, 0.06); /* alpha lift — 1.18:1 */
+  --synap-spatial-input-surface-hover: rgba(255, 255, 255, 0.095);
+  --synap-spatial-modal-surface: #36332f; /* RAISED step (modal): 1.39:1 on #1b1a17 */
+  --synap-spatial-modal-backdrop-glow: rgba(243, 240, 233, 0.06);
+  --synap-spatial-surface-paper-2: rgba(46, 44, 40, 0.9); /* nested surface — 1.22:1 on #1b1a17 */
 
   /* Selection & focus (design-language §8.1) */
-  --synap-selection-bg: rgba(255, 238, 205, 0.085); /* quiet lift for selected/keyboard-cursor row */
+  --synap-selection-bg: rgba(255, 255, 255, 0.085); /* quiet lift for selected/keyboard-cursor row */
   --synap-selection-accent: var(--synap-primary); /* the 2px cursor rail — overridable per-scope on a container */
   /* keyboard focus outline — opaque, so it holds WCAG 2.4.11 / 1.4.11 (>= 3:1 against
    * the ground it is drawn on) on every neutral surface, both modes
    * (scripts/focus-ring.test.ts). The binding grounds are the hover row (dark) and the
    * selected row (light). */
-  --synap-focus-ring: #c28a4a;
+  --synap-focus-ring: #a6c6e0;
 
   /* Lit-edge highlight — promoted from spatial-shell (design-language §8.2) */
-  --synap-highlight: rgba(255, 238, 205, 0.085); /* inset 0 1px 0 top-edge catch-light */
-  --synap-highlight-strong: rgba(255, 238, 205, 0.14); /* stronger edge for popover/modal */
+  --synap-highlight: rgba(255, 255, 255, 0.085); /* inset 0 1px 0 top-edge catch-light */
+  --synap-highlight-strong: rgba(255, 255, 255, 0.14); /* stronger edge for popover/modal */
 
   /* Elevation — ONE scale, tokens only (founder, 2026-11-07, plan 622f058b): flat (--synap-elevation-flat, the 0.5px ring, composed in spatial-derived.css) for rows, panels, sections and pages; card and card-hover for a card; floating for every floating layer. No literal box-shadow (pnpm check:shape). */
-  --synap-elevation-overlay: 0 8px 32px rgba(0, 0, 0, 0.35);
-  --synap-elevation-floating: 0 16px 48px rgba(0, 0, 0, 0.45), 0 2px 8px rgba(0, 0, 0, 0.2);
-  --synap-elevation-card: 0 1px 2px rgba(0, 0, 0, 0.4);
-  --synap-elevation-card-hover: 0 6px 16px -6px rgba(0, 0, 0, 0.5);
+  --synap-elevation-overlay: 0 14px 34px rgba(0, 0, 0, 0.35);
+  --synap-elevation-floating: 0 30px 80px rgba(0, 0, 0, 0.5);
+  --synap-elevation-card: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --synap-elevation-card-hover: 0 10px 30px rgba(0, 0, 0, 0.35), 0 1px 2px rgba(0, 0, 0, 0.3);
 
-  /* Radius — ONE shape family (founder, 2026-11-07, plan 622f058b): every control is a pill (radius-pill), a container in flow is radius-container (8), a floating layer is radius-floating (12), a keycap or code span is radius-xs (4). Underline tabs stay square; avatars and dots stay circles. The numbered steps and older names below are the scale they replace. */
+  /* Radius — ONE shape family (founder, 2026-11-07, plan 622f058b; Menteo corners 2026-12-31): a control is radius-control (12), a container in flow is radius-container (18), a floating layer is radius-floating (24), a keycap or code span is radius-xs (4). radius-pill stays the true pill (avatars, dots, page-level pill controls). Underline tabs stay square; avatars and dots stay circles. The numbered steps and older names below are the scale they replace. */
   --synap-radius-pill: 9999px; /* every control: button, input, chip, tab, segmented control, badge, select trigger, on the page and inside a card */
-  --synap-radius-container: 8px; /* a container in flow: card, panel, option card, and a row or menu item inside a floating layer (concentric with radius-floating) */
-  --synap-radius-floating: 12px; /* a floating layer: popover, menu, dialog, floating panel */
-  --synap-radius-xs: 4px; /* keycaps and code spans ONLY; never a control (controls are pills) */
+  --synap-radius-container: 18px; /* a container in flow: card, panel, option card, and a row or menu item inside a floating layer (concentric with radius-floating) */
+  --synap-radius-floating: 24px; /* a floating layer: popover, menu, dialog, floating panel */
+  --synap-radius-xs: 4px; /* keycaps and code spans ONLY; never a control (controls are radius-control) */
   --synap-radius-chip: var(--synap-radius-xs); /* DEPRECATED (a chip is a control: a pill) — use --synap-radius-pill; a keycap uses --synap-radius-xs */
   --synap-radius-1: 6px;
   --synap-radius-2: var(--synap-radius-container); /* DEPRECATED numbered step — use --synap-radius-container */
   --synap-radius-3: var(--synap-radius-floating); /* DEPRECATED numbered step — use --synap-radius-floating */
-  --synap-radius-4: 16px;
+  --synap-radius-4: 18px;
   --synap-radius-5: 18px; /* large container surfaces / floating islands */
-  --synap-radius-overlay: 22px; /* side panels / large glass surfaces */
-  --synap-radius-modal: 28px; /* modal cards */
+  --synap-radius-overlay: 24px; /* side panels / large glass surfaces */
+  --synap-radius-modal: 24px; /* modal cards */
   --synap-radius-round: var(--synap-radius-pill); /* DEPRECATED — use --synap-radius-pill */
   --synap-radius-card: var(--synap-radius-container); /* DEPRECATED — use --synap-radius-container (a card, an option card, an open row panel) */
-  --synap-radius-control: var(--synap-radius-pill); /* a control inside a card, a panel or a row: a pill, like every control (founder, 2026-11-07) */
+  --synap-radius-control: 12px; /* a control inside a card, a panel or a row: 12, concentric with the 18 container (Menteo corners, 2026-12-31; was a pill) */
 
   /* ── Border width (founder, 2026-11-07, plan 622f058b) ──────────────────────
    * `border-width-hairline` 1 = a drawn edge (a divider, an input outline); `border-width-strong` 2 = a selected or emphasised edge. The 0.5px card ring is not a border: it is --synap-ring-width, drawn as a box-shadow (--synap-elevation-flat). */
@@ -302,13 +296,12 @@
   --synap-text-5xl: 48px; /* hero display (absorbs 40,48) */
 
   /* Fonts */
-  --synap-font-heading: "Fraunces", Georgia, "Times New Roman", serif;
+  --synap-font-heading:
+    ui-rounded, "SF Pro Rounded", system-ui, -apple-system, sans-serif;
   --synap-font-body:
-    "Geist", "DM Sans", -apple-system, BlinkMacSystemFont, system-ui,
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto,
     sans-serif;
-  --synap-font-mono:
-    "Geist Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo,
-    monospace;
+  --synap-font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 
   /* Font weight — the snap set (2,331 web literals: 600 ×1218, 500 ×565, 700 ×293, 400 ×49, 800 ×12; the variable-font
    * off-grid weights snap 450→500, 550/650→600, 680/720/750/760→700). Relay uses the same five. */
@@ -332,15 +325,15 @@
    * text scale, absorb rules included) + leading + weight + tracking. Web emits one custom property per
    * part (`--synap-type-<role>-family|-size|-leading|-weight|-tracking`, plus `-transform` /
    * `-numeric` where the role sets them) and `SYNAP_TYPE.<role>` for inline styles; native emits RN
-   * style objects (`synapNative.type.<role>`). Heading/display faces are Fraunces; body is the body face
+   * style objects (`synapNative.type.<role>`). Heading/display faces are the heading face (--synap-font-heading); body is the body face
    * (relay renders body roles in the platform system font by rule). */
-  /* display — screen title — Fraunces 28/34 */
+  /* display — screen title — heading face 28/34 */
   --synap-type-display-family: var(--synap-font-heading);
   --synap-type-display-size: var(--synap-text-3xl);
   --synap-type-display-weight: var(--synap-weight-bold);
   --synap-type-display-leading: var(--synap-leading-tight);
   --synap-type-display-tracking: 0;
-  /* title — section / sheet title — Fraunces 20/26 */
+  /* title — section / sheet title — heading face 20/26 */
   --synap-type-title-family: var(--synap-font-heading);
   --synap-type-title-size: var(--synap-text-xl);
   --synap-type-title-weight: var(--synap-weight-semibold);
@@ -428,17 +421,20 @@
    * snap: 80–100ms → instant, 130 → fast, 140–180 → base, 200–240 → slow,
    * 260–320 → slower (≥400ms deliberate, loops and delays stay literal).
    * Consumers reference these vars with literal fallbacks; spring physics
-   * lives in the `spring` group (JS/native only). */
+   * lives in the `spring` group (JS/native only).
+   * Retuned 2026-12-31 (Menteo look): `-fast` 160ms (the ceiling for frequent acts), `-base` stays 160ms, `-slow` 260ms, `ease-standard` the iOS curve cubic-bezier(0.32, 0.72, 0, 1); `ease-enter` / `ease-exit`, `-rise` and `-draw` unchanged. */
   --synap-duration-instant: 100ms;
-  --synap-duration-fast: 120ms;
+  --synap-duration-fast: 160ms;
   --synap-duration-base: 160ms;
-  --synap-duration-slow: 220ms;
+  --synap-duration-slow: 260ms;
   --synap-duration-slower: 300ms;
   --synap-duration-rise: 360ms; /* a card, an outcome or an opened row rising into place (AffectUI 360ms) */
   --synap-duration-draw: 420ms; /* a connector drawing on, a tree node entering (AffectUI 420ms) */
-  --synap-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --synap-ease-standard: cubic-bezier(0.32, 0.72, 0, 1);
   --synap-ease-enter: cubic-bezier(0.22, 1, 0.36, 1);
   --synap-ease-exit: cubic-bezier(0.3, 0, 1, 1);
+  --synap-ease-spring: linear(0, 0.049, 0.157, 0.285, 0.411, 0.526, 0.624, 0.706, 0.772, 0.825, 0.867, 0.899, 0.924, 0.943, 0.957, 0.968, 0.976, 0.983, 0.987, 0.99, 0.993, 0.995, 0.996, 0.997, 1);
+  --synap-press-scale: 0.98;
 
   /* ── Motion presets (founder decision 2026-10-13) ───────────────────────────
    * The timing half of the ONE named menu of motion presets: fade · fade-rise ·
@@ -565,40 +561,38 @@
 html.light,
 .light {
   color-scheme: light;
-  --synap-primary: #a86e2e; /* spatial ochre (light) — #a86e2e since D10 (was #b07232): 3.49:1 page / 3.98 paper, up from 3.25 / 3.71 */
-  --synap-primary-hover: #5f3c13; /* spatial ochre-ink */
-  --synap-primary-light: rgba(168, 110, 46, 0.14); /* spatial ochre-soft */
-  --synap-primary-button: #9d652c; /* 4.53:1 under --synap-primary-button-text — see :root DARK block */
-  --synap-primary-button-text: #fbf7ee;
-  /* Small/bold text set in --synap-primary on its own --synap-primary-light wash
-   * over the page measures 3.00:1 in light mode (fails WCAG AA 4.5:1 for <18px/600) —
-   * reuse --synap-primary-hover's darker ochre-ink value, which clears 6.92:1
-   * against the same blended tint (re-measured 2026-09-23 for the #a86e2e ochre). */
-  --synap-primary-ink: #5f3c13;
-  --synap-secondary: #2f6d69; /* spatial teal (light) */
-  --synap-secondary-hover: #1f5c58;
-  --synap-secondary-light: rgba(47, 109, 105, 0.12);
+  --synap-primary: #1d1c19; /* ink (light): BLACK is the one filled action (Menteo look, 2026-12-31): 14.97:1 page / 16.32 paper */
+  --synap-primary-hover: #000000; /* deepest ink */
+  --synap-primary-light: rgba(29, 28, 25, 0.1); /* selection film: ink at 10%, a step above the 5% --synap-background-hover so a selected row reads apart from a hovered one (founder, 2026-12-31) */
+  --synap-primary-button: #1d1c19; /* 17.04:1 under --synap-primary-button-text — see :root DARK block */
+  --synap-primary-button-text: #ffffff;
+  /* --synap-primary-ink (light) is the ink: 14.97:1 on the page, 12.30:1 on its own
+   * --synap-primary-light wash over the page. */
+  --synap-primary-ink: #1d1c19;
+  --synap-secondary: #35617f; /* Menteo sky (light) */
+  --synap-secondary-hover: #2c5069;
+  --synap-secondary-light: rgba(207, 224, 238, 0.6);
 
-  --synap-ai: #756201;
-  --synap-ai-light: rgba(255, 219, 35, 0.3);
-  --synap-ai-hover: #5e4f01;
-  /* --synap-ai-ink (light) is the deep gold one step below the mark: 5.58:1 on
-   * --synap-background (#f0e8d6), 6.36 on paper, 5.33 on the --synap-ai-light wash. */
-  --synap-ai-ink: #6b5a02;
-  --synap-ai-surface: #ffdb23;
+  --synap-ai: #5b4b8a;
+  --synap-ai-light: rgba(227, 220, 244, 0.7);
+  --synap-ai-hover: #33294f;
+  /* --synap-ai-ink (light) is the lilac mark itself: 6.55:1 on
+   * --synap-background (#f3f0e9), 7.13 on paper, 5.88 on the --synap-ai-light wash. */
+  --synap-ai-ink: #5b4b8a;
+  --synap-ai-surface: #e3dcf4;
 
-  --synap-success: #5e7351; /* spatial sage (light) */
-  --synap-success-light: rgba(94, 115, 81, 0.14);
-  --synap-success-ink: #3f5136; /* the sage fill is only 4.25:1 on the page — same ramp darkened: 7.05 page / 5.98 on its own wash */
-  --synap-error: #9e4729; /* spatial clay (light) */
-  --synap-error-light: rgba(158, 71, 41, 0.1);
-  --synap-error-ink: #8a3d22; /* the clay fill is 4.44:1 as a pill label on its own wash — one step down: 5.43 wash / 6.21 page */
-  --synap-warning: #e25500;
-  --synap-warning-light: rgba(226, 85, 0, 0.12);
-  --synap-warning-ink: #9b3d00; /* the orange fill is 3.11:1 on the page — burnt orange: 5.62 page / 4.89 wash */
-  --synap-info: #2f6d69;
-  --synap-info-light: rgba(47, 109, 105, 0.12);
-  --synap-info-ink: #255551; /* the teal fill is 4.20:1 on its own wash — one step down: 6.90 page / 5.90 wash */
+  --synap-success: #3f6b4e; /* Menteo sage (light) */
+  --synap-success-light: rgba(207, 226, 211, 0.6);
+  --synap-success-ink: #34583f; /* sage ink: 7.06 page / 6.36 on its own wash */
+  --synap-error: #b4442c; /* Menteo clay (light) */
+  --synap-error-light: rgba(217, 83, 59, 0.12);
+  --synap-error-ink: #943823; /* clay ink: 6.48 page / 5.62 on its own wash */
+  --synap-warning: #9a5530;
+  --synap-warning-light: rgba(245, 216, 196, 0.6);
+  --synap-warning-ink: #7e4425; /* peach ink: 6.73 page / 6.07 on its own wash */
+  --synap-info: #35617f;
+  --synap-info-light: rgba(207, 224, 238, 0.6);
+  --synap-info-ink: #2c5069; /* sky ink: 7.51 page / 6.78 on its own wash */
 
   --synap-tone-primary-fill: var(--synap-primary);
   --synap-tone-primary-ink: var(--synap-primary-ink);
@@ -633,58 +627,58 @@ html.light,
   --synap-identity-11: #6b5aad; /* periwinkle/lavender */
   --synap-identity-12: #8f6740; /* sienna/caramel */
 
-  --synap-background: #f0e8d6; /* spatial atmos-1 (light) */
-  --synap-background-surface: rgba(255, 252, 245, 0.48); /* spatial surface */
-  --synap-background-hover: rgba(50, 38, 22, 0.06);
-  --synap-background-press: rgba(50, 38, 22, 0.1);
-  --synap-paper: #fbf7ee; /* spatial paper */
+  --synap-background: #f3f0e9; /* Menteo page (light) */
+  --synap-background-surface: rgba(29, 28, 25, 0.03); /* spatial surface */
+  --synap-background-hover: rgba(29, 28, 25, 0.05);
+  --synap-background-press: rgba(29, 28, 25, 0.09);
+  --synap-paper: #fbfaf6; /* Menteo paper */
 
-  --synap-color: #1f1b17; /* spatial ink */
-  --synap-color-secondary: #3a3530; /* spatial ink-2 */
-  --synap-muted: #685f54; /* spatial ink-3 */
+  --synap-color: #1d1c19; /* spatial ink */
+  --synap-color-secondary: #67635b; /* spatial ink-2 */
+  --synap-muted: #6b665c; /* spatial ink-3 */
   --synap-muted-foreground: var(--synap-muted); /* DEPRECATED alias of --synap-muted */
 
-  --synap-border-color: rgba(50, 38, 22, 0.1); /* spatial hairline */
-  --synap-border-color-hover: rgba(50, 38, 22, 0.16);
-  --synap-border-color-subtle: rgba(50, 38, 22, 0.05);
-  --synap-border-color-focus: #a86e2e;
-  --synap-image-outline: rgba(0, 0, 0, 0.1);
+  --synap-border-color: rgba(29, 28, 25, 0.1); /* spatial hairline */
+  --synap-border-color-hover: rgba(29, 28, 25, 0.16);
+  --synap-border-color-subtle: rgba(29, 28, 25, 0.06);
+  --synap-border-color-focus: #35617f;
+  --synap-image-outline: rgba(29, 28, 25, 0.1);
 
-  --synap-glass-background: rgba(252, 247, 238, 0.84); /* spatial glass-strong */
-  --synap-glass-border: rgba(120, 95, 60, 0.12);
-  --synap-overlay-background: rgba(52, 39, 22, 0.34); /* spatial modal-backdrop */
+  --synap-glass-background: rgba(255, 255, 255, 0.55); /* spatial glass-strong */
+  --synap-glass-border: rgba(255, 255, 255, 0.8);
+  --synap-overlay-background: rgba(40, 35, 28, 0.22); /* spatial modal-backdrop */
 
-  --synap-spatial-atmos-1: #f0e8d6;
-  --synap-spatial-atmos-2: #e6dbc4;
-  --synap-spatial-atmos-3: #d8caae;
-  --synap-spatial-atmos-tint-a: rgba(255, 232, 198, 0.55);
-  --synap-spatial-atmos-tint-b: rgba(184, 140, 95, 0.18);
-  --synap-spatial-surface-raised: rgba(255, 252, 245, 0.58);
-  --synap-spatial-surface-strong: rgba(255, 252, 245, 0.86);
-  --synap-spatial-input-surface: rgba(255, 252, 245, 0.7);
-  --synap-spatial-input-surface-hover: rgba(255, 252, 245, 0.84);
-  --synap-spatial-modal-surface: rgba(255, 252, 245, 0.82);
-  --synap-spatial-modal-backdrop-glow: rgba(255, 252, 245, 0.18);
-  --synap-spatial-surface-paper-2: rgba(245, 240, 228, 0.85);
+  --synap-spatial-atmos-1: #f3f0e9;
+  --synap-spatial-atmos-2: #e8e5df;
+  --synap-spatial-atmos-3: #dcd9d2;
+  --synap-spatial-atmos-tint-a: rgba(251, 250, 246, 0.55);
+  --synap-spatial-atmos-tint-b: rgba(29, 28, 25, 0.06);
+  --synap-spatial-surface-raised: rgba(251, 250, 246, 0.58);
+  --synap-spatial-surface-strong: rgba(251, 250, 246, 0.86);
+  --synap-spatial-input-surface: rgba(251, 250, 246, 0.7);
+  --synap-spatial-input-surface-hover: rgba(251, 250, 246, 0.84);
+  --synap-spatial-modal-surface: rgba(251, 250, 246, 0.82);
+  --synap-spatial-modal-backdrop-glow: rgba(251, 250, 246, 0.18);
+  --synap-spatial-surface-paper-2: rgba(243, 240, 233, 0.85);
 
   /* Selection & focus (design-language §8.1) */
-  --synap-selection-bg: rgba(50, 38, 22, 0.05);
+  --synap-selection-bg: rgba(29, 28, 25, 0.05);
   --synap-selection-accent: var(--synap-primary);
-  --synap-focus-ring: #a86e2e;
+  --synap-focus-ring: #35617f;
 
   /* Lit-edge highlight (design-language §8.2) */
-  --synap-highlight: rgba(255, 252, 245, 0.56);
-  --synap-highlight-strong: rgba(255, 252, 245, 0.68);
+  --synap-highlight: rgba(251, 250, 246, 0.56);
+  --synap-highlight-strong: rgba(251, 250, 246, 0.68);
 
   /* Elevation — ambient lift for glass over canvas (design-language §8.3) */
-  --synap-elevation-overlay: 0 8px 32px rgba(50, 38, 22, 0.12);
-  --synap-elevation-floating: 0 16px 48px rgba(50, 38, 22, 0.18), 0 2px 8px rgba(50, 38, 22, 0.1);
-  --synap-elevation-card: 0 1px 1px -1px rgba(50, 38, 22, 0.1), 0 1px 2px rgba(50, 38, 22, 0.05);
-  --synap-elevation-card-hover: 0 4px 12px -4px rgba(50, 38, 22, 0.14), 0 1px 2px rgba(50, 38, 22, 0.06);
+  --synap-elevation-overlay: 0 14px 34px rgba(52, 40, 25, 0.12);
+  --synap-elevation-floating: 0 30px 80px rgba(40, 30, 20, 0.25);
+  --synap-elevation-card: 0 1px 2px rgba(52, 40, 25, 0.06);
+  --synap-elevation-card-hover: 0 10px 30px rgba(52, 40, 25, 0.09), 0 1px 2px rgba(52, 40, 25, 0.06);
 
   /* Theme-helper contract (LIGHT) — see DARK block for purpose. */
   --synap-theme-mix-base: #ffffff;             /* chrome lifts toward white */
-  --synap-theme-shadow-base: rgba(58, 42, 18, 1); /* shadow ink — warm brown in light */
+  --synap-theme-shadow-base: rgba(52, 40, 25, 1); /* shadow ink — warm brown in light */
   --synap-theme-edge-alpha: 85%;               /* inset top-highlight strength */
   --synap-theme-tonal-hover-tint: 34%;
   --synap-theme-mode: light;
@@ -698,34 +692,34 @@ html.dark,
 .dark,
 .synap-spatial--dark {
   color-scheme: dark;
-  --synap-primary: #c28a4a;
-  --synap-primary-hover: #d9964a;
-  --synap-primary-light: rgba(194, 138, 74, 0.16);
-  --synap-primary-button: var(--synap-primary); /* 5.73:1 under --synap-primary-button-text */
-  --synap-primary-button-text: #1f1b17;
-  --synap-primary-ink: #e0a25b; /* see :root DARK block — 4.53:1 on its wash over the card */
-  --synap-secondary: #76b9b2;
-  --synap-secondary-hover: #8fcfc8;
-  --synap-secondary-light: rgba(118, 185, 178, 0.13);
+  --synap-primary: #f3f0e9;
+  --synap-primary-hover: #ffffff;
+  --synap-primary-light: rgba(243, 240, 233, 0.14);
+  --synap-primary-button: var(--synap-primary); /* 15.29:1 under --synap-primary-button-text */
+  --synap-primary-button-text: #1b1a17;
+  --synap-primary-ink: #f3f0e9; /* see :root DARK block — 8.09:1 on its wash over the card */
+  --synap-secondary: #a6c6e0;
+  --synap-secondary-hover: #bcd5ea;
+  --synap-secondary-light: rgba(166, 198, 224, 0.14);
 
-  --synap-ai: #ffdb23;
-  --synap-ai-light: rgba(255, 219, 35, 0.14);
-  --synap-ai-hover: #ffe885;
-  --synap-ai-ink: #ffdb23; /* see :root DARK block — 11.00:1 on --synap-background #2b2620 */
-  --synap-ai-surface: #ffdb23;
+  --synap-ai: #c6b8ef;
+  --synap-ai-light: rgba(198, 184, 239, 0.16);
+  --synap-ai-hover: #e3dcf4;
+  --synap-ai-ink: #c6b8ef; /* see :root DARK block — 9.53:1 on --synap-background #1b1a17 */
+  --synap-ai-surface: #e3dcf4;
 
-  --synap-success: #a8ba91;
-  --synap-success-light: rgba(168, 186, 145, 0.13);
-  --synap-success-ink: #a8ba91; /* see :root DARK block */
-  --synap-error: #db8867;
-  --synap-error-light: rgba(217, 131, 97, 0.13);
-  --synap-error-ink: #e59878; /* see :root DARK block */
-  --synap-warning: #ff6a0d;
-  --synap-warning-light: rgba(255, 106, 13, 0.16);
-  --synap-warning-ink: #ff9044; /* see :root DARK block */
-  --synap-info: #76b9b2;
-  --synap-info-light: rgba(118, 185, 178, 0.13);
-  --synap-info-ink: #8fc9c3; /* see :root DARK block */
+  --synap-success: #a9cdb2;
+  --synap-success-light: rgba(169, 205, 178, 0.14);
+  --synap-success-ink: #bfdcc6; /* see :root DARK block */
+  --synap-error: #e08a72;
+  --synap-error-light: rgba(224, 138, 114, 0.14);
+  --synap-error-ink: #ea9e88; /* see :root DARK block */
+  --synap-warning: #e8b08a;
+  --synap-warning-light: rgba(232, 176, 138, 0.16);
+  --synap-warning-ink: #f0c3a4; /* see :root DARK block */
+  --synap-info: #a6c6e0;
+  --synap-info-light: rgba(166, 198, 224, 0.14);
+  --synap-info-ink: #bcd5ea; /* see :root DARK block */
 
   --synap-tone-primary-fill: var(--synap-primary);
   --synap-tone-primary-ink: var(--synap-primary-ink);
@@ -758,54 +752,54 @@ html.dark,
   --synap-identity-11: #a89bd2;
   --synap-identity-12: #c99f77;
 
-  --synap-background: #26211c; /* see :root DARK block — authored page background */
-  --synap-background-surface: rgba(255, 238, 205, 0.03);
-  --synap-background-hover: rgba(255, 238, 205, 0.12);
-  --synap-background-press: rgba(255, 238, 205, 0.16);
-  --synap-paper: #3a3128; /* CARD step: 1.25:1 above the page */
+  --synap-background: #1b1a17; /* see :root DARK block — authored page background */
+  --synap-background-surface: rgba(255, 255, 255, 0.04);
+  --synap-background-hover: rgba(255, 255, 255, 0.07);
+  --synap-background-press: rgba(255, 255, 255, 0.11);
+  --synap-paper: #2e2c28; /* CARD step: 1.25:1 above the page */
 
-  --synap-color: #f4ecdc;
-  --synap-color-secondary: #d9cfbd;
-  --synap-muted: #b6aa96;
+  --synap-color: #f3f0e9;
+  --synap-color-secondary: #b7b2a8;
+  --synap-muted: #a29c90;
   --synap-muted-foreground: var(--synap-muted);
 
-  --synap-border-color: rgba(255, 238, 205, 0.09);
-  --synap-border-color-hover: rgba(255, 238, 205, 0.15);
-  --synap-border-color-subtle: rgba(255, 238, 205, 0.06);
-  --synap-border-color-focus: #c28a4a;
+  --synap-border-color: rgba(255, 255, 255, 0.1);
+  --synap-border-color-hover: rgba(255, 255, 255, 0.16);
+  --synap-border-color-subtle: rgba(255, 255, 255, 0.06);
+  --synap-border-color-focus: #a6c6e0;
   --synap-image-outline: rgba(255, 255, 255, 0.1);
 
-  --synap-glass-background: rgba(68, 58, 46, 0.94); /* RAISED step at 94% (floating glass) */
-  --synap-glass-border: rgba(255, 238, 205, 0.1);
-  --synap-overlay-background: rgba(5, 4, 3, 0.54);
+  --synap-glass-background: rgba(60, 57, 52, 0.82); /* RAISED step at 82% (floating glass) */
+  --synap-glass-border: rgba(255, 255, 255, 0.08);
+  --synap-overlay-background: rgba(0, 0, 0, 0.4);
 
-  --synap-spatial-atmos-1: #1d1812;
-  --synap-spatial-atmos-2: #15110d;
-  --synap-spatial-atmos-3: #0e0b08;
-  --synap-spatial-atmos-tint-a: rgba(184, 126, 62, 0.18);
-  --synap-spatial-atmos-tint-b: rgba(74, 54, 34, 0.42);
-  --synap-spatial-surface-raised: rgba(255, 238, 205, 0.085);
-  --synap-spatial-surface-strong: #443a2e;
-  --synap-spatial-input-surface: rgba(255, 238, 205, 0.06);
-  --synap-spatial-input-surface-hover: rgba(255, 238, 205, 0.095);
-  --synap-spatial-modal-surface: #443a2e;
-  --synap-spatial-modal-backdrop-glow: rgba(184, 126, 62, 0.14);
-  --synap-spatial-surface-paper-2: rgba(61, 49, 33, 0.9);
+  --synap-spatial-atmos-1: #151412;
+  --synap-spatial-atmos-2: #0f0f0d;
+  --synap-spatial-atmos-3: #0a0a09;
+  --synap-spatial-atmos-tint-a: rgba(243, 240, 233, 0.06);
+  --synap-spatial-atmos-tint-b: rgba(10, 10, 9, 0.42);
+  --synap-spatial-surface-raised: rgba(255, 255, 255, 0.085);
+  --synap-spatial-surface-strong: #36332f;
+  --synap-spatial-input-surface: rgba(255, 255, 255, 0.06);
+  --synap-spatial-input-surface-hover: rgba(255, 255, 255, 0.095);
+  --synap-spatial-modal-surface: #36332f;
+  --synap-spatial-modal-backdrop-glow: rgba(243, 240, 233, 0.06);
+  --synap-spatial-surface-paper-2: rgba(46, 44, 40, 0.9);
 
   /* Selection & focus (design-language §8.1) */
-  --synap-selection-bg: rgba(255, 238, 205, 0.085);
+  --synap-selection-bg: rgba(255, 255, 255, 0.085);
   --synap-selection-accent: var(--synap-primary);
-  --synap-focus-ring: #c28a4a;
+  --synap-focus-ring: #a6c6e0;
 
   /* Lit-edge highlight (design-language §8.2) */
-  --synap-highlight: rgba(255, 238, 205, 0.085);
-  --synap-highlight-strong: rgba(255, 238, 205, 0.14);
+  --synap-highlight: rgba(255, 255, 255, 0.085);
+  --synap-highlight-strong: rgba(255, 255, 255, 0.14);
 
   /* Elevation — ambient lift for glass over canvas (design-language §8.3) */
-  --synap-elevation-overlay: 0 8px 32px rgba(0, 0, 0, 0.35);
-  --synap-elevation-floating: 0 16px 48px rgba(0, 0, 0, 0.45), 0 2px 8px rgba(0, 0, 0, 0.2);
-  --synap-elevation-card: 0 1px 2px rgba(0, 0, 0, 0.4);
-  --synap-elevation-card-hover: 0 6px 16px -6px rgba(0, 0, 0, 0.5);
+  --synap-elevation-overlay: 0 14px 34px rgba(0, 0, 0, 0.35);
+  --synap-elevation-floating: 0 30px 80px rgba(0, 0, 0, 0.5);
+  --synap-elevation-card: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --synap-elevation-card-hover: 0 10px 30px rgba(0, 0, 0, 0.35), 0 1px 2px rgba(0, 0, 0, 0.3);
 
   /* Theme-helper contract (DARK re-assert) — see :root DARK block. */
   --synap-theme-mix-base: #ffffff;
@@ -836,7 +830,7 @@ html.dark,
 [data-theme="light"], html.light, .light,
 [data-theme="dark"], html.dark, .dark,
 .synap-spatial, .synap-spatial--dark {
-  --synap-ai-foreground: #1f1b17; /* text on --synap-ai-surface (the logo yellow): #1f1b17 = 12.55:1 */
+  --synap-ai-foreground: #33294f; /* text on --synap-ai-surface (pale lilac, both modes): #33294f = 10.06:1 */
 }
 
 /* ════════════════════════════════════════════════════════════════════════════
