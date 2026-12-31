@@ -66,11 +66,14 @@ export async function goalMovesInWords<
     // Once it moved, it leaves from nowhere.
     const from = at && at !== stored.toProjectId ? nameOf.get(at) : undefined;
     const goal = typeof data.name === "string" ? `"${data.name}"` : "a goal";
+    const title = `Move ${goal}${from ? ` from ${from}` : ""} to ${to}`;
     return {
       ...row,
       data: {
         ...envelope,
-        summary: `Move ${goal}${from ? ` from ${from}` : ""} to ${to}`,
+        summary: title,
+        // Read first: a revise's own words must not stand in its place.
+        _summary: title,
         data: {
           ...data,
           [GOAL_MOVE_WORDS_KEY]: [`Moves this goal to ${to}.`, stored.says]

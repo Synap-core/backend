@@ -66,6 +66,11 @@ export * from "./landed.js";
 export * from "./open-target.js";
 // The order a whole session's proposals are approved in (`approveSession`).
 export * from "./session-approval.js";
+// One sentence of what approving one request, or a group, changes.
+export {
+  changeSentence,
+  type ChangeSentenceRow,
+} from "./readings/change-sentence.js";
 // Which proposals one "Approve all" press may sweep in (`bulkEligibility`).
 export * from "./bulk-eligibility.js";
 export type {

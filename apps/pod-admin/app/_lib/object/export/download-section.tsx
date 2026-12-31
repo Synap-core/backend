@@ -226,7 +226,7 @@ export interface DocumentDownload {
  */
 export function useDocumentDownload(
   documentId: string,
-  { madePage = false }: { madePage?: boolean } = {}
+  { webPage = false }: { webPage?: boolean } = {}
 ): DocumentDownload {
   const t = exportT();
   const utils = trpc.useUtils();
@@ -252,7 +252,7 @@ export function useDocumentDownload(
   const receipt = made?.documentId === documentId ? made.receipt : null;
   const state = downloadState({
     document: doc,
-    madePage,
+    webPage,
     engine,
     running: exportPdf.isPending,
     keep: status.data?.keep,

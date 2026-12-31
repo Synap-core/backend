@@ -22,6 +22,8 @@ export const en = {
     "This is the sheet it is printed on: white, in light colours. The pages may break differently in the PDF.",
   "pdf.slides": "One slide a page.",
   "pdf.release": "Made from its release, not from the changes made since.",
+  "pdf.scripts":
+    "A PDF shows the page before anything in it runs: what a button opens, or what the page draws for itself, isn’t in it.",
   "pdf.make": "Make the PDF",
   "start.unknown": "Not checked: whether it is public",
   "start.others": "Made by someone else",
@@ -145,7 +147,7 @@ export const en = {
     "{who}, and {n, plural, one {1 person} other {{n} people}} you shared it with",
   "share.who.invited":
     "{n, plural, one {1 person is invited} other {{n} people are invited}}, and can open it after joining.",
-  "share.named.on": "A public copy shows the writer’s name and the date.",
+  "share.named.on": "A public link shows the writer’s name and the date.",
   "share.named.off": "The writer’s name and the date are left out.",
   "share.views":
     "Whoever opens this page or its PDF sees only the title of each Synap view: {names}. Change a title in Edit.",
@@ -183,6 +185,8 @@ export const fr: Catalog<typeof en> = {
   "pdf.slides": "Une diapositive par page.",
   "pdf.release":
     "Créé à partir de sa version publiée, sans les modifications faites depuis.",
+  "pdf.scripts":
+    "Un PDF montre la page avant que quoi que ce soit n’y fonctionne : ce qu’un bouton ouvre, ou ce que la page dessine elle-même, n’y est pas.",
   "pdf.make": "Créer le PDF",
   "start.unknown": "Non vérifié : si elle est publique",
   "start.others": "Créée par quelqu’un d’autre",
@@ -311,7 +315,7 @@ export const fr: Catalog<typeof en> = {
     "{who}, et {n, plural, one {1 personne} other {{n} personnes}} avec qui vous l’avez partagé",
   "share.who.invited":
     "{n, plural, one {1 personne est invitée et pourra l’ouvrir} other {{n} personnes sont invitées et pourront l’ouvrir}} après avoir accepté.",
-  "share.named.on": "Une copie publique montre le nom de l’auteur et la date.",
+  "share.named.on": "Un lien public montre le nom de l’auteur et la date.",
   "share.named.off": "Le nom de l’auteur et la date ne sont pas affichés.",
   "share.views":
     "Qui ouvre cette page ou son PDF voit seulement le titre de chaque vue Synap : {names}. Un titre se change dans Modifier.",
