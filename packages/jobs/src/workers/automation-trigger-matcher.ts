@@ -40,6 +40,7 @@ import {
   observationTrustClass,
   entities,
   isNull,
+  automationOwnerHasSpaceAccess,
 } from "@synap/database";
 import type { AutomationTriggerConfig } from "@synap/database";
 import { matchMessageShape, type MessageEnvelope } from "@synap/database";
@@ -1447,12 +1448,16 @@ export async function dropNotReadingTheConversation<
  * The record is `deriveEventScopeEntityId`'s: the entity the event is about,
  * deletes included. No such entity: nothing to judge, all kept. The person
  * whose event it is needs no read, as for a conversation
- * (`dropNotReadingTheConversation`). An automation nobody owns, or a record
- * that is no longer there, starts nothing of anybody else's. A failed read
- * throws: the job is retried, never fired on a guess.
+ * (`dropNotReadingTheConversation`). An automation whose person no longer
+ * has a seat in its space (`automationOwnerHasSpaceAccess`) is KEPT: its run
+ * is refused before any step and the automation paused with the reason its
+ * person sees (`handleAutomationExecute`), never stopped in silence here. An
+ * automation nobody owns, or a record that is no longer there, starts
+ * nothing of anybody else's. A failed read throws: the job is retried, never
+ * fired on a guess.
  */
 export async function dropNotReadingTheRecord<
-  T extends { id: string; createdBy: string },
+  T extends { id: string; createdBy: string; workspaceId: string | null },
 >(
   candidates: T[],
   eventActorIds: readonly string[],
@@ -1463,6 +1468,18 @@ export async function dropNotReadingTheRecord<
   const foreign = candidates.filter((a) => !actors.has(a.createdBy));
   if (foreign.length === 0) return candidates;
 
+  const seated = new Map<string, boolean>();
+  for (const a of foreign) {
+    const key = `${a.createdBy}|${a.workspaceId ?? ""}`;
+    if (seated.has(key)) continue;
+    seated.set(
+      key,
+      await automationOwnerHasSpaceAccess(db, {
+        ownerId: a.createdBy,
+        workspaceId: a.workspaceId,
+      })
+    );
+  }
   const persons = await personsOfOwners(
     db,
     foreign.map((a) => a.createdBy)
@@ -1475,6 +1492,7 @@ export async function dropNotReadingTheRecord<
   }
   return candidates.filter((a) => {
     if (actors.has(a.createdBy)) return true;
+    if (!seated.get(`${a.createdBy}|${a.workspaceId ?? ""}`)) return true;
     const person = persons.get(a.createdBy);
     if (person && reads.get(person)) return true;
     logger.info(

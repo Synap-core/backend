@@ -19,7 +19,11 @@ const h = vi.hoisted(() => ({
     exec: (sql: string) => Promise<unknown>;
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
   },
-  sent: [] as Array<{ queue: string; automationId: string }>,
+  sent: [] as Array<{
+    queue: string;
+    automationId: string;
+    payload: Record<string, unknown>;
+  }>,
   queries: [] as string[],
 }));
 
@@ -36,14 +40,19 @@ vi.mock("@synap/database", async (importOriginal) => {
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   getBoss: () => ({
-    send: async (queue: string, payload: { automationId: string }) => {
-      h.sent.push({ queue, automationId: payload.automationId });
+    send: async (
+      queue: string,
+      payload: { automationId: string } & Record<string, unknown>
+    ) => {
+      h.sent.push({ queue, automationId: payload.automationId, payload });
       return "job-id";
     },
   }),
 }));
 
 import { handleAutomationTriggerMatch } from "@synap/jobs/workers/automation-trigger-matcher.js";
+import { handleAutomationExecute } from "@synap/jobs/workers/automation-executor.js";
+import { AUTOMATION_OWNER_LEFT_SPACE } from "@synap/database";
 // Registers the entity read floor the matcher asks, as the API process does.
 import "../../utils/object-room-floors.js";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
@@ -315,6 +324,39 @@ describe("an event about a record kept for its person", () => {
     // keeps a deleted record readable to who read it.
     await announce(DELETE, await trashed(WS), WS);
     expect(fired(theirs)).toBe(1);
+  });
+
+  it("an owner who lost their seat is not skipped in silence: the run is refused and the automation paused", async () => {
+    const GONE = randomUUID(); // owns an automation of the space, no seat left
+    await q(
+      `insert into users (id, email, user_type) values ($1, 'g@x.test', 'human')`,
+      [GONE]
+    );
+    const gone = await automation({ createdBy: GONE, filters: {} });
+    const seated = await automation({ createdBy: OTHER, filters: {} });
+    await announce(CREATE, await record(null), WS);
+
+    // Matcher: the seated colleague's is skipped, the seatless owner's starts.
+    expect([fired(seated), fired(gone)]).toEqual([0, 1]);
+    // Executor: refused before any step, and paused with the reason.
+    const job = h.sent.find((s) => s.automationId === gone)!;
+    await handleAutomationExecute({ data: job.payload as never });
+    const { rows } = await q<{ id: string; status: string; error: string }>(
+      `select id, status, error_message as error from automations where id in ($1, $2)`,
+      [gone, seated]
+    );
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    expect(byId.get(gone)).toMatchObject({
+      status: "paused",
+      error: AUTOMATION_OWNER_LEFT_SPACE,
+    });
+    expect(byId.get(seated)?.status).toBe("active");
+    const runs = await q<{ automation_id: string; status: string }>(
+      `select automation_id, status from automation_runs`
+    );
+    expect(runs.rows).toEqual([
+      { automation_id: gone, status: "blocked_by_policy" },
+    ]);
   });
 
   it("reaching every space (a role attach), starts no other member's automation", async () => {
