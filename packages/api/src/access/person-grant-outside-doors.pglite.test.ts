@@ -153,6 +153,8 @@ const DEAL = randomUUID();
 const EVENT = randomUUID();
 const DEAL1 = randomUUID();
 const DEAL_DOC = randomUUID();
+const THREAD = randomUUID(); // the owner's private conversation in the space
+const GROUP = randomUUID(); // a conversation of the whole space
 const VALUE = 987654; // a deal's value, hidden from the role
 const TITLE = "Harbour contract";
 
@@ -240,6 +242,15 @@ beforeAll(async () => {
     [DEAL_DOC, OWNER, W]
   );
   await entity(DEAL1, OWNER, DEAL, "deal", { value: VALUE }, DEAL_DOC);
+  for (const [id, type] of [
+    [THREAD, "thread"],
+    [GROUP, "group"],
+  ])
+    await q(
+      `insert into channels (id, user_id, workspace_id, channel_type, scope, status, title)
+       values ($1,$2,$3,$4,'workspace','active','Site talk')`,
+      [id, OWNER, W, type]
+    );
   const soon = new Date(Date.now() + 3 * 86_400_000).toISOString();
   for (const p of Object.values(MINE)) {
     await entity(p.event, p.id, EVENT, "event", { startDate: soon });
@@ -305,24 +316,26 @@ describe("/api/files reads under the person's team role", () => {
   });
 });
 
-describe("/api/files uploads ask the person's team role", () => {
-  const upload = (user: string, profileSlug: string) => {
-    const form = new FormData();
-    form.set("workspaceId", W);
-    form.set("profileSlug", profileSlug);
-    form.set("file", new File(["hello"], "a.txt", { type: "text/plain" }));
-    return as(user, "/upload", { method: "POST", body: form });
-  };
-  const finalize = (user: string, profileSlug: string) =>
-    as(user, "/uploads/finalize", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        uploadToken: `files/${W}/uploads/${user}/${randomUUID()}/a.txt`,
-        profileSlug,
-      }),
-    });
+const upload = (user: string, profileSlug: string, channelId?: string) => {
+  const form = new FormData();
+  form.set("workspaceId", W);
+  form.set("profileSlug", profileSlug);
+  if (channelId) form.set("channelId", channelId);
+  form.set("file", new File(["hello"], "a.txt", { type: "text/plain" }));
+  return as(user, "/upload", { method: "POST", body: form });
+};
+const finalize = (user: string, profileSlug: string, channelId?: string) =>
+  as(user, "/uploads/finalize", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      uploadToken: `files/${W}/uploads/${user}/${randomUUID()}/a.txt`,
+      profileSlug,
+      ...(channelId ? { channelId } : {}),
+    }),
+  });
 
+describe("/api/files uploads ask the person's team role", () => {
   it("a kind the role may not make is refused before anything is stored", async () => {
     const res = await upload(FW, "deal");
     expect(res.status).toBe(403);
@@ -344,6 +357,46 @@ describe("/api/files uploads ask the person's team role", () => {
     expect(h.getMetadata).not.toHaveBeenCalled();
     await finalize(ED, "deal");
     expect(h.getMetadata).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("an upload is linked only to a channel its person may post in", () => {
+  it("another person's conversation is refused on both lanes, before anything is stored", async () => {
+    const buffered = await upload(ED, "deal", THREAD);
+    expect(buffered.status).toBe(403);
+    expect(h.setBody).not.toHaveBeenCalled();
+    const presigned = await finalize(ED, "deal", THREAD);
+    expect(presigned.status).toBe(403);
+    expect(h.getMetadata).not.toHaveBeenCalled();
+    expect((await upload(ED, "deal", "not-a-channel")).status).toBe(403);
+  });
+
+  it("CONTROL: the same uploads to the space's conversation, and its owner's to their own, reach the store", async () => {
+    await upload(ED, "deal", GROUP);
+    expect(h.setBody).toHaveBeenCalledTimes(1);
+    await upload(OWNER, "deal", THREAD);
+    expect(h.setBody).toHaveBeenCalledTimes(2);
+    await finalize(ED, "deal", GROUP);
+    expect(h.getMetadata).toHaveBeenCalledTimes(1);
+  });
+
+  it("a role that may not post there is refused; with the default answer it goes on", async () => {
+    await upload(FW, "engagement", GROUP);
+    expect(h.setBody).toHaveBeenCalledTimes(1);
+    const acts = (v: string) =>
+      q(`update grant_roles set acts = $1::jsonb where id = $2`, [
+        v,
+        FIELD_ROLE,
+      ]);
+    await acts('{"message.post":"never"}');
+    try {
+      const res = await upload(FW, "engagement", GROUP);
+      expect(res.status).toBe(403);
+      expect(await res.text()).toContain("post messages");
+      expect(h.setBody).toHaveBeenCalledTimes(1);
+    } finally {
+      await acts("{}");
+    }
   });
 });
 
