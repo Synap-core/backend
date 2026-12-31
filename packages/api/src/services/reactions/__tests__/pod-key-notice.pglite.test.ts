@@ -112,7 +112,10 @@ import {
   REACTIONS_QUEUE,
   type ReactionsJobData,
 } from "@synap/jobs/workers/reactions.js";
-import { REACTION_AREA_EFFECTS, REACTION_AREA_NOTICES } from "../areas/index.js";
+import {
+  REACTION_AREA_EFFECTS,
+  REACTION_AREA_NOTICES,
+} from "../areas/index.js";
 import { registerReactionNotice } from "../notify-effect.js";
 import { dispatchOwed } from "@synap/events";
 import { apiKeysRouter } from "../../../routers/api-keys.js";
@@ -126,7 +129,8 @@ const migration = (name: string) =>
     "utf8"
   );
 
-const q = <T>(sql: string, params?: unknown[]) => h.client!.query<T>(sql, params);
+const q = <T>(sql: string, params?: unknown[]) =>
+  h.client!.query<T>(sql, params);
 
 /** Every reactions job sent to the faked pg-boss. */
 const jobs: ReactionsJobData[] = [];
