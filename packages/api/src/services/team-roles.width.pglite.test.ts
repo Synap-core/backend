@@ -255,7 +255,21 @@ beforeAll(async () => {
   );
 }, 120_000);
 
-beforeEach(() => {
+beforeEach(async () => {
+  // Each test stands alone: a door that wrongly wrote in one never decides
+  // the next.
+  for (const [userId, role, teamRole] of [
+    [LEO, "admin", LEAD],
+    [ED, "editor", null],
+  ])
+    await q(
+      `update workspace_members set role = $3, team_role_id = $4 where workspace_id = $1 and user_id = $2`,
+      [JOBS_SPACE, userId, role, teamRole]
+    );
+  await q(`update grant_roles set cannot_see = $2::text[] where id = $1`, [
+    LEAD,
+    [PRICE],
+  ]);
   vi.stubGlobal(
     "fetch",
     vi.fn(async () => new Response("{}", { status: 200 }))
