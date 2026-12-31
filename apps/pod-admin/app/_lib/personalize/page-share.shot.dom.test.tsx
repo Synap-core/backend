@@ -292,7 +292,7 @@ const STATES: {
     shows: [
       "Couldn’t check who this page is shared with.",
       "Couldn’t check whether this page has a public link.",
-      "Retry",
+      "Try again",
     ],
     fr: ["Impossible de vérifier si cette page a un lien public."],
   },

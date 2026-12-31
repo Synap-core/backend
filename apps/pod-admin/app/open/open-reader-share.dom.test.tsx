@@ -218,20 +218,9 @@ describe("Share in the reader: one state, held outside the popovers", () => {
   });
 });
 
-describe("a web page, on its own address", () => {
-  const openShareOf = async (webPage: boolean) => {
+describe("a web page that is the body of something else", () => {
+  it("says it cannot be published from there", async () => {
     h.type = "html";
-    h.copy = {
-      availability: "allowed",
-      workspaceId: "w1",
-      canAllowInSpace: false,
-      publicPagesOn: true,
-      publication: {
-        live: true,
-        publishedAt: "2026-12-26T10:00:00Z",
-        hasToken: true,
-      },
-    };
     h.open = true;
     await act(async () =>
       root.render(
@@ -239,23 +228,13 @@ describe("a web page, on its own address", () => {
           layout="fill"
           header={{ kind: "document", title: "Q3 page" }}
           shareDocumentId="p1"
-          shareWebPage={webPage}
         >
           <p>body</p>
         </OpenReader>
       )
     );
-    return host.textContent ?? "";
-  };
-
-  it("a live copy can be stopped there, whoever made it", async () => {
-    expect(await openShareOf(true)).toContain("Stop sharing");
-  });
-
-  it("a page that is the body of something else still says it cannot be published", async () => {
-    const text = await openShareOf(false);
-    expect(text).toContain("Only a text document");
-    expect(text).not.toContain("Stop sharing");
+    expect(host.textContent).toContain("Only a text document");
+    expect(host.textContent).not.toContain("Stop sharing");
   });
 });
 
