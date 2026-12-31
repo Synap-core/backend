@@ -1,5 +1,5 @@
 /**
- * Reads a source file for its writes on `entities` (for `record-doors.test.ts`).
+ * Reads a source file for its writes on `entities` (for `record-doors.tripwire.test.ts`).
  *
  * `named`: the table is named where it is written, by its own name or by the
  * one it was imported under. `unnamed`: the table is held by a variable, so
