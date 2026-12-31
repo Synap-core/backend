@@ -1,8 +1,8 @@
 /**
- * The Share popover's PUBLIC COPY section, as state: pure (no React, no
+ * Share's PUBLIC LINK, as state: pure (no React, no
  * reads), so every state it can draw is a tested input → output.
  *
- * What it reads (`usePublicCopy`, `public-section.tsx`):
+ * What it reads (`usePublicCopy`, `use-public-copy.ts`):
  *   - `documents.get` (the page's own read): `canShare`, the share doors' own
  *     gates, and the document's type (only a text document's copy is drawn by
  *     the public page today);
@@ -113,9 +113,6 @@ export interface PublicSectionInput {
   heldLink: string | null;
   /** A publish in this page's life minted a link but the pod has no page address. */
   noAddress: boolean;
-  confirmingStop: boolean;
-  pending: PublicCopyAction | null;
-  failure: PublicCopyFailure | null;
 }
 
 export type PublicSectionView =
@@ -149,9 +146,7 @@ export type PublicSectionView =
       askWho: string | null;
       /** The space's public pages are off: the link shows nothing. */
       pagesOff: boolean;
-    }
-  /** `mayPublishAgain`: false while the space's rule is closed. */
-  | { kind: "confirmStop"; mayPublishAgain: boolean };
+    };
 
 /**
  * Is a public copy of this document offered here at all? A text document its
@@ -199,8 +194,6 @@ export function publicSectionView(
   const pub = data.publication;
   if (pub?.live) {
     const allowed = data.availability === "allowed";
-    if (input.confirmingStop)
-      return { kind: "confirmStop", mayPublishAgain: allowed };
     const { linkRead } = input;
     const kept = linkRead.state === "read" ? linkRead.link : null;
     const link = kept ?? input.heldLink;

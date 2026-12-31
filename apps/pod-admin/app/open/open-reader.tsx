@@ -47,7 +47,7 @@ import { FactsGrid } from "../_lib/object/facts-grid";
 import { kindLabel } from "../_lib/object/kind-icon";
 import type { ObjectPageProps } from "../_lib/object/object-page";
 import { FillBottomGapContext } from "../_lib/object/content/fill-height";
-import type { PersonSubject } from "../_lib/object/share/person-section";
+import type { PersonSubject } from "../_lib/object/share/use-person-share";
 import {
   ShareLiveRegion,
   ShareMenuView,
@@ -165,8 +165,8 @@ function ReaderFrame({
   const share = shareDoor ? null : (
     <ShareMenuView
       link={currentShareLink(null)}
-      audience={shareDocumentId ? "document" : "page"}
       share={shareState}
+      documentId={shareDocumentId}
     />
   );
   return (

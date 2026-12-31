@@ -3,7 +3,9 @@
 /**
  * Share › Public link, one step past the list: create it, or copy, update and
  * stop the one that is there. Its state and acts are `usePublicCopy`
- * (`public-section.tsx`); the confirm of Stop is a step of its own.
+ * (`use-public-copy.ts`). `sending`: a web page only, held to what was shown;
+ * any other document's link gives its text as it was when it was created or
+ * updated, and says of which day.
  *
  * Public links off in the space: who may turn them on does it with the link,
  * in one press, told it is for everyone there; anybody else is told who can.
@@ -11,23 +13,34 @@
 
 import { useState, type ReactNode } from "react";
 import { Button, Input } from "@heroui/react";
-import { CircleSlash, ExternalLink } from "lucide-react";
+import { ExternalLink } from "lucide-react";
+import { ambientCatalogLocale } from "@synap-core/types/i18n";
+import { formatAbsoluteDate } from "@synap-core/types/value-format";
 import { ResourceRowError } from "../../../(admin)/components/resource-row";
 import { CopyButton } from "../../copy-button";
 import { exportT } from "../export/copy";
 import { SendingNote, WhatGoesOut, type PageSending } from "./page-sending";
 import { publicVersion } from "./page-sending-model";
-import { publicFailedWords, type PublicCopy } from "./public-section";
+import { publicFailedWords, type PublicCopy } from "./use-public-copy";
 import type { PublicSectionView } from "./public-section-model";
-import { ChangedNote, LINE, StepAction, StepFailure } from "./step-parts";
+import {
+  ChangedNote,
+  LINE,
+  StepAction,
+  StepFailure,
+  StopButton,
+} from "./step-parts";
 
 type Live = Extract<PublicSectionView, { kind: "live" }>;
 
+const onDay = (date: Date) =>
+  formatAbsoluteDate(date, Date.now(), { locale: ambientCatalogLocale() });
+
 /** The link shows an older page: a newer version, or changes in none yet. */
-export function linkIsOld(view: Live, sending: PageSending): boolean {
+export function linkIsOld(view: Live, sending: PageSending | null): boolean {
   return (
     view.behind ||
-    (sending.read.state === "read" &&
+    (sending?.read.state === "read" &&
       publicVersion(sending.read.data)?.kind === "now")
   );
 }
@@ -102,7 +115,8 @@ export function PublicStep({
   onAskStop,
 }: {
   copy: PublicCopy;
-  sending: PageSending;
+  /** Null: a document that is not a web page. */
+  sending: PageSending | null;
   /** False: the link there is, and Stop, but nothing new goes. */
   maySend: boolean;
   spaceName: string | null;
@@ -140,11 +154,13 @@ export function PublicStep({
   const turnsOn = view.kind === "policyOff";
   return (
     <>
-      <p className={LINE}>{t("share.link.explain")}</p>
+      <p className={LINE}>
+        {t(sending ? "share.link.explain" : "share.link.explain.text")}
+      </p>
       {turnsOn && <TurnsOn spaceName={spaceName} />}
-      <WhatGoesOut sending={sending} />
+      {sending && <WhatGoesOut sending={sending} />}
       {note}
-      <SendingNote sending={sending} door="public" />
+      {sending && <SendingNote sending={sending} door="public" />}
       {failure}
       <StepAction
         label={t(turnsOn ? "share.link.turnOnCreate" : "share.link.create")}
@@ -173,7 +189,7 @@ function LiveLink({
 }: {
   copy: PublicCopy;
   view: Live;
-  sending: PageSending;
+  sending: PageSending | null;
   maySend: boolean;
   spaceName: string | null;
   failure: ReactNode;
@@ -193,7 +209,7 @@ function LiveLink({
       )}
       {old && (
         <ChangedNote
-          words={t("share.link.changed")}
+          words={t(sending ? "share.link.changed" : "share.link.changed.text")}
           act={
             (view.canUpdate || view.canAllow) && (
               <Button
@@ -221,8 +237,30 @@ function LiveLink({
       {old && !view.canUpdate && !view.canAllow && (
         <p className={LINE}>{linksOffWords(spaceName, view.askWho)}</p>
       )}
-      {old && <WhatGoesOut sending={sending} />}
-      <SendingNote sending={sending} door="public" />
+      {old && sending && <WhatGoesOut sending={sending} />}
+      {sending && <SendingNote sending={sending} door="public" />}
+      {!sending && !updated && (
+        <div className="flex items-center justify-between gap-3 empty:hidden">
+          {view.publishedAt && (
+            <p className={LINE} data-share-as-of="">
+              {t("share.link.asOf", { date: onDay(view.publishedAt) })}
+            </p>
+          )}
+          {/* Its title may have changed since, which no version tells. */}
+          {!old && view.canUpdate && (
+            <Button
+              size="sm"
+              variant="flat"
+              radius="full"
+              className="shrink-0"
+              isLoading={copy.pending === "publish"}
+              onPress={() => void update(copy.onPublish)}
+            >
+              {t("share.link.update")}
+            </Button>
+          )}
+        </div>
+      )}
       {!old && updated && (
         <p className={LINE} data-share-updated="">
           {t("share.link.updated")}
@@ -240,18 +278,7 @@ function LiveLink({
         copyFailed={copyFailed}
         onCopyResult={onCopyResult}
       />
-      <Button
-        size="sm"
-        color="danger"
-        variant="light"
-        radius="md"
-        className="-ms-3 self-start"
-        startContent={<CircleSlash className="h-4 w-4" aria-hidden />}
-        data-share-stop=""
-        onPress={onAskStop}
-      >
-        {t("share.public.stop")}
-      </Button>
+      <StopButton onPress={onAskStop} />
       {view.canTurnOff && <SpaceRule copy={copy} spaceName={spaceName} on />}
       {!view.canUpdate && view.canAllow && !old && (
         <SpaceRule copy={copy} spaceName={spaceName} on={false} />
@@ -344,31 +371,6 @@ function TheLink({
           {t("share.public.link.once")}
         </p>
       )}
-    </>
-  );
-}
-
-/** For good: said, then the one press. Back is the way out. */
-export function StopPublicStep({
-  copy,
-  onStop,
-}: {
-  copy: PublicCopy;
-  onStop: () => void;
-}) {
-  const t = exportT();
-  return (
-    <>
-      <p className={LINE}>{t("share.link.stop.consequence")}</p>
-      <StepFailure
-        words={copy.failure ? publicFailedWords(copy.failure, false) : null}
-      />
-      <StepAction
-        label={t("share.public.stop.confirm")}
-        ends
-        busy={copy.pending === "stop"}
-        onPress={onStop}
-      />
     </>
   );
 }

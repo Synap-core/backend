@@ -7,10 +7,17 @@
  */
 
 import type { ReactNode, Ref } from "react";
-import { Button } from "@heroui/react";
-import { ChevronLeft, ChevronRight, X, type LucideIcon } from "lucide-react";
+import { Button, Input } from "@heroui/react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  CircleSlash,
+  X,
+  type LucideIcon,
+} from "lucide-react";
 import { ambientCatalogLocale } from "@synap-core/types/i18n";
 import { resolveActionLabel } from "@synap-core/types/vocabulary";
+import { CopyButton } from "../../copy-button";
 import { exportT } from "../export/copy";
 
 export const LINE = "type-meta leading-relaxed text-foreground/65";
@@ -23,7 +30,7 @@ export function StepHead({
 }: {
   title: string;
   headingRef: Ref<HTMLHeadingElement>;
-  /** Absent on the first step. */
+  /** Absent on the first step, unless a panel leads to it. */
   onBack?: () => void;
   /** In a sheet only: beside its button, the panel closes as any other. */
   onClose?: () => void;
@@ -142,6 +149,7 @@ export function StepRow({
   live,
   warns,
   leads = true,
+  wraps,
   beside,
   ...text
 }: RowProps & {
@@ -155,6 +163,8 @@ export function StepRow({
   warns?: boolean;
   /** It opens a step, rather than doing something at once. */
   leads?: boolean;
+  /** Its line says what the press does: read whole. */
+  wraps?: boolean;
   /** One more act, on the same line. */
   beside?: ReactNode;
 }) {
@@ -173,7 +183,12 @@ export function StepRow({
           person={person}
           live={live}
         />
-        <RowText title={text.title} line={text.line} warns={warns} />
+        <RowText
+          title={text.title}
+          line={text.line}
+          warns={warns}
+          wraps={wraps}
+        />
         {leads && !beside && <Leads />}
       </Button>
       {beside}
@@ -267,4 +282,108 @@ export function StepFailure({ words }: { words: string | null }) {
       {words}
     </p>
   ) : null;
+}
+
+/** To the step that asks before it stops. */
+export function StopButton({ onPress }: { onPress: () => void }) {
+  return (
+    <Button
+      size="sm"
+      color="danger"
+      variant="light"
+      radius="md"
+      className="-ms-3 self-start"
+      startContent={<CircleSlash className="h-4 w-4" aria-hidden />}
+      data-share-stop=""
+      onPress={onPress}
+    >
+      {exportT()("share.public.stop")}
+    </Button>
+  );
+}
+
+/** For good: said, then the one press. Back is the way out. */
+export function StopStep({
+  consequence,
+  failure,
+  busy,
+  onStop,
+}: {
+  consequence: string;
+  failure: string | null;
+  busy: boolean;
+  onStop: () => void;
+}) {
+  return (
+    <>
+      <p className={LINE}>{consequence}</p>
+      <StepFailure words={failure} />
+      <StepAction
+        label={exportT()("share.public.stop.confirm")}
+        ends
+        busy={busy}
+        onPress={onStop}
+      />
+    </>
+  );
+}
+
+/** Where somebody who joined opens what was shared: only they do. */
+export const theirPage = (shareId: string): string =>
+  new URL(
+    `/shared/${encodeURIComponent(shareId)}`,
+    window.location.origin
+  ).toString();
+
+/** The link to give one person again, or that it is gone. */
+export function TheirLink({
+  link,
+  email,
+  mustCopy,
+  gone,
+  copyFailed,
+  onCopyResult,
+}: {
+  link: string | null;
+  email: string;
+  /** It is asked of the sender: no email is known to have gone. */
+  mustCopy: boolean;
+  /** With no link: they had one, shown once. */
+  gone: boolean;
+  copyFailed: boolean;
+  onCopyResult: (ok: boolean) => void;
+}) {
+  const t = exportT();
+  if (!link)
+    return gone ? (
+      <p className={LINE} data-share-no-link="">
+        {t("share.person.linkGone")}
+      </p>
+    ) : null;
+  return (
+    <>
+      <CopyButton
+        text={link}
+        label={t("share.person.copyTheirs")}
+        copiedLabel={t("share.link.copied")}
+        size={mustCopy ? "md" : "sm"}
+        variant={mustCopy ? "solid" : "light"}
+        color={mustCopy ? "primary" : "default"}
+        className={mustCopy ? "w-full" : "-ms-3 self-start"}
+        onResult={onCopyResult}
+      />
+      {copyFailed && (
+        <>
+          <StepFailure words={t("share.page.link.copyFailed")} />
+          <Input
+            size="sm"
+            isReadOnly
+            aria-label={t("share.page.link.field", { email })}
+            value={link}
+            onFocus={(event) => (event.target as HTMLInputElement).select()}
+          />
+        </>
+      )}
+    </>
+  );
 }

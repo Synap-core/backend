@@ -20,7 +20,7 @@ import { objectReadsWide } from "../_lib/object/object-width";
 import type { ObjectFrame } from "../_lib/object/views/object-frame";
 import { labelForOpenType } from "./open-params";
 import { openT } from "./copy";
-import type { PersonSubject } from "../_lib/object/share/person-section";
+import type { PersonSubject } from "../_lib/object/share/use-person-share";
 import type { ShareState } from "../_lib/object/share/share-menu";
 import { OpenReader, type ReaderModes } from "./open-reader";
 import { PageReader } from "./open-page";
