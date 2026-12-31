@@ -39,7 +39,7 @@ vi.mock("../../utils/process-sync.js", () => ({
 import { is, SQL, sql as drizzleSql } from "drizzle-orm";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
-import { registerObjectRoomFloor } from "@synap/database";
+import { registerObjectRoomFloor } from "@synap/database/channel-visibility";
 import { handleAutomationTriggerMatch } from "../automation-trigger-matcher.js";
 
 const BASIC =
