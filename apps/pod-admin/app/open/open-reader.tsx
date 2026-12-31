@@ -47,6 +47,7 @@ import { FactsGrid } from "../_lib/object/facts-grid";
 import { kindLabel } from "../_lib/object/kind-icon";
 import type { ObjectPageProps } from "../_lib/object/object-page";
 import { FillBottomGapContext } from "../_lib/object/content/fill-height";
+import type { StoredMediaRef } from "../_lib/media/stored-media-model";
 import type { PersonSubject } from "../_lib/object/share/use-person-share";
 import {
   ShareLiveRegion,
@@ -91,10 +92,12 @@ type OpenReaderProps = Pick<
    * switch to its pages).
    */
   nounDoor?: ReactNode;
-  /** The document a copy is made of (Share's Download section); none: a link only. */
+  /** The document Share is of; none: a link only. */
   shareDocumentId?: string | null;
   /** That document is a web page (`WithShare`). */
   shareWebPage?: boolean;
+  /** That document is a stored file (`WithShare`). */
+  shareFile?: StoredMediaRef | null;
   /** The view a person can be invited to read (Share with a person). */
   shareSubject?: PersonSubject | null;
   /** The bar's one door to sharing, in Share's place (a document's Page button). */
@@ -110,6 +113,7 @@ export function OpenReader(props: OpenReaderProps) {
       documentId={props.shareDocumentId ?? null}
       subject={props.shareSubject ?? null}
       webPage={props.shareWebPage}
+      file={props.shareFile}
     >
       {(share) => <ReaderFrame {...props} share={share} />}
     </WithShare>

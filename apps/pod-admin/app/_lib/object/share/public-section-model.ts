@@ -178,7 +178,10 @@ export function publicSectionView(
     if (document.state === "loading") return { kind: "checking" };
     if (document.state === "failed") return { kind: "unread" };
     if (!offersPublicCopy(document)) {
-      return { kind: document.canShare ? "notText" : "notAllowed" };
+      // What nobody can publish first: it is true whoever asks.
+      return {
+        kind: isPublicCopyText(document.type) ? "notAllowed" : "notText",
+      };
     }
   }
   const { status } = input;

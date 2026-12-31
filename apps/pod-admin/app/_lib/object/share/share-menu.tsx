@@ -32,6 +32,7 @@ import {
   type DocumentDownload,
 } from "../export/use-document-download";
 import type { PdfExportReceipt } from "../export/export-model";
+import type { StoredMediaRef } from "../../media/stored-media-model";
 import { PanelHost } from "../../personalize/panel-host";
 import {
   usePersonShare,
@@ -82,6 +83,8 @@ export interface ShareState {
   people: PagePeople | null;
   /** What sending the page sends (a web page only). */
   sending: PageSending | null;
+  /** The document is a stored file: it is downloaded as it is. */
+  file: StoredMediaRef | null;
   /** What Share last did, for its live region. */
   said: string;
   /** The clipboard refused the link: the popover says so. */
@@ -92,7 +95,7 @@ export interface ShareState {
 /** What Copy link did: said once, and a refusal kept as a line. */
 function useLinkShare(): Omit<
   ShareState,
-  "download" | "publicCopy" | "person" | "people" | "sending"
+  "download" | "publicCopy" | "person" | "people" | "sending" | "file"
 > & {
   /** Say something in Share's live region (what an act came to). */
   say: (words: string) => void;
@@ -145,11 +148,13 @@ function WebPageShare({
 function DocumentShare({
   documentId,
   sending = null,
+  file = null,
   children,
 }: {
   documentId: string;
   /** A web page only. */
   sending?: PageSending | null;
+  file?: StoredMediaRef | null;
   children: ShareChildren;
 }) {
   const webPage = sending !== null;
@@ -170,6 +175,7 @@ function DocumentShare({
     person: null,
     people: webPage ? people : null,
     sending,
+    file,
   });
 }
 
@@ -187,6 +193,7 @@ function LinkShare({
     publicCopy: null,
     people: null,
     sending: null,
+    file: null,
   };
   return subject ? (
     <WithPerson subject={subject} say={link.say}>
@@ -206,6 +213,7 @@ export function WithShare({
   documentId,
   subject = null,
   webPage = false,
+  file = null,
   children,
 }: {
   documentId: string | null;
@@ -214,6 +222,8 @@ export function WithShare({
    * published and made into a PDF as it is.
    */
   webPage?: boolean;
+  /** The document is a stored file, not a text. */
+  file?: StoredMediaRef | null;
   /** The view that can be shared with a person. */
   subject?: PersonSubject | null;
   children: ShareChildren;
@@ -222,7 +232,9 @@ export function WithShare({
   return webPage ? (
     <WebPageShare documentId={documentId}>{children}</WebPageShare>
   ) : (
-    <DocumentShare documentId={documentId}>{children}</DocumentShare>
+    <DocumentShare documentId={documentId} file={file}>
+      {children}
+    </DocumentShare>
   );
 }
 
@@ -336,13 +348,15 @@ function ShareButton({
  */
 export function ShareMenu({
   documentId = null,
+  file,
   path,
 }: {
   documentId?: string | null;
+  file?: StoredMediaRef | null;
   path?: string | null;
 }) {
   return (
-    <WithShare documentId={documentId}>
+    <WithShare documentId={documentId} file={file}>
       {(share) => (
         <>
           <ShareLiveRegion share={share} />

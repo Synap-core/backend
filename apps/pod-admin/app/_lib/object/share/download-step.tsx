@@ -3,13 +3,17 @@
 /**
  * Share › Download: a page's PDF, made from its row on the list; a document's
  * three copies (PDF, Markdown, Print), one step past it. State and runs are
- * `useDocumentDownload`.
+ * `useDocumentDownload`. A stored file is downloaded as it is, by the link its
+ * own page gives.
  */
 
 import { Button, Spinner } from "@heroui/react";
 import { Check, Download, FileText, Printer } from "lucide-react";
 import Link from "next/link";
 import { navHref } from "../../../../lib/console-nav";
+import { mediaT } from "../../media/copy";
+import { imageDraw, type StoredMediaRef } from "../../media/stored-media-model";
+import { useStoredMedia } from "../../media/use-stored-media";
 import { objectPage } from "../content/markdown-model";
 import { exportT } from "../export/copy";
 import type { PdfExportReceipt } from "../export/export-model";
@@ -144,6 +148,12 @@ export function DownloadRow({
     icon: Download,
     title: t("share.download.title"),
   };
+  // Its body is no text, for anybody: there is nothing to offer or explain.
+  if (
+    state.unavailable === "export.notText" ||
+    state.unavailable === "export.page"
+  )
+    return null;
   if (state.unavailable)
     return <StillRow {...row} line={t(state.unavailable)} />;
   return (
@@ -159,6 +169,29 @@ export function DownloadRow({
       onPress={onOpen}
     />
   );
+}
+
+/** A stored file, by the link its page signs; nothing until there is one. */
+export function FileRow({ file }: { file: StoredMediaRef }) {
+  const sign = useStoredMedia(file);
+  const draw = imageDraw(file, sign, { podConfigured: sign.podConfigured });
+  const href =
+    draw.state === "failed"
+      ? draw.downloadHref
+      : "src" in draw
+        ? draw.src
+        : draw.state === "file"
+          ? draw.href
+          : null;
+  return href ? (
+    <StepRow
+      row="download"
+      icon={Download}
+      title={mediaT()("download")}
+      leads={false}
+      href={href}
+    />
+  ) : null;
 }
 
 const ICONS = { pdf: Download, markdown: FileText, print: Printer } as const;

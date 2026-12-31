@@ -54,7 +54,7 @@ export const en = {
   "share.link.explain":
     "Anyone with the link can see this page, without an account.",
   "share.link.explain.text":
-    "Anyone with the link can read this text as it is now, without an account. Later changes show only once you update it.",
+    "Anyone with the link can read a copy of this text, without an account. The copy changes only when you update it.",
   "share.link.create": "Create link",
   "share.link.turnsOn":
     "Public links are off in {space}. This turns them on for everyone in that space.",
@@ -72,9 +72,12 @@ export const en = {
   "share.link.rule.on.unnamed": "Turn public links on in this space",
   "share.link.changed": "The page changed since you shared it.",
   "share.link.changed.text": "The text changed since you shared it.",
-  "share.link.asOf": "The link shows the text as it was on {date}.",
+  "share.link.copyOf": "The link shows a copy made on {date}.",
+  "share.link.copyOf.unsure":
+    "Copy made on {date}: the text may have changed since.",
   "share.link.update": "Update",
   "share.link.updated": "The link now shows the newest version.",
+  "share.link.updated.text": "The link was updated.",
   "share.link.open": "Open the public page",
   "share.link.copyByHand":
     "Couldn’t copy the link. Select it above and copy it yourself.",
@@ -115,8 +118,6 @@ export const en = {
   "share.public.checking": "Checking whether this can be shared publicly…",
   "share.public.notAllowed":
     "Only people who can edit this document can share it with a public link.",
-  "share.public.notText":
-    "Only a text document can have a public link for now.",
   "share.public.refused.not_found":
     "This document can’t be found any more. Reload the page to see where it stands.",
   "share.public.refused.no_owner":
@@ -431,7 +432,7 @@ export const fr: Catalog<typeof en> = {
   "share.link.explain":
     "Toute personne qui a le lien peut voir cette page, sans compte.",
   "share.link.explain.text":
-    "Toute personne qui a le lien peut lire ce texte tel qu’il est maintenant, sans compte. Les changements suivants n’apparaissent qu’après une mise à jour.",
+    "Toute personne qui a le lien peut lire une copie de ce texte, sans compte. La copie ne change que quand vous la mettez à jour.",
   "share.link.create": "Créer le lien",
   "share.link.turnsOn":
     "Les liens publics sont désactivés dans {space}. Ceci les active pour toutes les personnes de cet espace.",
@@ -450,9 +451,12 @@ export const fr: Catalog<typeof en> = {
   "share.link.changed": "La page a changé depuis que vous l’avez partagée.",
   "share.link.changed.text":
     "Le texte a changé depuis que vous l’avez partagé.",
-  "share.link.asOf": "Depuis le {date}, le lien montre le même texte.",
+  "share.link.copyOf": "La copie du {date} est celle que montre le lien.",
+  "share.link.copyOf.unsure":
+    "Copie faite le {date} : le texte a pu changer depuis.",
   "share.link.update": "Mettre à jour",
   "share.link.updated": "Le lien montre maintenant la dernière version.",
+  "share.link.updated.text": "Le lien a été mis à jour.",
   "share.link.open": "Ouvrir la page publique",
   "share.link.copyByHand":
     "Impossible de copier le lien. Sélectionnez-le ci-dessus et copiez-le vous-même.",
@@ -496,8 +500,6 @@ export const fr: Catalog<typeof en> = {
     "Vérification : ce document peut-il être partagé publiquement ?",
   "share.public.notAllowed":
     "Seules les personnes qui peuvent modifier ce document peuvent le partager par un lien public.",
-  "share.public.notText":
-    "Pour l’instant, seul un document texte peut avoir un lien public.",
   "share.public.refused.not_found":
     "Ce document est introuvable. Rechargez la page pour voir où il en est.",
   "share.public.refused.no_owner":
@@ -718,7 +720,7 @@ export const fr: Catalog<typeof en> = {
   "share.person.proposed": "L’invitation à {email} attend d’être approuvée.",
   "share.person.refused.policy":
     "Cet espace n’autorise pas le partage avec des personnes extérieures.",
-  "share.person.list.invited": "Invitée",
+  "share.person.list.invited": "Invitation créée",
   "share.view.explain":
     "Une personne de votre équipe ici voit la vue en direct. Toute autre personne reçoit une copie dans son état actuel.",
   "share.view.notAllowed":

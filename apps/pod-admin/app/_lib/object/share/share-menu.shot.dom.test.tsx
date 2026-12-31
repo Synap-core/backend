@@ -18,6 +18,18 @@ vi.mock("../../../../lib/trpc", async () => {
   const mock = await import("../../__shots__/mock-trpc");
   return { trpc: mock.trpc };
 });
+vi.mock("../../media/use-stored-media", () => ({
+  useStoredMedia: () => ({
+    status: "ready",
+    data: {
+      url: "https://pages.example/files/plan.png",
+      expiresAt: null,
+      mimeType: "image/png",
+    },
+    podConfigured: true,
+    refetch: () => undefined,
+  }),
+}));
 vi.mock("@heroui/react", async (importOriginal) =>
   (await import("../../__shots__/panel-in-place")).panelInPlace(
     await importOriginal()
@@ -28,6 +40,7 @@ import { ConsoleLocaleProvider } from "../../../../lib/i18n/locale-provider";
 import { reads, type FixtureData, type Reads } from "../../__shots__/mock-trpc";
 import { Pressed } from "../../__shots__/panel-in-place";
 import { renderShot } from "../../__shots__/shot-harness";
+import type { StoredMediaRef } from "../../media/stored-media-model";
 import { PagePanel } from "../../personalize/page-panel";
 import { panelStart } from "../../personalize/personalize-model";
 import { exportT } from "../export/copy";
@@ -117,17 +130,20 @@ type Over = (share: ShareState) => ShareState;
 /** A moment of a press, which the drawing cannot wait for. */
 const Bar = ({
   of,
+  file = null,
   at = [],
   over = (share) => share,
   closed = false,
 }: {
   of: "document" | "view";
+  file?: StoredMediaRef | null;
   at?: readonly string[];
   over?: Over;
   closed?: boolean;
 }) => (
   <WithShare
     documentId={of === "document" ? DOC : null}
+    file={file}
     subject={
       of === "view" ? { resourceType: "view", resourceId: VIEW } : undefined
     }
@@ -204,23 +220,28 @@ const STATES: {
   {
     state: "55-file",
     answers: doc({ type: "file" }),
-    element: <Bar of="document" />,
-    shows: ["Only a text document can have a public link for now."],
-    fr: ["Lien public"],
+    element: (
+      <Bar
+        of="document"
+        file={{ via: "stored", documentId: DOC, mime: "image/png" }}
+      />
+    ),
+    shows: ["Download", "Copy link for your team"],
+    fr: ["Télécharger", "Copier le lien pour votre équipe"],
   },
   {
     state: "56-document-create",
     answers: doc(),
     element: <Bar of="document" at={["public"]} />,
-    shows: ["as it is now, without an account", "Create link"],
-    fr: ["tel qu’il est maintenant", "Créer le lien"],
+    shows: ["can read a copy of this text", "Create link"],
+    fr: ["peut lire une copie de ce texte", "Créer le lien"],
   },
   {
     state: "57-document-link-step",
     answers: doc({ publicCopy: { publication: LIVE } }),
     element: <Bar of="document" at={["public"]} />,
-    shows: ["The link shows the text as it was on", "Copy link", "Update"],
-    fr: ["le lien montre le même texte", "Mettre à jour"],
+    shows: ["the text may have changed since", "Copy link", "Update"],
+    fr: ["le texte a pu changer depuis", "Mettre à jour"],
   },
   {
     state: "58-document-link-old",

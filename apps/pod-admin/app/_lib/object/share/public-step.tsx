@@ -243,10 +243,13 @@ function LiveLink({
         <div className="flex items-center justify-between gap-3 empty:hidden">
           {view.publishedAt && (
             <p className={LINE} data-share-as-of="">
-              {t("share.link.asOf", { date: onDay(view.publishedAt) })}
+              {t(old ? "share.link.copyOf" : "share.link.copyOf.unsure", {
+                date: onDay(view.publishedAt),
+              })}
             </p>
           )}
-          {/* Its title may have changed since, which no version tells. */}
+          {/* Not known to be old is not known to be new: what is being
+              written is in no version yet, and a title is in none. */}
           {!old && view.canUpdate && (
             <Button
               size="sm"
@@ -263,7 +266,7 @@ function LiveLink({
       )}
       {!old && updated && (
         <p className={LINE} data-share-updated="">
-          {t("share.link.updated")}
+          {t(sending ? "share.link.updated" : "share.link.updated.text")}
         </p>
       )}
       {view.pagesOff && (

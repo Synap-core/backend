@@ -144,6 +144,7 @@ interface RowProps {
 export function StepRow({
   row,
   onPress,
+  href,
   initials,
   person,
   live,
@@ -155,7 +156,9 @@ export function StepRow({
 }: RowProps & {
   /** Its name in the list: where focus comes back to (`data-share-row`). */
   row: string;
-  onPress: () => void;
+  onPress?: () => void;
+  /** It is a link, rather than a press. */
+  href?: string;
   initials?: string;
   /** It is somebody: a round mark. */
   person?: boolean;
@@ -175,6 +178,7 @@ export function StepRow({
         radius="lg"
         className="h-auto min-h-12 min-w-0 flex-1 justify-start gap-3 px-2 py-1.5"
         data-share-row={row}
+        {...(href && { as: "a", href })}
         onPress={onPress}
       >
         <RowMark

@@ -33,7 +33,7 @@ import type { PageSettings } from "../content/made-page";
 import { exportT } from "../export/copy";
 import type { PdfExportReceipt } from "../export/export-model";
 import { initials } from "../provenance-chips";
-import { DownloadRow, DownloadStep, PdfRow } from "./download-step";
+import { DownloadRow, DownloadStep, FileRow, PdfRow } from "./download-step";
 import { standingOf } from "./page-people-model";
 import { NotSendable, offeredFor, type PageSending } from "./page-sending";
 import { publicVersion } from "./page-sending-model";
@@ -491,37 +491,41 @@ function Home({
           <Rule />
         </section>
       )}
-      {offered.send && (
-        <>
-          {invite && (
-            <InviteRow
-              why={invite.why}
-              another={rows.length > 0}
-              onStep={onStep}
+      {/* The line under what can be done, when anything can. */}
+      <div className="flex flex-col after:mx-2 after:my-2 after:block after:border-t after:border-foreground/[0.08] after:content-[''] empty:hidden">
+        {offered.send && (
+          <>
+            {invite && (
+              <InviteRow
+                why={invite.why}
+                another={rows.length > 0}
+                onStep={onStep}
+              />
+            )}
+            {view && !share.file && (
+              <PublicRow view={view} spaceName={spaceName} onStep={onStep} />
+            )}
+          </>
+        )}
+        {share.file && <FileRow file={share.file} />}
+        {offered.pdf &&
+          !share.file &&
+          download &&
+          (sending ? (
+            <PdfRow
+              download={download}
+              seen={seenPdf}
+              line={pdfDiffers(sending)}
+              onMake={() => download.makePdf(paper)}
             />
-          )}
-          {view && (
-            <PublicRow view={view} spaceName={spaceName} onStep={onStep} />
-          )}
-        </>
-      )}
-      {offered.pdf &&
-        download &&
-        (sending ? (
-          <PdfRow
-            download={download}
-            seen={seenPdf}
-            line={pdfDiffers(sending)}
-            onMake={() => download.makePdf(paper)}
-          />
-        ) : (
-          <DownloadRow
-            download={download}
-            seen={seenPdf}
-            onOpen={() => onStep({ at: "download" })}
-          />
-        ))}
-      {(copies || download) && <Rule />}
+          ) : (
+            <DownloadRow
+              download={download}
+              seen={seenPdf}
+              onOpen={() => onStep({ at: "download" })}
+            />
+          ))}
+      </div>
       <CopyButton
         text={link}
         label={t("share.team")}
@@ -641,7 +645,10 @@ function InviteRow({
   );
 }
 
-/** No link is live: the step that makes one, or who can. */
+/**
+ * No link is live: the step that makes one, or who can. Nothing for what nobody
+ * can give a link to (`notText`).
+ */
 function PublicRow({
   view,
   spaceName,
@@ -657,8 +664,8 @@ function PublicRow({
       ? t(REFUSED_WORDS[view.reason])
       : view.kind === "policyOff" && !view.canAllow
         ? linksOffWords(spaceName, view.askWho)
-        : view.kind === "notAllowed" || view.kind === "notText"
-          ? t(`share.public.${view.kind}`)
+        : view.kind === "notAllowed"
+          ? t("share.public.notAllowed")
           : null;
   if (why)
     return (
