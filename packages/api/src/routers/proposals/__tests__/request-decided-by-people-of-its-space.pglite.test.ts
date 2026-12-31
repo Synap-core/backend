@@ -130,7 +130,7 @@ import {
   computeCanReviewApproval,
   resolveViewerReviewVerdicts,
 } from "../review-authority.js";
-import { assertMayWriteInSpace } from "../written-space.js";
+import { assertMayWriteInSpace, writtenSpaceOf } from "../written-space.js";
 
 const q = (sql: string, params?: unknown[]) => h.client!.query(sql, params);
 
@@ -779,6 +779,10 @@ const SESSION_CHANGES = [
   ["assign_agent", { addAgentId: AGENT }],
   ["remove_agent", { removeAgentId: AGENT }],
   ["dev.plan_approval", { repo: "r", branch: "b", gateCommand: "g" }],
+  [
+    "dev.deploy_approval",
+    { repo: "r", branch: "b", commitSha: "c", targetHost: "h" },
+  ],
   ["playbook.stage_gate", { stageKey: "review" }],
 ] as const;
 
@@ -1033,4 +1037,154 @@ describe("a goal's stage gate is judged where the goal's project is", () => {
       expect(await goal.status()).toBe("active");
     }
   });
+});
+
+/** Of the manager's, open to the pod: the maker reads its records. */
+const READ_ONLY = randomUUID();
+const inserted = async (sql: string, params: unknown[]) => {
+  const id = randomUUID();
+  await q(sql, [id, ...params]);
+  return id;
+};
+/** One value of a row, before and after. */
+const valueOf = (table: string, column: string, id: string) => async () =>
+  (await q(`select ${column} as value from ${table} where id = $1`, [id]))
+    .rows[0]!.value;
+
+/** A thing kept in `space`, what is asked of it, and what it then reads. */
+const CHANGED_THINGS = {
+  "playbook_run/update": async (space: string) => {
+    const id = await inserted(
+      `insert into playbook_runs (id, workspace_id, status, summary) values ($1,$2,'running','Before')`,
+      [space]
+    );
+    return {
+      targetId: id,
+      data: { runId: id, summary: "After" },
+      after: "After",
+      read: valueOf("playbook_runs", "summary", id),
+    };
+  },
+  "knowledgeKey/update": async (space: string) => {
+    const key = `notes:${randomUUID()}`;
+    const id = await inserted(
+      `insert into knowledge_keys (id, key, namespace, slug, value, workspace_id, version, status) values ($1,$2,'notes','a','Before',$3,1,'active')`,
+      [key, space]
+    );
+    return {
+      targetId: id,
+      data: { key, value: "After", before: "Before" },
+      after: "After",
+      read: valueOf("knowledge_keys", "value", id),
+    };
+  },
+  "knowledgeKey/archive": async (space: string) => {
+    const key = `notes:${randomUUID()}`;
+    const id = await inserted(
+      `insert into knowledge_keys (id, key, namespace, slug, value, workspace_id, version, status) values ($1,$2,'notes','a','Before',$3,1,'active')`,
+      [key, space]
+    );
+    return {
+      targetId: id,
+      data: { key, before: "Before" },
+      after: "archived",
+      read: valueOf("knowledge_keys", "status", id),
+    };
+  },
+  "entity/renderer.set": async (space: string) => {
+    const id = await inserted(
+      `insert into entities (id, user_id, workspace_id, type, title, properties, system_data) values ($1,$2,$3,'note','Kept','{}'::jsonb,'{"renderer":{"kind":"cell","cellKey":"chart"}}'::jsonb)`,
+      [MANAGER, space]
+    );
+    return {
+      targetId: id,
+      data: { entityId: id, ref: null },
+      after: null,
+      read: valueOf("entities", "system_data->>'renderer'", id),
+    };
+  },
+};
+
+describe("a change to a thing is judged where the thing is kept", () => {
+  beforeAll(async () => {
+    await q(
+      `insert into workspaces (id, owner_id, name, settings) values ($1,$2,'Read','{"workspaceVisibility":"pod_visible"}'::jsonb)`,
+      [READ_ONLY, MANAGER]
+    );
+    await seat(READ_ONLY, MANAGER, "owner");
+  });
+
+  const asked = async (
+    door: string,
+    targetId: string,
+    data: object
+  ): Promise<string> => {
+    const [targetType, proposalType] = door.split("/");
+    const id = randomUUID();
+    await q(
+      `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, data, status, revision_history, created_by, subject_user_id)
+       values ($1,$2,$3,$4,$5,$6::jsonb,'pending','[]'::jsonb,$7,$7)`,
+      [
+        id,
+        SEAT,
+        targetType,
+        targetId,
+        proposalType,
+        JSON.stringify({ targetType, targetId, sourceId: MAKER, data }),
+        MAKER,
+      ]
+    );
+    return id;
+  };
+
+  it.each(Object.keys(CHANGED_THINGS) as (keyof typeof CHANGED_THINGS)[])(
+    "%s: filed where they hold a seat",
+    async (door) => {
+      const elsewhere = await CHANGED_THINGS[door](READ_ONLY);
+      const before = await elsewhere.read();
+      expect(before).not.toEqual(elsewhere.after);
+      const refused = await asked(door, elsewhere.targetId, elsewhere.data);
+      await expect(approve(MAKER, refused)).rejects.toMatchObject({
+        code: "FORBIDDEN",
+        message: expect.stringMatching(/you hold no seat in the space/),
+      });
+      expect(await elsewhere.read()).toEqual(before);
+
+      const held = await CHANGED_THINGS[door](OTHER_SEAT);
+      const applied = await asked(door, held.targetId, held.data);
+      await expect(approve(MAKER, applied)).resolves.toMatchObject({
+        success: true,
+      });
+      expect(await held.read()).toEqual(held.after);
+    }
+  );
+
+  it.each(["capability/run", "cell/create"])(
+    "%s: the space its payload names",
+    async (door) => {
+      const later = async (space: string) =>
+        rowOf(await asked(door, randomUUID(), { workspaceId: space }));
+      const none = await later(NO_SEAT);
+      await expect(
+        completeProposalApproval(
+          {
+            proposal: none,
+            userId: MAKER,
+            input: { proposalId: none.id },
+            ctx: { db, authenticated: true, userId: MAKER } as never,
+          },
+          null
+        )
+      ).rejects.toMatchObject({
+        code: "FORBIDDEN",
+        message: expect.stringMatching(/you hold no seat in the space/),
+      });
+      expect(await statusOf(none.id)).toBe("pending");
+      const held = await later(OTHER_SEAT);
+      expect(writtenSpaceOf(held)).toBe(OTHER_SEAT);
+      await expect(
+        assertMayWriteInSpace(held, MAKER, writtenSpaceOf(held))
+      ).resolves.toBeUndefined();
+    }
+  );
 });
