@@ -1189,6 +1189,7 @@ export async function createFocusSession(
       gateAdmitsWorkspace({
         userId,
         workspaceId: candidate,
+        subjectType: "focus_session",
         action: "create",
       }),
   });

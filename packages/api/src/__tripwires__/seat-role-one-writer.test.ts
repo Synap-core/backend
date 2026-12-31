@@ -25,8 +25,12 @@ import { join, relative } from "path";
  *
  * NOT SEEN, measured and stated: a `.set()` built in a variable elsewhere and
  * passed in, a table aliased under another name, and a write through a
- * variable table. An INSERT of a new seat is not a violation: it points to no
- * team role.
+ * variable table.
+ *
+ * AND EVERY NEW SEAT SAYS ITS ROLE WAS CHOSEN: an INSERT of a space or project
+ * seat takes its role from `newSpaceSeat` / `newProjectSeat`. One that did not
+ * would read as a seat from before team roles (`wasChosen`). Seen: the call's
+ * own `.values(…)`, and the variable it names, declared in the same file.
  */
 const SEAT = "(?:schema\\.)?(workspaceMembers|projectMembers|podMembers)";
 const UPDATE_SET = new RegExp(
@@ -57,6 +61,35 @@ function tsFiles(dir: string, acc: string[] = []): string[] {
       acc.push(path);
   }
   return acc;
+}
+
+const INSERT =
+  /\.insert\(\s*(?:schema\.)?(workspaceMembers|projectMembers)\s*\)\s*\.values\(/g;
+
+/** What is between the parentheses opened just before `from`. */
+function insideCall(src: string, from: number): string {
+  let depth = 1;
+  let i = from;
+  for (; i < src.length && depth > 0; i++)
+    depth += src[i] === "(" ? 1 : src[i] === ")" ? -1 : 0;
+  return src.slice(from, i - 1);
+}
+
+/** The inserts of a seat, and whether each says its role was chosen. */
+function seatInserts(src: string): Array<{ table: string; chosen: boolean }> {
+  return [...src.matchAll(INSERT)].map((m) => {
+    const args = insideCall(src, m.index! + m[0].length).trim();
+    const named = /^\w+$/.test(args)
+      ? (src
+          .slice(0, m.index!)
+          .split(new RegExp(`\\bconst ${args}\\b`))
+          .slice(1)
+          .pop() ?? "")
+      : args;
+    const door =
+      m[1] === "projectMembers" ? "newProjectSeat(" : "newSpaceSeat(";
+    return { table: m[1]!, chosen: named.includes(door) };
+  });
 }
 
 /** Comments out, so a sentence about a write is not a write. */
@@ -128,6 +161,30 @@ describe("a seat's role is written with its team role, by one writer", () => {
     // pod-role (2), project and space member repositories, the ownership
     // hand-over (2), user provisioning (3), the team role door (5).
     expect(calls).toBeGreaterThanOrEqual(14);
+  });
+
+  it("every new seat says its role was chosen", () => {
+    // It sees a bare one, a named one, and the right one.
+    const chosen = (src: string) => seatInserts(src).map((i) => i.chosen);
+    expect(
+      chosen(`tx.insert(workspaceMembers).values({ userId, role: "viewer" })`)
+    ).toEqual([false]);
+    expect(
+      chosen(`const v = { role }; tx.insert(projectMembers).values(v)`)
+    ).toEqual([false]);
+    expect(
+      chosen(
+        `const v = { ...newSpaceSeat(role) }; tx.insert(workspaceMembers).values(v)`
+      )
+    ).toEqual([true]);
+    const found = [...text].flatMap(([file, src]) =>
+      seatInserts(src).map((i) => ({ file, ...i }))
+    );
+    expect(found.length).toBeGreaterThanOrEqual(12);
+    expectNoneFound(
+      found.filter((i) => !i.chosen).map((i) => `${i.file}: ${i.table}`),
+      "new seat(s) with no chosen role"
+    );
   });
 
   it("no other write of a seat's role", () => {

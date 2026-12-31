@@ -190,6 +190,8 @@ export const en = {
   "pick.saved": "Role given.",
   "pick.proposed": "Waiting for approval.",
   "pick.wider": "That role allows more than yours does, so you can’t give it.",
+  "pick.viewsOnProject":
+    "They only view this project: no messages, comments or sessions here, even if they may in the space.",
   "pick.wider.door": "See what it allows",
   "pick.listFailed": "Couldn’t read the roles.",
 } as const;
@@ -360,6 +362,8 @@ export const fr: Catalog<typeof en> = {
   "pick.proposed": "En attente d’approbation.",
   "pick.wider":
     "Ce rôle permet plus que le vôtre : vous ne pouvez pas le donner.",
+  "pick.viewsOnProject":
+    "Cette personne ne fait que lire ce projet : ni messages, ni commentaires, ni sessions ici, même si l’espace le lui permet.",
   "pick.wider.door": "Voir ce qu’il permet",
   "pick.listFailed": "Impossible de lire les rôles.",
 };

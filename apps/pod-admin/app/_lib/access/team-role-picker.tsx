@@ -19,6 +19,7 @@
  */
 
 import { addToast, Select, SelectItem } from "@heroui/react";
+import { roleAnswer } from "@synap-core/types/grants";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
@@ -84,12 +85,23 @@ export function TeamRolePicker({
       pickerOptions(
         (roles.data ?? []) as readonly (PickerRole & { id: string })[],
         at.kind,
-        seatRole
+        seatRole,
+        teamRoleId !== null
       ),
-    [roles.data, at.kind, seatRole]
+    [roles.data, at.kind, seatRole, teamRoleId]
   );
   const asSeat = options.find((o) => o.asSeat)?.role ?? null;
   const selected = known ? (teamRoleId ?? asSeat?.id ?? null) : null;
+  // A role on a project only limits further: said where it is given.
+  const held = (roles.data ?? []).find((r) => r.id === selected);
+  const viewsOnProject =
+    at.kind === "project" &&
+    teamRoleId !== null &&
+    !!held?.base &&
+    roleAnswer(
+      { base: held.base, acts: held.acts ?? {}, systemKey: held.systemKey },
+      "message.post"
+    ) === "never";
   const nameOf = (o: (typeof options)[number]) =>
     o.asSeat
       ? tr("pick.asSeat", { role: podRoleName(tr, o.role.systemKey!, locale) })
@@ -182,6 +194,11 @@ export function TeamRolePicker({
           <SelectItem key={o.role.id}>{nameOf(o)}</SelectItem>
         ))}
       </Select>
+      {viewsOnProject ? (
+        <p className="type-meta text-foreground/70">
+          {tr("pick.viewsOnProject")}
+        </p>
+      ) : null}
       {refused ? (
         <p role="alert" className="type-meta text-foreground/70">
           {tr("pick.wider")}{" "}

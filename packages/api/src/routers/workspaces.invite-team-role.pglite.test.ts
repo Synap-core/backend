@@ -221,7 +221,9 @@ describe("an invite gives the team role the inviter picked (default Member)", ()
 
   it("CONTROL: an invited viewer (Viewer picked) holds a plain viewer's seat and is refused the post", async () => {
     const channel = await inviteAndJoin(VIC, await rowId("viewer"));
-    expect(await seatOf(VIC)).toEqual([{ role: "viewer", team_role_id: null }]);
+    expect(await seatOf(VIC)).toEqual([
+      { role: "viewer", team_role_id: await rowId("viewer") },
+    ]);
     const before = await messageCount();
     await expect(
       narrate(VIC).narrate({

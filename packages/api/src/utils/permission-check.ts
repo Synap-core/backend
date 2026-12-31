@@ -2057,6 +2057,8 @@ async function evaluatePermission(
       const checked = await verifyWorkspaceAccess({
         userId,
         workspaceId,
+        subjectType: judged.subjectType,
+        action: judged.action,
         requiredPermission,
         asAgent: !!agentUserId,
       });
@@ -5594,6 +5596,9 @@ export const AGENT_PERSON_NOT_MEMBER =
 async function verifyWorkspaceAccess(opts: {
   userId: string;
   workspaceId: string;
+  /** The write, when it is one: starting a session is its own act. */
+  subjectType?: string;
+  action?: string;
   requiredPermission: ReturnType<typeof requiredPermissionFor>;
   asAgent?: boolean;
 }) {
@@ -5602,7 +5607,10 @@ async function verifyWorkspaceAccess(opts: {
     db,
     userId: opts.userId,
     workspaceId: opts.workspaceId,
-    act: ACT_OF_PERMISSION[opts.requiredPermission],
+    act:
+      opts.subjectType === "focus_session" && opts.action === "create"
+        ? "session.start"
+        : ACT_OF_PERMISSION[opts.requiredPermission],
     asAgent: opts.asAgent,
   });
 }
@@ -5616,11 +5624,14 @@ async function verifyWorkspaceAccess(opts: {
 export async function gateAdmitsWorkspace(opts: {
   userId: string;
   workspaceId: string;
+  subjectType?: string;
   action: string;
 }): Promise<boolean> {
   const result = await verifyWorkspaceAccess({
     userId: opts.userId,
     workspaceId: opts.workspaceId,
+    subjectType: opts.subjectType,
+    action: opts.action,
     requiredPermission: requiredPermissionFor(opts.action),
   });
   return result.allowed;

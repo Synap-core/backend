@@ -148,7 +148,11 @@ import {
 } from "../../services/chat-turns/chat-turn-runtime.js";
 import { withTurnStreamSignal } from "../../utils/channel-turn-transport.js";
 import { currentTurnTimer } from "../../services/chat-turns/chat-turn-timing.js";
-import { assertRoleMayInteract } from "../../utils/role-interaction.js";
+import {
+  assertRoleMayInteract,
+  assertRoleMayPostIn,
+  isPrivateChannelType,
+} from "../../utils/role-interaction.js";
 import {
   channelSendMessageInputSchema,
   redactTurnContext,
@@ -339,6 +343,16 @@ export const sendMessageProcedure = protectedProcedure
           });
         }
       }
+      // Any other room is asked BEFORE it is made, so a refusal makes none. A
+      // conversation of one's own with one's AI is no post in the space.
+      if (
+        !input.newConversation &&
+        !isPrivateChannelType(input.channelType ?? ChannelType.PERSONAL)
+      )
+        await assertRoleMayInteract(userId, "message.post", {
+          workspaceId: workspaceId ?? null,
+          projectId: projectId ?? null,
+        });
       if (input.newConversation) {
         // A room of its own for this question (decision D1), named by it,
         // answered by the default agent (a THREAD with no agent stays
@@ -403,7 +417,7 @@ export const sendMessageProcedure = protectedProcedure
     // A person's post (or an AI's for them) is the role's act `message.post`:
     // a role that only views may not talk here. Before anything is written
     // to this channel.
-    await assertRoleMayInteract(userId, "message.post", channel);
+    await assertRoleMayPostIn(userId, channel);
 
     // An anchored comment may only name a proposal the caller can see — and, on
     // a session channel, one of that session's proposals. Before any write.

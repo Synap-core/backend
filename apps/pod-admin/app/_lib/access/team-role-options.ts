@@ -47,9 +47,16 @@ export function pickerOptions<R extends PickerRole>(
   rows: readonly R[],
   place: TeamRolePlaceKind,
   /** The seat's role as the pod names it, when it is read. */
-  seatRole: string | null
+  seatRole: string | null,
+  /** Was its role chosen? A space's viewer from before team roles is a Member. */
+  chosen = true
 ): PickerOption<R>[] {
-  const seatKey = seatRole ? systemKeyOfSeatRole(seatRole, place) : null;
+  const seatKey =
+    place === "space" && seatRole === "viewer" && !chosen
+      ? "member"
+      : seatRole
+        ? systemKeyOfSeatRole(seatRole, place)
+        : null;
   const fit = rows.filter((r) => fitsPlace(r, place));
   const system = fit.filter((r) => r.systemKey !== null);
   const custom = fit
