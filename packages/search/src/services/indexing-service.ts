@@ -535,7 +535,7 @@ export class IndexingService {
         // Use the export endpoint to stream all document IDs from Typesense.
         // A row whose body could not be read is still LIVE (its previous
         // entry is kept), so liveIds counts every DB row, not the batches.
-        let unseen: string[] = [];
+        const unseen: string[] = [];
         try {
           const exported = await client
             .collections(collection)
