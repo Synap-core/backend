@@ -310,7 +310,7 @@ export { EXTERNAL_DISPATCH_SOURCE } from "./external-dispatch-constants.js";
 import { refuseWorkerSendPastCeiling } from "../services/playbooks/worker-send-ceiling.js";
 import { sourcesConnectUrl } from "../utils/pod-admin-origin.js";
 import {
-  doNotContactRefusal,
+  doNotContactRefusalFor,
   readRecipientDoNotContact,
 } from "../services/channels/do-not-contact.js";
 import { EXTERNAL_DISPATCH_SOURCE } from "./external-dispatch-constants.js";
@@ -1213,9 +1213,11 @@ export async function sendExternalMessage(
           columns: {
             id: true,
             externalSource: true,
+            externalId: true,
             workspaceId: true,
             contextObjectType: true,
             contextObjectId: true,
+            metadata: true,
           },
         })
       : undefined;
@@ -1267,17 +1269,21 @@ export async function sendExternalMessage(
     }
   }
 
-  // Do not contact (founder, 2026-11-09): the person the conversation is
-  // bound to may be flagged, and then NOTHING goes to them, whoever asks (a
-  // person, an app, an agent, an automation). Refused before the gate, so
-  // nothing is filed; and on an approved replay too, since the flag may have
-  // been set after the send was filed. A conversation bound to no person goes
-  // on as before (`services/channels/do-not-contact.ts`).
+  // Do not contact (founder, 2026-11-09): when a mark holds for the
+  // conversation's one recipient (the person it is bound to, or any marked
+  // record of their addresses: `services/channels/do-not-contact.ts`),
+  // NOTHING goes to them, whoever asks (a person, an app, an agent, an
+  // automation). Refused before the gate, so nothing is filed; and on an
+  // approved replay too, since the mark may have been set after the send was
+  // filed. The refusal names the person only to a sender who may read them.
   const doNotContact = await readRecipientDoNotContact(linkedChannel);
   if (doNotContact) {
     return {
       success: false,
-      error: doNotContactRefusal(doNotContact),
+      error: await doNotContactRefusalFor(doNotContact, {
+        userId,
+        agentUserId: input.agentUserId ?? null,
+      }),
       errorClass: "do_not_contact",
       providerRef: linkedChannel?.externalSource ?? undefined,
     };

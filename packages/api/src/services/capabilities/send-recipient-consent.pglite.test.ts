@@ -38,6 +38,8 @@ const h = vi.hoisted(() => ({
   /** Every provider call: the parameters the verb received. */
   calls: [] as Array<Record<string, unknown>>,
   proposals: [] as Array<{ id: string; data: Record<string, unknown> }>,
+  /** Every run record the asker keeps (`emitAiDecision`). */
+  decisions: [] as Array<Record<string, unknown>>,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -80,7 +82,9 @@ vi.mock("@synap/ai-embeddings", () => ({
   generateEmbedding: async () => new Array(1536).fill(0),
 }));
 vi.mock("../../utils/ai-feedback-events.js", () => ({
-  emitAiDecision: async () => undefined,
+  emitAiDecision: async (d: Record<string, unknown>) => {
+    h.decisions.push(d);
+  },
 }));
 vi.mock("../../utils/audit-log.js", () => ({
   auditLog: vi.fn(async () => ({ id: globalThis.crypto.randomUUID() })),
@@ -286,6 +290,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   h.calls.length = 0;
   h.proposals.length = 0;
+  h.decisions.length = 0;
   await flag(PAUL, true);
 });
 
@@ -405,6 +410,180 @@ describe("do not contact: nobody else is refused", () => {
 
   it("a verb whose intent is not a send, with the same map and parameters, runs", async () => {
     const out = await run("contact_lookup", mail("paul@example.test"));
+    expect(out.kind, JSON.stringify(out)).toBe("run");
+    expect(h.calls).toHaveLength(1);
+  });
+});
+
+// Two records of one contact: the owner's holds the address's atoms, a
+// colleague's carries the address in its own properties and is marked do not
+// contact. A mark on either record holds for the address.
+describe("do not contact: every marked record refuses the address its own properties carry", () => {
+  const KEEPER = randomUUID(); // another member, who marks their own record
+  const HELD = randomUUID(); // the owner's record: holds the atoms, not marked
+  const MARKED = randomUUID(); // the keeper's record: marked, no atom
+  const SMS = randomUUID();
+  const SMS_MAP = { params: { to: "$to.phone", body: "$.text" } };
+  const sms = (to: string) => ({ to, body: "Hi there" });
+  const smsRow = {
+    id: SMS,
+    name: "sms_send",
+    kind: "declarative",
+    providerSpec: { tool: "mail", method: "POST", pathTemplate: "/sms" },
+    metadata: {},
+    parameters: { to: "string", body: "string" },
+    executionMode: "sync",
+    intent: "send_message",
+    inputMap: SMS_MAP,
+  } as ResolvedSkillRow;
+  const gmailRow = {
+    id: GMAIL,
+    name: "gmail_send",
+    kind: "declarative",
+    providerSpec: { tool: "mail", method: "POST", pathTemplate: "/send" },
+    metadata: {},
+    parameters: { to: "string", subject: "string", body: "string" },
+    executionMode: "sync",
+    intent: "send_message",
+    inputMap: EMAIL_MAP,
+  } as ResolvedSkillRow;
+  const afterApproval = (
+    row: ResolvedSkillRow,
+    parameters: Record<string, unknown>
+  ) =>
+    runResolvedSkill(row, parameters, {
+      userId: OWNER,
+      workspaceId: null,
+      provenance: { agentUserId: AGENT, proposalId: randomUUID() },
+    });
+
+  beforeAll(async () => {
+    await q(`insert into users (id, email, user_type) values ($1,$2,'human')`, [
+      KEEPER,
+      "keeper@example.test",
+    ]);
+    for (const [id, owner, props] of [
+      [HELD, OWNER, { email: "lea@example.test", phone: "+33612345678" }],
+      [
+        MARKED,
+        KEEPER,
+        {
+          email: "Lea@Example.Test",
+          phone: "+33 6 12 34 56 78",
+          doNotContact: true,
+          doNotContactReason: "asked us to stop",
+          doNotContactSince: "2026-12-01",
+        },
+      ],
+    ] as const) {
+      await q(
+        `insert into entities (id, user_id, workspace_id, type, title, properties, system_data)
+         values ($1,$2,null,'person','Léa Petit',$3::jsonb,'{}'::jsonb)`,
+        [id, owner, JSON.stringify(props)]
+      );
+    }
+    await registerIdentitySignals(h.db as never, HELD, [
+      { type: "email", value: "lea@example.test" },
+      { type: "phone", value: "+33612345678" },
+    ]);
+    await q(
+      `insert into skills (id, user_id, name, kind, scope, status, approved, execution_mode, parameters, provider_spec, metadata, intent, input_map)
+       values ($1,$2,'sms_send','declarative','pod','active',true,'sync',$3::jsonb,$4::jsonb,'{}'::jsonb,'send_message',$5::jsonb)`,
+      [
+        SMS,
+        OWNER,
+        JSON.stringify({ to: "string", body: "string" }),
+        JSON.stringify({ tool: "mail", method: "POST", pathTemplate: "/sms" }),
+        JSON.stringify(SMS_MAP),
+      ]
+    );
+    await q(
+      `insert into links (id, from_type, from_id, to_type, to_id, link_type) values ($1,'skill',$2,'tool',$3,'requires')`,
+      [randomUUID(), SMS, TOOL]
+    );
+  });
+
+  it("an email in another case: refused before the gate and after approval", async () => {
+    const before = await run("gmail_send", mail("LEA@example.TEST"));
+    expect(before).toMatchObject({
+      kind: "error",
+      errorClass: "do_not_contact",
+    });
+    const after = await afterApproval(gmailRow, mail("lea@EXAMPLE.test"));
+    expect(after).toMatchObject({
+      kind: "error",
+      errorClass: "do_not_contact",
+    });
+    expect(h.calls).toHaveLength(0);
+    expect(h.proposals).toHaveLength(0);
+  });
+
+  it("a phone in two formats: refused before the gate and after approval", async () => {
+    for (const to of ["+33612345678", "+33 (6) 12-34-56-78"]) {
+      const before = await run("sms_send", sms(to));
+      expect(before, to).toMatchObject({
+        kind: "error",
+        errorClass: "do_not_contact",
+      });
+      const after = await afterApproval(smsRow, sms(to));
+      expect(after, to).toMatchObject({
+        kind: "error",
+        errorClass: "do_not_contact",
+      });
+    }
+    expect(h.calls).toHaveLength(0);
+  });
+
+  it("a run naming only the recipient's record (by id), unmarked, whose address a marked record carries: refused", async () => {
+    const out = await run("gmail_send", mail("someone-else@example.test"), {
+      intentRequest: {
+        intent: "send_message",
+        actionId: "a2",
+        tool: "mail",
+        label: "Mail",
+        account: null,
+        recipient: { id: HELD, name: "Léa Petit" },
+        input: {},
+      },
+    });
+    expect(out).toMatchObject({ kind: "error", errorClass: "do_not_contact" });
+    expect(h.calls).toHaveLength(0);
+    expect(h.proposals).toHaveLength(0);
+  });
+
+  it("the refusal names nobody the sender may not read", async () => {
+    const out = await run("gmail_send", mail("lea@example.test"));
+    expect(JSON.stringify(out)).not.toContain("Léa");
+    expect(JSON.stringify(out)).not.toContain("asked us to stop");
+  });
+
+  it("each refused try is kept in the asker's runs: the class only, no address or person", async () => {
+    await run("gmail_send", mail("lea@example.test"));
+    await afterApproval(gmailRow, mail("lea@example.test"));
+    const refused = h.decisions.filter(
+      (d) =>
+        (d.data as Record<string, unknown>)?.refusalReason === "do_not_contact"
+    );
+    expect(refused).toHaveLength(2);
+    for (const d of refused) {
+      expect(d).toMatchObject({
+        action: "capability_run",
+        userId: OWNER,
+        data: { outcome: "refused", refusalReason: "do_not_contact" },
+      });
+      const text = JSON.stringify(d);
+      for (const hidden of ["lea@", "Léa", "asked us to stop", MARKED]) {
+        expect(text).not.toContain(hidden);
+      }
+    }
+  });
+
+  it("the mark lifted: the address is sent to", async () => {
+    await q(
+      `update entities set properties = properties || '{"doNotContact": false}'::jsonb where id = $1`,
+      [MARKED]
+    );
+    const out = await run("gmail_send", mail("lea@example.test"));
     expect(out.kind, JSON.stringify(out)).toBe("run");
     expect(h.calls).toHaveLength(1);
   });
