@@ -20,21 +20,9 @@ import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
-import {
-  entities,
-  users,
-  podMembers,
-  projectMembers,
-  workspaces,
-  workspaceMembers,
-  apiKeys,
-  profiles,
-  type db as DatabaseHandle,
-  relations,
-  entityFacets,
-  entityIdentitySignals,
-} from "@synap/database";
+import { is } from "drizzle-orm";
+import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
+import { entities, type db as DatabaseHandle } from "@synap/database";
 import * as schema from "@synap/database/schema";
 import type { ImportItem } from "../../../import/import-items.js";
 import { linkExistingImportTargets } from "../structuring.js";
@@ -104,20 +92,14 @@ const target = (title: string, typeHint = "company"): ImportItem => ({
 
 beforeAll(async () => {
   client = new PGlite();
-  for (const t of [
-    entities,
-    users,
-    podMembers,
-    projectMembers,
-    workspaces,
-    workspaceMembers,
-    apiKeys,
-    profiles,
-    relations,
-    entityFacets,
-    entityIdentitySignals,
-  ]) {
-    await client.exec(ddlFor(t as unknown as PgTable));
+  // Every table: the read floor joins access tables beyond the ones seeded.
+  const made = new Set<string>();
+  for (const t of Object.values(schema)) {
+    if (!is(t, PgTable)) continue;
+    const name = getTableConfig(t).name;
+    if (made.has(name)) continue;
+    made.add(name);
+    await client.exec(ddlFor(t));
   }
   // With the schema: the kind match reads `profiles` through `db.query`.
   database = drizzle(client, { schema }) as unknown as typeof DatabaseHandle;
@@ -214,10 +196,7 @@ describe("linkExistingImportTargets", () => {
       title: "Quillfeather Partners",
       userId: OTHER,
     });
-    const items = [
-      target("Brindlewood Labs"),
-      target("Quillfeather Partners"),
-    ];
+    const items = [target("Brindlewood Labs"), target("Quillfeather Partners")];
     await linkExistingImportTargets(
       { userId: ME, workspaceId: MY_WS },
       items,
