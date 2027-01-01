@@ -16265,6 +16265,15 @@ export interface ProposalTurnsOn {
 	skills: ProposalTurnOnSkill[];
 	/** Skills in the request this viewer could not read (or that are gone). */
 	unreadSkills: number;
+	/** Absent when the request names no tool. */
+	tools?: ProposalTurnOnTool[];
+	unreadTools?: number;
+}
+export interface ProposalTurnOnTool {
+	id: string;
+	name: string;
+	/** Where it sends its key; empty when it has no address. */
+	hosts: string[];
 }
 export interface ProposalTurnOnSkill {
 	id: string;
@@ -30213,6 +30222,9 @@ export interface CapabilityCard {
 	toolsOff?: Array<{
 		id: string;
 		name: string;
+		sharedKey?: true;
+		hosts?: string[];
+		digest: string;
 	}>;
 	/**
 	 * The template's INSTALL params — what the caller must supply to apply it (e.g.
@@ -53328,6 +53340,12 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							name: string;
 						}[];
 					};
+					webhook: {
+						connectedBy: string | null;
+						held: "away" | "person" | "space" | null;
+						secretMissing: boolean;
+						yours: boolean;
+					} | null;
 				};
 			}>;
 			list: import("@trpc/server").TRPCQueryProcedure<{
@@ -53508,6 +53526,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		enableMany: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
+				digests?: Record<string, string> | undefined;
 				presence?: {
 					challengeId: string;
 					keyId: string;
@@ -70959,6 +70978,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					command: string | null;
 					createdAt: Date;
 					description: string | null;
+					digest: string | null;
 					enabled: boolean;
 					env: Record<string, string>;
 					errorMessage: string | null;
@@ -70972,6 +70992,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					transport: McpTransport;
 					updatedAt: Date;
 					url: string | null;
+					waitsForAdmin: boolean;
 					workspaceId: string | null;
 				}[];
 			};
@@ -71021,6 +71042,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		setApproved: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				approved: boolean;
+				digest?: string | undefined;
 				id: string;
 				presence?: {
 					challengeId: string;
@@ -71077,6 +71099,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					url: string | null;
 					workspaceId: string | null;
 				};
+				standsBehind: string | null;
 			};
 		}>;
 		update: import("@trpc/server").TRPCMutationProcedure<{
@@ -85128,6 +85151,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					updatedAt: Date;
 					workspaceId: string | null;
 				};
+				waitsWithoutSwitch: boolean;
+				webhook: {
+					connectedBy: string | null;
+					held: "away" | "person" | "space" | null;
+					secretMissing: boolean;
+					yours: boolean;
+				} | null;
 			};
 		}>;
 		list: import("@trpc/server").TRPCQueryProcedure<{
@@ -85195,6 +85225,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		setApproved: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				approved: boolean;
+				digest?: string | undefined;
 				id: string;
 				presence?: {
 					challengeId: string;
@@ -85251,6 +85282,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					updatedAt: Date;
 					workspaceId: string | null;
 				};
+				waitsForAdmin?: true;
 			};
 		}>;
 		setAuthBinding: import("@trpc/server").TRPCMutationProcedure<{
