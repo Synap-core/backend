@@ -31,7 +31,6 @@ import {
   GUEST_REFUSED_BODY,
   isGuestPrincipal,
 } from "../../access/guest-containment.js";
-import { reportNoPodAccess } from "../../access/pod-access.js";
 
 /** Hono context variables populated by externalApiKeyAuth */
 export type ExternalApiVariables = {
@@ -56,7 +55,7 @@ function hasScope(scopes: string[], required: string): boolean {
  * Returns a Hono middleware that:
  * 1. Extracts the Bearer token from the Authorization header.
  * 2. Validates it via apiKeyService (an inactive — pending or revoked — or
- *    expired key does not validate).
+ *    expired key does not validate, nor one whose person has no access here).
  * 3. Checks that the key has the required scope.
  * 4. Resolves identity via `resolveKeyIdentity` and refuses a guest principal.
  * 5. Refuses a scoped (fenced) grant: no external route reads through the grant
@@ -80,7 +79,7 @@ export function externalApiKeyAuth(requiredScope: string) {
       );
     }
 
-    const keyRecord = await apiKeyService.validateApiKey(token);
+    const keyRecord = await apiKeyService.validateApiKey(token, c.req.raw);
     if (!keyRecord) {
       return c.json({ error: "Invalid or expired API key" }, 401);
     }
@@ -106,8 +105,6 @@ export function externalApiKeyAuth(requiredScope: string) {
     if (await isGuestPrincipal(effectiveUserId, c.req.raw)) {
       return c.json(GUEST_REFUSED_BODY, 403);
     }
-    // Pod-access floor, report mode (B1, access/pod-access.ts).
-    await reportNoPodAccess(effectiveUserId, c.req.raw, "external");
 
     // W1 fence: fail closed for a scoped key (see step 5 above).
     if (isFencedGrant(grant)) {

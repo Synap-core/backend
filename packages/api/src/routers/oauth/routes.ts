@@ -1361,9 +1361,10 @@ oauthApp.post("/revoke", async (c) => {
       return c.body(null, 200);
     }
     const status = await apiKeyService.getApiKeyStatus(presented);
-    // Only a LIVE key has anything to revoke; every other state is already the
+    // Only a LIVE key has anything to revoke (whoever it acts for may be out of
+    // the pod: signing out still ends it); every other state is already the
     // outcome the client asked for — unless it is a refresh token.
-    if (status.status !== "valid") {
+    if (status.status !== "valid" && status.status !== "no_access") {
       if (!refreshFirst) {
         const done = await revokeAsRefreshToken(presented, params.client_id);
         if (done === "wrong_client") return c.json(UNAUTHORIZED_REVOKE, 400);

@@ -136,6 +136,65 @@ describe("setAutomationStatus", () => {
     expect(r.rows[0]!.error_message).toBe("broke");
   });
 
+  it("keeps the reason of the last stop only", async () => {
+    const id = await row("active");
+    const reason = async () =>
+      (
+        await pg.query<{ error_message: string | null }>(
+          `SELECT error_message FROM automations WHERE id = $1`,
+          [id]
+        )
+      ).rows[0]!.error_message;
+    await setAutomationStatus(db, {
+      id,
+      from: "active",
+      to: "paused",
+      set: { errorMessage: "why" },
+    });
+    expect(await reason()).toBe("why");
+    await setAutomationStatus(db, { id, from: "paused", to: "active" });
+    expect(await reason()).toBeNull();
+    // A reason left on a live row is not taken for the next pause's.
+    await pg.query(
+      `UPDATE automations SET error_message = 'old' WHERE id = $1`,
+      [id]
+    );
+    await setAutomationStatus(db, { id, from: "active", to: "paused" });
+    expect(await reason()).toBeNull();
+    // A pause for another reason keeps its own, whatever was left before.
+    await pg.query(
+      `UPDATE automations SET status = 'active', error_message = 'old' WHERE id = $1`,
+      [id]
+    );
+    await setAutomationStatus(db, {
+      id,
+      from: "active",
+      to: "paused",
+      set: { errorMessage: "another" },
+    });
+    expect(await reason()).toBe("another");
+  });
+
+  it.each(["paused", "error"] as const)(
+    "a person's save or pause keeps why the pod stopped it (%s)",
+    async (stopped) => {
+      const id = await row("active");
+      await setAutomationStatus(db, {
+        id,
+        from: "active",
+        to: stopped,
+        set: { errorMessage: "why" },
+      });
+      await setAutomationStatus(db, { id, from: stopped, to: "paused" });
+      await setAutomationStatus(db, { id, from: "paused", to: "paused" });
+      const r = await pg.query<{ status: string; error_message: string }>(
+        `SELECT status, error_message FROM automations WHERE id = $1`,
+        [id]
+      );
+      expect(r.rows[0]).toEqual({ status: "paused", error_message: "why" });
+    }
+  );
+
   it("leaves a row that moved meanwhile as it is", async () => {
     const id = await row("paused");
     const moved = await setAutomationStatus(db, {

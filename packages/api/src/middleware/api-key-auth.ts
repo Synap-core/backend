@@ -282,19 +282,14 @@ export function createScopedProcedure(requiredScopes: string[]) {
  * Helper: Create procedure with API key auth + scope check
  */
 import { publicProcedure } from "../trpc.js";
-import {
-  guestContainmentMiddleware,
-  podAccessReportMiddleware,
-} from "../access/guest-containment.js";
+import { guestContainmentMiddleware } from "../access/guest-containment.js";
 import { doorReportMiddleware } from "../access/door-report.js";
 
 // Guest containment again AFTER the key resolves the principal: on a Bearer
-// request the base procedure's check ran before any userId existed. The
-// pod-access floor (report mode, B1) judges the same final principal.
+// request the base procedure's check ran before any userId existed.
 export const apiKeyProcedure = publicProcedure
   .use(apiKeyMiddleware)
   .use(guestContainmentMiddleware)
-  .use(podAccessReportMiddleware)
   .use(doorReportMiddleware);
 
 export function scopedProcedure(scopes: string[]) {

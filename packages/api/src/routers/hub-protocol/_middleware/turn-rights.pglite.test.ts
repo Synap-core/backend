@@ -32,8 +32,6 @@ const h = vi.hoisted(() => ({
   },
   /** The rate limiter's answer, and every time it was asked. */
   rateLimit: vi.fn((_bucket: string, _action: string) => true),
-  /** Who the pod-access report named. */
-  reported: [] as unknown[],
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -45,21 +43,6 @@ vi.mock("@synap/database", async (importOriginal) => {
   h.client = client as unknown as typeof h.client;
   const db = drizzle(client, { schema });
   return { ...actual, db, getDb: async () => db };
-});
-vi.mock("@synap-core/core", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@synap-core/core")>();
-  return {
-    ...actual,
-    createLogger: (opts: { module?: string }) =>
-      opts?.module === "pod-access-floor"
-        ? {
-            warn: (line: { userId?: unknown }) => h.reported.push(line.userId),
-            info: () => undefined,
-            error: () => undefined,
-            debug: () => undefined,
-          }
-        : actual.createLogger(opts as never),
-  };
 });
 vi.mock("@synap/intelligence-client", () => ({
   isIntelligenceServiceOrigin: async (origin: string) => origin === IS_ORIGIN,
@@ -93,6 +76,8 @@ const BOB = randomUUID();
 const BOB_AI = randomUUID();
 const OUTSIDER = randomUUID(); // a user nothing lets into the pod
 const GUEST = randomUUID(); // a guest of one project, nothing else
+const OUTSIDE = randomUUID(); // an outside user of Alice's integration, no seat
+const LINKED = randomUUID(); // linked their own account to it, no seat
 
 /** The database itself: neither counted nor held. */
 let q: Query;
@@ -192,6 +177,26 @@ beforeAll(async () => {
     `insert into project_members (project_id, user_id, role) values ($1,$2,'guest')`,
     [project, GUEST]
   );
+
+  const integration = randomUUID();
+  await q(
+    `insert into api_keys (id, user_id, key_type, is_active) values ($1,$2,'user_pat',true)`,
+    [integration, ALICE]
+  );
+  for (const [person, metadata] of [
+    [OUTSIDE, "{}"],
+    [LINKED, '{"linkMode":"existing"}'],
+  ]) {
+    await q(
+      `insert into users (id, email, user_type) values ($1,$1 || '@x.test','human')`,
+      [person]
+    );
+    await q(
+      `insert into api_key_external_users (id, parent_api_key_id, external_user_id, synap_user_id, metadata)
+       values ($1,$2,$3,$3,$4)`,
+      [randomUUID(), integration, person, metadata]
+    );
+  }
 
   // From here on, what the door asks is counted, and held when a test says so.
   client.query = async (...args) => {
@@ -514,7 +519,6 @@ describe("joined reads get the guest, unknown-person and no-access answers", () 
       agentUserId: null,
       ceilingRequired: false,
     });
-    h.reported.length = 0;
     hold();
     const pending = [call(token), call(token), call(token)];
     await settle();
@@ -529,9 +533,32 @@ describe("joined reads get the guest, unknown-person and no-access answers", () 
   it("a person this pod does not know is refused on each", async () => {
     expect(await joinedReadsOf(randomUUID())).toEqual([401, 401, 401]);
   });
-  it("a person with no access to the pod is reported once per check", async () => {
-    expect(await joinedReadsOf(OUTSIDER)).toEqual([200, 200, 200]);
-    expect(h.reported).toEqual([OUTSIDER]);
+  it("a person with no access to the pod is refused on each", async () => {
+    expect(await joinedReadsOf(OUTSIDER)).toEqual([401, 401, 401]);
+    expect(await joinedReadsOf(LINKED)).toEqual([401, 401, 401]);
+  });
+  it("when their access cannot be read, nothing is served", async () => {
+    await q(`alter table project_members rename to project_members_away`);
+    grantsSeen.length = 0;
+    try {
+      expect(await joinedReadsOf(ALICE)).toEqual([500, 500, 500]);
+    } finally {
+      await q(`alter table project_members_away rename to project_members`);
+    }
+    expect(grantsSeen).toEqual([]);
+    expect(await joinedReadsOf(ALICE)).toEqual([200, 200, 200]);
+  });
+  it("an outside user with no seat is in through the integration, while its person is", async () => {
+    expect(await joinedReadsOf(OUTSIDE)).toEqual([200, 200, 200]);
+    await q(
+      `insert into pod_members (id, user_id, pod_role, removed_at) values ($1,$2,'member',now())`,
+      [randomUUID(), OUTSIDE]
+    );
+    try {
+      expect(await joinedReadsOf(OUTSIDE)).toEqual([401, 401, 401]);
+    } finally {
+      await q(`delete from pod_members where user_id = $1`, [OUTSIDE]);
+    }
   });
 });
 

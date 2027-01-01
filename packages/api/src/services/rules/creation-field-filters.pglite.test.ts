@@ -43,8 +43,14 @@ vi.mock("@synap/events", async (importOriginal) => ({
   }),
 }));
 
-import { handleAutomationTriggerMatch } from "@synap/jobs/workers/automation-trigger-matcher.js";
-import { AUTOMATION_OWNER_LEFT_SPACE } from "@synap/database";
+import {
+  dropNotReadingTheRecord,
+  handleAutomationTriggerMatch,
+} from "@synap/jobs/workers/automation-trigger-matcher.js";
+import {
+  AUTOMATION_OWNER_LEFT_POD,
+  AUTOMATION_OWNER_LEFT_SPACE,
+} from "@synap/database";
 // Registers the entity read floor the matcher asks, as the API process does.
 import "../../utils/object-room-floors.js";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
@@ -666,6 +672,72 @@ describe("an event about a record kept for its person", () => {
       `select to_jsonb(a) as row from automations a`
     );
     expect(JSON.stringify(stored.rows)).not.toContain("Quarterly plan");
+  });
+
+  it("one in no space: its person removed from the pod, it is paused; with no place on it, it only starts nothing", async () => {
+    const GONE = randomUUID();
+    const BETWEEN = randomUUID();
+    await q(
+      `insert into users (id, email, user_type) values ($1, 'g@x.test', 'human'), ($2, 'b@x.test', 'human')`,
+      [GONE, BETWEEN]
+    );
+    await q(
+      `insert into events (id, subject_type, subject_id, type, "timestamp", user_id, data)
+         values ($1, 'workspaceMember', $2, 'workspaceMember.removeFromPod.completed', now(), $3, '{"errors":[]}')`,
+      [randomUUID(), GONE, PERSON]
+    );
+    const everywhere = (createdBy: string) =>
+      automation({
+        createdBy,
+        workspaceId: null,
+        filters: {},
+        config: { audience: "everyone" },
+      });
+    const gone = await everywhere(GONE);
+    const between = await everywhere(BETWEEN);
+    const here = await everywhere(OTHER);
+    const states = async () =>
+      Object.fromEntries(
+        (
+          await q<{ id: string; status: string; error: string | null }>(
+            `select id, status, error_message as error from automations`
+          )
+        ).rows.map((r) => [r.id, [r.status, r.error]])
+      );
+    // An event in no space starts nobody else's automation, so it asks nothing.
+    await announce(CREATE, await record(null), null);
+    expect([fired(gone), fired(between), fired(here)]).toEqual([0, 0, 0]);
+    expect((await states())[gone]).toEqual(["active", null]);
+
+    // Asked of a record everybody in its space reads.
+    const id = await record(WS);
+    const kept = async () =>
+      (
+        await dropNotReadingTheRecord(
+          [
+            { id: gone, createdBy: GONE, workspaceId: null },
+            { id: between, createdBy: BETWEEN, workspaceId: null },
+            { id: here, createdBy: OTHER, workspaceId: null },
+          ],
+          [PERSON],
+          id
+        )
+      ).map((a) => a.id);
+    // A failed read stops the event, and pauses nothing.
+    await q(`alter table pod_members rename to pod_members_away`);
+    try {
+      await expect(kept()).rejects.toThrow();
+    } finally {
+      await q(`alter table pod_members_away rename to pod_members`);
+    }
+    expect((await states())[gone]).toEqual(["active", null]);
+
+    expect(await kept()).toEqual([here]);
+    expect(await states()).toEqual({
+      [gone]: ["paused", AUTOMATION_OWNER_LEFT_POD],
+      [between]: ["active", null],
+      [here]: ["active", null],
+    });
   });
 
   it("the space's own named owner holds no member row and still counts as seated", async () => {

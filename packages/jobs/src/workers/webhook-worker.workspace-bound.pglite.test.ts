@@ -38,7 +38,7 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
-import { webhookSubscriptions } from "@synap/database/schema";
+import { users, webhookSubscriptions } from "@synap/database/schema";
 import { handleWebhookDelivery } from "./webhook-worker.js";
 
 const BASIC =
@@ -67,6 +67,7 @@ const INBOUND_WS1 = randomUUID();
 
 beforeAll(async () => {
   await h.client!.exec(ddlFor(webhookSubscriptions as unknown as PgTable));
+  await h.client!.exec(ddlFor(users as unknown as PgTable));
   // 0362's default (the generic DDL carries none): every row here is a
   // delivery target, and both producers select `direction = 'outbound'`.
   await h.client!.exec(

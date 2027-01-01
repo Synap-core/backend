@@ -187,6 +187,10 @@ beforeAll(async () => {
        values ($1, $2, $3, 'agent', 'synap', $4, $5)`,
       [id, `${id}@pod.test`, id, OWNER, id === AI]
     );
+  await q(
+    `insert into pod_members (id, user_id, pod_role) values ($1, $2, 'member')`,
+    [crypto.randomUUID(), OWNER]
+  );
   await addKey(AI_KEY, AI, "service", "synap-ai");
   await grant(AI_KEY, AI, ["entity.read"]);
   await addKey(LIMITED_KEY, OUTSIDE, "user_pat");

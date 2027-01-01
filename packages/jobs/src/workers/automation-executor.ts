@@ -51,8 +51,10 @@ import {
   liveRunStatusWhere,
   isLiveRunStatus,
   automationOwnerHasSpaceAccess,
-  AUTOMATION_OWNER_LEFT_SPACE,
-  pauseAutomationOwnerLeftSpace,
+  automationOwnerLeftReason,
+  automationOwnerStanding,
+  AUTOMATION_OWNER_OUT,
+  pauseAutomationOwnerLeft,
   samePersonOwns,
   SUB_AUTOMATION_OTHER_OWNER,
   SUB_AUTOMATION_SPACE_LEFT,
@@ -76,6 +78,7 @@ import {
   type UnresolvedReferenceCollector,
 } from "./unresolved-references.js";
 import { dispatchOwed, getBoss, oweEvent } from "@synap/events";
+import { withRetry } from "@synap/shared-utils";
 import {
   postRunSummary,
   resolveRunChannel,
@@ -2867,18 +2870,20 @@ export async function previewAutomationRun(input: {
   // The live handler's first refusal (`handleAutomationExecute`): an owner who
   // left the space runs nothing. Checked on the space THIS run happens in
   // (the event's, for a pod-wide automation) as well as the automation's.
-  if (
-    !(await automationOwnerHasSpaceAccess(db, {
+  for (const workspaceId of new Set([
+    input.automation.workspaceId,
+    input.workspaceId,
+  ])) {
+    const standing = await automationOwnerStanding(db, {
       ownerId: input.automation.createdBy,
-      workspaceId: input.automation.workspaceId,
-    })) ||
-    !(await automationOwnerHasSpaceAccess(db, {
-      ownerId: input.automation.createdBy,
-      workspaceId: input.workspaceId,
-    }))
-  ) {
-    report.outcome = "blocked_by_policy";
-    report.reason = AUTOMATION_OWNER_LEFT_SPACE;
+      workspaceId,
+    });
+    if (standing === "in") continue;
+    report.outcome = standing === "left" ? "blocked_by_policy" : "skipped";
+    report.reason =
+      standing === "left"
+        ? automationOwnerLeftReason(workspaceId)
+        : AUTOMATION_OWNER_OUT;
     return report;
   }
   try {
@@ -3091,26 +3096,38 @@ export async function handleAutomationExecute(job: {
     return;
   }
 
-  // OFFBOARDING (audit F9): a space automation runs for a person who must
-  // still be a member of that space. Its writes re-check RBAC, but its reads
-  // and outbound steps do not, so the run itself is refused here (every
-  // trigger kind, every queued run) and the automation is paused with the
-  // reason the person sees.
-  if (
-    !(await automationOwnerHasSpaceAccess(db, {
-      ownerId: automation.createdBy,
-      workspaceId: automation.workspaceId,
-    }))
-  ) {
+  // OFFBOARDING (audit F9): an automation runs for a person who must still be
+  // in its space, or for one in no space, hold a place on the pod. Its writes
+  // re-check RBAC, but its reads and outbound steps do not, so the run itself
+  // is refused here (every trigger kind, every queued run). Somebody who LEFT
+  // it pauses it, with the reason they see; somebody who only holds no place
+  // now skips this run, and the next one asks again. This queue never retries
+  // a job, so a read that fails is tried again here, for about a second.
+  const standing = await withRetry(
+    () =>
+      automationOwnerStanding(db, {
+        ownerId: automation.createdBy,
+        workspaceId: automation.workspaceId,
+      }),
+    { maxRetries: 3, initialBackoffMs: 150 }
+  );
+  if (standing !== "in") {
+    const refusedAs =
+      standing === "left"
+        ? ("blocked_by_policy" as const)
+        : ("skipped" as const);
     logger.warn(
-      { runId, automationId, workspaceId: automation.workspaceId },
-      "Automation run refused: its owner is no longer a member of the space"
+      { runId, automationId, workspaceId: automation.workspaceId, standing },
+      "Automation run refused: the person it runs for is not in its space, or on the pod"
     );
     const refused = await db
       .update(automationRuns)
       .set({
-        status: "blocked_by_policy",
-        errorMessage: AUTOMATION_OWNER_LEFT_SPACE,
+        status: refusedAs,
+        errorMessage:
+          standing === "left"
+            ? automationOwnerLeftReason(automation.workspaceId)
+            : AUTOMATION_OWNER_OUT,
         completedAt: new Date(),
       })
       // LIVE only: the run was live at the guard above, but the reaper may
@@ -3123,12 +3140,14 @@ export async function handleAutomationExecute(job: {
       )
       .returning({ id: automationRuns.id });
     if (refused.length > 0) {
-      await settleAutomationRunCounters({
-        automationId,
-        status: "blocked_by_policy",
+      await settleAutomationRunCounters({ automationId, status: refusedAs });
+    }
+    if (standing === "left") {
+      await pauseAutomationOwnerLeft(db, {
+        id: automationId,
+        workspaceId: automation.workspaceId,
       });
     }
-    await pauseAutomationOwnerLeftSpace(db, automationId);
     return;
   }
 

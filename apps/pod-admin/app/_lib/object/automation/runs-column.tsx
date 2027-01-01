@@ -3,7 +3,7 @@
 /**
  * How an automation is doing: the right of its Overview (founder, 18 Dec
  * 2026, decision proposal 010b4e32). It leads with the one thing to look at
- * (`runsSummary`: turned off, the latest run failed, fails often, quiet too
+ * (`runsSummary`: turned off and why, the latest run failed, fails often, quiet too
  * long, or all clear), with the one filled button on a failure (open the run),
  * then the other failures, each a door to its run, then a door to every run.
  * Last and next run are in the page header's facts, not repeated here. A failed read says so with Try again; it never reads as "no runs".
@@ -92,9 +92,11 @@ export function RunsColumn({
                     label: t("focus.notRunning"),
                   },
                   Icon: CircleDashed,
-                  text: t("focus.notRunningHint", {
-                    status: resolveStatusLabel(focus.status).toLowerCase(),
-                  }),
+                  text:
+                    reasonWords(focus.reason ?? null, t) ??
+                    t("focus.notRunningHint", {
+                      status: resolveStatusLabel(focus.status).toLowerCase(),
+                    }),
                 }
               : focus.kind === "silent"
                 ? {

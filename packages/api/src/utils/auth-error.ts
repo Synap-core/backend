@@ -12,7 +12,7 @@
  *   {
  *     "error": "unauthorized",
  *     "reason": "key_revoked" | "missing_scope" | "expired"
- *             | "invalid_format" | "no_auth",
+ *             | "invalid_format" | "no_auth" | "no_access",
  *     "message": "human-readable",
  *     "missingScope"?: "string (when reason = missing_scope)",
  *     "keyIdPrefix"?: "first 8 chars of the key id, when present"
@@ -37,7 +37,8 @@ export type AuthErrorReason =
   | "invalid_format" // Header present but not parseable (e.g. wrong prefix).
   | "key_revoked" // Bearer key didn't match any active row in api_keys.
   | "expired" // Bearer key matched but expiresAt is in the past.
-  | "missing_scope"; // Bearer is valid but lacks a scope required by the route.
+  | "missing_scope" // Bearer is valid but lacks a scope required by the route.
+  | "no_access"; // Whoever the bearer acts for has no access to this pod.
 
 /** Strongly-typed shape returned by `authErrorResponse`. */
 export interface AuthErrorEnvelope {
@@ -62,6 +63,10 @@ export const OUTSIDE_USER_BLANK = {
     "The X-External-User-Id header is empty. Nothing was done. Send the user's id, or leave the header out.",
 } as const;
 
+/** What whoever acts for a person with no access to the pod is told. */
+export const NO_ACCESS_MESSAGE =
+  "The person this acts for has no access to this pod. Somebody on the pod can invite them back.";
+
 /** Default human-readable copy for each reason. Operators see this directly. */
 const DEFAULT_MESSAGES: Record<AuthErrorReason, string> = {
   no_auth:
@@ -72,6 +77,7 @@ const DEFAULT_MESSAGES: Record<AuthErrorReason, string> = {
     "API key is not active or no longer exists on this pod. Re-mint via POST /api/hub/setup/agent or pod admin tooling.",
   expired: "API key has expired. Mint a new key.",
   missing_scope: "API key is valid but lacks the scope required by this route.",
+  no_access: NO_ACCESS_MESSAGE,
 };
 
 /**

@@ -38,7 +38,8 @@
               "missing_scope",
               "expired",
               "invalid_format",
-              "no_auth"
+              "no_auth",
+              "no_access"
             ]
           },
           "message": { "type": "string" },
@@ -254,6 +255,7 @@
               "awaiting_approval",
               "revoked",
               "expired",
+              "no_access",
               "unknown"
             ]
           },
@@ -11706,7 +11708,7 @@
       "get": {
         "tags": ["Auth"],
         "summary": "Why the presented key does or does not work (holder only)",
-        "description": "Answers the HOLDER of the bearer key — valid or not — with its state: `active`, `awaiting_approval` (+ the approval page), `revoked` (+ when, why, and when/where a replacing connection was created), `expired`, or `unknown` for a secret this pod never issued. Looked up by the secret only; reveals nothing about any key the caller does not hold.",
+        "description": "Answers the HOLDER of the bearer key — valid or not — with its state: `active`, `awaiting_approval` (+ the approval page), `revoked` (+ when, why, and when/where a replacing connection was created), `expired`, `no_access` (whoever it acts for has no access to this pod), or `unknown` for a secret this pod never issued. Looked up by the secret only; reveals nothing about any key the caller does not hold.",
         "security": [{ "bearerAuth": [] }],
         "responses": {
           "200": {

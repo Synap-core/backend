@@ -204,12 +204,18 @@ beforeAll(async () => {
   for (const value of Object.values(schema)) {
     if (is(value, PgTable)) await h.client!.exec(ddlFor(value));
   }
-  for (const id of [ONE, TWO])
+  for (const id of [ONE, TWO]) {
     await q(
       `insert into users (id, email, user_type, email_verified, timezone, locale, is_personal_agent)
        values ($1, $1 || '@x', 'human', true, 'UTC', 'en', false)`,
       [id]
     );
+    // Their keys work while they hold a place on the pod.
+    await q(
+      `insert into pod_members (id, user_id, pod_role) values (gen_random_uuid(), $1, 'member')`,
+      [id]
+    );
+  }
 }, 120_000);
 
 describe("POST /setup/agent with a computer's key (D1)", () => {
@@ -361,6 +367,10 @@ describe("59c75aab: an installed agent template's type is an engine, like codex"
        values ($1, $1 || '@x', 'human', true, 'UTC', 'en', false)`,
       [THREE]
     );
+    await q(
+      `insert into pod_members (id, user_id, pod_role) values (gen_random_uuid(), $1, 'member')`,
+      [THREE]
+    );
   });
 
   it("not installed: a computer's key is refused a third party's type (no asPerson), nothing made; the device door too", async () => {
@@ -483,6 +493,10 @@ describe("d812debd: a template's tool surface is its agents' first key's", () =>
     await q(
       `insert into users (id, email, user_type, email_verified, timezone, locale, is_personal_agent)
        values ($1, $1 || '@x', 'human', true, 'UTC', 'en', false)`,
+      [FOUR]
+    );
+    await q(
+      `insert into pod_members (id, user_id, pod_role) values (gen_random_uuid(), $1, 'member')`,
       [FOUR]
     );
     await q(
@@ -629,12 +643,17 @@ describe("0530: `synap agents add --as` on a computer whose engine already works
 
   beforeAll(async () => {
     await h.client!.exec(officialAgentDutiesSeedSql());
-    for (const id of [FIVE, ADMIN])
+    for (const id of [FIVE, ADMIN]) {
       await q(
         `insert into users (id, email, user_type, email_verified, timezone, locale, is_personal_agent)
          values ($1, $1 || '@x', 'human', true, 'UTC', 'en', false)`,
         [id]
       );
+      await q(
+        `insert into pod_members (id, user_id, pod_role) values (gen_random_uuid(), $1, 'member')`,
+        [id]
+      );
+    }
     // ADMIN runs the pod (an owner of the pod-admin space), not FIVE's agents.
     await q(
       `insert into workspaces (id, name, owner_id, system_slug)

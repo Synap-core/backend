@@ -68,6 +68,11 @@ vi.mock("../../../access/guest-containment.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   isGuestPrincipal: vi.fn(async () => false),
 }));
+vi.mock("../../../access/pod-access.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  // Its own answers: `turn-rights.pglite` and `acts-for-member.pglite`.
+  actingAccessOf: async () => "member",
+}));
 vi.mock("../../../services/api-keys.js", () => ({
   apiKeyService: {
     getApiKeyStatus: (...a: unknown[]) => getApiKeyStatus(...a),

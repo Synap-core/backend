@@ -41,7 +41,7 @@ import {
   GUEST_REFUSED_MESSAGE,
   isGuestPrincipal,
 } from "../../access/guest-containment.js";
-import { reportNoPodAccess } from "../../access/pod-access.js";
+import { NO_ACCESS_MESSAGE } from "../../utils/auth-error.js";
 import {
   checkHubRateLimit,
   type HubRateLimitCause,
@@ -537,17 +537,20 @@ mcpHttpApp.post("/", async (c) => {
     );
   }
 
-  const keyRecord = await apiKeyService.validateApiKey(token);
+  const keyRecord = await apiKeyService.validateApiKey(token, c.req.raw);
   if (!keyRecord || !keyRecord.userId) {
-    // A key that WAS issued and then revoked (Disconnect) says so, with the
-    // way back; an unknown key stays generic — only the plaintext's holder
-    // can learn it was revoked.
+    // A key that WAS issued and then revoked (Disconnect), or whose person has
+    // no access here, says so with the way back; an unknown key stays generic
+    // — only the plaintext's holder can learn more.
+    const refusal = await apiKeyService.refusalFor(token);
     return jsonRpcError(
       null,
       -32600,
-      (await apiKeyService.isRevokedKey(token))
+      refusal === "revoked"
         ? MCP_KEY_DISCONNECTED_MESSAGE
-        : "Invalid or expired API key"
+        : refusal === "no_access"
+          ? NO_ACCESS_MESSAGE
+          : "Invalid or expired API key"
     );
   }
 
@@ -652,8 +655,6 @@ mcpHttpApp.post("/", async (c) => {
       GUEST_REFUSED_MESSAGE
     );
   }
-  // Pod-access floor, report mode (B1, access/pod-access.ts).
-  await reportNoPodAccess(effectiveUserId, c.req.raw, "mcp");
 
   // ── 2b/2c. The attribution hard-reject and the W1 grant fence run in the
   // tools/call door (`call-fence.ts`, via `createMCPServer`), which every tool

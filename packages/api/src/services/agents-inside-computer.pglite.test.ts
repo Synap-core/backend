@@ -232,6 +232,11 @@ beforeAll(async () => {
      values ($1, $1 || '@x', 'human', true, 'UTC', 'en', false)`,
     [HUMAN]
   );
+  // Their keys work while they hold a place on the pod.
+  await q(
+    `insert into pod_members (id, user_id, pod_role) values (gen_random_uuid(), $1, 'member')`,
+    [HUMAN]
+  );
 }, 120_000);
 
 beforeEach(() => {

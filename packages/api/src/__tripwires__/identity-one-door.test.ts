@@ -41,8 +41,11 @@ import { join, relative } from "path";
  */
 
 const SRC = join(process.cwd(), "src");
-/** A CALL to a key-auth primitive through an object (`apiKeyService.x(`). */
-const KEY_AUTH_CALL = /\.(validateApiKey|getApiKeyStatus)\(/;
+/**
+ * A CALL to a key-auth primitive through an object (`apiKeyService.x(`). One on
+ * `this` is the key service calling itself, no door.
+ */
+const KEY_AUTH_CALL = /(?<!\bthis)\.(validateApiKey|getApiKeyStatus)\(/;
 
 function walk(dir: string, out: string[] = []): string[] {
   for (const e of readdirSync(dir, { withFileTypes: true })) {
@@ -117,6 +120,9 @@ describe("tripwire: API-key identity has one door (resolveKeyIdentity)", () => {
       KEY_AUTH_CALL.test("await apiKeyService.validateApiKey(token)")
     ).toBe(true);
     expect(KEY_AUTH_CALL.test("async validateApiKey(apiKey: string)")).toBe(
+      false
+    );
+    expect(KEY_AUTH_CALL.test("await this.getApiKeyStatus(apiKey)")).toBe(
       false
     );
     // The four serving doors known today must all be found by the scan.

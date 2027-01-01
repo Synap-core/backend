@@ -9,6 +9,9 @@
  * canonical verifier (`ApiKeyService.validateApiKey`) looks the sha256 up first
  * and falls back to bcrypt only for rows that have no lookup hash yet.
  *
+ * And the key is heard only while whoever it acts for holds access to the pod:
+ * the sweep of open sockets asks the same function again.
+ *
  * bcrypt is faked (`compare` counts calls, a hash is `bcrypt(<plain>)`), so the
  * count is exactly the number of rows the query handed to bcrypt.
  */
@@ -49,7 +52,16 @@ const compare = vi.hoisted(() =>
 vi.mock("bcrypt", () => ({ default: { compare } }));
 
 import { getTableConfig } from "drizzle-orm/pg-core";
-import { apiKeys } from "@synap/database/schema";
+import {
+  apiKeyExternalUsers,
+  apiKeys,
+  podMembers,
+  projectMembers,
+  projects,
+  users,
+  workspaceMembers,
+  workspaces,
+} from "@synap/database/schema";
 import { validateRealtimeApiKey } from "../api-key-auth.js";
 
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -57,14 +69,25 @@ const q = (sql: string, params?: unknown[]) => h.client!.query(sql, params);
 
 beforeAll(async () => {
   await h.init();
-  const cfg = getTableConfig(apiKeys);
-  const cols = (
-    cfg.columns as unknown as { name: string; getSQLType(): string }[]
-  ).map((c) => {
-    const t = c.getSQLType().replace(/\(.*\)/, "");
-    return `"${c.name}" ${/^(text|uuid|boolean|bigint|timestamp)/.test(t) ? t : "text"}`;
-  });
-  await h.client!.exec(`create table "${cfg.name}" (${cols.join(", ")});`);
+  for (const table of [
+    apiKeys,
+    apiKeyExternalUsers,
+    users,
+    podMembers,
+    workspaces,
+    workspaceMembers,
+    projects,
+    projectMembers,
+  ]) {
+    const cfg = getTableConfig(table);
+    const cols = (
+      cfg.columns as unknown as { name: string; getSQLType(): string }[]
+    ).map((c) => {
+      const t = c.getSQLType().replace(/\(.*\)/, "");
+      return `"${c.name}" ${/^(text|uuid|jsonb|boolean|bigint|timestamp)/.test(t) ? t : "text"}`;
+    });
+    await h.client!.exec(`create table "${cfg.name}" (${cols.join(", ")});`);
+  }
 });
 
 beforeEach(async () => {
@@ -130,5 +153,48 @@ describe("validateRealtimeApiKey — sha256 first, bcrypt only for legacy rows",
     expect(await validateRealtimeApiKey("synap_user_revoked")).toBeNull();
     expect(await validateRealtimeApiKey("synap_user_expired")).toBeNull();
     expect(compare).toHaveBeenCalledTimes(0);
+  });
+});
+
+describe("validateRealtimeApiKey — heard while its person is in the pod", () => {
+  const PERSON = "person-1";
+  const AGENT = "agent-1";
+
+  beforeAll(async () => {
+    await q(
+      `insert into users (id, email, user_type, created_by_user_id, is_personal_agent)
+       values ($1, 'p@x.test', 'human', null, false), ($2, 'a@x.test', 'agent', $1, true)`,
+      [PERSON, AGENT]
+    );
+  });
+  beforeEach(async () => {
+    // Their only seat: a pod invite.
+    await q(`delete from pod_members`);
+    await q(
+      `insert into pod_members (id, user_id, pod_role) values ($1, $2, 'member')`,
+      [randomUUID(), PERSON]
+    );
+  });
+
+  it.each([
+    ["the person's own key", PERSON, null],
+    ["their agent's key", AGENT, PERSON],
+    ["a key their agent holds in its own name", AGENT, null],
+  ])("%s", async (_who, holder, linked) => {
+    await insertKey("synap_user_k");
+    await q(`update api_keys set user_id = $1, linked_user_id = $2`, [
+      holder,
+      linked,
+    ]);
+    expect(await validateRealtimeApiKey("synap_user_k")).toMatchObject({
+      userId: holder,
+    });
+
+    await q(`update pod_members set removed_at = now()`);
+    expect(await validateRealtimeApiKey("synap_user_k")).toBeNull();
+
+    // The key was left alone: it is heard again once they are back.
+    await q(`update pod_members set removed_at = null`);
+    expect(await validateRealtimeApiKey("synap_user_k")).not.toBeNull();
   });
 });

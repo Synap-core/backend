@@ -5,7 +5,8 @@
  * Runs one fetch against one `source_subscription`:
  *
  *   1. Load subscription + source_config from DB.
- *   2. Resolve vault:// references in `config` with the owner's userId.
+ *   2. Resolve vault:// references in `config` with the owner's userId, while
+ *      the owner holds access to the pod (else it is not read this turn).
  *   3. Dispatch to the provider registered under `source_config.provider_type`.
  *   4. Queue the returned items on `feed-source-items` (entity-extract-worker).
  *   5. Then persist the returned `nextToken` as the new cursor and update
@@ -29,6 +30,7 @@ import {
   drizzleSql,
   eq,
   podCpAuthHeaders,
+  principalHoldsPodAccess,
 } from "@synap/database";
 import {
   sourceSubscriptions,
@@ -200,6 +202,17 @@ export async function handleFeedSourceExecute(job: {
       "Source config disabled — skipping"
     );
     return { ok: false, itemCount: 0, error: "source_config disabled" };
+  }
+
+  // It reads with its owner's vault, so only while they hold access to the pod.
+  // Nothing is written: the next turn asks again. A failed read fails the job,
+  // and pg-boss retries it.
+  if (!(await principalHoldsPodAccess(sourceConfig.userId, db))) {
+    logger.info(
+      { subscriptionId, sourceConfigId: sourceConfig.id },
+      "Source not read: its owner holds no access to the pod"
+    );
+    return { ok: false, itemCount: 0, error: "owner has no access to the pod" };
   }
 
   const provider = sourceProviderRegistry.get(sourceConfig.providerType);

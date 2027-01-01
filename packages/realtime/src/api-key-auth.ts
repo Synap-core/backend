@@ -23,7 +23,15 @@
 
 import { createHash } from "crypto";
 import bcrypt from "bcrypt";
-import { db, and, eq, or, isNull, gt } from "@synap/database";
+import {
+  db,
+  and,
+  eq,
+  or,
+  isNull,
+  gt,
+  keyHoldsPodAccess,
+} from "@synap/database";
 import { apiKeys, type ApiKeyRecord } from "@synap/database/schema";
 
 /** All valid prefixes — must stay in sync with `KEY_PREFIXES` in the schema. */
@@ -61,13 +69,19 @@ function lookupHashOf(apiKey: string): string {
   return createHash("sha256").update(apiKey).digest("hex");
 }
 
-/** A verified row: the scope check, then the key the socket runs as. */
-function accept(candidate: ApiKeyRecord): ValidatedRealtimeKey | null {
+/**
+ * A verified row: the scope check, whether whoever it acts for still holds
+ * access to the pod, then the key the socket runs as.
+ */
+async function accept(
+  candidate: ApiKeyRecord
+): Promise<ValidatedRealtimeKey | null> {
   const scopes = (candidate.scope ?? []) as string[];
   if (!scopes.includes("realtime:observe")) {
     // Match found but key lacks the required scope — treat as auth failure.
     return null;
   }
+  if (!(await keyHoldsPodAccess(candidate, db))) return null;
 
   // Best-effort usage tracking. Fire-and-forget; never block.
   db.update(apiKeys)
@@ -94,7 +108,9 @@ function accept(candidate: ApiKeyRecord): ValidatedRealtimeKey | null {
  *   • the format / prefix is recognised,
  *   • a row whose sha256 lookup hash matches (or, for a legacy row with no
  *     lookup hash, whose bcrypt hash matches) is active and not expired,
- *   • the key's scopes include `realtime:observe`.
+ *   • the key's scopes include `realtime:observe`,
+ *   • whoever it acts for holds access to the pod. The sweep of open sockets
+ *     asks again, so a socket ends with that access.
  *
  * Returns `null` otherwise. Failures are silent by design — the caller logs
  * a single line ("Realtime auth: invalid api key") rather than leaking

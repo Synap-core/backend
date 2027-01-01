@@ -52,6 +52,11 @@
  * the API registers it here ({@link registerKeyGrantAudience}); with none
  * registered a key-bound subscription receives nothing. A session-created
  * subscription (`api_key_id` null) keeps the owner + workspace rule.
+ *
+ * OWNER RULE — whatever made it, a subscription is delivered only while the
+ * person it acts for holds access to the pod ({@link liveSubscriptions}),
+ * asked by BOTH producers and again at send time, so a delivery already
+ * queued or being retried is dropped too.
  */
 
 import type PgBoss from "pg-boss";
@@ -64,11 +69,11 @@ import {
   apiKeys,
   eq,
   and,
-  or,
-  gt,
   inArray,
-  isNull,
   drizzleSql,
+  keyHoldsPodAccess,
+  liveKeyWhere,
+  principalHoldsPodAccess,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
 import { getBoss } from "@synap/events";
@@ -167,8 +172,9 @@ export function subscriptionCoversWorkspace(
 
 /**
  * THE key-liveness rule (S2): of these key ids, the ones whose `api_keys` row
- * is active, not revoked and not expired — the same facts the auth door
- * refuses a key on (`getApiKeyStatus`). A missing row is not live.
+ * is active, not revoked and not expired, and whose person holds access to the
+ * pod — the same facts the auth door refuses a key on (`getApiKeyStatus`). A
+ * missing row is not live.
  */
 export async function liveApiKeyIds(
   keyIds: ReadonlyArray<string | null | undefined>
@@ -176,17 +182,19 @@ export async function liveApiKeyIds(
   const ids = [...new Set(keyIds.filter((k): k is string => !!k))];
   if (ids.length === 0) return new Set();
   const rows = await db
-    .select({ id: apiKeys.id })
+    .select({
+      id: apiKeys.id,
+      userId: apiKeys.userId,
+      linkedUserId: apiKeys.linkedUserId,
+      parentKeyId: apiKeys.parentKeyId,
+    })
     .from(apiKeys)
-    .where(
-      and(
-        inArray(apiKeys.id, ids),
-        eq(apiKeys.isActive, true),
-        isNull(apiKeys.revokedAt),
-        or(isNull(apiKeys.expiresAt), gt(apiKeys.expiresAt, new Date()))
-      )
-    );
-  return new Set(rows.map((r) => r.id));
+    .where(and(inArray(apiKeys.id, ids), liveKeyWhere()));
+  const live = new Set<string>();
+  for (const key of rows) {
+    if (await keyHoldsPodAccess(key, db)) live.add(key.id);
+  }
+  return live;
 }
 
 /** A session-created subscription (no key) is always key-live. */
@@ -195,6 +203,24 @@ export function subscriptionKeyLive(
   live: ReadonlySet<string>
 ): boolean {
   return !apiKeyId || live.has(apiKeyId);
+}
+
+/**
+ * Of these, the ones to deliver to now: a key's while the key is live, any
+ * other while the person it belongs to holds access to the pod.
+ */
+export async function liveSubscriptions<
+  S extends { userId: string; apiKeyId?: string | null },
+>(subscriptions: readonly S[]): Promise<S[]> {
+  const liveKeys = await liveApiKeyIds(subscriptions.map((s) => s.apiKeyId));
+  const holding = new Set<string>();
+  const people = subscriptions.filter((s) => !s.apiKeyId).map((s) => s.userId);
+  for (const id of new Set(people)) {
+    if (await principalHoldsPodAccess(id, db)) holding.add(id);
+  }
+  return subscriptions.filter((s) =>
+    s.apiKeyId ? liveKeys.has(s.apiKeyId) : holding.has(s.userId)
+  );
 }
 
 /** What a key-bound subscription's grant is asked about (D7). */
@@ -414,13 +440,12 @@ async function fanOutDomainEvent(
   );
   // Key rule: a dead key's subscription is not delivered; a live one only
   // when its grant reads the subject.
-  const live = await liveApiKeyIds(wanted.map((s) => s.apiKeyId));
-  const keyLive = wanted.filter((s) => subscriptionKeyLive(s.apiKeyId, live));
-  const granted = await keyBoundReaders(keyLive, {
+  const live = await liveSubscriptions(wanted);
+  const granted = await keyBoundReaders(live, {
     subjectType: job.subjectType ?? eventType.split(".")[0],
     subjectId,
   });
-  const matching = keyLive.filter((s) => !s.apiKeyId || granted.has(s.id));
+  const matching = live.filter((s) => !s.apiKeyId || granted.has(s.id));
   if (matching.length === 0) return;
 
   await enqueueWebhookDeliveries(
@@ -450,6 +475,7 @@ export async function deliverWebhook(job: WebhookDeliverJob): Promise<void> {
   const [sub] = await db
     .select({
       id: webhookSubscriptions.id,
+      userId: webhookSubscriptions.userId,
       url: webhookSubscriptions.url,
       secret: webhookSubscriptions.secret,
       active: webhookSubscriptions.active,
@@ -471,13 +497,9 @@ export async function deliverWebhook(job: WebhookDeliverJob): Promise<void> {
     !sub.secret
   )
     return;
-  // Its key revoked or expired since enqueue (S2): the same — never sent.
-  if (
-    sub.apiKeyId &&
-    !subscriptionKeyLive(sub.apiKeyId, await liveApiKeyIds([sub.apiKeyId]))
-  ) {
-    return;
-  }
+  // Its key revoked or expired, or its person out of the pod, since enqueue:
+  // the same — never sent.
+  if ((await liveSubscriptions([sub])).length === 0) return;
 
   let responseStatus = 0;
   let failure: string | null = null;

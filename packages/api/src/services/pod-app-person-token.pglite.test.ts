@@ -997,6 +997,11 @@ describe("any member consenting to a Synap app gets a token that is THEIRS", () 
   });
 
   it("the member losing a space narrows the live token on its next request", async () => {
+    // Still on the pod, without that space.
+    await q(
+      `insert into pod_members (id, user_id, pod_role) values ($1,$2,'member')`,
+      [randomUUID(), MEMBER]
+    );
     await q(
       `delete from workspace_members where workspace_id = $1 and user_id = $2`,
       [CONTENT, MEMBER]
@@ -1010,6 +1015,7 @@ describe("any member consenting to a Synap app gets a token that is THEIRS", () 
         `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'editor')`,
         [randomUUID(), CONTENT, MEMBER]
       );
+      await q(`delete from pod_members where user_id = $1`, [MEMBER]);
     }
     expect((await write(token, CONTENT)).decision).toMatchObject({
       granted: true,

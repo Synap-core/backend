@@ -49,6 +49,8 @@ vi.mock("@synap/database", (importOriginal) =>
     or: (...args: unknown[]) => args,
     isNull: (...args: unknown[]) => args,
     gt: (...args: unknown[]) => args,
+    // Whom a key acts for is api-key-auth.pglite.test.ts's, on real tables.
+    keyHoldsPodAccess: async () => true,
   })
 );
 

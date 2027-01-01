@@ -52,7 +52,6 @@ import {
   GUEST_REFUSED_BODY,
   isGuestPrincipal,
 } from "../../../access/guest-containment.js";
-import { reportNoPodAccess } from "../../../access/pod-access.js";
 import {
   AuthStatusSchema,
   KeyHolderStateSchema,
@@ -266,7 +265,8 @@ export function registerAuthRoutes(app: HubHono): void {
     description:
       "Answers the HOLDER of the bearer key — valid or not — with its state: " +
       "`active`, `awaiting_approval` (+ the approval page), `revoked` (+ when, " +
-      "why, and when/where a replacing connection was created), `expired`, or " +
+      "why, and when/where a replacing connection was created), `expired`, " +
+      "`no_access` (whoever it acts for has no access to this pod), or " +
       "`unknown` for a secret this pod never issued. Looked up by the secret " +
       "only; reveals nothing about any key the caller does not hold.",
     security: [{ bearerAuth: [] }],
@@ -303,13 +303,6 @@ export function registerAuthRoutes(app: HubHono): void {
         (await isGuestPrincipal(status.record.userId, c.req.raw))
       )
         return c.json(GUEST_REFUSED_BODY, 403);
-      // Pod-access floor, report mode (B1, access/pod-access.ts).
-      if ("record" in status && status.record)
-        await reportNoPodAccess(
-          status.record.userId,
-          c.req.raw,
-          "hub:/auth/key-state"
-        );
       // The status just read is handed on: a second lookup would repeat the
       // (legacy bcrypt) work for every unknown key.
       return c.json(await describeKeyForHolder(token, c.req.url, status), 200);

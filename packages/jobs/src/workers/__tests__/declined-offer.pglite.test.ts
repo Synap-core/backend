@@ -243,6 +243,10 @@ beforeAll(async () => {
     [OWNER]
   );
   await q(
+    `insert into pod_members (id, user_id, pod_role) values ($1, $2, 'member')`,
+    [randomUUID(), OWNER]
+  );
+  await q(
     `insert into profiles (id, slug, display_name, profile_kind, is_active)
      values ($1, 'person', 'Person', 'kind', true), ($2, 'lead', 'Lead', 'role', true)`,
     [PERSON_KIND, LEAD_ROLE]

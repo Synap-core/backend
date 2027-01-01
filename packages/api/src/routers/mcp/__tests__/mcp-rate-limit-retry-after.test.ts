@@ -17,7 +17,7 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 
 const svc = vi.hoisted(() => ({
   validateApiKey: vi.fn(),
-  isRevokedKey: vi.fn(async () => false),
+  refusalFor: vi.fn(async () => null),
 }));
 vi.mock("../../../services/api-keys.js", () => ({ apiKeyService: svc }));
 

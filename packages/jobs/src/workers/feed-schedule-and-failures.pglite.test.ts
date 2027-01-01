@@ -33,6 +33,7 @@ const h = vi.hoisted(() => ({
   },
   fetch: (async () => ({ items: [] })) as (config: unknown) => Promise<unknown>,
   sent: [] as string[],
+  holds: vi.fn(async (_ownerId: string) => true),
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -46,6 +47,7 @@ vi.mock("@synap/database", async (importOriginal) => {
     ...actual,
     db: drizzle(client, { schema: schema as never }),
     podCpAuthHeaders: async () => ({ bearer: "relay-bearer" }),
+    principalHoldsPodAccess: (ownerId: string) => h.holds(ownerId),
   };
 });
 vi.mock("@synap/events", () => ({
@@ -142,6 +144,8 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   answers(null);
   h.sent = [];
+  h.holds.mockReset();
+  h.holds.mockResolvedValue(true);
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -171,6 +175,26 @@ describe("a source is fetched at its own times", () => {
       expect(await dueAt("2026-12-01T06:14:00Z")).toBe(false);
       expect(await dueAt("2026-12-01T06:15:00Z")).toBe(true);
     }
+  });
+
+  it("left out while its owner is out, one question per owner; kept in when that cannot be read", async () => {
+    await subscribe({}, null);
+    await q(
+      `insert into source_subscriptions (id, user_id, feed_id, source_config_id, params, status)
+       values ($1, 'owner', $2, $3, '{}'::jsonb, 'active')`,
+      [randomUUID(), randomUUID(), SOURCE]
+    );
+    const before = await row();
+    h.holds.mockResolvedValue(false);
+    expect(await dueAt("2026-12-01T06:00:00Z")).toBe(false);
+    expect(h.holds.mock.calls).toEqual([["owner"]]);
+    expect(await row()).toEqual(before);
+
+    h.holds.mockRejectedValue(new Error("down"));
+    expect(await dueAt("2026-12-01T06:01:00Z")).toBe(true);
+    h.holds.mockResolvedValue(true);
+    expect(await dueAt("2026-12-01T06:02:00Z")).toBe(true);
+    expect(h.sent).toHaveLength(2);
   });
 
   it("never fetched: now", async () => {

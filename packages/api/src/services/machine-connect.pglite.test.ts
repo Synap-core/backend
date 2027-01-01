@@ -145,12 +145,18 @@ beforeAll(async () => {
   for (const value of Object.values(schema)) {
     if (is(value, PgTable)) await h.client!.exec(ddlFor(value));
   }
-  for (const id of [HUMAN, OTHER])
+  for (const id of [HUMAN, OTHER]) {
     await q(
       `insert into users (id, email, user_type, email_verified, timezone, locale, is_personal_agent)
        values ($1, $1 || '@x', 'human', true, 'UTC', 'en', false)`,
       [id]
     );
+    // Their keys work while they hold a place on the pod.
+    await q(
+      `insert into pod_members (id, user_id, pod_role) values (gen_random_uuid(), $1, 'member')`,
+      [id]
+    );
+  }
 }, 120_000);
 
 beforeEach(() => {

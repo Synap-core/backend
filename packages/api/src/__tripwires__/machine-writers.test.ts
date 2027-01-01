@@ -94,7 +94,7 @@ const WRITERS: Writer[] = [
     ["skipped"],
     ["completed"],
     ["failed"],
-    ["blocked_by_policy"],
+    ["blocked_by_policy", "skipped"],
     ["failed", "blocked_by_policy"],
   ].map((to): Writer => ({
     machine: "automationRun",

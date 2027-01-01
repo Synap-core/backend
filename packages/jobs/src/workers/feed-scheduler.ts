@@ -15,12 +15,21 @@
  * feed items — only feed creation/scheduling is no longer driven by the
  * channels table.
  *
+ * A source is read with its owner's vault, so one whose owner holds no access to
+ * the pod is left out of this tick, and stays as it is.
+ *
  * Priority:
  *   - Default poll cadence: priority 5
  *
  */
 
-import { db, eq, and, drizzleSql } from "@synap/database";
+import {
+  db,
+  eq,
+  and,
+  drizzleSql,
+  principalHoldsPodAccess,
+} from "@synap/database";
 import { sourceSubscriptions, sourceConfigs } from "@synap/database/schema";
 import { createLogger } from "@synap-core/core";
 const logger = createLogger({ module: "feed-scheduler" });
@@ -94,6 +103,7 @@ export async function handleFeedScheduler(): Promise<void> {
           'fetchFailures', ${sourceSubscriptions.params}->'fetchFailures')`.mapWith(
           sourceSubscriptions.params
         ),
+        ownerId: sourceConfigs.userId,
         config: drizzleSql`jsonb_build_object(
           'scheduleCron', ${sourceConfigs.config}->'scheduleCron',
           'timezone', ${sourceConfigs.config}->'timezone')`.mapWith(
@@ -113,11 +123,31 @@ export async function handleFeedScheduler(): Promise<void> {
       );
 
     const boss = getBoss();
+    /** One question per owner and tick. Not answered: in, the read asks again. */
+    const asked = new Map<string, Promise<boolean>>();
+    const ownerIsIn = (ownerId: string): Promise<boolean> => {
+      let answer = asked.get(ownerId);
+      if (!answer) {
+        answer = principalHoldsPodAccess(ownerId, db).catch((err) => {
+          logger.warn(
+            { err, ownerId },
+            "Source owner's access could not be read"
+          );
+          return true;
+        });
+        asked.set(ownerId, answer);
+      }
+      return answer;
+    };
 
     for (const row of rows) {
       try {
         const dueAt = nextFetchAt(row);
         if (dueAt && dueAt.getTime() > now) {
+          skippedCount++;
+          continue;
+        }
+        if (!(await ownerIsIn(row.ownerId))) {
           skippedCount++;
           continue;
         }

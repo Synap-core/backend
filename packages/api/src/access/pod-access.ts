@@ -3,23 +3,25 @@
  * (plan readiness-plan-access §B, founder 2026-10-26).
  *
  * Signing in proves WHO a person is, not that they belong here. A device token
- * is re-judged on every use (`personHoldsPodAccess`); every other credential
- * (a Kratos session, an API key, an IS delegation) stopped at "authenticated",
- * so a person removed from the pod kept their session and keys. The answer
- * every door needs is the one the device door already uses:
- * `hasActivePodAccess(readPodUserAccess(userId))` (@synap/database).
+ * is re-judged on every use (`personHoldsPodAccess`), and so is whatever acts
+ * for a person: a key where it is looked up (`ApiKeyService.getApiKeyStatus`,
+ * {@link keyActsForNobodyHere}), an AI turn where its delegation is checked
+ * (`turn-rights.ts`). One answer for all of them:
+ * `holdsPlaceOnPod(readPodUserAccess(userId))` (@synap/database). The doors that
+ * let something new in (a device, an app, a link) ask for more: active access.
  *
- *   - `member` — holds access: a live space or project membership, a live
+ *   - `member` — holds a place: a space or project membership, a live
  *     `pod_members` row (a pod invite, 0357), or the pod owner/admin role.
  *   - `guest`  — a guest (`podGuestWhere`): contained by
  *     `access/guest-containment.ts`, never judged here.
  *   - `none`   — signed in, and nothing lets them in.
  *
- * REPORT MODE (wave B1, founder Q-B2): the doors that refuse a guest also
- * call {@link reportNoPodAccess}, which LOGS `pod_access_floor_would_refuse`
- * for a `none` principal and refuses nothing. After one release of reports
- * (wave B3) those same call sites refuse it. In report mode a failed probe is
- * logged too and changes nothing: the report never alters an outcome.
+ * REPORT MODE (wave B1, founder Q-B2), for a person's OWN sign-in: the doors
+ * that refuse a guest also call {@link reportNoPodAccess}, which LOGS
+ * `pod_access_floor_would_refuse` for a `none` principal and refuses nothing.
+ * After one release of reports (wave B3) those same call sites refuse it. In
+ * report mode a failed probe is logged too and changes nothing: the report
+ * never alters an outcome.
  *
  * Both probes are memoized per incoming request (the `Request` object), so a
  * door that asks twice, or a tRPC batch, costs one read each. Nothing is
@@ -27,7 +29,18 @@
  */
 
 import { createLogger } from "@synap-core/core";
-import { db, hasActivePodAccess, readPodUserAccess } from "@synap/database";
+import {
+  and,
+  apiKeys,
+  db,
+  eq,
+  holdsPlaceOnPod,
+  integrationHoldsPodAccess,
+  keyActsFor,
+  liveKeyWhere,
+  personOfOwner,
+  readPodUserAccess,
+} from "@synap/database";
 import { AccessContext, type PodAudience } from "./context.js";
 
 const logger = createLogger({ module: "pod-access-floor" });
@@ -79,13 +92,13 @@ export function podAudienceOf(
   );
 }
 
-/** Does `userId` hold access (`hasActivePodAccess`)? Memoized per request; a failed read throws. */
+/** Does `userId` hold a place (`holdsPlaceOnPod`)? Memoized per request; a failed read throws. */
 function holdsPodAccess(
   userId: string,
   requestKey?: object | null
 ): Promise<boolean> {
   return memoized(accessByRequest, requestKey, userId, async () =>
-    hasActivePodAccess(await readPodUserAccess(userId, db))
+    holdsPlaceOnPod(await readPodUserAccess(userId, db))
   );
 }
 
@@ -104,6 +117,56 @@ export async function podAccessOf(
   ]);
   if (audience === "guest") return "guest";
   return member ? "member" : "none";
+}
+
+/**
+ * {@link podAccessOf}, for whoever acts FOR `personId` (a turn, a key): an
+ * outside user of somebody's integration is in through it, with no seat of
+ * their own (`integrationHoldsPodAccess`). A failed read throws.
+ */
+export async function actingAccessOf(
+  personId: string,
+  requestKey?: object | null
+): Promise<PodAccess> {
+  const own = await podAccessOf(personId, requestKey);
+  if (own !== "none") return own;
+  return (await integrationHoldsPodAccess(personId, db)) ? "member" : "none";
+}
+
+/**
+ * Does this key act for somebody who is out of the pod, or for an integration
+ * that ended (`keyActsFor`)? A guest is not out: the guest containment decides
+ * what their keys may do. One that stands for no person (a system owner, an
+ * agent nobody owns, a pod-wide key) is the pod's own. A failed read throws.
+ */
+export async function keyActsForNobodyHere(
+  key: Parameters<typeof keyActsFor>[0],
+  requestKey?: object | null
+): Promise<boolean> {
+  const actsFor = await keyActsFor(key, db);
+  if (typeof actsFor === "string") return actsFor === "nobody";
+  const person = await personOfOwner(db, actsFor.principalId);
+  return !!person && (await actingAccessOf(person, requestKey)) === "none";
+}
+
+/**
+ * Would the door still admit the key `keyId`, already admitted once: live, and
+ * acting for somebody here? For what stays open after the door and holds the
+ * key's id, not its secret. Read by id, outside `scopedDb`: that floor is the
+ * key's own holder, and a request made with an agent's key runs as the agent's
+ * person, so it would not find the key. Only the verdict leaves this function.
+ */
+export async function keyStillAdmitted(keyId: string): Promise<boolean> {
+  const [key] = await db
+    .select({
+      userId: apiKeys.userId,
+      linkedUserId: apiKeys.linkedUserId,
+      parentKeyId: apiKeys.parentKeyId,
+    })
+    .from(apiKeys)
+    .where(and(eq(apiKeys.id, keyId), liveKeyWhere()))
+    .limit(1);
+  return !!key && !(await keyActsForNobodyHere(key));
 }
 
 /**

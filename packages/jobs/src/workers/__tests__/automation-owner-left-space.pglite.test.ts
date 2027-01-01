@@ -68,7 +68,9 @@ import * as schema from "@synap/database/schema";
 import {
   db,
   pauseAutomationsOfRemovedMember,
+  AUTOMATION_OWNER_LEFT_POD,
   AUTOMATION_OWNER_LEFT_SPACE,
+  AUTOMATION_OWNER_OUT,
 } from "@synap/database";
 import { handleAutomationExecute } from "../automation-executor.js";
 
@@ -130,13 +132,21 @@ const SINGLE_COMMAND = {
 
 async function automation(
   owner: string,
-  actor: string | null = null
+  actor: string | null = null,
+  workspaceId: string | null = WS
 ): Promise<string> {
   const id = randomUUID();
   await q(
     `insert into automations (id, workspace_id, created_by, agent_user_id, name, trigger_type, trigger_config, flow_definition, status, success_count, failure_count, run_count, version)
      values ($1, $2, $3, $4, $5, 'cron', '{}'::jsonb, $6::jsonb, 'active', 0, 0, 0, 1)`,
-    [id, WS, owner, actor, `rule-${id}`, JSON.stringify(SINGLE_COMMAND)]
+    [
+      id,
+      workspaceId,
+      owner,
+      actor,
+      `rule-${id}`,
+      JSON.stringify(SINGLE_COMMAND),
+    ]
   );
   return id;
 }
@@ -190,7 +200,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   h.commandCalls = 0;
   await h.client!.exec(
-    "delete from automations; delete from automation_runs; delete from automation_step_runs; delete from users; delete from workspace_members; delete from api_keys;"
+    "delete from events; delete from workspaces; delete from automations; delete from automation_runs; delete from automation_step_runs; delete from users; delete from workspace_members; delete from pod_members; delete from api_key_external_users; delete from api_keys;"
   );
   await q(
     `insert into users (id, email, user_type) values ($1, 'm@x.test', 'human'), ($2, 'l@x.test', 'human')`,
@@ -199,6 +209,10 @@ beforeEach(async () => {
   await q(
     `insert into users (id, email, user_type, created_by_user_id) values ($1, 'a@x.test', 'agent', $2)`,
     [LEFT_AGENT, LEFT]
+  );
+  await q(
+    `insert into workspaces (id, name, owner_id, settings) values ($1, 'W', 'someone', '{}'::jsonb)`,
+    [WS]
   );
   // MEMBER is in the space; LEFT was removed from it (no row).
   await q(
@@ -244,6 +258,197 @@ describe("a run whose person left the space is refused (audit F9)", () => {
     expect(h.commandCalls).toBe(1);
     expect((await runRow(r)).status).not.toBe("blocked_by_policy");
     expect((await automationRow(a)).status).toBe("active");
+  });
+});
+
+/** What the removal door logs. */
+const removed = (person: string) =>
+  q(
+    `insert into events (id, subject_type, subject_id, type, "timestamp", user_id, data)
+       values ($1, 'workspaceMember', $2, 'workspaceMember.removeFromPod.completed', now(), 'an-admin', '{"errors":[]}')`,
+    [randomUUID(), person]
+  );
+
+describe("an automation in no space runs while its person holds a place on the pod", () => {
+  it.each([
+    ["the person's", LEFT],
+    ["their agent's", LEFT_AGENT],
+  ])(
+    "%s is paused with a reason once they were removed",
+    async (_whose, owner) => {
+      await removed(LEFT);
+      const a = await automation(owner, null, null);
+      const r = await run(a);
+
+      await execute(a, r);
+
+      expect(h.commandCalls).toBe(0);
+      expect(await runRow(r)).toMatchObject({
+        status: "blocked_by_policy",
+        error_message: AUTOMATION_OWNER_LEFT_POD,
+      });
+      expect(await automationRow(a)).toMatchObject({
+        status: "paused",
+        error_message: AUTOMATION_OWNER_LEFT_POD,
+      });
+    }
+  );
+
+  it.each([
+    ["between two seats", ""],
+    [
+      "a row stamped with no removal logged",
+      `insert into pod_members (id, user_id, pod_role, removed_at) values (gen_random_uuid(), '${LEFT}', 'member', now());`,
+    ],
+    [
+      "a guest of a project",
+      `insert into projects (id, name, status) values ('66666666-6666-4666-8666-666666666666', 'P', 'active');
+       insert into project_members (id, project_id, user_id, role) values (gen_random_uuid(), '66666666-6666-4666-8666-666666666666', '${LEFT}', 'guest');`,
+    ],
+  ])(
+    "no place and no removal (%s): the run is skipped, and it starts again by itself",
+    async (_why, state) => {
+      await h.client!.exec(
+        `delete from projects; delete from project_members; ${state}`
+      );
+      const a = await automation(LEFT, null, null);
+      const r = await run(a);
+
+      await execute(a, r);
+
+      expect(h.commandCalls).toBe(0);
+      expect(await runRow(r)).toMatchObject({
+        status: "skipped",
+        error_message: AUTOMATION_OWNER_OUT,
+      });
+      expect(await automationRow(a)).toEqual({
+        status: "active",
+        error_message: null,
+      });
+
+      await q(
+        `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'viewer')`,
+        [randomUUID(), WS, LEFT]
+      );
+      await execute(a, await run(a));
+      expect(h.commandCalls).toBe(1);
+    }
+  );
+
+  it("CONTROL: a member's runs its step", async () => {
+    const a = await automation(MEMBER, null, null);
+    const r = await run(a);
+
+    await execute(a, r);
+
+    expect(h.commandCalls).toBe(1);
+    expect((await automationRow(a)).status).toBe("active");
+  });
+});
+
+describe("a place that is no seat", () => {
+  const holds = async (a: string) => {
+    await execute(a, await run(a));
+    return (await automationRow(a)).status === "active";
+  };
+
+  it("a space's named owner with no seat, until they are removed from the pod", async () => {
+    const theirs = randomUUID();
+    await q(
+      `insert into workspaces (id, name, owner_id, settings) values ($1, 'Theirs', $2, '{}'::jsonb)`,
+      [theirs, LEFT]
+    );
+    const a = await automation(LEFT, null, theirs);
+    expect(await holds(a)).toBe(true);
+    // The name stays on a space nobody else owns; the removal is recorded.
+    await q(
+      `insert into pod_members (id, user_id, pod_role, removed_at) values ($1, $2, 'member', now())`,
+      [randomUUID(), LEFT]
+    );
+    await removed(LEFT);
+    expect(await holds(a)).toBe(false);
+    expect(h.commandCalls).toBe(1);
+  });
+
+  it("an outside user of somebody's integration, in no space, while that person is in", async () => {
+    const key = randomUUID();
+    await q(
+      `insert into api_keys (id, user_id, key_name, is_active) values ($1, $2, 'k', true)`,
+      [key, MEMBER]
+    );
+    await q(
+      `insert into api_key_external_users (id, parent_api_key_id, external_user_id, synap_user_id, metadata) values ($1, $2, 'x', $3, '{}')`,
+      [randomUUID(), key, LEFT]
+    );
+    const a = await automation(LEFT, null, null);
+    expect(await holds(a)).toBe(true);
+    await q(`delete from workspace_members where user_id = $1`, [MEMBER]);
+    // It does not run, and stays on: nobody removed the outside user.
+    expect(await holds(a)).toBe(true);
+    expect(h.commandCalls).toBe(1);
+  });
+});
+
+describe("nothing is paused when nobody can tell", () => {
+  it("a read that fails once is asked again in the same run", async () => {
+    const a = await automation(MEMBER, null, null);
+    const r = await run(a);
+    await q(`alter table pod_members rename to pod_members_away`);
+    const back = new Promise<void>((done, failed) =>
+      setTimeout(
+        () =>
+          q(`alter table pod_members_away rename to pod_members`).then(
+            () => done(),
+            failed
+          ),
+        100
+      )
+    );
+    await execute(a, r);
+    await back;
+    expect(h.commandCalls).toBe(1);
+  });
+
+  it.each([
+    ["in no space", null, "pod_members"],
+    ["in no space, the person unread", null, "users"],
+    ["in a space", WS, "workspace_members"],
+    ["in a space, the person unread", WS, "users"],
+  ])(
+    "%s: a failed read runs no step and pauses nothing",
+    async (_where, workspaceId, table) => {
+      const a = await automation(LEFT, null, workspaceId);
+      const r = await run(a);
+      await q(`alter table ${table} rename to ${table}_away`);
+      try {
+        await expect(execute(a, r)).rejects.toThrow();
+      } finally {
+        await q(`alter table ${table}_away rename to ${table}`);
+      }
+      expect(h.commandCalls).toBe(0);
+      expect(await automationRow(a)).toEqual({
+        status: "active",
+        error_message: null,
+      });
+      // CONTROL: read again, the answer is a real no.
+      await removed(LEFT);
+      await execute(a, r);
+      expect((await automationRow(a)).status).toBe("paused");
+    }
+  );
+
+  it.each([
+    ["an agent nobody owns", "nobodys-agent"],
+    ["an owner who is no person of the pod", "system"],
+  ])("%s stays on", async (_who, owner) => {
+    await q(
+      `insert into users (id, email, user_type) values ('nobodys-agent', 'n@x.test', 'agent')`
+    );
+    for (const workspaceId of [null, WS]) {
+      const a = await automation(owner, null, workspaceId);
+      await execute(a, await run(a));
+      expect((await automationRow(a)).status).toBe("active");
+    }
   });
 });
 

@@ -245,6 +245,12 @@ beforeAll(async () => {
        values ($1, $1 || '@x', 'human', true, 'UTC', 'en', false)`,
       [id]
     );
+  // Their agents' keys work while they hold access to the pod.
+  for (const id of [HUMAN, OTHER, LOOSE, STRANGER, ADMIN])
+    await q(
+      `insert into pod_members (id, user_id, pod_role) values ($1, $2, 'member')`,
+      [randomUUID(), id]
+    );
   for (const [slug, name] of [
     ["claude-code", "Claude Code"],
     ["claude-code-team", "Claude Code (team)"],
