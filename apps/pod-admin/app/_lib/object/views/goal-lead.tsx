@@ -200,7 +200,7 @@ export function GoalLeadBlock({
   if (block === "hidden") return null;
 
   const href = conversationId ? objectPage("channel", conversationId) : null;
-  const door =
+  const door = (label: string) =>
     conversationId && href ? (
       <BesideFirstLink
         kind="channel"
@@ -208,13 +208,13 @@ export function GoalLeadBlock({
         href={href}
         className={DOOR}
       >
-        {t("goal.lead.door")}
+        {label}
       </BesideFirstLink>
     ) : null;
   if (block === "door") {
     return (
       <section aria-label={t("goal.lead.title")} data-testid="goal-lead">
-        {door}
+        {door(t("goal.lead.door"))}
       </section>
     );
   }
@@ -307,7 +307,13 @@ export function GoalLeadBlock({
             )}
           </>
         )}
-        {door}
+        {door(
+          t(
+            messages.data && nobodySpoke
+              ? "goal.lead.doorEmpty"
+              : "goal.lead.door"
+          )
+        )}
         {composerShows(block) && (
           <Composer
             goalId={goalId}

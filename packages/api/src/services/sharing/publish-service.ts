@@ -540,7 +540,6 @@ export async function publishResource(
   const page = (await isPageDocument(database, plan.documentId))
     ? await pageAsAsked(database, plan.documentId!)
     : null;
-  if (agentUserId) await saveTextToPublish(database, actor.userId, plan.documentId);
   const asked = await publicationAsAsked(database, plan);
   if (
     req.shown &&
@@ -582,7 +581,7 @@ export async function publishResource(
   // A person publishes the text on their screen: made a version first, and
   // that version is what goes out. Never for what was shown and is held.
   const saved =
-    !agentUserId && !req.shown
+    !agentUserId && !page && !req.shown
       ? await saveTextToPublish(database, actor.userId, plan.documentId)
       : null;
   return applyPublish(database, plan, {

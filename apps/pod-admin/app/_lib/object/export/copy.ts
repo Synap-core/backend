@@ -736,7 +736,7 @@ export const fr: Catalog<typeof en> = {
   "share.person.proposed": "L’invitation à {email} attend d’être approuvée.",
   "share.person.refused.policy":
     "Cet espace n’autorise pas le partage avec des personnes extérieures.",
-  "share.person.list.invited": "Invitée",
+  "share.person.list.invited": "Invitation créée",
   "share.view.explain":
     "Une personne de votre équipe ici voit la vue en direct. Toute autre personne reçoit une copie dans son état actuel.",
   "share.view.notAllowed":

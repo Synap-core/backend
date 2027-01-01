@@ -1425,5 +1425,3 @@ describe("a publish pins the RELEASE, not the latest draft (versions plan b24e4f
     });
   });
 });
-
-// Run beside the rules taken out; not kept.

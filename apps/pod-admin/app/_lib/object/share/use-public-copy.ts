@@ -87,7 +87,7 @@ function failureOf(
 ): PublicCopyFailure {
   if (error instanceof PageChanged || isShownChanged(error)) return "changed";
   if (error instanceof PageNotSaved) return "save";
-  if (textStillMoving(error)) return action;
+  if (textStillMoving(error)) return "moving";
   const nothing = (e: unknown) =>
     e instanceof NothingAsked || e instanceof PageNotRead || podRefused(e);
   if (error instanceof NotTurnedOn)
@@ -341,6 +341,7 @@ export function usePublicCopy(
     // Try again re-reads whatever failed: the document's read, the copy's
     // status, or both.
     onRetry: () => {
+      if (document.state === "failed") void refetchDocument();
       if (statusQuery.error || (view.kind === "live" && view.text === "unread"))
         void statusQuery.refetch();
       if (linkQuery.error) void linkQuery.refetch();

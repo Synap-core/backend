@@ -274,6 +274,8 @@ export const en = {
     "{n, plural, one {# you chose to keep} other {# you chose to keep}}",
   "removalPack.synced":
     "{n, plural, one {# record came} other {# records came}} from a connected source ({sources}). Its next sync will not bring {n, plural, one {it} other {them}} back; Undo does.",
+  "removalPack.synced.unnamed":
+    "{n, plural, one {# record came} other {# records came}} from a connection. Its next sync will not bring {n, plural, one {it} other {them}} back; Undo does.",
   "removalPack.spaces": "{n, plural, one {In # space} other {In # spaces}}",
   "removalPack.spaces.list": "{head}: {parts}",
   "removalPack.spaces.named": "{name} ({n, plural, other {#}})",
@@ -773,6 +775,8 @@ export const fr: Catalog<typeof en> = {
     "{n, plural, one {# que vous gardez} other {# que vous gardez}}",
   "removalPack.synced":
     "{n, plural, one {# fiche vient} many {# de fiches viennent} other {# fiches viennent}} d’une source connectée ({sources}). Sa prochaine synchronisation ne {n, plural, one {la} other {les}} ramènera pas ; Annuler le fait.",
+  "removalPack.synced.unnamed":
+    "{n, plural, one {# fiche vient} many {# de fiches viennent} other {# fiches viennent}} d’une connexion. Sa prochaine synchronisation ne {n, plural, one {la} other {les}} ramènera pas ; Annuler le fait.",
   "removalPack.spaces":
     "{n, plural, one {Dans # espace} other {Dans # espaces}}",
   "removalPack.spaces.list": "{head} : {parts}",

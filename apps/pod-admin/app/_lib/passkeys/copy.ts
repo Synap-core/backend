@@ -71,7 +71,6 @@ export const en = {
   "passkeys.cloudStep.lead":
     "You signed in with Synap Cloud, your only way into this pod. A passkey lets you confirm it’s you here with this device’s lock, without Synap Cloud.",
   "passkeys.cloudStep.notNow": "Not now",
-  "passkeys.cloudStep.checking": "Signing you in…",
   /** On /device, when approving will ask for a way to confirm the account lacks. */
   "passkeys.firstWay.title": "Add a passkey to approve",
   "passkeys.firstWay.lead":
@@ -144,7 +143,6 @@ export const fr: Catalog<typeof en> = {
   "passkeys.cloudStep.lead":
     "Vous vous êtes connecté avec Synap Cloud, votre seul accès à ce pod. Une clé d’accès vous permet de confirmer que c’est bien vous ici, avec le verrouillage de cet appareil, sans Synap Cloud.",
   "passkeys.cloudStep.notNow": "Plus tard",
-  "passkeys.cloudStep.checking": "Connexion en cours…",
   "passkeys.firstWay.title": "Ajoutez une clé d’accès pour approuver",
   "passkeys.firstWay.lead":
     "Ce pod vous demande de confirmer que c’est bien vous avant qu’un ordinateur se connecte, et votre compte n’a pas encore de moyen de le faire. Ajoutez une clé d’accès ici, puis approuvez. Ce code reste sur cette page.",

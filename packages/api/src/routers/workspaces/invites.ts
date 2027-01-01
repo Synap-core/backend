@@ -67,6 +67,7 @@ import {
   isPodAdmin,
   materializePodAdminsIntoWorkspace,
   mayActOnMember,
+  podRankOf,
 } from "../../utils/workspace-role.js";
 import { POD_ADMIN_SYSTEM_SLUG } from "@synap-core/types/console";
 import { auditLog } from "../../utils/audit-log.js";
@@ -1538,16 +1539,19 @@ export const inviteProcedures = {
       ]);
 
       // Removing a pod admin from the pod removes their admin: the owner's
-      // call alone (founder, 15 Dec 2026). The owner is protected below
-      // (nobody outranks them, and the last owner stays).
-      const [targetPodRole, myPodRole] = await Promise.all([
-        getPodAdminRole(input.userId),
+      // call alone (founder, 15 Dec 2026). The owner is protected by the same
+      // rank, seated in the Pod Admin space or only named there.
+      const [targetRank, myPodRole] = await Promise.all([
+        podRankOf(input.userId),
         getPodAdminRole(ctx.userId),
       ]);
-      if (targetPodRole !== null && myPodRole !== "owner") {
+      if (targetRank !== null && myPodRole !== "owner") {
         throw new TRPCError({
           code: "FORBIDDEN",
-          message: "Only the pod's owner can remove a pod admin.",
+          message:
+            targetRank === "owner"
+              ? "The pod's owner cannot be removed. They hand the pod over first, with Change the owner."
+              : "Only the pod's owner can remove a pod admin.",
         });
       }
 

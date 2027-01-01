@@ -163,5 +163,3 @@ describe("the full page, drawn", () => {
     });
   });
 });
-
-// Run beside the rules taken out; not kept.

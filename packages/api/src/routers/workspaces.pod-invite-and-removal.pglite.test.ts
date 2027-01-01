@@ -264,6 +264,56 @@ describe("removeFromPod", () => {
     expect(h.deleteIdentity).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["seated in the Pod Admin space", true],
+    ["only named there", false],
+  ])(
+    "the pod's owner, %s, is not removed by a space's admin",
+    async (_how, seated) => {
+      const id = randomUUID();
+      // An editor of the space the admin manages.
+      await personInWsA(id);
+      const podSeats = `from workspace_members where workspace_id = $1 and role = 'owner'`;
+      await q(`delete ${podSeats}`, [POD_ADMIN_WS]);
+      await q(`update workspaces set owner_id = $2 where id = $1`, [
+        POD_ADMIN_WS,
+        id,
+      ]);
+      const seat = (who: string) =>
+        q(
+          `insert into workspace_members (id, workspace_id, user_id, role) values (gen_random_uuid(), $1, $2, 'owner')`,
+          [POD_ADMIN_WS, who]
+        );
+      if (seated) await seat(id);
+      try {
+        await expect(
+          as(WS_ADMIN).removeFromPod({ userId: id })
+        ).rejects.toMatchObject({ code: "FORBIDDEN" });
+        expect(
+          await q(
+            `select 1 from workspace_members where user_id = $1 and workspace_id = $2`,
+            [id, WS_A]
+          )
+        ).toHaveLength(1);
+        expect(
+          await q(`select 1 from pod_members where user_id = $1`, [id])
+        ).toHaveLength(0);
+        expect(h.deleteIdentitySessions).not.toHaveBeenCalled();
+      } finally {
+        await q(`delete ${podSeats}`, [POD_ADMIN_WS]);
+        await q(`update workspaces set owner_id = $2 where id = $1`, [
+          POD_ADMIN_WS,
+          POD_OWNER,
+        ]);
+        await seat(POD_OWNER);
+      }
+      // CONTROL: once the pod is somebody else's, the same admin removes them.
+      await expect(
+        as(WS_ADMIN).removeFromPod({ userId: id })
+      ).resolves.toMatchObject({ status: "removed" });
+    }
+  );
+
   it("a pod admin's removal deletes a person nothing else holds", async () => {
     const id = randomUUID();
     await personInWsA(id);

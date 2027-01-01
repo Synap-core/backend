@@ -280,7 +280,6 @@ export function usePersonShare(
     onOpen: () => {
       setFailure(null);
       setOutcome(null);
-      setLinks([]);
       if (opened) void list.refetch();
       if (opened && asked) void person.refetch();
       setOpened(true);

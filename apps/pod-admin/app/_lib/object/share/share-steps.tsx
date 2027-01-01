@@ -54,7 +54,7 @@ import { viewFailedWords } from "./use-person-share";
 import { HolderStep, ViewInviteStep, holderLine } from "./view-people-steps";
 
 /** People listed before "Show all": the list's fullest state keeps to 15 controls. */
-export const PEOPLE_LISTED = 99;
+export const PEOPLE_LISTED = 4;
 
 type Step =
   | { at: "home" | "invite" | "public" | "stopPublic" | "download" }
@@ -65,7 +65,7 @@ const HOME: Step = { at: "home" };
 /** The step Back leads to. */
 const before = (step: Step): Step =>
   step.at === "stopPublic"
-    ? HOME
+    ? { at: "public" }
     : step.at === "stopPerson"
       ? { at: "person", shareId: step.shareId }
       : HOME;
@@ -369,7 +369,7 @@ function readsOf({ sending, people, publicCopy, person: copies }: ShareState) {
     ...(people?.read.state === "failed"
       ? [{ words: t("share.page.unread"), retry: people.onRetry }]
       : []),
-    ...(copies?.copies.state === ("never" as never)
+    ...(copies?.copies.state === "failed"
       ? [{ words: t("share.view.listUnread"), retry: copies.onRetry }]
       : []),
     ...(publicCopy?.view.kind === "unread"
@@ -386,7 +386,7 @@ function readsOf({ sending, people, publicCopy, person: copies }: ShareState) {
     checking: waits && sending?.read.state !== "loading",
     unread: failed.length > 0 && {
       words: failed.length > 1 ? t("share.now.unread") : failed[0]!.words,
-      retry: () => failed[0]!.retry(),
+      retry: () => failed.forEach((read) => read.retry()),
     },
   };
 }
@@ -502,7 +502,7 @@ function Home({
                 onStep={onStep}
               />
             )}
-            {view && (
+            {view && !share.file && (
               <PublicRow view={view} spaceName={spaceName} onStep={onStep} />
             )}
           </>

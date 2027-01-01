@@ -14,9 +14,9 @@
  * It names what is being approved (the request's heading, derived like its
  * page through `proposalHeading` and the vocabulary door); why the browser
  * asks for Touch ID or a security key is one "Why?" away. With no passkey on
- * this pod, or a browser that cannot use one, it says so: add one on the
- * passkeys page (a new tab; the dialog then says to come back and press Try
- * again), or approve in Relay with Face ID.
+ * this pod: set up this device right here where the browser can create one,
+ * else add one on the passkeys page (a new tab), or approve in Relay with
+ * Face ID. Coming back to the page reads again what was done elsewhere.
  *
  * Which prompt Confirm opens follows where the person's passkeys live and
  * whether a password-manager extension took over WebAuthn in this page
@@ -84,6 +84,7 @@ import {
   type PasskeyRoute,
 } from "../../../lib/passkey";
 import { CopyButton } from "../copy-button";
+import { isProposalUndecided } from "@synap-core/types/proposals/attention";
 import { proposalHeading } from "@synap-core/types/proposals/readings";
 import { PASSKEYS_PATH } from "../../(admin)/settings/security/passkeys-path";
 import { presenceT } from "./copy";
@@ -292,6 +293,7 @@ function PresenceDialog({
   settle: (outcome: Outcome) => void;
 }) {
   const t = presenceT();
+  const utils = trpc.useUtils();
   const challengeMutation = trpc.presence.challenge.useMutation();
   const readChallenge = challengeMutation.mutateAsync;
   // Each phase belongs to one ask: a new ask starts at "reading" from its
@@ -447,7 +449,7 @@ function PresenceDialog({
   async function submitCode(challenge: PresenceChallenge) {
     if (!ask) return;
     if (Date.parse(challenge.expiresAt) - Date.now() < CHALLENGE_MARGIN_MS) {
-      await read.current(ask, null);
+      await read.current(ask, t("again.expired"));
       return;
     }
     const proof = typedProof(challenge.challengeId, typedCode);
@@ -463,7 +465,7 @@ function PresenceDialog({
     // Read a fresh one rather than sign a challenge about to lapse; the
     // person clicks again (the prompt needs that click).
     if (Date.parse(challenge.expiresAt) - Date.now() < CHALLENGE_MARGIN_MS) {
-      await read.current(ask, null);
+      await read.current(ask, t("again.expired"));
       return;
     }
     const asking = new AbortController();
@@ -566,6 +568,66 @@ function PresenceDialog({
       null,
       phase.kind === "read-failed" && phase.mayPass === true
     );
+  // A request approved elsewhere (Relay) while this dialog is open: the page
+  // draws it, and the dialog leaves. A failed read changes nothing here.
+  const checkRequest = async (current: Ask) => {
+    if (view.relayDevice === null || !("proposalId" in current.subject)) return;
+    const { proposalId } = current.subject;
+    const fresh = await utils.client.proposals.get
+      .query({ proposalId })
+      .catch(() => null);
+    if (!fresh || live.current !== current) return;
+    utils.proposals.get.setData({ proposalId }, fresh);
+    if (isProposalUndecided(fresh.status)) return;
+    settle({
+      error: new PresenceDeclined(
+        t(
+          fresh.status === "approved"
+            ? "elsewhere.approved"
+            : "elsewhere.decided"
+        )
+      ),
+    });
+  };
+  const tryAgain = () => {
+    if (ask) void checkRequest(ask);
+    reread();
+  };
+  // Back on this page: what was approved, or added, elsewhere is seen. The
+  // dialog keeps what it shows until the answer is there.
+  const onReturn = useRef<() => void>(() => undefined);
+  onReturn.current = () => {
+    if (!ask || phase.kind !== "ready") return;
+    void checkRequest(ask);
+    if (phase.challenge.passkey || canType(phase.challenge) || view.panel)
+      return;
+    readChallenge(challengeInput(ask.subject)).then(
+      (fresh) =>
+        setState((prev) =>
+          prev.ask === ask && prev.phase.kind === "ready"
+            ? { ...prev, phase: { ...prev.phase, challenge: fresh } }
+            : prev
+        ),
+      () => undefined
+    );
+  };
+  useEffect(() => {
+    if (!ask) return;
+    const seen = () => {
+      if (document.visibilityState === "visible") onReturn.current();
+    };
+    document.addEventListener("visibilitychange", seen);
+    return () => document.removeEventListener("visibilitychange", seen);
+  }, [ask]);
+  const by = view.codeField ? ".code" : view.relayLead ? ".relay" : "";
+  const relayLine =
+    view.relayDevice === null
+      ? null
+      : view.relayDevice
+        ? t(view.relayLead ? "relay.lead.device" : "relay.device", {
+            device: view.relayDevice,
+          })
+        : t(view.relayLead ? "relay.lead.any" : "relay.any");
   const status = !view.status
     ? ""
     : "word" in view.status
@@ -608,10 +670,15 @@ function PresenceDialog({
                 <ApprovingWhat
                   proposalId={challenge.proposalId}
                   label={ask?.subject.label}
-                  byCode={view.codeField}
+                  by={by}
                 />
               ) : (
                 <p>{t("action.unnamed")}</p>
+              )}
+              {view.relayLead && (
+                <p className="font-medium" data-presence-relay-lead="">
+                  {relayLine}
+                </p>
               )}
               {view.codeField && challenge && (
                 <Input
@@ -658,7 +725,11 @@ function PresenceDialog({
                   )}
                   <p>
                     {view.notice === "noPasskey"
-                      ? t("noPasskey.body")
+                      ? t(
+                          view.primary === "setUp"
+                            ? "noPasskey.body.setUp"
+                            : "noPasskey.body"
+                        )
                       : t("unsupported.body")}
                   </p>
                 </div>
@@ -683,12 +754,8 @@ function PresenceDialog({
                   />
                 </div>
               )}
-              {view.relayDevice !== null && (
-                <p className="text-foreground/55">
-                  {view.relayDevice
-                    ? t("relay.device", { device: view.relayDevice })
-                    : t("relay.any")}
-                </p>
+              {relayLine && !view.relayLead && (
+                <p className="text-foreground/55">{relayLine}</p>
               )}
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
                 {view.useCode && (
@@ -740,7 +807,7 @@ function PresenceDialog({
           </Button>
           {/* With the panel open, its own actions lead; the way out stays. */}
           {view.secondary === "tryAgain" && (
-            <Button variant="flat" onPress={reread}>
+            <Button variant="flat" onPress={tryAgain}>
               {t("tryAgain")}
             </Button>
           )}
@@ -771,8 +838,18 @@ function PresenceDialog({
             </Button>
           )}
           {view.primary === "tryAgain" && (
-            <Button color="primary" autoFocus onPress={reread}>
+            <Button color="primary" autoFocus onPress={tryAgain}>
               {t("tryAgain")}
+            </Button>
+          )}
+          {view.primary === "setUp" && (
+            <Button
+              color="primary"
+              autoFocus
+              onPress={() => toggle("setUp", true)}
+              data-presence-set-up=""
+            >
+              {t("setUp")}
             </Button>
           )}
           {view.primary === "addPasskey" && (
@@ -821,31 +898,33 @@ const TONE = {
   danger: "text-danger",
 } as const;
 
+type ConfirmBy = "" | ".code" | ".relay";
+
 /** "To approve “<heading>”…": the request's heading, as its own page names it. */
 function ApprovingWhat({
   proposalId,
   label,
-  byCode,
+  by,
 }: {
   proposalId: string;
   /** The page's heading for a request no proposal names. */
   label?: string;
-  /** The person types a code: the sentence no longer says "passkey". */
-  byCode: boolean;
+  /** How they confirm, when not with a passkey: the sentence says it. */
+  by: ConfirmBy;
 }) {
   const t = presenceT();
   if (label) {
-    return <p>{t(byCode ? "action.code" : "action", { action: label })}</p>;
+    return <p>{t(`action${by}`, { action: label })}</p>;
   }
-  return <ProposalHeading proposalId={proposalId} byCode={byCode} />;
+  return <ProposalHeading proposalId={proposalId} by={by} />;
 }
 
 function ProposalHeading({
   proposalId,
-  byCode,
+  by,
 }: {
   proposalId: string;
-  byCode: boolean;
+  by: ConfirmBy;
 }) {
   const t = presenceT();
   const query = trpc.proposals.get.useQuery(
@@ -853,9 +932,9 @@ function ProposalHeading({
     { enabled: isUuid(proposalId), retry: false }
   );
   const p = query.data;
-  if (!p) return <p>{t(byCode ? "action.unnamed.code" : "action.unnamed")}</p>;
+  if (!p) return <p>{t(`action.unnamed${by}`)}</p>;
   const payload =
     (p as { request?: { data?: unknown } | null }).request?.data ?? p.data;
   const { heading } = proposalHeading(p, payload);
-  return <p>{t(byCode ? "action.code" : "action", { action: heading })}</p>;
+  return <p>{t(`action${by}`, { action: heading })}</p>;
 }

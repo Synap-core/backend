@@ -518,5 +518,3 @@ describe("the link shows an older page", () => {
     expect(await behind()).toBe(false);
   });
 });
-
-// Run beside the rules taken out; not kept.

@@ -200,7 +200,7 @@ export function publicSectionView(
     if (!offersPublicCopy(document)) {
       // What nobody can publish first: it is true whoever asks.
       return {
-        kind: document.canShare ? "notText" : "notAllowed",
+        kind: isPublicCopyText(document.type) ? "notAllowed" : "notText",
       };
     }
   }

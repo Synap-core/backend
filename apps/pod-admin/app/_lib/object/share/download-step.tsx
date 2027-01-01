@@ -150,7 +150,7 @@ export function DownloadRow({
   };
   // Its body is no text, for anybody: there is nothing to offer or explain.
   if (
-    state.unavailable === ("never" as never) ||
+    state.unavailable === "export.notText" ||
     state.unavailable === "export.page"
   )
     return null;

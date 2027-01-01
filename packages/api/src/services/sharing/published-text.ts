@@ -19,7 +19,7 @@ import {
   and,
   desc,
   eq,
-  getDb,
+  type getDb,
   readDocumentVersionContent,
 } from "@synap/database";
 import { documents, documentVersions } from "@synap/database/schema";
@@ -95,7 +95,7 @@ async function textRow(database: Db, documentId: string) {
     .where(eq(documents.id, documentId))
     .limit(1);
   // Read from the row, before anything else is asked of the pod.
-  if (!row || (isPublicCopyText(row.type) && readOmitsStoredBody(row)))
+  if (!row || !isPublicCopyText(row.type) || readOmitsStoredBody(row))
     return null;
   const pin = await publishPinId(database, documentId);
   return {
@@ -127,7 +127,7 @@ export const PUBLISHED_TEXT_MESSAGE = {
 export const TEXT_STILL_CHANGING = "TEXT_STILL_CHANGING" as const;
 
 /** The document is read again, and saved again, this many times. */
-const SAVE_TRIES = 1;
+const SAVE_TRIES = 3;
 
 /**
  * Make the text as it is now a version, for the publish that follows, and say
@@ -145,7 +145,7 @@ export async function saveTextToPublish(
     for (let i = 0; i < SAVE_TRIES; i += 1) {
       // All of it again each time: a release may have been made meanwhile.
       const text = await textRow(database, documentId);
-      if (!text?.stored) return null;
+      if (!text?.stored || text.released) return null;
       const document = await editable(userId, documentId);
       if (!document) return null;
       const versionId = await checkpointDraftBase(
@@ -156,14 +156,13 @@ export async function saveTextToPublish(
         ]
       );
       // Undefined: a text (never a page here) that moved since it was read.
-      if (versionId) return text.pin;
+      if (versionId) return versionId;
     }
   } catch (err) {
     logger.error(
       { err, documentId },
       "The text could not be saved for its public link"
     );
-    if (documentId) return null;
     throw new TRPCError({
       code: "PRECONDITION_FAILED",
       message:
@@ -202,7 +201,7 @@ export async function publishedTextState(
   if (!documentId) return null;
   const text = await textRow(database, documentId);
   if (!text) return null;
-  
+  if (text.released) return shownVersionId === text.pin ? "release" : "changed";
   // An inline body IS its newest version.
   if (!text.stored) return shownVersionId === text.pin ? "same" : "changed";
   const mayEdit = (await editable(userId, documentId)) !== null;
@@ -221,8 +220,14 @@ export async function publishedTextState(
           )
         )
         .limit(1),
+      // Only what reading its body needs: the row also holds the live room.
       database
-        .select()
+        .select({
+          id: documents.id,
+          type: documents.type,
+          mimeType: documents.mimeType,
+          storageKey: documents.storageKey,
+        })
         .from(documents)
         .where(eq(documents.id, documentId))
         .limit(1),
@@ -234,13 +239,13 @@ export async function publishedTextState(
     ]);
     if (now.omitted) return "unread";
     if (then === now.content) return "same";
-    return mayEdit ? "changed" : "same";
+    return mayEdit ? "changed" : "held";
   } catch (err) {
     // The rest of the answer stands: a link is seen and stopped all the same.
     logger.warn(
       { err, documentId },
       "The text behind a public link could not be compared"
     );
-    return "same";
+    return "unread";
   }
 }

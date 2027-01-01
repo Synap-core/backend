@@ -93,6 +93,7 @@
 
 import { z } from "zod";
 import { router, protectedProcedure, credentialProcedure } from "../trpc.js";
+import { doorMeta } from "../access/door-rule.js";
 import {
   getExposurePolicy,
   getPublicDoors,
@@ -305,10 +306,22 @@ export const sharesRouter = router({
   // The link is a secret: on a Synap app it asks for a recent sign-in, as
   // publish and rotateLink do. A browser session is asked nothing more.
   publicLink: credentialProcedure
+    .meta(
+      doorMeta({
+        class: "person-only",
+        target: { on: "row", kindField: "resourceType", field: "resourceId" },
+      })
+    )
     .input(z.object({ resourceType: Kind, resourceId: Uuid }))
     .query(({ input, ctx }) => publicLink(shareActorFromCtx(ctx), input)),
 
   sharedNow: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "read",
+        target: { on: "row", table: "documents", field: "documentId" },
+      })
+    )
     .input(z.object({ documentId: Uuid }))
     .query(({ input, ctx }) =>
       sharedNow(shareActorFromCtx(ctx), input.documentId)

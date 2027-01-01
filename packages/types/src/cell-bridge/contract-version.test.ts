@@ -188,6 +188,7 @@ import {
  * 73 adds a page edited by hand (`pageLayout.get`, `save_page`).
  * 74 adds `type` to `relations.members` (a list made by hand).
  * 75 adds one image of a markdown document (`documents.image`).
+ * 76 adds what the bar makes (`create_document`, `create_view`).
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -290,6 +291,8 @@ const RECORDED_SHAPES: Record<number, string> = {
   // 75: this test's own shape code run in Node (the same script reproduces the
   // recorded 74 hash); CI checks it.
   75: "71021741c14b17a6a2b7d005541b0c32dcaceaabab3a51daa4087ad148d8ee6d",
+  // 76: printed by this test in CI, on top of 75.
+  76: "a7e81b161fe5e299d2c2bff9f4723d94c06e7734ecdbb60268dcb698c59677c5",
 };
 
 describe("the frame contract's version", () => {
@@ -720,6 +723,21 @@ describe("the frame contract at 72 (the bar sends a line)", () => {
       "document",
       "session",
     ]);
+  });
+});
+
+describe("the frame contract at 76 (the bar makes)", () => {
+  it("is at least 76 from what the bar makes on (create_document: a title alone; create_view: a type, a name, a kind; both governed by the view's trust)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(76);
+    expect(CELL_BRIDGE_WRITE_OPS.create_document).toEqual({ title: "string" });
+    expect(CELL_BRIDGE_WRITE_OPS.create_view).toEqual({
+      type: "string!",
+      name: "string",
+      profileSlug: "string",
+    });
+    // Both answer within the usual wait: no longer wait of their own.
+    expect(CELL_BRIDGE_WRITE_WAIT_MS).not.toHaveProperty("create_document");
+    expect(CELL_BRIDGE_WRITE_WAIT_MS).not.toHaveProperty("create_view");
   });
 });
 
