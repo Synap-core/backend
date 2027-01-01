@@ -435,8 +435,19 @@ describe("a Field worker's honest work in their own space is not refused by the 
       data: profileSlug ? { profileSlug } : {},
     });
 
-  it("a record of a kind their role allows, created in their space", async () => {
-    expect(await create("entity", W, "engagement")).toBeNull();
+  it("a record of a kind their role allows, changed in their space", async () => {
+    const { rows } = await q<{ id: string }>(
+      `select id from entities where type = 'engagement' and workspace_id = $1`,
+      [W]
+    );
+    expect(
+      await teamRoleWriteDenial(FW, {
+        subjectType: "entity",
+        action: "update",
+        workspaceId: W,
+        data: { id: rows[0]!.id },
+      })
+    ).toBeNull();
   });
 
   it("a document created in their space", async () => {

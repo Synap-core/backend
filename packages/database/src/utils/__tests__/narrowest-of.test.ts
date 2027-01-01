@@ -28,8 +28,8 @@ describe("the narrowest of several roles", () => {
 
   it("a role limits only along what it names: two subjects stay both limited", () => {
     expect(
-      narrowestOf([["entity.engagement.read"], ["document.*.read"]]).sort()
-    ).toEqual(["document.*.read", "entity.engagement.read"]);
+      narrowestOf([["entity.engagement.read"], ["document.read"]]).sort()
+    ).toEqual(["document.read", "entity.engagement.read"]);
   });
 
   it("nothing in common on a named subject allows nothing there, and is not an empty list", () => {

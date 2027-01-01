@@ -991,3 +991,40 @@ describe("a record taken out of a project", () => {
     expect(await filed()).toBe(0);
   });
 });
+
+describe("a role replaced on a seat: what the receiver reads in no space", () => {
+  /** A space the pod's owner makes; the giver is its admin with no role chosen. */
+  async function setup() {
+    const [home, other] = [randomUUID(), randomUUID()];
+    for (const id of [home, other])
+      await q(
+        `insert into workspaces (id, name, owner_id, settings) values ($1, $2, $3, '{}'::jsonb)`,
+        [id, `Space ${id}`, OLGA]
+      );
+    const giver = await person();
+    // Limited by a role chosen in one space; admin with no role in the other.
+    await seat(home, giver, "editor", await role(JOBS));
+    await seat(other, giver, "admin");
+    const receiver = await person();
+    await seat(other, receiver, "editor", await role(JOBS));
+    const give = (roleId: string) =>
+      roles(giver).give({
+        roleId,
+        userId: receiver,
+        at: { kind: "space", workspaceId: other },
+      });
+    return { give };
+  }
+
+  it("a wider role on the seat widens what they read in no space: refused to a giver limited there", async () => {
+    const { give } = await setup();
+    await expect(
+      give(await role(["entity.*.read", "entity.*.update", "document.read"]))
+    ).rejects.toMatchObject(WIDER);
+  });
+
+  it("CONTROL: a role no wider than the one it replaces is given", async () => {
+    const { give } = await setup();
+    await expect(give(await role(JOBS))).resolves.toBeDefined();
+  });
+});

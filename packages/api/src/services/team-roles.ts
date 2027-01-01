@@ -287,14 +287,6 @@ async function widerThan(
     if (why) return why;
   }
   if (own.owner) return null;
-  if (own.noSpace) {
-    const beyond = permitsBeyond(role, {
-      permissions: [...own.noSpace],
-      base: own.role.base,
-    });
-    if (beyond.length > 0)
-      return `in records kept in no space your roles allow less: not ${beyond.slice(0, 3).join(", ")}.`;
-  }
   const wider = permitsBeyond(role, {
     permissions: own.permissions,
     base: own.role.base,
@@ -322,6 +314,52 @@ async function widerThan(
   if (podAdminRoleOutranks(role.base, own.seatRole))
     return "it sits above your own seat.";
   return null;
+}
+
+/**
+ * What somebody reads in a record kept in no space: the value the reader uses
+ * (`PersonGrant.noSpacePermissions`), else their pod seat's own role, else all.
+ */
+async function noSpaceReachOf(
+  personId: string,
+  conn: RoleConn
+): Promise<readonly string[]> {
+  const grant = await personGrantOf(conn as never, personId);
+  return grant ? (grant.noSpacePermissions ?? grant.podPermissions) : ["*"];
+}
+
+/**
+ * Giving a role on ANY seat can change what the receiver reads in no space:
+ * that is the narrowest of the roles on their seats, so a role added only
+ * narrows it, while one REPLACED by a wider one (or put on the pod seat, which
+ * then decides alone) can widen it. Refused when it widens and the receiver
+ * then reads in no space what the giver, limited there by their own seats, does
+ * not. Asked inside the transaction that gives it: `before` was read first.
+ */
+async function assertNoSpaceNotWidened(
+  actorId: string,
+  at: TeamRoleGivenAt,
+  receiverId: string,
+  base: MemberRole,
+  before: readonly string[],
+  conn: RoleConn
+): Promise<void> {
+  const own = await ownAt(actorId, at, conn);
+  if (!own || own.owner || !own.noSpace) return;
+  const after = await noSpaceReachOf(receiverId, conn);
+  const within = (perms: readonly string[]) => ({
+    permissions: [...perms],
+    base,
+  });
+  if (permitsBeyond(within(after), within(before)).length === 0) return;
+  const beyond = permitsBeyond(within(after), {
+    permissions: [...own.noSpace],
+    base: own.role.base,
+  });
+  if (beyond.length > 0)
+    refuseWider(
+      `in records kept in no space your roles allow less: not ${beyond.slice(0, 3).join(", ")}.`
+    );
 }
 
 function refuseWider(why: string): never {
@@ -702,7 +740,18 @@ export async function giveTeamRole(args: {
       const now = await roles.lock({ id: role.id }, "share");
       if (!now) throw new TRPCError({ code: "NOT_FOUND" });
       await assertNotWider(actorId, wherePlaced, widthOf(now), tx);
-      return roles.assignToSeat(seat, now);
+      const before = await noSpaceReachOf(userId, tx);
+      const assigned = await roles.assignToSeat(seat, now);
+      if (assigned)
+        await assertNoSpaceNotWidened(
+          actorId,
+          wherePlaced,
+          userId,
+          now.base as MemberRole,
+          before,
+          tx
+        );
+      return assigned;
     });
   } catch (err) {
     throw asTrpcError(err);

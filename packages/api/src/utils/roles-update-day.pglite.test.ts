@@ -240,8 +240,14 @@ const change = (userId: string) =>
     source: "user",
     data: { type: "note", title: "A note" },
   });
+// Requests that wait: a write that went ahead leaves a receipt of its own
+// (`permission-check.ts`, the dotted `<subject>.<action>` row), which is no request.
 const filed = async () =>
-  (await q<{ n: number }>(`select count(*)::int as n from proposals`))[0]!.n;
+  (
+    await q<{ n: number }>(
+      `select count(*)::int as n from proposals where status = 'pending'`
+    )
+  )[0]!.n;
 
 describe("a viewer from before", () => {
   it.each([

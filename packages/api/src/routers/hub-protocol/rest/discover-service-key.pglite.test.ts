@@ -45,6 +45,7 @@ vi.mock("../../../services/external-user-mapping.js", () => ({
   resolveExternalUserMapping: vi.fn(),
 }));
 
+import { holdsNoSeat, podAudienceOf } from "../../../access/pod-access.js";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import "../../../access/grant-read.js";
 import { hubAuthMiddleware } from "../_middleware/auth.js";
@@ -161,7 +162,16 @@ async function kinds(res: Response): Promise<string[]> {
 }
 
 it("the pod's service key is given the pod's kinds", async () => {
-  expect(await kinds(await discover("service"))).toEqual(["note"]);
+  const got = await kinds(await discover("service"));
+  // What the audience probe says of the sentinel "system", named when empty.
+  const probe = JSON.stringify({
+    holdsNoSeat: await holdsNoSeat({
+      userId: "system",
+      keyType: "is_internal",
+    }),
+    podAudience: await podAudienceOf("system"),
+  });
+  expect(got, probe).toEqual(["note"]);
 });
 
 it("an account with no seat is given none", async () => {

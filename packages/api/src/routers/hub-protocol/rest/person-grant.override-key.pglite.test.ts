@@ -175,8 +175,25 @@ const listed = async (as: string, naming = true) => {
   const res = await list(as, naming);
   const body = await res.text();
   expect(res.status, body).toBe(200);
+  // Named when the list is empty: what the route had to read.
+  if (body === "[]")
+    expect.soft(body, await whatTheRouteSaw(as)).not.toBe("[]");
   return body;
 };
+
+async function whatTheRouteSaw(as: string): Promise<string> {
+  const rows = (sql: string) => q(sql).then((r) => JSON.stringify(r.rows));
+  return JSON.stringify({
+    person: as,
+    channels: await rows(
+      `select id, user_id, workspace_id, channel_type, context_object_type from channels`
+    ),
+    seats: await rows(
+      `select workspace_id, user_id, role from workspace_members`
+    ),
+    pod: await rows(`select user_id, pod_role from pod_members`),
+  });
+}
 
 describe("a key that may name another person reads under the person it names", () => {
   it("naming the Field worker lists the engagement's room, never the deal's", async () => {
