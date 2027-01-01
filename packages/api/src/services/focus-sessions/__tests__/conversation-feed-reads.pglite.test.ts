@@ -671,3 +671,84 @@ describe("dev facts that report nothing: the cursor passes them", () => {
     }
   });
 });
+
+/**
+ * The first settled run of a key wins, among the runs the feed REPORTS: a run
+ * that reports nothing must not hide the check that settles after it on the
+ * same PR and commit. Results heard before the rule changed stay as they were,
+ * so nothing old is announced at once.
+ */
+describe("a run that reports nothing never hides a check's result", () => {
+  const BE = "Synap-core/backend";
+  const AFTER = Date.parse("2027-01-03T12:00:00.000Z");
+  const BEFORE = Date.parse("2026-12-30T12:00:00.000Z");
+
+  /** Two runs of one PR and commit, 10 ms apart, then the session's feed. */
+  async function twoRuns(
+    at: number,
+    first: Record<string, unknown>,
+    second: Record<string, unknown>
+  ) {
+    const owner = await session({ clientKey: keyOf(CONVERSATION) });
+    const sha = randomUUID().replaceAll("-", "").padEnd(40, "0");
+    for (const [i, data] of [first, second].entries()) {
+      const when = new Date(at + i * 10).toISOString();
+      await q(
+        `insert into events (id, timestamp, type, subject_id, subject_type, data, user_id)
+         values (gen_random_uuid(), $1, 'ci.finished', $2, 'ci_run', $3::jsonb, $4)`,
+        [
+          when,
+          `${BE}@${sha}`,
+          JSON.stringify({
+            repo: BE,
+            sha,
+            pr: 42,
+            sessionId: owner,
+            ingestedAt: when,
+            status: "success",
+            ...data,
+          }),
+          OWNER,
+        ]
+      );
+    }
+    const page = await listSessionChanges({
+      sessionId: owner,
+      userId: OWNER,
+      kinds: new Set(["checks_finished"]),
+      since: new Date(at - 1),
+    });
+    return page!.events.map(
+      (e) => (e as { checks: { workflow: string | null } }).checks.workflow
+    );
+  }
+
+  it("another workflow first: the check is still reported", async () => {
+    expect(
+      await twoRuns(AFTER, { workflow: "GitHub Actions" }, { workflow: "CI" })
+    ).toEqual(["CI"]);
+  });
+
+  it("a draft run that passed first: the draft failure is still reported", async () => {
+    const failure = { steps: [{ job: "Early tripwires", step: "a.test.ts" }] };
+    expect(
+      await twoRuns(
+        AFTER + 1000,
+        { workflow: "Draft tests", draft: true },
+        { workflow: "Draft tests", draft: true, status: "failure", failure }
+      )
+    ).toEqual(["Draft tests"]);
+  });
+
+  it("a re-run of a check is still reported once", async () => {
+    expect(
+      await twoRuns(AFTER + 2000, { workflow: "CI" }, { workflow: "CI" })
+    ).toEqual(["CI"]);
+  });
+
+  it("heard before the change: stays unreported, nothing old is announced", async () => {
+    expect(
+      await twoRuns(BEFORE, { workflow: "GitHub Actions" }, { workflow: "CI" })
+    ).toEqual([]);
+  });
+});
