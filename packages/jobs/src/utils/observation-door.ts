@@ -20,6 +20,7 @@ import type {
   AutomationChainHop,
 } from "@synap-core/types/lifecycle";
 import { observationTrustClass } from "@synap/database";
+import { nextRunCause } from "./automation-start.js";
 
 export interface AutomationObservation {
   /** `<namespace>.<rest>` (`dev.pr_merged`), refused like the door refuses it. */
@@ -110,7 +111,9 @@ export function firedByItsOwnWebhook(
     payload?.type === "webhook" &&
     payload.webhookSubscriptionId === bound &&
     chain.rootRunId === chain.automationRunId &&
-    chain.chainDepth <= 1 &&
+    // No deeper than a first link: a reaction's hop shows in the depth alone.
+    chain.chainDepth <=
+      nextRunCause(null, chain.automationRunId, chain.automationId).depth &&
     chain.chainAutomationIds.length === 1 &&
     chain.chainAutomationIds[0] === chain.automationId
   );
