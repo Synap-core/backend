@@ -1,7 +1,11 @@
 /**
  * Inbound webhook sources made before 0561 keep their signing secret in plain
- * text on the row. This moves each into its owner's vault, at boot (design
- * 2168f4cf §3). The VALUE is unchanged, so senders keep working.
+ * text on the row. This moves each into its owner's vault (design 2168f4cf
+ * §3). The VALUE is unchanged, so senders keep working.
+ *
+ * WHEN is the start's to say: once this version serves and no update can roll
+ * it back (apps/api `startup/move-webhook-secrets-once-serving.ts`), since a
+ * version before 0562 reads only the column this empties.
  *
  * One transaction per row: lock it, re-check it is still legacy (a second
  * process, a rotation or a delete got there first: skip), write the vault row,

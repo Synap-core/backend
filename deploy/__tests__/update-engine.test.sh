@@ -883,6 +883,11 @@ grep -q "compose --profile canary up -d backend-canary" "$FAKE/log" && ok "prod:
   && ok "prod: back on $R1's digests" || bad "prod: current=$(cur_id) backend=$(cat "$FAKE/backend_image")"
 [ "$(restores)" = 0 ] && [ "$(cat "$FAKE/level")" = "$NEW_LEVEL" ] && [ "$(last schema)" = migrated ] && ok "prod: level had moved → kept migrated, no restore" || bad "prod: restores=$(restores) schema=$(last schema)"
 [ "$(last status)" = rolled_back ] && notified rolled_back && ok "prod: rollback recorded + notified" || { bad "prod: record=$(last status)"; show; }
+# The swapped-in backend reads the run file to know it can still be rolled back
+# (apps/api startup/move-webhook-secrets-once-serving.ts): it is there at the
+# swap and while the previous version is put back.
+[ "$(grep -c '^compose up -d --force-recreate --remove-orphans backend realtime :: phase=apply ' "$FAKE/phase-log")" = 2 ] && [ ! -e "$DEPLOY/state/update-run" ] \
+  && ok "prod: the run file is there at the swap and at the rollback, and gone once recorded" || bad "prod: run file: $(grep 'force-recreate' "$FAKE/phase-log")"
 
 # ── 4b. split workers: the old worker never meets the new API's jobs ─────────
 # Stopped before the swap, after the canary passed; back up on every way out.
