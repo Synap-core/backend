@@ -403,13 +403,15 @@ jobs:
       # runner (2026-10-23: "JavaScript heap out of memory", exit 134, on main
       # and on PRs). ubuntu-latest has 16 GB (public repo). 2026-12-07: 6 GB
       # ran out too (PR #1667, Mark-Compact at ~6046 MB, exit 134) while main
-      # passed just under it; 8 GB leaves the rest of the runner 8 GB. Turbo
-      # passes NODE_OPTIONS through, and this value comes after the 6144 that
-      # packages/api's script puts first, so this one wins.
+      # passed just under it. 2026-12-31: 8 GB ran out in turn (PRs #3080 and
+      # #3241, Mark-Compact at ~8060 MB, exit 134, no type error); 12 GB
+      # leaves the rest of the runner 4 GB. Turbo passes NODE_OPTIONS through,
+      # and this value comes after the 6144 that packages/api's script puts
+      # first, so this one wins.
       - name: Typecheck
         run: pnpm typecheck
         env:
-          NODE_OPTIONS: --max-old-space-size=8192
+          NODE_OPTIONS: --max-old-space-size=12288
 
       # Fail if the generated API-types contract is stale (router changed but
       # @synap-core/api-types/generated.d.ts wasn't regenerated). The frontends

@@ -28,7 +28,7 @@ vi.mock("@synap/database", async (importOriginal) => {
           }),
         }),
     },
-    ensureExternalChannel: async () => ({ channelId: "ch-1", created: false }),
+    ownExternalChannel: async () => ({ channelId: "ch-1", created: false }),
     insertChannelMessage: h.insertChannelMessage,
   };
 });
