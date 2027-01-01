@@ -32,6 +32,7 @@ vi.mock("@synap/database", async (importOriginal) =>
       return {
         CpRelayVaultUnresolvedError,
         eq: () => "eq",
+        principalHoldsPodAccess: async () => true,
         // The pod's one pod→CP credential door on its legacy relay-key branch (the
         // pod-JWT branch has its own suite: database pod-cp-auth.test.ts).
         podCpAuthHeaders: async () => {

@@ -41,8 +41,11 @@ import { join, relative } from "path";
  */
 
 const SRC = join(process.cwd(), "src");
-/** A CALL to a key-auth primitive through an object (`apiKeyService.x(`). */
-const KEY_AUTH_CALL = /\.(validateApiKey|getApiKeyStatus)\(/;
+/**
+ * A CALL to a key-auth primitive through an object (`apiKeyService.x(`). One on
+ * `this` is the key service calling itself, no door.
+ */
+const KEY_AUTH_CALL = /(?<!\bthis)\.(validateApiKey|getApiKeyStatus)\(/;
 
 function walk(dir: string, out: string[] = []): string[] {
   for (const e of readdirSync(dir, { withFileTypes: true })) {
@@ -61,23 +64,11 @@ function walk(dir: string, out: string[] = []): string[] {
   return out;
 }
 
-/**
- * The one call that is no door: inside the key service, `validateApiKey` is
- * `getApiKeyStatus` plus the use counter. Any other call in that file counts.
- */
-const PRIMITIVE = "src/services/api-keys.ts";
-const PRIMITIVE_CALL = "await this.getApiKeyStatus(apiKey, requestKey)";
-
 /** Every key door, as a path relative to the package root (`src/...`). */
 function deriveKeyDoors(): string[] {
   return walk(SRC)
+    .filter((f) => KEY_AUTH_CALL.test(readFileSync(f, "utf8")))
     .map((f) => relative(process.cwd(), f))
-    .filter((rel) => {
-      const src = read(rel);
-      return KEY_AUTH_CALL.test(
-        rel === PRIMITIVE ? src.replace(PRIMITIVE_CALL, "") : src
-      );
-    })
     .sort();
 }
 
@@ -133,6 +124,9 @@ describe("tripwire: API-key identity has one door (resolveKeyIdentity)", () => {
     expect(KEY_AUTH_CALL.test("async validateApiKey(apiKey: string)")).toBe(
       false
     );
+    expect(KEY_AUTH_CALL.test("await this.getApiKeyStatus(apiKey)")).toBe(
+      false
+    );
     // The four serving doors known today must all be found by the scan.
     expect(DOORS.length).toBeGreaterThanOrEqual(4);
     for (const known of [
@@ -149,7 +143,6 @@ describe("tripwire: API-key identity has one door (resolveKeyIdentity)", () => {
   });
 
   it("every classified exemption names a door that still exists", () => {
-    expect(read(PRIMITIVE), "stale exempted call").toContain(PRIMITIVE_CALL);
     for (const rel of [
       ...Object.keys(INTROSPECTION_ONLY),
       ...Object.keys(CREDENTIAL_CHECK_ONLY),

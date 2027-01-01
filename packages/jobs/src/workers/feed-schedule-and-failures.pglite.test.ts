@@ -67,7 +67,11 @@ vi.mock("../utils/vault-resolver.js", () => ({
 }));
 
 import { SourceFetchError } from "@synap/feed-service";
-import { sourceConfigs, sourceSubscriptions } from "@synap/database/schema";
+import {
+  sourceConfigs,
+  sourceSubscriptions,
+  users,
+} from "@synap/database/schema";
 import { pgliteTableDdl } from "@synap/database/testing/pglite-table-ddl";
 import { handleFeedScheduler } from "./feed-scheduler.js";
 import {
@@ -135,6 +139,7 @@ const answers = (error: Error | null) => {
 beforeAll(async () => {
   await h.client!.exec(pgliteTableDdl(sourceConfigs));
   await h.client!.exec(pgliteTableDdl(sourceSubscriptions));
+  await h.client!.exec(pgliteTableDdl(users));
 }, 60_000);
 
 beforeEach(() => {

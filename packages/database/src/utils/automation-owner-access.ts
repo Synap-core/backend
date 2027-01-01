@@ -10,7 +10,7 @@
  *  - `pauseAutomationsOfRemovedMember`: the removal itself pauses them, with a
  *    visible reason (`WorkspaceMemberRepository.remove`, the one door every
  *    member removal goes through);
- *  - `automationOwnerHasSpaceAccess`: the run checks again before it starts
+ *  - `automationOwnerStanding`: the run checks again before it starts
  *    (`handleAutomationExecute`), for every trigger kind, so a removal by any
  *    other path, or a run already queued, is refused too.
  *
@@ -21,7 +21,10 @@
 import { and, eq, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import { automations, workspaceMembers, workspaces } from "../schema/index.js";
 import { agentsActingFor, personOfOwner } from "./owner-person.js";
-import { principalHoldsPodAccess } from "../services/pod-user-access.js";
+import {
+  principalHoldsPodAccess,
+  removedFromPod,
+} from "../services/pod-user-access.js";
 import { ownsSpaceWhere } from "./space-owner.js";
 import { setAutomationStatus } from "../services/lifecycle/automation-status.js";
 import {
@@ -38,7 +41,11 @@ export const AUTOMATION_OWNER_LEFT_SPACE =
 export const AUTOMATION_OWNER_LEFT_POD =
   "Paused: the person it runs for was no longer a member of this pod. Turn it on to start it again.";
 
-/** Why an automation whose owner is gone from its place does not run. */
+/** Why one run did not happen: nothing is paused, so nobody has to act. */
+export const AUTOMATION_OWNER_OUT =
+  "Skipped: the person it runs for was not a member of this pod. It runs again once they are.";
+
+/** Why an automation whose owner is gone from its place is paused. */
 export function automationOwnerLeftReason(
   workspaceId: string | null | undefined
 ): string {
@@ -46,49 +53,63 @@ export function automationOwnerLeftReason(
 }
 
 /**
- * Whether the person an automation runs for may still read its space: a
- * member row, or the space's own named owner, who may hold none
- * (`ownsSpaceWhere`, as the read floor counts them), while they hold access to
- * the pod. A pod admin with no seat, or a guest, is neither. For one in no
- * space: whether they still hold access to the pod. `true` for an owner that is not a pod person (no users
- * row: a system owner), which no member removal concerns.
+ * Where the person an automation runs for stands, in its space, or for one in
+ * no space, on the pod:
+ *  - `in`: it runs. In a space: a member row, or the space's own named owner,
+ *    who may hold none (`ownsSpaceWhere`, as the read floor counts them), while
+ *    they hold a place on the pod. A pod admin with no seat, or a guest, is
+ *    neither. Also an owner that is not a pod person (no users row: a system
+ *    owner), which no member removal concerns;
+ *  - `left`: their seat in its space is gone, or their removal from the pod is
+ *    recorded (`removedFromPod`). It is paused until somebody turns it on;
+ *  - `out`: they hold no place on the pod, and nothing says they were removed
+ *    (between two seats, a guest). It does not run, and stays on.
+ * A failed read throws: it is none of the three.
  */
+export async function automationOwnerStanding(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- any drizzle handle (db / tx)
+  database: any,
+  params: { ownerId: string; workspaceId: string | null | undefined }
+): Promise<"in" | "left" | "out"> {
+  const person = await personOfOwner(database, params.ownerId);
+  if (!person) return "in";
+  if (params.workspaceId) {
+    const [member] = await database
+      .select({ userId: workspaceMembers.userId })
+      .from(workspaceMembers)
+      .where(
+        and(
+          eq(workspaceMembers.workspaceId, params.workspaceId),
+          eq(workspaceMembers.userId, person)
+        )
+      )
+      .limit(1);
+    if (member) return "in";
+    const [owned] = await database
+      .select({ id: workspaces.id })
+      .from(workspaces)
+      .where(and(eq(workspaces.id, params.workspaceId), ownsSpaceWhere(person)))
+      .limit(1);
+    if (!owned) return "left";
+  }
+  if (await principalHoldsPodAccess(person, database)) return "in";
+  return (await removedFromPod(person, database)) ? "left" : "out";
+}
+
+/** Does it run now ({@link automationOwnerStanding})? */
 export async function automationOwnerHasSpaceAccess(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- any drizzle handle (db / tx)
   database: any,
   params: { ownerId: string; workspaceId: string | null | undefined }
 ): Promise<boolean> {
-  if (!params.workspaceId) {
-    return principalHoldsPodAccess(params.ownerId, database);
-  }
-  const person = await personOfOwner(database, params.ownerId);
-  if (!person) return true;
-  const [member] = await database
-    .select({ userId: workspaceMembers.userId })
-    .from(workspaceMembers)
-    .where(
-      and(
-        eq(workspaceMembers.workspaceId, params.workspaceId),
-        eq(workspaceMembers.userId, person)
-      )
-    )
-    .limit(1);
-  if (member) return true;
-  const [owned] = await database
-    .select({ id: workspaces.id })
-    .from(workspaces)
-    .where(and(eq(workspaces.id, params.workspaceId), ownsSpaceWhere(person)))
-    .limit(1);
-  // A name alone outlives a removal from the pod, a seat does not.
-  return !!owned && principalHoldsPodAccess(person, database);
+  return (await automationOwnerStanding(database, params)) === "in";
 }
 
 /**
- * Pause ONE automation whose person is gone from its place, its space or,
- * in no space, the pod (`automationOwnerHasSpaceAccess`), with the reason its
- * person sees. The one pause both stops use: the trigger matcher, which then
- * starts no run, and the executor, for a run already queued. Returns whether
- * it moved.
+ * Pause ONE automation whose person left its place, its space or, in no space,
+ * the pod (`automationOwnerStanding`), with the reason its person sees. The one
+ * pause both stops use: the trigger matcher, which then starts no run, and the
+ * executor, for a run already queued. Returns whether it moved.
  */
 export async function pauseAutomationOwnerLeft(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- any drizzle handle (db / tx)

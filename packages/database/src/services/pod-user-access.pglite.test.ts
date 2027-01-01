@@ -153,6 +153,7 @@ describe("readPodUserAccess + hasActivePodAccess", () => {
     ["a member of an archived space", "archived-only"],
     ["a member of a project that is not active", "done-project-only"],
     ["whoever the Pod Admin space names its owner", "pod-space-owner"],
+    ["whoever an archived space names its owner", "archived-owner"],
   ])("%s alone holds access, with no scope and no role", async (_who, id) => {
     await expect(access(id)).resolves.toBe(true);
     await expect(readPodUserAccess(id, conn)).resolves.toEqual({
@@ -162,10 +163,6 @@ describe("readPodUserAccess + hasActivePodAccess", () => {
       projectScopes: [],
       otherPlace: true,
     });
-  });
-
-  it("the owner an archived space names, with no seat, holds none", async () => {
-    await expect(access("archived-owner")).resolves.toBe(false);
   });
 
   /** What a removal left: today, the stamped row; an old one, only its fact. */
@@ -185,7 +182,12 @@ describe("readPodUserAccess + hasActivePodAccess", () => {
   it.each(REMOVALS)(
     "none of them, %s, unless the seat is younger than the removal",
     async (_when, remove, undo) => {
-      const people = ["archived-only", "done-project-only", "pod-space-owner"];
+      const people = [
+        "archived-only",
+        "done-project-only",
+        "pod-space-owner",
+        "archived-owner",
+      ];
       const seats = (when: string) =>
         client.exec(`
         update workspace_members set joined_at = ${when} where user_id = 'archived-only';

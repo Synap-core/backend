@@ -334,6 +334,12 @@ describe("a key acts for its person only while they hold access to the pod", () 
         })
         .then((res) => res.status);
     expect(await outside()).toBe(200);
+    await q(`alter table project_members rename to project_members_away`);
+    try {
+      expect(await outside()).toBe(500);
+    } finally {
+      await q(`alter table project_members_away rename to project_members`);
+    }
     await leaves(PERSON);
     expect(await asked()).toEqual([401, "no_access"]);
     expect(await outside()).toBe(401);
@@ -458,6 +464,10 @@ describe("somebody with a place that is not a live seat is in, by key and by ses
           `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'viewer')`,
           [randomUUID(), await space(randomUUID(), "now()", null), id]
         ),
+    ],
+    [
+      "the owner an archived space names, with no seat there",
+      (id) => space(id, "now()", null),
     ],
     [
       "a member of a project that is not active",

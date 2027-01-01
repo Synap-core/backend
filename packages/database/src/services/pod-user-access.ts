@@ -16,9 +16,11 @@
  * a pod with no ordinary space yet; founder Q-B1, 0357). A removed person's row
  * carries `removed_at`.
  *
- * Archiving a space, or a project that is no longer active, takes nobody's seat
- * away: its people still read it. And whoever the Pod Admin space names as its
- * owner is never locked out for want of a seat. Neither gives a scope or a role
+ * What is asked is whether they hold a PLACE on the pod, not whether they were
+ * ever removed: somebody with no place at all holds no access. Archiving a
+ * space, or a project that is no longer active, takes nobody's place away: its
+ * people still read it, its named owner included. And whoever the Pod Admin
+ * space names as its owner is never locked out for want of a seat. Neither gives a scope or a role
  * (`otherPlace`: a scope is a place to work in now), and neither lets back in
  * somebody who was removed from the pod.
  */
@@ -52,8 +54,9 @@ export type PodUserAccess = {
     role: "owner" | "admin" | "editor" | "viewer";
   }>;
   /**
-   * Set when they hold a place that is no scope: in an archived space, in a
-   * project that is not active, or as the named owner of the Pod Admin space.
+   * Set when they hold a place that is no scope: in an archived space (a seat,
+   * or its named owner), in a project that is not active, or as the named owner
+   * of the Pod Admin space.
    */
   otherPlace?: true;
 };
@@ -232,15 +235,15 @@ export async function readPodUserAccess(
     "readPodUserAccess"
   );
   if (hasActivePodAccess(access)) return access;
-  // What is no scope: whoever the live Pod Admin space names (the system space
-  // is the only one whose name counts here), and the seats that stay in an
-  // archived space or a project that is not active.
-  const namesThePod = owned.some((s) => s.systemSlug && !s.archivedAt);
+  // What is no scope: whoever the live Pod Admin space or an archived space
+  // names, and the seats that stay in an archived space or a project that is
+  // not active. A name has no date, so any recorded removal ends it.
+  const named = owned.some((s) => !!s.systemSlug !== !!s.archivedAt);
   const seats = [
     ...memberships.filter((m) => m.workspaceArchivedAt && !m.systemSlug),
     ...projectMemberships,
   ].filter((seat) => workspaceRoles.has(seat.role));
-  if (!namesThePod && seats.length === 0) return access;
+  if (!named && seats.length === 0) return access;
   const newestSeat = new Date(
     Math.max(0, ...seats.map((seat) => seat.since?.getTime() ?? 0))
   );
@@ -287,6 +290,14 @@ async function removedFromPodSince(
         .limit(1)
   );
   return facts.length > 0;
+}
+
+/** Is `userId`'s removal from the pod recorded ({@link removedFromPodSince})? */
+export function removedFromPod(
+  userId: string,
+  conn: Pick<typeof db, "select"> = db
+): Promise<boolean> {
+  return removedFromPodSince(userId, REMOVALS_LOGGED_SINCE, conn);
 }
 
 /**

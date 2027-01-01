@@ -70,6 +70,7 @@ import {
   pauseAutomationsOfRemovedMember,
   AUTOMATION_OWNER_LEFT_POD,
   AUTOMATION_OWNER_LEFT_SPACE,
+  AUTOMATION_OWNER_OUT,
 } from "@synap/database";
 import { handleAutomationExecute } from "../automation-executor.js";
 
@@ -199,7 +200,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   h.commandCalls = 0;
   await h.client!.exec(
-    "delete from workspaces; delete from automations; delete from automation_runs; delete from automation_step_runs; delete from users; delete from workspace_members; delete from pod_members; delete from api_key_external_users; delete from api_keys;"
+    "delete from events; delete from workspaces; delete from automations; delete from automation_runs; delete from automation_step_runs; delete from users; delete from workspace_members; delete from pod_members; delete from api_key_external_users; delete from api_keys;"
   );
   await q(
     `insert into users (id, email, user_type) values ($1, 'm@x.test', 'human'), ($2, 'l@x.test', 'human')`,
@@ -260,26 +261,79 @@ describe("a run whose person left the space is refused (audit F9)", () => {
   });
 });
 
-describe("an automation in no space runs while its person holds access to the pod", () => {
+/** What the removal door logs. */
+const removed = (person: string) =>
+  q(
+    `insert into events (id, subject_type, subject_id, type, "timestamp", user_id, data)
+       values ($1, 'workspaceMember', $2, 'workspaceMember.removeFromPod.completed', now(), 'an-admin', '{"errors":[]}')`,
+    [randomUUID(), person]
+  );
+
+describe("an automation in no space runs while its person holds a place on the pod", () => {
   it.each([
     ["the person's", LEFT],
     ["their agent's", LEFT_AGENT],
-  ])("%s stops with a reason once they are out", async (_whose, owner) => {
-    const a = await automation(owner, null, null);
-    const r = await run(a);
+  ])(
+    "%s is paused with a reason once they were removed",
+    async (_whose, owner) => {
+      await removed(LEFT);
+      const a = await automation(owner, null, null);
+      const r = await run(a);
 
-    await execute(a, r);
+      await execute(a, r);
 
-    expect(h.commandCalls).toBe(0);
-    expect(await runRow(r)).toMatchObject({
-      status: "blocked_by_policy",
-      error_message: AUTOMATION_OWNER_LEFT_POD,
-    });
-    expect(await automationRow(a)).toMatchObject({
-      status: "paused",
-      error_message: AUTOMATION_OWNER_LEFT_POD,
-    });
-  });
+      expect(h.commandCalls).toBe(0);
+      expect(await runRow(r)).toMatchObject({
+        status: "blocked_by_policy",
+        error_message: AUTOMATION_OWNER_LEFT_POD,
+      });
+      expect(await automationRow(a)).toMatchObject({
+        status: "paused",
+        error_message: AUTOMATION_OWNER_LEFT_POD,
+      });
+    }
+  );
+
+  it.each([
+    ["between two seats", ""],
+    [
+      "a row stamped with no removal logged",
+      `insert into pod_members (id, user_id, pod_role, removed_at) values (gen_random_uuid(), '${LEFT}', 'member', now());`,
+    ],
+    [
+      "a guest of a project",
+      `insert into projects (id, name, status) values ('66666666-6666-4666-8666-666666666666', 'P', 'active');
+       insert into project_members (id, project_id, user_id, role) values (gen_random_uuid(), '66666666-6666-4666-8666-666666666666', '${LEFT}', 'guest');`,
+    ],
+  ])(
+    "no place and no removal (%s): the run is skipped, and it starts again by itself",
+    async (_why, state) => {
+      await h.client!.exec(
+        `delete from projects; delete from project_members; ${state}`
+      );
+      const a = await automation(LEFT, null, null);
+      const r = await run(a);
+
+      await execute(a, r);
+
+      expect(h.commandCalls).toBe(0);
+      expect(await runRow(r)).toMatchObject({
+        status: "skipped",
+        error_message: AUTOMATION_OWNER_OUT,
+      });
+      expect(await automationRow(a)).toEqual({
+        status: "active",
+        error_message: null,
+      });
+
+      await q(
+        `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'viewer')`,
+        [randomUUID(), WS, LEFT]
+      );
+      await execute(a, await run(a));
+      expect(h.commandCalls).toBe(1);
+    }
+  );
 
   it("CONTROL: a member's runs its step", async () => {
     const a = await automation(MEMBER, null, null);
@@ -311,6 +365,7 @@ describe("a place that is no seat", () => {
       `insert into pod_members (id, user_id, pod_role, removed_at) values ($1, $2, 'member', now())`,
       [randomUUID(), LEFT]
     );
+    await removed(LEFT);
     expect(await holds(a)).toBe(false);
     expect(h.commandCalls).toBe(1);
   });
@@ -328,11 +383,32 @@ describe("a place that is no seat", () => {
     const a = await automation(LEFT, null, null);
     expect(await holds(a)).toBe(true);
     await q(`delete from workspace_members where user_id = $1`, [MEMBER]);
-    expect(await holds(a)).toBe(false);
+    // It does not run, and stays on: nobody removed the outside user.
+    expect(await holds(a)).toBe(true);
+    expect(h.commandCalls).toBe(1);
   });
 });
 
 describe("nothing is paused when nobody can tell", () => {
+  it("a read that fails once is asked again in the same run", async () => {
+    const a = await automation(MEMBER, null, null);
+    const r = await run(a);
+    await q(`alter table pod_members rename to pod_members_away`);
+    const back = new Promise<void>((done, failed) =>
+      setTimeout(
+        () =>
+          q(`alter table pod_members_away rename to pod_members`).then(
+            () => done(),
+            failed
+          ),
+        100
+      )
+    );
+    await execute(a, r);
+    await back;
+    expect(h.commandCalls).toBe(1);
+  });
+
   it.each([
     ["in no space", null, "pod_members"],
     ["in no space, the person unread", null, "users"],
@@ -355,6 +431,7 @@ describe("nothing is paused when nobody can tell", () => {
         error_message: null,
       });
       // CONTROL: read again, the answer is a real no.
+      await removed(LEFT);
       await execute(a, r);
       expect((await automationRow(a)).status).toBe("paused");
     }

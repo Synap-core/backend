@@ -62,12 +62,10 @@ vi.mock("@synap/database", async (importOriginal) => {
       if (h.onSessionOpen) await h.onSessionOpen();
       return { sessionId: randomUUID(), reused: false };
     },
-    automationOwnerHasSpaceAccess: async (...args: unknown[]) => {
+    automationOwnerStanding: async (...args: unknown[]) => {
       if (h.beforeAccess) await h.beforeAccess();
       return (
-        actual.automationOwnerHasSpaceAccess as (
-          ...a: unknown[]
-        ) => Promise<boolean>
+        actual.automationOwnerStanding as (...a: unknown[]) => Promise<unknown>
       )(...args);
     },
   };

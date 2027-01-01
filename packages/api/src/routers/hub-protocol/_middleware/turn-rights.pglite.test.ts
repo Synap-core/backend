@@ -537,6 +537,17 @@ describe("joined reads get the guest, unknown-person and no-access answers", () 
     expect(await joinedReadsOf(OUTSIDER)).toEqual([401, 401, 401]);
     expect(await joinedReadsOf(LINKED)).toEqual([401, 401, 401]);
   });
+  it("when their access cannot be read, nothing is served", async () => {
+    await q(`alter table project_members rename to project_members_away`);
+    grantsSeen.length = 0;
+    try {
+      expect(await joinedReadsOf(ALICE)).toEqual([500, 500, 500]);
+    } finally {
+      await q(`alter table project_members_away rename to project_members`);
+    }
+    expect(grantsSeen).toEqual([]);
+    expect(await joinedReadsOf(ALICE)).toEqual([200, 200, 200]);
+  });
   it("an outside user with no seat is in through the integration, while its person is", async () => {
     expect(await joinedReadsOf(OUTSIDE)).toEqual([200, 200, 200]);
     await q(

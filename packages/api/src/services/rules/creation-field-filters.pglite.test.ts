@@ -671,11 +671,17 @@ describe("an event about a record kept for its person", () => {
     expect(JSON.stringify(stored.rows)).not.toContain("Quarterly plan");
   });
 
-  it("one in no space whose person has no access to the pod is paused too, with that reason", async () => {
+  it("one in no space: its person removed from the pod, it is paused; with no place on it, it only starts nothing", async () => {
     const GONE = randomUUID();
+    const BETWEEN = randomUUID();
     await q(
-      `insert into users (id, email, user_type) values ($1, 'g@x.test', 'human')`,
-      [GONE]
+      `insert into users (id, email, user_type) values ($1, 'g@x.test', 'human'), ($2, 'b@x.test', 'human')`,
+      [GONE, BETWEEN]
+    );
+    await q(
+      `insert into events (id, subject_type, subject_id, type, "timestamp", user_id, data)
+         values ($1, 'workspaceMember', $2, 'workspaceMember.removeFromPod.completed', now(), $3, '{"errors":[]}')`,
+      [randomUUID(), GONE, PERSON]
     );
     const everywhere = (createdBy: string) =>
       automation({
@@ -685,7 +691,16 @@ describe("an event about a record kept for its person", () => {
         config: { audience: "everyone" },
       });
     const gone = await everywhere(GONE);
+    const between = await everywhere(BETWEEN);
     const here = await everywhere(OTHER);
+    const states = async () =>
+      Object.fromEntries(
+        (
+          await q<{ id: string; status: string; error: string | null }>(
+            `select id, status, error_message as error from automations`
+          )
+        ).rows.map((r) => [r.id, [r.status, r.error]])
+      );
     const id = await record(null);
     // A failed read stops the event, and pauses nothing.
     await q(`alter table pod_members rename to pod_members_away`);
@@ -694,21 +709,15 @@ describe("an event about a record kept for its person", () => {
     } finally {
       await q(`alter table pod_members_away rename to pod_members`);
     }
-    const live = await q(`select id from automations where status = 'active'`);
-    expect(live.rows).toHaveLength(2);
+    expect((await states())[gone]).toEqual(["active", null]);
 
     await announce(CREATE, id, null);
-    expect([fired(gone), fired(here)]).toEqual([0, 0]);
-    const { rows } = await q<{ id: string; status: string; error: string }>(
-      `select id, status, error_message as error from automations where id in ($1, $2)`,
-      [gone, here]
-    );
-    const byId = new Map(rows.map((r) => [r.id, r]));
-    expect(byId.get(gone)).toMatchObject({
-      status: "paused",
-      error: AUTOMATION_OWNER_LEFT_POD,
+    expect([fired(gone), fired(between), fired(here)]).toEqual([0, 0, 0]);
+    expect(await states()).toEqual({
+      [gone]: ["paused", AUTOMATION_OWNER_LEFT_POD],
+      [between]: ["active", null],
+      [here]: ["active", null],
     });
-    expect(byId.get(here)?.status).toBe("active");
   });
 
   it("the space's own named owner holds no member row and still counts as seated", async () => {

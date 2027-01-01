@@ -42,7 +42,7 @@ import {
   podWideAutomationAnswersTo,
   membershipHolderIds,
   observationTrustClass,
-  automationOwnerHasSpaceAccess,
+  automationOwnerStanding,
   pauseAutomationOwnerLeft,
 } from "@synap/database";
 import type { AutomationTriggerConfig } from "@synap/database";
@@ -1591,9 +1591,9 @@ export function conversationJudged(
  * deletes included. A session's event is judged the same way on its session
  * (`type`), by the session read rule. No such entity: nothing to judge, all kept. The person
  * whose event it is needs no read, as for a conversation
- * (`dropNotReadingTheConversation`). An automation whose person is gone from
- * its space, or from the pod (`automationOwnerHasSpaceAccess`), is paused here
- * with the reason its person sees (`pauseAutomationOwnerLeft`, the
+ * (`dropNotReadingTheConversation`). An automation whose person left its
+ * space, or the pod (`automationOwnerStanding`), is paused here with the
+ * reason its person sees (`pauseAutomationOwnerLeft`, the
  * executor's own pause), and starts no run: a run would hold the event's
  * fields. Never stopped in silence. An automation nobody owns, or a record
  * that is no longer there, starts nothing of anybody else's. A failed read, or
@@ -1613,13 +1613,18 @@ export async function dropNotReadingTheRecord<
   const foreign = candidates.filter((a) => !actors.has(a.createdBy));
   if (foreign.length === 0) return candidates;
 
-  const seated = new Map<string, boolean>();
+  const standing = new Map<
+    string,
+    Awaited<ReturnType<typeof automationOwnerStanding>>
+  >();
+  const standingOf = (a: T) =>
+    standing.get(`${a.createdBy}|${a.workspaceId ?? ""}`);
   for (const a of foreign) {
     const key = `${a.createdBy}|${a.workspaceId ?? ""}`;
-    if (seated.has(key)) continue;
-    seated.set(
+    if (standing.has(key)) continue;
+    standing.set(
       key,
-      await automationOwnerHasSpaceAccess(db, {
+      await automationOwnerStanding(db, {
         ownerId: a.createdBy,
         workspaceId: a.workspaceId,
       })
@@ -1636,16 +1641,16 @@ export async function dropNotReadingTheRecord<
     reads.set(person, readable.has(recordId));
   }
   for (const a of foreign) {
-    if (seated.get(`${a.createdBy}|${a.workspaceId ?? ""}`)) continue;
+    if (standingOf(a) !== "left") continue;
     logger.warn(
       { automationId: a.id, workspaceId: a.workspaceId },
-      "Automation paused: the person it runs for is no longer in its space, or in the pod"
+      "Automation paused: the person it runs for left its space, or the pod"
     );
     await pauseAutomationOwnerLeft(db, a);
   }
   return candidates.filter((a) => {
     if (actors.has(a.createdBy)) return true;
-    if (!seated.get(`${a.createdBy}|${a.workspaceId ?? ""}`)) return false;
+    if (standingOf(a) !== "in") return false;
     const person = persons.get(a.createdBy);
     if (person && reads.get(person)) return true;
     logger.info(

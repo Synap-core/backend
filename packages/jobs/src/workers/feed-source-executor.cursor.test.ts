@@ -20,10 +20,12 @@ const h = vi.hoisted(() => ({
   failUpdate: false,
   items: [] as Array<Record<string, unknown>>,
   resolvedStrings: [] as string[],
+  holds: (async () => true) as (id: string) => Promise<boolean>,
 }));
 
 vi.mock("@synap/database", (importOriginal) =>
   databaseMock(importOriginal as () => Promise<object>, {
+    principalHoldsPodAccess: async (id: string) => h.holds(id),
     db: {
       query: {
         sourceSubscriptions: {
@@ -99,6 +101,7 @@ beforeEach(() => {
   h.send = null;
   h.failUpdate = false;
   h.resolvedStrings = [];
+  h.holds = async () => true;
   h.items = [
     {
       externalId: "1",
@@ -107,6 +110,24 @@ beforeEach(() => {
       publishedAt: new Date("2026-12-01T00:00:00Z"),
     },
   ];
+});
+
+describe("a source is read while its owner holds access to the pod", () => {
+  it("not otherwise: nothing is read or written, and the next turn asks again", async () => {
+    h.holds = async (id) => id !== "owner-1";
+    expect(await run()).toMatchObject({ ok: false, itemCount: 0 });
+    expect([h.steps, h.resolvedStrings]).toEqual([[], []]);
+    h.holds = async () => true;
+    expect(await run()).toEqual({ ok: true, itemCount: 1 });
+  });
+
+  it("a failed read fails the job, and reads nothing", async () => {
+    h.holds = async () => {
+      throw new Error("down");
+    };
+    await expect(run()).rejects.toThrow("down");
+    expect([h.steps, h.resolvedStrings]).toEqual([[], []]);
+  });
 });
 
 describe("a fetched item is queued before the cursor passes it", () => {
