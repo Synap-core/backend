@@ -133,8 +133,9 @@ export function unverifiedHoldOutput(
 }
 
 /**
- * Did this step output come from a held step, or from a loop one of whose
- * items was held? A run with one is not a plain success.
+ * Did this step output come from a held step, from a loop one of whose items
+ * was held, or from a child automation that held one? A run with one is not a
+ * plain success. Read only on an unverified run.
  */
 export function wasHeldUnverified(output: unknown): boolean {
   if (!output || typeof output !== "object") return false;

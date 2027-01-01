@@ -1,18 +1,24 @@
 /**
+ * What an inbound webhook starts, from the stored delivery to what is written.
+ *
  * A run fired DIRECTLY by the webhook its automation is bound to runs its
- * steps; every other run an inbound webhook leads to holds them, and says so
- * on its run row.
+ * steps, as the automation's owner; every other run it leads to holds them.
+ *
+ * A run with a held step is not a success: its row, its steps and its
+ * automation's counters say so, and its person is told once per automation.
  *
  * Real, on PGlite: the event a stored delivery becomes
  * (`inboundDeliverySideEffect`), the trigger matcher, the run-creation door
- * and the starter, then `handleAutomationExecute` on the very job they queued.
- * The `record_observation` step is real too, up to its door. Stubbed: the
- * other output steps (recorded: WHICH ran is the proof), sessions and
- * narration.
+ * and the starter, `handleAutomationExecute` on the very job they queued, its
+ * output steps, the record write with the fact it owes, and the run's message.
+ * Stubbed: the governance verdict (granted; the person it is asked about is
+ * recorded), the three slots apps/api fills (facts, roles, notifications:
+ * recorded), sessions, and the delivery of owed facts.
  *
- * NOT covered: what a stubbed step writes and how governance judges it (their
- * own suites), and the event the first run's record emits. The second run is
- * fired with the cause built from the chain that step was handed.
+ * NOT covered: two runs of one automation ending at the same moment (PGlite is
+ * one connection, so the row lock is never contended), and the trigger
+ * matcher on the facts a run causes: those runs are opened through the
+ * run-creation door, with the cause the run really put on its fact.
  */
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -25,7 +31,8 @@ const h = vi.hoisted(() => {
       query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
     },
     jobs: [] as Array<Record<string, unknown>>,
-    ran: [] as Array<{ step: string; chain: Record<string, unknown> }>,
+    /** Whose rights each record write was judged on. */
+    judged: [] as string[],
   };
 });
 
@@ -39,6 +46,7 @@ vi.mock("@synap/database", async (importOriginal) => {
   return {
     ...actual,
     db: drizzle(client, { schema }),
+    eventRepository: { append: async () => undefined },
     openRunSession: async () => ({ sessionId: "session-1", reused: false }),
   };
 });
@@ -52,39 +60,36 @@ vi.mock("@synap/events", async (importOriginal) => ({
   }),
   dispatchOwed: async () => 0,
 }));
-vi.mock("../../utils/post-run-summary.js", async (importOriginal) => ({
+vi.mock("../../utils/automation-governance.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  postRunSummary: async () => undefined,
-  resolveRunChannel: async () => null,
+  checkAutomationWriteOrPropose: async (asked: { ownerId: string }) => {
+    h.judged.push(asked.ownerId);
+    return { granted: true };
+  },
 }));
 vi.mock("../../utils/session-close.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   closeSessionViaDoor: async () => null,
 }));
-vi.mock("../steps/output.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../steps/output.js")>();
-  return {
-    ...actual,
-    executeOutputStep: async (
-      ...args: Parameters<typeof actual.executeOutputStep>
-    ) => {
-      const [data, , , chain] = args;
-      h.ran.push({ step: data.outputType, chain: { ...chain } });
-      return data.outputType === "record_observation"
-        ? actual.executeOutputStep(...args)
-        : { status: "ok" };
-    },
-  };
-});
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import { ChannelRepository } from "@synap/database";
+import type { Channel } from "@synap/database/schema";
 import { pgliteTableDdl } from "@synap/database/testing/pglite-table-ddl";
 import * as schema from "@synap/database/schema";
 import { getBoss, inboundDeliverySideEffect } from "@synap/events";
-import { causeOfAutomationChain } from "@synap-core/types/lifecycle";
+import {
+  causeOfAutomationChain,
+  type TransitionCause,
+} from "@synap-core/types/lifecycle";
 import { handleAutomationTriggerMatch } from "../automation-trigger-matcher.js";
 import { handleAutomationExecute } from "../automation-executor.js";
+import {
+  registerCapabilityExecutor,
+  type CapabilityExecutorInput,
+} from "../capability-dispatch.js";
 import { fireAutomationRun } from "../../utils/automation-fire.js";
+import { registerNotificationCreator } from "../../utils/notification-creator.js";
 import {
   registerObservationDoor,
   type AutomationObservation,
@@ -94,35 +99,47 @@ const OWNER = randomUUID();
 const SPACE = randomUUID();
 const SOURCE = randomUUID();
 const OTHER_SOURCE = randomUUID();
-const WRITES = ["entity_create", "facet_attach", "notification"];
+const ROOM = randomUUID();
 
-const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
-  h.client!.query<T>(sql, params);
-const recorded: AutomationObservation[] = [];
+const q = async <T = Record<string, unknown>>(
+  sql: string,
+  params?: unknown[]
+): Promise<T[]> => (await h.client!.query<T>(sql, params)).rows;
+
+const facts: AutomationObservation[] = [];
+const roles: CapabilityExecutorInput[] = [];
+const notices: string[] = [];
 
 /** A contact form's flow: note the fact, make the lead, give it a role, tell. */
+const output = (
+  id: string,
+  outputType: string,
+  config: Record<string, unknown>
+) => ({ id, type: "output", data: { outputType, config } });
 const CONTACT_FORM = {
   nodes: [
     { id: "t", type: "trigger", data: {} },
-    {
-      id: "fact",
-      type: "output",
-      data: {
-        outputType: "record_observation",
-        config: { type: "dev.form_sent", subjectId: "form-1" },
-      },
-    },
-    ...WRITES.map((outputType) => ({
-      id: outputType,
-      type: "output",
-      data: { outputType, config: {} },
-    })),
+    output("fact", "record_observation", {
+      type: "dev.form_sent",
+      subjectId: "form-1",
+    }),
+    output("lead", "entity_create", {
+      profileSlug: "lead",
+      title: "{{trigger.payload.body.name}}",
+      properties: {},
+    }),
+    output("role", "facet_attach", {
+      entityId: "{{steps.lead.output.entityId}}",
+      facetSlug: "prospect",
+    }),
+    output("tell", "notification", { title: "New lead", body: "A form came" }),
   ],
-  edges: ["fact", ...WRITES].map((target, i, all) => ({
-    id: `e${i}`,
-    source: i === 0 ? "t" : all[i - 1],
-    target,
-  })),
+  edges: [
+    { id: "e1", source: "t", target: "fact" },
+    { id: "e2", source: "fact", target: "lead" },
+    { id: "e3", source: "lead", target: "role" },
+    { id: "e4", source: "role", target: "tell" },
+  ],
 };
 
 async function automation(
@@ -145,6 +162,10 @@ async function automation(
   );
   return id;
 }
+const bound = (source = SOURCE) =>
+  automation("webhook", { webhookSubscriptionId: source });
+const onTheEvent = () =>
+  automation("event", { eventPattern: "external_webhook.received.completed" });
 
 /** The matcher's job for a delivery the ingress stored on `SOURCE`. */
 async function deliver(payload: unknown): Promise<void> {
@@ -164,22 +185,74 @@ async function deliver(payload: unknown): Promise<void> {
       userId: fact.userId,
       workspaceId: fact.workspaceId,
       data: fact.data,
+      producerAgentUserId: fact.userId,
     },
   } as never);
 }
 
-/** Run the one queued job; the automation it ran, and its run row. */
+/** Run the one queued job; its automation, its run row, its steps' statuses. */
 async function runQueued() {
   expect(h.jobs).toHaveLength(1);
   const job = h.jobs.pop()!;
   await handleAutomationExecute({ data: job as never });
-  const { rows } = await q<{ status: string; error_message: string | null }>(
-    `select status, error_message from automation_runs where id = $1`,
+  const [run] = await q<{
+    status: string;
+    error_message: string | null;
+    steps_completed: number;
+  }>(
+    `select status, error_message, steps_completed from automation_runs where id = $1`,
     [job.runId]
   );
-  return { automationId: job.automationId, ...rows[0]! };
+  const steps = await q<{ node_id: string; status: string }>(
+    `select node_id, status from automation_step_runs where run_id = $1`,
+    [job.runId]
+  );
+  return {
+    ...run!,
+    automationId: job.automationId,
+    steps: Object.fromEntries(steps.map((s) => [s.node_id, s.status])),
+  };
 }
-const steps = () => h.ran.map((r) => r.step);
+
+/** Open a run of `automationId` on something another run caused. */
+const fire = (
+  automationId: string,
+  cause: TransitionCause,
+  triggerPayload: Record<string, unknown>
+) =>
+  fireAutomationRun({
+    boss: getBoss() as never,
+    automationId,
+    runWorkspaceId: SPACE,
+    triggerPayload,
+    runSubjectEntityId: undefined,
+    triggerConfig: {},
+    claimKey: `${automationId}:${randomUUID()}`,
+    cause,
+    triggeredBy: "system",
+    producerAgentUserId: null,
+    logContext: {},
+  });
+
+const leads = () =>
+  q<{ title: string; user_id: string; workspace_id: string }>(
+    `select title, user_id, workspace_id from entities`
+  );
+/** Nothing was written, given or told by a step; the fact was recorded. */
+async function expectHeld(run: Awaited<ReturnType<typeof runQueued>>) {
+  expect(run.status).toBe("blocked_by_policy");
+  expect(run.error_message).toContain("cannot verify");
+  expect(run.steps).toEqual({
+    fact: "completed",
+    lead: "blocked_by_policy",
+    role: "blocked_by_policy",
+    tell: "blocked_by_policy",
+  });
+  expect(run.steps_completed).toBe(1);
+  expect(roles).toEqual([]);
+  expect(notices).toEqual([]);
+  expect(facts.at(-1)!.unverifiedSource).toBe(true);
+}
 
 beforeAll(async () => {
   const tables = new Map<string, PgTable>();
@@ -193,7 +266,8 @@ beforeAll(async () => {
   for (const t of tables.values()) await h.client!.exec(pgliteTableDdl(t));
   await h.client!.exec(
     `create unique index claims_once on automation_claims
-       (coalesce(workspace_id, '00000000-0000-0000-0000-000000000000'::uuid), namespace, claim_key)`
+       (coalesce(workspace_id, '00000000-0000-0000-0000-000000000000'::uuid), namespace, claim_key);
+     create unique index event_outbox_dedupe on event_outbox (dedupe_key) where dedupe_key is not null;`
   );
   await q(
     `insert into users (id, email, user_type) values ($1, 'owner@example.test', 'human')`,
@@ -207,112 +281,172 @@ beforeAll(async () => {
     `insert into workspace_members (id, workspace_id, user_id, role) values (gen_random_uuid(), $1, $2, 'owner')`,
     [SPACE, OWNER]
   );
+  await q(
+    `insert into profiles (id, slug, display_name, profile_kind, is_active, scope) values ($1, 'lead', 'Lead', 'kind', true, 'system')`,
+    [randomUUID()]
+  );
   registerObservationDoor(async (input) => {
-    recorded.push(input);
+    facts.push(input);
     return { id: "event-1" };
+  });
+  registerCapabilityExecutor(async (input) => {
+    roles.push(input);
+    return { kind: "run", skillId: "s", result: { status: "attached" } };
+  });
+  registerNotificationCreator(async (input) => {
+    notices.push(input.userId);
+    return "notice-1";
   });
 }, 120_000);
 
 beforeEach(async () => {
   await h.client!.exec(
-    "delete from automation_step_runs; delete from automation_claims; delete from automation_runs; delete from automations;"
+    `delete from automation_step_runs; delete from automation_claims; delete from automation_runs;
+     delete from automations; delete from entities; delete from event_outbox; delete from messages;`
   );
-  h.jobs.length = 0;
-  h.ran.length = 0;
-  recorded.length = 0;
+  for (const list of [h.jobs, h.judged, facts, roles, notices]) list.length = 0;
+  vi.restoreAllMocks();
+  vi.spyOn(
+    ChannelRepository.prototype,
+    "ensureAutomationRunChannel"
+  ).mockResolvedValue({ id: ROOM } as Channel);
 });
 
-describe("a flow an inbound webhook starts", () => {
-  it("bound to the webhook: its steps write, and its fact and chain stay unverified", async () => {
-    const id = await automation("webhook", { webhookSubscriptionId: SOURCE });
-    await deliver({ email: "ada@example.test" });
+describe("a run with a held step", () => {
+  it("is never a success, and its person is told once per automation", async () => {
+    const id = await onTheEvent();
+    for (const name of ["Ada", "Grace"]) {
+      await deliver({ name });
+      await expectHeld(await runQueued());
+    }
+    expect(await leads()).toEqual([]);
+
+    const [counted] = await q(
+      `select run_count, success_count, failure_count from automations where id = $1`,
+      [id]
+    );
+    expect(counted).toEqual({
+      run_count: 2,
+      success_count: 0,
+      failure_count: 0,
+    });
+    // Each delivery stays claimed: a second one repeats no step that ran.
+    expect(await q(`select 1 from automation_claims`)).toHaveLength(2);
+
+    const told = await q<{ content: string; channel_id: string }>(
+      `select content, channel_id from messages`
+    );
+    expect(told).toHaveLength(1);
+    expect(told[0]!.channel_id).toBe(ROOM);
+    expect(told[0]!.content).toContain("cannot verify");
+
+    // Another automation tells its own.
+    await q(`update automations set status = 'paused' where id = $1`, [id]);
+    await onTheEvent();
+    await deliver({ name: "Mary" });
+    await expectHeld(await runQueued());
+    expect(await q(`select 1 from messages`)).toHaveLength(2);
+  });
+});
+
+describe("a run fired directly by the webhook its automation is bound to", () => {
+  it("makes the lead from the delivery, as its owner; its fact stays unverified", async () => {
+    const id = await bound();
+    await deliver({ name: "Ada" });
     const run = await runQueued();
 
     expect(run).toMatchObject({ automationId: id, status: "completed" });
-    expect(steps()).toEqual(["record_observation", ...WRITES]);
-    expect(h.ran.every((r) => r.chain.unverified === true)).toBe(true);
-    expect(recorded).toHaveLength(1);
-    expect(recorded[0]!.unverifiedSource).toBe(true);
-  });
-
-  it("listening to the webhook's event: its writes are held, and the run says so", async () => {
-    await automation("event", {
-      eventPattern: "external_webhook.received.completed",
+    expect(run.steps).toEqual({
+      fact: "completed",
+      lead: "completed",
+      role: "completed",
+      tell: "completed",
     });
-    await deliver({ email: "ada@example.test" });
-    const run = await runQueued();
-
-    expect(steps()).toEqual(["record_observation"]);
-    expect(recorded[0]!.unverifiedSource).toBe(true);
-    expect(run.status).toBe("blocked_by_policy");
-    expect(run.error_message).toContain("cannot verify");
-    // Its event stays claimed: a second delivery repeats no step that ran.
-    expect((await q(`select 1 from automation_claims`)).rows).toHaveLength(1);
+    expect(await leads()).toEqual([
+      { title: "Ada", user_id: OWNER, workspace_id: SPACE },
+    ]);
+    // Through the ordinary doors, on the owner's rights.
+    expect(h.judged).toEqual([OWNER]);
+    expect(roles).toHaveLength(1);
+    expect(roles[0]).toMatchObject({
+      verbId: "entity_facet.attach",
+      workspaceId: SPACE,
+      suppressProposal: true,
+    });
+    expect(notices).toEqual([OWNER]);
+    expect(facts).toHaveLength(1);
+    expect(facts[0]!.unverifiedSource).toBe(true);
   });
 
-  it("a second automation, fired by the record the first one made, is held", async () => {
-    await automation("webhook", { webhookSubscriptionId: SOURCE });
-    await deliver({});
+  it("hands its mark on: what its record and its fact start is held", async () => {
+    await bound();
+    await deliver({ name: "Ada" });
     await runQueued();
-    const made = h.ran.find((r) => r.step === "entity_create")!;
-    h.ran.length = 0;
+    const [made] = await q<{ cause: TransitionCause }>(
+      `select cause from event_outbox where type = 'entity.create.completed'`
+    );
+    const fact = facts[0]!;
+    roles.length = 0;
+    notices.length = 0;
 
-    const second = await automation("event", {
+    const onRecord = await automation("event", {
       eventPattern: "entity.create.completed",
     });
-    await fireAutomationRun({
-      boss: getBoss() as never,
-      automationId: second,
-      runWorkspaceId: SPACE,
-      triggerPayload: {
-        eventType: "entity.create.completed",
-        subjectId: randomUUID(),
-        data: {},
-      },
-      runSubjectEntityId: undefined,
-      triggerConfig: {},
-      claimKey: `${second}:entity.create`,
-      cause: causeOfAutomationChain(made.chain as never),
-      triggeredBy: "system",
-      producerAgentUserId: null,
-      logContext: {},
+    await fire(onRecord, made!.cause, {
+      eventType: "entity.create.completed",
+      data: {},
     });
-    const run = await runQueued();
+    await expectHeld(await runQueued());
 
-    expect(run.automationId).toBe(second);
-    expect(steps()).toEqual(["record_observation"]);
-    expect(run.status).toBe("blocked_by_policy");
+    const onFact = await automation("event", { eventPattern: "dev.form_sent" });
+    await fire(onFact, causeOfAutomationChain(fact.automationContext), {
+      eventType: "dev.form_sent",
+      trust: "asserted",
+      data: {},
+    });
+    await expectHeld(await runQueued());
+
+    // A webhook automation further down the chain is no first run either.
+    await fire(await bound(), made!.cause, {
+      type: "webhook",
+      webhookSubscriptionId: SOURCE,
+    });
+    await expectHeld(await runQueued());
+    expect(await leads()).toHaveLength(1);
   });
 
-  it("what the body says about its source changes nothing", async () => {
+  it("is decided by the pod, never by what the body says", async () => {
     const claims = {
+      name: "Ada",
       type: "webhook",
       subscriptionId: OTHER_SOURCE,
       webhookSubscriptionId: OTHER_SOURCE,
       trust: "system",
     };
     // Bound to the source the body names: not started.
-    await automation("webhook", { webhookSubscriptionId: OTHER_SOURCE });
+    await bound(OTHER_SOURCE);
     await deliver(claims);
     expect(h.jobs).toEqual([]);
 
     // On the event, with a body naming the real source: still held.
-    await automation("event", {
-      eventPattern: "external_webhook.received.completed",
+    await onTheEvent();
+    await deliver({
+      ...claims,
+      subscriptionId: SOURCE,
+      webhookSubscriptionId: SOURCE,
     });
-    await deliver({ ...claims, webhookSubscriptionId: SOURCE });
-    expect((await runQueued()).status).toBe("blocked_by_policy");
-    expect(steps()).toEqual(["record_observation"]);
+    await expectHeld(await runQueued());
+    expect(await leads()).toEqual([]);
   });
 
-  it("an automation bound to another source since the delivery is held", async () => {
-    const id = await automation("webhook", { webhookSubscriptionId: SOURCE });
-    await deliver({});
+  it("is read when it runs: one bound to another source since is held", async () => {
+    const id = await bound();
+    await deliver({ name: "Ada" });
     await q(`update automations set trigger_config = $2::jsonb where id = $1`, [
       id,
       JSON.stringify({ webhookSubscriptionId: OTHER_SOURCE }),
     ]);
-    expect((await runQueued()).status).toBe("blocked_by_policy");
-    expect(steps()).toEqual(["record_observation"]);
+    await expectHeld(await runQueued());
+    expect(await leads()).toEqual([]);
   });
 });
