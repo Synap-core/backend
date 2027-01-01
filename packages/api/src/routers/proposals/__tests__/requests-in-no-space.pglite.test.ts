@@ -714,7 +714,7 @@ describe("a request in no space about records only their owner reads", () => {
     expect((await sees(ADMIN, row.id)).batch).toBe(false);
   });
 
-  it("filed in her space, an edit of his private document is his alone; a pack about a record that is gone is the space's gate's; an edit of the space's own document stays the space's", async () => {
+  it("filed in her space, an edit of his private document and a pack about a record that is gone are the space's gates': seen, never their words; an edit of the space's own document stays the space's", async () => {
     const [HIS_DOC, SPACE_DOC] = [randomUUID(), randomUUID()];
     await q(
       `insert into documents (id, user_id, workspace_id, title, type) values ($1,$2,null,'His notes','markdown'), ($3,$4,$5,'Shared notes','markdown')`,
@@ -734,9 +734,11 @@ describe("a request in no space about records only their owner reads", () => {
         items: [{ ref: "gone", id: randomUUID(), patch: { title: WORDS } }],
       },
     });
-    expect(stampOf(hisDoc)).toBe(BEN);
-    expect((await sees(ANA, hisDoc.id)).page).toBe(false);
-    expect(await decides(ANA, hisDoc)).toBe(false);
+    expect(stampOf(hisDoc)).toBeUndefined();
+    expect((await sees(ANA, hisDoc.id)).page).toBe(true);
+    expect(
+      JSON.stringify(await as(ANA).get({ proposalId: hisDoc.id } as never))
+    ).not.toContain(WORDS);
     // A record the space's gate judges: no reading; seen, never its words,
     // and nobody decides what nobody can be shown.
     expect(stampOf(unreadable)).toBeUndefined();
@@ -758,9 +760,9 @@ describe("a request in no space about records only their owner reads", () => {
 
   // What enters a space is a writer's act there: the person whose own thing a
   // request brings into a space decides it only with a writer's seat in it.
-  // A project request moves its project (`homeWorkspaceId`); a document's is a
-  // patch and a view's replaces its content, applied where they are kept (the
-  // document's approval: `document-edit-text-floor.pglite.test.ts`).
+  // A project request moves its project (`homeWorkspaceId`); a view's
+  // replaces its content, applied where it is kept. A document in a space is
+  // the space's floors' (`document-edit-text-floor.pglite.test.ts`).
   const NOAH = randomUUID();
   const ownThing = async (
     kind: "document" | "project" | "view",
@@ -850,7 +852,6 @@ describe("a request in no space about records only their owner reads", () => {
   );
 
   it.each([
-    ["document", "update", (id: string) => ({ id, ops: [] })],
     ["view", "updateContent", (id: string) => ({ id, version: 1 })],
   ] as const)(
     "his own %s's request filed in a space: without a writer's seat there he may only refuse; a writer there may decide it",
@@ -1429,14 +1430,14 @@ describe("a request in no space about records only their owner reads", () => {
     expect(stampOf(row!)).toBe(BEN);
   });
 
-  it("a request a job files in a space is read at the insert door: his private document is his, a role on his record is the space's gate's", async () => {
+  it("a request a job files in a space is read at the insert door: his private project is his, a role on his record is the space's gate's", async () => {
     registerRequestReader((request, executor) =>
       personWhoseAccountRequestUses(request, executor)
     );
-    const HIS_NOTES = randomUUID();
+    const HIS_PLAN = randomUUID();
     await q(
-      `insert into documents (id, user_id, workspace_id, title, type) values ($1,$2,null,'His own notes','markdown')`,
-      [HIS_NOTES, BEN]
+      `insert into projects (id, user_id, workspace_id, name) values ($1,$2,null,'His own plan')`,
+      [HIS_PLAN, BEN]
     );
     const filed = async (
       over: Pick<
@@ -1456,10 +1457,10 @@ describe("a request in no space about records only their owner reads", () => {
     expect(
       stampOf(
         await filed({
-          targetType: "document",
-          targetId: HIS_NOTES,
+          targetType: "project",
+          targetId: HIS_PLAN,
           proposalType: "update",
-          data: { changeType: "update", data: { id: HIS_NOTES, title: "x" } },
+          data: { changeType: "update", data: { id: HIS_PLAN, name: "x" } },
         })
       )
     ).toBe(BEN);

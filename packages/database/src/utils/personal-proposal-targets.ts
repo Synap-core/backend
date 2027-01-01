@@ -25,12 +25,12 @@
  *    `services/proposals/own-records.ts`), is one person's, so the request
  *    is stamped to that person like a run; a record others read (filed for a
  *    space, shared through a role or a project) is stamped `null`.
- *    Filed IN a space, a record and a session it names are the space's to
- *    judge (@synap/api `services/proposals/record-gate.ts`: its people see
- *    that it waits in neutral words, the record's owner decides a change to
- *    it, the space decides what enters it), never one person's request; a
- *    document, project or other thing only its owner reads, and a setting,
- *    still make it theirs.
+ *    Filed IN a space, a record, a document and a session it names are the
+ *    space's to judge (@synap/api `services/proposals/record-gate.ts` and
+ *    the document floor: its people see that it waits in neutral words, the
+ *    record's owner decides a change to it, the space decides what enters
+ *    it), never one person's request; a project, a view or another thing only
+ *    its owner reads, and a setting, still make it theirs.
  *  - a capability run, or a request in no space about such records, with NO
  *    reading (one the filing door could not read)
  *    is judged as its own person's, in every status, until it is read: the

@@ -244,8 +244,10 @@ beforeAll(async () => {
 
   await q(
     `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, status, data, created_by, subject_user_id, created_at, updated_at)
-     select $1, $2, target_type, target_id, proposal_type, status, data, created_by, subject_user_id, now(), now()
+     select $1, $2, target_type, target_id, proposal_type, status, data - 'actsWithAccountOf', created_by, subject_user_id, now(), now()
        from proposals where id = $3`,
+    // Filed in the space, a document edit carries no reading: the document's
+    // floors judge it there.
     [IN_TEAM, TEAM, proposalId]
   );
 }, 120_000);
@@ -297,11 +299,13 @@ describe("a document edit's text, through the proposal list doors", () => {
     expect(JSON.stringify(row)).toContain(SECRET);
   });
 
-  it("a pod admin, who may not read the document, gets the row without the text", async () => {
-    const row = (await list(ADMIN)).find((r) => r.id === proposalId);
-    expect(row).toBeDefined();
-    expect(JSON.stringify(row)).not.toContain(SECRET);
-    expect(JSON.stringify(row)).not.toContain(BEFORE);
+  it("a pod admin, who may not read the document, gets neither the row in no space nor its text", async () => {
+    // An edit of one person's own document, in no space, is theirs alone
+    // (`personal-proposal-targets.ts`): a pod admin is no exception.
+    const items = await list(ADMIN);
+    expect(items.find((r) => r.id === proposalId)).toBeUndefined();
+    expect(JSON.stringify(items)).not.toContain(SECRET);
+    expect(JSON.stringify(items)).not.toContain(BEFORE);
   });
 });
 
@@ -433,9 +437,9 @@ describe("a person without a seat in the document's space", () => {
   });
 });
 
-// An edit of one person's own document, filed in a space: approving it is a
-// writer's act there, so its person decides it only with a writer's seat in
-// the space, and may otherwise refuse it.
+// An edit of one person's own document, filed in a space, is the space's to
+// decide: its owner decides it only with the space's right to, and without a
+// seat there nothing of it is theirs to apply.
 describe("an edit of a person's own document, filed in the team space", () => {
   const caller = (userId: string) =>
     proposalsRouter.createCaller({ db, authenticated: true, userId } as never);
@@ -460,7 +464,7 @@ describe("an edit of a person's own document, filed in the team space", () => {
     const id = randomUUID();
     await q(
       `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, status, data, created_by, subject_user_id, created_at, updated_at)
-       select $1, $2, target_type, target_id, proposal_type, status, data, created_by, subject_user_id, now(), now()
+       select $1, $2, target_type, target_id, proposal_type, status, data - 'actsWithAccountOf', created_by, subject_user_id, now(), now()
          from proposals where id = $3`,
       [id, TEAM, filed.proposalId]
     );
@@ -487,7 +491,7 @@ describe("an edit of a person's own document, filed in the team space", () => {
     expect(h.blobs.get(blob)).toContain("On the 5th.");
   });
 
-  it("its owner with no seat in the space may only refuse it", async () => {
+  it("its owner with no seat in the space may not approve it", async () => {
     const NOAH = randomUUID();
     await q(
       `insert into users (id, email, user_type) values ($1, $2, 'human')`,
@@ -505,8 +509,6 @@ describe("an edit of a person's own document, filed in the team space", () => {
     });
     expect(await statusOf(id)).toBe("pending");
     expect(h.blobs.get(blob)).toContain("On the 6th.");
-    await expect(caller(NOAH).reject({ proposalId: id })).resolves.toBeTruthy();
-    expect(await statusOf(id)).toBe("rejected");
   });
 });
 

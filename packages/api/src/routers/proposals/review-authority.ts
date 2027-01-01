@@ -404,9 +404,9 @@ async function sessionRungAsPerson(
 
 /**
  * Does this request, filed in a space, write one of its person's own things
- * there? A request about one person's own document, project, view or other
- * thing is filed where that thing is kept (in no space), so one filed IN a
- * space puts it there. Records and sessions in a space are the record gate's
+ * there? A request about one person's own project, view or other thing is
+ * filed where that thing is kept (in no space), so one filed IN a space puts
+ * it there. Records, documents and sessions in a space are the space's gates'
  * and are never one person's request there.
  */
 function writesOwnThingInSpace(proposal: {
@@ -562,7 +562,7 @@ export function computeCanReviewApprovalFromFacts(args: {
   // executor refuses anybody else, so only Refuse is theirs.
   if (facts.personalOwner === userId && !facts.viewerIsAgent) {
     // A thing of theirs that a request filed in a space writes there (a
-    // document, a project, a view filed or moved into it): approving it
+    // project or a view filed or moved into it): approving it
     // brings it into that space, a writer's act there. Without a writer's
     // seat in it they may only refuse, as a record's owner (`record-gate.ts`).
     if (

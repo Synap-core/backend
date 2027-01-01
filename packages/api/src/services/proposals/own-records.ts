@@ -598,7 +598,11 @@ async function partsOf(
 }
 
 /** What a request filed in a space names that the space's gates judge. */
-const GATED_IN_SPACE: ReadonlySet<NamedKind> = new Set(["entity", "session"]);
+const GATED_IN_SPACE: ReadonlySet<NamedKind> = new Set([
+  "entity",
+  "document",
+  "session",
+]);
 
 export async function personWhoseOwnRecordsRequestTouches(
   request: {
@@ -621,8 +625,10 @@ export async function personWhoseOwnRecordsRequestTouches(
   const parts = await partsOf(request, reader);
   // In a space, what the space's own gates judge is never one person's
   // request: a record (`record-gate.ts`: who may open it, its owner's rung,
-  // the space deciding what enters it), a session (the session rung and its
-  // redaction), and a part that cannot be judged (the gate makes it wait).
+  // the space deciding what enters it), a document (its read floor keeps its
+  // text from whoever may not read it, and its edit floor at the approval), a
+  // session (the session rung and its redaction), and a part that cannot be
+  // judged (the gate makes it wait).
   const gated = (part: Part) =>
     !inNoSpace &&
     (part === "unread" ||
