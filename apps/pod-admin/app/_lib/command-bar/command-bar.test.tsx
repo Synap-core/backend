@@ -138,7 +138,9 @@ describe("what the bar opens on", () => {
       "utf8"
     );
     expect(src).toContain("setInitialQuery(handedQuery(query))");
-    expect(src).toContain("bar({ isOpen, onClose: close, initialQuery })");
+    expect(src).toContain(
+      "bar({ isOpen, onClose: close, initialQuery, onWords })"
+    );
   });
 });
 

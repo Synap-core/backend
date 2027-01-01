@@ -20,9 +20,15 @@ import { useCommandBarHost } from "./command-bar-host";
 import {
   COMMAND_BAR_BARE_BOX_CLASS,
   COMMAND_BAR_BARE_OVERLAY_CLASS,
-  COMMAND_BAR_BOX_CLASS,
-  COMMAND_BAR_OVERLAY_CLASS,
 } from "./command-bar-frame";
+import {
+  COMMAND_BAR_BOX_CLASS,
+  COMMAND_BAR_FIELD_BOX_STYLE,
+  COMMAND_BAR_FIELD_CLASS,
+  COMMAND_BAR_FIELD_NOTE_STYLE,
+  COMMAND_BAR_FIELD_STYLE,
+  COMMAND_BAR_OVERLAY_CLASS,
+} from "./command-bar-place";
 
 export function CommandBarStarting({
   words,
@@ -71,15 +77,7 @@ export function CommandBarStarting({
         aria-label={t("commandBar.label")}
         aria-busy
         className={bare ? COMMAND_BAR_BARE_BOX_CLASS : COMMAND_BAR_BOX_CLASS}
-        style={{
-          background: "var(--synap-background-surface)",
-          color: "var(--synap-color)",
-          fontFamily: "var(--synap-font-body)",
-          borderRadius: "var(--synap-radius-container)",
-          boxShadow: "var(--synap-theme-shadow-base)",
-          border: "1px solid var(--synap-border-color)",
-          padding: "var(--synap-space-300)",
-        }}
+        style={COMMAND_BAR_FIELD_BOX_STYLE}
       >
         <input
           ref={inputRef}
@@ -94,17 +92,10 @@ export function CommandBarStarting({
           aria-label={t("commandBar.placeholder")}
           autoComplete="off"
           spellCheck={false}
-          className="w-full bg-transparent outline-none"
-          style={{ fontSize: "var(--synap-text-md)", color: "inherit" }}
+          className={COMMAND_BAR_FIELD_CLASS}
+          style={COMMAND_BAR_FIELD_STYLE}
         />
-        <p
-          role="status"
-          style={{
-            marginTop: "var(--synap-space-200)",
-            fontSize: "var(--synap-text-sm)",
-            color: "var(--synap-muted)",
-          }}
-        >
+        <p role="status" style={COMMAND_BAR_FIELD_NOTE_STYLE}>
           {t("commandBar.starting")}
         </p>
       </div>

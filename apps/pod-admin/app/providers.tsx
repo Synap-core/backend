@@ -46,7 +46,10 @@ import {
 } from "./_lib/object/content/frame-read-cache";
 import { followRendererSet } from "../lib/renderer-set-follow";
 import { PresenceProvider } from "./_lib/presence/presence-provider";
-import { CommandBarProvider } from "./_lib/command-bar/command-bar";
+import {
+  CommandBarKeep,
+  CommandBarProvider,
+} from "./_lib/command-bar/command-bar";
 import { RecordOpens } from "./_lib/record-open/record-opens";
 import { MarketplaceModalProvider } from "./(admin)/marketplace/_lib/marketplace-modal";
 import { LocalPackProvider } from "./_lib/object/content/local-pack/local-pack-provider";
@@ -290,38 +293,41 @@ function ProvidersReady({
               <DeviceTimeZoneSync />
               {/* What this person opens, remembered (`_lib/record-open`). */}
               {identityId !== null && <RecordOpens />}
-              {/* The person's language, once (rule i18n §4). */}
-              <ConsoleLocaleProvider>
-                {/* A local pack drawing in this tab (pod admins only): its
+              {/* The person's language, once (rule i18n §4). It remounts what
+                  is below when it arrives; an open ⌘K outlives that. */}
+              <CommandBarKeep>
+                <ConsoleLocaleProvider>
+                  {/* A local pack drawing in this tab (pod admins only): its
                     one line on every page, the console and `/open`. It wraps
                     the command bar, which draws ⌘K as a sibling of the page:
                     inside the bar's provider, the bar never saw the pack. */}
-                <LocalPackProvider
-                  signedIn={identityId !== null}
-                  isAdmin={consoleRole === "admin"}
-                >
-                  {/* The ONE command bar (⌘K) for every signed-in page, the
-                      console and `/open` alike (`_lib/command-bar`). */}
-                  <CommandBarProvider
+                  <LocalPackProvider
                     signedIn={identityId !== null}
-                    role={consoleRole}
+                    isAdmin={consoleRole === "admin"}
                   >
-                    {/* The ONE Marketplace modal (`useMarketplaceModal`):
-                        wherever the product proposes adding a tool. */}
-                    <MarketplaceModalProvider
+                    {/* The ONE command bar (⌘K) for every signed-in page, the
+                      console and `/open` alike (`_lib/command-bar`). */}
+                    <CommandBarProvider
                       signedIn={identityId !== null}
                       role={consoleRole}
                     >
-                      <LocalPackBanner />
-                      <PreviewBar preview={preview} />
-                      {identityId !== null ? <ArrivingComment /> : null}
-                      <ViewerIdProvider value={identityId}>
-                        {children}
-                      </ViewerIdProvider>
-                    </MarketplaceModalProvider>
-                  </CommandBarProvider>
-                </LocalPackProvider>
-              </ConsoleLocaleProvider>
+                      {/* The ONE Marketplace modal (`useMarketplaceModal`):
+                        wherever the product proposes adding a tool. */}
+                      <MarketplaceModalProvider
+                        signedIn={identityId !== null}
+                        role={consoleRole}
+                      >
+                        <LocalPackBanner />
+                        <PreviewBar preview={preview} />
+                        {identityId !== null ? <ArrivingComment /> : null}
+                        <ViewerIdProvider value={identityId}>
+                          {children}
+                        </ViewerIdProvider>
+                      </MarketplaceModalProvider>
+                    </CommandBarProvider>
+                  </LocalPackProvider>
+                </ConsoleLocaleProvider>
+              </CommandBarKeep>
             </PresenceProvider>
           </QueryClientProvider>
         </trpc.Provider>
