@@ -66,6 +66,7 @@ import {
   categorize,
   holderName,
   keySpaceOptions,
+  isLiveKey,
   keyStatus,
   keyTypeCounts,
   queryKeys,
@@ -365,7 +366,7 @@ export function ApiKeysSection() {
                   onOpen={() => setOpened(k)}
                   onRevoke={k.isActive ? () => setRevokeTarget(k) : undefined}
                   onRotate={
-                    k.isActive && categorize(k) !== "system"
+                    isLiveKey(k) && categorize(k) !== "system"
                       ? () => rotate.mutate({ keyId: k.id })
                       : undefined
                   }

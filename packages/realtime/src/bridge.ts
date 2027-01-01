@@ -54,6 +54,9 @@ type YjsServerAccessor = () => {
 } | null;
 let getYjsServer: YjsServerAccessor = () => null;
 
+/** Re-checks the open sockets access was taken from (`access-recheck.ts`), wired in server.ts. */
+let accessLost: (who: AccessLost) => void = () => {};
+
 /** Track last successful MinIO/DB write for /health/yjs */
 let lastPersistAt: Date | null = null;
 /** Track last upload failure for /health/yjs — a non-null value means the durable layer is degraded */
@@ -139,8 +142,10 @@ export function hasDesktopScreen(
 export function setupBridge(
   io: SocketIOServer,
   httpServer: any,
-  yjsServerGetter?: YjsServerAccessor
+  yjsServerGetter?: YjsServerAccessor,
+  onAccessLost?: (who: AccessLost) => void
 ) {
+  accessLost = onAccessLost ?? (() => {});
   if (yjsServerGetter) {
     getYjsServer = yjsServerGetter;
   }
@@ -332,6 +337,30 @@ export function bridgeSecretOk(
 /** Same string as `@synap/database` `DOCUMENT_CONTENT_REPLACED_EVENT` (pinned by a test). */
 export const DOCUMENT_CONTENT_REPLACED_EVENT = "document:content-replaced";
 
+/** Whose access was taken: one person's, or everyone's to one space. */
+export type AccessLost = { personId: string } | { workspaceId: string };
+
+/**
+ * What an event says about access already taken, or null. Two events say it
+ * (`@synap/api` `domain-event-bridge.ts` sends both):
+ *   - `workspace:member_removed`: its SUBJECT was removed. Its `userId` is who
+ *     removed them (the bridge writes the actor over the event's own field);
+ *   - `access:lost`: `{ personId }` or `{ workspaceId }`.
+ */
+export function accessLostOf(event: string, data: unknown): AccessLost | null {
+  const d = (data ?? {}) as Record<string, unknown>;
+  const id = (v: unknown) => (typeof v === "string" && v ? v : null);
+  if (event === "workspace:member_removed") {
+    const personId = id(d.subjectId);
+    return personId ? { personId } : null;
+  }
+  if (event !== "access:lost") return null;
+  const personId = id(d.personId);
+  if (personId) return { personId };
+  const workspaceId = id(d.workspaceId);
+  return workspaceId ? { workspaceId } : null;
+}
+
 /** Hand a `document:content-replaced` payload to the open room, if any. */
 export function noteReplacedDocument(data: unknown): string | null {
   const d = data as { documentId?: unknown; revision?: unknown } | null;
@@ -450,6 +479,9 @@ async function handleEmit(
     if (event === DOCUMENT_CONTENT_REPLACED_EVENT) {
       noteReplacedDocument(data);
     }
+
+    const lost = accessLostOf(event, data);
+    if (lost) accessLost(lost);
 
     console.log(`[Bridge] Emitted '${event}' to ${emitCount} room(s)`, {
       workspaceId,

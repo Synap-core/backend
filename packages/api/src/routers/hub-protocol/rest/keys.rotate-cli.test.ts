@@ -50,24 +50,16 @@ vi.mock("./_shared.js", () => ({
 /** The api_keys row the calling bearer resolves to. Reassigned per test. */
 let callingKeyRow: Record<string, unknown> | undefined;
 
-/** The grant door the rotation must call to keep the key's grant. */
+/** The door that gives the new key the old one's place, its grant included. */
 const { carryOver } = vi.hoisted(() => ({
   carryOver: vi.fn(async (_args: unknown) => undefined),
 }));
 
 vi.mock("@synap/database", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@synap/database")>()),
-  db: {
-    query: {
-      apiKeys: {
-        findFirst: vi.fn(async () => callingKeyRow),
-      },
-    },
-  },
-  eq: vi.fn((a, b) => ({ type: "eq", a, b })),
-  GrantRepository: vi.fn(function GrantRepository() {
-    return { carryOver };
-  }),
+  db: {},
+  // An ended key is refused on real rows: services/key-rotation.pglite.test.ts.
+  readLiveKey: vi.fn(async () => callingKeyRow),
 }));
 
 vi.mock("@synap/database/schema", async (importOriginal) => ({
@@ -82,6 +74,7 @@ vi.mock("../../../services/api-keys.js", () => ({
       keyId: "new-key-id",
     })),
     revokeApiKey: vi.fn(async () => undefined),
+    carryOver,
   },
 }));
 
@@ -207,10 +200,8 @@ describe("POST /keys/rotate-cli — identity preservation", () => {
       keyId: "new-key-id",
       scopes: INTEGRATION_HUB_SCOPES.cli,
     });
-    expect(vi.mocked(apiKeyService.revokeApiKey)).toHaveBeenCalledWith(
-      OLD_KEY_ID,
-      "user-1",
-      expect.any(String)
+    expect(carryOver).toHaveBeenCalledWith(
+      expect.objectContaining({ fromKeyId: OLD_KEY_ID, by: "user-1" })
     );
   });
 
@@ -289,18 +280,16 @@ describe("POST /keys/rotate-cli — keeps the key's grant", () => {
       headers: { "x-test-key-id": OLD_KEY_ID },
     });
 
-  it("carries the old key's grant onto the new key before revoking the old one", async () => {
+  it("gives the new key the old one's place, in the one door", async () => {
     const res = await rotate();
     expect(res.status).toBe(200);
     expect(carryOver).toHaveBeenCalledWith({
       fromKeyId: OLD_KEY_ID,
       toKeyId: "new-key-id",
       by: "user-1",
+      reason: expect.any(String),
     });
-    const revoke = vi.mocked(apiKeyService.revokeApiKey);
-    expect(carryOver.mock.invocationCallOrder[0]).toBeLessThan(
-      revoke.mock.invocationCallOrder[0]!
-    );
+    expect(vi.mocked(apiKeyService.revokeApiKey)).not.toHaveBeenCalled();
   });
 
   it("revokes the new key and keeps the old one when the grant cannot be carried", async () => {

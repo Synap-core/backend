@@ -10,12 +10,54 @@ import { createHash } from "crypto";
 import { apiKeys } from "../schema/index.js";
 import type {
   APP_PERSON_KEY_TYPE,
+  ApiKeyRecord,
   ApiKeyToolProfile,
 } from "../schema/api-keys.js";
 import { BaseRepository } from "./base-repository.js";
-import { revokeApiKeys } from "../utils/api-key-revocation.js";
+import { dropKeyCaches, revokeApiKeys } from "../utils/api-key-revocation.js";
+import { liveKeyWhere } from "../utils/live-key.js";
 import { GrantRepository } from "./grant-repository.js";
 import type { EventRepository } from "./event-repository.js";
+
+/** What a person reads when they replace a key that no longer works. */
+export const KEY_ENDED = "This key has ended. Make a new one.";
+
+/** The key is not live: revoked, switched off or expired. */
+export class KeyEndedError extends Error {
+  constructor() {
+    super(KEY_ENDED);
+    this.name = "KeyEndedError";
+  }
+}
+
+/**
+ * The key's row, while it is live (`liveKeyWhere`); only a live key is rotated.
+ * `lock` holds the row until the transaction ends, so two rotations of one key
+ * meet here and the second finds it ended. Undefined when there is no such key.
+ */
+export async function readLiveKey(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- any drizzle handle (db / tx)
+  conn: any,
+  id: string,
+  opts: { lock?: boolean } = {}
+): Promise<ApiKeyRecord | undefined> {
+  const read = conn
+    .select()
+    .from(apiKeys)
+    .where(and(eq(apiKeys.id, id), liveKeyWhere()))
+    .limit(1);
+  const [live] = (await (opts.lock
+    ? read.for("update")
+    : read)) as ApiKeyRecord[];
+  if (live) return live;
+  const [ended] = await conn
+    .select({ id: apiKeys.id })
+    .from(apiKeys)
+    .where(eq(apiKeys.id, id))
+    .limit(1);
+  if (ended) throw new KeyEndedError();
+  return undefined;
+}
 
 export interface CreateApiKeyInput {
   keyName: string;
@@ -201,7 +243,8 @@ export class ApiKeyRepository extends BaseRepository<
   }
 
   /**
-   * Rotate an API key (create new, revoke old)
+   * Rotate a LIVE API key (create new, revoke old); an ended one is refused
+   * ({@link KeyEndedError}).
    * Emits: api_keys.rotate.completed
    *
    * `keyHash`: `hashKey(newKey)`, computed by a caller that runs this in its
@@ -213,15 +256,6 @@ export class ApiKeyRepository extends BaseRepository<
     userId: string,
     keyHash?: string
   ): Promise<any> {
-    // Get old key
-    const oldKey = await this.db.query.apiKeys.findFirst({
-      where: eq(apiKeys.id, id),
-    });
-
-    if (!oldKey) {
-      throw new Error("API key not found");
-    }
-
     // Hash new key (unless the caller already did, outside its transaction)
     const newKeyHash = keyHash ?? (await ApiKeyRepository.hashKey(newKey));
 
@@ -248,6 +282,8 @@ export class ApiKeyRepository extends BaseRepository<
     // table, so they are carried in the same transaction as the insert (an
     // ungranted key may do everything its scopes allow).
     const newApiKey = await this.db.transaction(async (tx: any) => {
+      const oldKey = await readLiveKey(tx, id, { lock: true });
+      if (!oldKey) throw new Error("API key not found");
       const [inserted] = await tx
         .insert(apiKeys)
         .values({
@@ -286,16 +322,17 @@ export class ApiKeyRepository extends BaseRepository<
         toKeyId: inserted.id,
         by: userId,
       });
+      // While its row is locked: a second rotation then finds it ended.
+      await revokeApiKeys(tx, {
+        where: eq(apiKeys.id, id),
+        revokedBy: userId,
+        reason: "Rotated",
+      });
       return inserted;
     });
-
-    // After commit: the revoke door drops the verification cache, and a drop
-    // inside the transaction lets the old key re-cache as valid until commit.
-    await revokeApiKeys(this.db, {
-      where: eq(apiKeys.id, id),
-      revokedBy: userId,
-      reason: "Rotated",
-    });
+    // The drop made inside the transaction lets the old key re-cache as valid
+    // until the commit.
+    dropKeyCaches();
 
     // Note: Rotation creates a new key and revokes the old one
     // The create event is emitted for the new key

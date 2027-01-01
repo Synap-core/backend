@@ -105,6 +105,7 @@ import {
   type StatusGroup,
 } from "./status-groups.js";
 import { asksYouSessionIds } from "../signals/needs-you-owed.js";
+import { mapLimit } from "../../utils/map-limit.js";
 import { spacePlaybooksWhere } from "../space-contract/space-contract-sources.js";
 import {
   readWaitingOnFor,
@@ -1029,26 +1030,6 @@ async function readHomeLastSeen(ctx: HomesCtx): Promise<string | null> {
     typeof userPreferences.$inferSelect
   >(userPreferences, {});
   return row?.homeLastSeenAt ? row.homeLastSeenAt.toISOString() : null;
-}
-
-/** `fn` over `items`, at most `limit` at once, results in input order. */
-async function mapLimit<T, R>(
-  items: readonly T[],
-  limit: number,
-  fn: (item: T) => Promise<R>
-): Promise<R[]> {
-  const out = new Array<R>(items.length);
-  let next = 0;
-  const worker = async () => {
-    while (next < items.length) {
-      const n = next++;
-      out[n] = await fn(items[n]!);
-    }
-  };
-  await Promise.all(
-    Array.from({ length: Math.min(limit, items.length) }, worker)
-  );
-  return out;
 }
 
 export async function readHome(

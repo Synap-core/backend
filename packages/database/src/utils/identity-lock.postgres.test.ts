@@ -153,6 +153,7 @@ describe("two transactions create one contact", () => {
             eventRepo: new EventRepository(sql),
             provenance: { createdByKind: "system" },
             dedup: "identity-signal",
+            matchGuard: async () => "own",
           }
         );
         await beforeCommit();

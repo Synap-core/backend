@@ -29,6 +29,7 @@ import {
   eq,
   and,
   materializeEntity,
+  writerMatchGuard,
   resolveImportEntityPlacement,
   EventRepository,
   ChannelRepository,
@@ -585,6 +586,8 @@ async function createEntityFromItem(
       // to one, instead of silently creating a duplicate. Same-URL repeats
       // within a feed never reach here (claimItem).
       dedup: "identity-signal",
+      // Their own record, or one they may write in a space: else a new one.
+      matchGuard: writerMatchGuard(database, userId),
       // A busy contact fails the item, which the next poll takes again.
       whenIdentityBusy: "fail",
     }
