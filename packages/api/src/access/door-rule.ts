@@ -37,6 +37,8 @@ export type DoorAct =
 export type DoorTarget =
   /** One stored row of `table`; `list` when `field` holds many ids. */
   | { on: "row"; table: string; field: string; list?: true }
+  /** One stored row of the kind the input `kindField` names. */
+  | { on: "row"; kindField: string; field: string }
   | { on: "space"; field: string }
   /** The caller's own: their key, their settings. */
   | { on: "own" }

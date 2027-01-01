@@ -7,7 +7,7 @@
     "key": "How a limited key is bounded at this door today (access/grant-door-fence.ts); none: no key reaches it."
   },
   "counts": {
-    "app action": { "doors": 1357, "withRule": 47, "withoutRule": 1310 },
+    "app action": { "doors": 1360, "withRule": 50, "withoutRule": 1310 },
     "hub action": { "doors": 103, "withRule": 0, "withoutRule": 103 },
     "hub route": { "doors": 593, "withRule": 7, "withoutRule": 586 },
     "ai tool": { "doors": 146, "withRule": 0, "withoutRule": 146 },
@@ -3168,6 +3168,19 @@
       "class": "read",
       "rule": null,
       "from": null
+    },
+    {
+      "kind": "app action",
+      "name": "documents.image",
+      "key": "none",
+      "base": "protectedProcedure",
+      "class": "read",
+      "rule": {
+        "class": "read",
+        "target": { "on": "row", "table": "documents", "field": "documentId" },
+        "asksFirst": "go ahead"
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -9318,6 +9331,23 @@
     },
     {
       "kind": "app action",
+      "name": "shares.publicLink",
+      "key": "none",
+      "base": "credentialProcedure",
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "target": {
+          "on": "row",
+          "kindField": "resourceType",
+          "field": "resourceId"
+        },
+        "asksFirst": "refuse"
+      },
+      "from": "written"
+    },
+    {
+      "kind": "app action",
       "name": "shares.publish",
       "key": "none",
       "base": "credentialProcedure",
@@ -9443,6 +9473,19 @@
       "base": "credentialProcedure",
       "rule": null,
       "from": null
+    },
+    {
+      "kind": "app action",
+      "name": "shares.sharedNow",
+      "key": "none",
+      "base": "protectedProcedure",
+      "class": "read",
+      "rule": {
+        "class": "read",
+        "target": { "on": "row", "table": "documents", "field": "documentId" },
+        "asksFirst": "go ahead"
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
