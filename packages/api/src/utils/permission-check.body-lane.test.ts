@@ -65,7 +65,7 @@ vi.mock("@synap/database", async (importOriginal) => {
     return b;
   });
   mockDbTransaction.mockImplementation(async (cb: (tx: unknown) => unknown) =>
-    cb({ insert: mockDbInsert })
+    cb({ insert: mockDbInsert, select: mockDbSelect })
   );
   mockInsertPendingProposal.mockResolvedValue({
     proposal: { id: "proposal-1" },

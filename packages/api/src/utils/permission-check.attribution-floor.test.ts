@@ -63,7 +63,9 @@ vi.mock("@synap/database", async (importOriginal) => {
     db: {
       insert: mockDbInsert,
       select: mockDbSelect,
-      transaction: vi.fn(async (cb) => cb({ insert: mockDbInsert })),
+      transaction: vi.fn(async (cb) =>
+        cb({ insert: mockDbInsert, select: mockDbSelect })
+      ),
       query: {
         focusSessions: { findFirst: vi.fn().mockResolvedValue(undefined) },
       },

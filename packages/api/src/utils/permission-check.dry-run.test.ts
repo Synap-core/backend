@@ -73,7 +73,7 @@ vi.mock("@synap/database", async (importOriginal) => {
     return b;
   });
   mockDbTransaction.mockImplementation(async (cb: (tx: unknown) => unknown) =>
-    cb({ insert: mockDbInsert })
+    cb({ insert: mockDbInsert, select: mockDbSelect })
   );
   mockInsertPendingProposal.mockResolvedValue({
     proposal: { id: "proposal-1" },
@@ -204,7 +204,7 @@ describe("previewPermissionDecision — decision-only governance door", () => {
     mockValues.mockReturnValue({ returning: mockReturning });
     mockDbInsert.mockImplementation(() => ({ values: mockValues }));
     mockDbTransaction.mockImplementation(async (cb: (tx: unknown) => unknown) =>
-      cb({ insert: mockDbInsert })
+      cb({ insert: mockDbInsert, select: mockDbSelect })
     );
     mockInsertPendingProposal.mockResolvedValue({
       proposal: { id: "proposal-1" },

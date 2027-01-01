@@ -84,7 +84,9 @@ vi.mock("@synap/database", async (importOriginal) => {
       select: mockDbSelect,
       // Run the callback with a tx that proxies insert (mirrors TX-1's atomic
       // proposal+.requested path); return whatever the callback returns.
-      transaction: vi.fn(async (cb) => cb({ insert: mockDbInsert })),
+      transaction: vi.fn(async (cb) =>
+        cb({ insert: mockDbInsert, select: mockDbSelect })
+      ),
       // Drizzle query API — only focusSessions.findFirst is used by the gate
       // (deriveSessionForceProposeGovernance re-reads the run session's stamp).
       query: {
