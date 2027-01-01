@@ -28,6 +28,7 @@ import {
   isNull,
   drizzleSql,
   getRequestGrant,
+  membershipHolderIds,
   ownsSpaceWhere,
 } from "@synap/database";
 import { workspaceMembers, workspaces } from "@synap/database/schema";
@@ -87,7 +88,7 @@ async function egressReach(
             .from(workspaceMembers)
             .where(
               and(
-                eq(workspaceMembers.userId, personId),
+                inArray(workspaceMembers.userId, membershipHolderIds(personId)),
                 inArray(workspaceMembers.role, [...SPACE_MANAGE_ROLES])
               )
             )
