@@ -467,8 +467,12 @@ export function personalRequestReadableWhere(userId: string): SQL {
  * row instead of loading its whole payload: pass it as the row's `data`.
  */
 export function personalRequestDataSql(): SQL<unknown> {
-  // Only the keys present: an absent stamp and a stamp of `null` differ.
-  return sql<unknown>`(SELECT coalesce(jsonb_object_agg(e.key, e.value), '{}'::jsonb) FROM jsonb_each(coalesce(${proposals.data}, '{}'::jsonb)) e WHERE e.key IN ('connectionSync', ${KEY}))`.mapWith(
+  // Only the keys present: an absent stamp and a stamp of `null` differ
+  // (`-> key` is SQL NULL only when the key is absent). Each key is picked
+  // alone, so the payload itself never leaves the row.
+  const pick = (key: string) =>
+    sql`CASE WHEN (${proposals.data} -> ${sql.raw(`'${key}'`)}) IS NOT NULL THEN jsonb_build_object(${sql.raw(`'${key}'`)}, ${proposals.data} -> ${sql.raw(`'${key}'`)}) ELSE '{}'::jsonb END`;
+  return sql<unknown>`(${pick("connectionSync")} || ${pick(ACTS_WITH_ACCOUNT_OF_KEY)})`.mapWith(
     proposals.data
   );
 }
