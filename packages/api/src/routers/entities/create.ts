@@ -1347,6 +1347,8 @@ export const createProcs = {
         userId: ctx.userId,
         explicitProjectId: input.projectId,
         sessionId: ctx.sessionId,
+        // A session the pod guessed places nothing (set by the approval).
+        sessionSource: ctx.sessionSource,
         focusProjectId: declaredFocusProjectId,
         // An import graph's records file only into the projects their ops name
         // (server-only ctx flag, set by the import doors).
