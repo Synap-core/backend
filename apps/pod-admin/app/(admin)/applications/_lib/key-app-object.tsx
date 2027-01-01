@@ -42,6 +42,7 @@ import { SectionCard } from "../../components/section-card";
 import { AccessPanel } from "../../../_lib/access/access-panel";
 import { appActivityLine } from "./app-activity";
 import { ViaChip } from "./via-chip";
+import { AppDecidesSection } from "./app-decides-section";
 
 export function KeyAppObject({
   publicId,
@@ -71,6 +72,15 @@ export function KeyAppObject({
     },
   });
   useReauthOnUnauthorized(query.error, revoke.error, remove.error);
+  // An app connected through its web address (a pod app): its client id is
+  // the group it is listed under, found by this connection's id.
+  const podApps = trpc.apps.adminPodApps.useQuery(undefined, {
+    staleTime: 30_000,
+    enabled: query.data?.mode === "oauth",
+  });
+  const podClientId =
+    podApps.data?.find((g) => g.members.some((m) => m.public_id === publicId))
+      ?.client_id ?? null;
 
   if (query.isLoading) return frame.loading("Loading app…");
   const app = query.data;
@@ -223,6 +233,10 @@ export function KeyAppObject({
                 </div>
               )}
             </AccessPanel>
+
+            {podClientId && !app.revoked_at ? (
+              <AppDecidesSection clientId={podClientId} appName={app.name} />
+            ) : null}
 
             <SectionCard
               variant="flat"

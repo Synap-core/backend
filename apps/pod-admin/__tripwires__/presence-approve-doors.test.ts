@@ -91,6 +91,9 @@ const DOORS: Record<string, RegExp> = {
   // An app marked trusted (founder, 20 Dec 2026): `pod_app_trust`.
   "tRPC apps.adminTrustApp":
     /\bapps\s*\.\s*adminTrustApp\s*\.\s*(?:useMutation|mutate|mutateAsync)\b/,
+  // What a trusted app may settle inside itself (`pod_app_decides`).
+  "tRPC apps.adminSetAppDecides":
+    /\bapps\s*\.\s*adminSetAppDecides\s*\.\s*(?:useMutation|mutate|mutateAsync)\b/,
   "REST /skills/:id/approve": /\/api\/hub\/skills\/[^`"'\s]*\/approve\b/,
   "REST /tools/:id/approve": /\/api\/hub\/tools\/[^`"'\s]*\/approve\b/,
   // W3 slice 3: a skill born ON, the mode switched off, a passkey change, and
@@ -308,6 +311,7 @@ describe("TRIPWIRE: pod admin approves only through the proof-of-presence helper
         // An app approved for the whole pod (decision 15a58e96).
         "tRPC apps.adminApprovePodApp",
         "tRPC apps.adminTrustApp",
+        "tRPC apps.adminSetAppDecides",
         // W3 slice 3: the mode switched off, a passkey change.
         "tRPC presence.setMode",
         "tRPC presence.authorizePasskeyChange",
