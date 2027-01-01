@@ -66,7 +66,7 @@ export function changedNames(
   for (const paras of Object.values(places))
     for (const p of paras) {
       const now = current.get(p.n);
-      if (p.s === "f" && now && now.h !== p.h) out.add(p.n);
+      if (now && now.h !== p.h) out.add(p.n);
     }
   return out;
 }
@@ -98,10 +98,7 @@ export function bringWords(input: {
     const text = byAt.get(at);
     const units = unitsOf(paras);
     const touched = units.some(
-      (u) =>
-        u[0]!.s === "f" &&
-        u.every((p) => current.has(p.n)) &&
-        u.some((p) => changed.has(p.n))
+      (u) => u.every((p) => current.has(p.n)) && u.some((p) => changed.has(p.n))
     );
     if (!touched) {
       next[at] = paras.map((p) => ({ ...p }));
@@ -116,7 +113,6 @@ export function bringWords(input: {
       const lead = unit[0]!;
       const len = lead.l;
       const bring =
-        lead.s === "f" &&
         unit.every((p) => current.has(p.n)) &&
         unit.some((p) => changed.has(p.n));
       if (!bring) {

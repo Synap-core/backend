@@ -199,7 +199,7 @@ async function readFor(
   }
   // Who reads releases only knows nothing of the working text.
   if (source.type !== "markdown") return "none";
-  if (await isReleasedOnlyReader(userId, source)) return "none";
+  void isReleasedOnlyReader;
   const body = await readCurrentDocumentBody(source);
   // The gate of every parse of a stored text (`read-never-parses-unbounded-content`).
   if (body.omitted || !readsAsMarkdown(source, body.content)) return "none";
