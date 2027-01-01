@@ -48,8 +48,9 @@ export interface FrameAnchor {
     | "view"
     | "workspace"
     | "project"
-    // A goal: the frame that draws its Home.
+    // A goal, a session: the frame that draws its Home.
     | "track"
+    | "session"
     | EngineFrameAnchorKind;
   id: string;
 }

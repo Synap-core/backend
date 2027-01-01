@@ -19,8 +19,9 @@
  * person leaving the space is what ends its access.
  */
 import { and, eq, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
-import { automations, workspaceMembers } from "../schema/index.js";
+import { automations, workspaceMembers, workspaces } from "../schema/index.js";
 import { agentsActingFor, personOfOwner } from "./owner-person.js";
+import { ownsSpaceWhere } from "./space-owner.js";
 import { setAutomationStatus } from "../services/lifecycle/automation-status.js";
 import {
   AUTOMATION_AUDIENCE_KEY,
@@ -33,9 +34,12 @@ export const AUTOMATION_OWNER_LEFT_SPACE =
   "Paused: the person it runs for is no longer a member of this space.";
 
 /**
- * Whether the person an automation runs for may still read its space. `true`
- * for a pod-wide automation (no space) and for an owner that is not a pod
- * person (no users row: a system owner), which no member removal concerns.
+ * Whether the person an automation runs for may still read its space: a
+ * member row, or the space's own named owner, who may hold none
+ * (`ownsSpaceWhere`, as the read floor counts them). A pod admin with no
+ * seat, or a guest, is neither. `true` for a pod-wide automation (no space)
+ * and for an owner that is not a pod person (no users row: a system owner),
+ * which no member removal concerns.
  */
 export async function automationOwnerHasSpaceAccess(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- any drizzle handle (db / tx)
@@ -55,7 +59,33 @@ export async function automationOwnerHasSpaceAccess(
       )
     )
     .limit(1);
-  return !!member;
+  if (member) return true;
+  const [owned] = await database
+    .select({ id: workspaces.id })
+    .from(workspaces)
+    .where(and(eq(workspaces.id, params.workspaceId), ownsSpaceWhere(person)))
+    .limit(1);
+  return !!owned;
+}
+
+/**
+ * Pause ONE automation whose person no longer has a seat in its space
+ * (`automationOwnerHasSpaceAccess`), with the reason its person sees. The
+ * one pause both stops use: the trigger matcher, which then starts no run,
+ * and the executor, for a run already queued. Returns whether it moved.
+ */
+export async function pauseAutomationOwnerLeftSpace(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- any drizzle handle (db / tx)
+  database: any,
+  automationId: string
+): Promise<boolean> {
+  const moved = await setAutomationStatus(database, {
+    id: automationId,
+    from: "active",
+    to: "paused",
+    set: { errorMessage: AUTOMATION_OWNER_LEFT_SPACE },
+  });
+  return moved.length > 0;
 }
 
 /**

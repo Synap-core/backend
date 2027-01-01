@@ -43,7 +43,7 @@ A ViewFrame cell is **one self-contained ES module** (inline in `rendererSource`
 1. **Check what exists**: `synap_list_cells` (REST `GET /api/hub/widget-definitions`). Define only what is genuinely new; a cell definition is permanent.
 2. **Write the source** as an **ES module** that default-exports a React component (drawn in the frame, with the host's React and `@synap/kit`), or as an **HTML page** (a source that opens with `<`: drawn as a page, inline script only, no `import`). You do not pick the mechanism: the pod reads it from the source.
 3. **Define it with `synap_create_cell`** `{ name, rendererSource, reads?, description?, workspaceId?, contentKind?, viewTypes?, placeOn? }`: the agent door. `reads` declares the ops the frame may query (`[{op, params?}]`); any other read is refused. A client without MCP calls the same door over REST, `POST /api/hub/cells/define` (below); both run one write path.
-4. **Show it**: `placeOn: { viewId }` adds it to a bento in the same call, `synap_attach_surface` puts it on ONE object, or `synap_promote_cell_to_renderer` binds it as a kind's renderer. Until it is placed, attached or bound it shows nowhere. In pod admin, a cell or page put in an object's `detail` slot, or bound as its kind's `detail`, IS that object's page: it gets the whole view, with no header, facts or padding around it, and nothing to declare for that. So write it as a full page (its own title, its own margins, one that scrolls), never as a section between the fields; keep its bottom-right corner free for the host's button to the normal version. For one object, attach it; the per-object renderer targets below are still accepted:
+4. **Show it**: `placeOn: { viewId }` adds it to a bento in the same call, `synap_attach_surface` puts it on ONE object, or `synap_promote_cell_to_renderer` binds it as a kind's renderer. Until it is placed, attached or bound it shows nowhere. In pod admin, a cell or page put in an object's `detail` slot, or bound as its kind's `detail`, IS that object's page: it gets the whole view, with no header, facts or padding around it, and nothing to declare for that. So write it as a full page (its own title, its own margins, one that scrolls), never as a section between the fields; keep its bottom-right corner free for the host's button to the normal version. A page opened for another object (`/open/<kind>/<id>?subject=<kind>:<id>`) finds that object in `context.filters.subject` (`{ kind, id, title? }`). For one object, attach it; the per-object renderer targets below are still accepted:
 
    | Target                        | Call                                                                              | Slots                                 |
    | ----------------------------- | --------------------------------------------------------------------------------- | ------------------------------------- |
@@ -174,7 +174,7 @@ All `query()` calls return a Promise. Entity shape: `{ id, title, profileSlug, p
 
 <!-- generated:frame-read-ops:start (scripts/docs/gen-reference.ts, from CELL_BRIDGE_READ_OPS and CELL_BRIDGE_CONTRACT_VERSION; do not edit, run `pnpm docs:reference`) -->
 
-Frame contract 74. Every op a frame may declare in `reads` and ask with `window.synap.query(op, params)`, with the params it may carry. The host drops any other param and stamps the space and project itself.
+Frame contract 75. Every op a frame may declare in `reads` and ask with `window.synap.query(op, params)`, with the params it may carry. The host drops any other param and stamps the space and project itself.
 
 - `entities.list`: `profileSlug`, `facetSlug`, `includeDescendants`, `limit`, `offset`
 - `entities.count`: `profileSlug`, `facetSlug`, `includeDescendants`, `createdAfter`, `statuses`, `statusCategories`
@@ -266,6 +266,7 @@ Frame contract 74. Every op a frame may declare in `reads` and ask with `window.
 - `slides.get`: `documentId`
 - `documents.picture`: `documentId`, `theme`
 - `pageLayout.get`: `documentId`
+- `documents.image`: `src`, `documentId`, `load`
 
 <!-- generated:frame-read-ops:end -->
 

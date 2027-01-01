@@ -254,7 +254,13 @@ export type {
   InsertChannelMessageParams,
   InsertChannelMessageResult,
 } from "./utils/insert-channel-message.js";
-export { ensureExternalChannel } from "./utils/ensure-external-channel.js";
+export {
+  ensureExternalChannel,
+  ExternalChannelHeldError,
+  EXTERNAL_CHANNEL_HELD_MESSAGE,
+  outsideChannelRef,
+  ownExternalChannel,
+} from "./utils/ensure-external-channel.js";
 export type { EnsureExternalChannelArgs } from "./utils/ensure-external-channel.js";
 export {
   setChannelBranchPurpose,
