@@ -8,7 +8,7 @@
  * Best-effort: never throws to membership callers; agents are skipped.
  */
 
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { createLogger } from "@synap-core/core";
 import {
@@ -21,14 +21,17 @@ import {
 import type * as schema from "../schema/index.js";
 import { EntityRepository } from "../repositories/entity-repository.js";
 import { FacetRepository } from "../repositories/facet-repository.js";
-import type { EventRepository } from "../repositories/event-repository.js";
+import {
+  eventRepository,
+  type EventRepository,
+} from "../repositories/event-repository.js";
 import { ProfileNotFoundError } from "../errors/index.js";
-import { ownerPrivateVisibleWhere } from "../utils/user-visible-where.js";
 import {
   resolveIdentity,
   registerIdentitySignals,
   type IdentitySignal,
 } from "./identity-resolution-service.js";
+import { matchVerdicts } from "../utils/match-verdicts.js";
 
 const logger = createLogger({ module: "team-person-bridge" });
 
@@ -42,6 +45,8 @@ export interface EnsureTeamPersonInput {
   workspaceId: string;
   /** Owns person entities in this pod (data plane). Fallback when no WS owner. */
   ownerUserId: string;
+  /** Where the pod's own stamp of a held record is told (default: the pod's). */
+  eventRepo?: Pick<EventRepository, "append">;
 }
 
 export interface EnsureTeamPersonResult {
@@ -97,6 +102,70 @@ export async function ensureTeamPersonForMember(
     return { entityId: null, action: "skipped", reason: "error" };
   }
 }
+
+/**
+ * A person record that holds the address only in its properties (its signal is
+ * written at its next save): the same email is the same person. Judged by the
+ * one rule, so a record the owner may not read is not there for them. The
+ * owner's own first, then one they may change, then the oldest.
+ */
+async function matchByAddress(
+  tx: Db,
+  ownerUserId: string,
+  email: string,
+  memberUserId: string
+): Promise<
+  | {
+      record: { id: string; properties: unknown };
+      verdict: "own" | "held";
+    }
+  | undefined
+> {
+  const rows = await tx
+    .select({
+      id: entities.id,
+      userId: entities.userId,
+      properties: entities.properties,
+    })
+    .from(entities)
+    .leftJoin(profiles, eq(entities.profileId, profiles.id))
+    .where(
+      and(
+        isNull(entities.deletedAt),
+        sql`coalesce(${profiles.slug}, ${entities.type}) = 'person'`,
+        sql`lower(trim(${entities.properties}->>'email')) = ${email.trim().toLowerCase()}`
+      )
+    )
+    .orderBy(asc(entities.createdAt), asc(entities.id))
+    .limit(ADDRESS_HOLDERS);
+  const free = rows.filter((row) => {
+    const linked = (row.properties as Record<string, unknown> | null)
+      ?.linkedUserId;
+    return !linked || linked === memberUserId;
+  });
+  if (free.length === 0) return undefined;
+  const verdicts = await matchVerdicts(
+    tx,
+    ownerUserId,
+    free.map((row) => row.id)
+  );
+  const rank = (row: (typeof free)[number]) => {
+    if (verdicts.get(row.id) !== "own") return 2;
+    return row.userId === ownerUserId ? 0 : 1;
+  };
+  // A stable sort: the oldest of the best rank.
+  const [best] = free
+    .filter((row) => verdicts.get(row.id) !== "none")
+    .sort((a, b) => rank(a) - rank(b));
+  if (!best) return undefined;
+  return {
+    record: { id: best.id, properties: best.properties },
+    verdict: verdicts.get(best.id) as "own" | "held",
+  };
+}
+
+/** How many records holding one address are judged. */
+const ADDRESS_HOLDERS = 50;
 
 async function ensureTeamPersonForMemberInner(
   db: Db,
@@ -155,137 +224,154 @@ async function ensureTeamPersonForMemberInner(
   // constraint already exists; only the check→create window needed closing, and
   // an FK from the signal to the entity forbids claim-before-insert — hence the
   // lock rather than a signal-first upsert.) Released on commit/rollback.
-  return await db.transaction(async (rawTx) => {
-    const tx = rawTx as unknown as Db;
-    await tx.execute(
-      sql`SELECT pg_advisory_xact_lock(hashtext(${`synap:team-person-bridge:${userExternalIdSignal(member.id)}`}))`
-    );
-
-    // Weak same-name fallback scope: the OWNER's visible rows. Persons are
-    // pod-wide (workspace_id NULL) owned by the workspace owner, so the null
-    // branch is gated by owner — a same-name person in ANOTHER owner's graph is
-    // never a weak-link candidate. Built here (not injected from the api caller)
-    // because the scope must key on the RESOLVED ownerUserId that only this
-    // function knows; the owner-gated floor lives in @synap/database
-    // (`ownerPrivateVisibleWhere`) so no upward import is required and this is
-    // the SAME predicate the api's ownerPrivate reads apply — it used to be
-    // hand-inlined here, which is exactly how two copies drift.
-    const weakScope = ownerPrivateVisibleWhere(
-      entities.workspaceId,
-      entities.userId,
-      ownerUserId
-    );
-
-    const resolution = await resolveIdentity(tx, {
-      userId: ownerUserId,
-      kindSlug: "person",
-      name: displayName,
-      signals,
-      userScope: weakScope,
-    });
-
-    let entityId: string;
-    let action: EnsureTeamPersonAction;
-
-    if (resolution.match === "strong" && resolution.entity) {
-      // Strong signal (external_id / email) → same human. Link, never create.
-      entityId = resolution.entity.id;
-      action = "linked";
-    } else if (
-      resolution.match === "weak" &&
-      resolution.entity &&
-      !!member.email?.trim() &&
-      (await weakMatchEmailCorroborates(
-        tx,
-        resolution.entity.id,
-        member.email.trim()
-      ))
-    ) {
-      // Same-name person whose stored email ALSO matches → same human. Link
-      // (attach the facet + register external_id below) rather than mint a
-      // duplicate. Gating on name+email avoids false-linking a same-name
-      // stranger — name alone never links here.
-      entityId = resolution.entity.id;
-      action = "linked";
-    } else {
-      const silentEventRepo = createSilentEventRepo();
-      const entityRepo = new EntityRepository(tx, silentEventRepo);
-      const created = await entityRepo.create(
-        {
-          profileSlug: "person",
-          title: displayName,
-          workspaceId: null,
-          userId: ownerUserId,
-          properties: {
-            ...(member.email?.trim() ? { email: member.email.trim() } : {}),
-            linkedUserId: member.id,
-          },
-          skipValidation: true,
-        },
-        ownerUserId
+  const out = await db.transaction(
+    async (rawTx): Promise<EnsureTeamPersonResult & { stamped?: boolean }> => {
+      const tx = rawTx as unknown as Db;
+      await tx.execute(
+        sql`SELECT pg_advisory_xact_lock(hashtext(${`synap:team-person-bridge:${userExternalIdSignal(member.id)}`}))`
       );
-      entityId = created.id;
-      action = "created";
-    }
 
-    await registerIdentitySignals(tx, entityId, signals, "team-person-bridge");
-
-    // Merge linkedUserId into properties when missing (link paths).
-    if (action !== "created") {
-      const existing = await tx.query.entities.findFirst({
-        where: eq(entities.id, entityId),
-        columns: { id: true, properties: true },
+      const resolution = await resolveIdentity(tx, {
+        userId: ownerUserId,
+        kindSlug: "person",
+        signals,
       });
-      const props =
-        (existing?.properties as Record<string, unknown> | null | undefined) ??
-        {};
-      if (props.linkedUserId !== member.id) {
-        if (props.linkedUserId == null || props.linkedUserId === "") {
+
+      let entityId: string;
+      let action: EnsureTeamPersonAction;
+
+      // Matched only by what the member signs in with (their login id and
+      // email), never by a name. A record already linked to somebody else is no
+      // match. One the owner reads but may not change (`held`) gets the pod's
+      // own fact about its member, linkedUserId, and nothing else; one they may
+      // not read is never matched (the owner gets their own).
+      const bySignal =
+        resolution.match === "strong" && resolution.entity
+          ? await tx.query.entities.findFirst({
+              where: eq(entities.id, resolution.entity.id),
+              columns: { id: true, properties: true },
+            })
+          : undefined;
+      const byAddress =
+        bySignal || !member.email?.trim()
+          ? undefined
+          : await matchByAddress(tx, ownerUserId, member.email, member.id);
+      const matched = bySignal ?? byAddress?.record;
+      const verdict = byAddress?.verdict ?? resolution.verdict;
+      const linkedTo = (
+        matched?.properties as Record<string, unknown> | null | undefined
+      )?.linkedUserId;
+      const linkedElsewhere =
+        typeof linkedTo === "string" &&
+        linkedTo !== "" &&
+        linkedTo !== member.id;
+      if (matched && !linkedElsewhere && verdict === "held") {
+        if (linkedTo !== member.id) {
           await tx
             .update(entities)
             .set({
-              properties: { ...props, linkedUserId: member.id },
+              properties: {
+                ...((matched.properties as Record<string, unknown>) ?? {}),
+                linkedUserId: member.id,
+              },
               updatedAt: new Date(),
             })
-            .where(eq(entities.id, entityId));
+            .where(eq(entities.id, matched.id));
+          return {
+            entityId: matched.id,
+            action: "linked" as const,
+            stamped: true,
+          };
         }
-      } else {
-        // Idempotent re-run on an already-linked person.
-        action = "updated";
+        return { entityId: matched.id, action: "updated" as const };
       }
+      if (matched && !linkedElsewhere) {
+        // Strong signal (external_id / email) → same human. Link, never create.
+        entityId = byAddress?.record.id ?? resolution.entity!.id;
+        action = "linked";
+      } else {
+        const silentEventRepo = createSilentEventRepo();
+        const entityRepo = new EntityRepository(tx, silentEventRepo);
+        const created = await entityRepo.create(
+          {
+            profileSlug: "person",
+            title: displayName,
+            workspaceId: null,
+            userId: ownerUserId,
+            properties: {
+              ...(member.email?.trim() ? { email: member.email.trim() } : {}),
+              linkedUserId: member.id,
+            },
+            skipValidation: true,
+          },
+          ownerUserId
+        );
+        entityId = created.id;
+        action = "created";
+      }
+
+      await registerIdentitySignals(
+        tx,
+        entityId,
+        signals,
+        "team-person-bridge"
+      );
+
+      // Merge linkedUserId into properties when missing (link paths).
+      if (action !== "created") {
+        const existing = await tx.query.entities.findFirst({
+          where: eq(entities.id, entityId),
+          columns: { id: true, properties: true },
+        });
+        const props =
+          (existing?.properties as
+            Record<string, unknown> | null | undefined) ?? {};
+        if (props.linkedUserId !== member.id) {
+          if (props.linkedUserId == null || props.linkedUserId === "") {
+            await tx
+              .update(entities)
+              .set({
+                properties: { ...props, linkedUserId: member.id },
+                updatedAt: new Date(),
+              })
+              .where(eq(entities.id, entityId));
+          }
+        } else {
+          // Idempotent re-run on an already-linked person.
+          action = "updated";
+        }
+      }
+
+      await tryAttachTeamMemberFacet(tx, {
+        entityId,
+        workspaceId: input.workspaceId,
+        ownerUserId,
+      });
+
+      return { entityId, action };
     }
-
-    await tryAttachTeamMemberFacet(tx, {
-      entityId,
-      workspaceId: input.workspaceId,
-      ownerUserId,
-    });
-
-    return { entityId, action };
-  });
-}
-
-/**
- * A weak (same-name) resolve is only trusted to LINK when the candidate's stored
- * email matches the member's — name alone must never merge two humans. Returns
- * false when the candidate has no email or a different one (→ create instead).
- */
-async function weakMatchEmailCorroborates(
-  db: Db,
-  candidateEntityId: string,
-  memberEmail: string
-): Promise<boolean> {
-  const candidate = await db.query.entities.findFirst({
-    where: eq(entities.id, candidateEntityId),
-    columns: { properties: true },
-  });
-  const candEmail = (
-    candidate?.properties as Record<string, unknown> | null | undefined
-  )?.email;
-  return (
-    typeof candEmail === "string" &&
-    candEmail.trim().toLowerCase() === memberEmail.toLowerCase()
   );
+  // The pod's stamp on a record its owner reads but may not change: a system
+  // write, told on the record's event line so a person sees who set it.
+  if (out.stamped && out.entityId) {
+    await (input.eventRepo ?? eventRepository).append({
+      id: crypto.randomUUID(),
+      version: "v1",
+      type: "entities.update.completed",
+      subjectId: out.entityId,
+      subjectType: "entity",
+      userId: ownerUserId,
+      source: "system",
+      timestamp: new Date(),
+      data: {
+        changed: ["linkedUserId"],
+        linkedUserId: member.id,
+        setBy: "team-person-bridge",
+      },
+      metadata: {},
+    });
+  }
+  return { entityId: out.entityId, action: out.action };
 }
 
 async function tryAttachTeamMemberFacet(

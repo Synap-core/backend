@@ -70,6 +70,8 @@ import {
   landChannelRecord,
 } from "./land-channel-records.js";
 import type { SyncChannelRecord } from "./sync-graph.js";
+// The API's entity floors, as a running pod registers them.
+import "../../utils/object-room-floors.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const MIGRATIONS = join(HERE, "../../../../database/migrations");

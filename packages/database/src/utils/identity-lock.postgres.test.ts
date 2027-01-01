@@ -6,10 +6,19 @@
  */
 import { randomUUID } from "node:crypto";
 import { sql as query } from "drizzle-orm";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { generateTestUserId } from "../__tests__/test-utils.js";
 import { db, sql } from "../client-pg.js";
 import { EventRepository } from "../repositories/event-repository.js";
+import { registerObjectRoomFloor } from "./channel-visibility.js";
 import {
   IdentityLockBusyError,
   registerIdentityLock,
@@ -19,6 +28,10 @@ import {
   postgresIdentityLock,
   postgresIdentityLockWaiting,
 } from "./postgres-identity-lock.js";
+
+// A match is judged against the entity read floor. This package has none of
+// its own: every record is readable here, the write rule stays the real one.
+registerObjectRoomFloor("entity", () => query`true`);
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -113,6 +126,45 @@ describe("postgresIdentityLock", () => {
     expect(await short(["lock-test nine"], made, { whenBusy: "fail" })).toBe(
       "made"
     );
+  });
+});
+
+describe("the lock's transaction does not end cleanly", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  /** The transaction fails `after` ms in, or once it has run when unset. */
+  function dropping(after?: number) {
+    const real = db.transaction.bind(db);
+    vi.spyOn(db, "transaction").mockImplementationOnce(async (run) => {
+      const ended = real(run);
+      await (after === undefined ? ended : pause(after));
+      throw new Error("connection dropped");
+    });
+  }
+
+  it.each([
+    ["after the section", undefined],
+    ["while the section runs", 50],
+  ])("%s: the section's result stands", async (_when, after) => {
+    dropping(after);
+    const slow = async () => {
+      await pause(150);
+      return "made";
+    };
+    expect(await postgresIdentityLock(["lock-test drop"], slow, {})).toBe(
+      "made"
+    );
+  });
+
+  it("the section's own failure passes on", async () => {
+    const failure = new Error("refused");
+    await expect(
+      postgresIdentityLock(
+        ["lock-test drop two"],
+        () => Promise.reject(failure),
+        {}
+      )
+    ).rejects.toBe(failure);
   });
 });
 

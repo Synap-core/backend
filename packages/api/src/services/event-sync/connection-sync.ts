@@ -55,6 +55,7 @@ import {
   type PrivateMatching,
   readerOfOwner,
 } from "./private-landing.js";
+import { roleVerdict } from "./role-verdict.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { createLogger } from "@synap-core/core";
@@ -1063,12 +1064,15 @@ async function primeMatches(
 
 /**
  * The first match of an item, in the order a run has always tried them: its
- * link, the kind's own match, a strong identity signal. For a personal
- * connection each candidate is asked the ONE question (`PrivateMatching`):
+ * link, the kind's own match, a strong identity signal. Each candidate is
+ * asked what the connection's person may do with it (`roleVerdict`), so that
+ * a record they may not change is neither planned nor refreshed. For a
+ * personal connection each candidate is asked the ONE question
+ * (`PrivateMatching`) instead:
  * `none` goes on to the next way of matching (a record the owner may not read
  * is no match), `held` stops, `own` is the match.
  */
-async function findMatch(
+export async function findMatch(
   e: SyncGraphEntity,
   handlers: SyncKindHandler[],
   ctx: SyncKindContext,
@@ -1111,6 +1115,11 @@ async function findMatch(
     const id = await find();
     if (!id) continue;
     if (!personal) {
+      const role = await roleVerdict(db, ctx.owner, id, way === "knownId");
+      if (role === "none") continue;
+      if (role === "held") {
+        return { knownId: null, adopted: null, strongId: null, held: id };
+      }
       out[way] = id;
       return out;
     }

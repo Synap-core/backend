@@ -36,6 +36,7 @@
  */
 
 import { withIdentityLock } from "../utils/identity-lock.js";
+import { matchVerdicts } from "../utils/match-verdicts.js";
 import { eq, and, inArray } from "drizzle-orm";
 import { entityExternalLinks, entities } from "../schema/index.js";
 import type { getDb } from "../client-pg.js";
@@ -141,7 +142,12 @@ export interface EntityUpsertInput {
 
 export interface EntityUpsertResult {
   entity: Entity;
-  /** 'created' = new entity. 'updated' = same externalId seen before. 'matched' = cross-source signal match. */
+  /**
+   * 'created' = new entity. 'updated' = same externalId seen before.
+   * 'matched' = cross-source signal match. 'held' = the match is a record the
+   * person reads but may not change (`matchVerdicts`): nothing was written on
+   * it and nothing was made.
+   */
   action: "created" | "updated" | "matched" | "held";
   /**
    * Whether this call WROTE anything: always true for `created` and
@@ -343,6 +349,19 @@ export class EntityUpsertService {
       break;
     }
 
+    // The exact link's record, judged for the person: one they read but may
+    // not change is held (nothing written), and so is one they may not
+    // read that carries this link of theirs (never a new copy at each run).
+    const linkVerdict = match?.entity
+      ? (
+          await matchVerdicts(this.db, input.userId, [match.entity.id], {
+            ownLinked: new Set([match.entity.id]),
+          })
+        ).get(match.entity.id)
+      : undefined;
+    if (match?.entity && linkVerdict === "held") {
+      return { entity: match.entity as Entity, action: "held", changed: false };
+    }
     if (match) {
       const existingLink = match.link;
       const entity = match.entity;
@@ -389,10 +408,16 @@ export class EntityUpsertService {
       const entity = await this.db.query.entities.findFirst({
         where: eq(entities.id, resolution.entity.id),
       });
-      return entity ?? null;
+      return entity ? { entity, verdict: resolution.verdict } : null;
     };
+    /** A record the person reads but may not change: the match, untouched. */
+    const held = (entity: Entity): EntityUpsertResult => ({
+      entity,
+      action: "held",
+      changed: false,
+    });
     const adoptMatch = async (
-      entity: NonNullable<Awaited<ReturnType<typeof strongMatch>>>
+      entity: NonNullable<Awaited<ReturnType<typeof strongMatch>>>["entity"]
     ): Promise<EntityUpsertResult> => {
       // Register this external link so future re-imports are exact-matched (Step 1)
       await this.registerExternalLink(
@@ -409,6 +434,22 @@ export class EntityUpsertService {
       return { entity: entity as Entity, action: "matched", changed: true };
     };
 
+    /**
+     * The person's verdict on the match and the caller's own rule
+     * (`matchGuard`): the narrower of the two holds. The rule is asked either
+     * way, so that it can remember what it holds.
+     */
+    const judged = async (found: {
+      entity: { id: string };
+      verdict?: string;
+    }): Promise<"own" | "held" | "none"> => {
+      const rule = input.matchGuard
+        ? await input.matchGuard(found.entity.id)
+        : "own";
+      if (rule === "none") return "none";
+      return found.verdict === "held" || rule === "held" ? "held" : "own";
+    };
+
     // The (source, externalId) pair as a strong `external_id` signal — the key
     // the external-link idempotency door registers writes under. It names the
     // same external record as Step 1, so it follows Step 1's owner rule.
@@ -416,25 +457,19 @@ export class EntityUpsertService {
       const byExternalId = await strongMatch([
         { type: "external_id", value: `${input.source}:${input.externalId}` },
       ]);
-      if (byExternalId && byExternalId.userId === input.userId) {
-        const verdict = input.matchGuard
-          ? await input.matchGuard(byExternalId.id)
-          : "own";
-        if (verdict === "held")
-          return { entity: byExternalId, action: "held", changed: false };
-        if (verdict === "own") return adoptMatch(byExternalId);
+      if (byExternalId && byExternalId.entity.userId === input.userId) {
+        const verdict = await judged(byExternalId);
+        if (verdict === "held") return held(byExternalId.entity as Entity);
+        if (verdict === "own") return adoptMatch(byExternalId.entity);
       }
     }
     // Person identity (email, phone, url, handle) is one subject pod-wide.
     if (normalizedSignals.length > 0) {
       const bySignal = await strongMatch(normalizedSignals);
       if (bySignal) {
-        const verdict = input.matchGuard
-          ? await input.matchGuard(bySignal.id)
-          : "own";
-        if (verdict === "held")
-          return { entity: bySignal, action: "held", changed: false };
-        if (verdict === "own") return adoptMatch(bySignal);
+        const verdict = await judged(bySignal);
+        if (verdict === "held") return held(bySignal.entity as Entity);
+        if (verdict === "own") return adoptMatch(bySignal.entity);
       }
     }
 

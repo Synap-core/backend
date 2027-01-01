@@ -117,17 +117,27 @@ export function postgresIdentityLockWaiting(
       return taken ? fn() : busy(options, keys, fn);
     }
     if (!(await takePlace(deadline))) return busy(options, keys, fn);
-    let done: { value: T } | undefined;
+    let section: Promise<T> | undefined;
     try {
       await db.transaction(async (tx) => {
         if (await takeKeys(tx as unknown as Executor, keys, deadline)) {
-          done = { value: await fn() };
+          section = fn();
+          await section;
         }
       });
+    } catch (err) {
+      if (!section) throw err;
+      // The section's own failure passes on. Once it succeeds its write is
+      // saved, whatever became of the lock's transaction.
+      await section;
+      logger.warn(
+        { err },
+        "The contact lock's transaction did not end cleanly"
+      );
     } finally {
       freePlace();
     }
-    return done ? done.value : busy(options, keys, fn);
+    return section ?? busy(options, keys, fn);
   };
 }
 

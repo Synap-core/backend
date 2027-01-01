@@ -17,6 +17,10 @@
  * `utils/channel-visibility.ts` (every api channel read) and by
  * `document-edit-access.ts`, so the `@synap/api/document-access` entry the
  * realtime server bundles registers them in that process too.
+ *
+ * The same import registers what a key's grant allows on a matched record
+ * (`matchVerdicts`), so no process judges a match with the floors and without
+ * the grant.
  */
 
 import { QueryBuilder, type AnyPgColumn } from "drizzle-orm/pg-core";
@@ -37,6 +41,9 @@ import {
   views,
 } from "@synap/database/schema";
 import { registerObjectRoomFloor } from "@synap/database/channel-visibility";
+import { registerGrantChangeCheck } from "@synap/database/grant-change-check";
+import { grantRequestKey, grantRequestKeys } from "@synap/governance-policy";
+import { permits } from "@synap/governance-policy/grants";
 // The access index (not its leaf modules): importing it runs the registry, so
 // the `documents` / `views` / `entities` rules exist whenever a floor runs.
 import {
@@ -143,3 +150,21 @@ registerObjectRoomFloor("focus_session", (userId, objectId) =>
       )
   )
 );
+
+// A change to the record where it stands: any one scope permits the whole
+// request, under the action or the door's own name, as the write gate asks.
+registerGrantChangeCheck((grant, row) => {
+  const { subject, action } = grantRequestKey("entity", "update");
+  const actions = grantRequestKeys("entity", "update").map((k) => k.action);
+  const request = {
+    subject,
+    qualifier: row.kind,
+    action,
+    workspaceId: row.workspaceId,
+    entityId: row.id,
+    projectIds: row.projectIds ? [...row.projectIds] : null,
+  };
+  return grant.scopes.some((scope) =>
+    actions.some((each) => permits(scope, { ...request, action: each }))
+  );
+});

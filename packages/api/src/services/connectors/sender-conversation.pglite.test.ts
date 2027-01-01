@@ -169,4 +169,20 @@ describe("an email sender's conversation goes on by its own thread", () => {
     );
     expect(row!.context_object_id).toBe(OMAR);
   });
+
+  it("a sender someone else keeps to themselves: the account's own conversation, bound to no record", async () => {
+    const ZOE = randomUUID();
+    await person(ZOE, COLLEAGUE, "zoe@example.test");
+    const first = await land(OWNER, "zoe@example.test", "z-1");
+    const [row] = await q<{
+      external_id: string;
+      context_object_id: string | null;
+    }>(`select external_id, context_object_id from channels where id = $1`, [
+      first.channelId,
+    ]);
+    expect(row).toEqual({
+      external_id: "zoe@example.test",
+      context_object_id: null,
+    });
+  });
 });

@@ -32,6 +32,7 @@ import {
   messagingAccounts,
   ChannelType,
   resolveIdentity,
+  mayWriteRow,
   registerIdentitySignals,
   providerExternalId,
   PROVIDER_ID_PROPERTY_KEYS,
@@ -133,9 +134,14 @@ export async function recordProviderId(args: {
       eq(entities.userId, args.userId),
       isNull(entities.deletedAt)
     ),
-    columns: { id: true },
+    columns: { id: true, workspaceId: true },
   });
   if (!owned) return;
+  // Only on a record the PERSON may change. A fact the pod learned itself, so
+  // the asking key's grant is not asked: a read of someone's reach keeps them
+  // known.
+  const row = { workspaceId: owned.workspaceId, ownerId: args.userId };
+  if (!(await mayWriteRow(db, args.userId, row))) return;
   await registerIdentitySignals(
     db,
     args.entityId,

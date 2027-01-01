@@ -515,6 +515,10 @@ describe("a declared record's later source change lands, on the real writers", (
       });
       // Allowed again, the same change lands.
       recordKindLookup.canWrite = async () => true;
+      await q(
+        `update workspace_members set role = 'editor' where workspace_id = $1 and user_id = $2`,
+        [ELSEWHERE, OWNER]
+      );
       await steadyRun();
       expect(await record()).toMatchObject({ title: "Renamed upstream" });
     } finally {

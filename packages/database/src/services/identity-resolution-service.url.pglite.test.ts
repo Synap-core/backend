@@ -28,6 +28,12 @@ import {
   registerIdentitySignals,
   resolveIdentity,
 } from "./identity-resolution-service.js";
+import { sql as floorSql } from "drizzle-orm";
+import { registerObjectRoomFloor } from "../utils/channel-visibility.js";
+
+// These cases are about kinds and addresses, not who may read: the read
+// floor (registered by the api) admits every record here.
+registerObjectRoomFloor("entity", () => floorSql`true`);
 
 /** CREATE TABLE from the drizzle definition — columns, types and literal defaults. */
 function ddlFor(table: PgTable): string {
@@ -60,8 +66,14 @@ let db: any;
 
 beforeAll(async () => {
   pg = new PGlite();
-  // `users`: the strong match reads who the asker stands for (own first).
-  for (const t of [schema.users, entities, entityIdentitySignals]) {
+  // `users`: who the asker stands for (own first). `profiles`: the kind of each
+  // holder, read with the verdict.
+  for (const t of [
+    schema.users,
+    schema.profiles,
+    entities,
+    entityIdentitySignals,
+  ]) {
     await pg.exec(ddlFor(t as unknown as PgTable));
   }
   await pg.exec(

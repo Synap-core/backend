@@ -187,6 +187,8 @@ import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { ImportOrchestrator } from "../import-orchestrator.js";
 import { runConnectionSync } from "./connection-sync.js";
 import { recordKindLookup } from "./declared-record-kinds.js";
+// The API's entity floors, as a running pod registers them.
+import "../../utils/object-room-floors.js";
 
 const PROVIDER_A = "acme-music";
 const PROVIDER_B = "other-music";

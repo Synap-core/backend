@@ -122,6 +122,8 @@ import { runMessagingHistoryImport } from "./messaging-history-import.js";
 import { openPersonChannel } from "./inbound-recorder.js";
 import { BUILTIN_VERBS } from "../capabilities/builtin-verbs.js";
 import { PROFILE_LOOKUP_DAILY_CAP } from "./participant-lookup.js";
+// The API's entity floors, as a running pod registers them.
+import "../../utils/object-room-floors.js";
 
 const dialect = new PgDialect();
 const BASIC =

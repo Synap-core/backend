@@ -82,6 +82,8 @@ import { drizzle } from "drizzle-orm/pglite";
 import { SQL } from "drizzle-orm";
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
+// The API's entity floors, as a running pod registers them.
+import "../../../utils/object-room-floors.js";
 
 const USER = randomUUID();
 const AGENT = randomUUID();
