@@ -584,7 +584,8 @@ export function applyFilingVerdicts(
   const heldRefs = new Set<string>();
   /** Items left alone: one per item, so a change on the record of an item already left out adds none. */
   let held = 0;
-  const heldItemRecords = new Set<string>();
+  /** Records whose item is counted or, its pin gone, created as a new one. */
+  const answeredByItem = new Set<string>();
   const next: CompositeProposalOperation[] = [];
   for (const op of operations) {
     const id = existingRecordOf(op);
@@ -592,12 +593,13 @@ export function applyFilingVerdicts(
       const verdict = verdicts.get(id) ?? "none";
       if (verdict !== "own") {
         if (op.op === "create_entity" && verdict === "none") {
+          answeredByItem.add(id);
           next.push({ ...op, existingEntityId: undefined });
           continue;
         }
         if (op.op === "create_entity") {
           held += 1;
-          heldItemRecords.add(id);
+          answeredByItem.add(id);
         }
         if ("ref" in op && op.ref) heldRefs.add(op.ref);
         continue;
@@ -613,7 +615,7 @@ export function applyFilingVerdicts(
       id &&
       op.op !== "create_entity" &&
       (verdicts.get(id) ?? "none") !== "own" &&
-      !heldItemRecords.has(id)
+      !answeredByItem.has(id)
     )
       lone.add(id);
   }
