@@ -37,7 +37,10 @@ import {
   sql,
   holdEchoes,
 } from "@synap/database";
-import { revokeApiKeys } from "@synap/database/api-key-revocation";
+import {
+  dropKeyCaches,
+  revokeApiKeys,
+} from "@synap/database/api-key-revocation";
 import { resolveKeyExpiry } from "@synap/governance-policy/grants";
 import {
   createKeyOwingFact,
@@ -891,10 +894,10 @@ export const apiKeysRouter = router({
           return { newApiKey: rotated, owed: owedFact };
         })
         .catch(keyEndedAsRefusal);
+      // The old key's revoke dropped the caches BEFORE this commit (a request
+      // in between can re-cache it as valid): first thing, drop them again.
+      dropKeyCaches();
       await echoes.flush();
-      // The old key's revoke dropped the verification cache BEFORE the commit
-      // (a request in between can re-cache it as valid): drop it again.
-      apiKeyService.invalidateVerificationCache();
 
       // 3. Audit log: the fact's one events row (same type, the owed id).
       await auditLog({
