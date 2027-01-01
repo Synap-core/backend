@@ -144,9 +144,11 @@ import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { checkPermissionOrPropose } from "../../../utils/permission-check.js";
 import { proposalsRouter } from "../../proposals.js";
 import { renderProposalForPrompt } from "../render-for-prompt.js";
+import { and, entities, eq } from "@synap/database";
 import {
   leaveUnreadableRequestsUnnamed,
   recordGate,
+  recordReadableWhere,
 } from "../../../services/proposals/record-gate.js";
 import { UPDATE_PACK_SCHEMA } from "@synap-core/types/proposals/item-pack";
 import { partsNotShown } from "../../../services/proposals/record-references.js";
@@ -793,10 +795,40 @@ describe("somebody who may not read the record", () => {
   });
 
   it("a pack is read by who reads its records, gone ones included, as a request about one record is", async () => {
-    // Read by both people the pack is read by below: kept in W (the editor's
-    // space), its owner the one it is made for. A record one of them cannot
-    // read, still there, keeps the pack from them, its own people included.
-    const readable = await record(KEEPER, { space: W });
+    // The person a pack is made for below: a reader of W, so that a record
+    // kept in W is one both they and the editor read. A record one of them
+    // cannot read, still there, keeps the pack from them, its own people
+    // included.
+    const READER = randomUUID();
+    await q(
+      `insert into users (id, email, user_type) values ($1, $2, 'human')`,
+      [READER, `${READER}@example.test`]
+    );
+    await q(
+      `insert into pod_members (user_id, pod_role) values ($1, 'member')`,
+      [READER]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'viewer')`,
+      [randomUUID(), W, READER]
+    );
+    const readable = await record(EDITOR, { space: W });
+    // Both read it, first: the cases below stand on it.
+    for (const reader of [EDITOR, READER]) {
+      const [found] = await (
+        h.db as {
+          select: (fields: unknown) => {
+            from: (table: unknown) => {
+              where: (w: unknown) => Promise<unknown[]>;
+            };
+          };
+        }
+      )
+        .select({ id: entities.id })
+        .from(entities)
+        .where(and(eq(entities.id, readable), recordReadableWhere(reader)));
+      expect(found, `${reader} reads the readable record`).toBeDefined();
+    }
     // As for one record: one no longer there at all, and one that was
     // removed, whose owner left.
     for (const [state, recordId] of [
@@ -826,9 +858,9 @@ describe("somebody who may not read the record", () => {
         // Made for them: their own history.
         await q(`update proposals set subject_user_id = $2 where id = $1`, [
           id,
-          KEEPER,
+          READER,
         ]);
-        expect(await seenBy(KEEPER), name).toBe("false");
+        expect(await seenBy(READER), name).toBe("false");
         // Decided by them; an agent that did is not a person.
         for (const [who, hidden] of [
           [EDITOR, "false"],
