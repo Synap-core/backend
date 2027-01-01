@@ -222,13 +222,6 @@ export interface UpdateRuleGovernedInput {
    */
   grantNamedPermission?: NamedGrantPermission;
   /**
-   * Set ONLY by the playbook activator when it switches OFF (`draft: true`) a
-   * start that playbook made: the gate then judges the agent's own
-   * capability list as `playbook.update` of that playbook, after re-reading
-   * the rule's stored seed. Ignored unless this edit is a draft.
-   */
-  retiresOwnPlaybookStart?: { playbookId: string };
-  /**
    * How hard the rule is meant: `guidance` or `must` (`@synap-core/types/
    * skill-rule`). ABSENT leaves the stored strength alone, like `expiresAt`.
    * The only field a PROSE rule takes through this door: see
@@ -542,9 +535,6 @@ export async function updateRuleGoverned(
     )),
     ...(input.grantNamedPermission
       ? { grantNamedPermission: input.grantNamedPermission }
-      : {}),
-    ...(input.retiresOwnPlaybookStart && draft
-      ? { retiresOwnPlaybookStart: input.retiresOwnPlaybookStart }
       : {}),
     ...(input.reasoning ? { reasoning: input.reasoning } : {}),
     // FULL payload — an approved edit must reproduce THIS edit, not a labelled

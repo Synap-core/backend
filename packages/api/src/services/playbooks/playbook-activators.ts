@@ -158,41 +158,6 @@ export function workerSeedTemplate(playbookId: string): string {
 }
 
 /**
- * Is `ruleId` a start THIS playbook made, in a space the playbook names? The
- * one check behind `retiresOwnPlaybookStart` at the permission gate: the
- * rule's STORED seed must be this playbook's activator or worker namespace
- * (read here, never taken from the caller), and the playbook must sit in
- * `workspaceId`. A pod-wide playbook (no space) is never covered.
- */
-export async function isStartOfPlaybook(input: {
-  ruleId: string;
-  playbookId: string;
-  workspaceId: string;
-}): Promise<boolean> {
-  const [row] = await db
-    .select({
-      template: drizzleSql<
-        string | null
-      >`${skills.metadata}->'rule'->'seed'->>'template'`,
-    })
-    .from(skills)
-    .innerJoin(
-      playbooks,
-      and(
-        eq(playbooks.id, input.playbookId),
-        eq(playbooks.workspaceId, input.workspaceId)
-      )
-    )
-    .where(and(eq(skills.id, input.ruleId), eq(skills.category, RULE_CATEGORY)))
-    .limit(1);
-  return (
-    !!row?.template &&
-    (row.template === activatorSeedTemplate(input.playbookId) ||
-      row.template === workerSeedTemplate(input.playbookId))
-  );
-}
-
-/**
  * An enablement's seed key:
  *   project — `<activatorKey>@project:<id>[@track:<id>]`
  *   session — `<activatorKey>[@project:<id>[@track:<id>]]@session:<id>`: the
@@ -1182,8 +1147,6 @@ async function applyOnce(input: {
   // playbook: the right to change it is enough (`setWorkerPaused` does the
   // same). Without it an agent's archive left the rule firing. Only ever with
   // `draft: true`. A pod-wide playbook names no space, so no named permission.
-  // The gate also judges the agent's own capability list as `playbook.update`
-  // for it (`retiresOwnPlaybookStart`), after re-reading the rule's seed.
   const asPlaybookChange = pb.workspaceId
     ? {
         grantNamedPermission: {
@@ -1191,7 +1154,6 @@ async function applyOnce(input: {
           action: "update",
           workspaceId: pb.workspaceId,
         },
-        retiresOwnPlaybookStart: { playbookId: pb.id },
       }
     : {};
 
@@ -1738,10 +1700,7 @@ function updateOutcome(
     key,
     status: "denied",
     ruleId,
-    // First sentence only: a capability denial goes on to list every right
-    // the agent holds, which a person reading the warning does not need.
-    reason:
-      "reason" in r ? (r.reason.split(/(?<=\.)\s/)[0] ?? r.reason) : r.status,
+    reason: "reason" in r ? r.reason : r.status,
   };
 }
 

@@ -1121,13 +1121,9 @@ function judgedWriteOf(opts: {
   action: string;
   releasesSessionBlocker?: SessionBlockerRelease;
   changesOwnPendingPieces?: boolean;
-  /** Already VERIFIED by `verifiedStartRetire`, never the caller's claim. */
-  verifiedStartRetire?: { playbookId: string };
 }): {
   subjectType: string;
   action: string;
-  /** Rung 0 keeps the door's own pair (`grantNamedPermission` covers it). */
-  grantAsDoor?: true;
   /** Rung 0's write for a release: the session update door's, exactly. */
   grantWrite?: GrantWriteInput;
   subjectEntityId?: string;
@@ -1138,15 +1134,6 @@ function judgedWriteOf(opts: {
     return {
       subjectType: "whiteboard",
       action: "place",
-      alsoRuledAs: { subjectType: opts.subjectType, action: opts.action },
-    };
-  }
-  if (opts.verifiedStartRetire) {
-    return {
-      subjectType: "playbook",
-      action: "update",
-      grantAsDoor: true,
-      subjectEntityId: opts.verifiedStartRetire.playbookId,
       alsoRuledAs: { subjectType: opts.subjectType, action: opts.action },
     };
   }
@@ -1234,19 +1221,6 @@ export interface PermissionCheckBaseOpts {
    * Any other link type has no cover and is judged as the delete it is.
    */
   releasesSessionBlocker?: SessionBlockerRelease;
-  /**
-   * This `rule/update` switches OFF (`data.draft: true`) a start the named
-   * playbook made, as part of changing that playbook (the activator's retire
-   * on an archive). Set ONLY by `playbook-activators`. The gate does not take
-   * the claim on trust: it re-reads the rule's stored seed (this playbook's
-   * activator or worker namespace) and that the playbook sits in
-   * `workspaceId`, and only then judges the agent's capability list, floors
-   * and rules as `playbook.update` of that playbook (`verifiedStartRetire`).
-   * The door's own `rule.update` rule still wins when stricter
-   * (`alsoRuledAs`); rung 0 (the key's grant), the role and what is filed
-   * keep `rule/update`. Anything unproven is judged as the `rule/update` it is.
-   */
-  retiresOwnPlaybookStart?: { playbookId: string };
   /**
    * This `whiteboard/update_shapes` or `delete_shapes` touches ONLY pieces the
    * acting agent placed for this person and the person has not kept (founder,
@@ -1830,37 +1804,6 @@ function anonymousPolicyInput(facts: AnonymousPolicyFacts): AgentPolicyInput {
   return input;
 }
 
-/**
- * `retiresOwnPlaybookStart`, proven: a `rule/update` of `draft: true` whose
- * rule carries THIS playbook's stored seed, in the playbook's own space. Else
- * undefined, and the write is judged as the `rule/update` it is.
- */
-async function verifiedStartRetire(
-  opts: PermissionCheckOpts,
-  data: Record<string, unknown> | undefined
-): Promise<{ playbookId: string } | undefined> {
-  const claim = opts.retiresOwnPlaybookStart;
-  if (
-    !claim ||
-    opts.subjectType !== "rule" ||
-    opts.action !== "update" ||
-    data?.draft !== true ||
-    typeof data.id !== "string" ||
-    !opts.workspaceId
-  ) {
-    return undefined;
-  }
-  const { isStartOfPlaybook } =
-    await import("../services/playbooks/playbook-activators.js");
-  return (await isStartOfPlaybook({
-    ruleId: data.id,
-    playbookId: claim.playbookId,
-    workspaceId: opts.workspaceId,
-  }))
-    ? claim
-    : undefined;
-}
-
 async function evaluatePermission(
   opts: PermissionCheckOpts,
   dryRun: boolean
@@ -1888,10 +1831,7 @@ async function evaluatePermission(
   // The write every rung below JUDGES: the door's own pair, or a blocker
   // release's session update (`releasesSessionBlocker`). What is filed
   // (proposal, receipt) keeps the door's own pair.
-  const judged = judgedWriteOf({
-    ...opts,
-    verifiedStartRetire: await verifiedStartRetire(opts, callerData),
-  });
+  const judged = judgedWriteOf(opts);
   // Where a proposal or receipt is filed. Record only: every rung below
   // decides on `workspaceId`.
   const filedWorkspaceId =
@@ -1969,8 +1909,8 @@ async function evaluatePermission(
   // (`judged.grantWrite`); every other write as its own door.
   const grantDenied = await grantWriteDenial({
     ...(judged.grantWrite ?? {
-      subjectType: judged.grantAsDoor ? subjectType : judged.subjectType,
-      action: judged.grantAsDoor ? action : judged.action,
+      subjectType: judged.subjectType,
+      action: judged.action,
       workspaceId:
         opts.grantWorkspaceId !== undefined
           ? opts.grantWorkspaceId
