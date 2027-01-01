@@ -280,11 +280,29 @@ function GithubLine() {
   );
 }
 
-/** The account's own name, from the Sources list. */
-function AccountLine({ service }: { service: string }) {
+/**
+ * The account a sign-in just added or reconnected: the broker connection its
+ * wait saw land (`?connection=`), and whether it replaced one.
+ */
+export interface LandedAccount {
+  connectionId: string;
+  reconnected: boolean;
+}
+
+/** The account's own name, from the Sources list (the one just added, when known). */
+function AccountLine({
+  service,
+  landed,
+}: {
+  service: string;
+  landed?: LandedAccount;
+}) {
   const t = useT(ADD_SOURCE_CATALOGS);
   const read = trpc.connectors.sources.useQuery(
-    { whose: "mine" },
+    {
+      whose: "mine",
+      ...(landed ? { landedConnectionId: landed.connectionId } : {}),
+    },
     { retry: false, staleTime: 0 }
   );
   useEffect(() => {
@@ -560,6 +578,8 @@ type SuccessProps = {
   service: string;
   name: string;
   add?: boolean;
+  /** The account this sign-in added or reconnected, when the wait saw it. */
+  landed?: LandedAccount;
   /** The source's own page: where Done and Skip land. */
   href: string;
   /** The step's header, drawn with the title this state gives it. */
@@ -762,6 +782,7 @@ function SuccessFrame({
   service,
   name,
   add,
+  landed,
   href,
   head,
   comesIn,
@@ -825,7 +846,14 @@ function SuccessFrame({
             ? keyConnected
               ? t("success.key.connected", { name })
               : t("success.key.saved", { name })
-            : t(add ? "done.titleAnother" : "done.title", { service: name })
+            : t(
+                landed?.reconnected
+                  ? "done.titleReconnected"
+                  : add
+                    ? "done.titleAnother"
+                    : "done.title",
+                { service: name }
+              )
           : view.state === "needsYes"
             ? t("success.needsYes", { service: name })
             : t("success.failed", { service: name });
@@ -878,7 +906,7 @@ function SuccessFrame({
                   </p>
                 ) : null
               ) : hook ? null : (
-                <AccountLine service={service} />
+                <AccountLine service={service} landed={landed} />
               )}
               {codeHost && <GithubLine />}
             </>

@@ -167,6 +167,7 @@ export const en = {
   // The landing.
   "done.title": "{service} is connected",
   "done.titleAnother": "Another {service} account is connected",
+  "done.titleReconnected": "{service} is reconnected",
   "done.line": "What comes in from now on:",
   "done.button": "Done",
 
@@ -430,6 +431,7 @@ export const fr: Catalog<typeof en> = {
 
   "done.title": "{service} est connecté",
   "done.titleAnother": "Un autre compte {service} est connecté",
+  "done.titleReconnected": "{service} est reconnecté",
   "done.line": "Ce qui entre désormais :",
   "done.button": "Terminé",
 

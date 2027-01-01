@@ -266,6 +266,35 @@ describe("accountLineOf", () => {
     expect(accountLineOf(svc([null]), "gmail")).toBeNull();
     expect(accountLineOf([], "gmail")).toBeNull();
   });
+
+  const owned = (marked: string | null) => [
+    {
+      provider: "google",
+      connections: ["a@x.test", "b@x.test", null].map((account) => ({
+        provider: "google-mail",
+        kind: "account",
+        account,
+        ...(String(account) === marked ? { landed: true } : {}),
+      })),
+    },
+  ];
+  it("names the account a sign-in just added, even among several", () => {
+    expect(accountLineOf(owned("b@x.test"), "gmail")).toEqual({
+      kind: "one",
+      label: "b@x.test",
+    });
+  });
+  it("counts again when no account is marked, or the marked one has no name", () => {
+    for (const marked of [null, "null"]) {
+      expect(accountLineOf(owned(marked), "gmail")).toEqual({
+        kind: "many",
+        n: 3,
+      });
+    }
+  });
+  it("never names another service's marked account", () => {
+    expect(accountLineOf(owned("a@x.test"), "slack")).toBeNull();
+  });
 });
 
 describe("verbsOf by package", () => {

@@ -108,7 +108,7 @@ import { RequestUnreadable } from "../../../../proposal/[id]/RequestUnreadable";
 import { DECISION_BAR_PIN } from "../../../../_lib/request/decision-footer";
 import { serviceHref } from "../../_lib/source-list-model";
 import { ADD_SOURCE_CATALOGS } from "./add-source-copy";
-import { ConnectSuccess } from "./connect-success";
+import { ConnectSuccess, type LandedAccount } from "./connect-success";
 import { addressWithoutKeyOf } from "./connect-success-model";
 import {
   clearCodeHostPressed,
@@ -220,7 +220,18 @@ export function AddSource() {
           <SyncedStep sourceId={flow.service} />
         )}
         {step === "done" && flow.service && (
-          <DoneStep service={flow.service} add={flow.add} />
+          <DoneStep
+            service={flow.service}
+            add={flow.add}
+            landed={
+              flow.connection
+                ? {
+                    connectionId: flow.connection,
+                    reconnected: flow.reconnected === true,
+                  }
+                : undefined
+            }
+          />
         )}
       </div>
     </PageShell>
@@ -1527,9 +1538,12 @@ export function ConnectStep({
   // moves on again by itself. Every connect, a reconnect too, lands on the
   // success step (or the page the link asked to go back to).
   const utils = trpc.useUtils();
-  const next = () => {
+  const next = (connectionId?: string | null) => {
     clearCodeHostPressed();
-    const here = afterConnectHref(flow, service, link.returnTo);
+    const here = afterConnectHref(flow, service, link.returnTo, {
+      connectionId: connectionId ?? null,
+      replaces: link.replaces ?? null,
+    });
     if (!link.appReturn) {
       router.replace(here);
       return;
@@ -1982,7 +1996,16 @@ function serviceDoneHref(service: string): string {
   return family ? serviceHref(family) : "/sources";
 }
 
-export function DoneStep({ service, add }: { service: string; add?: boolean }) {
+export function DoneStep({
+  service,
+  add,
+  landed,
+}: {
+  service: string;
+  add?: boolean;
+  /** The account a sign-in just added or reconnected (`?connection=`). */
+  landed?: LandedAccount;
+}) {
   const t = useT(ADD_SOURCE_CATALOGS);
   const { entries } = useServices();
   const names = useIntakeNames();
@@ -1996,6 +2019,7 @@ export function DoneStep({ service, add }: { service: string; add?: boolean }) {
       service={service}
       name={entry?.name ?? resolveServiceName(service)}
       add={add}
+      landed={landed}
       href={href}
       head={(title) => <StepHead step="done" title={title} />}
       comesIn={
