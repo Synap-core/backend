@@ -58,7 +58,13 @@ import { hubAuthMiddleware } from "../_middleware/auth.js";
 import { actingPersonMiddleware } from "../_middleware/acting-person.js";
 import { personGrantHubMiddleware } from "../../../access/person-grant.js";
 import { registerThreadsRoutes } from "./threads.js";
-import type { HubHono, HubVariables } from "./_shared.js";
+import {
+  getUserAccessibleWorkspaceIds,
+  type HubHono,
+  type HubVariables,
+} from "./_shared.js";
+import { channelVisibilityWhere } from "../../../utils/channel-visibility.js";
+import { db, channels, entities, userVisibleWhere } from "@synap/database";
 
 const OWNER = randomUUID(); // owns the space and the key
 const FW = randomUUID(); // holds the Field worker role in W
@@ -192,6 +198,23 @@ async function whatTheRouteSaw(as: string): Promise<string> {
       `select workspace_id, user_id, role from workspace_members`
     ),
     pod: await rows(`select user_id, pod_role from pod_members`),
+    // The three suspects: the spaces the person reaches, the rooms the floor
+    // alone gives them, the records their workspace rule gives them.
+    workspaceIds: await getUserAccessibleWorkspaceIds(as).catch(String),
+    roomsByFloor: (
+      await db
+        .select({ id: channels.id })
+        .from(channels)
+        .where(channelVisibilityWhere(as))
+        .catch((e: unknown) => [String(e)])
+    ).map((r) => (typeof r === "string" ? r : r.id)),
+    recordsByWorkspaceRule: (
+      await db
+        .select({ id: entities.id })
+        .from(entities)
+        .where(userVisibleWhere(entities.workspaceId, as))
+        .catch((e: unknown) => [{ id: String(e) }])
+    ).map((r) => r.id),
   });
 }
 
