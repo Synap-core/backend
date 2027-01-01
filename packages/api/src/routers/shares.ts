@@ -188,6 +188,13 @@ export function shareActorFromCtx(ctx: {
 
 export const sharesRouter = router({
   share: credentialProcedure
+    .meta(
+      doorMeta({
+        class: "governed",
+        act: "record.change",
+        target: { on: "row", kindField: "resourceType", field: "resourceId" },
+      })
+    )
     .input(
       z.object({
         resourceType: Kind,
@@ -214,6 +221,13 @@ export const sharesRouter = router({
     ),
 
   unshare: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "person-only",
+        act: "record.change",
+        target: { on: "row", kindField: "resourceType", field: "resourceId" },
+      })
+    )
     .input(
       z.object({
         resourceType: Kind,
@@ -226,6 +240,13 @@ export const sharesRouter = router({
     ),
 
   revokeLink: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "person-only",
+        act: "record.change",
+        target: { on: "row", table: "resource_shares", field: "shareId" },
+      })
+    )
     .input(z.object({ shareId: Uuid, removeGuests: z.boolean().optional() }))
     .mutation(({ input, ctx }) =>
       revokeLink(shareActorFromCtx(ctx), input.shareId, {
@@ -235,6 +256,13 @@ export const sharesRouter = router({
     ),
 
   removeGuest: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "person-only",
+        act: "record.change",
+        target: { on: "row", table: "projects", field: "projectId" },
+      })
+    )
     .input(
       z
         .object({
@@ -258,6 +286,13 @@ export const sharesRouter = router({
     .query(({ input, ctx }) => listShares(shareActorFromCtx(ctx), input)),
 
   rotateLink: credentialProcedure
+    .meta(
+      doorMeta({
+        class: "person-only",
+        act: "record.change",
+        target: { on: "row", table: "resource_shares", field: "shareId" },
+      })
+    )
     .input(z.object({ shareId: Uuid }))
     .mutation(({ input, ctx }) =>
       rotateLink(shareActorFromCtx(ctx), input.shareId)
@@ -271,6 +306,13 @@ export const sharesRouter = router({
     ),
 
   publish: credentialProcedure
+    .meta(
+      doorMeta({
+        class: "governed",
+        act: "record.change",
+        target: { on: "row", kindField: "resourceType", field: "resourceId" },
+      })
+    )
     .input(
       z.object({
         resourceType: Kind,
@@ -294,6 +336,13 @@ export const sharesRouter = router({
     ),
 
   unpublish: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "person-only",
+        act: "record.change",
+        target: { on: "row", kindField: "resourceType", field: "resourceId" },
+      })
+    )
     .input(z.object({ resourceType: Kind, resourceId: Uuid }))
     .mutation(({ input, ctx }) =>
       unpublishResource(shareActorFromCtx(ctx), input)
@@ -328,12 +377,26 @@ export const sharesRouter = router({
     ),
 
   revokePublication: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "person-only",
+        act: "record.change",
+        target: { on: "row", kindField: "resourceType", field: "resourceId" },
+      })
+    )
     .input(z.object({ resourceType: Kind, resourceId: Uuid }))
     .mutation(({ input, ctx }) =>
       revokePublication(shareActorFromCtx(ctx), input)
     ),
 
   sharePage: credentialProcedure
+    .meta(
+      doorMeta({
+        class: "governed",
+        act: "record.change",
+        target: { on: "row", table: "documents", field: "documentId" },
+      })
+    )
     .input(
       z.object({
         documentId: Uuid,
@@ -361,6 +424,13 @@ export const sharesRouter = router({
     ),
 
   updatePage: credentialProcedure
+    .meta(
+      doorMeta({
+        class: "governed",
+        act: "record.change",
+        target: { on: "row", table: "resource_shares", field: "shareId" },
+      })
+    )
     .input(
       z.object({
         shareId: Uuid,
@@ -381,6 +451,13 @@ export const sharesRouter = router({
     ),
 
   unsharePage: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "person-only",
+        act: "record.change",
+        target: { on: "row", table: "resource_shares", field: "shareId" },
+      })
+    )
     .input(z.object({ shareId: Uuid }))
     .mutation(({ input, ctx }) =>
       unsharePage(shareActorFromCtx(ctx), input.shareId)
@@ -405,6 +482,13 @@ export const sharesRouter = router({
     ),
 
   shareViewCopy: credentialProcedure
+    .meta(
+      doorMeta({
+        class: "governed",
+        act: "record.change",
+        target: { on: "row", table: "views", field: "viewId" },
+      })
+    )
     .input(
       z.object({
         viewId: Uuid,
@@ -446,6 +530,13 @@ export const sharesRouter = router({
 
   // The config is validated (strictly) by the service, which owns its schema.
   configureSite: credentialProcedure
+    .meta(
+      doorMeta({
+        class: "governed",
+        act: "record.change",
+        target: { on: "row", table: "projects", field: "projectId" },
+      })
+    )
     .input(
       z.object({
         projectId: Uuid,
@@ -466,24 +557,52 @@ export const sharesRouter = router({
     ),
 
   publishSite: credentialProcedure
+    .meta(
+      doorMeta({
+        class: "person-only",
+        act: "record.change",
+        target: { on: "row", table: "resource_shares", field: "siteId" },
+      })
+    )
     .input(z.object({ siteId: Uuid }))
     .mutation(({ input, ctx }) =>
       publishSite(shareActorFromCtx(ctx), input.siteId)
     ),
 
   rotateSiteToken: credentialProcedure
+    .meta(
+      doorMeta({
+        class: "person-only",
+        act: "record.change",
+        target: { on: "row", table: "resource_shares", field: "siteId" },
+      })
+    )
     .input(z.object({ siteId: Uuid }))
     .mutation(({ input, ctx }) =>
       rotateSiteToken(shareActorFromCtx(ctx), input.siteId)
     ),
 
   unpublishSite: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "person-only",
+        act: "record.change",
+        target: { on: "row", table: "resource_shares", field: "siteId" },
+      })
+    )
     .input(z.object({ siteId: Uuid }))
     .mutation(({ input, ctx }) =>
       unpublishSite(shareActorFromCtx(ctx), input.siteId)
     ),
 
   publishToSite: credentialProcedure
+    .meta(
+      doorMeta({
+        class: "governed",
+        act: "record.change",
+        target: { on: "row", table: "resource_shares", field: "siteId" },
+      })
+    )
     .input(
       z.object({
         siteId: Uuid,
@@ -499,12 +618,26 @@ export const sharesRouter = router({
     ),
 
   unpublishFromSite: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "person-only",
+        act: "record.change",
+        target: { on: "row", table: "resource_shares", field: "siteId" },
+      })
+    )
     .input(z.object({ siteId: Uuid, entityIds: SiteRecordIds.optional() }))
     .mutation(({ input, ctx }) =>
       unpublishFromSite(shareActorFromCtx(ctx), input)
     ),
 
   publishChartsToSite: credentialProcedure
+    .meta(
+      doorMeta({
+        class: "governed",
+        act: "record.change",
+        target: { on: "row", table: "resource_shares", field: "siteId" },
+      })
+    )
     .input(
       z.object({
         siteId: Uuid,
@@ -529,6 +662,13 @@ export const sharesRouter = router({
     ),
 
   unpublishChartsFromSite: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "person-only",
+        act: "record.change",
+        target: { on: "row", table: "resource_shares", field: "siteId" },
+      })
+    )
     .input(
       z.object({
         siteId: Uuid,
@@ -540,6 +680,13 @@ export const sharesRouter = router({
     ),
 
   revokeSite: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "person-only",
+        act: "record.change",
+        target: { on: "row", table: "resource_shares", field: "siteId" },
+      })
+    )
     .input(z.object({ siteId: Uuid }))
     .mutation(({ input, ctx }) =>
       revokeSite(shareActorFromCtx(ctx), input.siteId)
@@ -560,6 +707,13 @@ export const sharesRouter = router({
     ),
 
   setPolicy: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "person-only",
+        act: "space.manage",
+        target: { on: "space", field: "workspaceId" },
+      })
+    )
     .input(
       z.object({
         workspaceId: Uuid,
@@ -585,6 +739,13 @@ export const sharesRouter = router({
     ),
 
   setPublicDoors: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "person-only",
+        act: "space.manage",
+        target: { on: "space", field: "workspaceId" },
+      })
+    )
     .input(
       z.object({
         workspaceId: Uuid,

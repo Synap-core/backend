@@ -7,9 +7,9 @@
     "key": "How a limited key is bounded at this door today (access/grant-door-fence.ts); none: no key reaches it."
   },
   "counts": {
-    "app action": { "doors": 1360, "withRule": 69, "withoutRule": 1291 },
+    "app action": { "doors": 1360, "withRule": 98, "withoutRule": 1262 },
     "hub action": { "doors": 103, "withRule": 0, "withoutRule": 103 },
-    "hub route": { "doors": 593, "withRule": 17, "withoutRule": 576 },
+    "hub route": { "doors": 593, "withRule": 22, "withoutRule": 571 },
     "ai tool": { "doors": 146, "withRule": 1, "withoutRule": 145 },
     "automation step": { "doors": 38, "withRule": 0, "withoutRule": 38 },
     "reaction effect": { "doors": 33, "withRule": 0, "withoutRule": 33 }
@@ -8801,8 +8801,13 @@
       "name": "relations.grantAnchorMembership",
       "key": "none",
       "base": "credentialProcedure",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "projects", "field": "anchorId" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -9291,8 +9296,13 @@
       "name": "shares.configureSite",
       "key": "none",
       "base": "credentialProcedure",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "projects", "field": "projectId" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -9405,32 +9415,56 @@
       "name": "shares.publish",
       "key": "none",
       "base": "credentialProcedure",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": {
+          "on": "row",
+          "kindField": "resourceType",
+          "field": "resourceId"
+        }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "shares.publishChartsToSite",
       "key": "none",
       "base": "credentialProcedure",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "resource_shares", "field": "siteId" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "shares.publishSite",
       "key": "none",
       "base": "credentialProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "act": "record.change",
+        "target": { "on": "row", "table": "resource_shares", "field": "siteId" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "shares.publishToSite",
       "key": "none",
       "base": "credentialProcedure",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "resource_shares", "field": "siteId" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -9445,88 +9479,159 @@
       "name": "shares.removeGuest",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "act": "record.change",
+        "target": { "on": "row", "table": "projects", "field": "projectId" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "shares.revokeLink",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "act": "record.change",
+        "target": {
+          "on": "row",
+          "table": "resource_shares",
+          "field": "shareId"
+        }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "shares.revokePublication",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "act": "record.change",
+        "target": {
+          "on": "row",
+          "kindField": "resourceType",
+          "field": "resourceId"
+        }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "shares.revokeSite",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "act": "record.change",
+        "target": { "on": "row", "table": "resource_shares", "field": "siteId" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "shares.rotateLink",
       "key": "none",
       "base": "credentialProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "act": "record.change",
+        "target": {
+          "on": "row",
+          "table": "resource_shares",
+          "field": "shareId"
+        }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "shares.rotateSiteToken",
       "key": "none",
       "base": "credentialProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "act": "record.change",
+        "target": { "on": "row", "table": "resource_shares", "field": "siteId" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "shares.setPolicy",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "act": "space.manage",
+        "target": { "on": "space", "field": "workspaceId" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "shares.setPublicDoors",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "act": "space.manage",
+        "target": { "on": "space", "field": "workspaceId" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "shares.share",
       "key": "none",
       "base": "credentialProcedure",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": {
+          "on": "row",
+          "kindField": "resourceType",
+          "field": "resourceId"
+        }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "shares.sharePage",
       "key": "none",
       "base": "credentialProcedure",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "documents", "field": "documentId" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "shares.shareViewCopy",
       "key": "none",
       "base": "credentialProcedure",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "views", "field": "viewId" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -9554,56 +9659,107 @@
       "name": "shares.unpublish",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "act": "record.change",
+        "target": {
+          "on": "row",
+          "kindField": "resourceType",
+          "field": "resourceId"
+        }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "shares.unpublishChartsFromSite",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "act": "record.change",
+        "target": { "on": "row", "table": "resource_shares", "field": "siteId" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "shares.unpublishFromSite",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "act": "record.change",
+        "target": { "on": "row", "table": "resource_shares", "field": "siteId" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "shares.unpublishSite",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "act": "record.change",
+        "target": { "on": "row", "table": "resource_shares", "field": "siteId" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "shares.unshare",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "act": "record.change",
+        "target": {
+          "on": "row",
+          "kindField": "resourceType",
+          "field": "resourceId"
+        }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "shares.unsharePage",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "act": "record.change",
+        "target": {
+          "on": "row",
+          "table": "resource_shares",
+          "field": "shareId"
+        }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "shares.updatePage",
       "key": "none",
       "base": "credentialProcedure",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": {
+          "on": "row",
+          "table": "resource_shares",
+          "field": "shareId"
+        }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -11446,8 +11602,13 @@
       "name": "workspaces.addMember",
       "key": "none",
       "base": "credentialProcedure",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "space.manage",
+        "target": { "on": "space", "field": "workspaceId" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -11760,16 +11921,24 @@
       "name": "workspaces.regenerateInvite",
       "key": "none",
       "base": "credentialProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "target": { "on": "row", "table": "invites", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "workspaces.rejectInvite",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "target": { "on": "row", "table": "invites", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -11805,8 +11974,12 @@
       "name": "workspaces.revokeInvite",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "target": { "on": "row", "table": "invites", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -11911,8 +12084,13 @@
       "name": "workspaces.updateMemberRole",
       "key": "none",
       "base": "credentialProcedure",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "space.manage",
+        "target": { "on": "space", "field": "workspaceId" }
+      },
+      "from": "written"
     },
     {
       "kind": "hub action",
@@ -16749,8 +16927,17 @@
       "kind": "hub route",
       "name": "POST /shares",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": {
+          "on": "row",
+          "kindField": "resourceType",
+          "field": "resourceId"
+        }
+      },
+      "from": "written"
     },
     {
       "kind": "hub route",
@@ -16770,22 +16957,41 @@
       "kind": "hub route",
       "name": "POST /shares/publish",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": {
+          "on": "row",
+          "kindField": "resourceType",
+          "field": "resourceId"
+        }
+      },
+      "from": "written"
     },
     {
       "kind": "hub route",
       "name": "POST /shares/sites",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "projects", "field": "projectId" }
+      },
+      "from": "written"
     },
     {
       "kind": "hub route",
       "name": "POST /shares/sites/{id}/charts/publish",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "resource_shares", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "hub route",
@@ -16798,8 +17004,13 @@
       "kind": "hub route",
       "name": "POST /shares/sites/{id}/publish",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "resource_shares", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "hub route",
