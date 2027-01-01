@@ -162,6 +162,15 @@ beforeAll(async () => {
       `insert into users (id, email, user_type, created_by_user_id, agent_type) values ($1, $2, $3, $4, $5)`,
       [id, `${id}@x.test`, type, owner, type === "agent" ? "claude-code" : null]
     );
+  // Each agent's key is linked to its person.
+  for (const [agent, person] of [
+    [ADMINS_AGENT, ADMIN],
+    [MEMBERS_AGENT, MEMBER],
+  ])
+    await q(
+      `insert into api_keys (id, user_id, linked_user_id, key_name, key_prefix, key_hash, scope, is_active) values ($1, $2, $3, 'Agent', 'synap', $2, '{}', true)`,
+      [randomUUID(), agent, person]
+    );
   await q(
     `insert into workspaces (id, name, owner_id, system_slug, settings) values ($1, 'Pod', $2, 'pod-admin', '{}'::jsonb)`,
     [POD_ADMIN_SPACE, ADMIN]
