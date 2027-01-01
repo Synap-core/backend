@@ -179,7 +179,7 @@ export function deckFromMade(input: MadeInput): Deck | null {
       lang: input.lang,
       size,
       theme: settings.theme === "ink" ? "ink" : "paper",
-      showNotes: settings.notes === true,
+      showNotes: settings.notes === true || noted,
       slides,
     };
   } catch (error) {

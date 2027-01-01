@@ -141,7 +141,7 @@ export async function readMadeBody(
       html,
       title,
       recipe,
-      lang: madeFrom.lang,
+      lang: languageOf(html) ?? madeFrom.lang,
     }
   );
 }
