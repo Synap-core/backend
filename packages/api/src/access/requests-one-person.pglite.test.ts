@@ -901,7 +901,7 @@ describe("a request whose reading is not written yet", () => {
 
   it("once written, its bell rows leave everybody else, and the cards of all of them are drawn again", async () => {
     await writePodSettingsKey("needsYouProjection", true);
-    const id = await unread(SPACE);
+    const id = await unread(null);
     for (const person of [ANA, BEN])
       await q(
         `insert into notifications (id, user_id, workspace_id, type, title, body, source_type, source_id, status) values ($1,$2,$3,'proposal.created','To decide','','proposal',$4,'unread')`,
@@ -924,7 +924,7 @@ describe("a request whose reading is not written yet", () => {
   });
 
   it("filed for somebody else, tells its person once, and leaves the other's bell", async () => {
-    const id = await unread(SPACE, { person: BEN });
+    const id = await unread(null, { person: BEN });
     await q(
       `insert into notifications (id, user_id, workspace_id, type, title, body, source_type, source_id, status) values ($1,$2,$3,'proposal.created','To decide','','proposal',$4,'unread')`,
       [randomUUID(), BEN, SPACE, id]

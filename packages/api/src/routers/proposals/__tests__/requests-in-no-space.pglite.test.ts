@@ -613,7 +613,7 @@ describe("a request in no space about records only their owner reads", () => {
   const stampOf = (row: typeof proposals.$inferSelect) =>
     (row.data as Record<string, unknown>).actsWithAccountOf;
 
-  it("asked for in a session others are in, one about his private record is in neither its room nor its lines for them, whatever place it is filed in", async () => {
+  it("asked for in a session others are in, one about his private record in no space is in neither its room nor its lines for them; filed in a space, it is there in neutral words", async () => {
     const [room, session, SPACE_RECORD] = [
       randomUUID(),
       randomUUID(),
@@ -663,26 +663,37 @@ describe("a request in no space about records only their owner reads", () => {
               )
             )
         ).length === 1;
+      const seenInRoom = JSON.stringify(
+        await readSessionRoom({ userId: ANA, roster: true }, room)
+      );
       return {
-        inRoom: JSON.stringify(
-          await readSessionRoom({ userId: ANA, roster: true }, room)
-        ).includes(row.id),
+        inRoom: seenInRoom.includes(row.id),
+        wordsInRoom: seenInRoom.includes(WORDS),
         lineToAna: await reads(ANA),
         lineToBen: await reads(BEN),
         pageToBen: (await sees(BEN, row.id)).page,
       };
     };
-    const hisAlone = {
+    expect(await ask(BENS_RECORD, null)).toEqual({
       inRoom: false,
+      wordsInRoom: false,
       lineToAna: false,
       lineToBen: true,
       pageToBen: true,
-    };
-    expect(await ask(BENS_RECORD, null)).toEqual(hisAlone);
-    expect(await ask(BENS_RECORD, SHARED)).toEqual(hisAlone);
+    });
+    // Filed in the space: the space's record gate. Its people see that it
+    // waits, never what it says of a record they may not open.
+    expect(await ask(BENS_RECORD, SHARED)).toEqual({
+      inRoom: true,
+      wordsInRoom: false,
+      lineToAna: true,
+      lineToBen: true,
+      pageToBen: true,
+    });
     // The space's own record: its people read both.
     expect(await ask(SPACE_RECORD, SHARED)).toEqual({
       inRoom: true,
+      wordsInRoom: true,
       lineToAna: true,
       lineToBen: true,
       pageToBen: true,
@@ -703,7 +714,7 @@ describe("a request in no space about records only their owner reads", () => {
     expect((await sees(ADMIN, row.id)).batch).toBe(false);
   });
 
-  it("filed in her space, an edit of his private document or a pack with an id that cannot be read is his alone; an edit of the space's own document stays the space's", async () => {
+  it("filed in her space, an edit of his private document is his alone; a pack about a record that is gone is the space's gate's; an edit of the space's own document stays the space's", async () => {
     const [HIS_DOC, SPACE_DOC] = [randomUUID(), randomUUID()];
     await q(
       `insert into documents (id, user_id, workspace_id, title, type) values ($1,$2,null,'His notes','markdown'), ($3,$4,$5,'Shared notes','markdown')`,
@@ -723,11 +734,17 @@ describe("a request in no space about records only their owner reads", () => {
         items: [{ ref: "gone", id: randomUUID(), patch: { title: WORDS } }],
       },
     });
-    for (const row of [hisDoc, unreadable]) {
-      expect(stampOf(row), row.proposalType).toBe(BEN);
-      expect((await sees(ANA, row.id)).page, row.proposalType).toBe(false);
-      expect(await decides(ANA, row), row.proposalType).toBe(false);
-    }
+    expect(stampOf(hisDoc)).toBe(BEN);
+    expect((await sees(ANA, hisDoc.id)).page).toBe(false);
+    expect(await decides(ANA, hisDoc)).toBe(false);
+    // A record the space's gate judges: no reading; seen, never its words,
+    // and nobody decides what nobody can be shown.
+    expect(stampOf(unreadable)).toBeUndefined();
+    expect((await sees(ANA, unreadable.id)).page).toBe(true);
+    expect(
+      JSON.stringify(await as(ANA).get({ proposalId: unreadable.id } as never))
+    ).not.toContain(WORDS);
+    expect(await decides(ANA, unreadable)).toBe(false);
     const spaceDoc = await fileInShared({
       targetType: "document",
       proposalType: "update",
@@ -847,33 +864,159 @@ describe("a request in no space about records only their owner reads", () => {
     expect((await sees(BEN, id)).batch).toBe(false);
   });
 
-  it("one in a space with no reading, about his private record, shows its words only to whom it was filed for until it is read, then is his alone", async () => {
-    const id = randomUUID();
+  // The space's record gate, at every reader a member of the space meets. The
+  // readers are named by hand: each door that returns a request goes through
+  // `redactUnreadableSessionTargets` or `leaveUnreadableRequestsUnnamed`, and
+  // the line through `requestLineInSpace`; these are their entry points.
+  it("filed in a space about his private record: every reader gives its people the same neutral words, a failed reading too, and none of them decides it", async () => {
     const WORDS_OF_IT = "Rename to the lease draft";
+    const MIA = randomUUID();
+    await q(`insert into users (id, email, user_type) values ($1,$2,'human')`, [
+      MIA,
+      `${MIA}@x.test`,
+    ]);
     await q(
-      `insert into proposals (id, workspace_id, status, proposal_type, target_type, target_id, data, created_by, agent_user_id, subject_user_id)
-       values ($1,$2,'pending','update','entity',$3,$4::jsonb,$5,$5,$6)`,
-      [
-        id,
-        SHARED,
-        BENS_RECORD,
-        JSON.stringify({
-          changeType: "update",
-          data: { id: BENS_RECORD, title: WORDS_OF_IT },
-        }),
-        BENS_AGENT,
-        BEN,
-      ]
+      `insert into pod_members (id, user_id, pod_role) values ($1,$2,'member')`,
+      [randomUUID(), MIA]
     );
-    const before = JSON.stringify(await doors["the list"]!(ANA));
-    expect(before).toContain(id);
-    expect(before).not.toContain(WORDS_OF_IT);
-    expect(JSON.stringify(await doors["the list"]!(BEN))).toContain(
-      WORDS_OF_IT
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'editor')`,
+      [randomUUID(), SHARED, MIA]
     );
+    const [room, session] = [randomUUID(), randomUUID()];
+    await q(
+      `insert into channels (id, user_id, workspace_id, title, context_object_type, context_object_id) values ($1,$2,$3,'Room','focus_session',$4)`,
+      [room, ANA, SHARED, session]
+    );
+    await q(
+      `insert into focus_sessions (id, user_id, workspace_id, goal, status, channel_id) values ($1,$2,$3,'Work','active',$4)`,
+      [session, ANA, SHARED, room]
+    );
+    const { createEventBackedProposal } =
+      await import("../../../utils/event-backed-proposal.js");
+    const filed = await createEventBackedProposal({
+      userId: BEN,
+      agentUserId: BENS_AGENT,
+      workspaceId: SHARED,
+      sessionId: session,
+      targetType: "entity",
+      targetId: BENS_RECORD,
+      proposalType: "update",
+      summary: WORDS_OF_IT,
+      data: {
+        changeType: "update",
+        data: { id: BENS_RECORD, title: WORDS_OF_IT },
+      },
+    });
+    const row = filed.proposal as unknown as typeof proposals.$inferSelect;
+    const id = row.id;
+    // No reading: the gate judges it at each read.
+    expect(stampOf(row)).toBeUndefined();
+
+    const { readHandlers } = await import("../../mcp/handlers/read.js");
+    const readers: Record<string, (userId: string) => Promise<unknown>> = {
+      ...doors,
+      "its page": (userId) => as(userId).get({ proposalId: id } as never),
+      "the agents' door": (userId) =>
+        readHandlers.synap_get_proposal!({
+          toolName: "synap_get_proposal",
+          args: { proposalId: id, detail: "full" },
+          userId,
+          apiKeyScopes: ["mcp.read", "hub-protocol.read"],
+          agentUserId: undefined,
+        } as never),
+      "its room": (userId) => readSessionRoom({ userId, roster: true }, room),
+      "its line": async (userId) =>
+        (
+          await db
+            .select({ data: events.data })
+            .from(events)
+            .where(
+              and(
+                eq(events.id, filed.requestedEvent!.id),
+                eventVisibleWhere({ userId, roster: true })
+              )
+            )
+        ).map((r) => r.data),
+      "the bell": async (userId) =>
+        (
+          (await q(
+            `select title, body, data from notifications where user_id = $1`,
+            [userId]
+          )) as { rows: unknown[] }
+        ).rows,
+    };
+    // The room is its owner's to read; the rest, every member's.
+    const readersOf = (userId: string) =>
+      Object.entries(readers).filter(
+        ([name]) => name !== "its room" || userId === ANA
+      );
+    const NEUTRAL = "a record you cannot open";
+    for (const member of [ANA, MIA]) {
+      for (const [name, read] of readersOf(member)) {
+        const shown = JSON.stringify(await read(member));
+        expect(shown, `${name}, ${member}`).not.toContain(WORDS_OF_IT);
+        // Those that name it say what it is about in the gate's words; the
+        // room lists it with its words left out.
+        if (
+          ["the list", "its page", "the agents' door", "its line"].includes(
+            name
+          )
+        ) {
+          expect(shown, `${name}, ${member}`).toContain(NEUTRAL);
+        }
+        if (name === "its room") expect(shown, name).toContain(id);
+      }
+      expect(await decides(member, row), member).toBe(false);
+    }
+    // Its record's owner reads it whole.
+    expect(
+      JSON.stringify(await as(BEN).get({ proposalId: id } as never))
+    ).toContain(WORDS_OF_IT);
+    // The sweep leaves it as it is: nothing of it is one person's.
     await settlePersonalRequests();
-    expect(JSON.stringify(await doors["the list"]!(ANA))).not.toContain(id);
-    expect((await sees(BEN, id)).page).toBe(true);
+    const [after] = await db
+      .select({ data: proposals.data })
+      .from(proposals)
+      .where(eq(proposals.id, id));
+    expect(after!.data).not.toHaveProperty("actsWithAccountOf");
+    expect(JSON.stringify(await doors["the list"]!(MIA))).toContain(id);
+
+    // Where the records lie cannot be read: the line holds the neutral words,
+    // and a reader is refused rather than shown the words.
+    const { requestLineInSpace } =
+      await import("../../../services/proposals/record-gate.js");
+    await client.exec(`alter table entities rename to entities_away;`);
+    try {
+      const line = await requestLineInSpace(
+        {
+          targetType: "entity",
+          targetId: BENS_RECORD,
+          proposalType: "update",
+          workspaceId: SHARED,
+          data: { data: { id: BENS_RECORD, title: WORDS_OF_IT } },
+        },
+        { proposalType: "update", summary: WORDS_OF_IT }
+      );
+      expect(JSON.stringify(line)).not.toContain(WORDS_OF_IT);
+      expect(JSON.stringify(line)).toContain(NEUTRAL);
+      const listed = await doors["the list"]!(MIA).then(
+        (r) => JSON.stringify(r),
+        () => "refused"
+      );
+      expect(listed).not.toContain(WORDS_OF_IT);
+    } finally {
+      await client.exec(`alter table entities_away rename to entities;`);
+    }
+  });
+
+  it("requests are in no search collection", async () => {
+    const { readdirSync } = await import("node:fs");
+    const collections = readdirSync(
+      new URL("../../../../../search/src/collections/", import.meta.url)
+    );
+    expect(collections.length).toBeGreaterThan(3);
+    expect(collections.filter((f) => /proposal|request/i.test(f))).toEqual([]);
   });
 
   // ── Whose each named thing is, read where it is now ──────────────────────
@@ -1142,21 +1285,50 @@ describe("a request in no space about records only their owner reads", () => {
     expect(stampOf(row!)).toBe(BEN);
   });
 
-  it("a request a job files in a space about his private record is read at the insert door", async () => {
+  it("a request a job files in a space is read at the insert door: his private document is his, a role on his record is the space's gate's", async () => {
     registerRequestReader((request, executor) =>
       personWhoseAccountRequestUses(request, executor)
     );
-    const { proposal } = await insertPendingProposal({
-      workspaceId: SHARED,
-      targetType: "facet",
-      targetId: randomUUID(),
-      proposalType: "create",
-      data: { changeType: "create", data: { entityId: BENS_RECORD } },
-      createdBy: BENS_AGENT,
-      subjectUserId: BEN,
-      agentUserId: BENS_AGENT,
-    });
-    expect(stampOf(proposal as typeof proposals.$inferSelect)).toBe(BEN);
+    const HIS_NOTES = randomUUID();
+    await q(
+      `insert into documents (id, user_id, workspace_id, title, type) values ($1,$2,null,'His own notes','markdown')`,
+      [HIS_NOTES, BEN]
+    );
+    const filed = async (
+      over: Pick<
+        Parameters<typeof insertPendingProposal>[0],
+        "targetType" | "targetId" | "proposalType" | "data"
+      >
+    ) =>
+      (
+        await insertPendingProposal({
+          workspaceId: SHARED,
+          createdBy: BENS_AGENT,
+          subjectUserId: BEN,
+          agentUserId: BENS_AGENT,
+          ...over,
+        })
+      ).proposal as typeof proposals.$inferSelect;
+    expect(
+      stampOf(
+        await filed({
+          targetType: "document",
+          targetId: HIS_NOTES,
+          proposalType: "update",
+          data: { changeType: "update", data: { id: HIS_NOTES, title: "x" } },
+        })
+      )
+    ).toBe(BEN);
+    expect(
+      stampOf(
+        await filed({
+          targetType: "facet",
+          targetId: randomUUID(),
+          proposalType: "create",
+          data: { changeType: "create", data: { entityId: BENS_RECORD } },
+        })
+      )
+    ).toBeUndefined();
   });
 
   // ── Configuration: a person's own is theirs, any other the admins' ───────
