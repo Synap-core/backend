@@ -376,6 +376,8 @@ export async function revertProposalCreations(args: {
    * plan's compensation) — excluded from the project in-use check.
    */
   ownSessionIds?: string[];
+  /** The record is the run's own, in memory (see `SafeRevertOptions`). */
+  madeByThisRun?: boolean;
   /**
    * Write the proposal's own record in the SAME transaction as the undo. A
    * throw (e.g. a lost compare-and-set) rolls the whole undo back.
@@ -468,6 +470,7 @@ export async function revertProposalCreations(args: {
       sessionId: proposal.sessionId,
     },
     ...(args.ownSessionIds ? { ownSessionIds: args.ownSessionIds } : {}),
+    ...(args.madeByThisRun ? { madeByThisRun: true } : {}),
     alsoInTransaction: async (tx, inner) => {
       const owed: Array<{ entityId: string; owed: OwedEvent }> = [];
       for (const entityId of undoneRecord(inner.reverted).entityIds ?? []) {

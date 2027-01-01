@@ -780,6 +780,7 @@ export function buildPlanCallers(ctx: PlanCallerContext): PlanCallers {
         // of the project: one that could not be cancelled keeps it "in use",
         // and the project is reported, not archived under a live session.
         ownSessionIds: cancelledSessionIds,
+        madeByThisRun: true,
       });
 
       // A domain's space, kinds and lifecycles have no undo here: kept, and

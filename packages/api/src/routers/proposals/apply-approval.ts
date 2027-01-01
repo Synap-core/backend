@@ -73,6 +73,11 @@ import type {
   CompositeCreateEntityOp,
 } from "@synap-core/types/proposals";
 import {
+  namesAnotherThing,
+  SAYS_ANOTHER_ACT,
+  typeFitsTarget,
+} from "../../services/proposals/request-door.js";
+import {
   dispatchProposalApproval,
   type ProposalExecutorDeps,
   type ProposalExecutorResult,
@@ -126,6 +131,7 @@ import {
   survivingEntityDecisionSlices,
   survivingEntityFacetSlices,
   foldFacetsIntoOps,
+  storedRejections,
   type GraphDispositionMap,
   type FacetSpec,
 } from "./graph-dispositions.js";
@@ -154,6 +160,7 @@ import {
   stoppedRunRecordOf,
   type ReviewedPlan,
 } from "../../services/proposals/stamp-materialized.js";
+import { withStepsItLanded } from "../../services/proposals/steps-landed.js";
 import { partialApplyOf } from "../../services/proposals/member-fixes.js";
 import { mayApproveOwn } from "../../connectors/askers-account.js";
 import { approvedRequestOf } from "../../services/proposals/approved-request.js";
@@ -807,6 +814,14 @@ export async function completeProposalApproval(
   viaApp: { publicId: string; name: string } | null,
   options?: { onProgress?: MaterializeOptions["onProgress"] }
 ): Promise<ProposalExecutorResult> {
+  // Before anything applies, whichever way the approval came: the request
+  // stays open, for its person to refuse.
+  if (!typeFitsTarget(args.proposal) || namesAnotherThing(args.proposal)) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: SAYS_ANOTHER_ACT,
+    });
+  }
   await assertMayWriteInSpace(
     args.proposal,
     args.userId,
@@ -1172,7 +1187,14 @@ async function applyProposalApprovalInner(
 ): Promise<ProposalExecutorResult> {
   const { proposal, userId, input, ctx } = args;
 
-  const payload = proposal.data as StoredProposalData | null | undefined;
+  // What landed before is asked of each record, never read off the request.
+  const payload = await withStepsItLanded(
+    {
+      id: proposal.id,
+      data: proposal.data as StoredProposalData | null | undefined,
+    },
+    userId
+  );
 
   // B0: Composite (multi-op) GRAPH proposal — one approval creates N
   // entities AND M relations among them, atomically validated as a unit
@@ -1271,12 +1293,14 @@ async function applyProposalApprovalInner(
     // to the whole-proposal path). `materializeCompositeGraph` is already
     // per-op resilient and needs no internal change — the cascade guarantees
     // no dangling ref reaches it.
-    // Source of truth = the dispositions persisted incrementally by
+    // Source of truth = the items left out, persisted incrementally by
     // `rejectItem` (immediate-commit deny), MERGED with any map the client
     // sends on Approve (which wins for last-second changes). Either alone
-    // works — a purely staged client, or a purely immediate-commit flow.
-    const persistedDisp = (payload as { dispositions?: GraphDispositionMap })
-      .dispositions;
+    // works: a purely staged client, or a purely immediate-commit flow. An
+    // edit comes from the approver's own call only (`storedRejections`).
+    const persistedDisp = storedRejections(
+      (payload as { dispositions?: unknown }).dispositions
+    );
     const clientDisp = input.dispositions as GraphDispositionMap | undefined;
     const dispositions: GraphDispositionMap | undefined =
       persistedDisp || clientDisp
