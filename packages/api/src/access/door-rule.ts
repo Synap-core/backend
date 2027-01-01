@@ -3,9 +3,10 @@
  * ("one decision point", step 1). A door is an app action, a Hub route, an AI
  * tool, an automation step kind or a built-in reaction's effect.
  *
- * Nothing reads a rule at run time yet: it is an inventory
- * (`door-inventory.ts`, `docs/reference/doors.json`) and refuses nothing. It is
- * not `door.ts`, which answers "may this principal read / write this target".
+ * It refuses nothing: an inventory (`door-inventory.ts`,
+ * `docs/reference/doors.json`), and what `door-report.ts` counts at run time
+ * (`decide-door.ts`). It is not `door.ts`, which answers "may this principal
+ * read / write this target".
  *
  * The rule is written BESIDE its door:
  *  - an app action:  `podProcedure.meta(doorMeta({ … })).mutation(…)`
