@@ -242,7 +242,7 @@ describe("create_view — executor caller (views.create door)", () => {
     ).rejects.toThrow(/no kind "ghost"/);
   });
 
-  it("refuses a non-member, and never reports a proposed view as created", async () => {
+  it("refuses a non-member and who only reads there, and never reports a proposed view as created", async () => {
     h.membership = null;
     await expect(
       buildRuleLoopCallers(ctx).viewCaller.create({
@@ -251,6 +251,14 @@ describe("create_view — executor caller (views.create door)", () => {
         entityIds: ["e1"],
       })
     ).rejects.toThrow(/access/);
+    h.membership = { role: "viewer" };
+    await expect(
+      buildRuleLoopCallers(ctx).viewCaller.create({
+        name: "Cooking",
+        viewType: "list",
+        entityIds: ["e1"],
+      })
+    ).rejects.toThrow(/only read in a space/);
     h.membership = { role: "owner" };
     h.create.mockResolvedValue({ status: "proposed", view: null });
     await expect(
