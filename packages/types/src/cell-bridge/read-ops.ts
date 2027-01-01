@@ -831,7 +831,7 @@ export const CELL_BRIDGE_POD_LENS_OPS: ReadonlySet<CellBridgeReadOp> =
 
 /**
  * The reads the cells that edit a page or slides by hand
- * (`cellEditsByHand`) may make pod-wide (frame contract 77): the palette
+ * (`cellEditsByHand`) may make pod-wide (frame contract 78): the palette
  * search, from which a person places anything of the pod on what they edit.
  * On the viewer's own floor, as the command bar's; each row says its space.
  */

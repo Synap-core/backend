@@ -279,7 +279,7 @@ export function createModuleFrameHost(options: {
   acts?: boolean | readonly CellBridgeWriteOp[];
   /**
    * The command bar slot's host (frame contract 39), or a page or slides
-   * editor's (77): the frame's `lens: "pod"` on a search reaches the door as
+   * editor's (78): the frame's `lens: "pod"` on a search reaches the door as
    * `podWide`. Absent: the ask is dropped (`createCellFrameHost`).
    */
   podLens?: boolean;

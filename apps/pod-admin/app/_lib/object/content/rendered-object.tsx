@@ -680,7 +680,7 @@ export function CellByKey({
         // A local pack's cell never acts: its code is not the pod's verified
         // bundle (`cellMayAct` trusts the INSTALLED row).
         acts={!review && !proposed && !query.local && cellMayAct(query.data)}
-        // The same row, for its search (frame contract 77); the pod checks it.
+        // The same row, for its search (frame contract 78); the pod checks it.
         podLens={
           !review && !proposed && !query.local && cellEditsByHand(query.data)
         }

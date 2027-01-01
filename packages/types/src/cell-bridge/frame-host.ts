@@ -175,7 +175,7 @@ export interface CellFrameHostOptions {
   ) => Promise<unknown>;
   /**
    * This host is the COMMAND BAR slot's (frame contract 39), or that of a
-   * cell that edits a page or slides by hand (77): a frame's
+   * cell that edits a page or slides by hand (78): a frame's
    * `lens: "pod"` on `find.things` or `search.records` reaches `read` as
    * `{ podWide: true }`. Absent (every other host): the ask is dropped and
    * the read stays in the host's lens. The pod still refuses it for any
