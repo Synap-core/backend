@@ -44,7 +44,6 @@ import {
   ChannelRepository,
   canonicalLifecycleOptionKey,
   teamRoleAllows,
-  verifyPermission,
   CANONICAL_UUID_RE,
 } from "@synap/database";
 import { readableObjectIds } from "@synap/database/channel-visibility";
@@ -386,14 +385,6 @@ export async function entityCreateDedupeSkip(input: {
   const saveSpace =
     workspaceId === null &&
     input.saveWorkspaceId &&
-    (
-      await verifyPermission({
-        db,
-        userId: ownerId,
-        workspace: { id: input.saveWorkspaceId },
-        requiredPermission: requiredPermissionFor("create"),
-      })
-    ).allowed &&
     (
       await teamRoleAllows({
         db,
