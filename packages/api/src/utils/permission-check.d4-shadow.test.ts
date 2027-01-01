@@ -81,7 +81,12 @@ vi.mock("@synap/database", async (importOriginal) => {
   mockDbUpdate.mockImplementation(chain);
   mockDbDelete.mockImplementation(chain);
   mockDbTransaction.mockImplementation(async (cb) =>
-    cb({ insert: mockDbInsert, update: mockDbUpdate, delete: mockDbDelete })
+    cb({
+      insert: mockDbInsert,
+      update: mockDbUpdate,
+      delete: mockDbDelete,
+      select: mockDbSelect,
+    })
   );
   return {
     ...actual,
