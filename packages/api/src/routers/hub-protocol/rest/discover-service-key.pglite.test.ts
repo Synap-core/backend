@@ -167,6 +167,7 @@ it("the pod's service key is given the pod's kinds", async () => {
   const probe = JSON.stringify({
     holdsNoSeat: await holdsNoSeat({
       userId: "system",
+      apiKeyId: "k",
       keyType: "is_internal",
     }),
     podAudience: await podAudienceOf("system"),

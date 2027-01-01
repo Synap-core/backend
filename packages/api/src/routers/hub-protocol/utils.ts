@@ -10,6 +10,7 @@ import {
   getDelegatedTurnAgent,
 } from "@synap/database";
 import { TRPCError } from "@trpc/server";
+import { isPodServiceCaller } from "../../access/pod-access.js";
 import { agentBelongsTo } from "./agent-belongs-to.js";
 import type { Context } from "../../types/context.js";
 import { resolveConfinedWorkspace } from "./confine-workspace.js";
@@ -51,6 +52,7 @@ export async function createHubProtocolCallerContext(
     apiKeyId?: string;
     apiKeyName?: string;
     ambientSessionId?: string | null;
+    podService?: boolean;
   }
 > {
   const db = await getDb();
@@ -67,6 +69,7 @@ export async function createHubProtocolCallerContext(
     apiKeyId?: string;
     apiKeyName?: string;
     ambientSessionId?: string | null;
+    podService?: boolean;
   } = {
     db,
     authenticated: true,
@@ -90,6 +93,11 @@ export async function createHubProtocolCallerContext(
     // Link proposals created during this request to the active session.
     sessionId: sessionId ?? null,
     ...(ambientSessionId !== undefined ? { ambientSessionId } : {}),
+    // Marked from the key's stored type, as the auth middleware read it (never
+    // from a body): the pod's own service key belongs to the pod without a seat.
+    ...(isPodServiceCaller({ apiKeyId: "hub-protocol", keyType })
+      ? { podService: true }
+      : {}),
   };
 
   return ctx;
