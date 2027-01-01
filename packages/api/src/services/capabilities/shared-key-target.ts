@@ -35,6 +35,7 @@ import {
 } from "@synap/database";
 import {
   links,
+  liveLinkWhere,
   secrets,
   tools,
   workspaceMembers,
@@ -320,7 +321,8 @@ export async function toolsInNoCapability(
         eq(links.fromType, "tool"),
         inArray(links.fromId, [...toolIds]),
         eq(links.toType, "capability"),
-        eq(links.linkType, "member_of")
+        eq(links.linkType, "member_of"),
+        liveLinkWhere()
       )
     );
   const held = new Set(members.map((m) => m.id));
