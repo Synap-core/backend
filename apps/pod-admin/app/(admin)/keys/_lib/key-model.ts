@@ -236,6 +236,17 @@ export function keyStatus(apiKey: {
   return { kind: "healthy", label: resolveStatusLabel("works"), quiet: true };
 }
 
+/** Does it still work: not revoked, not expired? Only such a key is rotated. */
+export function isLiveKey(apiKey: {
+  isActive: boolean;
+  expiresAt?: Date | string | null;
+}): boolean {
+  return (
+    apiKey.isActive &&
+    (!apiKey.expiresAt || new Date(apiKey.expiresAt).getTime() > Date.now())
+  );
+}
+
 export function normalizeScopes(
   s: string[] | string | null | undefined
 ): string[] {

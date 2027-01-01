@@ -15,8 +15,7 @@
  */
 
 import { createRoute, z } from "@hono/zod-openapi";
-import { db, eq, GrantRepository } from "@synap/database";
-import { apiKeys } from "@synap/database/schema";
+import { db, KeyEndedError, readLiveKey } from "@synap/database";
 import type { ApiKeyScope } from "@synap/database";
 import { apiKeyService } from "../../../services/api-keys.js";
 import { INTEGRATION_HUB_SCOPES } from "../../../services/hub-integration-registration.js";
@@ -28,6 +27,7 @@ import {
   revokeRequestedKey,
   type KeyRequestTokenError,
 } from "../../../services/key-requests.js";
+import { remainingDays } from "../../../utils/key-rotation.js";
 import { toPodAdminOrigin } from "../../../utils/pod-admin-origin.js";
 import { MAX_GRANT_PERMISSIONS } from "@synap-core/types/grants";
 import {
@@ -62,12 +62,6 @@ export function rotateCliRefusal(key: {
   )
     return "This key is narrower than the CLI scope set; rotating it would widen it.";
   return null;
-}
-
-/** Days left on an expiry (fractional), or undefined for a key that never expires. */
-function remainingDays(expiresAt: Date | null): number | undefined {
-  if (!expiresAt) return undefined;
-  return Math.max((expiresAt.getTime() - Date.now()) / 86_400_000, 1 / 1440);
 }
 
 export function registerKeysRoutes(app: HubHono): void {
@@ -135,10 +129,13 @@ export function registerKeysRoutes(app: HubHono): void {
       }
 
       // Load the full key record so we can forward the calling key's identity
-      // to the replacement key.
-      const keyRecord = await db.query.apiKeys.findFirst({
-        where: eq(apiKeys.id, keyId),
+      // to the replacement key. Only a live key is rotated.
+      const keyRecord = await readLiveKey(db, keyId).catch((err) => {
+        if (err instanceof KeyEndedError) return err;
+        throw err;
       });
+      if (keyRecord instanceof KeyEndedError)
+        return c.json({ error: keyRecord.message }, 400);
 
       if (!keyRecord) {
         return c.json({ error: "Calling key not found" }, 400);
@@ -191,27 +188,23 @@ export function registerKeysRoutes(app: HubHono): void {
           );
 
         // The grant is part of the credential: a rotated key that lost it
-        // would resolve as ungranted (everything its scopes allow).
+        // would touch nothing. It moves, and the old key ends, in one write,
+        // refused if the old key ended meanwhile.
         try {
-          await new GrantRepository(db).carryOver({
+          await apiKeyService.carryOver({
             fromKeyId: keyId,
             toKeyId: newKeyId,
             by: userId,
+            reason: "Rotated to updated CLI scopes",
           });
         } catch (err) {
           await apiKeyService.revokeApiKey(
             newKeyId,
             userId,
-            "Rotation could not carry the key's grant"
+            "Rotation could not replace the key"
           );
           throw err;
         }
-
-        await apiKeyService.revokeApiKey(
-          keyId,
-          userId,
-          "Rotated to updated CLI scopes"
-        );
 
         logger.info(
           { oldKeyId: keyId, newKeyId, userId },

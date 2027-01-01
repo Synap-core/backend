@@ -287,7 +287,7 @@ describe("ApiKeyService", () => {
       // Try to rotate
       await expect(
         apiKeyService.rotateApiKey(keyId, testUserId)
-      ).rejects.toThrow("Cannot rotate an inactive key");
+      ).rejects.toThrow("This key has ended. Make a new one.");
     });
   });
 
