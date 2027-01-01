@@ -182,6 +182,12 @@ beforeAll(async () => {
     `insert into project_members (id, project_id, user_id, role) values ($1,$2,$3,'guest')`,
     [randomUUID(), randomUUID(), GUEST]
   );
+  // The kind the new records are made as: a request the pod could not apply
+  // (no such kind) is refused at filing.
+  await q(
+    `insert into profiles (id, slug, display_name, profile_kind, scope, entity_scope, workspace_id, is_active, ui_hints, applicable_kinds)
+     values (gen_random_uuid(),'note','Note','kind','system','pod',null,true,'{}'::jsonb,null)`
+  );
   for (const [name, by] of Object.entries(UNPLACED))
     await request(idOf.get(name)!, null, by);
   await request(IN_SHARED, SHARED, { sourceId: ANA, createdBy: ANA });
@@ -1450,13 +1456,18 @@ describe("a request in no space about records only their owner reads", () => {
       >
     ) =>
       (
-        await insertPendingProposal({
-          workspaceId: SHARED,
-          createdBy: BENS_AGENT,
-          subjectUserId: BEN,
-          agentUserId: BENS_AGENT,
-          ...over,
-        })
+        await insertPendingProposal(
+          {
+            workspaceId: SHARED,
+            createdBy: BENS_AGENT,
+            subjectUserId: BEN,
+            agentUserId: BENS_AGENT,
+            ...over,
+          },
+          // This suite's database: the door's own default is the package's
+          // handle, which the mock does not replace inside the package.
+          db as unknown as Parameters<typeof insertPendingProposal>[1]
+        )
       ).proposal as typeof proposals.$inferSelect;
     expect(
       stampOf(
