@@ -39,6 +39,7 @@ import {
   readCellSites,
   setCellSites,
 } from "../services/cells/cell-sites-request.js";
+import { doorMeta } from "../access/door-rule.js";
 import { withReadsNamedInSource } from "@synap-core/types/cell-bridge";
 import { resolveCellSites } from "../services/cells/cell-sites.js";
 import { cellOutsideOrigins } from "@synap-core/types/renderables";
@@ -667,6 +668,12 @@ export const widgetDefinitionsRouter = router({
    * cell). `workspaceId` null: a pod-wide cell.
    */
   sites: podProcedure
+    .meta(
+      doorMeta({
+        class: "read",
+        target: { on: "row", table: "widget_definitions", field: "typeKey" },
+      })
+    )
     .input(
       z.object({
         typeKey: z.string().min(1).max(200),
@@ -696,6 +703,13 @@ export const widgetDefinitionsRouter = router({
    * its fingerprint (`error.data.cellSites`), as `upsert` does.
    */
   setSites: podProcedure
+    .meta(
+      doorMeta({
+        class: "person-only",
+        act: "record.change",
+        target: { on: "row", table: "widget_definitions", field: "typeKey" },
+      })
+    )
     .input(
       z.object({
         typeKey: z.string().min(1).max(200),

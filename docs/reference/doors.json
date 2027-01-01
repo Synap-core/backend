@@ -7,7 +7,7 @@
     "key": "How a limited key is bounded at this door today (access/grant-door-fence.ts); none: no key reaches it."
   },
   "counts": {
-    "app action": { "doors": 1360, "withRule": 145, "withoutRule": 1215 },
+    "app action": { "doors": 1362, "withRule": 147, "withoutRule": 1215 },
     "hub action": { "doors": 103, "withRule": 0, "withoutRule": 103 },
     "hub route": { "doors": 593, "withRule": 37, "withoutRule": 556 },
     "ai tool": { "doors": 146, "withRule": 16, "withoutRule": 130 },
@@ -11693,6 +11693,39 @@
       "class": "read",
       "rule": null,
       "from": null
+    },
+    {
+      "kind": "app action",
+      "name": "widgetDefinitions.setSites",
+      "key": "none",
+      "base": "podProcedure",
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "act": "record.change",
+        "target": {
+          "on": "row",
+          "table": "widget_definitions",
+          "field": "typeKey"
+        }
+      },
+      "from": "written"
+    },
+    {
+      "kind": "app action",
+      "name": "widgetDefinitions.sites",
+      "key": "none",
+      "base": "podProcedure",
+      "class": "read",
+      "rule": {
+        "class": "read",
+        "target": {
+          "on": "row",
+          "table": "widget_definitions",
+          "field": "typeKey"
+        }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
