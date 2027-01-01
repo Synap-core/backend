@@ -40,6 +40,7 @@ import { describeHeldWritesProposal } from "../deferred-writes.js";
 import { describeDevDeployProposal } from "../dev-deploy.js";
 import { describeVerbRunProposal, reviewToolRun } from "../capability-run.js";
 import { describeMarketInstallProposal } from "./market-install.js";
+import { describeAutomationSendProposal } from "./outbound.js";
 import { proposalsT } from "../copy.js";
 import {
   buildObjectActionTitle,
@@ -253,6 +254,11 @@ export function proposalHeading(
     deletePackTitle(p.data, payload) ??
     describeDevDeployProposal({ proposalType: p.proposalType, data: payload })
       ?.title ??
+    // A send an automation planned says what leaves and where.
+    describeAutomationSendProposal({
+      proposalType: p.proposalType,
+      data: payload,
+    })?.title ??
     null;
   // A capture says what it saves ("Save 3 decisions"), from the pod's graph;
   // the import of a process's app (`playbook_app`) keeps the generic title.
