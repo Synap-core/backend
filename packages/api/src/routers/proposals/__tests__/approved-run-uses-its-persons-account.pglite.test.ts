@@ -459,7 +459,8 @@ const REFUSED = expect.stringContaining(
  * What someone who is not the request's person is told when the request uses
  * that person's own, unshared account: it is theirs alone, that it exists
  * included (`assertMayDecidePersonalRequest`, the door above the account
- * rule).
+ * rule). The account rule itself is held under it by "the account rule under
+ * the door that answers first" below.
  */
 const HIDDEN = "Proposal not found";
 
@@ -760,6 +761,115 @@ describe("a key somebody else holds", () => {
       "applied"
     );
     expect(h.sent).toEqual(["api.key.test"]);
+  });
+});
+
+describe("the account rule under the door that answers first", () => {
+  // Anyone who is not the request's person is told it does not exist
+  // (HIDDEN above), before any account is looked at. The rule underneath
+  // still holds on its own: Ben approving Ana's request, each kind of account.
+  const asBensYes = <T>(
+    fn: () => Promise<T>,
+    more: { personId?: string | null; personMayApprove?: boolean } = {}
+  ) =>
+    runAsApprovedRequest(
+      {
+        approvedBy: BEN,
+        personId: ANA,
+        workspaceId: SPACE,
+        ...more,
+      },
+      fn
+    );
+  const callWith = (provider: string) =>
+    triggerProviderAction({
+      userId: BEN,
+      provider,
+      method: "GET",
+      path: "/v1/things",
+      workspaceId: SPACE,
+    });
+
+  it("a saved key of the approver's", async () => {
+    const ref = await keyOf(BEN);
+    expect(await asBensYes(() => callWith(ref))).toMatchObject({
+      success: false,
+      error: NOT_THEIRS,
+    });
+    expect(h.sent).toEqual([]);
+  });
+
+  it("a messaging account of the approver's", async () => {
+    const out = await asBensYes(() =>
+      sendExternalMessage({
+        userId: BEN,
+        threadId: "t-1",
+        accountId: `chat-${BEN}`,
+        body: "Hello",
+        alreadyApproved: true,
+        proposalId: randomUUID(),
+      })
+    );
+    expect(out).toMatchObject({ success: false, error: REFUSED });
+    expect(h.sent).toEqual([]);
+  });
+
+  it("a mailbox behind a bridge", async () => {
+    h.needsAccount = false;
+    const out = await asBensYes(() =>
+      sendExternalMessage({
+        userId: BEN,
+        threadId: "t-1",
+        body: "Hello",
+        alreadyApproved: true,
+        proposalId: randomUUID(),
+      })
+    );
+    expect(out).toMatchObject({ success: false, error: REFUSED });
+    expect(h.sent).toEqual([]);
+  });
+
+  it("a key granted to the approver alone", async () => {
+    const ref = await keyOf(CARL);
+    const id = await grant(ref, { person: BEN });
+    expect(await asBensYes(() => callWith(ref))).toMatchObject({
+      success: false,
+      error: REFUSED,
+    });
+    expect(h.sent).toEqual([]);
+    expect(await usesOf(id)).toBe(0);
+  });
+
+  it("the key of a tool that is off while it waits for review", async () => {
+    const tool = randomUUID();
+    await keyOf(BEN, false, { space: SPACE, by: BEN, tool });
+    await q(`update tools set approved=false where id=$1`, [tool]);
+    expect(await asBensYes(() => callWith(tool))).toMatchObject({
+      success: false,
+      error: REFUSED,
+    });
+    expect(h.sent).toEqual([]);
+  });
+
+  it("in its words, where its person may not approve it here", async () => {
+    const ref = await keyOf(BEN);
+    expect(
+      await asBensYes(() => callWith(ref), { personMayApprove: false })
+    ).toMatchObject({
+      success: false,
+      error: NOBODY_MAY_APPROVE_MESSAGE,
+    });
+  });
+
+  it("in its words, for a request that records no person", async () => {
+    const ref = await keyOf(ANA);
+    expect(
+      await asBensYes(() => callWith(ref), { personId: null })
+    ).toMatchObject({
+      success: false,
+      error: REQUEST_OF_NOBODY_MESSAGE,
+    });
+    expect(h.sent).toEqual([]);
   });
 });
 
