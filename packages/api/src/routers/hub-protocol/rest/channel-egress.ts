@@ -42,6 +42,7 @@ import {
   requireUuidParam,
 } from "./_shared.js";
 import { getConfinedWorkspace } from "../confine-workspace.js";
+import { actingPerson } from "../../../utils/stored-row-write.js";
 import { isPodAdmin } from "../../../utils/workspace-role.js";
 import {
   GRANT_DOOR_UNSUPPORTED,
@@ -65,12 +66,14 @@ const EGRESS_REFUSED =
 
 /**
  * What the key's person serves: a pod admin the whole queue, an owner or admin
- * of a space that space's rows. Null: nothing. A failed read throws.
+ * of a space that space's rows. Null: nothing. A key an agent holds is judged by
+ * the person it works for. A failed read throws.
  */
 async function egressReach(
-  personId: string | undefined
+  userId: string | undefined
 ): Promise<EgressReach | null> {
-  if (!personId) return null;
+  if (!userId) return null;
+  const personId = await actingPerson(userId);
   if (await isPodAdmin(personId)) return "pod";
   const managed = await db
     .select({ id: workspaces.id })

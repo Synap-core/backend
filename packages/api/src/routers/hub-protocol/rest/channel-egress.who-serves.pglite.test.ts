@@ -31,6 +31,7 @@ import type { HubHono, HubVariables } from "./_shared.js";
 
 const POD_ADMIN = randomUUID();
 const BRIDGE_AGENT = randomUUID();
+const MEMBER_AGENT = randomUUID();
 const MANAGER = randomUUID(); // admin of SPACE
 const NAMED = randomUUID(); // owns SPACE by name, with no seat
 const MEMBER = randomUUID(); // editor of SPACE, no more
@@ -87,8 +88,9 @@ beforeAll(async () => {
       [id, `${id}@example.test`]
     );
   await q(
-    `insert into users (id, email, user_type, created_by_user_id) values ($1, 'bridge@example.test', 'agent', $2)`,
-    [BRIDGE_AGENT, POD_ADMIN]
+    `insert into users (id, email, user_type, created_by_user_id)
+     values ($1, 'bridge@example.test', 'agent', $2), ($3, 'helper@example.test', 'agent', $4)`,
+    [BRIDGE_AGENT, POD_ADMIN, MEMBER_AGENT, MEMBER]
   );
   for (const [id, owner, slug] of [
     [POD, POD_ADMIN, "pod-admin"],
@@ -131,6 +133,10 @@ const POD_ADMIN_KEYS: Array<[string, Key]> = [
     "the bridge's agent key, whose person is a pod admin",
     { userId: POD_ADMIN, agentUserId: BRIDGE_AGENT },
   ],
+  [
+    "a key the agent of a pod admin holds itself",
+    { userId: BRIDGE_AGENT, agentUserId: BRIDGE_AGENT },
+  ],
 ];
 describe.each(POD_ADMIN_KEYS)("%s", (_who, key) => {
   it("is served every row, and acknowledges them", async () => {
@@ -167,6 +173,10 @@ describe.each([
 const REFUSED_KEYS: Array<[string, Key]> = [
   ["a member's key", { userId: MEMBER }],
   ["a member's key bound to their space", { userId: MEMBER, boundTo: SPACE }],
+  [
+    "a key the agent of a member holds itself",
+    { userId: MEMBER_AGENT, agentUserId: MEMBER_AGENT },
+  ],
   ["a key of no person of the pod", { userId: "system" }],
 ];
 describe.each(REFUSED_KEYS)("%s", (_who, key) => {
