@@ -16,7 +16,8 @@
  * Noise control (3.N2): per-automation `metadata.narrationMode`
  * (`always | changes | failures | off`, default `always`). `changes` posts
  * failures + the first success after a failure. Every post carries a
- * `groupKey` so feed UIs can collapse streaks.
+ * `groupKey` so feed UIs can collapse streaks. A run that held its steps
+ * (`UNVERIFIED_STEP_REASON`) posts once per automation.
  *
  * NEVER throws — a failure to narrate must never fail the run path. All callers
  * fire-and-forget; internal errors are logged at warn and swallowed.
@@ -35,6 +36,7 @@ import {
   ne,
   desc,
   isNull,
+  isNotNull,
   automations,
   automationRuns,
   automationStepRuns,
@@ -58,7 +60,10 @@ import type {
 import { createLogger } from "@synap-core/core";
 import { EventNames } from "@synap-core/types/events";
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
-import { READ_ONLY_NODE_TYPES } from "../workers/node-effects.js";
+import {
+  READ_ONLY_NODE_TYPES,
+  UNVERIFIED_STEP_REASON,
+} from "../workers/node-effects.js";
 import { runErrorShown } from "./run-error-shown.js";
 
 const logger = createLogger({ module: "post-run-summary" });
@@ -676,6 +681,32 @@ export async function postRunSummary(
     // (nothing retries once summary_message_id is non-NULL).
     let claimedWon = false;
     await db.transaction(async (tx) => {
+      // A run that held its steps is told ONCE per automation, not once per
+      // delivery: each run row keeps the reason. The automation's row is
+      // locked first, so two such runs ending together tell it once.
+      if (
+        run.status === "blocked_by_policy" &&
+        run.errorMessage === UNVERIFIED_STEP_REASON
+      ) {
+        await tx
+          .select({ id: automations.id })
+          .from(automations)
+          .where(eq(automations.id, automation.id))
+          .for("no key update");
+        const [told] = await tx
+          .select({ id: automationRuns.id })
+          .from(automationRuns)
+          .where(
+            and(
+              eq(automationRuns.automationId, automation.id),
+              eq(automationRuns.status, "blocked_by_policy"),
+              eq(automationRuns.errorMessage, UNVERIFIED_STEP_REASON),
+              isNotNull(automationRuns.summaryMessageId)
+            )
+          )
+          .limit(1);
+        if (told) return;
+      }
       const claimed = await tx
         .update(automationRuns)
         .set({ summaryMessageId: messageId })
