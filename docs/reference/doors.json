@@ -17710,15 +17710,25 @@
       "kind": "ai tool",
       "name": "synap_add_track_stage",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "project_tracks", "field": "trackId" }
+      },
+      "from": "written"
     },
     {
       "kind": "ai tool",
       "name": "synap_advance_track",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "project_tracks", "field": "trackId" }
+      },
+      "from": "written"
     },
     {
       "kind": "ai tool",
@@ -18630,8 +18640,13 @@
       "kind": "ai tool",
       "name": "synap_set_track_params",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "project_tracks", "field": "trackId" }
+      },
+      "from": "written"
     },
     {
       "kind": "ai tool",
@@ -18851,8 +18866,13 @@
       "kind": "ai tool",
       "name": "synap_update_track",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "project_tracks", "field": "trackId" }
+      },
+      "from": "written"
     },
     {
       "kind": "ai tool",

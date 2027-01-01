@@ -250,6 +250,94 @@ describe("an automation stamped to ask first", () => {
   });
 });
 
+describe("a write on a goal is judged by its project", () => {
+  const MEMBER = randomUUID(); // on the project, with no role in the space
+  const SPACE_PROJECT = randomUUID();
+  const SOLO_PROJECT = randomUUID(); // in no space, VIEWER's
+  const SPACE_GOAL = randomUUID(); // started by VIEWER, in OWNER's space
+  const SOLO_GOAL = randomUUID(); // started by OWNER, in VIEWER's project
+  const change: DoorRule = {
+    class: "governed",
+    act: "record.change",
+    target: { on: "row", table: "project_tracks", field: "trackId" },
+  };
+  const input = (id: string) => ({ trackId: id });
+
+  beforeAll(async () => {
+    await q(
+      `insert into users (id, email, user_type) values ($1, $2, 'human')`,
+      [MEMBER, `${MEMBER}@t`]
+    );
+    await q(
+      `insert into projects (id, user_id, workspace_id, name) values ($1, $2, $3, 'P')`,
+      [SPACE_PROJECT, OWNER, SPACE]
+    );
+    await q(`insert into projects (id, user_id, name) values ($1, $2, 'S')`, [
+      SOLO_PROJECT,
+      VIEWER,
+    ]);
+    await q(
+      `insert into project_members (id, project_id, user_id, role) values (gen_random_uuid(), $1, $2, 'editor')`,
+      [SPACE_PROJECT, MEMBER]
+    );
+    for (const [id, project, starter] of [
+      [SPACE_GOAL, SPACE_PROJECT, VIEWER],
+      [SOLO_GOAL, SOLO_PROJECT, OWNER],
+    ])
+      await q(
+        `insert into project_tracks (id, project_id, user_id, name) values ($1, $2, $3, 'G')`,
+        [id, project, starter]
+      );
+  });
+
+  it("who may write in the project's space may; a viewer, a project member and an outsider may not", async () => {
+    expect(await answer(person(OWNER), change, input(SPACE_GOAL))).toBe(
+      "go ahead: may_act"
+    );
+    for (const who of [VIEWER, MEMBER, OUTSIDER])
+      expect(await answer(person(who), change, input(SPACE_GOAL))).toBe(
+        "refuse: may_not_act"
+      );
+  });
+
+  it("the starter of a goal is attribution, not the owner", async () => {
+    // VIEWER started SPACE_GOAL and is refused; OWNER started SOLO_GOAL and is
+    // refused too: only the project's place counts.
+    expect(await answer(person(VIEWER), change, input(SPACE_GOAL))).toBe(
+      "refuse: may_not_act"
+    );
+    expect(await answer(person(OWNER), change, input(SOLO_GOAL))).toBe(
+      "refuse: may_not_act"
+    );
+  });
+
+  it("a goal of a project in no space follows the project's owner", async () => {
+    expect(await answer(person(VIEWER), change, input(SOLO_GOAL))).toBe(
+      "go ahead: may_act"
+    );
+    expect(await answer(person(OUTSIDER), change, input(SOLO_GOAL))).toBe(
+      "refuse: may_not_act"
+    );
+  });
+
+  it("a list of goals answers per goal, and a missing goal is unknown", async () => {
+    const missing = randomUUID();
+    expect(
+      await decideDoor(person(OWNER), change, {
+        trackId: [SPACE_GOAL, SOLO_GOAL, missing],
+      })
+    ).toEqual({
+      verdict: "refuse",
+      reason: "may_not_act",
+      rows: [
+        { id: SPACE_GOAL, verdict: "go ahead", reason: "may_act" },
+        { id: SOLO_GOAL, verdict: "refuse", reason: "may_not_act" },
+        { id: missing, verdict: "unknown", reason: "target_missing" },
+      ],
+    });
+  });
+});
+
 describe("the other classes", () => {
   it("read: who reads the row, and who does not", async () => {
     expect(await answer(person(VIEWER), readRecord, { id: RECORD })).toBe(
