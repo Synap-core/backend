@@ -40,6 +40,7 @@ vi.mock("../../../connectors/external-dispatch.js", () => ({
 // Whose conversation it is has its own suite (`what-is-judged-runs`).
 vi.mock("../../../services/connectors/sees-conversation.js", () => ({
   seesConversation: async () => true,
+  mailboxSendRefusal: async () => null,
 }));
 vi.mock("../../../connectors/index.js", () => ({
   getMessagingConnector: async () => ({ requiresAccount: () => false }),

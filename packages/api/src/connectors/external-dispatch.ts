@@ -122,6 +122,11 @@ import {
 } from "./channel-send.js";
 import type { MessagingConnector } from "./MessagingConnector.js";
 import {
+  mailboxRefusalMessage,
+  mailboxSendRefusal,
+  type MailboxRefusal,
+} from "../services/connectors/sees-conversation.js";
+import {
   heldSend,
   noAccountToSendFrom,
   type HeldSend,
@@ -138,6 +143,12 @@ import { trialSessionWriteRefusal } from "@synap/capability-gate";
 import type { SendGuidanceStamp } from "../services/playbooks/playbook-guidance.js";
 
 const logger = createLogger({ module: "external-dispatch" });
+
+const MAILBOX_REFUSAL_CLASS = {
+  unseen: "target_missing",
+  not_admin: "permission",
+  no_address: "validation",
+} as const satisfies Record<MailboxRefusal, FailureErrorClass>;
 
 /**
  * Mirror a dispatched call's auth outcome onto the connection-health store
@@ -1049,6 +1060,13 @@ export interface SendExternalMessageInput {
    * grant it asks instead of being refused.
    */
   delivery?: AiDelivery | null;
+  /**
+   * The person whose standing yes lets this AI post go out
+   * (`delivery-router.ts`, `whoAllowedTarget`): the pod's mailbox is judged on
+   * them, not on the person the post is written for. Never set from a request
+   * or its data.
+   */
+  allowedBy?: string | null;
   /** Why the outer gate asked for review (`proposals.governance_reason`). */
   governanceReason?: string | null;
   /** What a pod app asked, for the approval screen (intent actions). */
@@ -1281,6 +1299,30 @@ export async function sendExternalMessage(
       });
       if (denial && !input.delivery) return { success: false, error: denial };
       beyondGrant = !!denial;
+    }
+  }
+
+  // The pod's mailbox: a pod admin who sees the conversation sends from it
+  // (`mailboxSendRefusal`), decided by the channel this send goes out on. An
+  // AI post that only files a request is judged when it is approved.
+  const filesAiPost =
+    !!input.delivery && !!input.mustPropose && !input.alreadyApproved;
+  if (linkedChannel && !filesAiPost) {
+    const sender = input.alreadyApproved ? userId : (input.allowedBy ?? userId);
+    const refusal = await mailboxSendRefusal(sender, {
+      channelId: linkedChannel.id,
+      source: linkedChannel.externalSource,
+    });
+    if (refusal) {
+      return {
+        success: false,
+        error:
+          refusal === "unseen"
+            ? "That conversation does not exist or was archived."
+            : mailboxRefusalMessage(refusal),
+        errorClass: MAILBOX_REFUSAL_CLASS[refusal],
+        providerRef: linkedChannel.externalSource ?? undefined,
+      };
     }
   }
 
