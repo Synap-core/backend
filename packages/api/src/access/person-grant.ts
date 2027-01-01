@@ -131,7 +131,7 @@ export function personReadsWholeStream(
   if (!person) return true;
   const scopes =
     spaceId === null
-      ? [{ permissions: person.podPermissions }]
+      ? [{ permissions: person.noSpacePermissions ?? person.podPermissions }]
       : person.grant.scopes.filter((s) => spacesOf(s).includes(spaceId));
   // A role on a project reads less of what is filed there, in whichever space
   // it sits: the room cannot leave those records out. In a space they own, no

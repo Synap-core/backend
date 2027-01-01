@@ -495,10 +495,12 @@ export interface PersonGrant {
   readonly podPermissions: readonly string[];
   /**
    * Set when `podPermissions` is not a role chosen on their pod seat but the
-   * narrowest of the roles chosen on their other seats: the names of those
+   * narrowest of the roles chosen on their space seats: the names of those
    * roles. What they own or were given by name in no space stays readable.
    */
   readonly podFollowsSeats?: readonly string[];
+  /** With `podFollowsSeats`: what a record in NO space reads with. */
+  readonly noSpacePermissions?: readonly string[];
   /** The spaces where they hold a seat; the pod's role answers in any other. */
   readonly seatedSpaceIds?: readonly string[];
   /**

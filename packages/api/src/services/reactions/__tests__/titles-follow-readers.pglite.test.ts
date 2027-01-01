@@ -497,10 +497,12 @@ describe("what everybody may open", () => {
     };
     for (const kind of ["entity", "document"] as const) {
       // The cost does not follow the number of readers: what they hold is one
-      // read for them all (`personRoleProbes`), then the one statement.
-      const one = await asked(kind, [OLIVE]);
-      expect(one).toBeLessThanOrEqual(2);
-      expect(await asked(kind, people)).toBe(one);
+      // read for them all (`personRoleProbes`), one more for those a role
+      // limits, then the one statement. One reader no role limits: the probe
+      // and the statement; everyone else adds the same few for thirty as for two.
+      expect(await asked(kind, [OLIVE])).toBeLessThanOrEqual(2);
+      const two = await asked(kind, [OLIVE, BEN]);
+      expect(await asked(kind, people)).toBe(two);
     }
     spy.mockRestore();
   });

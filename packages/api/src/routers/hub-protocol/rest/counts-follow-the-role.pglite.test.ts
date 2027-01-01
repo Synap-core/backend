@@ -343,7 +343,7 @@ describe("in no space, a pod seat with no chosen role follows the roles chosen o
     await seat(W, p, ROLE);
     await seat(W2, p, ROLE_DEALS);
     const grant = await personGrantOf(db as never, p);
-    expect(grant?.podPermissions).toEqual(["entity.*.none"]);
+    expect(grant?.noSpacePermissions).toEqual(["entity.*.none"]);
     expect(await reads(p, await ownDeal(p))).toBe(true);
     expect(await reads(p, SHARED_DEAL)).toBe(false);
     expect(await refused(p, "create")).toBe(true);

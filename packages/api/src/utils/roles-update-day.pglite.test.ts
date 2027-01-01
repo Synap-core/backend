@@ -283,7 +283,15 @@ describe("a viewer from before", () => {
       );
       UNCHOSEN_VIEWERS.until = "members";
       expect(await start("Read the plan of the party")).toBe("created");
-      expect(await filed()).toBe(before + 1);
+      // Started outright: it files nothing. What was filed is named when it does.
+      expect(
+        await filed(),
+        JSON.stringify(
+          await q(
+            `select target_type, proposal_type, status from proposals order by created_at`
+          )
+        )
+      ).toBe(before + 1);
     } finally {
       UNCHOSEN_VIEWERS.until = was;
     }

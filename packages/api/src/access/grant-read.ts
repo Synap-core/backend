@@ -175,15 +175,15 @@ export interface GrantReadSpec {
    */
   spaceReach?: (spaces: string[], scope: GrantScope, userId?: string) => SQL;
   /**
-   * The projects a row is FILED in, where a write on it asks the person's role
-   * on each of them (`grantRequestsForWrite`). A person's role on such a project
-   * limits the row further than their role in its space.
-   */
-  /**
    * The rows the person owns or was given by name: in no space, a role that
    * follows their other seats (`PersonGrant.podFollowsSeats`) does not limit them.
    */
   mine?: (userId: string) => SQL;
+  /**
+   * The projects a row is FILED in, where a write on it asks the person's role
+   * on each of them (`grantRequestsForWrite`). A person's role on such a project
+   * limits the row further than their role in its space.
+   */
   filed?: {
     /** The space a row in NO space is homed in: a person's role there answers. */
     home?: AnyPgColumn;
@@ -894,6 +894,24 @@ function personKeyReadClause(
     seatedSpaces.length > 0
       ? sql`(${inSpaces(seatedSpaces)}) IS NOT TRUE`
       : sql`true`;
+  /**
+   * What their pod place lets through: a space where they hold no seat reads
+   * with their pod seat's role; a record in NO space with the narrowest of
+   * their space roles when the pod seat chose none, their own and shared-by-name
+   * records aside. Undefined: everything (a role that names no such record).
+   */
+  const podReads = () => {
+    const pod = reads(person.podPermissions);
+    if (!person.noSpacePermissions || !s?.workspaceColumn) return pod;
+    const narrowed = reads(person.noSpacePermissions);
+    if (narrowed === undefined) return pod;
+    const inNoSpace = sql`${s.workspaceColumn} IS NULL`;
+    const noSpace = userId && s.mine ? or(s.mine(userId), narrowed) : narrowed;
+    return or(
+      and(inNoSpace, noSpace),
+      and(sql`${s.workspaceColumn} IS NOT NULL`, pod ?? sql`true`)
+    );
+  };
   const byPlace = [
     ...spaceScopes.flatMap((x) => {
       const spaces = spacesOf(x).filter((id) => seatedSpaces.includes(id));
@@ -901,12 +919,7 @@ function personKeyReadClause(
         ? []
         : [and(inSpaces(spaces), reads(x.permissions))];
     }),
-    and(
-      unseated,
-      person.podFollowsSeats && userId && s?.mine
-        ? or(s.mine(userId), reads(person.podPermissions))
-        : reads(person.podPermissions)
-    ),
+    and(unseated, podReads()),
   ];
   const place = or(...byPlace);
   const seats = scopes.filter(

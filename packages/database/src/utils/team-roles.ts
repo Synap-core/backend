@@ -1053,11 +1053,17 @@ export async function teamRoleWriteRefusal(
             .join(".");
           const refusal = { role: names.join(", "), key };
           if (
-            namesSubject(grant.podPermissions, req.subject) &&
+            namesSubject(
+              grant.noSpacePermissions ?? grant.podPermissions,
+              req.subject
+            ) &&
             !(args.actions?.length ? args.actions : [req.action]).some(
               (action) =>
                 permits(
-                  { permissions: grant.podPermissions },
+                  {
+                    permissions:
+                      grant.noSpacePermissions ?? grant.podPermissions,
+                  },
                   { ...req, action }
                 )
             )
@@ -1555,20 +1561,21 @@ function grantFrom(
     (s && permissionsAt.get(s)) ?? ["*"];
 
   // A pod seat holding no chosen role (the default Member) leaves a record in
-  // no space to the narrowest of the roles chosen on their other seats.
+  // NO SPACE to the narrowest of the roles chosen on their space seats (a role
+  // on a project limits what is filed there, nothing else). A space where they
+  // hold no seat stays the pod seat's own.
   const chosenAt = (s: PlacedSeat) => permissionsAt.get(s) ?? null;
   const podChosen = podSeat ? chosenAt(podSeat) : null;
   const elsewhereSeats = podChosen
     ? []
     : // An empty list names nothing and limits nothing: it takes no part.
-      [...spaceSeats, ...projectSeats].filter(
-        (s) => (chosenAt(s)?.length ?? 0) > 0
-      );
+      spaceSeats.filter((s) => (chosenAt(s)?.length ?? 0) > 0);
   const podFollowsSeats = elsewhereSeats.map(roleNameAt);
-  const podPermissions: readonly string[] =
+  const podPermissions: readonly string[] = readsWith(podSeat);
+  const noSpacePermissions: readonly string[] =
     elsewhereSeats.length > 0
       ? narrowestOf(elsewhereSeats.map((s) => chosenAt(s)!))
-      : readsWith(podSeat);
+      : podPermissions;
   const seated = new Set(spaceSeats.map((s) => s.placeId!));
   const unseated = spaceIds.filter((id) => !seated.has(id));
 
@@ -1588,7 +1595,7 @@ function grantFrom(
   addSpaces(podPermissions, unseated);
 
   const scopes: GrantScope[] = [
-    { permissions: podPermissions, workspaceIds: [NO_SPACE_ID] },
+    { permissions: noSpacePermissions, workspaceIds: [NO_SPACE_ID] },
     ...[...spacesByPermissions.values()].map(({ p, ids }) => ({
       permissions: p,
       workspaceIds: ids,
@@ -1602,7 +1609,9 @@ function grantFrom(
     personId,
     grant: { scopes, clientId: null },
     podPermissions,
-    ...(elsewhereSeats.length > 0 ? { podFollowsSeats } : {}),
+    ...(elsewhereSeats.length > 0
+      ? { podFollowsSeats, noSpacePermissions }
+      : {}),
     seatedSpaceIds: [...seated],
     guestScopes: guests.map((s) => ({
       permissions: readsWith(s),

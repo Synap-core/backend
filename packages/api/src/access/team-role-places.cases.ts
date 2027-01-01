@@ -177,9 +177,11 @@ export const PLACE_CASES: readonly PlaceCase[] = [
   ]),
   ...when({ B: "tasks" }, [
     [
-      "in no space, with a role given to B, no pod seat: nothing limits it",
+      // The rule: a pod seat that chose no role leaves a record in no space to
+      // the narrowest of the roles chosen on their space seats (B: tasks).
+      "in no space, with a role given to B, no pod seat: B's role limits it",
       { ...deal(null), sharedWith: "B" },
-      true,
+      false,
     ],
   ]),
   ...when({ pod: "leads", A: "copied" }, [
@@ -249,9 +251,11 @@ export const PLACE_CASES: readonly PlaceCase[] = [
   ]),
   ...when({ A: "noSessions", B: "default" }, [
     [
-      "a session in no space, its project in A and B: the pod answers, not A",
+      // The rule: no pod role chosen, so a record in no space follows the
+      // narrowest of the roles chosen on their space seats (A: noSessions).
+      "a session in no space, its project in A and B: no pod role chosen, A's role limits it",
       session(null, "P"),
-      true,
+      false,
     ],
   ]),
   ...when({ pod: "noSessions", A: "default", B: "default" }, [

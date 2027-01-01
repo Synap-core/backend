@@ -454,9 +454,13 @@ describe("an upload is linked only to a channel its person may post in", () => {
     // A conversation the person does not read is not one the upload links to
     // (main's rule: the link follows the read); what a role refuses is a post
     // in one they DO read (below).
-    expect((await upload(ED, "deal", THREAD)).status).toBe(200);
-    expect((await finalize(ED, "deal", THREAD)).status).toBe(200);
-    expect((await upload(ED, "deal", "not-a-channel")).status).toBe(200);
+    // Not refused: each goes on to the store, which this suite stops there.
+    expect((await upload(ED, "deal", THREAD)).status).not.toBe(403);
+    expect(h.setBody).toHaveBeenCalledTimes(1);
+    expect((await finalize(ED, "deal", THREAD)).status).not.toBe(403);
+    expect(h.getMetadata).toHaveBeenCalledTimes(1);
+    expect((await upload(ED, "deal", "not-a-channel")).status).not.toBe(403);
+    expect(h.setBody).toHaveBeenCalledTimes(2);
   });
 
   it("CONTROL: the same uploads to the space's conversation, and its owner's to their own, reach the store", async () => {

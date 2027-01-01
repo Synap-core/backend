@@ -422,15 +422,20 @@ describe("a team role narrows what its holder reads", () => {
     ).toBeUndefined();
   });
 
-  it("the Field worker's grant: their role in W, nothing pod-wide widened", async () => {
+  it("the Field worker's grant: their role in W, and in no space the same role (the pod seat holds none)", async () => {
     const grant = await runWithPersonGrantOf(FW, async () =>
       getRequestPersonGrant()
     );
     expect(grant?.personId).toBe(FW);
     const inW = grant!.grant.scopes.find((s) => s.workspaceIds?.includes(W));
     expect(inW?.permissions).toEqual(FIELD_PERMISSIONS);
-    // A member's pod seat is a system row: the pod place reads as before.
+    // A member's pod seat is a system row that chose no role: a record in no
+    // space follows the narrowest of the roles chosen on their other seats.
     expect(grant!.podPermissions).toEqual(["*"]);
+    expect([...grant!.noSpacePermissions!].sort()).toEqual(
+      [...FIELD_PERMISSIONS].sort()
+    );
+    expect(grant!.podFollowsSeats?.length).toBe(1);
   });
 
   for (const [door, read] of Object.entries(DOORS)) {

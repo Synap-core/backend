@@ -49,6 +49,7 @@ import {
   type TeamRoleView,
   mayNarrow,
   renewPersonGrants,
+  personGrantOf,
 } from "@synap/database";
 import {
   grantRoles,
@@ -125,6 +126,12 @@ interface Own {
   role: Pick<TeamRoleView, "id" | "base" | "acts" | "systemKey">;
   /** On a project: the role that limits them in its space, or at the pod. */
   beneath?: Own;
+  /**
+   * What a record kept in NO space reads and changes with, when their pod seat
+   * chose no role and a role chosen on a space seat is narrower: the value the
+   * reader uses (`PersonGrant.noSpacePermissions`).
+   */
+  noSpace?: readonly string[];
 }
 
 const OWNER: Own = {
@@ -206,7 +213,15 @@ async function ownAt(
     };
   }
   if (!held) return null;
-  return { ...ownOf(held), ...(beneath ? { beneath } : {}) };
+  // A role given here is read in no space as its holder's own seats allow: what
+  // they give may not read more there than they do.
+  const noSpace = (await personGrantOf(conn as never, actorId))
+    ?.noSpacePermissions;
+  return {
+    ...ownOf(held),
+    ...(beneath ? { beneath } : {}),
+    ...(noSpace ? { noSpace } : {}),
+  };
 }
 
 /** What a Viewer's seat on a project does, for whoever gives it. */
@@ -272,6 +287,14 @@ async function widerThan(
     if (why) return why;
   }
   if (own.owner) return null;
+  if (own.noSpace) {
+    const beyond = permitsBeyond(role, {
+      permissions: [...own.noSpace],
+      base: own.role.base,
+    });
+    if (beyond.length > 0)
+      return `in records kept in no space your roles allow less: not ${beyond.slice(0, 3).join(", ")}.`;
+  }
   const wider = permitsBeyond(role, {
     permissions: own.permissions,
     base: own.role.base,
