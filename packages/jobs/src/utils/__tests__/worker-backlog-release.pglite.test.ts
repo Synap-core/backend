@@ -211,6 +211,21 @@ describe("releaseHeldWorkerRuns", () => {
     ).toBeUndefined();
   });
 
+  it("a held fire an inbound webhook started stays unverified on its release", async () => {
+    const a = await automation(PER_THING);
+    h.held = [
+      {
+        ...held(T1),
+        triggerPayload: { type: "webhook", webhookSubscriptionId: "sub-1" },
+      },
+      held(T2),
+    ];
+    await releaseHeldWorkerRuns(a);
+    expect(
+      h.sent.map((s) => (s.cause as { unverified?: true }).unverified)
+    ).toEqual([true, undefined]);
+  });
+
   it("no room → nothing", async () => {
     const a = await automation(PER_THING);
     h.pending = 3;

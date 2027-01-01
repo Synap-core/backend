@@ -1687,7 +1687,7 @@ export const sessionHandlers = {
         ? await import("../../../services/focus-sessions/work-graph-resume.js")
         : null;
     const designs = resume
-      ? await resume.readResumeDesigns(db, built.nodes)
+      ? await resume.readResumeDesigns(db, built.nodes, userId)
       : null;
     const { openLink } = await import("../../../utils/deep-links.js");
     const designFence =

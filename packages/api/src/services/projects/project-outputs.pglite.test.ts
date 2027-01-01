@@ -48,37 +48,11 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import { is } from "drizzle-orm";
+import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import { OpenAPIHono } from "@hono/zod-openapi";
-import {
-  db,
-  focusSessions,
-  proposals,
-  users,
-  chatTurns,
-  workspaces,
-  workspaceMembers,
-  apiKeys,
-  artifacts,
-  links,
-  entities,
-  documents,
-  views,
-  automations,
-  playbooks,
-  projects,
-  projectTracks,
-  sessionEvaluations,
-  podMembers,
-  projectMembers,
-  profiles,
-  channels,
-  channelMembers,
-  relations,
-  messages,
-  events,
-  sessionRunners,
-} from "@synap/database";
+import { db } from "@synap/database";
+import * as schema from "@synap/database/schema";
 import { sessionNeedsYou, tallyNeedsYou } from "@synap-core/types/units";
 import { AccessContext } from "../../access/index.js";
 import {
@@ -108,7 +82,7 @@ function ddlFor(table: PgTable): string {
     const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
     return `"${c.name}" ${type}${c.primary ? " primary key" : ""}`;
   });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
+  return `create table if not exists "${cfg.name}" (${cols.join(", ")});`;
 }
 
 const q = <T>(sql: string, params?: unknown[]) =>
@@ -204,39 +178,9 @@ async function artifact(
 const access = (userId = USER) => AccessContext.operator({ userId });
 
 beforeAll(async () => {
-  for (const t of [
-    focusSessions,
-    proposals,
-    users,
-    chatTurns,
-    workspaces,
-    workspaceMembers,
-    apiKeys,
-    artifacts,
-    links,
-    entities,
-    documents,
-    views,
-    automations,
-    playbooks,
-    projects,
-    projectTracks,
-    sessionEvaluations,
-    podMembers,
-    projectMembers,
-    profiles,
-    // The operator door's roster branch (`sessionReadableWhere`) reads these.
-    channels,
-    channelMembers,
-    // The listing rule the outputs scan composes reads filings (FB1020 B5).
-    relations,
-    // The needs-you rule's agent-evidence clock (`unitFacts`) reads these.
-    messages,
-    events,
-    // …and its terminal-wait input (`unitFacts.runnerWait`).
-    sessionRunners,
-  ]) {
-    await h.client!.exec(ddlFor(t as unknown as PgTable));
+  // Every table: what may be named is asked by each kind's own read rule.
+  for (const t of Object.values(schema) as unknown[]) {
+    if (is(t, PgTable)) await h.client!.exec(ddlFor(t));
   }
   // The needs-you clock reads the agent clock's projection (0550): its
   // table and triggers, from the migrations, as on a pod.

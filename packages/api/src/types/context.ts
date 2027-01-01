@@ -223,6 +223,13 @@ export interface Context {
   projectPlacementExplicitOnly?: true;
   /**
    * INTERNAL CHANNEL — never from a request (`createContext` never sets it).
+   * Set to `derived` by the approval of a graph whose stored session the pod
+   * only guessed (`storedSessionSource`): `entities.create` then files nothing
+   * into that session's project. The session itself still groups the records.
+   */
+  sessionSource?: "derived";
+  /**
+   * INTERNAL CHANNEL — never from a request (`createContext` never sets it).
    * A server door that composes a run's input itself, from what it already
    * floored for the caller, sets it before calling `automations.trigger`:
    * the channel re-run (`signal.ts`: an automation that fires for the
