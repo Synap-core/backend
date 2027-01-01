@@ -24,6 +24,13 @@
  *   - dotted builtin verb ids (`market.search`) — those run through run_capability,
  *     which every door has.
  *
+ * CODE EXAMPLES come out of each door as written (31 Dec 2026: the connector
+ * served `mutate("pod__update_entity")`, and four cells copied it). Every fenced
+ * block of every skill is rendered for both doors and compared. Only two things
+ * may change: a tool named in a json line's `//` comment, or in a block with no
+ * label, and there only into a name that door has. A block with no label that
+ * holds program code and would change fails: label it.
+ *
  * SECOND GUARD, same kind (skill vs code): the frame read ops agents read are
  * the ops the code answers (control-plane ticket 94f799a1). Agents building
  * HTML pages believed the page bridge had no read for relations and baked
@@ -65,6 +72,7 @@ import { toolNameOnDoor } from "../routers/mcp/define-tool.js";
 import {
   IS_ONLY_TOOL_TOKENS,
   NOT_A_DOOR_TOOL_TOKENS,
+  renderSkillForDoor,
   resolveTaughtToolToken,
 } from "../services/capability-briefs/door-tool-render.js";
 
@@ -173,6 +181,77 @@ describe("tripwire: taught tool tokens resolve to a door", () => {
       const pod = resolveTaughtToolToken(token);
       if (pod) expect(toolNameOnDoor(pod, "pod-mcp"), token).toBe(pod);
     }
+  });
+});
+
+/** Every line inside a fenced block: its number, its text, the block's label. */
+function codeLines(text: string): Array<{ at: number; label: string }> {
+  const out: Array<{ at: number; label: string }> = [];
+  let open: { fence: string; label: string } | null = null;
+  text.split("\n").forEach((line, at) => {
+    const m = /^\s*(?:> *)*(?:[-*+] +)?(`{3,}|~{3,}) *([^\s`]*)[^`]*$/.exec(
+      line
+    );
+    if (!open) {
+      if (m) open = { fence: m[1]!, label: m[2]!.toLowerCase() };
+    } else if (m && m[1]!.startsWith(open.fence) && !m[2]) open = null;
+    else out.push({ at, label: open.label });
+  });
+  return out;
+}
+
+const LOOKS_LIKE_CODE =
+  /=>|\bmutate\(|\b(?:const|let|await|import|function|return|SELECT)\b/;
+
+describe("tripwire: a code example is served as written", () => {
+  const doors = ["pod-mcp", "cp-connector"] as const;
+  const skills = markdownFiles(SKILLS_DIR).map((file) => {
+    const source = readFileSync(file, "utf8");
+    return {
+      rel: relative(SKILLS_DIR, file),
+      source: source.split("\n"),
+      code: codeLines(source),
+      served: doors.map((door) => ({
+        door,
+        lines: renderSkillForDoor(source, door).split("\n"),
+      })),
+    };
+  });
+
+  it("non-vacuity: it sees many examples, the cell writes among them", () => {
+    expect(skills.reduce((n, s) => n + s.code.length, 0)).toBeGreaterThan(1000);
+    const cells = skills.find((s) => s.rel === "surfaces/cell-authoring.md")!;
+    expect(
+      cells.code.some(
+        ({ at, label }) =>
+          label === "js" && cells.source[at]!.includes('mutate("update_entity"')
+      )
+    ).toBe(true);
+  });
+
+  it("no program line changes, and a comment or a text block only names tools", () => {
+    const wrong: string[] = [];
+    for (const { rel, source, code, served } of skills) {
+      for (const { door, lines } of served) {
+        for (const { at, label } of code) {
+          const before = source[at]!;
+          const after = lines[at]!;
+          if (before === after) continue;
+          const isJson = label === "json" || label === "jsonc";
+          const kept = isJson
+            ? before.slice(0, before.search(/(^|\s)\/\//))
+            : "";
+          const allowed = isJson
+            ? /(^|\s)\/\//.test(before) && after.startsWith(kept)
+            : label === "" && !LOOKS_LIKE_CODE.test(before);
+          if (!allowed) wrong.push(`${door} ${rel}:${at + 1} ${after.trim()}`);
+        }
+      }
+    }
+    expect(
+      wrong,
+      "A door changes a code example. Label the block with its language, or name the tool outside it."
+    ).toEqual([]);
   });
 });
 
