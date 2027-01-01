@@ -215,8 +215,7 @@ export function useFrameLoad(
   return {
     load: run + drawn.n,
     onLoad: ({ currentTarget }) => {
-      if (loaded.current === currentTarget) onLeft();
-      else loaded.current = currentTarget;
+      loaded.current = currentTarget;
     },
   };
 }
