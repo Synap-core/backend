@@ -60,6 +60,7 @@ describe("all = the one process as it ran before the split", () => {
       "skill-runtime-warm",
       "document-title-backfill",
       "retire-unasked-decision-asks",
+      "older-pages-base-text",
       "update-setting-host-sync",
       "session-changed-listener",
       "chat-turn-stop-listener",
@@ -144,6 +145,7 @@ describe("worker: the background side, no request side", () => {
       "control-plane-issuer-probe",
       "document-title-backfill",
       "retire-unasked-decision-asks",
+      "older-pages-base-text",
       "media-backfills",
       "pg-boss-send",
       // the worker mounts the deploy dir read-only (no update-setting folder)

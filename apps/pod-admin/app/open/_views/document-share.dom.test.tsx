@@ -61,6 +61,10 @@ interface Pod {
   nowFails: boolean;
   people: { shareId: string; email: string; versionId: string }[];
   sendingFails: boolean;
+  /** Reads that fail, by their path. */
+  unread: string[];
+  /** What was asked, by its path. */
+  asked: string[];
   /** `shares.pageSending` has not answered. */
   sendingWaits: boolean;
   /** While set, an act waits. */
@@ -272,7 +276,9 @@ vi.mock("../../../lib/trpc", async () => {
   const read = (path: string, input: unknown) => {
     const key = keyOf(path, input);
     let out: { data: unknown; error: unknown };
+    pod().asked.push(path);
     try {
+      if (pod().unread.includes(path)) throw refusal("INTERNAL_SERVER_ERROR");
       out = { data: answers[path]?.((input ?? {}) as Fields), error: null };
     } catch (error) {
       out = { data: h.cache.get(key)?.data, error };
@@ -512,6 +518,8 @@ beforeEach(() => {
     nowFails: false,
     people: [],
     sendingFails: false,
+    unread: [],
+    asked: [],
     sendingWaits: false,
     held: null,
     older: false,
@@ -1177,6 +1185,56 @@ describe("what is not sent", () => {
     await press(button("Try again", panel()));
     expect(row("invite")).toBeTruthy();
   });
+
+  const READS = {
+    sending: "shares.pageSending",
+    people: "shares.listPageShares",
+    link: "shares.publicCopy",
+  };
+  it.each([
+    ["people", "Couldn’t check who this page is shared with."],
+    ["link", "Couldn’t check whether this has a public link."],
+    ["people link", "Couldn’t check what is shared here."],
+    ["sending people link", "Couldn’t check what is shared here."],
+  ])(
+    "%s not read: one line, one Try again that asks for each of them, never 'not shared'",
+    async (which, words) => {
+      const failed = which
+        .split(" ")
+        .map((name) => READS[name as keyof typeof READS]);
+      live();
+      pod().people = [
+        { shareId: "s0", email: "b@example.com", versionId: "v1" },
+      ];
+      pod().unread = failed;
+      await openShare();
+      expect(
+        [...panel().querySelectorAll("[role=alert]")].map((x) => x.textContent)
+      ).toEqual([words]);
+      const again = () =>
+        [...panel().querySelectorAll("button")].filter(
+          (b) => b.textContent === "Try again"
+        );
+      expect(again()).toHaveLength(1);
+      // Nothing that rests on what was not read is offered as if there were none.
+      if (which.includes("people")) expect(row("invite")).toBeNull();
+      if (which.includes("link")) expect(row("public")).toBeNull();
+      pod().unread = [];
+      pod().asked = [];
+      await press(again()[0]);
+      expect(pod().asked).toEqual(expect.arrayContaining(failed));
+      // Only what failed.
+      expect(
+        pod()
+          .asked.filter((p) => Object.values(READS).includes(p))
+          .sort()
+      ).toEqual([...failed].sort());
+      expect(panel().querySelector("[role=alert]")).toBeNull();
+      expect(row("public")!.textContent).toContain("Anyone with the link");
+      expect(row("s0")).toBeTruthy();
+      expect(row("invite")!.textContent).toBe("Invite someone else");
+    }
+  );
 
   it("somebody who only reads the page: who can share it, and its PDF", async () => {
     pod().canEdit = false;

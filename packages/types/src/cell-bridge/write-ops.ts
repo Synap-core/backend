@@ -261,6 +261,19 @@ export function cellMayAct(row: unknown): boolean {
 }
 
 /**
+ * Whether a cell edits a page or slides by hand: its installed row declares
+ * the save of one. Only a renderer bundle from Synap may store that
+ * declaration (`cellMaySendPersonOp`). What the pod-wide search is lent to
+ * (`CELL_BRIDGE_EDITOR_POD_LENS_OPS`).
+ */
+export function cellEditsByHand(row: unknown): boolean {
+  return (
+    cellMaySendPersonOp(row, "save_slides") ||
+    cellMaySendPersonOp(row, "save_page")
+  );
+}
+
+/**
  * Ops that need AT LEAST ONE of these optional fields: an update that names
  * nothing to change is refused, never sent as an empty write.
  */

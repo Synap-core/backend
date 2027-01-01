@@ -114,16 +114,6 @@ export const en = {
   "edited.line":
     "It was changed since it was made. Making it again replaces those changes; the earlier version stays in its history.",
   "edited.replace": "Replace the changes",
-  "share.who": "Who can see it now",
-  "share.who.space": "People in its space",
-  "share.who.spaceNamed": "People in {space}",
-  "share.who.owner": "You, and anyone you shared it with",
-  "share.who.anyone": "Anyone with the link",
-  "share.who.unsure": "{who}. Not checked: whether anyone else can.",
-  "share.who.andPeople":
-    "{who}, and {n, plural, one {1 person} other {{n} people}} you shared it with",
-  "share.who.invited":
-    "{n, plural, one {1 person is invited} other {{n} people are invited}}, and can open it after joining.",
   "share.named.on": "A public link shows the writer’s name and the date.",
   "share.views":
     "Whoever opens this page or its PDF sees only the title of each Synap view: {names}. Change a title in Edit.",
@@ -252,16 +242,6 @@ export const fr: Catalog<typeof en> = {
   "edited.line":
     "Elle a été modifiée depuis sa création. La créer à nouveau remplace ces modifications ; la version précédente reste dans son historique.",
   "edited.replace": "Remplacer les modifications",
-  "share.who": "Qui peut le voir maintenant",
-  "share.who.space": "Les personnes de son espace",
-  "share.who.spaceNamed": "Les personnes de {space}",
-  "share.who.owner": "Vous, et les personnes avec qui vous l’avez partagé",
-  "share.who.anyone": "Toute personne qui a le lien",
-  "share.who.unsure": "{who}. Non vérifié : si d’autres le peuvent.",
-  "share.who.andPeople":
-    "{who}, et {n, plural, one {1 personne} other {{n} personnes}} avec qui vous l’avez partagé",
-  "share.who.invited":
-    "{n, plural, one {1 personne est invitée et pourra l’ouvrir} other {{n} personnes sont invitées et pourront l’ouvrir}} après avoir accepté.",
   "share.named.on": "Un lien public montre le nom de l’auteur et la date.",
   "share.views":
     "Qui ouvre cette page ou son PDF voit seulement le titre de chaque vue Synap : {names}. Un titre se change dans Modifier.",
