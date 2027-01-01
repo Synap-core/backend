@@ -58,6 +58,10 @@ export const READ_ONLY_NODE_TYPES: ReadonlySet<string> = new Set([
  * the fact (`propose-asserted-pr.ts`) and the verified copy runs the
  * automation in full. Read-only steps run.
  *
+ * ONE exception, decided by the executor (`firedByItsOwnWebhook`): a run fired
+ * directly by the webhook its own automation is bound to runs its steps. Its
+ * chain stays unverified, so everything it causes is held.
+ *
  * The step types: every node type is either read-only (above) or held. An
  * `output` step is classified by its output type below.
  */
@@ -110,19 +114,36 @@ export function heldOnUnverifiedRun(
 }
 
 export const UNVERIFIED_STEP_REASON =
-  "This run started from a fact the pod cannot verify. The step did nothing; accept the fact and this runs again in full.";
+  "This run started from something the pod cannot verify, so this step did nothing. If you are asked to accept the fact, accepting it runs this again in full.";
 
 /**
  * The output a held step records instead of running, or null when the step
- * runs (a verified run, or a step that is not held).
+ * runs (a verified run, or a step that is not held). `gate.unverified`: this
+ * run's own steps are held, which is not always its chain's mark (above).
  */
 export function unverifiedHoldOutput(
-  runContext: { unverified?: boolean },
+  gate: { unverified?: boolean },
   node: { type: string; data?: unknown }
 ): { status: "unverified"; held: true; reason: string } | null {
-  if (!runContext.unverified) return null;
+  if (!gate.unverified) return null;
   const outputType = (node.data as { outputType?: unknown } | undefined)
     ?.outputType;
   if (!heldOnUnverifiedRun(node.type, outputType)) return null;
   return { status: "unverified", held: true, reason: UNVERIFIED_STEP_REASON };
+}
+
+/**
+ * Did this step output come from a held step, or from a loop one of whose
+ * items was held? A run with one is not a plain success.
+ */
+export function wasHeldUnverified(output: unknown): boolean {
+  if (!output || typeof output !== "object") return false;
+  const o = output as { status?: unknown; held?: unknown; results?: unknown };
+  if (o.status === "unverified" && o.held === true) return true;
+  return (
+    Array.isArray(o.results) &&
+    o.results.some((r) =>
+      wasHeldUnverified((r as { output?: unknown } | null)?.output)
+    )
+  );
 }

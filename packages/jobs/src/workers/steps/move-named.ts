@@ -267,7 +267,12 @@ export async function executeMoveNamedStep(
       },
       "move_named: unverified text, nothing moved"
     );
-    return { status: "unverified", moved: 0, outcomes };
+    return {
+      status: "unverified",
+      held: toMove.length + toAppendOnly.length > 0,
+      moved: 0,
+      outcomes,
+    };
   }
 
   const append = async (row: Row): Promise<boolean | "proposed"> => {
