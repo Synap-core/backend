@@ -493,7 +493,9 @@ export function applyFilingVerdicts(
   verdicts: ReadonlyMap<string, MatchVerdict>
 ): { operations: CompositeProposalOperation[]; held: number } {
   const heldRefs = new Set<string>();
+  /** Items left alone: one per item, so a change on the record of an item already left out adds none. */
   let held = 0;
+  const heldItemRecords = new Set<string>();
   const next: CompositeProposalOperation[] = [];
   for (const op of operations) {
     const id = existingRecordOf(op);
@@ -504,13 +506,29 @@ export function applyFilingVerdicts(
           next.push({ ...op, existingEntityId: undefined });
           continue;
         }
-        held += 1;
+        if (op.op === "create_entity") {
+          held += 1;
+          heldItemRecords.add(id);
+        }
         if ("ref" in op && op.ref) heldRefs.add(op.ref);
         continue;
       }
     }
     next.push(op);
   }
+  // A change or a document on a record no left-out item names is an item of its own.
+  const lone = new Set<string>();
+  for (const op of operations) {
+    const id = existingRecordOf(op);
+    if (
+      id &&
+      op.op !== "create_entity" &&
+      (verdicts.get(id) ?? "none") !== "own" &&
+      !heldItemRecords.has(id)
+    )
+      lone.add(id);
+  }
+  held += lone.size;
   return {
     operations: next.filter(
       (op) =>

@@ -87,6 +87,21 @@ describe("applyFilingVerdicts", () => {
     expect(out.held).toBe(1);
   });
 
+  it("an item and the fill-in change on its record count as one item left alone", () => {
+    const fill: CompositeProposalOperation = {
+      op: "update_entity",
+      ref: "fill",
+      entityId: A,
+      patch: { title: "x" },
+    };
+    const out = applyFilingVerdicts(
+      [pinned("a", A), fill],
+      verdicts({ [A]: "held" })
+    );
+    expect(out.operations).toEqual([]);
+    expect(out.held).toBe(1);
+  });
+
   it("a facet declared on a left-out item goes with it", () => {
     const op: CompositeProposalOperation = {
       ...pinned("a", A),
