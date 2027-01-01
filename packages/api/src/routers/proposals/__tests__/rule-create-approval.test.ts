@@ -53,7 +53,10 @@ vi.mock("@synap/database", async (importOriginal) => ({
   eq: () => ({}),
 }));
 
-vi.mock("@synap/database/schema", () => ({
+vi.mock("@synap/database/schema", async (importOriginal) => ({
+  // The real module (other doors the executors load read its enums); only the
+  // status this suite names is stubbed.
+  ...(await importOriginal<typeof import("@synap/database/schema")>()),
   ProposalStatus: { APPROVED: "approved" },
 }));
 
