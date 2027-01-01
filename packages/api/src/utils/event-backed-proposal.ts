@@ -48,6 +48,25 @@ export interface CreateEventBackedProposalInput {
  * event, and assemble the proposal `data` payload (folding in correlationId +
  * requestedEventId). The two public functions diverge only AFTER this.
  */
+/** The line in a space, without words about a record kept elsewhere. */
+async function lineInSpace(
+  input: CreateEventBackedProposalInput,
+  line: Record<string, unknown>
+): Promise<Record<string, unknown>> {
+  const { requestLineInSpace } =
+    await import("../services/proposals/record-gate.js");
+  return requestLineInSpace(
+    {
+      targetType: input.targetType,
+      targetId: input.targetId ?? null,
+      proposalType: input.proposalType,
+      data: input.data,
+      workspaceId: input.workspaceId ?? null,
+    },
+    line
+  );
+}
+
 async function buildRequestedEventAndData(
   input: CreateEventBackedProposalInput
 ) {
@@ -66,11 +85,14 @@ async function buildRequestedEventAndData(
     workspaceId: input.workspaceId ?? undefined,
     correlationId,
     source: input.source ?? "api",
-    data: requestEventData(input, {
-      ...input.data,
-      proposalType: input.proposalType,
-      summary: input.summary,
-    }),
+    data: await lineInSpace(
+      input,
+      requestEventData(input, {
+        ...input.data,
+        proposalType: input.proposalType,
+        summary: input.summary,
+      })
+    ),
   });
 
   const data = {
@@ -265,13 +287,16 @@ export async function createAutoApprovedProposal(
     workspaceId: input.workspaceId ?? undefined,
     correlationId,
     source: input.source ?? "api",
-    data: requestEventData(input, {
-      ...input.data,
-      proposalType: input.proposalType,
-      summary: input.summary,
-      proposalId: proposal?.id,
-      autoApproved: true,
-    }),
+    data: await lineInSpace(
+      input,
+      requestEventData(input, {
+        ...input.data,
+        proposalType: input.proposalType,
+        summary: input.summary,
+        proposalId: proposal?.id,
+        autoApproved: true,
+      })
+    ),
   });
 
   return { proposal, requestedEvent, completedEvent, correlationId };

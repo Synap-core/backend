@@ -774,8 +774,11 @@ export async function diagnoseGlobal(params: {
         )
       ),
     // Duplicate proposals (twins): a capped scan of the pending rows.
+    // A twin's label is a request's words: a request about a record the
+    // reader may not open is named in neutral words (`record-gate.ts`).
     db
       .select({
+        id: proposals.id,
         proposalType: proposals.proposalType,
         targetType: proposals.targetType,
         targetId: proposals.targetId,
@@ -792,7 +795,12 @@ export async function diagnoseGlobal(params: {
         )
       )
       .orderBy(desc(proposals.createdAt))
-      .limit(PENDING_SCAN_LIMIT),
+      .limit(PENDING_SCAN_LIMIT)
+      .then(async (rows) =>
+        (
+          await import("../proposals/record-gate.js")
+        ).leaveUnreadableRequestsUnnamed(rows, { userId })
+      ),
     // Capability posture: installed verbs enabled vs not (user-floored).
     readCapabilityVerbPosture(userId, workspaceId),
     // Agent activity: per-agent PENDING proposal counts for this owner — the

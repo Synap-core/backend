@@ -73,6 +73,7 @@ import {
   operationsOf,
   partsNotShown,
   POINTS_AT_HIDDEN,
+  UNOPENABLE_RECORD,
   withoutHiddenRecords,
   withoutReviewWords,
 } from "./record-references.js";
@@ -137,6 +138,45 @@ export function recordIdsNamed(row: RecordRequestRow): Set<string> {
   };
   walk(row.data);
   return ids;
+}
+
+/**
+ * A request's event line in a space is read by the space's members, whoever
+ * may open the records it names: it holds the request's words only when
+ * every record it names lies in that space. Otherwise, and when where they lie
+ * cannot be read, it holds the neutral words the request itself shows to a
+ * reader who may not open them. A line in no space, or already one person's
+ * (`requestEventData`), is left as it is.
+ */
+export async function requestLineInSpace(
+  request: RecordRequestRow & { workspaceId?: string | null },
+  line: Record<string, unknown>
+): Promise<Record<string, unknown>> {
+  if (!request.workspaceId || "forUserId" in line) return line;
+  const ids = [...recordIdsNamed(request)];
+  if (ids.length === 0) return line;
+  try {
+    const [outside] = await db
+      .select({ id: entities.id })
+      .from(entities)
+      .where(
+        drizzleSql`${entities.id} = ANY(${`{${ids.join(",")}}`}::uuid[]) AND ${entities.workspaceId} IS DISTINCT FROM ${request.workspaceId}`
+      )
+      .limit(1);
+    if (!outside) return line;
+  } catch {
+    // Unread where they lie: the neutral words.
+  }
+  const { RECORD_REQUEST_WAITS, RECORD_REQUEST_DECIDED } =
+    await import("./session-content-redaction.js");
+  const decided = line.autoApproved === true;
+  return {
+    proposalType: line.proposalType ?? request.proposalType,
+    targetName: UNOPENABLE_RECORD,
+    summary: decided ? RECORD_REQUEST_DECIDED : RECORD_REQUEST_WAITS,
+    ...("proposalId" in line ? { proposalId: line.proposalId } : {}),
+    ...(decided ? { autoApproved: true } : {}),
+  };
 }
 
 /** Does the request change a record that must already exist? */

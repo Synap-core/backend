@@ -1172,19 +1172,27 @@ async function diagnoseClass(
         })
         .from(proposals)
         .where(lensWhere);
-      const rows = await db
-        .select({
-          proposalType: proposals.proposalType,
-          targetType: proposals.targetType,
-          targetId: proposals.targetId,
-          dedupHash: proposals.dedupHash,
-          data: proposals.data,
-          workspaceId: proposals.workspaceId,
-        })
-        .from(proposals)
-        .where(lensWhere)
-        .orderBy(desc(proposals.createdAt))
-        .limit(PROPOSAL_CLASS_SCAN_LIMIT);
+      // A twin's label is a request's words: a request about a record the
+      // reader may not open is named in neutral words (`record-gate.ts`).
+      const { leaveUnreadableRequestsUnnamed } =
+        await import("../proposals/record-gate.js");
+      const rows = await leaveUnreadableRequestsUnnamed(
+        await db
+          .select({
+            id: proposals.id,
+            proposalType: proposals.proposalType,
+            targetType: proposals.targetType,
+            targetId: proposals.targetId,
+            dedupHash: proposals.dedupHash,
+            data: proposals.data,
+            workspaceId: proposals.workspaceId,
+          })
+          .from(proposals)
+          .where(lensWhere)
+          .orderBy(desc(proposals.createdAt))
+          .limit(PROPOSAL_CLASS_SCAN_LIMIT),
+        { userId }
+      );
       // Same lens gap the GLOBAL door now names (`services/diagnose/global.ts`,
       // `mineOutsideLens`). `userVisibleWhere` is a WORKSPACE-membership
       // predicate, so a pending row whose `workspaceId` does not resolve to a
