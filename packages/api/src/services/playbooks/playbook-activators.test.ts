@@ -528,6 +528,7 @@ describe("only a LIVE playbook declares", () => {
       expect(call).toMatchObject({
         draft: true,
         grantNamedPermission: { subject: "playbook", action: "update" },
+        retiresOwnPlaybookStart: { playbookId: expect.any(String) },
       });
 
     setPlaybook(TWO, "active");
@@ -535,7 +536,10 @@ describe("only a LIVE playbook declares", () => {
     await run();
     const back = vi.mocked(updateRuleGoverned).mock.calls.map((c) => c[0]);
     expect(back).toHaveLength(2);
-    for (const call of back) expect(call.grantNamedPermission).toBeUndefined();
+    for (const call of back) {
+      expect(call.grantNamedPermission).toBeUndefined();
+      expect(call.retiresOwnPlaybookStart).toBeUndefined();
+    }
   });
 
   it("a duplicate copy carrying its SOURCE's memory still creates its own rules", async () => {
