@@ -23,7 +23,14 @@
  *   grant     the connection holds `proposal.approve_ordinary` on this
  *             proposal's own space (D3 fence, as every decision door)
  *   shape     {@link isOrdinaryShape}: only creating or updating ordinary
- *             records / documents, no pinning elsewhere, undoable
+ *             records / documents, no pinning elsewhere, undoable, and
+ *             nothing beside the change that the approval would also read
+ *             (no claim on a session's expected output); a batch of new
+ *             records only under {@link ORDINARY_BATCH_DOORS}; a document
+ *             the approval links only when it is this capture's own raw text
+ *   fields    {@link changesOnlyWhatWasJudged}: every property name is a field
+ *             of the record's kind, so the approval writes it under that name;
+ *             a create names no existing record
  *   classes   not sensitive (`SENSITIVE_APPROVALS`, read WITHOUT the pod's
  *             switched-off rows), not filed as the person, no page-only reason
  *   undo      the pod's own undo planner says it can be undone
@@ -61,10 +68,19 @@
  */
 
 import {
+  and,
+  documents,
+  entities,
   eq,
   extractIdentitySignals,
   getDb,
   getRequestGrant,
+  inArray,
+  isNull,
+  links,
+  liveLinkWhere,
+  ProfileResolutionService,
+  resolveMaterializedEntityWorkspaceId,
   users,
 } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
@@ -74,14 +90,18 @@ import {
   REVERSIBILITY_DOOR_CLASS,
 } from "@synap/governance-policy";
 import { sensitiveApprovalReason } from "@synap-core/types/presence";
+import { isUuid } from "@synap-core/types/property-render";
 import { hasAppliedItems } from "@synap-core/types/proposals/item-pack";
 import {
   isCompositeProposalData,
   proposalPageOnlyReason,
 } from "@synap-core/types/proposals";
+import { PROPOSAL_KEPT_KEY } from "@synap-core/types/proposals/ended";
 
 import { withProposalTargetPlace } from "../../access/proposal-target-place.js";
 import { stagedSourceBlobFrom } from "../../utils/store-entity-source-blob.js";
+import { capturePlanKey } from "../intake/record-structure-intake.js";
+import { GOVERNANCE_DECISION_KEY } from "../../utils/proposal-governance-decision.js";
 import { appSignInPublicId } from "../app-sign-in-policy.js";
 import { isSynapApp } from "../../routers/oauth/config.js";
 import {
@@ -136,6 +156,15 @@ export const ORDINARY_DOORS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * The doors a BATCH of new records may be filed under: the gate's own capture
+ * (`entity/create`) and `capture.graph`. Every op must still be a plain create.
+ */
+export const ORDINARY_BATCH_DOORS: ReadonlySet<string> = new Set([
+  "entity/create",
+  "entity/capture.graph",
+]);
+
+/**
  * The payload keys of a single proposal that are plain content. Any other key
  * (`global`, `sourceFile`, `projectId`, `targetWorkspaceId`, a `visibleTo`...)
  * makes it not ordinary: an unknown key is never waved through.
@@ -166,6 +195,112 @@ const ORDINARY_CREATE_OP_KEYS: ReadonlySet<string> = new Set([
   "properties",
   "content",
 ]);
+
+/**
+ * What a filed request may carry BESIDE its change (the request envelope, or a
+ * batch's siblings of `operations`): who asked and why, what the card shows,
+ * and the pod's own marks. The approval reads keys here too, so any key not
+ * listed makes the request not ordinary. {@link isOrdinarySibling} narrows
+ * the ones whose VALUE decides what is applied.
+ */
+const ORDINARY_ENVELOPE_KEYS: ReadonlySet<string> = new Set([
+  // The request envelope (`checkPermissionOrPropose`, the automation door).
+  "requestId",
+  "source",
+  "sourceId",
+  "workspaceId",
+  "targetType",
+  "targetId",
+  "targetName",
+  "changeType",
+  "reasoning",
+  "summary",
+  "_summary",
+  "policyReason",
+  "correlationId",
+  "requestedEventId",
+  "previousData",
+  "agentUserId",
+  "authorshipMode",
+  "automationRunId",
+  // The pod's own marks: placement, session, a reopen, the rule that asked.
+  "projectPlacement",
+  "sessionSource",
+  "sessionBoundBy",
+  "sessionBindPending",
+  PROPOSAL_KEPT_KEY,
+  GOVERNANCE_DECISION_KEY,
+  // A batch: its ops, where they came from and what the card shows.
+  "operations",
+  "graphSource",
+  "idempotencyKey",
+  "proposalProvenance",
+  "requiredLinks",
+  // Narrowed by value below.
+  "sourceDocumentIds",
+  "homes",
+  "bindings",
+  "dispositions",
+  "duplicateCheck",
+  "projectId",
+]);
+
+/** The keys a batch's request-shaped `data` may repeat under the envelope. */
+const ORDINARY_BATCH_INNER_KEYS: ReadonlySet<string> = new Set([
+  "operations",
+  "source",
+  "sourceDocumentIds",
+]);
+
+const isEmptyList = (v: unknown): boolean => Array.isArray(v) && v.length === 0;
+
+const isIdList = (v: unknown): v is string[] =>
+  Array.isArray(v) && v.every((id) => typeof id === "string" && isUuid(id));
+
+/** Is this one key beside the change harmless to approve unseen? */
+function isOrdinarySibling(
+  key: string,
+  value: unknown,
+  p: OrdinaryProposalRow
+): boolean {
+  if (!ORDINARY_ENVELOPE_KEYS.has(key)) return false;
+  const emptyBag = (v: unknown) => {
+    const bag = asBag(v);
+    return !!bag && Object.keys(bag).length === 0;
+  };
+  switch (key) {
+    // The approval links these documents to what it creates: which ones they
+    // are is read in {@link changesOnlyWhatWasJudged}.
+    case "sourceDocumentIds":
+      return isIdList(value);
+    // Where the records go: no project, and no space but the request's own.
+    case "homes": {
+      const homes = asBag(value);
+      const spaces = asBag(homes?.byWorkspace);
+      return (
+        emptyBag(homes?.byProject) &&
+        !!spaces &&
+        Object.keys(spaces).every((id) => id === p.workspaceId)
+      );
+    }
+    // Binds a chat channel to a new record.
+    case "bindings":
+      return isEmptyList(value);
+    // Drops or edits ops.
+    case "dispositions":
+      return emptyBag(value);
+    // Its twins are kept beside the new record: the person reads them first.
+    case "duplicateCheck": {
+      const check = asBag(value);
+      return check?.status === "clear" && isEmptyList(check.candidates);
+    }
+    // Files what is created into the project the request is filed in.
+    case "projectId":
+      return value === p.projectId;
+    default:
+      return true;
+  }
+}
 
 /** A composite this large is applied by the background job, never in a tap. */
 const ORDINARY_COMPOSITE_MAX_OPS = 25;
@@ -204,6 +339,7 @@ export interface OrdinaryProposalRow {
   agentUserId?: string | null;
   sessionId: string | null;
   projectId?: string | null;
+  subjectUserId?: string | null;
 }
 
 const asBag = (v: unknown): Record<string, unknown> | null =>
@@ -219,16 +355,34 @@ const asBag = (v: unknown): Record<string, unknown> | null =>
 export function isOrdinaryShape(p: OrdinaryProposalRow): boolean {
   const data = asBag(p.data);
   if (!data) return false;
+  const besideIsOrdinary = () =>
+    Object.entries(data).every(
+      ([key, value]) => key === "data" || isOrdinarySibling(key, value, p)
+    );
   if (isCompositeProposalData(p.data as never)) {
     const ops = (data.operations ?? []) as unknown[];
+    const inner = data.data === undefined ? {} : asBag(data.data);
     return (
+      ORDINARY_BATCH_DOORS.has(`${p.targetType}/${p.proposalType}`) &&
+      besideIsOrdinary() &&
+      !!inner &&
+      Object.entries(inner).every(
+        ([key, value]) =>
+          ORDINARY_BATCH_INNER_KEYS.has(key) &&
+          (key !== "sourceDocumentIds" || isIdList(value))
+      ) &&
       ops.length <= ORDINARY_COMPOSITE_MAX_OPS &&
       ops.every((raw) => {
         const op = asBag(raw);
         return (
           !!op &&
           op.op === "create_entity" &&
-          Object.keys(op).every((k) => ORDINARY_CREATE_OP_KEYS.has(k)) &&
+          Object.keys(op).every(
+            (k) =>
+              ORDINARY_CREATE_OP_KEYS.has(k) ||
+              // Naming the request's own space changes nothing.
+              (k === "targetWorkspaceId" && op[k] === p.workspaceId)
+          ) &&
           !mayMergeOntoExisting(op.profileSlug, op.properties)
         );
       })
@@ -246,9 +400,12 @@ export function isOrdinaryShape(p: OrdinaryProposalRow): boolean {
     return false;
   }
   const inner = asBag(data.data) ?? data;
+  if (inner !== data && !besideIsOrdinary()) return false;
   if (!Object.keys(inner).every((k) => ORDINARY_PAYLOAD_KEYS.has(k))) {
     return false;
   }
+  // The executor writes to the id the payload names: it is the one judged.
+  if (inner.id !== undefined && inner.id !== p.targetId) return false;
   // A create that could merge onto an existing record is not undoable.
   if (
     p.proposalType === "create" &&
@@ -260,6 +417,183 @@ export function isOrdinaryShape(p: OrdinaryProposalRow): boolean {
   // It lands where it was filed, never in another space.
   const landing = inner.resolvedWorkspaceId;
   return landing === undefined || landing === p.workspaceId;
+}
+
+/**
+ * Is every one of these the raw text THIS capture stored? Read on the
+ * documents' own rows, where the capture door marks them
+ * (`intakeSource`): the session the request is filed in, and the key of the
+ * very plan this request applies (`capturePlanKey`, the tie
+ * `stageExecuteSources` itself uses; its day is not compared, a request may be
+ * decided later). Owned by the person the request is for, who is the approver,
+ * and not yet the source of any record.
+ */
+async function isThisCapturesRaw(
+  p: OrdinaryProposalRow,
+  userId: string,
+  ids: string[]
+): Promise<boolean> {
+  if (!p.sessionId || p.subjectUserId !== userId) return false;
+  const ops = asBag(p.data)?.operations;
+  if (!Array.isArray(ops)) return false;
+  const plan = capturePlanKey(ops, [])?.split(":")[2];
+  if (!plan) return false;
+
+  const db = await getDb();
+  const rows = await db
+    .select({ metadata: documents.metadata })
+    .from(documents)
+    .where(
+      and(
+        inArray(documents.id, ids),
+        eq(documents.userId, userId),
+        isNull(documents.deletedAt)
+      )
+    );
+  const isRaw = (metadata: unknown) => {
+    const source = asBag(asBag(metadata)?.intakeSource);
+    const keys = source?.planKeys;
+    return (
+      source?.kind === "text" &&
+      source.sessionId === p.sessionId &&
+      Array.isArray(keys) &&
+      keys.some((key) => String(key).split(":")[2] === plan)
+    );
+  };
+  if (rows.length !== ids.length || !rows.every((r) => isRaw(r.metadata))) {
+    return false;
+  }
+  const [already] = await db
+    .select({ id: links.id })
+    .from(links)
+    .where(
+      and(
+        eq(links.fromType, "document"),
+        inArray(links.fromId, ids),
+        eq(links.linkType, "produced"),
+        liveLinkWhere()
+      )
+    )
+    .limit(1);
+  return !already;
+}
+
+/**
+ * The half of the shape that needs the pod: does the approval write exactly
+ * the names judged, and does a create leave every existing record alone?
+ *
+ * The approval renames a near-miss property onto a field of the kind and makes
+ * a field of an unknown one (`reconcileApprovedProperties`), so each name must
+ * already be a field, read through the same kind and space the executor reads.
+ * A create under an id that names a record lands on that record.
+ *
+ * And a document the approval links to what it creates is one this request's
+ * own capture kept ({@link isThisCapturesRaw}).
+ */
+async function changesOnlyWhatWasJudged(
+  p: OrdinaryProposalRow,
+  userId: string
+): Promise<boolean> {
+  const data = asBag(p.data) ?? {};
+  const db = await getDb();
+
+  const linked = [
+    ...new Set(
+      [data, asBag(data.data)].flatMap(
+        (bag) => (bag?.sourceDocumentIds as string[] | undefined) ?? []
+      )
+    ),
+  ];
+  if (linked.length > 0 && !(await isThisCapturesRaw(p, userId, linked))) {
+    return false;
+  }
+
+  const profiles = new ProfileResolutionService(db);
+
+  const areFields = async (
+    profileId: string,
+    workspaceId: string | null,
+    names: string[]
+  ) => {
+    const fields = new Set(
+      (await profiles.getEffectiveProperties(profileId, workspaceId)).map(
+        (f) => f.slug
+      )
+    );
+    return names.every((name) => fields.has(name));
+  };
+  // `undefined` names nothing; anything but a plain object cannot be judged.
+  const namesOf = (properties: unknown): string[] | null => {
+    if (properties === undefined) return [];
+    const bag = asBag(properties);
+    return bag ? Object.keys(bag) : null;
+  };
+  const createsWithFields = async (
+    profileSlug: unknown,
+    properties: unknown,
+    workspaceId: string | null
+  ) => {
+    const names = namesOf(properties);
+    if (!names) return false;
+    if (names.length === 0) return true;
+    if (typeof profileSlug !== "string") return false;
+    const kind = await profiles.resolveProfile(
+      profileSlug,
+      userId,
+      workspaceId
+    );
+    // By its slug, so the identity signals were read for the kind applied.
+    return (
+      kind?.slug === profileSlug &&
+      (await areFields(kind.id, workspaceId, names))
+    );
+  };
+
+  if (isCompositeProposalData(p.data as never)) {
+    for (const raw of data.operations as unknown[]) {
+      const op = asBag(raw)!;
+      if (
+        !(await createsWithFields(op.profileSlug, op.properties, p.workspaceId))
+      ) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  if (p.targetType !== "entity") return true;
+  const inner = asBag(data.data) ?? data;
+  const recordOf = async (id: string) =>
+    (
+      await db
+        .select({
+          profileId: entities.profileId,
+          workspaceId: entities.workspaceId,
+        })
+        .from(entities)
+        .where(eq(entities.id, id))
+        .limit(1)
+    )[0];
+
+  if (p.proposalType === "create") {
+    if (typeof inner.id === "string" && (await recordOf(inner.id))) {
+      return false;
+    }
+    return createsWithFields(
+      inner.profileSlug,
+      inner.properties,
+      resolveMaterializedEntityWorkspaceId(inner, p.workspaceId)
+    );
+  }
+
+  const names = namesOf(inner.properties);
+  if (!names) return false;
+  if (names.length === 0) return true;
+  const record = p.targetId ? await recordOf(p.targetId) : undefined;
+  return (
+    !!record?.profileId &&
+    areFields(record.profileId, p.workspaceId ?? record.workspaceId, names)
+  );
 }
 
 /** The connection a request is, when it is a person's app token. */
@@ -474,6 +808,10 @@ export async function ordinaryApprovalVerdict(
   }
   const decides = await mayDecideHere(args, "approve");
   if (!decides.ok) return decides;
+  // These read the pod, so only a caller who may decide gets this far.
+  if (!isRun && !(await changesOnlyWhatWasJudged(p, args.userId))) {
+    return refuse("not_ordinary");
+  }
   // Last, because it reads the playbook: what this run could reach.
   if (isRun && !(await isOrdinaryRun(p, args.userId))) {
     return refuse("run_needs_the_sheet");
