@@ -232,6 +232,8 @@ interface Asked {
   targetId?: string;
   /** Default: the space the maker writes in. */
   space?: string | null;
+  /** It names a record they do not see: nobody decides it, so they take it back. */
+  unseen?: true;
 }
 async function waiting(door: string, asked: Asked) {
   const [targetType, proposalType] = door.split("/");
@@ -268,7 +270,7 @@ async function expectHandedOver(door: string, asked: Asked, approver = MAKER) {
   expect(await statusOf(id)).toBe("approved");
 }
 
-/** Refused at the approve door and by the check alone; still theirs to refuse. */
+/** Refused at the approve door and by the check alone; still theirs to end. */
 async function expectRefused(door: string, asked: Asked, approver = MAKER) {
   const { id, targetId, workspaceId } = await waiting(door, asked);
   await expect(
@@ -283,7 +285,16 @@ async function expectRefused(door: string, asked: Asked, approver = MAKER) {
   ).rejects.toThrow();
   expect(handedOver()).toEqual([]);
   expect(await statusOf(id)).not.toBe("approved");
-  await (await as(MAKER)).reject({ proposalId: id });
+  const maker = await as(MAKER);
+  if (asked.unseen) {
+    await expect(maker.reject({ proposalId: id })).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+    await maker.withdraw({ proposalId: id });
+    expect(await statusOf(id)).toBe("withdrawn");
+    return;
+  }
+  await maker.reject({ proposalId: id });
   expect(await statusOf(id)).toBe("rejected");
 }
 
@@ -347,7 +358,10 @@ const PAIRS: Record<
     ],
     notTheirs: [
       ["somebody else's session", link({ fromId: THEIR_SESSION })],
-      ["a record they do not see", link({ toId: PRIVATE_RECORD })],
+      [
+        "a record they do not see",
+        { ...link({ toId: PRIVATE_RECORD }), unseen: true },
+      ],
       ["a type with a door of its own", link({ linkType: "assigned_to" })],
       ["a type no door files", link({ linkType: "belongs_to_project" })],
       [
@@ -366,7 +380,7 @@ const PAIRS: Record<
     notTheirs: [
       [
         "a record they do not see",
-        relation({ targetEntityId: PRIVATE_RECORD }),
+        { ...relation({ targetEntityId: PRIVATE_RECORD }), unseen: true },
       ],
       ["a membership", relation({ type: "belongs_to_project" })],
       ["a sharing", relation({ type: "visible_to" })],
