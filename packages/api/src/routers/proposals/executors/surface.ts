@@ -2,10 +2,17 @@ import { TRPCError } from "@trpc/server";
 import { db, proposals, and, eq, transitionProposal } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
 import type { ProposalLandedKind } from "@synap-core/types/proposals/landed";
-import type { AttachableSurfaceType } from "@synap-core/types/surfaces";
+import type {
+  AttachableSurfaceType,
+  SurfaceAnchor,
+} from "@synap-core/types/surfaces";
 import { registerProposalExecutor } from "../execution-registry.js";
 import { reportApproved, storedProposalFields } from "./shared.js";
-import { applyApprovedSurfaceLink } from "../../../services/surfaces/attach.js";
+import {
+  anchorWorkspaceId,
+  applyApprovedSurfaceLink,
+} from "../../../services/surfaces/attach.js";
+import { assertDecidesWhereKept } from "../written-space.js";
 import { applyCreateSurface } from "../../../services/surfaces/create.js";
 
 /**
@@ -43,6 +50,19 @@ export function registerSurfaceExecutors(): void {
         // edge, a detach of what is gone), so a second approval re-runs it
         // harmlessly; the claim on PENDING below says which one landed it.
         const data = storedProposalFields(proposal);
+
+        // Its person's right on both ends is asked below, as at the direct
+        // door. Its approver decides where the object is kept, and where a new
+        // body lands, whatever space the request names.
+        const anchor = data.anchor as SurfaceAnchor | undefined;
+        if (anchor?.kind && anchor.id)
+          await assertDecidesWhereKept(
+            proposal,
+            userId,
+            await anchorWorkspaceId(anchor)
+          );
+        if (action === "create" && typeof data.bodyWorkspaceId === "string")
+          await assertDecidesWhereKept(proposal, userId, data.bodyWorkspaceId);
 
         let rows: number;
         let primaryId: string | undefined;

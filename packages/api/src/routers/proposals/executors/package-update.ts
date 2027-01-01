@@ -13,6 +13,7 @@ import { db } from "@synap/database";
 import { registerProposalExecutor } from "../execution-registry.js";
 import {
   assertApplied,
+  assertPodAdminApproves,
   reportApproved,
   storedProposalFields,
 } from "./shared.js";
@@ -49,6 +50,7 @@ export function registerPackageUpdateExecutors(): void {
       if (await isPackageUpdateProposalApproved(input.proposalId)) {
         return { success: true, alreadyApproved: true };
       }
+      await assertPodAdminApproves(userId);
 
       const [{ listInstalledPackages }, whole] = await Promise.all([
         import("../../../services/package-updates/standing.js"),
@@ -105,6 +107,7 @@ export function registerPackageUpdateExecutors(): void {
       if (await isPackageUpdateProposalApproved(input.proposalId)) {
         return { success: true, alreadyApproved: true };
       }
+      await assertPodAdminApproves(userId);
 
       const { updateAgentTemplate } =
         await import("../../../services/agent-templates/update.js");

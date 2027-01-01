@@ -16,7 +16,6 @@ import { BaseRepository } from "./base-repository.js";
 import type { EventRepository } from "./event-repository.js";
 import type { LensScope } from "@synap-core/types/lens";
 import type {
-  Document,
   DocumentRead,
   DocumentVersionAuthor,
   NewDocument,
@@ -50,6 +49,8 @@ export interface CreateDocumentInput {
   mimeType: string | null;
   projectId?: string;
   metadata?: Record<string, unknown>;
+  /** What a made page remembers it shows (0618); `create` stamps its `page`. */
+  follows?: Record<string, unknown>;
   /** `documents.scope` (0387) — a scope the door already read and floored. */
   scope?: LensScope | null;
   /** `documents.refresh_automation_id` (0387) — a refresher the door already checked. */
@@ -122,7 +123,12 @@ export class DocumentRepository extends BaseRepository<
    * Create a new document
    * Emits: documents.create.completed
    */
-  async create(data: CreateDocumentInput, userId: string): Promise<Document> {
+  async create(
+    data: CreateDocumentInput,
+    userId: string
+  ): Promise<DocumentRead> {
+    // The record describes revision 1, the one this row is made at.
+    const follows = data.follows ? { ...data.follows, page: 1 } : undefined;
     // The documents row and its v1 snapshot must be written atomically — a row
     // with currentVersion=1 but no matching version is a corrupt document. Wrap
     // both inserts in one transaction. The completed event is emitted after the
@@ -142,6 +148,7 @@ export class DocumentRepository extends BaseRepository<
           size: data.size,
           mimeType: data.mimeType,
           metadata: data.metadata,
+          ...(follows ? { follows } : {}),
           ...(data.scope ? { scope: data.scope } : {}),
           ...(data.refreshAutomationId
             ? { refreshAutomationId: data.refreshAutomationId }
@@ -158,7 +165,7 @@ export class DocumentRepository extends BaseRepository<
             createdByKind: data.createdByKind,
           }),
         } as NewDocument)
-        .returning();
+        .returning(documentReadColumns);
 
       // Bytes-mode: the caller already uploaded the version snapshot — write the
       // v1 row from the supplied snapshot values, no re-upload.
@@ -188,6 +195,7 @@ export class DocumentRepository extends BaseRepository<
           ...storedVersionValues(snapshot),
           ...initialVersionAuthor(data, userId),
           message: "Initial version",
+          ...(follows ? { follows } : {}),
         } as NewDocumentVersion);
       }
 

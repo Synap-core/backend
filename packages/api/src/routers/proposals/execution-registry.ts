@@ -24,6 +24,7 @@ import {
   isDeletion,
 } from "../../services/proposals/deletion-target.js";
 import { runApprovedAct } from "../../services/proposals/approved-act.js";
+import { doorOfRequest } from "../../services/proposals/request-door.js";
 import type { GuidesOff } from "@synap-core/types/package-updates";
 import type { ProposalPartialApply } from "../../services/proposals/member-fixes.js";
 import type {
@@ -430,7 +431,10 @@ class ProposalExecRegistryClass {
   ): ProposalExecutor | undefined {
     const composite = this.exact.get(compositeKey);
     if (composite) return composite;
-    if (proposalTypeKey) {
+    // A type alone names only a type-only executor. One keyed on its target
+    // ("entity/create") is reached through that target, so what is judged is
+    // what runs.
+    if (proposalTypeKey && !proposalTypeKey.includes("/")) {
       const byType = this.exact.get(proposalTypeKey);
       if (byType) return byType;
     }
@@ -539,7 +543,7 @@ export async function dispatchProposalApproval(
   ) => Promise<void>
 ): Promise<ProposalExecutorResult> {
   const executor = proposalExecRegistry.resolve(
-    `${args.proposal.targetType}/${args.proposal.proposalType}`,
+    doorOfRequest(args.proposal),
     args.proposal.proposalType ?? ""
   );
 

@@ -172,7 +172,10 @@ describe("add another account", () => {
       { connectionId: "brk-2", provider: "slack" },
     ];
     await wait();
-    expect(h.replaced).toEqual(["/sources/add?step=done&service=slack&add=1"]);
+    // The account that landed goes along, so the success step names it.
+    expect(h.replaced).toEqual([
+      "/sources/add?step=done&service=slack&add=1&connection=brk-2",
+    ]);
   });
 });
 
@@ -203,6 +206,8 @@ describe("reconnect", () => {
     expect(h.sessions).toEqual([{ providerId: "slack", replaces: "brk-1" }]);
     h.connections = [{ connectionId: "brk-9", provider: "slack" }];
     await wait();
-    expect(h.replaced).toEqual(["/sources/add?step=done&service=slack"]);
+    expect(h.replaced).toEqual([
+      "/sources/add?step=done&service=slack&connection=brk-9&reconnected=1",
+    ]);
   });
 });

@@ -72,35 +72,40 @@ describe("the install rung: a member's install request never approves itself", (
       agentUserId?: string | null;
     };
     f: ReviewAuthorityFacts;
+    own: boolean;
   }> = [
     {
       name: "the member who asked, pod-wide",
       proposal: { workspaceId: null, data: { sourceId: VIEWER } },
       f: facts({}),
+      own: true,
     },
     {
       name: "the human who owns the asking agent, pod-wide",
       proposal: { workspaceId: null, data: {}, agentUserId: AGENT },
       f: facts({ agentCreatedByUserId: VIEWER }),
+      own: true,
     },
     {
       name: "an editor under any_editor, in a space",
       proposal: { workspaceId: "ws-1", data: {} },
       f: facts({ policy: "any_editor", memberRole: "editor" }),
+      own: false,
     },
     {
       name: "the editor who asked, in a space",
       proposal: { workspaceId: "ws-1", data: { sourceId: VIEWER } },
       f: facts({ memberRole: "editor" }),
+      own: true,
     },
   ];
 
   it.each(admitted)(
-    "$name: admitted on another proposal, refused on an install",
-    ({ proposal, f }) => {
+    "$name: admitted on another proposal, refused on an install; their own, they may refuse",
+    ({ proposal, f, own }) => {
       expect(decide(ENTITY, proposal, f)).toBe(true);
       expect(decide(INSTALL, proposal, f)).toBe(false);
-      expect(decide(INSTALL, proposal, f, "reject")).toBe(false);
+      expect(decide(INSTALL, proposal, f, "reject")).toBe(own);
     }
   );
 
@@ -177,7 +182,8 @@ describe("the install rung decides on the install's effective scope", () => {
         data: { sourceId: VIEWER, ...data },
       };
       expect(decide(INSTALL, proposal, OWNER)).toBe(false);
-      expect(decide(INSTALL, proposal, OWNER, "reject")).toBe(false);
+      // They asked for it: their own no.
+      expect(decide(INSTALL, proposal, OWNER, "reject")).toBe(true);
       expect(decide(INSTALL, proposal, POD_ADMIN)).toBe(true);
     }
   );
@@ -213,7 +219,7 @@ describe("the install rung decides on the install's effective scope", () => {
           data: { sourceId: VIEWER, kind: "agent" },
         },
         userId: VIEWER,
-        purpose: "reject",
+        purpose: "approve",
         facts: facts({}),
       }).allowed
     ).toBe(false);

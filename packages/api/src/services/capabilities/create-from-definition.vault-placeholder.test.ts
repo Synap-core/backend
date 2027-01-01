@@ -37,6 +37,12 @@ vi.mock("../../utils/permission-check.js", () => ({
 vi.mock("../../utils/workspace-write-access.js", () => ({
   assertWorkspaceWrite: vi.fn(async () => undefined),
 }));
+// Who is a pod admin is read on real tables in
+// connectors/shared-key-target.pglite.test.ts; this file stubs the db.
+vi.mock("../../utils/workspace-role.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  isPodAdmin: async () => false,
+}));
 vi.mock("./cp-template-client.js", () => ({
   fetchCPCapabilityTemplate: vi.fn(async () => null),
 }));

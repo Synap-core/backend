@@ -167,6 +167,7 @@ export const en = {
   // The landing.
   "done.title": "{service} is connected",
   "done.titleAnother": "Another {service} account is connected",
+  "done.titleReconnected": "{service} is reconnected",
   "done.line": "What comes in from now on:",
   "done.button": "Done",
 
@@ -200,6 +201,7 @@ export const en = {
   "success.can": "Now Synap can",
   "success.asksFirst": "Asks you first",
   "success.offers.title": "Also ready to switch on",
+  "success.offers.titleArrives": "Put what arrives to work",
   "success.offers.runsByItself": "Runs by itself",
   "success.offers.changeMode": "{mode}, {name}: change",
   "success.offers.hint":
@@ -429,6 +431,7 @@ export const fr: Catalog<typeof en> = {
 
   "done.title": "{service} est connecté",
   "done.titleAnother": "Un autre compte {service} est connecté",
+  "done.titleReconnected": "{service} est reconnecté",
   "done.line": "Ce qui entre désormais :",
   "done.button": "Terminé",
 
@@ -464,6 +467,7 @@ export const fr: Catalog<typeof en> = {
   "success.can": "Synap peut maintenant",
   "success.asksFirst": "Demande votre accord",
   "success.offers.title": "Autres réglages prêts à activer",
+  "success.offers.titleArrives": "Mettre ce qui arrive au travail",
   "success.offers.runsByItself": "Agit sans vous demander",
   "success.offers.changeMode": "{mode}, {name} : modifier",
   "success.offers.hint":

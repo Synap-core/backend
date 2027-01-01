@@ -51,6 +51,7 @@ import {
   cpRelayCredentialRows,
   drizzleSql,
   liveLinkWhere,
+  ownedByPersonSql,
   userVisibleWhere,
 } from "@synap/database";
 import {
@@ -85,6 +86,7 @@ import { getConnectionSyncStatus } from "../event-sync/connection-sync.js";
 import { providerKeyOfMirroredName } from "../capabilities/mirrored-connection-name.js";
 import { INBOUND_WEBHOOK_PROVIDERS } from "../webhooks/inbound-webhook-providers.js";
 import { inboundWebhookAddress } from "../webhooks/inbound-source.js";
+import { webhookActsFor } from "../webhooks/webhook-acts-for.js";
 
 export const SOURCE_STORES = [
   "connection",
@@ -161,6 +163,12 @@ export const ServiceConnectionSchema = z.object({
    * never a broker's connection id.
    */
   account: z.string().nullable(),
+  /**
+   * The account the caller asked about (`landedConnectionId`) and owns, so the
+   * success step names the account a sign-in just added. The broker's id stays
+   * on the pod: this answer says which row, never the id.
+   */
+  landed: z.boolean().optional(),
   binding: z.string().nullable(),
   workspaceId: z.string().nullable(),
   ownerUserId: z.string().nullable(),
@@ -189,6 +197,8 @@ export const ServiceEntrySchema = z.object({
 export const SourcesInputSchema = z.object({
   whose: z.enum(["mine", "everyone"]).default("mine"),
   workspaceId: z.string().uuid().optional(),
+  /** A broker connection the caller's sign-in wait saw land: marks that row. */
+  landedConnectionId: z.string().max(200).optional(),
 });
 
 export const SourcesResultSchema = z.object({
@@ -214,6 +224,8 @@ export interface SourcesScope {
   access: AccessContext;
   whose: "mine" | "everyone";
   workspaceId?: string;
+  /** Marks the caller's own account behind this broker connection (`landed`). */
+  landedConnectionId?: string;
   /** `isSignedInPerson` at the door: never a key, an agent's included. */
   signedInPerson: boolean;
 }
@@ -222,7 +234,10 @@ export interface SourcesScope {
 type ReadRow = SourceRow & {
   /** A key-only row: the member tools of its capability. */
   keyToolIds?: string[];
-  /** A connection row: its stored account hint and its package. Neither stays on a row. */
+  /**
+   * A connection row: its stored account hint and its package. Neither stays
+   * on a row.
+   */
   accountHint?: string | null;
   /** The account's own name, read from the service (`secrets.account_label`). */
   accountLabel?: string | null;
@@ -588,10 +603,13 @@ export const readToolWebhooks: SourceReader = async (scope) => {
     ),
     drizzleSql` `
   )} END`;
-  const owner = drizzleSql<string>`coalesce(${webhook} ->> 'ownerUserId', ${tools.createdBy})`;
-  const space = drizzleSql<
-    string | null
-  >`coalesce(${webhook} ->> 'workspaceId', ${tools.workspaceId}::text)`;
+  // Whose it is and where: the person who connected the tool, in its space
+  // (`webhook-acts-for.ts`); only a pod-wide tool's webhook names a space.
+  const space = drizzleSql`coalesce(${tools.workspaceId}::text, ${webhook} ->> 'workspaceId')`;
+  const named = drizzleSql<{
+    ownerUserId: unknown;
+    workspaceId: unknown;
+  }>`jsonb_build_object('ownerUserId', ${webhook} -> 'ownerUserId', 'workspaceId', ${webhook} -> 'workspaceId')`;
   const kinds = drizzleSql<
     string[]
   >`CASE WHEN jsonb_typeof(${tools.metadata} #> '{sync,kinds}') = 'object' THEN (SELECT coalesce(jsonb_agg(k), '[]'::jsonb) FROM jsonb_object_keys(${tools.metadata} #> '{sync,kinds}') AS k) ELSE '[]'::jsonb END`;
@@ -601,8 +619,9 @@ export const readToolWebhooks: SourceReader = async (scope) => {
       id: tools.id,
       name: tools.name,
       status: tools.status,
-      owner,
-      space,
+      createdBy: tools.createdBy,
+      workspaceId: tools.workspaceId,
+      named,
       kinds,
     })
     .from(tools)
@@ -615,20 +634,29 @@ export const readToolWebhooks: SourceReader = async (scope) => {
         // A tool that holds no webhook yet is not a source yet.
         drizzleSql`jsonb_typeof(${webhook}) = 'object'`,
         mine
-          ? and(sdb.predicate(tools), drizzleSql`${owner} = ${scope.userId}`)
+          ? and(
+              sdb.predicate(tools),
+              ownedByPersonSql(tools.createdBy, scope.userId)
+            )
           : undefined,
         scope.workspaceId
           ? drizzleSql`${space} = ${scope.workspaceId}`
           : undefined
       )
     );
-  return rows.map((r): SourceRow => {
+  const actsFor = await Promise.all(
+    rows.map((r) => webhookActsFor(r, r.named))
+  );
+  return rows.map((r, i): SourceRow => {
+    const { userId, workspaceId, held } = actsFor[i]!;
     const state: SourceState =
       r.status === "error"
         ? "failing"
         : r.status === "inactive"
           ? "paused"
-          : "live";
+          : held
+            ? "needs_you"
+            : "live";
     const types = new Set(
       (Array.isArray(r.kinds) ? r.kinds : []).map(
         (k) => resolveIntakeType(k) ?? k
@@ -641,8 +669,8 @@ export const readToolWebhooks: SourceReader = async (scope) => {
       name: sourceDisplayName({ provider: r.name }),
       // The address IS the token: never shown as a binding.
       binding: null,
-      workspaceId: r.space ?? null,
-      ownerUserId: r.owner,
+      workspaceId,
+      ownerUserId: mine ? scope.userId : userId,
       intakes: [...types].map((type) => ({
         type,
         mode: "push" as const,
@@ -909,6 +937,24 @@ export function isEmailShaped(hint: string): boolean {
 }
 
 /**
+ * Whether this row is the account the caller asked about and owns (its stored
+ * hint is that broker connection). Never true for another member's row, even
+ * to a pod admin reading `everyone`.
+ */
+function landedMarkOf(
+  row: ReadRow,
+  kind: ConnectionKind,
+  scope: SourcesScope
+): { landed?: true } {
+  if (!scope.landedConnectionId) return {};
+  if (kind !== "account" || row.store !== "connection") return {};
+  if (row.ownerUserId !== scope.userId) return {};
+  return row.accountHint?.trim() === scope.landedConnectionId
+    ? { landed: true }
+    : {};
+}
+
+/**
  * The account a connection signs in as, for a person to read. A code host's
  * login is one. A mirrored broker account shows the name read from the service
  * (`account_label`); its hint is the broker's connection id, shown only if it
@@ -975,6 +1021,7 @@ function groupByService(
       // own name; a hook or a feed keeps the name it was given.
       name: kind === "key" ? (row.packageName ?? row.name) : row.name,
       account: accountLabelOf(row, scope),
+      ...landedMarkOf(row, kind, scope),
       binding: row.binding,
       workspaceId: row.workspaceId,
       ownerUserId: row.ownerUserId,

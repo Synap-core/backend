@@ -183,6 +183,41 @@ describe("deleting an account", () => {
       });
   });
 
+  it("ends the invites still waiting for them; one to own the pod only when its owner deletes", async () => {
+    const waiting = async (id: string) =>
+      (
+        await q<{ role: string }>(
+          `select role from invites where lower(email) = lower($1)`,
+          [`${id}@x`]
+        )
+      ).map((row) => row.role);
+    const invitedPerson = async () => {
+      const id = await person();
+      for (const [type, role] of [
+        ["pod", "viewer"],
+        ["workspace", "editor"],
+        ["pod", "owner"],
+      ])
+        await q(
+          `insert into invites (id, type, workspace_id, email, role, token, invited_by, expires_at)
+           values (gen_random_uuid(), $1, $2, $3 || '@X', $4, $5, $6, now() + interval '7 days')`,
+          [type, randomUUID(), id, role, randomUUID(), OWNER]
+        );
+      return id;
+    };
+    const [one, two, bystander] = [
+      await invitedPerson(),
+      await invitedPerson(),
+      await invitedPerson(),
+    ];
+    await deleted(ADMIN, one);
+    expect(await waiting(one)).toEqual(["owner"]);
+    h.disconnected.length = 0;
+    await deleted(OWNER, two);
+    expect(await waiting(two)).toEqual([]);
+    expect(await waiting(bystander)).toHaveLength(3);
+  });
+
   it("the pod owner's: nobody, before the pod is handed over", async () => {
     // The rank check (`assertAccountNotAbove`) answers first: nobody is above
     // the owner.

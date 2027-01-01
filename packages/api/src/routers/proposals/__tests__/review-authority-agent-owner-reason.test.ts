@@ -20,7 +20,7 @@ const facts = (
   over: Partial<ReviewAuthorityFacts> = {}
 ): ReviewAuthorityFacts => ({
   policy: "owner_and_admins",
-  memberRole: "viewer",
+  memberRole: "editor",
   viewerIsAgent: false,
   viewerIsPodAdmin: false,
   agentCreatedByUserId: undefined,

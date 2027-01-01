@@ -10,9 +10,11 @@
  * `entity.userId === userId`), never as the reviewer.
  */
 
+import { TRPCError } from "@trpc/server";
 import {
   db,
   eq,
+  inArray,
   entities,
   profiles,
   mergeEntities,
@@ -20,6 +22,7 @@ import {
   type MergeMaterializedStamp,
 } from "@synap/database";
 import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
+import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
 import { commitEntityWrite } from "./entity-fact.js";
 
 /** The projection fields `unmergeEntities` restores, as stored for undo. */
@@ -62,7 +65,52 @@ function snapshotOf(s: EntityMergeSnapshot): EntityMergeSnapshot {
 }
 
 /**
- * Merge `loserId` into `winnerId` as `ownerUserId` and return what an undo
+ * Whoever decides a merge, or its undo, could change BOTH records themselves:
+ * a writer of their space; a record in no space is its person's alone. A merge
+ * carries what one record holds to where the other is read, so nobody makes
+ * one they could not make by hand. Returns the pair's owner, as stored.
+ */
+export async function assertMayDecideMerge(
+  personId: string,
+  pair: { winnerId: string; loserId: string }
+): Promise<string> {
+  const rows = await db
+    .select({
+      id: entities.id,
+      userId: entities.userId,
+      workspaceId: entities.workspaceId,
+    })
+    .from(entities)
+    .where(inArray(entities.id, [pair.winnerId, pair.loserId]));
+  const winner = rows.find((r) => r.id === pair.winnerId);
+  const loser = rows.find((r) => r.id === pair.loserId);
+  if (!winner || !loser) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: "One of these records is gone. Nothing was changed.",
+    });
+  }
+  for (const row of [winner, loser]) {
+    try {
+      await assertWorkspaceWrite(db, personId, {
+        workspaceId: row.workspaceId,
+        ownerId: row.userId,
+      });
+    } catch (err) {
+      if (!(err instanceof TRPCError && err.code === "FORBIDDEN")) throw err;
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message:
+          "Only somebody who may change both records decides this. Nothing was changed.",
+      });
+    }
+  }
+  return winner.userId;
+}
+
+/**
+ * Merge `loserId` into `winnerId` as `ownerUserId`, on the decision of
+ * `decidedBy` ({@link assertMayDecideMerge}), and return what an undo
  * needs. The winner's update and the loser's delete are owed in the merge's
  * transaction and delivered once it committed. Throws the door's error
  * unchanged (nothing is merged, nothing owed).
@@ -71,9 +119,12 @@ export async function applyEntityMerge(input: {
   winnerId: string;
   loserId: string;
   ownerUserId: string;
+  /** The person whose yes this is. */
+  decidedBy: string;
   /** The space the facts name, when it is not the pair's own. */
   factWorkspaceId?: string | null;
 }): Promise<AppliedEntityMerge> {
+  await assertMayDecideMerge(input.decidedBy, input);
   const [kind] = await db
     .select({ slug: profiles.slug, workspaceId: entities.workspaceId })
     .from(entities)
@@ -169,6 +220,7 @@ export async function revertEntityMerge(
   merge: AppliedEntityMerge,
   ctx: { ownerUserId: string; actorUserId: string }
 ): Promise<void> {
+  await assertMayDecideMerge(ctx.actorUserId, merge);
   const { alsoOwed } = await unmergeEntities(db, {
     winnerId: merge.winnerId,
     loserId: merge.loserId,

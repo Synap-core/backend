@@ -39,6 +39,21 @@ import {
 // (`@synap-core/types/workspaces`) — one rule, never a mirror (FX-F3).
 import { isSpaceWriteRole } from "@synap-core/types/workspaces";
 
+/**
+ * May this person write in that space: a writing seat, or its owner when they
+ * hold no seat? The rule of `assertWorkspaceWrite`, as an answer.
+ */
+export async function canWriteSpace(
+  db: unknown,
+  workspaceId: string,
+  userId: string
+): Promise<boolean> {
+  const membership = await getWorkspaceMembership(db, workspaceId, userId);
+  return membership
+    ? isSpaceWriteRole(membership.role)
+    : ownsSpace(db, workspaceId, userId);
+}
+
 export async function assertWorkspaceWrite(
   db: unknown,
   userId: string | null | undefined,
@@ -52,15 +67,7 @@ export async function assertWorkspaceWrite(
   }
 
   if (row.workspaceId) {
-    const membership = await getWorkspaceMembership(
-      db,
-      row.workspaceId,
-      userId
-    );
-    const allowed = membership
-      ? isSpaceWriteRole(membership.role)
-      : await ownsSpace(db, row.workspaceId, userId);
-    if (!allowed) {
+    if (!(await canWriteSpace(db, row.workspaceId, userId))) {
       throw new TRPCError({
         code: "FORBIDDEN",
         message: "You are not a member of this resource's workspace.",

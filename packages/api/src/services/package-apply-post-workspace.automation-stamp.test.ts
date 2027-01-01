@@ -16,6 +16,7 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock("./capabilities/create-from-definition.js", () => ({
+  assertPackageKeysAllowed: async () => undefined,
   createCapabilityFromDefinition: vi.fn(),
   loadCapabilityTemplate: vi.fn(),
 }));

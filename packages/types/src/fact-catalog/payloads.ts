@@ -807,6 +807,13 @@ export const StandingSentPayload = z.looseObject({
   ),
 });
 
+/** An MCP server was turned on or off (`mcpServers.setApproved`). */
+export const McpServerSwitchedPayload = z.looseObject({
+  approved: z.boolean(),
+  /** The host whoever turned it on stands behind for its key. */
+  standsBehind: z.string().optional(),
+});
+
 /** A public link was handed back to be copied again (`public-link.ts`). */
 export const SharingLinkCopiedPayload = z.looseObject({
   shareId: id,

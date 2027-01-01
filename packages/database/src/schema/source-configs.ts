@@ -20,9 +20,9 @@
  *
  * Ownership model:
  *   - userId is the creator / owner.
- *   - workspaceId is nullable: a NULL workspaceId means "pod-wide" — the
- *     source config is visible to every workspace on this pod. A non-NULL
- *     workspaceId restricts visibility to that workspace.
+ *   - workspaceId is nullable: a source kept in no space is its owner's
+ *     alone, but for the control plane's relay, which is the pod's
+ *     (`mayFollowSource`, utils/source-followers.ts).
  *
  * FK policy:
  *   - `source_subscriptions.source_config_id` uses ON DELETE CASCADE —
@@ -54,7 +54,7 @@ export const sourceConfigs = pgTable(
 
     /** Owner — the admin who created this source. */
     userId: text("user_id").notNull(),
-    /** Null = pod-wide. Non-null restricts visibility to one workspace. */
+    /** Null = kept in no space: its owner's alone (`mayFollowSource`). */
     workspaceId: uuid("workspace_id"),
 
     /** Matches `ISourceProvider.meta.type` (e.g. 'rss-direct', 'http-api', 'cp-relay'). */
@@ -119,7 +119,12 @@ export const sourceSubscriptions = pgTable(
       .notNull()
       .references(() => sourceConfigs.id, { onDelete: "cascade" }),
 
-    /** Per-feed params (e.g. { query: 'seed funding', route: '/rss/hn/frontpage' }). */
+    /**
+     * What the follower looks for (`derivedQueries`), the subscription's own
+     * settings (`scheduleCron`, …) and its workers' progress. Never where or
+     * with what the source is sent: that is the source's `config`
+     * (feed-service `readFollowerParams`).
+     */
     params: jsonb("params")
       .$type<Record<string, unknown>>()
       .notNull()

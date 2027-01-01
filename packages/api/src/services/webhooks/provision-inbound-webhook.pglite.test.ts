@@ -183,7 +183,7 @@ beforeAll(async () => {
     await pg.exec(ddlFor(t as unknown as PgTable));
   }
   await pg.exec(
-    `insert into users (id, email) values ('${OWNER}', 'o@x.test'), ('${EDITOR}', 'e@x.test'), ('${VIEWER}', 'v@x.test'), ('${STRANGER}', 's@x.test')`
+    `insert into users (id, email, name) values ('${OWNER}', 'o@x.test', 'Ona'), ('${EDITOR}', 'e@x.test', 'Ed'), ('${VIEWER}', 'v@x.test', 'Vi'), ('${STRANGER}', 's@x.test', 'Sam')`
   );
   // A pod user in no space: sees a pod-wide tool, does not own it.
   await pg.exec(
@@ -290,16 +290,20 @@ describe("provisionInboundWebhook", () => {
     expect(await metadataOf(id)).toEqual({});
   });
 
-  it("a workspace tool: an editor may, a viewer may not, a non-member does not even see it", async () => {
+  it("a workspace tool: only who connected it; the others are told whom to ask, a non-member does not even see it", async () => {
     const id = await insertTool({ name: "postiz", workspaceId: WS });
-    await expect(
-      provisionInboundWebhook({ userId: VIEWER, toolId: id })
-    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    for (const userId of [VIEWER, EDITOR])
+      await expect(
+        provisionInboundWebhook({ userId, toolId: id, rotate: true })
+      ).rejects.toMatchObject({
+        code: "FORBIDDEN",
+        message: "Connected by Ona. Ask them for its address.",
+      });
     await expect(
       provisionInboundWebhook({ userId: STRANGER, toolId: id })
     ).rejects.toMatchObject({ code: "NOT_FOUND" });
     expect(await metadataOf(id)).toEqual({});
-    const out = await provisionInboundWebhook({ userId: EDITOR, toolId: id });
+    const out = await provisionInboundWebhook({ userId: OWNER, toolId: id });
     expect(out.url).toMatch(URL_RE);
   });
 
@@ -451,6 +455,26 @@ describe("provisionInboundWebhook — the webhook signing secret", () => {
     expect((await secretRows()).length).toBe(count);
   });
 
+  it("a tool their agent made is the person's: they set it, and the route accepts what it signs", async () => {
+    const AGENT = "agent-of-owner";
+    await pg.exec(
+      `insert into users (id, email, user_type, created_by_user_id) values ('${AGENT}', 'a@x.test', 'agent', '${OWNER}')`
+    );
+    holder.realVault = true;
+    const id = await insertTool({
+      name: "cal_com",
+      workspaceId: WS,
+      createdBy: AGENT,
+    });
+    const out = await provisionInboundWebhook({
+      userId: OWNER,
+      toolId: id,
+      signingSecret: SECRET,
+    });
+    expect((await deliverCal(tokenOf(out.url), SECRET)).status).toBe(200);
+    expect((await deliverCal(tokenOf(out.url), "other")).status).toBe(401);
+  });
+
   it("a provider whose route reads no secret refuses one, and an empty one is refused", async () => {
     const postiz = await insertTool({ name: "postiz" });
     await expect(
@@ -504,7 +528,7 @@ describe("provisionInstalledToolWebhooks (capability install)", () => {
       tool: "fireflies",
       toolId: theirs,
       provider: "fireflies",
-      error: expect.stringMatching(/owner/i),
+      error: "Connected by Sam. Ask them for its address.",
     });
   });
 });

@@ -47,13 +47,17 @@ export interface ScopedFindOptions {
  * base64 Y.Doc (megabytes, rewritten every 10 s). Only the realtime server
  * reads it, straight from the database. One door for every scoped documents
  * read, so none of them drags it through the API's event loop. Nor
- * `structure`: it holds what the page does not print (a deck's notes).
+ * `structure`: it holds what the page does not print (a deck's notes). Nor
+ * `follows`: what a made page remembers it shows stays on the pod.
  */
 export function withDefaultColumns<
   T extends { columns?: Record<string, boolean> },
 >(table: object, opts: T): T {
   if (opts.columns || getTableName(table as Table) !== "documents") return opts;
-  return { ...opts, columns: { workingState: false, structure: false } };
+  return {
+    ...opts,
+    columns: { workingState: false, structure: false, follows: false },
+  };
 }
 
 export class ScopedDb {

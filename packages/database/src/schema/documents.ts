@@ -82,6 +82,15 @@ export const documents = pgTable(
     structure: jsonb("structure").$type<Record<string, unknown>>(),
 
     /**
+     * What a made page remembers it shows (0618): which paragraph of its
+     * document each text holds, by lasting name, and the document versions the
+     * words come from. No text. Written with the body by
+     * `claimDocumentRevision` alone, and never in a read's answer: it is the
+     * pod's own, like `structure` (tripwire `page-follows-stays-home`).
+     */
+    follows: jsonb("follows").$type<Record<string, unknown>>(),
+
+    /**
      * The `LensScope` a living document reads through (0387; plan 678c56c4
      * contract 3): pod, workspace (+ projectId), project, track or session.
      * Hosts stamp it on every embedded cell's lens; a cell never takes scope
@@ -181,6 +190,8 @@ export const documentVersions = pgTable(
 
     /** `documents.structure` as it stood with this body. */
     structure: jsonb("structure").$type<Record<string, unknown>>(),
+    /** `documents.follows` as it stood with this body, when it was true of it. */
+    follows: jsonb("follows").$type<Record<string, unknown>>(),
 
     // Immutable version storage
     storageUrl: text("storage_url"),
@@ -280,7 +291,10 @@ export type NewDocument = typeof documents.$inferInsert;
  * it; every other read of `documents` leaves it out at the query. And without
  * `structure`, which holds what the page does not print (a deck's notes).
  */
-export type DocumentRead = Omit<Document, "workingState" | "structure">;
+export type DocumentRead = Omit<
+  Document,
+  "workingState" | "structure" | "follows"
+>;
 
 /**
  * The `documents` columns a read selects: every one but `workingState`.
@@ -293,6 +307,7 @@ export const documentReadColumns = (() => {
   const {
     workingState: _workingState,
     structure: _structure,
+    follows: _follows,
     ...rest
   } = getTableColumns(documents);
   return rest;
@@ -309,6 +324,7 @@ export const documentReadColumns = (() => {
 export const documentVersionPreReleaseColumns = {
   // Never in an answer: it holds what the page does not print.
   structure: false,
+  follows: false,
   kind: false,
   releaseNumber: false,
   label: false,

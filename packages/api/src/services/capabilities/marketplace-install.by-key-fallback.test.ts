@@ -47,6 +47,7 @@ vi.mock("../template-apply/layer-one.js", () => ({
   }),
 }));
 vi.mock("./create-from-definition.js", () => ({
+  assertPackageKeysAllowed: async () => undefined,
   createCapabilityFromDefinition: vi.fn(),
   loadCapabilityTemplate: vi.fn(),
 }));

@@ -44,7 +44,11 @@ const dbStub = {
   with() {
     return this;
   },
-  query: { projects: { findFirst: async () => projectRow } },
+  query: {
+    projects: { findFirst: async () => projectRow },
+    // Nobody here owns the space without a seat in it.
+    workspaces: { findFirst: async () => undefined },
+  },
   select: () => ({ from: () => ({ where: async () => selectRows }) }),
   update: () => ({
     set: (values: Record<string, unknown>) => ({
@@ -188,14 +192,14 @@ describe("project/instantiate_from_playbook approval", () => {
   });
 
   it("works for a POD-PERSONAL project (NULL workspace) — no membership lookup", async () => {
-    projectRow = { id: PROJECT_ID, workspaceId: null, userId: OWNER };
+    projectRow = { id: PROJECT_ID, workspaceId: null, userId: APPROVER };
     membership = undefined;
 
     await executor().execute(
       runArgs({ data: { id: PROJECT_ID, playbookId: PLAYBOOK_ID } }, null)
     );
 
-    expect(bindCalls[0].actor).toMatchObject({ userId: OWNER });
+    expect(bindCalls[0].actor).toMatchObject({ userId: APPROVER });
     expect(proposalUpdates[0]).toMatchObject({ status: "approved" });
   });
 

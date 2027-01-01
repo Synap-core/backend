@@ -33,6 +33,11 @@ const h = vi.hoisted(() => ({
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
   },
   blobs: new Map<string, string>(),
+  /** Make working out what a page remembers fail, to see the save go on. */
+  failNames: false,
+  failFollowsRead: false,
+  /** Every event appended, to read what the page's create carried. */
+  appended: [] as Array<Record<string, unknown>>,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -42,13 +47,38 @@ vi.mock("@synap/database", async (importOriginal) => {
   const { drizzle } = await import("drizzle-orm/pglite");
   const client = new PGlite();
   h.client = client as unknown as typeof h.client;
-  const db = drizzle(client, { schema });
+  const real = drizzle(client, { schema });
+  // `select` of the page's record fails on demand; everything else is real.
+  const db = new Proxy(real, {
+    get(target, prop) {
+      if (prop === "select")
+        return (fields?: Record<string, unknown>) => {
+          if (h.failFollowsRead && fields && "follows" in fields)
+            throw new Error("the record could not be read");
+          return (target.select as (f?: unknown) => unknown).call(
+            target,
+            fields
+          );
+        };
+      const value = Reflect.get(target, prop);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
   return {
     ...actual,
     db,
     getDb: async () => db,
+    nameTextAsItStands: (...args: unknown[]) => {
+      if (h.failNames) throw new Error("the names could not be read");
+      return (actual.nameTextAsItStands as (...a: unknown[]) => unknown)(
+        ...args
+      );
+    },
     eventRepository: {
-      append: async () => ({ id: randomUUID() }),
+      append: async (event: Record<string, unknown>) => {
+        h.appended.push(event);
+        return { id: randomUUID() };
+      },
       emitCompleted: async () => undefined,
     },
     emitDocumentContentReplaced: async () => ({ ok: true }),
@@ -440,7 +470,15 @@ describe("documents.slides and documents.saveSlides", () => {
       const said = JSON.stringify(answer);
       expect(said).not.toContain("Mention the lease");
       expect(said).not.toContain('"structure"');
+      expect(said).not.toContain('"follows"');
     }
+    // Nor the deck's own door, nor the page's.
+    expect(
+      JSON.stringify(await caller().slides({ documentId: pageId }))
+    ).not.toContain('"follows"');
+    expect(
+      JSON.stringify(await caller().pageLayout({ documentId: pageId }))
+    ).not.toContain('"follows"');
     // It is there: the deck's own door answers it.
     expect(
       JSON.stringify(await caller().slides({ documentId: pageId }))
@@ -1125,5 +1163,236 @@ describe("what a page was made from", () => {
     expect(await caller().pageLayout({ documentId: pageId })).toMatchObject({
       state: "page_changed",
     });
+  });
+});
+
+describe("what a made page remembers it shows (documents.follows)", () => {
+  type Record_ = {
+    v: number;
+    source: string;
+    page: number;
+    seen: { revision: number; version: string | null };
+    known: string[];
+    places: Record<
+      string,
+      Array<{ n: string; h: string; l: number; s: string; g?: true }>
+    >;
+  };
+  const follows = async (id: string) =>
+    (
+      await q<{ follows: Record_ | null }>(
+        `select follows from documents where id = $1`,
+        [id]
+      )
+    )[0]!.follows;
+  const versionFollows = async (id: string) =>
+    (
+      await q<{ version: number; follows: Record_ | null }>(
+        `select version, follows from document_versions where document_id = $1 order by version`,
+        [id]
+      )
+    ).map((v) => v.follows);
+  /** The texts of a deck that show the document's words. */
+  const sourced = (deck: Deck) =>
+    deck.slides
+      .flatMap((s) =>
+        s.objects.flatMap((o) =>
+          (o.kind === "text" || o.kind === "table") && o.source
+            ? [`${s.id}/${o.id}`]
+            : []
+        )
+      )
+      .sort();
+  const aged = (id: string) =>
+    q(
+      `update document_versions set created_at = now() - interval '1 day' where document_id = $1`,
+      [id]
+    );
+  const typedOver = (deck: Deck, at: string) => {
+    const [slide, object] = at.split("/") as [string, string];
+    return setLines(deck, slide, object, [
+      { kind: "p", runs: [{ text: "Typed instead." }] },
+    ]);
+  };
+
+  it("is written when a page is made, holds no words, and names the document", async () => {
+    const { sourceId, pageId, deck } = await makeSlides();
+    const record = (await follows(pageId))!;
+    expect(record).toMatchObject({
+      v: 1,
+      source: sourceId,
+      page: 1,
+      seen: { revision: 1 },
+    });
+    expect(record.seen.version).toEqual(expect.any(String));
+    // Six paragraphs in the document, six texts of the deck that show them.
+    expect(record.known).toHaveLength(6);
+    expect(Object.keys(record.places).sort()).toEqual(sourced(deck));
+    for (const paras of Object.values(record.places))
+      expect(paras.every((p) => p.s === "f" && p.l >= 1)).toBe(true);
+    expect(JSON.stringify(record)).not.toMatch(/terrace|Hire two|Opening/);
+    // The document had no names: making the page named it.
+    expect(
+      (
+        await q<{ n: string }>(
+          `select count(*)::text as n from document_block_names where document_id = $1`,
+          [sourceId]
+        )
+      )[0]!.n
+    ).toBe("1");
+    expect(await versionFollows(pageId)).toEqual([record]);
+  });
+
+  it("is kept true by a save, and each version keeps its own", async () => {
+    const { pageId, deck, revision } = await makeSlides();
+    const made = (await follows(pageId))!;
+    await aged(pageId);
+    // Only its places change: every paragraph still follows.
+    const moved = moveSlide(deck, 0, 1);
+    await caller().saveSlides({
+      documentId: pageId,
+      baseRevision: revision,
+      deck: moved,
+    });
+    const saved = (await follows(pageId))!;
+    expect(saved).toMatchObject({
+      page: 2,
+      seen: { revision: 1, version: made.seen.version },
+    });
+    expect(saved.places).toEqual(made.places);
+    expect(await versionFollows(pageId)).toEqual([made, saved]);
+
+    // A text typed over is only here; its paragraph keeps its name.
+    const [titleAt, bodyAt] = Object.keys(saved.places).filter((k) =>
+      k.startsWith(`${deck.slides[1]!.id}/`)
+    ) as [string, string];
+    await caller().saveSlides({
+      documentId: pageId,
+      baseRevision: 2,
+      deck: typedOver(moved, bodyAt),
+    });
+    const typed = (await follows(pageId))!;
+    expect(typed.page).toBe(3);
+    expect(typed.places[bodyAt]!.map((p) => [p.n, p.s])).toEqual(
+      made.places[bodyAt]!.map((p) => [p.n, "o"])
+    );
+    expect(typed.places[titleAt]).toEqual(saved.places[titleAt]);
+    expect(
+      Object.entries(typed.places)
+        .filter(([k]) => k !== bodyAt)
+        .every(([, paras]) => paras.every((p) => p.s === "f"))
+    ).toBe(true);
+  });
+
+  it("a version restored brings its record back, for the revision it makes", async () => {
+    const { pageId, deck, revision } = await makeSlides();
+    const made = (await follows(pageId))!;
+    await aged(pageId);
+    const mine = typedOver(moveSlide(deck, 0, 1), Object.keys(made.places)[2]!);
+    await caller().saveSlides({
+      documentId: pageId,
+      baseRevision: revision,
+      deck: mine,
+    });
+    const mineRecord = (await follows(pageId))!;
+    const versions = await q<{ id: string }>(
+      `select id from document_versions where document_id = $1 order by version`,
+      [pageId]
+    );
+    const restore = (versionId: string) =>
+      handleDocumentRestore({
+        id: randomUUID(),
+        name: "document-restore",
+        data: { documentId: pageId, versionId, userId: USER },
+      } as never);
+    await restore(versions[0]!.id);
+    expect(await follows(pageId)).toEqual({ ...made, page: 3 });
+    await restore(versions[1]!.id);
+    expect(await follows(pageId)).toEqual({ ...mineRecord, page: 4 });
+  });
+
+  it("is not trusted once it does not describe the page, and is then left out", async () => {
+    const { pageId, deck, revision } = await makeSlides();
+    // Somebody moved the page on without the record.
+    await q(
+      `update documents set content_revision = content_revision + 1 where id = $1`,
+      [pageId]
+    );
+    await caller().saveSlides({
+      documentId: pageId,
+      baseRevision: revision + 1,
+      deck: moveSlide(deck, 0, 1),
+    });
+    expect(await follows(pageId)).toBeNull();
+  });
+
+  it("a page made again from its document has the record of the new page", async () => {
+    const { sourceId, pageId } = await makeSlides();
+    expect(await follows(pageId)).not.toBeNull();
+    await caller().makePage({ documentId: sourceId, ...SLIDES });
+    expect(await follows(pageId)).toMatchObject({ page: 2 });
+  });
+
+  it("never fails a make, nor a save", async () => {
+    h.failNames = true;
+    let made: Awaited<ReturnType<typeof makeSlides>>;
+    try {
+      made = await makeSlides();
+    } finally {
+      h.failNames = false;
+    }
+    expect(await follows(made.pageId)).toBeNull();
+    const ok = await makeSlides();
+    expect(await follows(ok.pageId)).not.toBeNull();
+    h.failFollowsRead = true;
+    try {
+      const saved = await caller().saveSlides({
+        documentId: ok.pageId,
+        baseRevision: ok.revision,
+        deck: moveSlide(ok.deck, 0, 1),
+      });
+      expect(saved.revision).toBe(2);
+    } finally {
+      h.failFollowsRead = false;
+    }
+    expect(await follows(ok.pageId)).toBeNull();
+    expect((await row(ok.pageId)).structure).toEqual(moveSlide(ok.deck, 0, 1));
+  });
+
+  it("a page (not slides) remembers its blocks, and a save keeps the record", async () => {
+    const { sourceId, pageId } = await makeFrom({
+      type: "page",
+      template: "report",
+    });
+    const read = await caller().pageLayout({ documentId: pageId });
+    if (read.state !== "ready") throw new Error(read.state);
+    const layout = read.page as PageLayout;
+    const made = (await follows(pageId))!;
+    expect(made).toMatchObject({ source: sourceId, page: 1 });
+    expect(Object.keys(made.places).sort()).toEqual(
+      blocksOf(layout)
+        .flatMap((b) =>
+          (b.kind === "text" || b.kind === "quote" || b.kind === "table") &&
+          b.source
+            ? [b.id]
+            : []
+        )
+        .sort()
+    );
+    await caller().savePageLayout({
+      documentId: pageId,
+      baseRevision: read.revision,
+      page: layout,
+    });
+    expect(await follows(pageId)).toEqual({ ...made, page: 2 });
+  });
+
+  it("is in no event the page's create owes", async () => {
+    const { pageId } = await makeSlides();
+    const created = h.appended.filter(
+      (e) => e.subjectId === pageId && e.type === "document.create.completed"
+    );
+    expect(created.length).toBeGreaterThan(0);
+    expect(JSON.stringify(created)).not.toContain("follows");
   });
 });

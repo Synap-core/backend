@@ -42,6 +42,8 @@ import type {
   LifecycleDeclareCaller,
 } from "./materialize-composite.js";
 import { statusAtCreate } from "@synap-core/types/units";
+import { isSpaceWriteRole } from "@synap-core/types/workspaces";
+import { assertWorkspaceWrite } from "./workspace-write-access.js";
 import { requestOfNobody } from "../services/proposals/approved-request.js";
 import { buildCompositeUpdateCaller } from "./composite-update-caller.js";
 // Type-only: no runtime edge, so the lazy-import cycle guard above still holds.
@@ -109,9 +111,9 @@ export function buildRuleLoopCallers(ctx: RuleLoopCallerContext): {
     return ownerUserId;
   };
 
-  // The applying principal must be a member of every space a step lands in:
-  // review authority reads only the proposal's own space, so a step naming
-  // another space is floored here, on the approver.
+  // The applying principal WRITES in every space a step lands in: review
+  // authority reads only the proposal's own space, so a step that lands in
+  // another one is floored here, on the approver.
   const membershipIn = async (spaceId: string) => {
     const { getWorkspaceMembership } = await import("@synap/database");
     const membership = await getWorkspaceMembership(
@@ -119,10 +121,12 @@ export function buildRuleLoopCallers(ctx: RuleLoopCallerContext): {
       spaceId,
       userId
     );
-    if (!membership) {
+    if (!membership || !isSpaceWriteRole(membership.role)) {
       throw new TRPCError({
         code: "FORBIDDEN",
-        message: "No workspace access",
+        message: membership
+          ? "You only read in a space this writes in."
+          : "No workspace access",
       });
     }
     return membership;
@@ -192,6 +196,10 @@ export function buildRuleLoopCallers(ctx: RuleLoopCallerContext): {
               message: `create_workspace "${name}": a space of this name already exists and is not yours`,
             });
           }
+          // The plan goes on in that space: its approver writes there.
+          await assertWorkspaceWrite(database, userId, {
+            workspaceId: held.existingWorkspaceId,
+          });
           await writeRelationDefs(held.existingWorkspaceId);
           return { id: held.existingWorkspaceId, linked: true };
         }
@@ -511,14 +519,15 @@ export function buildRuleLoopCallers(ctx: RuleLoopCallerContext): {
         const flow = automationOp.flowDefinition as {
           triggerConfig?: Record<string, unknown>;
         } | null;
-        if (
-          automationOp.workspaceId &&
-          automationOp.workspaceId !== workspaceId
-        ) {
-          await membershipIn(automationOp.workspaceId);
-        }
         const created = await materializeAutomationForPrincipal({
           database,
+          // The space the op names, or in none where its playbooks run.
+          assertSpace: async (landsIn) => {
+            if (landsIn && landsIn !== workspaceId)
+              await assertWorkspaceWrite(database, userId, {
+                workspaceId: landsIn,
+              });
+          },
           definition: {
             workspaceId: automationOp.workspaceId ?? workspaceId,
             name: automationOp.name,

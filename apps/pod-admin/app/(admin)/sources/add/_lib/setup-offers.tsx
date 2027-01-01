@@ -104,17 +104,42 @@ export function ModeChip({
   );
 }
 
-type OffersTarget = { provider: string } | { capabilityId: string };
+type OffersTarget =
+  | { provider: string }
+  | { capabilityId: string }
+  | { sourceConfigId: string }
+  | { webhookSourceId: string };
 
-/** A key package is read by its capability id; an account by its provider. */
+/** A followed feed or an incoming webhook: offers are what its arrivals trigger. */
+export interface OffersSource {
+  kind: "feed" | "hook";
+  /** The feed's source id, or the webhook source's id. */
+  id: string;
+}
+
+/**
+ * A key package is read by its capability id; an account by its provider; a
+ * feed or an incoming webhook by its own source id (`source`): the same read
+ * and the same apply, with what ARRIVES from it in place of what a tool calls.
+ */
 export function useSetupOffers(
   service: string,
   capabilityId: string | null,
-  enabled: boolean
+  enabled: boolean,
+  source: OffersSource | null = null
 ) {
+  const sourceKind = source?.kind;
+  const sourceId = source?.id;
   const target: OffersTarget = useMemo(
-    () => (capabilityId ? { capabilityId } : { provider: service }),
-    [capabilityId, service]
+    () =>
+      sourceId
+        ? sourceKind === "feed"
+          ? { sourceConfigId: sourceId }
+          : { webhookSourceId: sourceId }
+        : capabilityId
+          ? { capabilityId }
+          : { provider: service },
+    [capabilityId, service, sourceKind, sourceId]
   );
   const read = trpc.connectors.setupOffers.useQuery(target, {
     enabled,
@@ -187,6 +212,8 @@ export function useSetupOffers(
   return {
     read,
     view,
+    /** The offers are about what a source's arrivals trigger, not a tool's verbs. */
+    arrives: source !== null,
     readFailed,
     rows,
     shown,
@@ -392,7 +419,11 @@ export function SetupOffersSection({ offers }: { offers: SetupOffers }) {
       className="cs-rise flex flex-col gap-2"
     >
       <h2 id="cs-offers" className="type-caption font-medium text-foreground">
-        {t("success.offers.title")}
+        {t(
+          offers.arrives
+            ? "success.offers.titleArrives"
+            : "success.offers.title"
+        )}
       </h2>
       {failures.map((message) => (
         <ResourceRowError

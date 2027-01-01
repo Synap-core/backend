@@ -859,6 +859,7 @@ CREATE TABLE IF NOT EXISTS "documents" (
   "working_state_revision"   integer,
   "metadata"                 jsonb,
   "structure"                jsonb,
+  "follows"                  jsonb,
   "scope"                    jsonb,
   "refresh_automation_id"    uuid,
   "released_version_id"      uuid,
@@ -885,6 +886,7 @@ ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "working_state_revision" intege
 ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "metadata" jsonb;
 -- 0600: what a person edits when the body is its printed result (a deck).
 ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "structure" jsonb;
+ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "follows" jsonb;
 -- 0387: the living document's LensScope and its bound refresher (D4).
 ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "scope" jsonb;
 ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "refresh_automation_id" uuid;
@@ -918,6 +920,7 @@ CREATE TABLE IF NOT EXISTS "document_versions" (
   "author_id"   text    NOT NULL,
   "message"     text,
   "structure"   jsonb,
+  "follows"     jsonb,
   "kind"           text,
   "release_number" integer,
   "label"          text,
@@ -934,6 +937,7 @@ ALTER TABLE "document_versions" ADD COLUMN IF NOT EXISTS "author_id" text;
 ALTER TABLE "document_versions" ADD COLUMN IF NOT EXISTS "message" text;
 -- 0600: the deck that stood with this body.
 ALTER TABLE "document_versions" ADD COLUMN IF NOT EXISTS "structure" jsonb;
+ALTER TABLE "document_versions" ADD COLUMN IF NOT EXISTS "follows" jsonb;
 -- 0533: the release fields (NULL kind = a draft; guards live in 0533).
 ALTER TABLE "document_versions" ADD COLUMN IF NOT EXISTS "kind" text;
 ALTER TABLE "document_versions" ADD COLUMN IF NOT EXISTS "release_number" integer;
@@ -3837,6 +3841,8 @@ CREATE TABLE IF NOT EXISTS "mcp_servers" (
 -- Ensure all columns exist on pre-existing tables (idempotent guard)
 ALTER TABLE "mcp_servers" ADD COLUMN IF NOT EXISTS "workspace_id" uuid REFERENCES "workspaces"("id") ON DELETE CASCADE;
 ALTER TABLE "mcp_servers" ADD COLUMN IF NOT EXISTS "slug" text;
+-- Who stands behind where the server sends its key (mig 0621).
+ALTER TABLE "mcp_servers" ADD COLUMN IF NOT EXISTS "target_vouched_by" text;
 ALTER TABLE "mcp_servers" ADD COLUMN IF NOT EXISTS "name" text;
 ALTER TABLE "mcp_servers" ADD COLUMN IF NOT EXISTS "description" text;
 ALTER TABLE "mcp_servers" ADD COLUMN IF NOT EXISTS "transport" text;
@@ -4697,6 +4703,8 @@ CREATE TABLE IF NOT EXISTS "tools" (
 -- Per-capability approval gate (mig 0143). IF NOT EXISTS so a pre-existing tools
 -- table picks it up on catch-up.
 ALTER TABLE "tools" ADD COLUMN IF NOT EXISTS "approved" boolean NOT NULL DEFAULT false;
+-- Who stands behind where the tool sends its key (mig 0621).
+ALTER TABLE "tools" ADD COLUMN IF NOT EXISTS "target_vouched_by" text;
 -- Structured verb catalog — the capability-matrix axis (mig 0145).
 ALTER TABLE "tools" ADD COLUMN IF NOT EXISTS "capabilities" jsonb NOT NULL DEFAULT '[]'::jsonb;
 -- Dynamic auth binding — credential resolves per principal/entity (mig 0146).

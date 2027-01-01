@@ -1240,6 +1240,7 @@ describe("an agent key's whole-package update is filed for the person", () => {
     expect(executor?.widensCredential).toBe(true);
     const proposalId = randomUUID();
     const approver = randomUUID();
+    h.podAdmin = true;
     await q(
       `insert into proposals (id, status, target_type, proposal_type, data) values ($1,'pending','capability','capability.update',$2::jsonb)`,
       [
@@ -1295,6 +1296,7 @@ describe("an agent key's whole-package update is filed for the person", () => {
       "capability.update"
     )!;
     const proposalId = randomUUID();
+    h.podAdmin = true;
     await expect(
       executor.execute({
         proposal: {
