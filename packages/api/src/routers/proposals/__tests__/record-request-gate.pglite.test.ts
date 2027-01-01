@@ -380,12 +380,18 @@ async function cleanupPack(recordId: string): Promise<string> {
       AGENT,
       JSON.stringify({
         summary: `Tidy ${SECRET}`,
+        // One item, about that one record, as the single request: a merge's
+        // kept record would be a second record it changes.
         items: [
           {
-            ref: `merge_entities:${recordId}`,
-            action: "merge_entities",
+            ref: `add_link:${recordId}`,
+            action: "add_link",
             subject: { kind: "entity", id: recordId, name: ASKED },
-            params: { winnerId: randomUUID(), winnerName: ASKED },
+            params: {
+              relationType: "relates_to",
+              targetId: recordId,
+              targetName: ASKED,
+            },
           },
         ],
       }),
@@ -787,31 +793,42 @@ describe("somebody who may not read the record", () => {
   });
 
   it("a pack is read by who reads its records, gone ones included, as a request about one record is", async () => {
-    const readable = await record(EDITOR, { space: W });
+    // Read by both people the pack is read by below: kept in W (the editor's
+    // space), its owner the one it is made for. A record one of them cannot
+    // read, still there, keeps the pack from them, its own people included.
+    const readable = await record(KEEPER, { space: W });
     // As for one record: one no longer there at all, and one that was
     // removed, whose owner left.
-    for (const recordId of [randomUUID(), await record(LEFT)]) {
+    for (const [state, recordId] of [
+      ["gone", randomUUID()],
+      ["removed", await record(LEFT)],
+    ] as const) {
       await q(`update entities set deleted_at = now() where id = $1`, [
         recordId,
       ]);
-      for (const id of [
-        await updatePack([recordId]),
-        await updatePack([recordId, readable]),
-        await deletePack([recordId]),
-      ]) {
+      for (const [pack, id] of [
+        ["update pack", await updatePack([recordId])],
+        [
+          "update pack with a readable record",
+          await updatePack([recordId, readable]),
+        ],
+        ["delete pack", await deletePack([recordId])],
+      ] as const) {
         const seenBy = async (viewer: string) =>
           JSON.stringify((await requestsNotNamedTo([id], viewer)).has(id));
-        expect(await seenBy(EDITOR)).toBe("true");
+        const name = `${pack}, record ${state}`;
+        expect(await seenBy(EDITOR), name).toBe("true");
         // Not shown in part: all of the pack is withheld.
         expect(
-          JSON.stringify(await as(EDITOR).get({ proposalId: id }))
+          JSON.stringify(await as(EDITOR).get({ proposalId: id })),
+          name
         ).not.toContain(ASKED);
         // Made for them: their own history.
         await q(`update proposals set subject_user_id = $2 where id = $1`, [
           id,
           KEEPER,
         ]);
-        expect(await seenBy(KEEPER)).toBe("false");
+        expect(await seenBy(KEEPER), name).toBe("false");
         // Decided by them; an agent that did is not a person.
         for (const [who, hidden] of [
           [EDITOR, "false"],
@@ -821,7 +838,7 @@ describe("somebody who may not read the record", () => {
             id,
             who,
           ]);
-          expect(await seenBy(who)).toBe(hidden);
+          expect(await seenBy(who), `${name}, decided by ${who}`).toBe(hidden);
         }
       }
     }
