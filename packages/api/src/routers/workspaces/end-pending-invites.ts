@@ -73,6 +73,40 @@ async function addressesOf(conn: Conn, userId: string): Promise<string[]> {
   return [...own, ...earlier.filter((email) => !others.has(email))];
 }
 
+const sentTo = (addresses: string[]) =>
+  inArray(drizzleSql`lower(trim(${invites.email}))`, addresses);
+
+/**
+ * Take one space off the lists of the pod invites sent to these addresses.
+ * It only takes away: the list loses that seat, and `role` becomes the lowest.
+ */
+async function takeSpaceOffLists(
+  conn: Conn,
+  addresses: string[],
+  workspaceId: string
+): Promise<void> {
+  await conn
+    .update(invites)
+    .set({
+      spaces: drizzleSql`(
+        select coalesce(jsonb_agg(seat), '[]'::jsonb)
+        from jsonb_array_elements(${invites.spaces}) as seat
+        where seat->>'id' <> ${workspaceId}
+      )`,
+      // What a release that reads no list would give: never more than before.
+      role: "viewer",
+    })
+    .where(
+      and(
+        sentTo(addresses),
+        eq(invites.type, "pod"),
+        drizzleSql`${invites.spaces} @> ${JSON.stringify([
+          { id: workspaceId },
+        ])}::jsonb`
+      )
+    );
+}
+
 /**
  * End the person's pending invites, in the transaction that removes them.
  * `from`: one space, or the whole pod. An invite to OWN the pod ends with a
@@ -89,34 +123,14 @@ export async function endPendingInvitesOf(
   const addresses = await addressesOf(conn, input.userId);
   if (addresses.length === 0) return [];
   const { from } = input;
-  const theirs = inArray(drizzleSql`lower(trim(${invites.email}))`, addresses);
   if ("workspaceId" in from) {
-    await conn
-      .update(invites)
-      .set({
-        spaces: drizzleSql`(
-          select coalesce(jsonb_agg(seat), '[]'::jsonb)
-          from jsonb_array_elements(${invites.spaces}) as seat
-          where seat->>'id' <> ${from.workspaceId}
-        )`,
-        // What a release that reads no list would give: never more than before.
-        role: "viewer",
-      })
-      .where(
-        and(
-          theirs,
-          eq(invites.type, "pod"),
-          drizzleSql`${invites.spaces} @> ${JSON.stringify([
-            { id: from.workspaceId },
-          ])}::jsonb`
-        )
-      );
+    await takeSpaceOffLists(conn, addresses, from.workspaceId);
   }
   return conn
     .delete(invites)
     .where(
       and(
-        theirs,
+        sentTo(addresses),
         "workspaceId" in from
           ? and(
               eq(invites.type, "workspace"),
