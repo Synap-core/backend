@@ -207,6 +207,7 @@ import {
   REQUEST_OF_NOBODY_MESSAGE,
   runAsApprovedRequest,
   runInsideAutomationRun,
+  UNDECIDED_PROPOSAL_STATUSES,
 } from "@synap/database";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import {
@@ -550,6 +551,50 @@ describe("each account a run can use", () => {
       await q(`delete from channel_members where channel_id = $1`, [channelId]);
       await q(`delete from channels where id = $1`, [channelId]);
     }
+  });
+
+  describe("a message in a conversation the pod keeps", () => {
+    /** `asker` asks to write in `owner`'s conversation; `approver` says yes. */
+    const answered = async (owner: string, asker: string, approver: string) => {
+      const threadId = `t-${randomUUID()}`;
+      await q(
+        `insert into channels (id, user_id, channel_type, status, external_source, external_id) values ($1,$2,'external','active','telegram',$3)`,
+        [randomUUID(), owner, threadId]
+      );
+      const request = await ask(
+        "messaging.external.send",
+        { threadId, body: "Hello", platform: "telegram" },
+        asker
+      );
+      await approve(request, approver);
+      const [row] = await q<{ status: string }>(
+        `select status from proposals where id = $1`,
+        [request.id]
+      );
+      return row!.status;
+    };
+
+    // The first two are held by whose account it is, too; the last by this alone.
+    it.each([
+      ["not seen by whoever approves", ANA, ANA, BEN],
+      ["not seen by whoever asked", BEN, ANA, BEN],
+      ["not seen by the one who asked and approves", BEN, ANA, ANA],
+    ])(
+      "%s: nothing is sent, and the request still waits",
+      async (_who, owner, asker, approver) => {
+        for (const needsAccount of [true, false]) {
+          h.needsAccount = needsAccount;
+          const status = await answered(owner, asker, approver);
+          expect(h.sent).toEqual([]);
+          expect(UNDECIDED_PROPOSAL_STATUSES).toContain(status);
+        }
+      }
+    );
+
+    it("one's own: it is sent", async () => {
+      await answered(ANA, ANA, ANA);
+      expect(h.sent).toEqual([`chat-${ANA}`]);
+    });
   });
 
   it("a request that records no person uses nobody's", async () => {
