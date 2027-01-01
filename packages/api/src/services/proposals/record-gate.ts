@@ -335,8 +335,11 @@ export async function recordGate<R extends RecordRequestRow>(
     for (const row of gate.gone) {
       if (row.id !== id) continue;
       gate.withheld.delete(row);
-      // A set left in part only for its gone records is shown in full.
+      // A set left in part only for its gone records is shown in full, and
+      // so nothing in it is unshown: a part nobody listed makes a set wait
+      // only when something in it is left out (see `gateBy`).
       gate.partly.delete(row);
+      gate.notShown.delete(row);
     }
   }
   return gate;

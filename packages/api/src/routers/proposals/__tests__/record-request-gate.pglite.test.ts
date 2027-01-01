@@ -148,6 +148,7 @@ import { eq, proposals } from "@synap/database";
 import {
   leaveUnreadableRequestsUnnamed,
   listedRecordIdsSql,
+  recordGate,
   recordIdsListedIn,
 } from "../../../services/proposals/record-gate.js";
 import { UPDATE_PACK_SCHEMA } from "@synap-core/types/proposals/item-pack";
@@ -875,6 +876,36 @@ describe("somebody who may not read the record", () => {
         expected
       );
     }
+  });
+
+  it("a plan left in part only for a gone record is shown in full to its own people, and nothing in it is held back from them", async () => {
+    const id = await plan([
+      { op: "create_entity", ref: "n", profileSlug: "note", title: "Call" },
+      {
+        op: "update_entity",
+        entityId: randomUUID(),
+        patch: { description: ASKED },
+      },
+    ]);
+    await q(`update proposals set data = data || $2::jsonb where id = $1`, [
+      id,
+      JSON.stringify({ aPartNobodyListed: { text: "a part" } }),
+    ]);
+    const [row] = (
+      await q<Record<string, unknown>>(
+        `select id, target_type as "targetType", target_id as "targetId", proposal_type as "proposalType", data from proposals where id = $1`,
+        [id]
+      )
+    ).rows as unknown as Parameters<typeof recordGate>[0][number][];
+    // Not vacuous: to somebody else the part is one nobody listed.
+    expect((await recordGate([row!], EDITOR)).notShown.has(row!)).toBe(true);
+    await q(`update proposals set subject_user_id = $2 where id = $1`, [
+      id,
+      KEEPER,
+    ]);
+    const theirs = await recordGate([row!], KEEPER);
+    expect(theirs.partly.has(row!)).toBe(false);
+    expect(theirs.notShown.has(row!)).toBe(false);
   });
 
   it("a list reads the records a request changes from the ids alone, and finds the ones a page finds, for every kind", async () => {
