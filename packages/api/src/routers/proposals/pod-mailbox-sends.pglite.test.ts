@@ -397,19 +397,46 @@ it("a pod admin who sees the conversation approves what a member asked", async (
   expect(h.out).toEqual(sent("memberMail"));
 });
 
-it("through the approval itself, a member's yes leaves the request waiting", async () => {
-  const row = await waiting(MEMBER, "memberMail", "thread");
-  const caller = proposalsRouter.createCaller({
-    db: await h.init(),
-    authenticated: true,
-    userId: MEMBER,
-    workspaceId: null,
-  } as never);
-  await expect(caller.approve({ proposalId: row.id })).rejects.toThrow(
-    /a pod admin sends it/
+describe("through the approval itself, what a member asked", () => {
+  const approve = async (userId: string, proposalId: string) =>
+    proposalsRouter
+      .createCaller({
+        db: await h.init(),
+        authenticated: true,
+        userId,
+        workspaceId: null,
+      } as never)
+      .approve({ proposalId });
+
+  it("goes out once on a pod admin's yes", async () => {
+    const row = await waiting(MEMBER, "memberMail", "thread");
+    await approve(ADMIN, row.id);
+    expect(h.out).toEqual(sent("memberMail"));
+    expect(await stateOf(row.id)).toMatchObject({ status: "approved" });
+    // A second yes, whatever it answers, sends nothing more.
+    await approve(ADMIN, row.id).catch(() => undefined);
+    expect(h.out).toEqual(sent("memberMail"));
+  });
+
+  it.each(["thread", "channel"] as const)(
+    "by %s, waits on the member's own yes",
+    async (by) => {
+      const row = await waiting(MEMBER, "memberMail", by);
+      await expect(approve(MEMBER, row.id)).rejects.toThrow(
+        /a pod admin sends it/
+      );
+      expect(h.out).toEqual([]);
+      expect(await stateOf(row.id)).toMatchObject(WAITS);
+    }
   );
-  expect(h.out).toEqual([]);
-  expect(await stateOf(row.id)).toMatchObject(WAITS);
+
+  it("by channel, only the conversation's own person sends in it", async () => {
+    const row = await waiting(MEMBER, "memberMail", "channel");
+    await expect(approve(ADMIN, row.id)).rejects.toThrow(
+      /Only the person whose conversation this is/
+    );
+    expect(h.out).toEqual([]);
+  });
 });
 
 describe("the conversation's own send box", () => {
