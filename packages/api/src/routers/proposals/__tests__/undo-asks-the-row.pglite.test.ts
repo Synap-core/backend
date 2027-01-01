@@ -5,7 +5,8 @@
  *
  * Real: `proposals.revise`, `approve` and `revert`, the materializer, the undo
  * engine and every table, on PGlite. Stood in for: the review ladder (who may
- * decide has its own suites) and the delivery of events.
+ * decide has its own suites), the answer that an agent's capture waits, and the
+ * delivery of events.
  */
 import { describe, it, expect, vi, beforeAll } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -37,6 +38,16 @@ vi.mock("../review-authority.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   computeCanReviewApproval: vi.fn(async () => ({ allowed: true })),
 }));
+vi.mock(
+  "../../../services/capture-agent/capture-graph-governance.js",
+  async (importOriginal) => ({
+    ...(await importOriginal<Record<string, unknown>>()),
+    captureGraphMemberVerdict: async () => ({
+      proposes: true,
+      reasonCode: null,
+    }),
+  })
+);
 vi.mock("../../../utils/audit-log.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   auditLog: vi.fn(async () => undefined),
@@ -479,7 +490,8 @@ describe("an undo asks each thing whose it is", () => {
       const done = await undo(id);
       expect(await standing(theirs)).toEqual(IN_USE);
       expect(await live(title)).toBe(0);
-      expect(done.success).toBe(false);
+      // Something was undone: what was left is named, not a failure.
+      expect(done.success).toBe(true);
       expect(
         new Set((done.skipped ?? []).map((s) => s.reason)),
         JSON.stringify(done.skipped)
