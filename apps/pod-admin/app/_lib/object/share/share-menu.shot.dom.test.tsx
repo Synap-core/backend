@@ -69,6 +69,7 @@ const doc = (
       },
       content: "# Season plan",
       canShare: over.canShare ?? true,
+      canEdit: over.canShare ?? true,
     })
     .ok("documents.exportStatus", { pdfEngine: "ok", keep: "ok" })
     .ok("shares.sharedNow", {

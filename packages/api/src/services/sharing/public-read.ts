@@ -17,9 +17,10 @@
  * shared.
  *
  * UNIFORM MISS. Unknown token, revoked, expired, draft (unpublished), link
- * audience, a resource that is neither an entity nor a standalone HTML page
- * (views, projects, a site row), a deleted entity or page, a pin that does
- * not belong to the record's document: ALL return `null`, and the route
+ * audience, a resource that is neither an entity nor a page or text document
+ * published as itself (views, projects, a site row), a deleted one, a text
+ * whose item is in the trash, a pin that does not belong to the record's
+ * document: ALL return `null`, and the route
  * answers every `null` with the byte-identical 404. A FAILED read (database,
  * storage) throws — a 500 is never folded into a 404.
  *
@@ -48,7 +49,9 @@ import { hashToken } from "../../utils/share-token.js";
 import { isPublicationLive } from "./publication-live.js";
 import { publicDoorsOpenFor } from "./public-doors-switch.js";
 import { isUuid } from "@synap-core/types/property-render";
+import { isPublicCopyText } from "@synap-core/types/documents";
 import { isFramePage } from "../surfaces/frame-read.js";
+import { isTrashedItemsText } from "./publish-record.js";
 import {
   readableMarkdown,
   readsAsMarkdown,
@@ -290,7 +293,7 @@ export function publicMarkdownText(
 }
 
 export interface PublicShareView {
-  /** `document`: an HTML page published as itself. */
+  /** `document`: a page or a text document published as itself. */
   resourceType: "entity" | "document";
   /** Present only when the snapshot allowlisted `title`. */
   title?: string;
@@ -357,7 +360,7 @@ export async function readPublishedShare(
     return null;
   }
 
-  // An entity, or an HTML page published as itself (never a site member).
+  // An entity, or a document published as itself (never a site member).
   let recordDocumentId: string | null;
   if (row.resourceType === "entity") {
     const [entity] = await db
@@ -371,7 +374,7 @@ export async function readPublishedShare(
     if (!entity || entity.deletedAt) return null;
     recordDocumentId = entity.documentId;
   } else if (row.resourceType === "document" && !row.siteShareId) {
-    const [page] = await db
+    const [doc] = await db
       .select({
         id: documents.id,
         type: documents.type,
@@ -381,9 +384,15 @@ export async function readPublishedShare(
       .from(documents)
       .where(eq(documents.id, row.resourceId))
       .limit(1);
-    // Only an HTML page is published as itself (`publish-service.ts`).
-    if (!page || page.deletedAt || !isFramePage(page)) return null;
-    recordDocumentId = page.id;
+    if (!doc || doc.deletedAt) return null;
+    // Only a page or a text is published as itself (`publish-record.ts`). A
+    // text given to an item since goes with it: not shown from the trash.
+    if (
+      !isFramePage(doc) &&
+      (!isPublicCopyText(doc.type) || (await isTrashedItemsText(db, doc.id)))
+    )
+      return null;
+    recordDocumentId = doc.id;
   } else {
     return null;
   }

@@ -21,7 +21,11 @@ import { CopyButton } from "../../copy-button";
 import { exportT } from "../export/copy";
 import { SendingNote, WhatGoesOut, type PageSending } from "./page-sending";
 import { publicVersion } from "./page-sending-model";
-import { publicFailedWords, type PublicCopy } from "./use-public-copy";
+import {
+  publicFailedWords,
+  REFUSED_WORDS,
+  type PublicCopy,
+} from "./use-public-copy";
 import type { PublicSectionView } from "./public-section-model";
 import {
   ChangedNote,
@@ -234,9 +238,11 @@ function LiveLink({
           }
         />
       )}
-      {old && !view.canUpdate && !view.canAllow && (
+      {view.refusal ? (
+        <p className={LINE}>{t(REFUSED_WORDS[view.refusal])}</p>
+      ) : old && !view.canUpdate && !view.canAllow ? (
         <p className={LINE}>{linksOffWords(spaceName, view.askWho)}</p>
-      )}
+      ) : null}
       {old && sending && <WhatGoesOut sending={sending} />}
       {sending && <SendingNote sending={sending} door="public" />}
       {!sending && !updated && <TheText copy={copy} view={view} old={old} />}

@@ -288,7 +288,10 @@ export const adminProcs = {
       );
       const bodyService = new EntityBodyService(database, eventRepository);
       for (const row of deleted) {
-        for (const documentId of await reclaimableDocumentIds(database, row)) {
+        const documentIds = await reclaimableDocumentIds(database, row);
+        // A text published before it was given to its entity has its own link.
+        await revokeDocumentsPublicRows(database, documentIds);
+        for (const documentId of documentIds) {
           await bodyService.deleteBody({ documentId }).catch(() => {});
         }
       }

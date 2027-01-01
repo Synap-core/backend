@@ -6,19 +6,21 @@
  * still `live` (stays readable, `canUpdate: false`), so a rule that checks
  * the policy before the publication reads it as "off" and hides Stop
  * sharing; a failed document read is `unread`, never `notAllowed` (a
- * failure is not a refusal); a refused answer never shows a publication.
+ * failure is not a refusal); a refused answer shows a link only when one is
+ * still out, to be stopped, and says why it is refused.
  */
 import { describe, expect, it } from "vitest";
 import { catalogProblems } from "@synap-core/types/i18n";
 import { en, fr } from "../../public-copy/copy";
 import {
   allowPublicDocumentCopies,
+  offersPublicCopy,
   publicSectionView,
   type PublicSectionInput,
 } from "./public-section-model";
 
 const base: PublicSectionInput = {
-  document: { state: "read", canShare: true, type: "markdown" },
+  document: { state: "read", canShare: true, canEdit: true, type: "markdown" },
   status: {
     state: "read",
     data: {
@@ -60,7 +62,7 @@ describe("a web page, opened as itself", () => {
     publicSectionView({
       ...base,
       webPage: true,
-      document: { state: "read", canShare, type },
+      document: { state: "read", canShare, canEdit: canShare, type },
     }).kind;
 
   it("is offered; who may is the pod's answer, not `canShare`", () => {
@@ -74,7 +76,12 @@ describe("a web page, opened as itself", () => {
     expect(
       publicSectionView({
         ...base,
-        document: { state: "read", canShare: true, type: "html" },
+        document: {
+          state: "read",
+          canShare: true,
+          canEdit: true,
+          type: "html",
+        },
       }).kind
     ).toBe("notText");
   });
@@ -95,20 +102,35 @@ describe("publicSectionView", () => {
     expect(
       publicSectionView({
         ...base,
-        document: { state: "read", canShare: false, type: "markdown" },
+        document: {
+          state: "read",
+          canShare: false,
+          canEdit: false,
+          type: "markdown",
+        },
       })
     ).toEqual({ kind: "notAllowed" });
     expect(
       publicSectionView({
         ...base,
-        document: { state: "read", canShare: true, type: "html" },
+        document: {
+          state: "read",
+          canShare: true,
+          canEdit: true,
+          type: "html",
+        },
       })
     ).toEqual({ kind: "notText" });
     // Nobody can: never blamed on the right of who looks.
     expect(
       publicSectionView({
         ...base,
-        document: { state: "read", canShare: false, type: "html" },
+        document: {
+          state: "read",
+          canShare: false,
+          canEdit: false,
+          type: "html",
+        },
       })
     ).toEqual({ kind: "notText" });
   });
@@ -148,17 +170,57 @@ describe("publicSectionView", () => {
     ).toEqual({ kind: "policyOff", canAllow: true, askWho: null });
   });
 
-  it("refused: never a publication, whatever the answer carries; it says why", () => {
+  it("somebody who may edit it is never told they may not: the pod is asked, and its reason is the one shown", () => {
+    const document = {
+      state: "read" as const,
+      canShare: false,
+      canEdit: true,
+      type: "markdown",
+    };
+    expect(offersPublicCopy(document)).toBe(true);
+    expect(
+      publicSectionView({
+        ...withStatus({ availability: "refused", refusal: "session_report" }),
+        document,
+      })
+    ).toEqual({ kind: "refused", reason: "session_report" });
+    expect(
+      publicSectionView({
+        ...withStatus({ availability: "policy_denies" }),
+        document,
+      }).kind
+    ).toBe("policyOff");
+  });
+
+  it("refused with its link still out: shown with why, to be stopped, never updated", () => {
     expect(
       publicSectionView(
         withStatus({
           availability: "refused",
-          refusal: "no_owner",
+          refusal: "item_in_trash",
           publication: LIVE,
         })
       )
-    ).toEqual({ kind: "refused", reason: "no_owner" });
-    for (const reason of ["not_found", "pod_wide", "not_allowed"] as const) {
+    ).toMatchObject({
+      kind: "live",
+      refusal: "item_in_trash",
+      canUpdate: false,
+      canAllow: false,
+    });
+    expect(publicSectionView(withStatus({ publication: LIVE }))).toMatchObject({
+      kind: "live",
+      refusal: null,
+    });
+  });
+
+  it("refused: it says why", () => {
+    for (const reason of [
+      "not_found",
+      "no_owner",
+      "pod_wide",
+      "session_report",
+      "not_allowed",
+    ] as const) {
       expect(
         publicSectionView(
           withStatus({ availability: "refused", refusal: reason })

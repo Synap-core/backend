@@ -9,19 +9,14 @@
  * `null` = not this person's to know, never "nobody". A failed read throws.
  */
 
-import {
-  and,
-  desc,
-  drizzleSql,
-  eq,
-  getDb,
-  gt,
-  isNull,
-  or,
-} from "@synap/database";
+import { and, drizzleSql, eq, getDb, gt, isNull, or } from "@synap/database";
 import { resourceShares } from "@synap/database/schema";
 import { isPublicationLive } from "./publication-live.js";
-import { loadManagedRecord } from "./publish-service.js";
+import {
+  loadManagedRecord,
+  standalonePublicRow,
+  standalonePublicRowOrder,
+} from "./publish-record.js";
 import { loadSharablePage } from "./page-share.js";
 import {
   isHumanSession,
@@ -72,16 +67,8 @@ async function hasPublicLink(
       hasToken: drizzleSql<boolean>`${resourceShares.tokenHash} is not null`,
     })
     .from(resourceShares)
-    .where(
-      and(
-        eq(resourceShares.resourceType, record.kind),
-        eq(resourceShares.resourceId, record.id),
-        eq(resourceShares.audience, "public"),
-        isNull(resourceShares.revokedAt),
-        isNull(resourceShares.siteShareId)
-      )
-    )
-    .orderBy(desc(resourceShares.createdAt))
+    .where(standalonePublicRow(record))
+    .orderBy(...standalonePublicRowOrder())
     .limit(1);
   return !!row && isPublicationLive(row);
 }

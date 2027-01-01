@@ -111,7 +111,7 @@ const A = randomUUID(); // the publisher, owner of W
 const W = randomUUID();
 const PAGE = randomUUID(); // an html page declaring one read
 const BARE = randomUUID(); // an html page declaring nothing
-const NOTE = randomUUID(); // a markdown document with no entity
+const NOTE = randomUUID(); // a code document with no entity
 const ALPHA = randomUUID();
 
 const BASIC =
@@ -241,7 +241,7 @@ beforeAll(async () => {
       PAGE_HTML,
     ],
     [BARE, "html", "text/html", "Bare page", {}, "<p>No reads</p>"],
-    [NOTE, "markdown", "text/markdown", "Note", {}, "# A note"],
+    [NOTE, "code", "text/plain", "Note", {}, "const a = 1;"],
   ] as const) {
     await q(
       `insert into documents (id, user_id, workspace_id, title, type, mime_type, metadata, current_version, content_revision) values ($1,$2,$3,$4,$5,$6,$7::jsonb,1,1)`,
@@ -387,7 +387,7 @@ describe("publishing an html page snapshots its declared reads as the publisher"
     ).toMatch(/no answer/);
   });
 
-  it("a markdown document with no owning entity is still refused", async () => {
+  it("a code document with no owning entity is still refused", async () => {
     await expect(
       publishResource(publisher, { resourceType: "document", resourceId: NOTE })
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });

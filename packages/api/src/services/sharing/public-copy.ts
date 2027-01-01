@@ -16,26 +16,31 @@
  *   - public pages on: {@link publicDoorsOpenFor}, what the public read
  *     itself checks before it serves a live copy.
  *
- * A document resolves like a publish does (to its owning entity; an HTML page
- * to itself), so an HTML page's own publication is found too. A copy published
- * before the policy was tightened stays live (tightening never retracts), so
- * `policy_denies` still reports it. A refusal reports no publication: the same
- * write floor as `listShares`, after the same attribution floor as
- * `publishResource`; it says why (`refusal`). A failed read throws, never a
- * calm answer.
+ * A document resolves like a publish does (to its owning entity; a page or a
+ * text that stands alone to itself), and its link is found by the one lookup
+ * (`publish-record.ts`). A copy published before the policy was tightened stays
+ * live (tightening never retracts), so `policy_denies` still reports it. A
+ * refusal says why (`refusal`). When it is the RECORD that is refused (it was
+ * put in the trash, it left its space), a link that is still out is reported
+ * all the same to whoever may stop it; a refusal of the PERSON reports none. A
+ * failed read throws, never a calm answer.
  *
  * Never a token, its hash, a snapshot value or the share's id.
  */
 
-import { getDb, and, eq, isNull, desc } from "@synap/database";
+import { getDb, eq } from "@synap/database";
 import { TRPCError } from "@trpc/server";
 import { resourceShares, users, workspaces } from "@synap/database/schema";
+import { planPublish, PublishPolicyDenied } from "./publish-service.js";
 import {
-  planPublish,
-  PublishPolicyDenied,
+  loadManagedRecord,
+  PUBLISH_RECORD_REFUSALS,
   PublishRecordRefused,
+  standalonePublicRow,
+  standalonePublicRowOrder,
+  type PublishRecord,
   type PublishRequest,
-} from "./publish-service.js";
+} from "./publish-record.js";
 import {
   attributedShareCaller,
   isHumanSession,
@@ -59,16 +64,12 @@ export const PUBLIC_COPY_AVAILABILITY = [
 export type PublicCopyAvailability = (typeof PUBLIC_COPY_AVAILABILITY)[number];
 
 /**
- * Why a copy is `refused`, so a surface says which and its one next step:
- * the record is gone (`not_found`), a document no entity owns (`no_owner`),
- * a pod-wide record no space's policy covers (`pod_wide`), or this caller may
- * not publish it (`not_allowed`: no write right, or a key the share doors
- * refuse).
+ * Why a copy is `refused`, so a surface says which and its one next step: what
+ * is wrong with the record (`PUBLISH_RECORD_REFUSALS`), or this caller may not
+ * publish it (`not_allowed`: no write right, or a key the share doors refuse).
  */
 export const PUBLIC_COPY_REFUSALS = [
-  "not_found",
-  "no_owner",
-  "pod_wide",
+  ...PUBLISH_RECORD_REFUSALS,
   "not_allowed",
 ] as const;
 export type PublicCopyRefusal = (typeof PUBLIC_COPY_REFUSALS)[number];
@@ -92,10 +93,10 @@ export interface PublicCopyStatus {
   /**
    * Do this space's public pages answer at all? A live copy in a space whose
    * public pages are off reads as "unavailable" to everyone. Null when
-   * refused.
+   * refused, unless a link is still out.
    */
   publicPagesOn: boolean | null;
-  /** The record's standalone publication, or null (none, or refused). */
+  /** The record's standalone publication, or null (none, or not theirs to know). */
   publication: {
     /** Served on the public web right now (the one derivation). */
     live: boolean;
@@ -148,6 +149,65 @@ async function spaceOwnerName(
   return owner?.name?.trim() || null;
 }
 
+/** The record's standalone public row, and whether it is out now. */
+async function publicationRow(
+  database: Awaited<ReturnType<typeof getDb>>,
+  record: Pick<PublishRecord, "kind" | "id" | "documentId">
+) {
+  const [row] = await database
+    .select({
+      audience: resourceShares.audience,
+      resourceType: resourceShares.resourceType,
+      state: resourceShares.state,
+      revokedAt: resourceShares.revokedAt,
+      expiresAt: resourceShares.expiresAt,
+      publishedAt: resourceShares.publishedAt,
+      tokenHash: resourceShares.tokenHash,
+      siteShareId: resourceShares.siteShareId,
+      workspaceId: resourceShares.workspaceId,
+      pin: resourceShares.publishedDocumentVersionId,
+    })
+    .from(resourceShares)
+    .where(standalonePublicRow(record))
+    .orderBy(...standalonePublicRowOrder())
+    .limit(1);
+  if (!row) return null;
+  return {
+    row,
+    live: isPublicationLive({ ...row, hasToken: !!row.tokenHash }),
+  };
+}
+
+/** The record is refused: its link, if one is still out, for who may stop it. */
+async function refusedRecord(
+  database: Awaited<ReturnType<typeof getDb>>,
+  userId: string,
+  req: PublishRequest,
+  reason: PublicCopyRefusal
+): Promise<PublicCopyStatus> {
+  const plain = refused(reason);
+  let record: PublishRecord;
+  try {
+    record = await loadManagedRecord(database, userId, req);
+  } catch (err) {
+    if (isShareRefusal(err)) return plain;
+    throw err;
+  }
+  const out = await publicationRow(database, record);
+  if (!out?.live) return plain;
+  return {
+    ...plain,
+    publicPagesOn: await publicDoorsOpenFor(out.row.workspaceId),
+    publication: {
+      live: true,
+      publishedAt: out.row.publishedAt,
+      hasToken: true,
+      behind: false,
+      text: null,
+    },
+  };
+}
+
 export async function publicCopyStatus(
   actor: ShareActor,
   req: PublishRequest
@@ -179,42 +239,21 @@ export async function publicCopyStatus(
         ? err.cause
         : null;
     if (!denied) {
-      return refused(
-        err instanceof TRPCError && err.cause instanceof PublishRecordRefused
-          ? err.cause.reason
-          : "not_allowed"
-      );
+      return err instanceof TRPCError &&
+        err.cause instanceof PublishRecordRefused
+        ? refusedRecord(database, actor.userId, req, err.cause.reason)
+        : refused("not_allowed");
     }
     availability = "policy_denies";
     record = denied.record;
   }
 
-  const [rows, publicPagesOn, owns, pinNow] = await Promise.all([
-    database
-      .select({
-        audience: resourceShares.audience,
-        resourceType: resourceShares.resourceType,
-        state: resourceShares.state,
-        revokedAt: resourceShares.revokedAt,
-        expiresAt: resourceShares.expiresAt,
-        publishedAt: resourceShares.publishedAt,
-        tokenHash: resourceShares.tokenHash,
-        siteShareId: resourceShares.siteShareId,
-        pin: resourceShares.publishedDocumentVersionId,
-      })
-      .from(resourceShares)
-      .where(
-        and(
-          eq(resourceShares.resourceType, record.resourceType),
-          eq(resourceShares.resourceId, record.resourceId),
-          eq(resourceShares.audience, "public"),
-          isNull(resourceShares.revokedAt),
-          // The STANDALONE publication only (what `applyPublish` reuses).
-          isNull(resourceShares.siteShareId)
-        )
-      )
-      .orderBy(desc(resourceShares.createdAt))
-      .limit(1),
+  const [out, publicPagesOn, owns, pinNow] = await Promise.all([
+    publicationRow(database, {
+      kind: record.resourceType,
+      id: record.resourceId,
+      documentId: record.documentId,
+    }),
     publicDoorsOpenFor(record.workspaceId),
     isHumanSession(actor)
       ? ownsWorkspace(database, actor.userId, record.workspaceId)
@@ -226,19 +265,17 @@ export async function publicCopyStatus(
     availability === "policy_denies" && !owns
       ? await spaceOwnerName(database, record.workspaceId)
       : null;
-  const row = rows[0];
-  const live =
-    !!row && isPublicationLive({ ...row, hasToken: !!row.tokenHash });
-  // A web page published as itself says it before it is sent (`pageSending`).
-  const text =
-    live && record.resourceType === "entity"
-      ? await publishedTextState(
-          database,
-          actor.userId,
-          record.documentId,
-          row.pin
-        )
-      : null;
+  const row = out?.row;
+  const live = out?.live ?? false;
+  // Null for a web page, which says it before it is sent (`pageSending`).
+  const text = live
+    ? await publishedTextState(
+        database,
+        actor.userId,
+        record.documentId,
+        row!.pin
+      )
+    : null;
   return {
     availability,
     refusal: null,

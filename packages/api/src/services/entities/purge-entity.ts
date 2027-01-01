@@ -21,6 +21,7 @@ import {
 } from "@synap/database";
 import { entities, resourceShares } from "@synap/database/schema";
 import { archiveObjectChannels } from "../comments/object-channel.js";
+import { revokeDocumentsPublicRows } from "../sharing/publish-record.js";
 import { reclaimableDocumentIds } from "../../utils/entity-reclaimable-documents.js";
 
 export interface PurgedEntity {
@@ -79,7 +80,10 @@ export async function purgeEntityForGood(
   // of that key (it lives beside its writer). The entity row is already
   // gone, so we pass the captured ids directly.
   const bodyService = new EntityBodyService(database, eventRepository);
-  for (const documentId of await reclaimableDocumentIds(database, deleted)) {
+  const documentIds = await reclaimableDocumentIds(database, deleted);
+  // A text published before it was given to this entity has its own link.
+  await revokeDocumentsPublicRows(database, documentIds);
+  for (const documentId of documentIds) {
     await bodyService.deleteBody({ documentId });
   }
   return { id: deleted.id, type: deleted.type };

@@ -237,7 +237,7 @@ beforeAll(async () => {
   await q(
     `insert into documents (id, user_id, workspace_id, title, type, mime_type, current_version, content_revision) values
        ($1,$4,$5,'Scan','pdf','application/pdf',1,1),
-       ($2,$4,$5,'Loose note','markdown','text/markdown',1,1),
+       ($2,$4,$5,'Loose note','code','text/plain',1,1),
        ($3,$4,$5,'Long notes','markdown','text/markdown',1,1)`,
     [D_PDF, ORPHAN, D_BIG, A, W]
   );
@@ -432,7 +432,7 @@ describe("Share › Public copy, from the popover to the stranger's page", () =>
     });
   });
 
-  it("`refused` says why: a missing record, a document no entity owns, a pod-wide record", async () => {
+  it("`refused` says why: a missing record, a code document no entity owns, a pod-wide record", async () => {
     const ask = (resourceType: "entity" | "document", resourceId: string) =>
       person(A).publicCopy({ resourceType, resourceId });
     expect(await ask("entity", randomUUID())).toMatchObject({

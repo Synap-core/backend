@@ -131,6 +131,16 @@ export const en = {
     "This document doesn’t belong to an item, so it can’t be shared publicly. Add it to an item first.",
   "share.public.refused.pod_wide":
     "This document isn’t in a space, so no space allows sharing it publicly. Move it into a space first.",
+  "share.public.refused.session_report":
+    "This is the report of a work session, and reports can’t be shared with a public link.",
+  "share.public.refused.capture":
+    "This is a capture, kept as it came in. Share the item or document made from it instead.",
+  "share.public.refused.library_item":
+    "This is kept in your Library, so it can’t be shared with a public link.",
+  "share.public.refused.item_in_trash":
+    "The item this text belongs to is in the trash. Restore it to share its text.",
+  "share.public.refused.part_of_another":
+    "This text is part of something else, so it can’t be shared on its own.",
   "share.public.refused.not_allowed":
     "This document can’t be shared publicly from here. Ask its owner to share it.",
   "share.public.policyOff": "Public links are off in this space.",
@@ -522,6 +532,16 @@ export const fr: Catalog<typeof en> = {
     "Ce document n’appartient à aucun élément : il ne peut donc pas être partagé publiquement. Ajoutez-le d’abord à un élément.",
   "share.public.refused.pod_wide":
     "Ce document n’est dans aucun espace : aucun espace ne permet donc de le partager publiquement. Déplacez-le d’abord dans un espace.",
+  "share.public.refused.session_report":
+    "C’est le rapport d’une session de travail, et un rapport ne peut pas être partagé par un lien public.",
+  "share.public.refused.capture":
+    "C’est une capture, gardée telle quelle. Partagez plutôt l’élément ou le document qui en a été tiré.",
+  "share.public.refused.library_item":
+    "Ceci est gardé dans votre bibliothèque et ne peut pas être partagé par un lien public.",
+  "share.public.refused.item_in_trash":
+    "L’élément auquel ce texte appartient est dans la corbeille. Restaurez-le pour partager son texte.",
+  "share.public.refused.part_of_another":
+    "Ce texte fait partie d’autre chose : il ne peut pas être partagé seul.",
   "share.public.refused.not_allowed":
     "Ce document ne peut pas être partagé publiquement d’ici. Demandez à son propriétaire de le partager.",
   "share.public.policyOff":
