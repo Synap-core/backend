@@ -224,10 +224,17 @@ async function seed() {
       [randomUUID(), channel, member, kind]
     );
   }
+  // The output is a document of the space, which its members read: an output
+  // is named only to readers who may open it.
+  const pricing = randomUUID();
+  await q(
+    `insert into documents (id, user_id, workspace_id, title, type) values ($1, $2, $3, 'Pricing notes', 'markdown')`,
+    [pricing, OWNER, WS]
+  );
   await q(
     `insert into artifacts (id, user_id, workspace_id, kind, ref_id, title, origin_kind, session_id, state, props, created_at, updated_at)
      values ($1, $2, $3, 'document', $4, 'Pricing notes', 'agent', $5, 'kept', '{}'::jsonb, now(), now())`,
-    [randomUUID(), OWNER, WS, randomUUID(), S]
+    [randomUUID(), OWNER, WS, pricing, S]
   );
 }
 

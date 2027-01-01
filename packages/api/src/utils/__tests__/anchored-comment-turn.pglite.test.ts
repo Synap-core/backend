@@ -113,7 +113,13 @@ describe("planAnchoredCommentTurn", () => {
     const change = (data: object, type: [string, string]) =>
       h.client!.query(
         `update proposals set target_type = $2, proposal_type = $3, target_id = $4, data = $5::jsonb where id = $1`,
-        [proposalId, ...type, record, JSON.stringify(data)]
+        // Read as nobody's own: the record gate alone says what each reads.
+        [
+          proposalId,
+          ...type,
+          record,
+          JSON.stringify({ ...data, actsWithAccountOf: null }),
+        ]
       );
     await change(
       {

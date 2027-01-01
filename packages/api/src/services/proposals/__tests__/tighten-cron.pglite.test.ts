@@ -33,9 +33,12 @@ const h = vi.hoisted(() => {
       if (!state.db) {
         const { PGlite } = await import("@electric-sql/pglite");
         const { drizzle } = await import("drizzle-orm/pglite");
+        // The schema too: the pod's admins are read through the relational
+        // API (`podAdmins`).
+        const schema = await import("@synap/database/schema");
         const client = new PGlite();
         state.client = client as unknown as typeof state.client;
-        state.db = drizzle(client);
+        state.db = drizzle(client, { schema });
       }
       return state.db;
     },
