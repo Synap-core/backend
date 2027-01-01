@@ -44,7 +44,11 @@ const dbStub = {
   with() {
     return this;
   },
-  query: { projects: { findFirst: async () => projectRow } },
+  query: {
+    projects: { findFirst: async () => projectRow },
+    // Nobody here owns the space without a seat in it.
+    workspaces: { findFirst: async () => undefined },
+  },
   select: () => ({ from: () => ({ where: async () => selectRows }) }),
   update: () => ({
     set: (values: Record<string, unknown>) => ({
