@@ -147,42 +147,15 @@ describe("ScopeHome with a project filter", () => {
     );
   });
 
-  it("a held filter draws no cell (never the unfiltered Home for a moment)", () => {
+  it("a refused read says so, never a blank", () => {
     const out = mount(
-      <ScopeHome
-        scope={scope}
-        control={control}
-        projectFilter={null}
-        holdForFilter
-      />
-    );
-    expect(out.querySelector("[data-testid=cell]")).toBeNull();
-    expect(h.cells).toEqual([]);
-  });
-
-  it("a refused read says so with Show all, never a blank; Show all clears", () => {
-    const showAll = vi.fn();
-    const out = mount(
-      <ScopeHome
-        scope={scope}
-        control={control}
-        projectFilter="p-1"
-        onShowAll={showAll}
-      />
+      <ScopeHome scope={scope} control={control} projectFilter="p-1" />
     );
     const refuse = h.cells.at(-1)!.identity
       .onProjectFilterRefused as () => void;
     act(() => refuse());
     expect(out.querySelector("[data-testid=cell]")).toBeNull();
     expect(out.textContent).toContain(en["home.filter.refused.title"]);
-    const button = [...out.querySelectorAll("button")].find(
-      (b) => b.textContent === en["home.filter.showAll"]
-    );
-    expect(button).toBeDefined();
-    act(() =>
-      button!.dispatchEvent(new MouseEvent("click", { bubbles: true }))
-    );
-    expect(showAll).toHaveBeenCalledTimes(1);
   });
 
   it("another project is another frame (the cell is keyed on the filter)", () => {

@@ -1,5 +1,5 @@
 /**
- * Display › Renderers' trust mark: whether Synap's catalog, which the
+ * Building blocks › Renderers' trust mark: whether Synap's catalog, which the
  * renderers are installed and updated from, is signed. Read from the ONE
  * place the pod states it, the official row of `marketplace.sources.list`
  * (its `toWire`, `@synap/api` routers/marketplace.ts), never guessed:

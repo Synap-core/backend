@@ -970,7 +970,7 @@ export async function runFrameReadOp(
         str(p.state) === "resolved" ? "resolved" : "open"
       );
     }
-    // One image of a document (frame contract 74): the procedure judges the
+    // One image of a document (frame contract 75): the procedure judges the
     // image as the viewer, and fetches another site's only for a person.
     case "documents.image": {
       const documentId = str(p.documentId);
@@ -1177,6 +1177,8 @@ export async function runFrameReadOp(
       return relationsRouter.createCaller(ctx).members(
         defined({
           entityId: required(op, "an id", str(p.id)),
+          // Frame contract 74: the link type the page means, for a list made by hand.
+          type: str(p.type),
           limit: int(p.limit, 1, RELATIONS_MEMBERS_PAGE_MAX),
           offset: int(p.offset, 0, 100_000) ?? 0,
         })

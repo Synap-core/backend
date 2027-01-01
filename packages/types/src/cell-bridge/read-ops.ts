@@ -370,8 +370,10 @@ export const CELL_BRIDGE_READ_OPS = {
   // contract 71: a playlist's songs): `relations.members`' answer, one page of
   // at most `RELATIONS_MEMBERS_PAGE_MAX` rows (`limit`, `offset`; each row
   // carries up to three of its own fields), the total counting only what the
-  // viewer may read. `id`: the record. The host's space lens.
-  "relations.members": ["id", "limit", "offset"],
+  // viewer may read. `id`: the record. The host's space lens. `type` (frame
+  // contract 74): the link type the page means, read beside the types found,
+  // so a list a person made by hand has members; absent, nothing changes.
+  "relations.members": ["id", "type", "limit", "offset"],
   // TIME (frame contract 33, `time-reads.ts`): both windows are `[from, to)`,
   // required, at most their scope's cap wide (`TIME_READ_CAPS`, the founder's
   // ladder), so a read of time is always bounded. `events.window`: what happened, newest first, through the events
@@ -510,7 +512,7 @@ export const CELL_BRIDGE_READ_OPS = {
   // `{ state: "ready", page, revision }`, or why it only reads. Answered to
   // who may EDIT the document alone. `revision` goes back in `save_page`.
   "pageLayout.get": ["documentId"],
-  // One image of a markdown document (frame contract 74; `document-image.ts`)
+  // One image of a markdown document (frame contract 75; `document-image.ts`)
   // by the address its text holds (`src`): the bytes of one the pod stores, on
   // the viewer's own rights; another site's is named and only fetched, by the
   // pod, when the person asks (`load`) and the stored document
@@ -673,7 +675,7 @@ export const CELL_BRIDGE_SYNAP_ONLY_READ_OPS: ReadonlySet<CellBridgeReadOp> =
     "sendLine.preview",
     // Frame contract 73: a page's structure, for the editor.
     "pageLayout.get",
-    // Frame contract 74: any stored image the viewer reads, and a fetch of
+    // Frame contract 75: any stored image the viewer reads, and a fetch of
     // another site's: never a third-party pack's or a generated cell's.
     "documents.image",
   ]);
@@ -1047,7 +1049,7 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   // One document by its id (frame contract 67), like `documents.get`.
   "documents.picture": "unaffected",
   "pageLayout.get": "unaffected",
-  // One image by its address (frame contract 74), like `files.image`.
+  // One image by its address (frame contract 75), like `files.image`.
   "documents.image": "unaffected",
 };
 

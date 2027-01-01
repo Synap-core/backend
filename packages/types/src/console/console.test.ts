@@ -10,6 +10,8 @@ import {
   consoleLink,
   consoleRoleFromWorkspaces,
   consoleViewFor,
+  readViewAs,
+  viewAsLevels,
   desktopPlaceConsoleTarget,
   isPodAdminMembership,
   consoleHref,
@@ -19,7 +21,6 @@ import {
   consoleTargetVisibleTo,
   consoleVerbLabel,
   publishedConsoleOrigin,
-  showsOperations,
   type ConsoleTarget,
 } from "./index.js";
 import { UIPreferencesSchema } from "../preferences/schemas.js";
@@ -207,6 +208,8 @@ describe("audience (admin links for admins only)", () => {
       // Lane M: read-only lists floored on them; an install is a request.
       { page: "automations" },
       { page: "members", focus: "u" },
+      // Their own agents; one agent's page stays an admin's (below).
+      { page: "agents" },
       { page: "marketplace" },
       // Their own sources (`connectors.sources` mine).
       { page: "sources" },
@@ -375,49 +378,79 @@ describe("isPodAdminMembership / consoleRoleFromWorkspaces", () => {
   });
 });
 
-describe("consoleViewFor (founder, 15 Dec 2026: the owner sees the member console by default)", () => {
-  it("always gives a pod admin the admin console, whatever their choice", () => {
-    expect(consoleViewFor("admin", false)).toBe("admin");
-    expect(consoleViewFor("admin", true)).toBe("admin");
+describe("View as: the level a person views the console as (decision 7020a986)", () => {
+  it("offers a person their own level and those below, never above", () => {
+    expect(viewAsLevels("owner")).toEqual(["owner", "admin", "member"]);
+    expect(viewAsLevels("admin")).toEqual(["admin", "member"]);
+    expect(viewAsLevels(null)).toEqual(["member"]);
   });
 
-  it("gives the owner the member console until they turn operations on", () => {
-    expect(consoleViewFor("owner", false)).toBe("member");
-    expect(consoleViewFor("owner", true)).toBe("admin");
-  });
-
-  it("never gives anyone else the admin console", () => {
-    expect(consoleViewFor(null, false)).toBe("member");
-    expect(consoleViewFor(null, true)).toBe("member");
-  });
-});
-
-describe("showsOperations (the owner's own choice, in uiPreferences.console)", () => {
-  it("is on only when the person saved true", () => {
-    expect(showsOperations({ console: { showOperations: true } })).toBe(true);
-    expect(showsOperations({ console: { showOperations: false } })).toBe(false);
-  });
-
-  it("survives a whole uiPreferences write (the schema strips unknown keys)", () => {
-    const parsed = UIPreferencesSchema.parse({
-      console: { showOperations: true },
-      sidebarCollapsed: true,
-    });
-    expect(showsOperations(parsed)).toBe(true);
-  });
-
-  it("is off for a row with no choice or a malformed one", () => {
+  it("is the person's own level when nothing is stored, or it is malformed", () => {
     for (const prefs of [
       null,
       undefined,
       {},
       { console: null },
-      { console: "on" },
-      { console: { showOperations: "true" } },
+      { console: "member" },
+      { console: {} },
+      { console: { viewAs: "MEMBER" } },
+      { console: { showOperations: "false" } },
       { review: { groupBy: "package" } },
     ]) {
-      expect(showsOperations(prefs), JSON.stringify(prefs)).toBe(false);
+      const say = JSON.stringify(prefs);
+      expect(readViewAs("owner", prefs), say).toBe("owner");
+      expect(readViewAs("admin", prefs), say).toBe("admin");
+      expect(readViewAs(null, prefs), say).toBe("member");
     }
+  });
+
+  it("is what the person stored, never above their role", () => {
+    const stored = (viewAs: string) => ({ console: { viewAs } });
+    expect(readViewAs("owner", stored("admin"))).toBe("admin");
+    expect(readViewAs("owner", stored("member"))).toBe("member");
+    expect(readViewAs("admin", stored("member"))).toBe("member");
+    expect(readViewAs("admin", stored("owner"))).toBe("admin");
+    expect(readViewAs(null, stored("owner"))).toBe("member");
+  });
+
+  it("keeps the member console for an owner who had turned operations off, until they choose again", () => {
+    const off = { console: { showOperations: false } };
+    expect(readViewAs("owner", off)).toBe("member");
+    expect(readViewAs("owner", { console: { showOperations: true } })).toBe(
+      "owner"
+    );
+    expect(
+      readViewAs("owner", {
+        console: { showOperations: false, viewAs: "owner" },
+      })
+    ).toBe("owner");
+    // An invalid new choice is still a new choice: their own level.
+    expect(
+      readViewAs("owner", {
+        console: { showOperations: false, viewAs: "boss" },
+      })
+    ).toBe("owner");
+    // The switch never changed what an admin sees.
+    expect(readViewAs("admin", off)).toBe("admin");
+  });
+
+  it("shows the admin console to an owner or an admin, the member one to whoever views as a member", () => {
+    expect(consoleViewFor("owner", "owner")).toBe("admin");
+    expect(consoleViewFor("owner", "admin")).toBe("admin");
+    expect(consoleViewFor("admin", "admin")).toBe("admin");
+    expect(consoleViewFor("owner", "member")).toBe("member");
+    expect(consoleViewFor("admin", "member")).toBe("member");
+    // No pod role: the member console, whatever the level says.
+    expect(consoleViewFor(null, "member")).toBe("member");
+    expect(consoleViewFor(null, "owner")).toBe("member");
+  });
+
+  it("survives a whole uiPreferences write (the schema strips unknown keys)", () => {
+    const parsed = UIPreferencesSchema.parse({
+      console: { viewAs: "member" },
+      sidebarCollapsed: true,
+    });
+    expect(readViewAs("owner", parsed)).toBe("member");
   });
 });
 
