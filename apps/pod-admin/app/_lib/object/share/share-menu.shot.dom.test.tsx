@@ -346,7 +346,7 @@ const STATES: {
     answers: view(),
     element: <Bar of="view" at={["invite"]} />,
     shows: ["Someone on your team here sees the live view."],
-    fr: ["Adresse e-mail"],
+    fr: ["Une personne de votre équipe ici voit la vue en direct."],
   },
   {
     state: "75-view-outsider",
