@@ -4084,6 +4084,12 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "offer",
     addedBy: "0610_skill_offer.sql",
   },
+  // The catalog a link reader came from (0619): read with every skill row.
+  {
+    table: "skills",
+    column: "url_patterns_source",
+    addedBy: "0619_reader_publisher.sql",
+  },
   // Who stands behind where a row sends its key (0621): every tool call and
   // every MCP server read selects it.
   {

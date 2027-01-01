@@ -234,8 +234,16 @@ export type PaletteAct =
       verbId: string;
       name: string;
       tool: string;
+      /** The catalog its package came from, as an offer's `publisher`. */
+      publisher: string | null;
       /** It runs on the person's own account with the tool. */
       billed: boolean;
+      /**
+       * `now` = choosing the row may hand it the link: its package is from the
+       * official catalog. `form` = the form opens first, with the tool and its
+       * `publisher` named.
+       */
+      start: "now" | "form";
     }
   | {
       /** An installed tool that would fit, but is off or not connected. */

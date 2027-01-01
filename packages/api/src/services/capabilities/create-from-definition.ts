@@ -143,6 +143,7 @@ import {
   declaredBox,
   projectSkillMetadata,
   projectUrlPatterns,
+  projectUrlPatternsSource,
   projectInputMap,
   projectVerbOffer,
   mergePreservingExisting,
@@ -1580,6 +1581,8 @@ export async function createCapabilityFromDefinition(
         // Read so `skillExecFieldsChanged` can compare the declared reader URLs
         // by value (`url_patterns` is a RE_APPROVAL field).
         urlPatterns: skillsTable.urlPatterns,
+        // Read so an agent's held edit names only what differs.
+        urlPatternsSource: skillsTable.urlPatternsSource,
         // Same, for the intent input map (`input_map`, a RE_APPROVAL field).
         inputMap: skillsTable.inputMap,
         // Read so an agent's held edit names only what differs.
@@ -1711,6 +1714,11 @@ export async function createCapabilityFromDefinition(
           timeoutSeconds: s.timeoutSeconds ?? 30,
           intent: resolveVerbIntent(s, knownIntents),
           urlPatterns: projectUrlPatterns(s, readerTrust),
+          urlPatternsSource: projectUrlPatternsSource(
+            s,
+            readerTrust,
+            catalogSource
+          ),
           inputMap: projectInputMap(s, readerTrust),
           offer: projectVerbOffer(s, catalogSource),
         });
@@ -1796,6 +1804,11 @@ export async function createCapabilityFromDefinition(
           // The URLs a READER verb reads (0330). Always written — `null` = not
           // a reader — so a template that drops `urls` stops routing to it.
           urlPatterns: projectUrlPatterns(s, readerTrust),
+          urlPatternsSource: projectUrlPatternsSource(
+            s,
+            readerTrust,
+            catalogSource
+          ),
           // How an app's intent input becomes this verb's parameters (0368).
           // Always written — `null` = not offered to apps — so a template that
           // drops its map stops the verb being offered.
@@ -1856,6 +1869,9 @@ export async function createCapabilityFromDefinition(
       intent: resolveVerbIntent(s, knownIntents) ?? undefined,
       // The URLs a READER verb reads (0330), same projection as the update.
       urlPatterns: projectUrlPatterns(s, readerTrust) ?? undefined,
+      // The catalog that reader came from (0619), same projection.
+      urlPatternsSource:
+        projectUrlPatternsSource(s, readerTrust, catalogSource) ?? undefined,
       // The intent input map (0368), same projection as the update.
       inputMap: projectInputMap(s, readerTrust) ?? undefined,
       // What the verb offers for something typed (0610), same projection.

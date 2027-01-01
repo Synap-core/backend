@@ -178,6 +178,7 @@ import { ProposalReview } from "./ProposalReview";
 import {
   PACK_IDS,
   kindItem,
+  linkItem,
   mergeItem,
   packData,
   packProposal,
@@ -215,7 +216,12 @@ function packSection(html: string): string {
 
 /** One item's row. */
 function row(html: string, ref: string): string {
-  const start = html.indexOf(`data-pack-item="${ref}"`);
+  // A link's ref holds ">" (relates_to>target); markup writes it escaped.
+  const escaped = ref
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+  const start = html.indexOf(`data-pack-item="${escaped}"`);
   if (start < 0) return "";
   return html.slice(start, html.indexOf("</li>", start));
 }
@@ -527,6 +533,41 @@ describe("an update pack (a batch update's items) on its request page", () => {
         input: { proposalId: PACK_IDS.PROPOSAL, itemRef: itemId(2) },
       },
     ]);
+  });
+});
+
+describe("a pack of links", () => {
+  const links = (n: number) =>
+    packProposal(packData([1, 2, 3].slice(0, n).map((i) => linkItem(i))));
+
+  it("draws each link as source, verb, target, the claim under it", () => {
+    state.proposal = links(2);
+    const html = packSection(render());
+    const first = row(html, linkItem(1).ref);
+    expect(first).toContain("data-pack-link=");
+    expect(text(first)).toContain("Note 1");
+    expect(text(first)).toContain("Relates to");
+    expect(text(first)).toContain("Target 1");
+    expect(first).toContain(
+      'href="/open/entity/99999999-9999-4999-8999-000000000001"'
+    );
+    expect(text(first)).toContain("Quote 1: the note is about the target");
+    // Said once: the cleanup caption must not repeat the verb and target.
+    expect(text(first).match(/Target 1/g)).toHaveLength(1);
+  });
+
+  it("draws the picture of a small pack, summed in words", () => {
+    state.proposal = links(3);
+    const html = packSection(render());
+    expect(html).toContain("data-link-picture=");
+    expect(text(html)).toContain("3 items linked to 3 things");
+    // A picture repeats the list: hidden from a screen reader.
+    expect(html).toMatch(/<svg[^>]*aria-hidden="true"/);
+  });
+
+  it("draws no picture for a pack with no link", () => {
+    state.proposal = packProposal(packData([mergeItem]));
+    expect(packSection(render())).not.toContain("data-link-picture=");
   });
 });
 

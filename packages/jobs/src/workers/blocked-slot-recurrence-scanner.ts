@@ -25,6 +25,12 @@
  * is the configuration measured at +0.0pp for LLM-authored library entries.
  * Instrument these numbers before tuning them.
  *
+ * ── COUNTED, NEVER QUOTED ───────────────────────────────────────────────────
+ * The proposal is read in the space, a session by its own people. So it says
+ * how often work stopped and on which typed reason, and names the sessions by
+ * id for whoever can open them. The line the block carried (`why` or the
+ * label) groups the blocks here and is written nowhere else.
+ *
  * ── WHY ONLY `capability` AND `credential` ──────────────────────────────────
  * `permission` is EXCLUDED from this wave on purpose: a recurrence proposal for
  * it is the agent arguing for its own power, and one over-broad approval
@@ -100,8 +106,6 @@ export interface WorkGuidelineProposalData {
     occurrences: number;
     /** Across how many DISTINCT sessions. */
     sessions: number;
-    /** The `why` (or label) line the cluster keyed on. */
-    signature: string;
     windowDays: number;
     sampleSessionIds: string[];
   };
@@ -241,12 +245,29 @@ export function qualifiesForRemedy(cluster: BlockedSlotCluster): boolean {
  * measured at +0.0pp; one a human edits is the +16.2pp condition.
  */
 export function draftGuidelineText(cluster: BlockedSlotCluster): string {
-  const what = cluster.signature.replace(/^(why|label):/, "");
   return (
     `Work has been blocked on a ${cluster.blockedReason} ${cluster.occurrences} times ` +
-    `across ${cluster.sessionIds.length} sessions (${what}). ` +
+    `across ${cluster.sessionIds.length} sessions. ` +
     `Describe here what the agent should do instead of stopping.`
   );
+}
+
+/** What the proposal stores for a cluster: counts and ids. */
+export function workGuidelineProposalOf(
+  cluster: BlockedSlotCluster
+): WorkGuidelineProposalData {
+  return {
+    userId: cluster.userId,
+    blockedReason: cluster.blockedReason,
+    text: draftGuidelineText(cluster),
+    workspaceId: cluster.workspaceId,
+    evidence: {
+      occurrences: cluster.occurrences,
+      sessions: cluster.sessionIds.length,
+      windowDays: WINDOW_DAYS,
+      sampleSessionIds: cluster.sessionIds.slice(0, 5),
+    },
+  };
 }
 
 // ── DB tier ──────────────────────────────────────────────────────────────────
@@ -364,19 +385,7 @@ async function proposeRemedy(cluster: BlockedSlotCluster): Promise<void> {
   if (await hasPendingProposal(cluster)) return;
   if (await hasCoveringGuideline(cluster)) return;
 
-  const data: WorkGuidelineProposalData = {
-    userId: cluster.userId,
-    blockedReason: cluster.blockedReason,
-    text: draftGuidelineText(cluster),
-    workspaceId: cluster.workspaceId,
-    evidence: {
-      occurrences: cluster.occurrences,
-      sessions: cluster.sessionIds.length,
-      signature: cluster.signature,
-      windowDays: WINDOW_DAYS,
-      sampleSessionIds: cluster.sessionIds.slice(0, 5),
-    },
-  };
+  const data = workGuidelineProposalOf(cluster);
 
   await insertPendingProposal({
     workspaceId: cluster.workspaceId,
@@ -420,7 +429,7 @@ export async function handleBlockedSlotRecurrenceScan(): Promise<void> {
     } catch (err) {
       failed += 1;
       logger.error(
-        { err, key: cluster.key },
+        { err, userId: cluster.userId, blockedReason: cluster.blockedReason },
         "blocked-slot-recurrence-scanner: failed for cluster, skipping"
       );
     }

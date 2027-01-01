@@ -17517,6 +17517,12 @@ export interface UrlReaderOffer {
 	 */
 	skillId?: string;
 	installSlug?: string;
+	/**
+	 * The catalog an installed reader's package came from, as the pod recorded
+	 * it: `synap` = official, another id = a catalog added on this pod, null =
+	 * applied by hand or not recorded. Absent on a built-in or install offer.
+	 */
+	publisher?: string | null;
 	/** `account` = runs on the person's paid account */
 	billing: "account" | "none";
 	state: ReaderOfferState;
@@ -36411,6 +36417,12 @@ export interface CapabilityVerbStateWithResponseShape extends CapabilityVerbStat
 	 * `granted` and the row's `enabled` / `connection` for the offer state).
 	 */
 	urlPatterns?: string[];
+	/**
+	 * The catalog that reader's package came from (`skills.url_patterns_source`,
+	 * 0619). Present with `urlPatterns`; null = applied by hand or not recorded,
+	 * or copies of this name the person turned on that do not agree.
+	 */
+	urlPublisher?: string | null;
 	/**
 	 * What this verb offers for something a person typed (`skills.offer`, 0610),
 	 * with the facts its row needs from the skill row. Present ONLY on a verb
@@ -82813,6 +82825,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				slug?: string | undefined;
 				timeoutSeconds?: number | undefined;
 				urlPatterns?: string[] | undefined;
+				urlPatternsSource?: string | undefined;
 				workspaceId?: string | undefined;
 			};
 			meta: object;
@@ -82961,6 +82974,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					topics: string[] | null;
 					updatedAt: Date;
 					urlPatterns: string[] | null;
+					urlPatternsSource: string | null;
 					userId: string;
 					version: string | null;
 					workspaceId: string | null;
@@ -83250,6 +83264,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					topics: string[] | null;
 					updatedAt: Date;
 					urlPatterns: string[] | null;
+					urlPatternsSource: string | null;
 					userId: string;
 					version: string | null;
 					workspaceId: string | null;
@@ -83321,6 +83336,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				scope?: "pod" | "user" | "workspace" | undefined;
 				timeoutSeconds?: number | undefined;
 				urlPatterns?: string[] | null | undefined;
+				urlPatternsSource?: string | null | undefined;
 			};
 			meta: object;
 			output: {
@@ -85333,6 +85349,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					topics: string[] | null;
 					updatedAt: Date;
 					urlPatterns: string[] | null;
+					urlPatternsSource: string | null;
 					userId: string;
 					version: string | null;
 					workspaceId: string | null;

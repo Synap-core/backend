@@ -64,6 +64,7 @@ const reader = (over: Partial<UrlReaderOffer> = {}): UrlReaderOffer => ({
   verbId: "capture_social_post",
   name: "Apify",
   capabilityId: "pack-Apify",
+  publisher: "synap",
   billing: "account",
   state: "ready",
   ...over,
@@ -163,6 +164,31 @@ describe("one shape, the acts that accept it", () => {
       "capture_social_post",
       "cf_list_zones",
     ]);
+  });
+
+  it("an official reader may get the link from one choice; any other opens its form first", async () => {
+    const start = async (over: Partial<UrlReaderOffer>) =>
+      (await ask("https://mysite.com/a", [], [reader(over)])).acts;
+    expect(await start({})).toEqual([
+      expect.objectContaining({
+        kind: "read_link",
+        publisher: "synap",
+        start: "now",
+      }),
+    ]);
+    for (const [publisher, said] of [
+      ["acme", "acme"],
+      [null, null],
+      [undefined, null],
+    ] as const)
+      expect(await start({ publisher })).toEqual([
+        expect.objectContaining({
+          kind: "read_link",
+          tool: "Apify",
+          publisher: said,
+          start: "form",
+        }),
+      ]);
   });
 
   it("the pod's own reader, and one that is not installed, are no row", async () => {
