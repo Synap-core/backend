@@ -65,6 +65,10 @@ export * from "./errors/index.js";
 export * from "./utils/preferences.js";
 export * from "./utils/document-version-storage.js";
 export * from "./utils/claim-document-revision.js";
+export {
+  nameTextAsItStands,
+  type NamedText,
+} from "./utils/keep-block-names.js";
 export * from "./utils/html-page.js";
 export * from "./utils/page-preview.js";
 export * from "./utils/skill-version-context.js";

@@ -59766,6 +59766,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					createdByUserId: string | null;
 					currentVersion: number;
 					deletedAt: Date | null;
+					follows: Record<string, unknown> | null;
 					id: string;
 					language: string | null;
 					lastSavedVersion: number;

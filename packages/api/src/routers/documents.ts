@@ -592,14 +592,14 @@ export const documentsRouter = router({
               PAGE_BASE_MESSAGE[parsed.recipe.type][input.lang]
             )
           : at.versionId;
-        return { source, body, base };
+        return { source, body, base, working: at.versionId === null };
       };
       let read = await readSource();
       // Undefined: it was saved meanwhile. Read again; a document that never
       // rests still makes its page.
       for (let i = 0; i < 3 && read.base === undefined; i += 1)
         read = await readSource();
-      const { source, body, base } = read;
+      const { source, body, base, working } = read;
       const result = await makePageFromDocument({
         userId,
         sessionId: ctx.sessionId ?? null,
@@ -612,6 +612,11 @@ export const documentsRouter = router({
         },
         baseVersionId: base ?? null,
         markdown: readableMarkdown(body.content),
+        // The text as stored, for what the page remembers it shows: only when
+        // the page is drawn from the working text, never from a release.
+        ...(working
+          ? { stored: { text: body.content, readable: readableMarkdown } }
+          : {}),
         recipe: parsed.recipe,
         lang: input.lang,
         replaceEdits: input.replaceEdits,
