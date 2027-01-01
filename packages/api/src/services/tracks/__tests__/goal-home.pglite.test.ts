@@ -211,7 +211,7 @@ const rowOf = async (id: string) =>
   )[0]!;
 
 /** Approve a request (the one filed last), through the real executor. */
-async function approve(as = U, proposalId?: string) {
+async function approve(as: string = U, proposalId?: string) {
   const id = proposalId ?? (await stored());
   const row = await rowOf(id);
   return proposalExecRegistry.resolveExact("track/create")!.execute({
