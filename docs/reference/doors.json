@@ -10,7 +10,7 @@
     "app action": { "doors": 1360, "withRule": 145, "withoutRule": 1215 },
     "hub action": { "doors": 103, "withRule": 0, "withoutRule": 103 },
     "hub route": { "doors": 593, "withRule": 37, "withoutRule": 556 },
-    "ai tool": { "doors": 146, "withRule": 16, "withoutRule": 130 },
+    "ai tool": { "doors": 146, "withRule": 20, "withoutRule": 126 },
     "automation step": { "doors": 38, "withRule": 1, "withoutRule": 37 },
     "reaction effect": { "doors": 33, "withRule": 0, "withoutRule": 33 }
   },
@@ -17710,15 +17710,25 @@
       "kind": "ai tool",
       "name": "synap_add_track_stage",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "project_tracks", "field": "trackId" }
+      },
+      "from": "written"
     },
     {
       "kind": "ai tool",
       "name": "synap_advance_track",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "project_tracks", "field": "trackId" }
+      },
+      "from": "written"
     },
     {
       "kind": "ai tool",
@@ -18630,8 +18640,13 @@
       "kind": "ai tool",
       "name": "synap_set_track_params",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "project_tracks", "field": "trackId" }
+      },
+      "from": "written"
     },
     {
       "kind": "ai tool",
@@ -18851,8 +18866,13 @@
       "kind": "ai tool",
       "name": "synap_update_track",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "project_tracks", "field": "trackId" }
+      },
+      "from": "written"
     },
     {
       "kind": "ai tool",
