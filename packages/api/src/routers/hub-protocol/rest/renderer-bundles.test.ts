@@ -119,7 +119,7 @@ describe("POST /renderer-bundles/lab-preview", () => {
       ok: true,
       source: "lab-preview",
       version: "lab-preview-abcdef012345",
-      adminUrl: "https://admin.lab.pod.synap.live/building-blocks/renderers",
+      adminUrl: "https://admin.lab.pod.synap.live/settings/renderers",
     });
   });
 

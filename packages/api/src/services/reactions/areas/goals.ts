@@ -17,6 +17,7 @@ export const GOALS_REACTION_EFFECTS: readonly ReactionEffect[] = [
 
 /** The words of the notices this area's rules send (`notify`). */
 export const GOALS_REACTION_NOTICES: readonly ReactionNoticeDeclaration[] = [
-  // A goal's check was wrongly counted as met (`builtin:recounted-goal-told`).
+  // A goal's check was wrongly counted as met (`builtin:recounted-goal-told`),
+  // or somebody reopened it (`builtin:reopened-goal-told`).
   { type: GOAL_RECOUNTED_NOTIFICATION_TYPE, build: goalRecountedNotice },
 ];

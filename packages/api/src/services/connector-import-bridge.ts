@@ -50,7 +50,13 @@ import {
 } from "../connectors/messaging-account-scope.js";
 import { gateCapabilityExecution } from "./capabilities/gate-capability-execution.js";
 import { resolveNotEnabledRefusal } from "./capabilities/propose-capability-enable.js";
-import { ImportOrchestrator } from "./import-orchestrator.js";
+import {
+  ImportOrchestrator,
+  type ImportConnectionStamp,
+} from "./import-orchestrator.js";
+import { db } from "@synap/database";
+import { secrets } from "@synap/database/schema";
+import { and, eq, isNull } from "drizzle-orm";
 import { ensureIntakeSession } from "./intake/ensure-intake-session.js";
 import { moveImportRunStage } from "./import/run-stage.js";
 import { NotificationService } from "../notifications/NotificationService.js";
@@ -119,6 +125,11 @@ export type PullToImportInput = {
   request: ReadRequest;
   /** Agent-pull gating (omit for owner/UI pulls). */
   gate?: PullGateInput;
+  /**
+   * A pull from a person's own connection: the stamp its proposal carries,
+   * resolved once the records are read.
+   */
+  connectionSync?: () => Promise<ImportConnectionStamp>;
 };
 
 export type PullToImportResult = {
@@ -287,6 +298,9 @@ export async function pullToImport(
   const analyzed = await orchestrator.analyze({
     source: IMPORT_SOURCE,
     items,
+    ...(input.connectionSync
+      ? { connectionSync: await input.connectionSync() }
+      : {}),
     sessionId: ctx.sessionId ?? undefined,
     projectId: ctx.projectId ?? undefined,
   });
@@ -336,6 +350,8 @@ export type SubmitSyncGraphInput = {
   /** `proposal.data.connectionSync` — read by the approval hook (K3). */
   connectionSync: {
     connectionId: string;
+    /** The tool row the connection's kinds sit on (where its run state is kept). */
+    toolId?: string;
     provider: string;
     kinds: string[];
     keepSyncing: boolean;
@@ -469,6 +485,34 @@ export type SyncConnectionToImportResult = {
 };
 
 /**
+ * The stamp a pull from one of the person's own connections carries: the
+ * registry row's id when the connection has one (its own pod-wide choice then
+ * applies), else the broker's id. It never keeps the connection syncing.
+ */
+async function connectionStampFor(
+  userId: string,
+  connectionId: string,
+  model: string
+): Promise<ImportConnectionStamp> {
+  const [row] = await db
+    .select({ id: secrets.id })
+    .from(secrets)
+    .where(
+      and(
+        eq(secrets.userId, userId),
+        eq(secrets.accountHint, connectionId),
+        isNull(secrets.deletedAt)
+      )
+    )
+    .limit(1);
+  return {
+    connectionId: row?.id ?? connectionId,
+    provider: connectionId.split(":")[2] ?? model,
+    kinds: [model],
+  };
+}
+
+/**
  * Pull records for one Nango connection+model into a single governed import
  * proposal. Thin wrapper over `pullToImport` for the existing tRPC caller.
  */
@@ -492,6 +536,7 @@ export async function syncConnectionToImport(
       ctx,
       connector,
       request: { kind: "sync", connectionId, model, since },
+      connectionSync: () => connectionStampFor(ctx.userId, connectionId, model),
     });
   } catch (err) {
     // Producer (B3, ONE-DOOR): a genuine SYNC failure notifies the connection

@@ -164,3 +164,156 @@ describe("materializeCompositeGraph — declared externalLinks", () => {
     ).resolves.toMatchObject({ created: 1 });
   });
 });
+
+describe("materializeCompositeGraph — a personal connection's rule on a retry and on edges", () => {
+  const ops: CompositeProposalOperation[] = [
+    {
+      op: "create_entity",
+      ref: "event:ev1",
+      profileSlug: "event",
+      title: "Acme sync",
+      externalLinks: [LINK],
+    },
+    {
+      op: "create_entity",
+      ref: "person:jelle",
+      profileSlug: "person",
+      title: "Jelle",
+      existingEntityId: "11111111-1111-4111-8111-111111111111",
+    },
+    {
+      op: "create_relation",
+      sourceRef: "event:ev1",
+      targetRef: "person:jelle",
+      type: "attended_by",
+    },
+  ];
+  /** `held`: records the guard holds when asked; `edgeHeld`: the ones an edge may not touch. */
+  const rule = (held: string[], edgeHeld: string[] = []) => ({
+    guardFor: () => async (id: string) =>
+      held.includes(id) ? ("held" as const) : ("own" as const),
+    held: vi.fn(async () => undefined),
+    edgeEnds: vi.fn(
+      async (ends: { ref: string; id: string }[]) =>
+        new Set(ends.map((e) => e.id).filter((id) => edgeHeld.includes(id)))
+    ),
+  });
+
+  it("a record the first attempt made and others read since is left alone by the retry", async () => {
+    const idempotency = door();
+    idempotency.lookup.mockResolvedValue("made-by-first-attempt" as never);
+    const entityCaller = { create: vi.fn() };
+    const matchRule = rule(["made-by-first-attempt"]);
+    await materializeCompositeGraph(
+      ops.slice(0, 1),
+      entityCaller,
+      relationCaller,
+      undefined,
+      { idempotency, matchRule }
+    );
+    expect(matchRule.held).toHaveBeenCalledWith(
+      expect.anything(),
+      "event:ev1",
+      "made-by-first-attempt"
+    );
+    expect(idempotency.register).not.toHaveBeenCalledWith(
+      "made-by-first-attempt",
+      "google",
+      "ev1",
+      expect.anything()
+    );
+    expect(entityCaller.create).not.toHaveBeenCalled();
+  });
+
+  it("an edge to a record others read is not written, and is no failure", async () => {
+    const entityCaller = { create: vi.fn(async () => ({ id: "new-ev1" })) };
+    const create = vi.fn(async () => ({ id: "rel" }));
+    // Asked once at the pin (the owner's alone), a colleague shares it before the edges.
+    const matchRule = rule([], ["11111111-1111-4111-8111-111111111111"]);
+    const out = await materializeCompositeGraph(
+      ops,
+      entityCaller,
+      { create },
+      undefined,
+      { idempotency: door(), matchRule }
+    );
+    expect(create).not.toHaveBeenCalled();
+    expect(out.relationsFailed).toEqual([]);
+  });
+
+  it("an edge to a record left out at approval is skipped with its reason, not failed", async () => {
+    const entityCaller = { create: vi.fn(async () => ({ id: "new-ev1" })) };
+    const create = vi.fn(async () => ({ id: "rel" }));
+    // The pinned record is asked at the pin and is read by others by then.
+    const matchRule = rule(["11111111-1111-4111-8111-111111111111"]);
+    const out = await materializeCompositeGraph(
+      ops,
+      entityCaller,
+      { create },
+      undefined,
+      { idempotency: door(), matchRule }
+    );
+    expect(create).not.toHaveBeenCalled();
+    expect(out.relationsFailed).toEqual([]);
+    expect(out.opNotes).toContainEqual(
+      expect.objectContaining({
+        opIndex: 2,
+        outcome: "skipped",
+        reason: expect.stringContaining("yours to change"),
+      })
+    );
+  });
+
+  it("a change to a record others read is left out at approval, with the edge to it, and the owner's own record is still changed", async () => {
+    const HELD = "33333333-3333-4333-8333-333333333333";
+    const OWN = "44444444-4444-4444-8444-444444444444";
+    const apply = vi.fn(async () => ({ before: {}, after: {} }));
+    const create = vi.fn(async () => ({ id: "rel" }));
+    const matchRule = rule([HELD]);
+    const out = await materializeCompositeGraph(
+      [
+        {
+          op: "update_entity",
+          ref: "u-held",
+          entityId: HELD,
+          patch: { title: "x" },
+        },
+        {
+          op: "update_entity",
+          ref: "u-own",
+          entityId: OWN,
+          patch: { title: "y" },
+        },
+        {
+          op: "create_relation",
+          sourceRef: "u-held",
+          targetRef: "u-own",
+          type: "related_to",
+        },
+      ],
+      { create: vi.fn() },
+      { create },
+      undefined,
+      { idempotency: door(), matchRule, updateCaller: { apply } as never }
+    );
+    expect(apply).toHaveBeenCalledTimes(1);
+    expect(apply).toHaveBeenCalledWith(
+      expect.objectContaining({ entityId: OWN })
+    );
+    expect(create).not.toHaveBeenCalled();
+    expect(out.relationsFailed).toEqual([]);
+    expect(out.opNotes).toContainEqual(
+      expect.objectContaining({ opIndex: 0, outcome: "skipped" })
+    );
+  });
+
+  it("the same graph with every end the owner's alone writes its edge", async () => {
+    const entityCaller = { create: vi.fn(async () => ({ id: "new-ev1" })) };
+    const create = vi.fn(async () => ({ id: "rel" }));
+    await materializeCompositeGraph(ops, entityCaller, { create }, undefined, {
+      idempotency: door(),
+      matchRule: rule([]),
+    });
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+});

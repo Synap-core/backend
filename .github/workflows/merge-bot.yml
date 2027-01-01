@@ -8,7 +8,9 @@ name: Merge bot
 # when the branch already holds main. On sweeps it also keeps stale PRs from
 # rotting: one update-branch for a stale red PR behind main, one comment on a
 # stale conflicting PR or a stale draft (closing it only when the repository
-# variable STALE_DRAFT_CLOSE is `true`), bounded per pass. It never merges a PR, never bypasses,
+# variable STALE_DRAFT_CLOSE is `true`), bounded per pass. A PR the merge
+# queue failed on its own code goes back to draft with a comment; one that the
+# machines failed is let back in. It never merges a PR, never bypasses,
 # never pushes or rebases (GitHub writes the update's merge commit). Rules,
 # and why a plain re-run would not do:
 # scripts/ci/merge-bot.mjs; tripwire: scripts/ci/merge-bot.tripwire.test.ts.
@@ -47,7 +49,7 @@ on:
     branches: [main]
   schedule:
     - cron: "4,19,34,49 * * * *"
-  # A maintainer's `/hold` takes a QUEUED PR out of the merge queue within a
+  # A maintainer's `/hold` (or `/hold until #12 merged: why`) takes a QUEUED PR out of the merge queue within a
   # minute (#1080, 16 Nov: held 2 min after the bot enqueued it, merged 10
   # min later). This pass only dequeues (scripts/ci/merge-bot.mjs, E); an
   # `/unhold` is answered by the next enqueue pass. issue_comment runs the
@@ -98,12 +100,13 @@ jobs:
     # fails if this line goes.
     environment: ci-bots
     permissions:
-      # Reads: PRs, check runs, workflow runs. checks: write = the once-only
+      # Reads: PRs, check runs, workflow runs. actions: write = run a draft's
+      # held run again (scripts/ci/queue-first.mjs). checks: write = the once-only
       # "Re-run after main green" marker. Every write that must START CI goes
       # through the app token below, not this one.
       contents: read
       pull-requests: read
-      actions: read
+      actions: write
       checks: write
     env:
       MERGE_BOT_CONFIGURED: ${{ secrets.SYNAP_MERGE_BOT_APP_ID != '' && secrets.SYNAP_MERGE_BOT_KEY != '' }}
@@ -114,7 +117,9 @@ jobs:
         with:
           sparse-checkout: |
             scripts/ci/merge-bot.mjs
+            scripts/ci/queue-first.mjs
             scripts/ci/fix-names.mjs
+            scripts/ci/queue-failure.mjs
             scripts/ci/queue-verdict.mjs
             scripts/ci/release-gate-wait.mjs
             scripts/layout/hold.mjs

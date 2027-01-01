@@ -3,12 +3,10 @@
  * (PGlite), through the real emit door (`emitChatEvent`) and the real read
  * predicate (`channelVisibilityWhere`), never a hand-built audience.
  *
- * The defect this pins: every `chat:message` / `chat:stream` was POSTed to the
- * realtime bridge with `workspaceId`, and the bridge fans a `workspaceId` out to
- * `workspace:<id>` — every socket of every workspace member. A roster-only
- * session room (and a private thread) therefore streamed to members the read
- * rule hides it from, while a roster human who is not in the workspace got no
- * live message at all.
+ * What it holds: `chat:message` / `chat:stream` never name a workspace room
+ * (the bridge fans a `workspaceId` out to every socket of every member). A
+ * session room of a workspace reaches its owner and the people on its roster
+ * who belong to that workspace; a private thread reaches its owner.
  *
  * Socket model (mirrors `@synap/realtime`): a user's socket sits in
  * `user:<id>` always and `workspace:<ws>` for each workspace it is a member
@@ -244,11 +242,13 @@ async function settle() {
 
 const OWNER = randomUUID();
 const ROSTER_OUTSIDER = randomUUID(); // on the room's roster, NOT in its workspace
+const ROSTER_MEMBER = randomUUID(); // on the roster and in the workspace
 const WS_MEMBER = randomUUID(); // in the workspace, NOT on the roster
 
 async function world() {
-  for (const u of [OWNER, ROSTER_OUTSIDER, WS_MEMBER]) await seedUser(u);
-  const ws = await seedWorkspace(OWNER, [OWNER, WS_MEMBER]);
+  for (const u of [OWNER, ROSTER_OUTSIDER, ROSTER_MEMBER, WS_MEMBER])
+    await seedUser(u);
+  const ws = await seedWorkspace(OWNER, [OWNER, ROSTER_MEMBER, WS_MEMBER]);
   return ws;
 }
 
@@ -277,14 +277,14 @@ function chatStream(channelId: string, workspaceId: string | null) {
 }
 
 describe("chat content → only the channel's readers", () => {
-  it("session room: a workspace member off the roster receives NOTHING; the roster outsider receives chat:message without joining", async () => {
+  it("session room: a seat of a workspace member receives chat:message without joining; a seat from outside the workspace and a member off the roster receive NOTHING", async () => {
     const ws = await world();
     const room = await seedChannel({
       owner: OWNER,
       workspaceId: ws,
       type: "group",
       context: "focus_session",
-      roster: [OWNER, ROSTER_OUTSIDER],
+      roster: [OWNER, ROSTER_MEMBER, ROSTER_OUTSIDER],
     });
 
     chatMessage(room, ws);
@@ -299,11 +299,19 @@ describe("chat content → only the channel's readers", () => {
     expect(received(nonRoster, "chat:message")).toBe(false);
     expect(received(nonRoster, "chat:stream")).toBe(false);
 
-    // A roster human outside the workspace — NOT joined to the room (a channel
-    // list / preview reader) — still gets the durable message…
-    const rosterIdle: Socket = {
+    const outsideSeat: Socket = {
       userId: ROSTER_OUTSIDER,
       workspaces: [],
+      joined: [],
+    };
+    expect(received(outsideSeat, "chat:message")).toBe(false);
+    expect(received(outsideSeat, "chat:stream")).toBe(false);
+
+    // A roster member NOT joined to the room (a channel list / preview reader)
+    // gets the durable message…
+    const rosterIdle: Socket = {
+      userId: ROSTER_MEMBER,
+      workspaces: [ws],
       joined: [],
     };
     expect(received(rosterIdle, "chat:message")).toBe(true);
@@ -345,7 +353,7 @@ describe("chat content → only the channel's readers", () => {
       workspaceId: ws,
       type: "group",
       context: "focus_session",
-      roster: [OWNER, ROSTER_OUTSIDER],
+      roster: [OWNER, ROSTER_MEMBER],
     });
 
     // WS_MEMBER (not a reader) names the room in the payload, both classes.
@@ -367,7 +375,7 @@ describe("chat content → only the channel's readers", () => {
     expect(received(owner, "agent:run_start")).toBe(false);
     expect(received(owner, "chat:stream")).toBe(false);
     const roster: Socket = {
-      userId: ROSTER_OUTSIDER,
+      userId: ROSTER_MEMBER,
       workspaces: [],
       joined: [room],
     };

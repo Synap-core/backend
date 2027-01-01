@@ -1,5 +1,5 @@
 /**
- * A cell's VERSIONS on its Display page, the pure half (slice 1 of the cell
+ * A cell's VERSIONS on its page, the pure half (slice 1 of the cell
  * page, cell map 96e557eb; validated design 05df194d, states "Edit a cell"
  * and "Review a proposed cell"). Everything the page draws for the selected
  * version derives HERE from (its state, what the viewer may do, whether the

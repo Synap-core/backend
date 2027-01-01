@@ -72,7 +72,10 @@ import {
   type AttachedLook,
   type AttachedLooks,
 } from "@synap-core/types/renderer-resolution";
-import { buildObjectActionTitle } from "@synap-core/types/vocabulary";
+import {
+  buildObjectActionTitle,
+  resolveObjectNoun,
+} from "@synap-core/types/vocabulary";
 import {
   presentationFromUiHints,
   type ProfilePresentation,
@@ -152,6 +155,28 @@ function isSurfaceType(type: unknown): type is SurfaceRef["type"] {
   );
 }
 
+/**
+ * What a KIND anchor takes, said wherever one is refused (session 1109d06b: an
+ * agent anchored a surface to the kind `task` by its slug, then by ids it made
+ * up, and read "Kind not found" each time with nothing naming the value).
+ */
+export const KIND_ANCHOR_ID_WORDS =
+  "anchor.id must be the kind's id (a uuid), as list_profiles (synap_list_profiles) gives it in `id`; never its slug, never an id you made up";
+
+/**
+ * An anchor's refusal (shape, missing or not visible), with what a kind anchor
+ * takes added to it. Depends on the anchor's KIND only, never on whether the
+ * id exists: a missing and an invisible kind still get the same words.
+ */
+export function anchorRefusalWords(
+  anchor: SurfaceAnchor,
+  error: string
+): string {
+  return anchor?.kind === "profile"
+    ? `${error.replace(/\.$/, "")}: ${KIND_ANCHOR_ID_WORDS}.`
+    : error;
+}
+
 /** One sentence naming what is wrong with an anchor or a surface, or null. */
 export function surfaceShapeProblem(
   anchor: SurfaceAnchor,
@@ -161,7 +186,9 @@ export function surfaceShapeProblem(
     return `anchor.kind must be one of: ${ANCHOR_KINDS.join(", ")}.`;
   }
   if (!isLikelyUUID(anchor.id)) {
-    return `anchor.id must be the ${anchor.kind}'s id (a uuid).`;
+    return anchor.kind === "profile"
+      ? `${KIND_ANCHOR_ID_WORDS}.`
+      : `anchor.id must be the ${anchor.kind}'s id (a uuid).`;
   }
   if (surface === undefined) return null;
   if (!isSurfaceType(surface?.type)) {
@@ -328,7 +355,15 @@ export async function validateSurfaceLink(
     userId,
     null
   );
-  if (refusal) return refuse(refusal.status, refusal.error);
+  if (refusal) {
+    // Which end was refused is not said apart (one refusal per type), so the
+    // kind's words ride only on a refusal worded as the anchor's.
+    const anchorEnd = refusal.error.startsWith(resolveObjectNoun(anchor.kind));
+    return refuse(
+      refusal.status,
+      anchorEnd ? anchorRefusalWords(anchor, refusal.error) : refusal.error
+    );
+  }
   return { ok: true, workspaceId: await anchorWorkspaceId(anchor) };
 }
 

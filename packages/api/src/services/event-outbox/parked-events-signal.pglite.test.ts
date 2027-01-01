@@ -242,7 +242,7 @@ describe("bumpOpenByDedupeKey (the one notification door)", () => {
 });
 
 describe("a parked event raises one card per type per UTC day", () => {
-  it("a park raises ONE card in plain words: what, how many, the error, that nothing is lost, whom to ask", async () => {
+  it("a park raises ONE card in plain words: what, how many, that nothing is lost, whom to ask", async () => {
     const now = noon();
     await park(now, "focus_session:s-1", "queue unavailable");
     expect(await raise(now)).toEqual({ raised: 1, bumped: 0, closed: 0 });
@@ -254,10 +254,10 @@ describe("a parked event raises one card per type per UTC day", () => {
     expect(all[0]!.body).toBe(
       'Some "Session closed" updates could not be delivered after 12 tries (1 today). ' +
         "Nothing is lost: they are kept. Send them again from Pod health " +
-        'in pod admin, with "Try again". ' +
-        "Last error: queue unavailable."
+        'in pod admin, with "Try again".'
     );
-    // No machinery on the card: no type id, no subject key.
+    // No machinery on the card: no type id, no subject key, no error.
+    expect(all[0]!.body).not.toContain("queue unavailable");
     expect(all[0]!.body).not.toContain(TYPE);
     expect(all[0]!.body).not.toContain("focus_session:s-1");
     // In-app only: never a push.
@@ -281,7 +281,6 @@ describe("a parked event raises one card per type per UTC day", () => {
     expect(all[0]!.status).toBe("unread");
     expect(all[0]!.created_at).toEqual(first!.created_at);
     expect(all[0]!.body).toContain("(2 today)");
-    expect(all[0]!.body).toContain("Last error: log append: boom.");
   });
 
   it("a card dismissed today stays dismissed; the next UTC day raises a fresh one", async () => {
@@ -330,19 +329,6 @@ describe("a parked event raises one card per type per UTC day", () => {
     ]);
     // Each day counts its own parks.
     expect(all[1]!.body).toContain("(1 today)");
-  });
-
-  it("cuts a long error to about 200 characters on the card", async () => {
-    const now = noon();
-    const long = `log append: ${"x".repeat(400)} END`;
-    await park(now, "focus_session:s-1", long);
-    await raise(now);
-    const [card] = await cards();
-    expect(card!.body).not.toContain("END");
-    const shown = /Last error: (.*)\.$/.exec(card!.body)?.[1] ?? "";
-    expect(shown.endsWith("…")).toBe(true);
-    expect(shown.length).toBeLessThanOrEqual(200);
-    expect(shown.length).toBeGreaterThan(150);
   });
 
   it("raises nothing for a park older than the one-day look-back", async () => {

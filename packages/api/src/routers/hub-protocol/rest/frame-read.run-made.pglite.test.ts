@@ -147,6 +147,10 @@ beforeAll(async () => {
   );
   const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
   for (const t of byName.values()) await h.client!.exec(pgliteTableDdl(t));
+  // The unique edge the attach door's ON CONFLICT lands on.
+  await h.client!.exec(
+    `create unique index on links (from_type, from_id, to_type, to_id, link_type)`
+  );
 
   for (const id of [ME, COLLEAGUE])
     await q(`insert into users (id, email, user_type) values ($1,$2,'human')`, [

@@ -71,6 +71,11 @@ export interface CreateRuleGovernedInput {
    * (`automationStatusAtCreate`).
    */
   approval?: { authorAgentUserId: string | null; personApproved: boolean };
+  /**
+   * Whose rule and automation these are, when a request is applied: its own
+   * person. `userId` (the approver) only gives the right to write them.
+   */
+  ownerUserId?: string;
   workspaceId?: string | null;
   intent: string;
   scope: RuleScope;
@@ -459,7 +464,7 @@ export async function createRuleGoverned(
         } as Parameters<
           typeof materializeAutomationForPrincipal
         >[0]["definition"],
-        createdBy: input.userId,
+        createdBy: input.ownerUserId ?? input.userId,
         agentUserId:
           input.agentUserId ?? input.approval?.authorAgentUserId ?? null,
         personApproved: input.approval?.personApproved ?? false,
@@ -533,7 +538,7 @@ export async function createRuleGoverned(
   try {
     const owner = await ownerAndActor(
       db,
-      input.userId,
+      input.ownerUserId ?? input.userId,
       input.agentUserId ?? input.approval?.authorAgentUserId
     );
     [row] = await db

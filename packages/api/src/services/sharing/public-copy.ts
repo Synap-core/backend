@@ -44,6 +44,11 @@ import {
   type ShareActor,
 } from "./share-service.js";
 import { isPublicationLive } from "./publication-live.js";
+import {
+  publishPinId,
+  publishedTextState,
+  type PublishedTextState,
+} from "./published-text.js";
 import { publicDoorsOpenFor } from "./public-doors-switch.js";
 
 export const PUBLIC_COPY_AVAILABILITY = [
@@ -98,6 +103,13 @@ export interface PublicCopyStatus {
     publishedAt: Date | null;
     /** False after an agent's approved publish, until the owner mints the link. */
     hasToken: boolean;
+    /** It shows an older version than an update would publish now. */
+    behind: boolean;
+    /**
+     * A live copy of a text: how what it shows stands against what an update
+     * would show ({@link publishedTextState}). Null for anything else.
+     */
+    text: PublishedTextState | null;
   } | null;
 }
 
@@ -158,6 +170,7 @@ export async function publicCopyStatus(
       resourceType: plan.resourceType,
       resourceId: plan.resourceId,
       workspaceId: plan.workspaceId,
+      documentId: plan.documentId,
     };
   } catch (err) {
     if (!isShareRefusal(err)) throw err;
@@ -176,7 +189,7 @@ export async function publicCopyStatus(
     record = denied.record;
   }
 
-  const [rows, publicPagesOn, owns] = await Promise.all([
+  const [rows, publicPagesOn, owns, pinNow] = await Promise.all([
     database
       .select({
         audience: resourceShares.audience,
@@ -187,6 +200,7 @@ export async function publicCopyStatus(
         publishedAt: resourceShares.publishedAt,
         tokenHash: resourceShares.tokenHash,
         siteShareId: resourceShares.siteShareId,
+        pin: resourceShares.publishedDocumentVersionId,
       })
       .from(resourceShares)
       .where(
@@ -205,6 +219,7 @@ export async function publicCopyStatus(
     isHumanSession(actor)
       ? ownsWorkspace(database, actor.userId, record.workspaceId)
       : Promise.resolve(false),
+    publishPinId(database, record.documentId),
   ]);
 
   const askWho =
@@ -212,6 +227,18 @@ export async function publicCopyStatus(
       ? await spaceOwnerName(database, record.workspaceId)
       : null;
   const row = rows[0];
+  const live =
+    !!row && isPublicationLive({ ...row, hasToken: !!row.tokenHash });
+  // A web page published as itself says it before it is sent (`pageSending`).
+  const text =
+    live && record.resourceType === "entity"
+      ? await publishedTextState(
+          database,
+          actor.userId,
+          record.documentId,
+          row.pin
+        )
+      : null;
   return {
     availability,
     refusal: null,
@@ -222,12 +249,16 @@ export async function publicCopyStatus(
     publicPagesOn,
     publication: row
       ? {
-          live: isPublicationLive({
-            ...row,
-            hasToken: !!row.tokenHash,
-          }),
+          live,
           publishedAt: row.publishedAt,
           hasToken: !!row.tokenHash,
+          // The texts themselves, once both were read: a version may have been
+          // cut with nothing changed, or a change not be in one yet.
+          behind:
+            text !== null && text !== "unread"
+              ? text === "changed"
+              : pinNow !== null && row.pin !== pinNow,
+          text,
         }
       : null,
   };

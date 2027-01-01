@@ -134,12 +134,22 @@ const SLIDES_PACK = {
     },
   ],
 };
+/** The pack's cell for a page made from a document. */
+const PAGE_PACK = {
+  ...SLIDES_PACK,
+  defaults: { page: "page" },
+  installed: [{ ...SLIDES_PACK.installed[0]!, key: "cell:synap:page" }],
+};
 const SOURCE = { id: DOC, title: "Launch plan", revision: 2 };
 const onDocument = (pages: unknown[]) => {
   h.answers["documents.get"] = stored(DOC, "markdown", "# Launch\n\nSoon.");
   h.answers["documents.madePages"] = { pages, truncated: false };
 };
-const onDeck = (pages: unknown[], source: object | null = SOURCE) => {
+const onDeck = (
+  pages: unknown[],
+  source: object | null = SOURCE,
+  of = recipe("slides", "pitch")
+) => {
   h.answers["documents.get"] = stored(
     DECK,
     "html",
@@ -149,7 +159,7 @@ const onDeck = (pages: unknown[], source: object | null = SOURCE) => {
     madeFrom: {
       documentId: DOC,
       revision: 2,
-      recipe: recipe("slides", "pitch"),
+      recipe: of,
       lang: "en",
       paper: null,
     },
@@ -221,6 +231,8 @@ const words = () => items().map((i) => i.textContent);
 beforeEach(() => {
   h.answers = {
     "renderers.status": NO_PACK,
+    // No look was chosen for it: the page waits for that answer.
+    "profiles.getEffectiveRenderers": {},
     "proposals.list": { items: [], pagination: { hasMore: false } },
     "workspaces.list": [],
     "documents.exportStatus": { pdfEngine: "off" },
@@ -561,7 +573,7 @@ describe("the switch, on a page made from it", () => {
   });
 });
 
-describe("reading, editing and the source, on slides", () => {
+describe("reading, editing and the source, on slides and on a page", () => {
   const edit = () => host.querySelector<HTMLElement>("[data-reader-edit]");
   const back = () => host.querySelector<HTMLElement>("[data-reader-back]");
   const more = () =>
@@ -573,9 +585,13 @@ describe("reading, editing and the source, on slides", () => {
   const isReading = () =>
     !host.querySelector("[data-document-read]")!.hasAttribute("hidden");
   const source = () => host.querySelector("[data-document-source]");
-  const onSlides = async (canEdit = true) => {
-    onDeck([made(DECK)]);
-    h.answers["renderers.status"] = SLIDES_PACK;
+  const onSlides = async (
+    canEdit = true,
+    of = recipe("slides", "pitch"),
+    pack: object = SLIDES_PACK
+  ) => {
+    onDeck([made(DECK, of.type, of.template)], SOURCE, of);
+    h.answers["renderers.status"] = pack;
     h.answers["documents.get"] = {
       ...(h.answers["documents.get"] as object),
       canEdit,
@@ -583,20 +599,26 @@ describe("reading, editing and the source, on slides", () => {
     await show(DECK);
   };
 
-  it("Edit is a button of its own; Done goes back", async () => {
-    await onSlides();
-    expect(edit()?.textContent).toBe("Edit");
-    expect(isReading()).toBe(true);
-    await press(edit());
-    expect(edit()!.textContent).toBe("Done");
-    expect(isReading()).toBe(false);
-    // Edited, it offers no other look: Done first.
-    await press(more());
-    expect(looks()).toEqual([]);
-    await key(document.activeElement!, "Escape");
-    await press(edit());
-    expect(isReading()).toBe(true);
-  });
+  it.each([
+    ["slides", recipe("slides", "pitch"), SLIDES_PACK],
+    ["a page", recipe("page", "report"), PAGE_PACK],
+  ])(
+    "on %s, Edit is a button of its own; Done goes back",
+    async (_, of, pack) => {
+      await onSlides(true, of, pack);
+      expect(edit()?.textContent).toBe("Edit");
+      expect(isReading()).toBe(true);
+      await press(edit());
+      expect(edit()!.textContent).toBe("Done");
+      expect(isReading()).toBe(false);
+      // Edited, it offers no other look: Done first.
+      await press(more());
+      expect(looks()).toEqual([]);
+      await key(document.activeElement!, "Escape");
+      await press(edit());
+      expect(isReading()).toBe(true);
+    }
+  );
 
   it("the source is an entry of the menu, never a tab; the button in Edit's place leads back", async () => {
     await onSlides();

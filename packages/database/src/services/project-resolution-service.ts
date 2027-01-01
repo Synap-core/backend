@@ -43,6 +43,7 @@ import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { channels, focusSessions, relations } from "../schema/index.js";
 import type * as schema from "../schema/index.js";
 import { BELONGS_TO_PROJECT } from "../utils/entity-project-membership.js";
+import { getProjectMembership } from "../utils/permissions.js";
 import {
   isDerivedSession,
   type SessionSource,
@@ -77,11 +78,9 @@ export interface ProjectPlacement {
 
 export interface ResolveProjectPlacementInput {
   /**
-   * The acting human. OPTIONAL: no rung reads it today (verified — the resolver
-   * body never references it), and the proposal-insert door that now delegates
-   * here has no userId to hand. Kept in the shape for call-site symmetry with
-   * `resolveWorkspacePlacement` and because a future rung would need it; making
-   * it optional is additive and changes nothing for the three callers that pass it.
+   * The acting human. OPTIONAL (the proposal-insert door has none to hand).
+   * Rung 2 reads it: a session someone else owns places a write into its
+   * project only when this actor is a member of that project.
    */
   userId?: string;
   /** Rung 1 — a deliberate project pin (active lens / surface override). */
@@ -172,9 +171,22 @@ export async function resolveProjectPlacement(
   ) {
     const session = await db.query.focusSessions.findFirst({
       where: eq(focusSessions.id, input.sessionId),
-      columns: { projectId: true },
+      columns: { projectId: true, userId: true },
     });
-    if (session?.projectId) {
+    // A session someone ELSE owns (a member of its shared room names it, and
+    // its rule holds their writes) gives the RULE only, never the PLACEMENT:
+    // filing into its project would expose the member's record to that
+    // project's people. It places only when the actor is a member of the
+    // project. Unknown actor (`userId` absent): unchanged, the caller has
+    // none to give.
+    const actor = input.userId;
+    const placesHere =
+      !!session?.projectId &&
+      (!actor ||
+        !session.userId ||
+        session.userId === actor ||
+        (await getProjectMembership(db, [session.projectId], actor)) !== null);
+    if (session?.projectId && placesHere) {
       return {
         projectId: session.projectId,
         rung: 2,

@@ -67,7 +67,7 @@ const cardEn = {
 const cardFr: Catalog<typeof cardEn> = {
   "presence.hint": "{sensitive} demandent votre présence. {where}",
   "presence.line.on":
-    "Une app ou une IA qui utilise une session connectée ne peut pas approuver une demande sensible, ni modifier des clés et des règles, seule.",
+    "Une application ou une IA qui utilise une session connectée ne peut pas approuver une demande sensible, ni modifier des clés et des règles, seule.",
   "presence.line.off":
     "Les approbations et modifications sensibles passent encore sans preuve. Le pod enregistre chacune.",
   "presence.source.env":
@@ -85,7 +85,7 @@ const cardFr: Catalog<typeof cardEn> = {
   "presence.on.consequence":
     "Vous avez moins de deux moyens de confirmer que c’est vous. Le pod ne l’active qu’avec deux, pour qu’en perdre un ne vous bloque jamais.",
   "presence.addSecond":
-    "Ajouter une app d’authentification ou des codes de récupération",
+    "Ajouter une application d’authentification ou des codes de récupération",
   "presence.twoWays.refused":
     "Pas activé : ajoutez d’abord un deuxième moyen de confirmer que c’est vous.",
   "presence.on.confirm": "Activer",
@@ -105,7 +105,7 @@ const cardFr: Catalog<typeof cardEn> = {
   "sensitivity.reportNote":
     "Les approbations en personne sont désactivées : ce qui est activé ici est enregistré, pas refusé.",
   "sensitivity.reason.deploy": "Déploiements",
-  "sensitivity.reason.setup": "Connexion d’apps, d’IA et de clés",
+  "sensitivity.reason.setup": "Connexion d’applications, d’IA et de clés",
   "sensitivity.reason.governance": "Qui peut faire quoi",
   "sensitivity.reason.deletion": "Suppression et archivage",
   "sensitivity.group.count": "{asking} sur {total}",

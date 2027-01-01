@@ -148,6 +148,7 @@ import { moveStatusFromAutomation } from "../../utils/lifecycle-move.js";
 import { decideAutomationWrite } from "../../utils/automation-governance.js";
 import { registerCapabilityExecutor } from "../capability-dispatch.js";
 import { executeEntityReadStep } from "../steps/entity-lookup.js";
+import { messageInputWithoutRecord } from "../../utils/withheld-record.js";
 
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
@@ -445,13 +446,15 @@ const preview = async (automationId: string, producer?: string) =>
 
 async function liveRun(
   automationId: string,
-  producer?: string
+  producer?: string,
+  payload: Record<string, unknown> = PAYLOAD,
+  subject: string | null = DEAL
 ): Promise<string> {
   const runId = randomUUID();
   await q(
     `insert into automation_runs (id, automation_id, workspace_id, subject_entity_id, triggered_by, trigger_payload, status, ai_dispatch_count, started_at)
      values ($1, $2, $3, $4, $5, $6::jsonb, 'running', 0, now())`,
-    [runId, automationId, WS, DEAL, OWNER, JSON.stringify(PAYLOAD)]
+    [runId, automationId, WS, subject, OWNER, JSON.stringify(payload)]
   );
   await handleAutomationExecute({
     data: {
@@ -611,6 +614,81 @@ describe("a dry run writes nothing and calls nothing outside", () => {
       before: { lastName: null },
       after: { lastName: "Acme" },
     });
+  });
+});
+
+describe("an automation that asks first: its sends wait for the owner's yes", () => {
+  const SENDS = chain([
+    {
+      id: "hook",
+      type: "output",
+      data: {
+        outputType: "webhook",
+        config: { url: "https://hooks.example.com/in", body: { a: 1 } },
+      },
+    },
+    {
+      id: "post-call",
+      type: "fetch",
+      data: {
+        method: "POST",
+        url: "https://api.example.com/items",
+        headers: {},
+        body: "{}",
+      },
+    },
+    {
+      id: "read-call",
+      type: "fetch",
+      data: {
+        method: "GET",
+        url: "https://api.example.com/items",
+        headers: {},
+        body: "",
+      },
+    },
+    {
+      id: "post",
+      type: "output",
+      data: { outputType: "channel_message", config: { content: "hi" } },
+    },
+    {
+      id: "wake",
+      type: "output",
+      data: {
+        outputType: "channel_message",
+        config: { content: "hi", wakeAgent: true },
+      },
+    },
+  ]);
+
+  it("each send says it would ask first; a read runs; a wake stays refused; nothing is filed or called", async () => {
+    const a = await automation(SENDS);
+    await q(
+      `update automations set metadata = '{"governance":{"forceProposeWrites":true}}'::jsonb where id = $1`,
+      [a]
+    );
+
+    const report = await preview(a);
+    const by = (id: string) => report.steps.find((s) => s.nodeId === id)!;
+
+    expect(h.calls.fetch).toBe(0);
+    expect(h.calls.proposals).toBe(0);
+    expect(by("hook")).toMatchObject({
+      approval: "needs_approval",
+      summary: "Would ask you before sending a webhook to hooks.example.com.",
+    });
+    expect(by("post-call")).toMatchObject({
+      approval: "needs_approval",
+      summary:
+        "Would ask you before calling POST https://api.example.com/items.",
+    });
+    expect(by("read-call").approval).toBe("auto");
+    expect(by("post")).toMatchObject({
+      approval: "needs_approval",
+      summary: expect.stringMatching(/^Would ask you before posting a message/),
+    });
+    expect(by("wake").approval).toBe("blocked");
   });
 });
 
@@ -1386,5 +1464,112 @@ describe("a step that starts another automation", () => {
     expect(parentRuns.rows).toHaveLength(1);
     expect(parentRuns.rows[0]!.status).not.toBe("completed");
     expect(await childRuns()).toBe(0);
+  });
+});
+
+/**
+ * A message whose record the automation's person cannot read: the run's input
+ * holds the message and no record (`messageInputWithoutRecord`).
+ */
+describe("a run handed a message without the record it is filed on", () => {
+  const CHANNEL = randomUUID();
+  const INPUT = messageInputWithoutRecord({
+    eventType: "external_message.received.completed",
+    subjectId: DEAL,
+    data: { entityId: DEAL, channelId: CHANNEL, content: "hello" },
+    message: { entityId: DEAL, channelId: CHANNEL, content: "hello" },
+    userId: OWNER,
+  });
+  const RECORD = "{{trigger.payload.data.entityId}}";
+  const saves = (title: string) => ({
+    outputType: "entity_create",
+    config: { profileSlug: "note", title },
+  });
+  const run = async (flow: unknown) => {
+    const a = await automation(flow);
+    const runId = await liveRun(a, undefined, INPUT, null).catch(() => null);
+    const runs = await q<{ status: string; error_message: string | null }>(
+      "select status, error_message from automation_runs where automation_id = $1",
+      [a]
+    );
+    const titles = await q<{ title: string }>(
+      "select title from entities where id not in ($1, $2) order by title",
+      [DEAL, FOREIGN]
+    );
+    return {
+      runId,
+      ...runs.rows[0]!,
+      saved: titles.rows.map((r) => r.title),
+    };
+  };
+
+  it.each([
+    RECORD,
+    "{{trigger.payload.message.entityId}}",
+    "{{trigger.payload.subjectId}}",
+    "{{trigger.subject}}",
+    '{{trigger.payload["data"].entityId}}',
+  ])(
+    "a step that names it fails, says why, and writes nothing: %s",
+    async (ref) => {
+      const out = await run(
+        chain([{ id: "save", type: "output", data: saves(`About ${ref}`) }])
+      );
+      expect(out.status).toBe("failed");
+      expect(out.error_message).toMatch(
+        /not everybody who reads this run can read that record/
+      );
+      expect(out.saved).toEqual([]);
+    }
+  );
+
+  it("a lookup filtered on it fails, and never answers with other records", async () => {
+    const out = await run(
+      chain([
+        {
+          id: "find",
+          type: "query",
+          data: { profileSlug: "deal", filter: `{"person":"${RECORD}"}` },
+        },
+        { id: "save", type: "output", data: saves("after the lookup") },
+      ])
+    );
+    expect(out.status).toBe("failed");
+    expect(out.error_message).toMatch(
+      /not everybody who reads this run can read that record/
+    );
+    expect(out.saved).toEqual([]);
+  });
+
+  it("a step that uses the message alone runs", async () => {
+    const out = await run(
+      chain([
+        {
+          id: "save",
+          type: "output",
+          data: saves("Said {{trigger.payload.data.content}}"),
+        },
+      ])
+    );
+    expect(out).toMatchObject({ status: "completed", saved: ["Said hello"] });
+  });
+
+  it("a condition asks whether there is one, hears no, and the step is skipped", async () => {
+    const out = await run({
+      nodes: [
+        { id: "t", type: "trigger", data: {} },
+        {
+          id: "filed",
+          type: "condition",
+          data: { expression: "trigger.payload.data.entityId != ''" },
+        },
+        { id: "save", type: "output", data: saves(`About ${RECORD}`) },
+      ],
+      edges: [
+        { id: "e1", source: "t", target: "filed" },
+        { id: "e2", source: "filed", target: "save", sourceHandle: "yes" },
+      ],
+    });
+    expect(out).toMatchObject({ status: "completed", saved: [] });
   });
 });

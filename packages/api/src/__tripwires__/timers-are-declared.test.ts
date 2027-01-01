@@ -372,6 +372,11 @@ const INTERVALS: Record<string, Declared & { count: number }> = {
     kind: "heartbeat",
     why: "logs session counts",
   },
+  "packages/api/src/access/door-report.ts": {
+    count: 1,
+    kind: "cache",
+    why: "writes what the door report counted in memory, once per 15 minutes",
+  },
   "packages/api/src/routers/mcp/tool-timings.ts": {
     count: 1,
     kind: "cache",

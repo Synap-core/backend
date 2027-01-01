@@ -99,9 +99,19 @@ vi.mock("../../../utils/permission-check.js", () => ({
         (opts.lifecycleMove as { humanOnly?: boolean } | undefined)
           ?.humanOnly === true);
     if (propose) {
+      const proposalId = randomUUID();
+      // The filed request, as its notice finds the goal it is about.
+      await h.client!.query(
+        `insert into proposals (id, status, target_type, target_id) values ($1, 'pending', $2, $3)`,
+        [
+          proposalId,
+          opts.subjectType,
+          (opts.data as { id?: string } | undefined)?.id ?? null,
+        ]
+      );
       return {
         granted: false,
-        proposalId: randomUUID(),
+        proposalId,
         proposalType: `${opts.subjectType}.${opts.action}`,
         summary: "",
         reasoning: "",
@@ -291,7 +301,7 @@ async function replay(
   data: Record<string, unknown>,
   approver: string,
   agentUserId: string | null,
-  subjectUserId: string | null = null
+  subjectUserId: string | null = approver
 ) {
   const proposalId = randomUUID();
   return proposalExecRegistry.resolveExact(key)!.execute({

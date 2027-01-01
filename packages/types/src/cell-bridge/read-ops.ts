@@ -340,7 +340,7 @@ export const CELL_BRIDGE_READ_OPS = {
   // who is in charge of a conversation is the person's, never a third-party
   // cell's.
   "sendLine.preview": ["targetKind", "targetId"],
-  // What a run MADE (frame contract 73), for the playbook's own page: the
+  // What a run MADE (frame contract 81), for the playbook's own page: the
   // kind, id and title of each thing the viewer may open. `id` is the run's,
   // and all a frame sends: the pod answers only the cell that is that run's
   // playbook's page now, for the run's owner; anything else is not found.
@@ -375,8 +375,10 @@ export const CELL_BRIDGE_READ_OPS = {
   // contract 71: a playlist's songs): `relations.members`' answer, one page of
   // at most `RELATIONS_MEMBERS_PAGE_MAX` rows (`limit`, `offset`; each row
   // carries up to three of its own fields), the total counting only what the
-  // viewer may read. `id`: the record. The host's space lens.
-  "relations.members": ["id", "limit", "offset"],
+  // viewer may read. `id`: the record. The host's space lens. `type` (frame
+  // contract 74): the link type the page means, read beside the types found,
+  // so a list a person made by hand has members; absent, nothing changes.
+  "relations.members": ["id", "type", "limit", "offset"],
   // TIME (frame contract 33, `time-reads.ts`): both windows are `[from, to)`,
   // required, at most their scope's cap wide (`TIME_READ_CAPS`, the founder's
   // ladder), so a read of time is always bounded. `events.window`: what happened, newest first, through the events
@@ -467,7 +469,9 @@ export const CELL_BRIDGE_READ_OPS = {
   "chat.proposals": ["channelId", "status", "limit"],
   "chat.slashables": ["limit"],
   "users.me": [],
-  "files.image": ["id"],
+  // `large` (frame contract 73): one up to `FILE_IMAGE_FRAME_LARGE_MAX_BYTES`,
+  // for a frame that makes it smaller itself.
+  "files.image": ["id", "large"],
   // What a session's room made (`focusSessions.outputs`: its deliverables
   // and their outcomes, on the viewer's floor of the session) and who may
   // join a room (`chat.listRoomMemberCandidates`: the room's space members
@@ -509,6 +513,16 @@ export const CELL_BRIDGE_READ_OPS = {
   // on the document's own read floor. `theme`: `light` or `dark`, the
   // reader's mode (absent: dark, the console's default).
   "documents.picture": ["documentId", "theme"],
+  // A page a person edits by hand (frame contract 73; `documents.pageLayout`):
+  // `{ state: "ready", page, revision }`, or why it only reads. Answered to
+  // who may EDIT the document alone. `revision` goes back in `save_page`.
+  "pageLayout.get": ["documentId"],
+  // One image of a markdown document (frame contract 75; `document-image.ts`)
+  // by the address its text holds (`src`): the bytes of one the pod stores, on
+  // the viewer's own rights; another site's is named and only fetched, by the
+  // pod, when the person asks (`load`) and the stored document
+  // (`documentId`) holds that address.
+  "documents.image": ["src", "documentId", "load"],
 } as const satisfies Readonly<Record<string, readonly string[]>>;
 
 /**
@@ -520,6 +534,9 @@ export const PAGE_READ_PARAMS_MAX_CHARS = 4_000;
 
 /** The longest `cursor` a `source.live` carries: a service writes its own. */
 export const SOURCE_LIVE_CURSOR_MAX_CHARS = 2_000;
+
+/** The longest `src` a `documents.image` carries (a signed link is about 600). */
+export const DOCUMENT_IMAGE_SRC_MAX_CHARS = 4_000;
 
 /**
  * The longest `query` a `palette.route` carries (frame contract 69): the line
@@ -661,6 +678,11 @@ export const CELL_BRIDGE_SYNAP_ONLY_READ_OPS: ReadonlySet<CellBridgeReadOp> =
     // it, is the person's. Only the command bar of ours asks it, before it
     // sends the person's line there (`send_line`).
     "sendLine.preview",
+    // Frame contract 73: a page's structure, for the editor.
+    "pageLayout.get",
+    // Frame contract 75: any stored image the viewer reads, and a fetch of
+    // another site's: never a third-party pack's or a generated cell's.
+    "documents.image",
   ]);
 
 /** True only for a read a Synap bundle alone may make. */
@@ -800,7 +822,9 @@ export const CELL_BRIDGE_PROJECT_REFUSED_OPS: ReadonlySet<CellBridgeReadOp> =
  * the page's space. A frame never picks its lens (founder default): only
  * the HOST of the command bar slot (`COMMAND_BAR_SLOT`) stamps it, and the
  * pod refuses it for any other surface, any other op, a project lens or
- * filter, and a key bound to one space (`FRAME_POD_LENS_REFUSED`).
+ * filter, and a key bound to one space (`FRAME_POD_LENS_REFUSED`). One of
+ * them is lent to Synap's page and slides editors too
+ * (`CELL_BRIDGE_EDITOR_POD_LENS_OPS`).
  */
 export const CELL_BRIDGE_POD_LENS_OPS: ReadonlySet<CellBridgeReadOp> =
   new Set<CellBridgeReadOp>([
@@ -809,6 +833,15 @@ export const CELL_BRIDGE_POD_LENS_OPS: ReadonlySet<CellBridgeReadOp> =
     "palette.search",
     "palette.route",
   ]);
+
+/**
+ * The reads the cells that edit a page or slides by hand
+ * (`cellEditsByHand`) may make pod-wide (frame contract 78): the palette
+ * search, from which a person places anything of the pod on what they edit.
+ * On the viewer's own floor, as the command bar's; each row says its space.
+ */
+export const CELL_BRIDGE_EDITOR_POD_LENS_OPS: ReadonlySet<CellBridgeReadOp> =
+  new Set<CellBridgeReadOp>(["palette.search"]);
 
 /** True only for a read a command bar's host may stamp pod-wide. */
 export function isCellBridgePodLensOp(op: unknown): boolean {
@@ -819,7 +852,7 @@ export function isCellBridgePodLensOp(op: unknown): boolean {
  * How a frame ASKS for the pod-wide lens (frame contract 39): the param
  * `lens: "pod"` on a read of `CELL_BRIDGE_POD_LENS_OPS`. It is no door param
  * (in no op's list, so `pickBridgeParams` never forwards it): the frame host
- * reads it, and only a host the command bar slot runs in
+ * reads it, and only a host of the command bar slot or of an editor
  * (`CellFrameHostOptions.podLens`) turns it into the door's `podWide`; any
  * other host drops it. The frame asks; the host stamps; the pod checks.
  */
@@ -973,7 +1006,7 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   // Frame contract 72: ONE object by its id, read on the viewer's floor like
   // `sessions.get`: the id names the target, so a project filter narrows nothing.
   "sendLine.preview": "unaffected",
-  // Frame contract 73: ONE run by its id.
+  // Frame contract 81: ONE run by its id.
   "run.made": "unaffected",
   // Frame contract 39: what the words name is the vocabulary's, not a set of
   // records; the AI commands are what the space runs.
@@ -1033,6 +1066,9 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   "slides.get": "unaffected",
   // One document by its id (frame contract 67), like `documents.get`.
   "documents.picture": "unaffected",
+  "pageLayout.get": "unaffected",
+  // One image by its address (frame contract 75), like `files.image`.
+  "documents.image": "unaffected",
 };
 
 /** The most records one `resources.recentOpened` answers, and its default. */
@@ -3174,7 +3210,8 @@ export interface CellBridgeBatchAnswer {
  * (`workspaceId`, `projectId`), and every non-primitive value are dropped.
  * Strings are capped at 200 characters (an id, a slug, a cursor; a
  * `source.live` cursor at `SOURCE_LIVE_CURSOR_MAX_CHARS`, a `palette.route`
- * line at `PALETTE_ROUTE_QUERY_MAX_CHARS`). A list
+ * line at `PALETTE_ROUTE_QUERY_MAX_CHARS`, a `documents.image` address at
+ * `DOCUMENT_IMAGE_SRC_MAX_CHARS`). A list
  * param (`CELL_BRIDGE_LIST_PARAMS`) is forwarded as one comma-separated
  * string of its keys (`cellBridgeListKeys`).
  */
@@ -3205,7 +3242,9 @@ export function pickBridgeParams(
             ? SOURCE_LIVE_CURSOR_MAX_CHARS
             : op === "palette.route" && name === "query"
               ? PALETTE_ROUTE_QUERY_MAX_CHARS
-              : 200;
+              : op === "documents.image" && name === "src"
+                ? DOCUMENT_IMAGE_SRC_MAX_CHARS
+                : 200;
       if (value.length > 0 && value.length <= max) out[name] = value;
     } else if (typeof value === "number") {
       if (Number.isFinite(value)) out[name] = value;

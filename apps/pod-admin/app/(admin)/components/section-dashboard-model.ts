@@ -401,7 +401,7 @@ export function buildSectionDashboard({
   audience,
   now,
 }: {
-  /** The section's pages as `sectionFor(…, role).pages` gives them. */
+  /** The section's pages as `sectionPagesFor` gives them. */
   pages: readonly NavItem[];
   reads: SectionReads;
   audience: NavAudience;

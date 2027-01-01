@@ -11,9 +11,8 @@
  *         `canGoHome`), then the trail back when the page opened from
  *         another object (its parents, each a door: a surface opened on its
  *         object), then the title and its kind noun.
- *         Right: Share (founder, 11 Dec 2026: ONE button, its popover says
- *         who the link reaches and copies it, and for a document holds
- *         Download a copy: `ShareMenuView` over one `WithShare`), the page's own doors ("Open in
+ *         Right: Share (founder, 11 Dec 2026: ONE button, and one list it
+ *         opens: `ShareMenuView` over one `WithShare`), the page's own doors ("Open in
  *         app"), and ⋯. A text document has the Page button in Share's
  *         place, and a web page its own filled Share (`shareDoor`),
  *         at every width: it is the page's next move. The title is never a door: the mark is.
@@ -47,7 +46,8 @@ import { FactsGrid } from "../_lib/object/facts-grid";
 import { kindLabel } from "../_lib/object/kind-icon";
 import type { ObjectPageProps } from "../_lib/object/object-page";
 import { FillBottomGapContext } from "../_lib/object/content/fill-height";
-import type { PersonSubject } from "../_lib/object/share/person-section";
+import type { StoredMediaRef } from "../_lib/media/stored-media-model";
+import type { PersonSubject } from "../_lib/object/share/use-person-share";
 import {
   ShareLiveRegion,
   ShareMenuView,
@@ -91,10 +91,12 @@ type OpenReaderProps = Pick<
    * switch to its pages).
    */
   nounDoor?: ReactNode;
-  /** The document a copy is made of (Share's Download section); none: a link only. */
+  /** The document Share is of; none: a link only. */
   shareDocumentId?: string | null;
   /** That document is a web page (`WithShare`). */
   shareWebPage?: boolean;
+  /** That document is a stored file (`WithShare`). */
+  shareFile?: StoredMediaRef | null;
   /** The view a person can be invited to read (Share with a person). */
   shareSubject?: PersonSubject | null;
   /** The bar's one door to sharing, in Share's place (a document's Page button). */
@@ -110,6 +112,7 @@ export function OpenReader(props: OpenReaderProps) {
       documentId={props.shareDocumentId ?? null}
       subject={props.shareSubject ?? null}
       webPage={props.shareWebPage}
+      file={props.shareFile}
     >
       {(share) => <ReaderFrame {...props} share={share} />}
     </WithShare>
@@ -165,8 +168,8 @@ function ReaderFrame({
   const share = shareDoor ? null : (
     <ShareMenuView
       link={currentShareLink(null)}
-      audience={shareDocumentId ? "document" : "page"}
       share={shareState}
+      documentId={shareDocumentId}
     />
   );
   return (

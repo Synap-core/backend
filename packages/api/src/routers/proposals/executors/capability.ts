@@ -30,6 +30,7 @@ import {
   triggerProviderAction,
   type ConnectionSelector,
 } from "../../../connectors/external-dispatch.js";
+import { askerOf } from "../../../connectors/askers-account.js";
 import { readReviewedKeys } from "../../../connectors/reviewed-keys.js";
 import type { Context } from "../../../context.js";
 import {
@@ -238,6 +239,7 @@ export function registerCapabilityExecutors(): void {
           authMethod: (data.authMethod as string | null | undefined) ?? null,
           // And the key it was reviewed with, or a refusal.
           reviewedKeys: readReviewedKeys(data),
+          askedAs: await askerOf(proposal, userId),
           // BYPASS the capability-execution gate: a human already approved THIS
           // proposal, so this is the governed Door-2 re-entry — dispatch directly,
           // exactly once, without re-proposing (Wave 3a `alreadyApproved` contract).
@@ -290,6 +292,7 @@ export function registerCapabilityExecutors(): void {
             userId,
             workspaceId: (data.workspaceId as string | undefined) ?? null,
             reviewedKeys: readReviewedKeys(data),
+            askedAs: await askerOf(proposal, userId),
             sessionId: proposal.sessionId ?? null,
             provenance: {
               agentUserId: proposal.agentUserId ?? null,
@@ -443,6 +446,7 @@ export function registerCapabilityExecutors(): void {
           connectionSelector:
             (data.connectionSelector as ConnectionSelector | null) ?? null,
           reviewedKeys: readReviewedKeys(data),
+          askedAs: await askerOf(proposal, userId),
           sessionId: proposal.sessionId ?? null,
           provenance: {
             agentUserId: proposal.agentUserId ?? null,
@@ -987,6 +991,72 @@ export function registerCapabilityExecutors(): void {
           >[0]["partType"],
         })
       );
+
+      await transitionProposal(db, {
+        to: ProposalStatus.APPROVED,
+        set: {
+          reviewedBy: userId,
+          reviewedAt: new Date(),
+          updatedAt: new Date(),
+        },
+        where: eq(proposals.id, input.proposalId),
+      });
+
+      reportApproved(deps, proposal, input.proposalId);
+
+      deps.emitProposalReviewed(
+        input.proposalId,
+        proposal.workspaceId,
+        "approved",
+        userId
+      );
+      return { success: true };
+    },
+  });
+
+  // ── capability / delete ───────────────────────────────────────────────────
+  // An AI's uninstall of a capability (`DELETE /capabilities/containers/:id`,
+  // tRPC `capabilities.uninstall` and `containers.delete`). Approval replays
+  // `containers.delete` as the APPROVER: its owner / pod-admin floor runs
+  // again for them, then the uninstall itself (links, orphaned tools and
+  // skills, the container, its connections). A re-approve finds the row gone.
+  // PAYLOAD: flat `data: { id, name, toolsRemoved, skillsRemoved }`, nested at
+  // `data.data`; `proposal.targetId` holds the same id.
+  registerProposalExecutor({
+    key: "capability/delete",
+    async execute({ proposal, userId, input, deps }) {
+      const raw = (proposal.data ?? {}) as Record<string, unknown>;
+      const inner = (raw.data ?? {}) as Record<string, unknown>;
+      const capabilityId =
+        (inner.id as string | undefined) ??
+        (raw.id as string | undefined) ??
+        proposal.targetId;
+      if (!capabilityId) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Capability uninstall proposal is missing the capability id",
+        });
+      }
+
+      const [alreadyDone] = await db
+        .select({ status: proposals.status })
+        .from(proposals)
+        .where(eq(proposals.id, input.proposalId));
+      if (alreadyDone?.status === ProposalStatus.APPROVED) {
+        return { success: true, alreadyApproved: true };
+      }
+
+      const { capabilityContainersRouter } =
+        await import("../../capability-containers.js");
+      const capCaller = capabilityContainersRouter.createCaller({
+        db,
+        authenticated: true as const,
+        userId,
+        ...(proposal.workspaceId ? { workspaceId: proposal.workspaceId } : {}),
+      } as unknown as Context);
+
+      // The replay must APPLY, never re-propose — see `assertApplied`.
+      assertApplied(await capCaller.delete({ id: capabilityId }));
 
       await transitionProposal(db, {
         to: ProposalStatus.APPROVED,

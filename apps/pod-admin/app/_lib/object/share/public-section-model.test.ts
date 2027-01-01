@@ -1,5 +1,5 @@
 /**
- * The Public copy section's ONE state (`publicSectionView`), and the policy
+ * The public link's ONE state (`publicSectionView`), and the policy
  * edit its Allow button sends (`allowPublicDocumentCopies`).
  *
  * The discriminating rows: a live copy under a policy that now DENIES is
@@ -29,11 +29,9 @@ const base: PublicSectionInput = {
       publication: null,
     },
   },
+  linkRead: { state: "read", link: null, noAddress: false },
   heldLink: null,
   noAddress: false,
-  confirmingStop: false,
-  pending: null,
-  failure: null,
 };
 const withStatus = (
   data: Partial<
@@ -106,6 +104,13 @@ describe("publicSectionView", () => {
         document: { state: "read", canShare: true, type: "html" },
       })
     ).toEqual({ kind: "notText" });
+    // Nobody can: never blamed on the right of who looks.
+    expect(
+      publicSectionView({
+        ...base,
+        document: { state: "read", canShare: false, type: "html" },
+      })
+    ).toEqual({ kind: "notText" });
   });
 
   it("the status: not asked yet, asking, failed", () => {
@@ -167,7 +172,7 @@ describe("publicSectionView", () => {
     });
   });
 
-  it("live: the held link, the day, public pages off; the confirm replaces it", () => {
+  it("live: the held link, the day, public pages off", () => {
     const view = publicSectionView({
       ...withStatus({ publication: LIVE, publicPagesOn: false }),
       heldLink: "https://admin.x/d/t",
@@ -178,13 +183,55 @@ describe("publicSectionView", () => {
       canUpdate: true,
       pagesOff: true,
     });
+    // The pod did not keep this one: it is here only this once.
+    expect(view).toMatchObject({ once: true, linkState: "read" });
     expect((view as { publishedAt: Date }).publishedAt).toBeInstanceOf(Date);
+  });
+});
+
+describe("the live link, as the pod gives it back", () => {
+  const live = (over: Partial<PublicSectionInput>) =>
+    publicSectionView({ ...withStatus({ publication: LIVE }), ...over });
+
+  it("the pod's own comes first, and is not a last chance", () => {
     expect(
-      publicSectionView({
-        ...withStatus({ publication: LIVE }),
-        confirmingStop: true,
+      live({
+        linkRead: { state: "read", link: "kept", noAddress: false },
+        heldLink: "handed",
       })
-    ).toEqual({ kind: "confirmStop", mayPublishAgain: true });
+    ).toMatchObject({ link: "kept", once: false });
+  });
+
+  it("not read yet, or not readable, is never 'not kept'", () => {
+    expect(live({ linkRead: { state: "loading" } })).toMatchObject({
+      link: null,
+      linkState: "loading",
+      once: false,
+    });
+    expect(live({ linkRead: { state: "failed" } })).toMatchObject({
+      link: null,
+      linkState: "failed",
+    });
+    // One just handed out is there whatever the read says.
+    expect(
+      live({ linkRead: { state: "failed" }, heldLink: "handed" })
+    ).toMatchObject({ link: "handed", linkState: "read", once: false });
+  });
+
+  it("an older pod says nothing of an older version: not marked", () => {
+    expect(live({})).toMatchObject({ behind: false });
+    expect(
+      publicSectionView(withStatus({ publication: { ...LIVE, behind: true } }))
+    ).toMatchObject({ behind: true });
+  });
+
+  it("how its text stands is the pod's answer; one that does not say is not guessed", () => {
+    expect(live({})).toMatchObject({ text: null });
+    expect(
+      publicSectionView(
+        withStatus({ publication: { ...LIVE, text: "unread" } })
+      )
+    ).toMatchObject({ text: "unread" });
   });
 });
 

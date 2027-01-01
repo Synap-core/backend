@@ -44,9 +44,16 @@ import { addToast, Button } from "@heroui/react";
 import { RotateCw, TriangleAlert, Undo2 } from "lucide-react";
 import type { FailureHandlingView } from "@synap-core/types/proposals/readings";
 import { trpc } from "../../../lib/trpc";
+import { PresenceDeclined } from "../../_lib/presence/presence-model";
 import { useApproveProposal } from "../../_lib/presence/use-approve";
+import {
+  decisionFailure,
+  decisionReceipt,
+} from "../../_lib/receipt/decision-receipt";
+import { showReceipt } from "../../_lib/receipt/decision-receipt-toast";
 import { useProposalDecision } from "./use-proposal-decision";
 import { openIn } from "../../../lib/open-in";
+import { refusalWords } from "./refusal-words";
 import { proposalPageT } from "./copy";
 import { SetupHandOver } from "./SetupHandOver";
 import {
@@ -351,7 +358,7 @@ export function failureOwnsVerbs(
 
 export function FailedApproval({
   proposalId,
-  reason,
+  reason: stored,
   expectedRevision,
   onDecided,
   data,
@@ -388,6 +395,7 @@ export function FailedApproval({
   const causeHref = failureCauseHref(data, role);
   const utils = trpc.useUtils();
   const t = proposalPageT();
+  const reason = refusalWords(stored, t);
   const options = trpc.proposals.repairOptions.useQuery(
     { proposalId },
     { enabled: !notTheirs && (!handedOff || hasFailedItems) }
@@ -412,7 +420,10 @@ export function FailedApproval({
       addToast({ title: t("repair.approved"), color: "success" });
       onDecided();
     },
-    onError: failed(t("repair.approveFailed")),
+    onError: (e) =>
+      e instanceof PresenceDeclined
+        ? showReceipt(decisionReceipt(decisionFailure("approve", e)))
+        : failed(t("repair.approveFailed"))(e),
   });
   const repair = trpc.proposals.repair.useMutation({
     onSuccess: (result) =>

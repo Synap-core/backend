@@ -231,7 +231,7 @@ const start = (
     } as unknown as Context)
     .run({ playbookId, subjectId, ...input });
 /** The activator: the client role was attached, ask before starting. */
-const activator = (subjectId: string) =>
+const activator = (subjectId: string, readScope?: "pod") =>
   executePlaybookRun(
     {
       playbookId: ONBOARD,
@@ -242,7 +242,7 @@ const activator = (subjectId: string) =>
     {
       trigger: { payload: {}, subject: subjectId },
       steps: {},
-      automation: { id: AUTOMATION, state: {} },
+      automation: { id: AUTOMATION, state: {}, readScope },
     } as never,
     WORK,
     ME,
@@ -463,6 +463,27 @@ describe("onboard a client, wherever the client is kept", () => {
       ]);
     }
   );
+});
+
+describe("a run that reads the whole pod, about a client kept in another space", () => {
+  it("is about it only when the pod's members read it too", async () => {
+    // Everybody of the playbook's space reads it; two other pod members do not.
+    const client = await thing(SALES);
+    expect(await activator(client, "pod")).toMatchObject({ status: "skipped" });
+    expect(await filed()).toEqual([]);
+    // CONTROL: a run of the space alone is about it.
+    expect(await activator(client)).toMatchObject({ status: "proposed" });
+    await q(`delete from proposals`);
+
+    await q(
+      `update workspaces set settings = '{"workspaceVisibility":"pod_visible"}'::jsonb where id = $1`,
+      [SALES]
+    );
+    expect(await activator(client, "pod")).toMatchObject({
+      status: "proposed",
+    });
+    expect((await filed()).map((r) => r.subjectId)).toEqual([client]);
+  });
 });
 
 /** The start form's list, before anything is typed. */
