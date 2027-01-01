@@ -39,16 +39,17 @@ import {
   type WorkspaceDefinitionInput,
   type WorkspaceSettings,
 } from "@synap/database";
-import {
-  rendererBindings,
-  widgetDefinitions,
-  workspaces,
-} from "@synap/database/schema";
+import { rendererBindings, workspaces } from "@synap/database/schema";
 import { humanizeToken } from "@synap-core/types/vocabulary";
 import type { RendererRef } from "@synap-core/types/renderer-ref";
 import type { WorkspaceKindPage } from "@synap-core/types/workspaces";
 
 import { setProfileRenderer } from "../profiles/set-profile-renderer.js";
+import {
+  cellInstalled,
+  droppedLookAct,
+  givenLookAct,
+} from "./template-home.js";
 
 export type KindPageAct =
   "set" | "replace" | "offer" | "same" | "take-back" | "forget";
@@ -86,24 +87,6 @@ async function currentIdentity(
     .limit(1);
   if (!row) return null;
   return row.ref.kind === "cell" ? identityOf(row.ref.cellKey) : row.ref.kind;
-}
-
-/** Is this cell installed in the space (so the page would not open blank)? */
-async function cellInstalled(
-  workspaceId: string,
-  cellKey: string
-): Promise<boolean> {
-  const [cell] = await db
-    .select({ id: widgetDefinitions.id })
-    .from(widgetDefinitions)
-    .where(
-      and(
-        eq(widgetDefinitions.workspaceId, workspaceId),
-        eq(widgetDefinitions.typeKey, cellKey)
-      )
-    )
-    .limit(1);
-  return !!cell;
 }
 
 const nameOf = (cellKey: string) => humanizeToken(cellKey.split(":").pop()!);
@@ -148,14 +131,7 @@ export async function planTemplateKindPages(input: {
     const gave = record?.given[kindPageKey(kind)] || null;
     const next = identityOf(cellKey);
     const name = nameOf(cellKey);
-    const act: KindPageAct =
-      now === next
-        ? "same"
-        : gave !== null && now === gave
-          ? "replace"
-          : now === null && gave === null
-            ? "set"
-            : "offer";
+    const act: KindPageAct = now === next ? "same" : givenLookAct(now, gave);
     plans.push({ kind, act, cellKey, name });
   }
   // Declared before, not now: take back only what it gave.
@@ -167,8 +143,7 @@ export async function planTemplateKindPages(input: {
     const now = await currentIdentity(workspaceId, kind);
     plans.push({
       kind,
-      // The person's own page by now: nothing of theirs is taken, only the record.
-      act: now === value ? "take-back" : "forget",
+      act: droppedLookAct(now, value),
       cellKey,
       name: nameOf(cellKey),
     });

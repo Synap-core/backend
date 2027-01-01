@@ -22,7 +22,7 @@ const mark = read("./editable-identity-mark.tsx");
 describe("the editable mark", () => {
   it("the space page and the project's About panel open the picker from their mark", () => {
     expect(space).toMatch(/<EditableIdentityMark\s+kind="workspace"/);
-    // The display-only mark; its loading shape (`<IdentityMarkSkeleton`) is not one.
+    // Never the display-only mark.
     expect(space).not.toMatch(/<IdentityMark[\s/>]/);
     expect(project).toMatch(/<EditableIdentityMark\s+kind="project"/);
   });
@@ -45,16 +45,23 @@ describe("the picker as a placed control, and its absent words", () => {
   });
 
   it("a pod with no bundle is told about the plan; a bundle without the cell is told its renderers are old, with the door to update them", () => {
-    expect(iconPickerAbsentWords("no-bundle")).toEqual({
-      title: "icon.plan.title",
-      body: "icon.plan.body",
-    });
+    for (const reason of ["no-bundle", "public-part"] as const) {
+      expect(iconPickerAbsentWords(reason)).toEqual({
+        kind: "plan",
+        body: "icon.plan.body",
+      });
+    }
     const old = iconPickerAbsentWords("no-cell");
+    if (old.kind !== "older") throw new Error("expected the older words");
     expect(old.title).toBe("icon.old.title");
     expect(old.door).toBe("icon.old.door");
     expect(en[old.title]).toMatch(/older/);
     expect(en[old.title]).not.toMatch(/plan/i);
     expect(fr[old.title]).toBeTruthy();
-    expect(mark).toContain('href="/building-blocks/renderers"');
+    // An admin's door is Settings, where the controls are; a member reads
+    // about renderers in Building blocks (Settings would refuse them).
+    expect(mark).toMatch(
+      /isAdmin\s*\?\s*settingsHref\("renderers"\)\s*:\s*displayPlaceHref\("renderers"\)/
+    );
   });
 });

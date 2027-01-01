@@ -35,7 +35,11 @@ import {
 } from "../../hub-protocol/rest/_shared.js";
 import { revisionReplyFields } from "../../hub-protocol/rest/_codecs/proposal.js";
 import { proposals } from "@synap/database/schema";
-import { checkCellPlacement } from "../../../services/cells/place-cell-on-view.js";
+import {
+  agentMayPlace,
+  checkCellPlacement,
+  requestCellPlacement,
+} from "../../../services/cells/place-cell-on-view.js";
 import type { RendererRef } from "@synap/database";
 import {
   RENDERER_TARGETS,
@@ -170,7 +174,8 @@ async function promoteOntoAttachment(
   ctx: McpToolContext,
   input: {
     anchor: {
-      kind: "playbook" | "workspace" | "project" | "document" | "track";
+      kind:
+        "playbook" | "workspace" | "project" | "document" | "track" | "session";
       id: string;
     };
     target: { kind: string; id: string };
@@ -615,9 +620,14 @@ export const buildHandlers = {
         ...(advice.length > 0 ? { advice } : {}),
       });
     }
-    // Granted (operator authority) → apply inline via the ONE door.
+    // Granted (by the person's role, or by the pod's settings for an agent) →
+    // apply inline via the ONE door.
     const { defineCell } =
       await import("../../../services/cells/define-cell.js");
+    // The tile changes a view: for an agent, the settings on that decide.
+    const placeNow = placeOn
+      ? await agentMayPlace(placeOn, { userId, agentUserId })
+      : false;
     const result = await defineCell({
       name: args.name,
       rendererSource: args.rendererSource,
@@ -625,11 +635,32 @@ export const buildHandlers = {
       description: args.description,
       viewTypes: args.viewTypes,
       contentKind: args.contentKind,
-      placeOn: args.placeOn,
+      placeOn: placeNow ? args.placeOn : undefined,
       ...declaredFields,
       userId,
     });
-    return ok({ status: result.changeType, ...result });
+    const placement =
+      placeOn && !placeNow
+        ? await requestCellPlacement({
+            viewId: placeOn.viewId,
+            cellId: result.id,
+            typeKey: result.typeKey,
+            userId,
+            updateView: (change) =>
+              ctx.caller.views.updateView({
+                ...change,
+                ...(agentUserId ? { agentUserId } : {}),
+                ...(readReasoning(args)
+                  ? { reasoning: readReasoning(args) }
+                  : {}),
+              }),
+          })
+        : undefined;
+    return ok({
+      status: result.changeType,
+      ...result,
+      ...(placement ? { placement } : {}),
+    });
   },
   synap_promote_cell_to_renderer: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes, agentUserId, caller } = ctx;
@@ -674,10 +705,15 @@ export const buildHandlers = {
       });
     }
     // ONE document's look (Look picker slice 3, `RENDERER_TARGETS.document`,
-    // store `attaches`), or ONE goal's Home (`RENDERER_TARGETS.track`): the same alias, the cell attached in the document's
+    // store `attaches`), ONE goal's Home (`RENDERER_TARGETS.track`) or ONE
+    // session's page (`RENDERER_TARGETS.session`): the same alias, the cell attached in the object's
     // `detail` slot (made in the object's own space unless `workspaceId` names
     // another), the slot's earlier look taken off.
-    if (target.kind === "document" || target.kind === "track") {
+    if (
+      target.kind === "document" ||
+      target.kind === "track" ||
+      target.kind === "session"
+    ) {
       return promoteOntoAttachment(ctx, {
         anchor: { kind: target.kind, id: target.id },
         target: { kind: target.kind, id: target.id },
@@ -1339,9 +1375,10 @@ export const buildHandlers = {
   },
   /**
    * Edit an EXISTING playbook through the governed `playbooks.update` (via
-   * `updatePlaybookDoor`) — always a proposal for an agent. Every field is
-   * passed through for that procedure's `updateInputSchema` and the shared
-   * definition check to validate: a malformed field is refused, never dropped.
+   * `updatePlaybookDoor`) — an agent's edit is applied or proposed, as the
+   * pod's settings say. Every field is passed through for that procedure's
+   * `updateInputSchema` and the shared definition check to validate: a
+   * malformed field is refused, never dropped.
    */
   synap_update_playbook: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes } = ctx;

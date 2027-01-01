@@ -98,6 +98,7 @@ export const GOVERNANCE_RUNGS = [
   "project-filing",
   "agent-set-off-automation",
   "withdraws-persons-ask",
+  "session-asks-first",
   "releases-blocker-not-its-own",
   "whole-rewrite",
   "page-code",

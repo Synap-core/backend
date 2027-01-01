@@ -104,6 +104,8 @@ import type { RequestRowPart } from "@synap-core/types/needs-you";
 import { sessionRunAnchor } from "../../needs-you/door-route";
 import { focusAnchor } from "../fix-anchor";
 import { objectViewsT } from "./copy";
+import { OpensMarketplace } from "../../../(admin)/marketplace/_lib/marketplace-link";
+import { getQueryKey } from "@trpc/react-query";
 
 const DOOR =
   "rounded-sm text-foreground/85 underline decoration-foreground/25 underline-offset-2 hover:text-foreground hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
@@ -682,9 +684,11 @@ function NotRunning({
     }
     if (kind === "fix_wake") {
       return (
-        <Button key={kind} as={Link} href={door?.href ?? ""} {...style}>
-          {fixLabel}
-        </Button>
+        <FixDoor key={kind} kind={door?.kind}>
+          <Button as={Link} href={door?.href ?? ""} {...style}>
+            {fixLabel}
+          </Button>
+        </FixDoor>
       );
     }
     if (candidates.length === 1) {
@@ -970,6 +974,27 @@ function fixDoorLabel(kind: WakeFixDoorKind | undefined): string {
       : t("run.door.computer");
 }
 
+/** A fix door to the Marketplace (no agent template) opens it over the page. */
+function FixDoor({
+  kind,
+  children,
+}: {
+  kind: WakeFixDoorKind | undefined;
+  children: ReactNode;
+}) {
+  if (kind !== "marketplace") return <>{children}</>;
+  return (
+    <OpensMarketplace
+      request={() => ({
+        filter: { kind: "agent" },
+        invalidate: [getQueryKey(trpc.agentUsers.roster)],
+      })}
+    >
+      {children}
+    </OpensMarketplace>
+  );
+}
+
 /**
  * Why a handed agent nobody runs can't start, as the needs-you cards read it:
  * its wake on the roster (one cached read) and the session page's fix door.
@@ -1039,15 +1064,17 @@ function WakeReason({
       {children(
         fix?.why ? resolveAgentWakeRefusalLabel(fix.why, locale) : null,
         fix?.door ? (
-          <Button
-            as={Link}
-            href={fix.door.href}
-            size="sm"
-            radius="md"
-            variant="flat"
-          >
-            {fixDoorLabel(fix.door.kind)}
-          </Button>
+          <FixDoor kind={fix.door.kind}>
+            <Button
+              as={Link}
+              href={fix.door.href}
+              size="sm"
+              radius="md"
+              variant="flat"
+            >
+              {fixDoorLabel(fix.door.kind)}
+            </Button>
+          </FixDoor>
         ) : null
       )}
     </>
@@ -1146,15 +1173,17 @@ export function NotRunningReason({
         )}
       </p>
       {fix?.door && (
-        <Button
-          as={Link}
-          href={fix.door.href}
-          size="sm"
-          radius="md"
-          variant="flat"
-        >
-          {fixDoorLabel(fix.door.kind)}
-        </Button>
+        <FixDoor kind={fix.door.kind}>
+          <Button
+            as={Link}
+            href={fix.door.href}
+            size="sm"
+            radius="md"
+            variant="flat"
+          >
+            {fixDoorLabel(fix.door.kind)}
+          </Button>
+        </FixDoor>
       )}
     </div>
   );

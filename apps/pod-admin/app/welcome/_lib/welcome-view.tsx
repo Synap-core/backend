@@ -48,7 +48,9 @@ export interface WelcomeViewProps {
   onReopen: (id: WelcomeStepId) => void;
   onRetry: () => void;
   retrying: boolean;
-  /** Where the done state leads (member Home). */
+  /** The step the person asked for from Home: it takes focus, and a door back is drawn. */
+  asked?: WelcomeStepId | null;
+  /** Where the done state leads (Home). */
   homeHref?: string;
 }
 
@@ -80,6 +82,15 @@ export function WelcomeView(props: WelcomeViewProps) {
     props.onSkip(id);
   };
 
+  // Opened on one step: start there, once it is known.
+  const { asked } = props;
+  const focusAsked = useRef(!!asked);
+  useEffect(() => {
+    if (!focusAsked.current || !asked || loading) return;
+    focusAsked.current = false;
+    document.getElementById(`welcome-${asked}`)?.focus();
+  }, [asked, loading]);
+
   if (setup.complete) {
     return (
       <div className="flex flex-col items-start gap-3" data-welcome="done">
@@ -108,8 +119,10 @@ export function WelcomeView(props: WelcomeViewProps) {
     );
   }
 
-  // The first live OPEN step leads with the one filled button.
-  const leadId = setup.steps.find((s) => s.live && s.state === "open")?.id;
+  // The current step leads with the one filled button; while it cannot (being
+  // checked, or failed), the first live OPEN one does.
+  const open = setup.steps.filter((s) => s.live && s.state === "open");
+  const leadId = (open.find((s) => s.id === setup.current) ?? open[0])?.id;
   return (
     <div className="flex flex-col gap-4" data-welcome="steps">
       <div className="flex flex-col gap-1.5">
@@ -164,6 +177,18 @@ export function WelcomeView(props: WelcomeViewProps) {
           </li>
         ))}
       </ol>
+      {asked ? (
+        <Button
+          as="a"
+          href={props.homeHref ?? "/home"}
+          size="sm"
+          variant="light"
+          radius="md"
+          className={`self-start ${HIT}`}
+        >
+          {t("done.home")}
+        </Button>
+      ) : null}
     </div>
   );
 }

@@ -5,6 +5,7 @@
  * Synchronous CRUD with ProjectRepository + direct table queries.
  */
 
+import { doorMeta } from "../access/door-rule.js";
 import { z } from "zod";
 import { hostedOnSchema } from "../services/projects/hosted-on.js";
 import { router, podProcedure, podAdminProcedure } from "../trpc.js";
@@ -20,7 +21,7 @@ import {
   getDb,
   or,
 } from "@synap/database";
-import { entities, relations } from "@synap/database/schema";
+import { entities, liveRelationWhere, relations } from "@synap/database/schema";
 import { escapeLikePattern } from "../utils/like-pattern.js";
 import {
   resolveStageCategory,
@@ -426,7 +427,8 @@ export const projectsRouter = router({
         .where(
           and(
             eq(relations.sourceEntityId, input.entityId),
-            eq(relations.type, BELONGS_TO_PROJECT)
+            eq(relations.type, BELONGS_TO_PROJECT),
+            liveRelationWhere()
           )
         );
       const rows = await scopedDb(AccessContext.from(ctx)).findMany<{
@@ -1007,6 +1009,13 @@ export const projectsRouter = router({
    * Delete a project
    */
   delete: podProcedure
+    .meta(
+      doorMeta({
+        class: "governed",
+        act: "record.delete",
+        target: { on: "row", table: "projects", field: "id" },
+      })
+    )
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ input, ctx }) => {
       // The ONE governed delete, shared with Hub REST `DELETE /projects/:id`

@@ -189,7 +189,7 @@ export function MapSectionPage({ id }: { id: MapSectionId }) {
   const panel = panelStateOf({ section: id, selection, map: mapRead });
 
   if (dash.pages.length === 0) {
-    // Only reachable in an admin's member preview: the proxy refuses a
+    // Only reachable while an admin views as a member: the proxy refuses a
     // member this page. Say so rather than draw an empty map.
     return (
       <PageShell>

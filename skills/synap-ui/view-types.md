@@ -248,19 +248,19 @@ Best for: places, venues, sites, trips: data where where it is matters.
 
 Work from the data, not from the request:
 
-| User says                       | Look at data                         | Pick                                                   |
-| ------------------------------- | ------------------------------------ | ------------------------------------------------------ |
-| "track tasks"                   | has `status` (enum)                  | `kanban`                                               |
-| "what's due this week"          | has `dueDate`                        | `calendar`                                             |
-| "my reading list"               | articles / bookmarks with thumbnails | `gallery`                                              |
-| "dashboard for X"               | mixed data, 4+ types of info         | `bento`                                                |
-| "pipeline", "stages"            | has ordered enum, no lifecycle       | `kanban` (a declared lifecycle has its pipeline)       |
-| "roadmap", "timeline"           | has start + end dates                | defer (unsupported) — use `calendar` or `list` grouped |
-| "team directory"                | people with photos                   | `gallery`                                              |
-| "urgent vs. important"          | has 2 enum dimensions                | `matrix`                                               |
-| "project hierarchy"             | has parent-child relation            | `branch_tree`                                          |
-| "everything", "library"         | mixed profiles                       | `masonry`/`feed` or `bento`                            |
-| "data", "database", "inventory" | dense, many columns                  | `table`                                                |
+| User says                       | Look at data                         | Pick                                                                                        |
+| ------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------- |
+| "track tasks"                   | has `status` (enum)                  | `kanban`                                                                                    |
+| "what's due this week"          | has `dueDate`                        | `calendar`                                                                                  |
+| "my reading list"               | articles / bookmarks with thumbnails | `gallery`                                                                                   |
+| "dashboard for X"               | mixed data, 4+ types of info         | no view type: an HTML artifact (`system/surfaces/choose`); `bento` only if they ask for one |
+| "pipeline", "stages"            | has ordered enum, no lifecycle       | `kanban` (a declared lifecycle has its pipeline)                                            |
+| "roadmap", "timeline"           | has start + end dates                | defer (unsupported) — use `calendar` or `list` grouped                                      |
+| "team directory"                | people with photos                   | `gallery`                                                                                   |
+| "urgent vs. important"          | has 2 enum dimensions                | `matrix`                                                                                    |
+| "project hierarchy"             | has parent-child relation            | `branch_tree`                                                                               |
+| "everything", "library"         | mixed profiles                       | `masonry`/`feed` or `bento`                                                                 |
+| "data", "database", "inventory" | dense, many columns                  | `table`                                                                                     |
 
 If in doubt: `list` is the safe default for any entity type. Always better than guessing wrong.
 

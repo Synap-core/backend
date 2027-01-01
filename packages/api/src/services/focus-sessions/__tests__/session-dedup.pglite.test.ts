@@ -90,6 +90,11 @@ vi.mock("../../../utils/domain-event-bridge.js", async (importOriginal) => {
   return { ...actual, emitHubRealtimeEvent: () => undefined };
 });
 
+// Whether its person may open the project is the approval's own suite.
+vi.mock("../../projects/load-visible-project.js", () => ({
+  loadVisibleProject: async (_db: unknown, id: string) => ({ id }),
+}));
+
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import {
   focusSessions,

@@ -585,6 +585,8 @@ async function createEntityFromItem(
       // to one, instead of silently creating a duplicate. Same-URL repeats
       // within a feed never reach here (claimItem).
       dedup: "identity-signal",
+      // A busy contact fails the item, which the next poll takes again.
+      whenIdentityBusy: "fail",
     }
   );
   if (reused) return { id: entity.id, owed: [] };

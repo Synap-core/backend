@@ -241,6 +241,9 @@ describe("PRINCIPAL is a LABEL, never a FILTER", () => {
     /^\s*isPersonalTarget\(proposal\.targetType\) && proposal\.subjectUserId !== userId$/,
     /^\s*subjectUserId: true,$/,
     /^\s*subjectUserId: proposals\.subjectUserId,$/,
+    // The review ladder's personal rung (`personalOwnerOf`): it only admits.
+    /^\s*subjectUserId\?: string \| null;$/,
+    /^\s*\? \(row\.subjectUserId \?\? null\)$/,
   ];
 
   it("the Library exception forms still recognise their own lines", () => {

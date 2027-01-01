@@ -32,6 +32,7 @@ import {
   DOCUMENT_AT_CONTRACT,
   DOCUMENT_AT_LATEST,
   DOCUMENT_AT_MISS,
+  DOCUMENT_AT_RELEASED,
   parseDocumentAt,
   type DocumentAtRef,
   type DocumentAtResolution,
@@ -161,14 +162,18 @@ async function resolveVersionRow(
   }
 }
 
-/** The document's current release: its row id and its content's checksum. NO_RELEASE when it has none. */
+/**
+ * The document's current release: its row id, its content's checksum and where
+ * its bytes are stored (null: kept inline). NO_RELEASE when it has none.
+ */
 export async function currentReleaseOf(
   document: Pick<DocumentRow, "id" | "releasedVersionId">
-): Promise<{ id: string; checksum: string | null }> {
-  const { id, checksum } = await resolveVersionRow(document, {
-    kind: "released",
-  });
-  return { id, checksum };
+): Promise<Pick<VersionAtRow, "id" | "checksum" | "storageKey" | "mimeType">> {
+  const { id, checksum, storageKey, mimeType } = await resolveVersionRow(
+    document,
+    { kind: "released" }
+  );
+  return { id, checksum, storageKey, mimeType };
 }
 
 /**
@@ -297,6 +302,19 @@ async function readVersionBody(
     };
   }
   return { content: await readDocumentVersionContent(row), omitted: false };
+}
+
+/**
+ * What a reader of released versions only gets in place of the stored body:
+ * the current release (NO_RELEASE when there is none). `null` for everyone
+ * else: they read the document as it is now.
+ */
+export async function releasedBodyFor(
+  userId: string,
+  document: Pick<DocumentRow, "id" | "userId" | "workspaceId">
+): Promise<{ content: string; omitted: boolean } | null> {
+  if (!(await isReleasedOnlyReader(userId, document))) return null;
+  return readDocumentAt(userId, document.id, DOCUMENT_AT_RELEASED);
 }
 
 export interface DocumentAtRead {

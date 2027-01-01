@@ -299,6 +299,12 @@ beforeEach(() => {
     },
     "workspaces.list": { data: [{ id: SPACE, name: "Music", role: "editor" }] },
     "profiles.get": { data: { profile: { profileKind: "kind" } } },
+    "documents.get": {
+      data: {
+        document: { type: "html", mimeType: "text/html", storageKey: "d1" },
+        content: "<p>Our page</p>",
+      },
+    },
   };
   h.renderer = UNBOUND;
   h.search = "";
@@ -322,15 +328,27 @@ describe("which Home a space's page draws", () => {
     expect(filled()).toEqual(["Add a track"]);
   });
 
-  it("a chosen Home wins: it, the live map, Change Home, and the read is never made", () => {
+  it("a chosen Home is the page: it alone, one button from the normal version", () => {
     h.renderer = CHOSEN;
     open(home());
     expect(host.querySelector("[data-chosen-home]")).not.toBeNull();
+    expect(host.querySelector("header, [data-live-map]")).toBeNull();
+    expect(h.asked).not.toContain("workspaces.defaultHome");
+    const to = host.querySelector("[data-version-switch]");
+    expect(to?.getAttribute("href")).toBe(
+      `/workspaces/${SPACE}?version=normal`
+    );
+  });
+
+  it("its normal version: the default Home, the live map once and Change Home, never the chosen one again", () => {
+    h.renderer = CHOSEN;
+    h.search = "version=normal";
+    open(home());
+    expect(host.querySelector("[data-chosen-home]")).toBeNull();
+    expect(text()).toContain("Add your first track");
     expect(host.querySelectorAll("[data-live-map]")).toHaveLength(1);
     expect(text()).toContain("Change Home");
     expect(text()).not.toContain("Choose a Home");
-    expect(text()).not.toContain("Add your first track");
-    expect(h.asked).not.toContain("workspaces.defaultHome");
   });
 
   it("a map link draws the live map once, and no picture of it", () => {

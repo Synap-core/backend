@@ -82,7 +82,10 @@ import {
   proposalHeading,
   proposalSubjectKind,
 } from "@synap-core/types/proposals/readings";
-import { proposalRequester } from "@synap-core/types/proposals";
+import {
+  REVIEW_SET_MAX_IDS,
+  proposalRequester,
+} from "@synap-core/types/proposals";
 import { objectPage } from "../content/markdown-model";
 import { kindIcon, kindLabel } from "../kind-icon";
 import { useReauthOnUnauthorized } from "../use-reauth";
@@ -112,20 +115,19 @@ import type {
 import { TRANSCRIPT_LIMIT } from "../../../open/_views/channel-model";
 import { NEEDS_YOU_POLL_MS } from "../../../(admin)/components/attention-live";
 import {
+  PENDING_READ_MAX,
+  requestReading,
   runSweep,
   sweepMarkOf,
-  sweepPlan,
-  type SweepPlan,
-  type SweepRow,
 } from "./proposed-sweep";
+import { SweepConfirmPanel } from "./sweep-confirm";
+import { sweepConfirmOf, type SweepConfirm } from "./sweep-confirm-model";
 import { personError } from "../../person-error";
 
 /** The most rows one needs-you read returns (Review's page size). */
 const NEEDS_YOU_LIMIT = 100;
 /** Questions drawn open before "Show all": each carries its whole answer. */
 const ASKS_SHOWN = 3;
-/** Pending proposals read for one session. */
-const PROPOSALS_LIMIT = 100;
 /** Proposals listed before "Show all". */
 const PROPOSALS_SHOWN = 5;
 
@@ -1148,11 +1150,11 @@ export function ProposedChangesSection({
   const set = scope.proposalIds;
   const list = trpc.proposals.list.useQuery(
     set
-      ? { proposalIds: [...set], status: "pending", limit: PROPOSALS_LIMIT }
+      ? { proposalIds: [...set], status: "pending", limit: REVIEW_SET_MAX_IDS }
       : {
           sessionId: scope.sessionId,
           status: "pending",
-          limit: PROPOSALS_LIMIT,
+          limit: PENDING_READ_MAX,
         },
     { staleTime: 15_000, retry: false }
   );
@@ -1161,6 +1163,15 @@ export function ProposedChangesSection({
   const [all, setAll] = useState(false);
   const [allApart, setAllApart] = useState(false);
   const [failures, setFailures] = useState<FailedItem[]>([]);
+  // What the press was counted from is what the confirm sends, whatever the
+  // list reads meanwhile.
+  const [asking, setAsking] = useState<SweepConfirm | null>(null);
+  const batch = useBatchApproveProposals({
+    onError: (err) => {
+      if (redirectToLoginIfUnauthorized(err)) return;
+      showReceipt(batchFailureReceipt("approve", err));
+    },
+  });
   useReauthOnUnauthorized(list.error);
   const t = objectViewsT();
   /* Every change asked during this work, never "Proposed changes": the
@@ -1205,19 +1216,51 @@ export function ProposedChangesSection({
     ) : null;
   }
   const more = list.data?.pagination.hasMore ? "+" : "";
-  const plan = sweepPlan(items, sensitivity);
+  const confirm = sweepConfirmOf({ requests: items }, sensitivity);
+  const { plan } = confirm;
   const apart = new Set(plan.apart.map((a) => a.row.id));
   const sweepable = items.filter((p) => !apart.has(p.id));
   const shown = all ? sweepable : sweepable.slice(0, PROPOSALS_SHOWN);
   const apartShown = allApart
     ? plan.apart
     : plan.apart.slice(0, PROPOSALS_SHOWN);
-  const headingOf = new Map(
-    items.map((p) => [
-      p.id,
-      proposalHeading(p, p.request?.data ?? p.data).heading,
-    ])
-  );
+
+  /**
+   * Approve, in one press, what the shared sweep rule takes: structure first,
+   * each bound to the revision shown, through the SAME door Review uses
+   * (`useBatchApproveProposals`), never `approveSession`. Each refused item
+   * is named; the receipt counts what the pod answered, never the click.
+   */
+  async function approveAll(asked: SweepConfirm) {
+    const results = await runSweep(asked.plan, (input) =>
+      batch.mutateAsync(input)
+    );
+    const outcome = summarizeBatch(
+      asked.plan.sweep.map((r) => ({
+        title: requestReading(r).heading,
+        batchIds: [r.id],
+      })),
+      results
+    );
+    setAsking(null);
+    if (outcome.approved > 0 || outcome.failures.length === 0) {
+      showReceipt(
+        batchApproveReceipt({
+          approved: outcome.approved,
+          failed: outcome.failures.length,
+          notNeeded: outcome.notNeeded,
+          needsInput: asked.stays.filter(
+            (x) => x.reason !== "undecidable" && x.reason !== "expired"
+          ).length,
+          unmailed: unmailedIn(results),
+        })
+      );
+    }
+    setFailures(outcome.failures);
+    void list.refetch();
+    void utils.proposals.invalidate();
+    void utils.signals.invalidate();
+  }
 
   return (
     <SectionCard
@@ -1225,27 +1268,32 @@ export function ProposedChangesSection({
       title={title}
       hint={t("proposed.waiting", { n: `${items.length}${more}` })}
       actions={
-        plan.sweep.length > 0 && (
-          <ApproveAllButton
-            plan={plan}
-            needsInput={
-              plan.apart.filter(
-                (a) => a.reason === "needs_input" || a.reason === "unnamed"
-              ).length
-            }
-            titleOf={(id) => headingOf.get(id) ?? id}
-            onDone={(failed) => {
-              setFailures(failed);
-              void list.refetch();
-              void utils.proposals.invalidate();
-              void utils.signals.invalidate();
-            }}
-          />
+        plan.sweep.length > 0 &&
+        !asking && (
+          <Button
+            size="sm"
+            radius="md"
+            variant="flat"
+            startContent={<Check className="h-4 w-4" />}
+            onPress={() => setAsking(confirm)}
+          >
+            {t("sweep.all", { n: plan.sweep.length })}
+          </Button>
         )
       }
     >
       {failure}
       {goneLine}
+      {asking && (
+        <div className="rounded-lg bg-content1 p-4 ring-1 ring-inset ring-foreground/10">
+          <SweepConfirmPanel
+            confirm={asking}
+            busy={batch.isPending}
+            onConfirm={() => void approveAll(asking)}
+            onCancel={() => setAsking(null)}
+          />
+        </div>
+      )}
       {failures.length > 0 && (
         <div role="alert" className="flex flex-col gap-1">
           <span className="type-meta font-medium text-foreground">
@@ -1384,92 +1432,5 @@ function ProposedRow({
         </span>
       )}
     </li>
-  );
-}
-
-/**
- * Approve, in one press, what the shared sweep rule takes (`sweepPlan`):
- * structure first, each bound to the revision shown, through the SAME door
- * Review's batch approve uses (`useBatchApproveProposals`), never
- * `approveSession`. A mass decision with no Undo, so the first press only
- * asks "Approve N?"; the second sends it. Each refused item is named; the
- * receipt counts what the pod answered, never the click.
- */
-function ApproveAllButton({
-  plan,
-  needsInput,
-  titleOf,
-  onDone,
-}: {
-  plan: SweepPlan<SweepRow>;
-  /** Left out because each needs the person's input: said in the receipt. */
-  needsInput: number;
-  titleOf: (id: string) => string;
-  onDone: (failures: FailedItem[]) => void;
-}) {
-  const [confirming, setConfirming] = useState(false);
-  const batch = useBatchApproveProposals({
-    onError: (err) => {
-      if (redirectToLoginIfUnauthorized(err)) return;
-      showReceipt(batchFailureReceipt("approve", err));
-    },
-  });
-  const n = plan.sweep.length;
-
-  async function approveAll() {
-    const results = await runSweep(plan, (input) => batch.mutateAsync(input));
-    const outcome = summarizeBatch(
-      plan.sweep.map((r) => ({ title: titleOf(r.id), batchIds: [r.id] })),
-      results
-    );
-    setConfirming(false);
-    if (outcome.approved > 0 || outcome.failures.length === 0) {
-      showReceipt(
-        batchApproveReceipt({
-          approved: outcome.approved,
-          failed: outcome.failures.length,
-          needsInput,
-          unmailed: unmailedIn(results),
-        })
-      );
-    }
-    onDone(outcome.failures);
-  }
-
-  if (!confirming) {
-    return (
-      <Button
-        size="sm"
-        radius="md"
-        variant="flat"
-        startContent={<Check className="h-4 w-4" />}
-        isDisabled={batch.isPending}
-        onPress={() => setConfirming(true)}
-      >
-        Approve all {n}
-      </Button>
-    );
-  }
-  return (
-    <div className="flex items-center gap-2">
-      <Button
-        size="sm"
-        radius="md"
-        color="primary"
-        isLoading={batch.isPending}
-        onPress={() => void approveAll()}
-      >
-        Approve {n} changes
-      </Button>
-      <Button
-        size="sm"
-        radius="md"
-        variant="light"
-        isDisabled={batch.isPending}
-        onPress={() => setConfirming(false)}
-      >
-        Cancel
-      </Button>
-    </div>
   );
 }

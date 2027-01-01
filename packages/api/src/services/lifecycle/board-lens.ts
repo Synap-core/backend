@@ -113,6 +113,9 @@ export function toLifecycleWire(
       ...(o.stuckAfterDays !== undefined
         ? { stuckAfterDays: o.stuckAfterDays }
         : {}),
+      ...(o.quietAfterDays !== undefined
+        ? { quietAfterDays: o.quietAfterDays }
+        : {}),
       ...(o.dateBinding !== undefined ? { dateBinding: o.dateBinding } : {}),
       ...(o.waits !== undefined ? { waits: o.waits } : {}),
       ...(o.requires !== undefined ? { requires: o.requires } : {}),

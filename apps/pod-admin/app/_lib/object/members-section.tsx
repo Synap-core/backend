@@ -137,7 +137,11 @@ export function MembersSection({ entityId }: { entityId: string }) {
                       <span
                         key={f.key}
                         title={`${f.label}: ${f.value}`}
-                        className="min-w-0 truncate"
+                        className={
+                          f.short
+                            ? "shrink-0 whitespace-nowrap"
+                            : "min-w-0 truncate"
+                        }
                       >
                         {f.value}
                       </span>

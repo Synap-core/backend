@@ -606,6 +606,7 @@ describe("the session change feed", () => {
       route: "/display/board?pack=local",
       build: { source: "preview", tag: "slot-3", sha: "abc1234" },
       viewport: { w: 390, h: 844 },
+      screenshot: randomUUID(),
     };
     const owner = {
       channelId,
@@ -793,6 +794,97 @@ describe("the session change feed", () => {
     const res = await pending;
     expect(res.body.status).toBe("changed");
     expect(Date.now() - t0).toBeLessThan(3_000);
+  });
+});
+
+/**
+ * The two `events` reads of the feed first ask, with no reader check, whether
+ * anything matches. Rows still come only from the checked read: each case
+ * reads what the caller got AND which statements were sent.
+ */
+describe.each([
+  {
+    kind: "signal_raised" as const,
+    type: "focus_session.signal.completed",
+    row: (sessionId: string) => ({
+      subjectType: "focus_session",
+      subjectId: sessionId,
+      data: { signal: "stuck", headline: "Stuck" },
+    }),
+  },
+  {
+    kind: "pr_merged" as const,
+    type: "dev.pr_merged",
+    row: (sessionId: string) => ({
+      subjectType: "pull_request",
+      subjectId: randomUUID(),
+      data: {
+        sessionId,
+        repo: "Synap-core/backend",
+        number: 1,
+        url: "https://github.com/Synap-core/backend/pull/1",
+      },
+    }),
+  },
+])("the $kind read asks before it checks", ({ kind, type, row }) => {
+  async function record(sessionId: string, userId: string, space?: string) {
+    const r = row(sessionId);
+    await q(
+      `insert into events (id, timestamp, type, subject_id, subject_type, data, user_id, workspace_id)
+       values (gen_random_uuid(), now(), $1, $2, $3, $4::jsonb, $5, $6)`,
+      [
+        type,
+        r.subjectId,
+        r.subjectType,
+        JSON.stringify(r.data),
+        userId,
+        space ?? null,
+      ]
+    );
+  }
+
+  /** The feed, and whether each `events` statement carried the reader check. */
+  async function read(sessionId: string) {
+    const sent = vi.spyOn(h.client!, "query");
+    try {
+      const res = await hubWait(
+        sessionId,
+        `events=${kind}&since=${encodeURIComponent(BEFORE)}&timeoutSeconds=1`
+      );
+      // A wait with nothing to hand out polls again: the first pass is enough.
+      const checked = sent.mock.calls
+        .map((c) => c[0])
+        .filter((s) => /from "events"/.test(s))
+        .map((s) => /"workspaces"/.test(s));
+      return { events: res.body.events ?? [], checked };
+    } finally {
+      sent.mockRestore();
+    }
+  }
+
+  it("a reader gets the event: the pre-check, then the checked read", async () => {
+    const { sessionId } = await seed();
+    await record(sessionId, OWNER);
+    const got = await read(sessionId);
+    expect(got.events.map((e) => e.kind)).toEqual([kind]);
+    expect(got.checked.slice(0, 2)).toEqual([false, true]);
+  });
+
+  it("an event the caller may not see passes the pre-check and is still withheld", async () => {
+    const { sessionId } = await seed();
+    // Another person's row, in a space the caller is no member of.
+    await record(sessionId, TEAMMATE, randomUUID());
+    const got = await read(sessionId);
+    expect(got.events).toEqual([]);
+    expect(got.checked.slice(0, 2)).toEqual([false, true]);
+  });
+
+  it("with no event, the checked read is never sent", async () => {
+    const { sessionId } = await seed();
+    const got = await read(sessionId);
+    expect(got.events).toEqual([]);
+    expect(got.checked.length).toBeGreaterThan(0);
+    expect(got.checked).not.toContain(true);
   });
 });
 

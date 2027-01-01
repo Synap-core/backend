@@ -47,6 +47,7 @@ import { is } from "drizzle-orm";
 import { PgTable, getTableConfig } from "drizzle-orm/pg-core";
 import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import superjson, { type SuperJSONResult } from "superjson";
+import { runWithActingAgent } from "@synap/database";
 import * as schema from "@synap/database/schema";
 import { pgliteTableDdl } from "../__tests__/pglite-ddl.js";
 import { buildProposalChanges } from "./proposals/changes.js";
@@ -260,11 +261,15 @@ describe("a person saves a cell that reads a website", () => {
 });
 
 describe("a later save", () => {
-  it("that says nothing keeps the list, and says so", async () => {
+  it("that says nothing about the list: the same code keeps it, new code loses it, and the answer says so", async () => {
     await saveWithYes(reads(API));
-    const r = await save({ rendererSource: PLAIN });
-    expect(r.data).toMatchObject({ externalHosts: [API] });
+    const same = await save({ rendererSource: reads(API), name: "Renamed" });
+    expect(same.data).toMatchObject({ externalHosts: [API] });
     expect((await stored()).external_hosts).toEqual([API]);
+
+    const changed = await save({ rendererSource: PLAIN });
+    expect(changed.data).toMatchObject({ externalHosts: null });
+    expect((await stored()).external_hosts).toBeNull();
   });
 
   it("whose source reads one more site asks again, naming the new one; the live cell stays", async () => {
@@ -325,6 +330,15 @@ describe("nobody but a person in their own browser session", () => {
       expect(await stored()).toBeUndefined();
     }
   );
+
+  it("an agent acting for an owner saves no cell here: this door never asks the check", async () => {
+    const r = await runWithActingAgent("agent-1", () =>
+      save({ rendererSource: PLAIN })
+    );
+    expect(r.error).toMatchObject({ code: "FORBIDDEN" });
+    expect(r.error!.message).toContain("synap_create_cell");
+    expect(await stored()).toBeUndefined();
+  });
 
   it("a key's cell that reads a site is refused with the list, and no fingerprint to say yes with", async () => {
     const r = await save(
@@ -408,18 +422,67 @@ describe("new code written outside a person's browser session", () => {
     expect((await stored()).external_hosts).toBeNull();
   });
 
-  it("keeps the sites when the code is the same, or the change was reviewed or installed", async () => {
+  it("the same code that now reads more starts with no site; one that reads less keeps them", async () => {
+    const deals = { op: "entities.list", params: { profileSlug: "deal" } };
+    const write = (list: unknown[]) =>
+      defineCell({
+        name: "Random episode",
+        typeKey: KEY,
+        workspaceId: WS,
+        rendererSource: reads(API),
+        reads: list as never,
+        userId: OWNER,
+      });
+    const allowed = async (list: unknown[]) => {
+      await h.client!.query(
+        `update widget_definitions set external_hosts = $1, reads = $2 where type_key = $3`,
+        [JSON.stringify([API]), JSON.stringify(list), KEY]
+      );
+    };
+    await saveWithYes(reads(API));
+
+    await allowed([deals, { op: "documents.get" }]);
+    await write([deals]);
+    expect((await stored())!.external_hosts).toEqual([API]);
+
+    for (const wider of [
+      [{ op: "entities.list" }],
+      [{ op: "entities.list", params: { profileSlug: "*" } }],
+      [{ op: "entities.list", params: { profileSlug: "person" } }],
+      [deals, { op: "documents.get" }],
+    ]) {
+      await allowed([deals]);
+      expect((await write(wider)).lostSites).toEqual([API]);
+      expect(
+        (await stored())!.external_hosts,
+        JSON.stringify(wider)
+      ).toBeNull();
+    }
+  });
+
+  it("keeps the sites for the same code; other code keeps only a list somebody allowed, reviewed or installed alike", async () => {
+    const reviewed = { proposalId: "33333333-3333-4333-8333-333333333333" };
+    const installed = { trustLevel: "installed" as const };
     await saveWithYes(reads(API));
     await write({ rendererSource: reads(API) });
+    await write({ rendererSource: reads(API), ...installed });
     expect((await stored()).external_hosts).toEqual([API]);
-    await write({ proposalId: "33333333-3333-4333-8333-333333333333" });
-    expect((await stored()).external_hosts).toEqual([API]);
-    await write({
-      rendererSource: reads(API),
-      externalHosts: [API],
-      trustLevel: "installed",
-    });
-    expect((await stored()).external_hosts).toEqual([API]);
+
+    for (const silent of [reviewed, installed]) {
+      await h.client!.exec("delete from widget_definitions");
+      await saveWithYes(reads(API));
+      await write(silent);
+      expect((await stored()).external_hosts).toBeNull();
+    }
+    for (const said of [
+      { ...reviewed, sitesAllowedBy: "person" as const },
+      { ...installed, sitesAllowedBy: "package" as const },
+    ]) {
+      await h.client!.exec("delete from widget_definitions");
+      await saveWithYes(reads(API));
+      await write({ ...said, externalHosts: [OTHER] });
+      expect((await stored()).external_hosts).toEqual([OTHER]);
+    }
   });
 });
 

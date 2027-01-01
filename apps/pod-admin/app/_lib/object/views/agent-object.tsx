@@ -89,7 +89,6 @@ import { SynapAiAccess } from "../../access/synap-ai-access";
 import { AgentAccess } from "../../access/agent-access";
 import { objectViewsT } from "./copy";
 import {
-  AGENT_PAUSE_NOTE,
   agentListMark,
   agentOwnerOf,
   agentReviewHref,
@@ -140,6 +139,8 @@ import { useReauthOnUnauthorized } from "../use-reauth";
 import type { ObjectFrame } from "./object-frame";
 import { personError } from "../../person-error";
 import { SectionTitle } from "../../../(admin)/components/section-title";
+import { OpensMarketplace } from "../../../(admin)/marketplace/_lib/marketplace-link";
+import { getQueryKey } from "@trpc/react-query";
 
 const AGENTS_CATALOGS = { en: agentsEn, fr: agentsFr };
 
@@ -418,13 +419,27 @@ function AgentStartFix({
       </Button>
     ) : null;
   } else if (wake.fixHref) {
-    act = (
+    const door = (
       <Button as={Link} href={wake.fixHref} {...style}>
         {wake.fixKind === "marketplace"
           ? t("run.door.marketplace")
           : t("run.door.computer")}
       </Button>
     );
+    // The catalog opens over the page, never a trip to the Marketplace.
+    act =
+      wake.fixKind === "marketplace" ? (
+        <OpensMarketplace
+          request={() => ({
+            filter: { kind: "agent" },
+            invalidate: [getQueryKey(trpc.agentUsers.roster)],
+          })}
+        >
+          {door}
+        </OpensMarketplace>
+      ) : (
+        door
+      );
   }
   return (
     <Section title={t("agent.start.title")}>
@@ -805,8 +820,8 @@ export function AgentMoreMenu({
       void utils.agentUsers.list.invalidate();
       void utils.apiKeys.adminListAll.invalidate();
       addToast({
-        title: "Agent disconnected",
-        description: `${res.revokedCount} key${res.revokedCount === 1 ? "" : "s"} revoked.`,
+        title: t("agent.disconnect.done"),
+        description: t("agent.disconnect.revoked", { n: res.revokedCount }),
         color: "default",
       });
       setConfirm(null);
@@ -814,7 +829,7 @@ export function AgentMoreMenu({
     onError: (err) => {
       if (redirectToLoginIfUnauthorized(err)) return;
       addToast({
-        title: "Disconnect failed",
+        title: t("agent.disconnect.failed"),
         description: personError(err),
         color: "danger",
       });
@@ -827,8 +842,11 @@ export function AgentMoreMenu({
       void utils.diagnose.agents.invalidate();
       void utils.apiKeys.adminListAll.invalidate();
       addToast({
-        title: res.removedCount === 1 ? "Agent removed" : "Agents removed",
-        description: `Removed ${res.removedCount} agent${res.removedCount === 1 ? "" : "s"} and revoked ${res.revokedKeyCount} key${res.revokedKeyCount === 1 ? "" : "s"}.`,
+        title: t("agent.remove.done", { n: res.removedCount }),
+        description: t("agent.remove.doneDetail", {
+          agents: res.removedCount,
+          keys: res.revokedKeyCount,
+        }),
         color: "default",
       });
       setConfirm(null);
@@ -837,7 +855,7 @@ export function AgentMoreMenu({
     onError: (err) => {
       if (redirectToLoginIfUnauthorized(err)) return;
       addToast({
-        title: "Remove failed",
+        title: t("agent.remove.failed"),
         description: personError(err),
         color: "danger",
       });
@@ -853,11 +871,18 @@ export function AgentMoreMenu({
         creatorId
       )
     : [];
-  const creator = ownerName(creatorId) ?? "this person";
+  const creator = ownerName(creatorId) ?? t("agent.thisPerson");
   const live = row.activeKeys ?? 0;
   const pending = row.pendingKeys ?? 0;
 
   if (!view.mark.canDisconnect && !canRemove) return null;
+
+  const agentWord = row.name ?? t("agent.this");
+  // The command keeps its `code` face inside the translated sentence.
+  const [beforeCommand, afterCommand] = t("agent.disconnect.reconnect", {
+    command: "\u0000",
+  }).split("\u0000");
+  const names = siblings.map((s) => s.name ?? s.id).join(", ");
 
   const items = [
     ...(view.mark.canDisconnect
@@ -907,31 +932,26 @@ export function AgentMoreMenu({
         isOpen={confirm === "disconnect"}
         onClose={() => setConfirm(null)}
         onConfirm={() => disconnect.mutate({ agentUserId: row.id })}
-        title={`Disconnect ${row.name ?? "this agent"}?`}
+        title={t("agent.disconnect.title", { agent: agentWord })}
         consequence={
           <>
             <p>
-              Revokes every key it holds ({live} live
-              {pending > 0 ? `, ${pending} waiting` : ""}). It stops reaching
-              the pod immediately.
+              {pending > 0
+                ? t("agent.disconnect.bodyWaiting", { live, waiting: pending })
+                : t("agent.disconnect.body", { live })}
             </p>
             {viaSynapAccount(row) ? (
-              <p className="mt-2">
-                It reaches the pod through your Synap account: its key is cut
-                here, and the AI client stops reaching this pod. The agent stays
-                listed with its history and governance. Connecting the client to
-                your Synap account again gives it a fresh key.
-              </p>
+              <p className="mt-2">{t("agent.disconnect.viaAccount")}</p>
             ) : (
               <p className="mt-2">
-                The agent stays listed with its history and governance. Running{" "}
-                <code>synap init</code> on its computer again connects it with a
-                fresh key.
+                {beforeCommand}
+                <code>synap init</code>
+                {afterCommand}
               </p>
             )}
           </>
         }
-        confirmLabel="Disconnect"
+        confirmLabel={t("agent.more.disconnect")}
         isPending={disconnect.isPending}
       />
 
@@ -943,30 +963,25 @@ export function AgentMoreMenu({
         }}
         title={
           siblings.length > 1
-            ? `Remove every agent ${creator} created?`
-            : `Remove ${row.name ?? "this agent"}?`
+            ? t("agent.remove.titleAll", { creator })
+            : t("agent.remove.title", { agent: agentWord })
         }
         consequence={
           <>
-            <p>
-              This removes agents by who created them, not one at a time: every
-              agent {creator} created goes, its keys are revoked and its space
-              memberships dropped. It cannot be undone.
-            </p>
+            <p>{t("agent.remove.body", { creator })}</p>
             <p className="mt-2">
-              {siblings.length > 1 ? "Including: " : "That is: "}
-              {siblings.map((s) => s.name ?? s.id).join(", ")}
-              {". "}
-              Agents in spaces you cannot see are removed too, and so are the
-              computers {creator} connected (listed under Computers).
+              {siblings.length > 1
+                ? t("agent.remove.including", { names, creator })
+                : t("agent.remove.one", { names, creator })}
             </p>
-            <p className="mt-2">
-              Data these agents already wrote stays on the pod — this removes
-              the identities, not their work.
-            </p>
+            <p className="mt-2">{t("agent.remove.keeps")}</p>
           </>
         }
-        confirmLabel={siblings.length > 1 ? "Remove all" : "Remove agent"}
+        confirmLabel={
+          siblings.length > 1
+            ? t("agent.remove.confirmAll")
+            : t("agent.more.remove")
+        }
         isPending={remove.isPending}
       />
     </>
@@ -1012,7 +1027,9 @@ export function AgentObject({
         title: res.pausedAt
           ? resolveStatusLabel("paused")
           : resolveActionLabel("resume", "past"),
-        description: res.pausedAt ? AGENT_PAUSE_NOTE : undefined,
+        description: res.pausedAt
+          ? objectViewsT()("agent.paused.note")
+          : undefined,
         color: "default",
       });
       await Promise.all([
@@ -1082,7 +1099,7 @@ export function AgentObject({
   useReauthOnUnauthorized(list.error, card.error);
 
   if (list.isLoading || (!view && card.isLoading)) {
-    return frame.loading("Loading agent…");
+    return frame.loading(objectViewsT()("agent.loading"));
   }
   const listFail = loadFailure(list.error, "Agent");
   if (listFail) return frame.failure({ kind: "agent", id, failure: listFail });
@@ -1103,8 +1120,7 @@ export function AgentObject({
       header: {
         kind: "agent",
         title,
-        summary:
-          "It works in spaces you are not in, so only its scorecard and governance show here.",
+        summary: objectViewsT()("agent.notVisible"),
         breadcrumb: frame.breadcrumb?.(title),
       },
       children: (
@@ -1127,7 +1143,9 @@ export function AgentObject({
           />
         </div>
       ),
-      advanced: { ids: [{ label: "Agent id", value: id }] },
+      advanced: {
+        ids: [{ label: objectViewsT()("agent.ids.agent"), value: id }],
+      },
     });
   }
 
@@ -1453,9 +1471,9 @@ export function AgentObject({
     defaultTab: unset ? "may" : undefined,
     advanced: {
       ids: [
-        { label: "Agent id", value: row.id },
+        { label: tv("agent.ids.agent"), value: row.id },
         ...(row.createdByUserId
-          ? [{ label: "Owner id", value: row.createdByUserId }]
+          ? [{ label: tv("agent.ids.owner"), value: row.createdByUserId }]
           : []),
       ],
     },

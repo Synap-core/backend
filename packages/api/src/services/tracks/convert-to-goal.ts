@@ -33,7 +33,15 @@
 
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
-import { and, eq, inArray, getDb, projects, relations } from "@synap/database";
+import {
+  and,
+  eq,
+  inArray,
+  getDb,
+  projects,
+  relations,
+  liveRelationWhere,
+} from "@synap/database";
 import type { GoalConvertibleKind } from "@synap-core/types/units";
 import { AccessContext, scopedDb } from "../../access/index.js";
 import { BELONGS_TO_PROJECT } from "../../utils/project-scope.js";
@@ -230,7 +238,8 @@ async function projectFor(
     .where(
       and(
         eq(relations.type, BELONGS_TO_PROJECT),
-        eq(relations.sourceEntityId, entity.id)
+        eq(relations.sourceEntityId, entity.id),
+        liveRelationWhere()
       )
     );
   const ids = [...new Set(filed.flatMap((r) => (r.id ? [r.id] : [])))];

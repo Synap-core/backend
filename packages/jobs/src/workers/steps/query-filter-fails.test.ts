@@ -11,7 +11,7 @@
  *
  * The db is mocked, so this locks control flow: a bad filter rejects BEFORE any
  * SELECT is issued; an absent or empty filter still runs (no filter is a real
- * answer, not a failure).
+ * answer, not a failure). The reader: `utils/stored-filter-words.test.ts`.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { StepContext } from "../automation-executor-types.js";
@@ -47,11 +47,16 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 
+// What the run reads (`runReadWhere`) asks the database who is in the space;
+// this suite's database answers only the step's own reads. Only that rule is
+// faked; the rest of the scope module is real.
+vi.mock("../entity-query-scope.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../entity-query-scope.js")>()),
+  runReadWhere: async () => undefined,
+}));
+
 import { executeQueryStep } from "./query.js";
-import {
-  parseQueryFilterConditions,
-  QueryFilterParseError,
-} from "../query-dsl.js";
+import { QueryFilterParseError } from "../../utils/stored-filter-words.js";
 
 const ctx = (payload: Record<string, unknown> = {}): StepContext =>
   ({
@@ -91,53 +96,39 @@ describe("query step: a filter that cannot be read fails the step", () => {
     expect(mocks.lookups).toBe(0);
   });
 
-  it("a filter that parses to something other than an object rejects", () => {
-    for (const filter of ["null", "[1]", "42", '"open"']) {
-      expect(() => parseQueryFilterConditions(filter, ctx())).toThrow(
-        QueryFilterParseError
-      );
-    }
-  });
-
   it('a template that renders to nothing rejects: a missing key is not "no filter"', async () => {
     // `resolveTemplate` renders a missing `{{trigger.payload.filter}}` as "".
     await expect(run("{{trigger.payload.filter}}")).rejects.toThrow(
       /is empty after templating.*unfiltered/
     );
-    expect(() =>
-      parseQueryFilterConditions(
-        "{{trigger.payload.a}}{{trigger.payload.b}}",
-        ctx()
-      )
-    ).toThrow(QueryFilterParseError);
     expect(mocks.selects).toBe(0);
-  });
-
-  it("a filter that is neither an object nor a string rejects", () => {
-    for (const filter of [[], [{ stage: "won" }], 42, 0, true, false]) {
-      expect(() => parseQueryFilterConditions(filter, ctx())).toThrow(
-        /must be an object or a JSON string/
-      );
-    }
   });
 
   it("no filter is still no filter: absent and empty run unfiltered", async () => {
     await expect(run(undefined)).resolves.toEqual({ entities: [], count: 0 });
     await expect(run("")).resolves.toEqual({ entities: [], count: 0 });
-    expect(parseQueryFilterConditions(null, ctx())).toEqual([]);
-    expect(parseQueryFilterConditions("   ", ctx())).toEqual([]);
     expect(mocks.selects).toBe(2);
   });
 
-  it("a filter that parses runs the query with its conditions", async () => {
-    expect(
-      parseQueryFilterConditions('{"stage": "{{trigger.payload.stage}}"}', {
-        ...ctx({ stage: "won" }),
-      })
-    ).toEqual([{ propKey: "stage", op: "eq", value: "won" }]);
+  it("shared filters: an empty reference fails the step before any read", async () => {
     await expect(
-      run('{"stage": "{{trigger.payload.stage}}"}', { stage: "won" })
-    ).resolves.toEqual({ entities: [], count: 0 });
-    expect(mocks.selects).toBe(1);
+      executeQueryStep(
+        {
+          profileSlug: "deal",
+          filters: [
+            {
+              field: "properties.stage",
+              operator: "equals",
+              value: "{{trigger.payload.stage}}",
+            },
+          ],
+          limit: 10,
+        },
+        ctx(),
+        "11111111-1111-4111-8111-111111111111",
+        "22222222-2222-4222-8222-222222222222"
+      )
+    ).rejects.toThrow(/is empty in this run/);
+    expect(mocks.selects).toBe(0);
   });
 });

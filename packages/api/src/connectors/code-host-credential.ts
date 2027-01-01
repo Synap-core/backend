@@ -29,7 +29,12 @@
  *            GITHUB_MINT_RATE_LIMITED...), never an empty result.
  */
 
-import { db, eq } from "@synap/database";
+import {
+  accountRefusalMessage,
+  db,
+  eq,
+  refusesAccountOf,
+} from "@synap/database";
 import { skills } from "@synap/database/schema";
 import type { FailureErrorClass } from "@synap-core/types/failures";
 import { isUuid } from "@synap-core/types/property-render";
@@ -37,6 +42,7 @@ import { isUuid } from "@synap-core/types/property-render";
 import { declaredReadOnly } from "../services/capabilities/capability-drift.js";
 import {
   CodeHostError,
+  isCodeHostNotConfigured,
   readCodeHostConnections,
 } from "../services/github/code-host.js";
 import {
@@ -165,6 +171,19 @@ export function repositoryOfPath(path: string): string | null | "invalid" {
  * live, else minted. Never logged; the caller puts it in one header only.
  */
 export async function codeHostToken(call: CodeHostCall): Promise<TokenAnswer> {
+  // Before the cache: a token in memory is the person's too.
+  if (refusesAccountOf(call.userId)) {
+    return {
+      ok: false,
+      result: {
+        success: false,
+        status: 403,
+        errorCode: "bad_request",
+        errorClass: "permission",
+        error: accountRefusalMessage(),
+      },
+    };
+  }
   const pass = await codeHostPassFor(call);
   if (!pass.ok) return pass;
 
@@ -307,6 +326,35 @@ async function installationRepositories(
     };
   }
   return { ok: true, repositories: names };
+}
+
+/**
+ * Has the person a verified code-host connection? For the pick between several
+ * ways to connect one tool. No code host on this pod is "no"; a read that
+ * failed is a typed failure, never "no".
+ */
+export async function codeHostConnected(
+  userId: string
+): Promise<
+  | { ok: true; connected: boolean }
+  | { ok: false; result: TriggerProviderActionResult }
+> {
+  try {
+    const read = await readCodeHostConnections({
+      podUserId: userId,
+      repositories: false,
+      timeoutMs: 5_000,
+    });
+    return {
+      ok: true,
+      connected: read.connected && read.connections.length > 0,
+    };
+  } catch (err) {
+    if (isCodeHostNotConfigured(err)) return { ok: true, connected: false };
+    const typed = typedRefusal(err);
+    if (typed) return { ok: false, result: typed };
+    throw err;
+  }
 }
 
 /** A refusal from the CP client or the code-host read, as a typed failure. */

@@ -257,10 +257,42 @@ export async function readCloudAnswers(
 
 // ── Facts for the pure model (§2.2) ────────────────────────────────────────
 
+/** When a question nobody could be asked reads as passed. */
+const NEVER_ASKED = new Date(0).toISOString();
+
+/**
+ * The values as the steps read them. A pod whose templates declare no start
+ * cannot ask the first question, so it counts as passed there: setup goes on
+ * to the next step instead of stopping on an empty page. "The apps you trust" is no longer asked
+ * during setup (founder, 29 Dec 2026): approving an app lives in Settings.
+ * Nothing on the pod ever marks that step, so it counts as passed once the
+ * first question is answered; otherwise a journey could never complete. What
+ * is stored is not changed.
+ */
+export function startValuesForSteps(
+  values: StartValues | null,
+  startsOffered: number
+): StartValues | null {
+  const intent =
+    values?.intent ??
+    (startsOffered === 0
+      ? { slug: "", source: "here" as const, at: NEVER_ASKED }
+      : null);
+  if (!intent) return values;
+  return {
+    v: 1,
+    ...values,
+    intent,
+    apps: values?.apps ?? { at: intent.at },
+  };
+}
+
 export async function gatherStartFacts(input: {
   userId: string;
   values: StartValues | null;
   journeyStatus: string | null;
+  /** `countNonSystemSpaces()`: the caller counts, the gate reads it too. */
+  spacesCount: number;
 }): Promise<StartFacts> {
   // The secure-access step is done once the owner holds two ways in. A
   // failed count is null, never 0 and never "two": the step stays open and
@@ -317,10 +349,11 @@ export async function gatherStartFacts(input: {
     logger.warn({ err }, "could not count the AIs connected for the person");
   }
   return {
-    values: input.values,
+    values: startValuesForSteps(input.values, listBundledStarts().length),
     waysIn,
     toolsInstalled,
     projectsCount,
+    spacesCount: input.spacesCount,
     agentsConnected,
     journeyStatus: input.journeyStatus,
   };

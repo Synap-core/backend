@@ -52,7 +52,10 @@ import {
   isLiveRunStatus,
   automationOwnerHasSpaceAccess,
   AUTOMATION_OWNER_LEFT_SPACE,
-  setAutomationStatus,
+  pauseAutomationOwnerLeftSpace,
+  samePersonOwns,
+  SUB_AUTOMATION_OTHER_OWNER,
+  SUB_AUTOMATION_SPACE_LEFT,
   resolveAutomationPrincipal,
   automationAsksFirst,
   runInsideAutomationRun,
@@ -118,12 +121,17 @@ import { executeTransformStep } from "./steps/transform.js";
 import { executeFetchStep } from "./steps/fetch.js";
 import {
   countNotListed,
+  countNotShared,
   executeQueryStep,
   LIST_TOOL,
   type QueryStepData,
 } from "./steps/query.js";
 import { READ_ONLY_NODE_TYPES, unverifiedHoldOutput } from "./node-effects.js";
-import { NOT_LISTED_KEY } from "../utils/not-listed.js";
+import {
+  NOT_LISTED_KEY,
+  NOT_SHARED_KEY,
+  notSharedOf,
+} from "../utils/not-listed.js";
 import {
   executeEntityReadStep,
   executeRelatedEntitiesStep,
@@ -156,6 +164,8 @@ import {
   type AutomationSkipReason,
   type PlaybookRunMode,
   readAutomationSaveSpace,
+  readAutomationReadScope,
+  DEFAULT_AUTOMATION_READ_SCOPE,
 } from "@synap-core/types/automations";
 import {
   AiDispatchCapError,
@@ -246,12 +256,7 @@ export { executeTransformStep } from "./steps/transform.js";
 export { executeMessagesQueryStep } from "./steps/messages-query.js";
 export {
   resolveQueryProfileSlug,
-  parseQueryFilterConditions,
   parseQueryOrderBy,
-  QueryFilterParseError,
-  type QueryPropertyCondition,
-  type QueryColumnCondition,
-  type QueryCondition,
   type QueryOrderBy,
 } from "./query-dsl.js";
 export { executeGuardStep, executeSelectStep } from "./steps/control-flow.js";
@@ -426,6 +431,12 @@ async function executeAutomationFlow(params: {
     requestedByAgentUserId: payloadAutomationContext.requestedByAgentUserId,
   });
   const saveSpace = readAutomationSaveSpace(automation.triggerConfig);
+  // What its record reads return (`runReadWhere`). A stored value the doors
+  // would refuse reads as the narrower default, never as the wider one.
+  const readScopeRead = readAutomationReadScope(automation.triggerConfig);
+  const readScope = readScopeRead.ok
+    ? readScopeRead.value
+    : DEFAULT_AUTOMATION_READ_SCOPE;
   const automationContext: RunChainContext = {
     ...payloadAutomationContext,
     // Always set, so a child never inherits its parent's choice.
@@ -485,6 +496,7 @@ async function executeAutomationFlow(params: {
       automation: {
         id: automation.id,
         state: (automation.state as Record<string, unknown> | null) ?? {},
+        readScope,
       },
     };
     // shouldRunFlow throws on an unparseable precondition (fail-closed) — that
@@ -776,6 +788,7 @@ async function executeAutomationFlow(params: {
       automation: {
         id: loadedAutomation.id,
         state: (loadedAutomation.state as Record<string, unknown> | null) ?? {},
+        readScope,
       },
     };
 
@@ -946,24 +959,53 @@ async function executeAutomationFlow(params: {
      */
     const persistNotListed = async (
       stepRunId: string,
-      count: () => Promise<number>
-    ): Promise<void> => {
+      count: () => Promise<number>,
+      key: typeof NOT_LISTED_KEY | typeof NOT_SHARED_KEY = NOT_LISTED_KEY
+    ): Promise<number | null> => {
       try {
         const n = await count().catch((err: unknown) => {
           logger.warn({ err, runId }, "Counting what a list left out failed");
           return null;
         });
-        if (n === 0) return;
+        if (n === 0) return 0;
         await db
           .update(automationStepRuns)
           .set({
             resolvedInputs: drizzleSql`coalesce(${automationStepRuns.resolvedInputs}, '{}'::jsonb) || ${JSON.stringify(
-              { [NOT_LISTED_KEY]: n }
+              { [key]: n }
             )}::jsonb`,
           })
           .where(eq(automationStepRuns.id, stepRunId));
+        return n;
       } catch (err) {
         logger.warn({ err, runId }, "Storing what a list left out failed");
+        return null;
+      }
+    };
+
+    /**
+     * Adds to what a step left out because not everybody who reads the run
+     * may read it (`NOT_SHARED_KEY`), for steps that count more than once (a
+     * loop's), and tells its person once. For the owner alone, never a reason
+     * to fail the step.
+     */
+    const addNotShared = async (stepRunId: string, n: number) => {
+      if (dry || !ownerId || n <= 0) return;
+      try {
+        await db
+          .update(automationStepRuns)
+          .set({
+            resolvedInputs: drizzleSql`coalesce(${automationStepRuns.resolvedInputs}, '{}'::jsonb) || jsonb_build_object(${NOT_SHARED_KEY}::text, coalesce((${automationStepRuns.resolvedInputs} ->> ${NOT_SHARED_KEY})::int, 0) + ${n})`,
+          })
+          .where(eq(automationStepRuns.id, stepRunId));
+        await tellLeftOut({
+          automationId,
+          ownerId,
+          workspaceId: workspaceId ?? null,
+          what: "records",
+        });
+      } catch (err) {
+        logger.warn({ err, runId }, "Storing what a step left out failed");
       }
     };
 
@@ -1015,6 +1057,7 @@ async function executeAutomationFlow(params: {
           runContext,
           producerAgentUserId,
           report: dry.report,
+          readScope,
         }
       : null;
     /** Record one step of a dry run, at `at` (its place in the walk). */
@@ -1702,7 +1745,8 @@ async function executeAutomationFlow(params: {
                           },
                           context,
                           workspaceId,
-                          ownerId
+                          ownerId,
+                          readScope
                         );
                         await sayLeftOut(childOutput);
                         break;
@@ -1742,6 +1786,7 @@ async function executeAutomationFlow(params: {
                         childOutput = await executeQueryStep(
                           childNode.data as {
                             profileSlug?: string;
+                            filters?: unknown;
                             filter?: string | Record<string, unknown>;
                             limit: number;
                             scope?: string;
@@ -1751,8 +1796,28 @@ async function executeAutomationFlow(params: {
                           context,
                           workspaceId,
                           ownerId,
-                          ruleProjectId
+                          ruleProjectId,
+                          readScope
                         );
+                        // What this pass left out, added up on the loop's row.
+                        if (!dry && ownerId)
+                          await addNotShared(
+                            stepRun.id,
+                            (await countNotShared(
+                              childNode.data as QueryStepData,
+                              context,
+                              workspaceId,
+                              ownerId,
+                              ruleProjectId,
+                              readScope
+                            ).catch((err: unknown) => {
+                              logger.warn(
+                                { err, runId },
+                                "Counting what a list left out failed"
+                              );
+                              return 0;
+                            })) ?? 0
+                          );
                         break;
                       case "fetch":
                         childOutput = await executeFetchStep(
@@ -1769,6 +1834,16 @@ async function executeAutomationFlow(params: {
                             producerAgentUserId,
                             governedAgentUserId: runContext.actorAgentUserId,
                             asksFirstWrites,
+                            asksFirstFiling: {
+                              automationId,
+                              automationRunId: runId,
+                              correlationId: runContext.rootRunId,
+                              sessionId: runContext.focusSessionId,
+                              openSession: ensureRunSession,
+                              stepRunId: stepRun.id,
+                              nodeId: childNode.id,
+                              loopIndex: context.loop?.index,
+                            },
                           }
                         );
                         break;
@@ -1922,6 +1997,16 @@ async function executeAutomationFlow(params: {
                 producerAgentUserId,
                 governedAgentUserId: runContext.actorAgentUserId,
                 asksFirstWrites,
+                asksFirstFiling: {
+                  automationId,
+                  automationRunId: runId,
+                  correlationId: runContext.rootRunId,
+                  sessionId: runContext.focusSessionId,
+                  openSession: ensureRunSession,
+                  stepRunId: stepRun.id,
+                  nodeId: node.id,
+                  loopIndex: context.loop?.index,
+                },
               });
               break;
             }
@@ -1933,7 +2018,8 @@ async function executeAutomationFlow(params: {
                 context,
                 workspaceId,
                 ownerId,
-                ruleProjectId
+                ruleProjectId,
+                readScope
               );
               if (!dry && ownerId)
                 await persistNotListed(stepRun.id, () =>
@@ -1942,9 +2028,35 @@ async function executeAutomationFlow(params: {
                     context,
                     workspaceId,
                     ownerId,
-                    ruleProjectId
+                    ruleProjectId,
+                    workspaceId,
+                    readScope
                   )
                 );
+              if (!dry && ownerId) {
+                const notShared = await persistNotListed(
+                  stepRun.id,
+                  () =>
+                    countNotShared(
+                      data,
+                      context,
+                      workspaceId,
+                      ownerId,
+                      ruleProjectId,
+                      readScope
+                    ),
+                  NOT_SHARED_KEY
+                );
+                // Told to its person once, as a conversation left out is. A
+                // count that failed is said on the run, as unknown.
+                if (notShared)
+                  await tellLeftOut({
+                    automationId,
+                    ownerId,
+                    workspaceId: workspaceId ?? null,
+                    what: "records",
+                  });
+              }
               break;
             }
 
@@ -1953,7 +2065,8 @@ async function executeAutomationFlow(params: {
                 node.data as { entityId: string },
                 context,
                 workspaceId,
-                ownerId
+                ownerId,
+                readScope
               );
               break;
             }
@@ -1971,8 +2084,10 @@ async function executeAutomationFlow(params: {
                 },
                 context,
                 workspaceId,
-                ownerId
+                ownerId,
+                readScope
               );
+              await addNotShared(stepRun.id, notSharedOf(output));
               break;
             }
 
@@ -2039,7 +2154,8 @@ async function executeAutomationFlow(params: {
                 data,
                 context,
                 workspaceId,
-                ownerId
+                ownerId,
+                readScope
               );
               await sayLeftOut(output);
               break;
@@ -2184,8 +2300,10 @@ async function executeAutomationFlow(params: {
                   asksFirstWrites,
                 }
               );
-              // The tool that lists records leaves out what the `query` step
-              // does. A space named in its inputs was chosen: nothing to say.
+              // The tool that lists records leaves out what the `query` step of
+              // a run of the space does: it takes no `readScope`, so none is
+              // counted with. A space named in its inputs was chosen: nothing
+              // to say.
               const tool = node.data as {
                 verbId?: string;
                 inputMapping?: Record<string, string>;
@@ -2251,6 +2369,33 @@ async function executeAutomationFlow(params: {
                 subjectEntityIdFromPayload(resolvedPayload) ??
                 run?.subjectEntityId;
 
+              // The child runs as ITS owner, on the input this flow maps, so
+              // only the same person's automation may be started from here,
+              // and only while that person still holds the child's space
+              // (`samePersonOwns`, `automationOwnerHasSpaceAccess`). Checked
+              // before the child run is written; the save doors refuse it too.
+              const childAutomation = await db.query.automations.findFirst({
+                where: eq(automations.id, targetId),
+              });
+              if (!childAutomation) {
+                throw new Error(
+                  `sub_automation: target automation ${targetId} not found`
+                );
+              }
+              if (
+                !(await samePersonOwns(db, ownerId, childAutomation.createdBy))
+              ) {
+                throw new Error(SUB_AUTOMATION_OTHER_OWNER);
+              }
+              if (
+                !(await automationOwnerHasSpaceAccess(db, {
+                  ownerId,
+                  workspaceId: childAutomation.workspaceId,
+                }))
+              ) {
+                throw new Error(SUB_AUTOMATION_SPACE_LEFT);
+              }
+
               await db.insert(automationRuns).values({
                 id: childRunId,
                 automationId: targetId,
@@ -2261,16 +2406,6 @@ async function executeAutomationFlow(params: {
                 triggerPayload: resolvedPayload,
                 startedAt: new Date(),
               });
-
-              // Look up the child automation owner
-              const childAutomation = await db.query.automations.findFirst({
-                where: eq(automations.id, targetId),
-              });
-              if (!childAutomation) {
-                throw new Error(
-                  `sub_automation: target automation ${targetId} not found`
-                );
-              }
 
               // Execute synchronously
               const childOutput = await executeAutomationFlow({
@@ -2993,12 +3128,7 @@ export async function handleAutomationExecute(job: {
         status: "blocked_by_policy",
       });
     }
-    await setAutomationStatus(db, {
-      id: automationId,
-      from: "active",
-      to: "paused",
-      set: { errorMessage: AUTOMATION_OWNER_LEFT_SPACE },
-    });
+    await pauseAutomationOwnerLeftSpace(db, automationId);
     return;
   }
 

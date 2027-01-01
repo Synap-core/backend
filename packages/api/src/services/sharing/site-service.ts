@@ -73,6 +73,7 @@ import {
   isNull,
   isUniqueViolation,
   uniqueViolationConstraint,
+  liveRelationWhere,
 } from "@synap/database";
 import {
   entities,
@@ -105,7 +106,8 @@ import {
   resolvePublicFields,
 } from "./exposure-policy.js";
 import { isPublicationLive, isSiteLive } from "./publication-live.js";
-import { buildPublishedSnapshot, publishPinId } from "./publish-service.js";
+import { buildPublishedSnapshot } from "./publish-service.js";
+import { publishPinId } from "./published-text.js";
 import {
   resolveSiteConfig,
   SITE_PUBLISHED_AT_SORT,
@@ -1111,7 +1113,8 @@ async function planSiteMember(
       and(
         eq(relations.type, BELONGS_TO_PROJECT),
         eq(relations.sourceEntityId, record.id),
-        eq(relations.targetEntityId, site.projectId)
+        eq(relations.targetEntityId, site.projectId),
+        liveRelationWhere()
       )
     )
     .limit(1);

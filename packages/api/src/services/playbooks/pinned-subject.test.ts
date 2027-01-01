@@ -122,9 +122,10 @@ describe("explainPinnedIdRejection", () => {
     expect(
       explainPinnedIdRejection([A], [{ id: A, type: "task" }], "post")
     ).toMatch(/Task/);
-    expect(explainPinnedIdRejection([B], [], "post")).toBe(
-      "That record is not available to pin."
-    );
+    // Why, and nothing of the record.
+    const why = explainPinnedIdRejection([B], [], "post");
+    expect(why).toMatch(/not everyone who reads this playbook’s runs can open/);
+    expect(why).not.toContain(B);
     expect(
       explainPinnedIdRejection([A], [{ id: A, type: "post" }], "post")
     ).toBeNull();

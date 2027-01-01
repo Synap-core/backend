@@ -20,6 +20,7 @@
 import { z } from "zod";
 import { REQUEST_PERMISSIONS_MAX } from "@synap-core/types/grants";
 import { credentialProcedure, protectedProcedure, router } from "../trpc.js";
+import { doorMeta } from "../access/door-rule.js";
 import { presenceInput } from "../utils/presence-input.js";
 import {
   allowAccessRequest,
@@ -113,6 +114,13 @@ export const accessRequestsRouter = router({
 
   /** "Not now": closes it; a refusal does not re-file it for a week. */
   dismiss: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "person-only",
+        act: "record.change",
+        target: { on: "row", table: "access_requests", field: "id" },
+      })
+    )
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
       assertSignedIn(ctx);

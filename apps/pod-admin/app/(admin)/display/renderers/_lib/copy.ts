@@ -1,15 +1,17 @@
 /**
- * Display › Renderers words (`/building-blocks/renderers`), as catalogs
+ * Settings › Renderers' words (`/settings/renderers`), as catalogs
  * (`@synap-core/types/i18n`): English is the source and the type. DRAFT
- * French ("vous"), awaiting the founder's review. Moved with the card from
- * Pod updates (one door). "Install", "Update" and "Undo" are the
+ * French ("vous"), awaiting the founder's review. Kept here because Building
+ * blocks and Interfaces name a renderer with them too; the page's name is the
+ * shell's (`settings.page.renderers`). "Install", "Update" and "Undo" are the
  * vocabulary's (`resolveActionLabel`), not here.
  */
 import type { Catalog } from "@synap-core/types/i18n";
 
 export const en = {
-  "tabs.label": "Renderers sections",
-  "renderers.title": "Renderers",
+  "page.description": "What turns your data into boards, pages and cards.",
+  "page.blocks": "See the building blocks these screens are made of",
+  "renderers.title": "Installed",
   "renderers.hint": "What draws your pod’s cards and boards in this console",
   "renderers.name": "Synap’s renderers",
   "renderers.version": "Installed {date}",
@@ -31,6 +33,17 @@ export const en = {
   "renderers.action.pause": "Pause updates",
   "renderers.action.resume": "Resume updates",
   "renderers.action.updatePod": "Update the pod first",
+  "renderers.plan.gives":
+    "Synap’s full renderer draws your boards, tables, calendars, documents and pages, and is kept up to date for you. It comes with a Synap plan, or a licence for this pod.",
+  "renderers.plan.ready":
+    "This pod can have the full renderer now. Install it to draw all your boards and pages.",
+  "renderers.plan.unknown":
+    "Couldn’t ask Synap whether this pod already has a plan or a licence. If it does, choose Install it in the menu.",
+  "renderers.plan.notEnrolled": "This pod isn’t enrolled with Synap yet.",
+  "renderers.licence": "Licence",
+  "renderers.plan.see": "See plans",
+  "renderers.plan.ownerAdds": "The owner of this pod can add it.",
+  "renderers.action.install": "Install it",
   "renderers.action.more": "More renderer actions",
   "renderers.action.undo.label": "Undo the update",
   "renderers.read.failed": "Couldn’t read which renderers this pod has.",
@@ -116,13 +129,12 @@ export const en = {
     "Its cells stop drawing, and what it drew goes back to the default pack. It can be installed again from the catalog.",
   "packs.remove.failed": "Couldn’t remove this pack.",
   "packs.default.failed": "Couldn’t make this pack the default.",
-  "packs.who.title": "Who draws what",
+  "packs.who.title": "What draws each type",
   "packs.who.hint":
     "What another pack can draw. Everything else is drawn by the default pack.",
   "packs.who.default": "Default pack ({name})",
   "packs.who.invite":
     "Add a second pack to choose which one draws each kind of content.",
-  "packs.who.invite.action": "Find a pack in the catalog",
   "packs.who.nothing":
     "No other pack declares anything to draw, so the default pack draws everything.",
   "packs.who.save": "Save",
@@ -132,11 +144,13 @@ export const en = {
 } as const;
 
 export const fr: Catalog<typeof en> = {
-  "tabs.label": "Sections des affichages",
-  "renderers.title": "Affichages",
+  "page.description":
+    "Ce qui transforme vos données en tableaux, pages et fiches.",
+  "page.blocks": "Voir les briques dont ces écrans sont faits",
+  "renderers.title": "Installés",
   "renderers.hint":
     "Ce qui dessine les fiches et les tableaux de votre pod dans cette console",
-  "renderers.name": "Affichages de Synap",
+  "renderers.name": "Moteurs de rendu de Synap",
   "renderers.version": "Installés le {date}",
   "renderers.version.undated": "Installés",
   "renderers.version.justInstalled": "Installés à l’instant",
@@ -146,9 +160,9 @@ export const fr: Catalog<typeof en> = {
   "renderers.none": "De simples fiches tant qu’ils ne sont pas installés",
   "renderers.other": "{slug} {version}",
   "renderers.other.why":
-    "Un autre pack dessine ce pod. Les affichages de Synap s’installent à côté, et le pack par défaut du pod reste le même.",
+    "Un autre pack dessine ce pod. Les moteurs de rendu de Synap s’installent à côté, et le pack par défaut du pod reste le même.",
   "renderers.state.none": "Non installé",
-  "renderers.state.other": "Autres affichages",
+  "renderers.state.other": "Autres moteurs de rendu",
   "renderers.state.available": "Mise à jour disponible",
   "renderers.state.needsPod": "Demande un pod plus récent",
   "renderers.state.paused": "Mises à jour en pause",
@@ -156,12 +170,24 @@ export const fr: Catalog<typeof en> = {
   "renderers.action.pause": "Mettre les mises à jour en pause",
   "renderers.action.resume": "Reprendre les mises à jour",
   "renderers.action.updatePod": "Mettre d’abord le pod à jour",
-  "renderers.action.more": "Autres actions sur les affichages",
+  "renderers.plan.gives":
+    "Le moteur de rendu complet de Synap dessine vos tableaux, tables, calendriers, documents et pages, et reste à jour pour vous. Il est inclus dans un abonnement Synap, ou dans une licence pour ce pod.",
+  "renderers.plan.ready":
+    "Ce pod peut avoir le moteur de rendu complet dès maintenant. Installez-le pour dessiner tous vos tableaux et vos pages.",
+  "renderers.plan.unknown":
+    "Impossible de demander à Synap si ce pod a déjà un abonnement ou une licence. Si c’est le cas, choisissez Installer dans le menu.",
+  "renderers.plan.notEnrolled":
+    "Ce pod n’est pas encore inscrit auprès de Synap.",
+  "renderers.licence": "Licence",
+  "renderers.plan.see": "Voir les offres",
+  "renderers.plan.ownerAdds": "Le propriétaire de ce pod peut l’ajouter.",
+  "renderers.action.install": "Installer",
+  "renderers.action.more": "Autres actions sur les moteurs de rendu",
   "renderers.action.undo.label": "Annuler la mise à jour",
   "renderers.read.failed":
-    "Impossible de lire les affichages installés sur ce pod.",
+    "Impossible de lire les moteurs de rendu installés sur ce pod.",
   "renderers.updates.failed":
-    "Impossible de vérifier les mises à jour des affichages.",
+    "Impossible de vérifier les mises à jour des moteurs de rendu.",
   "renderers.proposed":
     "Demande envoyée pour validation. Elle s’appliquera dès qu’une personne habilitée l’approuvera.",
   "renderers.proposed.open": "Ouvrir la demande",
@@ -177,9 +203,9 @@ export const fr: Catalog<typeof en> = {
   "renderers.refused.pod_not_live":
     "Installation impossible : Synap ne voit pas encore ce pod en marche (suspendu ou en cours de création). Réessayez quand il le sera.",
   "renderers.refused.needs_newer_pod":
-    "Installation impossible : les affichages actuels de Synap demandent une version plus récente de ce pod. Mettez le pod à jour, puis réessayez.",
+    "Installation impossible : les moteurs de rendu actuels de Synap demandent une version plus récente de ce pod. Mettez le pod à jour, puis réessayez.",
   "renderers.refused.failed":
-    "Impossible d’installer les affichages de Synap. Rien n’a changé. Réessayez dans un instant.",
+    "Impossible d’installer les moteurs de rendu de Synap. Rien n’a changé. Réessayez dans un instant.",
   "renderers.update.available":
     "Une mise à jour publiée le {date} est disponible",
   "renderers.update.available.undated": "Une mise à jour est disponible",
@@ -212,7 +238,7 @@ export const fr: Catalog<typeof en> = {
   "renderers.updated.person": "Mis à jour {when}.",
   "renderers.undone": "Retour à la version précédente.",
   "renderers.undo.conflict":
-    "Les affichages ont de nouveau changé depuis cette mise à jour. Rien n’a été annulé.",
+    "Les moteurs de rendu ont de nouveau changé depuis cette mise à jour. Rien n’a été annulé.",
   "renderers.undo.expired":
     "L’annulation reste possible 30 jours, et cette mise à jour est plus ancienne. Rien n’a été annulé.",
   "renderers.undo.failed":
@@ -220,16 +246,16 @@ export const fr: Catalog<typeof en> = {
   "renderers.pause.failed":
     "Impossible de modifier les mises à jour. Rien n’a changé.",
 
-  "attention.held": "Une mise à jour des affichages de Synap est bloquée",
+  "attention.held": "Une mise à jour des moteurs de rendu de Synap est bloquée",
   "attention.held.mark": "Bloquée",
   "attention.refused":
-    "Les affichages de Synap n’ont pas pu être installés ni mis à jour",
+    "Les moteurs de rendu de Synap n’ont pas pu être installés ni mis à jour",
   "attention.refused.mark": "Refusé",
   "attention.unchecked": "Non vérifié",
 
   "trust.title": "Signature",
   "trust.hint":
-    "Si le catalogue de Synap, d’où viennent ces affichages, est signé",
+    "Si le catalogue de Synap, d’où viennent ces moteurs de rendu, est signé",
   "trust.name": "Catalogue de Synap",
   "trust.signed": "Signé",
   "trust.signed.line": "Signé avec la clé {fingerprint}",
@@ -237,7 +263,7 @@ export const fr: Catalog<typeof en> = {
   "trust.held": "Bloqué",
   "trust.read.failed": "Impossible de lire si le catalogue de Synap est signé.",
   "packs.title": "Packs",
-  "packs.hint": "Les packs d’affichage de ce pod, et celui par défaut",
+  "packs.hint": "Les packs de rendu de ce pod, et celui par défaut",
   "packs.installed": "Installé le {date}",
   "packs.installed.undated": "Installé",
   "packs.version": "Version {version}",
@@ -250,17 +276,16 @@ export const fr: Catalog<typeof en> = {
     "Ses cellules ne dessinent plus, et ce qu’il dessinait revient au pack par défaut. Vous pourrez le réinstaller depuis le catalogue.",
   "packs.remove.failed": "Impossible de retirer ce pack.",
   "packs.default.failed": "Impossible de définir ce pack par défaut.",
-  "packs.who.title": "Qui dessine quoi",
+  "packs.who.title": "Ce qui dessine chaque type",
   "packs.who.hint":
     "Ce qu’un autre pack peut dessiner. Tout le reste est dessiné par le pack par défaut.",
   "packs.who.default": "Pack par défaut ({name})",
   "packs.who.invite":
     "Ajoutez un deuxième pack pour choisir lequel dessine chaque type de contenu.",
-  "packs.who.invite.action": "Trouver un pack dans le catalogue",
   "packs.who.nothing":
     "Aucun autre pack ne déclare de contenu à dessiner : le pack par défaut dessine tout.",
   "packs.who.save": "Enregistrer",
   "packs.who.saved": "Enregistré. Les pages dessinent avec ces nouveaux choix.",
   "packs.who.failed": "Impossible d’enregistrer ces choix.",
-  "packs.read.failed": "Impossible de lire les packs d’affichage.",
+  "packs.read.failed": "Impossible de lire les packs de rendu.",
 };

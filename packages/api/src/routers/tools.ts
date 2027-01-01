@@ -6,6 +6,7 @@
  * `get` also returns the skills that `require` this tool (the links graph),
  * so a tool detail page can show "the skills that use it".
  */
+import { doorMeta } from "../access/door-rule.js";
 import { proofCheckedByApproval } from "../utils/presence-input.js";
 import { presenceProofSchema } from "@synap-core/types/presence";
 import { toolAuthBindingSchema } from "@synap-core/types/capability-manifest";
@@ -37,6 +38,7 @@ import {
   secretUsages,
 } from "@synap/database/schema";
 import type { Tool } from "@synap/database/schema";
+import { assertMayNameKeys } from "../services/vault/may-name-key.js";
 import { requireUserId } from "../utils/user-scoped.js";
 import { userVisibleWhere } from "../utils/user-visible-where.js";
 import {
@@ -218,6 +220,17 @@ export const toolsRouter = router({
           message:
             "A tool with methods holds no credential of its own: each method carries its credentialRef and authBinding. Remove credentialRef and authBinding, or remove methods.",
         });
+      await assertMayNameKeys(
+        [
+          input.credentialRef,
+          ...(input.methods ?? []).map((m) => m.credentialRef),
+        ],
+        {
+          userId,
+          workspaceId: input.workspaceId,
+          what: `Tool "${input.name}"`,
+        }
+      );
       const perm = await checkPermissionOrPropose({
         userId,
         agentUserId: input.agentUserId,
@@ -337,6 +350,16 @@ export const toolsRouter = router({
       // tool's name/description/config.
       if (!existing.workspaceId) await requirePodAdmin(userId);
 
+      if (
+        input.credentialRef !== undefined &&
+        input.credentialRef !== existing.credentialRef
+      )
+        await assertMayNameKeys([input.credentialRef], {
+          userId,
+          workspaceId: existing.workspaceId,
+          what: `Tool "${existing.name}"`,
+        });
+
       // Distinguish an EXECUTION-changing update (credentialRef/config/executor/
       // kind/inputSchema — can re-point what the tool RUNS, i.e. a new egress
       // ability) from a benign CONFIG-only update (metadata/status/name/desc).
@@ -441,6 +464,12 @@ export const toolsRouter = router({
         })
         .where(eq(tools.id, input.id))
         .returning();
+      // A way to connect is governed by its tool: that one is reviewed again.
+      if (execChanged && existing.methodOf)
+        await db
+          .update(tools)
+          .set({ approved: false, updatedAt: new Date() })
+          .where(eq(tools.id, existing.methodOf));
       return {
         tool: withoutWebhookToken(tool as Tool),
         status: "updated" as const,
@@ -487,7 +516,7 @@ export const toolsRouter = router({
     }),
 
   /**
-   * Set a tool's dynamic auth binding (static · per_user · per_agent ·
+   * Set a tool's auth binding (static · fixed · per_user · per_agent ·
    * per_entity). Owner-gated, mirroring setApproved: workspace tool → owner;
    * pod-wide → pod-admin. Changing the binding RESETS approval — the trust
    * decision covers WHOSE credential the tool runs with, not just what it does:
@@ -868,6 +897,13 @@ export const toolsRouter = router({
     }),
 
   delete: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "governed",
+        act: "record.delete",
+        target: { on: "row", table: "tools", field: "id" },
+      })
+    )
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
       const userId = requireUserId(ctx.userId);

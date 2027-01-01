@@ -3,9 +3,19 @@
 Every UI on a pod is a **Surface**: a body anchored to an object (an entity, a kind, a space, a project, a goal, a playbook, a session). It opens with that object's context and brand.
 
 - **Derived body**: the **View**, computed from a query and a config.
-- **Composed bodies**: **Document** (text with live embeds), **Bento** (a responsive grid to monitor and operate), **HTML artifact** (a designed page or deck, read-only data), **Whiteboard** (a canvas to think together). Presenter is a mode that plays a document or a board as slides; it is not a body.
+- **Composed bodies**: **Document** (text with live embeds), **Bento** (a responsive grid of blocks), **HTML artifact** (a designed page or deck, read-only data; people see it as a **Page**), **Whiteboard** (a canvas to think together). Presenter is a mode that plays a document or a board as slides; it is not a body.
 - Everything placed inside a composed body is a **Block**, one of three kinds: `view` (a saved view), `entity` (one record) or `cell` (a catalog or generated cell, `cellKey` + `props`).
 - Two relations: **renders** = a kind's default look per slot (list, detail, card, dashboard), kind-level only; **attached** = 0..n extra surfaces on one object.
+
+## First: which playbook is this?
+
+A screen that makes a person DO something (make, plan, send, import, review) is the front of a flow, and the flow lives on the pod. Before you make any screen, answer in one line, with ids:
+
+1. **Which playbook does it?** `synap_find` with the person's words, then `synap_match_playbooks`. None: make the playbook first. It has a start, an end and a result; what one must know to do it well is a skill it names; a single act is a tool or a capability; an automation only when it starts by itself.
+2. **Does the playbook have its own page?** `synap_find_surfaces` (kind `playbook`). None: attach one, a cell that asks its questions, starts it (the frame's `run_playbook`) and shows the result. An object opens on its own page first, and on the basic one only when it has none.
+3. **What is left outside the pod?** Only opening and starting. An app that calls an AI by itself, writes its own prompt or holds the steps of a flow is a second copy of the flow. If the pod cannot express it, say what is missing; never go around it.
+
+**Where it is built**: on the pod first, through the doors below: no code change, no release, and it can go on the Marketplace, the playbook with its page. A kind, a project or a space starts with no look of its own: offer to make one, never make it unasked.
 
 ## The path: find, choose, create anchored, inspect, hand over
 

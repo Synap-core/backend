@@ -1766,7 +1766,7 @@ export function toolDefinitions() {
           .string()
           .optional()
           .describe(
-            "OPTIONAL focus-session override. Leave it out and the write is attributed automatically — you do NOT normally pass this. Send it ONLY to disambiguate: when two or more of your focus sessions are open, automatic attribution deliberately declines rather than guess, and this is the only way to say which session the write belongs to. Also the way to JOIN a session another conversation started — automatic attribution never shares one across conversations. A session that isn't yours is ignored, not an error."
+            "OPTIONAL focus-session override. Leave it out and the write is attributed automatically — you do NOT normally pass this. Send it ONLY to disambiguate: when two or more of your focus sessions are open, automatic attribution deliberately declines rather than guess, and this is the only way to say which session the write belongs to. Also the way to JOIN a session another conversation started — automatic attribution never shares one across conversations. A session not yours or your room's is refused."
           ),
         facets: z
           .array(
@@ -1811,6 +1811,11 @@ export function toolDefinitions() {
     defineTool({
       name: "synap_update_entity",
       group: "data",
+      door: {
+        class: "governed",
+        act: "record.change",
+        target: { on: "row", table: "entities", field: "entityId" },
+      },
       access: fence.WRITE,
       supersedes: { method: "PATCH", route: "/entities/:entityId" },
       teaches: ["entity.update", "update_entity"],
@@ -1880,7 +1885,7 @@ export function toolDefinitions() {
           .string()
           .optional()
           .describe(
-            "OPTIONAL focus-session override. Leave it out and the write is attributed automatically — you do NOT normally pass this. Send it ONLY to disambiguate: when two or more of your focus sessions are open, automatic attribution deliberately declines rather than guess, and this is the only way to say which session the write belongs to. Also the way to JOIN a session another conversation started — automatic attribution never shares one across conversations. A session that isn't yours is ignored, not an error."
+            "OPTIONAL focus-session override. Leave it out and the write is attributed automatically — you do NOT normally pass this. Send it ONLY to disambiguate: when two or more of your focus sessions are open, automatic attribution deliberately declines rather than guess, and this is the only way to say which session the write belongs to. Also the way to JOIN a session another conversation started — automatic attribution never shares one across conversations. A session not yours or your room's is refused."
           ),
       }),
     }),
@@ -2064,7 +2069,7 @@ export function toolDefinitions() {
           .string()
           .optional()
           .describe(
-            "OPTIONAL focus-session override. Leave it out and the write is attributed automatically — you do NOT normally pass this. Send it ONLY to disambiguate: when two or more of your focus sessions are open, automatic attribution deliberately declines rather than guess, and this is the only way to say which session the write belongs to. Also the way to JOIN a session another conversation started — automatic attribution never shares one across conversations. A session that isn't yours is ignored, not an error."
+            "OPTIONAL focus-session override. Leave it out and the write is attributed automatically — you do NOT normally pass this. Send it ONLY to disambiguate: when two or more of your focus sessions are open, automatic attribution deliberately declines rather than guess, and this is the only way to say which session the write belongs to. Also the way to JOIN a session another conversation started — automatic attribution never shares one across conversations. A session not yours or your room's is refused."
           ),
         expectedLabel: z
           .string()
@@ -2109,6 +2114,11 @@ export function toolDefinitions() {
     defineTool({
       name: "synap_update_document",
       group: "data",
+      door: {
+        class: "governed",
+        act: "record.change",
+        target: { on: "row", table: "documents", field: "documentId" },
+      },
       access: fence.WRITE,
       brief: {
         // A section-only patch files under `document.section_update`; every other
@@ -2319,6 +2329,11 @@ export function toolDefinitions() {
     defineTool({
       name: "synap_delete_document",
       group: "data",
+      door: {
+        class: "governed",
+        act: "record.delete",
+        target: { on: "row", table: "documents", field: "documentId" },
+      },
       // Files the person's `document/delete` proposal: an agent never deletes
       // (the pod floors every agent delete), it asks.
       access: fence.WRITE,
@@ -4690,7 +4705,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        'Define (create or update) a Cell type from raw renderer source, only when synap_list_cells lacks the visual unit; configure a catalog cell first. Idempotent upsert on typeKey (from `name`) + workspace (omit workspaceId for pod-global). Declare its `reads`: the frame may query nothing else. An agent call ALWAYS lands as a proposal: status="proposed" is SUCCESS — say it is awaiting review, pass on reviewUrl, do not retry. `placeOn` adds it to a bento view as a block; else it shows nowhere until placed, embedded, attached to one object (synap_attach_surface) or bound (synap_promote_cell_to_renderer).',
+        'Define (create or update) a Cell type from raw renderer source, only when synap_list_cells lacks the visual unit; configure a catalog cell first. Idempotent upsert on typeKey (from `name`) + workspace (omit workspaceId for pod-global). Declare its `reads`: the frame may query nothing else. Made at once, or proposed when the pod settings ask first: status="proposed" is SUCCESS — say it is awaiting review, pass on reviewUrl, do not retry. `placeOn` adds it to a bento view as a block (`placement` says when only that part waits); else it shows nowhere until placed, embedded, attached to one object (synap_attach_surface) or bound (synap_promote_cell_to_renderer).',
       input: z.object({
         name: withoutAdvertisedBounds(z.string().min(1)).describe(
           "Human-readable cell name; also the basis for the generated typeKey (`generated:<slug>`)."
@@ -5100,7 +5115,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        'Create a reusable playbook (staged process/session template) for a repeatable workflow — discoverable via synap_list_playbooks, started via synap_start_session (templateId; launch: true runs it). goalTemplate may reference a declared param as {name} — a playbook run fills it; an undeclared name, or {{name}}, is refused. Declare params to make the method self-onboarding: required params become questions for the person when the track starts. A PROCESS on a kind or role: set subjectProfileSlug; it FOLLOWS the lifecycle the profile declares (omit statusProperty, or name that same property — never a second status field). Give each stage the subjectStatus it moves the thing to (an existing option), gates at the commitments, onFail loops, typed expectedOutputs, plus workers (activators: on, size, mode) — load_skill system/synap/processes (model: system/synap/work-model) first. On a clock: a schedule activator (cron + timezone, default the owner\'s zone). An agent call ALWAYS lands as a proposal: status="proposed" is SUCCESS — say it is awaiting review, pass on reviewUrl, do not retry. Creates it on this pod only; an official template is written in the catalog (synap-app/packages/workspace-templates); landing it on app-bases main publishes it. The reply field `nextSurface` says which surface to propose for it.',
+        'Create a reusable playbook (staged process/session template) for a repeatable workflow — discoverable via synap_list_playbooks, started via synap_start_session (templateId; launch: true runs it). goalTemplate may reference a declared param as {name} — a playbook run fills it; an undeclared name, or {{name}}, is refused. Declare params to make the method self-onboarding: required params become questions for the person when the track starts. A PROCESS on a kind or role: set subjectProfileSlug; it FOLLOWS the lifecycle the profile declares (omit statusProperty, or name that same property — never a second status field). Give each stage the subjectStatus it moves the thing to (an existing option), gates at the commitments, onFail loops, typed expectedOutputs, plus workers (activators: on, size, mode) — load_skill system/synap/processes (model: system/synap/work-model) first. On a clock: a schedule activator (cron + timezone, default the owner\'s zone). Made at once, or proposed when the pod settings ask first: status="proposed" is SUCCESS — say it is awaiting review, pass on reviewUrl, do not retry. Creates it on this pod only; an official template is written in the catalog (synap-app/packages/workspace-templates); landing it on app-bases main publishes it. The reply field `nextSurface` says which surface to propose for it.',
       input: z.object({
         reasoning: z
           .string()
@@ -5152,13 +5167,18 @@ export function toolDefinitions() {
           .string()
           .optional()
           .describe(
-            "OPTIONAL focus-session override. Leave it out and the write is attributed automatically — you do NOT normally pass this. Send it ONLY to disambiguate: when two or more of your focus sessions are open, automatic attribution deliberately declines rather than guess, and this is the only way to say which session the write belongs to. Also the way to JOIN a session another conversation started — automatic attribution never shares one across conversations. A session that isn't yours is ignored, not an error."
+            "OPTIONAL focus-session override. Leave it out and the write is attributed automatically — you do NOT normally pass this. Send it ONLY to disambiguate: when two or more of your focus sessions are open, automatic attribution deliberately declines rather than guess, and this is the only way to say which session the write belongs to. Also the way to JOIN a session another conversation started — automatic attribution never shares one across conversations. A session not yours or your room's is refused."
           ),
       }),
     }),
     defineTool({
       name: "synap_update_playbook",
       group: "build",
+      door: {
+        class: "governed",
+        act: "record.change",
+        target: { on: "row", table: "playbooks", field: "playbookId" },
+      },
       access: fence.WRITE,
       refusedArgs: { onEnd: ON_END_RETIRED_MESSAGE },
       annotations: {
@@ -5168,7 +5188,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Edit an EXISTING playbook's definition: pass `playbookId` (from synap_list_playbooks) and ONLY the fields to change; a list you pass (stages, params, criteria, guidance, expectedOutputs, activators, triggers) REPLACES the stored one. Validated like synap_create_playbook. An agent call ALWAYS lands as a proposal: status=\"proposed\" is SUCCESS — say it is awaiting review, pass on reviewUrl, do not retry. To change a playbook proposal that is still PENDING, revise it with synap_revise_proposal (patch {kind:'inner', fields}) instead. Edits it on this pod only; an official template is changed in the catalog.",
+        "Edit an EXISTING playbook's definition: pass `playbookId` (from synap_list_playbooks) and ONLY the fields to change; a list you pass (stages, params, criteria, guidance, expectedOutputs, activators, triggers) REPLACES the stored one. Validated like synap_create_playbook. Made at once, or proposed when the pod settings ask first: status=\"proposed\" is SUCCESS — say it is awaiting review, pass on reviewUrl, do not retry. To change a playbook proposal that is still PENDING, revise it with synap_revise_proposal (patch {kind:'inner', fields}) instead. Edits it on this pod only; an official template is changed in the catalog.",
       input: z.object({
         playbookId: z
           .string()
@@ -5229,7 +5249,7 @@ export function toolDefinitions() {
           .string()
           .optional()
           .describe(
-            "OPTIONAL focus-session override. Leave it out and the write is attributed automatically — you do NOT normally pass this. Send it ONLY to disambiguate: when two or more of your focus sessions are open, automatic attribution deliberately declines rather than guess, and this is the only way to say which session the write belongs to. Also the way to JOIN a session another conversation started — automatic attribution never shares one across conversations. A session that isn't yours is ignored, not an error."
+            "OPTIONAL focus-session override. Leave it out and the write is attributed automatically — you do NOT normally pass this. Send it ONLY to disambiguate: when two or more of your focus sessions are open, automatic attribution deliberately declines rather than guess, and this is the only way to say which session the write belongs to. Also the way to JOIN a session another conversation started — automatic attribution never shares one across conversations. A session not yours or your room's is refused."
           ),
       }),
     }),
@@ -5830,7 +5850,7 @@ export function toolDefinitions() {
           .string()
           .optional()
           .describe(
-            "Optional: the session this write belongs to. Left out, it is attributed automatically; send it only to choose between two or more open sessions of yours, or to join one another conversation started. A session that isn't yours is ignored, not an error."
+            "Optional: the session this write belongs to. Left out, it is attributed automatically; send it only to choose between two or more open sessions of yours, or to join one another conversation started. A session not yours or your room's is refused."
           ),
         whyNew: WHY_NEW_INPUT,
         fromAnswer: FROM_ANSWER_INPUT,
@@ -6169,7 +6189,7 @@ export function toolDefinitions() {
           .string()
           .optional()
           .describe(
-            "OPTIONAL focus-session override. Leave it out and the write is attributed automatically — you do NOT normally pass this. Send it ONLY to disambiguate: when two or more of your focus sessions are open, automatic attribution deliberately declines rather than guess, and this is the only way to say which session the write belongs to. Also the way to JOIN a session another conversation started — automatic attribution never shares one across conversations. A session that isn't yours is ignored, not an error."
+            "OPTIONAL focus-session override. Leave it out and the write is attributed automatically — you do NOT normally pass this. Send it ONLY to disambiguate: when two or more of your focus sessions are open, automatic attribution deliberately declines rather than guess, and this is the only way to say which session the write belongs to. Also the way to JOIN a session another conversation started — automatic attribution never shares one across conversations. A session not yours or your room's is refused."
           ),
       }),
     }),
@@ -6312,7 +6332,7 @@ export function toolDefinitions() {
           .string()
           .optional()
           .describe(
-            "OPTIONAL focus-session override. Leave it out and the write is attributed automatically — you do NOT normally pass this. Send it ONLY to disambiguate: when two or more of your focus sessions are open, automatic attribution deliberately declines rather than guess, and this is the only way to say which session the write belongs to. Also the way to JOIN a session another conversation started — automatic attribution never shares one across conversations. A session that isn't yours is ignored, not an error."
+            "OPTIONAL focus-session override. Leave it out and the write is attributed automatically — you do NOT normally pass this. Send it ONLY to disambiguate: when two or more of your focus sessions are open, automatic attribution deliberately declines rather than guess, and this is the only way to say which session the write belongs to. Also the way to JOIN a session another conversation started — automatic attribution never shares one across conversations. A session not yours or your room's is refused."
           ),
       }),
     }),
@@ -6356,7 +6376,7 @@ export function toolDefinitions() {
           .string()
           .optional()
           .describe(
-            "OPTIONAL focus-session override. Leave it out and the write is attributed automatically — you do NOT normally pass this. Send it ONLY to disambiguate: when two or more of your focus sessions are open, automatic attribution deliberately declines rather than guess, and this is the only way to say which session the write belongs to. Also the way to JOIN a session another conversation started — automatic attribution never shares one across conversations. A session that isn't yours is ignored, not an error."
+            "OPTIONAL focus-session override. Leave it out and the write is attributed automatically — you do NOT normally pass this. Send it ONLY to disambiguate: when two or more of your focus sessions are open, automatic attribution deliberately declines rather than guess, and this is the only way to say which session the write belongs to. Also the way to JOIN a session another conversation started — automatic attribution never shares one across conversations. A session not yours or your room's is refused."
           ),
       }),
     }),
@@ -6420,13 +6440,18 @@ export function toolDefinitions() {
           .string()
           .optional()
           .describe(
-            "OPTIONAL focus-session override. Leave it out and the write is attributed automatically — you do NOT normally pass this. Send it ONLY to disambiguate: when two or more of your focus sessions are open, automatic attribution deliberately declines rather than guess, and this is the only way to say which session the write belongs to. Also the way to JOIN a session another conversation started — automatic attribution never shares one across conversations. A session that isn't yours is ignored, not an error."
+            "OPTIONAL focus-session override. Leave it out and the write is attributed automatically — you do NOT normally pass this. Send it ONLY to disambiguate: when two or more of your focus sessions are open, automatic attribution deliberately declines rather than guess, and this is the only way to say which session the write belongs to. Also the way to JOIN a session another conversation started — automatic attribution never shares one across conversations. A session not yours or your room's is refused."
           ),
       }),
     }),
     defineTool({
       name: "synap_pause_worker",
       group: "tracks",
+      door: {
+        class: "governed",
+        act: "record.change",
+        target: { on: "row", table: "skills", field: "ruleId" },
+      },
       access: fence.WRITE,
       annotations: {
         title: "Pause or resume a goal's worker",
@@ -6445,7 +6470,7 @@ export function toolDefinitions() {
           .string()
           .optional()
           .describe(
-            "OPTIONAL focus-session override. Leave it out and the write is attributed automatically — you do NOT normally pass this. Send it ONLY to disambiguate: when two or more of your focus sessions are open, automatic attribution deliberately declines rather than guess, and this is the only way to say which session the write belongs to. Also the way to JOIN a session another conversation started — automatic attribution never shares one across conversations. A session that isn't yours is ignored, not an error."
+            "OPTIONAL focus-session override. Leave it out and the write is attributed automatically — you do NOT normally pass this. Send it ONLY to disambiguate: when two or more of your focus sessions are open, automatic attribution deliberately declines rather than guess, and this is the only way to say which session the write belongs to. Also the way to JOIN a session another conversation started — automatic attribution never shares one across conversations. A session not yours or your room's is refused."
           ),
       }),
     }),
@@ -6476,7 +6501,7 @@ export function toolDefinitions() {
           .string()
           .optional()
           .describe(
-            "OPTIONAL focus-session override. Leave it out and the write is attributed automatically — you do NOT normally pass this. Send it ONLY to disambiguate: when two or more of your focus sessions are open, automatic attribution deliberately declines rather than guess, and this is the only way to say which session the write belongs to. Also the way to JOIN a session another conversation started — automatic attribution never shares one across conversations. A session that isn't yours is ignored, not an error."
+            "OPTIONAL focus-session override. Leave it out and the write is attributed automatically — you do NOT normally pass this. Send it ONLY to disambiguate: when two or more of your focus sessions are open, automatic attribution deliberately declines rather than guess, and this is the only way to say which session the write belongs to. Also the way to JOIN a session another conversation started — automatic attribution never shares one across conversations. A session not yours or your room's is refused."
           ),
       }),
     }),
@@ -6632,6 +6657,11 @@ export function toolDefinitions() {
     defineTool({
       name: "synap_update_project",
       group: "spaces",
+      door: {
+        class: "governed",
+        act: "record.change",
+        target: { on: "row", table: "projects", field: "projectId" },
+      },
       access: fence.WRITE,
       annotations: {
         title: "Update project",
@@ -6763,7 +6793,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "File EXISTING records into a project (entity --belongs_to_project--> project), so the project's members see them. Use this — not link_entities (refused for this edge) and not a projectId property (it files nothing). You must be able to write every record; one refused record refuses the batch. A proposal for an agent, one for the whole batch — `proposed` is success, surface reviewUrl — EXCEPT your own records from the last 24 hours, untouched by a person, filed into a project the person named (your project focus, or the project of the session you name in `sessionId`): those are filed directly, with a receipt and Undo, unless the person switched that off in Approvals. remove:true un-files them instead.",
+        "File EXISTING records into a project (entity --belongs_to_project--> project), so the project's members see them. Use this — not link_entities (refused for this edge) and not a projectId property (it files nothing). You must be able to write every record; one refused record refuses the batch. A proposal for an agent, one for the whole batch — `proposed` is success, surface reviewUrl — EXCEPT your own records from the last 24 hours, untouched by a person, filed into a project the person named (your project focus, or the project of the session you name in `sessionId`): those are filed directly, with a receipt and Undo, unless the person switched that off in Settings › How your AIs act. remove:true un-files them instead.",
       input: z.object({
         projectId: z
           .string()
@@ -6787,13 +6817,18 @@ export function toolDefinitions() {
           .string()
           .optional()
           .describe(
-            "OPTIONAL: the focus session this filing belongs to. Leave it out and the write is attributed automatically. Name it when you file your own fresh records into THAT session's project: a session you name says which project the person asked for, so the filing applies directly instead of waiting for approval. A session that isn't yours is ignored, not an error."
+            "OPTIONAL: the focus session this filing belongs to. Leave it out and the write is attributed automatically. Name it when you file your own fresh records into THAT session's project: a session you name says which project the person asked for, so the filing applies directly instead of waiting for approval. A session not yours or your room's is refused."
           ),
       }),
     }),
     defineTool({
       name: "synap_archive_workspace",
       group: "spaces",
+      door: {
+        class: "governed",
+        act: "space.manage",
+        target: { on: "space", field: "workspaceId" },
+      },
       access: fence.WRITE,
       annotations: {
         title: "Archive space",
@@ -6822,6 +6857,11 @@ export function toolDefinitions() {
     defineTool({
       name: "synap_retire_workspace",
       group: "spaces",
+      door: {
+        class: "governed",
+        act: "space.manage",
+        target: { on: "space", field: "workspaceId" },
+      },
       access: fence.WRITE,
       annotations: {
         title: "Move space off a retired template",
@@ -6850,6 +6890,11 @@ export function toolDefinitions() {
     defineTool({
       name: "synap_update_workspace",
       group: "spaces",
+      door: {
+        class: "governed",
+        act: "space.manage",
+        target: { on: "space", field: "workspaceId" },
+      },
       access: fence.WRITE,
       annotations: {
         title: "Rename space",
@@ -6913,7 +6958,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        'Set what a Space, Project or goal opens on, its Home: a view (viewId: a bento, board or whiteboard), a document (documentId: a markdown or HTML page, shown full page), a cell (cellKey, from synap_list_cells; a space only), a website (url; with podAppClientId for a pod app; a space only), or clear:true for none. Name one of workspaceId, projectId, trackId (a goal) and one page; one that cannot open is refused before filing. Same Home as synap_attach_surface with slot "detail". Governed: an agent always proposes — `proposed` is success.',
+        "Set what a Space, Project or goal opens on, its Home: a view (viewId: a bento, board or whiteboard), a document (documentId: a markdown or HTML page, shown full page), a cell (cellKey, from synap_list_cells; a space only), a website (url; with podAppClientId for a pod app; a space only), or clear:true for none. Name one of workspaceId, projectId, trackId (a goal) and one page; one that cannot open is refused before filing. Same Home as synap_attach_surface with slot \"detail\". A space's Home always waits for the person; a project's or goal's is set at once, or proposed when the pod settings ask first. `proposed` is success.",
       input: z.object({
         workspaceId: z.string().optional().describe("The space (UUID)."),
         projectId: z
@@ -6962,6 +7007,11 @@ export function toolDefinitions() {
     defineTool({
       name: "synap_ignore_health_finding",
       group: "spaces",
+      door: {
+        class: "governed",
+        act: "space.manage",
+        target: { on: "space", field: "workspaceId" },
+      },
       // `workspaces.setHealthIgnore`: the workspace/update gate (ADMIN floor).
       access: fence.WRITE,
       annotations: {
@@ -6995,6 +7045,11 @@ export function toolDefinitions() {
     defineTool({
       name: "synap_update_space_brief",
       group: "spaces",
+      door: {
+        class: "governed",
+        act: "space.manage",
+        target: { on: "space", field: "workspaceId" },
+      },
       access: fence.WRITE,
       annotations: {
         title: "Edit space brief",
@@ -7093,6 +7148,12 @@ export function toolDefinitions() {
                 .enum(["open", "active", "paused", "done", "lost"])
                 .optional(),
               label: z.string().optional().describe("The words people read."),
+              quietAfterDays: z
+                .number()
+                .optional()
+                .describe(
+                  "Days with no contact before a thing here is quiet (as in synap_declare_lifecycle)."
+                ),
             })
           )
           .describe(
@@ -7160,6 +7221,12 @@ export function toolDefinitions() {
                 .describe(
                   "Days in this option before a thing is stuck (open, active or paused options only)."
                 ),
+              quietAfterDays: z
+                .number()
+                .optional()
+                .describe(
+                  "Days with no meeting, dated conversation or sent message before a thing here is quiet; edits do not count."
+                ),
             })
           )
           .describe(
@@ -7214,6 +7281,11 @@ export function toolDefinitions() {
     defineTool({
       name: "synap_change_kind_scope",
       group: "schema",
+      door: {
+        class: "governed",
+        act: "record.change",
+        target: { on: "row", table: "profiles", field: "profileId" },
+      },
       access: fence.WRITE,
       annotations: {
         title: "Change kind scope",
@@ -7351,6 +7423,11 @@ export function toolDefinitions() {
     defineTool({
       name: "synap_update_view_content",
       group: "build",
+      door: {
+        class: "governed",
+        act: "record.change",
+        target: { on: "row", table: "views", field: "viewId" },
+      },
       access: fence.WRITE,
       annotations: {
         title: "Update whiteboard content",
@@ -7397,6 +7474,7 @@ export function toolDefinitions() {
       // room floor; it returns ids only. Same as Hub POST
       // /whiteboards/:viewId/placements (GATED_ELSEWHERE in the tripwire).
       access: fence.WRITE,
+      teaches: ["place_on_whiteboard"],
       annotations: {
         title: "Place on a whiteboard",
         readOnlyHint: false,
@@ -7464,6 +7542,11 @@ export function toolDefinitions() {
     defineTool({
       name: "synap_update_view",
       group: "build",
+      door: {
+        class: "governed",
+        act: "record.change",
+        target: { on: "row", table: "views", field: "viewId" },
+      },
       // Hub `views.updateView`: the view.update gate on the loaded view's space.
       access: fence.WRITE,
       annotations: {
@@ -8379,7 +8462,7 @@ export function toolDefinitions() {
           .record(z.string(), z.unknown())
           .optional()
           .describe(
-            "Trigger settings. cron → { expression: '0 9 * * *', timezone: 'Europe/Paris' }. event → { eventPattern: 'entity.create.completed', filters: { ... } }. FILTERS GRAMMAR (enforced — a filter the runtime cannot evaluate is REJECTED, because an automation with an unevaluable filter installs as 'active' and then never fires): each key is a dot-notation path into the event data ('profileSlug', 'channel.contextObjectType'); each value is EITHER a plain string/number/boolean/null (exact match) OR an operator object — $eq, $ne, $in (non-empty array), $gt, $gte, $lt, $lte (numeric). E.g. { profileSlug: 'person' }, { profileSlug: { $in: ['person','contact'] } }, { score: { $gt: 30 } }. ENTITY PROPERTIES ARE FLAT: 'entity.update.completed' spreads the entity's changed properties onto event data under their BARE slug, so the key is 'score' — NOT 'properties.score', which resolves to undefined and silently never matches. A bare array value and a nested object value are BOTH rejected: use $in for several values, and a dot-notation key to reach nested data. audience (pod-wide): 'me' (default) or 'everyone'."
+            "Trigger settings. cron → { expression: '0 9 * * *', timezone: 'Europe/Paris' }. event → { eventPattern: 'entity.create.completed', filters: { ... } }. FILTERS GRAMMAR (enforced: others are REJECTED): each key is a dot-notation path into the event data ('profileSlug', 'channel.contextObjectType'); each value is EITHER a plain string/number/boolean/null (exact match) OR an operator object — $eq, $ne, $in (non-empty array), $gt, $gte, $lt, $lte (numeric). E.g. { profileSlug: 'person' }, { profileSlug: { $in: ['person','contact'] } }, { score: { $gt: 30 } }. ENTITY PROPERTIES ARE FLAT: 'entity.update.completed' spreads the entity's changed properties onto event data under their BARE slug, so the key is 'score', NOT 'properties.score' (never matches). A bare array or nested object value is rejected: use $in, or a dotted key. record (event) → '...and the record matches', view filters on the record: { profileSlug: 'deal', filters: [{ field: 'properties.amount', operator: 'greater_than', value: 1000 }] }; omitted on update = kept, null = removed. audience (pod-wide): 'me' (default) or 'everyone'."
           ),
         flowDefinition: z
           .looseObject({
@@ -8415,6 +8498,11 @@ export function toolDefinitions() {
     defineTool({
       name: "synap_update_automation",
       group: "capabilities",
+      door: {
+        class: "governed",
+        act: "record.change",
+        target: { on: "row", table: "automations", field: "id" },
+      },
       access: fence.WRITE,
       brief: {
         governance: { subjectType: "automation", action: "update" },
@@ -8558,6 +8646,11 @@ export function toolDefinitions() {
     defineTool({
       name: "synap_update_rule",
       group: "governance",
+      door: {
+        class: "governed",
+        act: "record.change",
+        target: { on: "row", table: "skills", field: "ruleId" },
+      },
       access: fence.WRITE,
       brief: {
         // The edit twin of `synap_create_rule`, governed under its own

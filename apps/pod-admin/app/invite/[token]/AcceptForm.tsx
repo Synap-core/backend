@@ -42,6 +42,7 @@ import {
 import { trpc } from "../../../lib/trpc";
 import { podUrl, podUrlOrNull } from "../../../lib/pod-address";
 import { finishSetupHref } from "./finish-setup-door";
+import { signInHref } from "../../../lib/sign-in-href";
 import {
   joinedDoors,
   MOBILE_FALLBACK,
@@ -49,6 +50,7 @@ import {
 } from "../../../lib/open-in";
 import { ExitLink, useIsPhone } from "../../../lib/exit-link";
 import { inviteT } from "./copy";
+import { openableApps, TeamApps, useTeamApps } from "./team-apps";
 import {
   acceptInviteRefusal,
   acceptLabel,
@@ -107,6 +109,8 @@ type PageState =
       email: string;
       signedIn: boolean;
       way?: SignInWay;
+      /** They were a member before they opened this link. */
+      already?: boolean;
     };
 
 /** Join (make the account) or sign in with an account this pod already has. */
@@ -121,9 +125,11 @@ const JOIN_DEPS: JoinDeps = {
 
 /**
  * Synap Cloud leaves this page and comes back to it (`?joined=synap_cloud`)
- * after the pod accepted the invite, which is then gone. What the Done screen
- * names (the space, the email) is kept for that return in this tab only.
- * Best-effort: without storage the person lands signed in on the console.
+ * after the pod accepted the invite, which is then gone. What only the invite
+ * knew (who invited, what was shared) is kept for that return, in this tab.
+ * It never says that the person joined: `DeadInvite` asks the pod. Kept after
+ * it is read, so a reload, or the page drawn again in the person's saved
+ * language, says the same.
  */
 const CLOUD_RETURN_KEY = (token: string) => `synap:invite-join:${token}`;
 const JOINED_PARAM = "joined";
@@ -153,7 +159,6 @@ function recallCloudJoin(
 ): (InviteSubject & { email: string }) | null {
   try {
     const raw = sessionStorage.getItem(CLOUD_RETURN_KEY(token));
-    sessionStorage.removeItem(CLOUD_RETURN_KEY(token));
     return raw ? (JSON.parse(raw) as InviteSubject & { email: string }) : null;
   } catch {
     return null;
@@ -270,52 +275,32 @@ export function AcceptForm({
 
   useEffect(() => {
     if (previewQuery.isLoading) return;
+    // A run that a newer one replaced, or that ends after the person joined,
+    // says nothing: it would draw the form or a dead link over "you're in".
+    let live = true;
+    const settle = (next: PageState) =>
+      setState((prev) => (!live || prev.status === "done" ? prev : next));
     void (async () => {
       if (previewQuery.isError) {
-        setState({ status: "error" });
+        settle({ status: "error" });
         return;
       }
       const preview = previewQuery.data;
-      // Back from Synap Cloud: the pod accepted the invite (so it is gone)
-      // and signed this browser in as the invited person.
-      if (!preview && joinedVia === "synap_cloud") {
-        const joined = recallCloudJoin(token);
-        const session = joined ? await whoami() : null;
-        const email = session?.identity.traits?.email;
-        if (joined && email?.toLowerCase() === joined.email.toLowerCase()) {
-          const landing = readerLanding(joined);
-          if (landing) {
-            window.location.assign(landing);
-            return;
-          }
-          setState({
-            status: "done",
-            subject: joined,
-            email: joined.email,
-            signedIn: true,
-            way: "synap_cloud",
-          });
-          return;
-        }
-      }
       if (!preview) {
-        setState({ status: "not-found" });
+        settle({ status: "not-found" });
         return;
       }
       if (preview.expired) {
-        setState({ status: "expired" });
+        settle({ status: "expired" });
         return;
       }
       const session = await whoami();
-      setState({ status: "ready", preview, session });
+      settle({ status: "ready", preview, session });
     })();
-  }, [
-    previewQuery.isLoading,
-    previewQuery.isError,
-    previewQuery.data,
-    joinedVia,
-    token,
-  ]);
+    return () => {
+      live = false;
+    };
+  }, [previewQuery.isLoading, previewQuery.isError, previewQuery.data]);
 
   if (state.status === "loading")
     return (
@@ -337,7 +322,11 @@ export function AcceptForm({
   if (state.status === "not-found")
     return (
       <Shell podHost={podHost}>
-        <NotFoundBody />
+        <DeadInvite
+          token={token}
+          justJoined={joinedVia === "synap_cloud"}
+          onMember={setState}
+        />
       </Shell>
     );
   if (state.status === "expired")
@@ -354,6 +343,7 @@ export function AcceptForm({
           email={state.email}
           signedIn={state.signedIn}
           way={state.way}
+          already={state.already}
         />
       </Shell>
     );
@@ -743,13 +733,28 @@ function CloudPanel({
     email: preview.email,
   }).split(preview.email);
 
+  // Asked from the pod's server while the person reads: no wait at the press.
+  // Only an answer already in hand is used; a slow, failed or unknown one is
+  // no prompt (the person lands on sign-in). Never shown on the page.
+  const accountStatus = trpc.workspaces.inviteAccountStatus.useQuery(
+    { token },
+    { retry: false, staleTime: Infinity }
+  );
+
   const go = async () => {
     setError(null);
     setLeaving(true);
     rememberCloudJoin(token, preview);
     try {
       const outcome = await joinWithSynapCloud(
-        { token, returnTo: joinReturnTo(token, "synap_cloud") },
+        {
+          token,
+          returnTo: joinReturnTo(token, "synap_cloud"),
+          email: preview.email,
+          ...(accountStatus.data?.hasAccount === false
+            ? { prompt: "create" as const }
+            : {}),
+        },
         JOIN_DEPS
       );
       await settle(outcome, {
@@ -1195,7 +1200,105 @@ function ErrorBody({ onRetry }: { onRetry: () => void }) {
   );
 }
 
-function NotFoundBody() {
+/** A refusal to answer this person, not a pod that did not answer. */
+function refusedToAnswer(
+  err: { data?: { code?: string } | null } | null
+): boolean {
+  const code = err?.data?.code;
+  return code === "UNAUTHORIZED" || code === "FORBIDDEN";
+}
+
+/**
+ * The link opens nothing: spent, withdrawn, or never real (the pod does not
+ * say which, and neither does this page). Who is signed in decides what they
+ * read. A member of this pod is told they are in, on the same screen as after
+ * joining: the link they used stays in their mailbox, and they open it again.
+ * Anyone else reads that it is no longer valid; signed out, with a way to sign
+ * in that says nothing about this invitation or any account.
+ *
+ * Membership is the pod's answer about the caller, never this browser's
+ * memory: a live `pod_members` row, or a seat in a space (someone invited to
+ * one space only). A removed person has neither.
+ */
+function DeadInvite({
+  token,
+  justJoined,
+  onMember,
+}: {
+  token: string;
+  /** Back from the Synap Cloud sign-up this link started. */
+  justJoined: boolean;
+  onMember: (done: PageState) => void;
+}) {
+  // undefined: not known yet.
+  const [session, setSession] = useState<KratosSession | null | undefined>();
+  useEffect(() => {
+    let live = true;
+    void whoami().then((s) => {
+      if (live) setSession(s);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  const email = session?.identity.traits?.email ?? "";
+  const kept = session ? recallCloudJoin(token) : null;
+  const joined =
+    kept && email.toLowerCase() === kept.email.toLowerCase() ? kept : null;
+  // Something shared to read makes no member: its own page checks who opens it.
+  const landing = joined ? readerLanding(joined) : null;
+  useEffect(() => {
+    if (landing) window.location.assign(landing);
+  }, [landing]);
+
+  const ask = { enabled: Boolean(session) && !landing, retry: 1 };
+  const member = trpc.workspaces.isPodMember.useQuery(undefined, ask);
+  const spaces = trpc.workspaces.list.useQuery(undefined, ask);
+  const seats = spaces.data?.filter(
+    (space) => space.accessKind === "member" && space.systemSlug !== "pod-admin"
+  );
+  const settled = !member.isLoading && !spaces.isLoading;
+  const isMember =
+    settled && (member.data === true || (seats?.length ?? 0) > 0);
+
+  // The page moves once, on the answer that settles it.
+  const told = useRef(false);
+  useEffect(() => {
+    if (!isMember || told.current) return;
+    told.current = true;
+    onMember({
+      status: "done",
+      subject: {
+        ...(justJoined && joined
+          ? joined
+          : {
+              type: "pod" as const,
+              inviterName: joined?.inviterName ?? "",
+              role: "member",
+            }),
+        spaceNames: seats?.map((space) => space.name) ?? null,
+      },
+      email,
+      signedIn: true,
+      ...(justJoined ? { way: "synap_cloud" } : { already: true }),
+    });
+  }, [isMember, joined, seats, email, justJoined, onMember]);
+
+  if (session === undefined || landing || isMember) return <LoadingBody />;
+  if (session === null) return <NotFoundBody signInTo={token} />;
+  if (!settled) return <LoadingBody />;
+  const unread = [member, spaces].filter(
+    (q) => q.isError && !refusedToAnswer(q.error)
+  );
+  if (unread.length > 0)
+    return (
+      <ErrorBody onRetry={() => unread.forEach((q) => void q.refetch())} />
+    );
+  return <NotFoundBody />;
+}
+
+function NotFoundBody({ signInTo }: { signInTo?: string }) {
   return (
     <>
       <AlertCircle className="h-10 w-10 text-foreground/30" />
@@ -1207,6 +1310,22 @@ function NotFoundBody() {
           {inviteT()("state.notFound.body")}
         </p>
       </div>
+      {signInTo ? (
+        <div className="flex flex-col items-start gap-2">
+          <p className="type-caption text-foreground/65">
+            {inviteT()("state.notFound.haveAccount")}
+          </p>
+          <Button
+            as="a"
+            href={signInHref(`/invite/${encodeURIComponent(signInTo)}`)}
+            color="primary"
+            radius="md"
+            size="md"
+          >
+            {inviteT()("state.notFound.signIn")}
+          </Button>
+        </div>
+      ) : null}
     </>
   );
 }
@@ -1240,11 +1359,13 @@ function DoneBody({
   email,
   signedIn,
   way,
+  already = false,
 }: {
   subject: InviteSubject;
   email: string;
   signedIn: boolean;
   way?: SignInWay;
+  already?: boolean;
 }) {
   const t = inviteT();
   const onPhone = useIsPhone();
@@ -1276,12 +1397,25 @@ function DoneBody({
   useEffect(() => {
     heading.current?.focus();
   }, []);
+  // The team's apps: a pod or space join, signed in on the pod (not a read).
+  const apps = openableApps(
+    useTeamApps(
+      signedIn &&
+        !isOwnershipSubject(subject) &&
+        (subject.type === "pod" || subject.type === "workspace")
+    )
+  );
+  const podDoor = consoleDoor && !consoleDoor.signIn ? consoleDoor.href : null;
+  const podFirst = apps.length === 0 && !finishHref;
   // How the person signs in next time; the email is drawn in bold.
-  const [signInBefore, signInAfter = ""] = t("done.signInAs", {
-    where: host ?? t("done.yourSynap"),
-    email,
-    way: way ?? "none",
-  }).split(email);
+  const signInLine = already
+    ? t("wrong.signedInAs", { email })
+    : t("done.signInAs", {
+        where: host ?? t("done.yourSynap"),
+        email,
+        way: way ?? "none",
+      });
+  const [signInBefore, signInAfter = ""] = email ? signInLine.split(email) : [];
   return (
     <>
       <CheckCircle2 aria-hidden className="h-10 w-10 text-success" />
@@ -1291,15 +1425,22 @@ function DoneBody({
           tabIndex={-1}
           className="font-heading type-title font-medium text-foreground outline-none"
         >
-          {isOwnershipSubject(subject)
-            ? t("owner.joined", { where: host ?? t("owner.thisPod") })
-            : joinedHeadline(subject, host)}
+          {already
+            ? t("done.already", { name: host ?? t("owner.thisPod") })
+            : isOwnershipSubject(subject)
+              ? t("owner.joined", { where: host ?? t("owner.thisPod") })
+              : subject.type === "pod"
+                ? t("done.in", { name: host ?? t("owner.thisPod") })
+                : joinedHeadline(subject, host)}
         </h1>
-        <p className="type-caption leading-relaxed text-foreground/65">
-          {signInBefore}
-          <span className="font-medium text-foreground/85">{email}</span>
-          {signInAfter}
-        </p>
+        <GivenLine subject={subject} />
+        {email ? (
+          <p className="type-caption leading-relaxed text-foreground/65">
+            {signInBefore}
+            <span className="font-medium text-foreground/85">{email}</span>
+            {signInAfter}
+          </p>
+        ) : null}
       </div>
       {way === "synap_cloud" ? <LinkCloudStep /> : null}
       {finishHref ? (
@@ -1314,13 +1455,27 @@ function DoneBody({
           {t("done.finish")}
         </Button>
       ) : null}
+      <TeamApps apps={apps} />
+      {podDoor ? (
+        <Button
+          as="a"
+          href={podDoor}
+          color={podFirst ? "primary" : "default"}
+          variant={podFirst ? "solid" : "flat"}
+          radius="md"
+          size="lg"
+          className="min-h-11 w-full sm:w-auto sm:self-start"
+        >
+          {t("done.openPod", { name: host ?? t("owner.thisPod") })}
+        </Button>
+      ) : null}
       {relay ? (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <Button
             as="a"
             href={relay.href}
-            color={finishHref ? "default" : "primary"}
-            variant={finishHref ? "flat" : "solid"}
+            color="default"
+            variant="flat"
             radius="md"
             size="md"
           >
@@ -1339,15 +1494,31 @@ function DoneBody({
         </div>
       ) : null}
       {podUrlOrNull() ? <PodAddress origin={new URL(podUrl()).origin} /> : null}
-      {consoleDoor ? (
+      {consoleDoor?.signIn ? (
         <a
           href={consoleDoor.href}
           className="inline-flex min-h-10 items-center self-start type-caption text-foreground/70 underline-offset-2 hover:text-foreground hover:underline"
         >
-          {consoleDoor.signIn ? t("done.signIn") : t("done.home")}
+          {t("done.signIn")}
         </a>
       ) : null}
     </>
+  );
+}
+
+/** What the person was given, in plain words; a pod join with no space says so. */
+function GivenLine({ subject }: { subject: InviteSubject }) {
+  const t = inviteT();
+  if (subject.type !== "pod" || isOwnershipSubject(subject)) return null;
+  if (!subject.spaceNames) return null;
+  return (
+    <p className="type-caption leading-relaxed text-foreground/85">
+      {subject.spaceNames.length > 0
+        ? t("done.gave", { names: subject.spaceNames.join(", ") })
+        : subject.inviterName
+          ? t("done.gaveNone", { inviter: subject.inviterName })
+          : t("done.gaveNoneYet")}
+    </p>
   );
 }
 
@@ -1359,6 +1530,14 @@ function DoneBody({
  */
 function LinkCloudStep() {
   const cloud = resolveSignInWayLabel("synap_cloud");
+  // The pod keeps it when the CP linked the person at the accept
+  // (`uiPreferences.cloudLinkRecordedAt`). Unknown (no answer, an error) keeps
+  // the button; while it loads the place stays quiet, never shown then removed.
+  const prefs = trpc.preferences.get.useQuery(undefined, { retry: false });
+  if (prefs.isLoading) return <div aria-hidden className="min-h-24" />;
+  const ui = prefs.data?.uiPreferences as
+    { cloudLinkRecordedAt?: string } | undefined;
+  if (ui?.cloudLinkRecordedAt) return null;
   return (
     <div className="flex flex-col items-start gap-2 rounded-medium p-3 ring-1 ring-inset ring-primary/30">
       <p className="flex items-start gap-2 type-caption leading-relaxed text-foreground/75">
@@ -1386,7 +1565,10 @@ function LinkCloudStep() {
  */
 function PodAddress({ origin }: { origin: string }) {
   return (
-    <div className="flex flex-col gap-1">
+    <details className="flex flex-col gap-1">
+      <summary className="flex min-h-11 cursor-pointer items-center type-meta text-foreground/65">
+        {inviteT()("done.address")}
+      </summary>
       <p className="type-meta text-foreground/65">
         {inviteT()("form.podAddressAsk")}
       </p>
@@ -1401,7 +1583,7 @@ function PodAddress({ origin }: { origin: string }) {
           ariaLabel={inviteT()("form.copyAddress")}
         />
       </div>
-    </div>
+    </details>
   );
 }
 

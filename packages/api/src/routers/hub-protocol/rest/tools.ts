@@ -27,6 +27,8 @@
  *   DELETE /tools/:id                         — delete a tool (proposal-gated)
  */
 
+import { hubDoor } from "../../../access/door-rule.js";
+import { TOOL_AUTH_BINDINGS } from "@synap-core/types/capability-manifest";
 import { presenceProofSchema } from "@synap-core/types/presence";
 import { z } from "@hono/zod-openapi";
 
@@ -346,13 +348,13 @@ export function registerToolsRoutes(app: HubHono): void {
     tags: ["Tools"],
     summary: "Set a tool's dynamic auth binding",
     description:
-      "Sets the `authBinding` on a tool (static/per_user/per_agent/per_entity). " +
+      "Sets the `authBinding` on a tool (static/fixed/per_user/per_agent/per_entity). " +
       "Owner-gated: workspace owner, or pod-admin for pod-wide tools. " +
       "Changing the binding resets approval. Requires hub-protocol.write scope.",
     request: {
       params: z.object({ id: z.string().uuid() }),
       body: z.object({
-        authBinding: z.enum(["static", "per_user", "per_agent", "per_entity"]),
+        authBinding: z.enum(TOOL_AUTH_BINDINGS),
       }),
     },
     responses: {
@@ -698,42 +700,50 @@ export function registerToolsRoutes(app: HubHono): void {
   // ── DELETE /tools/:id ──────────────────────────────────────────────────────
   // Thin door over the governed toolsRouter.delete (write-gate on the loaded
   // row's workspaceId + checkPermissionOrPropose + audit all run inside).
-  app.delete("/tools/:id", async (c) => {
-    if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
-      return c.json(
-        { error: "Insufficient scope: hub-protocol.write required" },
-        403
-      );
+  app.delete(
+    "/tools/:id",
+    hubDoor({
+      class: "governed",
+      act: "record.delete",
+      target: { on: "row", table: "tools", field: "id" },
+    }),
+    async (c) => {
+      if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
+        return c.json(
+          { error: "Insufficient scope: hub-protocol.write required" },
+          403
+        );
+      }
+
+      const id = requireUuidParam(c, "id");
+      if (id instanceof Response) return id;
+      const idCheck = z.string().uuid().safeParse(id);
+      if (!idCheck.success) {
+        return c.json({ error: "id must be a UUID" }, 400);
+      }
+
+      try {
+        const acting = await resolveActingContext(c, {});
+        if (!acting.ok) return c.json({ error: acting.error }, acting.status);
+
+        const ctx = await createHubProtocolCallerContext(
+          acting.userId,
+          c.get("scopes") as string[]
+        );
+        const caller = toolsRouter.createCaller(ctx as never);
+        const result = await caller.delete({ id });
+
+        return c.json(
+          { status: result.status, proposalId: result.proposalId ?? null },
+          200
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Unknown error";
+        logger.error({ err, id }, "tools delete failed");
+        return c.json({ error: msg }, httpStatusForTrpcError(err));
+      }
     }
-
-    const id = requireUuidParam(c, "id");
-    if (id instanceof Response) return id;
-    const idCheck = z.string().uuid().safeParse(id);
-    if (!idCheck.success) {
-      return c.json({ error: "id must be a UUID" }, 400);
-    }
-
-    try {
-      const acting = await resolveActingContext(c, {});
-      if (!acting.ok) return c.json({ error: acting.error }, acting.status);
-
-      const ctx = await createHubProtocolCallerContext(
-        acting.userId,
-        c.get("scopes") as string[]
-      );
-      const caller = toolsRouter.createCaller(ctx as never);
-      const result = await caller.delete({ id });
-
-      return c.json(
-        { status: result.status, proposalId: result.proposalId ?? null },
-        200
-      );
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "Unknown error";
-      logger.error({ err, id }, "tools delete failed");
-      return c.json({ error: msg }, httpStatusForTrpcError(err));
-    }
-  });
+  );
 
   // ── PATCH /tools/:id ────────────────────────────────────────────────────────
   app.patch("/tools/:id", async (c) => {
@@ -817,7 +827,7 @@ export function registerToolsRoutes(app: HubHono): void {
 
     const parsed = z
       .object({
-        authBinding: z.enum(["static", "per_user", "per_agent", "per_entity"]),
+        authBinding: z.enum(TOOL_AUTH_BINDINGS),
       })
       .safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {

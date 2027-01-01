@@ -40,12 +40,16 @@ import {
   owedOfReceipt,
 } from "../services/entities/entity-fact.js";
 import { MEDIA_COPY_UPLOAD_KIND } from "../services/media-copy/media-copy-documents.js";
-import { canWrite, userPrincipal } from "../access/door.js";
+import { canRead, canWrite, userPrincipal } from "../access/door.js";
 import {
   loadSignableDocument,
   loadSignableFileEntity,
   type SignableFileEntity,
 } from "../utils/stored-file-access.js";
+import {
+  DOCUMENT_AT_MISS,
+  isNoReleaseMiss,
+} from "../services/document-patch/document-at.js";
 import {
   requestPresignedUpload,
   storeDocumentFromPresignedUpload,
@@ -719,6 +723,11 @@ async function finishUpload(p: {
   const createdEntityId = p.entityId;
   if (channelId) {
     try {
+      // Linked to a conversation its person reads; the file is kept either way.
+      const readsIt = await canRead(userPrincipal(userId), {
+        room: `channel:${channelId}`,
+      });
+      if (!readsIt) throw new Error("Channel not found");
       await db
         .insert(channelContextItems)
         .values({
@@ -922,6 +931,14 @@ fileUploadApp.get("/documents/:documentId/url", async (c) => {
     // says what it signed. Dimensions are not stored for uploads.
     return c.json({ url, expiresAt, mimeType: document.mimeType });
   } catch (error) {
+    // The version read's typed miss (NO_RELEASE), said as the document read
+    // says it.
+    if (isNoReleaseMiss(error)) {
+      return c.json(
+        { error: (error as Error).message, code: DOCUMENT_AT_MISS.noRelease },
+        404
+      );
+    }
     logger.error(
       { err: error, documentId },
       "Failed to generate document presigned URL"

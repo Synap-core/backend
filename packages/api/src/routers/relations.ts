@@ -36,6 +36,7 @@
 
 import { z } from "zod";
 import { router, protectedProcedure, credentialProcedure } from "../trpc.js";
+import { doorMeta } from "../access/door-rule.js";
 import {
   db,
   eq,
@@ -53,6 +54,7 @@ import {
 } from "@synap/database";
 import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
 import {
+  liveRelationWhere,
   relations,
   relationDefs,
   entities,
@@ -354,7 +356,8 @@ export const relationsRouter = router({
                     ? inArray(relations.targetEntityId, [...targets])
                     : undefined
                 )
-              : undefined
+              : undefined,
+            liveRelationWhere()
           ),
           // `id` is the unique tiebreak, and it is NOT optional. Postgres gives no
           // stable order across separate LIMIT/OFFSET queries when the sort key
@@ -413,6 +416,8 @@ export const relationsRouter = router({
         entityId: z.string().uuid(),
         /** Explicit read lens; omitted uses the active workspace header. */
         workspaceId: z.string().uuid().nullable().optional(),
+        /** A link type the page means, read beside the types found (a list made by hand). */
+        type: z.string().min(1).max(100).optional(),
         limit: z.number().int().min(1).max(MEMBERS_PAGE_MAX).default(50),
         offset: z.number().int().min(0).default(0),
       })
@@ -420,6 +425,7 @@ export const relationsRouter = router({
     .query(async ({ input, ctx }) => {
       const access = relationReadAccess(ctx, input.workspaceId);
       return readMembers({
+        type: input.type,
         access,
         userId: ctx.userId,
         workspaceId: input.workspaceId,
@@ -507,7 +513,7 @@ export const relationsRouter = router({
 
       const [results, dependencyRows] = await Promise.all([
         scopedDb(access).findMany<typeof relations.$inferSelect>(relations, {
-          where: whereClause,
+          where: and(whereClause, liveRelationWhere()),
           orderBy: [desc(relations.createdAt)],
           limit: input.limit,
         }),
@@ -553,7 +559,8 @@ export const relationsRouter = router({
               eq(relations.sourceEntityId, input.entityId),
               eq(relations.targetEntityId, input.entityId)
             ),
-            input.type ? eq(relations.type, input.type) : undefined
+            input.type ? eq(relations.type, input.type) : undefined,
+            liveRelationWhere()
           ),
           orderBy: [desc(relations.createdAt)],
           limit: input.limit,
@@ -564,7 +571,8 @@ export const relationsRouter = router({
         >(relations, {
           where: and(
             eq(relations.sourceEntityId, input.entityId),
-            input.type ? eq(relations.type, input.type) : undefined
+            input.type ? eq(relations.type, input.type) : undefined,
+            liveRelationWhere()
           ),
           orderBy: [desc(relations.createdAt)],
           limit: input.limit,
@@ -575,7 +583,8 @@ export const relationsRouter = router({
         >(relations, {
           where: and(
             eq(relations.targetEntityId, input.entityId),
-            input.type ? eq(relations.type, input.type) : undefined
+            input.type ? eq(relations.type, input.type) : undefined,
+            liveRelationWhere()
           ),
           orderBy: [desc(relations.createdAt)],
           limit: input.limit,
@@ -649,7 +658,13 @@ export const relationsRouter = router({
         const rows = await db
           .select({ type: relations.type })
           .from(relations)
-          .where(and(eq(col, input.entityId), relationVisibility));
+          .where(
+            and(
+              eq(col, input.entityId),
+              relationVisibility,
+              liveRelationWhere()
+            )
+          );
         const counts: Record<string, number> = {};
         for (const r of rows) {
           counts[r.type] = (counts[r.type] ?? 0) + 1;
@@ -743,6 +758,13 @@ export const relationsRouter = router({
    * exposure floor then scopes their reads to that anchor's exposed entities only.
    */
   grantAnchorMembership: credentialProcedure
+    .meta(
+      doorMeta({
+        class: "governed",
+        act: "record.change",
+        target: { on: "row", table: "projects", field: "anchorId" },
+      })
+    )
     .input(
       z.object({
         anchorId: z.string().uuid(),
@@ -934,7 +956,8 @@ export const relationsRouter = router({
                 or(
                   eq(relations.sourceEntityId, input.entityId),
                   eq(relations.targetEntityId, input.entityId)
-                )
+                ),
+                liveRelationWhere()
               ),
               orderBy: [desc(relations.createdAt)],
               limit: input.limit,
@@ -1261,7 +1284,8 @@ export const relationsRouter = router({
           where: and(
             eq(relations.sourceEntityId, input.sourceEntityId!),
             eq(relations.targetEntityId, input.targetEntityId!),
-            ...(input.type ? [eq(relations.type, input.type)] : [])
+            ...(input.type ? [eq(relations.type, input.type)] : []),
+            liveRelationWhere()
           ),
           columns: { id: true },
         });
@@ -1278,7 +1302,7 @@ export const relationsRouter = router({
       // Gate on the relation's REAL workspace — the perm check below keys off
       // the request workspaceId, which doesn't pin the relation row.
       const relRow = await database.query.relations.findFirst({
-        where: eq(relations.id, relationId),
+        where: and(eq(relations.id, relationId), liveRelationWhere()),
         columns: { workspaceId: true, type: true },
       });
       if (!relRow) {
@@ -1411,7 +1435,7 @@ export const relationsRouter = router({
       // Floored before it reaches the payload: a caller who cannot write the
       // relation's workspace gets no endpoint ids back through a proposal.
       const relationToDelete = await database.query.relations.findFirst({
-        where: eq(relations.id, input.id),
+        where: and(eq(relations.id, input.id), liveRelationWhere()),
         columns: {
           sourceEntityId: true,
           targetEntityId: true,
@@ -1758,9 +1782,12 @@ export const relationsRouter = router({
 
       // 2. Check for existing relations (idempotency)
       const existingRelations = await database.query.relations.findMany({
-        where: inArray(
-          relations.type,
-          input.relations.map((r) => r.type)
+        where: and(
+          inArray(
+            relations.type,
+            input.relations.map((r) => r.type)
+          ),
+          liveRelationWhere()
         ),
         columns: {
           id: true,

@@ -162,13 +162,11 @@ body {
   background: color-mix(in srgb, var(--synap-muted) 14%, transparent);
   color: var(--synap-color-secondary);
 }
-.rq-row {
-  border: 1px solid var(--synap-border-color);
-  border-radius: var(--synap-radius-container);
-}
+/* A request's row: its list draws the edge and the lines between rows. */
 .rq-row:has([aria-current="true"]) {
   background: var(--synap-background-surface);
-  border-color: color-mix(in srgb, var(--synap-primary) 55%, transparent);
+  outline: 1px solid color-mix(in srgb, var(--synap-primary) 55%, transparent);
+  outline-offset: -1px;
 }
 /* Text set in the accent: the accent's ink, never its fill (a fill is never text). */
 .rq-ink {
@@ -412,5 +410,40 @@ body {
   .cs-mark .cs-halo,
   .cs-rise {
     animation: none !important;
+  }
+}
+
+/* ----------------------------------------------------------------------
+ * "Opening <app>" (`app/_lib/app-opening/app-opening.tsx`): the screen
+ * arrives once, then its picture breathes while the person waits. Named
+ * motion tokens only. Reduced motion: still, no movement.
+ * ------------------------------------------------------------------- */
+.app-opening {
+  animation: app-opening-in var(--synap-duration-rise) var(--synap-ease-enter)
+    both;
+}
+.app-opening-mark {
+  animation: app-opening-breathe calc(var(--synap-duration-slower) * 9)
+    ease-in-out infinite;
+}
+@keyframes app-opening-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes app-opening-breathe {
+  50% {
+    transform: scale(1.045);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-opening,
+  .app-opening-mark {
+    animation: none;
   }
 }

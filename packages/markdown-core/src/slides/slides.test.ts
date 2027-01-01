@@ -4,6 +4,7 @@
  * from Content Studio's composition tests.
  */
 import { describe, expect, it } from "vitest";
+import { GROWTH_TEST_MS, readsOnce } from "../__fixtures__/growth.js";
 import {
   PAGE_TEMPLATES,
   defaultRecipe,
@@ -234,6 +235,29 @@ describe("the steps", () => {
     expect(readDeck(three.deck).ok).toBe(true);
   });
 
+  it("what is added never takes the id of what was removed", () => {
+    const made = deck([text("text-1", "Theirs"), text("text-2", "Theirs too")]);
+    const left = removeObjects(made, "s1", ["text-1"]);
+    const added = addObject(left, "s1", { kind: "text", style: "text" })!;
+    const pasted = pasteObjects(left, "s1", [made.slides[0]!.objects[0]!]);
+    for (const id of [added.id, ...pasted.ids]) {
+      expect(id).not.toBe("text-1");
+      expect(id).not.toBe("text-2");
+    }
+    expect(readDeck(pasted.deck).ok).toBe(true);
+    // Two drawn alike still have an id each.
+    const same = () => 0.5;
+    const one = addObject(left, "s1", { kind: "text", style: "text" }, same)!;
+    const two = addObject(
+      one.deck,
+      "s1",
+      { kind: "text", style: "text" },
+      same
+    )!;
+    expect(two.id).not.toBe(one.id);
+    expect(readDeck(two.deck).ok).toBe(true);
+  });
+
   it("adds, copies, moves and removes slides; the last one stays", () => {
     const random = () => 0.123456789;
     const added = addSlide(d, "s1", random)!;
@@ -414,6 +438,17 @@ describe("deckFromMade", () => {
     expect(shown.slides[1]!.notes).toContain("say it slowly");
   });
 
+  it("shows the notes a page holds even when its recipe says it does not: an earlier version restored", () => {
+    // The notes are in the page, the recipe is that of a later make without.
+    const held = { ...made({}, { notes: true }), recipe: made().recipe };
+    expect(held.html).toContain('<aside class="notes"');
+    const restored = deckFromMade(held)!;
+    expect(restored.showNotes).toBe(true);
+    expect(restored.slides[1]!.notes).toContain("say it slowly");
+    // A page with no aside stays as it was.
+    expect(deckFromMade(made())!.showNotes).toBe(false);
+  });
+
   it("answers null for a page somebody changed into what no template draws", () => {
     const input = made();
     const changed = (from: string, to: string) => {
@@ -427,6 +462,8 @@ describe("deckFromMade", () => {
       changed('<div class="stage">', '<div class="stage"><img src="x">')
     ).toBeNull();
     expect(changed("</section>", "")).toBeNull();
+    // A tag named as something every object has is a tag nobody knows.
+    expect(changed("<p>", "<p><constructor>x</constructor>")).toBeNull();
     expect(
       deckFromMade({ ...input, recipe: defaultRecipe("page") })
     ).toBeNull();
@@ -456,37 +493,45 @@ describe("deckFromMade", () => {
   const BIG = 1_900_000;
   const slideWith = (inner: string) =>
     `<html><head></head><body><section class="slide" data-slide=""><div class="stage">${inner}</div></section></body></html>`;
-  const many = (piece: string) => piece.repeat(Math.floor(BIG / piece.length));
-  it.each([
-    ["spaces", slideWith(`<p>a${many(" ")}b</p>`)],
-    ["spaces, then a break", slideWith(`<p>${many(" ")}\n</p>`)],
-    ["breaks", slideWith(`<p>${many(" \n")}</p>`)],
-    ["bodies", `<html>${many("<body>")}`],
-    ["bodies in a page", slideWith(many("<body>"))],
-    ["ends", `<html><body>${many("</body></html> ")}x`],
-    ["tags one in another", slideWith(many("<strong>"))],
-    ["an address never closed", slideWith(`<a href="${many("x ")}`)],
-    ["attributes", slideWith(`<a${many(" href")}`)],
-    ["signs", slideWith(`<p>${many("&amp;")}</p>`)],
-    ["paragraphs", slideWith(many("<p>a</p>"))],
+  const many = (size: number, piece: string) =>
+    piece.repeat(Math.floor(size / piece.length));
+  it.each<[string, (size: number) => string]>([
+    ["spaces", (n) => slideWith(`<p>a${many(n, " ")}b</p>`)],
+    ["spaces, then a break", (n) => slideWith(`<p>${many(n, " ")}\n</p>`)],
+    ["breaks", (n) => slideWith(`<p>${many(n, " \n")}</p>`)],
+    ["bodies", (n) => `<html>${many(n, "<body>")}`],
+    ["bodies in a page", (n) => slideWith(many(n, "<body>"))],
+    ["ends", (n) => `<html><body>${many(n, "</body></html> ")}x`],
+    ["tags one in another", (n) => slideWith(many(n, "<strong>"))],
+    ["an address never closed", (n) => slideWith(`<a href="${many(n, "x ")}`)],
+    ["attributes", (n) => slideWith(`<a${many(n, " href")}`)],
+    ["signs", (n) => slideWith(`<p>${many(n, "&amp;")}</p>`)],
+    ["paragraphs", (n) => slideWith(many(n, "<p>a</p>"))],
     [
       "cells",
-      slideWith(
-        `<div class="table"><table><tr>${many("<td>a</td>")}</tr></table></div>`
-      ),
+      (n) =>
+        slideWith(
+          `<div class="table"><table><tr>${many(n, "<td>a</td>")}</tr></table></div>`
+        ),
     ],
     [
       "slides",
-      `<html><body>${many('<section class="slide" data-slide=""><div class="stage"></div></section>')}</body></html>`,
+      (n) =>
+        `<html><body>${many(n, '<section class="slide" data-slide=""><div class="stage"></div></section>')}</body></html>`,
     ],
-  ])("a page of nothing but %s takes no time", (_name, html) => {
-    const input = made();
-    const started = performance.now();
-    const d = deckFromMade({ ...input, html });
-    // What it can read, its reader still refuses when a deck cannot hold it.
-    if (d) readDeck(d);
-    expect(performance.now() - started).toBeLessThan(3_000);
-  });
+  ])(
+    "a page of nothing but %s is read once",
+    (_name, htmlOf) => {
+      const input = made();
+      const read = (html: string) => {
+        const d = deckFromMade({ ...input, html });
+        // What it can read, its reader still refuses when a deck cannot hold it.
+        if (d) readDeck(d);
+      };
+      expect(readsOnce(htmlOf, read, BIG)).toBe(true);
+    },
+    GROWTH_TEST_MS
+  );
 
   it("more than a deck can hold is refused by its reader, never cut", () => {
     const d = deckFromMade({

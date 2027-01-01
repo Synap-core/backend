@@ -61,6 +61,7 @@ import {
   CELL_FRAME_MAX_BYTES,
   MAP_HOST_SELECTS,
   cellDeclaresInput,
+  cellEditsByHand,
   cellMayAct,
   cellMayDictate,
   cellPresentation,
@@ -162,7 +163,7 @@ function PartlyRead({ retry }: { retry?: () => void }) {
  * object only. Once picked the failure goes and the page's own content
  * draws, with the switch's "Not your default" mark and its Reset.
  */
-export function BasicLookDoor({ subject }: { subject: RendererSubject }) {
+function BasicLookDoor({ subject }: { subject: RendererSubject }) {
   return (
     <Button
       size="sm"
@@ -244,6 +245,7 @@ export function ModuleCell({
   turn,
   dictate,
   acts,
+  podLens,
   proposed,
   review,
   readSurface,
@@ -289,6 +291,8 @@ export function ModuleCell({
   dictate?: boolean;
   /** The frame may send a block's action: its installed cell declares `act` (`cellMayAct`). */
   acts?: boolean;
+  /** The frame may search the whole pod: it edits a page or slides by hand (`cellEditsByHand`). */
+  podLens?: boolean;
   /** A proposed state, for a cell that declared it (`CellByKey` checks). */
   proposed?: CellFrameProposed | null;
   /** A cell not approved yet: run in review mode (`ModuleFrame`). */
@@ -378,6 +382,7 @@ export function ModuleCell({
           turn={turn}
           dictate={dictate}
           acts={acts}
+          podLens={podLens}
           proposed={proposed}
           review={review}
           readSurface={readSurface ?? localHost.readSurface}
@@ -675,6 +680,10 @@ export function CellByKey({
         // A local pack's cell never acts: its code is not the pod's verified
         // bundle (`cellMayAct` trusts the INSTALLED row).
         acts={!review && !proposed && !query.local && cellMayAct(query.data)}
+        // The same row, for its search (frame contract 78); the pod checks it.
+        podLens={
+          !review && !proposed && !query.local && cellEditsByHand(query.data)
+        }
         {...(narrow ? { narrow } : {})}
         proposed={proposed ?? null}
         review={review ?? null}
@@ -732,6 +741,29 @@ export function frameAnchorIdentity(
     ...(anchor ? { anchor } : {}),
     ...(hostSelects ? { filters: { ...MAP_HOST_SELECTS } } : {}),
   };
+}
+
+/** What a cell drawing `subject` is told it draws. */
+export function subjectIdentity(
+  subject: RendererSubject,
+  anchor?: FrameAnchor | null,
+  hostSelects = false
+): Omit<ModuleFrameIdentity, "typeKey"> {
+  switch (subject.kind) {
+    case "view":
+      return { viewId: subject.viewId };
+    case "document":
+      // A document a request would create has no id yet: its frame is anchored
+      // to nothing and draws its proposed body.
+      return subject.documentId ? { documentId: subject.documentId } : {};
+    case "entity":
+      return { entityId: subject.entityId, profileSlug: subject.profileSlug };
+    default:
+      return frameAnchorIdentity(
+        subjectFrameAnchor(subject, anchor),
+        hostSelects
+      );
+  }
 }
 
 /** A surface the object opens on, as the page is handed it to draw. */
@@ -854,7 +886,11 @@ export function RenderedObject({
    */
   narrow?: CellFrameViewNarrow | null;
 }) {
-  const { state, drawn } = useDrawnRenderer(subject, { workspaceId });
+  const { state, drawn } = useDrawnRenderer(
+    subject,
+    { workspaceId },
+    { asChosen: Boolean(proposed) }
+  );
   const words: RendererWordSubject =
     subject.kind === "view"
       ? "view"
@@ -912,21 +948,7 @@ export function RenderedObject({
   // The one resolution's cell, or the one the person picked over it.
   const cellKey = drawn.cellKey;
   if (cellKey) {
-    const identity: Omit<ModuleFrameIdentity, "typeKey"> =
-      subject.kind === "view"
-        ? { viewId: subject.viewId }
-        : subject.kind === "document"
-          ? // A document a request would create has no id yet: its frame
-            // is anchored to nothing and draws its proposed body.
-            subject.documentId
-            ? { documentId: subject.documentId }
-            : {}
-          : subject.kind === "entity"
-            ? { entityId: subject.entityId, profileSlug: subject.profileSlug }
-            : frameAnchorIdentity(
-                subjectFrameAnchor(subject, anchor),
-                hostSelects
-              );
+    const identity = subjectIdentity(subject, anchor, hostSelects);
     const fallbackNode = own(false);
     return (
       <div className="flex flex-col gap-3">

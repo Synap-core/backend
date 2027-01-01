@@ -42,6 +42,7 @@
  * were skipped, so the order of the others stays true.
  */
 
+import { keepConnectionRecordsPrivate } from "./private-landing.js";
 import { and, entities, getDb, inArray, isNotNull } from "@synap/database";
 import { createLogger } from "@synap-core/core";
 import { EXPOSURE_RELATION_TYPES } from "../../utils/project-scope.js";
@@ -307,6 +308,20 @@ async function resolveSide(
   const landing = await resolveLanding(ctx, mapping);
   ctx.workspaceId = landing.workspaceId;
   ctx.landing = landing;
+  // The members land by the same rule as every record of one person's
+  // connection (`private-landing.ts`): privately on a first landing, and on
+  // every run once they did, until the owner chooses a space.
+  if (
+    await keepConnectionRecordsPrivate(ctx, {
+      firstLanding: !record?.state.cursor,
+      landedPrivate: record?.state.landedPrivate === true,
+    })
+  ) {
+    await env.patchKindState(ctx, {
+      landedPrivate: true,
+      landedIn: null,
+    });
+  }
   if (
     linkSpace !== null &&
     !(await recordKindLookup.canWrite(run.ctx.owner, linkSpace))

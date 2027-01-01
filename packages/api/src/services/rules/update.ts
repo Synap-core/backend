@@ -71,6 +71,8 @@ import {
 } from "@synap/database";
 import { AUTOMATION_STATUSES } from "@synap-core/types/units";
 import {
+  AUTOMATION_READ_SCOPE_KEY,
+  keepRecordClause,
   AUTOMATION_SAVE_SPACE_KEY,
   MAX_AI_DISPATCHES_PER_DAY_KEY,
   MAX_RUNS_PER_DAY_KEY,
@@ -131,6 +133,8 @@ export const RULE_RUN_POLICY_TRIGGER_KEYS = [
   MAX_AI_DISPATCHES_PER_DAY_KEY,
   // Where it saves in no space: chosen on the behaviour, not in the sentence.
   AUTOMATION_SAVE_SPACE_KEY,
+  // What its runs read: chosen on the behaviour, not in the sentence.
+  AUTOMATION_READ_SCOPE_KEY,
 ] as const;
 
 export function withRunPolicy(
@@ -162,6 +166,11 @@ export interface UpdateRuleGovernedInput {
    * (`automationStatusAtCreate`).
    */
   approval?: { authorAgentUserId: string | null; personApproved: boolean };
+  /**
+   * Whose an automation this edit makes is, when a request is applied: its own
+   * person. `userId` (the approver) only gives the right to write it.
+   */
+  ownerUserId?: string;
   /**
    * The approval replay only: the base this edit was proposed on
    * (`services/proposals/edit-base`, stamped below). The rule is rebuilt whole,
@@ -583,6 +592,7 @@ export async function updateRuleGoverned(
         .select({
           id: automations.id,
           workspaceId: automations.workspaceId,
+          createdBy: automations.createdBy,
           metadata: automations.metadata,
           triggerConfig: automations.triggerConfig,
         })
@@ -609,7 +619,12 @@ export async function updateRuleGoverned(
     // replaces, also when a scope change re-creates it (decision 4dd3094e).
     const triggerConfig = await withCronTimezone(db, {
       triggerType: compiled.trigger.triggerType,
-      triggerConfig: withRunPolicy(compiled.trigger.triggerConfig, replaced),
+      // The sentence has no words for a `record` clause: it stays as stored.
+      triggerConfig: keepRecordClause(
+        compiled.trigger.triggerType,
+        withRunPolicy(compiled.trigger.triggerConfig, replaced),
+        replaced
+      ),
       replaces: replaced,
     });
     // Any owned automation we are NOT reusing is retired — including one left
@@ -627,7 +642,12 @@ export async function updateRuleGoverned(
       const caller = automationsRouter.createCaller({
         db,
         authenticated: true as const,
-        userId: input.userId,
+        // Only its owner changes an automation: the request's person when it
+        // is theirs, else whoever writes.
+        userId:
+          input.ownerUserId && reusable.createdBy === input.ownerUserId
+            ? input.ownerUserId
+            : input.userId,
         workspaceId: targetWorkspaceId,
         governedByParentWrite: "rule.update",
       } as unknown as Context);
@@ -684,7 +704,7 @@ export async function updateRuleGoverned(
           } as Parameters<
             typeof materializeAutomationForPrincipal
           >[0]["definition"],
-          createdBy: input.userId,
+          createdBy: input.ownerUserId ?? input.userId,
           agentUserId:
             input.agentUserId ?? input.approval?.authorAgentUserId ?? null,
           personApproved: input.approval?.personApproved ?? false,

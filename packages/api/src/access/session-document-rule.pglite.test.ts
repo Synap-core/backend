@@ -807,15 +807,21 @@ describe("3. a read of a few documents probes their own artifacts, not every ses
     // seated session.
     const before = await rowsReadFor(previousSessionDocumentRule(reader), ids);
     expect(
-      rosterSubPlans(before.root).some((plan) =>
-        relationsRead(plan).includes("focus_sessions")
+      Math.max(
+        ...rosterSubPlans(before.root).map((plan) =>
+          rowsReadFrom(plan, "focus_sessions")
+        )
       )
-    ).toBe(true);
+    ).toBeGreaterThanOrEqual(BULK);
     // Not "at most twelve rows": with this fixture's statistics the planner
     // drives the NOT EXISTS from every session-document artifact (it expects
-    // 10, there are 2,000), in both forms. What the probe removes is the
-    // roster's own read of every seated session, on top of that.
-    expect(before.sessions - after.sessions).toBeGreaterThanOrEqual(BULK);
+    // 10, there are 2,000), in both forms. The probe adds no session to that:
+    // at most one per artifact of a session.
+    const { rows: ofSessions } = await q<{ n: number }>(
+      `select count(*)::int as n from artifacts where session_id is not null`
+    );
+    expect(after.sessions).toBeLessThanOrEqual(ofSessions[0]!.n);
+    expect(before.sessions).toBeGreaterThan(after.sessions);
   });
 });
 

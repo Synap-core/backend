@@ -79,7 +79,14 @@ describe("messaging.external.send approve executor", () => {
     expect(exec).toBeDefined();
     const data = { threadId: "t-1", body: "hi", platform: "linkedin" };
     await exec.execute({
-      proposal: { id: "p-1", workspaceId: null, sessionId: null, data },
+      proposal: {
+        id: "p-1",
+        workspaceId: null,
+        sessionId: null,
+        // Asked by the person who approves (every filing door writes it).
+        subjectUserId: "owner-1",
+        data,
+      },
       payload: data,
       userId: "owner-1",
       input: { proposalId: "p-1" },

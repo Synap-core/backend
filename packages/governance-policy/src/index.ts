@@ -934,10 +934,11 @@ type StructureDoor = Extract<
 
 /**
  * AGENT STRUCTURE WRITES — an agent adding to what the pod DOES or how it is
- * ORGANISED always proposes (D1/D2): a workspace, a cell definition or
- * placement, a renderer promotion, a playbook, an automation or its activation.
- * The narrow doors (Raycast, claude.ai) expose these, so the pod guarantees
- * review before any door does.
+ * ORGANISED proposes (D1/D2): a workspace, a cell definition or placement, a
+ * renderer promotion, a playbook, an automation or its activation. The pod's
+ * own switches yield the floor (`floorsYield`: an optimistic pod); no rule does.
+ * The narrow doors (Raycast, claude.ai) expose these, so the pod decides
+ * before any door does.
  *
  * Sibling of rung 2.08 with the same guarantees (above rules 2.8, ownership 3,
  * DEFAULT_AUTO_APPROVE 8; humans never reach the engine). Its
@@ -2832,6 +2833,7 @@ export const REVERSIBILITY_DOOR_CLASS = {
   "capability/add_credential": "disruptive", // scope: a key a capability can act with
   "capability/attach": "disruptive", // egress
   "capability/create": "disruptive", // egress
+  "capability/delete": "disruptive", // destroy: uninstalls it with its own tools and skills
   "capability/delete_credential": "disruptive", // destroy: a credential stops working
   "capability/renderer.set": "disruptive", // struct: how a capability renders everywhere
   "capability/update_credential": "disruptive", // scope: which key a capability acts with
@@ -3077,6 +3079,7 @@ export const GATE_DOOR_REACH = {
   "capability/add_credential": "scope",
   "capability/attach": "egress",
   "capability/create": "egress",
+  "capability/delete": "destroy-hard",
   "capability/delete_credential": "destroy-hard",
   "capability/renderer.set": "struct",
   "capability/update_credential": "scope",
@@ -3556,6 +3559,11 @@ export const GATE_WRITE_DOORS = {
   "capability/add_credential": "gate",
   "capability/attach": "gate",
   "capability/create": "gate",
+  // `DELETE /capabilities/containers/:id` and `capabilities.uninstall`: an agent
+  // ASKS to uninstall; `delete` is a DESTRUCTIVE_ACTIONS token, so it always
+  // proposes. Approving replays it as the approver, whose owner / pod-admin
+  // floor runs again (`routers/proposals/executors/capability.ts`).
+  "capability/delete": "gate",
   // `DELETE /capabilities/:id/credentials/:credentialId`: an agent ASKS to
   // remove a credential; `delete` is a DESTRUCTIVE_ACTIONS token, so it always
   // proposes. Approving removes it as the approver, who must own it
@@ -4270,6 +4278,10 @@ export function deriveGatePairFromOperations(
  * `ProposalExecutor.key` must accept them alongside the composite doors.
  */
 export const PROPOSAL_TYPE_ONLY_EXECUTOR_KEYS = [
+  // A send an automation that asks first planned (`webhook`, a writing
+  // `fetch`, `channel_message`), filed by @synap/jobs `proposeAsksFirstSend`
+  // under the target type of the step it came from.
+  "automation.send",
   "capability.enable",
   "capability.install",
   "capability.run",

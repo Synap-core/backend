@@ -12,6 +12,7 @@
 
 import {
   isPodRoute,
+  readCommentAnchor,
   SessionAnchorSchema,
   type ScreenBuild,
   type ScreenShown,
@@ -19,14 +20,18 @@ import {
 } from "@synap-core/types/comment-anchor";
 import { isUuid } from "@synap-core/types/property-render";
 import { parseOpenParams } from "../../../../open/open-params";
+import {
+  sessionFileLanding,
+  uploadRefusal,
+  type SentFile,
+  type Words,
+} from "../../../command-bar/attach-model";
 import { drawnRead, type LocalPackConnection } from "./local-pack-model";
 
-type LocalPackBuild = Extract<ScreenBuild, { source: "local-pack" }>;
-
-/** Who a comment goes to: the dev server's work session, and the build seen. */
+/** Who a comment goes to: the work session, and the build seen. */
 export interface CommentTarget {
   sessionId: string;
-  build: LocalPackBuild;
+  build: ScreenBuild;
 }
 
 const SHA256 = /^[0-9a-f]{64}$/;
@@ -82,6 +87,34 @@ export interface ScreenNow {
   search: string;
   width: number;
   height: number;
+  /** The stored picture's file id, when the person added one. */
+  screenshot?: string;
+}
+
+/** The picture on a clipboard; null when it holds words (they are pasted). */
+export function pastedPicture(
+  data: Pick<DataTransfer, "files" | "getData">
+): File | null {
+  if (data.getData("text/plain")) return null;
+  return [...data.files].find((f) => f.type.startsWith("image/")) ?? null;
+}
+
+export type StoredPicture =
+  { ok: true; fileId: string } | { ok: false; words: Words };
+
+/**
+ * Stores the picture in the work session's space, before the comment that
+ * names it. No room is passed: the comment is what speaks there. Rejects only
+ * when the session cannot be read.
+ */
+export async function storePicture(p: {
+  readSession: () => Promise<{ workspaceId?: string | null }>;
+  upload: (workspaceId: string) => Promise<SentFile>;
+}): Promise<StoredPicture> {
+  const landing = sessionFileLanding(await p.readSession());
+  if (!landing.ok) return { ok: false, words: { key: "attach.noSpace" } };
+  const sent = await p.upload(landing.workspaceId);
+  return sent.ok ? sent : { ok: false, words: uploadRefusal(sent.status) };
 }
 
 export interface SessionCommentInput {
@@ -114,6 +147,7 @@ export function sessionCommentInput(
         w: Math.max(1, Math.round(screen.width)),
         h: Math.max(1, Math.round(screen.height)),
       },
+      ...(screen.screenshot ? { screenshot: screen.screenshot } : {}),
     },
   });
   if (!parsed.success) return null;
@@ -136,6 +170,7 @@ export interface CommentMessageFacts {
 }
 
 export interface CommentThreadFacts extends CommentMessageFacts {
+  anchor?: unknown;
   replies: CommentMessageFacts[];
 }
 
@@ -154,6 +189,8 @@ export interface CommentLine {
 }
 
 export interface CommentThreadRow extends CommentLine {
+  /** The file id of the picture the comment was sent with. */
+  picture: string | null;
   replies: CommentLine[];
 }
 
@@ -187,6 +224,13 @@ export function commentAuthor(
   return viewerId !== null && m.userId === viewerId ? "you" : "person";
 }
 
+function pictureOf(anchor: unknown): string | null {
+  const read = readCommentAnchor(anchor);
+  return read?.kind === "session"
+    ? (read.anchor.screen.screenshot ?? null)
+    : null;
+}
+
 function lineOf(m: CommentMessageFacts, viewerId: string | null): CommentLine {
   return {
     id: m.id,
@@ -213,6 +257,7 @@ export function commentListView(
   const threads = query.data.threads
     .map((t) => ({
       ...lineOf(t, viewerId),
+      picture: pictureOf(t.anchor),
       replies: t.replies.map((r) => lineOf(r, viewerId)),
     }))
     .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0))

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * A deck saved from the page that draws it: `RenderedObject` mounted with the
+ * A deck, or a page, saved from the page that draws it: `RenderedObject` mounted with the
  * props `document-view.tsx` gives it, the real resolution, cell, module frame
  * and host, down to the pod's client. Nothing in between is handed a value.
  *
@@ -12,8 +12,11 @@
  *    hears the new revision; the page is read again;
  *  - another document's save is refused, and so is any save of a frame that
  *    draws no stored document yet, or that only has a room's document;
+ *  - a page edited by hand: the same, through `documents.savePageLayout`;
  *  - a block's action from the same mount still reaches its own door;
- *  - a person who leaves while the frame holds a change is held.
+ *  - a person who leaves while the frame holds a change is held;
+ *  - its search of the whole pod reaches the door as one, and a cell that
+ *    saves nothing by hand has its ask dropped.
  *
  * Stood in: the pod's answers (`trpc`) and the bundle's host modules. Not
  * covered: the frame's own code (a test posts what it posts) and that
@@ -27,8 +30,11 @@ const CELL = "cell:synap-renderers:slides";
 const { pod, utils } = vi.hoisted(() => {
   const pod = {
     saveSlides: vi.fn(),
+    savePageLayout: vi.fn(),
     answerOutput: vi.fn(),
     readAgain: vi.fn(),
+    frameRead: vi.fn(),
+    savesNothing: false,
   };
   const nothing = { invalidate: () => {} };
   return {
@@ -36,8 +42,12 @@ const { pod, utils } = vi.hoisted(() => {
     // One object for every render, as the real `useUtils` hands it.
     utils: {
       client: {
-        documents: { saveSlides: { mutate: pod.saveSlides } },
+        documents: {
+          saveSlides: { mutate: pod.saveSlides },
+          savePageLayout: { mutate: pod.savePageLayout },
+        },
         focusSessions: { answerOutput: { mutate: pod.answerOutput } },
+        surfaces: { frameRead: { query: pod.frameRead } },
       },
       documents: { get: { invalidate: pod.readAgain } },
       entities: { get: nothing },
@@ -61,31 +71,46 @@ vi.mock("../../../../lib/trpc", () => {
       setSha256: "s",
       reactVersion: "19",
     },
-    defaults: { slides: "slides" },
-    installed: [
-      {
-        key: "cell:synap-renderers:slides",
-        runtime: "frame",
-        contentKind: "document",
-        viewTypes: [],
-      },
-    ],
+    defaults: { slides: "slides", page: "page" },
+    installed: ["slides", "page"].map((name) => ({
+      key: `cell:synap-renderers:${name}`,
+      runtime: "frame",
+      contentKind: "document",
+      viewTypes: [],
+    })),
   });
-  const cell = answer({
-    typeKey: "cell:synap-renderers:slides",
-    rendererType: "frame",
-    rendererSource: "export default function Slides() { return null; }",
-    workspaceId: null,
-    trustLevel: "installed",
-    writes: [{ op: "act" }, { op: "save_slides" }],
-  });
+  const cellOf = (name: string) =>
+    answer({
+      typeKey: `cell:synap-renderers:${name}`,
+      rendererType: "frame",
+      rendererSource: "export default function Drawn() { return null; }",
+      workspaceId: null,
+      trustLevel: "installed",
+      writes: [{ op: "act" }, { op: `save_${name}` }],
+    });
+  // One object for every render, as a query hands it.
+  const cells = {
+    slides: cellOf("slides"),
+    page: cellOf("page"),
+    // The same installed cell, declaring no save of a page or of slides.
+    reader: cellOf("nothing"),
+  };
   const none = answer(undefined);
   return {
     trpc: {
       useUtils: () => utils,
       renderers: { status: { useQuery: () => status } },
       profiles: { getEffectiveRenderers: { useQuery: () => none } },
-      widgetDefinitions: { get: { useQuery: () => cell } },
+      widgetDefinitions: {
+        get: {
+          useQuery: (asked: { typeKey?: string }) =>
+            pod.savesNothing
+              ? cells.reader
+              : asked?.typeKey?.endsWith(":page")
+                ? cells.page
+                : cells.slides,
+        },
+      },
       sync: { getStatus: { useQuery: () => none } },
       users: { me: { useQuery: () => none } },
       surfaces: { context: { useQuery: () => answer({ brand: null }) } },
@@ -107,7 +132,7 @@ vi.mock("./use-host-modules", async (importOriginal) => ({
 }));
 
 import { createModuleFrameHost } from "./module-frame";
-import { NOT_THIS_DECK } from "./bridge-writes";
+import { NOT_THIS_DECK, NOT_THIS_PAGE } from "./bridge-writes";
 import { RenderedObject } from "./rendered-object";
 
 (
@@ -128,8 +153,11 @@ let host: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
   pod.saveSlides.mockReset().mockResolvedValue({ revision: 4 });
+  pod.savePageLayout.mockReset().mockResolvedValue({ revision: 8 });
   pod.answerOutput.mockReset().mockResolvedValue({ ok: true });
   pod.readAgain.mockReset();
+  pod.savesNothing = false;
+  pod.frameRead.mockReset().mockResolvedValue({ rows: [] });
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
@@ -139,8 +167,11 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-/** The deck's page, and what its frame says and hears. */
-async function openDeck(documentId: string) {
+/** The document's page, and what its frame says and hears. */
+async function openDeck(
+  documentId: string,
+  edits: "slides" | "page" = "slides"
+) {
   await act(async () =>
     root.render(
       <RenderedObject
@@ -148,7 +179,7 @@ async function openDeck(documentId: string) {
           kind: "document",
           documentId,
           documentType: "html",
-          deck: true,
+          edits,
         }}
         workspaceId="ws-1"
         title="Plan"
@@ -288,5 +319,79 @@ describe("a deck saved from its own page", () => {
     await say({ type: "synap:unsaved", state: "saved" });
     expect(followed).toEqual(["goals"]);
     document.removeEventListener("click", follow);
+  });
+});
+
+describe("the whole pod, searched from an editor", () => {
+  const search = {
+    type: "synap:query",
+    id: "q1",
+    operation: "palette.search",
+    params: { query: "acme", lens: "pod" },
+  };
+
+  it.each(["slides", "page"] as const)(
+    "%s: the ask reaches the door as the pod-wide lens, never as a param",
+    async (edits) => {
+      const { say } = await openDeck(DECK, edits);
+      await say(search);
+      expect(pod.frameRead).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          surface: { kind: "cell", typeKey: `cell:synap-renderers:${edits}` },
+          op: "palette.search",
+          params: { query: "acme" },
+          workspaceId: "ws-1",
+          podWide: true,
+        })
+      );
+    }
+  );
+
+  it("a cell that saves nothing by hand reads in the page's space", async () => {
+    pod.savesNothing = true;
+    const { say } = await openDeck(DECK);
+    await say(search);
+    expect(pod.frameRead).toHaveBeenCalledTimes(1);
+    expect(pod.frameRead.mock.calls[0]![0]).toMatchObject({
+      workspaceId: "ws-1",
+    });
+    expect(pod.frameRead.mock.calls[0]![0]).not.toHaveProperty("podWide");
+  });
+});
+
+describe("a page saved from its own page", () => {
+  const page = { kind: "page" };
+  const savePage = (documentId: string) => ({
+    type: "synap:mutate",
+    id: "p1",
+    operation: "save_page",
+    payload: { documentId, baseRevision: 7, page },
+  });
+
+  it("reaches the pod's save, the frame hears the revision, and the page is read again", async () => {
+    const { say, answer } = await openDeck(DECK, "page");
+    await say(savePage(DECK));
+    expect(pod.savePageLayout).toHaveBeenCalledExactlyOnceWith({
+      documentId: DECK,
+      baseRevision: 7,
+      page,
+    });
+    expect(answer()).toMatchObject({
+      status: "approved",
+      data: { revision: 8 },
+    });
+    expect(pod.readAgain).toHaveBeenCalledWith({ documentId: DECK });
+    expect(pod.saveSlides).not.toHaveBeenCalled();
+  });
+
+  it("another document's save is refused, whatever the frame says", async () => {
+    const { say, answer } = await openDeck(DECK, "page");
+    await say(savePage(OTHER));
+    expect(answer()).toMatchObject({
+      status: "denied",
+      error: NOT_THIS_PAGE,
+      code: "FORBIDDEN",
+    });
+    expect(pod.savePageLayout).not.toHaveBeenCalled();
   });
 });

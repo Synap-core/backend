@@ -6,6 +6,7 @@
  * generated `workspaces:` type stays byte-identical.
  */
 
+import { doorMeta } from "../../access/door-rule.js";
 import { z } from "zod";
 import {
   podAdminProcedure,
@@ -67,10 +68,12 @@ import {
   isPodAdmin,
   materializePodAdminsIntoWorkspace,
   mayActOnMember,
+  podRankOf,
 } from "../../utils/workspace-role.js";
 import { POD_ADMIN_SYSTEM_SLUG } from "@synap-core/types/console";
 import { auditLog } from "../../utils/audit-log.js";
 import { acceptInviteFor, isOwnershipInvite } from "./accept-invite-for.js";
+import { checkHubRateLimit } from "../../utils/hub-protocol-rate-limit.js";
 import { isKnownInviteType } from "./invite-type.js";
 import { assertAnchorAdmin } from "../../services/sharing/anchor-admin.js";
 import {
@@ -83,7 +86,9 @@ import { readPersonInviteSubject } from "../../services/sharing/share-service.js
 import {
   findInviteByToken,
   inviteTokenColumns,
+  inviteTokenDigest,
   newInviteToken,
+  newLinkColumns,
 } from "./invite-token.js";
 import { disconnectAllUserConnections } from "../../services/capabilities/capability-nango-sync.js";
 import { endIdentitySessions } from "../../services/kratos-sessions.js";
@@ -96,6 +101,7 @@ import {
   getAgentIdBySlug,
 } from "../../utils/personal-channel.js";
 import {
+  askCpInviteAccountStatus,
   emailAnswer,
   emailInvite,
   INVITE_TTL_MS,
@@ -109,7 +115,11 @@ import {
  * What a list of pending invites carries: never the link (decision B2: a
  * link is shown once, at creation; its token is kept only as a digest).
  */
-const INVITE_LIST_COLUMNS = { token: false, tokenDigest: false } as const;
+const INVITE_LIST_COLUMNS = {
+  token: false,
+  tokenDigest: false,
+  earlierTokenDigests: false,
+} as const;
 
 /**
  * Ask the CP to email an invite and record it there; KEEP the email's answer:
@@ -256,6 +266,13 @@ export const inviteProcedures = {
    * Add member to workspace
    */
   addMember: credentialProcedure
+    .meta(
+      doorMeta({
+        class: "governed",
+        act: "space.manage",
+        target: { on: "space", field: "workspaceId" },
+      })
+    )
     .input(
       z.object({
         workspaceId: z.string().uuid(),
@@ -456,6 +473,13 @@ export const inviteProcedures = {
    * Remove member from workspace
    */
   removeMember: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "governed",
+        act: "space.manage",
+        target: { on: "space", field: "workspaceId" },
+      })
+    )
     .input(
       z.object({
         workspaceId: z.string().uuid(),
@@ -596,6 +620,13 @@ export const inviteProcedures = {
    * Update member role
    */
   updateMemberRole: credentialProcedure
+    .meta(
+      doorMeta({
+        class: "governed",
+        act: "space.manage",
+        target: { on: "space", field: "workspaceId" },
+      })
+    )
     .input(
       z.object({
         workspaceId: z.string().uuid(),
@@ -826,7 +857,7 @@ export const inviteProcedures = {
         notInArray(invites.type, [...READ_ONLY_INVITE_TYPES])
       ),
       // The recipient's own links (the apps accept by token); never a digest.
-      columns: { tokenDigest: false },
+      columns: { tokenDigest: false, earlierTokenDigests: false },
       with: { workspace: { columns: { name: true } } },
       orderBy: [desc(invites.createdAt)],
     });
@@ -929,6 +960,12 @@ export const inviteProcedures = {
    * Revoke an invite (workspace or pod).
    */
   revokeInvite: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "person-only",
+        target: { on: "row", table: "invites", field: "id" },
+      })
+    )
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ input, ctx }) => {
       const invite = await db.query.invites.findFirst({
@@ -953,11 +990,22 @@ export const inviteProcedures = {
 
   /**
    * "Copy a new link" (decision B2): the pod keeps only a digest of a link's
-   * token, so an old link cannot be shown again. This revokes the old link
-   * and mints a new one for the same invite (same person, role and space),
-   * valid for a fresh 7 days, and answers its token ONCE.
+   * token, so an old link cannot be shown again. This mints a new one for the
+   * same invite (same person, role and space), gives the invite a fresh 7
+   * days, and answers the new token ONCE.
+   *
+   * The links already sent for a pod or space invite keep working until it is
+   * accepted, withdrawn or expired (`newLinkColumns`). An invite to OWN the
+   * pod, and a record or page shared by email, keep one link: the new one ends
+   * the old one.
    */
   regenerateInvite: credentialProcedure
+    .meta(
+      doorMeta({
+        class: "person-only",
+        target: { on: "row", table: "invites", field: "id" },
+      })
+    )
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ input, ctx }) => {
       const invite = await db.query.invites.findFirst({
@@ -969,23 +1017,50 @@ export const inviteProcedures = {
 
       const token = newInviteToken();
       const expiresAt = new Date(Date.now() + INVITE_TTL_MS);
-      const [renewed] = await db
-        .update(invites)
-        .set({ ...inviteTokenColumns(token), expiresAt })
-        .where(eq(invites.id, invite.id))
-        .returning({ id: invites.id, expiresAt: invites.expiresAt });
+      const keepsEarlierLinks =
+        !isReadOnlyInviteType(invite.type) && !isOwnershipInvite(invite);
+      // The row is read again under its lock: two new links asked for at once
+      // must both end up kept.
+      const renewed = await db.transaction(async (tx) => {
+        const [current] = await tx
+          .select()
+          .from(invites)
+          .where(eq(invites.id, invite.id))
+          .for("update");
+        if (!current) return undefined;
+        const [row] = await tx
+          .update(invites)
+          .set({
+            ...(keepsEarlierLinks
+              ? newLinkColumns(current, token)
+              : { ...inviteTokenColumns(token), earlierTokenDigests: null }),
+            expiresAt,
+          })
+          .where(eq(invites.id, invite.id))
+          .returning({
+            id: invites.id,
+            token: invites.token,
+            expiresAt: invites.expiresAt,
+          });
+        return row;
+      });
       if (!renewed)
         throw new TRPCError({ code: "NOT_FOUND", message: "Invite not found" });
 
-      // The Control Plane keys its copy by token: the old one is revoked
-      // there, the new one synced (no email: the inviter copies the link).
+      // The Control Plane holds ONE record per invite, keyed by the token the
+      // row holds. While the earlier links live that token does not change, so
+      // the record only gets its new date, and an accept or a withdrawal still
+      // settles it. Otherwise the old one is revoked there and the new one
+      // synced (no email either way: the inviter copies the link).
       // A person invite (project, page) is pod-local: the CP holds no record.
       if (!isReadOnlyInviteType(invite.type)) {
-        void notifyCpInviteLifecycle({
-          inviteToken: invite.token,
-          event: "revoked",
-          actorUserId: ctx.userId,
-        });
+        if (!keepsEarlierLinks) {
+          void notifyCpInviteLifecycle({
+            inviteToken: invite.token,
+            event: "revoked",
+            actorUserId: ctx.userId,
+          });
+        }
         let workspaceName: string | null = null;
         if (invite.type === "workspace" && invite.workspaceId) {
           const ws = await db.query.workspaces.findFirst({
@@ -996,7 +1071,7 @@ export const inviteProcedures = {
         }
         void notifyCpInviteSync({
           type: invite.type,
-          inviteToken: token,
+          inviteToken: renewed.token,
           email: invite.email,
           role: invite.role,
           workspaceId: invite.workspaceId,
@@ -1498,16 +1573,19 @@ export const inviteProcedures = {
       ]);
 
       // Removing a pod admin from the pod removes their admin: the owner's
-      // call alone (founder, 15 Dec 2026). The owner is protected below
-      // (nobody outranks them, and the last owner stays).
-      const [targetPodRole, myPodRole] = await Promise.all([
-        getPodAdminRole(input.userId),
+      // call alone (founder, 15 Dec 2026). The owner is protected by the same
+      // rank, seated in the Pod Admin space or only named there.
+      const [targetRank, myPodRole] = await Promise.all([
+        podRankOf(input.userId),
         getPodAdminRole(ctx.userId),
       ]);
-      if (targetPodRole !== null && myPodRole !== "owner") {
+      if (targetRank !== null && myPodRole !== "owner") {
         throw new TRPCError({
           code: "FORBIDDEN",
-          message: "Only the pod's owner can remove a pod admin.",
+          message:
+            targetRank === "owner"
+              ? "The pod's owner cannot be removed. They hand the pod over first, with Change the owner."
+              : "Only the pod's owner can remove a pod admin.",
         });
       }
 
@@ -1747,6 +1825,40 @@ export const inviteProcedures = {
     }),
 
   /**
+   * Whether the invited address has a Synap Cloud account, for the invite
+   * page's "Continue with Synap Cloud" (sign-up for a newcomer, sign-in for a
+   * returning person). Only the token's holder can ask, only for a live
+   * pod/workspace invite (the kinds the Control Plane records); anything else,
+   * and any Control Plane failure, is `{ hasAccount: null }`: no hint, the
+   * person lands on sign-in. The Control Plane answers the calling pod about
+   * its own invite only. Never logged.
+   */
+  inviteAccountStatus: publicProcedure
+    .input(z.object({ token: z.string().min(1).max(512) }))
+    .query(async ({ input }) => {
+      // A small budget per invite, keyed on the token's digest (never the
+      // token); over it the answer is the same as any other: no hint.
+      try {
+        checkHubRateLimit(
+          inviteTokenDigest(input.token),
+          "inviteAccountStatus"
+        );
+      } catch {
+        return { hasAccount: null };
+      }
+      const invite = await findInviteByToken(input.token);
+      const live =
+        invite !== undefined &&
+        (invite.type === "pod" || invite.type === "workspace") &&
+        invite.expiresAt >= new Date();
+      // Asked with the token the CP knows this invite by, whichever of the
+      // invite's links the person opened.
+      return {
+        hasAccount: live ? await askCpInviteAccountStatus(invite.token) : null,
+      };
+    }),
+
+  /**
    * Preview invite details (public — no auth required).
    * Returns type so the landing page can adapt its UI.
    */
@@ -1841,6 +1953,12 @@ export const inviteProcedures = {
    * Reject an invite addressed to the current user (recipient decline).
    */
   rejectInvite: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "person-only",
+        target: { on: "row", table: "invites", field: "id" },
+      })
+    )
     .input(z.object({ id: z.string().uuid(), reason: z.string().optional() }))
     .mutation(async ({ input, ctx }) => {
       const me = await db.query.users.findFirst({

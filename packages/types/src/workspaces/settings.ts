@@ -11,6 +11,7 @@
 
 import type { AiPosture } from "../profiles/ai-posture.js";
 import type { VisualIdentity } from "../projects/identity.js";
+import type { TemplateLabels } from "./labels.js";
 import type {
   SpaceBrief,
   SpaceBriefAnchor,
@@ -95,6 +96,17 @@ export interface TemplatePackEntry {
    * `profiles.<slug>.displayName`): the base's own updates leave them.
    */
   overrides?: string[];
+  /**
+   * Its labels (`WorkspaceDefinitionInput.labels`, every language), so the
+   * base's own updates and the other layers name its items in its words
+   * (`template-labels.ts`).
+   */
+  labels?: TemplateLabels;
+  /**
+   * It adds no kind, view or playbook: it only labels the layers beneath. Its
+   * words fill only a key no other layer labels.
+   */
+  labelsOnly?: true;
 }
 
 export interface TemplatePackNotAdded {
@@ -160,6 +172,12 @@ export interface TemplateState {
    * A space whose name differs from it was renamed by a person.
    */
   nameFromTemplate?: string;
+  /**
+   * The space's own template's labels (`WorkspaceDefinitionInput.labels`),
+   * recorded when it applies, so an extension's pass knows which words the
+   * base gives (`template-labels.ts`).
+   */
+  labels?: TemplateLabels;
   /**
    * The template data changes (conversion opKeys) the last stamp is HELD for
    * (TEMPLATE-LIFECYCLE Contract C): layer 1 and layer 2 converged, but a

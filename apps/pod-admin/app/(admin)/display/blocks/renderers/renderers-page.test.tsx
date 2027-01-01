@@ -1,78 +1,58 @@
 /**
- * Display › Building blocks › Renderers is two tabs of the page (founder,
- * 14 Dec 2026): Renderers (Synap's card, the packs, the Local pack, the
- * catalog's trust) and Who draws what, its own tab rather than a section
- * under the packs. The tab is in the address (`?tab=who-draws`), so a link
- * lands on it; the address with no tab is Renderers.
- * Drawn through the real page and the real tab strip; the cards are stand-ins.
+ * Building blocks › Renderers explains and reads only: what draws
+ * each type, for everyone. The controls live in Settings: an admin gets one
+ * door there, a member the sentence saying who chooses.
  */
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { h } = vi.hoisted(() => ({ h: { search: "" } }));
+const { h } = vi.hoisted(() => ({
+  h: { search: "", role: "member", status: {} as Record<string, unknown> },
+}));
 
 vi.mock("next/navigation", () => ({
-  usePathname: () => "/building-blocks/renderers",
-  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
   useSearchParams: () => new URLSearchParams(h.search),
 }));
-vi.mock("../../../../../lib/trpc", () => ({ trpc: {} }));
-vi.mock("../../renderers/_lib/renderers-card", () => ({
-  RenderersCard: () => <p>stand-in: renderers card</p>,
+vi.mock("../../../../../lib/trpc", () => ({
+  trpc: { renderers: { status: { useQuery: () => h.status } } },
 }));
-vi.mock("../../renderers/_lib/catalog-trust-card", () => ({
-  CatalogTrustCard: () => <p>stand-in: catalog trust</p>,
-}));
-vi.mock("../../renderers/_lib/local-pack-card", () => ({
-  LocalPackCard: () => <p>stand-in: local pack</p>,
-}));
-vi.mock("../../renderers/_lib/who-draws-card", () => ({
-  WhoDrawsCard: () => <p>stand-in: who draws what</p>,
-}));
-vi.mock("../../renderers/_lib/packs-card", async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  PacksCard: () => <p>stand-in: packs</p>,
+vi.mock("../../../components/side-nav-role", () => ({
+  useConsoleRole: () => h.role,
 }));
 
 import DisplayRenderersPage from "./renderers-page";
-import { en } from "../../renderers/_lib/copy";
-import {
-  RENDERERS_TAB_PARAM,
-  WHO_DRAWS_TAB,
-} from "../../renderers/_lib/packs-model";
+import { en } from "./copy";
 
-const draw = (search: string) => {
-  h.search = search;
-  return renderToStaticMarkup(<DisplayRenderersPage />);
-};
+const draw = () => renderToStaticMarkup(<DisplayRenderersPage />);
 
-describe("Display › Renderers: two tabs", () => {
-  // Catches: Who draws what drawn as a section of the Renderers tab again.
-  it("the address with no tab is Renderers: its cards, not the choices", () => {
-    const out = draw("");
-    expect(out).toContain('role="tablist"');
-    expect(out).toContain(`aria-label="${en["tabs.label"]}"`);
-    expect(out).toContain(en["renderers.title"]);
-    expect(out).toContain(en["packs.who.title"]);
-    expect(out).toContain("stand-in: renderers card");
-    expect(out).toContain("stand-in: packs");
-    expect(out).toContain("stand-in: local pack");
-    expect(out).toContain("stand-in: catalog trust");
-    expect(out).not.toContain("stand-in: who draws what");
+describe("Building blocks › Renderers: read only", () => {
+  beforeEach(() => {
+    h.search = "";
+    h.role = "member";
+    h.status = { data: { bundle: null, installed: [] } };
   });
 
-  // Catches: a tab that is not in the address (a link cannot land on it).
-  it("?tab=who-draws lands on Who draws what, alone", () => {
-    expect(RENDERERS_TAB_PARAM).toBe("tab");
-    const out = draw(`${RENDERERS_TAB_PARAM}=${WHO_DRAWS_TAB}`);
-    expect(out).toContain("stand-in: who draws what");
-    expect(out).not.toContain("stand-in: renderers card");
-    expect(out).not.toContain("stand-in: packs");
+  it("a member reads what draws each type, with no control and no door", () => {
+    const out = draw();
+    expect(out).toContain(en["types.views"]);
+    expect(out).toContain(en.plain);
+    expect(out).toContain(en["member.note"]);
+    expect(out).not.toContain("<button");
+    expect(out).not.toContain("/settings/renderers");
   });
 
-  it("an unknown tab in the address reads as Renderers", () => {
-    const out = draw(`${RENDERERS_TAB_PARAM}=nope`);
-    expect(out).toContain("stand-in: renderers card");
-    expect(out).not.toContain("stand-in: who draws what");
+  it("an admin gets one door to Settings, which keeps the tab", () => {
+    h.role = "admin";
+    h.search = "tab=who-draws";
+    const out = draw();
+    expect(out.match(/href="\/settings\/renderers/g)).toHaveLength(1);
+    expect(out).toContain('href="/settings/renderers?tab=who-draws"');
+  });
+
+  it("a failed read is said, never the plain card", () => {
+    h.status = { isError: true };
+    const out = draw();
+    expect(out).toContain(en.failed);
+    expect(out).not.toContain(en.plain);
   });
 });

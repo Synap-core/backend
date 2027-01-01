@@ -19,7 +19,9 @@
  * upsert, dep validation, realtime emit). This is mapping only.
  */
 
+import { isLabPod } from "@synap/shared-utils";
 import { defineCell } from "./define-cell.js";
+import { refuseAgentCell } from "./refuse-agent-cell.js";
 import type { DbOrTx } from "./place-cell-on-view.js";
 import {
   CELL_PRESENTATION_CONFIG_KEY,
@@ -184,6 +186,12 @@ export interface InstallCellFromDefinitionInput {
   liveRoomAllowed?: true;
   /** With `reads`: a bundle's declaration, held to the read ceiling (`DefineCellInput.bundleReads`). */
   bundleReads?: true;
+  /**
+   * A lab preview (`POST /api/hub/renderer-bundles/lab-preview`), whose door
+   * already judged the caller: a pod admin or their agent, whose key may
+   * install packages. Ignored on a pod that is not a lab.
+   */
+  labPreview?: true;
   /** Renderer bundles only: the cell's config (`{ editorSchema }`). */
   defaultConfig?: Record<string, unknown>;
   userId: string;
@@ -205,6 +213,9 @@ export function packageCellTypeKey(
 export async function installCellFromDefinition(
   input: InstallCellFromDefinitionInput
 ): Promise<{ typeKey: string; changeType: "created" | "updated" }> {
+  // Its callers ask about the package, never about this cell. A lab preview's
+  // door judges an agent itself, so it is the one install an agent may make.
+  if (!(input.labPreview && isLabPod())) refuseAgentCell(input.name);
   const { definition } = input;
   if (!definition?.code) {
     throw new Error(
@@ -234,13 +245,15 @@ export async function installCellFromDefinition(
     viewTypes: Array.isArray(definition.viewTypes)
       ? definition.viewTypes
       : undefined,
-    // Undefined (not `[]`) when the payload says nothing about egress, so a
-    // re-install from a source-only payload cannot silently REVOKE a declared
-    // grant — the same omit-is-silence contract as `viewTypes`. An explicit
-    // `[]` in the package DOES clear it.
-    externalHosts: Array.isArray(definition.externalHosts)
-      ? definition.externalHosts
-      : undefined,
+    // The websites it declares are the list a person accepts with it. When it
+    // names none, an update with other code or more reads loses the ones a
+    // person had allowed (`sitesAsWritten`): a silent update keeps no grant.
+    ...(Array.isArray(definition.externalHosts)
+      ? {
+          externalHosts: definition.externalHosts,
+          sitesAllowedBy: "package" as const,
+        }
+      : {}),
     contentKind: resolveCellContentKind(
       definition.contentKind,
       definition.viewTypes
@@ -257,8 +270,8 @@ export async function installCellFromDefinition(
     // erase a stamp a versioned install wrote — see `packageVersion`.
     version: input.packageVersion ?? undefined,
     // Every caller is a person's install (tRPC `cells.install`,
-    // `market.install`, `/packages/apply`, a renderer bundle; `defineCell`
-    // refuses an acting agent): the frame of what they installed writes
+    // `market.install`, `/packages/apply`, a renderer bundle; an acting
+    // agent is refused above): the frame of what they installed writes
     // directly (`resolveViewTrust`).
     trustLevel: "installed",
     tx: input.tx,

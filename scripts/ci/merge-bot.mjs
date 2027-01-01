@@ -169,6 +169,47 @@
  *    pass, and no update while more than MAX_QUEUED_RUNS_FOR_UPDATES
  *    workflow runs are queued. Markers are read from the last 50 comments.
  *    A failure is a warning, never a red pass.
+ * H. DRAFTS WAIT FOR THE QUEUE (scripts/ci/queue-first.mjs, founder
+ *    2026-12-31). While the merge queue has an entry a draft's CI skips its
+ *    jobs; every enqueue pass that finds the queue empty (and enqueued
+ *    nothing) starts those runs again, with the job's GITHUB_TOKEN.
+ * I. A GREEN PR IS TOLD WHY IT IS NOT QUEUED (notQueuedWhy). 31 Dec 2026:
+ *    #3204, #3213 and #3215 sat outside the queue for a missing
+ *    `Pod session:` line that only this log named. A PR whose required checks
+ *    are green gets ONE comment per set of reasons of NOT_QUEUED_KINDS: those
+ *    the PR page does not show and no other comment says (not a red check, a
+ *    conflict, a draft, a hold, a companion or a red main). At most
+ *    MAX_WHY_COMMENTS per pass; a failed comment is a warning.
+ * J. A QUEUE FAILURE IS SORTED FIRST (scripts/ci/queue-failure.mjs; founder,
+ *    31 Dec 2026). GitHub removes a PR with the same `failed_checks` for a type
+ *    error and for a Docker Hub outage. Each removal at the PR's head is read:
+ *      - infrastructure: it does not count toward MAX_QUEUE_FAILURES_PER_HEAD,
+ *        so A lets the PR back in, at most MAX_INFRA_RETRIES_PER_HEAD times;
+ *      - a real failure: the PR gets one comment (the failing test, the run,
+ *        the `Pod session:` line), THEN goes back to draft (draftQueueFailed).
+ *        In that order: the pod ignores a draft's red checks, so a conversion
+ *        nobody was told of would lose the signal. No comment, no draft. The
+ *        marker names the queue run: said once, while a refused conversion is
+ *        tried again by the next pass. Marked ready again, the PR is judged
+ *        anew. Never while main is red, nor on what the sweep leaves alone
+ *        (sweepExclusion: /hold, the `hold` and `security` labels, a main-red
+ *        fix, Dependabot);
+ *      - unknown: as before J, it counts and nothing more is said (G still
+ *        speaks at the second).
+ *    A draft keeps its green checks and its branch; nothing is cancelled (only
+ *    a closed PR's runs are). It starts "Early tripwires" (draft-tests.yml),
+ *    and marking it ready starts its CI. The 48 h of F count from the comment.
+ * K. A /hold MAY SAY WHY AND UNTIL WHEN (holdTerms, settleHolds), on its own
+ *    line: `/hold: <reason>`, `/hold until #<n> merged`, `/hold until
+ *    2027-01-15` or `2027-01-15T14:00Z` (UTC), each end with an optional
+ *    `: <reason>`. Once #<n> is merged into main, or the time has come, the
+ *    hold counts as not written (an earlier `/hold` still stands) and the PR
+ *    is told once. An end that cannot be read holds until `/unhold`. A bare
+ *    `/hold` is unchanged.
+ * L. TWO PRs ON THE SAME FILES (sameFiles). On sweeps, while the queue holds an
+ *    entry, a ready PR that changes a file a queued PR changes gets ONE comment
+ *    per head: a warning, never a gate. Read in one GraphQL listing (the first
+ *    100 files of each PR); generated files do not count.
  *
  * ── IDENTITY ─────────────────────────────────────────────────────────────────
  * Events made with the Actions GITHUB_TOKEN start no workflow run (except
@@ -188,7 +229,11 @@
  * ── WHEN ─────────────────────────────────────────────────────────────────────
  * .github/workflows/merge-bot.yml: on every completed CI run (a PR's run
  * judges that PR only; a main push run sweeps), every 15 min and on demand
- * (sweep). One concurrency group, so two passes never run at once. A sweep
+ * (sweep). One concurrency group, so two passes never run at once. Its one
+ * pending slot goes to the newest pass, so on a busy day every waiting sweep
+ * is replaced by a PR's pass (30 Dec: none finished for 2 h, green PRs waited
+ * outside the queue): a PR's pass judges every PR when no sweep has finished
+ * in the last 15 min (sweepIsDue). A sweep
  * runs E, D, A, then F over every open PR. A maintainer's comment holding a
  * `/hold` line starts a pass at once (issue_comment) that runs E ONLY: it has
  * its own concurrency group (one per PR, so an unrelated comment's skipped
@@ -221,6 +266,9 @@ import {
   verdictOf,
 } from "../layout/layout.mjs";
 import { podSessionFromBody } from "../pod-observation.mjs";
+import { releaseHeldDrafts } from "./queue-first.mjs";
+import { sayFixNames } from "./fix-names.mjs";
+import { queueReader, shown } from "./queue-failure.mjs";
 import { CI_WORKFLOW, REQUIRED_CHECKS } from "./release-gate-wait.mjs";
 
 /** The GitHub Actions app: the only integration whose checks the ruleset reads. */
@@ -229,6 +277,10 @@ export const GITHUB_ACTIONS_APP_ID = 15368;
 export const RERUN_CHECK_NAME = "Re-run after main green";
 /** A red window older than this is history: no victim is looked for. */
 export const WINDOW_MAX_AGE_HOURS = 24;
+/** A sweep must have finished within this time, else a PR's own pass is one. */
+export const SWEEP_EVERY_MS = 15 * 60_000;
+/** The events whose pass is always a sweep (merge-bot.yml). */
+const SWEEP_EVENTS = new Set(["schedule", "workflow_dispatch", "push"]);
 /** At most this many victims get a fresh run per sweep (~6 jobs each, 20-job cap). */
 export const MAX_TOGGLES_PER_SWEEP = 5;
 /**
@@ -242,6 +294,24 @@ export const INFRA_HOLD_HOURS = 2;
 export const INFRA_REASON = "touches CI/test infrastructure";
 /** The once-only marker of the comment a companion hold posts on the PR. */
 export const COMPANION_MARKER = "<!-- companion-hold -->";
+/** At most this many "why it is not queued" comments per pass (section I). */
+export const MAX_WHY_COMMENTS = 5;
+/** Queue failures that were the machine's let a head back in this many times; the next one stops it (section J). */
+export const MAX_INFRA_RETRIES_PER_HEAD = 3;
+/** At most this many PRs go back to draft per pass (section J). */
+export const MAX_QUEUE_DRAFTS = 5;
+/** A queue failure older than this moves nothing to draft: its author has seen it, or G speaks. */
+export const QUEUE_DRAFT_HOURS = 24;
+/** At most this many "same files" warnings per pass (section L). */
+export const MAX_SAME_FILES_COMMENTS = 5;
+/** Files many PRs regenerate: two PRs changing one say nothing about each other. */
+export const SHARED_FILES = [
+  /(^|\/)pnpm-lock\.yaml$/,
+  /(^|\/)generated\.d\.ts$/,
+  /\.generated\.[a-z]+$/,
+  /(^|\/)generated\//,
+  /^docs\/reference\//,
+];
 /** Who may hold a PR with a `/hold` comment: people with write access. */
 export const HOLD_ASSOCIATIONS = ["OWNER", "MEMBER", "COLLABORATOR"];
 
@@ -395,17 +465,44 @@ export function descendantNumbers(pr, carriers) {
   return out;
 }
 
-/** A comment's own-line command, "hold" or "unhold" (`/hold` wins), else null. Pure. */
-const holdCommand = (c) => {
-  const lines = String(c?.body ?? "")
+const HOLD_UNTIL_RE =
+  /^\/hold until (?:#(\d+) merged|(\d{4}-\d\d-\d\d(?:T\d\d:\d\dZ)?))(?:\s*:\s*(.+))?$/i;
+
+/**
+ * What one line says of a hold, or null when it is not one: {} for a bare
+ * `/hold`, else { reason?, pr? | time?, unread? } (section K). `unread`: it
+ * asks for an end nobody can read, so it holds until `/unhold`. Pure.
+ */
+export function holdTerms(line) {
+  const l = String(line ?? "").trim();
+  if (l === "/hold") return {};
+  const reason = /^\/hold\s*:\s*(.+)$/i.exec(l)?.[1];
+  if (reason) return { reason };
+  if (!/^\/hold until\b/i.test(l)) return null;
+  const m = HOLD_UNTIL_RE.exec(l);
+  const time = m?.[2] ? Date.parse(m[2]) : null;
+  if (!m || Number.isNaN(time)) return { unread: true };
+  return {
+    ...(m[1] ? { pr: Number(m[1]) } : { time }),
+    ...(m[3] ? { reason: m[3] } : {}),
+  };
+}
+
+const commentLines = (c) =>
+  String(c?.body ?? "")
     .split(/\r?\n/)
     .map((l) => l.trim());
-  return lines.includes("/hold")
-    ? "hold"
-    : lines.includes("/unhold")
-      ? "unhold"
-      : null;
+
+/** The hold a comment asks for ({@link holdTerms}; a bare `/hold` line wins), or null. Pure. */
+const holdAsked = (c) => {
+  const lines = commentLines(c);
+  if (lines.includes("/hold")) return {};
+  return lines.map(holdTerms).find(Boolean) ?? null;
 };
+
+/** A comment's own-line command, "hold" or "unhold" (a hold wins), else null. Pure. */
+const holdCommand = (c) =>
+  holdAsked(c) ? "hold" : commentLines(c).includes("/unhold") ? "unhold" : null;
 
 /**
  * The `/hold` on a PR: the latest comment by someone with write access whose
@@ -413,19 +510,82 @@ const holdCommand = (c) => {
  * authorAssociation (HOLD_ASSOCIATIONS) or `canHold` (markHolders): the
  * association reads CONTRIBUTOR to a token that is not in the org when the
  * author's membership is private.
- * Returns { by, at } while held, else null. Pure.
+ * A hold whose end has come (`holdEnded`, settleHolds) counts as not written.
+ * Returns { by, at, ...holdTerms } while held, else null. Pure.
  */
 export function holdOf(pr) {
+  const last = lastHoldComment(pr);
+  return last?.cmd === "hold"
+    ? { by: last.by, at: last.at, ...holdAsked(last.comment) }
+    : null;
+}
+
+function lastHoldComment(pr) {
   let last = null;
   for (const c of pr?.comments?.nodes ?? []) {
     if (!HOLD_ASSOCIATIONS.includes(c?.authorAssociation) && !c?.canHold)
       continue;
     const cmd = holdCommand(c);
-    if (!cmd) continue;
+    if (!cmd || c.holdEnded) continue;
     const at = Date.parse(c.createdAt ?? "");
-    if (!last || at >= last.at) last = { cmd, at, by: c?.author?.login ?? "?" };
+    if (!last || at >= last.at)
+      last = { cmd, at, by: c?.author?.login ?? "?", comment: c };
   }
-  return last?.cmd === "hold" ? { by: last.by, at: last.at } : null;
+  return last;
+}
+
+/** What a hold said of itself, for a log or a comment: ", until #12 is merged: reason", or "". Pure. */
+export function holdSaid(held) {
+  const until = held?.pr
+    ? `, until #${held.pr} is merged`
+    : held?.time !== undefined
+      ? `, until ${new Date(held.time).toISOString().slice(0, 16)}Z`
+      : held?.unread
+        ? ", its end was not understood (`/hold until #<number> merged`, or a UTC date such as 2027-01-15T14:00Z)"
+        : "";
+  return `${until}${held?.reason ? `: ${shown(held.reason)}` : ""}`;
+}
+
+/**
+ * End the holds whose end has come (section K): the comment is marked
+ * `holdEnded`, so every reader of holdOf sees the PR released. A PR in the
+ * open list is not merged; another is read once. A read that fails, or a PR
+ * closed without merging, keeps the hold. Returns [{ pr, by, at, why }].
+ */
+export function settleHolds(gh, repo, prs, token, now, log = () => {}) {
+  const open = new Set(prs.map((p) => p.number));
+  const merged = new Map();
+  const isMerged = (n) => {
+    if (open.has(n)) return false;
+    if (!merged.has(n))
+      try {
+        const p = gh.rest(`repos/${repo}/pulls/${n}`, { token });
+        merged.set(n, p?.merged === true && p?.base?.ref === "main");
+      } catch (e) {
+        log(
+          `::warning::could not read #${n} (${e.message}); the holds waiting for it stay`
+        );
+        merged.set(n, false);
+      }
+    return merged.get(n);
+  };
+  const ended = [];
+  for (const pr of prs)
+    for (;;) {
+      const last = lastHoldComment(pr);
+      const t = last?.cmd === "hold" ? holdAsked(last.comment) : null;
+      const why =
+        t?.pr && isMerged(t.pr)
+          ? `#${t.pr} is merged`
+          : t?.time !== undefined && now >= t?.time
+            ? `it is past ${new Date(t.time).toISOString().slice(0, 16)}Z`
+            : null;
+      if (!why) break;
+      last.comment.holdEnded = true;
+      log(`#${pr.number} the /hold by ${last.by} ended: ${why}`);
+      ended.push({ pr, by: last.by, at: last.at, why });
+    }
+  return ended;
 }
 
 /**
@@ -531,7 +691,7 @@ export function dequeueReason(pr) {
   if (!held) return null;
   const entered = latestEnqueueOf(pr);
   if (entered && !isMergeBot(entered.by) && entered.at > held.at) return null;
-  return `/hold by ${held.by} at ${hhmm(held.at)}${entered ? `, after ${isMergeBot(entered.by) ? "the merge bot" : entered.by} enqueued it at ${hhmm(entered.at)}` : ""}`;
+  return `/hold by ${held.by} at ${hhmm(held.at)}${holdSaid(held)}${entered ? `, after ${isMergeBot(entered.by) ? "the merge bot" : entered.by} enqueued it at ${hhmm(entered.at)}` : ""}`;
 }
 
 export function isDependabot(pr) {
@@ -593,8 +753,9 @@ export function requiredChecksState(
  * its own checks stay green, so without this the bot enqueued the same head
  * again after every red. 29 Oct 2026: #310 was enqueued at an unchanged head
  * three times (20:15, 20:35, 20:58Z) on a real type error, and each red
- * restarted the builds behind it. One failure is retried (an infrastructure
- * flake, like #310's at 20:15); a push resets the count.
+ * restarted the builds behind it. One failure is retried (a flake, like #310's
+ * at 20:15); a push resets the count. A failure sorted as infrastructure does
+ * not count (section J, countedFailures).
  */
 export const MAX_QUEUE_FAILURES_PER_HEAD = 2;
 
@@ -622,6 +783,81 @@ export function queueFailureTimesSince(pr, since) {
     .filter((e) => e?.reason === "failed_checks")
     .map((e) => Date.parse(e.createdAt ?? ""))
     .filter((t) => Number.isFinite(t) && t > since);
+}
+
+/**
+ * How many of a head's queue failures count toward the stop: all but
+ * infrastructure's, until those pass MAX_INFRA_RETRIES_PER_HEAD (an outage
+ * that never ends must not take a queue slot for ever). Pure.
+ */
+export function countedFailures(failures) {
+  const infra = failures.filter((f) => f.class === "infra").length;
+  const others = failures.length - infra;
+  return infra > MAX_INFRA_RETRIES_PER_HEAD
+    ? Math.max(others, MAX_QUEUE_FAILURES_PER_HEAD)
+    : others;
+}
+
+/**
+ * A head's queue failures, each sorted (queue-failure.mjs): { head, since,
+ * list: [{ at, class, what, run?, url? }], failures (countedFailures), infra,
+ * lastFailureAt }. ONE derivation for the enqueue, the draft and the sweep.
+ */
+export function queueFailureFacts(pr, checkRuns, reader) {
+  const since = headCiSince(checkRuns, pr.headRefOid);
+  const times = queueFailureTimesSince(pr, since).sort((a, b) => a - b);
+  const list = times.map((at, i) => ({
+    at,
+    ...reader.judge(pr.number, at, i ? times[i - 1] : since),
+  }));
+  return {
+    head: pr.headRefOid,
+    since,
+    list,
+    failures: countedFailures(list),
+    infra: list.filter((f) => f.class === "infra").length,
+    lastFailureAt: times.length ? times[times.length - 1] : null,
+  };
+}
+
+/** The marker of the comment that goes with a draft (section J): one per head and queue run. */
+export const queueDraftMarker = (head, run) =>
+  `<!-- queue-draft: ${head} ${run} -->`;
+
+/** When the bot last told this head that a queue failure drafts it (ms), or null. Pure. */
+export function queueDraftToldAt(pr) {
+  const times = (pr?.comments?.nodes ?? [])
+    .filter((c) =>
+      String(c?.body ?? "").startsWith(`<!-- queue-draft: ${pr.headRefOid} `)
+    )
+    .map((c) => Date.parse(c.createdAt ?? ""))
+    .filter(Number.isFinite);
+  return times.length ? Math.max(...times) : null;
+}
+
+/** The queue failure that sends this PR back to draft, or null (section J). Pure. */
+export function queueDraftCause(pr, facts, now) {
+  const last = facts?.list?.[facts.list.length - 1];
+  if (last?.class !== "real" || !last.run) return null;
+  if (now - last.at > QUEUE_DRAFT_HOURS * 3600_000) return null;
+  // Marked ready after the failure: someone answered it.
+  const readied = Date.parse(pr?.readied?.nodes?.[0]?.createdAt ?? "");
+  return readied > last.at ? null : last;
+}
+
+/** The comment that goes before the draft (marker first). Pure. */
+export function queueDraftComment(pr, cause) {
+  const sid = podSessionFromBody(pr.body);
+  return [
+    queueDraftMarker(pr.headRefOid, cause.run),
+    "The merge queue failed this PR on its own code, so the merge bot moves it back to draft. It is not queued again until it is marked ready.",
+    "",
+    `- What failed: ${shown(cause.what, 600)}`,
+    `- Queue run: ${cause.url ?? cause.run}`,
+    `- ${sid ? `Pod session: ${sid}` : "The description has no `Pod session:` line, so no session is named."}`,
+    "",
+    `What to do: merge main into the branch, fix it, push once, then \`gh pr ready ${pr.number}\`. The branch and its checks are untouched. If the failure was not this PR's, mark it ready as it is: the bot queues it again, up to ${MAX_QUEUE_FAILURES_PER_HEAD} failures at one commit. (scripts/ci/merge-bot.mjs.)`,
+  ].join("\n");
 }
 
 /** How many red removals the PR's timeline holds, at any head: the cheap test before the sweep reads its head's CI start. Pure. */
@@ -724,7 +960,7 @@ export function enqueueReasons({
   const held = holdOf(pr);
   if (held)
     r.push(
-      `on hold: /hold by ${held.by} at ${hhmm(held.at)} (an /unhold comment or the founder's prcheck lets it go)`
+      `on hold: /hold by ${held.by} at ${hhmm(held.at)}${holdSaid(held)} (an /unhold comment or the founder's prcheck lets it go)`
     );
   if (pr.mergeable === "CONFLICTING") r.push("conflicting");
   if (pr.isInMergeQueue) r.push("already queued");
@@ -771,6 +1007,66 @@ export function enqueueReasons({
     }
   }
   return r;
+}
+
+/**
+ * The reasons of {@link enqueueReasons} a green PR is told in a comment: what
+ * each looks like, and what gets the PR queued. Any other reason only reaches
+ * the log.
+ */
+export const NOT_QUEUED_KINDS = [
+  {
+    kind: "session",
+    re: /^no `Pod session: <uuid>` line$/,
+    fix: "Add a line `Pod session: <uuid>` to this PR's description.",
+  },
+  {
+    kind: "shared-commit",
+    re: /^carries #\d+'s commit /,
+    fix: "Nothing to do if that PR is to land first: this one is queued after it. Otherwise, take its commits out of this branch.",
+  },
+  {
+    kind: "depends-on",
+    re: /^Depends-On: /,
+    fix: "It is queued once each `Depends-On:` line of the description has landed.",
+  },
+  {
+    kind: "infra",
+    re: new RegExp(`^${INFRA_REASON} `),
+    fix: "It is queued by itself once that time has passed.",
+  },
+  {
+    kind: "dependabot",
+    re: /^(dependabot branch not opened|a commit not made and signed) /,
+    fix: "The founder decides.",
+  },
+];
+
+/**
+ * What a green PR that was not queued is told, or null: { kinds, marker, body }.
+ * Null when any reason is not one of NOT_QUEUED_KINDS: that one comes first
+ * (a hold, a conflict, a red check), and the PR says it already. Pure.
+ */
+export function notQueuedWhy(reasons) {
+  const found = (reasons ?? []).map((reason) => ({
+    reason,
+    k: NOT_QUEUED_KINDS.find((x) => x.re.test(reason)),
+  }));
+  if (!found.length || found.some((f) => !f.k)) return null;
+  const kinds = [...new Set(found.map((f) => f.k.kind))].sort();
+  const marker = `<!-- not-queued: ${kinds.join(",")} -->`;
+  return {
+    kinds,
+    marker,
+    body: [
+      marker,
+      "The required checks are green, but the merge bot did not put this PR in the merge queue:",
+      "",
+      ...found.map((f) => `- ${f.reason}. ${f.k.fix}`),
+      "",
+      "The bot looks again on every pass (scripts/ci/merge-bot.mjs). It says this once.",
+    ].join("\n"),
+  };
 }
 
 /**
@@ -1048,12 +1344,16 @@ export function lastAuthorCommentAt(pr) {
   return last;
 }
 
-/** The PR's last sign of life: the newest of its head commit's date and its author's last comment (ms), or null when the head was not read. Pure. */
+/** The PR's last sign of life: the newest of its head commit's date, its author's last comment and the bot's queue-draft comment (ms), or null when the head was not read. Pure. */
 export function lastActivityOf(pr) {
   const head = lastCommitOf(pr);
   if (!head || head.at === null) return null;
-  const said = lastAuthorCommentAt(pr);
-  return said !== null && said > head.at ? said : head.at;
+  // The bot's own draft (J) starts the draft's clock: its commit may be old.
+  return Math.max(
+    head.at,
+    lastAuthorCommentAt(pr) ?? 0,
+    queueDraftToldAt(pr) ?? 0
+  );
 }
 
 /** Why the sweep never touches this PR, or null. Pure. */
@@ -1150,6 +1450,13 @@ export function sweepDecisions(prs, now, env = {}) {
       });
       continue;
     }
+    if (queueDraftToldAt(pr) > (fact.lastFailureAt ?? Infinity)) {
+      out.push({
+        ...d,
+        reason: `the merge queue failed it ${fact.failures} times at this head, told when it went back to draft`,
+      });
+      continue;
+    }
     const said = lastAuthorCommentAt(pr);
     if (said !== null && said > (fact.lastFailureAt ?? -Infinity)) {
       out.push({
@@ -1171,6 +1478,7 @@ export function sweepDecisions(prs, now, env = {}) {
       action: "comment-queue-failed",
       failures: fact.failures,
       since: fact.since ?? null,
+      infra: fact.infra ?? 0,
       reason: `the merge queue failed it ${fact.failures} times at this head (checks green, not enqueued again until a push)`,
     });
   }
@@ -1360,6 +1668,8 @@ export function sweepComment(
           )
           .join(", ")}.`
       : " The failed queue run(s) could not be read; open the PR's merge-queue runs in Actions (event merge_group).";
+    if (d.infra > MAX_INFRA_RETRIES_PER_HEAD)
+      return `${sweepMarker("queue-failed", d.head)}\nThe merge queue failed this PR ${d.infra} times at this head (${String(d.head).slice(0, 9)}) on the machines, not on its code (a download, a container, a checkout or a lost runner).${found} The merge bot let it back in ${MAX_INFRA_RETRIES_PER_HEAD} times and stops here. What to do: once those runs' cause is gone, add it to the merge queue by hand, or push; ${session}. ${tail}`;
     return `${sweepMarker("queue-failed", d.head)}\nThe merge queue failed this PR ${d.failures} times at this head (${String(d.head).slice(0, 9)}) although its own checks are green: a semantic conflict with what merged meanwhile, or a test that only fails on the combined tree.${found} The merge bot will not enqueue it again until a new commit is pushed. What to do: merge main into the branch, run the failing test on that combined tree, push a fix once; ${session}. ${tail}`;
   }
   if (d.action === "comment-conflict")
@@ -1374,22 +1684,31 @@ export function sweepComment(
 
 /** `gh api` as JSON. A failed call throws with gh's stderr. */
 export function ghTransport({ ghBin = "gh", env = process.env } = {}) {
-  function call(args, { token, input } = {}) {
+  function text(args, { token, input } = {}) {
     try {
-      const out = execFileSync(ghBin, args, {
+      return execFileSync(ghBin, args, {
         env: { ...env, GH_TOKEN: token ?? "" },
         input,
         encoding: "utf8",
         stdio: ["pipe", "pipe", "pipe"],
         maxBuffer: 64 * 1024 * 1024,
       });
-      return out.trim() ? JSON.parse(out) : null;
     } catch (e) {
       const msg = String(e.stderr || e.message || e).trim();
       throw new Error(`gh ${args.slice(0, 2).join(" ")}: ${msg}`);
     }
   }
+  function call(args, opts) {
+    const out = text(args, opts);
+    try {
+      return out.trim() ? JSON.parse(out) : null;
+    } catch (e) {
+      throw new Error(`gh ${args.slice(0, 2).join(" ")}: ${e.message}`);
+    }
+  }
   return {
+    /** A GET whose answer is not JSON (a job's log). */
+    text: (path, { token } = {}) => text(["api", "-X", "GET", path], { token }),
     rest: (path, { token, method = "GET", body } = {}) =>
       call(["api", "-X", method, path, ...(body ? ["--input", "-"] : [])], {
         token,
@@ -1420,7 +1739,7 @@ const PRS_QUERY = `query($owner: String!, $name: String!, $after: String) {
     pullRequests(states: OPEN, first: 50, after: $after, orderBy: {field: CREATED_AT, direction: ASC}) {
       pageInfo { hasNextPage endCursor }
       nodes {
-        id number title body state isDraft baseRefName headRefName headRefOid
+        id number title body state isDraft baseRefName headRefName headRefOid createdAt
         isCrossRepository mergeable isInMergeQueue
         author { login }
         labels(first: 20) { nodes { name } }
@@ -1428,7 +1747,10 @@ const PRS_QUERY = `query($owner: String!, $name: String!, $after: String) {
         lastCommit: commits(last: 1) {
           nodes { commit { oid committedDate parents(first: 1) { nodes { oid } } statusCheckRollup { state } } }
         }
-        comments(last: 50) { nodes { body createdAt authorAssociation author { login } } }
+        comments(last: 50) { totalCount nodes { body createdAt authorAssociation author { login } } }
+        readied: timelineItems(last: 1, itemTypes: [READY_FOR_REVIEW_EVENT]) {
+          nodes { ... on ReadyForReviewEvent { createdAt } }
+        }
         timelineItems(last: 20, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) {
           nodes { ... on RemovedFromMergeQueueEvent { createdAt reason } }
         }
@@ -1436,6 +1758,16 @@ const PRS_QUERY = `query($owner: String!, $name: String!, $after: String) {
           nodes { ... on AddedToMergeQueueEvent { createdAt enqueuer { login } } }
         }
       }
+    }
+  }
+}`;
+
+/** Each open PR's first 100 files (section L): its own small query, so a failure never costs the listing. */
+const FILES_QUERY = `query($owner: String!, $name: String!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(states: OPEN, first: 50, after: $after, orderBy: {field: CREATED_AT, direction: ASC}) {
+      pageInfo { hasNextPage endCursor }
+      nodes { number files(first: 100) { nodes { path } } }
     }
   }
 }`;
@@ -1456,12 +1788,12 @@ const TO_READY = `mutation($id: ID!) {
 }`;
 
 /** Every open PR of the repo (GraphQL, 50 a page, at most 10 pages). */
-export function listOpenPrs(gh, repo, token) {
+export function listOpenPrs(gh, repo, token, query = PRS_QUERY) {
   const [owner, name] = repo.split("/");
   const prs = [];
   let after;
   for (let page = 0; page < 10; page++) {
-    const d = gh.graphql(PRS_QUERY, { owner, name, after }, { token });
+    const d = gh.graphql(query, { owner, name, after }, { token });
     const conn = d?.data?.repository?.pullRequests;
     if (!conn) throw new Error("open PRs: no pullRequests in the reply");
     prs.push(...conn.nodes);
@@ -1548,6 +1880,40 @@ export const layoutCompanions = (env) => layoutResults(env, parseCompanions);
  * `dependsOf(pr, repo)` → the resolver's results (default: layout);
  * `companionsOf(pr, repo)` → the same for its `Companion:` lines.
  */
+/**
+ * Has no sweep FINISHED in the last {@link SWEEP_EVERY_MS}? `runs`: this
+ * workflow's runs. Only a success counts: a sweep replaced in the concurrency
+ * group ends `cancelled`. A PR's pass that acted as a sweep looks like any
+ * other PR's pass and does not count: the next one is a sweep too, which costs
+ * seconds, until a real one finishes. Pure.
+ */
+export function sweepIsDue(runs, now) {
+  return !(runs ?? []).some(
+    (r) =>
+      r?.conclusion === "success" &&
+      SWEEP_EVENTS.has(r.event) &&
+      Date.parse(r.updated_at ?? "") >= now - SWEEP_EVERY_MS
+  );
+}
+
+/** {@link sweepIsDue}, read live. Unreadable = due: judging every PR is safe. */
+function readSweepIsDue(gh, repo, token, now, log) {
+  // Created up to 2 h ago: a pass can wait that long for a runner.
+  const since = new Date(now - 2 * 3_600_000).toISOString().slice(0, 19);
+  try {
+    const runs = gh.rest(
+      `repos/${repo}/actions/workflows/merge-bot.yml/runs?status=success&created=%3E%3D${since}Z&per_page=100`,
+      { token }
+    )?.workflow_runs;
+    return sweepIsDue(runs, now);
+  } catch (e) {
+    log(
+      `::warning::could not read the bot's last sweeps (${e.message}): judging every PR`
+    );
+    return true;
+  }
+}
+
 export async function runBot({
   env = process.env,
   argv = process.argv,
@@ -1576,6 +1942,9 @@ export async function runBot({
     rerun: [],
     dequeued: [],
     unmergeable: [],
+    told: [],
+    drafted: [],
+    sameFiles: [],
     failures: 0,
   };
   if (!repo) {
@@ -1590,9 +1959,11 @@ export async function runBot({
   const depends = dependsOf ?? layoutDepends(env);
   const companions = companionsOf ?? layoutCompanions(env);
 
-  // A PR's own CI run judges that PR only; anything else sweeps.
+  // A PR's own CI run judges that PR only, unless a sweep is due; anything
+  // else sweeps.
   const wr = payload.workflow_run;
-  const prMode = event === "workflow_run" && wr?.event === "pull_request";
+  const prRun = event === "workflow_run" && wr?.event === "pull_request";
+  const prMode = prRun && !readSweepIsDue(gh, repo, readToken, now, log);
   let prs;
   try {
     prs = listOpenPrs(gh, repo, readToken);
@@ -1601,6 +1972,8 @@ export async function runBot({
     return out;
   }
   markHolders(gh, repo, prs, botToken || readToken, log);
+  // K, before E: a hold whose end has come takes nothing out of the queue.
+  const endedHolds = settleHolds(gh, repo, prs, readToken, now, log);
   // E: every pass takes a held PR out of the queue (it reads nothing more:
   // comments, queue state and enqueues come with the listing), so a /hold
   // pass replaced in its concurrency group is answered by the next one.
@@ -1625,6 +1998,13 @@ export async function runBot({
     out.code = out.failures ? 1 : 0;
     return out;
   }
+  // Said by the enqueue passes only: they never run two at once.
+  sayHoldsEnded(gh, repo, endedHolds, {
+    dryRun,
+    token: botToken,
+    readToken,
+    log,
+  });
   // The queue as the PR list saw it; a PR enqueued in this pass joins it.
   const queued = new Map(
     prs.filter((p) => p.isInMergeQueue).map((p) => [p.number, p.headRefOid])
@@ -1632,6 +2012,7 @@ export async function runBot({
   // Every open PR's commits, read with the list: a PR judged alone (its own
   // CI run) is still compared with all of them.
   const carriers = commitCarriers(prs);
+  const everyPr = prs; // `prs` narrows to one PR on a PR's own pass
   const live = liveRequiredChecks(gh, repo, readToken);
   const names = [...new Set([...REQUIRED_CHECKS, ...(live ?? [])])];
   const riding = Boolean(live?.includes(HOLD_CHECK));
@@ -1656,7 +2037,7 @@ export async function runBot({
   );
   if (prMode) prs = prs.filter((p) => p.headRefOid === wr.head_sha);
   log(
-    `${prMode ? `CI run ${wr.id} of ${String(wr.head_sha).slice(0, 9)}` : `sweep (${event})`}: ${prs.length} open PR(s)`
+    `${prMode ? `CI run ${wr.id} of ${String(wr.head_sha).slice(0, 9)}` : `sweep (${prRun ? "none finished in the last 15 min" : event})`}: ${prs.length} open PR(s)`
   );
 
   if (!prMode && mainRuns) {
@@ -1697,15 +2078,83 @@ export async function runBot({
   const ordered = [...prs].sort((a, b) => Number(jumps(b)) - Number(jumps(a)));
   const ctx = { riding, mainRed, whileRed };
   const ctxWrite = { dryRun, token: botToken, log };
+  // I. Without `green`, the PR's checks were not read yet: read them first.
+  const sayNotQueued = (pr, reasons, { green = false } = {}) => {
+    const why = notQueuedWhy(reasons);
+    if (!why || out.told.length >= MAX_WHY_COMMENTS) return;
+    try {
+      if (hasMarker(gh, repo, pr, why.marker, readToken)) return;
+      if (!green) {
+        const runs = gh.rest(
+          `repos/${repo}/commits/${pr.headRefOid}/check-runs?filter=latest&per_page=100`,
+          { token: readToken }
+        );
+        if (!requiredChecksState(runs?.check_runs, pr.headRefOid, names).ok)
+          return;
+      }
+      if (!dryRun)
+        gh.rest(`repos/${repo}/issues/${pr.number}/comments`, {
+          token: botToken,
+          method: "POST",
+          body: { body: why.body },
+        });
+      out.told.push(pr.number);
+      log(
+        `#${pr.number} ${dryRun ? "WOULD be told" : "told"} why it is not queued (${why.kinds.join(", ")})`
+      );
+    } catch (e) {
+      log(
+        `::warning::#${pr.number} could not be told why it is not queued (${e.message})`
+      );
+    }
+  };
+  // A `fix` PR that names no problem it closes, or the third fix of one
+  // subject, is told once, whatever else holds it (scripts/ci/fix-names.mjs).
+  const fixNames = {
+    ...ctxWrite,
+    readToken,
+    now,
+    cache: {},
+    skip: isDependabot,
+    hasMarker: (p, marker) => hasMarker(gh, repo, p, marker, readToken),
+  };
+  // J: before any enqueue, so a PR that broke the queue is not let back in.
+  const reader = queueReader({
+    gh,
+    repo,
+    token: readToken,
+    workflow: CI_WORKFLOW,
+    required: names,
+    log,
+  });
+  const broke = draftQueueFailed({
+    gh,
+    repo,
+    prs: ordered,
+    reader,
+    readToken,
+    mainRed,
+    now,
+    out,
+    ...ctxWrite,
+  });
   for (const pr of ordered) {
     const tag = `#${pr.number}`;
+    if (broke.has(pr.number)) continue; // said by draftQueueFailed
+    try {
+      sayFixNames(gh, repo, pr, fixNames);
+    } catch (e) {
+      log(`::warning::${tag}: the fix-names warning failed (${e.message})`);
+    }
     const shared = sharedCommitOf(pr, carriers);
     const cheap = enqueueReasons({ pr, shared, ...ctx });
     if (cheap.length) {
       log(`${tag} not enqueued: ${cheap.join("; ")}`);
+      sayNotQueued(pr, cheap); // its checks are read only if there is something to say
       continue;
     }
     let d;
+    let green = false;
     try {
       const runs = gh.rest(
         `repos/${repo}/commits/${pr.headRefOid}/check-runs?filter=latest&per_page=100`,
@@ -1716,12 +2165,15 @@ export async function runBot({
         pr.headRefOid,
         names
       );
-      const queueFailures = queueFailuresSince(
-        pr,
-        headCiSince(runs?.check_runs, pr.headRefOid)
-      );
+      const failed = queueFailureFacts(pr, runs?.check_runs, reader);
+      const queueFailures = failed.failures;
+      if (failed.infra)
+        log(
+          `${tag} the merge queue failed it ${failed.infra} time(s) at this head on infrastructure (${shown(failed.list.find((f) => f.class === "infra").what)}): ${failed.infra > MAX_INFRA_RETRIES_PER_HEAD ? "too many, it is not let back in" : "not counted"}`
+        );
       // Depends-On, Companion and the files are read only for a PR whose
       // checks are green.
+      green = checks.ok;
       if (checks.ok) {
         const dep = dependsState(await depends(pr, repo), {
           repo,
@@ -1768,6 +2220,7 @@ export async function runBot({
     }
     if (!d.enqueue) {
       log(`${tag} not enqueued: ${d.reasons.join("; ")}`);
+      if (green) sayNotQueued(pr, d.reasons, { green });
       continue;
     }
     const how = d.jump
@@ -1786,11 +2239,28 @@ export async function runBot({
     } else if (entered === "unmergeable") out.unmergeable.push(pr.number);
     else out.failures++;
   }
-  // F: the stale-PR sweep, on sweeps only. Its failure is a warning: it
-  // never turns the pass red and never undoes what A-E did.
-  if (!prMode) {
+  // H: once the queue is empty, the drafts that waited for it.
+  out.released = releaseHeldDrafts({
+    gh,
+    repo,
+    prs: everyPr,
+    queued: queued.size,
+    token: readToken,
+    dryRun,
+    log,
+  }).released;
+  // F: the stale-PR sweep, on a real sweep only (never faster than every 15
+  // min: it adds CI load). Its failure is a warning: it never turns the pass
+  // red and never undoes what A-E did.
+  if (!prRun) {
+    try {
+      warnSameFiles({ gh, repo, prs, queued, readToken, out, ...ctxWrite });
+    } catch (e) {
+      log(`::warning::the same-files warning failed (${e.message})`);
+    }
     try {
       out.swept = staleSweep({
+        reader,
         gh,
         repo,
         prs,
@@ -1801,7 +2271,7 @@ export async function runBot({
         now,
         mainRed,
         closeDrafts: env.STALE_DRAFT_CLOSE === "true",
-        skip: [...out.enqueued, ...out.rerun, ...out.dequeued],
+        skip: [...out.enqueued, ...out.rerun, ...out.dequeued, ...broke],
         summaryFile: env.GITHUB_STEP_SUMMARY,
       });
     } catch (e) {
@@ -1811,18 +2281,249 @@ export async function runBot({
     }
   }
   log(
-    `done: ${out.dequeued.length ? `${out.dequeued.length} taken out of the queue (#${out.dequeued.join(", #")}), ` : ""}${out.enqueued.length} enqueued${out.enqueued.length ? ` (#${out.enqueued.join(", #")})` : ""}, ${out.rerun.length} run again${out.rerun.length ? ` (#${out.rerun.join(", #")})` : ""}, ${out.unmergeable.length ? `${out.unmergeable.length} refused as not mergeable (#${out.unmergeable.join(", #")}), ` : ""}${out.failures} write(s) failed`
+    `done: ${out.dequeued.length ? `${out.dequeued.length} taken out of the queue (#${out.dequeued.join(", #")}), ` : ""}${out.enqueued.length} enqueued${out.enqueued.length ? ` (#${out.enqueued.join(", #")})` : ""}, ${out.drafted.length ? `${out.drafted.length} back to draft (#${out.drafted.join(", #")}), ` : ""}${out.rerun.length} run again${out.rerun.length ? ` (#${out.rerun.join(", #")})` : ""}, ${out.unmergeable.length ? `${out.unmergeable.length} refused as not mergeable (#${out.unmergeable.join(", #")}), ` : ""}${out.failures} write(s) failed`
   );
   out.code = out.failures ? 1 : 0;
   return out;
 }
 
+/**
+ * Did the bot already post the comment that starts with `marker` on this PR?
+ * ONE reader for every once-only comment. The listing holds the last 50
+ * comments: on a longer thread the marker may lie before them, so then the
+ * whole thread is read (REST, 100 a page, 10 pages). A thread that cannot be
+ * read counts as "told": a comment said twice is worse than one not said.
+ */
+export function hasMarker(gh, repo, pr, marker, token) {
+  const starts = (c) => String(c?.body ?? "").startsWith(marker);
+  const nodes = pr.comments?.nodes ?? [];
+  if (nodes.some(starts)) return true;
+  if ((pr.comments?.totalCount ?? nodes.length) <= nodes.length) return false;
+  for (let page = 1; page <= 10; page++) {
+    let batch;
+    try {
+      batch = gh.rest(
+        `repos/${repo}/issues/${pr.number}/comments?per_page=100&page=${page}`,
+        { token }
+      );
+    } catch {
+      return true;
+    }
+    if (!Array.isArray(batch)) return true;
+    if (batch.some(starts)) return true;
+    if (batch.length < 100) return false;
+  }
+  return true;
+}
+
+/** Tell a PR, once per hold, that its hold ended (section K). A failed comment is only logged. */
+function sayHoldsEnded(gh, repo, ended, { dryRun, token, readToken, log }) {
+  for (const { pr, by, at, why } of ended) {
+    const marker = `<!-- hold-ended: ${at} -->`;
+    if (hasMarker(gh, repo, pr, marker, readToken)) continue;
+    if (dryRun) {
+      log(`#${pr.number} WOULD be told its hold ended`);
+      continue;
+    }
+    const still = holdOf(pr);
+    try {
+      gh.rest(`repos/${repo}/issues/${pr.number}/comments`, {
+        token,
+        method: "POST",
+        body: {
+          body: `${marker}\nThe hold by ${by} ended by itself: ${why}. ${still ? `An earlier hold by ${still.by} still stands.` : "The merge bot queues this PR once it is ready and green."} (scripts/ci/merge-bot.mjs.)`,
+        },
+      });
+    } catch (e) {
+      log(
+        `::warning::#${pr.number}: its hold ended, but the comment saying so failed (${e.message})`
+      );
+    }
+  }
+}
+
+/**
+ * J. Send each PR the queue failed on its own code back to draft: the comment
+ * first (its owner is told whatever happens next), then the conversion. A PR
+ * whose comment or conversion failed is kept out of the queue for this pass
+ * and tried again by the next one; both show as a failed write (a red pass).
+ * Nothing is drafted while main is KNOWN red: the red may be main's.
+ * Returns the numbers no enqueue may take in this pass.
+ */
+function draftQueueFailed({
+  gh,
+  repo,
+  prs,
+  reader,
+  readToken,
+  token,
+  dryRun,
+  mainRed,
+  now,
+  log,
+  out,
+}) {
+  if (mainRed === "red") return new Set();
+  const skip = new Set([...out.rerun, ...out.dequeued]);
+  const broke = new Set();
+  for (const pr of prs) {
+    if (broke.size >= MAX_QUEUE_DRAFTS) break;
+    if (pr.isDraft || !queueFailedCandidates(pr) || sweepExclusion(pr, skip))
+      continue;
+    const tag = `#${pr.number}`;
+    let cause;
+    try {
+      const runs = gh.rest(
+        `repos/${repo}/commits/${pr.headRefOid}/check-runs?filter=latest&per_page=100`,
+        { token: readToken }
+      );
+      cause = queueDraftCause(
+        pr,
+        queueFailureFacts(pr, runs?.check_runs, reader),
+        now
+      );
+      if (!cause) continue;
+      // The listing is seconds old: a push or a person may have been faster.
+      const live = gh.rest(`repos/${repo}/pulls/${pr.number}`, {
+        token: readToken,
+      });
+      if (live?.head?.sha !== pr.headRefOid || live?.draft !== false) {
+        log(`${tag} not moved to draft: it changed since it was listed`);
+        continue;
+      }
+    } catch (e) {
+      log(`::warning::${tag} its queue failure was not judged (${e.message})`);
+      continue;
+    }
+    broke.add(pr.number);
+    if (dryRun) {
+      log(`${tag} WOULD go back to draft: ${shown(cause.what)}`);
+      continue;
+    }
+    try {
+      const marker = queueDraftMarker(pr.headRefOid, cause.run);
+      if (!hasMarker(gh, repo, pr, marker, readToken))
+        gh.rest(`repos/${repo}/issues/${pr.number}/comments`, {
+          token,
+          method: "POST",
+          body: { body: queueDraftComment(pr, cause) },
+        });
+      const d = gh.graphql(TO_DRAFT, { id: pr.id }, { token });
+      if (d?.data?.convertPullRequestToDraft?.pullRequest?.isDraft !== true)
+        throw new Error("GitHub did not say it is a draft");
+      pr.isDraft = true;
+      out.drafted.push(pr.number);
+      log(`${tag} back to draft: ${shown(cause.what)} (run ${cause.run})`);
+    } catch (e) {
+      out.failures++;
+      log(
+        `::error::${tag} the queue failed it on its own code, but it could not be told or moved to draft (${e.message}); not queued, tried again next pass`
+      );
+    }
+  }
+  return broke;
+}
+
+const dependsOnNumbers = (pr) =>
+  [...String(pr?.body ?? "").matchAll(/^\s*Depends-On:.*#(\d+)/gim)].map((m) =>
+    Number(m[1])
+  );
+
+/**
+ * L. The ready PRs that change a file a queued PR changes: [{ pr, other,
+ * files }], the first such queued PR for each. Two queued PRs: the one that
+ * entered later. Not a stack (a shared commit, a Depends-On): it overlaps by
+ * design. `filesOf`: number → paths. `queued`: numbers, in order. Pure.
+ */
+export function sameFiles(prs, queued, filesOf) {
+  const order = [...queued];
+  const byNumber = new Map(prs.map((p) => [p.number, p]));
+  const own = (n) =>
+    (filesOf.get(n) ?? []).filter(
+      (f) => !SHARED_FILES.some((re) => re.test(f))
+    );
+  // An entry of this pass has no timeline event yet: it came last.
+  const entered = (p) =>
+    p.isInMergeQueue ? (latestEnqueueOf(p)?.at ?? 0) : Infinity;
+  const out = [];
+  for (const pr of prs) {
+    if (
+      prGates(pr).length ||
+      pr.mergeable === "CONFLICTING" ||
+      isDependabot(pr) ||
+      holdOf(pr)
+    )
+      continue;
+    const mine = new Set(own(pr.number));
+    const commits = new Set(commitOidsOf(pr) ?? []);
+    for (const n of order) {
+      const other = byNumber.get(n);
+      if (!other || n === pr.number) continue;
+      if (
+        order.includes(pr.number) &&
+        (entered(pr) - entered(other) || pr.number - n) < 0
+      )
+        continue;
+      if (
+        dependsOnNumbers(pr).includes(n) ||
+        dependsOnNumbers(other).includes(pr.number) ||
+        (commitOidsOf(other) ?? []).some((oid) => commits.has(oid))
+      )
+        continue;
+      const files = own(n).filter((f) => mine.has(f));
+      if (!files.length) continue;
+      out.push({ pr, other: n, files });
+      break;
+    }
+  }
+  return out;
+}
+
+/** Say {@link sameFiles} on each PR, once per head. A warning: it holds nothing. */
+function warnSameFiles({
+  gh,
+  repo,
+  prs,
+  queued,
+  readToken,
+  token,
+  dryRun,
+  log,
+  out,
+}) {
+  if (!queued.size) return;
+  const filesOf = new Map(
+    listOpenPrs(gh, repo, readToken, FILES_QUERY).map((p) => [
+      p.number,
+      (p.files?.nodes ?? []).map((f) => f.path),
+    ])
+  );
+  for (const { pr, other, files } of sameFiles(prs, queued.keys(), filesOf)) {
+    if (out.sameFiles.length >= MAX_SAME_FILES_COMMENTS) return;
+    const marker = `<!-- same-files: ${pr.headRefOid} -->`;
+    if (hasMarker(gh, repo, pr, marker, readToken)) continue;
+    const list = files
+      .slice(0, 5)
+      .map((f) => `- \`${shown(f)}\``)
+      .join("\n");
+    if (!dryRun)
+      gh.rest(`repos/${repo}/issues/${pr.number}/comments`, {
+        token,
+        method: "POST",
+        body: {
+          body: `${marker}\n#${other} is in the merge queue and changes ${files.length === 1 ? "a file" : `${files.length} files`} this PR changes too:\n${list}${files.length > 5 ? "\n- …" : ""}\n\nNothing is blocked. Once #${other} has landed, check that this change still holds on top of it: \`gh pr update-branch ${pr.number}\` brings it in. (scripts/ci/merge-bot.mjs, said once per commit.)`,
+        },
+      });
+    out.sameFiles.push(pr.number);
+    log(
+      `#${pr.number} ${dryRun ? "WOULD be told" : "told"} it changes the same files as queued #${other}`
+    );
+  }
+}
+
 /** Tell a companion-held PR why, once per PR. A failed comment is only logged. */
 function sayCompanionHold(gh, repo, pr, held, { dryRun, token, log }) {
-  const told = (pr.comments?.nodes ?? []).some((c) =>
-    String(c?.body ?? "").startsWith(COMPANION_MARKER)
-  );
-  if (told) return;
+  if (hasMarker(gh, repo, pr, COMPANION_MARKER, token)) return;
   if (dryRun) {
     log(`#${pr.number} WOULD be told its Companion holds it`);
     return;
@@ -2091,6 +2792,7 @@ export function staleSweep({
   closeDrafts = false,
   skip = [],
   summaryFile,
+  reader = null,
 }) {
   const res = {
     updated: [],
@@ -2109,6 +2811,16 @@ export function staleSweep({
     say(`::warning::${l}`);
   };
   const env = { closeDrafts, mainRed, skip };
+  const queue =
+    reader ??
+    queueReader({
+      gh,
+      repo,
+      token: readToken,
+      workflow: CI_WORKFLOW,
+      required: REQUIRED_CHECKS,
+      log,
+    });
   let decisions = sweepDecisions(prs, now, env);
   const needQf = decisions.filter((d) => d.needs === "queueFailed");
   if (needQf.length) {
@@ -2122,15 +2834,8 @@ export function staleSweep({
           `repos/${repo}/commits/${p.headRefOid}/check-runs?filter=latest&per_page=100`,
           { token: readToken }
         );
-        // The bot's own derivation (enqueueReasons): the same two functions.
-        const since = headCiSince(runs?.check_runs, p.headRefOid);
-        const times = queueFailureTimesSince(p, since);
-        facts[d.number] = {
-          head: p.headRefOid,
-          failures: times.length,
-          lastFailureAt: times.length ? Math.max(...times) : null,
-          since,
-        };
+        // The enqueue's own derivation.
+        facts[d.number] = queueFailureFacts(p, runs?.check_runs, queue);
       } catch (e) {
         warn(
           `stale sweep: #${d.number} queue failures could not be read (${e.message})`
@@ -2184,20 +2889,9 @@ export function staleSweep({
     decisions = sweepDecisions(prs, now, env);
   }
   const byNumber = new Map(prs.map((p) => [p.number, p]));
-  let mergeGroupRuns; // read once, lazily: the queue's runs, newest first
-  const queueRunsOf = (pr, since) => {
-    if (mergeGroupRuns === undefined) {
-      mergeGroupRuns = [];
-      for (let page = 1; page <= 3; page++) {
-        const r = gh.rest(
-          `repos/${repo}/actions/runs?event=merge_group&per_page=100&page=${page}`,
-          { token: readToken }
-        );
-        mergeGroupRuns.push(...(r?.workflow_runs ?? []));
-        if ((r?.workflow_runs ?? []).length < 100) break;
-      }
-    }
-    return mergeGroupRuns
+  const queueRunsOf = (pr, since) =>
+    queue
+      .runs()
       .filter(
         (r) =>
           new RegExp(`/pr-${pr.number}-`).test(r.head_branch ?? "") &&
@@ -2205,7 +2899,6 @@ export function staleSweep({
           (since === null || Date.parse(r.created_at ?? "") > since)
       )
       .slice(0, 5);
-  };
   /** Which queue runs failed it and at which step; a failed read is a warning, the comment goes without. */
   const queueDetail = (pr, d) => {
     try {

@@ -76,7 +76,11 @@ import {
   type CellBridgeEventLike,
   type CellBridgeTarget,
 } from "./host.js";
-import { cellBridgeErrorCode, isCellBridgeErrorCode } from "./error-codes.js";
+import {
+  cellBridgeErrorCode,
+  cellBridgeWriteErrorCode,
+  type CellBridgeErrorCode,
+} from "./error-codes.js";
 import { cellBridgeUnknownOp, type CellBridgeHostMessage } from "./protocol.js";
 import { acceptFrameHello, frameReplyTo } from "./frame-channel.js";
 import { frameExternalLink, type FrameExternalLink } from "./frame-links.js";
@@ -174,11 +178,12 @@ export interface CellFrameHostOptions {
     lens?: { podWide: true }
   ) => Promise<unknown>;
   /**
-   * This host is the COMMAND BAR slot's (frame contract 39): a frame's
+   * This host is the COMMAND BAR slot's (frame contract 39), or that of a
+   * cell that edits a page or slides by hand (78): a frame's
    * `lens: "pod"` on `find.things` or `search.records` reaches `read` as
    * `{ podWide: true }`. Absent (every other host): the ask is dropped and
    * the read stays in the host's lens. The pod still refuses it for any
-   * cell but the command bar's.
+   * other cell, and for an editor on any read but `palette.search`.
    */
   podLens?: boolean;
   /**
@@ -195,8 +200,10 @@ export interface CellFrameHostOptions {
    * A host sets it only for a cell that declares `act`, which only a
    * renderer bundle from Synap may (`parseDeclaredWrites`). Absent: every
    * such op is denied (`CELL_FRAME_NO_ACTS`), and nothing reaches the pod.
+   * A LIST allows those ops alone: a host whose frame needs one (the command
+   * bar's `send_line`) must not hand it the others (`act` approves requests).
    */
-  acts?: boolean;
+  acts?: boolean | readonly CellBridgeWriteOp[];
   /**
    * The frame runs a cell that is not approved yet (`review-mode.ts`): no
    * write, no link, and sample reads unless the person opted in to their own
@@ -269,8 +276,8 @@ function mutateAnswer(
     message.error = "The pod did not say whether the change was made.";
   // A denial the door typed keeps its code (frame contract 36); never on an
   // approved or proposed answer, and never a code outside the bridge's set.
-  if (message.status === "denied" && isCellBridgeErrorCode(result?.code))
-    message.code = result.code;
+  const code = cellBridgeWriteErrorCode(result?.code);
+  if (message.status === "denied" && code) message.code = code;
   return message;
 }
 
@@ -376,8 +383,13 @@ export function createCellFrameHost(options: CellFrameHostOptions) {
         post(await cellBridgeContextAnswer(msg.id, options.context));
         return;
       case "synap:query": {
-        const fail = (error: string) =>
-          post({ type: "synap:query:result", id: msg.id, error });
+        const fail = (error: string, code?: CellBridgeErrorCode) =>
+          post({
+            type: "synap:query:result",
+            id: msg.id,
+            error,
+            ...(code ? { code } : {}),
+          });
         if (!isCellBridgeReadOp(msg.operation)) {
           fail(cellBridgeUnknownOp(msg.operation));
           return;
@@ -392,7 +404,7 @@ export function createCellFrameHost(options: CellFrameHostOptions) {
           return;
         }
         const params = pickBridgeParams(msg.operation, msg.params);
-        // The pod-wide ask is honoured only by the command bar's host.
+        // The pod-wide ask is honoured only by the command bar's host and an editor's.
         const podWide =
           options.podLens === true &&
           frameAsksPodLens(msg.operation, msg.params);
@@ -404,7 +416,7 @@ export function createCellFrameHost(options: CellFrameHostOptions) {
         // A copy of a read that is running: the read in flight answers it.
         if (running.has(key)) return;
         if (inFlight >= CELL_BRIDGE_MAX_IN_FLIGHT) {
-          fail(BUSY);
+          fail(BUSY, "TOO_MANY_REQUESTS");
           return;
         }
         inFlight += 1;
@@ -458,7 +470,10 @@ export function createCellFrameHost(options: CellFrameHostOptions) {
         }
         const op = msg.operation as CellBridgeWriteOp;
         // A person-gesture op only from a frame its host lets act.
-        if (CELL_BRIDGE_PERSON_WRITE_OPS.has(op) && options.acts !== true) {
+        const mayAct =
+          options.acts === true ||
+          (Array.isArray(options.acts) && options.acts.includes(op));
+        if (CELL_BRIDGE_PERSON_WRITE_OPS.has(op) && !mayAct) {
           deny(CELL_FRAME_NO_ACTS);
           return;
         }
@@ -487,7 +502,7 @@ export function createCellFrameHost(options: CellFrameHostOptions) {
           } as CellFrameWriteRequest);
           post(mutateAnswer(msg.id, result));
         } catch (err) {
-          const code = cellBridgeErrorCode(err);
+          const code = cellBridgeWriteErrorCode(cellBridgeErrorCode(err));
           post({
             type: "synap:mutate:result",
             id: msg.id,

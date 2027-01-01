@@ -90,7 +90,8 @@ const q = async <T>(sql: string, params?: unknown[]) =>
 const cell = (key: string) => ({
   key,
   name: key,
-  code: "export default () => null;",
+  // Names the read the page needs: install keeps the ops its code names.
+  code: 'export default () => { window.synap.query("relations.members", { id: "x" }); return null; };',
   contentKind: "entity-detail",
   presentation: "page",
 });
@@ -169,5 +170,20 @@ describe("a template's page for its kind, through applyTemplate", () => {
     });
     await install("v-3", "page-a");
     expect(await pageOf(ws)).toBe("cell:elsewhere:theirs");
+  });
+
+  // Follows the test above: the space it built.
+  it("the page cell keeps presentation page and the read relations.members its code names", async () => {
+    const ws = await space();
+    const [row] = await q<{
+      default_config: { presentation?: string } | null;
+      reads: Array<{ op: string }> | null;
+    }>(
+      `select default_config, reads from widget_definitions
+        where workspace_id = $1 and type_key = 'cell:music:page-a'`,
+      [ws]
+    );
+    expect(row?.default_config?.presentation).toBe("page");
+    expect(row?.reads?.map((r) => r.op)).toContain("relations.members");
   });
 });

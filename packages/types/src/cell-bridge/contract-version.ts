@@ -596,5 +596,105 @@
  *      with no `field`. A bundle that asks for a count needs 70; a pod on 69
  *      refuses the fn, so it holds the bundle. From 70 the shape also holds
  *      the aggregate's fns.
+ *  71  the ordered members of a record in a frame: the read `relations.members`
+ *      (`id` the record, `limit` up to `RELATIONS_MEMBERS_PAGE_MAX`, `offset`:
+ *      `relations.members`' own answer, a playlist's songs in the order the
+ *      service lists them, one page at a time, any length). Only the members
+ *      the viewer may read are returned and counted. A bundle that reads it
+ *      needs 71; a pod on 70 refuses it, so it holds the bundle.
+ *
+ *  72  the command bar sends a line. The read `sendLine.preview` (`targetKind`:
+ *      `track`, `entity`, `document` or `session`; `targetId`): who runs that
+ *      conversation and the question waiting in it, answered as the pod gives
+ *      it (`SendLinePreview`: `name`, `conversationId` (null while nobody has
+ *      spoken there), `holder`, `audience`, `question`). It reads on the
+ *      viewer's own floor, a target the viewer may not read is not found, it
+ *      writes nothing and makes no room, and it is read only by Synap's own
+ *      cells (`CELL_BRIDGE_SYNAP_ONLY_READ_OPS`). The write `send_line`
+ *      (`targetKind`, `targetId`, `text` up to the `text!` limit,
+ *      `clientRequestId` one id per send, `answering` the id of the open
+ *      question the line answers, absent = beside it) speaks in the person's
+ *      name: a person-gesture op (`CELL_BRIDGE_PERSON_WRITE_OPS`), declared
+ *      only by a renderer bundle from Synap and sent only from a frame its
+ *      host lets act, and the pod still refuses an untrusted view before it
+ *      stores anything. It answers `approved` `{ conversationId, messageId,
+ *      delivery }` (`SendLineAnswerData`; the line is stored in each
+ *      delivery) or `denied` with the pod's sentence, a `code` (`FORBIDDEN`,
+ *      `BAD_REQUEST` or `NOT_FOUND`: nothing was stored; a CONFLICT is read as
+ *      `BAD_REQUEST`) and `data.reason`, the pod's reason (for example
+ *      `SEND_LINE_QUESTION_NOT_OPEN`, `SEND_LINE_ANSWER_ON_CARD`); any other
+ *      failure reaches the frame with no code, and it is not known whether the
+ *      line was stored. The host's wait for it is 30 s
+ *      (`CELL_BRIDGE_WRITE_WAIT_MS`). The command bar's host allows its
+ *      frame this one person-gesture op, and only when its installed row
+ *      declares it (`cellMaySendPersonOp`): never `act` with it.
+ *
+ *      A bundle that reads `sendLine.preview` or declares `send_line` needs
+ *      72: a pod on 71 refuses the op, so it holds the bundle.
+ *
+ *  73  a page edited by hand, as slides are: the read `pageLayout.get`
+ *      (`documentId`: its sections, columns and blocks, and the revision to
+ *      save against, for who may edit it; Synap-only) and the person-gesture
+ *      write `save_page` (`documentId`, `baseRevision`, `page`), sent only
+ *      for the document the frame was opened on, answered `{ revision }`, or
+ *      denied with `data.result: "conflict"` when the page changed since. A
+ *      bundle's `defaults.page` names the cell a page opens in. A bundle that
+ *      declares `save_page` needs 73: an older pod refuses the op and the
+ *      default, so it holds the bundle. And `files.image` takes `large`: a
+ *      picture up to 10 MB, for a frame that makes it smaller itself.
+ *
+ *  74  a list made by hand has members. The read `relations.members` takes
+ *      `type`, the link type the page means (a relation slug), read beside the
+ *      types found from what a service stamped; without it nothing changes.
+ *      Links nobody stamped are listed after the stamped ones, oldest first,
+ *      ties by id. An older pod ignores `type` (it reads only the params it
+ *      knows), so a page that sends it keeps working there and shows the
+ *      stamped members alone; a bundle that needs a hand-made list to show
+ *      needs 74.
+ *
+ *  75  one image of a markdown document: the read `documents.image` (`src`:
+ *      the address in the text, `documentId`, `load`: the person asked for
+ *      another site's image), answered with the bytes, `external` or `failed`
+ *      with why (`document-image.ts`), read only by Synap's own cells. A
+ *      bundle that reads it needs 75; a pod before it refuses it, so it holds
+ *      the bundle.
+ *
+ *  76  the command bar makes something new. The writes `create_document`
+ *      (`title`, absent = the create door's own "Untitled") and `create_view`
+ *      (`type` one of `CREATE_VIEW_FRAME_TYPES`, the views a person can
+ *      create, a whiteboard included; `name`, absent = the type's own name;
+ *      `profileSlug`, the kind a structured view shows). Each goes to the ONE
+ *      door a person's own session calls (`documents.create`,
+ *      `views.create`), in the page's space, stamped with the view
+ *      (`viewContext`): the pod resolves its trust, and an untrusted view is
+ *      refused before anything is stored. Neither is a person-gesture op.
+ *      `create_document` answers `approved` `{ documentId }`
+ *      (`CreateDocumentAnswerData`); `create_view` answers `approved`
+ *      `{ viewId, documentId? }` (`CreateViewAnswerData`; `documentId` for a
+ *      whiteboard) or `proposed` when the pod holds it for review; a type or
+ *      kind that cannot be made is `denied` with `BAD_REQUEST` before
+ *      anything is sent.
+ *
+ *      A bundle that declares either write needs 76: a pod on 75 refuses the
+ *      op, so it holds the bundle.
+ *
+ *  78  the page and slides editors search the whole pod. `palette.search` with
+ *      `lens: "pod"` (`CELL_BRIDGE_EDITOR_POD_LENS_OPS`) is answered on the
+ *      viewer's whole floor for a cell that edits by hand (`cellEditsByHand`:
+ *      an installed cell of a renderer bundle from Synap that declares
+ *      `save_page` or `save_slides`), as it is for the command bar; every
+ *      other cell is refused. Each row's `workspaceId` says where it lives,
+ *      so the editor can tell a person that something comes from another
+ *      space. An older pod answers for the page's space alone (its host drops
+ *      the ask), so a bundle needs no new pod for it: it must not say "the
+ *      whole pod" to a host under 78 (`hostContract`).
+ *
+ *  79  a failed READ says why (`error-codes.ts`): `UNAUTHORIZED` (signed
+ *      out), `TOO_MANY_REQUESTS` (the host's cap, the door's rate limit) and
+ *      `UNREACHABLE` (no pod answered) join `CELL_BRIDGE_ERROR_CODES`. A
+ *      write's answer never carries them (`cellBridgeWriteErrorCode`): no
+ *      code there still means it is not known whether the change was made. A
+ *      bundle needs nothing new: a host under 79 sends no code for these, and
+ *      the card then says only that it could not be loaded.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 70;
+export const CELL_BRIDGE_CONTRACT_VERSION = 79;

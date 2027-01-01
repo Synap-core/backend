@@ -18,6 +18,7 @@ export function useMakePage() {
       void utils.documents.madePages.invalidate();
       // Whoever has the page now has an older version of it.
       void utils.shares.listPageShares.invalidate({ documentId: made.pageId });
+      void utils.shares.pageSending.invalidate({ documentId: made.pageId });
       void utils.documents.list.invalidate();
     },
   });

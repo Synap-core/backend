@@ -76,7 +76,7 @@ export function RequestRules() {
       title={t("requestRules.title")}
       hint={t("requestRules.hint")}
       actions={
-        // Approvals is where every approval is read and taken back (D5);
+        // Exceptions is where every one is read and taken back (D5);
         // it is a pod admin's page, so only an admin gets the door.
         mayTakeBack ? (
           <Button

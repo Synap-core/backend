@@ -5,6 +5,7 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+  describeAutomationSendProposal,
   outboundFlowView,
   outboundTypeOf,
   reviewOutbound,
@@ -249,11 +250,12 @@ describe("the reading", () => {
     expect(r.body.kind).toBe("outbound");
   });
 
-  it("only the four types take a reader", () => {
+  it("only the five types take a reader", () => {
     expect(outboundTypeOf("messaging.external.send")).toBe("message");
     expect(outboundTypeOf("capability.run")).toBe("toolRun");
     expect(outboundTypeOf("inbound_source.connect")).toBe("webhook");
     expect(outboundTypeOf("dev.deploy_approval")).toBe("deploy");
+    expect(outboundTypeOf("automation.send")).toBe("automationSend");
     expect(outboundTypeOf("update")).toBeNull();
   });
 
@@ -274,5 +276,80 @@ describe("the reading", () => {
       account: null,
       recipient: null,
     });
+  });
+});
+
+describe("a send an automation that asks first planned", () => {
+  const request = {
+    kind: "http",
+    step: "webhook",
+    method: "POST",
+    url: "https://hooks.example.com/in/orders?api_key=literal-key#frag",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: "vault://secret-1",
+      "X-Static-Token": "literal-token-value",
+    },
+    authoredHeaders: {},
+    body: JSON.stringify({ order: 42, note: "x".repeat(400) }),
+    automationId: "a1",
+    runWorkspaceId: "ws1",
+  };
+  const row = (data: object): OutboundRow => ({
+    proposalType: "automation.send",
+    agentActorName: null,
+    data,
+  });
+
+  it("a request says method, host and path, a cut body and header names, never a header value or the query", () => {
+    const flow = outboundFlowView(row(request), request);
+    expect(flow?.type).toBe("automationSend");
+    expect(flow?.sentence).toBe(
+      "Sends a POST request to hooks.example.com, once."
+    );
+    expect(flow?.to.host).toBe("hooks.example.com");
+    expect(flow?.sends.lines).toEqual([
+      "POST hooks.example.com/in/orders",
+      "Headers: Content-Type, Authorization, X-Static-Token",
+      "Uses one of your saved secrets (not shown here)",
+    ]);
+    expect(flow?.sends.text?.length).toBe(281);
+    expect(flow?.sends.text?.endsWith("…")).toBe(true);
+    const shown = JSON.stringify(flow);
+    expect(shown).not.toContain("vault://secret-1");
+    expect(shown).not.toContain("literal-token-value");
+    expect(shown).not.toContain("literal-key");
+    expect(flow?.reversible).toBe(false);
+  });
+
+  it("a post says where and shows its text whole", () => {
+    const post = {
+      kind: "channel_post",
+      destination: { kind: "proactive" },
+      content: "The weekly digest is ready.",
+      metadata: {},
+      automationId: "a1",
+      runWorkspaceId: null,
+    };
+    const flow = outboundFlowView(row(post), post);
+    expect(flow?.sentence).toBe("Posts this message in your feed, once.");
+    expect(flow?.sends.text).toBe("The weekly digest is ready.");
+  });
+
+  it("its heading names what leaves and where", () => {
+    expect(
+      describeAutomationSendProposal({
+        proposalType: "automation.send",
+        data: request,
+      })?.title
+    ).toBe("Send a POST request to hooks.example.com");
+    expect(
+      readProposal({
+        targetType: "webhook",
+        proposalType: "automation.send",
+        data: { data: request },
+        request: { data: request },
+      }).heading.title
+    ).toBe("Send a POST request to hooks.example.com");
   });
 });

@@ -34,6 +34,7 @@ import {
   ProfileResolutionService,
   relations,
   uuidFromTextSql,
+  liveRelationWhere,
 } from "@synap/database";
 import type { ProjectTrack } from "@synap/database/schema";
 import type { SQL } from "drizzle-orm";
@@ -928,6 +929,7 @@ export async function readPartsRollups(input: {
     .where(
       and(
         eq(relations.type, input.relation),
+        liveRelationWhere(),
         inArray(parentCol, [...input.parentIds]),
         isNull(entities.deletedAt),
         input.viewer ? entityReadVisibleWhere(input.viewer) : undefined

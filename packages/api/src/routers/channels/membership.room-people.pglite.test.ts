@@ -395,3 +395,38 @@ describe("chat.listRoomMembers / listRoomMemberCandidates", () => {
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 });
+
+describe("chat.listRoomMembers: an agent's address", () => {
+  const agentEmail = async (viewer: string, room: string) =>
+    (await caller(viewer).list({ channelId: room })).members.find(
+      (m) => m.memberId === "owner-agent"
+    )!.email;
+
+  it("is read by its person and a pod admin, not by another member", async () => {
+    const room = await sessionRoom(WS);
+    await caller("owner").add({ channelId: room, userId: "member" });
+    await caller("owner").add({ channelId: room, userId: "teammate" });
+    await client.query(
+      `insert into channel_members (channel_id, member_id, member_kind, role) values ($1, 'owner-agent', 'ai_agent', 'member')`,
+      [room]
+    );
+    expect(await agentEmail("owner", room)).toBe("oa@x");
+    expect(await agentEmail("member", room)).toBeNull();
+
+    // `teammate` runs the pod: a seat in the Pod Admin space.
+    const podAdmin = "44444444-4444-4444-8444-444444444444";
+    await client.query(
+      `insert into workspaces (id, owner_id, name, system_slug) values ($1, 'teammate', 'Pod admin', 'pod-admin')`,
+      [podAdmin]
+    );
+    await client.query(
+      `insert into workspace_members (workspace_id, user_id, role) values ($1, 'teammate', 'admin')`,
+      [podAdmin]
+    );
+    expect(await agentEmail("teammate", room)).toBe("oa@x");
+
+    // People's addresses are as before.
+    const people = (await caller("member").list({ channelId: room })).members;
+    expect(people.find((m) => m.memberId === "owner")!.email).toBe("o@x");
+  });
+});

@@ -10,21 +10,25 @@
  */
 
 import {
+  FRAME_NAVIGATE_TYPE,
   FRAME_OPEN_KINDS,
+  parseCellFrameMessage,
   parseFrameConnectSource,
   parseFrameNavigate,
   parseFrameOpen,
   resolveFrameLink,
   type FrameExternalLink,
   type FrameLinkAction,
+  type FrameNavigateMessage,
 } from "@synap-core/types/cell-bridge";
 import { podUrl } from "../../../../lib/pod-address";
 import { navHref } from "../../../../lib/console-nav";
 import { objectPage } from "./markdown-model";
 import { BESIDE_KINDS, roomOfPath } from "../../beside/beside-model";
 import { handOver } from "../../open-door";
-import type { FrameOwnGoal } from "../../lens/frame-own-goal";
-import { isGoalPage, projectGoalHref } from "../../lens/hrefs";
+import type { FrameOwnObject } from "../../lens/frame-own-object";
+import { projectGoalHref } from "../../lens/hrefs";
+import { isOwnPage, versionHref } from "../views/versions-address";
 import {
   flowHref,
   withReturn,
@@ -103,10 +107,10 @@ export interface FrameLinkEnv {
    */
   project?: string | null;
   /**
-   * The goal this frame is the Home of: its own link goes to its Progress
-   * instead of opening the same Home again. Absent for any other frame.
+   * The object this frame is the page of: its own link goes to its normal
+   * version instead of opening the same page again. Absent for any other frame.
    */
-  ownGoal?: FrameOwnGoal | null;
+  ownObject?: FrameOwnObject | null;
 }
 
 /** An open the console answered by showing the object beside the page. */
@@ -115,6 +119,21 @@ export interface FrameOpenBeside {
   kind: string;
   id: string;
   href: string;
+}
+
+/**
+ * The web address a frame asks for, or null. Two ways of asking, one answer:
+ * a clicked link, or the cell's own `SynapWidget.navigate({type: "url", url})`.
+ */
+function askedLink(data: unknown): FrameNavigateMessage | null {
+  const clicked = parseFrameNavigate(data);
+  if (clicked) return clicked;
+  const msg = parseCellFrameMessage(data);
+  if (msg?.type !== "synap:navigate" || msg.target.type !== "url") return null;
+  return parseFrameNavigate({
+    type: FRAME_NAVIGATE_TYPE,
+    href: msg.target.url,
+  });
 }
 
 /**
@@ -129,28 +148,30 @@ export function handleFrameLink(
   env: FrameLinkEnv
 ): FrameLinkAction | FrameOpenBeside | null {
   if (!frameWindow || event.source !== frameWindow) return null;
-  const nav = parseFrameNavigate(event.data);
+  const nav = askedLink(event.data);
   if (!nav) return null;
   const action = resolveFrameLink(nav, {
     ownOrigins: env.ownOrigins(),
     activated: env.activated(),
   });
-  const own = env.ownGoal;
+  const own = env.ownObject;
   if (
     own &&
     (action.action === "here" || action.action === "newTab") &&
-    isGoalPage(action.href, own.goalId)
+    isOwnPage(action.href, own.id)
   ) {
     if (!nav.newTab) {
-      own.toProgress();
+      own.toNormal();
       return action;
     }
-    // On the console's own address: the pod's `/open` keeps no `?tab=`.
+    // On the console's own address: the pod's `/open` keeps no query.
     const to = new URL(action.href);
-    const progress = new URL(to.pathname, env.ownOrigins()[0] ?? to.origin);
-    progress.searchParams.set("tab", "progress");
-    env.newTab(progress.toString());
-    return { ...action, href: progress.toString() };
+    const normal = new URL(
+      versionHref(to.pathname, to.searchParams, "normal"),
+      env.ownOrigins()[0] ?? to.origin
+    ).toString();
+    env.newTab(normal);
+    return { ...action, href: normal };
   }
   if (action.action === "here") {
     // A room's page (a conversation) opens beside first, as every console
@@ -199,12 +220,8 @@ export function handleFrameOpen(
     return { action: "ignore", reason: "not-activated" };
   }
   const { objectKind, objectId, placement } = open.surface;
-  if (
-    env.ownGoal &&
-    objectKind === "track" &&
-    objectId.toLowerCase() === env.ownGoal.goalId.toLowerCase()
-  ) {
-    env.ownGoal.toProgress();
+  if (env.ownObject && isOwnPage(href, env.ownObject.id)) {
+    env.ownObject.toNormal();
     return { action: "here", href };
   }
   if (env.beside?.(objectKind, objectId, placement === "side")) {
@@ -258,7 +275,7 @@ function consoleOrigins(): string[] {
 
 /** Whether a frame's message is a link to another site, which the reader is asked about first. */
 export function asksForAnotherSite(data: unknown): boolean {
-  const nav = parseFrameNavigate(data);
+  const nav = askedLink(data);
   if (!nav) return false;
   const env = { ownOrigins: consoleOrigins(), activated: true };
   return resolveFrameLink(nav, env).action === "external";

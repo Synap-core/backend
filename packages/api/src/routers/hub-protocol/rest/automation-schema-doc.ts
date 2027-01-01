@@ -168,10 +168,13 @@ const NODE_TYPE_DOCS: Record<(typeof FLOW_NODE_TYPES)[number], NodeTypeDoc> = {
     },
   },
   query: {
-    description: "Queries entities in the workspace by profile",
+    description: "Finds the records of a kind that match filters",
     fields: {
       profileSlug: "string",
-      filter: "string — filter expression",
+      filters:
+        "Array<{ field, operator, value }> — which records: the filters lists and views take, all must hold (operators: equals, not_equals, contains, in, greater_than, is_empty...; field: title, status, statusCategory, createdAt, updatedAt or 'properties.<slug>'). A value may be a '{{reference}}'; one that is empty in a run fails the step.",
+      filter:
+        "string | object — the older words, still read: { field: value } or { field: { '$gte': value } } ($eq, $ne, $in, $gt, $gte, $lt, $lte). Prefer filters.",
       limit: "number",
     },
   },
@@ -352,6 +355,8 @@ export const AUTOMATION_SCHEMA = {
           "string — event path with optional trailing wildcard. E.g. 'entity.create.completed', 'entity.*', 'capture.complete.completed'",
         filters:
           "Record<string,unknown> — each KEY is a dot-notation path into event.data; each VALUE is either a plain string/number/boolean/null (exact match) or an operator object. Supported operators: $eq, $ne, $in (non-empty array), $gt, $gte, $lt, $lte (compared numerically). E.g. { 'profileSlug': 'note' }, { 'profileSlug': { '$in': ['person','contact'] } }, { 'metadata.priority': 'high' }, { 'score': { '$gt': 30 } }. ENTITY PROPERTIES ARE FLAT: `entity.update.completed` spreads the entity's changed properties directly onto event.data under their BARE slug, so the key is 'score' — NOT 'properties.score', which resolves to undefined and silently never matches. ENFORCED at create/update: a bare ARRAY value or a NESTED OBJECT value is REJECTED (use $in for several values; use a dot-notation key to reach nested data) — such a filter can never match, and the automation would install 'active' and silently never fire.",
+        record:
+          "{ profileSlug, filters: [{ field, operator, value }] } — optional: start only when the RECORD the event is about matches, read when the event is checked, as the automation's owner may see it. The filters are the ones lists and views take (operators: equals, not_equals, contains, in, greater_than, is_empty...; field: title, status, statusCategory, createdAt, updatedAt or 'properties.<slug>', which needs profileSlug). `filters` says what just changed; `record` says what the record is. E.g. { profileSlug: 'deal', filters: [{ field: 'properties.amount', operator: 'greater_than', value: 1000 }] }. Refused at save on an event with no record, an unknown or secret property, or more than 10 filters. On update: omitted = kept, null = removed.",
       },
       // PHASE GUIDANCE: `.completed` is the phase that ALWAYS fires when a
       // mutation materializes — use it to react to every write. `.validated`

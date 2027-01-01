@@ -2,9 +2,10 @@
  * The words of a space's or a project's own sidebar (plan c3968cb8 §4), as
  * catalogs (`@synap-core/types/i18n`): English is the source and the type.
  * Kind names are NOT here: they come from the vocabulary door through
- * `spaceNav`; Display, Data, Engine and their pages are the pod sidebar's
+ * `spaceNav`; Interfaces, Data, Engine and their pages are the pod sidebar's
  * own words (`components/copy.ts`, `nav.section.*`, `nav.page.*`). DRAFT
- * French ("vous"), awaiting the founder's review.
+ * French ("vous"), awaiting the founder's review. `settings.*` is the way in
+ * and out of Settings' menu; its groups and pages are the shell's words.
  */
 import type { Catalog } from "@synap-core/types/i18n";
 
@@ -31,6 +32,8 @@ export const en = {
   "scope.notFound.project":
     "This project no longer exists, or you cannot see it.",
   "scope.partial": "Part of this menu could not load.",
+  "settings.back": "Back to your pod",
+  "settings.all": "All settings",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -57,6 +60,8 @@ export const fr: Catalog<typeof en> = {
   "scope.notFound.project":
     "Ce projet n’existe plus, ou vous ne pouvez pas le voir.",
   "scope.partial": "Une partie de ce menu n’a pas pu se charger.",
+  "settings.back": "Revenir à votre pod",
+  "settings.all": "Tous les réglages",
 };
 
 export const SCOPE_NAV_CATALOGS = { en, fr };

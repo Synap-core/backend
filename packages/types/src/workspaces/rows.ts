@@ -85,6 +85,7 @@ export interface WorkspaceInvite {
   role: string;
   token: string;
   tokenDigest: string | null;
+  earlierTokenDigests: string[] | null;
   invitedBy: string;
   expiresAt: Date;
   createdAt: Date;
@@ -101,6 +102,7 @@ export interface NewWorkspaceInvite {
   role: string;
   token: string;
   tokenDigest?: string | null;
+  earlierTokenDigests?: string[] | null;
   invitedBy: string;
   expiresAt: Date;
   createdAt?: Date;

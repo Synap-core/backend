@@ -40,6 +40,7 @@ import { describeHeldWritesProposal } from "../deferred-writes.js";
 import { describeDevDeployProposal } from "../dev-deploy.js";
 import { describeVerbRunProposal, reviewToolRun } from "../capability-run.js";
 import { describeMarketInstallProposal } from "./market-install.js";
+import { describeAutomationSendProposal } from "./outbound.js";
 import { proposalsT } from "../copy.js";
 import {
   buildObjectActionTitle,
@@ -117,6 +118,7 @@ const SPACE_FIELD_OPERATIONS = new Set([
   "set_primary_surface",
   "set_identity_icon",
   "set_intelligence_service",
+  "set_pod_visibility",
 ]);
 
 /**
@@ -144,7 +146,10 @@ function changedFieldNames(
   return keys.map((k) => humanizeToken(k.replace(/Id$/, "")).toLowerCase());
 }
 
-/** `subProject` / `movesTo`: what the pod wrote for the reader (`goal-*-words`). */
+/**
+ * `subProject` / `movesTo`: what the pod wrote for the reader (`goal-*-words`),
+ * the summary with it. A revise cannot plant them: `keepGoalRequest` drops both.
+ */
 function saysMoreThanTheGoal(payload: unknown): boolean {
   if (!payload || typeof payload !== "object") return false;
   const { movesTo, subProject } = payload as Record<string, unknown>;
@@ -249,12 +254,17 @@ export function proposalHeading(
     deletePackTitle(p.data, payload) ??
     describeDevDeployProposal({ proposalType: p.proposalType, data: payload })
       ?.title ??
+    // A send an automation planned says what leaves and where.
+    describeAutomationSendProposal({
+      proposalType: p.proposalType,
+      data: payload,
+    })?.title ??
     null;
   // A capture says what it saves ("Save 3 decisions"), from the pod's graph;
   // the import of a process's app (`playbook_app`) keeps the generic title.
   const capture =
     !special && readingKindOf(p) === "capture" ? captureView(p, payload) : null;
-  const saves = capture ? captureTitle(capture, p.request?.summary) : null;
+  const saves = capture ? captureTitle(capture) : null;
   // An import says how many files it brings in ("Import 239 files"), never
   // the capture's word it shares a type with (`./import.ts`).
   const imported =

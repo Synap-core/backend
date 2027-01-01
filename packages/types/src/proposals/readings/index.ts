@@ -41,6 +41,7 @@ import {
   knowledgeKeyRequestView,
   type KnowledgeKeyRequestView,
 } from "./knowledge-key.js";
+import { fieldsView, type FieldsView } from "./fields.js";
 import { PROPOSAL_READINGS, readingKeyOf } from "./registry.js";
 
 export {
@@ -51,6 +52,23 @@ export {
   type ReadingKind,
 } from "./registry.js";
 export { proposalHeading, type ProposalHeading } from "./title.js";
+export {
+  changeSentence,
+  sameChange,
+  type ChangeSentenceRow,
+} from "./change-sentence.js";
+export {
+  fieldLine,
+  fieldsView,
+  groupLines,
+  isOtherChange,
+  type FieldGroup,
+  type FieldRecord,
+  type FieldRow,
+  type FieldsRow,
+  type FieldState,
+  type FieldsView,
+} from "./fields.js";
 export { deletePackTitle } from "./delete-pack.js";
 export {
   IMPORT_GRAPH_PROPOSAL_TYPES,
@@ -187,8 +205,10 @@ export {
   type StageLayerView,
 } from "./object-stages.js";
 export {
+  notAppliedReport,
   stoppedGraphReport,
   type FailedItem,
+  type NotAppliedItem,
   type KindMissingView,
   type StoppedGraphReport,
   type StoppedItem,
@@ -228,6 +248,8 @@ export type ProposalReadingBody =
   | { kind: "personality"; personality: PersonalityRequestView }
   | { kind: "credentialUpdate"; credential: CredentialUpdateView }
   | { kind: "knowledgeKey"; knowledgeKey: KnowledgeKeyRequestView }
+  /** Its fields, before and after, or the records it holds. */
+  | { kind: "fields"; fields: FieldsView }
   | { kind: "generic" };
 
 export interface ProposalReading {
@@ -344,6 +366,10 @@ function bodyOf(
       return knowledgeKey
         ? { kind: "knowledgeKey", knowledgeKey }
         : { kind: "generic" };
+    }
+    case "fields": {
+      const fields = fieldsView(row, payload);
+      return fields ? { kind: "fields", fields } : { kind: "generic" };
     }
     default:
       return { kind: "generic" };

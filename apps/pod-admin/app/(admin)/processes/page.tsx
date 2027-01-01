@@ -54,6 +54,8 @@ import {
   sayWith,
   spaceWords,
 } from "./_lib/process-page";
+import { FindInMarketplace } from "../marketplace/_lib/marketplace-link";
+import { getQueryKey } from "@trpc/react-query";
 
 /** The space filter's id for a process that belongs to no space. */
 const NO_SPACE = "no-space";
@@ -151,15 +153,22 @@ function ProcessesInner() {
         title={navWord("processes")}
         description={t("list.description")}
         actions={
-          <Button
-            as={Link}
-            href={navHref("automations")}
-            size="sm"
-            variant="flat"
-            radius="md"
-          >
-            {t("list.allAutomations")}
-          </Button>
+          <>
+            <FindInMarketplace
+              kind="template"
+              label={t("list.find")}
+              reads={() => [getQueryKey(trpc.playbooks.processes)]}
+            />
+            <Button
+              as={Link}
+              href={navHref("automations")}
+              size="sm"
+              variant="flat"
+              radius="md"
+            >
+              {t("list.allAutomations")}
+            </Button>
+          </>
         }
       />
 

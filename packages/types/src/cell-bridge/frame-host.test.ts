@@ -425,6 +425,7 @@ describe("reads", () => {
         type: "synap:query:result",
         id: `q${CELL_BRIDGE_MAX_IN_FLIGHT}`,
         error: "Too many requests at once. Wait for the others to finish.",
+        code: "TOO_MANY_REQUESTS",
       },
     ]);
     pending.forEach((done) => done());
@@ -482,6 +483,7 @@ describe("reads", () => {
           type: "synap:query:result",
           id: "one-too-many",
           error: "Too many requests at once. Wait for the others to finish.",
+          code: "TOO_MANY_REQUESTS",
         },
       ]);
       slow.waiting.forEach((w) => w.resolve({ ok: true }));
@@ -751,6 +753,35 @@ describe("a block's action: act, as the person (frame contract 23)", () => {
       payload: { profileSlug: "task" },
     });
     expect(write).toHaveBeenCalledTimes(1);
+  });
+
+  it("a host that allows ONE op allows no other: a frame that may send a line never acts", async () => {
+    const { posted, write, send } = setup({ acts: ["send_line"] });
+    const line = {
+      targetKind: "track",
+      targetId: ENTITY,
+      text: "Use the new prices",
+      clientRequestId: VIEW,
+    };
+    await send({
+      type: "synap:mutate",
+      id: "l1",
+      operation: "send_line",
+      payload: line,
+    });
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(write.mock.calls[0]![0]).toMatchObject({
+      op: "send_line",
+      payload: line,
+    });
+    await send(act());
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(posted.at(-1)!.message).toEqual({
+      type: "synap:mutate:result",
+      id: "a1",
+      status: "denied",
+      error: CELL_FRAME_NO_ACTS,
+    });
   });
 
   it("a host that lets it act stamps it like any write and answers what the pod said", async () => {
