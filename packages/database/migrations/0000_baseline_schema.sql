@@ -3830,6 +3830,8 @@ CREATE TABLE IF NOT EXISTS "mcp_servers" (
 -- Ensure all columns exist on pre-existing tables (idempotent guard)
 ALTER TABLE "mcp_servers" ADD COLUMN IF NOT EXISTS "workspace_id" uuid REFERENCES "workspaces"("id") ON DELETE CASCADE;
 ALTER TABLE "mcp_servers" ADD COLUMN IF NOT EXISTS "slug" text;
+-- Who stands behind where the server sends its key (mig 0621).
+ALTER TABLE "mcp_servers" ADD COLUMN IF NOT EXISTS "target_vouched_by" text;
 ALTER TABLE "mcp_servers" ADD COLUMN IF NOT EXISTS "name" text;
 ALTER TABLE "mcp_servers" ADD COLUMN IF NOT EXISTS "description" text;
 ALTER TABLE "mcp_servers" ADD COLUMN IF NOT EXISTS "transport" text;
@@ -4688,6 +4690,8 @@ CREATE TABLE IF NOT EXISTS "tools" (
 -- Per-capability approval gate (mig 0143). IF NOT EXISTS so a pre-existing tools
 -- table picks it up on catch-up.
 ALTER TABLE "tools" ADD COLUMN IF NOT EXISTS "approved" boolean NOT NULL DEFAULT false;
+-- Who stands behind where the tool sends its key (mig 0621).
+ALTER TABLE "tools" ADD COLUMN IF NOT EXISTS "target_vouched_by" text;
 -- Structured verb catalog — the capability-matrix axis (mig 0145).
 ALTER TABLE "tools" ADD COLUMN IF NOT EXISTS "capabilities" jsonb NOT NULL DEFAULT '[]'::jsonb;
 -- Dynamic auth binding — credential resolves per principal/entity (mig 0146).

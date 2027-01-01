@@ -10,7 +10,7 @@ import {
   ownerOfProposal,
   transitionProposal,
 } from "@synap/database";
-import { ProposalStatus } from "@synap/database/schema";
+import { capabilities, ProposalStatus } from "@synap/database/schema";
 import { randomUUID } from "crypto";
 import { createLogger } from "@synap-core/core";
 import { emitAiDecision } from "../../../utils/ai-feedback-events.js";
@@ -23,6 +23,7 @@ import {
   assertApproverMayInstall,
   type MarketInstallKind,
 } from "../../../services/capabilities/marketplace-install.js";
+import { assertMayWriteCapabilityDefault } from "../../../services/capabilities/bind-capability-renderer.js";
 import { setCapabilityRenderer } from "../../../services/capabilities/set-capability-renderer.js";
 import type { CapabilityRendererPage } from "@synap/database";
 import { resolveOrCreateContainer } from "../../../services/capabilities/container-address.js";
@@ -738,6 +739,29 @@ export function registerCapabilityExecutors(): void {
         return { success: true, alreadyApproved: true };
       }
 
+      // Tools in the pack go through `tools.setApproved` — same owner/pod-admin
+      // gate, re-derived from each tool's own workspace. First, so that a tool
+      // whose address changed since the request was filed stops it here.
+      const digests = (data.digests ?? {}) as Record<string, string>;
+      if (toolIds.length > 0) {
+        const { toolsRouter } = await import("../../tools.js");
+        const toolsCaller = toolsRouter.createCaller({
+          db,
+          authenticated: true as const,
+          userId,
+          // capability.enable is a sensitive approval: its proof was checked
+          // by applyProposalApproval, so setApproved does not ask again.
+          presenceChecked: "applyProposalApproval",
+          workspaceId: proposal.workspaceId ?? null,
+        });
+        for (const id of toolIds) {
+          await toolsCaller.setApproved({
+            id,
+            approved: true,
+            digest: digests[id],
+          });
+        }
+      }
       // Reuse setApproved AS-IS: it re-derives the approver's role from the
       // skill's OWN workspace, so the proposal review IS the gate — the
       // approving user must already be able to call setApproved directly.
@@ -753,23 +777,6 @@ export function registerCapabilityExecutors(): void {
       });
       for (const id of skillIds) {
         await caller.setApproved({ id, approved: true });
-      }
-      // Tools in the pack go through `tools.setApproved` — same owner/pod-admin
-      // gate, re-derived from each tool's own workspace.
-      if (toolIds.length > 0) {
-        const { toolsRouter } = await import("../../tools.js");
-        const toolsCaller = toolsRouter.createCaller({
-          db,
-          authenticated: true as const,
-          userId,
-          // capability.enable is a sensitive approval: its proof was checked
-          // by applyProposalApproval, so setApproved does not ask again.
-          presenceChecked: "applyProposalApproval",
-          workspaceId: proposal.workspaceId ?? null,
-        });
-        for (const id of toolIds) {
-          await toolsCaller.setApproved({ id, approved: true });
-        }
       }
 
       const materializedPayload = {
@@ -868,6 +875,24 @@ export function registerCapabilityExecutors(): void {
         .where(eq(proposals.id, input.proposalId));
       if (alreadyDone?.status === ProposalStatus.APPROVED) {
         return { success: true, alreadyApproved: true };
+      }
+
+      if (scope === "capability") {
+        const [cap] = await db
+          .select({
+            workspaceId: capabilities.workspaceId,
+            createdBy: capabilities.createdBy,
+          })
+          .from(capabilities)
+          .where(eq(capabilities.id, capabilityId))
+          .limit(1);
+        if (!cap) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Capability not found",
+          });
+        }
+        await assertMayWriteCapabilityDefault(userId, cap);
       }
 
       await setCapabilityRenderer({

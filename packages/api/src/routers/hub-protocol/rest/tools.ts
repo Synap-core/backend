@@ -106,6 +106,8 @@ const DeleteToolResponseSchema = z.object({
 
 const ApproveToolRequestSchema = z.object({
   approved: z.boolean().default(true),
+  /** Turning ON: the tool's `toolsOff[].digest`, as the person saw it. */
+  digest: z.string().max(64).optional(),
   /** Proof of presence (W3): turning a tool ON is setup. */
   presence: presenceProofSchema.optional(),
 });
@@ -113,6 +115,8 @@ const ApproveToolRequestSchema = z.object({
 const ApproveToolResponseSchema = z.object({
   id: z.string(),
   approved: z.boolean(),
+  /** It is on, and its shared key waits until a pod admin checks its address. */
+  waitsForAdmin: z.literal(true).optional(),
 });
 
 const UpdateToolResponseSchema = z.object({
@@ -681,13 +685,17 @@ export function registerToolsRoutes(app: HubHono): void {
       );
       const caller = toolsRouter.createCaller(ctx as never);
       // Reuse the governed setApproved — owner/pod-admin gate runs inside.
-      await caller.setApproved({
+      const { waitsForAdmin } = await caller.setApproved({
         id,
         approved,
+        ...(parsed.data.digest ? { digest: parsed.data.digest } : {}),
         ...(parsed.data.presence ? { presence: parsed.data.presence } : {}),
       });
 
-      return c.json({ id, approved }, 200);
+      return c.json(
+        { id, approved, ...(waitsForAdmin ? { waitsForAdmin } : {}) },
+        200
+      );
     } catch (err) {
       logger.error({ err, id }, "tools approve failed");
       // The typed refusal (PRESENCE_REQUIRED…) rides as `code`, as on

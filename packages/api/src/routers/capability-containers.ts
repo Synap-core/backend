@@ -43,6 +43,7 @@ import {
   loadAddOnsOf,
 } from "../services/capabilities/addon.js";
 import { checkPermissionOrPropose } from "../utils/permission-check.js";
+import { webhookStanding } from "../services/webhooks/webhook-acts-for.js";
 
 /**
  * A part the user can attach to a capability. Built-ins are tools (kind=builtin).
@@ -207,8 +208,14 @@ export const capabilityContainersRouter = router({
         loadAddOnsOf(db, userId, cap.id),
       ]);
 
+      const webhooks = await Promise.all(
+        toolRows.map((t) => webhookStanding(userId, t))
+      );
+
       return {
         capability: cap as CapabilityRow,
+        /** A member tool's webhook that needs somebody (`webhookStanding`); else null. */
+        webhook: webhooks.find((w) => w?.held || w?.secretMissing) ?? null,
         /** The base tool this add-on extends; null for a tool that is not an add-on. */
         extends: parents.get(cap.id) ?? null,
         /** The add-ons installed on this tool, by name. */

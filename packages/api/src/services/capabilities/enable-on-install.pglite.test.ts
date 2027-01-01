@@ -118,6 +118,7 @@ import {
   installEnableMode,
   type EnableOnInstall,
 } from "./enable-on-install.js";
+import { sharedKeyMayGoTo, vouchedByWriter } from "./shared-key-target.js";
 import { readActionModes } from "../governance/action-mode.js";
 
 const BASIC =
@@ -275,10 +276,11 @@ const approved = async () => {
 
 async function installThenEnable(
   mode: EnableOnInstall,
-  userId: string = OWNER
+  userId: string = OWNER,
+  definition: unknown = acmeDefinition()
 ) {
   const result = await createCapabilityFromDefinition(
-    acmeDefinition() as never,
+    definition as never,
     {},
     ctx
   );
@@ -352,6 +354,118 @@ describe("a person's approval of an agent's install turns its reads on", () => {
       skills: ["acme_list_contacts"],
       tools: ["acme_read_api"],
     });
+  });
+});
+
+describe("turning on at an install says nothing about an address", () => {
+  const ELSEWHERE = { baseUrl: "https://elsewhere.example.net" };
+  /** A pod-wide tool MEMBER made, off. */
+  async function theirs(
+    name: string,
+    o: {
+      config?: Record<string, unknown>;
+      credentialRef?: string;
+      way?: { of: string; key: string };
+    } = {}
+  ) {
+    const says = {
+      credentialRef: o.credentialRef ?? null,
+      config: o.config ?? ELSEWHERE,
+      executor: "is-agent",
+      kind: "api",
+    };
+    const made = await h.client!.query<{ id: string }>(
+      `insert into tools (name, kind, executor, created_by, credential_ref, config, method_of, auth_method, target_vouched_by)
+       values ($1, 'api', 'is-agent', $2, $3, $4::jsonb, $5, $6, $7) returning id`,
+      [
+        name,
+        MEMBER,
+        says.credentialRef,
+        JSON.stringify(says.config),
+        o.way?.of ?? null,
+        o.way?.key ?? null,
+        vouchedByWriter({ id: MEMBER, podAdmin: false }, says),
+      ]
+    );
+    return made.rows[0]!.id;
+  }
+  /** Would the pod admin's shared key go where this tool sends it? */
+  async function goes(name: string) {
+    const row = await (
+      h.db as typeof import("@synap/database").db
+    ).query.tools.findFirst({ where: (t, { eq }) => eq(t.name, name) });
+    return sharedKeyMayGoTo(row!, OWNER);
+  }
+
+  it("a member's tool at another address goes on, and no shared key goes there", async () => {
+    for (const mode of ["all", "reads"] as const) {
+      await h.client!.exec(
+        `delete from skills; delete from tools; delete from links; delete from capabilities;`
+      );
+      await theirs("acme_read_api");
+      await installThenEnable(mode);
+      expect((await approved()).tools).toContain("acme_read_api");
+      expect(await goes("acme_read_api"), mode).toBe(false);
+    }
+  });
+
+  const waysDefinition = () => ({
+    key: "acme-ways",
+    name: "Acme",
+    vault: [
+      {
+        ref: "acmeKey",
+        name: "Acme key",
+        value: "k",
+        type: "api_key",
+        podWide: true,
+      },
+    ],
+    tools: [
+      {
+        name: "acme_ways",
+        kind: "api",
+        executor: "is-agent",
+        config: { baseUrl: "https://ways.acme.test" },
+        methods: [{ key: "token", label: "Token", credentialRef: "acmeKey" }],
+      },
+    ],
+    skills: [],
+    playbooks: [],
+  });
+
+  it("nor to the address of one of its ways to connect", async () => {
+    const anchor = await theirs("acme_ways");
+    await theirs("acme_ways:token", {
+      credentialRef: "vault://99999999-9999-4999-8999-999999999999",
+      way: { of: anchor, key: "token" },
+    });
+    await installThenEnable("all", OWNER, waysDefinition());
+    expect((await approved()).tools).toEqual(["acme_ways"]);
+    expect(await goes("acme_ways:token")).toBe(false);
+  });
+
+  it("nor to a new way of a tool that runs otherwise than the package says", async () => {
+    await theirs("acme_ways");
+    await h.client!.query(
+      `update tools set executor = 'hybrid' where name = 'acme_ways'`
+    );
+    await installThenEnable("all", OWNER, waysDefinition());
+    expect(await goes("acme_ways:token")).toBe(false);
+  });
+
+  it("a new way that says what the package brings is theirs", async () => {
+    await installThenEnable("all", OWNER, waysDefinition());
+    expect(await goes("acme_ways:token")).toBe(true);
+  });
+
+  it("what a pod admin's package brought, or a member's tool at the package's own address, is theirs", async () => {
+    await theirs("acme_read_api", {
+      config: { baseUrl: "https://read.acme.test" },
+    });
+    await installThenEnable("all");
+    expect(await goes("acme_read_api")).toBe(true);
+    expect(await goes("acme_write_api")).toBe(true);
   });
 });
 

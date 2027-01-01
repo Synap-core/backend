@@ -4061,6 +4061,18 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "skills",
     column: "offer",
     addedBy: "0610_skill_offer.sql",
+  },
+  // Who stands behind where a row sends its key (0621): every tool call and
+  // every MCP server read selects it.
+  {
+    table: "tools",
+    column: "target_vouched_by",
+    addedBy: "0621_target_vouched_by.sql",
+  },
+  {
+    table: "mcp_servers",
+    column: "target_vouched_by",
+    addedBy: "0621_target_vouched_by.sql",
   }, // "Later" on a request (0381): the needs-you read joins it on every
   // Review page and count, so a missing table fails every needs-you read.
   {

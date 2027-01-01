@@ -50,6 +50,16 @@ export interface CardVerbLike {
   enabled: boolean;
 }
 
+/** A member tool row that refuses its runs (`CapabilityCard.toolsOff`). */
+export interface ToolOff {
+  id: string;
+  name: string;
+  sharedKey?: true;
+  hosts?: readonly string[];
+  /** Where it sends its key, sent back with the switch. */
+  digest?: string;
+}
+
 /** The part of a `capabilities.catalog` card the tabs read. */
 export interface CardLike {
   id: string | null;
@@ -61,9 +71,10 @@ export interface CardLike {
   /**
    * Its member tool rows the run gate refuses (`CapabilityCard.toolsOff`):
    * its ACCESS to the service is off, so no action runs whatever the
-   * actions say. Absent when none is (or from an older pod).
+   * actions say. Absent when none is (or from an older pod). `sharedKey`: it
+   * uses a shared key, so a pod admin turns it on after reading its `hosts`.
    */
-  toolsOff?: ReadonlyArray<{ id: string; name: string }>;
+  toolsOff?: ReadonlyArray<ToolOff>;
 }
 
 export interface ToolGroup {

@@ -38,6 +38,7 @@ import {
   vaultGrants,
   assertGrantScoped,
   getActingAgentUserId,
+  inArray,
 } from "@synap/database";
 import {
   secrets,
@@ -153,10 +154,19 @@ import { definitionInputMapProblems } from "./intent-input.js";
 import { loadIntentInput } from "./intent-registry.js";
 import { capabilityContainersRouter } from "../../routers/capability-containers.js";
 import { CAPABILITY_DEFINITION_APPLIER } from "./definition-applier.js";
+import { withoutWebhookTrust } from "../tools/webhook-token.js";
 import type { Context } from "../../types/context.js";
 import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
 import { assertMayNameKeys } from "../vault/may-name-key.js";
 import { requireServerManager } from "../../utils/workspace-role.js";
+import {
+  assertMayPutKeysOnTool,
+  markAfterTemplate,
+  standingMark,
+  targetWriter,
+  vouchedByWriter,
+  type TargetWriter,
+} from "./shared-key-target.js";
 import {
   interpolateDeep,
   interpolateString,
@@ -301,22 +311,21 @@ async function assertMayNameKey(
  * `config` / `metadata` hold runtime state beside the template's defaults — a
  * running sync's cursor, lease and proposal id live under `metadata.sync`. All
  * three are read under the lock and merged there, so a write that landed after
- * the caller found the row is never overwritten.
+ * the caller found the row is never overwritten. `by` is who re-applies it
+ * (`shared-key-target.ts`), read before the transaction.
  */
 export async function applyTemplateToExistingTool(
   database: Pick<typeof db, "transaction">,
   toolId: string,
-  t: Pick<CapabilityToolDef, "name" | "description" | "config" | "metadata">,
+  t: Pick<CapabilityToolDef, "name" | "description" | "config" | "metadata"> &
+    Partial<Pick<CapabilityToolDef, "kind" | "executor">>,
   credentialRef: string | null | undefined,
-  verbs: ToolVerbCatalogEntry[]
+  verbs: ToolVerbCatalogEntry[],
+  by: TargetWriter
 ): Promise<void> {
   await database.transaction(async (tx) => {
     const [locked] = await tx
-      .select({
-        capabilities: toolsTable.capabilities,
-        config: toolsTable.config,
-        metadata: toolsTable.metadata,
-      })
+      .select()
       .from(toolsTable)
       .where(eq(toolsTable.id, toolId))
       .for("update")
@@ -331,26 +340,50 @@ export async function applyTemplateToExistingTool(
       verbs.length > 0
         ? mergeVerbCatalog(locked?.capabilities, verbs)
         : undefined;
-    await tx
+    const target = {
+      credentialRef: credentialRef ?? null,
+      // The template provides STRUCTURE + defaults; runtime values the
+      // operator or a sync wrote win (template only fills NEW keys).
+      config: mergePreservingExisting(
+        t.config ?? {},
+        (locked?.config ?? {}) as Record<string, unknown>
+      ),
+    };
+    const [written] = await tx
       .update(toolsTable)
       .set({
         // Adopt the template's canonical name so skills can address the tool by
         // a known name (the bare provider tool was named by Nango's displayName).
         name: t.name,
         description: t.description,
-        credentialRef: credentialRef ?? null,
-        // The template provides STRUCTURE + defaults; runtime values the
-        // operator or a sync wrote win (template only fills NEW keys).
-        config: mergePreservingExisting(
-          t.config ?? {},
-          (locked?.config ?? {}) as Record<string, unknown>
-        ),
+        ...target,
+        ...(locked
+          ? {
+              targetVouchedBy: await standingMark(tx, locked, {
+                ...locked,
+                ...target,
+              }),
+            }
+          : {}),
         metadata: mergePreservingExisting(
-          t.metadata ?? {},
+          withoutWebhookTrust(t.metadata ?? {}),
           (locked?.metadata ?? {}) as Record<string, unknown>
         ),
         ...(mergedVerbs ? { capabilities: mergedVerbs } : {}),
         updatedAt: new Date(),
+      })
+      .where(eq(toolsTable.id, toolId))
+      .returning();
+    if (!written) return;
+    await tx
+      .update(toolsTable)
+      .set({
+        targetVouchedBy: markAfterTemplate(by, written, {
+          credentialRef: target.credentialRef,
+          config: t.config,
+          executor: t.executor ?? "is-agent",
+          kind: t.kind ?? "",
+        }),
       })
       .where(eq(toolsTable.id, toolId));
   });
@@ -766,6 +799,102 @@ export interface CreateCapabilityOptions {
 }
 
 /**
+ * A package that would put somebody else's key on a tool (or an MCP server)
+ * that is not here yet is refused, before anything of it, or of what it
+ * requires, is written: `applyCapabilityOnce` asks before the requirements and
+ * the applier asks again for the doors that come straight to it.
+ */
+export async function assertPackageKeysAllowed(
+  rawDef: CapabilityDefinitionWithPlaybooks,
+  params: Record<string, unknown>,
+  ctx: Context,
+  opts: CreateCapabilityOptions = {}
+): Promise<void> {
+  const { vault, tools, mcpServers } = interpolateDeep(
+    {
+      vault: rawDef.vault ?? [],
+      tools: rawDef.tools ?? [],
+      mcpServers: rawDef.mcpServers ?? [],
+    },
+    withDeclaredDefaults(rawDef, params)
+  );
+  const given = new Map(vault.map((v) => [v.ref, v.value]));
+  const keyOf = (ref: string | null | undefined) => {
+    const key = ref ? (given.get(ref) ?? ref) : null;
+    return vaultSecretIdOf(key) ? key!.trim() : null;
+  };
+  const toolKeys = tools
+    .flatMap((t) => [
+      t.credentialRef,
+      ...(toolMethodRowSpecs(t, (ref) => ref) ?? []).map(
+        (m) => m.credentialRef
+      ),
+    ])
+    .flatMap((ref) => keyOf(ref) ?? []);
+  const serverKeys = mcpServers.flatMap((m) => {
+    const ref = m.auth?.credentialRef;
+    const named = !!ref && !given.has(ref);
+    const key = named ? ref : keyOf(ref);
+    return key ? [{ slug: m.slug, key, named }] : [];
+  });
+  if (toolKeys.length + serverKeys.length === 0) return;
+  const userId = ctx.userId!;
+  const home = await capabilityHome(db, {
+    key: rawDef.key,
+    skills: rawDef.skills ?? [],
+    workspaceId: ctx.workspaceId ?? null,
+    source: opts.catalogSource ?? (opts.officialSource ? SYNAP_CATALOG : null),
+  });
+  const workspaceId = home.workspaceId ?? null;
+  // What a tool here already holds a tool may hold, and the same server its own.
+  const here =
+    toolKeys.length > 0
+      ? await db
+          .select({ ref: toolsTable.credentialRef })
+          .from(toolsTable)
+          .where(
+            and(
+              inArray(toolsTable.credentialRef, toolKeys),
+              workspaceId
+                ? eq(toolsTable.workspaceId, workspaceId)
+                : isNull(toolsTable.workspaceId)
+            )
+          )
+      : [];
+  const servers =
+    serverKeys.length > 0
+      ? await db
+          .select({ slug: mcpServersTable.slug, auth: mcpServersTable.auth })
+          .from(mcpServersTable)
+          .where(
+            workspaceId
+              ? eq(mcpServersTable.workspaceId, workspaceId)
+              : isNull(mcpServersTable.workspaceId)
+          )
+      : [];
+  const newForServers = serverKeys.filter(
+    (k) =>
+      !servers.some((s) => s.slug === k.slug && s.auth?.credentialRef === k.key)
+  );
+  await assertMayPutKeysOnTool({
+    userId,
+    by: await targetWriter(
+      userId,
+      (ctx as { agentUserId?: string | null }).agentUserId
+    ),
+    refs: [
+      ...toolKeys.filter((key) => !here.some((r) => r.ref === key)),
+      ...newForServers.map((k) => k.key),
+    ],
+    workspaceId,
+    refusal: `"${rawDef.name}" would use a key that belongs to somebody else. A pod admin installs it in your space. Nothing was installed.`,
+  });
+  // A key named by its id must be one the installer may use.
+  for (const k of newForServers)
+    if (k.named) await assertMayNameKey(k.key, userId, k.slug);
+}
+
+/**
  * Refuse a definition whose skill `inputMap` (intent actions, 0368) would be
  * stored but cannot work: a source outside the mapping language, a parameter
  * the verb does not declare, an input field the intent does not have, an
@@ -968,6 +1097,18 @@ export async function createCapabilityFromDefinition(
     catalogSource
   );
 
+  // Who sets where this definition's tools and servers send their keys. Read
+  // only when it has one.
+  const by: TargetWriter =
+    def.tools.length > 0 || mcpDefs.length > 0
+      ? await targetWriter(
+          userId,
+          (ctx as { agentUserId?: string | null }).agentUserId
+        )
+      : { id: userId, podAdmin: false };
+
+  await assertPackageKeysAllowed(rawDef, params, ctx, opts);
+
   const proposals: string[] = [];
 
   // 1. Vault secrets — reuse the SAME server-side encryption the
@@ -1040,14 +1181,6 @@ export async function createCapabilityFromDefinition(
       .limit(1);
 
     const auth = resolveMcpAuth(m.auth, m.slug);
-    // A key named by its id must be one the installer may use; the one the
-    // server already holds stays.
-    if (
-      auth &&
-      m.auth?.credentialRef === auth.credentialRef &&
-      existingMcp?.auth?.credentialRef !== auth.credentialRef
-    )
-      await assertMayNameKey(auth.credentialRef, userId, m.slug);
 
     // Every execution-defining column, written by both branches below and
     // compared by the re-apply demotion — the field list types the patch, so
@@ -1084,6 +1217,11 @@ export async function createCapabilityFromDefinition(
           // re-apply, so an update cannot turn a server the owner switched
           // off back on, or the reverse.
           ...(personApproves ? {} : execChanged ? { approved: false } : {}),
+          // `execPatch` writes the whole target, so its writer set it; a
+          // person's word does not replace one about the same target.
+          ...(execChanged || by.podAdmin
+            ? { targetVouchedBy: vouchedByWriter(by, execPatch) }
+            : {}),
           metadata: {
             ...((m.metadata as Record<string, unknown>) ?? {}),
             sourceCapability: def.key,
@@ -1108,6 +1246,7 @@ export async function createCapabilityFromDefinition(
           toolPolicy: m.toolPolicy ?? null,
           enabled: m.enabled !== false,
           approved: false,
+          targetVouchedBy: vouchedByWriter(by, execPatch),
           metadata: {
             ...((m.metadata as Record<string, unknown>) ?? {}),
             sourceCapability: def.key,
@@ -1202,7 +1341,8 @@ export async function createCapabilityFromDefinition(
           existingAnchor.id,
           t,
           null,
-          verbs
+          verbs,
+          by
         );
         const held = await db
           .select({ ref: toolsTable.credentialRef })
@@ -1221,7 +1361,9 @@ export async function createCapabilityFromDefinition(
         await writeToolMethodRows(
           db,
           { ...existingAnchor, name: t.name },
-          methodRows
+          methodRows,
+          by,
+          { kind: t.kind, executor: t.executor ?? "is-agent" }
         );
         await carry(existingAnchor.id);
         createdTools.push({
@@ -1314,7 +1456,8 @@ export async function createCapabilityFromDefinition(
         existingTool.id,
         t,
         credentialRef,
-        verbs
+        verbs,
+        by
       );
       createdTools.push({
         name: t.name,

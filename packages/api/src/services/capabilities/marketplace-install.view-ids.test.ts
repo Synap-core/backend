@@ -15,6 +15,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("./create-from-definition.js", () => ({
+  assertPackageKeysAllowed: async () => undefined,
   createCapabilityFromDefinition: vi.fn(),
   loadCapabilityTemplate: vi.fn(),
 }));

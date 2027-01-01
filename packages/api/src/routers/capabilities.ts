@@ -948,6 +948,8 @@ export const capabilitiesRouter = router({
           .max(PRESENCE_BATCH_MAX)
           .default([]),
         toolIds: z.array(z.string().uuid()).max(PRESENCE_BATCH_MAX).default([]),
+        /** Tool id → its `toolsOff[].digest`, as the person saw it. */
+        digests: z.record(z.string().uuid(), z.string().max(64)).optional(),
         presence: presenceProofSchema.optional(),
       })
     )
@@ -956,6 +958,7 @@ export const capabilitiesRouter = router({
         userId: requireUserId(ctx.userId),
         skillIds: input.skillIds,
         toolIds: input.toolIds,
+        digests: input.digests,
         agentUserId: ctx.agentUserId,
         presence: input.presence ?? null,
         door: "trpc.capabilities.enableMany",

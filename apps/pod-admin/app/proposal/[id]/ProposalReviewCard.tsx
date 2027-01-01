@@ -2144,6 +2144,22 @@ export function ProposalReviewBody({
           {pt("review.turnsOnUnread", { n: turnsOn.unreadSkills })}
         </p>
       )}
+      {/* Read from the tools as they are now, never from the request's words. */}
+      {turnsOn?.tools?.map((tool) => (
+        <p key={tool.id} className="type-caption text-foreground/80">
+          {tool.hosts.length > 0
+            ? pt("review.turnsOnTool", {
+                name: tool.name,
+                hosts: tool.hosts.join(", "),
+              })
+            : pt("review.turnsOnToolNoAddress", { name: tool.name })}
+        </p>
+      ))}
+      {turnsOn?.unreadTools ? (
+        <p className="type-caption text-foreground/80">
+          {pt("review.turnsOnToolsUnread", { n: turnsOn.unreadTools })}
+        </p>
+      ) : null}
       {edges.length > 0 && <PartEdgeList edges={edges} />}
       {/* A graph item whose card is not drawn still owes its choice: it is
         never sent on a default nobody saw. */}

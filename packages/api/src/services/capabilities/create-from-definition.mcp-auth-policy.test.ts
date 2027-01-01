@@ -32,6 +32,7 @@ vi.mock("../../utils/workspace-write-access.js", () => ({
 vi.mock("../../utils/workspace-role.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   requireServerManager: vi.fn(async () => undefined),
+  isPodAdmin: async () => false,
 }));
 vi.mock("./cp-template-client.js", () => ({
   fetchCPCapabilityTemplate: vi.fn(async () => null),

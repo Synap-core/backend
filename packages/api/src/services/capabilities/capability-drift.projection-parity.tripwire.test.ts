@@ -567,7 +567,7 @@ describe("drift comparator ↔ applier projection parity (skills row)", () => {
 
 /**
  * The JSONB keys the applier MERGES onto an existing tool row — read out of the
- * `.set({...})` in `applyTemplateToExistingTool` (a key whose value is a
+ * body of `applyTemplateToExistingTool` (a key whose value is a
  * `mergePreservingExisting(` call), never re-listed here. The existing-tool
  * branch must still call that helper, or the scan would watch dead code.
  */
@@ -594,7 +594,7 @@ function applierMergedToolKeys(): string[] {
     setStart
   );
   const keys: string[] = [];
-  for (const line of src.slice(setStart, end).split("\n")) {
+  for (const line of src.slice(helper, end).split("\n")) {
     const m = /^\s+(\w+):\s*mergePreservingExisting\(/.exec(line);
     if (m) keys.push(m[1]);
   }

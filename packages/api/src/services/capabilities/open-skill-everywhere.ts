@@ -49,6 +49,8 @@ import {
   keepGivenOnTheMove,
   readAutomationsGiven,
 } from "./automations-given.js";
+import { lockTools } from "../tools/lock-tools.js";
+import { fillEmptyMarks } from "./shared-key-marks.js";
 import {
   lastOpening,
   mayUndoOpening,
@@ -452,6 +454,12 @@ export async function openSkillEverywhere(input: {
           .set(everywhere)
           .where(inArray(secrets.id, ids(keys)));
     }
+    await lockTools(tx, ids(plan.tools));
+    // Who stands behind where they send a shared key is read from their space.
+    await fillEmptyMarks(tx, {
+      tools: ids(plan.tools),
+      servers: ids(plan.servers),
+    });
     if (plan.tools.length > 0)
       await tx
         .update(tools)
@@ -578,6 +586,10 @@ export async function undoSkillOpening(input: {
         .update(secrets)
         .set({ ...now, workspaceId: home })
         .where(eq(secrets.id, id));
+    await lockTools(
+      tx,
+      record.tools.map((t) => t.id)
+    );
     // A way to connect added since goes with its tool.
     for (const { id, home } of record.tools)
       await tx

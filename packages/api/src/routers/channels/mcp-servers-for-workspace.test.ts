@@ -61,6 +61,7 @@ function row(over: Record<string, unknown>) {
     approved: true,
     toolPolicy: null,
     auth: null,
+    targetVouchedBy: null,
     ...over,
   };
 }
@@ -124,13 +125,20 @@ describe("getMcpServersForWorkspace", () => {
       inline: ["list_models"],
     });
     expect(s).not.toHaveProperty("auth");
+    expect(s).not.toHaveProperty("target");
     expect(mockResolveAuth).toHaveBeenCalledWith(
       {
         credentialRef: "vault://v1",
         header: "Authorization",
         prefix: "Bearer ",
       },
-      { userId: "user-1", agentUserId: "agent-1", workspaceId: "ws-1" }
+      { userId: "user-1", agentUserId: "agent-1", workspaceId: "ws-1" },
+      expect.objectContaining({
+        workspaceId: null,
+        targetVouchedBy: null,
+        transport: "http",
+        url: "https://example.test/mcp",
+      })
     );
   });
 

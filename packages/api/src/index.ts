@@ -130,6 +130,10 @@ export {
   type CapabilityReconcileEntry,
   type CapabilityUpdateHold,
 } from "./services/capabilities/reconcile-capabilities-to-templates.js";
+// Rows from before the mark get theirs, then the tools whose shared key waits
+// for a pod admin are told once.
+export { fillEmptyMarks } from "./services/capabilities/shared-key-marks.js";
+export { tellSharedKeysWaiting } from "./services/capabilities/shared-key-waits.js";
 // What waits for a space's owner: told once per version, closed when settled.
 export { syncSpaceUpdateNotices } from "./services/package-updates/space-update-notices.js";
 // The renderer bundle's update pass, after each official catalog sync.
