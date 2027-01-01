@@ -98,8 +98,12 @@ function ddlFor(table: PgTable): string {
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
-const ago = (mins: number) =>
-  new Date(Date.now() - mins * 60_000).toISOString();
+/**
+ * ONE clock for the file: fixtures are written in `beforeAll` and asserted
+ * seconds later, so `ago` must not move between the two.
+ */
+const NOW = Date.now();
+const ago = (mins: number) => new Date(NOW - mins * 60_000).toISOString();
 
 const W1 = randomUUID();
 const W2 = randomUUID();
@@ -701,9 +705,6 @@ describe("focusSessions.landed — sessions settled since, as their result", () 
 });
 
 describe("lastAgentActivityAt — on landed + get only, never the polled list", () => {
-  const near = (v: Date | string | null | undefined, iso: string) =>
-    Math.abs(new Date(v!).getTime() - Date.parse(iso)) < 5_000;
-
   it("get: the later of an agent's proposal and an agent's room post; null when no agent acted", async () => {
     const c = focusSessionsRouter.createCaller(ctx());
     const at = async (id: string) => {
@@ -712,9 +713,9 @@ describe("lastAgentActivityAt — on landed + get only, never the polled list", 
       return l.status === "ok" ? l.lastAgentActivityAt : undefined;
     };
     // S3: proposal 20m ago, agent post 2m ago, human post 1m ago → the AGENT post.
-    expect(near(await at(S.s3), ago(2))).toBe(true);
+    expect(await at(S.s3)).toEqual(new Date(ago(2)));
     // S1: latest agent proposal 31m ago.
-    expect(near(await at(S.s1), ago(31))).toBe(true);
+    expect(await at(S.s1)).toEqual(new Date(ago(31)));
     expect(await at(S.old)).toBeNull();
   });
 
@@ -739,9 +740,9 @@ describe("lastAgentActivityAt — on landed + get only, never the polled list", 
     const rows = await focusSessionsRouter
       .createCaller(ctx())
       .landed({ since: ago(60) });
-    expect(
-      near(rows.find((r) => r.id === S.s1)!.lastAgentActivityAt, ago(31))
-    ).toBe(true);
+    expect(rows.find((r) => r.id === S.s1)!.lastAgentActivityAt).toEqual(
+      new Date(ago(31))
+    );
   });
 
   it("list / browse rows do NOT (no query on the 30s poll)", async () => {
