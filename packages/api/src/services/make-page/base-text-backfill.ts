@@ -134,6 +134,8 @@ export interface OlderPagesBaseTextDeps {
   now?: () => Date;
   batchSize?: number;
   pauseMs?: number;
+  /** Distinct texts of one document drawn again, at most. */
+  maxCandidates?: number;
 }
 
 type Outcome =
@@ -270,14 +272,15 @@ interface Candidate {
 type Matching =
   | { kind: "found"; versionId: string }
   | { kind: "none" }
-  /** Too many texts to draw again, for one page: not attempted. */
+  /** More texts than are drawn, and none of those drawn is the page. */
   | { kind: "many" };
 
 async function matchingVersion(
   pageHtml: string,
   madeFrom: MadeFrom,
   source: Awaited<ReturnType<typeof loadReadableDocument>>,
-  at: Date
+  at: Date,
+  cap: number
 ): Promise<Matching> {
   const rows = await db
     .select({
@@ -302,12 +305,12 @@ async function matchingVersion(
     const seen = distinct.get(key);
     if (!seen || near(c) < near(seen)) distinct.set(key, c);
   }
-  if (
-    rows.length >= MAX_VERSION_ROWS ||
-    distinct.size > OLDER_PAGES_BASE_TEXT_MAX_CANDIDATES
-  )
-    return { kind: "many" };
-  const candidates = [...distinct.values()].sort((a, b) => near(a) - near(b));
+  // More texts than are drawn: "exactly one matches" cannot be proved by the
+  // words, so only an identical drawing of the nearest ones is accepted.
+  const capped = rows.length >= MAX_VERSION_ROWS || distinct.size > cap;
+  const candidates = [...distinct.values()]
+    .sort((a, b) => near(a) - near(b))
+    .slice(0, cap);
 
   const title = unescaped(TITLE.exec(pageHtml)?.[1] ?? "");
   const { owner } = await pageVariables(source);
@@ -317,6 +320,8 @@ async function matchingVersion(
   const texts = new Set<string>();
   const found: Candidate[] = [];
   for (const c of candidates) {
+    // Drawing is CPU on the API's own thread: let its requests in between.
+    await new Promise<void>((done) => setImmediate(done));
     const [row] = await db
       .select()
       .from(documentVersions)
@@ -332,12 +337,13 @@ async function matchingVersion(
       variables: { owner, date: c.createdAt.toISOString() },
       lang: madeFrom.lang,
     });
-    if (drawn === pageHtml || wordsOf(drawn) === shown) found.push(c);
+    if (drawn === pageHtml || (!capped && wordsOf(drawn) === shown))
+      found.push(c);
   }
   // Two DIFFERENT texts that both draw the page: which one is not known.
-  return found.length === 1
-    ? { kind: "found", versionId: found[0]!.versionId }
-    : { kind: "none" };
+  if (found.length === 1)
+    return { kind: "found", versionId: found[0]!.versionId };
+  return capped && found.length === 0 ? { kind: "many" } : { kind: "none" };
 }
 
 // ---------------------------------------------------------------------------
@@ -367,7 +373,7 @@ async function record(
   return updated.length === 1;
 }
 
-async function recordBaseTextOf(page: PageRow): Promise<Outcome> {
+async function recordBaseTextOf(page: PageRow, cap: number): Promise<Outcome> {
   const madeFrom = readMadeFrom(page.metadata);
   if (!madeFrom || madeFrom.bases.length > 0)
     return { kind: "skipped", reason: "unreadable" };
@@ -421,7 +427,8 @@ async function recordBaseTextOf(page: PageRow): Promise<Outcome> {
     await made.html(),
     madeFrom,
     source,
-    made.at
+    made.at,
+    cap
   );
   if (matching.kind === "many")
     return { kind: "skipped", reason: "manyVersions" };
@@ -476,9 +483,9 @@ const failure = (err: unknown): Outcome => ({
   error: err instanceof Error ? err.name : "Error",
 });
 
-const judge = async (row: PageRow): Promise<Outcome> => {
+const judge = async (row: PageRow, cap: number): Promise<Outcome> => {
   try {
-    const outcome = await recordBaseTextOf(row);
+    const outcome = await recordBaseTextOf(row, cap);
     if (outcome.kind === "skipped" && outcome.reason === "manyVersions")
       logger.info(
         { documentId: row.id },
@@ -594,6 +601,7 @@ async function runLeased(
   const now = deps.now ?? (() => new Date());
   const batchSize = deps.batchSize ?? OLDER_PAGES_BASE_TEXT_BATCH;
   const pause = deps.pauseMs ?? PAUSE_MS;
+  const cap = deps.maxCandidates ?? OLDER_PAGES_BASE_TEXT_MAX_CANDIDATES;
   const key = OLDER_PAGES_BASE_TEXT_SETTINGS_KEY;
 
   // Read once the lease is held: a peer may have written it meanwhile.
@@ -612,7 +620,7 @@ async function runLeased(
       delete marker.failed[id];
       continue;
     }
-    const outcome = await judge(row);
+    const outcome = await judge(row, cap);
     await renewLease(rowId);
     await sleep(pause);
     if (outcome.kind === "failed") {
@@ -647,7 +655,7 @@ async function runLeased(
       .orderBy(asc(documents.id))
       .limit(batchSize);
     for (const row of batch) {
-      const outcome = await judge(row);
+      const outcome = await judge(row, cap);
       await renewLease(rowId);
       await sleep(pause);
       if (outcome.kind === "failed") {

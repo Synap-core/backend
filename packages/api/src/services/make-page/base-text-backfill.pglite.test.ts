@@ -26,7 +26,9 @@
  *   - take the writer's name out of the words everywhere, not only in the
  *     byline: the "name in the text" case finds two matches and records nothing;
  *   - drop the lease: the "another instance holds it" case works the pages;
- *   - drop the versions cap: the "too many versions" case is drawn, not skipped.
+ *   - accept a words match under the cap: the capped case records a base;
+ *   - go back to taking dates and the name out of the words everywhere: the
+ *     date and name cases record the wrong version.
  *
  * Stubbed: storage (in-memory blobs), the audit log, the read-only guard, the
  * delivery after commit (the fact stays owed).
@@ -106,7 +108,6 @@ import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { documentsRouter } from "../../routers/documents.js";
 import {
   OLDER_PAGES_BASE_TEXT_MAX_ATTEMPTS,
-  OLDER_PAGES_BASE_TEXT_MAX_CANDIDATES,
   OLDER_PAGES_BASE_TEXT_SETTINGS_KEY,
   recordOlderPagesBaseText,
 } from "./base-text-backfill.js";
@@ -492,23 +493,50 @@ describe("recordOlderPagesBaseText", () => {
     expect(await basesOf(pageId)).toMatchObject([{ document: kept!.document }]);
   });
 
-  it("a document with very many versions is skipped, and said so", async () => {
+  /** Versions of the document far from the make in time. */
+  const fillers = async (docId: string, n: number) => {
+    for (let i = 0; i < n; i += 1)
+      await q(
+        `insert into document_versions (id, document_id, version, content, size, checksum, author, author_id, created_at)
+         values ($1,$2,$3,'x',0,$4,'user',$5,'2010-01-01T00:00:00Z')`,
+        [randomUUID(), docId, 100 + i, `sha256:far${i}`, USER]
+      );
+  };
+  const CAP = { pauseMs: 0, maxCandidates: 2 };
+
+  it("more texts than are drawn: an identical drawing among the nearest is still named", async () => {
     const src = await seedDocument({ body: "seed" });
     await editSource(src, "# Plan\n\nv2\n");
     const { pageId } = await caller().makePage({
       documentId: src.id,
       ...BLANK,
     });
+    const [kept] = await basesOf(pageId);
     await older(pageId);
-    for (let i = 0; i < OLDER_PAGES_BASE_TEXT_MAX_CANDIDATES + 1; i += 1)
-      await q(
-        `insert into document_versions (id, document_id, version, content, size, checksum, author, author_id, created_at)
-         values ($1,$2,$3,'x',0,$4,'user',$5,now())`,
-        [randomUUID(), src.id, 100 + i, `sha256:many${i}`, USER]
-      );
+    await fillers(src.id, 3);
     await editSource(src, "# Plan\n\nv3\n");
 
-    expect(await run()).toMatchObject({
+    expect(await recordOlderPagesBaseText(CAP)).toMatchObject({ matched: 1 });
+    expect(await basesOf(pageId)).toMatchObject([{ document: kept!.document }]);
+  });
+
+  it("more texts than are drawn: a match by its words alone is not accepted, and it is skipped and said so", async () => {
+    const src = await seedDocument({ body: "seed" });
+    await q(
+      `update documents set updated_at = '2020-01-05T10:00:00Z' where id = $1`,
+      [src.id]
+    );
+    await editSource(src, "# Plan\n\nv2\n");
+    const { pageId } = await caller().makePage({
+      documentId: src.id,
+      ...BLANK,
+      settings: { cover: "byline" },
+    });
+    await older(pageId);
+    await fillers(src.id, 3);
+    await editSource(src, "# Plan\n\nv3\n");
+
+    expect(await recordOlderPagesBaseText(CAP)).toMatchObject({
       status: "completed",
       matched: 0,
       unmatched: 0,
@@ -517,6 +545,34 @@ describe("recordOlderPagesBaseText", () => {
     expect(await markerOf()).toMatchObject({ skipped: { manyVersions: 1 } });
     expect(await basesOf(pageId)).toEqual([]);
   });
+
+  it.each([
+    ["a date in a paragraph", "due 3 January 2027", "due 4 January 2027"],
+    ["the writer's name in a paragraph", `${OWNER_NAME} signs`, "Grace signs"],
+  ])(
+    "the true version gone, another differing only by %s: nothing is recorded",
+    async (_what, made, other) => {
+      const src = await seedDocument({ body: "seed" });
+      await editSource(src, `# Plan\n\n${made}.\n`);
+      const { pageId } = await caller().makePage({
+        documentId: src.id,
+        ...BLANK,
+      });
+      await older(pageId);
+      await unkept(src.id);
+      const twin = randomUUID();
+      h.blobs.set(`versions/${twin}`, `# Plan\n\n${other}.\n`);
+      await q(
+        `insert into document_versions (id, document_id, version, content, storage_key, mime_type, size, checksum, author, author_id, created_at)
+         values ($1,$2,9,'x',$3,'text/markdown',0,'sha256:wrong','user',$4,now())`,
+        [twin, src.id, `versions/${twin}`, USER]
+      );
+      await editSource(src, "# Plan\n\nv3\n");
+
+      expect(await run()).toMatchObject({ matched: 0, unmatched: 1 });
+      expect(await basesOf(pageId)).toEqual([]);
+    }
+  );
 
   it("another instance holding the lease: nothing is worked, its lease is left; a lapsed one is taken", async () => {
     const src = await seedDocument({ body: "seed" });
