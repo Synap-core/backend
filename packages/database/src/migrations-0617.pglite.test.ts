@@ -8,6 +8,8 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
+import { documents } from "./schema/documents.js";
+import { pgliteTableDdl } from "./testing/pglite-table-ddl.js";
 import { REQUIRED_COLUMNS } from "./utils/schema-coherence.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -17,8 +19,10 @@ const read = (file: string) =>
 describe("migration 0617: document_block_names", () => {
   it("runs twice, one row per document, gone with it", async () => {
     const pg = new PGlite();
-    await pg.exec(`create table documents (id uuid primary key);
-      insert into documents values ('00000000-0000-4000-8000-000000000001');`);
+    await pg.exec(pgliteTableDdl(documents));
+    await pg.exec(
+      `insert into documents (id) values ('00000000-0000-4000-8000-000000000001')`
+    );
     await pg.exec(read("0617_document_block_names.sql"));
     await pg.exec(read("0617_document_block_names.sql"));
     const insert = `insert into document_block_names

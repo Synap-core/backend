@@ -5,7 +5,7 @@
  * pod or on disk, and prints counts only, never a text, a title or an id.
  *
  *   SYNAP_POD_URL=… SYNAP_HUB_API_KEY=… REPLAY_WORKSPACE_ID=… \
- *     pnpm --filter @synap/database exec tsx src/scripts/replay-block-names.ts
+ *     pnpm --filter @synap/database exec tsx scripts/replay-block-names.ts
  *   Optional: REPLAY_WORDS ("plan report …", how documents are found),
  *   REPLAY_RUNS (known edits per document, 200), REPLAY_SEED.
  *
@@ -26,8 +26,11 @@ import {
   matchBlocks,
   splitNamedBlocks,
   type NamedBlock,
-} from "../utils/match-block-names.js";
-import { nextBlockNames, type BlockNames } from "../utils/next-block-names.js";
+} from "../src/utils/match-block-names.js";
+import {
+  nextBlockNames,
+  type BlockNames,
+} from "../src/utils/next-block-names.js";
 
 const need = (name: string): string => {
   const value = process.env[name];

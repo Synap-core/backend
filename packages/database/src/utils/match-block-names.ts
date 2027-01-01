@@ -29,6 +29,7 @@ import {
   sectionContainerBody,
   splitMarkdownBlocks,
 } from "@synap-core/markdown-core/diff";
+import { SECTION_DIRECTIVE } from "@synap-core/markdown-core/embeds";
 import {
   closesFence,
   opensFence,
@@ -137,7 +138,7 @@ export function splitNamedBlocks(markdown: string): NamedBlock[] {
       if (isFrameFenceBlock(block)) continue;
       const opener = parseContainerOpener(firstLine(block));
       const body =
-        opener?.name === "synap-section" && depth < MAX_SECTION_DEPTH
+        opener?.name === SECTION_DIRECTIVE && depth < MAX_SECTION_DEPTH
           ? sectionContainerBody(block)
           : block;
       if (opener && body !== block) {
