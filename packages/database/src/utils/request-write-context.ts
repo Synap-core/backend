@@ -494,11 +494,17 @@ export interface PersonGrant {
   readonly grant: KeyGrant;
   readonly podPermissions: readonly string[];
   /**
-   * True when `podPermissions` is not a role chosen on their pod seat but the
-   * narrowest of the roles chosen on their other seats: what they own or were
-   * given by name in no space stays readable.
+   * Set when `podPermissions` is not a role chosen on their pod seat but the
+   * narrowest of the roles chosen on their other seats: the names of those
+   * roles. What they own or were given by name in no space stays readable.
    */
-  readonly podFollowsSeats?: boolean;
+  readonly podFollowsSeats?: readonly string[];
+  /**
+   * With `podFollowsSeats`: those roles have nothing in common, so
+   * `podPermissions` is empty and means NOTHING is read or written in no space
+   * (an empty list otherwise names nothing and limits nothing).
+   */
+  readonly podNothingInCommon?: true;
   /** The spaces where they hold a seat; the pod's role answers in any other. */
   readonly seatedSpaceIds?: readonly string[];
   /**

@@ -24,6 +24,13 @@ describe("the narrowest of two roles", () => {
     ).toEqual(["entity.deal.read", "entity.engagement.read"]);
     expect(
       narrowestOf(["entity.engagement.read"], ["entity.deal.read"])
-    ).toEqual(["entity.engagement.read"]);
+    ).toBeNull();
+  });
+
+  it("nothing in common is null, never an empty list (which limits nothing)", () => {
+    expect(narrowestOf(["entity.engagement.read"], ["entity.deal.*"])).toBe(
+      null
+    );
+    expect(narrowestOf([], ["entity.deal.read"])).toBe(null);
   });
 });

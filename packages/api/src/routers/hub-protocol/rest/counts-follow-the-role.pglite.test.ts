@@ -8,6 +8,7 @@
  * as the auth middleware would), the template catalog and the search index.
  */
 import { OpenAPIHono } from "@hono/zod-openapi";
+import { and, eq } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -41,6 +42,9 @@ vi.mock("../../../services/template-health.js", async (importOriginal) => ({
   resolveTemplateCatalog: async () => new Map(),
 }));
 
+import { db, personGrantOf, teamRoleWriteRefusal } from "@synap/database";
+import { entities } from "@synap/database/schema";
+import { personGrantReadClause } from "../../../access/grant-read.js";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import "../../../access/grant-read.js";
 import { personGrantHubMiddleware } from "../../../access/person-grant.js";
@@ -225,5 +229,137 @@ describe("synap_list_workspaces counts a space's records as the person reads the
   it("the Field worker counts the engagement; the owner counts every record", async () => {
     expect(await count(FW)).toBe(1);
     expect(await count(OWNER)).toBeGreaterThan(1);
+  });
+});
+
+describe("in no space, a pod seat with no chosen role follows the roles chosen on the other seats", () => {
+  const W2 = randomUUID();
+  const ROLE_DEALS = randomUUID();
+  const person = async (podRole: string | null = null) => {
+    const id = randomUUID();
+    await q(`insert into users (id, email, user_type) values ($1,$2,'human')`, [
+      id,
+      `${id}@example.test`,
+    ]);
+    await q(
+      `insert into pod_members (id, user_id, pod_role, team_role_id) values ($1,$2,'member',$3)`,
+      [randomUUID(), id, podRole]
+    );
+    return id;
+  };
+  const seat = (space: string, user: string, teamRole: string | null) =>
+    q(
+      `insert into workspace_members (id, workspace_id, user_id, role, team_role_id) values ($1,$2,$3,'editor',$4)`,
+      [randomUUID(), space, user, teamRole]
+    );
+  const ownDeal = async (owner: string) => {
+    const id = randomUUID();
+    await q(
+      `insert into entities (id, user_id, workspace_id, profile_id, type, title, properties, system_data)
+       values ($1,$2,null,$3,'deal','Mine','{}'::jsonb,'{}'::jsonb)`,
+      [id, owner, DEAL]
+    );
+    return id;
+  };
+  /** Does the person's role (alone) read this record? */
+  const reads = async (user: string, id: string) => {
+    const grant = await personGrantOf(db as never, user);
+    const rows = await db
+      .select({ id: entities.id })
+      .from(entities)
+      .where(
+        and(
+          eq(entities.id, id),
+          grant ? personGrantReadClause(entities, grant, user) : undefined
+        )
+      );
+    return rows.length === 1;
+  };
+  const askedDeal = (action: string) => ({
+    subject: "entity",
+    qualifier: "deal",
+    action,
+    workspaceId: null,
+  });
+  const refused = async (user: string, action: string) =>
+    (await teamRoleWriteRefusal(db as never, {
+      personId: user,
+      requests: [askedDeal(action)] as never,
+    })) !== null;
+
+  beforeAll(async () => {
+    await q(
+      `insert into workspaces (id, name, owner_id, settings) values ($1,'Sales',$2,'{}'::jsonb)`,
+      [W2, OWNER]
+    );
+    await q(
+      `insert into grant_roles (id, scope, name, description, permissions, for_people, base, acts, came_from, never_expires)
+       values ($1,'pod','Deals only','',$2::text[],true,'editor','{}'::jsonb,'person',false)`,
+      [ROLE_DEALS, ["entity.deal.read"]]
+    );
+  });
+
+  it("the role on a space seat limits a record in no space: their own stays, a colleague's is not read, the write is refused", async () => {
+    // FW: the Field worker of the fixture (the role on the space seat only).
+    const mine = await ownDeal(FW);
+    expect(await reads(FW, mine)).toBe(true);
+    expect(await reads(FW, SHARED_DEAL)).toBe(false);
+    expect(await refused(FW, "update")).toBe(true);
+    // A kind the role names is still allowed.
+    expect(
+      await teamRoleWriteRefusal(db as never, {
+        personId: FW,
+        requests: [
+          { ...askedDeal("update"), qualifier: "engagement" },
+        ] as never,
+      })
+    ).toBeNull();
+  });
+
+  it("an Editor in one space and the Field worker in another: the narrowest decides", async () => {
+    const p = await person();
+    await seat(W2, p, null);
+    await seat(W, p, ROLE);
+    expect(await reads(p, await ownDeal(p))).toBe(true);
+    expect(await reads(p, SHARED_DEAL)).toBe(false);
+    expect(await refused(p, "update")).toBe(true);
+  });
+
+  it("a role chosen on the pod seat decides, as before: no own-record exception", async () => {
+    const p = await person(ROLE);
+    await seat(W, p, ROLE);
+    expect(await reads(p, await ownDeal(p))).toBe(false);
+  });
+
+  it("roles with nothing in common read and write nothing in no space, their own records aside", async () => {
+    const p = await person();
+    await seat(W, p, ROLE);
+    await seat(W2, p, ROLE_DEALS);
+    const grant = await personGrantOf(db as never, p);
+    expect(grant?.podNothingInCommon).toBe(true);
+    expect(await reads(p, await ownDeal(p))).toBe(true);
+    expect(await reads(p, SHARED_DEAL)).toBe(false);
+    expect(await refused(p, "create")).toBe(true);
+  });
+
+  it("nobody limited: no person grant at all, nothing added to any read", async () => {
+    expect(await personGrantOf(db as never, ED)).toBeNull();
+    expect(await personGrantOf(db as never, OWNER)).toBeNull();
+  });
+
+  it("an invite not accepted, or a seat that was removed, does not count", async () => {
+    const invited = await person();
+    const inviteId = randomUUID();
+    await q(
+      `insert into invites (id, type, email, role, token, invited_by, expires_at, team_role_id)
+       values ($1,'pod','new@x.test','editor',$4,$2, now() + interval '1 day',$3)`,
+      [inviteId, OWNER, ROLE, `token-${inviteId}`]
+    );
+    expect(await personGrantOf(db as never, invited)).toBeNull();
+    const removed = await person();
+    await seat(W, removed, ROLE);
+    expect(await personGrantOf(db as never, removed)).not.toBeNull();
+    await q(`delete from workspace_members where user_id = $1`, [removed]);
+    expect(await personGrantOf(db as never, removed)).toBeNull();
   });
 });

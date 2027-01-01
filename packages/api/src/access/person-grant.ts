@@ -129,6 +129,7 @@ export function personReadsWholeStream(
   spaceId: string | null
 ): boolean {
   if (!person) return true;
+  if (spaceId === null && person.podNothingInCommon) return false;
   const scopes =
     spaceId === null
       ? [{ permissions: person.podPermissions }]

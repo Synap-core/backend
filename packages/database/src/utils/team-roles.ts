@@ -1036,6 +1036,36 @@ export async function teamRoleWriteRefusal(
     for (const place of places) {
       if (await holdsOwnerSeat(database, args.personId, place)) continue;
       const held = await teamRoleOf(database, args.personId, place);
+      // In no space, a pod seat with no role chosen follows the narrowest of
+      // the roles chosen on their other seats, as what they read does.
+      if (
+        req.workspaceId === null &&
+        !place.projectId &&
+        (!held || held.seat === "pod") &&
+        !(held && held.role.id !== null && mayNarrow(held.role))
+      ) {
+        const grant = await personGrantOf(database, args.personId, probe);
+        const names = grant?.podFollowsSeats;
+        if (grant && names && names.length > 0) {
+          const key = [req.subject, req.qualifier, req.action]
+            .filter(Boolean)
+            .join(".");
+          const refusal = { role: names.join(", "), key };
+          if (grant.podNothingInCommon) {
+            if (CHANGED_ONCE_READ.has(req.subject)) return refusal;
+          } else if (
+            namesSubject(grant.podPermissions, req.subject) &&
+            !(args.actions?.length ? args.actions : [req.action]).some(
+              (action) =>
+                permits(
+                  { permissions: grant.podPermissions },
+                  { ...req, action }
+                )
+            )
+          )
+            return refusal;
+        }
+      }
       if (!held || held.role.id === null) continue;
       // A default row narrows only once edited: unedited, it answers as the
       // seat's member role always has.
@@ -1443,7 +1473,12 @@ export async function personGrantsOf(
     if ([...permissionsAt.values()].every((p) => p === null)) continue;
     out.set(
       personId,
-      grantFrom(personId, seats, permissionsAt, await allSpaces())
+      grantFrom(personId, seats, permissionsAt, await allSpaces(), (seat) => {
+        const row = seat.teamRoleId
+          ? rolesById.get(seat.teamRoleId)
+          : undefined;
+        return row?.name ?? defaultKeyOfSeat(seat);
+      })
     );
   }
   return out;
@@ -1462,13 +1497,14 @@ function allSeats(p: PlacedSeats): PlacedSeat[] {
 /**
  * What two permission lists both allow: a pattern of one that the other's
  * pattern covers is kept as the narrower of the two. A partial overlap
- * (`entity.*.read` with `entity.deal.*`) is left out: the answer is never
- * wider than either role.
+ * (`entity.*.read` with `entity.deal.*`) is left out: the answer is never wider
+ * than either role. Null: nothing in common. That is NOT an empty list, which
+ * names nothing and so limits nothing: it reads, and allows, nothing.
  */
 export function narrowestOf(
   a: readonly string[],
   b: readonly string[]
-): string[] {
+): string[] | null {
   const covers = (p: string, q: string) => {
     const x = parsePermission(p);
     const y = parsePermission(q);
@@ -1482,9 +1518,7 @@ export function narrowestOf(
       if (covers(p, q)) out.add(q);
       else if (covers(q, p)) out.add(p);
     }
-  // Nothing in common: keep the first list rather than an empty one, which
-  // names nothing and so limits nothing.
-  return out.size > 0 ? [...out] : [...a];
+  return out.size > 0 ? [...out] : null;
 }
 
 /** One person's grant from their seats and what each one reads with. */
@@ -1492,7 +1526,8 @@ function grantFrom(
   personId: string,
   { podSeat, spaceSeats, projectSeats, guestSeats }: PlacedSeats,
   permissionsAt: ReadonlyMap<PlacedSeat, string[] | null>,
-  spaceIds: readonly string[]
+  spaceIds: readonly string[],
+  roleNameAt: (seat: PlacedSeat) => string
 ): PersonGrant {
   const guests = guestSeats.map((g) => g.seat);
   const readsWith = (s: PlacedSeat | null): readonly string[] =>
@@ -1502,15 +1537,22 @@ function grantFrom(
   // no space to the narrowest of the roles chosen on their other seats.
   const chosenAt = (s: PlacedSeat) => permissionsAt.get(s) ?? null;
   const podChosen = podSeat ? chosenAt(podSeat) : null;
-  const elsewhere = podChosen
+  const elsewhereSeats = podChosen
     ? []
-    : [...spaceSeats, ...projectSeats]
-        .map(chosenAt)
-        .filter((p): p is string[] => p !== null);
-  const podFollowsSeats = elsewhere.length > 0;
-  const podPermissions = podFollowsSeats
-    ? elsewhere.reduce((a, b) => narrowestOf(a, b))
-    : readsWith(podSeat);
+    : // An empty list names nothing and limits nothing: it takes no part.
+      [...spaceSeats, ...projectSeats].filter(
+        (s) => (chosenAt(s)?.length ?? 0) > 0
+      );
+  const podFollowsSeats = elsewhereSeats.map(roleNameAt);
+  let podPermissions: readonly string[] = readsWith(podSeat);
+  let nothingInCommon = false;
+  if (elsewhereSeats.length > 0) {
+    let common: string[] | null = chosenAt(elsewhereSeats[0])!;
+    for (const seat of elsewhereSeats.slice(1))
+      common = common && narrowestOf(common, chosenAt(seat)!);
+    nothingInCommon = common === null;
+    podPermissions = common ?? [];
+  }
   const seated = new Set(spaceSeats.map((s) => s.placeId!));
   const unseated = spaceIds.filter((id) => !seated.has(id));
 
@@ -1544,7 +1586,8 @@ function grantFrom(
     personId,
     grant: { scopes, clientId: null },
     podPermissions,
-    ...(podFollowsSeats ? { podFollowsSeats } : {}),
+    ...(elsewhereSeats.length > 0 ? { podFollowsSeats } : {}),
+    ...(nothingInCommon ? { podNothingInCommon: true } : {}),
     seatedSpaceIds: [...seated],
     guestScopes: guests.map((s) => ({
       permissions: readsWith(s),
