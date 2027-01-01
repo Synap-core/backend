@@ -609,6 +609,25 @@ export function matchFilters(
 }
 
 /**
+ * Whether a trigger's filters admit an arrival from one of `sources`, each the
+ * event facts that name it. Only `namingKeys` (the filter keys that say WHICH
+ * source: a feed's `subscriptionId`, `feedId`) are judged: a filter on the
+ * item narrows the arrivals but leaves them this source's, and no such key
+ * means a rule for any source.
+ */
+export function filtersAdmitEventSource(
+  filters: Record<string, unknown> | undefined,
+  namingKeys: readonly string[],
+  sources: ReadonlyArray<Record<string, string>>
+): boolean {
+  const named = Object.fromEntries(
+    Object.entries(filters ?? {}).filter(([k]) => namingKeys.includes(k))
+  );
+  if (Object.keys(named).length === 0) return true;
+  return sources.some((s) => matchFilters(s, named));
+}
+
+/**
  * Read a filter key out of an event payload.
  *
  * ⚠️ A LITERAL KEY WINS OVER A NESTED PATH, and that order is load-bearing.

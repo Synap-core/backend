@@ -42422,9 +42422,13 @@ export interface IntakeOffersResult {
 	/** Sources whose read failed or was partial: offers may be MISSING. */
 	unavailable: IntakeOfferSource[];
 }
-/** What linked a user to the tool: a verb it calls, or a capability key it requires. */
+/**
+ * What linked a user to the tool: a verb it calls, a capability key it
+ * requires, or (a source rather than a tool) the arrival it is triggered by:
+ * `feed` or `webhook`.
+ */
 export interface ProcessUserVia {
-	type: "requires" | "verb";
+	type: "arrival" | "requires" | "verb";
 	value: string;
 }
 export type SetupOfferState = "draft" | "off" | "paused";
@@ -42453,7 +42457,7 @@ export interface SetupOffer {
 	readOnly: boolean;
 	/** What links it to the tool: a verb it calls, a key it requires, a dependency it declares. */
 	why: {
-		type: ProcessUserVia["type"] | "dependency";
+		type: ProcessUserVia["type"] | "dependency" | "tag";
 		value: string;
 	};
 }
@@ -42465,9 +42469,16 @@ export type SetupOffersLevel<T> = {
 	reason: string;
 };
 export interface SetupOffersResult {
+	/** Empty for a source: its offers come from its arrivals, not from verbs. */
 	tool: {
 		capabilityKeys: string[];
 		verbs: string[];
+	};
+	/** Set when the subject is a source: what kind, and the space it lives in. */
+	source?: {
+		kind: "feed" | "webhook";
+		name: string;
+		workspaceId: string | null;
 	};
 	inPod: SetupOffersLevel<SetupOffer> & {
 		alreadyOn?: Array<{
@@ -58455,7 +58466,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					writes?: "ask_first" | "auto" | undefined;
 				}[];
 				provider?: string | undefined;
+				sourceConfigId?: string | undefined;
 				toolId?: string | undefined;
+				webhookSourceId?: string | undefined;
 				workspaceId?: string | undefined;
 			};
 			meta: object;
@@ -58951,7 +58964,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				capabilityId?: string | undefined;
 				provider?: string | undefined;
+				sourceConfigId?: string | undefined;
 				toolId?: string | undefined;
+				webhookSourceId?: string | undefined;
 			};
 			meta: object;
 			output: SetupOffersResult;

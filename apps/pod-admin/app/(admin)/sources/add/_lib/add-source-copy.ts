@@ -200,6 +200,7 @@ export const en = {
   "success.can": "Now Synap can",
   "success.asksFirst": "Asks you first",
   "success.offers.title": "Also ready to switch on",
+  "success.offers.titleArrives": "Put what arrives to work",
   "success.offers.runsByItself": "Runs by itself",
   "success.offers.changeMode": "{mode}, {name}: change",
   "success.offers.hint":
@@ -464,6 +465,7 @@ export const fr: Catalog<typeof en> = {
   "success.can": "Synap peut maintenant",
   "success.asksFirst": "Demande votre accord",
   "success.offers.title": "Autres réglages prêts à activer",
+  "success.offers.titleArrives": "Mettre ce qui arrive au travail",
   "success.offers.runsByItself": "Agit sans vous demander",
   "success.offers.changeMode": "{mode}, {name} : modifier",
   "success.offers.hint":
