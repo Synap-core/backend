@@ -30,6 +30,8 @@ const ANY_RECENT_SIGN_IN = "any recent sign-in works, Synap Cloud included";
 const ALLOWED: Record<string, string> = {
   "app/(admin)/backups/settings/page.tsx": ANY_RECENT_SIGN_IN,
   "app/proposal/[id]/SetupHandOver.tsx": ANY_RECENT_SIGN_IN,
+  "app/_lib/object/share/public-section-model.ts":
+    "only a Synap app is refused, never a browser, however its person signed in: Share says to open Synap in a browser, where the link is shown (`share.public.link.elsewhere`)",
   "app/recovery/presence/presence-recovery-model.ts":
     "pure reader of the refusal; PresenceRecoveryView renders WayForward",
 };

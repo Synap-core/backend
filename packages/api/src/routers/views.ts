@@ -581,6 +581,10 @@ export async function assertBoardUnchanged(
   }
 }
 
+/** Why an untrusted framed view's `create_view` is refused (frame contract 76). */
+export const UNTRUSTED_VIEW_CREATE_VIEW =
+  "This view is not trusted to make a view for you: make it from Views.";
+
 export const viewsRouter = router({
   /**
    * Create a new view (Synchronous: Direct DB insert)
@@ -646,9 +650,41 @@ export const viewsRouter = router({
          * caller (`loadVisibleProject`), or the create is NOT_FOUND.
          */
         projectId: z.string().uuid().optional(),
+        /**
+         * The FRAMED VIEW asking (frame contract 76: the command bar makes a
+         * view, `create_view`), as pod admin's frame host stamps it: an
+         * IDENTITY, never a trust claim. Its trust is resolved from the pod's
+         * own rows (`resolveViewTrust`); an untrusted view writes nothing.
+         */
+        viewContext: z
+          .object({
+            viewId: z.string().uuid().optional(),
+            typeKey: z.string().max(200).optional(),
+          })
+          .optional(),
       })
     )
-    .mutation(async ({ input, ctx }) => {
+    .mutation(async ({ input: stamped, ctx }) => {
+      const { viewContext, ...input } = stamped;
+      // An untrusted framed view writes nothing: refused BEFORE a pin, an
+      // audit row or a proposal is made (the same check as `library.add`).
+      // A pod-wide view skips the governance gate below, so this is the one
+      // check that holds there too.
+      if (viewContext) {
+        const { resolveViewTrust } =
+          await import("../services/view-trust-service.js");
+        const trust = await resolveViewTrust(
+          viewContext,
+          ctx.userId,
+          input.workspaceId ?? ctx.workspaceId ?? null
+        );
+        if (!trust.trusted) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: UNTRUSTED_VIEW_CREATE_VIEW,
+          });
+        }
+      }
       // Decode an agent's XML-escaped name once, at the one create door —
       // see `entities/create.ts` for the full rationale.
       if (input.name) input.name = decodeHtmlEntities(input.name);

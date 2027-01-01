@@ -16,6 +16,7 @@
  * Design doc: team/platform/playbooks-capability-substrate.mdx (§4.2)
  */
 
+import { doorMeta } from "../access/door-rule.js";
 import { unfitForRecord } from "../services/playbooks/record-state.js";
 import { trialRunInputSchema } from "../services/playbooks/trial-run.js";
 import { randomUUID } from "node:crypto";
@@ -1276,6 +1277,13 @@ const playbookAutomationsRouter = router({
    * governance contract as `addAutomation`.
    */
   removeAutomation: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "governed",
+        act: "record.change",
+        target: { on: "row", table: "playbooks", field: "playbookId" },
+      })
+    )
     .input(
       z.object({
         playbookId: z.string().uuid(),

@@ -246,6 +246,7 @@ export const NOTICE_SUBJECTS: Readonly<Record<string, NoticeRule>> = {
   "ai.unavailable": none("pod_notice"),
   "security.presence_mode_changed": none("pod_notice"),
   "security.presence_sensitivity_changed": none("pod_notice"),
+  "security.pod_key_created": none("pod_notice"),
 
   "system.conversation_files_closed": none("own_account"),
   "security.factor_changed": none("own_account"),

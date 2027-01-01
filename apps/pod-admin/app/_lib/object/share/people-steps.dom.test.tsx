@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 /**
- * Share › a made page › with a person, mounted for real (jsdom): the REAL
- * hook and section against a fake tRPC that behaves as the real one: a list
- * read is kept until it is read again, and a failed re-read keeps the last
- * answer beside its error; the acts answer and change the list as
- * `services/sharing/page-share.ts` does. HeroUI's controls are drawn plain; a
- * row's menu is a double, so its opening is not checked here.
+ * Share › a web page › people, mounted for real (jsdom): the REAL list, steps
+ * and hook against a fake tRPC that behaves as the real one: a list read is
+ * kept until it is read again, and a failed re-read keeps the last answer
+ * beside its error; the acts answer and change the list as
+ * `services/sharing/page-share.ts` does. HeroUI's controls are drawn plain.
+ * The public link and what goes out are at rest here: they are
+ * `open/_views/document-share.dom.test.tsx`.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, type ReactNode } from "react";
@@ -33,6 +34,8 @@ const h = vi.hoisted(() => ({
   refuseWords: "",
   /** Holds the next act until it is let go. */
   held: null as Promise<void> | null,
+  /** How often the button's own read was asked for again. */
+  told: 0,
   /** What `sharePage` says about the person. */
   person: {} as Record<string, unknown>,
 }));
@@ -59,6 +62,11 @@ vi.mock("../../../../lib/trpc", async () => {
   });
   return {
     trpc: {
+      useUtils: () => ({
+        shares: {
+          sharedNow: { invalidate: async () => void (h.told += 1) },
+        },
+      }),
       shares: {
         listPageShares: {
           useQuery: (
@@ -166,14 +174,13 @@ vi.mock("@heroui/react", async (importOriginal) => {
       type={p.type === "submit" ? "submit" : "button"}
       aria-label={p["aria-label"] as string}
       data-color={p.color as string}
-      data-person-more={p["data-person-more"] as string}
-      disabled={(p.isDisabled as boolean) || undefined}
+      data-share-row={p["data-share-row"] as string}
+      disabled={((p.isDisabled || p.isLoading) as boolean) || undefined}
       onClick={() => (p.onPress as (() => void) | undefined)?.()}
     >
       {p.children}
     </button>
   );
-  const Pass = (p: P) => <>{p.children}</>;
   const Input = (p: P) => (
     <>
       <input
@@ -206,14 +213,30 @@ vi.mock("@heroui/react", async (importOriginal) => {
     Button,
     Checkbox,
     Input,
-    Dropdown: Pass,
-    DropdownTrigger: Pass,
-    DropdownMenu: Pass,
-    DropdownItem: Button,
   };
 });
 
-import { PagePeopleSection, usePagePeople } from "./page-people-section";
+import type { PageSending } from "./page-sending";
+import { ShareSteps } from "./share-steps";
+import type { PublicCopy } from "./use-public-copy";
+import { usePagePeople } from "./use-page-people";
+
+/** What goes out is known, and is the page as it is. */
+const SENDING = {
+  read: {
+    state: "read",
+    data: { partOf: null, reads: [], versions: null, pageFingerprint: null },
+    limits: [],
+    runsScripts: false,
+  },
+  saving: null,
+} as unknown as PageSending;
+const NO_LINK = {
+  view: { kind: "off", canTurnOff: false },
+  pending: null,
+  failure: null,
+  onLeave() {},
+} as unknown as PublicCopy;
 
 const said: string[] = [];
 function Harness({ documentId = "page-1", enabled = true }) {
@@ -221,7 +244,22 @@ function Harness({ documentId = "page-1", enabled = true }) {
   return (
     <>
       <button onClick={people.onOpen}>open</button>
-      <PagePeopleSection people={people} />
+      <ShareSteps
+        key={documentId}
+        share={{
+          sending: SENDING,
+          people,
+          publicCopy: NO_LINK,
+          download: null,
+          person: null,
+          file: null,
+          said: "",
+          copyFailed: false,
+          onCopyResult() {},
+        }}
+        spaceName="Operations"
+        link="https://pod.test/open/document/page-1"
+      />
     </>
   );
 }
@@ -229,6 +267,8 @@ function Harness({ documentId = "page-1", enabled = true }) {
 let host: HTMLDivElement;
 let root: Root;
 const text = () => host.textContent ?? "";
+const step = () =>
+  host.querySelector("[data-share-step]")!.getAttribute("data-share-step");
 const named = (name: string) =>
   [...host.querySelectorAll("button")].find(
     (b) => b.textContent === name || b.getAttribute("aria-label") === name
@@ -238,11 +278,19 @@ const click = (name: string) => {
   expect(button, name).toBeTruthy();
   return act(async () => button!.click());
 };
+/** A row of the list, by whose it is. */
+const rowOf = (shareId: string) =>
+  host.querySelector<HTMLButtonElement>(`[data-share-row="${shareId}"]`);
+const openRow = (shareId: string) => {
+  expect(rowOf(shareId), shareId).toBeTruthy();
+  return act(async () => rowOf(shareId)!.click());
+};
 const typeIn = (label: string, value: string) =>
   act(async () => {
     const input = host.querySelector<HTMLInputElement>(
       `input[aria-label="${label}"]`
     )!;
+    expect(input, label).toBeTruthy();
     Object.getOwnPropertyDescriptor(
       HTMLInputElement.prototype,
       "value"
@@ -250,7 +298,16 @@ const typeIn = (label: string, value: string) =>
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
 const typeEmail = (value: string) => typeIn("Email address", value);
-const typeUntil = (value: string) => typeIn("Ends after (optional)", value);
+const typeUntil = async (value: string) => {
+  if (named("Add an end date")) await click("Add an end date");
+  await typeIn("Access ends on", value);
+};
+/** From the list: the address typed, and sent. */
+const invite = async (email: string) => {
+  await openRow("invite");
+  await typeEmail(email);
+  await click("Send invitation");
+};
 /** `YYYY-MM-DD`, some days from today, in local time as the field gives it. */
 const dayFrom = (days: number) => {
   const d = new Date();
@@ -259,19 +316,13 @@ const dayFrom = (days: number) => {
     .map((n) => String(n).padStart(2, "0"))
     .join("-");
 };
-/** The row of one person, as text. */
-const row = (email: string) =>
-  [...host.querySelectorAll("li")].find((li) =>
-    li.querySelector(`[title="${email}"]`)
-  )?.textContent ?? "";
-const noClipboard = () =>
+const clipboard = () => {
+  const copied: string[] = [];
   vi.stubGlobal("navigator", {
-    clipboard: {
-      writeText: async () => {
-        throw new Error("refused");
-      },
-    },
+    clipboard: { writeText: async (s: string) => void copied.push(s) },
   });
+  return copied;
+};
 const mount = async (
   props: { documentId?: string; enabled?: boolean } = {}
 ) => {
@@ -294,6 +345,7 @@ const person = (over: Partial<PagePerson> = {}): PagePerson => ({
   expiresAt: null,
   ...over,
 });
+const alert = () => host.querySelector("[role=alert]")?.textContent;
 
 beforeEach(() => {
   setAmbientCatalogLocale("en");
@@ -307,6 +359,7 @@ beforeEach(() => {
     refuse: null,
     refuseWords: "",
     held: null,
+    told: 0,
     cache: new Map(),
     person: {
       status: "invited",
@@ -336,25 +389,29 @@ describe("inviting one person", () => {
     ["no_answer", "The email may still arrive", /No email was sent|can’t send/],
     ["not_sent", "No email was sent", /can’t send|may still/],
   ])(
-    "%s: says what is known of the email, with the link and no other door",
+    "%s: says what is known of the email, on their step, with the link to copy",
     async (emailIssue, words, never) => {
+      const copied = clipboard();
       h.person = { ...(h.person as object), emailIssue };
       await opened();
-      await typeEmail("ana@x.io");
-      await click("Invite");
+      await invite("ana@x.io");
+      expect(step()).toBe("person");
       expect(text()).toContain(words);
       expect(text()).not.toMatch(never);
       expect(said.at(-1)).toContain(words);
-      expect(named("Copy invite link")).toBeTruthy();
-      expect(host.querySelectorAll("a")).toHaveLength(0);
+      // It is the next move: the one filled button.
+      expect(
+        [...host.querySelectorAll("[data-color=primary]")].map(
+          (b) => b.textContent
+        )
+      ).toEqual(["Copy their link"]);
+      await click("Copy their link");
+      expect(copied).toEqual([`${window.location.origin}/invite/tok%2F1`]);
     }
   );
 
-  it("an email that went is said, and its link waits in the person's menu", async () => {
-    const copied: string[] = [];
-    vi.stubGlobal("navigator", {
-      clipboard: { writeText: async (s: string) => void copied.push(s) },
-    });
+  it("an email that went: back on the list, which says so; the link waits on their step", async () => {
+    const copied = clipboard();
     h.person = {
       status: "invited",
       emailSent: true,
@@ -362,27 +419,25 @@ describe("inviting one person", () => {
       token: "tok/1",
     };
     await opened();
-    await typeEmail("ana@x.io");
-    await click("Invite");
+    await invite("ana@x.io");
+    expect(step()).toBe("home");
     expect(text()).toContain("Invitation sent to ana@x.io.");
-    expect(named("Copy invite link")).toBeUndefined();
-    // Nobody is told they still have to copy it.
-    expect(row("ana@x.io")).not.toContain("Link not copied yet");
-    await click("Copy their invite link");
+    expect(rowOf("new-ana@x.io")?.textContent).toContain("Invited");
+    await openRow("new-ana@x.io");
+    await click("Copy their link");
     expect(copied).toEqual([`${window.location.origin}/invite/tok%2F1`]);
+    // The list does not say it for ever.
+    await click("Back");
+    expect(text()).not.toContain("Invitation sent");
   });
 
-  it("sends the page's NEWEST version, says no email went, and hands the link over", async () => {
-    const copied: string[] = [];
-    vi.stubGlobal("navigator", {
-      clipboard: { writeText: async (s: string) => void copied.push(s) },
-    });
+  it("sends the page's NEWEST version, and has the button's mark asked again", async () => {
     await opened();
-    expect(text()).toContain("not the document it was made from");
     // The page was made again since the list was read.
     h.latest = "v2";
+    await openRow("invite");
     await typeEmail(" ana@x.io ");
-    await click("Invite");
+    await click("Send invitation");
     expect(h.calls).toEqual([
       [
         "sharePage",
@@ -394,175 +449,163 @@ describe("inviting one person", () => {
         },
       ],
     ]);
-    expect(text()).toContain("No email was sent");
-    expect(said.at(-1)).toContain("No email was sent");
-    await click("Copy invite link");
-    expect(copied).toEqual([`${window.location.origin}/invite/tok%2F1`]);
+    expect(h.told).toBe(1);
   });
 
   it("the link says until when it works: their end date, when that is sooner", async () => {
     await opened();
-    await typeEmail("ana@x.io");
-    await click("Invite");
+    await invite("ana@x.io");
     expect(text()).toMatch(/It works until .*2099/);
+    await click("Back");
+    await openRow("invite");
     await typeEmail("bo@x.io");
     await typeUntil(dayFrom(400));
-    await click("Invite");
-    const year = String(Number(dayFrom(400).slice(0, 4)));
-    expect(host.querySelector("[data-page-invite] p")?.textContent).toContain(
-      year
+    await click("Send invitation");
+    expect(host.querySelector("[data-share-standing]")?.textContent).toContain(
+      dayFrom(400).slice(0, 4)
     );
   });
 
-  it("a second invitation never costs the first its link: it stays in that person's menu", async () => {
-    const copied: string[] = [];
-    vi.stubGlobal("navigator", {
-      clipboard: { writeText: async (s: string) => void copied.push(s) },
-    });
+  it("a second invitation never costs the first its link", async () => {
+    const copied = clipboard();
     await opened();
-    await typeEmail("ana@x.io");
-    await click("Invite");
+    await invite("ana@x.io");
     h.person = { ...h.person, token: "tok2" };
-    await typeEmail("bo@x.io");
-    await click("Invite");
-    expect(row("ana@x.io")).toContain("Link not copied yet");
-    const ana = [...host.querySelectorAll("li")].find((li) =>
-      li.querySelector('[title="ana@x.io"]')
-    )!;
-    await act(async () =>
-      [...ana.querySelectorAll("button")]
-        .find((b) => b.textContent === "Copy their invite link")!
-        .click()
-    );
+    await click("Back");
+    await invite("bo@x.io");
+    await click("Back");
+    await openRow("new-ana@x.io");
+    await click("Copy their link");
     expect(copied).toEqual([`${window.location.origin}/invite/tok%2F1`]);
-    expect(row("ana@x.io")).not.toContain("Link not copied yet");
-    expect(row("bo@x.io")).toContain("Link not copied yet");
   });
 
   it("the clipboard refuses: said in view, with the link there to select", async () => {
-    noClipboard();
+    vi.stubGlobal("navigator", {
+      clipboard: {
+        writeText: async () => {
+          throw new Error("refused");
+        },
+      },
+    });
     await opened();
-    await typeEmail("ana@x.io");
-    await click("Invite");
-    await click("Copy invite link");
-    expect(host.querySelector("[role=alert]")?.textContent).toContain(
-      "Couldn’t copy the invite link"
-    );
+    await invite("ana@x.io");
+    await click("Copy their link");
+    expect(alert()).toContain("Couldn’t copy the invite link");
     const field = host.querySelector<HTMLInputElement>(
       'input[aria-label="Invite link for ana@x.io"]'
     );
     expect(field?.value).toBe(`${window.location.origin}/invite/tok%2F1`);
     expect(said.at(-1)).toContain("Couldn’t copy the invite link");
-    expect(row("ana@x.io")).toContain("Link not copied yet");
   });
 
-  it("the link given once stays in view when the list cannot be read after", async () => {
+  it("a list that cannot be read after: said, and the link is there once it can", async () => {
     await opened();
+    await openRow("invite");
     await typeEmail("ana@x.io");
     let letGo = () => {};
     h.held = new Promise((done) => (letGo = done));
-    await click("Invite");
+    await click("Send invitation");
     h.listError = "INTERNAL_SERVER_ERROR";
     await act(async () => letGo());
     expect(text()).toContain("Couldn’t check who this page is shared with");
-    expect(named("Copy invite link")).toBeTruthy();
+    // What became of the invitation is not lost with the list.
+    expect(text()).toContain("No email was sent");
+    h.listError = null;
+    await click("Try again");
+    // Straight to their step, where the link to send by hand is.
+    expect(step()).toBe("person");
+    expect(named("Copy their link")).toBeTruthy();
   });
 
   it("two presses in one frame invite once", async () => {
     await opened();
+    await openRow("invite");
     await typeEmail("ana@x.io");
-    const invite = named("Invite")!;
+    const send = named("Send invitation")!;
     await act(async () => {
-      invite.click();
-      invite.click();
+      send.click();
+      send.click();
     });
     expect(h.calls).toHaveLength(1);
   });
 
   it("the version cannot be read: nothing is sent from the last one seen", async () => {
     await opened();
+    await openRow("invite");
     await typeEmail("ana@x.io");
     h.listError = "INTERNAL_SERVER_ERROR";
-    await click("Invite");
+    await click("Send invitation");
     expect(h.calls).toEqual([]);
     expect(text()).toContain("so nothing was sent");
   });
 
   it("another page starts with an empty form, and an act still running does not touch it", async () => {
     await opened();
+    await openRow("invite");
     await typeEmail("ana@x.io");
     let letGo = () => {};
     h.held = new Promise((done) => (letGo = done));
-    await click("Invite");
+    await click("Send invitation");
     await mount({ documentId: "page-2" });
+    await openRow("invite");
     expect(host.querySelector("input")!.value).toBe("");
     await typeEmail("cy@x.io");
     await act(async () => letGo());
     expect(host.querySelector("input")!.value).toBe("cy@x.io");
-    await typeEmail("");
-    expect(host.querySelector("[data-page-invite]")).toBeNull();
+    expect(step()).toBe("invite");
     // Its link is kept, with its own page.
     await mount({ documentId: "page-1" });
-    expect(row("ana@x.io")).toContain("Link not copied yet");
-  });
-
-  it("the once-shown link stays while the page does, and is never another page's", async () => {
-    await opened();
-    await typeEmail("ana@x.io");
-    await click("Invite");
-    await click("open");
-    expect(named("Copy invite link")).toBeTruthy();
-    await mount({ documentId: "page-2" });
-    expect(named("Copy invite link")).toBeUndefined();
+    await openRow("new-ana@x.io");
+    expect(named("Copy their link")).toBeTruthy();
   });
 
   it("already invited: says why there is no link, and how to get one", async () => {
     h.person = { status: "already_invited", emailSent: false };
     await opened();
-    await typeEmail("ana@x.io");
-    await click("Invite");
+    await invite("ana@x.io");
     expect(text()).toContain("already has an open invitation");
-    expect(named("Copy invite link")).toBeUndefined();
+    await openRow("new-ana@x.io");
+    expect(named("Copy their link")).toBeUndefined();
+    expect(text()).toContain("invitation link can’t be shown again");
   });
 
-  it("a wrong address is said before anything is asked", async () => {
+  it("cannot be sent before there is an address", async () => {
     await opened();
+    await openRow("invite");
+    expect(named("Send invitation")!.disabled).toBe(true);
     await typeEmail("ana");
-    await click("Invite");
-    expect(h.calls).toEqual([]);
-    expect(text()).toContain("Enter an email address like");
+    expect(named("Send invitation")!.disabled).toBe(true);
+    await typeEmail("ana@x.io");
+    expect(named("Send invitation")!.disabled).toBe(false);
   });
 
   it("a page with no saved version is never sent as nothing", async () => {
     h.latest = null;
     await opened();
-    await typeEmail("ana@x.io");
-    await click("Invite");
+    await invite("ana@x.io");
     expect(h.calls).toEqual([]);
-    expect(host.querySelector("[role=alert]")?.textContent).toContain(
-      "no saved version"
-    );
+    expect(alert()).toContain("no saved version");
   });
 
-  it("asks for an address alone; the date and Invite come with one", async () => {
+  it("asks for an address alone; the date only when it is wanted", async () => {
     await opened();
+    await openRow("invite");
     expect(host.querySelectorAll("input")).toHaveLength(1);
-    expect(named("Invite")).toBeUndefined();
-    await typeEmail("ana@x.io");
+    await click("Add an end date");
     expect(host.querySelectorAll("input")).toHaveLength(2);
-    expect(text()).toContain("they keep it until you stop");
   });
 
   it("an end date is sent as the end of that day; a past one is refused in words", async () => {
     await opened();
+    await openRow("invite");
     await typeEmail("ana@x.io");
     await typeUntil(dayFrom(-1));
-    await click("Invite");
+    await click("Send invitation");
     expect(h.calls).toEqual([]);
     expect(text()).toContain("Choose today or a later day.");
     await typeUntil(dayFrom(7));
     expect(text()).not.toContain("Choose today or a later day.");
-    await click("Invite");
+    await click("Send invitation");
     const sent = h.calls[0]![1].expiresAt as Date;
     const week = new Date();
     week.setDate(week.getDate() + 7);
@@ -574,130 +617,144 @@ describe("inviting one person", () => {
     const held = new Date(2099, 5, 1);
     h.people = [person({ expiresAt: held })];
     await opened();
+    await openRow("invite");
     await typeEmail("ana@x.io");
     expect(text()).toMatch(/They keep the end date they have, .*2099/);
-    expect(text()).not.toContain("they keep it until you stop");
-    await click("Invite");
+    await click("Send invitation");
     expect(h.calls[0]![1].expiresAt).toEqual(held);
   });
 
   it("their end date can be taken off, only when asked", async () => {
     h.people = [person({ expiresAt: new Date(2099, 5, 1) })];
     await opened();
+    await openRow("invite");
     await typeEmail("bo@x.io");
     expect(host.querySelector("input[type=checkbox]")).toBeNull();
     await typeEmail("ana@x.io");
     await act(async () =>
       host.querySelector<HTMLInputElement>("input[type=checkbox]")!.click()
     );
-    expect(text()).toContain("they keep it until you stop");
-    await click("Invite");
+    expect(text()).not.toContain("They keep the end date");
+    await click("Send invitation");
     expect(h.calls[0]![1].expiresAt).toBeNull();
   });
 
   it("a half-typed date is asked for, never read as no end date", async () => {
     await opened();
+    await openRow("invite");
     await typeEmail("ana@x.io");
+    await click("Add an end date");
     // What a browser reports: an empty value, and bad input.
     Object.defineProperty(host.querySelector("input[type=date]")!, "validity", {
       value: { badInput: true },
     });
-    await click("Invite");
+    await click("Send invitation");
     expect(h.calls).toEqual([]);
     expect(text()).toContain("Finish the date, or clear it.");
   });
 
   it("a refusal says why; no answer never says nothing happened", async () => {
     await opened();
-    await typeEmail("ana@x.io");
-    const alert = () => host.querySelector("[role=alert]")?.textContent;
     h.refuse = "lost";
-    await click("Invite");
+    await invite("ana@x.io");
     expect(alert()).toContain("No confirmation came back");
     // The address is kept to try again.
     expect(host.querySelector("input")!.value).toBe("ana@x.io");
     h.refuse = "CONFLICT";
-    await click("Invite");
+    await click("Send invitation");
     expect(alert()).toContain("This just changed");
     h.refuse = "FORBIDDEN";
     h.refuseWords = "Only the page's owner can share it.";
-    await click("Invite");
+    await click("Send invitation");
     expect(alert()).toContain("Only the page’s owner or an admin");
     h.refuse = "BAD_REQUEST";
     h.refuseWords = "This version has nothing to show. Send another one.";
-    await click("Invite");
+    await click("Send invitation");
     expect(alert()).toContain("can’t be opened");
+    // Said on the step it happened on, and nowhere else.
+    await click("Back");
+    expect(alert()).toBeUndefined();
   });
 });
 
-describe("the people it is shared with", () => {
-  it("one with an older version is sent the new one only when asked", async () => {
+describe("one person who has the page", () => {
+  it("with an older version: marked on the list, sent the new one only when asked", async () => {
     h.people = [
       person({ behind: true }),
       person({ shareId: "s2", name: "Bo" }),
     ];
     h.latest = "v3";
     await opened();
-    expect(text()).toContain("Has an older version");
+    expect(rowOf("s1")!.textContent).toContain("Has an older version");
+    expect(rowOf("s2")!.textContent).toContain("Can open it");
+    await openRow("s1");
+    expect(text()).toContain("as it was before your changes");
     expect(h.calls).toEqual([]);
-    // Only the one who is behind is offered it.
-    expect(
-      [...host.querySelectorAll("button")].filter(
-        (b) => b.textContent === "Send the new version"
-      )
-    ).toHaveLength(1);
-    await click("Send the new version");
+    await click("Send new");
     expect(h.calls).toEqual([
       ["updatePage", { shareId: "s1", versionId: "v3" }],
     ]);
     expect(text()).toContain("ana@x.io can open the new version now.");
-    expect(text()).not.toContain("Has an older version");
+    expect(named("Send new")).toBeUndefined();
+    // The button pressed is gone: the step's name has the focus.
+    expect(document.activeElement?.textContent).toBe("Ana");
+  });
+
+  it("who has the newest is offered nothing to send", async () => {
+    h.people = [person()];
+    await opened();
+    await openRow("s1");
+    expect(text()).toContain("Sees the newest version of this page.");
+    expect(named("Send new")).toBeUndefined();
+  });
+
+  it("their link is the page's own address, which only they open", async () => {
+    const copied = clipboard();
+    h.people = [person()];
+    await opened();
+    await openRow("s1");
+    await click("Copy their link");
+    expect(copied).toEqual([`${window.location.origin}/shared/s1`]);
   });
 
   it("sent to somebody who has not joined: never said to be open to them", async () => {
     h.people = [person({ status: "invited", behind: true })];
     await opened();
-    await click("Send the new version");
+    await openRow("s1");
+    await click("Send new");
     expect(text()).toContain("hasn’t joined yet");
     expect(text()).not.toContain("can open the new version now");
     expect(said.at(-1)).toContain("hasn’t joined yet");
   });
 
-  it("sent after the invitation ran out: the new link is handed over", async () => {
-    const copied: string[] = [];
-    vi.stubGlobal("navigator", {
-      clipboard: { writeText: async (s: string) => void copied.push(s) },
-    });
-    h.people = [person({ status: "invite_expired", behind: true })];
+  it("whose invitation ran out: invited again from there, with the new link", async () => {
+    const copied = clipboard();
+    h.people = [person({ status: "invite_expired" })];
     await opened();
-    await click("Send the new version");
+    expect(rowOf("s1")!.textContent).toContain("Invitation expired");
+    await openRow("s1");
+    await click("Invite again");
     expect(text()).toContain("their invitation had expired");
-    expect(text()).not.toContain("can open the new version now");
-    await click("Copy invite link");
+    await click("Copy their link");
     expect(copied).toEqual([`${window.location.origin}/invite/fresh`]);
   });
 
-  it("an older version is said beside where the person stands, never instead", async () => {
-    h.people = [
-      person({ status: "invited", behind: true }),
-      person({
-        shareId: "s2",
-        email: "bo@x.io",
-        status: "invite_expired",
-        behind: true,
-      }),
-    ];
+  it("whose access ended: invited again, their address filled in", async () => {
+    h.people = [person({ status: "expired", expiresAt: new Date(2020, 0, 1) })];
     await opened();
-    expect(row("ana@x.io")).toMatch(/Invited · Has an older version/);
-    expect(row("bo@x.io")).toMatch(/Invitation expired · Has an older version/);
+    await openRow("s1");
+    expect(text()).toContain("Their access has ended.");
+    await click("Invite again");
+    expect(step()).toBe("invite");
+    expect(host.querySelector("input")!.value).toBe("ana@x.io");
   });
 
   it("opened again: the list is read again", async () => {
     await opened();
-    expect(text()).toContain("No one yet.");
+    expect(host.querySelector("[data-shared-list]")).toBeNull();
     h.people = [person()];
     await click("open");
-    expect(row("ana@x.io")).toContain("Can open it");
+    expect(rowOf("s1")!.textContent).toContain("Can open it");
   });
 
   it("each says until when, and one whose date is over says it ended", async () => {
@@ -712,69 +769,63 @@ describe("the people it is shared with", () => {
       }),
     ];
     await opened();
-    await click("Show all 3");
-    const rows = [...host.querySelectorAll("[data-page-person]")].map(
-      (r) => r.textContent
-    );
-    expect(rows[0]).toMatch(/Can open it · until .*2099/);
-    expect(rows[1]).not.toContain("until");
-    expect(rows[2]).toContain("Access ended");
-    expect(rows[2]).not.toContain("until");
+    expect(rowOf("s1")!.textContent).toMatch(/Can open it · until .*2099/);
+    expect(rowOf("s2")!.textContent).not.toContain("until");
+    expect(rowOf("s3")!.textContent).toContain("Access ended");
+    expect(rowOf("s3")!.textContent).not.toContain("until");
   });
 
-  it("Stop asks first, and says before and after that an open copy cannot be taken back", async () => {
+  it("Stop is a step that says what it does; Back keeps them; the press is one", async () => {
     h.people = [person()];
     await opened();
+    await openRow("s1");
     await click("Stop sharing");
+    expect(step()).toBe("stopPerson");
     expect(h.calls).toEqual([]);
     expect(text()).toContain("Stop sharing with Ana?");
-    expect(text()).toContain(
-      "already open in their browser can’t be taken back"
-    );
-    await click("Keep sharing");
-    expect(text()).not.toContain("Stop sharing with Ana?");
-    // The button pressed is gone: back to Ana's own menu.
-    expect(document.activeElement?.getAttribute("data-person-more")).toBe("s1");
-    (document.activeElement as HTMLElement).blur();
+    expect(text()).toContain("Ana can no longer open this page.");
+    await click("Back");
+    expect(step()).toBe("person");
     await click("Stop sharing");
     await click("Stop sharing");
     expect(h.calls).toEqual([["unsharePage", { shareId: "s1" }]]);
-    expect(host.querySelector("[data-page-stopped]")?.textContent).toContain(
-      "can’t be taken back"
-    );
-    expect(document.activeElement?.hasAttribute("data-page-stopped")).toBe(
-      true
-    );
-    expect(text()).toContain("No one yet.");
+    expect(step()).toBe("home");
+    expect(rowOf("s1")).toBeNull();
+    expect(said.at(-1)).toContain("can’t be taken back");
+    expect(h.told).toBe(1);
   });
 
   it("stopping one person takes their link away, never another's", async () => {
     await opened();
-    await typeEmail("ana@x.io");
-    await click("Invite");
+    await invite("ana@x.io");
     h.person = { ...h.person, token: "tok2" };
-    await typeEmail("bo@x.io");
-    await click("Invite");
-    // Bo, the newest, is first.
+    await click("Back");
+    await invite("bo@x.io");
     await click("Stop sharing");
     await click("Stop sharing");
     expect(h.calls.at(-1)).toEqual(["unsharePage", { shareId: "new-bo@x.io" }]);
-    expect(named("Copy invite link")).toBeUndefined();
-    expect(named("Copy their invite link")).toBeTruthy();
+    await openRow("new-ana@x.io");
+    expect(named("Copy their link")).toBeTruthy();
   });
 
-  it("many people: two, then all of them, so each can be stopped", async () => {
-    h.people = Array.from({ length: 5 }, (_, i) =>
+  it("gone meanwhile, stopped by somebody else: back on the list", async () => {
+    h.people = [person()];
+    await opened();
+    await openRow("s1");
+    h.people = [];
+    await click("open");
+    expect(step()).toBe("home");
+  });
+
+  it("many people: a few, then all of them, so each can be stopped", async () => {
+    h.people = Array.from({ length: 6 }, (_, i) =>
       person({ shareId: `s${i}`, email: `p${i}@x.io`, name: `P${i}` })
     );
     await opened();
-    expect(host.querySelectorAll("[data-page-person]")).toHaveLength(2);
-    await click("Show all 5");
-    expect(host.querySelectorAll("[data-page-person]")).toHaveLength(5);
-    // Inviting: only what that address already has.
-    await typeEmail("p3@x.io");
-    expect(host.querySelectorAll("[data-page-person]")).toHaveLength(1);
-    expect(row("p3@x.io")).toContain("Can open it");
+    expect(rowOf("s3")).toBeTruthy();
+    expect(rowOf("s4")).toBeNull();
+    await click("Show all 6");
+    expect(rowOf("s5")).toBeTruthy();
   });
 });
 
@@ -787,33 +838,34 @@ describe("what the pod will not do here", () => {
     expect(h.asked).toEqual([]);
   });
 
-  it("someone who may not share it: who can, and no form", async () => {
+  it("someone who may not share it: who can, and no way in", async () => {
     h.listError = "FORBIDDEN";
     await opened();
     expect(text()).toContain("Only the page’s owner or an admin");
-    expect(host.querySelector("input")).toBeNull();
+    expect(rowOf("invite")).toBeNull();
   });
 
-  it("a space that shares with nobody outside: no form, and the ones who have it can still be stopped", async () => {
+  it("a space that shares with nobody outside: nobody new, and who has it can still be stopped", async () => {
     h.allowed = false;
     h.people = [person({ behind: true })];
     await opened();
-    expect(host.querySelector("input")).toBeNull();
+    expect(rowOf("invite")).toBeNull();
     expect(text()).toContain("doesn’t allow sharing");
     // The pod refuses their every open: the row never says they can.
-    expect(row("ana@x.io")).toContain("Can’t open it");
-    expect(row("ana@x.io")).not.toContain("Can open it");
-    expect(named("Send the new version")).toBeUndefined();
+    expect(rowOf("s1")!.textContent).toContain("Can’t open it");
+    await openRow("s1");
+    expect(named("Send new")).toBeUndefined();
+    expect(named("Copy their link")).toBeUndefined();
     expect(named("Stop sharing")).toBeTruthy();
   });
 
-  it("a failed read is said with Try again, never drawn as no one", async () => {
+  it("a failed read is said with Try again, and nothing is offered on it", async () => {
     h.listError = "INTERNAL_SERVER_ERROR";
     await opened();
     expect(text()).toContain("Couldn’t check who this page is shared with");
-    expect(text()).not.toContain("No one yet.");
+    expect(rowOf("invite")).toBeNull();
     h.listError = null;
     await click("Try again");
-    expect(text()).toContain("No one yet.");
+    expect(rowOf("invite")).toBeTruthy();
   });
 });

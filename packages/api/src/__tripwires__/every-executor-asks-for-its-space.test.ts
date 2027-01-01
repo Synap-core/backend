@@ -155,6 +155,10 @@ const ASKS: Record<string, [asks: string, how: string]> = {
     "whoever may turn each tool on, where it is kept",
   ],
   "capability/attach": ["createCaller", GATE],
+  "capability/delete": [
+    "createCaller",
+    "its owner's right where it is kept; in no space, a pod admin",
+  ],
   "view/create": ["getWorkspaceMembership", SEAT],
   "view/updateContent": [
     "getWorkspaceMembership",
@@ -168,6 +172,10 @@ const ASKS: Record<string, [asks: string, how: string]> = {
   "channel/unbind": ["getWorkspaceMembership", SEAT],
   "knowledgeKey/update": ["assertMayWriteInSpace", WITH_ITS_SPACE],
   "knowledgeKey/archive": ["assertMayWriteInSpace", WITH_ITS_SPACE],
+  "automation.send": [
+    "assertWorkspaceWrite",
+    "the automation's owner only; a post into a space, with a writing seat there",
+  ],
   "automation/execute": ["createCaller", ROW],
   "automation/activate": ["createCaller", ROW],
   "automation/update": ["createCaller", ROW],

@@ -10575,6 +10575,9 @@ declare const CELL_BRIDGE_WRITE_OPS: {
 	readonly capture_text: {
 		readonly text: "text!";
 	};
+	readonly create_document: {
+		readonly title: "string";
+	};
 	readonly create_entity: {
 		readonly profileSlug: "string!";
 		readonly properties: "object";
@@ -10588,6 +10591,11 @@ declare const CELL_BRIDGE_WRITE_OPS: {
 	readonly create_rule: {
 		readonly scope: "string";
 		readonly text: "text!";
+	};
+	readonly create_view: {
+		readonly name: "string";
+		readonly profileSlug: "string";
+		readonly type: "string!";
 	};
 	readonly delete_entity: {
 		readonly id: "uuid!";
@@ -25524,6 +25532,25 @@ declare const OperationalEventTypes: {
 		readonly type: "sharing.delete.completed";
 		readonly waitable: false;
 	};
+	readonly SHARING_LINK_COPIED: {
+		readonly class: "fact";
+		readonly description: "A live public link was handed back to a person who may stop it. The link itself is never in it.";
+		readonly domain: "Sharing";
+		readonly label: "Public link shown again";
+		readonly payload: import("zod").ZodObject<{
+			resourceId: import("zod").ZodString;
+			resourceType: import("zod").ZodString;
+			shareId: import("zod").ZodString;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the share";
+			readonly type: "sharing";
+		};
+		readonly type: "sharing.copy_link.completed";
+		readonly waitable: false;
+	};
 	readonly SHARING_UPDATED: {
 		readonly class: "fact";
 		readonly description: "A share or a published site changed.";
@@ -31861,6 +31888,12 @@ export interface PodConsentView {
 	 * device (`rememberedConnection`). Absent on an older pod's answer: `pod`.
 	 */
 	source?: "pod" | "remembered";
+	/**
+	 * The app's own picture, inline (a raster `data:` URL the pod read), for the
+	 * "Opening <app>" screen. Sent ONLY when silent: an app the person still
+	 * has to decide on chose its picture itself, so it is never handed over.
+	 */
+	icon?: string;
 }
 /** Why the person decides on the consent screen (`podConsentDecision`). */
 export type PodConsentReason = 
@@ -39637,6 +39670,18 @@ export type PublishResult = {
 	token?: string;
 	tokenPrefix: string | null;
 };
+/**
+ * The text a live link shows, against what publishing again would show:
+ *   same     the same text;
+ *   changed  another one;
+ *   release  the document's current release, which is what goes out whatever was
+ *            written since;
+ *   held     the text moved on, but this person may not change it, so their
+ *            publish would show the same version again;
+ *   unread   one of the two could not be read. Never "same".
+ * `null`: not a text (a web page, a file), which says it elsewhere or not at all.
+ */
+export type PublishedTextState = "changed" | "held" | "release" | "same" | "unread";
 declare const PUBLIC_COPY_AVAILABILITY: readonly [
 	"allowed",
 	"policy_denies",
@@ -39674,13 +39719,35 @@ export interface PublicCopyStatus {
 	publicPagesOn: boolean | null;
 	/** The record's standalone publication, or null (none, or refused). */
 	publication: {
+		/** It shows an older version than an update would publish now. */
+		behind: boolean;
 		/** False after an agent's approved publish, until the owner mints the link. */
 		hasToken: boolean;
 		/** Served on the public web right now (the one derivation). */
 		live: boolean;
 		/** When the copy now served was taken. */
 		publishedAt: Date | null;
+		/**
+		 * A live copy of a text: how what it shows stands against what an update
+		 * would show ({@link publishedTextState}). Null for anything else.
+		 */
+		text: PublishedTextState | null;
 	} | null;
+}
+export interface PublicLink {
+	/** The page a person opens, or null. */
+	link: string | null;
+	/**
+	 * Why there is none: no link is live, it was not kept (made before links
+	 * were, or this pod cannot encrypt it), or the pod hands out no page for it.
+	 */
+	missing: "no_address" | "not_kept" | "not_live" | null;
+}
+export interface SharedNow {
+	/** A public link works now. */
+	publicLink: boolean | null;
+	/** How many people have it by name; one whose access ended is not counted. */
+	people: number | null;
 }
 /** What a share did about the person's way in. */
 export interface PagePersonInvite {
@@ -53338,11 +53405,18 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				};
 				meta: object;
 				output: {
+					deleted?: undefined;
+					ok: false;
+					proposalId: string;
+					status: "proposed";
+				} | {
 					deleted: {
 						skills: number;
 						tools: number;
 					};
 					ok: true;
+					proposalId?: undefined;
+					status?: undefined;
 				};
 			}>;
 			get: import("@trpc/server").TRPCQueryProcedure<{
@@ -54154,6 +54228,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					tools: number;
 				};
 				success: true;
+			} | {
+				proposalId: string;
+				status: "proposed";
+				success: false;
 			};
 		}>;
 		usedInProcesses: import("@trpc/server").TRPCQueryProcedure<{
@@ -59378,8 +59456,12 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				reads?: unknown;
 				refreshAutomationId?: string | null | undefined;
 				scope?: unknown;
-				title: string;
+				title?: string | undefined;
 				type?: "code" | "docx" | "html" | "markdown" | "pdf" | "text" | undefined;
+				viewContext?: {
+					typeKey?: string | undefined;
+					viewId?: string | undefined;
+				} | undefined;
 				workspaceId?: string | undefined;
 			};
 			meta: object;
@@ -81740,6 +81822,14 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: PublicCopyStatus;
 		}>;
+		publicLink: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				resourceId: string;
+				resourceType: "document" | "entity" | "project" | "view";
+			};
+			meta: object;
+			output: PublicLink;
+		}>;
 		publish: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				reasoning?: string | undefined;
@@ -81975,6 +82065,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: ViewCopyResult;
+		}>;
+		sharedNow: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				documentId: string;
+			};
+			meta: object;
+			output: SharedNow;
 		}>;
 		siteStatus: import("@trpc/server").TRPCQueryProcedure<{
 			input: ({
@@ -86472,6 +86569,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				scopeProfileIds?: string[] | undefined;
 				source?: "ai" | "intelligence" | "system" | "user" | undefined;
 				type: string;
+				viewContext?: {
+					typeKey?: string | undefined;
+					viewId?: string | undefined;
+				} | undefined;
 				workspaceId?: string | undefined;
 			};
 			meta: object;

@@ -12,7 +12,7 @@
  */
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { catalogProblems } from "@synap-core/types/i18n";
 
 import { routeAccess, type ConsoleRole } from "../../../lib/route-policy";
@@ -256,6 +256,12 @@ const sentTo = (path: string) =>
   callsTo(path).filter(
     (c) => (c.options as { enabled?: boolean } | undefined)?.enabled !== false
   );
+
+// The page's first import loads the whole Home: on a busy runner that alone
+// passed a check's 5 seconds.
+beforeAll(async () => {
+  await import("../../(admin)/home/page");
+}, 60_000);
 
 beforeEach(() => {
   pod.reads = atRest();

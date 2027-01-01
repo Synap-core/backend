@@ -98,7 +98,9 @@ const NEVER_PERSIST_PATH_WORDS = [
  * `shares.openPage` and `shares.listPageShares`: a page somebody stops sharing
  * must not stay readable from this browser's disk, nor the addresses it was
  * shared with. `shares.viewPerson` and `shares.listViewCopies`: the same for
- * a view, and who is on this pod.
+ * a view, and who is on this pod. `shares.publicLink` is the link itself, a
+ * secret; `shares.sharedNow`: a Share button never shows what was shared
+ * yesterday as shared now.
  */
 const NEVER_PERSIST_PATHS = [
   "renderers.hostModules",
@@ -109,6 +111,8 @@ const NEVER_PERSIST_PATHS = [
   "shares.listPageShares",
   "shares.viewPerson",
   "shares.listViewCopies",
+  "shares.publicLink",
+  "shares.sharedNow",
 ] as const;
 
 /**

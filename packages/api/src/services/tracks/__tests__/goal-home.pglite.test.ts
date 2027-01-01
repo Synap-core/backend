@@ -185,7 +185,7 @@ const spacesOf = async (projectId: string) =>
 
 /** The request filed last, as the pod stores it. */
 async function stored(
-  person = U,
+  person: string = U,
   data: Record<string, unknown> = h.filed.at(-1)!.data as never
 ): Promise<string> {
   const id = randomUUID();
@@ -211,7 +211,7 @@ const rowOf = async (id: string) =>
   )[0]!;
 
 /** Approve a request (the one filed last), through the real executor. */
-async function approve(as = U, proposalId?: string) {
+async function approve(as: string = U, proposalId?: string) {
   const id = proposalId ?? (await stored());
   const row = await rowOf(id);
   return proposalExecRegistry.resolveExact("track/create")!.execute({
@@ -800,6 +800,171 @@ describe("a person who may only ask", () => {
     ]);
     await expect(approve(U, outside)).rejects.toThrow("Project not found");
     expect(await goalsIn(kept)).toEqual([]);
+  });
+});
+
+describe("each half of an approved start, on its own", () => {
+  const LEFT = "Its person has left. Start a new goal.";
+
+  /** Somebody new: in the pod, and in the project's space with a `role`. */
+  async function somebody(role?: "viewer" | "admin"): Promise<string> {
+    const id = randomUUID();
+    await q(
+      `insert into users (id, email, name, user_type) values ($1,$2,'S','human')`,
+      [id, `${id}@example.test`]
+    );
+    await q(
+      `insert into pod_members (id, user_id, pod_role) values ($1,$2,'member')`,
+      [randomUUID(), id]
+    );
+    if (role) await seat(id, role);
+    return id;
+  }
+  const seat = (id: string, role: string) =>
+    q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,$4)`,
+      [randomUUID(), W, id, role]
+    );
+  const unseat = (id: string) =>
+    q(`delete from workspace_members where user_id = $1`, [id]);
+
+  /** A closed goal in `projectId`, and a request to reopen it. */
+  async function reopening(
+    projectId: string,
+    p: { person: string; owner: string; judge?: string; by: string }
+  ): Promise<string> {
+    const old = randomUUID();
+    await q(
+      `insert into project_tracks (id, project_id, user_id, name, status) values ($1,$2,$3,'Grow','archived')`,
+      [old, projectId, p.person]
+    );
+    for (const [id, role] of [
+      [p.owner, "owner"],
+      ...(p.judge ? [[p.judge, "judge"]] : []),
+    ])
+      await q(
+        `insert into track_participants (id, track_id, principal_kind, principal_id, role, decided_by) values ($1,$2,'person',$3,$4,$5)`,
+        [randomUUID(), old, id, role, p.owner]
+      );
+    return stored(p.by, {
+      id: randomUUID(),
+      projectId,
+      name: "Grow",
+      replacesTrackId: old,
+    });
+  }
+
+  it("somebody who left the pod does not get the goal of their own project back", async () => {
+    const theirs = await somebody();
+    const kept = randomUUID();
+    await q(
+      `insert into projects (id, user_id, name, slug, status) values ($1,$2,'Their own',$3,'active')`,
+      [kept, theirs, kept]
+    );
+    // In no space: whether they may open the project says nothing about it.
+    const p = { person: theirs, owner: theirs, by: theirs };
+    await approve(theirs, await reopening(kept, p));
+    expect(await goalsIn(kept)).toHaveLength(2);
+    await q(`delete from project_tracks where project_id = $1`, [kept]);
+
+    const request = await reopening(kept, p);
+    await q(`update pod_members set removed_at = now() where user_id = $1`, [
+      theirs,
+    ]);
+    await expect(approve(theirs, request)).rejects.toThrow(LEFT);
+    expect(await goalsIn(kept)).toHaveLength(1);
+  });
+
+  it("a goal recorded for one person and owned by another needs both of them", async () => {
+    const synap = await project("Two people");
+    const person = await somebody("viewer");
+    const owner = await somebody("viewer");
+    const request = await reopening(synap, { person, owner, judge: X, by: M });
+    for (const one of [person, owner]) {
+      await unseat(one);
+      await expect(approve(X, request)).rejects.toThrow(LEFT);
+      expect(await goalsIn(synap)).toHaveLength(1);
+      await seat(one, "viewer");
+    }
+    await approve(X, request);
+    expect(await goalsIn(synap)).toHaveLength(2);
+  });
+
+  it("a goal recorded for an agent comes back as its person's", async () => {
+    const synap = await project("An agent's");
+    const request = await reopening(synap, {
+      person: AGENT,
+      owner: U,
+      judge: X,
+      by: M,
+    });
+    await approve(X, request);
+    expect(
+      await q(
+        `select user_id from project_tracks where project_id = $1 and status <> 'archived'`,
+        [synap]
+      )
+    ).toEqual([{ user_id: U }]);
+  });
+
+  it("a record the person who asked cannot open does not become their goal", async () => {
+    const synap = await project("From a record");
+    const from = async (space: string, title: string) => {
+      const entityId = randomUUID();
+      await q(
+        `insert into entities (id, user_id, workspace_id, type, title) values ($1,$2,$3,'goal',$4)`,
+        [entityId, U, space, title]
+      );
+      return stored(M, {
+        id: randomUUID(),
+        projectId: synap,
+        name: title,
+        fromEntity: { entityId, kind: "goal", title, ended: null },
+      });
+    };
+    await expect(approve(U, await from(HIDDEN, "Hidden"))).rejects.toThrow(
+      "you can open"
+    );
+    expect(await goalsIn(synap)).toEqual([]);
+    await approve(U, await from(W, "Shown"));
+    expect(await goalsIn(synap)).toMatchObject([{ name: "Shown" }]);
+  });
+
+  it("nor does a goal advance a space the person who asked cannot open", async () => {
+    const synap = await project("With a pillar");
+    const advancing = async (space: string, name: string) => {
+      await q(
+        `insert into links (id, from_type, from_id, to_type, to_id, link_type, metadata, state) values ($1,'project',$2,'workspace',$3,'uses','{}'::jsonb,'active')`,
+        [randomUUID(), synap, space]
+      );
+      return stored(M, {
+        id: randomUUID(),
+        projectId: synap,
+        name,
+        pillars: [{ workspaceId: space }],
+      });
+    };
+    await expect(approve(U, await advancing(HIDDEN, "Hidden"))).rejects.toThrow(
+      "is not a pillar of the goal's project"
+    );
+    expect(await goalsIn(synap)).toEqual([]);
+    await approve(U, await advancing(BRAND, "Shown"));
+    expect(await goalsIn(synap)).toMatchObject([{ name: "Shown" }]);
+  });
+
+  it("a plain goal is not started on the yes of somebody who may only read there", async () => {
+    const synap = await project("Plain");
+    const request = await stored(U, {
+      id: randomUUID(),
+      projectId: synap,
+      name: "Grow",
+    });
+    await expect(approve(M, request)).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+    expect(await goalsIn(synap)).toEqual([]);
+    await approve(X, request);
+    expect(await goalsIn(synap)).toHaveLength(1);
   });
 });
 

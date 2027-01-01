@@ -115,6 +115,7 @@ const ID = {
   peer: randomUUID(),
   settings: randomUUID(),
   totp: randomUUID(),
+  share: randomUUID(),
 };
 
 beforeAll(async () => {
@@ -130,6 +131,15 @@ beforeAll(async () => {
   }
   for (const table of new Set(ENCRYPTED_COLUMNS.map((e) => e.table))) {
     await client.exec(createStatement(table));
+  }
+  // A cell the baseline adds to its table after creating it.
+  for (const { table, column } of ENCRYPTED_COLUMNS) {
+    const added = baseline.match(
+      new RegExp(
+        `ALTER TABLE "${table}" ADD COLUMN IF NOT EXISTS "${column}" [^;]+;`
+      )
+    );
+    if (added) await client.exec(added[0]);
   }
   // What a live pod holds today, written the HEAD way.
   const svc = (id: string, key: string) =>
@@ -171,6 +181,10 @@ beforeAll(async () => {
   await q(
     `insert into presence_totp_factors (id, user_id, label, secret) values ($1,'u1','app',$2)`,
     [ID.totp, headServiceKey(SERVICE_RAW, "totp-secret")]
+  );
+  await q(
+    `insert into resource_shares (id, resource_type, resource_id, created_by, token_encrypted) values ($1,'document',$2,'u1',$3)`,
+    [ID.share, randomUUID(), headServiceKey(SERVICE_RAW, "share-token")]
   );
   await q(`insert into pod_settings (id, settings) values ($1,$2)`, [
     ID.settings,
@@ -226,6 +240,7 @@ describe("pod field crypto on the real schema", () => {
       "secrets.encrypted_data": { legacy: 1 },
       "sync_peers.auth_token": { plaintext: 1 },
       "presence_totp_factors.secret": { legacy: 1 },
+      "resource_shares.token_encrypted": { legacy: 1 },
       "pod_settings.federation_oidc_client_secret": { plaintext: 1 },
     });
   });
@@ -274,6 +289,7 @@ describe("pod field crypto on the real schema", () => {
       "secrets.encrypted_data": { t2: 1 },
       "sync_peers.auth_token": { t2: 1 },
       "presence_totp_factors.secret": { t2: 1 },
+      "resource_shares.token_encrypted": { t2: 1 },
       "pod_settings.federation_oidc_client_secret": { t2: 1 },
     });
   });

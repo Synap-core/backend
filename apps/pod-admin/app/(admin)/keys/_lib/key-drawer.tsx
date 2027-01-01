@@ -25,6 +25,7 @@ import { StatusPill } from "../../components/status-pill";
 import {
   categoryLabel,
   categorize,
+  isPodKey,
   holderHref,
   holderName,
   keyHref,
@@ -36,6 +37,7 @@ import { AccessPanel } from "../../../_lib/access/access-panel";
 import { ResourceRowError } from "../../components/resource-row";
 import { AdvancedPanel } from "../../../_lib/object/advanced-panel";
 import { useT } from "../../../../lib/i18n/locale-provider";
+import { OffBanner } from "../../../_lib/knowhow/knowhow-parts";
 import { KEYS_CATALOGS } from "./copy";
 
 export function KeyDrawer({
@@ -77,6 +79,9 @@ export function KeyDrawer({
       }
     >
       <div className="flex flex-col gap-6">
+        {isPodKey(apiKey) && (
+          <OffBanner lead={t("podKey.lead")} detail={t("podKey.detail")} />
+        )}
         <Section title="Overview">
           <Facts
             rows={[

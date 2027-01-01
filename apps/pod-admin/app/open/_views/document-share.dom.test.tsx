@@ -48,8 +48,23 @@ interface Pod {
   owns: boolean;
   askWho: string | null;
   published: { versionId: string } | null;
+  /** The pod keeps the link (`shares.publicLink`); false: it cannot. */
+  keepsLink: boolean;
+  /** A Synap app whose person did not sign in lately: the link is refused. */
+  oldSignIn: boolean;
+  /**
+   * What stops an act, by its path: a code the pod refuses with, or "lost":
+   * it is done, and no answer comes back.
+   */
+  breaks: Record<string, string>;
+  /** What `shares.sharedNow` answers; null = it fails. */
+  nowFails: boolean;
   people: { shareId: string; email: string; versionId: string }[];
   sendingFails: boolean;
+  /** Reads that fail, by their path. */
+  unread: string[];
+  /** What was asked, by its path. */
+  asked: string[];
   /** `shares.pageSending` has not answered. */
   sendingWaits: boolean;
   /** While set, an act waits. */
@@ -150,8 +165,26 @@ const answers: Record<string, (input: Fields) => unknown> = {
       live: true,
       publishedAt: new Date(2026, 11, 30),
       hasToken: true,
+      behind:
+        pod().published!.versionId !==
+        (pod().versions.find((v) => v.release) ?? newest()).id,
     },
   }),
+  "shares.publicLink": () => {
+    if (pod().oldSignIn)
+      throw Object.assign(new Error("Confirm it's you"), {
+        data: { code: "FORBIDDEN", reasonCode: "STEP_UP_REQUIRED" },
+      });
+    return pod().keepsLink
+      ? { link: "https://pod.test/d/t", missing: null }
+      : { link: null, missing: "not_kept" };
+  },
+  "shares.sharedNow": () => {
+    if (pod().nowFails) throw refusal("INTERNAL_SERVER_ERROR");
+    return pod().canEdit
+      ? { publicLink: !!pod().published, people: pod().people.length }
+      : { publicLink: null, people: null };
+  },
   "shares.getPolicy": () => ({
     document: {
       public: {
@@ -243,7 +276,9 @@ vi.mock("../../../lib/trpc", async () => {
   const read = (path: string, input: unknown) => {
     const key = keyOf(path, input);
     let out: { data: unknown; error: unknown };
+    pod().asked.push(path);
     try {
+      if (pod().unread.includes(path)) throw refusal("INTERNAL_SERVER_ERROR");
       out = { data: answers[path]?.((input ?? {}) as Fields), error: null };
     } catch (error) {
       out = { data: h.cache.get(key)?.data, error };
@@ -303,15 +338,24 @@ vi.mock("../../../lib/trpc", async () => {
       mutateAsync: async (input: Fields) => {
         h.calls.push([path, input]);
         await pod().held;
+        const broken = pod().breaks[path];
+        if (broken && broken !== "lost") throw refusal(broken);
         const out = acts[path]?.(input);
         tell();
+        if (broken) throw new Error("Failed to fetch");
         return out;
       },
     }),
     fetch: async (input: unknown) => read(path, input).data,
     invalidate: async () => {
+      // Read again, the last answer kept until then, as React Query does.
       for (const key of [...h.cache.keys()])
-        if (key.startsWith(`${path}:`)) h.cache.delete(key);
+        if (key.startsWith(`${path}:`))
+          read(path, JSON.parse(key.slice(path.length + 1)));
+      tell();
+    },
+    reset: async (input: unknown) => {
+      h.cache.delete(keyOf(path, input));
       tell();
     },
   });
@@ -359,11 +403,14 @@ vi.mock("@heroui/react", async (importOriginal) => {
     <button
       type={p.type === "submit" ? "submit" : "button"}
       aria-label={p["aria-label"] as string}
+      title={p.title as string}
       data-color={(p.color as string) ?? "default"}
-      disabled={(p.isLoading as boolean) || undefined}
+      data-share-row={p["data-share-row"] as string}
+      disabled={((p.isLoading || p.isDisabled) as boolean) || undefined}
       onClick={() => (p.onPress as (() => void) | undefined)?.()}
     >
       {p.children}
+      {p.endContent as ReactNode}
     </button>
   );
   const Pass = (p: P) => <>{p.children}</>;
@@ -382,15 +429,33 @@ vi.mock("@heroui/react", async (importOriginal) => {
     const { flip } = useContext(Pop);
     return <span onClick={flip}>{p.children}</span>;
   };
-  const PopoverContent = (p: P) =>
-    useContext(Pop).open ? <div role="dialog">{p.children}</div> : null;
+  const PopoverContent = (p: P) => {
+    const { open, flip } = useContext(Pop);
+    return open ? (
+      <div
+        role="dialog"
+        // As HeroUI's: Esc closes it, unless what is in it took the key.
+        onKeyDown={(e) => {
+          if (e.key === "Escape") flip();
+        }}
+      >
+        {p.children}
+      </div>
+    ) : null;
+  };
   const Input = (p: P) => (
-    <input
-      type={(p.type as string) ?? "text"}
-      aria-label={(p["aria-label"] ?? p.label) as string}
-      value={p.value as string}
-      onChange={(e) => (p.onValueChange as (v: string) => void)(e.target.value)}
-    />
+    <>
+      <input
+        type={(p.type as string) ?? "text"}
+        readOnly={p.isReadOnly as boolean}
+        aria-label={(p["aria-label"] ?? p.label) as string}
+        value={p.value as string}
+        onChange={(e) =>
+          (p.onValueChange as (v: string) => void)(e.target.value)
+        }
+      />
+      {p.endContent as ReactNode}
+    </>
   );
   const Listbox = (p: P) => (
     <ul>
@@ -447,8 +512,14 @@ beforeEach(() => {
     owns: true,
     askWho: null,
     published: null,
+    keepsLink: true,
+    oldSignIn: false,
+    breaks: {},
+    nowFails: false,
     people: [],
     sendingFails: false,
+    unread: [],
+    asked: [],
     sendingWaits: false,
     held: null,
     older: false,
@@ -495,29 +566,210 @@ const write = (label: string, value: string) =>
     )!.set!.call(el, value);
     el!.dispatchEvent(new Event("input", { bubbles: true }));
   });
+/** The page's Share button, by its words: what it shows is beside them. */
+const share = () =>
+  [...host.querySelectorAll("button")].find((b) =>
+    (b.getAttribute("aria-label") ?? b.textContent)?.startsWith("Share")
+  );
 const openShare = async () => {
   await act(async () => root.render(<DocumentView id={PAGE} />));
-  await press(button("Share"));
+  await press(share());
 };
-const invite = async (email = "a@example.com") => {
+/** A row of the list, by its name there. */
+const row = (name: string) =>
+  panel().querySelector<HTMLElement>(`[data-share-row="${name}"]`);
+const step = () =>
+  panel().querySelector("[data-share-step]")!.getAttribute("data-share-step");
+const back = () => press(panel().querySelector('[aria-label="Back"]'));
+const escape = () =>
+  act(async () => {
+    (document.activeElement ?? panel()).dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true })
+    );
+  });
+const send = async (email = "a@example.com") => {
   await write("Email address", email);
-  await press(button("Invite", panel()));
+  await press(button("Send invitation", panel()));
+};
+const invite = async (email?: string) => {
+  await press(row("invite"));
+  await send(email);
+};
+const createLink = async (words = "Create link") => {
+  await press(row("public"));
+  await press(button(words, panel()));
 };
 const did = (path: string) =>
   h.calls.filter(([p]) => p === path).map(([, input]) => input);
 const filled = () =>
-  [...panel().querySelectorAll('[data-color="primary"]')].map(
-    (b) => b.textContent
-  );
+  [...panel().querySelectorAll('[data-color="primary"], [data-color="danger"]')]
+    .filter(
+      (b) => b.textContent !== "Stop sharing" || step()!.startsWith("stop")
+    )
+    .map((b) => b.textContent);
+/** What a person can press or fill in, in this state. */
+const controls = () => panel().querySelectorAll("button, a[href], input");
+const live = () => {
+  pod().policy = "allowed";
+  pod().published = { versionId: "v1" };
+};
+
+describe("the list", () => {
+  it("nothing shared: three things to do and the team's link, none filled", async () => {
+    await openShare();
+    expect(step()).toBe("home");
+    expect(row("invite")!.textContent).toBe("Invite someone");
+    expect(row("public")!.textContent).toBe("Public link");
+    expect(row("pdf")!.textContent).toContain("Download as PDF");
+    expect(button("Copy link for your team", panel())).toBeTruthy();
+    expect(controls()).toHaveLength(4);
+    expect(filled()).toEqual([]);
+    expect(panel().querySelector("[data-shared-list]")).toBeNull();
+  });
+
+  it("what is shared comes first: the link with Copy beside it, then the people", async () => {
+    live();
+    pod().people = [{ shareId: "s0", email: "b@example.com", versionId: "v1" }];
+    await openShare();
+    expect(
+      [...panel().querySelectorAll("[data-share-row]")].map((r) =>
+        r.getAttribute("data-share-row")
+      )
+    ).toEqual(["public", "s0", "invite", "pdf"]);
+    expect(row("public")!.textContent).toContain("Anyone with the link");
+    expect(row("invite")!.textContent).toBe("Invite someone else");
+    expect(filled()).toEqual([]);
+    const copied: string[] = [];
+    vi.stubGlobal("navigator", {
+      clipboard: { writeText: async (x: string) => void copied.push(x) },
+    });
+    await press(panel().querySelector('[aria-label="Copy public link"]'));
+    expect(copied).toEqual(["https://pod.test/d/t"]);
+    expect(step()).toBe("home");
+  });
+
+  it("its fullest states keep to fifteen controls, and one filled at most", async () => {
+    live();
+    pod().versions.push({ id: "v2", number: 2, html: pod().html });
+    pod().people = Array.from({ length: 9 }, (_, i) => ({
+      shareId: `s${i}`,
+      email: `p${i}@example.com`,
+      versionId: "v1",
+    }));
+    await openShare();
+    const seen: Record<string, [number, number]> = {};
+    const count = () => {
+      seen[step()!] = [controls().length, filled().length];
+    };
+    count();
+    await press(row("public"));
+    count();
+    await press(button("Stop sharing", panel()));
+    count();
+    await back();
+    await back();
+    await press(row("s0"));
+    count();
+    await press(button("Stop sharing", panel()));
+    count();
+    await back();
+    await back();
+    await press(row("invite"));
+    count();
+    expect(seen).toEqual({
+      // The link, its Copy, four people, Show all, Invite, PDF, the team's.
+      home: [10, 0],
+      // Back, Update, the address, its door, Copy, Stop, the space's rule.
+      public: [7, 1],
+      stopPublic: [2, 1],
+      // Back, Send new, their link, Stop.
+      person: [4, 0],
+      stopPerson: [2, 1],
+      // Back, the address, the date's door, Send.
+      invite: [4, 1],
+    });
+  });
+
+  it("Back and Esc go one step back; Esc on the list closes", async () => {
+    live();
+    await openShare();
+    await press(row("public"));
+    // The step has the focus: on its name, a link to copy is no field.
+    expect(document.activeElement?.textContent).toBe("Public link");
+    await press(button("Stop sharing", panel()));
+    expect(step()).toBe("stopPublic");
+    await escape();
+    expect(step()).toBe("public");
+    await escape();
+    expect(step()).toBe("home");
+    // Where it was left from.
+    expect(document.activeElement).toBe(row("public"));
+    await escape();
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it("the invite step puts the focus in its field", async () => {
+    await openShare();
+    await press(row("invite"));
+    expect(document.activeElement).toBe(field("Email address"));
+  });
+});
+
+describe("the Share button, before it is opened", () => {
+  const drawn = () => act(async () => root.render(<DocumentView id={PAGE} />));
+  const mark = () => host.querySelector("[data-shared-mark]");
+
+  it("says a public link and how many people, in its mark, its name and its tooltip", async () => {
+    live();
+    pod().people = [{ shareId: "s0", email: "b@example.com", versionId: "v1" }];
+    await drawn();
+    expect(mark()!.textContent).toBe("1");
+    expect(mark()!.querySelectorAll("svg")).toHaveLength(2);
+    expect(share()!.getAttribute("aria-label")).toBe(
+      "Share. Shared with a public link and 1 person"
+    );
+    expect(share()!.title).toBe("Shared with a public link and 1 person");
+  });
+
+  it("nothing shared: the word alone", async () => {
+    await drawn();
+    expect(mark()).toBeNull();
+    expect(share()!.getAttribute("aria-label")).toBeNull();
+    expect(share()!.title).toBe("Share this page");
+  });
+
+  it("it could not be read: no mark, and never said not to be shared", async () => {
+    live();
+    pod().nowFails = true;
+    await drawn();
+    expect(mark()).toBeNull();
+    expect(share()!.title).toBe("Share this page");
+  });
+
+  it("read once, then not any more: the last answer is not shown as now", async () => {
+    live();
+    await openShare();
+    expect(mark()).toBeTruthy();
+    pod().nowFails = true;
+    await press(row("public"));
+    await press(button("Turn public links off in Operations", panel()));
+    expect(mark()).toBeNull();
+  });
+
+  it("follows what is done in the panel", async () => {
+    pod().policy = "allowed";
+    await openShare();
+    await createLink();
+    expect(mark()).toBeTruthy();
+    await press(button("Stop sharing", panel()));
+    await press(button("Stop sharing", panel()));
+    expect(mark()).toBeNull();
+  });
+});
 
 describe("a page somebody wrote, that needs nothing but itself", () => {
-  it("is sent to a person: the version named, then sent", async () => {
+  it("is sent to a person as it is, held to what was shown", async () => {
     await openShare();
-    expect(said()).toContain("Sends version 1 (5m ago).");
-    const open = [...panel().querySelectorAll("a")].find(
-      (a) => a.textContent === "Open it"
-    );
-    expect(open?.getAttribute("href")).toBe(`/open/document/${PAGE}?at=v1`);
     await invite();
     expect(did("shares.sharePage")).toMatchObject([
       {
@@ -529,39 +781,67 @@ describe("a page somebody wrote, that needs nothing but itself", () => {
     ]);
     // It already held the page as it is: nothing to save.
     expect(did("documents.saveVersion")).toEqual([]);
+    expect(step()).toBe("home");
     expect(said()).toContain("Invitation sent to a@example.com.");
   });
 
-  it("a person comes first, no button is filled until one is named, and nothing is said of data or limits", async () => {
+  it("says nothing of data, limits or versions", async () => {
     await openShare();
-    const titles = [...panel().querySelectorAll("h2")].map(
-      (x) => x.textContent
-    );
-    expect(titles).toEqual([
-      "Share with a person",
-      "Link for people who already have access",
-      "Public link",
-      "Download a copy",
-    ]);
-    // Copy link is not the next move under an empty address.
-    expect(filled()).toEqual([]);
-    expect(button("Copy link", panel())).toBeTruthy();
-    // The sentence under the public link says it is a copy, and when it moves.
-    expect(said()).not.toMatch(/public cop(y|ies)|publish a copy|send a link/i);
-    await write("Email address", "a@example.com");
-    expect(filled()).toEqual(["Invite"]);
+    await press(row("invite"));
+    expect(said()).toContain("They get an email and see this page only.");
     expect(panel().querySelector("[data-goes-out]")).toBeNull();
-    expect(said()).not.toContain("the document it was made from");
+    expect(panel().querySelector("[data-sending-note]")).toBeNull();
   });
 
-  it("public copies off in the space: said as that, allowed there, then published", async () => {
+  it("its PDF is made from its row, on the usual paper", async () => {
     await openShare();
-    expect(said()).toContain("Public links are off in Operations.");
-    expect(said()).not.toContain("can edit this document");
-    await press(button("Allow public links in this space", panel()));
-    expect(did("shares.setPolicy")).toHaveLength(1);
-    expect(said()).not.toContain("Public links are off");
-    await press(button("Create a public link", panel()));
+    await press(row("pdf"));
+    expect(did("documents.exportPdf")).toMatchObject([
+      { documentId: PAGE, paper: { paper: "a4" } },
+    ]);
+    expect(said()).toContain("PDF ready");
+    expect(
+      panel().querySelector(
+        '[data-share-still="pdf"] button, [data-share-still="pdf"] a'
+      )
+    ).toBeTruthy();
+    // What it leaves out is still said once it is made.
+    expect(said()).toContain("Made before anything in the page runs");
+    // The row pressed is gone: the focus is not lost with it.
+    expect(panel().contains(document.activeElement)).toBe(true);
+    // Opened again, it can be made again.
+    await escape();
+    await press(share());
+    expect(row("pdf")).toBeTruthy();
+  });
+
+  it("drawn by its own scripts: the PDF's row says what it leaves out", async () => {
+    await openShare();
+    expect(row("pdf")!.textContent).toContain(
+      "Made before anything in the page runs"
+    );
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    pod().html = "<p>only words</p>";
+    pod().versions[0]!.html = pod().html;
+    h.cache.clear();
+    await openShare();
+    expect(row("pdf")!.textContent).toBe("Download as PDF");
+  });
+});
+
+describe("the public link", () => {
+  it("off in the space: turned on and created in one press, told it is for everyone there", async () => {
+    await openShare();
+    await press(row("public"));
+    expect(said()).toContain(
+      "Public links are off in Operations. This turns them on for everyone in that space."
+    );
+    await press(button("Turn on and create link", panel()));
+    expect(h.calls.map(([path]) => path)).toEqual([
+      "shares.setPolicy",
+      "shares.publish",
+    ]);
     // Held to what was shown.
     expect(did("shares.publish")).toEqual([
       {
@@ -570,68 +850,193 @@ describe("a page somebody wrote, that needs nothing but itself", () => {
         shown: { versionId: "v1", pageFingerprint: "f1" },
       },
     ]);
-    expect(button("Copy public link", panel())).toBeTruthy();
-    // It names the version as well; the one door to it is above.
-    expect(
-      panel().querySelector("[data-public-section]")!.textContent
-    ).toContain("Sends version 1");
-    expect(
-      [...panel().querySelectorAll("a")].filter(
-        (a) => a.textContent === "Open it"
-      )
-    ).toHaveLength(1);
+    expect(step()).toBe("public");
+    expect(field("Public link")!.value).toBe("https://pod.test/d/t");
+    expect(filled()).toEqual(["Copy link"]);
   });
 
-  it("published while the space's rule is closed again: live, stopped here, and not updated", async () => {
-    pod().published = { versionId: "v1" };
+  it("turned on, but the link not created: exactly that is said, and it can be tried again", async () => {
+    pod().breaks = { "shares.publish": "FORBIDDEN" };
     await openShare();
-    const section = panel().querySelector("[data-public-section]")!;
-    expect(section.getAttribute("data-public-section")).toBe("live");
-    expect(section.textContent).toContain("Published 30 Dec");
-    expect(button("Stop sharing", section)).toBeTruthy();
-    expect(button("Update the copy", section)).toBeFalsy();
-    expect(section.textContent).toContain("its copy can’t be updated");
-    // Publishing again is refused now: nothing here sends anybody to it.
-    expect(section.textContent).not.toMatch(/publish(ing)? again/i);
-    await press(button("Stop sharing", section));
-    expect(section.textContent).toContain("Stop sharing the public link?");
-    expect(section.textContent).not.toMatch(/publish(ing)? again/i);
-    await press(button("Keep sharing", section));
-    // It sends nothing now, so no version is named.
-    expect(section.textContent).not.toContain("Sends version");
-    pod().policy = "allowed";
-    h.cache.clear();
-    await act(async () => root.unmount());
-    root = createRoot(host);
-    await openShare();
-    expect(button("Update the copy", panel())).toBeTruthy();
+    await createLink("Turn on and create link");
+    expect(pod().policy).toBe("allowed");
+    expect(said()).toContain(
+      "Public links are now on in this space, but nothing was published."
+    );
+    pod().breaks = {};
+    await press(button("Create link", panel()));
+    expect(pod().published).toBeTruthy();
+    expect(did("shares.setPolicy")).toHaveLength(1);
   });
 
-  it("who may not allow them is told who can", async () => {
+  it("no answer to turning them on: never said not to be on, and the link is not created on a guess", async () => {
+    pod().breaks = { "shares.setPolicy": "lost" };
+    await openShare();
+    await createLink("Turn on and create link");
+    expect(did("shares.publish")).toEqual([]);
+    expect(said()).toContain(
+      "public links may be on in this space now, or not"
+    );
+    expect(said()).toContain("Nothing was published.");
+    // Read again: they are on, so the next press only creates the link.
+    expect(button("Create link", panel())).toBeTruthy();
+  });
+
+  it("they could not be turned on, and the pod said so: nothing was done", async () => {
+    pod().breaks = { "shares.setPolicy": "FORBIDDEN" };
+    await openShare();
+    await createLink("Turn on and create link");
+    expect(said()).toContain("couldn’t be allowed in this space");
+    expect(said()).not.toContain("No confirmation came back");
+    expect(button("Turn on and create link", panel())).toBeTruthy();
+  });
+
+  it("no answer to creating it: said, and what the pod has is what is shown", async () => {
+    pod().breaks = { "shares.publish": "lost" };
+    await openShare();
+    await createLink("Turn on and create link");
+    expect(said()).toContain("Public links are now on in this space.");
+    expect(said()).toContain("it may have happened or not");
+    expect(said()).not.toContain("nothing was published");
+    // It was created: its link is here.
+    expect(field("Public link")!.value).toBe("https://pod.test/d/t");
+  });
+
+  it("the page changed first: links are not turned on for nothing", async () => {
+    await openShare();
+    await press(row("public"));
+    pod().fingerprint = "f2";
+    await press(button("Turn on and create link", panel()));
+    expect(did("shares.setPolicy")).toEqual([]);
+    expect(said()).toContain("The page just changed");
+    expect(said()).not.toContain("now on in this space");
+  });
+
+  it("who may not turn them on is told who can, and has no way in", async () => {
     pod().owns = false;
     pod().askWho = "Ada Owner";
     await openShare();
     expect(said()).toContain(
       "Public links are off in Operations. Ada Owner can allow them."
     );
-    expect(button("Allow public links in this space", panel())).toBeFalsy();
+    expect(row("public")).toBeNull();
   });
 
-  it("its PDF is looked at first, with nothing in it running, and what it leaves out is said", async () => {
+  it("made before: copied again, whoever made it, and after a reload", async () => {
+    live();
     await openShare();
-    await press(button("PDF", panel()));
-    expect(said()).toContain("A PDF shows the page before anything in it runs");
-    const drawn = panel()
-      .querySelector("[data-frame]")!
-      .getAttribute("data-frame")!;
-    expect(drawn).toContain("Season plan");
-    const noScripts = drawn.indexOf("script-src 'none'");
-    expect(noScripts).toBeGreaterThan(-1);
-    expect(noScripts).toBeLessThan(drawn.indexOf("<script>"));
-    await press(button("Make the PDF", panel()));
-    expect(did("documents.exportPdf")).toMatchObject([
-      { documentId: PAGE, paper: { paper: "a4" } },
+    await press(row("public"));
+    expect(field("Public link")!.value).toBe("https://pod.test/d/t");
+    expect(said()).not.toContain("shown only once");
+  });
+
+  it("the pod could not keep it: there this once, then said, never made up", async () => {
+    pod().policy = "allowed";
+    pod().keepsLink = false;
+    await openShare();
+    await createLink();
+    expect(field("Public link")!.value).toBe("https://pod.test/d/t");
+    expect(said()).toContain("shown only once");
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await openShare();
+    expect(panel().querySelector('[aria-label="Copy public link"]')).toBeNull();
+    await press(row("public"));
+    expect(field("Public link")).toBeNull();
+    expect(said()).toContain("This link can’t be shown again.");
+    expect(button("Stop sharing", panel())).toBeTruthy();
+  });
+
+  it("on a Synap app without a recent sign-in: shared as ever, and never a reason to stop it", async () => {
+    live();
+    pod().oldSignIn = true;
+    await openShare();
+    // What is shared is known without the link itself.
+    expect(host.querySelector("[data-shared-mark]")).toBeTruthy();
+    expect(row("public")!.textContent).toContain("Anyone with the link");
+    expect(panel().querySelector('[aria-label="Copy public link"]')).toBeNull();
+    await press(row("public"));
+    expect(said()).toContain(
+      "The link works, but it can’t be shown here. Open Synap in a browser to copy it."
+    );
+    expect(said()).not.toContain("create it again");
+    expect(said()).not.toContain("Couldn’t read the link");
+  });
+
+  it("an older version is marked on its row, and one press updates it", async () => {
+    live();
+    pod().versions.push({ id: "v2", number: 2, html: pod().html });
+    await openShare();
+    expect(row("public")!.textContent).toContain("Shows an older version");
+    await press(row("public"));
+    expect(said()).toContain("The page changed since you shared it.");
+    await press(button("Update", panel()));
+    expect(pod().published).toEqual({ versionId: "v2" });
+    expect(said()).toContain("The link now shows the newest version.");
+    expect(button("Update", panel())).toBeFalsy();
+  });
+
+  it("links turned off since: turned on again with the update, in one press", async () => {
+    live();
+    pod().policy = "policy_denies";
+    pod().versions.push({ id: "v2", number: 2, html: pod().html });
+    await openShare();
+    await press(row("public"));
+    expect(said()).toContain(
+      "Updating turns them on for everyone in that space."
+    );
+    await press(button("Turn on and update", panel()));
+    expect(h.calls.map(([path]) => path)).toEqual([
+      "shares.setPolicy",
+      "shares.publish",
     ]);
+    expect(said()).toContain("The link now shows the newest version.");
+  });
+
+  it("links turned off since, by somebody else's hand: it stays, is stopped here, and says who can", async () => {
+    live();
+    pod().policy = "policy_denies";
+    pod().owns = false;
+    pod().askWho = "Ada Owner";
+    pod().versions.push({ id: "v2", number: 2, html: pod().html });
+    await openShare();
+    await press(row("public"));
+    expect(button("Update", panel())).toBeFalsy();
+    expect(button("Turn on and update", panel())).toBeFalsy();
+    expect(said()).toContain("Ada Owner can allow them.");
+    expect(button("Stop sharing", panel())).toBeTruthy();
+  });
+
+  it("stopped for good, after a step that says so", async () => {
+    live();
+    await openShare();
+    await press(row("public"));
+    await press(button("Stop sharing", panel()));
+    expect(did("shares.revokePublication")).toEqual([]);
+    expect(said()).toContain("It can’t be brought back.");
+    await press(button("Stop sharing", panel()));
+    expect(did("shares.revokePublication")).toHaveLength(1);
+    expect(step()).toBe("home");
+    expect(panel().querySelector("[data-shared-list]")).toBeNull();
+  });
+
+  it("the space's owner turns public links off again where they turned them on: a live one stays", async () => {
+    live();
+    await openShare();
+    await press(row("public"));
+    await press(button("Turn public links off in Operations", panel()));
+    expect(pod().policy).toBe("policy_denies");
+    expect(did("shares.revokePublication")).toEqual([]);
+    expect(button("Stop sharing", panel())).toBeTruthy();
+    expect(button("Turn public links on in Operations", panel())).toBeTruthy();
+  });
+
+  it("nobody else sees that line", async () => {
+    live();
+    pod().owns = false;
+    await openShare();
+    await press(row("public"));
+    expect(said()).not.toContain("Turn public links");
   });
 });
 
@@ -641,9 +1046,8 @@ describe("the page on screen is newer than its newest version", () => {
     pod().policy = "allowed";
   });
 
-  it("a person: said, and saved before it is sent", async () => {
+  it("a person: saved before it is sent", async () => {
     await openShare();
-    expect(said()).toContain("Sends the page as it is now");
     await invite();
     expect(h.calls.map(([path]) => path)).toEqual([
       "documents.saveVersion",
@@ -654,7 +1058,7 @@ describe("the page on screen is newer than its newest version", () => {
 
   it("the public: the same", async () => {
     await openShare();
-    await press(button("Create a public link", panel()));
+    await createLink();
     expect(h.calls.map(([path]) => path)).toEqual([
       "documents.saveVersion",
       "shares.publish",
@@ -662,10 +1066,14 @@ describe("the page on screen is newer than its newest version", () => {
     expect(pod().published).toEqual({ versionId: "v2" });
   });
 
-  it("whoever has it is offered the page as it is now", async () => {
+  it("whoever has it, and the link, are marked, and offered the page as it is now", async () => {
+    live();
     pod().people = [{ shareId: "s0", email: "b@example.com", versionId: "v1" }];
     await openShare();
-    await press(button("Send the new version", panel()));
+    expect(row("public")!.textContent).toContain("Shows an older version");
+    expect(row("s0")!.textContent).toContain("Has an older version");
+    await press(row("s0"));
+    await press(button("Send new", panel()));
     expect(did("shares.updatePage")).toEqual([
       { shareId: "s0", versionId: "v2", pageFingerprint: "f1" },
     ]);
@@ -683,7 +1091,8 @@ describe("the page on screen is newer than its newest version", () => {
       expect(did("documents.saveVersion")).toHaveLength(1);
       expect(did("shares.sharePage")).toEqual([]);
       expect(said()).toContain("so nothing was sent");
-      await press(button("Create a public link", panel()));
+      await back();
+      await createLink();
       await act(async () => {
         await vi.advanceTimersByTimeAsync(30_000);
       });
@@ -697,17 +1106,18 @@ describe("the page on screen is newer than its newest version", () => {
   it("a page with a release publishes the release, and says what is not in it", async () => {
     pod().versions[0]!.release = 1;
     await openShare();
-    const section = panel().querySelector("[data-public-section]")!;
-    expect(section.textContent).toContain("Sends release 1");
-    expect(section.textContent).toContain("The changes made since");
-    await press(button("Create a public link", panel()));
+    expect(row("pdf")!.textContent).toContain("Made from its release");
+    await press(row("public"));
+    expect(said()).toContain("Sends release 1");
+    expect(said()).toContain("The changes made since");
+    await press(button("Create link", panel()));
     expect(did("documents.saveVersion")).toEqual([]);
     expect(did("shares.publish")).toHaveLength(1);
   });
 });
 
 describe("a page whose copy is not all it is here", () => {
-  it("the data that goes out, and what is left out, before anything is sent", async () => {
+  it("the data that goes out, and what is left out, on both steps before anything is sent", async () => {
     const none = { kind: null, kindName: null, role: null, limit: null };
     const deals = {
       op: "entities.list",
@@ -725,23 +1135,28 @@ describe("a page whose copy is not all it is here", () => {
       { ...none, op: "later.thing", goesOut: false },
     ];
     await openShare();
-    expect(
-      panel().querySelector("[data-goes-out-data]")?.textContent
-    ).toContain(
-      "never more than you can see: records of the kind “Deal”, with the role “client”, 20 at most."
-    );
-    // What is left out has a name too.
-    expect(
-      panel().querySelector("[data-goes-out-left]")?.textContent
-    ).toContain(
-      "records of every kind, links between records, what it reads as “later.thing”."
-    );
+    for (const step of ["invite", "public"]) {
+      await press(row(step));
+      expect(
+        panel().querySelector("[data-goes-out-data]")?.textContent
+      ).toContain(
+        "never more than you can see: records of the kind “Deal”, with the role “client”, 20 at most."
+      );
+      // What is left out has a name too.
+      expect(
+        panel().querySelector("[data-goes-out-left]")?.textContent
+      ).toContain(
+        "records of every kind, links between records, what it reads as “later.thing”."
+      );
+      await back();
+    }
   });
 
   it("one line for each limit that applies", async () => {
     pod().html = `<html><head><link rel="stylesheet" href="https://fonts.example/a.css"></head><body><script>synap.query("entities.list");synap.mutate("entities.update",{id:"${PAGE}"})</script></body></html>`;
     pod().reads = null;
     await openShare();
+    await press(row("invite"));
     expect(
       [...panel().querySelectorAll("[data-goes-out-limit]")].map((x) =>
         x.getAttribute("data-goes-out-limit")
@@ -756,30 +1171,82 @@ describe("what is not sent", () => {
     pod().partOf = "look";
     await openShare();
     expect(said()).toContain("how something else looks here");
-    expect(button("Copy link", panel())).toBeTruthy();
-    for (const words of ["Create a public link", "PDF"])
-      expect(button(words, panel()), words).toBeFalsy();
-    expect(field("Email address")).toBeNull();
+    expect(button("Copy link for your team", panel())).toBeTruthy();
+    for (const name of ["invite", "public", "pdf"])
+      expect(row(name), name).toBeNull();
   });
 
   it("what goes out could not be read: said, with Try again, and nothing offered", async () => {
     pod().sendingFails = true;
     await openShare();
     expect(said()).toContain("Couldn’t check what sharing this page sends.");
-    expect(field("Email address")).toBeNull();
+    expect(row("invite")).toBeNull();
     pod().sendingFails = false;
     await press(button("Try again", panel()));
-    expect(field("Email address")).toBeTruthy();
+    expect(row("invite")).toBeTruthy();
   });
+
+  const READS = {
+    sending: "shares.pageSending",
+    people: "shares.listPageShares",
+    link: "shares.publicCopy",
+  };
+  it.each([
+    ["people", "Couldn’t check who this page is shared with."],
+    ["link", "Couldn’t check whether this has a public link."],
+    ["people link", "Couldn’t check what is shared here."],
+    ["sending people link", "Couldn’t check what is shared here."],
+  ])(
+    "%s not read: one line, one Try again that asks for each of them, never 'not shared'",
+    async (which, words) => {
+      const failed = which
+        .split(" ")
+        .map((name) => READS[name as keyof typeof READS]);
+      live();
+      pod().people = [
+        { shareId: "s0", email: "b@example.com", versionId: "v1" },
+      ];
+      pod().unread = failed;
+      await openShare();
+      expect(
+        [...panel().querySelectorAll("[role=alert]")].map((x) => x.textContent)
+      ).toEqual([words]);
+      const again = () =>
+        [...panel().querySelectorAll("button")].filter(
+          (b) => b.textContent === "Try again"
+        );
+      expect(again()).toHaveLength(1);
+      // Nothing that rests on what was not read is offered as if there were none.
+      if (which.includes("people")) expect(row("invite")).toBeNull();
+      if (which.includes("link")) expect(row("public")).toBeNull();
+      pod().unread = [];
+      pod().asked = [];
+      await press(again()[0]);
+      expect(pod().asked).toEqual(expect.arrayContaining(failed));
+      // Only what failed.
+      expect(
+        pod()
+          .asked.filter((p) => Object.values(READS).includes(p))
+          .sort()
+      ).toEqual([...failed].sort());
+      expect(panel().querySelector("[role=alert]")).toBeNull();
+      expect(row("public")!.textContent).toContain("Anyone with the link");
+      expect(row("s0")).toBeTruthy();
+      expect(row("invite")!.textContent).toBe("Invite someone else");
+    }
+  );
 
   it("somebody who only reads the page: who can share it, and its PDF", async () => {
     pod().canEdit = false;
     await openShare();
     expect(said()).toContain("Only the page’s owner or an admin");
-    // With nobody to invite, the link is what there is to do.
-    expect(filled()).toEqual(["Copy link"]);
-    expect(button("PDF", panel())).toBeTruthy();
-    expect(button("Create a public link", panel())).toBeFalsy();
+    expect(said()).toContain(
+      "This document can’t be shared publicly from here"
+    );
+    expect(row("invite")).toBeNull();
+    expect(row("public")).toBeNull();
+    expect(row("pdf")).toBeTruthy();
+    expect(host.querySelector("[data-shared-mark]")).toBeNull();
   });
 });
 
@@ -791,13 +1258,13 @@ describe("an older pod, which cannot say what goes out", () => {
 
   it("a page somebody wrote keeps its link and its PDF, and nothing reads as an error", async () => {
     await openShare();
-    expect(button("Copy link", panel())).toBeTruthy();
-    expect(button("PDF", panel())).toBeTruthy();
+    expect(button("Copy link for your team", panel())).toBeTruthy();
+    expect(row("pdf")).toBeTruthy();
     // Not sent blind: what goes out could not be said first.
-    expect(field("Email address")).toBeNull();
-    expect(button("Create a public link", panel())).toBeFalsy();
+    expect(row("invite")).toBeNull();
+    expect(row("public")).toBeNull();
     expect(button("Try again", panel())).toBeFalsy();
-    expect(said()).not.toContain("Couldn’t check what sharing this page sends");
+    expect(said()).not.toContain("Couldn’t check");
   });
 
   it("a page made from a document is shared as it was before", async () => {
@@ -810,7 +1277,7 @@ describe("an older pod, which cannot say what goes out", () => {
     await openShare();
     await invite();
     expect(did("shares.sharePage")).toMatchObject([{ versionId: "v1" }]);
-    await press(button("Create a public link", panel()));
+    await createLink();
     expect(did("shares.publish")).toHaveLength(1);
     expect(did("documents.saveVersion")).toEqual([]);
   });
@@ -826,19 +1293,21 @@ describe("what is out already", () => {
     "is seen and stopped even when what goes out is not known (%s); nothing new is offered",
     async (why) => {
       out();
+      pod().versions.push({ id: "v2", number: 2, html: pod().html });
       pod()[why] = true;
       await openShare();
-      expect(said()).toContain("b@example.com");
-      expect(field("Email address")).toBeNull();
-      expect(button("Update the copy", panel())).toBeFalsy();
-      expect(button("Send the new version", panel())).toBeFalsy();
-      const section = panel().querySelector("[data-public-section]")!;
-      await press(button("Stop sharing", section));
-      await press(button("Stop sharing", section));
+      expect(row("invite")).toBeNull();
+      await press(row("public"));
+      expect(button("Update", panel())).toBeFalsy();
+      await press(button("Stop sharing", panel()));
+      await press(button("Stop sharing", panel()));
       expect(did("shares.revokePublication")).toHaveLength(1);
-      const people = panel().querySelector("[data-page-people]")!;
-      await press(button("Stop sharing", people));
-      await press(button("Stop sharing", people));
+      await press(row("s0"));
+      expect(button("Send new", panel())).toBeFalsy();
+      // Not known to be the newest, so not said to be.
+      expect(said()).not.toContain("newest version");
+      await press(button("Stop sharing", panel()));
+      await press(button("Stop sharing", panel()));
       expect(did("shares.unsharePage")).toEqual([{ shareId: "s0" }]);
     }
   );
@@ -847,9 +1316,9 @@ describe("what is out already", () => {
     out();
     pod().older = true;
     await openShare();
-    expect(said()).toContain("b@example.com");
-    expect(panel().querySelector("[data-public-section]")).toBeTruthy();
-    expect(field("Email address")).toBeNull();
+    expect(row("s0")).toBeTruthy();
+    expect(row("public")).toBeTruthy();
+    expect(row("invite")).toBeNull();
   });
 });
 
@@ -868,12 +1337,11 @@ describe("what is sent is what was shown", () => {
     await invite();
     expect(did("shares.sharePage")).toEqual([]);
     expect(said()).toContain(CHANGED);
-    expect(said()).toContain("Sends version 2");
     // On screen too, and the address is still there.
     expect(host.querySelector("[data-page]")!.getAttribute("data-page")).toBe(
       pod().html
     );
-    await press(button("Invite", panel()));
+    await press(button("Send invitation", panel()));
     expect(did("shares.sharePage")).toMatchObject([{ versionId: "v2" }]);
     expect(said()).not.toContain(CHANGED);
   });
@@ -881,7 +1349,7 @@ describe("what is sent is what was shown", () => {
   it("written between the page opening and Share: the same", async () => {
     await act(async () => root.render(<DocumentView id={PAGE} />));
     written();
-    await press(button("Share"));
+    await press(share());
     await invite();
     expect(did("shares.sharePage")).toEqual([]);
     expect(said()).toContain(CHANGED);
@@ -891,25 +1359,24 @@ describe("what is sent is what was shown", () => {
     pod().policy = "allowed";
     await openShare();
     pod().fingerprint = "f2";
-    await press(button("Create a public link", panel()));
+    await createLink();
     expect(did("shares.publish")).toEqual([]);
-    const section = () => panel().querySelector("[data-public-section]")!;
-    expect(section().textContent).toContain(CHANGED);
-    await press(button("Create a public link", section()));
+    expect(said()).toContain(CHANGED);
+    await press(button("Create link", panel()));
     expect(did("shares.publish")).toMatchObject([
       { shown: { versionId: "v1", pageFingerprint: "f2" } },
     ]);
   });
 
-  it.each(["Invite", "Create a public link"])(
-    "changed at the last moment, the pod refuses (%s): said the same way, and read again",
-    async (words) => {
+  it.each(["invite", "public"])(
+    "changed at the last moment, the pod refuses (%s): said the same way",
+    async (at) => {
       pod().policy = "allowed";
       await openShare();
       let go = () => {};
       pod().held = new Promise((r) => (go = r));
-      if (words === "Invite") await write("Email address", "a@example.com");
-      await press(button(words, panel()));
+      if (at === "invite") await invite();
+      else await createLink();
       written();
       pod().fingerprint = "f2";
       pod().held = null;
@@ -917,7 +1384,7 @@ describe("what is sent is what was shown", () => {
       expect(pod().people).toEqual([]);
       expect(pod().published).toBeNull();
       expect(said()).toContain(CHANGED);
-      expect(said()).toContain("Sends version 2");
+      expect(step()).toBe(at);
     }
   );
 
@@ -945,48 +1412,5 @@ describe("what is sent is what was shown", () => {
     expect(said()).toContain("Sending the invitation…");
     await act(async () => go());
     expect(said()).not.toContain("Sending the invitation…");
-  });
-});
-
-describe("public copies, once allowed", () => {
-  it("stay on until they are turned off, which is said and done here", async () => {
-    await openShare();
-    await press(button("Allow public links in this space", panel()));
-    expect(said()).toContain(
-      "Public links stay on in Operations until you turn them off here."
-    );
-    await press(button("Turn them off", panel()));
-    expect(pod().policy).toBe("policy_denies");
-    expect(said()).toContain("Public links are off in Operations.");
-  });
-
-  it("are turned off beside a live one too: it stays, and is only stopped by Stop", async () => {
-    pod().policy = "allowed";
-    pod().published = { versionId: "v1" };
-    await openShare();
-    const section = () => panel().querySelector("[data-public-section]")!;
-    expect(button("Update the copy", section())).toBeTruthy();
-    expect(section().textContent).toContain(
-      "Those already created keep working."
-    );
-    // The last thing there, after Stop.
-    expect(
-      [...section().querySelectorAll("button")].map((b) => b.textContent)
-    ).toEqual(["Update the copy", "Stop sharing", "Turn them off"]);
-    await press(button("Turn them off", section()));
-    expect(pod().policy).toBe("policy_denies");
-    expect(did("shares.revokePublication")).toEqual([]);
-    expect(section().getAttribute("data-public-section")).toBe("live");
-    expect(button("Stop sharing", section())).toBeTruthy();
-    expect(button("Update the copy", section())).toBeFalsy();
-    expect(button("Turn them off", section())).toBeFalsy();
-  });
-
-  it("only by who may: anybody else sees no such line", async () => {
-    pod().policy = "allowed";
-    pod().owns = false;
-    pod().published = { versionId: "v1" };
-    await openShare();
-    expect(button("Turn them off", panel())).toBeFalsy();
   });
 });

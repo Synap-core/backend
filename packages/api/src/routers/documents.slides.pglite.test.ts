@@ -173,10 +173,10 @@ const makeSlides = async () => {
 };
 
 /** A document, and what is made from it. */
-async function makeFrom(what: Record<string, unknown>) {
+async function makeFrom(what: Record<string, unknown>, text = PLAN) {
   const id = randomUUID();
   const key = `${USER}/document/${id}.md`;
-  h.blobs.set(key, PLAN);
+  h.blobs.set(key, text);
   await q(
     `insert into documents (id, title, type, mime_type, workspace_id, user_id, storage_key, current_version, content_revision, size, metadata, created_at, updated_at)
      values ($1,'Plan','markdown','text/markdown',$2,$3,$4,1,1,0,'{}'::jsonb,now(),now())`,
@@ -1032,6 +1032,81 @@ describe("what a page was made from", () => {
       deck: { theme: deck.theme },
     });
     expect(deck.theme).toBe("paper");
+  });
+
+  describe("an earlier version restored keeps what its style does not say", () => {
+    const NOTED = `${PLAN}\nNotes: Mention the lease.\n`;
+    const LEASE = "Mention the lease.";
+    const FR = { type: "slides", template: "pitch", lang: "fr" } as const;
+
+    it("slides made with notes, made again without, then the first restored: the notes are still printed", async () => {
+      const { sourceId, pageId } = await makeFrom(
+        { ...SLIDES, settings: { notes: true } },
+        NOTED
+      );
+      expect(await html(pageId)).toContain(LEASE);
+      await caller().makePage({
+        documentId: sourceId,
+        ...SLIDES,
+        settings: { notes: false },
+      });
+      expect(await html(pageId)).not.toContain(LEASE);
+      await restoreFirst(pageId);
+      expect(await html(pageId)).toContain(LEASE);
+
+      const read = await caller().slides({ documentId: pageId });
+      if (read.state !== "ready") throw new Error(read.state);
+      expect((read.deck as Deck).showNotes).toBe(true);
+      await caller().saveSlides({
+        documentId: pageId,
+        baseRevision: read.revision,
+        deck: read.deck,
+      });
+      expect(await html(pageId)).toContain(LEASE);
+      expect(await html(pageId)).toContain("<aside");
+      expect(await caller().slides({ documentId: pageId })).toMatchObject({
+        state: "ready",
+        deck: { showNotes: true },
+      });
+    });
+
+    it("slides made in French, made again in English, then the first restored: still French", async () => {
+      const { sourceId, pageId } = await makeFrom(FR);
+      expect(await html(pageId)).toContain('<html lang="fr">');
+      await caller().makePage({
+        documentId: sourceId,
+        ...SLIDES,
+        lang: "en",
+      });
+      expect(await html(pageId)).toContain('<html lang="en">');
+      await restoreFirst(pageId);
+
+      const read = await caller().slides({ documentId: pageId });
+      if (read.state !== "ready") throw new Error(read.state);
+      expect((read.deck as Deck).lang).toBe("fr");
+      await caller().saveSlides({
+        documentId: pageId,
+        baseRevision: read.revision,
+        deck: read.deck,
+      });
+      expect(await html(pageId)).toContain('<html lang="fr">');
+    });
+
+    it("a page made in French, made again in English, then the first restored: still French", async () => {
+      const { sourceId, pageId } = await makeFrom({ ...ONE, lang: "fr" });
+      await caller().makePage({ documentId: sourceId, ...ONE, lang: "en" });
+      await restoreFirst(pageId);
+
+      const read = await caller().pageLayout({ documentId: pageId });
+      if (read.state !== "ready") throw new Error(read.state);
+      expect((read.page as PageLayout).lang).toBe("fr");
+      await caller().savePageLayout({
+        documentId: pageId,
+        baseRevision: read.revision,
+        page: read.page,
+      });
+      expect(await html(pageId)).toContain('<html lang="fr">');
+    });
   });
 
   it("a style no recipe of the page gives is still left alone", async () => {

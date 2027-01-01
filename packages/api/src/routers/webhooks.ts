@@ -4,6 +4,7 @@
  * Manages webhook subscriptions for n8n and other integrations.
  */
 
+import { doorMeta } from "../access/door-rule.js";
 import {
   router,
   protectedProcedure,
@@ -457,6 +458,13 @@ export const webhooksRouter = router({
    * Delete workspace-scoped webhook subscription (pod admin)
    */
   adminDeleteForWorkspace: podAdminProcedure
+    .meta(
+      doorMeta({
+        class: "admin",
+        act: "record.delete",
+        target: { on: "row", table: "webhook_subscriptions", field: "id" },
+      })
+    )
     .input(z.object({ id: z.string().uuid(), workspaceId: z.string().uuid() }))
     .mutation(async ({ input }) => {
       const deleted = await deleteWebhookSubscriptions(
