@@ -20,25 +20,27 @@ const h = vi.hoisted(() => ({
       params?: unknown[]
     ) => Promise<{ rows: Array<Record<string, unknown>> }>;
   },
+  opening: undefined as Promise<unknown> | undefined,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
-  const { PGlite } = await import("@electric-sql/pglite");
-  const { drizzle } = await import("drizzle-orm/pglite");
-  const schema = await import("@synap/database/schema");
-  const client = new PGlite();
-  h.client = client as unknown as typeof h.client;
-  const db = drizzle(client, { schema });
-  // PGlite is one connection: a revision reads who may decide through the
-  // global handle while its transaction is open, which would wait for itself.
-  Object.assign(db, {
-    transaction: (run: (tx: typeof db) => Promise<unknown>) => run(db),
-  });
-  return {
-    ...(await importOriginal<Record<string, unknown>>()),
-    db,
-    getDb: async () => db,
-  };
+  // First: reading the package may ask for this mock again.
+  const actual = await importOriginal<Record<string, unknown>>();
+  h.opening ??= (async () => {
+    const { PGlite } = await import("@electric-sql/pglite");
+    const { drizzle } = await import("drizzle-orm/pglite");
+    const schema = await import("@synap/database/schema");
+    const client = new PGlite();
+    h.client = client as unknown as typeof h.client;
+    const db = drizzle(client, { schema });
+    // PGlite is one connection: a revision reads who may decide through the
+    // global handle while its transaction is open, which would wait for itself.
+    return Object.assign(db, {
+      transaction: (run: (tx: typeof db) => Promise<unknown>) => run(db),
+    });
+  })();
+  const db = await h.opening;
+  return { ...actual, db, getDb: async () => db };
 });
 vi.mock("../../../utils/split-brain-service.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),

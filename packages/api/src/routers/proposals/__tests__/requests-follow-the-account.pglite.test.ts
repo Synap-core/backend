@@ -18,18 +18,22 @@ import { randomUUID } from "node:crypto";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 180_000 });
 
+const opened = vi.hoisted(() => ({
+  db: undefined as Promise<{ db: unknown; client: unknown }> | undefined,
+}));
 vi.mock("@synap/database", async (importOriginal) => {
-  const { PGlite } = await import("@electric-sql/pglite");
-  const { drizzle } = await import("drizzle-orm/pglite");
-  const schema = await import("@synap/database/schema");
-  const client = new PGlite();
-  const db = drizzle(client, { schema });
-  return {
-    ...(await importOriginal<Record<string, unknown>>()),
-    db,
-    getDb: async () => db,
-    pglite: client,
-  };
+  // First: reading the package may ask for this mock again; the database is
+  // opened once, whichever call comes first.
+  const actual = await importOriginal<Record<string, unknown>>();
+  opened.db ??= (async () => {
+    const { PGlite } = await import("@electric-sql/pglite");
+    const { drizzle } = await import("drizzle-orm/pglite");
+    const schema = await import("@synap/database/schema");
+    const client = new PGlite();
+    return { db: drizzle(client, { schema }), client };
+  })();
+  const { db, client } = await opened.db;
+  return { ...actual, db, getDb: async () => db, pglite: client };
 });
 
 import * as database from "@synap/database";
