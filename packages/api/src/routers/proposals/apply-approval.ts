@@ -568,7 +568,6 @@ export interface GovernanceWorkGuidelineProposalData {
   evidence?: {
     occurrences: number;
     sessions: number;
-    signature: string;
     windowDays: number;
     sampleSessionIds: string[];
   };
