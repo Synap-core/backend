@@ -125,6 +125,7 @@ import {
 } from "../services/signals/needs-you-page.js";
 import { requireUserId } from "../utils/user-scoped.js";
 import { WHOLE_LIST_MAX } from "../utils/pages-by-id.js";
+import { mapLimit } from "../utils/map-limit.js";
 import { proposalsRouter, assertProposalWorkspaceRead } from "./proposals.js";
 import { notifCenterRouter } from "./notif-center.js";
 import { eventsRouter } from "./events.js";
@@ -252,6 +253,9 @@ const OWED_SCAN_LIMIT = 500;
 
 /** Most clusters any read pulls (the `proposals.groups` maximum). */
 const CLUSTER_PAGE_LIMIT = 100;
+
+/** Attention reads in flight at once in the per-scope fallback. */
+const PER_SCOPE_CONCURRENCY = 4;
 
 /** Open sessions the Happening read measures, most recently moved first. */
 const HAPPENING_SCAN_LIMIT = 50;
@@ -2142,7 +2146,7 @@ function narrowAttention(
     owed: a.owed.filter((o) => inSpace(o.workspaceId) && onKind(o.sessionId)),
     owedTruncated: false,
     // The SQL count is the wide read's: a narrowed scope counts its rows,
-    // exact only while the wide page was not cut (`attentionIsComplete`).
+    // exact only while the wide page was not cut (`attentionCaps`).
     owedCounts: null,
     review: {
       sessions: a.review.sessions.filter(
@@ -2184,18 +2188,25 @@ function narrowAttention(
   };
 }
 
-/** A grouped read is exact only while no half of the wide read was capped. */
-function attentionIsComplete(a: Attention): boolean {
-  return (
-    !a.groups.scanTruncated &&
-    a.groups.distinct === a.groups.groups.length &&
-    !a.notificationsTruncated &&
-    !a.owedTruncated &&
-    !a.review.truncated &&
-    !a.permission.truncated &&
-    a.failures.blocking.length === 0 &&
-    a.failures.proposed.length === 0
-  );
+/**
+ * Which halves of the wide read were capped or failed (empty = exact). A
+ * grouped read is exact only while none was; the names go in the log so the
+ * next look tells which cap to raise.
+ */
+function attentionCaps(a: Attention): string[] {
+  const caps: string[] = [];
+  if (a.groups.scanTruncated) caps.push("groups.scanTruncated");
+  if (a.groups.distinct !== a.groups.groups.length)
+    caps.push(
+      `groups.distinct(${a.groups.distinct})!=groups(${a.groups.groups.length})`
+    );
+  if (a.notificationsTruncated) caps.push("notificationsTruncated");
+  if (a.owedTruncated) caps.push("owedTruncated");
+  if (a.review.truncated) caps.push("review.truncated");
+  if (a.permission.truncated) caps.push("permission.truncated");
+  if (a.failures.blocking.length > 0) caps.push("failures.blocking");
+  if (a.failures.proposed.length > 0) caps.push("failures.proposed");
+  return caps;
 }
 
 /** One scope's count and its floor flag; null = that scope's read failed. */
@@ -2257,27 +2268,46 @@ export async function countNeedsYouByScope(
     }
   };
   const perScope = async (): Promise<NeedsYouByScope> => {
-    const [total, spaces] = await Promise.all([
-      countScope({}),
-      Promise.all(
-        input.spaces.map(async (s) => ({
-          workspaceId: s.workspaceId,
-          count: await countScope({ workspaceId: s.workspaceId }),
-          kinds: await Promise.all(
-            s.profileSlugs.map(
-              async (slug) =>
-                [
-                  slug,
-                  await countScope({
-                    workspaceId: s.workspaceId,
-                    profileSlug: slug,
-                  }),
-                ] as const
-            )
-          ),
-        }))
+    // The pod total and the spaces first, at most PER_SCOPE_CONCURRENCY at
+    // once: every scope is a full attention read with its own cache key.
+    const [total, ...spaceCounts] = await mapLimit(
+      [
+        {} as SignalScopeInput,
+        ...input.spaces.map((s) => ({ workspaceId: s.workspaceId })),
+      ],
+      PER_SCOPE_CONCURRENCY,
+      countScope
+    );
+    // A kind's count never exceeds its space's, so a space with an exact 0
+    // (not truncated) has 0 for each kind without a read. A failed (null),
+    // non-zero or truncated space reads its kinds.
+    const zero = { needsYou: 0, truncated: false };
+    const kindJobs = input.spaces.flatMap((s, i) => {
+      const c = spaceCounts[i];
+      return c && c.needsYou === 0 && !c.truncated
+        ? []
+        : s.profileSlugs.map((slug) => ({ i, slug }));
+    });
+    const kindRead = await mapLimit(kindJobs, PER_SCOPE_CONCURRENCY, (j) =>
+      countScope({
+        workspaceId: input.spaces[j.i]!.workspaceId,
+        profileSlug: j.slug,
+      })
+    );
+    const read = new Map(
+      kindJobs.map((j, n) => [`${j.i}:${j.slug}`, kindRead[n]!] as const)
+    );
+    const spaces = input.spaces.map((s, i) => ({
+      workspaceId: s.workspaceId,
+      count: spaceCounts[i]!,
+      kinds: s.profileSlugs.map(
+        (slug) =>
+          [
+            slug,
+            read.has(`${i}:${slug}`) ? read.get(`${i}:${slug}`)! : zero,
+          ] as const
       ),
-    ]);
+    }));
     return {
       total: total?.needsYou ?? null,
       truncated: total?.truncated ?? null,
@@ -2302,8 +2332,9 @@ export async function countNeedsYouByScope(
     logger.warn({ err }, "grouped needs-you read failed — per scope");
     return perScope();
   }
-  if (!attentionIsComplete(floor)) {
-    logger.info("grouped needs-you read capped — reading per scope");
+  const caps = attentionCaps(floor);
+  if (caps.length > 0) {
+    logger.info({ caps }, "grouped needs-you read capped — reading per scope");
     return perScope();
   }
 
@@ -2579,11 +2610,12 @@ export const signalsRouter = router({
         const attention = await readAttention(
           ctx,
           input,
-          // A kinds filter may drop clusters, so it reads the full cluster
-          // page: a filtered cut must not run short of its own rows.
-          input.lens === "needs-you" && !kinds
-            ? input.limit
-            : CLUSTER_PAGE_LIMIT
+          // Always the full cluster page (a kinds filter may drop clusters,
+          // so a cut must not run short of its rows), and cut by `pick`
+          // after: the limit is part of the shared-read key
+          // (`attention-share`), so one limit lets needs-you and the lens
+          // page of the same person share one read.
+          CLUSTER_PAGE_LIMIT
         );
         if (input.lens === "needs-you") {
           throwIfFailed(attention.failures.blocking);
