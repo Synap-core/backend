@@ -241,6 +241,9 @@ export const en = {
   "item.failed": "That didn’t go through. Try again.",
   // A cleanup pack reviewed item by item (pod health W3 lane E).
   "pack.count": "{n, plural, one {# item} other {# items}}",
+  "pack.picture.summary":
+    "{items, plural, one {# item} other {# items}} linked to {targets, plural, one {# thing} other {# things}}",
+  "pack.picture.toggle": "Picture",
   "pack.glance": "Applies {apply} of {total}",
   "pack.glanceLeftOut": "{n} left out",
   "pack.glanceKept": "{n} kept as it is",
@@ -736,6 +739,9 @@ export const fr: Catalog<typeof en> = {
   "item.putBack": "Remettre",
   "item.failed": "Cela n’a pas abouti. Réessayez.",
   "pack.count": "{n, plural, one {# élément} other {# éléments}}",
+  "pack.picture.summary":
+    "{items, plural, one {# élément relié à} other {# éléments reliés à}} {targets, plural, one {# objet} other {# objets}}",
+  "pack.picture.toggle": "Schéma",
   "pack.glance": "Applique {apply} sur {total}",
   "pack.glanceLeftOut":
     "{n, plural, one {# laissé de côté} other {# laissés de côté}}",
