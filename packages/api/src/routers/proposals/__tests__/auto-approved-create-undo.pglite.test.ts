@@ -288,6 +288,11 @@ beforeAll(async () => {
   );
 
   await q(`insert into users (id, email) values ($1, 'u@x.test')`, [USER]);
+  // The agent is the person's: a rule on it counts that person's own requests.
+  await q(
+    `insert into users (id, email, user_type, created_by_user_id) values ($1, 'a@x.test', 'agent', $2)`,
+    [AGENT, USER]
+  );
   await q(
     `insert into profiles (id, slug, display_name, profile_kind, scope, entity_scope, workspace_id, is_active, ui_hints, applicable_kinds)
      values (gen_random_uuid(),'person','Person','kind','system','pod',null,true,'{}'::jsonb,null)`

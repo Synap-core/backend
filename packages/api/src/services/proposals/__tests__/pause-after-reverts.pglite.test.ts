@@ -32,7 +32,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { SQL } from "drizzle-orm";
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
-import { proposals, governanceRules } from "@synap/database";
+import { proposals, governanceRules, users } from "@synap/database";
 import { RULE_PAUSED_AFTER_REVERTS } from "@synap-core/types/trust-ladder";
 import {
   pauseEarnedRuleAfterReverts,
@@ -70,7 +70,8 @@ let client: PGlite;
 
 beforeEach(async () => {
   client = new PGlite();
-  for (const table of [proposals, governanceRules]) {
+  // `users`: whose agent a rule governs (its person's requests count).
+  for (const table of [proposals, governanceRules, users]) {
     await client.exec(ddlFor(table as unknown as PgTable));
   }
   holder.db = drizzle(client, { schema: { proposals, governanceRules } });

@@ -96,8 +96,9 @@ vi.mock("@synap/database/schema", () => {
   };
 });
 vi.mock("@synap/shared-utils", () => ({ safePublicFetch: h.fetch }));
-vi.mock("../channel-visibility.js", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
+// A full stub of the module on purpose: the real one reads the schema, which
+// this file stubs too. It lists the one name the code under test imports.
+vi.mock("../channel-visibility.js", () => ({
   listChannelAudienceUserIds: async (_db: unknown, channelId: string) =>
     h.channelReaders.get(channelId) ?? [],
 }));

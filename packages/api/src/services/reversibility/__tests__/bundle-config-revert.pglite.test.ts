@@ -147,8 +147,8 @@ async function fileAndApply(
 ) {
   const proposalId = randomUUID();
   await client.query(
-    `insert into proposals (id, session_id, status, proposal_type, target_type, target_id, data)
-     values ($1, $2, 'approved', 'capture.graph', 'entity', $3, $4::jsonb)`,
+    `insert into proposals (id, session_id, status, proposal_type, target_type, target_id, data, created_by, subject_user_id)
+     values ($1, $2, 'approved', 'capture.graph', 'entity', $3, $4::jsonb, '${USER}', '${USER}')`,
     [
       proposalId,
       sessionId,

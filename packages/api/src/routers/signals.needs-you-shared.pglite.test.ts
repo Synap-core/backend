@@ -116,7 +116,10 @@ vi.mock("../services/projects/project-needs-you.js", () => ({
 }));
 
 import type { PgTable } from "drizzle-orm/pg-core";
-import { pgliteTableDdl } from "../__tests__/pglite-ddl.js";
+import {
+  pgliteRecordRuleDdl,
+  pgliteTableDdl,
+} from "../__tests__/pglite-ddl.js";
 import {
   focusSessions,
   notifications,
@@ -193,6 +196,7 @@ beforeAll(async () => {
   ]) {
     await h.client!.exec(pgliteTableDdl(t as unknown as PgTable));
   }
+  await h.client!.exec(pgliteRecordRuleDdl());
   await installEventProjections((s) => h.client!.exec(s));
   await h.client!.query(
     `insert into users (id, name, user_type) values ($1, 'Me', 'human')`,

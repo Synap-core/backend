@@ -170,8 +170,9 @@ async function insertProposal(
   }
 ) {
   await client.query(
-    `insert into proposals (id, session_id, status, proposal_type, target_type, target_id, data, created_at, external_dispatched_at)
-     values ($1, $2, $3, 'import.graph', 'entity', $4, $5::jsonb, ${opts.createdAt ?? "now()"}, ${
+    // Filed by the session's person, as every request names who filed it.
+    `insert into proposals (id, session_id, status, proposal_type, target_type, target_id, data, created_by, subject_user_id, created_at, external_dispatched_at)
+     values ($1, $2, $3, 'import.graph', 'entity', $4, $5::jsonb, '${USER}', '${USER}', ${opts.createdAt ?? "now()"}, ${
        opts.externalDispatched ? "now()" : "null"
      })`,
     [
