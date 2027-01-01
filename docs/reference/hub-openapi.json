@@ -54571,7 +54571,11 @@
                                   "required": ["start", "end"],
                                   "additionalProperties": false
                                 },
-                                "revision": { "type": "integer", "minimum": 0 }
+                                "revision": { "type": "integer", "minimum": 0 },
+                                "screenshot": {
+                                  "type": "string",
+                                  "format": "uuid"
+                                }
                               },
                               "required": ["kind", "documentId"],
                               "additionalProperties": false
@@ -54707,6 +54711,22 @@
                                 }
                               },
                               "required": ["kind", "entityId"],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": { "type": "string", "enum": ["view"] },
+                                "viewId": {
+                                  "type": "string",
+                                  "format": "uuid"
+                                },
+                                "screenshot": {
+                                  "type": "string",
+                                  "format": "uuid"
+                                }
+                              },
+                              "required": ["kind", "viewId"],
                               "additionalProperties": false
                             }
                           ]
@@ -59739,7 +59759,11 @@
                                   "required": ["start", "end"],
                                   "additionalProperties": false
                                 },
-                                "revision": { "type": "integer", "minimum": 0 }
+                                "revision": { "type": "integer", "minimum": 0 },
+                                "screenshot": {
+                                  "type": "string",
+                                  "format": "uuid"
+                                }
                               },
                               "required": ["kind", "documentId"],
                               "additionalProperties": false
@@ -59875,6 +59899,22 @@
                                 }
                               },
                               "required": ["kind", "entityId"],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "kind": { "type": "string", "enum": ["view"] },
+                                "viewId": {
+                                  "type": "string",
+                                  "format": "uuid"
+                                },
+                                "screenshot": {
+                                  "type": "string",
+                                  "format": "uuid"
+                                }
+                              },
+                              "required": ["kind", "viewId"],
                               "additionalProperties": false
                             }
                           ]
@@ -67237,7 +67277,7 @@
           {
             "schema": {
               "type": "string",
-              "enum": ["document", "entity", "track", "session"]
+              "enum": ["document", "entity", "track", "view", "session"]
             },
             "required": true,
             "name": "objectType",

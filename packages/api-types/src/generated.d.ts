@@ -578,6 +578,7 @@ declare const CommentDoorAnchorSchema: z.ZodDiscriminatedUnion<[
 		}, z.core.$strict>>;
 		quote: z.ZodOptional<z.ZodString>;
 		revision: z.ZodOptional<z.ZodNumber>;
+		screenshot: z.ZodOptional<z.ZodString>;
 	}, z.core.$strict>,
 	z.ZodObject<{
 		entityId: z.ZodString;
@@ -616,6 +617,11 @@ declare const CommentDoorAnchorSchema: z.ZodDiscriminatedUnion<[
 				}>;
 			}, z.core.$strict>
 		], "surface">>;
+	}, z.core.$strict>,
+	z.ZodObject<{
+		kind: z.ZodLiteral<"view">;
+		screenshot: z.ZodOptional<z.ZodString>;
+		viewId: z.ZodString;
 	}, z.core.$strict>,
 	z.ZodObject<{
 		kind: z.ZodLiteral<"session">;
@@ -670,11 +676,16 @@ export type SlotAnchor = {
 	};
 	quote?: string;
 	revision?: number;
+	screenshot?: string;
 } | {
 	entityId: string;
 	field?: string;
 	kind: "entity";
 	locator?: CommentLocator;
+} | {
+	kind: "view";
+	screenshot?: string;
+	viewId: string;
 };
 declare const PROVIDE_SECRET_USES: readonly [
 	"once",
@@ -19503,7 +19514,8 @@ export type ApplyStatusMoveResult = {
 declare const OBJECT_ROOM_CONTEXT_TYPES: readonly [
 	"document",
 	"entity",
-	"track"
+	"track",
+	"view"
 ];
 export type ObjectRoomType = (typeof OBJECT_ROOM_CONTEXT_TYPES)[number];
 /**
@@ -58212,6 +58224,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					} | undefined;
 					quote?: string | undefined;
 					revision?: number | undefined;
+					screenshot?: string | undefined;
 				} | {
 					entityId: string;
 					field?: string | undefined;
@@ -58238,6 +58251,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						surface: "story";
 						viewport: "desktop" | "phone" | "tablet";
 					} | undefined;
+				} | {
+					kind: "view";
+					screenshot?: string | undefined;
+					viewId: string;
 				} | {
 					kind: "session";
 					screen: {
@@ -58278,7 +58295,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				object: {
 					id: string;
-					type: "document" | "entity" | "session" | "track";
+					type: "document" | "entity" | "session" | "track" | "view";
 				};
 				state?: "open" | "resolved" | undefined;
 			};
@@ -58289,7 +58306,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				object: {
 					id: string;
-					type: "document" | "entity" | "track";
+					type: "document" | "entity" | "track" | "view";
 				};
 			};
 			meta: object;
@@ -58301,7 +58318,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				object: {
 					id: string;
-					type: "document" | "entity" | "track";
+					type: "document" | "entity" | "track" | "view";
 				};
 			};
 			meta: object;
@@ -62945,6 +62962,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						} | undefined;
 						quote?: string | undefined;
 						revision?: number | undefined;
+						screenshot?: string | undefined;
 					} | {
 						entityId: string;
 						field?: string | undefined;
@@ -62971,6 +62989,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							surface: "story";
 							viewport: "desktop" | "phone" | "tablet";
 						} | undefined;
+					} | {
+						kind: "view";
+						screenshot?: string | undefined;
+						viewId: string;
 					} | undefined;
 					answer?: {
 						answeredAt: string;
@@ -64489,6 +64511,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						} | undefined;
 						quote?: string | undefined;
 						revision?: number | undefined;
+						screenshot?: string | undefined;
 					} | {
 						entityId: string;
 						field?: string | undefined;
@@ -64515,6 +64538,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							surface: "story";
 							viewport: "desktop" | "phone" | "tablet";
 						} | undefined;
+					} | {
+						kind: "view";
+						screenshot?: string | undefined;
+						viewId: string;
 					} | undefined;
 					answer?: {
 						answeredAt: string;
