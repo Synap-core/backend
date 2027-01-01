@@ -38,6 +38,7 @@ import type {
   TestConnectionResult,
 } from "./ISourceProvider.js";
 import { sourceAnswerError } from "./ISourceProvider.js";
+import { fetchRelay } from "./source-fetch.js";
 
 // ── Config Schema ────────────────────────────────────────────────────────────
 
@@ -115,7 +116,7 @@ export class CPRelayProvider implements ISourceProvider {
     const cfg = CPRelayConfigSchema.parse(config);
 
     const url = `${cfg.relayUrl.replace(/\/$/, "")}/api/sources/relay`;
-    const response = await fetch(url, {
+    const response = await fetchRelay(url, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${cfg.relayKey}`,
@@ -158,7 +159,7 @@ export class CPRelayProvider implements ISourceProvider {
 
     try {
       const url = `${parsed.data.relayUrl.replace(/\/$/, "")}/health`;
-      const res = await fetch(url, {
+      const res = await fetchRelay(url, {
         method: "GET",
         headers: {
           Authorization: `Bearer ${parsed.data.relayKey}`,

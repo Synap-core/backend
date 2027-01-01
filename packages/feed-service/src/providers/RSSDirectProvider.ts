@@ -13,10 +13,7 @@
 
 import { z } from "zod";
 import { XMLParser } from "fast-xml-parser";
-import {
-  safePublicFetch,
-  PUBLIC_FETCH_REDIRECT_HOPS,
-} from "@synap/shared-utils";
+import { PUBLIC_FETCH_REDIRECT_HOPS } from "@synap/shared-utils";
 import type {
   ISourceProvider,
   ResolvedConfig,
@@ -27,6 +24,7 @@ import type {
   TestConnectionResult,
 } from "./ISourceProvider.js";
 import { SourceFetchError, sourceAnswerError } from "./ISourceProvider.js";
+import { fetchSource } from "./source-fetch.js";
 
 export const RSSDirectConfigSchema = z.object({
   /** The feed's address (RSS 2.0 or Atom). */
@@ -176,8 +174,8 @@ export class RSSDirectProvider implements ISourceProvider {
     params: FetchParams
   ): Promise<FetchResult> {
     const cfg = RSSDirectConfigSchema.parse(config);
-    // An outside address only: the pod's guarded fetch vets and pins every hop.
-    const response = await safePublicFetch(
+    // An outside address, or the operator's RSSHub (`source-fetch.ts`).
+    const response = await fetchSource(
       cfg.url,
       {
         headers: {
@@ -186,7 +184,7 @@ export class RSSDirectProvider implements ISourceProvider {
         },
         signal: AbortSignal.timeout(30_000),
       },
-      PUBLIC_FETCH_REDIRECT_HOPS
+      { maxRedirects: PUBLIC_FETCH_REDIRECT_HOPS }
     );
     if (!response.ok) {
       throw sourceAnswerError("The feed answered", response);

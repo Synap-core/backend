@@ -112,6 +112,8 @@ export {
   type CPRelayConfig,
 } from "./providers/CPRelayProvider.js";
 
+export { fetchRelay } from "./providers/source-fetch.js";
+
 export { sourceProviderRegistry } from "./providers/SourceProviderRegistry.js";
 export type { SourceProviderRegistry } from "./providers/SourceProviderRegistry.js";
 
