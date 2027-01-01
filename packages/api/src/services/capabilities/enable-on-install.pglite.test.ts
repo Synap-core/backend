@@ -427,7 +427,14 @@ describe("turning on at an install says nothing about an address", () => {
         kind: "api",
         executor: "is-agent",
         config: { baseUrl: "https://ways.acme.test" },
-        methods: [{ key: "token", label: "Token", credentialRef: "acmeKey" }],
+        methods: [
+          {
+            key: "token",
+            label: "Token",
+            credentialRef: "acmeKey",
+            acts: "bot",
+          },
+        ],
       },
     ],
     skills: [],
