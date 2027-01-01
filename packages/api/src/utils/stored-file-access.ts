@@ -286,8 +286,9 @@ export interface SignableFileEntity {
  * own storage namespace, where the owner's private document snapshots live.
  *
  * A record whose body is a written document (`isUploadedFile`: no) carries the
- * version this reader gets (`readerVersionOf`); with none to give them, it has
- * no key to sign. An uploaded file is the record itself: whoever reads the
+ * version this reader gets, when they can open the document itself
+ * (`loadReadableDocument`, then `readerVersionOf`); with none to give them, it
+ * has no key to sign. An uploaded file is the record itself: whoever reads the
  * record reads its file.
  */
 export async function loadSignableFileEntity(
@@ -381,13 +382,20 @@ async function recordFileOf(
   recordProperties: Record<string, unknown> | null
 ): Promise<StoredVersion & { size: number | null }> {
   if (isUploadedFile(doc, recordProperties)) return doc;
+  const noKey = { storageKey: null, mimeType: doc.mimeType, size: null };
+  try {
+    await loadReadableDocument(userId, doc.id);
+  } catch (err) {
+    if (!(err instanceof TRPCError && err.code === "NOT_FOUND")) throw err;
+    return noKey;
+  }
   try {
     const version = await readerVersionOf(userId, doc);
     // A release's row keeps no size of its own here: unknown, never the draft's.
     return version === doc ? doc : { ...version, size: null };
   } catch (err) {
     if (!isNoReleaseMiss(err)) throw err;
-    return { storageKey: null, mimeType: doc.mimeType, size: null };
+    return noKey;
   }
 }
 
