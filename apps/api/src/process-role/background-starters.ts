@@ -870,6 +870,8 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           await import("@synap/jobs/utils/applied-approval-failure.js");
         const { registerSessionOutcomeDoor } =
           await import("@synap/jobs/utils/session-outcome-door.js");
+        const { registerDoorReporter } =
+          await import("@synap/jobs/utils/door-reporter.js");
         const { registerServiceHealthNotifier } =
           await import("@synap/jobs/workers/intelligence-health-check.js");
         const api = await import("@synap/api");
@@ -1053,6 +1055,9 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         // reaches the same api functions the approval executor applies.
         // Fail-closed: unregistered, the step throws.
         registerSessionOutcomeDoor(api.sessionOutcomeDoor);
+        // The door report counts an automation's ruled output steps.
+        // Unfilled, the step just runs.
+        registerDoorReporter(api.reportStepDoor);
         // ONE agent-wake spine: an automation's `channel_message` with
         // `wakeAgent: true` reaches `triggerAutoRespond` — the SAME door
         // every IS auto-respond uses (`a2ai-one-door` tripwire forbids a

@@ -9,8 +9,9 @@
  * never thrown.
  *
  * Seams: app actions ({@link doorReportMiddleware}), Hub routes
- * (`routers/hub-protocol/_middleware/door-report.ts`) and AI tools
- * (`routers/mcp/door-report.ts`).
+ * (`routers/hub-protocol/_middleware/door-report.ts`), AI tools
+ * (`routers/mcp/door-report.ts`) and automation output steps
+ * (`step-door-report.ts`).
  *
  * WHAT IS KEPT, and where: counts per door, verdict, reason, kind of caller and
  * outcome, plus a few samples a day per door and reason, IDS ONLY. They are
@@ -65,7 +66,7 @@ export type DoorOutcome =
   "went through" | "became a request" | "refused" | "not found" | "failed";
 
 export interface ReportedDoor {
-  kind: "app action" | "hub route" | "ai tool";
+  kind: "app action" | "hub route" | "ai tool" | "automation step";
   /** As `docs/reference/doors.json` names it. */
   name: string;
   rule: DoorRule;
@@ -309,6 +310,8 @@ export interface DoorCallerFacts {
   keyType?: string | null;
   keyWorkspaceId?: string | null;
   sessionId?: string | null;
+  /** Automation steps only: {@link DoorCaller.asksFirst}. */
+  asksFirst?: boolean;
 }
 
 /** The caller as `decideDoor` reads it: these facts and the request's grant. */
@@ -340,6 +343,7 @@ export function doorCallerOf(facts: DoorCallerFacts): DoorCaller {
         }
       : {}),
     sessionId: facts.sessionId ?? null,
+    ...(facts.asksFirst ? { asksFirst: true } : {}),
   };
 }
 

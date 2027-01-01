@@ -72,6 +72,7 @@ import {
 import { writeKeepingDeclines } from "../../utils/own-write-on-declined.js";
 import { advanceSessionStageViaSlot } from "../../utils/stage-advance.js";
 import { refuseUndeclaredStage } from "../../utils/stage-declared.js";
+import { throughDoorReporter } from "../../utils/door-reporter.js";
 import { sessionOutcomeDoor } from "../../utils/session-outcome-door.js";
 import { executeMoveNamedStep } from "./move-named.js";
 import {
@@ -462,7 +463,36 @@ function stringHeaders(h: Record<string, unknown>): Record<string, string> {
   return out;
 }
 
+type OutputStepArgs =
+  Parameters<typeof writeOutputStep> extends [unknown, ...infer Rest]
+    ? Rest
+    : never;
+
+/** One output step: its templates resolved, then written, past the door report. */
 export async function executeOutputStep(
+  ...args: OutputStepArgs
+): Promise<Record<string, unknown>> {
+  const [data, context, , run, ownerId] = args;
+  const config = deepResolveTemplates(data.config, context) as Record<
+    string,
+    unknown
+  >;
+  return throughDoorReporter(
+    {
+      outputType: data.outputType,
+      input: config,
+      ownerId,
+      agentUserId: run.actorAgentUserId,
+      sessionId: run.focusSessionId,
+      asksFirst: run.asksFirstWrites === true,
+    },
+    () => writeOutputStep(config, ...args)
+  );
+}
+
+async function writeOutputStep(
+  /** `data.config`, its templates resolved. */
+  config: Record<string, unknown>,
   data: {
     outputType: string;
     config: Record<string, unknown>;
@@ -493,11 +523,6 @@ export async function executeOutputStep(
   // `automationContext.focusSessionId`.
   openRunSession?: () => Promise<string | undefined>
 ): Promise<Record<string, unknown>> {
-  // Deep-resolve all template variables in config
-  const config = deepResolveTemplates(data.config, context) as Record<
-    string,
-    unknown
-  >;
   // The facet/relation verbs' run: an automation that asks first files their
   // write for its owner's yes (`dispatchOutputVerb`), like the entity writes.
   const outputVerbRun = {
