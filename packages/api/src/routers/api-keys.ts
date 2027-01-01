@@ -30,6 +30,7 @@ import {
   getDb,
   EventRepository,
   ApiKeyRepository,
+  readLiveKey,
   GrantRepository,
   type KeyReach,
   sql,
@@ -75,6 +76,7 @@ import { auditLog } from "../utils/audit-log.js";
 import { assertAccountNotAbove } from "../utils/workspace-role.js";
 import { dispatchOwed, oweEvent } from "@synap/events";
 import { apiKeyService } from "../services/api-keys.js";
+import { keyEndedAsRefusal } from "../utils/key-rotation.js";
 import { randomUUID, randomBytes, createHash } from "crypto";
 import {
   INTEGRATION_HUB_SCOPES,
@@ -783,7 +785,7 @@ export const apiKeysRouter = router({
     }),
 
   /**
-   * Rotate an API key (create new, revoke old)
+   * Rotate a live API key (create new, revoke old)
    */
   rotate: credentialProcedure
     .input(presenceInput)
@@ -805,6 +807,9 @@ export const apiKeysRouter = router({
           message: "API key not found",
         });
       }
+      // Only a live key is rotated. Asked before a request is filed, and again
+      // on the locked row: an approved request replays this procedure later.
+      await readLiveKey(db, input.keyId).catch(keyEndedAsRefusal);
       // Rotation re-mints the old key's scopes: a privileged one minted
       // before this rule, or by a person no longer admin, is not renewed.
       await assertMayMintScopes(ctx, oldKey.scope);
@@ -844,24 +849,26 @@ export const apiKeysRouter = router({
       // Hashed before the transaction: bcrypt never runs while it holds locks.
       const newKeyHash = await ApiKeyRepository.hashKey(newKey);
       const echoes = holdEchoes(eventRepo);
-      const { newApiKey, owed } = await database.transaction(async (tx) => {
-        const rotated = await new ApiKeyRepository(tx, echoes.repo).rotate(
-          input.keyId,
-          newKey,
-          ctx.userId,
-          newKeyHash
-        );
-        const owedFact = await oweEvent(tx, {
-          subjectType: "apiKey",
-          action: "rotate",
-          subjectId: rotated.id,
-          userId: ctx.userId,
-          workspaceId: input.workspaceId ?? null,
-          data: {},
-          delivery: "full",
-        });
-        return { newApiKey: rotated, owed: owedFact };
-      });
+      const { newApiKey, owed } = await database
+        .transaction(async (tx) => {
+          const rotated = await new ApiKeyRepository(tx, echoes.repo).rotate(
+            input.keyId,
+            newKey,
+            ctx.userId,
+            newKeyHash
+          );
+          const owedFact = await oweEvent(tx, {
+            subjectType: "apiKey",
+            action: "rotate",
+            subjectId: rotated.id,
+            userId: ctx.userId,
+            workspaceId: input.workspaceId ?? null,
+            data: {},
+            delivery: "full",
+          });
+          return { newApiKey: rotated, owed: owedFact };
+        })
+        .catch(keyEndedAsRefusal);
       await echoes.flush();
       // The old key's revoke dropped the verification cache BEFORE the commit
       // (a request in between can re-cache it as valid): drop it again.
