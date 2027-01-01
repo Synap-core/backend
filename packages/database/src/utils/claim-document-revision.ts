@@ -440,7 +440,10 @@ export async function claimDocumentRevision(
     // only for a real change.
     let unchangedWrite = false;
     // The text this save replaces, when it is known for sure.
-    let replaced = options.textBefore?.content;
+    let replaced =
+      options.textBefore?.revision === claimed.contentRevision - 1
+        ? options.textBefore.content
+        : undefined;
     if (authorSwitched || options.checkpoint) {
       // Capture the content as it stands, under the author who wrote it, when
       // it drifted from their last checkpoint (their same-author saves since).
@@ -470,12 +473,13 @@ export async function claimDocumentRevision(
     }
 
     // Before the upload, the transaction's last step.
-    await keepBlockNames(tx, {
-      documentId,
-      revision: claimed.contentRevision,
-      before: replaced,
-      after: next.toString("utf-8"),
-    });
+    if (claimed.type === "markdown")
+      await keepBlockNames(tx, {
+        documentId,
+        revision: claimed.contentRevision,
+        before: replaced,
+        after: next.toString("utf-8"),
+      });
 
     // THE upload over a document's body — the only one allowed (tripwire
     // `document-content-one-door`, which keys on this `.storageKey` shape).
