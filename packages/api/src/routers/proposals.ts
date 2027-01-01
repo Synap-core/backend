@@ -1267,11 +1267,6 @@ async function approveOneOfMany(args: {
   }
 }
 
-/** Whether approving a request of this status is still ahead. */
-const filingIsAhead = (status: string): boolean =>
-  status === ProposalStatus.PENDING ||
-  status === ProposalStatus.APPROVAL_FAILED;
-
 export const proposalsRouter = router({
   /**
    * List proposals (Inbox)
@@ -1664,7 +1659,7 @@ export const proposalsRouter = router({
             db,
             rows.filter(
               (r) =>
-                filingIsAhead(r.status) &&
+                isProposalUndecided(r.status) &&
                 reviewVerdicts.get(r.id)?.viewerCanReview
             ),
             reviewerId
@@ -2296,7 +2291,7 @@ export const proposalsRouter = router({
 
       // Where approving it files its records, for who decides it.
       const filing =
-        viewerCanReview && filingIsAhead(proposal.status)
+        viewerCanReview && isProposalUndecided(proposal.status)
           ? await requestFilingFor(db, proposal, userId)
           : null;
 

@@ -1,8 +1,8 @@
 /**
- * Download a copy (the Share popover's second section), driven through the
- * REAL `useDocumentDownload` (its reads, the model, its runs) and the real
- * `DownloadSection` against a fake tRPC, with HeroUI's Listbox drawn plain
- * so its items, `disabledKeys` and `onAction` are visible:
+ * Share › Download of a document, driven through the REAL
+ * `useDocumentDownload` (its reads, the model, its runs) and the real rows
+ * (`share/download-step.tsx`) against a fake tRPC, with HeroUI's buttons drawn
+ * plain:
  *   - ONE PDF item: the pod's PDF (kept with the document, said so) when the
  *     pod makes PDFs and the person may keep it (choosing it runs the ONE
  *     door `documents.exportPdf` for this document, and its outcome is a
@@ -12,9 +12,10 @@
  *     document, FRESH (staleTime 0), and saves THAT text as a file named from
  *     the title; a body refused in that format is saved as stored;
  *   - Print opens the print view and writes nothing;
- *   - a web page or a stored file offers no item: one line says why;
- *   - an item that is off is described to the list (a disabled item cannot
- *     take focus); the receipt marks' names start with what they show.
+ *   - what is no text (a web page's body, a stored file) has no row at all, as
+ *     nobody can download it here; a read under way, or failed, says so;
+ *   - an item that is off is no button and says why; the names of the doors to
+ *     what a run came to start with what the row shows.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
@@ -31,11 +32,11 @@ const h = vi.hoisted(() => ({
     string,
     unknown
   >,
-  list: {} as {
-    disabledKeys?: string[];
-    onAction?: (key: string) => void;
-    describedBy?: string;
-  },
+  /** Each row's press, by its name. */
+  rows: {} as Record<string, () => void>,
+  engineUnasked: false,
+  docError: null as unknown,
+  docLoading: false,
   runs: [] as unknown[],
   fetches: [] as { input: unknown; opts: unknown }[],
   /** The answer per format; an Error is thrown. */
@@ -63,16 +64,21 @@ vi.mock("../../../../lib/trpc", () => ({
     documents: {
       get: {
         useQuery: () => ({
-          data: { document: h.doc, content: "# Q" },
-          error: null,
-          isLoading: false,
+          data:
+            h.docError || h.docLoading
+              ? undefined
+              : { document: h.doc, content: "# Q" },
+          error: h.docError,
+          isLoading: h.docLoading,
         }),
       },
       exportStatus: {
         useQuery: (input: unknown) => {
           h.statusInputs.push(input);
           return {
-            data: { pdfEngine: h.engine, keep: h.keep },
+            data: h.engineUnasked
+              ? undefined
+              : { pdfEngine: h.engine, keep: h.keep },
             error: null,
           };
         },
@@ -92,28 +98,22 @@ vi.mock("../../../../lib/trpc", () => ({
 
 vi.mock("@heroui/react", async (importOriginal) => {
   const real = await importOriginal<typeof import("@heroui/react")>();
-  const Listbox = (props: Record<string, unknown>) => {
-    h.list.disabledKeys = [...((props.disabledKeys as string[]) ?? [])];
-    h.list.onAction = props.onAction as (key: string) => void;
-    h.list.describedBy = props["aria-describedby"] as string | undefined;
+  const Button = (props: Record<string, unknown>) => {
+    const row = props["data-share-row"] as string | undefined;
+    if (row) h.rows[row] = props.onPress as () => void;
     return createElement(
-      "ul",
-      { "data-list": "", "aria-describedby": props["aria-describedby"] },
+      props.href ? "a" : "button",
+      {
+        href: props.href as string | undefined,
+        "aria-label": props["aria-label"] as string | undefined,
+        "data-share-row": row,
+      },
       props.children as never
     );
   };
-  const ListboxItem = (props: Record<string, unknown>) =>
-    createElement(
-      "li",
-      { "data-item": props["data-download-item"] as string },
-      props.children as never,
-      " — ",
-      props.description as never
-    );
   return {
     ...real,
-    Listbox,
-    ListboxItem,
+    Button,
     addToast: (t: { title: string }) => {
       h.toasts.push(t);
       return "";
@@ -121,23 +121,26 @@ vi.mock("@heroui/react", async (importOriginal) => {
   };
 });
 
+import { DownloadRow, DownloadStep } from "../share/download-step";
+import { exportT } from "./copy";
+import { downloadState, type PdfExportReceipt } from "./export-model";
 import {
-  DownloadSection,
   downloadOutcomeWords,
   useDocumentDownload,
-} from "./download-section";
-import { exportT } from "./copy";
-import { downloadState } from "./export-model";
+} from "./use-document-download";
 
-/** The real hook feeding the real section, as the Share popover does. */
+/** The real hook feeding the real rows, as Share does. */
 function Harness({ documentId }: { documentId: string }) {
-  const d = useDocumentDownload(documentId);
+  const download = useDocumentDownload(documentId);
   return (
-    <DownloadSection
-      state={d.state}
-      receipt={d.receipt}
-      onAction={d.onAction}
-    />
+    <>
+      <section id="list">
+        <DownloadRow download={download} seen={null} onOpen={() => undefined} />
+      </section>
+      <section id="step">
+        <DownloadStep download={download} seen={null} />
+      </section>
+    </>
   );
 }
 const render = () => renderToStaticMarkup(<Harness documentId="d1" />);
@@ -150,7 +153,10 @@ beforeEach(() => {
   h.pending = false;
   h.statusInputs.length = 0;
   h.doc = { type: "markdown", mimeType: "text/markdown" };
-  h.list = {};
+  h.rows = {};
+  h.engineUnasked = false;
+  h.docError = null;
+  h.docLoading = false;
   h.runs.length = 0;
   h.fetches.length = 0;
   h.toasts.length = 0;
@@ -169,8 +175,24 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const itemText = (html: string, key: string) =>
-  new RegExp(`<li data-item="${key}">([^<]*)</li>`).exec(html)?.[1] ?? "";
+/** What a part of it says, its marks aside: "PDF — Makes a PDF…". */
+const words = (html: string) =>
+  html
+    .replace(/<svg[^]*?<\/svg>/g, "")
+    .replace(/<[^>]+>/g, "\n")
+    .split("\n")
+    .filter(Boolean)
+    .join(" — ");
+const part = (html: string, id: "list" | "step") =>
+  html.split(`<section id="${id}">`)[1]!.split("</section>")[0]!;
+/** A row of the step, pressed or not, by its name. */
+const itemText = (html: string, key: string) => {
+  const [, ...rows] = part(html, "step").split(
+    /(?=data-share-(?:row|still)=")/
+  );
+  const row = rows.find((r) => new RegExp(`^[a-z-]+="${key}"`).test(r));
+  return row ? words(`<i ${row}`.replace(/<[a-z]+[^>]*$/, "")) : "";
+};
 /** A window only for the press (the render runs on the server path). */
 const stubWindow = () =>
   vi.stubGlobal("window", {
@@ -178,14 +200,19 @@ const stubWindow = () =>
   });
 
 describe("Download a copy: its three items", () => {
-  it("PDF, Markdown (.md) and Print, under 'Download a copy'", () => {
+  it("PDF, Markdown (.md) and Print, one step past 'Download a copy'", () => {
     const html = render();
-    expect(html).toContain(">Download a copy</h2>");
+    expect(words(part(html, "list"))).toBe("Download a copy");
     expect(itemText(html, "pdf")).toMatch(/^PDF — /);
     expect(itemText(html, "markdown")).toMatch(/^Markdown \(\.md\) — /);
     expect(itemText(html, "print")).toMatch(/^Print — /);
     // No second PDF item, no "Export" word.
-    expect(html.match(/data-item="/g)).toHaveLength(3);
+    expect(Object.keys(h.rows)).toEqual([
+      "download",
+      "pdf",
+      "markdown",
+      "print",
+    ]);
     expect(html).not.toMatch(/export/i);
   });
 });
@@ -195,12 +222,11 @@ describe("PDF: the pod when it can", () => {
     h.engine = "ok";
     h.keep = "ok";
     const html = render();
-    expect(h.list.disabledKeys).toEqual([]);
     expect(itemText(html, "pdf")).toContain(
       "Makes a PDF and keeps it with this document, for anyone who can read it."
     );
     stubWindow();
-    h.list.onAction!("pdf");
+    h.rows.pdf!();
     await vi.waitFor(() => expect(h.toasts).toHaveLength(1));
     expect(h.runs).toEqual([{ documentId: "d1" }]);
     expect(h.toasts[0]).toEqual({ title: "PDF ready: Q", color: "success" });
@@ -212,7 +238,7 @@ describe("PDF: the pod when it can", () => {
     h.keep = "ok";
     h.pdfAnswer = { status: "proposed", proposalId: "p1", reviewUrl: null };
     render();
-    h.list.onAction!("pdf");
+    h.rows.pdf!();
     await vi.waitFor(() => expect(h.toasts).toHaveLength(1));
     expect(h.toasts[0]).toEqual({ title: "Sent for review", color: "default" });
     h.pdfAnswer = {
@@ -220,7 +246,7 @@ describe("PDF: the pod when it can", () => {
       code: "PDF_ENGINE_DOWN",
       detail: "engine timeout",
     };
-    h.list.onAction!("pdf");
+    h.rows.pdf!();
     await vi.waitFor(() => expect(h.toasts).toHaveLength(2));
     expect(h.toasts[1]).toEqual({
       title: "The PDF couldn’t be made right now. Try again in a few minutes.",
@@ -254,13 +280,12 @@ describe("PDF: the print view otherwise, saying why", () => {
       h.keep = keep;
       const html = render();
       expect(h.statusInputs.at(-1)).toEqual({ documentId: "d1" });
-      expect(h.list.disabledKeys).toEqual([]);
       expect(itemText(html, "pdf")).toMatch(words);
       expect(itemText(html, "pdf")).toContain(
         "where your browser can save it as a PDF."
       );
       stubWindow();
-      h.list.onAction!("pdf");
+      h.rows.pdf!();
       expect(opened).toEqual([
         ["/open/document/d1?print=1", "_blank", "noopener"],
       ]);
@@ -302,7 +327,7 @@ describe("Markdown (.md)", () => {
     try {
       const { saved, blobs, revoked } = capture();
       render();
-      h.list.onAction!("markdown");
+      h.rows.markdown!();
       // Microtasks only: the fake clock must not move before the revoke check.
       for (let i = 0; i < 20 && saved.length === 0; i++)
         await Promise.resolve();
@@ -333,7 +358,7 @@ describe("Markdown (.md)", () => {
     );
     const { saved, blobs } = capture();
     render();
-    h.list.onAction!("markdown");
+    h.rows.markdown!();
     await vi.waitFor(() => expect(saved).toHaveLength(1));
     expect(h.fetches.map((f) => f.input)).toEqual([
       { documentId: "d1", format: "readable" },
@@ -352,7 +377,7 @@ describe("Markdown (.md)", () => {
     const created = vi.fn();
     vi.stubGlobal("document", { createElement: created });
     render();
-    h.list.onAction!("markdown");
+    h.rows.markdown!();
     await vi.waitFor(() => expect(h.toasts).toHaveLength(1));
     expect(h.toasts[0]!.title).toBe("The Markdown copy couldn’t be made.");
     expect(created).not.toHaveBeenCalled();
@@ -365,7 +390,7 @@ describe("Print", () => {
     h.keep = "ok";
     render();
     stubWindow();
-    h.list.onAction!("print");
+    h.rows.print!();
     expect(opened).toEqual([
       ["/open/document/d1?print=1", "_blank", "noopener"],
     ]);
@@ -374,69 +399,87 @@ describe("Print", () => {
 });
 
 describe("what cannot apply is absent; what is off says why", () => {
-  it("a web page: no item at all, one line saying why", () => {
+  it.each([
+    ["a web page's body", { type: "html", mimeType: "text/html" }],
+    ["a stored file", { type: "text", mimeType: "application/octet-stream" }],
+  ])("%s: no row at all, nobody can download it here", (_, doc) => {
     h.engine = "ok";
-    h.doc = { type: "html", mimeType: "text/html" };
-    const html = render();
-    expect(html).toContain(">Download a copy</h2>");
-    expect(html).not.toContain("data-item=");
-    expect(html).not.toContain("data-list");
-    expect(html).toMatch(
-      /data-download-unavailable="">A web page can’t be downloaded or printed from here yet\.</
+    h.doc = doc;
+    expect(words(render())).toBe("");
+    expect(h.rows).toEqual({});
+  });
+
+  it("the document being read, or not readable: said on the row, which is no door", () => {
+    h.docLoading = true;
+    expect(words(part(render(), "list"))).toBe(
+      "Download a copy — Reading the document…"
     );
+    h.docLoading = false;
+    h.docError = new Error("boom");
+    expect(words(part(render(), "list"))).toBe(
+      "Download a copy — Couldn’t read the document, so no copy can be made."
+    );
+    expect(h.rows).toEqual({});
   });
 
-  it("a stored file (not text): no item, one line saying why", () => {
-    h.doc = { type: "text", mimeType: "application/octet-stream" };
-    const html = render();
-    expect(html).not.toContain("data-item=");
-    expect(html).toContain("Only a text document can be downloaded");
-  });
-
-  it("a PDF being made: the PDF item is off and the list is described by its reason", () => {
+  it("a PDF being made: said on the list and on the step, where it can't be pressed twice", () => {
     h.engine = "ok";
     h.keep = "ok";
     h.pending = true;
     const html = render();
-    expect(h.list.disabledKeys).toEqual(["pdf"]);
-    const id = h.list.describedBy;
-    expect(id).toBeTruthy();
-    const reasons = new RegExp(
-      `<span id="${id!.replace(/[^\w:-]/g, "\\$&")}"[^>]*>([^<]*)<`
-    ).exec(html)?.[1];
-    expect(reasons).toBe("PDF: Making the PDF. It can take up to 3 minutes.");
+    expect(words(part(html, "list"))).toBe("Download a copy — Making the PDF…");
+    expect(itemText(html, "pdf")).toContain("Making the PDF…");
+    expect(h.rows.pdf).toBeUndefined();
+    // The others are not in its way.
+    expect(h.rows.markdown).toBeTruthy();
   });
 
-  it("everything offered: nothing describes the list", () => {
-    h.engine = "ok";
-    h.keep = "ok";
-    render();
-    expect(h.list.describedBy).toBeUndefined();
+  it("the pod has not answered yet: no press before it does, and the row says so", () => {
+    h.engineUnasked = true;
+    const html = render();
+    expect(h.rows.pdf).toBeUndefined();
+    expect(itemText(html, "pdf")).toContain(
+      "Checking whether a PDF can be made"
+    );
   });
 });
 
 describe("the outcome of the pod's PDF", () => {
-  const view = (receipt: Parameters<typeof DownloadSection>[0]["receipt"]) =>
+  const view = (
+    receipt: PdfExportReceipt,
+    seen: PdfExportReceipt | null = null
+  ) =>
     renderToStaticMarkup(
-      <DownloadSection
-        state={downloadState({
-          document: { state: "read", type: "markdown" },
-          engine: "ok",
-          running: false,
-        })}
-        receipt={receipt}
-        onAction={() => undefined}
+      <DownloadStep
+        download={{
+          state: downloadState({
+            document: { state: "read", type: "markdown" },
+            engine: "ok",
+            keep: "ok",
+            running: false,
+          }),
+          receipt,
+          onOpen: () => undefined,
+          onAction: () => undefined,
+          makePdf: () => undefined,
+        }}
+        seen={seen}
       />
     );
   const ariaOf = (html: string) =>
     /<a[^>]*aria-label="([^"]*)"/.exec(html)?.[1] ?? "";
 
-  it("the receipt marks' names start with the text they show", () => {
-    const ready = view({ kind: "ready", fileEntityId: "f1", title: "Q" });
+  it("its row says what it came to, and the door's name starts the same", () => {
+    const done = { kind: "ready", fileEntityId: "f1", title: "Q" } as const;
+    const ready = view(done);
     expect(ariaOf(ready)).toMatch(/^PDF ready\b/);
     expect(ready).toContain(">PDF ready<");
+    expect(h.rows.pdf).toBeUndefined();
     const sent = view({ kind: "sent", proposalId: "p1" });
     expect(ariaOf(sent)).toMatch(/^Sent for review\b/);
+    // Opened again later, it can be made again.
+    expect(view(done, done)).not.toContain("PDF ready");
+    expect(h.rows.pdf).toBeTruthy();
   });
 
   it("the toast's words for each outcome", () => {
@@ -458,11 +501,11 @@ describe("the outcome of the pod's PDF", () => {
 });
 
 describe("in French", () => {
-  it("the section and its items speak French", () => {
+  it("the rows speak French", () => {
     setAmbientCatalogLocale("fr");
     try {
       const html = render();
-      expect(html).toContain(">Télécharger une copie</h2>");
+      expect(words(part(html, "list"))).toBe("Télécharger une copie");
       expect(itemText(html, "print")).toMatch(/^Imprimer — /);
       expect(itemText(html, "pdf")).toContain("une vue d’impression s’ouvre");
     } finally {

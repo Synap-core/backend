@@ -345,6 +345,8 @@ describe("the request: any key that is not plain opens the sheet", () => {
     ["a batch from a rule", { batchId: randomUUID() }],
     ["a graph of operations", { operations: [{ op: "create_entity" }] }],
     ["another space", { workspaceId: W2 }],
+    ["a session's deliverable, by name", { expectedLabel: "The quote" }],
+    ["a session's deliverable, by key", { expectedKey: "quote" }],
     ["a key nobody knows", { grant: ["*"] }],
   ])("around it: %s", async (_what, envelope) => {
     const p = await playbook();

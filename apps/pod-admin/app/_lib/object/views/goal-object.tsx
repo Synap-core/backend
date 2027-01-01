@@ -1119,16 +1119,14 @@ function CriterionItem({
               </>
             )}
           </span>
-          {row.claim.evidence && (
-            <span className="break-words text-foreground/70">
-              {row.claim.evidence}
-            </span>
-          )}
-          {row.claim.note && (
-            <span className="break-words text-foreground/70">
-              {row.claim.note}
-            </span>
-          )}
+          {/* Each sentence once: a claim often repeats what was measured above. */}
+          {[...new Set([row.claim.evidence, row.claim.note])]
+            .filter((words) => words && words !== row.currentValue)
+            .map((words) => (
+              <span key={words} className="break-words text-foreground/70">
+                {words}
+              </span>
+            ))}
         </div>
       )}
       {work && move?.kind === "start" && open && asking === null && (

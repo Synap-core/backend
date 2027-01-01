@@ -226,6 +226,7 @@ export {
   alwaysOffered,
   alwaysOptionsOf,
   alwaysRefused,
+  filingFor,
   saveAlways,
   waitingFor,
   type AlwaysDoors,

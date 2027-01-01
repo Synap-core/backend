@@ -40,6 +40,7 @@ import {
   readJsonBody,
   requireUuidParam,
 } from "./_shared.js";
+import { hubDoor } from "../../../access/door-rule.js";
 
 // ── OpenAPI schemas ────────────────────────────────────────────────────────────
 
@@ -428,91 +429,99 @@ export function registerCapabilityConnectionsRoutes(app: HubHono): void {
     },
   });
 
-  app.patch("/capabilities/:capabilityId/credentials/:id", async (c) => {
-    if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
-      return c.json(
-        { error: "Insufficient scope: hub-protocol.write required" },
-        403
-      );
-    }
-    const capabilityId = requireUuidParam(c, "capabilityId");
-    if (capabilityId instanceof Response) return capabilityId;
-    const id = requireUuidParam(c, "id");
-    if (id instanceof Response) return id;
-    const jsonRead = await readJsonBody(c);
-    if (!jsonRead.ok) return jsonRead.res;
-    const parsed = UpdateCredentialRequestSchema.safeParse(jsonRead.body);
-    if (!parsed.success) {
-      return c.json(
-        { error: "Invalid body", details: parsed.error.issues },
-        400
-      );
-    }
-    try {
-      const acting = await resolveActingContext(c, {});
-      if (!acting.ok) return c.json({ error: acting.error }, acting.status);
-      // The gate decides for every caller, like DELETE below: a person
-      // changes it directly; an agent's call is a proposal. The proposal never
-      // holds the key: only `needsKey`, and the person adds the new one on
-      // the request (`proposals/repair-setup.ts`).
-      const { value, ...changes } = parsed.data;
-      const label = await credentialLabel(capabilityId, id, acting.userId);
-      const needsKey = value !== undefined;
-      const perm = await checkPermissionOrPropose({
-        userId: acting.userId,
-        agentUserId: c.get("agentUserId") as string | undefined,
-        workspaceId: null,
-        subjectType: "capability",
-        action: "update_credential",
-        reasoning: needsKey
-          ? "Replace this credential's key: add the new key on this request, then approve."
-          : "Change this credential's settings.",
-        data: {
-          id,
-          credentialId: id,
-          capabilityId,
-          needsKey,
-          changes,
-          ...(label ? { name: label } : {}),
-        },
-      });
-      if ("denied" in perm && perm.denied) {
-        return c.json({ error: perm.reason ?? "Not permitted" }, 403);
+  app.patch(
+    "/capabilities/:capabilityId/credentials/:id",
+    hubDoor({
+      class: "governed",
+      act: "record.change",
+      target: { on: "row", table: "secrets", field: "id" },
+    }),
+    async (c) => {
+      if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
+        return c.json(
+          { error: "Insufficient scope: hub-protocol.write required" },
+          403
+        );
       }
-      if ("proposalId" in perm && perm.proposalId) {
-        return jsonGoverned(c, {
-          status: "proposed" as const,
-          proposalId: perm.proposalId,
-          reviewUrl: perm.reviewUrl,
-          message: proposedMessageFor(
-            perm.proposalType,
-            needsKey
-              ? "Replacing this credential's key was proposed. The value you sent was not kept: its owner adds the new key on the request, then approves it."
-              : "Changing this credential was proposed: it is applied once its owner approves it."
-          ),
+      const capabilityId = requireUuidParam(c, "capabilityId");
+      if (capabilityId instanceof Response) return capabilityId;
+      const id = requireUuidParam(c, "id");
+      if (id instanceof Response) return id;
+      const jsonRead = await readJsonBody(c);
+      if (!jsonRead.ok) return jsonRead.res;
+      const parsed = UpdateCredentialRequestSchema.safeParse(jsonRead.body);
+      if (!parsed.success) {
+        return c.json(
+          { error: "Invalid body", details: parsed.error.issues },
+          400
+        );
+      }
+      try {
+        const acting = await resolveActingContext(c, {});
+        if (!acting.ok) return c.json({ error: acting.error }, acting.status);
+        // The gate decides for every caller, like DELETE below: a person
+        // changes it directly; an agent's call is a proposal. The proposal never
+        // holds the key: only `needsKey`, and the person adds the new one on
+        // the request (`proposals/repair-setup.ts`).
+        const { value, ...changes } = parsed.data;
+        const label = await credentialLabel(capabilityId, id, acting.userId);
+        const needsKey = value !== undefined;
+        const perm = await checkPermissionOrPropose({
+          userId: acting.userId,
+          agentUserId: c.get("agentUserId") as string | undefined,
+          workspaceId: null,
+          subjectType: "capability",
+          action: "update_credential",
+          reasoning: needsKey
+            ? "Replace this credential's key: add the new key on this request, then approve."
+            : "Change this credential's settings.",
+          data: {
+            id,
+            credentialId: id,
+            capabilityId,
+            needsKey,
+            changes,
+            ...(label ? { name: label } : {}),
+          },
         });
+        if ("denied" in perm && perm.denied) {
+          return c.json({ error: perm.reason ?? "Not permitted" }, 403);
+        }
+        if ("proposalId" in perm && perm.proposalId) {
+          return jsonGoverned(c, {
+            status: "proposed" as const,
+            proposalId: perm.proposalId,
+            reviewUrl: perm.reviewUrl,
+            message: proposedMessageFor(
+              perm.proposalType,
+              needsKey
+                ? "Replacing this credential's key was proposed. The value you sent was not kept: its owner adds the new key on the request, then approves it."
+                : "Changing this credential was proposed: it is applied once its owner approves it."
+            ),
+          });
+        }
+        const credential = await updateCredential({
+          capabilityId,
+          credentialId: id,
+          actorUserId: acting.userId,
+          label: parsed.data.label,
+          value: parsed.data.value,
+          contextType: parsed.data.contextType,
+          contextId: parsed.data.contextId,
+          accountHint: parsed.data.accountHint,
+          isDefault: parsed.data.isDefault,
+          isPodWide: parsed.data.isPodWide,
+        });
+        return c.json(credential, 200);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Unknown error";
+        const status = statusForError(msg);
+        if (status === 500)
+          logger.error({ err, capabilityId, id }, "credential update failed");
+        return c.json({ error: msg }, status);
       }
-      const credential = await updateCredential({
-        capabilityId,
-        credentialId: id,
-        actorUserId: acting.userId,
-        label: parsed.data.label,
-        value: parsed.data.value,
-        contextType: parsed.data.contextType,
-        contextId: parsed.data.contextId,
-        accountHint: parsed.data.accountHint,
-        isDefault: parsed.data.isDefault,
-        isPodWide: parsed.data.isPodWide,
-      });
-      return c.json(credential, 200);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "Unknown error";
-      const status = statusForError(msg);
-      if (status === 500)
-        logger.error({ err, capabilityId, id }, "credential update failed");
-      return c.json({ error: msg }, status);
     }
-  });
+  );
 
   // ── DELETE /capabilities/:capabilityId/credentials/:id ──────────────────────
   registerOpenApi(app, {
@@ -555,67 +564,75 @@ export function registerCapabilityConnectionsRoutes(app: HubHono): void {
     },
   });
 
-  app.delete("/capabilities/:capabilityId/credentials/:id", async (c) => {
-    if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
-      return c.json(
-        { error: "Insufficient scope: hub-protocol.write required" },
-        403
-      );
-    }
-    const capabilityId = requireUuidParam(c, "capabilityId");
-    if (capabilityId instanceof Response) return capabilityId;
-    const id = requireUuidParam(c, "id");
-    if (id instanceof Response) return id;
-    try {
-      const acting = await resolveActingContext(c, {});
-      if (!acting.ok) return c.json({ error: acting.error }, acting.status);
-      // The gate decides for every caller (same door as `DELETE
-      // /messaging/accounts/:id`): a person removes directly; an agent's call is
-      // always a proposal (`delete_credential` carries the destructive verb
-      // `delete`) and the removal runs when the person approves it
-      // (`proposals/executors/capability-credential.ts`).
-      const label = await credentialLabel(capabilityId, id, acting.userId);
-      const perm = await checkPermissionOrPropose({
-        userId: acting.userId,
-        agentUserId: c.get("agentUserId") as string | undefined,
-        workspaceId: null,
-        subjectType: "capability",
-        action: "delete_credential",
-        reasoning:
-          "Remove this credential: it stops working for the capability and another one may become the default.",
-        data: {
-          id,
-          credentialId: id,
-          capabilityId,
-          ...(label ? { name: label, label } : {}),
-        },
-      });
-      if ("denied" in perm && perm.denied) {
-        return c.json({ error: perm.reason ?? "Not permitted" }, 403);
+  app.delete(
+    "/capabilities/:capabilityId/credentials/:id",
+    hubDoor({
+      class: "governed",
+      act: "record.delete",
+      target: { on: "row", table: "secrets", field: "id" },
+    }),
+    async (c) => {
+      if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
+        return c.json(
+          { error: "Insufficient scope: hub-protocol.write required" },
+          403
+        );
       }
-      if ("proposalId" in perm && perm.proposalId) {
-        return jsonGoverned(c, {
-          status: "proposed" as const,
-          proposalId: perm.proposalId,
-          reviewUrl: perm.reviewUrl,
-          message: proposedMessageFor(
-            perm.proposalType,
-            "Removing this credential was proposed: it is removed once its owner approves it."
-          ),
+      const capabilityId = requireUuidParam(c, "capabilityId");
+      if (capabilityId instanceof Response) return capabilityId;
+      const id = requireUuidParam(c, "id");
+      if (id instanceof Response) return id;
+      try {
+        const acting = await resolveActingContext(c, {});
+        if (!acting.ok) return c.json({ error: acting.error }, acting.status);
+        // The gate decides for every caller (same door as `DELETE
+        // /messaging/accounts/:id`): a person removes directly; an agent's call is
+        // always a proposal (`delete_credential` carries the destructive verb
+        // `delete`) and the removal runs when the person approves it
+        // (`proposals/executors/capability-credential.ts`).
+        const label = await credentialLabel(capabilityId, id, acting.userId);
+        const perm = await checkPermissionOrPropose({
+          userId: acting.userId,
+          agentUserId: c.get("agentUserId") as string | undefined,
+          workspaceId: null,
+          subjectType: "capability",
+          action: "delete_credential",
+          reasoning:
+            "Remove this credential: it stops working for the capability and another one may become the default.",
+          data: {
+            id,
+            credentialId: id,
+            capabilityId,
+            ...(label ? { name: label, label } : {}),
+          },
         });
+        if ("denied" in perm && perm.denied) {
+          return c.json({ error: perm.reason ?? "Not permitted" }, 403);
+        }
+        if ("proposalId" in perm && perm.proposalId) {
+          return jsonGoverned(c, {
+            status: "proposed" as const,
+            proposalId: perm.proposalId,
+            reviewUrl: perm.reviewUrl,
+            message: proposedMessageFor(
+              perm.proposalType,
+              "Removing this credential was proposed: it is removed once its owner approves it."
+            ),
+          });
+        }
+        const result = await removeCredential({
+          capabilityId,
+          credentialId: id,
+          actorUserId: acting.userId,
+        });
+        return c.json(result, 200);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Unknown error";
+        const status = statusForError(msg);
+        if (status === 500)
+          logger.error({ err, capabilityId, id }, "credential remove failed");
+        return c.json({ error: msg }, status);
       }
-      const result = await removeCredential({
-        capabilityId,
-        credentialId: id,
-        actorUserId: acting.userId,
-      });
-      return c.json(result, 200);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "Unknown error";
-      const status = statusForError(msg);
-      if (status === 500)
-        logger.error({ err, capabilityId, id }, "credential remove failed");
-      return c.json({ error: msg }, status);
     }
-  });
+  );
 }

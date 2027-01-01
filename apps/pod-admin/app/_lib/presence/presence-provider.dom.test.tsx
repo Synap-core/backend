@@ -2,7 +2,8 @@
 /**
  * The proof-of-presence dialog never holds a person: a slow challenge is
  * said, a hung one ends in Try again, and a passkey prompt that never
- * answers can be left. In a real DOM; the pod and the browser's prompt are
+ * answers can be left. It says why it asks again, and sees what was done
+ * elsewhere once the page is seen again. In a real DOM; the pod and the browser's prompt are
  * stubbed, HeroUI's Modal draws in place.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -13,6 +14,8 @@ import { PRESENCE_REQUIRED } from "@synap-core/types/presence";
 const h = vi.hoisted(() => ({
   challenge: vi.fn(),
   assert: vi.fn(),
+  request: vi.fn(),
+  setData: vi.fn(),
 }));
 
 vi.mock("../../../lib/trpc", () => ({
@@ -21,6 +24,10 @@ vi.mock("../../../lib/trpc", () => ({
       challenge: { useMutation: () => ({ mutateAsync: h.challenge }) },
     },
     proposals: { get: { useQuery: () => ({ data: undefined }) } },
+    useUtils: () => ({
+      client: { proposals: { get: { query: h.request } } },
+      proposals: { get: { setData: h.setData } },
+    }),
   },
 }));
 vi.mock("../../../lib/passkey", async (importOriginal) => ({
@@ -110,6 +117,8 @@ beforeEach(() => {
   vi.useFakeTimers();
   h.challenge.mockReset();
   h.assert.mockReset();
+  h.request.mockReset().mockResolvedValue({ id: ID, status: "pending" });
+  h.setData.mockReset();
   const host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
@@ -187,5 +196,77 @@ describe("a passkey prompt that never answers", () => {
     await act(async () => sign({ id: "late" }));
     expect(second).toEqual({});
     expect(dialog()).not.toBeNull();
+  });
+});
+
+/** The person comes back to this page. */
+const comeBack = async () => {
+  Object.defineProperty(document, "visibilityState", {
+    value: "visible",
+    configurable: true,
+  });
+  await act(async () => {
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+};
+
+describe("a dialog left open past its challenge's life", () => {
+  it("says it took too long, and asks to confirm again", async () => {
+    h.challenge.mockImplementation(async () => challenge());
+    await ask();
+    await pass(110_000);
+    await press("Confirm with your passkey");
+    await pass(0);
+    expect(h.assert).not.toHaveBeenCalled();
+    expect(dialog()?.textContent).toContain(
+      "That confirmation took too long. Confirm again."
+    );
+  });
+});
+
+describe("no way to confirm yet", () => {
+  it("sets up this device here, with no other tab", async () => {
+    h.challenge.mockImplementation(async () => challenge({ passkey: null }));
+    await ask();
+    await pass(0);
+    expect(dialog()?.textContent).not.toContain("Add one under Security");
+    expect(document.querySelector('a[href*="security"]')).toBeNull();
+    await press("Set up this device");
+    expect(document.querySelector("[data-panel]")).not.toBeNull();
+    // Coming back while the panel works never takes it away.
+    await comeBack();
+    expect(h.challenge).toHaveBeenCalledTimes(1);
+  });
+
+  it("a passkey added elsewhere is seen when the page is seen again", async () => {
+    h.challenge
+      .mockImplementationOnce(async () => challenge({ passkey: null }))
+      .mockImplementation(async () => challenge());
+    await ask();
+    await pass(0);
+    await comeBack();
+    expect(button("Confirm with your passkey").disabled).toBe(false);
+  });
+});
+
+describe("Relay is the only way", () => {
+  const relayOnly = async () =>
+    challenge({ passkey: null, deviceKeys: [{ label: "iPhone" }] });
+
+  it("leads with Relay, and an approval made there is seen on return", async () => {
+    h.challenge.mockImplementation(relayOnly);
+    const end = await ask();
+    await pass(0);
+    expect(
+      document.querySelector("[data-presence-relay-lead]")?.textContent
+    ).toContain("Approve it in Relay on iPhone");
+    await comeBack();
+    expect(end).toEqual({});
+    const approved = { id: ID, status: "approved" };
+    h.request.mockResolvedValue(approved);
+    await comeBack();
+    expect(h.setData).toHaveBeenLastCalledWith({ proposalId: ID }, approved);
+    expect(end.error?.message).toBe("This request is already approved.");
+    expect(dialog()).toBeNull();
   });
 });

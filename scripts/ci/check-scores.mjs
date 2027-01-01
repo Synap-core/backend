@@ -43,7 +43,8 @@
  * Weekly (prior-art brief rule 4): `node scripts/ci/check-scores.mjs` and
  * commit the JSON. A check whose p_i stays under ~0.1 % for a quarter is a
  * candidate to leave the PR path for the main baseline. The same weekly pass
- * runs `node scripts/ci/shard-plan.mjs` (the shards' costs) and
+ * runs `node scripts/ci/shard-plan.mjs` (the shards' costs; then `--shards=8`
+ * and `--shards=12`) and
  * `node scripts/ci/pr-latency.mjs --days=7` (push → 4 required checks green;
  * the founder's target is 8-10 min), and quotes the latency table.
  *
