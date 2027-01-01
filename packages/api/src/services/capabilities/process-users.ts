@@ -19,7 +19,7 @@
 import { and, db, drizzleSql, eq, ne, or } from "@synap/database";
 import { automations, playbooks } from "@synap/database/schema";
 import {
-  matchFilters,
+  filtersAdmitEventSource,
   matchPattern,
 } from "@synap/jobs/workers/automation-trigger-matcher.js";
 
@@ -214,31 +214,6 @@ export type ArrivalSource =
 /** The event a fetched feed item writes (`entity-extract-worker`). */
 const FEED_ARRIVAL_EVENT = "feed.new_item.completed";
 
-/** The filter keys that say WHICH feed an arrival came from. */
-const FEED_SOURCE_FILTER_KEYS = ["subscriptionId", "feedId"] as const;
-
-/**
- * Whether an event automation's filters admit an arrival from THIS feed. Only
- * the keys that name a feed are judged against the source's own subscriptions
- * (the matcher's own `matchFilters`): a filter on the item (its topic, its
- * score) narrows the arrivals but leaves them this source's. No such key = a
- * rule for any feed, which this source's arrivals trigger too.
- */
-function feedFiltersAdmit(
-  filters: Record<string, unknown> | undefined,
-  subscriptions: ReadonlyArray<{ id: string; feedId: string }>
-): boolean {
-  const named = Object.fromEntries(
-    Object.entries(filters ?? {}).filter(([k]) =>
-      (FEED_SOURCE_FILTER_KEYS as readonly string[]).includes(k)
-    )
-  );
-  if (Object.keys(named).length === 0) return true;
-  return subscriptions.some((s) =>
-    matchFilters({ subscriptionId: s.id, feedId: s.feedId }, named)
-  );
-}
-
 /**
  * WHAT IS TRIGGERED BY a source's arrivals: the automations (not archived)
  * whose trigger is an arrival from THIS source or from this kind of source.
@@ -291,7 +266,14 @@ export async function findArrivalUsers(input: {
       (a) =>
         source.kind === "webhook" ||
         (matchPattern(FEED_ARRIVAL_EVENT, a.triggerConfig?.eventPattern) &&
-          feedFiltersAdmit(a.triggerConfig?.filters, source.subscriptions))
+          filtersAdmitEventSource(
+            a.triggerConfig?.filters,
+            ["subscriptionId", "feedId"],
+            source.subscriptions.map((s) => ({
+              subscriptionId: s.id,
+              feedId: s.feedId,
+            }))
+          ))
     )
     .map((a): ProcessUser => ({
       kind: "automation",
