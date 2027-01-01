@@ -183,10 +183,10 @@ export function AppDecidesSection({
               className="flex min-h-12 items-center justify-between gap-3 py-2"
             >
               <div className="min-w-0">
-                <p id={`decides-${g}`} className="type-meta text-foreground">
+                <p id={`decides-${g}`} className="type-row text-foreground">
                   {t(`decides.${g}`)}
                 </p>
-                <p className="type-caption text-foreground/65">
+                <p className="type-meta text-foreground/65">
                   {t(`decides.${g}.hint`)}
                 </p>
               </div>
@@ -201,28 +201,26 @@ export function AppDecidesSection({
           ))}
           <li className="flex min-h-12 items-center justify-between gap-3 py-2">
             <div className="min-w-0">
-              <p className="type-meta text-foreground">{t("decides.pod")}</p>
-              <p className="type-caption text-foreground/65">
+              <p className="type-row text-foreground">{t("decides.pod")}</p>
+              <p className="type-meta text-foreground/65">
                 {t("decides.pod.hint")}
               </p>
             </div>
-            <p className="shrink-0 type-caption text-foreground/65">
+            <p className="shrink-0 type-meta text-foreground/65">
               {t("decides.pod.always")}
             </p>
           </li>
         </ul>
-        <p className="type-caption text-foreground/65">
+        <p className="type-meta text-foreground/65">
           {t(`decides.${restLine(shown)}`)}
         </p>
         <div role="status" aria-live="polite" className="min-h-5">
           {busy ? (
-            <p className="type-caption text-foreground/65">
+            <p className="type-meta text-foreground/65">
               {t("decides.saving")}
             </p>
           ) : failed ? (
-            <p className="type-caption text-danger">
-              {t("decides.saveFailed")}
-            </p>
+            <p className="type-meta text-danger">{t("decides.saveFailed")}</p>
           ) : null}
         </div>
       </div>
