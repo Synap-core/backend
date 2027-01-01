@@ -374,6 +374,9 @@ describe("states", () => {
     expect(text()).toContain(en["goal.lead.empty"]);
     expect(text()).not.toContain(en["goal.lead.failed"]);
     expect(host.querySelector("textarea")).not.toBeNull();
+    // Nothing came earlier: the door does not say so.
+    expect(text()).toContain(en["goal.lead.doorEmpty"]);
+    expect(text()).not.toContain(en["goal.lead.door"]);
   });
 
   it("a goal with no room yet asks nothing of the room and invites the same", async () => {

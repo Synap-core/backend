@@ -41,7 +41,7 @@
  */
 
 import { CELL_BRIDGE_READ_OP_NAMES } from "./read-ops.js";
-import { FRAME_OPEN_CALLS } from "./frame-open-calls.js";
+import { FRAME_OPEN_CALL } from "./frame-open-calls.js";
 import {
   FRAME_SLIDE_ATTRIBUTE,
   FRAME_SLIDE_CHANGED_TYPE,
@@ -207,7 +207,7 @@ export const CELL_BRIDGE_SDK = `(function () {
       });
     });
   }
-  var calls = (${FRAME_OPEN_CALLS})(function (msg) { parentWindow.postMessage(msg, "*"); });
+  var calls = (${FRAME_OPEN_CALL})(function (msg) { parentWindow.postMessage(msg, "*"); });
   window.synap = Object.freeze({
     bridge: "synap-cell-bridge/1",
     ops: Object.freeze(${JSON.stringify(CELL_BRIDGE_READ_OP_NAMES)}),

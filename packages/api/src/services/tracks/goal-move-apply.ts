@@ -83,6 +83,7 @@ import {
   parseWorkerEnablementKey,
   workerEnablementKey,
 } from "../playbooks/playbook-activators.js";
+import { requestOfNobody } from "../proposals/approved-request.js";
 import { listEnabledWorkers } from "../playbooks/workers.js";
 import { mayEditProject } from "../projects/project-parent.js";
 import { readRuleAutomationIds } from "../rules/lineage.js";
@@ -447,10 +448,15 @@ const stillPaused = (workers: MovedWorker[]): LeftPaused[] =>
 /** The workers of a goal and its sub-goals a move left paused. */
 export async function rebuildWorkersOf(
   track: Pick<ProjectTrack, "id" | "projectId">,
-  userId: string
+  userId: string,
+  ownerUserId?: string | null
 ): Promise<PausedWorker[]> {
   const goals = await goalTree(db, track.projectId, [track.id]);
-  return rebuildMovedWorkers({ goalIds: goals.map((g) => g.id), userId });
+  return rebuildMovedWorkers({
+    goalIds: goals.map((g) => g.id),
+    userId,
+    ownerUserId,
+  });
 }
 
 /**
@@ -461,9 +467,22 @@ export async function rebuildWorkersOf(
 async function rebuildMovedWorkers(p: {
   goalIds: string[];
   userId: string;
+  /**
+   * Whose what it makes is, when not `userId`'s: an approved move's person.
+   * `null` = the request records nobody: nothing is made, the workers wait.
+   */
+  ownerUserId?: string | null;
 }): Promise<PausedWorker[]> {
   const todo = stillPaused(await movedWorkers(db, p.goalIds));
   if (todo.length === 0) return [];
+
+  if (p.ownerUserId === null) {
+    const names = await workerNames(todo, p.userId);
+    return todo.map((w) => ({
+      name: names.get(w.ruleId) ?? null,
+      why: "this request does not say whose it is",
+    }));
+  }
 
   const left: Array<LeftPaused & { why: string }> = [];
   for (const playbookId of new Set(todo.map((w) => w.playbookId))) {
@@ -474,7 +493,11 @@ async function rebuildMovedWorkers(p: {
     >["outcomes"] = [];
     try {
       outcomes = (
-        await applyPlaybookActivators({ playbookId, userId: p.userId })
+        await applyPlaybookActivators({
+          playbookId,
+          userId: p.userId,
+          ...(p.ownerUserId ? { ownerUserId: p.ownerUserId } : {}),
+        })
       ).outcomes;
     } catch (err) {
       logger.error(
@@ -533,11 +556,16 @@ async function workerNames(
 /** The rebuild after a move: a failure is told, never undoes the move. */
 async function rebuildAfter(
   plan: GoalMovePlan,
-  userId: string
+  userId: string,
+  ownerUserId?: string | null
 ): Promise<PausedWorker[]> {
   if (plan.workers.length === 0) return [];
   try {
-    return await rebuildMovedWorkers({ goalIds: plan.goalIds, userId });
+    return await rebuildMovedWorkers({
+      goalIds: plan.goalIds,
+      userId,
+      ownerUserId,
+    });
   } catch (err) {
     logger.error(
       { err, trackId: plan.rootId },
@@ -610,14 +638,15 @@ export interface GoalMoved {
 export async function finishedMove(
   track: ProjectTrack,
   proposalId: string,
-  userId: string
+  userId: string,
+  ownerUserId?: string | null
 ): Promise<Pick<GoalMoved, "status" | "pausedWorkers"> | null> {
   const last = lastMoveOf(track);
   if (last?.proposalId !== proposalId || last.toId !== track.projectId)
     return null;
   return {
     status: "moved",
-    pausedWorkers: await rebuildWorkersOf(track, userId),
+    pausedWorkers: await rebuildWorkersOf(track, userId, ownerUserId),
   };
 }
 
@@ -629,7 +658,12 @@ export async function moveGoal(input: {
   actor: TrackActor;
   keyWorkspaceId?: string | null;
   /** Set only by the approval replay: the gate was passed there. */
-  approval?: { proposalId: string; agentUserId: string | null };
+  approval?: {
+    proposalId: string;
+    agentUserId: string | null;
+    /** The request's own person: whose the workers rebuilt are. */
+    personId: string | null;
+  };
 }): Promise<GoalMoved | ProposedOutcome> {
   const { actor, toProjectId, trackId } = input;
   const preview = await previewGoalMove(input);
@@ -641,6 +675,9 @@ export async function moveGoal(input: {
       `This goal cannot move: ${blockersInWords(preview.blockers, preview.to.name).join("; ")}.`
     );
   }
+  // Its workers would be nobody's: refused before anything moves.
+  if (input.approval?.personId === null && preview.workers.total > 0)
+    throw requestOfNobody();
   const { track, project } = await loadTrackForWrite(trackId, actor);
 
   if (!input.approval) {
@@ -760,7 +797,11 @@ export async function moveGoal(input: {
     status: "moved",
     goals: done.plan.goals.length,
     sessions: done.sessions,
-    pausedWorkers: await rebuildAfter(done.plan, actor.userId),
+    pausedWorkers: await rebuildAfter(
+      done.plan,
+      actor.userId,
+      input.approval?.personId
+    ),
     stayed: 0,
     leftEmpty: preview.leftEmpty,
   };

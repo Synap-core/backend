@@ -5,6 +5,7 @@ import { ProposalStatus } from "@synap/database/schema";
 import { registerProposalExecutor } from "../execution-registry.js";
 import { assertApplied, reportApproved } from "./shared.js";
 import { isEditBase } from "../../../services/proposals/edit-base.js";
+import { personInRequestSpace } from "../../../services/proposals/approved-request.js";
 import { personIsApproving } from "../../../services/capabilities/skill-born-approved.js";
 
 /**
@@ -17,10 +18,10 @@ import { personIsApproving } from "../../../services/capabilities/skill-born-app
  * written. That silent-success defect has shipped three times in this repo.
  *
  * Materializes through the SAME `createRuleGoverned` door the direct path
- * uses, re-run as the APPROVER (no `agentUserId` ⇒ the operator is the
- * authority ⇒ the re-entrant gate auto-grants), so the rule row, its
- * divergence snapshot and its lineage edges are byte-identical to a direct
- * create.
+ * uses, its gate asked for the APPROVER (no `agentUserId` ⇒ the operator is
+ * the authority ⇒ the re-entrant gate auto-grants), so the divergence snapshot
+ * and the lineage edges are those of a direct create. The rule and its
+ * automation belong to the request's own person (`ownerUserId`).
  *
  * REPLAY SUFFICIENCY: the propose gate stores the FULL payload — intent,
  * scope (kind + workspaceId + projectId), expiresAt, factSkillId,
@@ -106,9 +107,10 @@ export function registerRuleExecutors(): void {
       const { createRuleGoverned } =
         await import("../../../services/rules/create.js");
       const result = await createRuleGoverned({
+        // The approver gives the right to create it: no agentUserId, so the
+        // re-entrant gate auto-grants. The rule is the request's person's.
         userId,
-        // Own the rule as the APPROVER (mirrors project/skill/view) — no
-        // agentUserId so the re-entrant gate auto-grants for the operator.
+        ownerUserId: await personInRequestSpace(proposal, userId),
         agentUserId: undefined,
         // An agent's rule: the compiled automation's actor is that agent, and
         // its status reads whether a person (not an agent reviewer) approved.
@@ -273,6 +275,8 @@ export function registerRuleExecutors(): void {
         await import("../../../services/rules/update.js");
       const result = await updateRuleGoverned({
         userId,
+        // An automation this edit makes is the request's person's.
+        ownerUserId: await personInRequestSpace(proposal, userId),
         agentUserId: undefined,
         ...(proposal.agentUserId
           ? {

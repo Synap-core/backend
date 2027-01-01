@@ -9,10 +9,11 @@
  *   - `shares.publicCopy`: may this person publish, is a copy live and since
  *     when, may they allow public copies in the space, are public pages on.
  *
- * The link: a copy's address holds a secret the pod keeps only hashed, so it
- * is handed out ONCE, when a publish makes it. The section keeps it for this
- * page's life (`heldLink`); after a reload it says so and offers the one way
- * to a new link (stop sharing, publish again). It never pretends to have it.
+ * The link: the pod keeps it encrypted and gives it back to who may stop it
+ * (`shares.publicLink`). One it did not keep (made before links were, or on a
+ * pod that cannot encrypt) is there only in the page's life that made it
+ * (`heldLink`); after that the section says so, and the one way to a new one
+ * (stop sharing, publish again). It never pretends to have it.
  */
 
 import { isPublicCopyText } from "@synap-core/types/documents";
@@ -39,8 +40,19 @@ export interface PublicCopyStatusRead {
     live: boolean;
     publishedAt: Date | string | null;
     hasToken: boolean;
+    /** It shows an older version than an update would (absent: an older pod). */
+    behind?: boolean;
   } | null;
 }
+
+/** The live link, as `shares.publicLink` answered. */
+export type PublicLinkRead =
+  | { state: "loading" }
+  | { state: "failed" }
+  /** A Synap app, whose person did not sign in lately: a browser shows it. */
+  | { state: "elsewhere" }
+  /** `link: null`: the pod did not keep it, or has no address for it. */
+  | { state: "read"; link: string | null; noAddress: boolean };
 
 export type PublicCopyDocumentRead =
   | { state: "loading" }
@@ -57,13 +69,46 @@ export type PublicCopyAction = "publish" | "stop" | "allow" | "disallow";
 
 /** What failed: an act, or re-reading the copy after one. */
 export type PublicCopyFailure =
-  PublicCopyAction | "refresh" | "save" | "changed";
+  | PublicCopyAction
+  | "refresh"
+  | "save"
+  | "changed"
+  /** No answer, or a fault: it may have been done all the same. */
+  | "unsure"
+  /** The same of turning links on, before anything was published. */
+  | "unsureOn";
+
+/** The codes of an answer that refused: nothing was done. */
+const REFUSED: readonly string[] = [
+  "BAD_REQUEST",
+  "UNAUTHORIZED",
+  "FORBIDDEN",
+  "NOT_FOUND",
+  "CONFLICT",
+  "PRECONDITION_FAILED",
+  "TOO_MANY_REQUESTS",
+];
+
+/** The pod gives this only after a recent sign-in, which a browser has. */
+export function asksSignIn(error: unknown): boolean {
+  const data = (error as { data?: { reasonCode?: unknown } | null } | null)
+    ?.data;
+  return data?.reasonCode === "STEP_UP_REQUIRED";
+}
+
+/** Did the pod answer that it did nothing? Without that answer, it may have. */
+export function podRefused(error: unknown): boolean {
+  const code = (error as { data?: { code?: string } | null } | null)?.data
+    ?.code;
+  return code !== undefined && REFUSED.includes(code);
+}
 
 export interface PublicSectionInput {
   document: PublicCopyDocumentRead;
   /** A web page, opened as itself (`offersPublicCopy`). */
   webPage?: boolean;
   status: PublicCopyStatusState;
+  linkRead: PublicLinkRead;
   /** The page link a publish handed out in this page's life, if any. */
   heldLink: string | null;
   /** A publish in this page's life minted a link but the pod has no page address. */
@@ -85,13 +130,23 @@ export type PublicSectionView =
   | {
       kind: "live";
       publishedAt: Date | null;
-      /** The page link, when a publish in this page's life handed it out. */
+      /** The page link: the pod's, or the one just handed out. */
       link: string | null;
+      /** Is it still being asked for, or could it not be read? */
+      linkState: PublicLinkRead["state"];
+      /** The pod did not keep it: copy it now, it is here only this once. */
+      once: boolean;
       noAddress: boolean;
+      /** It shows an older version than an update would publish. */
+      behind: boolean;
       /** Publishing again is allowed (the policy still lets it). */
       canUpdate: boolean;
       /** This person may turn public links off in the space; this one stays. */
       canTurnOff: boolean;
+      /** They are off, and this person may turn them on. */
+      canAllow: boolean;
+      /** They are off, and this is who can turn them on. */
+      askWho: string | null;
       /** The space's public pages are off: the link shows nothing. */
       pagesOff: boolean;
     }
@@ -146,13 +201,22 @@ export function publicSectionView(
     const allowed = data.availability === "allowed";
     if (input.confirmingStop)
       return { kind: "confirmStop", mayPublishAgain: allowed };
+    const { linkRead } = input;
+    const kept = linkRead.state === "read" ? linkRead.link : null;
+    const link = kept ?? input.heldLink;
     return {
       kind: "live",
       publishedAt: asDate(pub.publishedAt),
-      link: input.heldLink,
-      noAddress: input.noAddress,
+      link,
+      linkState: link ? "read" : linkRead.state,
+      once: link !== null && linkRead.state === "read" && kept === null,
+      noAddress:
+        input.noAddress || (linkRead.state === "read" && linkRead.noAddress),
+      behind: pub.behind === true,
       canUpdate: allowed,
       canTurnOff,
+      canAllow: data.canAllowInSpace,
+      askWho: data.askWho ?? null,
       pagesOff: data.publicPagesOn === false,
     };
   }

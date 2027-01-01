@@ -50,6 +50,10 @@ import {
 } from "../execution-registry.js";
 import { assertApplied, reportApproved } from "./shared.js";
 import {
+  approvedRequestOf,
+  personInRequestSpace,
+} from "../../../services/proposals/approved-request.js";
+import {
   startTrack,
   getTrack,
   applyTrackStatus,
@@ -194,7 +198,7 @@ export function registerTrackExecutors(): void {
           : {}),
         ...(data.kpi && typeof data.kpi === "object" ? { kpi: data.kpi } : {}),
         // What the goal holds (0345) — re-parsed by the same door; the
-        // approver's start confirms the kind of work it carries.
+        // start confirms the kind of work it carries.
         ...pickTrackGoalInput(data),
         // A reopen (R8): re-checked by the same door (still closed, still the
         // newest version), then linked `new --replaces--> old`.
@@ -221,9 +225,12 @@ export function registerTrackExecutors(): void {
         // The agent the proposal's COLUMN names, for the attribution.
         approval: {
           proposalId: input.proposalId,
+          approvedBy: userId,
           agentUserId: proposal.agentUserId ?? null,
         },
-        actor: { userId },
+        // Its person's goal: the runs it starts later are theirs. They open
+        // what it touches; the right to start it is the approver's.
+        actor: { userId: await personInRequestSpace(proposal, userId) },
       });
       assertApplied(result);
 
@@ -292,7 +299,13 @@ export function registerTrackExecutors(): void {
           await import("../../../services/tracks/goal-move-apply.js");
         // Moved by an approval that could not close this request: only close
         // it. The workers it left paused are tried again.
-        const done = await finishedMove(track, input.proposalId, userId);
+        const { personId } = await approvedRequestOf(proposal, userId);
+        const done = await finishedMove(
+          track,
+          input.proposalId,
+          userId,
+          personId
+        );
         const moved =
           done ??
           (await moveGoal({
@@ -303,6 +316,7 @@ export function registerTrackExecutors(): void {
             approval: {
               proposalId: input.proposalId,
               agentUserId: proposal.agentUserId ?? null,
+              personId,
             },
           }));
         // The goal moved; a worker that could not follow yet is said.

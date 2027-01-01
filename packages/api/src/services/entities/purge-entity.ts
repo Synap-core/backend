@@ -11,8 +11,15 @@
  * Who may run it is each door's question (both: a pod admin). Nothing here
  * checks, so nothing here may be reached from a request without one of them.
  */
-import { eq, getDb, eventRepository, EntityBodyService } from "@synap/database";
-import { entities } from "@synap/database/schema";
+import {
+  and,
+  eq,
+  getDb,
+  eventRepository,
+  EntityBodyService,
+  isNotNull,
+} from "@synap/database";
+import { entities, resourceShares } from "@synap/database/schema";
 import { archiveObjectChannels } from "../comments/object-channel.js";
 import { reclaimableDocumentIds } from "../../utils/entity-reclaimable-documents.js";
 
@@ -44,6 +51,24 @@ export async function purgeEntityForGood(
       systemData: entities.systemData,
     });
   if (!deleted) return null;
+  // Its share rows outlive it (no foreign key): a public link kept on one is
+  // revoked for good, as `revokePublication` does, and its token goes with it.
+  const now = new Date();
+  await database
+    .update(resourceShares)
+    .set({
+      revokedAt: now,
+      state: "draft",
+      tokenEncrypted: null,
+      updatedAt: now,
+    })
+    .where(
+      and(
+        eq(resourceShares.resourceType, "entity"),
+        eq(resourceShares.resourceId, deleted.id),
+        isNotNull(resourceShares.tokenEncrypted)
+      )
+    );
   // Its conversation outlives it, archived (Documents v2).
   await archiveObjectChannels("entity", [deleted.id]);
   // B1: a HARD delete reclaims EVERY document row the entity owned + ALL

@@ -285,13 +285,13 @@ export async function askToAllowTargetOnce(args: {
 
 /**
  * Tell the space's owner about the FIRST AI post that went to a target. Runs
- * after the post went out: never throws.
+ * after the post went out: never throws. It says where, not what: the words
+ * are between the AI and the person it works for.
  */
 export async function noticeFirstOutsidePost(args: {
   workspaceId: string;
   provider: string;
   channelRef: string;
-  content: string;
 }): Promise<void> {
   try {
     const ownerId = await new WorkspaceRepository(
@@ -308,7 +308,7 @@ export async function noticeFirstOutsidePost(args: {
       content: {
         sourceType: "ai_proactive",
         title: `First AI post to ${await targetLabel(args.provider, args.channelRef)}`,
-        body: args.content.slice(0, 200),
+        body: "An AI post of this space went there for the first time.",
       },
       surfaces: [
         { type: "notification", notificationType: "ai.proactive.insight" },
