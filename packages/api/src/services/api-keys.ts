@@ -13,13 +13,16 @@ import { TRPCError } from "@trpc/server";
 import {
   db,
   GrantRepository,
+  readLiveKey,
   sql as pgSql,
   drizzleSql as sql,
 } from "@synap/database"; // pgSql = postgres.js, sql = Drizzle
 import {
+  dropKeyCaches,
   revokeApiKeys,
   onApiKeysRevoked,
 } from "@synap/database/api-key-revocation";
+import { keyEndedAsRefusal, remainingDays } from "../utils/key-rotation.js";
 import {
   apiKeys,
   KEY_PREFIXES,
@@ -661,6 +664,45 @@ export class ApiKeyService {
   }
 
   /**
+   * `toKeyId` takes the place of a LIVE key, all at once: it takes the old
+   * key's grants (a new key without them may touch nothing, P5) and the old key
+   * is revoked. Refused when the old key has ended meanwhile: of two rotations
+   * of one key, one finds it live. On a refusal or a failure nothing moved, and
+   * the caller revokes the key it made.
+   */
+  async carryOver(args: {
+    fromKeyId: string;
+    toKeyId: string;
+    by: string;
+    reason: string;
+  }): Promise<void> {
+    await db
+      .transaction(async (tx) => {
+        if (!(await readLiveKey(tx, args.fromKeyId, { lock: true })))
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "API key not found",
+          });
+        await tx
+          .update(apiKeys)
+          .set({ rotatedFromId: args.fromKeyId })
+          .where(eq(apiKeys.id, args.toKeyId));
+        await new GrantRepository(tx as never).carryOver({
+          fromKeyId: args.fromKeyId,
+          toKeyId: args.toKeyId,
+          by: args.by,
+        });
+        await revokeApiKeys(tx, {
+          where: eq(apiKeys.id, args.fromKeyId),
+          revokedBy: args.by,
+          reason: args.reason,
+        });
+      })
+      .catch(keyEndedAsRefusal);
+    dropKeyCaches();
+  }
+
+  /**
    * Rotate an API key
    *
    * Creates a new key with the same properties and revokes the old one.
@@ -673,68 +715,36 @@ export class ApiKeyService {
     keyId: string,
     userId: string
   ): Promise<{ newKey: string; newKeyId: string }> {
-    // 1. Get the existing key
-    const [existingKey] = await db
-      .select()
-      .from(apiKeys)
-      .where(eq(apiKeys.id, keyId));
-
+    // 1. Get the existing key, while it is live
+    const existingKey = await readLiveKey(db, keyId).catch(keyEndedAsRefusal);
     if (!existingKey) {
       throw new TRPCError({ code: "NOT_FOUND", message: "API key not found" });
     }
 
-    if (!existingKey.isActive) {
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message: "Cannot rotate an inactive key",
-      });
-    }
-
-    // 2. Generate new key with same properties
+    // 2. Generate new key with same properties, its lifetime included
     const { key: newKey, keyId: newKeyId } = await this.generateApiKey(
       existingKey.userId,
       `${existingKey.keyName} (rotated)`,
       existingKey.scope as ApiKeyScope[],
       existingKey.hubId || undefined,
-      existingKey.expiresAt
-        ? Math.ceil(
-            (existingKey.expiresAt.getTime() - Date.now()) /
-              (24 * 60 * 60 * 1000)
-          )
-        : undefined,
+      remainingDays(existingKey.expiresAt),
       undefined,
       // Which door minted it (0400): the connector's key stays its key.
       existingKey.origin != null ? { origin: existingKey.origin } : undefined
     );
 
-    // 3. Update new key to link to old key
-    await db
-      .update(apiKeys)
-      .set({
-        rotatedFromId: keyId,
-      })
-      .where(eq(apiKeys.id, newKeyId));
-
-    // 4. The key's grants follow it — a new key without them may touch
-    // nothing (P5), so a new key that cannot take them must not survive.
+    // 3. It takes the old key's place, or does not survive.
     try {
-      await new GrantRepository(db).carryOver({
+      await this.carryOver({
         fromKeyId: keyId,
         toKeyId: newKeyId,
         by: userId,
+        reason: "Rotated to new key",
       });
     } catch (err) {
-      await this.revokeApiKey(newKeyId, userId, "Rotation failed: grants");
+      await this.revokeApiKey(newKeyId, userId, "Rotation failed");
       throw err;
     }
-
-    // 5. Revoke the old key
-    await this.revokeApiKey(keyId, userId, "Rotated to new key");
-
-    // Invalidate the verification cache so the rotated-away key stops
-    // validating immediately. (revokeApiKey already clears it; kept explicit so
-    // rotation remains correct independent of that call path.)
-    verificationCache.clear();
 
     return {
       newKey,

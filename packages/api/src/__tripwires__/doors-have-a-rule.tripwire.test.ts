@@ -64,7 +64,7 @@ const CAPS: Record<DoorKind, number> = {
   "app action": 1215,
   "hub action": 103,
   "hub route": 556,
-  "ai tool": 130,
+  "ai tool": 126,
   "automation step": 37,
   "reaction effect": 33,
 };

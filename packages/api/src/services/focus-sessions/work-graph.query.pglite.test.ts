@@ -346,10 +346,14 @@ describe("buildWorkGraph — a query finds work by the words used for it", () =>
 describe("readSessionDesigns — what a session made that is a design", () => {
   it("names the ui-design entity and the html page, not the markdown document", async () => {
     const { db } = await import("@synap/database");
-    const designs = await readSessionDesigns(db as never, [
-      { id: S.display, expectedOutputs: [] },
-      { id: S.unrelated, expectedOutputs: [] },
-    ]);
+    const designs = await readSessionDesigns(
+      db as never,
+      [
+        { id: S.display, userId: USER, expectedOutputs: [] },
+        { id: S.unrelated, userId: USER, expectedOutputs: [] },
+      ],
+      USER
+    );
     expect(
       (designs.get(S.display) ?? []).map((d) => [d.kind, d.id]).sort()
     ).toEqual(

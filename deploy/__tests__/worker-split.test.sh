@@ -13,7 +13,8 @@
 #      (never started by a plain `up`), its own application_name and explicit
 #      pools, restart always, a /health healthcheck, the deploy dir read-only
 #      and nothing writable, backend's networks. The canary is role api: it runs
-#      beside the older backend, so it must work no job and delete no queue.
+#      beside the older backend, so it must work no job and delete no queue;
+#      it alone carries SYNAP_UPDATE_CANARY=1, so its start knows what it is.
 #   C. split_workers_converge: off and no worker → no change; off with a
 #      leftover worker → removed; on → started with --no-deps.
 #   H. heal probes backend-worker by default (its /health reports eventLoop),
@@ -94,6 +95,8 @@ vols = w.get("volumes") or []
 if any(not str(v).endswith(":ro") for v in vols): errs.append(f"a writable volume: {vols}")
 if sorted(w.get("networks") or []) != sorted(b.get("networks") or []): errs.append("networks differ from backend's")
 if (c.get("environment") or {}).get("SYNAP_PROCESS_ROLE") != "api": errs.append("backend-canary is not role api (it would work jobs beside the older backend)")
+marked = {n: (s.get("environment") or {})["SYNAP_UPDATE_CANARY"] for n, s in svcs.items() if "SYNAP_UPDATE_CANARY" in (s.get("environment") or {})}
+if marked != {"backend-canary": "1"}: errs.append(f"SYNAP_UPDATE_CANARY=1 must be on backend-canary alone: {marked}")
 if b.get("profiles"): errs.append("backend is profile-gated")
 for e in errs: print("FAIL - W: " + e)
 sys.exit(1 if errs else 0)

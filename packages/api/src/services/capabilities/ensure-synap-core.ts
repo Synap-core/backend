@@ -350,6 +350,22 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
       },
     },
     {
+      name: "graph.neighbours",
+      kind: "builtin",
+      scope: "pod",
+      description:
+        "READ the entities whose stored embedding is closest to an entity's (k 1-50, minSim 0.5-0.99), as link CANDIDATES only: never proposes or writes a link. Excludes the entity, anything already linked to it, and deleted records; similarity >= 0.92 is flagged possibleDuplicate (a merge candidate, not a link). Returns { status: ok, neighbours[] } | { status: no_vector } | { status: not_found }. Read-only.",
+      parameters: {
+        type: "object",
+        required: ["entityId"],
+        properties: {
+          entityId: { type: "string", format: "uuid" },
+          k: { type: "number", minimum: 1, maximum: 50 },
+          minSim: { type: "number", minimum: 0.5, maximum: 0.99 },
+        },
+      },
+    },
+    {
       name: "graph.link",
       kind: "builtin",
       scope: "pod",
@@ -2090,6 +2106,7 @@ export async function ensureSynapCoreCapability(): Promise<void> {
             // general reconcile's select; omitted, it reads `undefined` and a
             // builtin reader's declared URLs would drift every boot.
             urlPatterns: skills.urlPatterns,
+            urlPatternsSource: skills.urlPatternsSource,
             // PROJECTED_SKILL_FIELDS.inputMap (0368) — omitted, a template's
             // new intent input map would diff clean and never land.
             inputMap: skills.inputMap,

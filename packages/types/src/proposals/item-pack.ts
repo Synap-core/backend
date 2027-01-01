@@ -185,6 +185,58 @@ export function readItemPackRefs(data: unknown): string[] {
     .filter((ref): ref is string => typeof ref === "string");
 }
 
+/**
+ * The records that already EXIST which a pack's items change, each once, in
+ * the pack's order; null when `data` is no pack (the same packs as
+ * {@link readItemPackRefs}). An update pack's `items[].id`, a delete pack's
+ * `items[].ref`, a cleanup item whose subject is a record (and the record a
+ * merge keeps), a held write that updates a record. Never an id an item MAKES:
+ * a new record's id says nothing when it is not there.
+ */
+export function packRecordIds(data: unknown): string[] | null {
+  const top = asRecord(data);
+  const ids = (found: unknown[]): string[] => [
+    ...new Set(
+      found.filter((id): id is string => typeof id === "string" && id !== "")
+    ),
+  ];
+  // The recognisers of `readItemPackRefs`, each with its records (a
+  // tripwire holds the two together).
+  if (isUpdatePackData(top) || isUpdatePackData(top?.data)) {
+    return ids(readUpdatePackItems(data).items.map((item) => item.id));
+  }
+  if (isDeletePackData(top) || isDeletePackData(top?.data)) {
+    return ids(readDeletePack(data)?.items.map((item) => item.ref) ?? []);
+  }
+  if (Array.isArray(top?.items)) {
+    return ids(
+      top.items.flatMap((raw) => {
+        const item = asRecord(raw);
+        const subject = asRecord(item?.subject);
+        return [
+          subject?.kind === "entity" ? subject.id : undefined,
+          item?.action === "merge_entities"
+            ? asRecord(item.params)?.winnerId
+            : undefined,
+        ];
+      })
+    );
+  }
+  if (Array.isArray(top?.deferredWrites)) {
+    return ids(
+      top.deferredWrites.map((raw) => {
+        const write = asRecord(raw);
+        if (write?.subjectType !== "entity" || write.action !== "update") {
+          return undefined;
+        }
+        const payload = asRecord(write.data);
+        return payload?.id ?? asRecord(payload?.data)?.id;
+      })
+    );
+  }
+  return null;
+}
+
 // ── The update pack (`entity/update_pack`) ───────────────────────────────────
 
 export const UPDATE_PACK_SCHEMA = 1;

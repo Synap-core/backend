@@ -18,6 +18,8 @@
  * - document.*.completed → document:created | document:updated | document:deleted
  * - workspaceMembers.add.completed → workspace:member_added
  * - workspaceMembers.remove.completed → workspace:member_removed
+ * - projectMembers.remove.completed, workspaces.delete.completed → access:lost
+ *   (`announceAccessLost`: the realtime server re-checks the open sockets)
  * - widget_definition.*.completed → widget_definition:changed
  * - (focus sessions are NOT bridged here: `focus_session:updated` has ONE
  *   producer, the DB-trigger listener in `session-changed-listener.ts`)
@@ -230,6 +232,14 @@ export function emitHubRealtimeEvent(opts: {
  * entity's readers are read first); it never rejects.
  */
 export function emitDomainEventToRealtime(event: EventRecord): Promise<void> {
+  if (event.eventType === "projectMembers.remove.completed") {
+    announceAccessLost({ personId: event.subjectId });
+    return Promise.resolve();
+  }
+  if (event.eventType === "workspaces.delete.completed") {
+    announceAccessLost({ workspaceId: event.subjectId });
+    return Promise.resolve();
+  }
   const mapped = mapToSocketEvent(event.eventType);
   if (!mapped) return Promise.resolve();
 
@@ -353,6 +363,28 @@ async function sendToEntityReaders(
   } catch (err) {
     logger.warn({ ...ctx, entityId, err }, "pod-wide entity push not sent");
   }
+}
+
+/**
+ * Tell the realtime server that access is GONE (call it after the write is
+ * committed): one person's, or everyone's to one space. It re-checks the open
+ * sockets this concerns now (`packages/realtime/src/access-recheck.ts`), not
+ * at its next round. A removed member is announced by their own event. Never
+ * throws: a lost announcement waits for that round.
+ */
+export function announceAccessLost(
+  who: { personId: string } | { workspaceId: string }
+): void {
+  postToBridge(
+    JSON.stringify({
+      event: "access:lost",
+      data: who,
+      ...("personId" in who
+        ? { userId: who.personId }
+        : { workspaceId: who.workspaceId }),
+    }),
+    { socketEvent: "access:lost" }
+  );
 }
 
 /** POST one body to the bridge; a refusal (401/4xx/5xx) is logged, not swallowed. */

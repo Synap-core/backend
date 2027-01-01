@@ -69,6 +69,15 @@ describe("skills.create: urlPatterns and intent are the applier's alone", () => 
     expect(h.gated).toEqual([]);
   });
 
+  it("a member naming a reader's catalog is FORBIDDEN; the applier's reaches the gate", async () => {
+    await expect(
+      member().create({ ...SKILL, urlPatternsSource: "synap" })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(h.gated).toEqual([]);
+    await applier().create({ ...SKILL, urlPatternsSource: "acme" });
+    expect(h.gated[0]).toMatchObject({ urlPatternsSource: "acme" });
+  });
+
   // What a verb offers for something typed (0610): it may change with no new
   // approval, so only a package may write it.
   it("a member naming an offer is FORBIDDEN; the applier's reaches the gate", async () => {

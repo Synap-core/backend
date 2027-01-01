@@ -53,8 +53,11 @@ import {
   resolveProfileLifecycle,
   toLifecycleWire,
 } from "../services/lifecycle/board-lens.js";
+import { createLogger } from "@synap-core/core";
 import { readHome, readMoving } from "../services/lifecycle/homes.js";
 import { countNeedsYouByScope } from "./signals.js";
+
+const homeLogger = createLogger({ module: "lifecycle-home" });
 import { rosterReadFor } from "../access/session-visibility.js";
 import { boardInput, readBoard } from "../services/lifecycle/board.js";
 import {
@@ -569,9 +572,20 @@ export const lifecycleRouter = router({
   home: podProcedure
     .input(z.object({ projectId: z.string().uuid().optional() }).default({}))
     .output(homeWire)
-    .query(({ input, ctx }) =>
-      readHome(ctx, input, (scopes) => countNeedsYouByScope(ctx, scopes))
-    ),
+    .query(async ({ input, ctx }) => {
+      const startedAt = Date.now();
+      let attentionReads: number | null = null;
+      const home = await readHome(ctx, input, async (scopes) => {
+        const r = await countNeedsYouByScope(ctx, scopes);
+        attentionReads = r.attentionReads;
+        return r;
+      });
+      homeLogger.info(
+        { attentionReads, ms: Date.now() - startedAt },
+        "home read"
+      );
+      return home;
+    }),
 
   /**
    * MOVING NOW: the things with open work on them (a session on it, an

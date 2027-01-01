@@ -138,6 +138,15 @@ export const workerRegistry: WorkerMetadata[] = [
     category: "ai",
   },
   {
+    id: "tell-other-rooms",
+    name: "Tell Other Rooms",
+    description:
+      "On-demand (enqueued by the tell_other_rooms rule effect, one job per change). Posts a line in every other room that names the changed thing or document; the line carries its title where everybody in the room may open it.",
+    triggers: ["queue:tell-other-rooms"],
+    outputs: ["message.create.completed"],
+    category: "ai",
+  },
+  {
     id: "playbook-lessons-scanner",
     name: "Playbook Lessons Scanner",
     description:

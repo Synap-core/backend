@@ -19,7 +19,10 @@
  * A PACKAGE'S WORD THAT IT ONLY READS IS TAKEN FROM THE OFFICIAL CATALOG ONLY.
  * A package names itself and its verb, so one could dress a verb that takes
  * what was typed as a harmless search. Any other package's row opens the form
- * first, every time, with the tool and its `publisher` named.
+ * first, every time, with the tool and its `publisher` named. A pasted link is
+ * held the same way: only an official reader may get it from one choice. (The
+ * Library's own "Read with X" is not this row: the person opened a kept item
+ * and picked the tool by its name.)
  *
  * Order: a reader of this exact address, then what only reads and starts at
  * once, then what opens a form, then what writes; equal, by the tool's name.
@@ -143,7 +146,9 @@ function readyReaders(offers: readonly UrlReaderOffer[]): Keyed[] {
               verbId: o.verbId,
               name: verbName(o.verbId),
               tool: o.name,
+              publisher: o.publisher ?? null,
               billed: o.billing === "account",
+              start: o.publisher === OFFICIAL_SOURCE_ID ? "now" : "form",
             },
           },
         ]

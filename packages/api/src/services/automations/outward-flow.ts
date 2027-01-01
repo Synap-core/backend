@@ -178,6 +178,7 @@ export const OWNER_SCOPED_BUILTINS: ReadonlySet<string> = new Set([
   "channel.ensure",
   "channel.bind",
   "graph.relations",
+  "graph.neighbours",
   "feed.read",
   "entity.delete",
   "document.update",

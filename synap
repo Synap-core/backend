@@ -5857,6 +5857,31 @@ _ue_bring_up_rest() { # every non-backend service; never stops half-way
     return "$failed"
 }
 
+# The migrations never run beside a backup: pg_dump holds every table it reads
+# until it ends, and a migration that needs one gives up at its lock timeout.
+# So they take the backup's own lock (pgdata-safety.sh _bk_lock) and hold it
+# until they are done. Its own fd, 7 (9 is the update lock, 8 the backup's),
+# opened READ-only: the backup container's root owns the file. Waits at most
+# SYNAP_MIGRATE_BACKUP_WAIT_SEC (default 10 min), then migrates anyway. No
+# flock here, or no backup ever ran: nothing to wait for.
+# The engine takes this lock nowhere else: the pre-update dump (pgdata_backup)
+# takes none, a drill runs in the backup container, a rollback restores nothing.
+# The two `docker compose run` inherit fd 7, and should: if the engine is killed
+# mid-migration, the lock lasts as long as the client still running it. Nothing
+# else starts while it is held.
+_ue_backup_lock_take() {
+    local l max="${SYNAP_MIGRATE_BACKUP_WAIT_SEC:-600}"
+    l="$(SYNAP_DEPLOY_DIR="$(pwd)" _bk_backups_dir)/.backup.flock"
+    _bk_lock_flock && [ -r "$l" ] || return 0
+    { exec 7<"$l"; } 2>/dev/null || return 0
+    flock -n 7 && return 0
+    _ue_log "A backup is running: the migrations wait for it to finish (at most ${max}s)..."
+    flock -w "$max" 7 && return 0
+    exec 7<&-
+    _ue_warn "the backup is still running after ${max}s: migrating beside it. A migration that cannot get its table gives up, and the update rolls back; run it again once the backup is done."
+}
+_ue_backup_lock_release() { exec 7<&-; }
+
 # A rollback swaps IMAGES ONLY; it never restores data (founder, 2026-10-20).
 # Migrations are forward-only (expand/contract): a release only adds to the
 # schema, and what it removes or reshapes (a contract step) stopped being used
@@ -5869,6 +5894,7 @@ _ue_bring_up_rest() { # every non-backend service; never stops half-way
 # pod.antoinesrvt while its checks passed.
 _ue_rollback() { # <reason>  — never returns
     set +e
+    _ue_backup_lock_release   # a failed or interrupted migration ends here
     local reason="$1" status=rolled_back schema
     _ue_err "update ${UE_FROM:-?} → ${UE_TO} failed: ${reason}"
     _ue_log "↩ Rolling back to ${UE_FROM:-the previous release} (images and deploy files; the data is kept)..."
@@ -6250,9 +6276,11 @@ synap_update_engine() {
 
     # 6. migrations (backend, kratos) — a throw rolls the images back; the
     #    schema stays where the migration left it (see _ue_rollback)
+    _ue_backup_lock_take
     _ue_log "Running migrations..."
     docker compose run --rm backend-migrate || _ue_rollback "backend migration failed"
     docker compose run --rm kratos-migrate  || _ue_rollback "kratos migration failed"
+    _ue_backup_lock_release
     level_after="$(_ue_migration_level)" || level_after="<unreadable>"
     _ue_log "Migration level: ${level_before} → ${level_after}"
 

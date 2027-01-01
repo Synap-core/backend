@@ -76,11 +76,17 @@ export function designsOf(
  */
 export async function readSessionDesigns(
   database: typeof db,
-  sessions: ReadonlyArray<{ id: string; expectedOutputs: unknown }>
+  sessions: ReadonlyArray<{
+    id: string;
+    userId: string;
+    expectedOutputs: unknown;
+  }>,
+  /** The person the designs are listed for. */
+  readerId: string
 ): Promise<Map<string, SessionDesign[]>> {
   const out = new Map<string, SessionDesign[]>();
   if (sessions.length === 0) return out;
-  const outputs = await listOutputsForSessions(database, sessions);
+  const outputs = await listOutputsForSessions(database, sessions, [readerId]);
   const documentIds = [
     ...new Set(
       [...outputs.values()].flatMap((r) =>
