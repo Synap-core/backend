@@ -9,6 +9,7 @@
 
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 
 const h = vi.hoisted(() => ({
   client: null as null | {
@@ -58,6 +59,13 @@ const POD_ADMIN_WS = randomUUID();
 const OWNER = randomUUID();
 const ADMIN = randomUUID();
 const SECOND_ADMIN = randomUUID();
+const M0616 = readFileSync(
+  new URL(
+    "../../../database/migrations/0616_pod_owner_row_live.sql",
+    import.meta.url
+  ),
+  "utf8"
+);
 
 const q = <T>(text: string, params?: unknown[]) =>
   h.client!.query<T>(text, params).then((r) => r.rows);
@@ -194,6 +202,29 @@ describe("deleting an account", () => {
       expect(await getPodAdminRole(OWNER)).toBeNull();
     } finally {
       await seat("owner");
+    }
+  });
+
+  it("the pod owner's, named with no seat and with a row stamped by a backfill: nobody, once 0616 ran", async () => {
+    await q(
+      `delete from workspace_members where workspace_id = $1 and user_id = $2`,
+      [POD_ADMIN_WS, OWNER]
+    );
+    await q(
+      `insert into pod_members (id, user_id, pod_role, removed_at) values (gen_random_uuid(), $1, 'owner', now())`,
+      [OWNER]
+    );
+    try {
+      expect(await podRankOf(OWNER)).toBeNull();
+      await h.client!.exec(`begin; ${M0616} commit;`);
+      expect(await podRankOf(OWNER)).toBe("owner");
+      await refused(ADMIN, OWNER, "the owner uses Change the owner.");
+    } finally {
+      await q(`delete from pod_members where user_id = $1`, [OWNER]);
+      await q(
+        `insert into workspace_members (id, workspace_id, user_id, role) values (gen_random_uuid(), $1, $2, 'owner')`,
+        [POD_ADMIN_WS, OWNER]
+      );
     }
   });
 

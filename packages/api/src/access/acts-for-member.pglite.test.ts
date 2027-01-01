@@ -42,6 +42,7 @@ import { router } from "../trpc.js";
 import { apiKeyProcedure } from "../middleware/api-key-auth.js";
 import { externalApiKeyAuth } from "../routers/external/middleware.js";
 import { hubAuthMiddleware } from "../routers/hub-protocol/_middleware/auth.js";
+import { registerEventsRoutes } from "../routers/hub-protocol/rest/events.js";
 import { registerAuthRoutes } from "../routers/hub-protocol/rest/auth.js";
 import { registerSetupRoutes } from "../routers/hub-protocol/rest/setup.js";
 import { mcpHttpApp } from "../routers/mcp/http-handler.js";
@@ -111,6 +112,9 @@ const leaves = (person: string) =>
 
 const hub = new Hono();
 hub.use("/api/hub/*", hubAuthMiddleware as never);
+const streams = new OpenAPIHono();
+streams.use("*", hubAuthMiddleware as never);
+registerEventsRoutes(streams as never);
 hub.all("/api/hub/*", (c) => c.json({ ok: true }));
 /** The two doors that read a key themselves, outside hub auth. */
 const keyOnly = new OpenAPIHono();
@@ -197,6 +201,8 @@ beforeAll(async () => {
       `insert into users (id, email, user_type, agent_type, created_by_user_id) values ($1,$2,'agent',$3,$4)`,
       [id, `${id}@agent.test`, type, owner]
     );
+  // Theirs alone, so a key it holds in its own name is theirs too.
+  await q(`update users set is_personal_agent = true where id = $1`, [AGENT]);
   // Open to the whole pod: it is not the space's own door that refuses.
   await q(
     `insert into workspaces (id, name, owner_id, settings) values ($1,'Team',$2,'{"workspaceVisibility":"pod_visible"}'::jsonb)`,
@@ -314,8 +320,35 @@ describe("a key acts for its person only while they hold access to the pod", () 
       return [res.status, ((await res.json()) as { reason?: string }).reason];
     };
     expect(await asked()).toEqual([200, undefined]);
+    // An outside user of the person's integration: in through it, no seat.
+    await key(PERSON);
+    await q(
+      `insert into api_key_external_users (id, parent_api_key_id, external_user_id, synap_user_id, metadata)
+       values ($1,$2,'x-1',$3,'{}')`,
+      [randomUUID(), held[1]!.id, OUTSIDE]
+    );
+    const outside = () =>
+      hub
+        .request("/api/hub/entities", {
+          headers: { ...bearer(secret), "x-delegated-operator-id": OUTSIDE },
+        })
+        .then((res) => res.status);
+    expect(await outside()).toBe(200);
     await leaves(PERSON);
     expect(await asked()).toEqual([401, "no_access"]);
+    expect(await outside()).toBe(401);
+    await q(`delete from api_key_external_users`);
+  });
+
+  it("a pod-wide agent's key does not end with who installed it", async () => {
+    const BRIDGE = randomUUID();
+    await q(
+      `insert into users (id, email, user_type, agent_type, created_by_user_id) values ($1,$2,'agent','discord',$3)`,
+      [BRIDGE, `${BRIDGE}@agent.test`, PERSON]
+    );
+    const secret = await key(BRIDGE);
+    await leaves(PERSON);
+    expect(await answers(secret)).toEqual(IN);
   });
 
   it("an outside user's key lasts as long as the person whose integration it is", async () => {
@@ -342,6 +375,55 @@ describe("a key acts for its person only while they hold access to the pod", () 
       expect(await answers(secret)).toEqual(REFUSED);
     } finally {
       await q(`delete from pod_members where user_id = $1`, [PERSON]);
+    }
+  });
+});
+
+describe("a stream that stays open", () => {
+  /** What it sent by now; `ended` once it is over. */
+  const open = async (secret: string) => {
+    const res = await streams.request("/events/stream", {
+      headers: bearer(secret),
+    });
+    expect(res.status).toBe(200);
+    const reader = res.body!.getReader();
+    const seen = { text: "", ended: false };
+    void (async () => {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        seen.text += new TextDecoder().decode(value);
+      }
+      seen.ended = true;
+    })();
+    return seen;
+  };
+  const until = (ok: () => boolean) =>
+    vi.waitFor(() => expect(ok()).toBe(true), { timeout: 5_000 });
+
+  it("ends at the next heartbeat once its key acts for nobody here, not on a failed read", async () => {
+    const secret = await key(AGENT, PERSON);
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const seen = await open(secret);
+      await until(() => vi.getTimerCount() === 1);
+      const beats = () => seen.text.split("heartbeat").length - 1;
+      vi.advanceTimersByTime(30_000);
+      await until(() => beats() === 1);
+
+      await q(`alter table workspace_members rename to workspace_members_away`);
+      vi.advanceTimersByTime(30_000);
+      await until(() => beats() === 2);
+      await new Promise((r) => setTimeout(r, 200));
+      await q(`alter table workspace_members_away rename to workspace_members`);
+      expect(seen.ended).toBe(false);
+
+      await leaves(PERSON);
+      vi.advanceTimersByTime(30_000);
+      await until(() => seen.ended);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
     }
   });
 });

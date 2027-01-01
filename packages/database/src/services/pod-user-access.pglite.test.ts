@@ -15,6 +15,7 @@
  * federation route tests in apps/api).
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { randomUUID } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
@@ -23,6 +24,7 @@ import {
   workspaceMembers,
   workspaces,
 } from "../schema/workspaces.js";
+import { apiKeyExternalUsers } from "../schema/api-key-external-users.js";
 import { apiKeys } from "../schema/api-keys.js";
 import { events } from "../schema/events.js";
 import { users } from "../schema/users.js";
@@ -30,6 +32,8 @@ import { projects } from "../schema/projects.js";
 import { projectMembers } from "../schema/project-members.js";
 import {
   hasActivePodAccess,
+  keyHoldsPodAccess,
+  principalHoldsPodAccess,
   readPodOwnerAccess,
   readPodUserAccess,
 } from "./pod-user-access.js";
@@ -80,6 +84,7 @@ beforeAll(async () => {
     podMembers,
     workspaceMembers,
     apiKeys,
+    apiKeyExternalUsers,
     users,
     workspaces,
     projects,
@@ -213,6 +218,36 @@ describe("readPodUserAccess + hasActivePodAccess", () => {
     await client.exec(`delete from events`);
   });
 
+  it.each([
+    ["their sessions were not ended", { sessionsEnded: null }],
+    [
+      "their account was kept for no reason of its own",
+      { identity: "kept", identityKeptBy: [] },
+    ],
+    ["a space could not be left", { errors: [{ workspaceId: "w" }] }],
+  ])("a removal that left them a place is none: %s", async (_why, data) => {
+    const logged = async (facts: Record<string, unknown>) => {
+      await client.query(
+        `insert into events (subject_type, subject_id, type, "timestamp", user_id, data)
+           values ('workspaceMember', 'pod-space-owner', 'workspaceMember.removeFromPod.completed', now(), 'an-admin', $1)`,
+        [JSON.stringify(facts)]
+      );
+      const answer = await access("pod-space-owner");
+      await client.exec(`delete from events`);
+      return answer;
+    };
+    expect(await logged(data)).toBe(true);
+    // CONTROL: the same door, everything left.
+    expect(
+      await logged({
+        errors: [],
+        identity: "kept",
+        identityKeptBy: ["authored_data"],
+        sessionsEnded: true,
+      })
+    ).toBe(false);
+  });
+
   it("an archived Pod Admin space gives its named owner nothing", async () => {
     const archived = (at: string) =>
       client.exec(
@@ -274,6 +309,75 @@ describe("readPodUserAccess + hasActivePodAccess", () => {
 
   it("an unknown person holds none", async () => {
     await expect(access("nobody")).resolves.toBe(false);
+  });
+});
+
+describe("whoever acts for somebody", () => {
+  const asked = conn as unknown as Parameters<typeof keyHoldsPodAccess>[1];
+  const key = (userId: string, linkedUserId: string | null = null) => ({
+    userId,
+    linkedUserId,
+    parentKeyId: null,
+  });
+
+  it("an outside user is in through the integration, until its person is out or they are removed", async () => {
+    const parent = randomUUID();
+    await client.exec(`
+      insert into users (id, email, user_type) values
+        ('host', 'host@x', 'human'), ('outside', 'outside@x', 'human'),
+        ('linked', 'linked@x', 'human');
+      insert into pod_members (user_id, pod_role) values ('host', 'member');
+      insert into api_keys (id, user_id) values ('${parent}', 'host');
+      insert into api_key_external_users (parent_api_key_id, external_user_id, synap_user_id, metadata) values
+        ('${parent}', 'x-1', 'outside', '{"source":"chat"}'),
+        ('${parent}', 'x-2', 'linked', '{"linkMode":"existing"}');
+    `);
+    const holds = (id: string) => principalHoldsPodAccess(id, asked);
+    // No access of their own, either of them.
+    expect([await access("outside"), await access("linked")]).toEqual([
+      false,
+      false,
+    ]);
+    expect(await holds("outside")).toBe(true);
+    // Somebody who linked their own account answers for themselves.
+    expect(await holds("linked")).toBe(false);
+
+    await client.exec(
+      `update pod_members set removed_at = now() where user_id = 'host'`
+    );
+    expect(await holds("outside")).toBe(false);
+    await client.exec(
+      `update pod_members set removed_at = null where user_id = 'host'`
+    );
+    expect(await holds("outside")).toBe(true);
+
+    await client.exec(
+      `insert into pod_members (user_id, pod_role, removed_at) values ('outside', 'member', now())`
+    );
+    expect(await holds("outside")).toBe(false);
+  });
+
+  it("a pod-wide agent does not end with who installed it; one person's agent does", async () => {
+    await client.exec(`
+      insert into users (id, email, user_type, created_by_user_id, is_personal_agent) values
+        ('installer', 'i@x', 'human', null, false),
+        ('bridge', 'b@x', 'agent', 'installer', false),
+        ('their-ai', 't@x', 'agent', 'installer', true),
+        ('their-tool', 'u@x', 'agent', 'installer', false);
+      insert into api_keys (user_id, linked_user_id) values
+        ('bridge', null), ('their-tool', 'installer');
+    `);
+    const works = (k: ReturnType<typeof key>) => keyHoldsPodAccess(k, asked);
+    expect(await works(key("bridge"))).toBe(true);
+    expect(await works(key("bridge", "installer"))).toBe(false);
+    expect(await works(key("their-ai"))).toBe(false);
+    expect(await works(key("their-tool"))).toBe(false);
+    expect(await works(key("installer"))).toBe(false);
+
+    await client.exec(
+      `insert into pod_members (user_id, pod_role) values ('installer', 'member')`
+    );
+    expect(await works(key("their-tool"))).toBe(true);
   });
 });
 

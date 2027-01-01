@@ -199,7 +199,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   h.commandCalls = 0;
   await h.client!.exec(
-    "delete from workspaces; delete from automations; delete from automation_runs; delete from automation_step_runs; delete from users; delete from workspace_members; delete from api_keys;"
+    "delete from workspaces; delete from automations; delete from automation_runs; delete from automation_step_runs; delete from users; delete from workspace_members; delete from pod_members; delete from api_key_external_users; delete from api_keys;"
   );
   await q(
     `insert into users (id, email, user_type) values ($1, 'm@x.test', 'human'), ($2, 'l@x.test', 'human')`,
@@ -289,6 +289,46 @@ describe("an automation in no space runs while its person holds access to the po
 
     expect(h.commandCalls).toBe(1);
     expect((await automationRow(a)).status).toBe("active");
+  });
+});
+
+describe("a place that is no seat", () => {
+  const holds = async (a: string) => {
+    await execute(a, await run(a));
+    return (await automationRow(a)).status === "active";
+  };
+
+  it("a space's named owner with no seat, until they are removed from the pod", async () => {
+    const theirs = randomUUID();
+    await q(
+      `insert into workspaces (id, name, owner_id, settings) values ($1, 'Theirs', $2, '{}'::jsonb)`,
+      [theirs, LEFT]
+    );
+    const a = await automation(LEFT, null, theirs);
+    expect(await holds(a)).toBe(true);
+    // The name stays on a space nobody else owns; the removal is recorded.
+    await q(
+      `insert into pod_members (id, user_id, pod_role, removed_at) values ($1, $2, 'member', now())`,
+      [randomUUID(), LEFT]
+    );
+    expect(await holds(a)).toBe(false);
+    expect(h.commandCalls).toBe(1);
+  });
+
+  it("an outside user of somebody's integration, in no space, while that person is in", async () => {
+    const key = randomUUID();
+    await q(
+      `insert into api_keys (id, user_id, key_name) values ($1, $2, 'k')`,
+      [key, MEMBER]
+    );
+    await q(
+      `insert into api_key_external_users (id, parent_api_key_id, external_user_id, synap_user_id, metadata) values ($1, $2, 'x', $3, '{}')`,
+      [randomUUID(), key, LEFT]
+    );
+    const a = await automation(LEFT, null, null);
+    expect(await holds(a)).toBe(true);
+    await q(`delete from workspace_members where user_id = $1`, [MEMBER]);
+    expect(await holds(a)).toBe(false);
   });
 });
 

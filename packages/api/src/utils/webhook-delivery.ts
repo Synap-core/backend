@@ -36,8 +36,9 @@
  *
  * KEY-BOUND (S2 + D7) — a subscription created by an API key (`api_key_id`)
  * is delivered only while that key is live (`liveSubscriptions`, the jobs
- * door's one rule, which also asks that its person holds access to the pod) and only when the key's GRANT reads the subject: the same owner
- * read floor as above (`canRead`), entered under the key's grant
+ * door's one rule, which also asks that its person holds access to the pod;
+ * the delivery asks it again) and only when the key's GRANT reads the subject:
+ * the same owner read floor as above (`canRead`), entered under the key's grant
  * (`keyGrantReadsSubject` — which producer 1 calls too, through the jobs
  * `registerKeyGrantAudience` slot that apps/api fills at boot). A pod-wide
  * subject (a person) is then delivered exactly when the grant reads it; a
@@ -237,7 +238,15 @@ export async function deliverWebhooksForEvent(
     try {
       // S2: a dead key's subscription is not a candidate, nor one whose
       // person has no access to the pod.
-      candidates = await liveSubscriptions(wanted);
+      // Could not be read: each delivery asks it again before it sends, and
+      // is retried while it cannot (`deliverWebhook`).
+      candidates = await liveSubscriptions(wanted).catch((err) => {
+        console.warn(
+          "[webhook] key and access read failed, asked at delivery:",
+          err
+        );
+        return wanted;
+      });
       if (candidates.length === 0) return;
       readers = await readersAmong(audience, [
         ...new Set(candidates.map((s) => s.userId)),

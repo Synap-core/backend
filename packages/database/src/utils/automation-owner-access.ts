@@ -48,9 +48,9 @@ export function automationOwnerLeftReason(
 /**
  * Whether the person an automation runs for may still read its space: a
  * member row, or the space's own named owner, who may hold none
- * (`ownsSpaceWhere`, as the read floor counts them). A pod admin with no
- * seat, or a guest, is neither. For one in no space: whether they still hold
- * access to the pod. `true` for an owner that is not a pod person (no users
+ * (`ownsSpaceWhere`, as the read floor counts them), while they hold access to
+ * the pod. A pod admin with no seat, or a guest, is neither. For one in no
+ * space: whether they still hold access to the pod. `true` for an owner that is not a pod person (no users
  * row: a system owner), which no member removal concerns.
  */
 export async function automationOwnerHasSpaceAccess(
@@ -79,7 +79,8 @@ export async function automationOwnerHasSpaceAccess(
     .from(workspaces)
     .where(and(eq(workspaces.id, params.workspaceId), ownsSpaceWhere(person)))
     .limit(1);
-  return !!owned;
+  // A name alone outlives a removal from the pod, a seat does not.
+  return !!owned && principalHoldsPodAccess(person, database);
 }
 
 /**

@@ -59,6 +59,7 @@ vi.mock("@synap/shared-utils", async (importOriginal) => ({
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import {
+  apiKeyExternalUsers,
   apiKeys,
   podMembers,
   projectMembers,
@@ -120,6 +121,7 @@ beforeAll(async () => {
   await h.client!.exec(ddlFor(webhookSubscriptions as unknown as PgTable));
   for (const table of [
     apiKeys,
+    apiKeyExternalUsers,
     users,
     podMembers,
     projects,

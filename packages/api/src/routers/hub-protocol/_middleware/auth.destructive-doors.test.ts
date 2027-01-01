@@ -93,7 +93,7 @@ vi.mock("../../../access/guest-containment.js", async (importOriginal) => ({
 }));
 vi.mock("../../../access/pod-access.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  podAccessOf: async () => "member",
+  actingAccessOf: async () => "member",
 }));
 vi.mock("../../../services/api-keys.js", () => ({
   apiKeyService: {

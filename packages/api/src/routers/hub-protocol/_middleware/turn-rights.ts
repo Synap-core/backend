@@ -28,7 +28,10 @@
 import { db, eq, users, type VerifiedIsDelegation } from "@synap/database";
 import { isGuestPrincipal } from "../../../access/guest-containment.js";
 import { hubRouteClass } from "../../../access/grant-door-fence.js";
-import { podAccessOf, reportNoPodAccess } from "../../../access/pod-access.js";
+import {
+  actingAccessOf,
+  reportNoPodAccess,
+} from "../../../access/pod-access.js";
 import {
   resolveSynapAiCeiling,
   type SynapAiCeiling,
@@ -71,7 +74,7 @@ async function readTurnRights({
   });
   if (!operator) return { status: "unknown-operator" };
   // The probes' memo key: this check's own object, never a request.
-  const access = await podAccessOf(operatorUserId, {});
+  const access = await actingAccessOf(operatorUserId, {});
   if (access === "guest") return { status: "guest" };
   if (access === "none") return { status: "no-access" };
   return {

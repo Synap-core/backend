@@ -54,7 +54,7 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 const resolveCeiling = vi.fn();
-const podAccessOf = vi.fn();
+const actingAccessOf = vi.fn();
 vi.mock("../../../services/synap-ai-ceiling.js", async (importOriginal) => ({
   ...(await importOriginal<
     typeof import("../../../services/synap-ai-ceiling.js")
@@ -71,7 +71,7 @@ vi.mock("../../../access/guest-containment.js", async (importOriginal) => ({
 }));
 vi.mock("../../../access/pod-access.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  podAccessOf: (...a: unknown[]) => podAccessOf(...a),
+  actingAccessOf: (...a: unknown[]) => actingAccessOf(...a),
 }));
 vi.mock("../../../services/api-keys.js", () => ({
   apiKeyService: {
@@ -180,8 +180,8 @@ async function callDoor(headers: Record<string, string>) {
 beforeEach(() => {
   resolveCeiling.mockReset();
   resolveCeiling.mockResolvedValue({ status: "not-applicable" });
-  podAccessOf.mockReset();
-  podAccessOf.mockResolvedValue("member");
+  actingAccessOf.mockReset();
+  actingAccessOf.mockResolvedValue("member");
 });
 
 describe("hub auth: IS delegation token", () => {
@@ -355,16 +355,16 @@ describe("hub auth: whoever a turn answers for must hold access to the pod", () 
   ])(
     "%s: refused when they hold none, and when that cannot be read",
     async (_how, headers) => {
-      podAccessOf.mockImplementation(async (id: string) =>
+      actingAccessOf.mockImplementation(async (id: string) =>
         id === OPERATOR ? "none" : "member"
       );
       expect(await reached(headers())).toEqual({ status: 401, served: false });
-      podAccessOf.mockImplementation(async (id: string) => {
+      actingAccessOf.mockImplementation(async (id: string) => {
         if (id === OPERATOR) throw new Error("database unavailable");
         return "member";
       });
       expect(await reached(headers())).toEqual({ status: 500, served: false });
-      podAccessOf.mockResolvedValue("member");
+      actingAccessOf.mockResolvedValue("member");
       expect(await reached(headers())).toEqual({ status: 200, served: true });
     }
   );

@@ -25,6 +25,7 @@ import { eventStreamManager } from "../../../event-stream-manager.js";
 import { NotificationService } from "../../../notifications/NotificationService.js";
 import { RUN_FAILED } from "../../../notifications/notice-subject.js";
 import { emitChatEvent } from "../../../utils/chat-realtime-broadcast.js";
+import { stillAdmitted } from "../_middleware/still-admitted.js";
 import { ErrorSchema, uuidQueryParam } from "./_codecs/_openapi.js";
 import { ListEventsQuerySchema, WireEventSchema } from "./_codecs/misc.js";
 import { registerOpenApi } from "./_codecs/_register.js";
@@ -267,6 +268,10 @@ export function registerEventsRoutes(app: HubHono): void {
    *                                                      timing the connection
    *                                                      out)
    *
+   * The stream ends at a heartbeat once whoever it reads for holds no access to
+   * the pod, or its key no longer works (`stillAdmitted`); reconnecting then
+   * says why.
+   *
    * Reconnection: clients should track the last-seen event id (or its
    * timestamp) and reconnect with `?since=<timestamp>` to backfill missed
    * events.
@@ -331,6 +336,7 @@ export function registerEventsRoutes(app: HubHono): void {
       let unsubscribe: (() => void) | null = null;
       let heartbeatInterval: ReturnType<typeof setInterval> | null = null;
       let aborted = false;
+      let end: () => void = () => undefined;
 
       // Subscriber starts in `buffering` mode: incoming events are queued
       // (not written) until catch-up has been drained. After catch-up + the
@@ -504,8 +510,14 @@ export function registerEventsRoutes(app: HubHono): void {
         //    silent SSE connections within 30-60s of inactivity. Sending an
         //    explicit named `heartbeat` event (vs an SSE comment) means
         //    clients can also use it to detect connection health.
+        //    Each one also asks again whether the stream may go on.
         heartbeatInterval = setInterval(() => {
           if (aborted) return;
+          void stillAdmitted(c).then((verdict) => {
+            if (verdict !== false || aborted) return;
+            cleanup();
+            end();
+          });
           stream.writeSSE({ event: "heartbeat", data: "" }).catch((err) => {
             logger.warn(
               { err, userId },
@@ -519,6 +531,7 @@ export function registerEventsRoutes(app: HubHono): void {
         //    calls `stream.close()` as soon as this callback resolves, so we
         //    must NOT resolve until we're done.
         await new Promise<void>((resolve) => {
+          end = resolve;
           stream.onAbort(() => resolve());
         });
       } finally {

@@ -93,7 +93,7 @@ import {
   shortenKeyId,
 } from "../../../utils/auth-error.js";
 import { GUEST_REFUSED_BODY } from "../../../access/guest-containment.js";
-import { podAccessOf } from "../../../access/pod-access.js";
+import { actingAccessOf } from "../../../access/pod-access.js";
 import { reportRunnerState } from "../../../services/focus-sessions/session-runners.js";
 import {
   readRequestRunFence,
@@ -806,7 +806,7 @@ export const hubAuthMiddleware = async (
             message: "x-delegated-operator-id does not resolve to a pod user.",
           });
         }
-        if ((await podAccessOf(op, c.req.raw)) === "none") {
+        if ((await actingAccessOf(op, c.req.raw)) === "none") {
           return authErrorResponse(c, "no_access");
         }
         c.set("userId", op); // operator owns/sees the entities (data floor)

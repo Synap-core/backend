@@ -53,6 +53,7 @@ vi.mock("bcrypt", () => ({ default: { compare } }));
 
 import { getTableConfig } from "drizzle-orm/pg-core";
 import {
+  apiKeyExternalUsers,
   apiKeys,
   podMembers,
   projectMembers,
@@ -70,6 +71,7 @@ beforeAll(async () => {
   await h.init();
   for (const table of [
     apiKeys,
+    apiKeyExternalUsers,
     users,
     podMembers,
     workspaces,
@@ -160,8 +162,8 @@ describe("validateRealtimeApiKey — heard while its person is in the pod", () =
 
   beforeAll(async () => {
     await q(
-      `insert into users (id, email, user_type, created_by_user_id)
-       values ($1, 'p@x.test', 'human', null), ($2, 'a@x.test', 'agent', $1)`,
+      `insert into users (id, email, user_type, created_by_user_id, is_personal_agent)
+       values ($1, 'p@x.test', 'human', null, false), ($2, 'a@x.test', 'agent', $1, true)`,
       [PERSON, AGENT]
     );
   });

@@ -39,6 +39,7 @@ const h = vi.hoisted(() => ({
   entityReaders: new Map<string, string[]>(),
   fetch: vi.fn(async () => ({ ok: true, status: 200 })),
   sent: [] as Array<{ queue: string; data: unknown; options: unknown }>,
+  access: vi.fn(async () => true),
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -68,7 +69,7 @@ vi.mock("@synap/database", async (importOriginal) => {
     eq: (_col: unknown, val: unknown) => ({ val }),
     and: () => ({}),
     drizzleSql: () => ({}),
-    principalHoldsPodAccess: async () => true,
+    principalHoldsPodAccess: async () => h.access(),
   };
 });
 vi.mock("@synap/events", () => ({
@@ -160,6 +161,8 @@ beforeEach(() => {
   h.fetch.mockReset();
   h.fetch.mockImplementation(async () => ({ ok: true, status: 200 }));
   h.sent = [];
+  h.access.mockReset();
+  h.access.mockResolvedValue(true);
   h.channelReaders.clear();
   h.entityReaders.clear();
   h.subs = [
@@ -345,6 +348,30 @@ describe("webhook delivery goes through the ONE door, with retries", () => {
       data: { stage: "deliver", subscriptionId: "sub-a", format: "chat.v1" },
       options: { retryLimit: 3, retryBackoff: true },
     });
+  });
+
+  it("an access read that fails is asked again at delivery, and retried there; it never sends", async () => {
+    h.entityReaders.set("ent-a", ["user-a"]);
+    const announce = () =>
+      deliverWebhooksForEvent(
+        "entity.update.completed",
+        { entityId: "ent-a" },
+        { kind: "entity", entityId: "ent-a" }
+      );
+    // Down for the fan-out and the first try of the delivery.
+    h.access.mockRejectedValueOnce(new Error("down"));
+    await announce();
+    h.access.mockRejectedValueOnce(new Error("down"));
+    expect(await drainQueue()).toEqual([2]);
+    expect(deliveredUrls()).toEqual([A_URL]);
+
+    // Out of the pod by then: nothing leaves.
+    h.fetch.mockClear();
+    h.access.mockRejectedValueOnce(new Error("down"));
+    await announce();
+    h.access.mockResolvedValue(false);
+    await drainQueue();
+    expect(deliveredUrls()).toEqual([]);
   });
 
   it("a failing endpoint is retried with the SAME bytes, signature and delivery id, then lands", async () => {

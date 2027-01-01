@@ -76,6 +76,8 @@ const BOB = randomUUID();
 const BOB_AI = randomUUID();
 const OUTSIDER = randomUUID(); // a user nothing lets into the pod
 const GUEST = randomUUID(); // a guest of one project, nothing else
+const OUTSIDE = randomUUID(); // an outside user of Alice's integration, no seat
+const LINKED = randomUUID(); // linked their own account to it, no seat
 
 /** The database itself: neither counted nor held. */
 let q: Query;
@@ -175,6 +177,26 @@ beforeAll(async () => {
     `insert into project_members (project_id, user_id, role) values ($1,$2,'guest')`,
     [project, GUEST]
   );
+
+  const integration = randomUUID();
+  await q(
+    `insert into api_keys (id, user_id, key_type, is_active) values ($1,$2,'user_pat',true)`,
+    [integration, ALICE]
+  );
+  for (const [person, metadata] of [
+    [OUTSIDE, "{}"],
+    [LINKED, '{"linkMode":"existing"}'],
+  ]) {
+    await q(
+      `insert into users (id, email, user_type) values ($1,$1 || '@x.test','human')`,
+      [person]
+    );
+    await q(
+      `insert into api_key_external_users (id, parent_api_key_id, external_user_id, synap_user_id, metadata)
+       values ($1,$2,$3,$3,$4)`,
+      [randomUUID(), integration, person, metadata]
+    );
+  }
 
   // From here on, what the door asks is counted, and held when a test says so.
   client.query = async (...args) => {
@@ -513,6 +535,19 @@ describe("joined reads get the guest, unknown-person and no-access answers", () 
   });
   it("a person with no access to the pod is refused on each", async () => {
     expect(await joinedReadsOf(OUTSIDER)).toEqual([401, 401, 401]);
+    expect(await joinedReadsOf(LINKED)).toEqual([401, 401, 401]);
+  });
+  it("an outside user with no seat is in through the integration, while its person is", async () => {
+    expect(await joinedReadsOf(OUTSIDE)).toEqual([200, 200, 200]);
+    await q(
+      `insert into pod_members (id, user_id, pod_role, removed_at) values ($1,$2,'member',now())`,
+      [randomUUID(), OUTSIDE]
+    );
+    try {
+      expect(await joinedReadsOf(OUTSIDE)).toEqual([401, 401, 401]);
+    } finally {
+      await q(`delete from pod_members where user_id = $1`, [OUTSIDE]);
+    }
   });
 });
 

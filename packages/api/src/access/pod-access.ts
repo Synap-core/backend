@@ -31,6 +31,7 @@ import { createLogger } from "@synap-core/core";
 import {
   db,
   hasActivePodAccess,
+  integrationHoldsPodAccess,
   personOfOwner,
   readPodUserAccess,
 } from "@synap/database";
@@ -113,17 +114,32 @@ export async function podAccessOf(
 }
 
 /**
+ * {@link podAccessOf}, for whoever acts FOR `personId` (a turn, a key): an
+ * outside user of somebody's integration is in through it, with no seat of
+ * their own (`integrationHoldsPodAccess`). A failed read throws.
+ */
+export async function actingAccessOf(
+  personId: string,
+  requestKey?: object | null
+): Promise<PodAccess> {
+  const own = await podAccessOf(personId, requestKey);
+  if (own !== "none") return own;
+  return (await integrationHoldsPodAccess(personId, db)) ? "member" : "none";
+}
+
+/**
  * Does whatever acts as `principalId` (a person, or one of their agents) act
  * for somebody who is out of the pod? A guest is not out: the guest
  * containment decides what their keys may do. One that stands for no person (a
- * system owner, an agent nobody owns) is the pod's own. A failed read throws.
+ * system owner, an agent nobody owns; null, a key that acts for nobody in
+ * particular) is the pod's own. A failed read throws.
  */
 export async function actsForNobodyHere(
-  principalId: string,
+  principalId: string | null,
   requestKey?: object | null
 ): Promise<boolean> {
-  const person = await personOfOwner(db, principalId);
-  return !!person && (await podAccessOf(person, requestKey)) === "none";
+  const person = principalId && (await personOfOwner(db, principalId));
+  return !!person && (await actingAccessOf(person, requestKey)) === "none";
 }
 
 /**
