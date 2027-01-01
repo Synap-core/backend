@@ -13,6 +13,7 @@
  */
 
 export type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { TRPCError } from "@trpc/server";
 import type { ToolArgs, ToolName } from "../define-tool.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { noteLimitClamped } from "../call-notices.js";
@@ -747,7 +748,9 @@ export interface SessionResolution {
  * With no session, the governance gate auto-opens one for this client at the
  * first real write — see the resolver's header.
  *
- * A dropped explicit id is REPORTED in `attribution`, never an error.
+ * A named session the caller may not name (not theirs, not a room they take
+ * part in) or that cannot be read is REFUSED (a thrown FORBIDDEN / INTERNAL),
+ * as at the Hub door: never a silent fallback to no session.
  * `undefined` only for a read-only tool: reads are never attributed.
  */
 export async function resolveSessionHandle(
@@ -805,6 +808,31 @@ export async function resolveSessionHandle(
     clientKey,
     agentUserId: agentUserId ?? null,
   });
+  // A session the call NAMED and the pod cannot honour is REFUSED, as at the
+  // Hub door (`sessionMiddleware`): the session's rule (a session whose writes
+  // are proposals) rides the session a write names, so dropping it would let
+  // the write go through as if none were named. Nothing is written.
+  if (r.ignoredSession) {
+    throw new TRPCError(
+      !isUuid(r.ignoredSession.sessionId)
+        ? {
+            code: "BAD_REQUEST",
+            message:
+              "The session named on this call is not a session id. Name your own session, or none. Nothing was written.",
+          }
+        : r.ignoredSession.reason === "not-owned"
+          ? {
+              code: "FORBIDDEN",
+              message:
+                "The session named on this call is not yours, and you do not take part in its room. Name your own session, or none. Nothing was written.",
+            }
+          : {
+              code: "INTERNAL_SERVER_ERROR",
+              message:
+                "The session named on this call could not be read. Nothing was written; try again.",
+            }
+    );
+  }
   if (r.source === "explicit" && r.sessionId) {
     const attached =
       namedAsOwn &&

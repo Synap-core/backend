@@ -11,7 +11,8 @@
  *   - that editor may pause it (and rename it);
  *   - the owner, and an agent working for the owner, may update it;
  *   - an approved change replays as its approver: only the owner applies it;
- *   - a pod admin who is not the owner is refused like any editor;
+ *   - a pod admin who is not the owner is refused like any editor, but for
+ *     what its runs read (`triggerConfig.readScope`), which they may set;
  *   - a copy the editor makes is theirs and runs as them;
  *   - `trigger`: the editor runs it as it stands, on a record they can
  *     read; a payload of their own, or a record only the owner reads, is
@@ -136,6 +137,7 @@ const WS2 = "77777777-7777-4777-8777-777777777777";
 const SHARED_RECORD = "88888888-8888-4888-8888-888888888888";
 const OWNERS_PRIVATE_RECORD = "99999999-9999-4999-8999-999999999999";
 const PLAYBOOK = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const POD_ADMIN_SPACE = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -228,6 +230,16 @@ beforeAll(async () => {
   await q(
     `insert into pod_members (id, user_id, pod_role) values ($1, $2, 'admin')`,
     [randomUUID(), POD_ADMIN]
+  );
+  // A pod admin is an admin seat in the Pod Admin space (`isPodAdmin`).
+  await q(
+    `insert into workspaces (id, name, owner_id, system_slug, settings)
+     values ($1, 'Pod admin', $2, 'pod-admin', '{}'::jsonb)`,
+    [POD_ADMIN_SPACE, POD_ADMIN]
+  );
+  await q(
+    `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'admin')`,
+    [randomUUID(), POD_ADMIN_SPACE, POD_ADMIN]
   );
   for (const [space, member] of [
     [WS, OWNER],
@@ -370,6 +382,76 @@ describe("an editor who is not the owner cannot change what it does", () => {
     expect((await row()).flow_definition).toMatchObject({
       nodes: [{ id: "n1" }, { data: { label: "Other step" } }],
     });
+  });
+});
+
+describe("what its runs read (triggerConfig.readScope)", () => {
+  it("a pod admin who is not the owner sets it, and nothing else changes", async () => {
+    const before = await row();
+    await caller(POD_ADMIN).update({
+      id: AUTOMATION,
+      triggerConfig: { readScope: "pod" },
+    });
+    const after = await row();
+    expect(after.trigger_config).toEqual({ readScope: "pod" });
+    expect(after.flow_definition).toEqual(before.flow_definition);
+    expect(after.status).toBe(before.status);
+  });
+
+  it("an editor who is not the owner is refused, and so is a pod admin changing more with it", async () => {
+    await refusedAndUnchanged(() =>
+      caller(EDITOR).update({
+        id: AUTOMATION,
+        triggerConfig: { readScope: "pod" },
+      })
+    );
+    await refusedAndUnchanged(() =>
+      caller(POD_ADMIN).update({
+        id: AUTOMATION,
+        triggerConfig: { readScope: "pod", note: "x" },
+      })
+    );
+  });
+
+  it("refuses a value its runs would not read", async () => {
+    await expect(
+      caller(OWNER).update({
+        id: AUTOMATION,
+        triggerConfig: { readScope: "everyone" },
+      })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+});
+
+describe("what a run left out, said to its owner only", () => {
+  it("the owner reads how many records it left out; another member of the space reads nothing of it", async () => {
+    const runId = randomUUID();
+    await q(
+      `insert into automation_runs (id, automation_id, workspace_id, status, started_at, triggered_by)
+       values ($1, $2, $3, 'completed', now(), $4)`,
+      [runId, AUTOMATION, WS, OWNER]
+    );
+    await q(
+      `insert into automation_step_runs (id, run_id, node_id, status, resolved_inputs)
+       values ($1, $2, 'list', 'completed', '{"__notShared": 2}'::jsonb)`,
+      [randomUUID(), runId]
+    );
+    const said =
+      "2 records left out: not everybody in this space can read them.";
+    const page = async (userId: string) =>
+      JSON.stringify(await caller(userId).getRun({ runId }));
+    const list = async (userId: string) =>
+      JSON.stringify(
+        await caller(userId).listRuns({ automationId: AUTOMATION })
+      );
+
+    expect(await page(OWNER)).toContain(said);
+    for (const read of [await page(EDITOR), await list(EDITOR)]) {
+      expect(read).not.toContain("left out");
+      expect(read).not.toContain("__notShared");
+    }
+    // The list carries no step content, for the owner either.
+    expect(await list(OWNER)).not.toContain("left out");
   });
 });
 

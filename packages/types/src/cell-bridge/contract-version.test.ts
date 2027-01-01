@@ -187,6 +187,8 @@ import {
  * 72 adds the line the bar sends into a conversation (`sendLine.preview`,
  * `send_line`).
  * 73 adds a page edited by hand (`pageLayout.get`, `save_page`).
+ * 74 adds `type` to `relations.members` (a list made by hand).
+ * 75 adds one image of a markdown document (`documents.image`).
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -284,9 +286,14 @@ const RECORDED_SHAPES: Record<number, string> = {
   // 73: this test's own shape code run in Node (the same script reproduces the
   // recorded 72 hash); CI checks it.
   73: "e33e4b2686c08de782e6917ae492508b3c901f1025a6a6f2d4925465f29f5f08",
-  // 75: this test's own shape code run in Node, on top of 73 (74 is claimed by
-  // other open changes); without `editorPodLensOps` it gives back 73's hash.
-  75: "b0eb7c75ef0557b5038528f94d745784695ac7a5c39af97ef9f85cbc60a39c00",
+  // 74: printed by this test in CI.
+  74: "7427d8f26274ab8741197508680f2427f70df734de07a4d9c26f79ab351f6a46",
+  // 75: this test's own shape code run in Node (the same script reproduces the
+  // recorded 74 hash); CI checks it.
+  75: "71021741c14b17a6a2b7d005541b0c32dcaceaabab3a51daa4087ad148d8ee6d",
+  // 77: this test's own shape code run in Node, on top of 75 (76 is claimed by
+  // other open changes); without `editorPodLensOps` it gives back 75's hash.
+  77: "cf7d12eb0e2cf198581cf1750e30dcc08a46635e517ceb6458b2df5385846005",
 };
 
 describe("the frame contract's version", () => {
@@ -662,6 +669,7 @@ describe("the frame contract at 70 (members)", () => {
     expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(70);
     expect(CELL_BRIDGE_READ_OPS["relations.members"]).toEqual([
       "id",
+      "type",
       "limit",
       "offset",
     ]);
@@ -852,5 +860,16 @@ describe("the frame contract at 73", () => {
       baseRevision: "posint!",
       page: "structure!",
     });
+  });
+});
+
+describe("the frame contract at 75", () => {
+  it("is at least 75 from a document's images on (documents.image)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(75);
+    expect(CELL_BRIDGE_READ_OPS["documents.image"]).toEqual([
+      "src",
+      "documentId",
+      "load",
+    ]);
   });
 });

@@ -126,6 +126,10 @@ jobs:
       negctl: ${{ steps.decide.outputs.negctl }}
       negctl_tests: ${{ steps.decide.outputs.negctl_tests }}
       hold: ${{ steps.decide.outputs.hold }}
+      # 'true': a draft that waits for the merge queue. Every job below but
+      # Preflight is then skipped before it takes a runner. Only with
+      # hold=draft and the artifact the merge bot looks for uploaded.
+      held: ${{ steps.held.outcome == 'success' && 'true' || '' }}
       dependents: ${{ steps.decide.outputs.dependents }}
       cp_parity: ${{ steps.decide.outputs.cp_parity }}
       reuse: ${{ steps.decide.outputs.reuse }}
@@ -167,6 +171,31 @@ jobs:
           # off is a reviewed one-line PR.
           QUEUE_VERDICT: "on"
         run: node scripts/ci-changes.mjs
+
+      # MERGE QUEUE FIRST (founder, 2026-12-31): while the merge queue has an
+      # entry, a draft's jobs wait; the merge bot runs this again once it is
+      # empty (scripts/ci/queue-first.mjs). Never a ready PR, a queue entry or
+      # a push. If either step fails, the draft does not wait.
+      - name: Merge queue first (a draft waits while it has entries)
+        id: queue-first
+        if: ${{ github.event_name == 'pull_request' && steps.decide.outputs.hold == 'draft' }}
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          HELD_FILE: ${{ runner.temp }}/queue-first/held.txt
+        run: node scripts/ci/queue-first.mjs
+
+      - name: This draft waits for the merge queue
+        id: held
+        if: ${{ steps.queue-first.outputs.busy == 'true' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: waits-for-merge-queue
+          path: ${{ runner.temp }}/queue-first/held.txt
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
 
       # The tier this run's Full suite runs, in a step NAME beside "Tested
       # commit": a merge-queue entry reuses only a run of the FULL tier
@@ -281,7 +310,7 @@ jobs:
   gate-lint:
     name: "Release gate: lint"
     needs: [changes, preflight]
-    if: ${{ !cancelled() && needs.preflight.outputs.hold != 'true' && (needs.changes.result != 'success' || needs.changes.outputs.gate == 'true') }}
+    if: ${{ !cancelled() && needs.changes.outputs.held != 'true' && needs.preflight.outputs.hold != 'true' && (needs.changes.result != 'success' || needs.changes.outputs.gate == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -331,7 +360,7 @@ jobs:
   gate-build:
     name: "Release gate: typecheck, build, boot"
     needs: [changes, preflight]
-    if: ${{ !cancelled() && needs.preflight.outputs.hold != 'true' && (needs.changes.result != 'success' || needs.changes.outputs.gate == 'true') }}
+    if: ${{ !cancelled() && needs.changes.outputs.held != 'true' && needs.preflight.outputs.hold != 'true' && (needs.changes.result != 'success' || needs.changes.outputs.gate == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -374,13 +403,15 @@ jobs:
       # runner (2026-10-23: "JavaScript heap out of memory", exit 134, on main
       # and on PRs). ubuntu-latest has 16 GB (public repo). 2026-12-07: 6 GB
       # ran out too (PR #1667, Mark-Compact at ~6046 MB, exit 134) while main
-      # passed just under it; 8 GB leaves the rest of the runner 8 GB. Turbo
-      # passes NODE_OPTIONS through, and this value comes after the 6144 that
-      # packages/api's script puts first, so this one wins.
+      # passed just under it. 2026-12-31: 8 GB ran out in turn (PRs #3080 and
+      # #3241, Mark-Compact at ~8060 MB, exit 134, no type error); 12 GB
+      # leaves the rest of the runner 4 GB. Turbo passes NODE_OPTIONS through,
+      # and this value comes after the 6144 that packages/api's script puts
+      # first, so this one wins.
       - name: Typecheck
         run: pnpm typecheck
         env:
-          NODE_OPTIONS: --max-old-space-size=8192
+          NODE_OPTIONS: --max-old-space-size=12288
 
       # Fail if the generated API-types contract is stale (router changed but
       # @synap-core/api-types/generated.d.ts wasn't regenerated). The frontends
@@ -570,7 +601,7 @@ jobs:
   gate-deploy:
     name: "Release gate: deploy tests"
     needs: [changes, preflight]
-    if: ${{ !cancelled() && needs.preflight.outputs.hold != 'true' && (needs.changes.result != 'success' || (needs.changes.outputs.gate == 'true' && needs.changes.outputs.image == 'true')) }}
+    if: ${{ !cancelled() && needs.changes.outputs.held != 'true' && needs.preflight.outputs.hold != 'true' && (needs.changes.result != 'success' || (needs.changes.outputs.gate == 'true' && needs.changes.outputs.image == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -590,7 +621,7 @@ jobs:
   gate-image:
     name: "Release gate: Docker image"
     needs: [changes, preflight]
-    if: ${{ !cancelled() && needs.preflight.outputs.hold != 'true' && (needs.changes.result != 'success' || (needs.changes.outputs.gate == 'true' && needs.changes.outputs.image == 'true')) }}
+    if: ${{ !cancelled() && needs.changes.outputs.held != 'true' && needs.preflight.outputs.hold != 'true' && (needs.changes.result != 'success' || (needs.changes.outputs.gate == 'true' && needs.changes.outputs.image == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -619,9 +650,11 @@ jobs:
   # run's summary. A job skipped by its `if:` would pass the required check
   # silently (#441: skipped never counts as passed).
   release-gate:
-    name: Release gate
+    # Another name while it waits: GitHub counts a skipped job as passed (#441).
+    # (It shows a skipped job under this expression's text, never evaluated.)
+    name: ${{ needs.changes.outputs.held == 'true' && 'Release gate not run (merge queue first)' || 'Release gate' }}
     needs: [changes, preflight, gate-lint, gate-build, gate-deploy, gate-image]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.changes.outputs.held != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
@@ -680,10 +713,13 @@ jobs:
   # selection (scope=selected, lane L8) and its full tier run in 1 to 8
   # shards sized from their measured cost (`shards`,
   # scripts/test-ratchet-shards.mjs planSelection), a merge-queue entry's full
-  # tier in up to 12 (QUEUE_MAX_SHARDS); a push (main, develop, release/**)
+  # tier in up to 12 (QUEUE_MAX_SHARDS), 12 too on the committed plan when it
+  # gets no cost-sized one (shard-plan-12.json, which also splits the database,
+  # pod-admin and jobs suites file by file); a push (main, develop, release/**)
   # runs the full mode in 8 shards on the committed plan (MAIN_SHARDS,
-  # scripts/ci/shard-plan-8.json, 2026-12-17), and so does every full suite
-  # without a cost-sized plan (a COMMITTED_PLAN change, `changes` failed:
+  # scripts/ci/shard-plan-8.json, 2026-12-17), and so does every other full
+  # suite without a cost-sized plan outside the queue (a PR's COMMITTED_PLAN
+  # change, `changes` failed:
   # 2026-12-25, shard 1 of 4 outgrew its step limit). Measured
   # 2026-10-27: one job took 65 min, of which packages/api (1,950 files) was
   # ~38 min of critical path; split 4 ways it is ~10 min per shard. Since
@@ -712,26 +748,35 @@ jobs:
       matrix:
         shard: ${{ fromJSON(needs.changes.result == 'success' && needs.changes.outputs.shards || '[1,2,3,4,5,6,7,8]') }}
 
-    services:
-      postgres:
-        image: ghcr.io/synap-core/timescaledb-ha:pg16@sha256:6666a756bafd075dfdd9e2ca06361891ffdf27a3a83eac0d5b368df75494bb7f
-        # Public GHCR mirror of timescale/timescaledb-ha (mirror-ci-images.yml): Docker
-        # Hub throttles anonymous pulls from GitHub's runners. Pinned by digest.
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: synap_test
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-        ports:
-          - 5432:5432
-
     steps:
       - name: Checkout Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # THE TEST DATABASE, BESIDE THE INSTALL: a `services:` container is pulled
+      # and health-checked before the first step (median 49 s a shard,
+      # "Initialize containers", 86 shard jobs of 2026-12-31), and nothing
+      # needs it before the migrate step. So it starts here in the background
+      # and the wait sits after the install. Same image (ghcr mirror, pinned by
+      # digest), env and port as the Release gate's service.
+      # The pull is tried 3 times. The container's name is this job's own, so a
+      # shared self-hosted host never loses another job's database; a later
+      # step removes it (a `services:` container was removed by the runner).
+      - name: Start the test database (in the background)
+        env:
+          IMAGE: ghcr.io/synap-core/timescaledb-ha:pg16@sha256:6666a756bafd075dfdd9e2ca06361891ffdf27a3a83eac0d5b368df75494bb7f
+          SHARD: ${{ matrix.shard }}
+        run: |
+          export TEST_PG="synap-ci-pg-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB-$SHARD"
+          echo "TEST_PG=$TEST_PG" >> "$GITHUB_ENV"
+          nohup bash -c '
+            for attempt in 1 2 3; do
+              docker pull "$IMAGE" && break
+              echo "pull attempt $attempt failed"
+              sleep 10
+            done
+            docker run -d --name "$TEST_PG" -p 5432:5432 \
+              -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=synap_test "$IMAGE"
+          ' > "$RUNNER_TEMP/test-postgres.log" 2>&1 &
 
       - name: Monorepo layout + dependencies
         id: setup
@@ -740,6 +785,20 @@ jobs:
           app-id: ${{ vars.SYNAP_READER_APP_ID }}
           app-key: ${{ secrets.SYNAP_READER_APP_KEY }}
           cross-repo-token: ${{ secrets.CROSS_REPO_TOKEN }}
+          skip-gen-types: "true"
+
+      # Over TCP (-h): while the image initialises its database, its temporary
+      # server answers on the socket only.
+      - name: Wait for the test database
+        run: |
+          for _ in $(seq 1 150); do
+            docker exec "$TEST_PG" pg_isready -h 127.0.0.1 -U postgres && exit 0
+            sleep 2
+          done
+          echo "::error::the test database was not ready 5 min after the install: the pull or the start failed, below"
+          cat "$RUNNER_TEMP/test-postgres.log"
+          docker logs --tail 50 "$TEST_PG"
+          exit 1
 
       # The suites below read the migrated schema. Its duration is the one
       # health reading of this runner's Postgres (2-3 s healthy; 858 s on the
@@ -811,6 +870,10 @@ jobs:
           # Reads synap-app's package.json (Synap-core/app-bases).
           SYNAP_APP_REPO: Synap-core/app-bases
           CROSS_REPO_TOKEN: ${{ steps.setup.outputs.token }}
+
+      - name: Remove the test database
+        if: always()
+        run: docker rm -f -v "${TEST_PG:-}" >/dev/null 2>&1 || true
 
       - name: Upload this shard's reports
         if: always()
@@ -888,26 +951,35 @@ jobs:
       matrix:
         shard: ${{ fromJSON(needs.full-suite-infra.outputs.rerun) }}
 
-    services:
-      postgres:
-        image: ghcr.io/synap-core/timescaledb-ha:pg16@sha256:6666a756bafd075dfdd9e2ca06361891ffdf27a3a83eac0d5b368df75494bb7f
-        # Public GHCR mirror of timescale/timescaledb-ha (mirror-ci-images.yml): Docker
-        # Hub throttles anonymous pulls from GitHub's runners. Pinned by digest.
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: synap_test
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-        ports:
-          - 5432:5432
-
     steps:
       - name: Checkout Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # THE TEST DATABASE, BESIDE THE INSTALL: a `services:` container is pulled
+      # and health-checked before the first step (median 49 s a shard,
+      # "Initialize containers", 86 shard jobs of 2026-12-31), and nothing
+      # needs it before the migrate step. So it starts here in the background
+      # and the wait sits after the install. Same image (ghcr mirror, pinned by
+      # digest), env and port as the Release gate's service.
+      # The pull is tried 3 times. The container's name is this job's own, so a
+      # shared self-hosted host never loses another job's database; a later
+      # step removes it (a `services:` container was removed by the runner).
+      - name: Start the test database (in the background)
+        env:
+          IMAGE: ghcr.io/synap-core/timescaledb-ha:pg16@sha256:6666a756bafd075dfdd9e2ca06361891ffdf27a3a83eac0d5b368df75494bb7f
+          SHARD: ${{ matrix.shard }}
+        run: |
+          export TEST_PG="synap-ci-pg-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB-$SHARD"
+          echo "TEST_PG=$TEST_PG" >> "$GITHUB_ENV"
+          nohup bash -c '
+            for attempt in 1 2 3; do
+              docker pull "$IMAGE" && break
+              echo "pull attempt $attempt failed"
+              sleep 10
+            done
+            docker run -d --name "$TEST_PG" -p 5432:5432 \
+              -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=synap_test "$IMAGE"
+          ' > "$RUNNER_TEMP/test-postgres.log" 2>&1 &
 
       - name: Monorepo layout + dependencies
         id: setup
@@ -916,6 +988,20 @@ jobs:
           app-id: ${{ vars.SYNAP_READER_APP_ID }}
           app-key: ${{ secrets.SYNAP_READER_APP_KEY }}
           cross-repo-token: ${{ secrets.CROSS_REPO_TOKEN }}
+          skip-gen-types: "true"
+
+      # Over TCP (-h): while the image initialises its database, its temporary
+      # server answers on the socket only.
+      - name: Wait for the test database
+        run: |
+          for _ in $(seq 1 150); do
+            docker exec "$TEST_PG" pg_isready -h 127.0.0.1 -U postgres && exit 0
+            sleep 2
+          done
+          echo "::error::the test database was not ready 5 min after the install: the pull or the start failed, below"
+          cat "$RUNNER_TEMP/test-postgres.log"
+          docker logs --tail 50 "$TEST_PG"
+          exit 1
 
       - name: Migrate the test database
         run: |
@@ -943,6 +1029,10 @@ jobs:
           TEST_RATCHET_CONCURRENCY: "2"
           TEST_RATCHET_SELECT: ${{ needs.changes.result == 'success' && needs.changes.outputs.select == 'true' && format('{0}/selection/selection.json', runner.temp) || '' }}
 
+      - name: Remove the test database
+        if: always()
+        run: docker rm -f -v "${TEST_PG:-}" >/dev/null 2>&1 || true
+
       - name: Upload this shard's re-run reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -964,7 +1054,7 @@ jobs:
     # One line: the tripwires read a job's `needs:` as one line.
     # prettier-ignore
     needs: [changes, preflight, full-suite-shard, full-suite-infra, full-suite-shard-rerun]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.changes.outputs.held != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -1094,13 +1184,15 @@ jobs:
   # (the failed run prints the command), or with a built tree `pnpm regen`,
   # and commit docs/reference/.
   reference-docs:
-    name: Reference docs are current
+    # Another name while it waits: GitHub counts a skipped job as passed (#441).
+    # (It shows a skipped job under this expression's text, never evaluated.)
+    name: ${{ needs.changes.outputs.held == 'true' && 'Reference docs not run (merge queue first)' || 'Reference docs are current' }}
     needs: [changes, preflight]
     # NEVER SKIPPED (2026-10-29): a merge-queue entry that reuses its PR's
     # all-green run on the same tree (`reuse`) passes through the "Reused"
     # step, which names the reused run; a failed `changes` leaves reuse empty:
     # the work runs.
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.changes.outputs.held != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -1241,6 +1333,7 @@ jobs:
           app-id: ${{ vars.SYNAP_READER_APP_ID }}
           app-key: ${{ secrets.SYNAP_READER_APP_KEY }}
           cross-repo-token: ${{ secrets.CROSS_REPO_TOKEN }}
+          skip-gen-types: "true"
 
       - name: Migrate the test database
         run: pnpm --filter @synap/database migrate
@@ -1285,7 +1378,7 @@ jobs:
     # touch the API surface (scripts/ci/affected.mjs API_SURFACE) passes
     # through the "Not affected" step, which names the decision in the run's
     # summary. Main runs the e2e suite on every push.
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.changes.outputs.held != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -1473,9 +1566,11 @@ jobs:
   # relay-tsc at every new main head): its red is fixed by one owner, as a red
   # main is (.claude/rules/github-ci.md), in the dependent or in backend.
   dependent-repos:
-    name: Dependent repos typecheck
+    # Another name while it waits: GitHub counts a skipped job as passed (#441).
+    # (It shows a skipped job under this expression's text, never evaluated.)
+    name: ${{ needs.changes.outputs.held == 'true' && 'Dependent repos not run (merge queue first)' || 'Dependent repos typecheck' }}
     needs: [changes, preflight]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.changes.outputs.held != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 50
     # Two halves in ONE required check (founder, 1 Dec 2026, option D of

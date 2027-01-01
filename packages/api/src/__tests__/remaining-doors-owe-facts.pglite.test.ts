@@ -211,16 +211,22 @@ const memberEdges = (automationId: string, projectId: string) =>
     [automationId, projectId]
   );
 
-const notify = (workspaceId: string) =>
-  NotificationService.create({
+const notify = async (workspaceId: string) => {
+  const automationId = randomUUID();
+  await q(
+    `insert into automations (id, created_by, workspace_id, name) values ($1, $2, $3, 'Rule')`,
+    [automationId, USER, workspaceId]
+  );
+  return NotificationService.create({
     type: "automation.notification",
     userId: USER,
     workspaceId,
     sourceType: "automation",
-    sourceId: randomUUID(),
+    sourceId: automationId,
     groupKey: randomUUID(),
     data: { title: "Digest", body: "b" },
   } as never);
+};
 
 const personKey = (keyName: string) =>
   mintPersonKey({

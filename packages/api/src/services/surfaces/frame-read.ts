@@ -650,7 +650,7 @@ export async function isSynapBundleCell(
 /**
  * Pod-wide is the command bar slot's, and, for the reads of
  * `CELL_BRIDGE_EDITOR_POD_LENS_OPS` alone, that of the cells of Synap's own
- * pack a page or slides are edited in (frame contract 75). Any other cell is
+ * pack a page or slides are edited in (frame contract 77). Any other cell is
  * refused, whatever it declares: a declared save counts only on a cell whose
  * bundle is Synap's.
  */

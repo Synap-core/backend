@@ -48,7 +48,7 @@ function codeOf(line: string): string {
 }
 
 const CONNECT_CATALOGS = [
-  "app/accounts/_lib/copy.ts",
+  "app/(admin)/accounts/_lib/copy.ts",
   "app/_lib/connect/copy.ts",
   "app/_lib/secret/copy.ts",
 ];

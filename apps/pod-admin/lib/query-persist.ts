@@ -93,19 +93,26 @@ const NEVER_PERSIST_PATH_WORDS = [
  * `connectors.liveRecords`: a live source's list, which its service lets the
  * pod show and forbids it to keep.
  *
+ * `documents.image`: an image's bytes, up to megabytes each.
+ *
  * `shares.openPage` and `shares.listPageShares`: a page somebody stops sharing
  * must not stay readable from this browser's disk, nor the addresses it was
  * shared with. `shares.viewPerson` and `shares.listViewCopies`: the same for
- * a view, and who is on this pod.
+ * a view, and who is on this pod. `shares.publicLink` is the link itself, a
+ * secret; `shares.sharedNow`: a Share button never shows what was shared
+ * yesterday as shared now.
  */
 const NEVER_PERSIST_PATHS = [
   "renderers.hostModules",
   "renderers.hostModuleManifest",
   "connectors.liveRecords",
+  "documents.image",
   "shares.openPage",
   "shares.listPageShares",
   "shares.viewPerson",
   "shares.listViewCopies",
+  "shares.publicLink",
+  "shares.sharedNow",
 ] as const;
 
 /**

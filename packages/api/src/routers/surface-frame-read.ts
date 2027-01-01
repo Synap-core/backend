@@ -82,7 +82,7 @@ export const frameReadInput = z.object({
    * The host's POD-WIDE lens (frame contract 39): the command bar's host
    * stamps it on `find.things` or `search.records` to read the viewer's whole
    * floor instead of the page's space, and a page or slides editor's host on
-   * `palette.search` (75). Only `true` counts; any other surface or op, or
+   * `palette.search` (77). Only `true` counts; any other surface or op, or
    * with a project lens or filter, is refused (`cause.reasonCode:
    * "FRAME_POD_LENS_REFUSED"`). A frame never sends it: its host does.
    */

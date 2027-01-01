@@ -324,6 +324,8 @@ interface Done {
   summary: InstallSummary;
   /** The capability's key, read off the result, to find the tool just added. */
   toolKey: string | null;
+  /** It was sent as a request to an admin (the preview's `needsAdmin`). */
+  askedAdmin: boolean;
 }
 
 function toolKeyOf(outcome: InstallOutcome): string | null {
@@ -451,6 +453,7 @@ function GuidedInstall({
       setDone({
         summary: describeInstall(outcome),
         toolKey: toolKeyOf(outcome),
+        askedAdmin: preflight.data?.needsAdmin === true,
       });
       setAt("ready");
       // What an install can change: the package's own "Installed", the
@@ -850,9 +853,11 @@ function AddStep({
             ? t("review.adding")
             : failure
               ? t("review.retry")
-              : action.label === "add"
-                ? t("review.add", { name: pkg.name })
-                : t("add.without")}
+              : data.needsAdmin
+                ? t("review.askAdmin")
+                : action.label === "add"
+                  ? t("review.add", { name: pkg.name })
+                  : t("add.without")}
         </Button>
         {blockedHint && !installing && (
           <p className="w-full type-meta text-foreground/65 sm:w-auto">
@@ -1234,7 +1239,7 @@ function ReadyStep({
         <div className="flex items-start gap-2.5">
           <Clock size={15} className="mt-0.5 shrink-0 text-status-stale" />
           <p className="type-caption leading-relaxed text-foreground/80">
-            {t("ready.proposed")}
+            {done.askedAdmin ? t("ready.askedAdmin") : t("ready.proposed")}
           </p>
         </div>
         <Link

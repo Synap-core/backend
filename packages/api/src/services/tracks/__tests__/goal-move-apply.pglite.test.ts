@@ -863,6 +863,71 @@ describe("an agent's move", () => {
     } as never);
   };
 
+  /** The request of `person` to move `root`, approved by U. */
+  const movedFor = async (root: string, person: string | null) => {
+    await move(root, caller(U, true));
+    const id = await stored();
+    await q(`update proposals set subject_user_id = $2 where id = $1`, [
+      id,
+      person,
+    ]);
+    return approve(U, id);
+  };
+
+  it("a rule its playbook was missing is made for the request's person, not the approver", async () => {
+    h.real = true;
+    const root = await goal("Asked for");
+    const playbookId = randomUUID();
+    const activatorKey = "schedule:0 9 * * 1";
+    await q(
+      `insert into playbooks (id, name, status, workspace_id, subject_profile, created_by, goal_template, stages, params) values ($1,'Weekly look','active',$2,$3::jsonb,$4,'Look at the week','[]'::jsonb,'[]'::jsonb)`,
+      [
+        playbookId,
+        OLD_SPACE,
+        JSON.stringify({
+          activators: [{ on: "schedule", cron: "0 9 * * 1", mode: "run" }],
+        }),
+        U,
+      ]
+    );
+    await enableWorker({ userId: U, playbookId, activatorKey, trackId: root });
+    const own = `playbook-activator:${playbookId}`;
+    const rules = () =>
+      q<{ id: string; user_id: string }>(
+        `select id, user_id from skills where metadata->'rule'->'seed'->>'template' = $1`,
+        [own]
+      );
+    // The playbook's own rule is missing.
+    await q(
+      `delete from skills where metadata->'rule'->'seed'->>'template' = $1`,
+      [own]
+    );
+    await q(`update playbooks set metadata = '{}'::jsonb where id = $1`, [
+      playbookId,
+    ]);
+    await movedFor(root, V);
+    expect(await projectOf("project_tracks", root)).toBe(TO);
+    const made = await rules();
+    expect(made.map((r) => r.user_id)).toEqual([V]);
+    expect(
+      await q(
+        `select created_by from automations where metadata->>'ruleId' = $1`,
+        [made[0]!.id]
+      )
+    ).toEqual([{ created_by: V }]);
+  });
+
+  it("with a worker, is refused for a request that records nobody, before it moves", async () => {
+    const root = await goal("Nobody's");
+    const w = await worker(root);
+    await expect(movedFor(root, null)).rejects.toThrow(
+      "does not say whose it is"
+    );
+    expect(await projectOf("project_tracks", root)).toBe(FROM);
+    expect(h.rebuilds).toEqual([]);
+    expect(await automationStatus(w.automationId)).toBe("active");
+  });
+
   it("is a request that says what would move, and moves once approved", async () => {
     const w = await whole();
     const before = await state();

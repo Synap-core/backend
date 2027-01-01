@@ -163,7 +163,7 @@ function PartlyRead({ retry }: { retry?: () => void }) {
  * object only. Once picked the failure goes and the page's own content
  * draws, with the switch's "Not your default" mark and its Reset.
  */
-export function BasicLookDoor({ subject }: { subject: RendererSubject }) {
+function BasicLookDoor({ subject }: { subject: RendererSubject }) {
   return (
     <Button
       size="sm"
@@ -680,7 +680,7 @@ export function CellByKey({
         // A local pack's cell never acts: its code is not the pod's verified
         // bundle (`cellMayAct` trusts the INSTALLED row).
         acts={!review && !proposed && !query.local && cellMayAct(query.data)}
-        // The same row, for its search (frame contract 75); the pod checks it.
+        // The same row, for its search (frame contract 77); the pod checks it.
         podLens={
           !review && !proposed && !query.local && cellEditsByHand(query.data)
         }

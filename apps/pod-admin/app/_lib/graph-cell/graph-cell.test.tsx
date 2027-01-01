@@ -95,7 +95,7 @@ describe("the pod's maps are the bundle's cells", () => {
       expect(h.cellAsked).toEqual([{ typeKey: key }]);
       expect(out).toContain('aria-busy="true"');
       expect(out).not.toContain("<svg");
-      expect(out).not.toContain("comes with a Synap plan");
+      expect(out).not.toContain("comes with a plan.");
     }
   });
 
@@ -113,7 +113,7 @@ describe("the pod's maps are the bundle's cells", () => {
       ]) {
         h.cellAsked.length = 0;
         const out = draw(map, s);
-        expect(out).toContain("The map comes with a Synap plan");
+        expect(out).toContain("comes with a plan.");
         expect(out).toContain(bodies[map]);
         expect(out).not.toContain("Try again");
         expect(out).not.toContain("<iframe");
@@ -129,7 +129,7 @@ describe("the pod's maps are the bundle's cells", () => {
       data: undefined,
     });
     expect(out).toContain("Try again");
-    expect(out).not.toContain("comes with a Synap plan");
+    expect(out).not.toContain("comes with a plan.");
   });
 
   it("on its own page (Data, Engine) the map fills its region; elsewhere it keeps its box", () => {

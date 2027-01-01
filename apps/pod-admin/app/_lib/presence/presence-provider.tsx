@@ -14,9 +14,9 @@
  * It names what is being approved (the request's heading, derived like its
  * page through `proposalHeading` and the vocabulary door); why the browser
  * asks for Touch ID or a security key is one "Why?" away. With no passkey on
- * this pod, or a browser that cannot use one, it says so: add one on the
- * passkeys page (a new tab; the dialog then says to come back and press Try
- * again), or approve in Relay with Face ID.
+ * this pod: set up this device right here where the browser can create one,
+ * else add one on the passkeys page (a new tab), or approve in Relay with
+ * Face ID. Coming back to the page reads again what was done elsewhere.
  *
  * Which prompt Confirm opens follows where the person's passkeys live and
  * whether a password-manager extension took over WebAuthn in this page
@@ -84,8 +84,9 @@ import {
   type PasskeyRoute,
 } from "../../../lib/passkey";
 import { CopyButton } from "../copy-button";
+import { isProposalUndecided } from "@synap-core/types/proposals/attention";
 import { proposalHeading } from "@synap-core/types/proposals/readings";
-import { PASSKEYS_PATH } from "../../settings/security/passkeys-path";
+import { PASSKEYS_PATH } from "../../(admin)/settings/security/passkeys-path";
 import { presenceT } from "./copy";
 import { failedPromptWord, presenceDialogView } from "./dialog-model";
 import { DeviceLinkPanel } from "./device-link/DeviceLinkPanel";
@@ -105,6 +106,29 @@ type PresenceChallenge = inferRouterOutputs<AppRouter>["presence"]["challenge"];
 /** A challenge this close to its end is read again before the prompt. */
 const CHALLENGE_MARGIN_MS = 15_000;
 
+/** An up-front ask stays hidden this long; a slower read is shown, with its way out. */
+const SLOW_READ_MS = 1_000;
+
+/** A challenge read that has not answered by then has failed: Try again. */
+const READ_TIMEOUT_MS = 15_000;
+
+class ReadTimedOut extends Error {}
+
+/** `work`, or {@link ReadTimedOut} once `ms` have passed. */
+async function within<T>(work: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      work,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new ReadTimedOut()), ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** The ONE recovery door ("I lost my passkey"), a page of pod admin. */
 const RECOVERY_PATH = CONSOLE_PAGES.presenceRecovery.path;
 
@@ -118,9 +142,9 @@ interface Ask {
   refusal: PresenceRefusalCode;
   progress?: PresenceProgress;
   /**
-   * Asked before the first try (a sensitive request). The dialog opens only
-   * once the person can prove: no usable passkey, or an unreadable
-   * challenge, resolves null without showing it, and the pod decides.
+   * Asked before the first try (a sensitive request). The dialog opens once
+   * the person can prove, or once the read is slow (`SLOW_READ_MS`): no
+   * usable passkey, or a refused read, resolves null and the pod decides.
    */
   upFront: boolean;
   resolve: (proof: PresenceProof | null) => void;
@@ -132,7 +156,12 @@ type Outcome = { proof: PresenceProof | null } | { error: Error };
 type Phase =
   | { kind: "reading" }
   /** The pod's own words, shown small under the headline (never the headline). */
-  | { kind: "read-failed"; detail: string | null }
+  | {
+      kind: "read-failed";
+      detail: string | null;
+      /** An up-front ask's first read ran out of time: Try again is still that first read. */
+      mayPass?: boolean;
+    }
   | {
       kind: "ready";
       challenge: PresenceChallenge;
@@ -264,6 +293,7 @@ function PresenceDialog({
   settle: (outcome: Outcome) => void;
 }) {
   const t = presenceT();
+  const utils = trpc.useUtils();
   const challengeMutation = trpc.presence.challenge.useMutation();
   const readChallenge = challengeMutation.mutateAsync;
   // Each phase belongs to one ask: a new ask starts at "reading" from its
@@ -326,6 +356,8 @@ function PresenceDialog({
   // The last proof this dialog handed over was a typed code: a refusal of it
   // reopens on the code field, saying why.
   const typedLast = useRef(false);
+  // The passkey prompt on screen: "Not now" closes it.
+  const prompt = useRef<AbortController | null>(null);
   // The ask the latest read belongs to: a late answer of a closed ask is dropped.
   const live = useRef<Ask | null>(null);
   const setPhase = (forAsk: Ask, next: Phase) => {
@@ -348,7 +380,10 @@ function PresenceDialog({
   read.current = async (current: Ask, note: string | null, mayPass = false) => {
     setPhase(current, { kind: "reading" });
     try {
-      const challenge = await readChallenge(challengeInput(current.subject));
+      const challenge = await within(
+        readChallenge(challengeInput(current.subject)),
+        READ_TIMEOUT_MS
+      );
       if (
         mayPass &&
         (challenge.passkey === null || !isPasskeyAssertionSupported()) &&
@@ -359,7 +394,8 @@ function PresenceDialog({
       }
       setPhase(current, { kind: "ready", challenge, note });
     } catch (err) {
-      if (mayPass) {
+      const timedOut = err instanceof ReadTimedOut;
+      if (mayPass && !timedOut) {
         if (live.current === current) settle({ proof: null });
         return;
       }
@@ -367,7 +403,10 @@ function PresenceDialog({
       setPhase(current, {
         kind: "read-failed",
         detail:
-          err instanceof Error ? (readableError(err.message) ?? null) : null,
+          err instanceof Error && !timedOut
+            ? (readableError(err.message) ?? null)
+            : null,
+        mayPass,
       });
     }
   };
@@ -393,12 +432,24 @@ function PresenceDialog({
         : againNote(ask.refusal)
       : againNote(ask.refusal);
     void read.current(ask, note, ask.upFront);
+    // Slow: the dialog shows what it waits for, and "Not now".
+    const slow = setTimeout(
+      () =>
+        setState((prev) =>
+          prev.ask === ask ? { ...prev, shown: true } : prev
+        ),
+      SLOW_READ_MS
+    );
+    return () => {
+      clearTimeout(slow);
+      prompt.current?.abort();
+    };
   }, [ask]);
 
   async function submitCode(challenge: PresenceChallenge) {
     if (!ask) return;
     if (Date.parse(challenge.expiresAt) - Date.now() < CHALLENGE_MARGIN_MS) {
-      await read.current(ask, null);
+      await read.current(ask, t("again.expired"));
       return;
     }
     const proof = typedProof(challenge.challengeId, typedCode);
@@ -414,12 +465,20 @@ function PresenceDialog({
     // Read a fresh one rather than sign a challenge about to lapse; the
     // person clicks again (the prompt needs that click).
     if (Date.parse(challenge.expiresAt) - Date.now() < CHALLENGE_MARGIN_MS) {
-      await read.current(ask, null);
+      await read.current(ask, t("again.expired"));
       return;
     }
+    const asking = new AbortController();
+    prompt.current = asking;
     setPhase(ask, { kind: "signing", challenge });
     try {
-      const credential = await getPasskeyAssertion(challenge.passkey, route);
+      const credential = await getPasskeyAssertion(
+        challenge.passkey,
+        route,
+        asking.signal
+      );
+      // Given up on: a late signature never answers this ask or the next one.
+      if (asking.signal.aborted) return;
       // This browser reaches a passkey of this pod: remembered, so it is
       // not offered to set one up here.
       rememberThisDevicePasskey();
@@ -431,6 +490,7 @@ function PresenceDialog({
         },
       });
     } catch (err) {
+      if (asking.signal.aborted) return;
       const cancelled = err instanceof PasskeyCancelled;
       const offer = otherRoute(plan, route);
       const { word, name } = failedPromptWord({
@@ -461,10 +521,12 @@ function PresenceDialog({
   // A change this page makes itself (`doing`), not an approval: its own
   // words, and only this browser can prove it (no Relay).
   const doing = ask?.subject.doing ?? null;
-  const decline = () =>
+  const decline = () => {
+    prompt.current?.abort();
     settle({
       error: new PresenceDeclined(t(doing ? "declined.act" : "declined")),
     });
+  };
   const challenge =
     phase.kind === "ready" || phase.kind === "signing" ? phase.challenge : null;
   const progress = ask?.progress;
@@ -499,7 +561,73 @@ function PresenceDialog({
     toggle("setUp", false);
     if (ask) void read.current(ask, t("setUp.done"));
   };
-  const reread = () => ask && void read.current(ask, null);
+  const reread = () =>
+    ask &&
+    void read.current(
+      ask,
+      null,
+      phase.kind === "read-failed" && phase.mayPass === true
+    );
+  // A request approved elsewhere (Relay) while this dialog is open: the page
+  // draws it, and the dialog leaves. A failed read changes nothing here.
+  const checkRequest = async (current: Ask) => {
+    if (view.relayDevice === null || !("proposalId" in current.subject)) return;
+    const { proposalId } = current.subject;
+    const fresh = await utils.client.proposals.get
+      .query({ proposalId })
+      .catch(() => null);
+    if (!fresh || live.current !== current) return;
+    utils.proposals.get.setData({ proposalId }, fresh);
+    if (isProposalUndecided(fresh.status)) return;
+    settle({
+      error: new PresenceDeclined(
+        t(
+          fresh.status === "approved"
+            ? "elsewhere.approved"
+            : "elsewhere.decided"
+        )
+      ),
+    });
+  };
+  const tryAgain = () => {
+    if (ask) void checkRequest(ask);
+    reread();
+  };
+  // Back on this page: what was approved, or added, elsewhere is seen. The
+  // dialog keeps what it shows until the answer is there.
+  const onReturn = useRef<() => void>(() => undefined);
+  onReturn.current = () => {
+    if (!ask || phase.kind !== "ready") return;
+    void checkRequest(ask);
+    if (phase.challenge.passkey || canType(phase.challenge) || view.panel)
+      return;
+    readChallenge(challengeInput(ask.subject)).then(
+      (fresh) =>
+        setState((prev) =>
+          prev.ask === ask && prev.phase.kind === "ready"
+            ? { ...prev, phase: { ...prev.phase, challenge: fresh } }
+            : prev
+        ),
+      () => undefined
+    );
+  };
+  useEffect(() => {
+    if (!ask) return;
+    const seen = () => {
+      if (document.visibilityState === "visible") onReturn.current();
+    };
+    document.addEventListener("visibilitychange", seen);
+    return () => document.removeEventListener("visibilitychange", seen);
+  }, [ask]);
+  const by = view.codeField ? ".code" : view.relayLead ? ".relay" : "";
+  const relayLine =
+    view.relayDevice === null
+      ? null
+      : view.relayDevice
+        ? t(view.relayLead ? "relay.lead.device" : "relay.device", {
+            device: view.relayDevice,
+          })
+        : t(view.relayLead ? "relay.lead.any" : "relay.any");
   const status = !view.status
     ? ""
     : "word" in view.status
@@ -542,10 +670,15 @@ function PresenceDialog({
                 <ApprovingWhat
                   proposalId={challenge.proposalId}
                   label={ask?.subject.label}
-                  byCode={view.codeField}
+                  by={by}
                 />
               ) : (
                 <p>{t("action.unnamed")}</p>
+              )}
+              {view.relayLead && (
+                <p className="font-medium" data-presence-relay-lead="">
+                  {relayLine}
+                </p>
               )}
               {view.codeField && challenge && (
                 <Input
@@ -592,7 +725,11 @@ function PresenceDialog({
                   )}
                   <p>
                     {view.notice === "noPasskey"
-                      ? t("noPasskey.body")
+                      ? t(
+                          view.primary === "setUp"
+                            ? "noPasskey.body.setUp"
+                            : "noPasskey.body"
+                        )
                       : t("unsupported.body")}
                   </p>
                 </div>
@@ -617,12 +754,8 @@ function PresenceDialog({
                   />
                 </div>
               )}
-              {view.relayDevice !== null && (
-                <p className="text-foreground/55">
-                  {view.relayDevice
-                    ? t("relay.device", { device: view.relayDevice })
-                    : t("relay.any")}
-                </p>
+              {relayLine && !view.relayLead && (
+                <p className="text-foreground/55">{relayLine}</p>
               )}
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
                 {view.useCode && (
@@ -669,16 +802,12 @@ function PresenceDialog({
           )}
         </ModalBody>
         <ModalFooter>
-          <Button
-            variant="light"
-            onPress={decline}
-            isDisabled={phase.kind === "signing"}
-          >
+          <Button variant="light" onPress={decline}>
             {t(view.decline)}
           </Button>
           {/* With the panel open, its own actions lead; the way out stays. */}
           {view.secondary === "tryAgain" && (
-            <Button variant="flat" onPress={reread}>
+            <Button variant="flat" onPress={tryAgain}>
               {t("tryAgain")}
             </Button>
           )}
@@ -709,8 +838,18 @@ function PresenceDialog({
             </Button>
           )}
           {view.primary === "tryAgain" && (
-            <Button color="primary" autoFocus onPress={reread}>
+            <Button color="primary" autoFocus onPress={tryAgain}>
               {t("tryAgain")}
+            </Button>
+          )}
+          {view.primary === "setUp" && (
+            <Button
+              color="primary"
+              autoFocus
+              onPress={() => toggle("setUp", true)}
+              data-presence-set-up=""
+            >
+              {t("setUp")}
             </Button>
           )}
           {view.primary === "addPasskey" && (
@@ -759,31 +898,33 @@ const TONE = {
   danger: "text-danger",
 } as const;
 
+type ConfirmBy = "" | ".code" | ".relay";
+
 /** "To approve “<heading>”…": the request's heading, as its own page names it. */
 function ApprovingWhat({
   proposalId,
   label,
-  byCode,
+  by,
 }: {
   proposalId: string;
   /** The page's heading for a request no proposal names. */
   label?: string;
-  /** The person types a code: the sentence no longer says "passkey". */
-  byCode: boolean;
+  /** How they confirm, when not with a passkey: the sentence says it. */
+  by: ConfirmBy;
 }) {
   const t = presenceT();
   if (label) {
-    return <p>{t(byCode ? "action.code" : "action", { action: label })}</p>;
+    return <p>{t(`action${by}`, { action: label })}</p>;
   }
-  return <ProposalHeading proposalId={proposalId} byCode={byCode} />;
+  return <ProposalHeading proposalId={proposalId} by={by} />;
 }
 
 function ProposalHeading({
   proposalId,
-  byCode,
+  by,
 }: {
   proposalId: string;
-  byCode: boolean;
+  by: ConfirmBy;
 }) {
   const t = presenceT();
   const query = trpc.proposals.get.useQuery(
@@ -791,9 +932,9 @@ function ProposalHeading({
     { enabled: isUuid(proposalId), retry: false }
   );
   const p = query.data;
-  if (!p) return <p>{t(byCode ? "action.unnamed.code" : "action.unnamed")}</p>;
+  if (!p) return <p>{t(`action.unnamed${by}`)}</p>;
   const payload =
     (p as { request?: { data?: unknown } | null }).request?.data ?? p.data;
   const { heading } = proposalHeading(p, payload);
-  return <p>{t(byCode ? "action.code" : "action", { action: heading })}</p>;
+  return <p>{t(`action${by}`, { action: heading })}</p>;
 }

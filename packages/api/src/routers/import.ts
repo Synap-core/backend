@@ -6,6 +6,7 @@
  * Reuses documents.upload, entities.create, chat.createExternalChannel + message insert.
  */
 
+import { requireOwnedSessionHandle } from "./hub-protocol/_middleware/session.js";
 import { z } from "zod";
 import { router, workspaceProcedure, podProcedure } from "../trpc.js";
 import { getDb } from "@synap/database";
@@ -196,11 +197,20 @@ export const importRouter = router({
     .input(ApplyImportSchema)
     .mutation(async ({ ctx, input }) => {
       const workspaceId = input.workspaceId ?? ctx.workspaceId ?? null;
+      // The session the import is recorded under must be the caller's own: a
+      // body handle that is not, or names no session, is refused before
+      // anything is written (the same door as the Hub import doors).
+      const sessionId =
+        (await requireOwnedSessionHandle(
+          ctx.userId as string,
+          null,
+          input.sessionId
+        )) ?? null;
       const orchestrator = new ImportOrchestrator({
         workspaceId,
         userId: ctx.userId as string,
         trpcCtx: ctx as unknown as Record<string, unknown>,
-        sessionId: input.sessionId ?? null,
+        sessionId,
         projectId: input.projectId ?? null,
       });
       return orchestrator.apply({

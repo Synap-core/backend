@@ -917,7 +917,7 @@ async function deliverToNotificationInternal(
 
   const notificationId = await NotificationService.create({
     type: surface.notificationType,
-    workspaceId: request.workspaceId ?? "default",
+    workspaceId: request.workspaceId ?? null,
     userId: request.userId,
     sourceType: sourceTypeMap[request.content.sourceType] ?? "system",
     sourceId: request.content.sourceId,

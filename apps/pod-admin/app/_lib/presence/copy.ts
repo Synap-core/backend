@@ -23,6 +23,8 @@ export const en = {
   "action.unnamed": "To approve this request, confirm with your passkey.",
   approvalSet: "{n, plural, one {# request} other {# requests}}",
   "action.unnamed.code": "To approve this request, type a code.",
+  "action.relay": "To approve “{action}”, confirm in Relay.",
+  "action.unnamed.relay": "To approve this request, confirm in Relay.",
   act: "Confirm “{doing}” with your passkey.",
   "act.code": "Confirm “{doing}” with a code.",
   whyToggle: "Why?",
@@ -64,7 +66,7 @@ export const en = {
   "device.closed":
     "Nothing was confirmed. If the prompt didn’t offer your passkey, this browser can’t reach the passkey on this device. Use another browser.",
   // Why a new passkey could not be created (`PasskeyCreateFailed.reason`):
-  // Settings › Security and the invite page.
+  // Settings › Profile and security and the invite page.
   "create.exists":
     "A passkey for this pod is already there. Use that one, or choose another place for the new one.",
   "create.timeout": "The passkey prompt closed before it finished. Try again.",
@@ -74,10 +76,19 @@ export const en = {
   "noPasskey.title.act": "Add a passkey to do this here",
   "noPasskey.body":
     "You have no passkey on this pod yet. Add one under Security, then try again.",
+  "noPasskey.body.setUp":
+    "You have no passkey on this pod yet. Set up this device, then confirm with it.",
   "unsupported.body":
     "This browser can’t use a passkey. Open pod admin in a browser that can.",
   "relay.device": "Or approve it in Relay on {device}, with Face ID.",
   "relay.any": "Or approve it in Relay on your phone, with Face ID.",
+  // Relay is the only way this person has.
+  "relay.lead.device":
+    "Approve it in Relay on {device}, with Face ID, then come back here.",
+  "relay.lead.any":
+    "Approve it in Relay on your phone, with Face ID, then come back here.",
+  "elsewhere.approved": "This request is already approved.",
+  "elsewhere.decided": "This request is already decided.",
   addPasskey: "Add a passkey",
   comeBack:
     "Add your passkey in the tab that opened, then come back here and press Try again.",
@@ -113,13 +124,15 @@ const fr: Catalog<typeof en> = {
   "action.unnamed":
     "Pour approuver cette demande, confirmez avec votre clé d’accès.",
   "action.unnamed.code": "Pour approuver cette demande, saisissez un code.",
+  "action.relay": "Pour approuver « {action} », confirmez dans Relay.",
+  "action.unnamed.relay": "Pour approuver cette demande, confirmez dans Relay.",
   "act.code": "Confirmez « {doing} » avec un code.",
   approvalSet: "{n, plural, one {# demande} other {# demandes}}",
   act: "Confirmez « {doing} » avec votre clé d’accès.",
   whyToggle: "Pourquoi ?",
-  why: "Certaines approbations demandent votre présence, pas seulement un navigateur connecté : une app ou une IA qui utilise votre session ne peut pas les approuver à votre place. Votre navigateur va demander Touch ID, Windows Hello ou votre clé de sécurité.",
+  why: "Certaines approbations demandent votre présence, pas seulement un navigateur connecté : une application ou une IA qui utilise votre session ne peut pas les approuver à votre place. Votre navigateur va demander Touch ID, Windows Hello ou votre clé de sécurité.",
   "why.act":
-    "Certaines modifications demandent votre présence, pas seulement un navigateur connecté : une app ou une IA qui utilise votre session ne peut pas les faire à votre place. Votre navigateur va demander Touch ID, Windows Hello ou votre clé de sécurité.",
+    "Certaines modifications demandent votre présence, pas seulement un navigateur connecté : une application ou une IA qui utilise votre session ne peut pas les faire à votre place. Votre navigateur va demander Touch ID, Windows Hello ou votre clé de sécurité.",
   confirm: "Confirmer avec votre clé d’accès",
   notNow: "Pas maintenant",
   stopHere: "Arrêter ici",
@@ -163,10 +176,18 @@ const fr: Catalog<typeof en> = {
   "noPasskey.title.act": "Ajoutez une clé d’accès pour le faire ici",
   "noPasskey.body":
     "Vous n’avez pas encore de clé d’accès sur ce pod. Ajoutez-en une dans Sécurité, puis réessayez.",
+  "noPasskey.body.setUp":
+    "Vous n’avez pas encore de clé d’accès sur ce pod. Configurez cet appareil, puis confirmez avec lui.",
   "unsupported.body":
     "Ce navigateur ne peut pas utiliser de clé d’accès. Ouvrez l’administration du pod dans un navigateur qui le peut.",
   "relay.device": "Ou approuvez dans Relay sur {device}, avec Face ID.",
   "relay.any": "Ou approuvez dans Relay sur votre téléphone, avec Face ID.",
+  "relay.lead.device":
+    "Approuvez dans Relay sur {device}, avec Face ID, puis revenez ici.",
+  "relay.lead.any":
+    "Approuvez dans Relay sur votre téléphone, avec Face ID, puis revenez ici.",
+  "elsewhere.approved": "Cette demande est déjà approuvée.",
+  "elsewhere.decided": "Cette demande est déjà traitée.",
   addPasskey: "Ajouter une clé d’accès",
   comeBack:
     "Ajoutez votre clé d’accès dans l’onglet qui s’est ouvert, puis revenez ici et appuyez sur Réessayer.",
@@ -179,13 +200,13 @@ const fr: Catalog<typeof en> = {
   "passkeyChange.needsProof":
     "Modifier une clé d’accès demande une confirmation avec votre clé d’accès.",
   "doing.recoveryCodes": "Créer de nouveaux codes de récupération",
-  "doing.totpAdd": "Ajouter une app d’authentification",
+  "doing.totpAdd": "Ajouter une application d’authentification",
   confirmCode: "Confirmer avec ce code",
-  "code.label": "Code d’app ou de récupération",
+  "code.label": "Code d’application ou de récupération",
   "code.help":
-    "Les 6 chiffres affichés par votre app d’authentification, ou l’un de vos codes de récupération. Un code de récupération ne sert qu’une fois.",
+    "Les 6 chiffres affichés par votre application d’authentification, ou l’un de vos codes de récupération. Un code de récupération ne sert qu’une fois.",
   "again.code":
-    "Ce code n’a pas confirmé que c’est vous, ou il a déjà servi. Saisissez le code affiché maintenant par votre app, ou un autre code de récupération.",
+    "Ce code n’a pas confirmé que c’est vous, ou il a déjà servi. Saisissez le code affiché maintenant par votre application, ou un autre code de récupération.",
   usePasskey: "Utiliser plutôt votre clé d’accès",
   setUp: "Configurer cet appareil",
   "setUp.done":

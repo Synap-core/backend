@@ -350,6 +350,7 @@ describe("PATCH /rules/:id — an agent PROPOSES", () => {
         id: "prop-1",
         workspaceId: (filed.workspaceId as string | undefined) ?? null,
         agentUserId: AGENT,
+        subjectUserId: USER,
         data: { data: filed.data },
       },
       payload: undefined,

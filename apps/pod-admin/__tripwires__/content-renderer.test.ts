@@ -392,9 +392,6 @@ describe("content is drawn, never injected", () => {
         // The preview of the Page panel and of its full page, ONE frame: only
         // one of the two is open (`personalize.dom.test.tsx`).
         join("app", "_lib", "personalize", "page-preview.tsx"),
-        // The same page as its PDF will be, a step of its Share: ONE frame,
-        // inert, reading nothing.
-        join("app", "_lib", "personalize", "pdf-step.tsx"),
         // The templates of a type (at most six), each the document in it:
         // inert, reading nothing, still while settings change.
         join("app", "_lib", "personalize", "template-gallery.tsx"),
@@ -508,9 +505,7 @@ describe("content is drawn, never injected", () => {
     // used only by a cell embed, a cell's page, a view's page, an entity's
     // detail (`entity-body.tsx`: its own page, and an approved request's live
     // entity, which draws the same body), a text document's page (the
-    // bundle's live editor, frame contract v6), Home's "Made for you" card
-    // (its first record only, capped
-    // by `MAX_FRAMED_ENTITY_CARDS`: `member-home.test.tsx`) and the space map
+    // bundle's live editor, frame contract v6), the space map
     // of a space's and a project's page (one frame per page:
     // `space-map.test.tsx`, `scope-frame.test.tsx`), and a pending request on
     // an entity (`ProposedRendered.tsx`: the entity's renderer with the
@@ -555,7 +550,6 @@ describe("content is drawn, never injected", () => {
         // conversation page or beside panel, with today's transcript as its
         // fallback (`channel-room.test.ts`, `channel-view.test.tsx`).
         join("app", "open", "_views", "channel-room.tsx"),
-        join("app", "(admin)", "home", "_lib", "member-cards.tsx"),
         // The icon picker cell on the header mark of a space or project.
         join("app", "_lib", "identity-mark", "editable-identity-mark.tsx"),
         join("app", "_lib", "space-map", "space-map.tsx"),
@@ -687,12 +681,15 @@ describe("content is drawn, never injected", () => {
         // live preview (`HomePicker`): one Home frame at most, none for a
         // role or an empty kind (founder, 22 Dec 2026, Kind Home).
         join("app", "(admin)", "kinds", "_lib", "kind-page.tsx"),
-        // A goal's page draws the goal's Home (`ScopeHome`, as the space,
-        // project and kind pages do) and the Home picker's live preview
-        // (`HomePicker`): one Home frame, on the Home tab only, none for a
-        // goal with no Home (founder, 22 Dec 2026, Goal Home:
-        // `goal-object.test.tsx`).
+        // A goal: its Home in the whole view (`ObjectVersions`) and the Home
+        // picker's live preview (`HomePicker`), one frame, none for a goal
+        // with no Home (`goal-object.test.tsx`).
         join("app", "_lib", "object", "views", "goal-object.tsx"),
+        // "Create its page" on a space, a project or a goal: the Home picker's
+        // preview, while it is open (`object-versions.dom.test.tsx`).
+        join("app", "_lib", "object", "views", "create-its-page.tsx"),
+        // A session: the page chosen for it (`ObjectVersions`), one frame.
+        join("app", "_lib", "object", "views", "session-body.tsx"),
         // A project's map (design note 39964291 §3): the Map row of its
         // sidebar, the `space-map` cell anchored to the project, one frame.
         join("app", "(admin)", "projects", "[id]", "map", "page.tsx"),

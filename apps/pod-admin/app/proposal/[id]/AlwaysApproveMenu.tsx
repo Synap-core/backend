@@ -24,7 +24,7 @@
  *
  * Every word of the decision speaks through the receipt door
  * (`decision-receipt.ts`); the saved rule's receipt names it and opens it in
- * Approvals, and Settings › Review lists it (both levels) to take it back.
+ * Approvals, and Settings › How I review lists it (both levels) to take it back.
  * Pod admin runs the pod: both triggers are offered to a pod admin only
  * (`ProposalReviewCard`), and the rule door refuses anyone else.
  *

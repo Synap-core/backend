@@ -26,6 +26,7 @@ import {
 import { randomUUID } from "crypto";
 import { computeMessageHash } from "@synap/database";
 
+import { channelVisibilityWhere } from "../../utils/channel-visibility.js";
 import { listChannelsWithFlags } from "./helpers.js";
 
 export const externalProcedures = {
@@ -73,7 +74,8 @@ export const externalProcedures = {
       const channel = await db.query.channels.findFirst({
         where: and(
           eq(channels.id, input.channelId),
-          eq(channels.userId, ctx.userId)
+          eq(channels.userId, ctx.userId),
+          channelVisibilityWhere(ctx.userId)
         ),
       });
       if (!channel)
@@ -125,7 +127,8 @@ export const externalProcedures = {
       const channel = await db.query.channels.findFirst({
         where: and(
           eq(channels.id, input.channelId),
-          eq(channels.userId, ctx.userId)
+          eq(channels.userId, ctx.userId),
+          channelVisibilityWhere(ctx.userId)
         ),
       });
       if (!channel)

@@ -170,7 +170,7 @@ export const fr: Catalog<typeof en> = {
   "saved.proposed":
     "Envoyé en revue. Elle continue comme avant jusqu’à l’approbation.",
   "save.refused":
-    "Vous ne pouvez pas modifier cette automatisation. Seule la personne qui l’a créée, ou un admin de son espace, le peut. Vos changements sont conservés ici.",
+    "Vous ne pouvez pas modifier cette automatisation. Seule la personne qui l’a créée, ou un administrateur de son espace, le peut. Vos changements sont conservés ici.",
   "save.signedOut":
     "Vous êtes déconnecté : rien n’a été enregistré. Vos changements sont conservés ici.",
   "save.invalid": "Le pod a refusé ce changement : {detail}",

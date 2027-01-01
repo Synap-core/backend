@@ -19,7 +19,7 @@
  *    with a project filter: refused `FRAME_POD_LENS_REFUSED`, nothing read
  *    (rules out "any frame widens itself to the pod");
  *  - the cells Synap's pack edits a page and slides in read the palette
- *    search pod-wide, and nothing else (frame contract 75); the same
+ *    search pod-wide, and nothing else (frame contract 77); the same
  *    declaration on another pack's cell, on a cell a space made, or on a row
  *    written over since its install is refused (rules out "whoever says it
  *    saves pages reads the pod");
