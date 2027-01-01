@@ -60,6 +60,20 @@ vi.mock(
   })
 );
 
+/** Every space the executor asked for, and the one it is refused in. */
+const asked: Array<string | null | undefined> = [];
+let refusedIn: string | null = null;
+vi.mock("../../written-space.js", () => ({
+  assertMayWriteInSpace: async (
+    _proposal: unknown,
+    _userId: string,
+    space: string | null | undefined
+  ) => {
+    asked.push(space);
+    if (space && space === refusedIn) throw new Error("no seat there");
+  },
+}));
+
 import { proposalExecRegistry } from "../../execution-registry.js";
 import type { ProposalExecutorArgs } from "../../execution-registry.js";
 import { registerObservationAcceptExecutors } from "../observation-accept.js";
@@ -120,6 +134,8 @@ const run = (a: ProposalExecutorArgs) =>
 
 beforeEach(() => {
   recorded.length = 0;
+  asked.length = 0;
+  refusedIn = null;
   transitions.length = 0;
   writerResult = { id: "evt-keyed" };
   storedNow = {};
@@ -133,6 +149,19 @@ describe("observation/observation.accept", () => {
     expect(
       proposalExecRegistry.resolveExact("observation/observation.accept")
     ).toBeDefined();
+  });
+
+  it("asks for the space the fact names, before it records it", async () => {
+    refusedIn = "ws-2";
+    await expect(run(args(stored({ workspaceId: "ws-2" })))).rejects.toThrow(
+      "no seat there"
+    );
+    expect(recorded).toEqual([]);
+    expect(transitions).toEqual([]);
+
+    await run(args(stored()));
+    expect(asked).toEqual(["ws-2", "ws-1"]);
+    expect(recorded).toHaveLength(1);
   });
 
   it("re-records the same fact as the owner at trust keyed, on the same key", async () => {

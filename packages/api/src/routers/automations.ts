@@ -1431,6 +1431,8 @@ export async function materializeAutomationForPrincipal(input: {
   approvedBy?: string | null | undefined;
   /** Converge retries on a caller-owned id (proposal target, rule id). */
   stableId?: string | undefined;
+  /** Asked with the space it lands in, a playbook's home included, before the insert. */
+  assertSpace?: (workspaceId: string | null) => Promise<void>;
 }): Promise<string | null> {
   const owner = await ownerAndActor(
     input.database,
@@ -1442,6 +1444,7 @@ export async function materializeAutomationForPrincipal(input: {
     input.definition,
     owner.ownerId
   );
+  await input.assertSpace?.(input.definition.workspaceId ?? null);
   const inserted = await insertAutomationAfterGovernance(
     input.database,
     input.definition,

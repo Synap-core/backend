@@ -236,6 +236,7 @@ beforeEach(() => {
   updateReturns = [{ id: SESSION_ID, currentStage: "plan_approved" }];
   sessionRow = {
     id: SESSION_ID,
+    userId: "human-1",
     metadata: {},
     workspaceId: "ws-1",
     goal: "Ship the dev loop",
@@ -345,6 +346,7 @@ describe("apply stamps the session", () => {
   it("deploy does NOT erase the plan stamp (shallow JSONB merge trap)", async () => {
     sessionRow = {
       id: SESSION_ID,
+      userId: "human-1",
       metadata: {
         devLoop: {
           plan: { approvedAt: "2026-09-01T00:00:00.000Z", proposalId: "p-0" },

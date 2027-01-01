@@ -56,6 +56,7 @@ import {
   type StoredProposalData,
 } from "../execution-registry.js";
 import { assertApplied, reportApproved } from "./shared.js";
+import { assertMayWriteInSpace } from "../written-space.js";
 import {
   applyItemPack,
   itemPackAlreadyApproved,
@@ -736,6 +737,7 @@ export function registerEntityExecutors(): void {
       }
       // As the direct door: in no space, its owner's or a pod admin's.
       await mayDecideOnRecord(row, userId, "record.look");
+      await assertMayWriteInSpace(proposal, userId, row.workspaceId);
 
       // The SAME merge the direct door uses — siblings (`viewMode`,
       // `bentoViewId`, `onboardingScaffold`, `mergedInto`) must survive, and a

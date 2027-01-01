@@ -94,6 +94,7 @@ const approve = () =>
       targetType: "playbook",
       proposalType: "run",
       agentUserId: "agent-raycast",
+      subjectUserId: "owner-1",
       sourceMessageId: null,
       data: { data: { playbookId: "pb-1" } },
     },
@@ -115,7 +116,7 @@ beforeEach(() => {
 });
 
 describe("approving an agent's run proposal", () => {
-  it("replays WITH the approval; the approver owns the run, the agent is on its roster", async () => {
+  it("replays WITH the approval; its person owns the run, the agent is on its roster", async () => {
     await expect(approve()).resolves.toMatchObject({ success: true });
     expect(h.ctxs[0]).toMatchObject({
       userId: "owner-1",
@@ -171,6 +172,7 @@ describe("approving an agent's run proposal", () => {
         targetType: "playbook",
         proposalType: "run",
         agentUserId: null,
+        subjectUserId: "owner-1",
         sourceMessageId: null,
         data: {
           data: { playbookId: "pb-1", startAnother: true },
@@ -247,6 +249,7 @@ describe("approving a RULE's run on a subject a run is still working on", () => 
         targetType: "playbook",
         proposalType: "run",
         agentUserId: null,
+        subjectUserId: "owner-1",
         sourceMessageId: null,
         data: {
           ...(source ? { source } : {}),

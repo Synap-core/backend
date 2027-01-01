@@ -47,6 +47,7 @@
 
 import { AsyncResource } from "node:async_hooks";
 import {
+  AccountOfAnotherError,
   and,
   db,
   drizzleSql,
@@ -597,7 +598,12 @@ export function buildSkillBridges(params: SkillBridgeParams): SkillBridges {
       agentUserId,
       workspaceId,
       dryRun
-    );
+    ).catch((err: unknown) => {
+      // The run ends as refused, not as something the skill's author can fix.
+      if (err instanceof AccountOfAnotherError)
+        failureSink.errorClass = "permission";
+      throw err;
+    });
     return value ?? null;
   };
 

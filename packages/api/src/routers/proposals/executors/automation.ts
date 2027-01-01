@@ -11,6 +11,8 @@ import { ProposalStatus } from "@synap/database/schema";
 import type { Context } from "../../../context.js";
 import { registerProposalExecutor } from "../execution-registry.js";
 import { reportApproved } from "./shared.js";
+import { assertMayWriteInSpace } from "../written-space.js";
+import { requestOfNobody } from "../../../services/proposals/approved-request.js";
 import { personIsApproving } from "../../../services/capabilities/skill-born-approved.js";
 
 /** Register the automation/* approve executors. */
@@ -53,6 +55,8 @@ export function registerAutomationExecutors(): void {
         return { success: true, alreadyApproved: true };
       }
 
+      if (!proposal.subjectUserId && !proposal.agentUserId)
+        throw requestOfNobody();
       const owner = await ownerOfProposal(db, proposal, userId);
       const { materializeAutomationForPrincipal } =
         await import("../../automations.js");
@@ -68,6 +72,11 @@ export function registerAutomationExecutors(): void {
         personApproved,
         approvedBy: personApproved ? userId : null,
         stableId: proposal.targetId,
+        // In no space, it lands where its playbooks run.
+        assertSpace: (landsIn) =>
+          landsIn === (proposal.workspaceId ?? null)
+            ? Promise.resolve()
+            : assertMayWriteInSpace(proposal, userId, landsIn),
         definition: {
           workspaceId: proposal.workspaceId ?? undefined,
           name,
