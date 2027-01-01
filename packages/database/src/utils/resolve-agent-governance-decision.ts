@@ -3713,6 +3713,8 @@ export function reasonToRung(reason: string): string {
       return "agent-set-off-automation";
     case PROPOSE_REASON.WITHDRAWS_PERSONS_ASK:
       return "withdraws-persons-ask";
+    case PROPOSE_REASON.SESSION_ASKS_FIRST:
+      return "session-asks-first";
     case PROPOSE_REASON.RELEASES_BLOCKER_NOT_ITS_OWN:
       return "releases-blocker-not-its-own";
     case PROPOSE_REASON.WHOLE_REWRITE:

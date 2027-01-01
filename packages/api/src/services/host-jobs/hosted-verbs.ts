@@ -45,7 +45,12 @@ import {
   sql,
   type SQL,
 } from "drizzle-orm";
-import { db, readPodChoiceSetting } from "@synap/database";
+import {
+  accountRefusalMessage,
+  db,
+  readPodChoiceSetting,
+  refusesAccountOf,
+} from "@synap/database";
 import { resolveCeiling } from "@synap/database/agent-governance";
 import {
   cpCatalogCache,
@@ -278,6 +283,13 @@ function recipeFits(
 export async function planRecipeRun(
   input: PlanRecipeRunInput
 ): Promise<PlanRecipeRunResult> {
+  // A computer is a person's own account too (`refusesAccountOf`).
+  if (refusesAccountOf(input.userId))
+    return {
+      ok: false,
+      code: "ACCOUNT_OF_ANOTHER",
+      error: accountRefusalMessage(),
+    };
   const rows = await db
     .select()
     .from(installations)

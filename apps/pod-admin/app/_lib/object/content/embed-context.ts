@@ -2,6 +2,7 @@
 
 import { createContext } from "react";
 import type { EmbedAskRead } from "./ask-embed-model";
+import type { DocumentImageAsk, DocumentImageRead } from "./use-document-image";
 import type {
   EmbedCellInstanceRead,
   EmbedCellRead,
@@ -38,6 +39,13 @@ export interface EmbedHost {
    * the viewer's own floor. Without it the embed is a door to its session.
    */
   useAsk?: (sessionId: string, slot: string) => EmbedAskRead;
+  /**
+   * A hook: called for each image in the text (`document-image.tsx`), read by
+   * the pod on the viewer's own floor. Without it an image is only named.
+   */
+  useImage?: (src: string, ask: DocumentImageAsk) => DocumentImageRead;
+  /** The stored document this body is, when it is one. */
+  documentId?: string | null;
 }
 
 export const EmbedHostContext = createContext<EmbedHost | null>(null);

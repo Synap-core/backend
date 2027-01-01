@@ -17,6 +17,7 @@ import { createLogger } from "@synap-core/core";
 import { db } from "@synap/database";
 import { entitiesRouter as regularEntitiesRouter } from "../entities.js";
 import { createHubProtocolCallerContext } from "../hub-protocol/utils.js";
+import { nearestReadableRecords } from "../../services/retrieval/nearest-readable-records.js";
 import { findUserDefaultWorkspaceId } from "../../utils/user-default-workspace.js";
 
 const logger = createLogger({ module: "n8n-router" });
@@ -174,38 +175,22 @@ export const n8nActionsRouter = router({
         const { generateEmbedding } = await import("@synap/ai-embeddings");
         const embedding = await generateEmbedding(query);
 
-        // Step 2: Search entities by embedding similarity
-        const { searchEntityVectorsRaw } = await import("@synap/database");
-        // Cast db to any because VectorRepositoryDatabase interface is loose ([key: string]: unknown)
-        // and Drizzle's PgDatabase doesn't have an index signature
-        const results = await searchEntityVectorsRaw(
-          db as unknown as Parameters<typeof searchEntityVectorsRaw>[0],
-          {
-            userId,
-            embedding,
-            limit,
-          }
-        );
+        // Step 2: The nearest records the caller may read
+        const records = await nearestReadableRecords({
+          userId,
+          embedding,
+          limit,
+          kinds: type === "all" ? undefined : [type],
+        });
 
-        if (!results) {
-          logger.warn({ userId }, "n8n: Search returned null");
-          return { results: [], query, count: 0 };
-        }
-
-        // Step 3: Filter by type if specified
-        const filtered =
-          type === "all"
-            ? results
-            : results.filter((r) => r.entityType === type);
-
-        // Step 4: Transform results
-        const searchResults = filtered.map((result) => ({
-          entityId: result.entityId,
-          title: result.title || "Untitled",
-          type: result.entityType,
-          preview: result.preview || undefined,
-          fileUrl: result.fileUrl || undefined,
-          relevanceScore: result.relevanceScore,
+        // Step 3: Transform results
+        const searchResults = records.map((record) => ({
+          entityId: record.id,
+          title: record.title || "Untitled",
+          type: record.type,
+          preview: record.preview || undefined,
+          fileUrl: record.fileUrl || undefined,
+          relevanceScore: record.similarity,
         }));
 
         logger.info(

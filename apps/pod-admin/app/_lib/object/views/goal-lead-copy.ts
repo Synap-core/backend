@@ -20,6 +20,8 @@ export const en = {
   "goal.lead.readLess": "Show less",
   "goal.lead.truncated": "This message is longer than what is shown here.",
   "goal.lead.door": "Earlier in this conversation",
+  /** The same door while nobody has written: nothing came earlier. */
+  "goal.lead.doorEmpty": "Open the conversation",
   "goal.lead.empty":
     "Nobody has written in this goal yet. Ask the first question below.",
   "goal.lead.loading": "Loading the conversation",
@@ -72,6 +74,7 @@ export const fr: Catalog<typeof en> = {
   "goal.lead.readLess": "Afficher moins",
   "goal.lead.truncated": "Ce message est plus long que ce qui est affiché ici.",
   "goal.lead.door": "Plus tôt dans cette conversation",
+  "goal.lead.doorEmpty": "Ouvrir la conversation",
   "goal.lead.empty":
     "Personne n’a encore écrit dans cet objectif. Posez la première question ci-dessous.",
   "goal.lead.loading": "Chargement de la conversation",

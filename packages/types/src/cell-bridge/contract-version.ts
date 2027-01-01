@@ -642,5 +642,21 @@
  *      declares `save_page` needs 73: an older pod refuses the op and the
  *      default, so it holds the bundle. And `files.image` takes `large`: a
  *      picture up to 10 MB, for a frame that makes it smaller itself.
+ *
+ *  74  a list made by hand has members. The read `relations.members` takes
+ *      `type`, the link type the page means (a relation slug), read beside the
+ *      types found from what a service stamped; without it nothing changes.
+ *      Links nobody stamped are listed after the stamped ones, oldest first,
+ *      ties by id. An older pod ignores `type` (it reads only the params it
+ *      knows), so a page that sends it keeps working there and shows the
+ *      stamped members alone; a bundle that needs a hand-made list to show
+ *      needs 74.
+ *
+ *  75  one image of a markdown document: the read `documents.image` (`src`:
+ *      the address in the text, `documentId`, `load`: the person asked for
+ *      another site's image), answered with the bytes, `external` or `failed`
+ *      with why (`document-image.ts`), read only by Synap's own cells. A
+ *      bundle that reads it needs 75; a pod before it refuses it, so it holds
+ *      the bundle.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 73;
+export const CELL_BRIDGE_CONTRACT_VERSION = 75;

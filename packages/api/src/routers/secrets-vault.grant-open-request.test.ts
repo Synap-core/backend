@@ -17,6 +17,8 @@ const AGENT = "22222222-2222-4222-8222-222222222222";
 
 const h = vi.hoisted(() => ({
   proposalStatus: "pending",
+  /** Whose request it is. */
+  person: "11111111-1111-4111-8111-111111111111",
   inserts: [] as Array<Record<string, unknown>>,
   sets: [] as Array<Record<string, unknown>>,
   // What the status door's UPDATE matches: none = decided meanwhile.
@@ -34,6 +36,8 @@ vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return {
     ...actual,
+    // Nobody here is an agent: each id stands for itself.
+    personOfOwner: async (_db: unknown, id: string) => id,
     db: {
       // The proposal door's one statement (`WITH … UPDATE`).
       $with: () => ({ as: () => ({}) }),
@@ -58,6 +62,7 @@ vi.mock("@synap/database", async (importOriginal) => {
             workspaceId: null,
             projectId: null,
             targetId: "fal.ai:api_key",
+            subjectUserId: h.person,
           })),
         },
       },
@@ -115,6 +120,7 @@ const grant = () =>
 
 beforeEach(() => {
   h.proposalStatus = "pending";
+  h.person = USER;
   h.inserts.length = 0;
   h.sets.length = 0;
   h.approvedRows = [{ id: PROPOSAL }];
@@ -154,4 +160,14 @@ describe("grantAIAccess grants an open request only", () => {
       expect(h.inserts).toHaveLength(0);
     }
   );
+
+  it("a request of another person answers as a missing one, and nothing is granted", async () => {
+    h.person = "33333333-3333-4333-8333-333333333333";
+    await expect(grant()).rejects.toMatchObject({
+      code: "NOT_FOUND",
+      message: "Proposal not found",
+    });
+    expect(h.inserts).toHaveLength(0);
+    expect(h.sets).toHaveLength(0);
+  });
 });

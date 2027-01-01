@@ -13,28 +13,24 @@ import { stripComments } from "../../../scripts/strip-comments.mjs";
  * here by existing. A page passes when it, or the object body it imports from
  * `app/_lib/object/views`, mounts `<ObjectVersions`.
  *
- * `LEFT` is the ONE list of the pages that do not, each with its reason. The
- * ones to move must reach zero; an entry whose page has moved fails here.
+ * `LEFT` is the ONE list of the pages that do not, each with its reason; an
+ * entry whose page goes through the rule fails here.
  *
- * Not seen: a console route that draws an object without any of these files (a
- * project's and a space's own page, `app/(admin)/projects|workspaces`), which
- * goes with the entries below, and a decision made through a helper that
- * uses none of the names in `DECIDES`.
+ * A console page that draws a Home (`<ScopeHome`) goes through it too, or is
+ * in `OTHER_HOMES` with its reason.
+ *
+ * Not seen: a console route that draws an object without any of these files,
+ * and a decision made through a helper that uses none of the names in
+ * `DECIDES`.
  */
 
 const APP = join(fileURLToPath(new URL(".", import.meta.url)), "..", "app");
 const OPEN_VIEWS = join(APP, "open", "_views");
 const OBJECT_VIEWS = join(APP, "_lib", "object", "views");
 
-const TO_MOVE = "to move, in the PR after backend#3211";
 const NO_CHOICE = "no page can be chosen for it";
 
 const LEFT: Record<string, string> = {
-  "document-view": TO_MOVE,
-  "map-view": TO_MOVE,
-  "project-view": TO_MOVE,
-  "session-view": TO_MOVE,
-  "track-view": TO_MOVE,
   "agent-view": NO_CHOICE,
   "cell-view": NO_CHOICE,
   "skill-view": NO_CHOICE,
@@ -51,9 +47,17 @@ const MAY_DECIDE: Record<string, string> = {
   "versions-model.ts": "the rule",
   "entity-body.tsx": "one version only: beside a page, an approved request",
   "channel-view.tsx": "places the room, never chosen",
-  "goal-object.tsx": TO_MOVE,
-  "map-view.tsx": TO_MOVE,
-  "project-view.tsx": TO_MOVE,
+  "goal-object.tsx": "⋯ offers to give or change its Home",
+  "map-view.tsx": "its normal version's Home tab: the invitation, Change Home",
+  "project-view.tsx":
+    "its normal version's Home tab: the invitation, Change Home",
+};
+
+/** Console files that draw a Home which is not the page of one object. */
+const OTHER_HOMES: Record<string, string> = {
+  [join("kinds", "_lib", "kind-page.tsx")]: "a kind's, beside its records",
+  [join("projects", "[id]", "spaces", "[spaceId]", "page.tsx")]:
+    "a space's, narrowed to one project",
 };
 
 const DECIDES =
@@ -88,6 +92,20 @@ describe("an object's page and its normal version: one rule", () => {
   it("every object page goes through it, or is listed as left with a reason", () => {
     const without = PAGES.filter((page) => !usesTheRule(page)).map(nameOf);
     expect(without.sort()).toEqual(Object.keys(LEFT).sort());
+  });
+
+  it("every console page that draws a Home goes through it, or says why not", () => {
+    const admin = join(APP, "(admin)");
+    const drawing = (
+      readdirSync(admin, { recursive: true, encoding: "utf8" }) as string[]
+    )
+      .filter((f) => /\.tsx$/.test(f) && !/\.test\.tsx$/.test(f))
+      .filter((f) => /<ScopeHome\b/.test(read(join(admin, f))));
+    expect(drawing).toContain(join("workspaces", "[id]", "page.tsx"));
+    const without = drawing.filter(
+      (f) => !/<ObjectVersions\b/.test(read(join(admin, f)))
+    );
+    expect(without.sort()).toEqual(Object.keys(OTHER_HOMES).sort());
   });
 
   it("no object view decides beside it", () => {

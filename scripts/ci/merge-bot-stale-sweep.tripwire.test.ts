@@ -409,6 +409,7 @@ function fakeGh(o: Pr = {}) {
     }
     if (method === "PATCH" && /pulls\/\d+$/.test(path))
       return { state: "closed" };
+    if (path.includes("actions/artifacts?")) return { artifacts: [] };
     if (path.endsWith("git/ref/heads/main")) return { object: { sha: MAIN } };
     if (path.includes("/compare/")) return { behind_by: o.behind ?? 3 };
     if (path.includes("actions/runs?status=queued")) {

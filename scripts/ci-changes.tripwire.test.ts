@@ -581,6 +581,7 @@ describe("ci-changes: the PR tier on the real graph", () => {
       // the shard plans the shard jobs read
       "scripts/ci/shard-plan.json",
       "scripts/ci/shard-plan-8.json",
+      "scripts/ci/shard-plan-12.json",
       // the shard jobs: database service, env, migrate step, install layout
       ".github/workflows/ci.yml",
       ".github/actions/monorepo-setup/action.yml",
@@ -624,6 +625,7 @@ describe("ci-changes: the PR tier on the real graph", () => {
       // what the shard jobs read to place packages
       "scripts/ci/shard-plan.json",
       "scripts/ci/shard-plan-8.json",
+      "scripts/ci/shard-plan-12.json",
     ]) {
       expect(
         COMMITTED_PLAN.some((re: RegExp) => re.test(f)),
@@ -1504,7 +1506,7 @@ describe("ci-changes: the merge queue", () => {
       queue: { pr: 471, headSha: "bc328a622", suitesPassed: true, reuse: null },
     });
     expect([d.suites, d.scope, d.selection]).toEqual([true, "full", null]);
-    expect(shardMatrix(d)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(shardMatrix(d)).toHaveLength(QUEUE_MAX_SHARDS);
     expect(d.reason).toContain('the tier answered "selected"');
   });
 
@@ -2312,11 +2314,11 @@ describe("ci.yml: every required check runs, and passes a skipped tier only out 
     .slice(1)
     .map((block) => ({
       id: /^ {2}([A-Za-z0-9_-]+):/m.exec(block)?.[1] ?? "",
-      // A draft-renamed job is found by the name every other run reports.
+      // A job renamed on a draft is found by the name every other run reports.
       name: (/^ {4}name: (.+)$/m.exec(block)?.[1] ?? "")
         .replace(/^"|"$/g, "")
         .replace(
-          /^\$\{\{ needs\.changes\.outputs\.hold == 'draft' && '[^']*' \|\| '([^']*)' \}\}$/,
+          /^\$\{\{ needs\.changes\.outputs\.(?:hold == 'draft'|held == 'true') && '[^']*' \|\| '([^']*)' \}\}$/,
           "$1"
         ),
       if: /^ {4}if: (.+)$/m.exec(block)?.[1] ?? "",
@@ -2339,8 +2341,13 @@ describe("ci.yml: every required check runs, and passes a skipped tier only out 
     );
   });
 
+  // The one skip: a draft that waits for the merge queue (`held`), and then
+  // the job reports another name (scripts/ci/queue-first.tripwire.test.ts).
   it("no required check can be skipped by its `if:` (#441)", () => {
-    for (const j of required) expect(j.if, j.name).toBe("${{ !cancelled() }}");
+    for (const j of required)
+      expect(j.if, j.name).toBe(
+        "${{ !cancelled() && needs.changes.outputs.held != 'true' }}"
+      );
   });
 
   // Each required check: a step that passes WITHOUT doing the work exists,
@@ -2524,8 +2531,10 @@ describe("ci.yml: every required check runs, and passes a skipped tier only out 
   it("the Dependent repos job checks out the three repos, with the Reader App token", () => {
     const job = jobs.find((j) => j.name === "Dependent repos typecheck");
     expect(job, "job exists").toBeDefined();
-    // a required check (2026-11-09): never skipped by its `if:`
-    expect(job?.if).toBe("${{ !cancelled() }}");
+    // a required check (2026-11-09): skipped only for a draft that waits
+    expect(job?.if).toBe(
+      "${{ !cancelled() && needs.changes.outputs.held != 'true' }}"
+    );
     expect(job?.block).toContain("repository: Synap-core/browser");
     expect(job?.block).toContain("repository: Synap-core/relay-app");
     // app-bases comes through monorepo-setup, whose token covers it.
