@@ -610,23 +610,28 @@ describe("bring a kind in again from a date (Sources wave 9783abbc S-B)", () => 
 });
 
 describe("migration 0623: existing connections keep what they bring", () => {
-  it("saves an empty rule list where none is saved, keeps saved lists and the space, and runs twice", async () => {
+  it("saves an empty rule list where none is saved (SQL or json null, or an object without one), keeps saved lists, the space and any other value, and runs twice", async () => {
     const toolId = await tool(CONFIG);
-    const [bare, spaced, ruled] = [
+    const [bare, jsonNull, spaced, ruled, broken] = [
       await connection(),
+      await connection("owner-n"),
       await connection("owner-b"),
       await connection("owner-c"),
+      await connection("owner-x"),
     ];
     const SPACE = "11111111-1111-4111-8111-111111111111";
-    const insert = (conn: string, intake: unknown) =>
+    // `raw` is the intake as json text; null = SQL NULL.
+    const insert = (conn: string, raw: string | null) =>
       client.query(
         `insert into connection_sync_state (tool_id, kind, connection_id, state, intake)
          values ($1, 'email.thread', $2, '{}'::jsonb, $3::jsonb)`,
-        [toolId, conn, intake === null ? null : JSON.stringify(intake)]
+        [toolId, conn, raw]
       );
     await insert(bare, null);
-    await insert(spaced, { space: SPACE });
-    await insert(ruled, PROMOS);
+    await insert(jsonNull, "null");
+    await insert(spaced, JSON.stringify({ space: SPACE }));
+    await insert(ruled, JSON.stringify(PROMOS));
+    await insert(broken, JSON.stringify(["not rules"]));
 
     await client.exec(SAVED_FOR_EXISTING);
     const once = await records();
@@ -636,6 +641,8 @@ describe("migration 0623: existing connections keep what they bring", () => {
     const intakeOf = (conn: string) =>
       once.find((r) => r.connection_id === conn)?.intake;
     expect(intakeOf(bare)).toEqual({ exclude: [] });
+    expect(intakeOf(jsonNull)).toEqual({ exclude: [] });
+    expect(intakeOf(broken)).toEqual(["not rules"]);
     expect(intakeOf(spaced)).toEqual({ space: SPACE, exclude: [] });
     expect(intakeOf(ruled)).toEqual(PROMOS);
   });
