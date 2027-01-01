@@ -174,7 +174,7 @@ import {
 import type { SQLWrapper } from "drizzle-orm";
 import {
   CI_CHECKS_WORKFLOW,
-  devboxJobWorkflow,
+  CHECKS_WORKFLOW_PREFIX,
   EARLY_TRIPWIRES_WORKFLOW,
 } from "@synap-core/types";
 import { checksOf } from "./checks-finished.js";
@@ -587,8 +587,6 @@ export function sessionFactsFirstReadSince(
  */
 export const REPORTING_RUNS_ONLY_FROM = "2027-01-02T00:00:00.000Z";
 
-const DEVBOX_PREFIX = devboxJobWorkflow("");
-
 /**
  * `checksOf` (`checks-finished.ts`) in SQL, for the rows it reports: which
  * workflows count is `ciRunCountsAsChecks`, and a `Draft tests` run only as a
@@ -602,7 +600,7 @@ function reportingRunWhere(data: SQLWrapper) {
       and ${data}->'failure'->'steps' <> '[]'::jsonb
     else jsonb_typeof(${data}->'workflow') is distinct from 'string'
       or ${workflow} = ${CI_CHECKS_WORKFLOW}
-      or (starts_with(${workflow}, ${DEVBOX_PREFIX}) and length(${workflow}) > length(${DEVBOX_PREFIX}))
+      or (starts_with(${workflow}, ${CHECKS_WORKFLOW_PREFIX}) and length(${workflow}) > length(${CHECKS_WORKFLOW_PREFIX}))
     end)`;
 }
 

@@ -250,14 +250,15 @@ export function devboxJobWorkflow(name: string): string {
   return `devbox ${name}`;
 }
 
-const DEVBOX_WORKFLOW_PREFIX = devboxJobWorkflow("");
+/** What every job workflow that counts as checks starts with. */
+export const CHECKS_WORKFLOW_PREFIX = devboxJobWorkflow("");
 
 /** The devbox job a `ci.finished` workflow names; null for a CI workflow. */
 export function devboxJobOf(workflow: unknown): string | null {
   return typeof workflow === "string" &&
-    workflow.startsWith(DEVBOX_WORKFLOW_PREFIX) &&
-    workflow.length > DEVBOX_WORKFLOW_PREFIX.length
-    ? workflow.slice(DEVBOX_WORKFLOW_PREFIX.length)
+    workflow.startsWith(CHECKS_WORKFLOW_PREFIX) &&
+    workflow.length > CHECKS_WORKFLOW_PREFIX.length
+    ? workflow.slice(CHECKS_WORKFLOW_PREFIX.length)
     : null;
 }
 
