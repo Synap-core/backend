@@ -70,6 +70,7 @@ import {
   eventOutbox,
 } from "@synap/database/schema";
 import { and, eq, inArray, isNotNull, isNull, or } from "drizzle-orm";
+import type { AccessContext } from "./context.js";
 import { registerVisibility } from "./visibility.js";
 import { projectVisibleWhere } from "./project-visibility.js";
 import { channelVisibilityWhere } from "../utils/channel-visibility.js";
