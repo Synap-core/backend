@@ -14,6 +14,7 @@ import {
   UNVERIFIED_RUN_OUTPUT_TYPES,
   heldOnUnverifiedRun,
   unverifiedHoldOutput,
+  wasHeldUnverified,
 } from "../node-effects.js";
 
 const read = (rel: string) =>
@@ -66,6 +67,32 @@ describe("the unverified-run gate", () => {
     expect(heldOnUnverifiedRun("brand_new_step")).toBe(true);
     expect(heldOnUnverifiedRun("output", "brand_new_output")).toBe(true);
     expect(heldOnUnverifiedRun("output", undefined)).toBe(true);
+  });
+});
+
+describe("wasHeldUnverified", () => {
+  const held = { status: "unverified", held: true, reason: "r" };
+
+  it("reads a held step, and a loop with one held item", () => {
+    expect(wasHeldUnverified(held)).toBe(true);
+    expect(
+      wasHeldUnverified({
+        status: "completed",
+        results: [{ output: { status: "ok" } }, { output: held }],
+      })
+    ).toBe(true);
+  });
+
+  it("is false for anything else", () => {
+    for (const o of [
+      null,
+      "unverified",
+      { status: "unverified" },
+      { status: "unverified", held: false },
+      { status: "completed", results: [{ error: "x" }, null] },
+    ]) {
+      expect(wasHeldUnverified(o)).toBe(false);
+    }
   });
 });
 

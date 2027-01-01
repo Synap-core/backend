@@ -258,6 +258,7 @@ describe("a merged PR closes the findings it names (stored automation)", () => {
     );
     expect(out).toMatchObject({
       status: "unverified",
+      held: true,
       moved: 0,
       outcomes: [{ entityId: FINDING, result: "unverified" }],
     });

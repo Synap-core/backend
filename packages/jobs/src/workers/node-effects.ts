@@ -110,7 +110,7 @@ export function heldOnUnverifiedRun(
 }
 
 export const UNVERIFIED_STEP_REASON =
-  "This run started from a fact the pod cannot verify. The step did nothing; accept the fact and this runs again in full.";
+  "This run started from something the pod cannot verify, so this step did nothing. If you are asked to accept the fact, accepting it runs this again in full.";
 
 /**
  * The output a held step records instead of running, or null when the step
@@ -125,4 +125,20 @@ export function unverifiedHoldOutput(
     ?.outputType;
   if (!heldOnUnverifiedRun(node.type, outputType)) return null;
   return { status: "unverified", held: true, reason: UNVERIFIED_STEP_REASON };
+}
+
+/**
+ * Did this step output come from a held step, or from a loop one of whose
+ * items was held? A run with one is not a plain success.
+ */
+export function wasHeldUnverified(output: unknown): boolean {
+  if (!output || typeof output !== "object") return false;
+  const o = output as { status?: unknown; held?: unknown; results?: unknown };
+  if (o.status === "unverified" && o.held === true) return true;
+  return (
+    Array.isArray(o.results) &&
+    o.results.some((r) =>
+      wasHeldUnverified((r as { output?: unknown } | null)?.output)
+    )
+  );
 }

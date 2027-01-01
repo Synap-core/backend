@@ -126,7 +126,12 @@ import {
   LIST_TOOL,
   type QueryStepData,
 } from "./steps/query.js";
-import { READ_ONLY_NODE_TYPES, unverifiedHoldOutput } from "./node-effects.js";
+import {
+  READ_ONLY_NODE_TYPES,
+  UNVERIFIED_STEP_REASON,
+  unverifiedHoldOutput,
+  wasHeldUnverified,
+} from "./node-effects.js";
 import {
   NOT_LISTED_KEY,
   NOT_SHARED_KEY,
@@ -2700,12 +2705,19 @@ async function executeAutomationFlow(params: {
     // A run whose ONLY failures were governance policy-blocks reads as the calm
     // `blocked_by_policy` outcome; any genuine transport/infra error mixed in
     // keeps it the red `failed` — an actual error still needs the failed lens.
+    // A run with a held step is `blocked_by_policy` too: nothing broke, and it
+    // did not do what its automation says.
+    const heldUnverified =
+      runContext.unverified === true &&
+      Object.values(context.steps).some((s) => wasHeldUnverified(s.output));
     const settledStatus =
       stepsFailed > 0
         ? stepsBlockedByPolicy === stepsFailed
           ? "blocked_by_policy"
           : "failed"
-        : "completed";
+        : heldUnverified
+          ? "blocked_by_policy"
+          : "completed";
     // A run whose LAST act was a dedup skip (a propose-mode THEN found its
     // pending proposal) did nothing — it reads `skipped` with the reason token
     // on the run row, exactly as a daily-cap skip does in the matcher, instead
@@ -2745,7 +2757,10 @@ async function executeAutomationFlow(params: {
             finalStatus,
             stepsCompleted,
             stepsFailed,
-            firstFailureMessage: skipReason ?? firstFailureMessage,
+            firstFailureMessage:
+              skipReason ??
+              firstFailureMessage ??
+              (heldUnverified ? UNVERIFIED_STEP_REASON : null),
             outputSummary,
           })
         )
@@ -2788,8 +2803,9 @@ async function executeAutomationFlow(params: {
     // Claims protect a live run from concurrent writers. Once a run has
     // terminally failed (or been blocked by policy), release only the claims it
     // owns so a new manual run can retry the same idempotent graph instead of
-    // leaving the record stuck.
-    if (finalStatus === "failed" || finalStatus === "blocked_by_policy") {
+    // leaving the record stuck. Not for a run that only held steps: a second
+    // delivery of its event would repeat the steps that did run.
+    if (stepsFailed > 0) {
       await db
         .delete(automationClaims)
         .where(eq(automationClaims.ownerRunId, runId));
