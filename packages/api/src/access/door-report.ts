@@ -33,7 +33,9 @@ import {
   podSettings,
   runWithWriteSessionLedger,
 } from "@synap/database";
+import { APP_PERSON_KEY_TYPE } from "@synap/database/schema";
 import { isUuid } from "@synap-core/types/property-render";
+import { calendarDayIn } from "@synap-core/types/time";
 import type { TRPCError } from "@trpc/server";
 import { t } from "../init-trpc.js";
 import {
@@ -139,7 +141,7 @@ export class DoorReportCounter {
     // Worth a look: anything but "go ahead, and it did".
     if (verdict === "go ahead" && done) return;
 
-    const day = at.toISOString().slice(0, 10);
+    const day = calendarDayIn(at.getTime(), "UTC");
     if (day !== this.day) {
       this.day = day;
       this.sampled.clear();
@@ -318,7 +320,7 @@ export function doorCallerOf(facts: DoorCallerFacts): DoorCaller {
     ? "agent"
     : facts.userId === "system" || facts.keyType === "is_internal"
       ? "system"
-      : facts.keyType === "app_person" || grant?.clientId
+      : facts.keyType === APP_PERSON_KEY_TYPE || grant?.clientId
         ? "app"
         : keyed
           ? "key"
