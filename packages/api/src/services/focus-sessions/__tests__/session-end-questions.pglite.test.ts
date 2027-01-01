@@ -126,6 +126,7 @@ import {
   isOpenQuestionsAtCloseError,
 } from "../complete-session.js";
 import { recordOwnerRoomReply } from "../session-answer.js";
+import * as ruleTables from "@synap/database/schema";
 
 const USER = "user-1";
 const AGENT = "agent-1";
@@ -159,6 +160,11 @@ beforeAll(async () => {
     playbookRuns,
     playbooks,
     proposals,
+    // What the rule on whose a request is reads.
+    ruleTables.users,
+    ruleTables.workspaces,
+    ruleTables.workspaceMembers,
+    ruleTables.podMembers,
     notifications,
     sessionEvaluations,
   ])

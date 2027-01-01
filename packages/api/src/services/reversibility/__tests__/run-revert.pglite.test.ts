@@ -128,6 +128,20 @@ type Database = typeof DatabaseHandle;
 async function freshDb() {
   const client = new PGlite();
   await client.exec(DDL);
+  // The requests as the schema declares them, and what the rule on whose a
+  // request is reads (people, pod admins, who left).
+  {
+    const { pgliteTableDdl: ddlOf } =
+      await import("../../../__tests__/pglite-ddl.js");
+    const tables = await import("@synap/database/schema");
+    for (const t of [
+      tables.users,
+      tables.workspaces,
+      tables.workspaceMembers,
+      tables.podMembers,
+    ])
+      await client.exec(ddlOf(t as never));
+  }
   await client.exec(pgliteTableDdl(eventOutbox as unknown as PgTable));
   const database = drizzle(client, {
     schema: { proposals },

@@ -104,6 +104,7 @@ import {
 } from "@synap/database";
 import { completeFocusSession } from "../complete-session.js";
 import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
+import * as ruleTables from "@synap/database/schema";
 
 const USER = "user-close-tr";
 const AGENT = "agent-close-tr";
@@ -124,6 +125,11 @@ beforeAll(async () => {
     playbookRuns,
     playbooks,
     proposals,
+    // What the rule on whose a request is reads.
+    ruleTables.users,
+    ruleTables.workspaces,
+    ruleTables.workspaceMembers,
+    ruleTables.podMembers,
   ])
     await h.client!.exec(pgliteTableDdl(t as unknown as PgTable));
 }, 120_000);

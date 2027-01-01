@@ -425,6 +425,8 @@ describe("a personal request in the event log", () => {
           targetType: "entity",
           proposalType: "entity.update",
           userId: ANA,
+          // Filed in a space: an ordinary request there.
+          workspaceId: SPACE,
           data: { actsWithAccountOf: BEN },
         },
         content

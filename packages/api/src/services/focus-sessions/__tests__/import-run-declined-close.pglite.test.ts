@@ -110,12 +110,21 @@ beforeAll(async () => {
       id uuid primary key, user_id uuid, status text, origin text, playbook_id uuid,
       current_stage text, metadata jsonb, expected_outputs jsonb, channel_id uuid,
       updated_at timestamptz);
-    create table proposals (
-      id uuid primary key, session_id uuid, status text, proposal_type text,
-      target_type text, target_id text, created_at timestamptz);
     create table messages (
       id uuid primary key, channel_id uuid, author_type text, deleted_at timestamptz, metadata jsonb);
   `);
+  // The requests, as the schema declares them, and what the rule on whose a
+  // request is reads (people, pod admins, who left).
+  const { pgliteTableDdl } = await import("../../../__tests__/pglite-ddl.js");
+  const schema = await import("@synap/database/schema");
+  for (const t of [
+    schema.proposals,
+    schema.users,
+    schema.workspaces,
+    schema.workspaceMembers,
+    schema.podMembers,
+  ])
+    await h.client!.exec(pgliteTableDdl(t as never));
 });
 
 beforeEach(async () => {

@@ -56,12 +56,6 @@ const DDL = `
     title text not null, metadata jsonb,
     created_at timestamptz not null default now(), deleted_at timestamptz
   );
-  create table proposals (
-    id uuid primary key default gen_random_uuid(), session_id uuid,
-    workspace_id uuid,
-    status text not null, data jsonb not null default '{}'::jsonb,
-    created_at timestamptz not null default now()
-  );
 `;
 
 const q = <T>(sql: string, params?: unknown[]) =>
@@ -137,6 +131,21 @@ const read = (sessionId: string, extra: Record<string, unknown> = {}) =>
 
 beforeAll(async () => {
   await h.client!.exec(DDL);
+  // The requests as the schema declares them, and what the rule on whose a
+  // request is reads (people, pod admins, who left).
+  {
+    const { pgliteTableDdl: ddlOf } =
+      await import("../../../__tests__/pglite-ddl.js");
+    const tables = await import("@synap/database/schema");
+    for (const t of [
+      tables.proposals,
+      tables.users,
+      tables.workspaces,
+      tables.workspaceMembers,
+      tables.podMembers,
+    ])
+      await h.client!.exec(ddlOf(t as never));
+  }
 });
 
 beforeEach(async () => {

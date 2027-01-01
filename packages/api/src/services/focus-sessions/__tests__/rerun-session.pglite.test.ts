@@ -135,11 +135,6 @@ const DDL = `
     document_id uuid not null references documents(id) on delete cascade,
     version integer not null, content text not null
   );
-  create table proposals (
-    id uuid primary key default gen_random_uuid(), session_id uuid,
-    status text not null, proposal_type text not null default 'capture.graph',
-    created_at timestamptz not null default now()
-  );
   create schema pgboss;
   -- pg-boss v10's own enum, so a filter that only works on text fails here too.
   create type pgboss.job_state as enum ('created', 'retry', 'active', 'completed', 'cancelled', 'failed');
@@ -250,10 +245,10 @@ async function parentSession(opts: {
 }
 
 async function proposal(sessionId: string, status: string) {
-  await q(`insert into proposals (session_id, status) values ($1, $2)`, [
-    sessionId,
-    status,
-  ]);
+  await q(
+    `insert into proposals (session_id, status, proposal_type, target_type) values ($1, $2, 'capture.graph', 'entity')`,
+    [sessionId, status]
+  );
 }
 
 async function sessionCount(): Promise<number> {
@@ -326,6 +321,21 @@ function recordingReplayers() {
 describe("rerunSession — a rerun is a new session spawned from the previous one", () => {
   beforeAll(async () => {
     await h.client!.exec(DDL);
+    // The requests as the schema declares them, and what the rule on whose a
+    // request is reads (people, pod admins, who left).
+    {
+      const { pgliteTableDdl: ddlOf } =
+        await import("../../../__tests__/pglite-ddl.js");
+      const tables = await import("@synap/database/schema");
+      for (const t of [
+        tables.proposals,
+        tables.users,
+        tables.workspaces,
+        tables.workspaceMembers,
+        tables.podMembers,
+      ])
+        await h.client!.exec(ddlOf(t as never));
+    }
   });
   beforeEach(async () => {
     await h.client!.exec(

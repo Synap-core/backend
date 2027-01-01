@@ -96,6 +96,7 @@ import type {
   HubHono,
   HubVariables,
 } from "../../routers/hub-protocol/rest/_shared.js";
+import * as ruleTables from "@synap/database/schema";
 
 const USER = "user-1";
 const STRANGER = "user-2";
@@ -238,6 +239,9 @@ beforeAll(async () => {
     sessionRunners,
     // Whose a record is reads its roles (the entity read door).
     entityFacets,
+    // …where a kind may be used, and a run's session (the same door).
+    ruleTables.spaceAccess,
+    ruleTables.playbookRuns,
   ]) {
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   }

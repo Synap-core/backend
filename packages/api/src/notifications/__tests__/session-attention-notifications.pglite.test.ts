@@ -140,6 +140,7 @@ import {
 import { handleReactions } from "@synap/jobs/workers/reactions.js";
 import { registerReactionEffect } from "@synap/jobs/utils/reaction-effects.js";
 import { notifyReactionEffect } from "../../services/reactions/notify-effect.js";
+import * as ruleTables from "@synap/database/schema";
 
 const USER = "user-1";
 const AGENT = "agent-1";
@@ -272,6 +273,10 @@ describe("session attention notifications", () => {
       playbooks,
       playbookRuns,
       proposals,
+      // What the rule on whose a request is reads.
+      ruleTables.workspaces,
+      ruleTables.workspaceMembers,
+      ruleTables.podMembers,
       notifications,
       notificationPreferences,
       users,

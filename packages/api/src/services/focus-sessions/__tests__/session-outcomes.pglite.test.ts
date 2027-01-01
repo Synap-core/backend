@@ -54,6 +54,7 @@ import {
   apiKeys,
 } from "@synap/database";
 import { focusSessionsRouter } from "../../../routers/focus-sessions.js";
+import * as ruleTables from "@synap/database/schema";
 
 const USER = "user-1";
 const DOC_DECK = randomUUID();
@@ -81,6 +82,8 @@ describe("focusSessions.outputs — outcomes / inputs / unattached reach the wir
       artifacts,
       links,
       proposals,
+      // What the rule on whose a request is reads.
+      ruleTables.relations,
       entities,
       documents,
       views,
