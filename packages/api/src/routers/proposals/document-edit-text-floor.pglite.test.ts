@@ -491,24 +491,62 @@ describe("an edit of a person's own document, filed in the team space", () => {
     expect(h.blobs.get(blob)).toContain("On the 5th.");
   });
 
-  it("its owner with no seat in the space may not approve it", async () => {
-    const NOAH = randomUUID();
+  const seatless = async () => {
+    const KEEPER = randomUUID();
     await q(
       `insert into users (id, email, user_type) values ($1, $2, 'human')`,
-      [NOAH, `${NOAH}@test`]
+      [KEEPER, `${KEEPER}@test`]
     );
+    return KEEPER;
+  };
+
+  it("the space's owner, who cannot open it, sees the row, not its text, and may not approve it", async () => {
+    const KEEPER = await seatless();
     const { id, blob } = await fileOwnInTeam(
-      NOAH,
+      KEEPER,
       "On the 6th.",
       "On the 7th."
     );
-    await expect(
-      caller(NOAH).approve({ proposalId: id })
-    ).rejects.toMatchObject({
-      code: "FORBIDDEN",
-    });
+    const row = (await list(OWNER)).find((r) => r.id === id);
+    expect(row, "the row is listed in the space").toBeDefined();
+    expect(JSON.stringify(row)).not.toContain("On the 6th.");
+    expect(JSON.stringify(row)).not.toContain("On the 7th.");
+    await expect(caller(OWNER).approve({ proposalId: id })).rejects.toThrow();
     expect(await statusOf(id)).toBe("pending");
     expect(h.blobs.get(blob)).toContain("On the 6th.");
+  });
+
+  it("its owner with no seat in the space refuses it, and the refusal counts", async () => {
+    const KEEPER = await seatless();
+    const { id, blob } = await fileOwnInTeam(
+      KEEPER,
+      "On the 8th.",
+      "On the 9th."
+    );
+    await caller(KEEPER).reject({ proposalId: id });
+    expect(await statusOf(id)).toBe("rejected");
+    expect(h.blobs.get(blob)).toContain("On the 8th.");
+  });
+
+  it("its owner with no seat in the space approves an edit that leaves it where it is", async () => {
+    const KEEPER = await seatless();
+    const { id, blob } = await fileOwnInTeam(
+      KEEPER,
+      "On the 10th.",
+      "On the 11th."
+    );
+    await expect(
+      caller(KEEPER).approve({ proposalId: id })
+    ).resolves.toBeTruthy();
+    expect(await statusOf(id)).toBe("approved");
+    expect(h.blobs.get(blob)).toContain("On the 11th.");
+    const [doc] = (
+      await q<{ workspace_id: string | null }>(
+        `select workspace_id from documents where id = (select target_id::uuid from proposals where id = $1)`,
+        [id]
+      )
+    ).rows;
+    expect(doc!.workspace_id).toBeNull();
   });
 });
 

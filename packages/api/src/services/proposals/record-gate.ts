@@ -36,6 +36,7 @@ import {
   db,
   and,
   drizzleSql,
+  documents,
   entities,
   entityFacets,
   eq,
@@ -79,6 +80,7 @@ import {
   withoutReviewWords,
 } from "./record-references.js";
 import { grantReadPredicate } from "../../access/grant-read.js";
+import { DOCUMENT_PATCH_PROPOSAL_TYPES } from "@synap-core/types/proposals/intent";
 
 const logger = createLogger({ module: "record-gate" });
 
@@ -643,9 +645,30 @@ function recordElsewhere(extra: SQL): SQL {
  */
 export function recordOwnerDecidesWhere(userId: string): SQL {
   const person = drizzleSql`${userId}::text`;
-  return recordElsewhere(
+  return drizzleSql`(${recordElsewhere(
     drizzleSql`e.user_id = ${person} and ${ownerCouldDoIt(person)}`
-  );
+  )} or ${ownDocumentElsewhere(person)})`;
+}
+
+/**
+ * An edit of the person's own document, kept outside the space the request
+ * was filed in: the change is to their document, which stays where it is, so
+ * they decide it, seat or not (and may refuse it). The approval still asks the
+ * document's own edit floor of the person approving (`applyApprovedDocumentPatch`).
+ */
+function ownDocumentElsewhere(person: SQL): SQL {
+  return drizzleSql`(${proposals.workspaceId} is not null
+    and ${proposals.targetType} = 'document'
+    and ${proposals.proposalType} in (${drizzleSql.join(
+      DOCUMENT_PATCH_PROPOSAL_TYPES.map((t) => drizzleSql`${t}`),
+      drizzleSql`, `
+    )})
+    and exists (
+      select 1 from ${documents} d
+      where d.id = (case when ${proposals.targetId} ~ ${UUID_SQL} then ${proposals.targetId}::uuid end)
+        and d.deleted_at is null
+        and d.workspace_id::text is distinct from ${proposals.workspaceId}
+        and d.user_id = ${person}))`;
 }
 
 /** Of `proposalIds`, those `userId` may decide as the record's owner. */
