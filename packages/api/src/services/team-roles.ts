@@ -205,14 +205,11 @@ async function ownAt(
   }
   if (at.kind === "pod" && podRole === "admin" && held?.seatRole !== "admin") {
     const admin = await systemTeamRole(conn, "admin");
-    const limited = (await personGrantOf(conn as never, actorId))
-      ?.noSpacePermissions;
     return {
       owner: false,
       seatRole: "admin",
       permissions: admin.permissions.length > 0 ? admin.permissions : ["*"],
       role: admin,
-      ...(limited ? { noSpace: limited } : {}),
     };
   }
   if (!held) return null;

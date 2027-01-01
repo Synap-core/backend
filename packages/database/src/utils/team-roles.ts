@@ -1478,12 +1478,19 @@ export async function personGrantsOf(
     if ([...permissionsAt.values()].every((p) => p === null)) continue;
     out.set(
       personId,
-      grantFrom(personId, seats, permissionsAt, await allSpaces(), (seat) => {
-        const row = seat.teamRoleId
-          ? rolesById.get(seat.teamRoleId)
-          : undefined;
-        return row?.name ?? defaultKeyOfSeat(seat);
-      })
+      grantFrom(
+        personId,
+        seats,
+        permissionsAt,
+        await allSpaces(),
+        (seat) => {
+          const row = seat.teamRoleId
+            ? rolesById.get(seat.teamRoleId)
+            : undefined;
+          return row?.name ?? defaultKeyOfSeat(seat);
+        },
+        podRoles.get(personId) ?? null
+      )
     );
   }
   return out;
@@ -1554,7 +1561,9 @@ function grantFrom(
   { podSeat, spaceSeats, projectSeats, guestSeats }: PlacedSeats,
   permissionsAt: ReadonlyMap<PlacedSeat, string[] | null>,
   spaceIds: readonly string[],
-  roleNameAt: (seat: PlacedSeat) => string
+  roleNameAt: (seat: PlacedSeat) => string,
+  /** Their role at the pod: an owner's or an admin's seat decides by itself. */
+  podRole: string | null
 ): PersonGrant {
   const guests = guestSeats.map((g) => g.seat);
   const readsWith = (s: PlacedSeat | null): readonly string[] =>
@@ -1566,12 +1575,13 @@ function grantFrom(
   // role is limited. A space where they hold no seat stays the pod seat's own.
   const chosenAt = (s: PlacedSeat) => permissionsAt.get(s) ?? null;
   const podChosen = podSeat ? chosenAt(podSeat) : null;
-  const elsewhereSeats = podChosen
-    ? []
-    : // An empty list names nothing and limits nothing: it takes no part.
-      [...spaceSeats, ...projectSeats].filter(
-        (s) => (chosenAt(s)?.length ?? 0) > 0
-      );
+  const elsewhereSeats =
+    podChosen || podRole === "owner" || podRole === "admin"
+      ? []
+      : // An empty list names nothing and limits nothing: it takes no part.
+        [...spaceSeats, ...projectSeats].filter(
+          (s) => (chosenAt(s)?.length ?? 0) > 0
+        );
   const podFollowsSeats = elsewhereSeats.map(roleNameAt);
   const podPermissions: readonly string[] = readsWith(podSeat);
   const noSpacePermissions: readonly string[] =

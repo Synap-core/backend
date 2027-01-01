@@ -1029,49 +1029,35 @@ describe("a role replaced on a seat: what the receiver reads in no space", () =>
   });
 });
 
-describe("an invite to the pod gives its role on the pod seat: what it reads in no space", () => {
-  const WIDE = ["entity.*.read", "entity.*.update", "document.read"];
-  const podInvite = async (actor: string, teamRoleId: string) =>
+describe("an invite to the pod: a pod owner's or admin's seat decides by itself in no space", () => {
+  const podInvite = async (actor: string, pick: { teamRoleId?: string } = {}) =>
     spaces(actor).createInvite({
       type: "pod",
       email: `${randomUUID()}@x.test`,
-      teamRoleId,
+      ...pick,
     });
-  /** A pod admin, limited to jobs by the role on a space seat. */
-  async function limitedAdmin() {
+
+  it("a pod owner with a limited role on one space seat reads pod-wide and invites a default Member", async () => {
+    const space = randomUUID();
+    await q(
+      `insert into workspaces (id, name, owner_id, settings) values ($1, 'Try out', $2, '{}'::jsonb)`,
+      [space, PAT]
+    );
+    await seat(space, OLGA, "editor", await role(JOBS));
+    // Never limited in no space: no person grant follows the space seat.
+    expect(await personGrantOf(h.db as never, OLGA)).toBeNull();
+    await expect(podInvite(OLGA)).resolves.toBeDefined();
+  });
+
+  it("a pod admin limited to jobs by a space seat invites with any role they may give", async () => {
     const admin = await person();
     await seat(POD_ADMIN, admin, "admin");
     await seat(JOBS_SPACE, admin, "editor", await role(JOBS));
-    return admin;
-  }
-
-  it("a role that reads more there than the inviter does: refused when it is made", async () => {
+    await expect(podInvite(admin)).resolves.toBeDefined();
     await expect(
-      podInvite(await limitedAdmin(), await role(WIDE))
-    ).rejects.toMatchObject(WIDER);
-  });
-
-  it("CONTROL: a full pod admin makes it, and so does a limited one for a role within their own", async () => {
-    const wide = await role(WIDE);
-    await expect(podInvite(ADA, wide)).resolves.toBeDefined();
-    await expect(
-      podInvite(await limitedAdmin(), await role(JOBS))
+      podInvite(admin, {
+        teamRoleId: await role(["entity.*.read", "document.read"]),
+      })
     ).resolves.toBeDefined();
-  });
-
-  it("made, then its inviter is limited, then accepted: the seat is not made", async () => {
-    const admin = await person();
-    await seat(POD_ADMIN, admin, "admin");
-    await seat(JOBS_SPACE, admin, "editor");
-    const sent = await podInvite(admin, await role(WIDE));
-    await roles(OLGA).give({
-      roleId: await role(JOBS),
-      userId: admin,
-      at: { kind: "space", workspaceId: JOBS_SPACE },
-    });
-    const who = await person();
-    await expect(
-      spaces(who).acceptInvite({ token: sent.token })
-    ).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 });
