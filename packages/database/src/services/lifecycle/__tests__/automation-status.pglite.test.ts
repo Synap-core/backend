@@ -161,6 +161,18 @@ describe("setAutomationStatus", () => {
     );
     await setAutomationStatus(db, { id, from: "active", to: "paused" });
     expect(await reason()).toBeNull();
+    // A pause for another reason keeps its own, whatever was left before.
+    await pg.query(
+      `UPDATE automations SET status = 'active', error_message = 'old' WHERE id = $1`,
+      [id]
+    );
+    await setAutomationStatus(db, {
+      id,
+      from: "active",
+      to: "paused",
+      set: { errorMessage: "another" },
+    });
+    expect(await reason()).toBe("another");
   });
 
   it("leaves a row that moved meanwhile as it is", async () => {

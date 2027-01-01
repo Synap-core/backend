@@ -34,8 +34,9 @@ const EVERYONE: AutomationAudience = "everyone";
 export const AUTOMATION_OWNER_LEFT_SPACE =
   "Paused: the person it runs for is no longer a member of this space.";
 
+/** True while they are away, once they are back, and for a guest. */
 export const AUTOMATION_OWNER_LEFT_POD =
-  "Paused: the person it runs for no longer has access to this pod.";
+  "Paused: the person it runs for was no longer a member of this pod. Turn it on to start it again.";
 
 /** Why an automation whose owner is gone from its place does not run. */
 export function automationOwnerLeftReason(
