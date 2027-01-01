@@ -390,7 +390,10 @@ describe("a set of changes to ONE object links to that object", () => {
   // The read carries only the keys the open-target rule reads of `data`
   // (read-performance: never the whole JSONB). Each case proves one key
   // still reaches the rule: drop it from the projection and the case fails.
-  async function seedWithData(type: string, data: unknown): Promise<void> {
+  async function seedWithData(
+    type: string | null,
+    data: unknown
+  ): Promise<void> {
     await q(
       `insert into proposals (id, status, proposal_type, target_type, target_id, data,
          created_by, agent_user_id, subject_user_id, session_id, created_at)
@@ -401,7 +404,8 @@ describe("a set of changes to ONE object links to that object", () => {
   }
 
   it("a stored `changeType` removal keeps the list link (key reaches the rule)", async () => {
-    await seedWithData("document", { changeType: "delete" });
+    // Read for a row that has no type of its own.
+    await seedWithData(null, { changeType: "delete" });
     const reply = await writeFilingUpdate(DOC);
     expect(idsOf(reply.reviewSetUrl)).toHaveLength(2);
   });
