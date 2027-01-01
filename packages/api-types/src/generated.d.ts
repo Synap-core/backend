@@ -10219,6 +10219,11 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"documentId",
 		"format"
 	];
+	readonly "documents.image": readonly [
+		"src",
+		"documentId",
+		"load"
+	];
 	readonly "documents.picture": readonly [
 		"documentId",
 		"theme"
@@ -10832,6 +10837,33 @@ export type PagePictureAnswer = {
 } | {
 	reason: PagePictureNoneReason;
 	status: "none";
+};
+declare const DOCUMENT_IMAGE_FAILURES: readonly [
+	"not-readable",
+	"not-an-image",
+	"too-large",
+	"relative",
+	"unsupported",
+	"not-saved",
+	"blocked",
+	"gone",
+	"unreachable"
+];
+export type DocumentImageFailure = (typeof DOCUMENT_IMAGE_FAILURES)[number];
+/** `documents.image`' answer. */
+export type DocumentImageAnswer = {
+	base64: string;
+	mimeType: string;
+	size: number;
+	status: "ready";
+}
+/** Another site's image, not loaded. `site`: its host. */
+ | {
+	site: string;
+	status: "external";
+} | {
+	reason: DocumentImageFailure;
+	status: "failed";
 };
 export type WidgetRendererType = "builtin" | "frame" | "iframe" | "mcp-app" | "native";
 /**
@@ -59491,6 +59523,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				storageUrl: string | null;
 				version: number;
 			};
+		}>;
+		image: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				documentId?: string | undefined;
+				load?: boolean | undefined;
+				src: string;
+			};
+			meta: object;
+			output: DocumentImageAnswer;
 		}>;
 		list: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
