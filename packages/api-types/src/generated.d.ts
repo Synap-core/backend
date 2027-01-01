@@ -79630,7 +79630,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				threadId: string | null;
 				track?: ProposalTrack;
 				updatedAt: Date;
-				viewerCanRefuse: boolean;
+				viewerCanRefuse?: true | undefined;
 				viewerCanReview: boolean;
 				viewerCanReviewReason: string;
 				waits: ProposalWaits;
@@ -79801,7 +79801,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					threadId: string | null;
 					track?: ProposalTrack;
 					updatedAt: Date;
-					viewerCanRefuse: boolean;
+					viewerCanRefuse?: true | undefined;
 					viewerCanReview: boolean;
 					viewerCanReviewReason: string;
 					waits: ProposalWaits;
@@ -79907,7 +79907,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					threadId: string | null;
 					track?: ProposalTrack;
 					updatedAt: Date;
-					viewerCanRefuse: boolean;
+					viewerCanRefuse?: true | undefined;
 					viewerCanReview: boolean;
 					viewerCanReviewReason: string;
 					waits: ProposalWaits;
