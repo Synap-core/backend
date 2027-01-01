@@ -18,6 +18,7 @@ import { z } from "zod";
 import { archiveObjectChannels } from "../../services/comments/object-channel.js";
 import { reclaimableDocumentIds } from "../../utils/entity-reclaimable-documents.js";
 import { purgeEntityForGood } from "../../services/entities/purge-entity.js";
+import { revokeDocumentsPublicRows } from "../../services/sharing/publish-record.js";
 import { podAdminProcedure } from "../../trpc.js";
 import { readableIds, userPrincipal } from "../../access/door.js";
 import { entityReadVisibleWhere } from "../../access/entity-read-floor.js";
@@ -288,7 +289,10 @@ export const adminProcs = {
       );
       const bodyService = new EntityBodyService(database, eventRepository);
       for (const row of deleted) {
-        for (const documentId of await reclaimableDocumentIds(database, row)) {
+        const documentIds = await reclaimableDocumentIds(database, row);
+        // A text published before it was given to its entity has its own link.
+        await revokeDocumentsPublicRows(database, documentIds);
+        for (const documentId of documentIds) {
           await bodyService.deleteBody({ documentId }).catch(() => {});
         }
       }

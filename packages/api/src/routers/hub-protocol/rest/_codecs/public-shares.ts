@@ -36,7 +36,7 @@ export const PublicShareResponseSchema = z
     resourceType: z
       .enum(["entity", "document"])
       .describe(
-        "entity = a record; document = an HTML page published as itself."
+        "entity = a record; document = a page or a text document published as itself."
       ),
     title: z
       .string()

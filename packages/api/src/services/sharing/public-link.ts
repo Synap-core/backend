@@ -17,7 +17,7 @@
  * one audit line says which share and to whom, never the link.
  */
 
-import { and, desc, eq, getDb, isNull } from "@synap/database";
+import { getDb } from "@synap/database";
 import { resourceShares } from "@synap/database/schema";
 import { auditLog } from "../../utils/audit-log.js";
 import { sharePageUrl } from "../../utils/deep-links.js";
@@ -25,10 +25,11 @@ import { openShareToken } from "./kept-token.js";
 import { isPublicationLive } from "./publication-live.js";
 import {
   loadManagedRecord,
-  podAdminDrawsBody,
-  versionRunsScripts,
+  standalonePublicRow,
+  standalonePublicRowOrder,
   type PublishRequest,
-} from "./publish-service.js";
+} from "./publish-record.js";
+import { podAdminDrawsBody, versionRunsScripts } from "./publish-service.js";
 import { assertHumanSession, type ShareActor } from "./share-service.js";
 
 export interface PublicLink {
@@ -64,16 +65,8 @@ export async function publicLink(
       tokenEncrypted: resourceShares.tokenEncrypted,
     })
     .from(resourceShares)
-    .where(
-      and(
-        eq(resourceShares.resourceType, record.kind),
-        eq(resourceShares.resourceId, record.id),
-        eq(resourceShares.audience, "public"),
-        isNull(resourceShares.revokedAt),
-        isNull(resourceShares.siteShareId)
-      )
-    )
-    .orderBy(desc(resourceShares.createdAt))
+    .where(standalonePublicRow(record))
+    .orderBy(...standalonePublicRowOrder())
     .limit(1);
   if (!row || !isPublicationLive({ ...row, hasToken: !!row.tokenHash })) {
     return { link: null, missing: "not_live" };

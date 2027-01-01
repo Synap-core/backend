@@ -254,6 +254,7 @@ const text = (over: Record<string, unknown> = {}) => ({
   document: { type: "markdown", mimeType: "text/markdown" },
   content: "# Q",
   canShare: true,
+  canEdit: true,
   ...over,
 });
 const ALLOWED = {
@@ -368,11 +369,32 @@ describe("the list", () => {
   });
 
   it("somebody who only reads it is told who can, and is not asked about", async () => {
-    h.doc.data = text({ canShare: false });
+    h.doc.data = text({ canShare: false, canEdit: false });
     await open();
     expect(rows()).toEqual(["download"]);
     expect(said()).toContain("Only people who can edit this document");
     expect(h.asked).toBe(false);
+  });
+
+  it("somebody who may edit it is told the pod's own reason, never that they may not", async () => {
+    h.doc.data = text({ canShare: false });
+    for (const [refusal, words] of [
+      ["session_report", "the report of a work session"],
+      ["capture", "This is a capture"],
+      ["library_item", "kept in your Library"],
+      ["item_in_trash", "is in the trash"],
+      ["part_of_another", "part of something else"],
+      ["pod_wide", "isn’t in a space"],
+      ["no_owner", "doesn’t belong to an item"],
+    ] as const) {
+      act(() => root.unmount());
+      root = createRoot(host);
+      h.status.data = { ...ALLOWED, availability: "refused", refusal };
+      await open();
+      expect(h.asked).toBe(true);
+      expect(said()).toContain(words);
+      expect(said()).not.toContain("Only people who can edit");
+    }
   });
 
   it("nothing is asked until it opens", async () => {

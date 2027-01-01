@@ -11284,7 +11284,7 @@
           "resourceType": {
             "type": "string",
             "enum": ["entity", "document"],
-            "description": "entity = a record; document = an HTML page published as itself."
+            "description": "entity = a record; document = a page or a text document published as itself."
           },
           "title": {
             "type": "string",

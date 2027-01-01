@@ -22,7 +22,15 @@ export { isPublicCopyText };
 
 /** Why a copy is refused (`shares.publicCopy`'s `refusal`). */
 export type PublicCopyRefusal =
-  "not_found" | "no_owner" | "pod_wide" | "not_allowed";
+  | "not_found"
+  | "no_owner"
+  | "pod_wide"
+  | "session_report"
+  | "capture"
+  | "library_item"
+  | "item_in_trash"
+  | "part_of_another"
+  | "not_allowed";
 
 /**
  * What the link shows, against what an update would show: `release` = the
@@ -66,7 +74,13 @@ export type PublicLinkRead =
 export type PublicCopyDocumentRead =
   | { state: "loading" }
   | { state: "failed" }
-  | { state: "read"; canShare: boolean; type: string };
+  | {
+      state: "read";
+      canShare: boolean;
+      /** May this person change it? Then the pod is asked why not, if not. */
+      canEdit: boolean;
+      type: string;
+    };
 
 export type PublicCopyStatusState =
   | { state: "idle" }
@@ -164,21 +178,26 @@ export type PublicSectionView =
       canAllow: boolean;
       /** They are off, and this is who can turn them on. */
       askWho: string | null;
+      /** It can't be published again, for this reason; the link can be stopped. */
+      refusal: PublicCopyRefusal | null;
       /** The space's public pages are off: the link shows nothing. */
       pagesOff: boolean;
     };
 
 /**
- * Is a public copy of this document offered here at all? A text document its
- * reader may share. A web page opened as itself (`webPage`) always is: who may
- * publish it is asked of the pod (`shares.publicCopy`), since `canShare` cannot
- * tell "not you" from "not in this space", and only the second has a next step.
+ * Is the pod asked about a public copy of this document (`shares.publicCopy`)?
+ * For a text its reader may share or change: `canShare` cannot tell "not you"
+ * from "not in this space" or "not this document", and each has its own words.
+ * A web page opened as itself (`webPage`) always is.
  */
 export function offersPublicCopy(document: {
   canShare: boolean;
+  canEdit: boolean;
   type: string;
 }): boolean {
-  return document.canShare && isPublicCopyText(document.type);
+  return (
+    (document.canShare || document.canEdit) && isPublicCopyText(document.type)
+  );
 }
 
 function asDate(value: Date | string | null): Date | null {
@@ -210,11 +229,12 @@ export function publicSectionView(
   }
   if (status.state === "failed") return { kind: "unread" };
   const data = status.data;
-  if (data.availability === "refused") {
-    return { kind: "refused", reason: data.refusal ?? "not_allowed" };
-  }
-  const canTurnOff = data.canTurnOffInSpace === true;
   const pub = data.publication;
+  const refusal =
+    data.availability === "refused" ? (data.refusal ?? "not_allowed") : null;
+  // A link still out is shown all the same: whoever reads it here may stop it.
+  if (refusal && !pub?.live) return { kind: "refused", reason: refusal };
+  const canTurnOff = data.canTurnOffInSpace === true;
   if (pub?.live) {
     const allowed = data.availability === "allowed";
     const { linkRead } = input;
@@ -234,6 +254,7 @@ export function publicSectionView(
       canTurnOff,
       canAllow: data.canAllowInSpace,
       askWho: data.askWho ?? null,
+      refusal,
       pagesOff: data.publicPagesOn === false,
     };
   }

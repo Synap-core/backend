@@ -8,8 +8,8 @@
  * A viewer fails the write check of both, so a viewer reads `false`.
  *
  * NOTHING ABOUT A HIDDEN OWNER LEAKS. When the reader sees no owner
- * (`owner === null`: none, or one they may not read), only an HTML page
- * published as ITSELF can answer `true` (the publish plan names the document,
+ * (`owner === null`: none, or one they may not read), only a page or a text
+ * document published as ITSELF can answer `true` (the publish plan names the document,
  * which happens only when no live entity owns it). A `true` computed against
  * an owner the reader cannot see would tell them it exists.
  *

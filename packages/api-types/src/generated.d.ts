@@ -39711,6 +39711,11 @@ declare const PUBLIC_COPY_REFUSALS: readonly [
 	"not_found",
 	"no_owner",
 	"pod_wide",
+	"session_report",
+	"capture",
+	"library_item",
+	"item_in_trash",
+	"part_of_another",
 	"not_allowed"
 ];
 export type PublicCopyRefusal = (typeof PUBLIC_COPY_REFUSALS)[number];
@@ -39733,10 +39738,10 @@ export interface PublicCopyStatus {
 	/**
 	 * Do this space's public pages answer at all? A live copy in a space whose
 	 * public pages are off reads as "unavailable" to everyone. Null when
-	 * refused.
+	 * refused, unless a link is still out.
 	 */
 	publicPagesOn: boolean | null;
-	/** The record's standalone publication, or null (none, or refused). */
+	/** The record's standalone publication, or null (none, or not theirs to know). */
 	publication: {
 		/** It shows an older version than an update would publish now. */
 		behind: boolean;

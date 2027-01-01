@@ -123,6 +123,7 @@ import {
   owningEntityOrder,
   owningEntityWhere,
 } from "../document-owner/document-owner.js";
+import { loadManagedRecord, publicRowsOf } from "./publish-record.js";
 
 // ── Actor ────────────────────────────────────────────────────────────────────
 
@@ -330,21 +331,17 @@ async function loadTarget(
 }
 
 /**
- * Does pod admin's public copy page draw this entity's body (a text
- * document or a web page, `isPublicCopyDrawn`)? What decides whether its page is handed out
- * as a publication's link when no showcase site is set (`sharePageBase`).
+ * Does pod admin's public copy page draw this body (a text document or a web
+ * page, `isPublicCopyDrawn`)? What decides whether its page is handed out as a
+ * publication's link when no showcase site is set (`sharePageBase`).
  */
-async function entityBodyDrawn(
-  database: Db,
-  entityId: string
-): Promise<boolean> {
+async function bodyDrawn(database: Db, documentId: string): Promise<boolean> {
   const [row] = await database
     .select({ type: documents.type })
-    .from(entities)
-    .innerJoin(documents, eq(documents.id, entities.documentId))
-    .where(eq(entities.id, entityId))
+    .from(documents)
+    .where(eq(documents.id, documentId))
     .limit(1);
-  return isPublicCopyDrawn(row?.type);
+  return !!row && isPublicCopyDrawn(row.type);
 }
 
 async function loadAnchor(
@@ -1779,9 +1776,9 @@ export async function listShares(
   let guestCount: number | null = null;
   let people: SharePerson[] | null = null;
   let peopleTruncated = false;
-  // The record a resource listing is about, when it is an entity: whether a
-  // page link is handed out for it depends on its body (`publicPage`).
-  let pageEntityId: string | null = null;
+  // The body of the record a resource listing is about: whether a page link is
+  // handed out for it depends on it (`publicPage`).
+  let pageDocumentId: string | null = null;
   let linkWhere;
   if ("anchorProjectId" in req) {
     const anchor = await loadAnchor(database, req.anchorProjectId);
@@ -1836,12 +1833,21 @@ export async function listShares(
     }
     linkWhere = eq(resourceShares.anchorProjectId, anchor.id);
   } else {
-    const target = await loadTarget(database, req.resourceType, req.resourceId);
-    await assertWorkspaceWrite(database, actor.userId, {
-      workspaceId: target.workspaceId,
-      ownerId: target.ownerId,
-    });
-    if (target.kind === "entity") pageEntityId = target.id;
+    // A record resolves as its public link does: a document that stands alone
+    // is listed as itself (it has no guests, its link is all there is).
+    const record =
+      req.resourceType === "entity" || req.resourceType === "document"
+        ? await loadManagedRecord(database, actor.userId, req)
+        : null;
+    const target =
+      record ?? (await loadTarget(database, req.resourceType, req.resourceId));
+    if (!record) {
+      await assertWorkspaceWrite(database, actor.userId, {
+        workspaceId: target.workspaceId,
+        ownerId: target.ownerId,
+      });
+    }
+    pageDocumentId = record?.documentId ?? null;
     if (target.kind === "entity") {
       const edges = await database
         .select({ targetEntityId: relations.targetEntityId })
@@ -1873,11 +1879,10 @@ export async function listShares(
       eq(resourceShares.resourceType, target.kind),
       eq(resourceShares.resourceId, target.id)
     );
-    // Publications. A document resolved to its entity above, and a RECORD
-    // publication row is always `resource_type = 'entity'`, so this is the one
-    // lookup for both kinds; a view has none. A project's public row is its
-    // SITE (0336), which the site doors report (`siteStatus`), not this list.
-    if (target.kind === "entity")
+    // Publications, by the one lookup of a record's public rows; a view has
+    // none. A project's public row is its SITE (0336), which the site doors
+    // report (`siteStatus`), not this list.
+    if (record)
       publicationRows = await database
         .select({
           id: resourceShares.id,
@@ -1896,13 +1901,7 @@ export async function listShares(
           createdBy: resourceShares.createdBy,
         })
         .from(resourceShares)
-        .where(
-          and(
-            eq(resourceShares.resourceType, target.kind),
-            eq(resourceShares.resourceId, target.id),
-            eq(resourceShares.audience, "public")
-          )
-        )
+        .where(publicRowsOf(record))
         .orderBy(desc(resourceShares.createdAt))
         .limit(cap);
   }
@@ -1954,9 +1953,9 @@ export async function listShares(
     people,
     publicPage:
       sharePageBase({ podAdminDraws: false }) !== undefined ||
-      (pageEntityId !== null &&
+      (pageDocumentId !== null &&
         sharePageBase({ podAdminDraws: true }) !== undefined &&
-        (await entityBodyDrawn(database, pageEntityId))),
+        (await bodyDrawn(database, pageDocumentId))),
     truncated:
       exposures.length >= cap ||
       rows.length >= cap ||

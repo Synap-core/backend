@@ -71,6 +71,7 @@ const KIND = randomUUID();
 const KIND_SLUG = "kind-a"; // any slug: the read names no domain
 
 const D_SOLO = randomUUID(); // no entity points at it
+const D_SOLO_OPEN = randomUUID(); // nor at it, where public links are on
 const D_BODY = randomUUID(); // E_BODY's body
 const D_MULTI = randomUUID(); // E_OLD (oldest) and E_NEW
 const D_TIE = randomUUID(); // two entities created at the same instant
@@ -175,6 +176,7 @@ beforeAll(async () => {
     await doc(d, WS);
   await doc(D_DENY, DENY);
   await doc(D_PAGE, PAGES, "html");
+  await doc(D_SOLO_OPEN, PAGES);
 
   const entity = (
     id: string,
@@ -296,8 +298,11 @@ describe("canShare: the share doors' own gates", () => {
     expect((await get(VIEWER, D_BODY)).canShare).toBe(false);
   });
 
-  it("a document with no owner cannot be shared (a document follows its entity)", async () => {
+  it("a text with no owner: its public link, where the policy allows one, for who may change it", async () => {
     expect((await get(PERSON, D_SOLO)).canShare).toBe(false);
+    expect((await get(PERSON, D_SOLO_OPEN)).canShare).toBe(true);
+    expect((await get(EDITOR, D_SOLO_OPEN)).canShare).toBe(true);
+    expect((await get(VIEWER, D_SOLO_OPEN)).canShare).toBe(false);
   });
 
   it("a policy that sends documents to neither guests nor links: false, even for the owner", async () => {

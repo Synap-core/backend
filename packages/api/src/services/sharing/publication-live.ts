@@ -55,8 +55,8 @@ export function isPublicationLive(
   row: PublicationLiveInput,
   { via = "token", now = Date.now() }: PublicationLiveOptions = {}
 ): boolean {
-  // The site door serves entities only; the token door also serves an HTML
-  // page published as itself (`document`, Surfaces P6b). A SITE row is never
+  // The site door serves entities only; the token door also serves a
+  // document published as itself (`document`). A SITE row is never
   // live here.
   if (via === "site") {
     return (

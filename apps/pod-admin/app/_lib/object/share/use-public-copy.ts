@@ -125,6 +125,11 @@ export const REFUSED_WORDS = {
   not_found: "share.public.refused.not_found",
   no_owner: "share.public.refused.no_owner",
   pod_wide: "share.public.refused.pod_wide",
+  session_report: "share.public.refused.session_report",
+  capture: "share.public.refused.capture",
+  library_item: "share.public.refused.library_item",
+  item_in_trash: "share.public.refused.item_in_trash",
+  part_of_another: "share.public.refused.part_of_another",
   not_allowed: "share.public.refused.not_allowed",
 } as const satisfies Record<PublicCopyRefusal, ExportCopyKey>;
 
@@ -143,11 +148,13 @@ function usePublicCopyDocument(documentId: string): {
   const data = query.data as {
     document: { type: string };
     canShare?: boolean;
+    canEdit?: boolean;
   };
   return {
     read: {
       state: "read",
       canShare: data.canShare === true,
+      canEdit: data.canEdit === true,
       type: data.document.type,
     },
     refetch,
@@ -176,8 +183,8 @@ export function usePublicCopy(
   const { read: document, refetch: refetchDocument } =
     usePublicCopyDocument(documentId);
   const [opened, setOpened] = useState(false);
-  // Asked only for a document the section can offer: one it may share, of
-  // a type the public page draws.
+  // Asked only for a document the section can speak of: one this person may
+  // share or change, of a type the public page draws.
   const askable =
     webPage || (document.state === "read" && offersPublicCopy(document));
   const input = { resourceType: "document" as const, resourceId: documentId };
