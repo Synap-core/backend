@@ -136,8 +136,11 @@ grep -qF 'app.route("/api/webhooks/kratos", kratosWebhookRouter)' "$HERE/apps/ap
   && grep -qF 'router.post("/settings/guard"' "$HERE/apps/api/src/webhooks/kratos-cloud-trust.ts" \
   && grep -qF 'router.post("/login/cloud"' "$HERE/apps/api/src/webhooks/kratos-cloud-trust.ts" \
   && ok "Cloud-trust hook routes mounted under /api/webhooks/kratos" || bad "Cloud-trust hook routes moved"
-for page in recovery settings/security; do
-  [ -f "$HERE/apps/pod-admin/app/$page/page.tsx" ] && ok "pod-admin renders /$page" || bad "pod-admin has no /$page page"
+# Where each page's file is: the console shell's group `(admin)` is no part of
+# the address.
+for at in recovery:recovery "settings/security:(admin)/settings/security"; do
+  page="${at%%:*}"
+  [ -f "$HERE/apps/pod-admin/app/${at#*:}/page.tsx" ] && ok "pod-admin renders /$page" || bad "pod-admin has no /$page page"
 done
 
 [ "$fail" -eq 0 ] && echo "PASS" || { echo "FAILED"; exit 1; }

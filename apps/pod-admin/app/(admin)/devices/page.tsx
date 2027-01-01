@@ -12,13 +12,13 @@ import { Suspense, useEffect } from "react";
 import { trpc } from "../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
 import { computerHref } from "../../../lib/console-nav";
-import { navWord } from "../components/copy";
 import { PageFallback, PageHeader, PageShell } from "../components/page-header";
 import { ComputerList } from "./_lib/computer-list";
 import {
   PodKeyLifetimeAction,
   usePodKeyDefaults,
 } from "./_lib/pod-key-lifetime";
+import { useSettingsTitle } from "../components/use-settings-title";
 
 const DESCRIPTION =
   "The machines that run your agents, and how long their keys last.";
@@ -32,6 +32,7 @@ export default function ComputersPage() {
 }
 
 function ComputersInner() {
+  const settingsTitle = useSettingsTitle("devices");
   const list = trpc.machines.adminList.useQuery(undefined, {
     staleTime: 30_000,
   });
@@ -46,7 +47,7 @@ function ComputersInner() {
   return (
     <PageShell>
       <PageHeader
-        title={navWord("computers")}
+        title={settingsTitle}
         description={DESCRIPTION}
         actions={<PodKeyLifetimeAction defaults={defaults} />}
       />

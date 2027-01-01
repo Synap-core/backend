@@ -565,6 +565,28 @@ export async function fetchOfficialRendererBundleMeta(input: {
 }
 
 /**
+ * May this pod have the full bundle now? The Control Plane's answer (the
+ * metadata read: nothing is delivered), asked each time, so a plan or a
+ * licence bought a second ago counts. `covered` is null when it gave neither
+ * a yes nor a no (no control plane, not enrolled, no answer), `reasonCode`
+ * saying which: never read as "no plan".
+ */
+export async function officialRendererBundleCoverage(
+  slug: string
+): Promise<{ covered: boolean | null; reasonCode: string | null }> {
+  try {
+    await requestOfficialRendererBundle({ slug, meta: true });
+    return { covered: true, reasonCode: null };
+  } catch (err) {
+    const reasonCode = rendererBundleReasonCode(err) ?? null;
+    return {
+      covered: reasonCode === RENDERER_BUNDLE_PLAN_REQUIRED ? false : null,
+      reasonCode,
+    };
+  }
+}
+
+/**
  * Is this the bundle asked for, and does Synap's signed index vouch for it?
  * Throws PRECONDITION_FAILED (`MARKET_OFFICIAL_UNVERIFIED`) when not.
  * Returns the definition's content hash, computed once, for the install.

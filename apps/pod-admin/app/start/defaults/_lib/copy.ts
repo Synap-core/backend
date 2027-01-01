@@ -42,7 +42,7 @@ const stepFr: Catalog<typeof stepEn> = {
   "presence.factors.add": "En ajouter une",
   "presence.factors.failed": "Impossible de vérifier vos clés d’accès.",
   "presence.factors.addSecond":
-    "Ajouter une app d’authentification ou des codes de récupération",
+    "Ajouter une application d’authentification ou des codes de récupération",
   "proactive.label": "Les IA vous sollicitent d’elles-mêmes",
   "proactive.line":
     "Un point du matin et des rappels sur votre travail, sans que vous le demandiez.",

@@ -79,7 +79,7 @@ import { ExitLink } from "../../../lib/exit-link";
 import { isUuid } from "../../../lib/format";
 import { trpc } from "../../../lib/trpc";
 import { useViewerId } from "../../../lib/viewer-id";
-import { computerHref, navHref } from "../../../lib/console-nav";
+import { computerHref, navHref, settingsHref } from "../../../lib/console-nav";
 import { proposalExpiresAt, proposalLapsed } from "../../_lib/proposal-expiry";
 import { mediaAlt } from "../../_lib/media/stored-media-model";
 import { useConsoleRole } from "../../(admin)/components/side-nav-role";
@@ -122,6 +122,7 @@ import { deriveCleanupPackReview, isCleanupPack } from "./cleanup-pack-model";
 import { deriveDeletePackReview, isDeletePack } from "./delete-pack-model";
 import { deriveUpdatePackReview } from "./update-pack-model";
 import { FailedApproval, failureOwnsVerbs } from "./FailedApproval";
+import { NotApplied } from "./NotApplied";
 import { SetupHandOver } from "./SetupHandOver";
 import {
   DuplicateUnchecked,
@@ -377,8 +378,8 @@ export type ProposalSourceExit = ReturnType<
 /**
  * The door behind a request's reason mark (design c38564eb §4): the `propose`
  * rule that made it ask, opened in Approvals (a pod admin's page), else, for
- * a floor, the approval settings that list the floors. Null when nothing
- * behind it can be opened.
+ * a floor, the pod's defaults, which list the floors (an admin's page too).
+ * Null when nothing behind it can be opened.
  */
 function reasonDoor(
   code: string | null | undefined,
@@ -391,8 +392,11 @@ function reasonDoor(
       label: pt("reason.openRule"),
       href: navHref("approvals", { focus: ruleId }),
     };
-  if (code && !ruleCanReachReason(code))
-    return { label: pt("reason.openDefaults"), href: navHref("settings") };
+  if (code && admin && !ruleCanReachReason(code))
+    return {
+      label: pt("reason.openDefaults"),
+      href: settingsHref("podDefaults"),
+    };
   return null;
 }
 
@@ -2468,6 +2472,12 @@ export function ProposalReviewBody({
             {/* What it needs from you (B5): the hand-over, before the verbs that
               wait on it. A failed approval hands over in its own card below. */}
             {setupHandOver}
+
+            {/* An approved request says what of it did not apply, and why
+              (the pod's receipt), never a silent skip. */}
+            {(status === "approved" || status === "auto_approved") && (
+              <NotApplied data={p.data} graph={reviewGraph} />
+            )}
 
             {/* A failed approval says why, and offers the fix the pod found
               (decision fa6c8833), before the verbs. */}

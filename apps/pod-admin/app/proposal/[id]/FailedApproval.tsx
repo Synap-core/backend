@@ -47,6 +47,7 @@ import { trpc } from "../../../lib/trpc";
 import { useApproveProposal } from "../../_lib/presence/use-approve";
 import { useProposalDecision } from "./use-proposal-decision";
 import { openIn } from "../../../lib/open-in";
+import { refusalWords } from "./refusal-words";
 import { proposalPageT } from "./copy";
 import { SetupHandOver } from "./SetupHandOver";
 import {
@@ -351,7 +352,7 @@ export function failureOwnsVerbs(
 
 export function FailedApproval({
   proposalId,
-  reason,
+  reason: stored,
   expectedRevision,
   onDecided,
   data,
@@ -388,6 +389,7 @@ export function FailedApproval({
   const causeHref = failureCauseHref(data, role);
   const utils = trpc.useUtils();
   const t = proposalPageT();
+  const reason = refusalWords(stored, t);
   const options = trpc.proposals.repairOptions.useQuery(
     { proposalId },
     { enabled: !notTheirs && (!handedOff || hasFailedItems) }

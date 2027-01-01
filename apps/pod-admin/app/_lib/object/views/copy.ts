@@ -607,7 +607,7 @@ export const fr: Catalog<typeof en> = {
   "agent.runsOn.line.computer":
     "Un programme sur un ordinateur. Le pod peut le démarrer.",
   "agent.runsOn.line.self":
-    "Une app d’IA munie d’une clé. Elle se connecte quand elle veut ; le pod ne peut pas la démarrer.",
+    "Une application d’IA munie d’une clé. Elle se connecte quand elle veut ; le pod ne peut pas la démarrer.",
   "agent.runsOn.model": "{model}",
   "agent.runsOn.modelDefault": "{model} · le choix par défaut du pod",
   "agent.runsOn.modelFailed":
@@ -648,7 +648,7 @@ export const fr: Catalog<typeof en> = {
   "agent.knows.open": "Ouvrir Savoir-faire",
   "agent.connect.title": "Choisissez ce qu’elle peut faire",
   "agent.connect.lead":
-    "Les apps ne peuvent pas discuter avec elle tant qu’elle n’a pas d’accès. Normal est l’accès de départ de toute nouvelle IA.",
+    "Les applications ne peuvent pas discuter avec elle tant qu’elle n’a pas d’accès. Normal est l’accès de départ de toute nouvelle IA.",
   "nextStep.title": "Prochaine étape",
   "nextStep.actOn": "{act} : {name}",
   "nextStep.move.proposed": "Envoyé pour validation",

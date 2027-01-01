@@ -69,10 +69,11 @@ vi.mock("../../utils/process-sync.js", () => ({
   syncProcessOnEvent: async () => undefined,
 }));
 
-import { is } from "drizzle-orm";
+import { is, sql } from "drizzle-orm";
 import { PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { pgliteTableDdl } from "@synap/database/testing/pglite-table-ddl";
+import { registerObjectRoomFloor } from "@synap/database/channel-visibility";
 import { handleAutomationTriggerMatch } from "../automation-trigger-matcher.js";
 import {
   forLaterSteps,
@@ -80,8 +81,13 @@ import {
 } from "../../utils/left-out-conversations.js";
 import { executeMessagesQueryStep } from "../steps/messages-query.js";
 
-const q = <T>(sql: string, params?: unknown[]) =>
-  h.client!.query<T>(sql, params);
+// The API registers who reads a record or a document. None exists in this
+// suite, so nobody reads one.
+registerObjectRoomFloor("entity", () => sql`false`);
+registerObjectRoomFloor("document", () => sql`false`);
+
+const q = <T>(text: string, params?: unknown[]) =>
+  h.client!.query<T>(text, params);
 
 const TEAM = randomUUID(); // OWNER, MATE and WATCHER
 const ALONE = randomUUID(); // OWNER only

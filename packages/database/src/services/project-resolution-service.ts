@@ -43,6 +43,7 @@ import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { channels, focusSessions, relations } from "../schema/index.js";
 import type * as schema from "../schema/index.js";
 import { BELONGS_TO_PROJECT } from "../utils/entity-project-membership.js";
+import { getProjectMembership } from "../utils/permissions.js";
 import {
   isDerivedSession,
   type SessionSource,
@@ -77,11 +78,9 @@ export interface ProjectPlacement {
 
 export interface ResolveProjectPlacementInput {
   /**
-   * The acting human. OPTIONAL: no rung reads it today (verified — the resolver
-   * body never references it), and the proposal-insert door that now delegates
-   * here has no userId to hand. Kept in the shape for call-site symmetry with
-   * `resolveWorkspacePlacement` and because a future rung would need it; making
-   * it optional is additive and changes nothing for the three callers that pass it.
+   * The acting human. OPTIONAL (the proposal-insert door has none to hand).
+   * Rung 2 reads it: a session someone else owns places a write into its
+   * project only when this actor is a member of that project.
    */
   userId?: string;
   /** Rung 1 — a deliberate project pin (active lens / surface override). */
@@ -90,8 +89,8 @@ export interface ResolveProjectPlacementInput {
   sessionId?: string | null;
   /** How `sessionId` was arrived at — see `SessionSource` / `isDerivedSession`. */
   sessionSource?: SessionSource;
-  /** That session's project when the caller already read it (a page of rows). */
-  sessionProjectId?: string | null;
+  /** That session when the caller already read it (a page of rows). */
+  session?: { projectId: string | null; userId: string | null } | null;
   /** Rung 3 — a bound channel; its `projectId` is consulted. */
   channelId?: string | null;
   /**
@@ -172,18 +171,29 @@ export async function resolveProjectPlacement(
     !isDerivedSession(input.sessionId, input.sessionSource) &&
     isUuid(input.sessionId)
   ) {
-    const sessionProjectId =
-      input.sessionProjectId !== undefined
-        ? input.sessionProjectId
-        : (
-            await db.query.focusSessions.findFirst({
-              where: eq(focusSessions.id, input.sessionId),
-              columns: { projectId: true },
-            })
-          )?.projectId;
-    if (sessionProjectId) {
+    const session =
+      input.session !== undefined
+        ? input.session
+        : await db.query.focusSessions.findFirst({
+            where: eq(focusSessions.id, input.sessionId),
+            columns: { projectId: true, userId: true },
+          });
+    // A session someone ELSE owns (a member of its shared room names it, and
+    // its rule holds their writes) gives the RULE only, never the PLACEMENT:
+    // filing into its project would expose the member's record to that
+    // project's people. It places only when the actor is a member of the
+    // project. Unknown actor (`userId` absent): unchanged, the caller has
+    // none to give.
+    const actor = input.userId;
+    const placesHere =
+      !!session?.projectId &&
+      (!actor ||
+        !session.userId ||
+        session.userId === actor ||
+        (await getProjectMembership(db, [session.projectId], actor)) !== null);
+    if (session?.projectId && placesHere) {
       return {
-        projectId: sessionProjectId,
+        projectId: session.projectId,
         rung: 2,
         reason: "active focus session is scoped to this project",
       };

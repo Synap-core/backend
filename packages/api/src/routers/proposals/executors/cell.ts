@@ -18,6 +18,8 @@ import {
   type ProposalExecutorArgs,
 } from "../execution-registry.js";
 import { reportApproved } from "./shared.js";
+import type { DefineCellInput } from "../../../services/cells/define-cell.js";
+import { assertPodAdminPerson } from "../../../services/cells/pod-admin-person.js";
 import { readCellPlacement } from "../../../services/cells/place-cell-on-view.js";
 import {
   declaredFrameIoFields,
@@ -173,6 +175,16 @@ export async function applyCellDefineProposal(
     );
   }
 
+  // THE WEBSITES IT KEEPS: the review lists them and the stamp checked above
+  // covers them, so approving allows them for the new code. That yes is a
+  // person's in pod admin, like every other one.
+  const reached = [...(content?.externalHosts ?? [])];
+  if (reached.length > 0) assertPodAdminPerson(args.ctx);
+  const allowed =
+    reached.length > 0
+      ? { externalHosts: reached, sitesAllowedBy: "person" as const }
+      : {};
+
   // A proposal that NAMES a draft version (`cells.versions.sendForReview`)
   // applies THAT draft, the immutable version the reviewer was shown, and the
   // live version it keeps names it (`approved_from`).
@@ -181,7 +193,8 @@ export async function applyCellDefineProposal(
     proposal.workspaceId ?? null,
     proposedTypeKey,
     userId,
-    input.proposalId
+    input.proposalId,
+    allowed
   );
   if (namedDraft) {
     await markCellProposalApproved(args, input.proposalId);
@@ -196,6 +209,7 @@ export async function applyCellDefineProposal(
   const cell = await defineCell({
     name,
     rendererSource,
+    ...allowed,
     typeKey: proposedTypeKey,
     // SCOPE = THE REVIEWED SCOPE, never the payload. This used to read
     // `innerData.workspaceId ?? proposal.workspaceId ?? null`, so the
@@ -329,7 +343,8 @@ async function approveNamedDraft(
   reviewedWorkspaceId: string | null,
   proposedTypeKey: string | undefined,
   userId: string,
-  proposalId: string
+  proposalId: string,
+  allowed: Pick<DefineCellInput, "externalHosts" | "sitesAllowedBy">
 ): Promise<{ cellId: string } | null> {
   const {
     approveCellDraft,
@@ -407,6 +422,7 @@ async function approveNamedDraft(
       version: named.version,
       userId,
       proposalId,
+      allowed,
     });
   } catch (err) {
     if (err instanceof CellVersionError) {

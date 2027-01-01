@@ -1327,6 +1327,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "grantee_email",
     addedBy: "0588_person_page_shares.sql",
   },
+  // A public link kept, encrypted (0613). Every publish that makes a link
+  // writes it, so without it publishing 500s.
+  {
+    table: "resource_shares",
+    column: "token_encrypted",
+    addedBy: "0613_share_link_kept.sql",
+  },
 
   // A session's OWN phases (0270). Every session read selects `stages`, so a
   // missing column 500s every session door exactly as `criteria` would.
@@ -3669,6 +3676,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "invites",
     column: "token_digest",
     addedBy: "0353_invites_token_digest.sql",
+  },
+  // An invite's earlier links (0612): the token lookup names the column, so a
+  // missing one fails every invite preview, accept and create.
+  {
+    table: "invites",
+    column: "earlier_token_digests",
+    addedBy: "0612_invites_earlier_links.sql",
   },
   // A project invite (0529) names its project and the shared record: a
   // missing column fails every invite read (the drizzle select names them).

@@ -18,8 +18,11 @@
 
 import { headers } from "next/headers";
 import { ConsoleRoleProvider } from "../../(admin)/components/side-nav-role";
-import { podAdminRole } from "../../../lib/kratos";
-import { opensHome } from "../../../lib/route-policy";
+import {
+  CONSOLE_ROLE_HEADER,
+  opensHome,
+  stampedConsoleRole,
+} from "../../../lib/route-policy";
 import { ProposalReview } from "./ProposalReview";
 import { readSheetParams } from "./sheet-model";
 import { ReceiverBeside } from "../../_lib/beside/beside-panel";
@@ -47,11 +50,12 @@ export default async function ProposalPage({
   // signed in as — without that, a legitimate approval request is
   // indistinguishable from a phishing page.
   const h = await headers();
-  // `/proposal` is self-service, so the proxy does not ask the role; asked
-  // here so a phone is offered only the console pages this reader may open
-  // (a space it names, as a provenance link). Unanswered → the member's page.
-  const answer = await podAdminRole(h);
-  const role = answer === "admin" ? "admin" : "member";
+  // The console the reader is shown, stamped by the proxy ("View as"
+  // included): the page offers only that console's doors (a space it names,
+  // as a provenance link). It gates nothing here; the pod gave no answer →
+  // the member's page.
+  const stamped = stampedConsoleRole(h.get(CONSOLE_ROLE_HEADER));
+  const role = stamped ?? "member";
   const identity = h.get("x-pod-admin-email") ?? undefined;
   if (sheet) {
     // The sheet is the pod's own view and nothing else: no room beside it, no
@@ -73,13 +77,13 @@ export default async function ProposalPage({
     <ConsoleRoleProvider role={role}>
       {/* A room the request names (an outbound message's) opens beside the
           review, as in the console (`app/_lib/beside`). */}
-      <ReceiverBeside email={identity} canSwitchOff={opensHome(answer)}>
+      <ReceiverBeside email={identity} canSwitchOff={opensHome(stamped)}>
         <ProposalReview
           proposalId={id}
           details={details === "1"}
           podHost={h.get("host") ?? undefined}
           identity={identity}
-          canGoHome={opensHome(answer)}
+          canGoHome={opensHome(stamped)}
         />
       </ReceiverBeside>
     </ConsoleRoleProvider>

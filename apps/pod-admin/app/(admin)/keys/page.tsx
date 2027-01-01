@@ -10,17 +10,18 @@
 import { Suspense } from "react";
 import { PageFallback, PageHeader, PageShell } from "../components/page-header";
 import { ApiKeysSection } from "./_lib/api-keys-section";
+import { useSettingsTitle } from "../components/use-settings-title";
 
-const TITLE = "Keys";
 const DESCRIPTION = "Every API key that can reach this pod.";
 
 export default function KeysPage() {
+  const settingsTitle = useSettingsTitle("keys");
   return (
     // `useFocusRow` inside the key list reads `useSearchParams`, which Next 16
     // wants under a Suspense boundary.
     <Suspense fallback={<PageFallback />}>
       <PageShell>
-        <PageHeader title={TITLE} description={DESCRIPTION} />
+        <PageHeader title={settingsTitle} description={DESCRIPTION} />
         <ApiKeysSection />
       </PageShell>
     </Suspense>

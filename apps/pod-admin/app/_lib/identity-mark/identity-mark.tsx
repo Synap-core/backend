@@ -90,23 +90,6 @@ function plateShape(kind: PlaceKind, size: keyof typeof SIZE): string {
 
 const BOX = "flex shrink-0 items-center justify-center";
 
-/** The mark's own shape while its place is read. */
-export function IdentityMarkSkeleton({
-  kind,
-  size = "md",
-}: {
-  kind: PlaceKind;
-  size?: keyof typeof SIZE;
-}) {
-  return (
-    <span aria-hidden className={`${BOX} ${SIZE[size].box}`}>
-      <span
-        className={`${plateShape(kind, size)} shimmer-pulse bg-foreground/[0.08]`}
-      />
-    </span>
-  );
-}
-
 export function IdentityMark({
   kind,
   place,

@@ -142,6 +142,33 @@ export const en = {
   "repair.approveFailed": "Repaired, but couldn’t approve",
   "repair.failed": "Couldn’t repair this request",
   "repair.cause": "Open the server error",
+  // The pod's refusals about whose request it is (`refusal-words.ts`).
+  "refusal.accountOfAnother":
+    "This request uses somebody's own account: only they can approve it.",
+  "refusal.nobodyMayApprove":
+    "This request uses somebody's own account, and they may not approve requests in this space, so nobody can approve it here. They can do it themselves.",
+  "refusal.askerMayNotApprove":
+    "This was asked with {name}'s account, so nothing was sent. {name} may not approve it here, so nobody can. {name} can do it themselves, or you can ask for it yourself.",
+  "refusal.ofNobody":
+    "This request does not say whose it is, so it cannot use anybody's account. Ask again.",
+  "refusal.notStarted":
+    "This request does not say whose it is, so nothing was started. Ask again.",
+  "refusal.mayNotStart":
+    "The person this request is for may not start it in this space, so nothing was started.",
+  "refusal.wrongRuntime":
+    "This request is another person's. Skills run on a service here that cannot be kept to their own accounts, so nothing ran.",
+  "refusal.notInSpace":
+    "The person this request is for is not in this space, so nothing was started.",
+  "refusal.projectNotTheirs":
+    "The person this request is for cannot open its project, so nothing was started.",
+  "refusal.workOfAnother":
+    "This work belongs to the person who asked: only they can approve this. Nothing was started.",
+  "refusal.cannotOpenRun":
+    "This would run something you cannot open, so nothing was started. Somebody who can open it has to approve it.",
+  "refusal.homeNotTheirs":
+    "This home uses a space the person who asked cannot open. Nothing was started.",
+  "refusal.newChecks": "Only its person can approve new automatic checks.",
+  "refusal.personLeft": "Its person has left. Start a new goal.",
   "stopped.filed":
     "{filed} of {total, plural, one {# item} other {# items}} filed",
   "stopped.couldNot": "{n} could not be filed",
@@ -161,6 +188,9 @@ export const en = {
   "stopped.failed": "Could not be filed",
   "stopped.skipped": "Left out",
   "stopped.notRun": "Not tried: filing stopped before these",
+  // An approved request: what of it did not apply, and why.
+  "notApplied.title": "Not applied",
+  "notApplied.item": "{item} — {reason}",
   "stopped.kindMissing": "Kind “{kind}” isn’t available in {space}.",
   "stopped.kindMissingHere": "Kind “{kind}” isn’t available in this space.",
   "stopped.kindElsewhere": "It exists in {spaces}.",
@@ -448,6 +478,7 @@ export const en = {
   "import.approveCount": "Approve {ticked} of {total}",
   "vault.showAll": "Show all {n}",
   // The confirm sheet an app opens in a popup (`sheet-model.ts`).
+  "confirmSheet.back": "Back to the app",
   "confirmSheet.close": "You can close this window.",
   "confirmSheet.sending": "Sending your answer to the app…",
   "confirmSheet.approved": "Approved. Your answer was sent back to the app.",
@@ -474,6 +505,7 @@ export const en = {
 
 export const fr: Catalog<typeof en> = {
   "confirmSheet.changed": "Cette demande a changé\u00a0: relisez-la.",
+  "confirmSheet.back": "Revenir à l’appli",
   "confirmSheet.close": "Vous pouvez fermer cette fenêtre.",
   "confirmSheet.sending": "Envoi de votre réponse à l’application…",
   "confirmSheet.approved":
@@ -612,6 +644,34 @@ export const fr: Catalog<typeof en> = {
   "repair.approveFailed": "Corrigée, mais impossible de l’approuver",
   "repair.failed": "Impossible de corriger cette demande",
   "repair.cause": "Ouvrir l’erreur serveur",
+  "refusal.accountOfAnother":
+    "Cette demande utilise le compte personnel de quelqu’un : seule cette personne peut l’approuver.",
+  "refusal.nobodyMayApprove":
+    "Cette demande utilise le compte personnel de quelqu’un qui ne peut pas approuver de demandes dans cet espace : personne ne peut donc l’approuver ici. Cette personne peut le faire elle-même.",
+  "refusal.askerMayNotApprove":
+    "La demande a été faite avec le compte de {name}, rien n’a donc été envoyé. {name} ne peut pas l’approuver ici, donc personne ne le peut. {name} peut le faire directement, ou vous pouvez en faire la demande vous-même.",
+  "refusal.ofNobody":
+    "Cette demande n’indique pas pour qui elle est faite, elle ne peut donc utiliser le compte de personne. Refaites la demande.",
+  "refusal.notStarted":
+    "Cette demande n’indique pas pour qui elle est faite, rien n’a donc été lancé. Refaites la demande.",
+  "refusal.mayNotStart":
+    "La personne pour qui cette demande est faite ne peut pas le lancer dans cet espace, rien n’a donc été lancé.",
+  "refusal.wrongRuntime":
+    "Cette demande est celle d’une autre personne. Ici, les compétences tournent sur un service qui ne peut pas s’en tenir à ses comptes : rien n’a été lancé.",
+  "refusal.notInSpace":
+    "La personne pour qui cette demande est faite n’est pas dans cet espace, rien n’a donc été lancé.",
+  "refusal.projectNotTheirs":
+    "La personne pour qui cette demande est faite ne peut pas ouvrir son projet, rien n’a donc été lancé.",
+  "refusal.workOfAnother":
+    "Ce travail est celui de la personne qui a fait la demande : elle seule peut l’approuver. Rien n’a été lancé.",
+  "refusal.cannotOpenRun":
+    "Cette demande lancerait quelque chose que vous ne pouvez pas ouvrir, rien n’a donc été lancé. Une personne qui peut l’ouvrir doit l’approuver.",
+  "refusal.homeNotTheirs":
+    "Cette maison utilise un espace que la personne qui a fait la demande ne peut pas ouvrir. Rien n’a été lancé.",
+  "refusal.newChecks":
+    "Seule la personne à qui est cet objectif peut approuver de nouvelles vérifications automatiques.",
+  "refusal.personLeft":
+    "La personne à qui était cet objectif est partie. Créez un nouvel objectif.",
   "stopped.filed":
     "{filed} sur {total, plural, one {# élément classé} other {# éléments classés}}",
   "stopped.couldNot":
@@ -631,6 +691,8 @@ export const fr: Catalog<typeof en> = {
   "stopped.failed": "N’a pas pu être classé",
   "stopped.skipped": "Laissés de côté",
   "stopped.notRun": "Non tentés : le classement s’est arrêté avant",
+  "notApplied.title": "Non appliqué",
+  "notApplied.item": "{item} — {reason}",
   "stopped.kindMissing":
     "Le type « {kind} » n’est pas disponible dans {space}.",
   "stopped.kindMissingHere":
@@ -919,7 +981,7 @@ export function proposalPageT() {
  * then your AIs, both pod-wide), what still asks, and, for an approve, the
  * opt-in "Also approve the N waiting like this one". The option and rule
  * words are the derivation's (`@synap-core/types`); the sheet's own words are
- * here. A rule set from a request is taken back in Settings › Review, which
+ * here. A rule set from a request is taken back in Settings › How I review, which
  * lists the "your AIs" rows too, or in Exceptions.
  * `never.reason` is the rejection reason the AI reads.
  */

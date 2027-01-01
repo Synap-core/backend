@@ -65,6 +65,8 @@ import {
   getRequestApiKeyId,
   getRequestClientKey,
   getRequestRunReport,
+  getTurnChannelId,
+  channels,
   parseProcessIdentity,
   RUNNER_PROGRAM_HEADER,
   users,
@@ -6375,6 +6377,31 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       if (!acting.ok) return c.json({ error: acting.error }, acting.status);
       if (!isAiService(c) && !(await takesPart(c, session, acting.userId)))
         return c.json({ error: `Focus session ${sessionId} not found` }, 404);
+
+      // Only the run's OWN turn ends its run. A parallel branch's turn (a
+      // sub-agent's task, posted into a child channel and answered later)
+      // carries the parent's session so its writes keep the run's rule, so it
+      // could report the parent run ended mid-work. The turn's channel is the
+      // one its pod-signed delegation was minted for (never the caller's
+      // word): a child channel that is not the session's own room is a
+      // branch, and is refused. Nothing is settled.
+      const turnChannelId = getTurnChannelId();
+      if (turnChannelId && turnChannelId !== session.channelId) {
+        const turnChannel = await db.query.channels.findFirst({
+          where: eq(channels.id, turnChannelId),
+          columns: { parentChannelId: true },
+        });
+        if (turnChannel?.parentChannelId) {
+          return c.json(
+            {
+              error:
+                "A branch's turn cannot end its parent's run: only the run's own turn ends it. Nothing was settled.",
+              code: "BRANCH_TURN_CANNOT_END_RUN",
+            },
+            409
+          );
+        }
+      }
 
       // Find the running playbook_run for this session.
       const [run] = await db

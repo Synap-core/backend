@@ -75,6 +75,7 @@ import {
   type RequestFiling,
 } from "@synap-core/types/proposals";
 import {
+  projectOfApproval,
   requestFilingFor,
   requestFilingsOf,
 } from "../../../services/proposals/request-filing.js";
@@ -357,6 +358,36 @@ describe("a request says where approving it files its records", () => {
       limit: 10,
     });
     expect(plain.items.some((item) => "filing" in item)).toBe(false);
+  });
+
+  it("somebody else's session files into its project only for who is on it, in the answer and in the filing", async () => {
+    const shared = randomUUID();
+    await q(
+      `insert into focus_sessions (id, user_id, title, goal, project_id) values ($1,$2,'Shared','Shared',$3)`,
+      [shared, OTHER, BOREAL]
+    );
+    const asked = {
+      id: randomUUID(),
+      targetType: "entity",
+      proposalType: "create",
+      projectId: null,
+      sessionId: shared,
+      data: {},
+    };
+    const db = holder.db as never;
+    const both = async () => ({
+      answer: await requestFilingFor(db, asked, USER),
+      filed: await projectOfApproval(db, asked, USER),
+    });
+    expect(await both()).toEqual({ answer: null, filed: null });
+    await q(
+      `insert into project_members (id, project_id, user_id, role) values ($1,$2,$3,'editor')`,
+      [randomUUID(), BOREAL, USER]
+    );
+    expect(await both()).toEqual({
+      answer: { status: "read", into: [boreal], notThere: false },
+      filed: BOREAL,
+    });
   });
 
   it("a request the reader cannot see counts for nothing, and is not told apart", async () => {

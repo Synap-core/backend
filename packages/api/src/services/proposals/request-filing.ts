@@ -29,6 +29,8 @@ const logger = createLogger({ module: "request-filing" });
 
 type Db = Awaited<ReturnType<typeof getDb>>;
 
+type SessionRead = { projectId: string | null; userId: string | null };
+
 interface FiledProposal {
   projectId: string | null;
   sessionId: string | null;
@@ -37,19 +39,22 @@ interface FiledProposal {
 }
 
 /**
- * The project an approval files the records it creates in: the one the request
- * names, else its session's. Null when it files them in none.
+ * The project an approval by `userId` files the records it creates in: the one
+ * the request names, else its session's (somebody else's session only where
+ * they are on its project). Null when it files them in none.
  */
 export async function projectOfApproval(
   db: Db,
   proposal: FiledProposal,
-  /** The session's project, when a page of requests already read it. */
-  sessionProjectId?: string | null
+  userId: string,
+  /** The session, when a page of requests already read it. */
+  session?: SessionRead | null
 ): Promise<string | null> {
   const placement = await resolveProjectPlacement(db, {
+    userId,
     explicitProjectId: proposal.projectId,
     sessionId: proposal.sessionId,
-    sessionProjectId,
+    ...(session !== undefined ? { session } : {}),
     sessionSource: storedSessionSource(proposal.data),
     explicitOnly: proposalProjectExplicitOnly(proposal.data),
   });
@@ -62,17 +67,19 @@ export async function projectOfApproval(
  */
 export async function sessionFilesAsApproved(
   db: Db,
-  proposal: FiledProposal
+  proposal: FiledProposal,
+  userId: string
 ): Promise<boolean> {
   if (!proposal.sessionId) return true;
   if (storedSessionSource(proposal.data) === "derived") return false;
   const ofSession = await resolveProjectPlacement(db, {
+    userId,
     sessionId: proposal.sessionId,
     sessionSource: storedSessionSource(proposal.data),
   });
   return (
     ofSession.projectId === null ||
-    ofSession.projectId === (await projectOfApproval(db, proposal))
+    ofSession.projectId === (await projectOfApproval(db, proposal, userId))
   );
 }
 
@@ -107,7 +114,8 @@ function projectsItsRecordsName(proposal: AskedProposal): string[] | null {
 }
 
 /**
- * The answer for the person deciding, for a page of requests in two reads. A
+ * The answer for the person deciding, for a page of requests in two reads (and
+ * one more for each request of somebody else's session). A
  * project they may not file into is said without its name or its id. A request
  * whose approval files into no project has no entry.
  */
@@ -139,16 +147,18 @@ export async function requestFilingsFor(
             .select({
               id: focusSessions.id,
               projectId: focusSessions.projectId,
+              userId: focusSessions.userId,
             })
             .from(focusSessions)
             .where(inArray(focusSessions.id, sessionIds));
-    const projectOfSession = new Map(sessions.map((x) => [x.id, x.projectId]));
+    const sessionById = new Map(sessions.map((x) => [x.id, x]));
     const filed = await Promise.all(
       creating.map(async ({ proposal, named }) => {
         const own = await projectOfApproval(
           db,
           proposal,
-          projectOfSession.get(proposal.sessionId ?? "") ?? null
+          userId,
+          sessionById.get(proposal.sessionId ?? "") ?? null
         );
         return {
           id: proposal.id,

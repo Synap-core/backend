@@ -231,6 +231,8 @@ const words = () => items().map((i) => i.textContent);
 beforeEach(() => {
   h.answers = {
     "renderers.status": NO_PACK,
+    // No look was chosen for it: the page waits for that answer.
+    "profiles.getEffectiveRenderers": {},
     "proposals.list": { items: [], pagination: { hasMore: false } },
     "workspaces.list": [],
     "documents.exportStatus": { pdfEngine: "off" },

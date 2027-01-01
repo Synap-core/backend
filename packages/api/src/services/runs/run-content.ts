@@ -48,7 +48,10 @@ import {
   RUN_REASON_CODES,
   runErrorShown,
 } from "@synap/jobs/utils/run-error-shown.js";
-import { NOT_LISTED_KEY } from "@synap/jobs/utils/not-listed.js";
+import {
+  NOT_LISTED_KEY,
+  NOT_SHARED_KEY,
+} from "@synap/jobs/utils/not-listed.js";
 import type { AnyPgColumn, PgTable } from "drizzle-orm/pg-core";
 import { isFencedGrant } from "../../access/grant-door-fence.js";
 import { scopedDb, type AccessContext } from "../../access/index.js";
@@ -95,21 +98,42 @@ export const notListedWords = (n: number | null): string =>
     ? "More of these may be kept in spaces this step does not look in: they could not be counted."
     : `${n} more of these, which you can open, ${n === 1 ? "is" : "are"} kept in spaces this step does not look in.`;
 
+/** To the owner of the rule: what one of its reads left out for its readers. */
+export const notSharedWords = (n: number | null): string =>
+  n === null
+    ? "Records may have been left out because not everybody in this space can read them: they could not be counted."
+    : `${n} ${n === 1 ? "record" : "records"} left out: not everybody in this space can read ${n === 1 ? "it" : "them"}.`;
+
 /**
- * A step's inputs without the reserved key, and what it says, for the rule's
- * owner alone: the number tells of records others may not see.
+ * A step's inputs without the reserved keys, and what they say, for the rule's
+ * owner alone: the numbers tell of records others may not see.
  */
 function notListedOf(
   inputs: Step["resolvedInputs"],
   toOwner: boolean
-): { inputs: Step["resolvedInputs"]; said: { notListed?: string } } {
-  if (!inputs || !Object.hasOwn(object(inputs), NOT_LISTED_KEY))
+): {
+  inputs: Step["resolvedInputs"];
+  said: { notListed?: string; notShared?: string };
+} {
+  const bag = inputs ? object(inputs) : null;
+  if (
+    !bag ||
+    (!Object.hasOwn(bag, NOT_LISTED_KEY) && !Object.hasOwn(bag, NOT_SHARED_KEY))
+  )
     return { inputs, said: {} };
-  const { [NOT_LISTED_KEY]: n, ...rest } = object(inputs);
+  const { [NOT_LISTED_KEY]: listed, [NOT_SHARED_KEY]: shared, ...rest } = bag;
+  const count = (n: unknown) => (typeof n === "number" ? n : null);
   return {
     inputs: rest,
     said: toOwner
-      ? { notListed: notListedWords(typeof n === "number" ? n : null) }
+      ? {
+          ...(Object.hasOwn(bag, NOT_LISTED_KEY)
+            ? { notListed: notListedWords(count(listed)) }
+            : {}),
+          ...(Object.hasOwn(bag, NOT_SHARED_KEY)
+            ? { notShared: notSharedWords(count(shared)) }
+            : {}),
+        }
       : {},
   };
 }
@@ -479,7 +503,10 @@ async function shown(
       return verdict.steps.get(s.id)
         ? {
             ...s,
-            resolvedInputs: said.notListed ? { ...inputs, ...said } : inputs,
+            resolvedInputs:
+              said.notListed || said.notShared
+                ? { ...inputs, ...said }
+                : inputs,
           }
         : {
             ...s,

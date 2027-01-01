@@ -6,7 +6,7 @@
  * proactive write (the defaults as read, only `enabled` moved).
  */
 import { describe, expect, it } from "vitest";
-import type { DialQuery } from "../../../(admin)/settings/review/_lib/pod-defaults-model";
+import type { DialQuery } from "../../../(admin)/settings/pod/_lib/pod-defaults-model";
 import {
   DEFAULT_ROWS,
   defaultsStepRows,

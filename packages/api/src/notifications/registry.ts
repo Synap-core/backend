@@ -632,11 +632,14 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
      * rule `builtin:recounted-goal-told` sends it, on the fact the recount
      * owes (`services/tracks/goal-recount.ts`); its words are
      * `goal-recount-notice.ts`. A goal already ended is NOT reopened:
-     * reopening it is the owner's act. `sourceId` is the goal.
+     * reopening it is a person's act. `sourceId` is the goal.
+     *
+     * Also sent when somebody else reopens the person's goal
+     * (`builtin:reopened-goal-told`): it is theirs again, and says by whom.
      */
     type: "track.recounted",
     category: "data",
-    label: "Goal check no longer met",
+    label: "Goal check no longer met, or goal reopened",
     icon: "target",
     priority: "high",
     titleTemplate: "{{trackName}}: {{headline}}",

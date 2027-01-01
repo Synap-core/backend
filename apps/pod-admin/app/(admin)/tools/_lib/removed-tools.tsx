@@ -19,7 +19,7 @@ import { useT } from "../../../../lib/i18n/locale-provider";
 import { kindIcon } from "../../../_lib/object/kind-icon";
 import { usePutBackBuiltIn } from "../../../_lib/presence/use-sensitive-actions";
 import { ResourceRow, ResourceRowError } from "../../components/resource-row";
-import { useConsoleGate } from "../../components/side-nav-role";
+import { useConsoleRole } from "../../components/side-nav-role";
 import { TOOLS_CATALOGS } from "./copy";
 
 const SkillIcon = kindIcon("skill");
@@ -31,7 +31,7 @@ export function RemovedTools() {
   const [open, setOpen] = useState(false);
   const utils = trpc.useUtils();
   const removed = trpc.capabilities.removedBuiltIns.useQuery(undefined, {
-    enabled: useConsoleGate() === "admin",
+    enabled: useConsoleRole() === "admin",
     retry: false,
   });
   // Refused or not, the pod says what is there now.

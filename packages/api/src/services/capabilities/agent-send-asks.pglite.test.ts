@@ -112,13 +112,18 @@ vi.mock("../../utils/permission-check.js", async (importOriginal) => ({
   },
 }));
 
-import { runWithActingAgent, runWithGrant } from "@synap/database";
+import {
+  runAsApprovedRequest,
+  runWithActingAgent,
+  runWithGrant,
+} from "@synap/database";
 import { aiDefaultCapabilities } from "@synap-core/types/grants";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import "../../access/grant-read.js";
 import { executeCapability } from "./execute-capability.js";
 import { proposalExecRegistry } from "../../routers/proposals/execution-registry.js";
 import { registerMessagingExecutors } from "../../routers/proposals/executors/messaging.js";
+import { approvedRequestOf } from "../proposals/approved-request.js";
 
 registerMessagingExecutors();
 
@@ -412,28 +417,32 @@ for (const [key, grant] of [
 }
 
 describe("approving a kept message", () => {
+  // As the approval applies it: for the person the stored row names.
   const approve = async (proposalId: string) => {
     const [row] = (
       await q<Record<string, unknown>>(
         `select id, workspace_id as "workspaceId", session_id as "sessionId",
                 target_type as "targetType", target_id as "targetId", proposal_type as "proposalType",
-                agent_user_id as "agentUserId", data from proposals where id=$1`,
+                agent_user_id as "agentUserId", subject_user_id as "subjectUserId",
+                created_by as "createdBy", data from proposals where id=$1`,
         [proposalId]
       )
     ).rows;
-    return proposalExecRegistry
-      .resolveExact("messaging.external.send")!
-      .execute({
-        proposal: row as never,
-        payload: (row as { data: unknown }).data as never,
-        userId: OWNER,
-        input: { proposalId },
-        ctx: {} as never,
-        deps: {
-          emitProposalReviewed: () => undefined,
-          reportProposalOutcome: () => undefined,
-        } as never,
-      });
+    return runAsApprovedRequest(
+      await approvedRequestOf(row as never, OWNER),
+      () =>
+        proposalExecRegistry.resolveExact("messaging.external.send")!.execute({
+          proposal: row as never,
+          payload: (row as { data: unknown }).data as never,
+          userId: OWNER,
+          input: { proposalId },
+          ctx: {} as never,
+          deps: {
+            emitProposalReviewed: () => undefined,
+            reportProposalOutcome: () => undefined,
+          } as never,
+        })
+    );
   };
 
   it("still no account: nothing is sent and the message stays pending, held", async () => {

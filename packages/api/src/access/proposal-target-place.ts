@@ -38,10 +38,10 @@ import {
 import {
   entities,
   focusSessions,
+  liveRelationWhere,
   projects,
   projectTracks,
   proposals,
-  liveRelationWhere,
   relations,
 } from "@synap/database/schema";
 import { sql } from "drizzle-orm";
@@ -141,6 +141,80 @@ export async function proposalTargetProjectIds(proposal: {
     default:
       return [];
   }
+}
+
+/**
+ * The same places for MANY targets, one read per target type:
+ * `<targetType>:<targetId>` → the projects it is filed in now.
+ */
+export async function targetProjects(
+  targets: ReadonlyArray<{ targetType: string; targetId: string }>
+): Promise<Map<string, Set<string>>> {
+  const idsOf = (type: string) => [
+    ...new Set(
+      targets
+        .filter((t) => t.targetType === type && isUuid(t.targetId))
+        .map((t) => t.targetId)
+    ),
+  ];
+  const [things, sessions, goals, own] = [
+    idsOf("entity"),
+    idsOf("focus_session"),
+    idsOf("track"),
+    idsOf("project"),
+  ];
+  const [ofThings, ofSessions, ofGoals, ofProjects] = await Promise.all([
+    things.length
+      ? db
+          .select({
+            id: relations.sourceEntityId,
+            projectId: relations.targetEntityId,
+          })
+          .from(relations)
+          .innerJoin(projects, eq(projects.id, relations.targetEntityId))
+          .where(
+            and(
+              eq(relations.type, BELONGS_TO_PROJECT),
+              inArray(relations.sourceEntityId, things),
+              liveRelationWhere()
+            )
+          )
+      : [],
+    sessions.length
+      ? db
+          .select({
+            id: focusSessions.id,
+            projectId: focusSessions.projectId,
+          })
+          .from(focusSessions)
+          .where(inArray(focusSessions.id, sessions))
+      : [],
+    goals.length
+      ? db
+          .select({ id: projectTracks.id, projectId: projectTracks.projectId })
+          .from(projectTracks)
+          .where(inArray(projectTracks.id, goals))
+      : [],
+    own.length
+      ? db
+          .select({ id: projects.id, projectId: projects.id })
+          .from(projects)
+          .where(inArray(projects.id, own))
+      : [],
+  ]);
+  const out = new Map<string, Set<string>>();
+  for (const [type, rows] of [
+    ["entity", ofThings],
+    ["focus_session", ofSessions],
+    ["track", ofGoals],
+    ["project", ofProjects],
+  ] as const)
+    for (const { id, projectId } of rows) {
+      if (!id || !projectId) continue;
+      const key = `${type}:${id}`;
+      out.set(key, (out.get(key) ?? new Set()).add(projectId));
+    }
+  return out;
 }
 
 /**

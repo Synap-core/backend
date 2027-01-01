@@ -6,8 +6,9 @@
  *
  * WHAT A PUBLICATION IS (0276). One `resource_shares` row per record with
  * `audience = 'public'`, addressed by a TOKEN exactly like a link row (the same
- * token machinery: `generateShareToken`, stored as SHA-256 + a 6-char prefix, shown
- * ONCE). `GET /public/shares/:token` (`public-read.ts`) serves it only while
+ * token machinery: `generateShareToken`, stored as SHA-256 + a 6-char prefix, handed
+ * out by the publish that makes it and, when the pod can keep it encrypted,
+ * again by `public-link.ts`). `GET /public/shares/:token` (`public-read.ts`) serves it only while
  * `state = 'published'`, not revoked, not expired. What it serves is fixed HERE,
  * at publish time, never read from the live record:
  *   - `published_properties` — a SNAPSHOT of exactly the keys the workspace's
@@ -89,6 +90,7 @@ import {
 } from "./exposure-policy.js";
 import { projectPublishedProperties } from "./public-read.js";
 import { isPublicationLive } from "./publication-live.js";
+import { sealShareToken } from "./kept-token.js";
 import { isFramePage } from "../surfaces/frame-read.js";
 import {
   isPublicCopyDrawn,
@@ -218,6 +220,23 @@ async function loadRecord(
 }
 
 /**
+ * The record, for somebody who may take it off the public web: whoever may
+ * write it. Who may stop a public link may copy it again (`public-link.ts`).
+ */
+export async function loadManagedRecord(
+  database: Db,
+  userId: string,
+  req: PublishRequest
+) {
+  const record = await loadRecord(database, req);
+  await assertWorkspaceWrite(database, userId, {
+    workspaceId: record.workspaceId,
+    ownerId: record.ownerId,
+  });
+  return record;
+}
+
+/**
  * The cause of {@link planPublish}'s policy refusal: the record resolved (a
  * document to its owner, an HTML page to itself) and the person may write it,
  * but the space's exposure policy denies publishing this kind. Carries the
@@ -231,6 +250,7 @@ export class PublishPolicyDenied extends Error {
       resourceType: "entity" | "document";
       resourceId: string;
       workspaceId: string;
+      documentId: string | null;
     }
   ) {
     super("The space's exposure policy denies publishing this kind.");
@@ -291,6 +311,7 @@ export async function planPublish(
         resourceType: record.kind,
         resourceId: record.id,
         workspaceId: record.workspaceId,
+        documentId: record.documentId,
       }),
     });
   }
@@ -735,7 +756,11 @@ export async function applyPublish(
         publishedDocumentVersionId: pin ?? live.pin,
         publishedProperties: stored,
         ...(minted
-          ? { tokenHash: hashToken(minted), tokenPrefix: minted.slice(0, 6) }
+          ? {
+              tokenHash: hashToken(minted),
+              tokenEncrypted: sealShareToken(minted, live.id),
+              tokenPrefix: minted.slice(0, 6),
+            }
           : {}),
         updatedAt: now,
       })
@@ -754,9 +779,12 @@ export async function applyPublish(
   } else {
     tokenPrefix = minted ? minted.slice(0, 6) : null;
     hasToken = !!minted;
+    // Named first: the kept token is bound to its row.
+    const id = randomUUID();
     const [row] = await database
       .insert(resourceShares)
       .values({
+        id,
         resourceType: plan.resourceType,
         resourceId: plan.resourceId,
         workspaceId: plan.workspaceId,
@@ -770,6 +798,7 @@ export async function applyPublish(
         createdBy: opts.userId,
         permissions: { read: true },
         tokenHash: minted ? hashToken(minted) : null,
+        tokenEncrypted: minted ? sealShareToken(minted, id) : null,
         tokenPrefix,
       })
       .returning({ id: resourceShares.id });
@@ -808,7 +837,7 @@ export async function applyPublish(
   const pageUrl = minted
     ? sharePageUrl(minted, {
         podAdminDraws: await podAdminDrawsBody(database, plan.documentId),
-        runsScripts: page !== null && (await versionRunsScripts(database, pin)),
+        runsScripts: await versionRunsScripts(database, plan.documentId, pin),
       })
     : undefined;
   return {
@@ -848,11 +877,12 @@ async function bodyDocument(
 }
 
 /** Does the web page this version holds run anything (`pageRunsScripts`)? */
-async function versionRunsScripts(
+export async function versionRunsScripts(
   database: Db,
+  documentId: string | null,
   versionId: string | null
 ): Promise<boolean> {
-  if (!versionId) return false;
+  if (!versionId || !(await isPageDocument(database, documentId))) return false;
   const [version] = await database
     .select({
       content: documentVersions.content,
@@ -899,11 +929,7 @@ export async function unpublishResource(
   req: PublishRequest
 ): Promise<{ status: "unpublished" | "none"; shareId?: string }> {
   const database = await getDb();
-  const record = await loadRecord(database, req);
-  await assertWorkspaceWrite(database, actor.userId, {
-    workspaceId: record.workspaceId,
-    ownerId: record.ownerId,
-  });
+  const record = await loadManagedRecord(database, actor.userId, req);
   // A key narrows only inside its grant (no grant = a person): taking a
   // record off the public web is a `share.update` in the record's space.
   const denied = await grantWriteDenial({
@@ -965,11 +991,7 @@ export async function revokePublication(
   req: PublishRequest
 ): Promise<{ status: "revoked" | "none"; shareId?: string }> {
   const database = await getDb();
-  const record = await loadRecord(database, req);
-  await assertWorkspaceWrite(database, actor.userId, {
-    workspaceId: record.workspaceId,
-    ownerId: record.ownerId,
-  });
+  const record = await loadManagedRecord(database, actor.userId, req);
   // A key revokes only inside its grant (no grant = a person): killing a
   // public url for good is a `share.delete` in the record's space.
   const denied = await grantWriteDenial({
@@ -985,6 +1007,7 @@ export async function revokePublication(
       revokedAt: now,
       revokedBy: actor.userId,
       state: "draft",
+      tokenEncrypted: null,
       updatedAt: now,
     })
     .where(
