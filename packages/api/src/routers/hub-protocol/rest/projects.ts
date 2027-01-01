@@ -527,9 +527,7 @@ export function registerProjectsRoutes(app: HubHono): void {
     // 400 — confirm must equal the project name exactly.
     if (parsed.data.confirm !== exists.name) {
       return c.json(
-        {
-          error: "confirm does not match the project name. Purge cancelled.",
-        },
+        { error: "confirm does not match the project name. Purge cancelled." },
         400
       );
     }
@@ -585,10 +583,8 @@ export function registerProjectsRoutes(app: HubHono): void {
         //    (workspaceId IS NULL) that are the person's own and belong to NO
         //    OTHER project. A record with no space belongs to its owner alone;
         //    documents, blobs, edges and de-index facts follow from this list.
-        let podWideExclusive: Array<{
-          id: string;
-          documentId: string | null;
-        }> = [];
+        let podWideExclusive: Array<{ id: string; documentId: string | null }> =
+          [];
         if (memberEntityIds.length) {
           const podWide = await tx
             .select({ id: entities.id, documentId: entities.documentId })
@@ -718,9 +714,7 @@ export function registerProjectsRoutes(app: HubHono): void {
 
         // 5) Delete the project row, and its links to its parent and its
         //    sub-projects (which stay, with no parent).
-        const parentLinks = await removeProjectParentLinks(tx, id, {
-          userId,
-        });
+        const parentLinks = await removeProjectParentLinks(tx, id, { userId });
         await tx.delete(projects).where(eq(projects.id, id));
 
         // 6) The de-index facts of what was removed, owed with the deletes
