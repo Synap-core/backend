@@ -275,6 +275,34 @@ describe("an AI's attach of a credential to a tool", () => {
     );
   });
 
+  it("for a record names it, and never one the person may not see", async () => {
+    const { attach } = await fixture();
+    const [mine, hidden] = [randomUUID(), randomUUID()];
+    await q(
+      `insert into entities (id, user_id, workspace_id, title)
+       values ($1, $2, $3, 'Acme'), ($4, $5, $6, 'Secret client')`,
+      [mine, OWNER, WS, hidden, randomUUID(), randomUUID()]
+    );
+    const summaryFor = async (principalId: string) => {
+      await q(`delete from proposals`);
+      await asAgent(() =>
+        caller().bindCredential({
+          ...attach,
+          principalType: "entity",
+          principalId,
+        })
+      );
+      return (await proposalRows())[0]!.data.summary;
+    };
+
+    expect(await summaryFor(mine)).toBe(
+      'Attach secret "Live key" to tool "Stripe" for "Acme"'
+    );
+    expect(await summaryFor(hidden)).toBe(
+      'Attach secret "Live key" to tool "Stripe"'
+    );
+  });
+
   it("approving applies it, once", async () => {
     const { secretId, attach } = await fixture();
     const res = await asAgent(() => caller().bindCredential(attach));

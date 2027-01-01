@@ -3,7 +3,7 @@
  * The payload carries ids only, so the words are looked up when it is filed.
  */
 import { and, db, drizzleSql, eq } from "@synap/database";
-import { entities, secrets, secretUsages, tools } from "@synap/database/schema";
+import { secrets, secretUsages, tools } from "@synap/database/schema";
 
 /** The tools a secret is recorded as used by: what detaching it takes it off. */
 export async function toolsUsingSecret(
@@ -80,19 +80,15 @@ export async function resolveToolCredentialNames(
       principalId
     );
   } else if (principalId && data.principalType === "entity") {
-    const { entityReadVisibleWhere } =
-      await import("../../access/entity-read-floor.js");
-    // A principal id is free text: only an entity's id can name one.
-    if (/^[0-9a-f-]{36}$/i.test(principalId)) {
-      const [entity] = await db
-        .select({ title: entities.title })
-        .from(entities)
-        .where(
-          and(eq(entities.id, principalId), entityReadVisibleWhere(userId))
-        )
-        .limit(1);
-      out.principalName = entity?.title ?? undefined;
-    }
+    // Named through the one reader of names, so only what this person may see.
+    const { resolveSubjectNames, subjectKey } =
+      await import("../../routers/subscriptions.js");
+    out.principalName = (
+      await resolveSubjectNames(
+        [{ subjectType: "entity", subjectId: principalId }],
+        userId
+      )
+    ).get(subjectKey("entity", principalId));
   }
   return out;
 }
