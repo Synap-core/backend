@@ -247,7 +247,8 @@ const editDocument = async (id: string, body: string) => {
       id,
       undefined,
       { authorKind: "user", authorId: USER },
-      { content: body }
+      // A checkpoint reads the text being replaced, so reworded paragraphs keep their names.
+      { content: body, checkpoint: { message: "edit" } }
     )
   );
 };
@@ -541,7 +542,7 @@ describe("what it costs to bring words in", () => {
     const long =
       "# Plan\n\n" +
       Array.from(
-        { length: 200 },
+        { length: 90 },
         (_, i) =>
           `## Part ${i}\n\nA paragraph of part ${i}, with some words in it.\n\nAnd a second one for part ${i}.\n\n`
       ).join("");

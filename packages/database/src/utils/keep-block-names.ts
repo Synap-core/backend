@@ -203,13 +203,21 @@ export async function namesOfText(
       })
       .from(documentBlockNames)
       .where(eq(documentBlockNames.documentId, documentId));
-    if (!row || row.checksum !== fileChecksum(content)) return undefined;
+    const behind = (why: string) => {
+      logger.info(
+        { documentId, why },
+        "paragraph names do not describe the text"
+      );
+      return undefined;
+    };
+    if (!row) return behind("no-row");
+    if (row.checksum !== fileChecksum(content)) return behind("checksum");
     const paragraphs = splitNamedBlocks(content);
     if (
       paragraphs.length !== row.blocks.length ||
       !paragraphs.every((p, i) => p.hash === row.blocks[i]!.h)
     )
-      return undefined;
+      return behind("blocks");
     return {
       revision: row.revision,
       checksum: row.checksum,

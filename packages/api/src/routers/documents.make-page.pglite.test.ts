@@ -654,7 +654,7 @@ describe("documents.makePage", () => {
             docId,
             undefined,
             { authorKind: "user", authorId: USER },
-            { content }
+            { content, checkpoint: { message: "edit" } }
           )
         );
       /** The owner's page of the document, in the owner's space. */
