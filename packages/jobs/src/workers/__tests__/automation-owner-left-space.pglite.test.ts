@@ -292,6 +292,49 @@ describe("an automation in no space runs while its person holds access to the po
   });
 });
 
+describe("nothing is paused when nobody can tell", () => {
+  it.each([
+    ["in no space", null, "pod_members"],
+    ["in no space, the person unread", null, "users"],
+    ["in a space", WS, "workspace_members"],
+    ["in a space, the person unread", WS, "users"],
+  ])(
+    "%s: a failed read runs no step and pauses nothing",
+    async (_where, workspaceId, table) => {
+      const a = await automation(LEFT, null, workspaceId);
+      const r = await run(a);
+      await q(`alter table ${table} rename to ${table}_away`);
+      try {
+        await expect(execute(a, r)).rejects.toThrow();
+      } finally {
+        await q(`alter table ${table}_away rename to ${table}`);
+      }
+      expect(h.commandCalls).toBe(0);
+      expect(await automationRow(a)).toEqual({
+        status: "active",
+        error_message: null,
+      });
+      // CONTROL: read again, the answer is a real no.
+      await execute(a, r);
+      expect((await automationRow(a)).status).toBe("paused");
+    }
+  );
+
+  it.each([
+    ["an agent nobody owns", "nobodys-agent"],
+    ["an owner who is no person of the pod", "system"],
+  ])("%s stays on", async (_who, owner) => {
+    await q(
+      `insert into users (id, email, user_type) values ('nobodys-agent', 'n@x.test', 'agent')`
+    );
+    for (const workspaceId of [null, WS]) {
+      const a = await automation(owner, null, workspaceId);
+      await execute(a, await run(a));
+      expect((await automationRow(a)).status).toBe("active");
+    }
+  });
+});
+
 describe("removing a member pauses what runs for them in that space", () => {
   it("pauses the person's active automations, their agents' included (owned by the person, the agent as actor), and nobody else's", async () => {
     const own = await automation(LEFT);

@@ -136,6 +136,33 @@ describe("setAutomationStatus", () => {
     expect(r.rows[0]!.error_message).toBe("broke");
   });
 
+  it("keeps the reason of the last stop only", async () => {
+    const id = await row("active");
+    const reason = async () =>
+      (
+        await pg.query<{ error_message: string | null }>(
+          `SELECT error_message FROM automations WHERE id = $1`,
+          [id]
+        )
+      ).rows[0]!.error_message;
+    await setAutomationStatus(db, {
+      id,
+      from: "active",
+      to: "paused",
+      set: { errorMessage: "why" },
+    });
+    expect(await reason()).toBe("why");
+    await setAutomationStatus(db, { id, from: "paused", to: "active" });
+    expect(await reason()).toBeNull();
+    // A reason left on a live row is not taken for the next pause's.
+    await pg.query(
+      `UPDATE automations SET error_message = 'old' WHERE id = $1`,
+      [id]
+    );
+    await setAutomationStatus(db, { id, from: "active", to: "paused" });
+    expect(await reason()).toBeNull();
+  });
+
   it("leaves a row that moved meanwhile as it is", async () => {
     const id = await row("paused");
     const moved = await setAutomationStatus(db, {

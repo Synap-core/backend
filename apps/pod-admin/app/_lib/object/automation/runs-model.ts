@@ -46,8 +46,11 @@ export type RunsFocus =
    * "fails often" (`engineAttentionOf`), though the newest one went through.
    */
   | { kind: "fails_often"; failed: number; shown: number }
-  /** It is paused, a draft or archived: it starts no run until turned on. */
-  | { kind: "not_running"; status: string }
+  /**
+   * It is paused, a draft or archived: it starts no run until turned on.
+   * `reason`: why the pod paused it, when the pod did.
+   */
+  | { kind: "not_running"; status: string; reason?: FailureReason }
   /** It usually runs and has been quiet far longer than usual. */
   | { kind: "silent"; quietForMs: number }
   /** The runs read went through: nothing to fix. */
@@ -203,6 +206,18 @@ export function runsSummary(
     return {
       ...summary,
       focus: { kind: "stopped", reason: failureReason(subject) },
+    };
+  }
+  // Why the pod paused it comes before an older run's failure.
+  const pausedFor = subject.status === "paused" ? failureReason(subject) : null;
+  if (pausedFor) {
+    return {
+      ...summary,
+      focus: {
+        kind: "not_running",
+        status: subject.status,
+        reason: pausedFor,
+      },
     };
   }
   if (latestSettled && isFailure(latestSettled)) {

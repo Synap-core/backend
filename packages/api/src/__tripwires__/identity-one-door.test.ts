@@ -61,11 +61,23 @@ function walk(dir: string, out: string[] = []): string[] {
   return out;
 }
 
+/**
+ * The one call that is no door: inside the key service, `validateApiKey` is
+ * `getApiKeyStatus` plus the use counter. Any other call in that file counts.
+ */
+const PRIMITIVE = "src/services/api-keys.ts";
+const PRIMITIVE_CALL = "await this.getApiKeyStatus(apiKey, requestKey)";
+
 /** Every key door, as a path relative to the package root (`src/...`). */
 function deriveKeyDoors(): string[] {
   return walk(SRC)
-    .filter((f) => KEY_AUTH_CALL.test(readFileSync(f, "utf8")))
     .map((f) => relative(process.cwd(), f))
+    .filter((rel) => {
+      const src = read(rel);
+      return KEY_AUTH_CALL.test(
+        rel === PRIMITIVE ? src.replace(PRIMITIVE_CALL, "") : src
+      );
+    })
     .sort();
 }
 
@@ -74,8 +86,6 @@ function deriveKeyDoors(): string[] {
  * every rule below. Each entry must say why; a stale entry fails the test.
  */
 const INTROSPECTION_ONLY: Record<string, string> = {
-  "src/services/api-keys.ts":
-    "the primitive itself: `validateApiKey` is `getApiKeyStatus` plus the use counter; no request runs as the key",
   "src/services/key-holder-state.ts":
     "describes a key's state to its HOLDER (/auth/key-state); no request runs as the key",
   "src/services/external-registration.ts":
@@ -137,6 +147,7 @@ describe("tripwire: API-key identity has one door (resolveKeyIdentity)", () => {
   });
 
   it("every classified exemption names a door that still exists", () => {
+    expect(read(PRIMITIVE), "stale exempted call").toContain(PRIMITIVE_CALL);
     for (const rel of [
       ...Object.keys(INTROSPECTION_ONLY),
       ...Object.keys(CREDENTIAL_CHECK_ONLY),

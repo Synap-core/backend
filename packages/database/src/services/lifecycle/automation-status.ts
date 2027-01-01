@@ -10,6 +10,10 @@
  * the way to active and disarms on the way out. A restarted schedule waits for
  * its NEXT slot: one that passed while it was off is dropped, never run late
  * because someone switched it back on.
+ *
+ * `error_message` says why the pod stopped it. Turning it on, or a pause that
+ * gives no reason, clears it: the page shows a paused one's reason, never that
+ * of an earlier stop.
  */
 import { and, eq, inArray, is, SQL, sql as drizzleSql } from "drizzle-orm";
 import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
@@ -105,6 +109,9 @@ export async function setAutomationStatus(
       .set({
         updatedAt: new Date(),
         ...(input.to === "active" ? { nextRunAt: RESTARTED_SLOT } : {}),
+        ...(input.to === "active" || input.to === "paused"
+          ? { errorMessage: null }
+          : {}),
         ...input.set,
         metadata: movedMetadata(input),
         status: input.to,

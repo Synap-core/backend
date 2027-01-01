@@ -686,7 +686,18 @@ describe("an event about a record kept for its person", () => {
       });
     const gone = await everywhere(GONE);
     const here = await everywhere(OTHER);
-    await announce(CREATE, await record(null), null);
+    const id = await record(null);
+    // A failed read stops the event, and pauses nothing.
+    await q(`alter table pod_members rename to pod_members_away`);
+    try {
+      await expect(announce(CREATE, id, null)).rejects.toThrow();
+    } finally {
+      await q(`alter table pod_members_away rename to pod_members`);
+    }
+    const live = await q(`select id from automations where status = 'active'`);
+    expect(live.rows).toHaveLength(2);
+
+    await announce(CREATE, id, null);
     expect([fired(gone), fired(here)]).toEqual([0, 0]);
     const { rows } = await q<{ id: string; status: string; error: string }>(
       `select id, status, error_message as error from automations where id in ($1, $2)`,

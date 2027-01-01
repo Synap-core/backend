@@ -107,4 +107,27 @@ describe("RunsColumn's count line", () => {
     expect(t).toContain("It is paused:");
     expect(t).not.toContain("Running well");
   });
+
+  it("one the pod paused says why, in the pod's words, before an older failure", () => {
+    setAmbientCatalogLocale("en");
+    for (const why of [
+      "Paused: the person it runs for no longer has access to this pod.",
+      "Paused: the person it runs for is no longer a member of this space.",
+    ])
+      for (const runs of [[], [run(0, "failed")]]) {
+        const host = document.createElement("div");
+        host.innerHTML = renderToStaticMarkup(
+          <RunsColumn
+            automation={{ ...ACTIVE, status: "paused", errorMessage: why }}
+            runs={runs}
+            isLoading={false}
+            error={false}
+            onRetry={() => undefined}
+            onOpenRun={() => undefined}
+          />
+        );
+        expect(host.textContent).toContain("Turned off");
+        expect(host.querySelector("p")?.textContent).toBe(why);
+      }
+  });
 });
