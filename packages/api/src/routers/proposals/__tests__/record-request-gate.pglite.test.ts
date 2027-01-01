@@ -144,7 +144,12 @@ import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { checkPermissionOrPropose } from "../../../utils/permission-check.js";
 import { proposalsRouter } from "../../proposals.js";
 import { renderProposalForPrompt } from "../render-for-prompt.js";
-import { leaveUnreadableRequestsUnnamed } from "../../../services/proposals/record-gate.js";
+import { eq, proposals } from "@synap/database";
+import {
+  leaveUnreadableRequestsUnnamed,
+  listedRecordIdsSql,
+  recordIdsListedIn,
+} from "../../../services/proposals/record-gate.js";
 import { UPDATE_PACK_SCHEMA } from "@synap-core/types/proposals/item-pack";
 import { partsNotShown } from "../../../services/proposals/record-references.js";
 import { createEventBackedProposal } from "../../../utils/event-backed-proposal.js";
@@ -869,6 +874,135 @@ describe("somebody who may not read the record", () => {
       expect(await verdicts(cleanup), `clean-up, purged ${purged}`).toEqual(
         expected
       );
+    }
+  });
+
+  it("a list reads the records a request changes from the ids alone, and finds the ones a page finds, for every kind", async () => {
+    const [a, b, c] = [randomUUID(), randomUUID(), randomUUID()];
+    const stored = async (kind: string, data: Record<string, unknown>) => {
+      const [targetType, proposalType] = kind.split("/") as [string, string];
+      const id = randomUUID();
+      await q(
+        `insert into proposals (id, status, proposal_type, target_type, target_id, workspace_id, created_by, data, revision_history, created_at, updated_at)
+         values ($1, 'pending', $2, $3, $4, $5, $6, $7::jsonb, '[]'::jsonb, now(), now())`,
+        [
+          id,
+          proposalType,
+          targetType,
+          randomUUID(),
+          W,
+          AGENT,
+          JSON.stringify(data),
+        ]
+      );
+      return id;
+    };
+    const item = (id: string) => ({
+      ref: id,
+      id,
+      subject: {},
+      patch: {},
+      before: {},
+    });
+    const cases: Array<[string, string, Record<string, unknown>]> = [
+      [
+        "an update pack, one item unreadable",
+        "entity/update_pack",
+        {
+          data: {
+            schema: 1,
+            batchId: "b",
+            items: [item(a), item(b), { ref: c, id: c }],
+          },
+        },
+      ],
+      [
+        "a delete pack",
+        "entity/delete_pack",
+        {
+          data: {
+            schema: "delete_pack/1",
+            batchId: "b",
+            items: [{ ref: a }, { ref: b }],
+          },
+        },
+      ],
+      [
+        "a clean-up pack",
+        "pod_hygiene/cleanup_pack",
+        {
+          items: [
+            {
+              action: "merge_entities",
+              subject: { kind: "entity", id: a },
+              params: { winnerId: b },
+            },
+            { action: "close_session", subject: { kind: "session", id: c } },
+          ],
+        },
+      ],
+      [
+        "held writes",
+        "agent/held_writes",
+        {
+          deferredWrites: [
+            { subjectType: "entity", action: "update", data: { id: a } },
+            {
+              subjectType: "entity",
+              action: "update",
+              data: { data: { id: b } },
+            },
+            { subjectType: "entity", action: "create", data: { id: c } },
+          ],
+        },
+      ],
+      [
+        "a plan",
+        "entity/create",
+        {
+          operations: [
+            { op: "create_entity", ref: "n", existingEntityId: a },
+            { op: "update_entity", entityId: b },
+            { op: "create_document", entityId: c },
+            { op: "create_link", sourceRef: "n", targetId: randomUUID() },
+          ],
+        },
+      ],
+      ["a merge", "entity/merge", { data: { winnerId: a, loserId: b } }],
+      ["an older merge", "entity/merge", { winnerId: a, loserId: b }],
+      ["one record", "entity/update", { data: { id: a } }],
+    ];
+    const ids = (values: unknown[]) =>
+      values
+        .filter((v): v is string => typeof v === "string")
+        .map((v) => v.toLowerCase())
+        .sort();
+    for (const [name, kind, data] of cases) {
+      const id = await stored(kind, data);
+      const [row] = await (
+        h.db as {
+          select: (fields: unknown) => {
+            from: (table: unknown) => {
+              where: (w: unknown) => Promise<Array<Record<string, unknown>>>;
+            };
+          };
+        }
+      )
+        .select({
+          targetType: proposals.targetType,
+          proposalType: proposals.proposalType,
+          data: proposals.data,
+          listed: listedRecordIdsSql(),
+        })
+        .from(proposals)
+        .where(eq(proposals.id, id));
+      const fromPayload = ids(
+        recordIdsListedIn(row as { targetType: string; data: unknown })
+      );
+      expect(ids(row!.listed as unknown[]), name).toEqual(fromPayload);
+      // Not vacuous: each kind that lists records names some.
+      if (name !== "one record")
+        expect(fromPayload.length, name).toBeGreaterThan(0);
     }
   });
 

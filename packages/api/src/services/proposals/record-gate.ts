@@ -92,10 +92,10 @@ export interface RecordRequestRow {
   /** Whether it is a set of operations, for a row whose `data` is only its ids. */
   hasOperations?: boolean;
   /**
-   * The stored payload of a request that lists records it changes (a pack, a
-   * set, a merge), for a row whose `data` is only its ids.
+   * The records it changes in a list (`recordIdsListedIn`), as the database
+   * reads them (`listedRecordIdsSql`), for a row whose `data` is only its ids.
    */
-  listedData?: unknown;
+  listedChanges?: unknown;
 }
 
 const UUID_SQL =
@@ -159,11 +159,105 @@ const ALSO_CHANGES: Readonly<Record<string, readonly string[]>> = {
 };
 
 /**
+ * The records a request names in a list as ones it changes, from its full
+ * payload: each record a pack's items change (`packRecordIds`,
+ * @synap-core/types), each record an operation of a set changes or attaches
+ * to (`existingRecordOf`), and those of {@link ALSO_CHANGES}. Values as
+ * stored: the caller keeps the ids.
+ */
+export function recordIdsListedIn(row: {
+  targetType: string;
+  proposalType?: string | null;
+  data: unknown;
+}): unknown[] {
+  const found: unknown[] = [...(packRecordIds(row.data) ?? [])];
+  for (const op of operationsOf(row.data) ?? []) {
+    found.push(existingRecordOf(op as unknown as CompositeProposalOperation));
+  }
+  const fields = ALSO_CHANGES[`${row.targetType}/${row.proposalType ?? ""}`];
+  const top =
+    row.data && typeof row.data === "object" && !Array.isArray(row.data)
+      ? (row.data as Record<string, unknown>)
+      : null;
+  if (fields && top) {
+    const payload =
+      top.data && typeof top.data === "object" && !Array.isArray(top.data)
+        ? (top.data as Record<string, unknown>)
+        : top;
+    for (const field of fields) found.push(payload[field]);
+  }
+  return found;
+}
+
+/** JSON paths into `proposals.data` (see {@link listedRecordIdsSql}). */
+const path = (p: string): SQL =>
+  drizzleSql`jsonb_path_query_array(${proposals.data}, ${p}::jsonpath)`;
+
+/** SQL: `node` is `isUpdatePackData` / `isDeletePackData` (@synap-core/types). */
+const isPackAt = (node: string, schema: SQL): SQL =>
+  drizzleSql`(jsonb_path_exists(${proposals.data}, ${`${node} ? (@.batchId.type() == "string")`}::jsonpath) and ${schema})`;
+
+/**
+ * SQL twin of {@link recordIdsListedIn}, as a jsonb array: the ids only, so
+ * that a list never loads a pack's items (a removal names up to 10,000 records
+ * with their names). A test holds the two to the same ids for every kind. The
+ * paths read in lax mode: on a malformed payload (a list stored where an
+ * object belongs) the two can differ.
+ */
+export function listedRecordIdsSql(): SQL<unknown> {
+  const updateAt = (node: string) =>
+    isPackAt(
+      node,
+      drizzleSql`jsonb_path_exists(${proposals.data}, ${`${node} ? (@.schema == 1 && @.items.type() == "array")`}::jsonpath)`
+    );
+  const deleteAt = (node: string) =>
+    isPackAt(
+      node,
+      drizzleSql`jsonb_path_exists(${proposals.data}, ${`${node} ? (@.schema == "delete_pack/1")`}::jsonpath)`
+    );
+  const updateItems = (node: string) =>
+    path(
+      `${node}.items[*] ? (@.ref.type() == "string" && @.id.type() == "string" && @.patch.type() == "object" && @.before.type() == "object").id`
+    );
+  const deleteItems = (node: string) =>
+    path(`${node}.items[*] ? (@.ref.type() == "string").ref`);
+  const held = `$.deferredWrites[*] ? (@.subjectType == "entity" && @.action == "update").data ? (@.type() == "object")`;
+  const merge = Object.entries(ALSO_CHANGES).map(
+    ([
+      kind,
+      fields,
+    ]) => drizzleSql`(case when (${proposals.targetType} || '/' || ${proposals.proposalType}) = ${kind}
+      then jsonb_build_array(${drizzleSql.join(
+        fields.map(
+          (field) =>
+            drizzleSql`(case when jsonb_typeof(${proposals.data} -> 'data') = 'object' then ${proposals.data} -> 'data' else ${proposals.data} end) -> ${field}::text`
+        ),
+        drizzleSql`, `
+      )}) else '[]'::jsonb end)`
+  );
+  return drizzleSql<unknown>`((case
+      when ${updateAt("$")} then ${updateItems("$")}
+      when ${updateAt("$.data")} then ${updateItems("$.data")}
+      when ${deleteAt("$")} then ${deleteItems("$")}
+      when ${deleteAt("$.data")} then ${deleteItems("$.data")}
+      when jsonb_typeof(${proposals.data} -> 'items') = 'array' then
+        ${path('$.items[*] ? (@.subject.kind == "entity").subject.id')}
+        || ${path('$.items[*] ? (@.action == "merge_entities").params.winnerId')}
+      when jsonb_typeof(${proposals.data} -> 'deferredWrites') = 'array' then
+        ${path(`${held} ? (exists(@.id) && @.id != null).id`)}
+        || ${path(`${held} ? (!(exists(@.id)) || @.id == null).data ? (@.type() == "object").id`)}
+      else '[]'::jsonb end)
+    || (case when jsonb_typeof(${proposals.data} -> 'operations') = 'array' then
+        ${path('$.operations[*] ? (@.op == "create_entity").existingEntityId')}
+        || ${path('$.operations[*] ? (@.op == "update_entity" || @.op == "create_document").entityId')}
+      else '[]'::jsonb end)
+    || ${drizzleSql.join(merge, drizzleSql` || `)})`;
+}
+
+/**
  * The records a request changes that were there when it was filed, so that
- * one missing now is gone: its target (above), each record a pack's items
- * change (`packRecordIds`, @synap-core/types), each record an operation of a
- * set changes or attaches to (`existingRecordOf`), and those of
- * {@link ALSO_CHANGES}. Never an id a request makes.
+ * one missing now is gone: its target (above) and those it lists
+ * ({@link recordIdsListedIn}). Never an id a request makes.
  */
 function recordsItChanges(row: RecordRequestRow): Set<string> {
   const ids = new Set<string>();
@@ -172,20 +266,10 @@ function recordsItChanges(row: RecordRequestRow): Set<string> {
       ids.add(value.toLowerCase());
   };
   if (changesARecord(row) && row.targetId) add(row.targetId);
-  const data = row.listedData ?? row.data;
-  for (const id of packRecordIds(data) ?? []) add(id);
-  for (const op of operationsOf(data) ?? []) {
-    add(existingRecordOf(op as unknown as CompositeProposalOperation));
-  }
-  const fields = ALSO_CHANGES[`${row.targetType}/${row.proposalType ?? ""}`];
-  if (fields && data && typeof data === "object" && !Array.isArray(data)) {
-    const top = data as Record<string, unknown>;
-    const payload =
-      top.data && typeof top.data === "object" && !Array.isArray(top.data)
-        ? (top.data as Record<string, unknown>)
-        : top;
-    for (const field of fields) add(payload[field]);
-  }
+  const listed = Array.isArray(row.listedChanges)
+    ? row.listedChanges
+    : recordIdsListedIn(row);
+  for (const id of listed) add(id);
   return ids;
 }
 
@@ -405,18 +489,8 @@ async function namedIdRows(proposalIds: readonly string[]) {
       // As `operationsOf`: a set has at least one operation.
       hasOperations: drizzleSql<boolean>`coalesce(jsonb_typeof(${proposals.data} -> 'operations') = 'array'
         and jsonb_array_length(case when jsonb_typeof(${proposals.data} -> 'operations') = 'array' then ${proposals.data} -> 'operations' else '[]'::jsonb end) > 0, false)`,
-      // The payload of a request that lists the records it changes
-      // (`recordsItChanges`): a pack's items (the shapes `readItemPackRefs`
-      // reads), a set's operations, a request of `ALSO_CHANGES`.
-      listedData: drizzleSql<unknown>`(case when jsonb_typeof(${proposals.data} -> 'items') = 'array'
-        or jsonb_typeof(${proposals.data} -> 'data' -> 'items') = 'array'
-        or jsonb_typeof(${proposals.data} -> 'deferredWrites') = 'array'
-        or jsonb_typeof(${proposals.data} -> 'operations') = 'array'
-        or (${proposals.targetType} || '/' || ${proposals.proposalType}) in (${drizzleSql.join(
-          Object.keys(ALSO_CHANGES).map((kind) => drizzleSql`${kind}`),
-          drizzleSql`, `
-        )})
-        then ${proposals.data} end)`,
+      // The records it changes in a list, ids only (`listedRecordIdsSql`).
+      listedChanges: listedRecordIdsSql(),
       isSet: drizzleSql<boolean>`(jsonb_typeof(${proposals.data} -> 'operations') is not distinct from 'array'
         or (${proposals.targetType} in ${drizzleSql.raw(`('${CREATES_ONE.join("', '")}')`)}
           and ${proposals.proposalType} in ('create', ${proposals.targetType} || '.create')))`,
