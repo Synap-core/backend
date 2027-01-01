@@ -15,7 +15,11 @@ const logger = createLogger({ module: "slot-anchor" });
 
 /** The object an anchor names. */
 const objectIdOf = (anchor: SlotAnchor): string =>
-  anchor.kind === "document" ? anchor.documentId : anchor.entityId;
+  anchor.kind === "document"
+    ? anchor.documentId
+    : anchor.kind === "view"
+      ? anchor.viewId
+      : anchor.entityId;
 
 /**
  * Stamp each `{key, anchor}` on the session's slot of that key. A slot already

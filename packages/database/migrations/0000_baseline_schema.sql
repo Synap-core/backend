@@ -1655,7 +1655,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS "channels_object_room_lens_uniq"
   )
   WHERE "channel_type" = 'group'
     AND "status" = 'active'
-    AND "context_object_type" IN ('document', 'entity', 'track');
+    AND "context_object_type" IN ('document', 'entity', 'track', 'view');
 
 -- 0602: which object rooms a session holds (metadata.holder).
 CREATE INDEX IF NOT EXISTS "channels_room_holder_idx"

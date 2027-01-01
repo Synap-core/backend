@@ -15,6 +15,8 @@
  *                      key): a block / proposal of a session, in its room.
  *   - `document`     — part of a document, in the document's room.
  *   - `entity`       — an entity (a field, a pin on a design), in its room.
+ *   - `view`         — a saved view (a list, a board, a whiteboard), in its
+ *                      room.
  *   - `session_slot` — "ask about it" on a slot, in the session's room
  *                      (server-minted only).
  *   - `session`      — a comment the person made on a SCREEN (a local-pack
@@ -94,6 +96,12 @@ export const DocumentAnchorSchema = z
       .strict()
       .optional(),
     revision: z.number().int().min(0).optional(),
+    /** A picture the person added: a pod file id. Shape only: a reader fetches
+     *  it through the file door, under that reader's own floor. */
+    screenshot: z
+      .string()
+      .uuid("screenshot is a pod file id (a uuid)")
+      .optional(),
   })
   .strict();
 export type DocumentAnchor = z.infer<typeof DocumentAnchorSchema>;
@@ -176,6 +184,22 @@ export const EntityAnchorSchema = z
   })
   .strict();
 export type EntityAnchor = z.infer<typeof EntityAnchorSchema>;
+
+/**
+ * A comment on a SAVED VIEW (a list, a board, a whiteboard): the view's object
+ * room. `screenshot` is a picture the person added (a pod file id).
+ */
+export const ViewAnchorSchema = z
+  .object({
+    kind: z.literal("view"),
+    viewId: z.string().uuid(),
+    screenshot: z
+      .string()
+      .uuid("screenshot is a pod file id (a uuid)")
+      .optional(),
+  })
+  .strict();
+export type ViewAnchor = z.infer<typeof ViewAnchorSchema>;
 
 // ─── Session anchors (in the session's own room) ────────────────────────────
 
@@ -333,6 +357,7 @@ export type SessionAnchor = z.infer<typeof SessionAnchorSchema>;
 export const ObjectCommentAnchorSchema = z.discriminatedUnion("kind", [
   DocumentAnchorSchema,
   EntityAnchorSchema,
+  ViewAnchorSchema,
 ]);
 export type ObjectCommentAnchor = z.infer<typeof ObjectCommentAnchorSchema>;
 
@@ -340,18 +365,24 @@ export type ObjectCommentAnchor = z.infer<typeof ObjectCommentAnchorSchema>;
 export const CommentDoorAnchorSchema = z.discriminatedUnion("kind", [
   DocumentAnchorSchema,
   EntityAnchorSchema,
+  ViewAnchorSchema,
   SessionAnchorSchema,
 ]);
 export type CommentDoorAnchor = z.infer<typeof CommentDoorAnchorSchema>;
 
 /** The object an object-room anchor names. */
 export function anchorObjectRef(anchor: ObjectCommentAnchor): {
-  type: "document" | "entity";
+  type: "document" | "entity" | "view";
   id: string;
 } {
-  return anchor.kind === "document"
-    ? { type: "document", id: anchor.documentId }
-    : { type: "entity", id: anchor.entityId };
+  switch (anchor.kind) {
+    case "document":
+      return { type: "document", id: anchor.documentId };
+    case "view":
+      return { type: "view", id: anchor.viewId };
+    case "entity":
+      return { type: "entity", id: anchor.entityId };
+  }
 }
 
 // ─── The ONE parser ─────────────────────────────────────────────────────────
@@ -361,6 +392,7 @@ export const COMMENT_ANCHOR_SCHEMAS = {
   proposal: MessageAnchorSchema,
   document: DocumentAnchorSchema,
   entity: EntityAnchorSchema,
+  view: ViewAnchorSchema,
   session_slot: SessionSlotAnchorSchema,
   session: SessionAnchorSchema,
 } as const;

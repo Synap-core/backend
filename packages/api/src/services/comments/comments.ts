@@ -351,7 +351,7 @@ async function loadThread(
 /**
  * The anchor a stored thread root carries, or null: read through the ONE
  * parser (`readCommentAnchor`), and only the kinds the comments door writes
- * (document, entity, session). A proposal or slot anchor in a session room is
+ * (document, entity, view, session). A proposal or slot anchor in a session room is
  * another door's thread, never a comment thread here.
  */
 export function readThreadAnchor(
@@ -364,6 +364,7 @@ export function readThreadAnchor(
   switch (read.kind) {
     case "document":
     case "entity":
+    case "view":
     case "session":
       return read.anchor;
     case "proposal":

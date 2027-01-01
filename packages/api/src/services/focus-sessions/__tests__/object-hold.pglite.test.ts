@@ -54,12 +54,13 @@ import {
   setSessionHold,
 } from "../object-hold.js";
 import { heldRooms } from "../conversation-holder.js";
+import { postComment } from "../../comments/comments.js";
 
 /** "One room per object", as the migration declares it: the arbiter two takers meet on. */
 const ONE_ROOM = readFileSync(
   resolve(
     dirname(fileURLToPath(import.meta.url)),
-    "../../../../../database/migrations/0602_goal_rooms_and_holder.sql"
+    "../../../../../database/migrations/0624_view_rooms.sql"
   ),
   "utf8"
 ).match(/CREATE UNIQUE INDEX[\s\S]*?;/)![0];
@@ -102,8 +103,10 @@ async function session(): Promise<{ id: string; channelId: string }> {
   return { id, channelId };
 }
 
-const take = (sessionId: string, holds: Goal) =>
-  setSessionHold({ sessionId, userId: OWNER, holds });
+const take = (
+  sessionId: string,
+  holds: { type: "track" | "view"; id: string }
+) => setSessionHold({ sessionId, userId: OWNER, holds });
 
 const read = (trackId: string) =>
   readGoalConversation(trackId, { userId: OWNER, roster: true });
@@ -240,6 +243,40 @@ describe("taking charge of a goal", () => {
     });
     expect([...signal.keys()]).toEqual([a.id]);
     expect(await holderSessionOf(roomId)).toEqual({ id: a.id, userId: OWNER });
+  });
+
+  it("a saved view has a holder too: the person's comment on it is news for that session", async () => {
+    const id = randomUUID();
+    await q(
+      `insert into views (id, user_id, name, type) values ($1, $2, 'Board', 'whiteboard')`,
+      [id, OWNER]
+    );
+    const mine = await session();
+    const other = await session();
+    expect((await take(mine.id, { type: "view", id })).status).toBe("held");
+    const second = await take(other.id, { type: "view", id });
+    expect(second.status).toBe("refused");
+
+    const posted = await postComment({
+      userId: OWNER,
+      anchor: { kind: "view", viewId: id },
+      content: "The title is cut",
+    });
+    const { readSessionSignalAt } = await import("../session-signal-at.js");
+    const signal = await readSessionSignalAt({
+      ownerId: OWNER,
+      agentUserId: randomUUID(),
+      sessions: [mine, other].map((s) => ({
+        id: s.id,
+        channelId: s.channelId,
+        expectedOutputs: [],
+      })),
+    });
+    expect([...signal.keys()]).toEqual([mine.id]);
+    expect(await holderSessionOf(posted.channelId)).toEqual({
+      id: mine.id,
+      userId: OWNER,
+    });
   });
 
   it("a holder named on a channel that is no object's room is nobody", async () => {

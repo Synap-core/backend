@@ -35,6 +35,7 @@ import {
   agents,
   projects,
   projectTracks,
+  views,
   type Channel,
 } from "@synap/database/schema";
 import { AccessContext, scopedDb } from "../../access/index.js";
@@ -85,6 +86,19 @@ export async function assertObjectReadable(
       title: goal.name,
     };
   }
+  if (ref.type === "view") {
+    const view = await scopedDb(AccessContext.operator({ userId })).findFirst<
+      typeof views.$inferSelect
+    >(views, { where: eq(views.id, ref.id) });
+    if (!view) {
+      throw new TRPCError({ code: "NOT_FOUND", message: "View not found" });
+    }
+    return {
+      workspaceId: view.workspaceId ?? null,
+      ownerId: view.userId,
+      title: view.name,
+    };
+  }
   if (ref.type === "document") {
     const doc = await loadReadableDocument(userId, ref.id);
     if (doc.deletedAt) {
@@ -120,11 +134,12 @@ export async function isObjectEditor(
   }
   const { workspaceId, ownerId } = await assertObjectReadable(userId, object);
   try {
-    // A goal's floor is its project's: the owner counts only without a space
-    // (`tracks-service.assertProjectWrite`).
+    // A goal's floor is its project's, a view's its space's: the owner counts
+    // only without a space (`tracks-service.assertProjectWrite`,
+    // `assertViewAccess`).
     await assertWorkspaceWrite(db, userId, {
       workspaceId,
-      ownerId: object.type === "track" && workspaceId ? undefined : ownerId,
+      ownerId: object.type !== "entity" && workspaceId ? undefined : ownerId,
     });
     return true;
   } catch (err) {

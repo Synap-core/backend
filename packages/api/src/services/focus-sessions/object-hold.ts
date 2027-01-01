@@ -199,7 +199,9 @@ export async function setSessionHold(p: {
       return refused("Only an active session takes charge of an object.");
     }
     if (!isObjectRoomType(p.holds.type) || !isLikelyUUID(p.holds.id)) {
-      return refused("holds is {kind: entity | document | track, id: <uuid>}.");
+      return refused(
+        "holds is {kind: entity | document | track | view, id: <uuid>}."
+      );
     }
     let workspaceId: string | null;
     try {

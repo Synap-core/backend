@@ -115,6 +115,7 @@ const SAMPLES: {
   proposal: { proposalId: OTHER, opRef: "$rel3", contentVersion: 2 },
   document: { kind: "document", documentId: OTHER, quote: "the plan" },
   entity: { kind: "entity", entityId: OTHER, field: "status" },
+  view: { kind: "view", viewId: OTHER, screenshot: SESSION },
   session_slot: {
     kind: "session_slot",
     sessionId: SESSION,

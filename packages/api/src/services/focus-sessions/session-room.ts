@@ -38,13 +38,16 @@ export async function objectRoomOf(
 export function ownRoomNote(type: ObjectRoomType): string {
   return type === "track"
     ? "This conversation belongs to the goal, so the session has its own room. To take charge of the goal, use synap_update_session holds."
-    : `This conversation belongs to the ${type === "document" ? "document" : "record"}, so the session has its own room.`;
+    : `This conversation belongs to the ${type === "document" ? "document" : type === "view" ? "view" : "record"}, so the session has its own room.`;
 }
 
 /** Why an update may not name an object's conversation as the room. */
 export function roomRefusal(type: ObjectRoomType): string {
   if (type === "track") {
     return "A goal's conversation is not a session's room: leave channelId out, then take charge with synap_update_session holds.";
+  }
+  if (type === "view") {
+    return "A view's conversation is not a session's room: leave channelId out so the session keeps its own room.";
   }
   return type === "document"
     ? "A document's conversation is not a session's room: leave channelId out so the session keeps its own room."
