@@ -328,25 +328,30 @@ describe("a yes to one's own request", () => {
     expect(await statusOf(proposalId)).toBe("approved");
   });
 
-  // What an agent asks is filed in its person's session, and only who reads
-  // that session decides it: so nobody else is named.
+  // What an agent asks is filed in the receipt session the pod opens for its
+  // writes. Nobody chose that session: it takes the decision from nobody the
+  // request's target gives it to, so those others are named, and decide it.
   it.each([
     ["an admin's agent's deletion", "delete", ADMIN],
     ["an editor's agent's deletion", "delete", EDITOR],
     ["an admin's agent's unlinking", "unlink", ADMIN],
-  ])("%s does not happen on that person's yes", async (_what, name, asker) => {
-    const act = ACTS[name]!;
-    const { id, proposalId } = await asked(act, asker, "agent");
-    const before = await requestsOn();
-    const told = await approve(asker, proposalId).then(
-      () => "done",
-      (err: unknown) => String(err)
-    );
-    expect(told).toContain("nobody else can decide it as it stands");
-    expect(told).not.toMatch(/Olive|Ada/);
-    expect(await act.happened(id)).toBeFalsy();
-    expect(await requestsOn()).toEqual(before);
-  });
+  ])(
+    "%s does not happen on that person's yes, and stays open for somebody else",
+    async (_what, name, asker) => {
+      const act = ACTS[name]!;
+      const { id, proposalId } = await asked(act, asker, "agent");
+      const before = await requestsOn();
+      await expect(approve(asker, proposalId)).rejects.toThrow(
+        /stays open for .*Olive.* to decide/
+      );
+      expect(await act.happened(id)).toBeFalsy();
+      expect(await requestsOn()).toEqual(before);
+
+      await approve(OWNER, proposalId);
+      expect(await act.happened(id)).toBe(true);
+      expect(await statusOf(proposalId)).toBe("approved");
+    }
+  );
 
   it("an editor's agent's role is the editor's own to say yes to", async () => {
     // An agent gives a role without asking, unless the pod says to ask.
