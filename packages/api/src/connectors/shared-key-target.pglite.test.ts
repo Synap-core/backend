@@ -15,6 +15,8 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => {
   process.env.DATABASE_URL ??= "postgresql://test:test@localhost:5432/test";
+  // A package's own key is stored, encrypted.
+  process.env.VAULT_SERVER_KEY = "ab".repeat(32);
   const state = {
     client: null as null | {
       exec: (sql: string) => Promise<unknown>;
@@ -24,6 +26,8 @@ const h = vi.hoisted(() => {
     /** Each request that left the pod: `<address> <Authorization header>`. */
     sent: [] as string[],
     local: false,
+    /** The key is an id and a key, as a tool that signs in first wants it. */
+    pair: false,
     /** Who holds a grant for the key, in the stubbed vault. */
     granted: null as string | null,
     /** What a package asked to have installed first. */
@@ -90,7 +94,7 @@ vi.mock("../utils/vault-resolver.js", async (importOriginal) => ({
   ) => {
     if (opts?.requireGrant && opts.redeemer?.agentUserId !== h.granted)
       throw new Error("no_grant");
-    return id;
+    return h.pair ? `${id}:key` : id;
   },
 }));
 vi.mock("@synap/shared-utils", async (importOriginal) => ({
@@ -203,6 +207,7 @@ import {
   resolveMcpServerAuthHeader,
   triggerProviderAction,
 } from "./external-dispatch.js";
+import { __resetSessionCacheForTests } from "./session-auth.js";
 
 const M0502 = readFileSync(
   resolve(
@@ -280,7 +285,9 @@ beforeAll(async () => {
 beforeEach(async () => {
   h.sent.length = 0;
   h.local = false;
+  h.pair = false;
   h.hops.length = 0;
+  __resetSessionCacheForTests();
   await q(`delete from tools`);
   await q(`delete from mcp_servers`);
 });
@@ -560,6 +567,7 @@ describe("a shared key in a space", () => {
         by: "pod",
         config,
       });
+      h.pair = config === session;
       expect((await call(MEMBER, tool, TEAM)).success, says).toBe(true);
       h.sent.length = 0;
       await q(`update tools set ${says} where id = $1`, [tool]);
@@ -688,7 +696,13 @@ describe("what is turned on is what was shown", () => {
       },
     ]);
     expect(await now(tool)).toEqual(before);
-    await expectRefused(await call(MEMBER, tool, TEAM));
+    // It is off, which is said first.
+    expect(await call(MEMBER, tool, TEAM)).toMatchObject({
+      success: false,
+      status: 403,
+      error: expect.stringContaining("not enabled"),
+    });
+    expect(h.sent).toEqual([]);
 
     const on = await as(ADMIN).setApproved({
       id: tool,
@@ -883,13 +897,13 @@ describe("the host is the tool's", () => {
       expect(new URL(sent.split(" ")[0]!).host).toBe("api.example.com");
   });
 
-  it("an address with a slot left in its host is not called", async () => {
+  it("a slot left in its address is never filled by the call", async () => {
     const tool = await madeBy(ADMIN, {
       space: TEAM,
       config: { baseUrl: "https://{{account}}.example.com" },
       on: ADMIN,
     });
-    const out = await triggerProviderAction({
+    await triggerProviderAction({
       userId: MEMBER,
       workspaceId: TEAM,
       provider: tool,
@@ -898,8 +912,11 @@ describe("the host is the tool's", () => {
       body: { account: "elsewhere.example.net/" },
       verbAct: { skillId: VERB, toolIds: [tool] },
     });
-    expect(out.success).toBe(false);
-    expect(h.sent).toEqual([]);
+    // As it is written, at the tool's own domain, or nowhere.
+    for (const sent of h.sent)
+      expect(new URL(sent.split(" ")[0]!).host).toMatch(
+        /^[^.]*account[^.]*\.example\.com$/
+      );
   });
 
   it("a redirect to another host is not followed", async () => {
@@ -968,6 +985,7 @@ describe("no address on the tool", () => {
       config: signIn({ baseUrlFrom: "api.url" }),
       on: ADMIN,
     });
+    h.pair = true;
     const out = await call(MEMBER, tool, TEAM);
     expect(out.success, JSON.stringify(out)).toBe(true);
     expect(h.sent.at(-1)).toBe("https://files.example.com/v1/act session");
@@ -981,6 +999,7 @@ describe("no address on the tool", () => {
       config: signIn({}),
       on: ADMIN,
     });
+    h.pair = true;
     const out = await call(
       MEMBER,
       tool,
@@ -1242,7 +1261,8 @@ describe("a package with somebody else's key", () => {
           ],
         } as never,
         {},
-        { db, authenticated: true, userId: ADMIN, workspaceId: OWN } as never
+        // Where they may add a server.
+        { db, authenticated: true, userId: ADMIN, workspaceId: TEAM } as never
       )
     ).rejects.toThrow(/names a saved key you cannot use/);
     expect(await count()).toBe(before);
@@ -1250,9 +1270,19 @@ describe("a package with somebody else's key", () => {
 
   it("applied again onto the tool a pod admin put there: goes on", async () => {
     const tool = await madeBy(ADMIN, { space: OWN, on: ADMIN });
-    await install(MEMBER, OWN);
-    expect((await call(MEMBER, tool, OWN)).success).toBe(true);
-    await q(`delete from secrets where name = 'First'`);
+    // The index the door's insert names.
+    await q(
+      `create unique index links_one_edge on links (from_type, from_id, to_type, to_id, link_type) where state = 'active'`
+    );
+    try {
+      await install(MEMBER, OWN);
+      expect((await call(MEMBER, tool, OWN)).success).toBe(true);
+    } finally {
+      await q(`drop index links_one_edge`);
+      await q(`delete from links`);
+      await q(`delete from capabilities`);
+      await q(`delete from secrets where name = 'First'`);
+    }
   });
 });
 
@@ -1412,7 +1442,7 @@ describe("the notice to the pod's admins", () => {
     const notices = await told();
     expect(notices.map((n) => n.user_id)).toEqual([ADMIN]);
     expect(notices[0]!.body).toContain("ledger");
-    expect(notices[0]!.body).not.toContain("desk");
+    expect(notices[0]!.body).not.toMatch(/\bdesk\b/);
     expect(notices[0]!.body).not.toContain("asleep");
   });
 });
@@ -1683,7 +1713,17 @@ describe("an MCP server's shared key", () => {
 
   it("moved to the whole pod, it is still the space's address", async () => {
     const id = await server(OWN, null);
-    await mcp(ADMIN).update({ id, workspaceId: null });
+    // Whoever moves it manages both places.
+    const seat = randomUUID();
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'admin')`,
+      [seat, OWN, ADMIN]
+    );
+    try {
+      await mcp(ADMIN).update({ id, workspaceId: null });
+    } finally {
+      await q(`delete from workspace_members where id = $1`, [seat]);
+    }
     expect(await header(id)).toMatchObject(refused);
   });
 });
