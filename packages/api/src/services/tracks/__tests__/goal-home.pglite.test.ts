@@ -185,7 +185,7 @@ const spacesOf = async (projectId: string) =>
 
 /** The request filed last, as the pod stores it. */
 async function stored(
-  person = U,
+  person: string = U,
   data: Record<string, unknown> = h.filed.at(-1)!.data as never
 ): Promise<string> {
   const id = randomUUID();
