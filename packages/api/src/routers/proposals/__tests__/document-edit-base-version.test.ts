@@ -125,6 +125,7 @@ vi.mock("@synap/events", async (importOriginal) => ({
 }));
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import { filedRequest } from "../../../__tests__/filed-request.js";
 
 const { applyProposalApproval } = await import("../apply-approval.js");
 
@@ -167,7 +168,7 @@ const KEY = "docs/doc-1.md";
 
 function approveDocumentEdit(data: Record<string, unknown>): ApplyArgs {
   return {
-    proposal: {
+    proposal: filedRequest("human-approver", {
       id: PROPOSAL,
       targetType: "document",
       targetId: DOC,
@@ -179,7 +180,7 @@ function approveDocumentEdit(data: Record<string, unknown>): ApplyArgs {
       sourceMessageId: null,
       correlationId: null,
       data,
-    } as unknown as ApplyArgs["proposal"],
+    }) as unknown as ApplyArgs["proposal"],
     userId: "human-approver",
     input: { proposalId: PROPOSAL },
     ctx: {} as ApplyArgs["ctx"],

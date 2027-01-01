@@ -100,7 +100,9 @@ vi.mock("../../../utils/permission-check.js", async (importOriginal) => {
             },
             status: "auto_approved",
             createdBy: opts.agentUserId ?? opts.userId,
-            subjectUserId: opts.userId,
+            // The person the request is for, as the real door records it: an
+            // agent's call (`userId` is then the agent) is for its person.
+            subjectUserId: opts.userId === AGENT ? USER : opts.userId,
           })
           .returning({ id: proposals.id });
         return { granted: true, autoApprovedProposalId: receipt!.id };

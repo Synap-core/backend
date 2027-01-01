@@ -19,6 +19,7 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ProposalStatus } from "@synap/database";
+import { filedRequest } from "../../__tests__/filed-request.js";
 
 const h = vi.hoisted(() => ({
   row: undefined as Record<string, unknown> | undefined,
@@ -431,13 +432,13 @@ describe("A KEY LIMITED TO SPACES rewords its own proposal, never what it runs",
   // words before sending it. The recipient stays pinned
   // (PROTECTED_FIELDS_BY_TYPE), so the words cannot point it outside the grant.
   it("a message's words (body, subject): revised; its recipient or its space: FORBIDDEN", async () => {
-    h.row = {
+    h.row = filedRequest(HUMAN, {
       data: { body: "Hello", channelId: "ch-1", entityId: "e-1" },
       status: ProposalStatus.PENDING,
       workspaceId: "ws",
       agentUserId: AGENT,
       proposalType: "messaging.external.send",
-    };
+    });
     await asKey(CRM_KEY, () =>
       mergeProposalRevision({
         proposalId: "p1",

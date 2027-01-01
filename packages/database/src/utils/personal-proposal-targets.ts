@@ -268,8 +268,23 @@ export function personalRequestOwner(
 ): string | null | undefined {
   if (!isPersonalRequest(row)) return undefined;
   return (
-    stampedAccountOf(row.data) ?? row.subjectUserId ?? row.createdBy ?? null
+    stampedAccountOf(row.data) ??
+    row.subjectUserId ??
+    row.createdBy ??
+    filerOf(row.data)
   );
+}
+
+/**
+ * Who filed a request that records nobody in its columns: an old request
+ * names its filer only in its envelope (`data.sourceId`), which every request
+ * reader already reads as its author (`unplacedRequestVisibleWhere`, the
+ * review ladder's own rung). So such a request stays its filer's.
+ */
+function filerOf(data: unknown): string | null {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+  const v = (data as Record<string, unknown>).sourceId;
+  return typeof v === "string" && v.length > 0 ? v : null;
 }
 
 /** A personal request that is not `userId`'s: they may not read, decide or run it. */
@@ -342,7 +357,7 @@ export function unreadRequestSql(): SQL {
 export function personalRequestOwnerSql(): SQL<string | null> {
   return sql<
     string | null
-  >`CASE WHEN ${stampedSql()} THEN ${proposals.data} ->> ${KEY} ELSE coalesce(${proposals.subjectUserId}, ${proposals.createdBy}) END`;
+  >`CASE WHEN ${stampedSql()} THEN ${proposals.data} ->> ${KEY} ELSE coalesce(${proposals.subjectUserId}, ${proposals.createdBy}, nullif(${proposals.data} ->> 'sourceId', '')) END`;
 }
 
 /**
@@ -411,7 +426,7 @@ export function personalRequestDataSql(): SQL<unknown> {
   // alone, so the payload itself never leaves the row.
   const pick = (key: string) =>
     sql`CASE WHEN (${proposals.data} -> ${sql.raw(`'${key}'`)}) IS NOT NULL THEN jsonb_build_object(${sql.raw(`'${key}'`)}, ${proposals.data} -> ${sql.raw(`'${key}'`)}) ELSE '{}'::jsonb END`;
-  return sql<unknown>`(${pick("connectionSync")} || ${pick(ACTS_WITH_ACCOUNT_OF_KEY)})`.mapWith(
+  return sql<unknown>`(${pick("connectionSync")} || ${pick(ACTS_WITH_ACCOUNT_OF_KEY)} || ${pick("sourceId")})`.mapWith(
     proposals.data
   );
 }

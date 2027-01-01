@@ -512,7 +512,8 @@ describe("an edit of a person's own document, filed in the team space", () => {
     expect(JSON.stringify(row)).not.toContain("On the 6th.");
     expect(JSON.stringify(row)).not.toContain("On the 7th.");
     await expect(caller(OWNER).approve({ proposalId: id })).rejects.toThrow();
-    expect(await statusOf(id)).toBe("pending");
+    // The approval is recorded as failed (the shared dispatch), nothing written.
+    expect(await statusOf(id)).toBe("approval_failed");
     expect(h.blobs.get(blob)).toContain("On the 6th.");
   });
 
