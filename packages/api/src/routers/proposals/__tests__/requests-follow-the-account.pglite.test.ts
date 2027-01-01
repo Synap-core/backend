@@ -30,7 +30,15 @@ vi.mock("@synap/database", async (importOriginal) => {
     const { drizzle } = await import("drizzle-orm/pglite");
     const schema = await import("@synap/database/schema");
     const client = new PGlite();
-    return { db: drizzle(client, { schema }), client };
+    const db = drizzle(client, { schema });
+    // PGlite is one connection, and a read on the pod's handle waits for an
+    // open transaction to end: a revision reads who may decide through that
+    // handle inside its own transaction (as on main), which would wait for
+    // itself. A transaction runs on the same handle here.
+    Object.assign(db, {
+      transaction: (run: (tx: typeof db) => Promise<unknown>) => run(db),
+    });
+    return { db, client };
   })();
   const { db, client } = await opened.db;
   return { ...actual, db, getDb: async () => db, pglite: client };
