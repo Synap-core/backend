@@ -259,7 +259,7 @@ describe("a file attached to another thing, proposed then approved", () => {
     };
     await q(
       `insert into proposals (id, status, proposal_type, target_type, target_id, session_id, agent_user_id, data, comments, revision_history, created_at, updated_at)
-       values ($1, 'pending', 'update', 'entity', $2, $3, $4, ($5::jsonb || '{"actsWithAccountOf":null}'::jsonb), '[]'::jsonb, '[]'::jsonb, now(), now())`,
+       values ($1, 'pending', 'update', 'entity', $2, $3, $4, ('{"actsWithAccountOf":null}'::jsonb || $5::jsonb), '[]'::jsonb, '[]'::jsonb, now(), now())`,
       [proposalId, asset, sessionId, AGENT, JSON.stringify(data)]
     );
     const { db } = await import("@synap/database");

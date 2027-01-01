@@ -485,7 +485,7 @@ describe("c7e2afa2: an automation naming a skill still in review names that prop
     const foreign = randomUUID();
     await q(
       `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, status, created_by, subject_user_id, data)
-       values ($1, $2, 'skill', $3, 'create', 'pending', $4, $4, ($5::jsonb || '{"actsWithAccountOf":null}'::jsonb))`,
+       values ($1, $2, 'skill', $3, 'create', 'pending', $4, $4, ('{"actsWithAccountOf":null}'::jsonb || $5::jsonb))`,
       [
         foreign,
         otherSpace,

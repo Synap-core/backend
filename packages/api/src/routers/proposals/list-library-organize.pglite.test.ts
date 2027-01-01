@@ -96,7 +96,7 @@ beforeAll(async () => {
   for (const [id, targetType, proposalType, owner] of rows) {
     await q(
       `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, status, data, agent_user_id, created_by, subject_user_id, created_at, updated_at)
-       values ($1, null, $2, $3, $4, 'pending', ($5::jsonb || '{"actsWithAccountOf":null}'::jsonb), $6, $6, $7, now(), now())`,
+       values ($1, null, $2, $3, $4, 'pending', ('{"actsWithAccountOf":null}'::jsonb || $5::jsonb), $6, $6, $7, now(), now())`,
       [
         id,
         targetType,

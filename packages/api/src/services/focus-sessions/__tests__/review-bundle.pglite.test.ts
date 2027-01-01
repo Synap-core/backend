@@ -170,7 +170,7 @@ async function proposal(
   const at = minutesAgo(ago).toISOString();
   await q(
     `insert into proposals (id, target_type, target_id, proposal_type, data, status, session_id, created_by, created_at, updated_at)
-     values ($1, 'document', $2, 'create', ($3::jsonb || '{"actsWithAccountOf":null}'::jsonb), $4, $5, $6, $7, $7)`,
+     values ($1, 'document', $2, 'create', ('{"actsWithAccountOf":null}'::jsonb || $3::jsonb), $4, $5, $6, $7, $7)`,
     [id, randomUUID(), JSON.stringify(data), status, sessionId, OWNER, at]
   );
 }

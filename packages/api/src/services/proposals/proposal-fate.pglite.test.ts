@@ -130,7 +130,7 @@ beforeAll(async () => {
   for (const f of FIXTURES) {
     await h.client!.query(
       `insert into proposals (id, proposal_type, target_type, target_id, data, status, session_id, created_at)
-       values ($1, $2, $3, 't', ($4::jsonb || '{"actsWithAccountOf":null}'::jsonb), 'pending', $5, $6)`,
+       values ($1, $2, $3, 't', ('{"actsWithAccountOf":null}'::jsonb || $4::jsonb), 'pending', $5, $6)`,
       [
         f.id,
         f.proposalType,

@@ -61,7 +61,7 @@ vi.mock("../utils/event-backed-proposal.js", () => ({
   createEventBackedProposal: async (input: Record<string, unknown>) => {
     const { rows } = await h.client!.query<{ id: string; status: string }>(
       `insert into proposals (target_type, target_id, proposal_type, data, status, subject_user_id, agent_user_id, created_by, session_id)
-       values ($1, $2, $3, ($4::jsonb || '{"actsWithAccountOf":null}'::jsonb), 'pending', $5, $6, $7, $8) returning id, status`,
+       values ($1, $2, $3, ('{"actsWithAccountOf":null}'::jsonb || $4::jsonb), 'pending', $5, $6, $7, $8) returning id, status`,
       [
         input.targetType,
         input.targetId,

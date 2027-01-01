@@ -52,7 +52,7 @@ async function filed(targetType: string, data: object = {}, person = ANA) {
   const id = randomUUID();
   await client.query(
     `insert into proposals (id, target_type, target_id, proposal_type, data, status, subject_user_id, created_by, session_id)
-     values ($1,$2,'target','x.send',($3::jsonb || '{"actsWithAccountOf":null}'::jsonb),'pending',$4,$4,$5)`,
+     values ($1,$2,'target','x.send',('{"actsWithAccountOf":null}'::jsonb || $3::jsonb),'pending',$4,$4,$5)`,
     [id, targetType, JSON.stringify(data), person, SESSION]
   );
   return { proposalId: id, toolName: "send_message", description: WORDS };

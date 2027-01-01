@@ -114,7 +114,7 @@ async function receipt(
   const change = { entityId: company, facetId: role, properties };
   await q(
     `insert into proposals (id, status, proposal_type, target_type, target_id, workspace_id, data, created_by, agent_user_id, subject_user_id)
-     values ($1,$2,$3,'facet',$4,$5,($6::jsonb || '{"actsWithAccountOf":null}'::jsonb),$7,$8,$9)`,
+     values ($1,$2,$3,'facet',$4,$5,('{"actsWithAccountOf":null}'::jsonb || $6::jsonb),$7,$8,$9)`,
     [
       id,
       status,

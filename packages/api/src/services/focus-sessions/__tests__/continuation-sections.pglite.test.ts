@@ -221,7 +221,7 @@ async function proposal(
 ) {
   await q(
     `insert into proposals (id, target_type, target_id, proposal_type, data, status, session_id, created_by, reviewed_by, reviewed_at, created_at, updated_at)
-     values ($1, 'focus_session', $2, $3, ($4::jsonb || '{"actsWithAccountOf":null}'::jsonb), $5, $10, $6, $7, $8, $9, $9)`,
+     values ($1, 'focus_session', $2, $3, ('{"actsWithAccountOf":null}'::jsonb || $4::jsonb), $5, $10, $6, $7, $8, $9, $9)`,
     [
       id,
       p.sessionId,

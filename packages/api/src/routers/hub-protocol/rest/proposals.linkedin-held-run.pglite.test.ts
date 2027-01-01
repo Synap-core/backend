@@ -85,7 +85,7 @@ vi.mock("../../../utils/event-backed-proposal.js", () => ({
     const id = globalThis.crypto.randomUUID();
     await h.client!.query(
       `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, data, status, created_by, subject_user_id, agent_user_id)
-       values ($1,$2,$3,$4,$5,($6::jsonb || '{"actsWithAccountOf":null}'::jsonb),'pending',$7,$8,$9)`,
+       values ($1,$2,$3,$4,$5,('{"actsWithAccountOf":null}'::jsonb || $6::jsonb),'pending',$7,$8,$9)`,
       [
         id,
         input.workspaceId ?? null,
@@ -353,7 +353,7 @@ async function approveRun(skillId: string) {
   };
   await q(
     `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, data, status, created_by, subject_user_id, agent_user_id)
-     values ($1,$2,'capability',$3,'capability.run',($4::jsonb || '{"actsWithAccountOf":null}'::jsonb),'pending',$5,$5,$6)`,
+     values ($1,$2,'capability',$3,'capability.run',('{"actsWithAccountOf":null}'::jsonb || $4::jsonb),'pending',$5,$5,$6)`,
     [id, CRM, skillId, JSON.stringify(data), OWNER, AGENT]
   );
   const executor = proposalExecRegistry.resolve(

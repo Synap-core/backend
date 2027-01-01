@@ -198,7 +198,7 @@ async function approve(key: string, targetType: string, data: object) {
   const id = randomUUID();
   await q(
     `insert into proposals (id, proposal_type, target_type, target_id, status, data, created_by, agent_user_id)
-     values ($1::uuid, $2, $3, $1::text, 'pending', ($4::jsonb || '{"actsWithAccountOf":null}'::jsonb), $5, $6)`,
+     values ($1::uuid, $2, $3, $1::text, 'pending', ('{"actsWithAccountOf":null}'::jsonb || $4::jsonb), $5, $6)`,
     [id, key.split(/[./]/)[1], targetType, JSON.stringify(data), ADMIN, AGENT]
   );
   const [proposal] = await (h.db as any)

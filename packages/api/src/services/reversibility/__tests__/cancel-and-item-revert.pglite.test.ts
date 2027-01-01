@@ -258,7 +258,7 @@ async function insertProposal(
   const id = opts.id ?? randomUUID();
   await client.query(
     `insert into proposals (id, session_id, status, proposal_type, target_type, target_id, data, created_at)
-     values ($1, $2, $3, 'import.graph', 'entity', $4, ($5::jsonb || '{"actsWithAccountOf":null}'::jsonb), ${opts.createdAt ?? "now()"})`,
+     values ($1, $2, $3, 'import.graph', 'entity', $4, ('{"actsWithAccountOf":null}'::jsonb || $5::jsonb), ${opts.createdAt ?? "now()"})`,
     [
       id,
       opts.sessionId ?? null,

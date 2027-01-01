@@ -80,7 +80,7 @@ vi.mock("../../../utils/permission-check.js", async (importOriginal) => {
         : (sql: string, params: unknown[]) => h.client!.query(sql, params);
       await run(
         `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, data, status, created_by, subject_user_id, session_id, created_at)
-         values ($1, null, $2, $3, $4, ($5::jsonb || '{"actsWithAccountOf":null}'::jsonb), 'pending', $6, $7, $8, now())`,
+         values ($1, null, $2, $3, $4, ('{"actsWithAccountOf":null}'::jsonb || $5::jsonb), 'pending', $6, $7, $8, now())`,
         [
           id,
           input.targetType,
