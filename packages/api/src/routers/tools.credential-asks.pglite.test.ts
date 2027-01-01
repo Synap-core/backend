@@ -345,6 +345,18 @@ describe("an AI's detach of a credential", () => {
       secretId,
       randomUUID(),
     ]);
+    // A pod admin is an owner or admin of the "Pod admin" space.
+    const podAdmin = randomUUID();
+    await q(
+      `insert into workspaces (id, name, owner_id, system_slug, settings)
+       values ($1, 'Pod admin', $2, 'pod-admin', '{}'::jsonb)`,
+      [podAdmin, OWNER]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role)
+       values (gen_random_uuid(), $1, $2, 'owner')`,
+      [podAdmin, OWNER]
+    );
 
     const res = await asAgent(() =>
       caller().unbindCredential({ linkId: secretId })

@@ -21580,7 +21580,7 @@
       "post": {
         "tags": ["Tools"],
         "summary": "Bind a credential to a principal/entity for a tool",
-        "description": "Binds a vault secret to a principal (participant or entity) for this tool's capability, stamping the secret's connection context. Owner-gated. The secret must exist and belong to the acting user. An agent's call is proposed and writes nothing until approved. Requires hub-protocol.write scope.",
+        "description": "Binds a vault secret to a principal (participant or entity) for this tool's capability, stamping the secret's connection context. Owner-gated. An agent's call is proposed and writes nothing until approved. The secret must exist and belong to the acting user. Requires hub-protocol.write scope.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {

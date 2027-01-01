@@ -2,7 +2,7 @@
  * Which tool and which credential a request to attach or detach one is about.
  * The payload carries ids only, so the words are looked up when it is filed.
  */
-import { and, db, eq, sql } from "@synap/database";
+import { and, db, drizzleSql, eq } from "@synap/database";
 import { entities, secrets, secretUsages, tools } from "@synap/database/schema";
 
 /** The tools a secret is recorded as used by: what detaching it takes it off. */
@@ -18,7 +18,10 @@ export async function toolsUsingSecret(
       })
       .from(secretUsages)
       // `consumer_id` is text (a consumer is not always a row with a uuid).
-      .innerJoin(tools, eq(secretUsages.consumerId, sql`${tools.id}::text`))
+      .innerJoin(
+        tools,
+        eq(secretUsages.consumerId, drizzleSql`${tools.id}::text`)
+      )
       .where(
         and(
           eq(secretUsages.secretId, secretId),
