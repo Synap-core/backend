@@ -577,8 +577,8 @@ export function registerPlaybookExecutors(): void {
       const raw = (proposal.data ?? {}) as Record<string, unknown>;
       const inner = (raw.data ?? {}) as Record<string, unknown>;
       const playbookId =
-        (raw.id as string | undefined) ??
         (inner.id as string | undefined) ??
+        (raw.id as string | undefined) ??
         proposal.targetId;
       if (!playbookId) {
         throw new TRPCError({

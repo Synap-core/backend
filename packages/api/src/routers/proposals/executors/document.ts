@@ -108,7 +108,11 @@ export function registerDocumentExecutors(): void {
       // NULL, metadata.external) or an uploaded body, both through the ONE
       // document door (DocumentRepository.create), which emits
       // `document.create.completed`. Provenance stamped from the proposal.
-      const docUserId = (data.userId as string) || userId;
+      // A page its door files FOR its person (`userId` in the payload) is that
+      // person's, as the row names them; the payload names nobody else.
+      const docUserId =
+        (typeof data.userId === "string" ? proposal.subjectUserId : null) ??
+        userId;
       // A scope / refresher the proposal carries, re-read through the floor
       // as the owner: what it named may be gone or hidden since filing.
       const fields = await resolveDocumentScopeFields(

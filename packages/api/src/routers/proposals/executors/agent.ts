@@ -546,6 +546,7 @@ export function registerAgentExecutors(): void {
         await import("../../../services/governance/deferred-writes.js");
       const { outcomes, unreadable } = await replayDeferredWrites({
         proposalId: input.proposalId,
+        approverId: userId,
       });
       const results = Object.values(outcomes);
       const appliedIds = results
