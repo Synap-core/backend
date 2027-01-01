@@ -51429,6 +51429,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				changedAt: string | null;
 				changedBy: string | null;
 				managed: boolean;
+				managedRenewal: {
+					allowed: boolean;
+					managerName: string | null;
+				} | null;
+				managerMayRenew: boolean;
 				mode: PodAppsMode;
 				modeIsDefault: boolean;
 				trusted: AdminPodTrust[];
@@ -51539,6 +51544,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				changedAt: string | null;
 				changedBy: string | null;
 				managed: boolean;
+				managedRenewal: {
+					allowed: boolean;
+					managerName: string | null;
+				} | null;
+				managerMayRenew: boolean;
 				mode: PodAppsMode;
 				modeIsDefault: boolean;
 				trusted: AdminPodTrust[];
@@ -51586,6 +51596,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				changedAt: string | null;
 				changedBy: string | null;
 				managed: boolean;
+				managedRenewal: {
+					allowed: boolean;
+					managerName: string | null;
+				} | null;
+				managerMayRenew: boolean;
 				mode: PodAppsMode;
 				modeIsDefault: boolean;
 				trusted: AdminPodTrust[];
@@ -51605,6 +51620,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				changedAt: string | null;
 				changedBy: string | null;
 				managed: boolean;
+				managedRenewal: {
+					allowed: boolean;
+					managerName: string | null;
+				} | null;
+				managerMayRenew: boolean;
 				mode: PodAppsMode;
 				modeIsDefault: boolean;
 				trusted: AdminPodTrust[];
@@ -51652,6 +51672,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				changedAt: string | null;
 				changedBy: string | null;
 				managed: boolean;
+				managedRenewal: {
+					allowed: boolean;
+					managerName: string | null;
+				} | null;
+				managerMayRenew: boolean;
 				mode: PodAppsMode;
 				modeIsDefault: boolean;
 				trusted: AdminPodTrust[];
@@ -51669,6 +51694,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				changedAt: string | null;
 				changedBy: string | null;
 				managed: boolean;
+				managedRenewal: {
+					allowed: boolean;
+					managerName: string | null;
+				} | null;
+				managerMayRenew: boolean;
 				mode: PodAppsMode;
 				modeIsDefault: boolean;
 				trusted: AdminPodTrust[];
@@ -51960,6 +51990,28 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				publicId: string;
 				revoked: boolean;
+			};
+		}>;
+		setManagerMayRenew: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				allowed: boolean;
+			};
+			meta: object;
+			output: {
+				allowUnverified: boolean;
+				approved: AdminPodApproval[];
+				changedAt: string | null;
+				changedBy: string | null;
+				managed: boolean;
+				managedRenewal: {
+					allowed: boolean;
+					managerName: string | null;
+				} | null;
+				managerMayRenew: boolean;
+				mode: PodAppsMode;
+				modeIsDefault: boolean;
+				trusted: AdminPodTrust[];
+				unverifiedLive: number;
 			};
 		}>;
 		setRedirectUris: import("@trpc/server").TRPCMutationProcedure<{

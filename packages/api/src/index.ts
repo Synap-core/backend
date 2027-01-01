@@ -317,6 +317,11 @@ export {
 } from "./utils/jwks-client.js";
 export { normalizeIssuerUrl } from "./utils/issuer-url-safety.js";
 export {
+  podAppsStatusForManager,
+  renewPodAppForManager,
+  type PodAppRenewalRefusal,
+} from "./services/pod-app-renewal.js";
+export {
   fetchFederationMetadata,
   type FederationMetadata,
 } from "./utils/federation-metadata-client.js";
