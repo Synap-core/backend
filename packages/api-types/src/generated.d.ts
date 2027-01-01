@@ -42102,7 +42102,6 @@ export type SyncCounts = {
 declare const ServiceConnectionSchema: z.ZodObject<{
 	account: z.ZodNullable<z.ZodString>;
 	binding: z.ZodNullable<z.ZodString>;
-	brokerConnectionId: z.ZodOptional<z.ZodString>;
 	href: z.ZodNullable<z.ZodString>;
 	id: z.ZodString;
 	intakes: z.ZodArray<z.ZodObject<{
@@ -42127,6 +42126,7 @@ declare const ServiceConnectionSchema: z.ZodObject<{
 		key: "key";
 		webhook: "webhook";
 	}>;
+	landed: z.ZodOptional<z.ZodBoolean>;
 	name: z.ZodString;
 	ownedByCaller: z.ZodBoolean;
 	ownerName: z.ZodNullable<z.ZodString>;
@@ -58370,7 +58370,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				connections: {
 					account: string | null;
 					binding: string | null;
-					brokerConnectionId?: string | undefined;
 					href: string | null;
 					id: string;
 					intakes: {
@@ -58380,6 +58379,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						type: string;
 					}[];
 					kind: "account" | "feed" | "key" | "webhook";
+					landed?: boolean | undefined;
 					name: string;
 					ownedByCaller: boolean;
 					ownerName: string | null;
@@ -58852,6 +58852,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		sources: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
+				landedConnectionId?: string | undefined;
 				whose?: "everyone" | "mine" | undefined;
 				workspaceId?: string | undefined;
 			};
@@ -58861,7 +58862,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					connections: {
 						account: string | null;
 						binding: string | null;
-						brokerConnectionId?: string | undefined;
 						href: string | null;
 						id: string;
 						intakes: {
@@ -58871,6 +58871,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							type: string;
 						}[];
 						kind: "account" | "feed" | "key" | "webhook";
+						landed?: boolean | undefined;
 						name: string;
 						ownedByCaller: boolean;
 						ownerName: string | null;

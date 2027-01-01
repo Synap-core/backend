@@ -434,22 +434,23 @@ describe("connectors.sources — intakes and failures", () => {
     }
   });
 
-  it("gives an account's broker connection to its owner only, so the success step can name an added account", async () => {
-    const brokerOf = (
-      res: Awaited<ReturnType<typeof listSources>>,
-      id: string
-    ) =>
-      res.services.flatMap((s) => s.connections).find((c) => c.id === id)
-        ?.brokerConnectionId;
-    const mine = await caller(MEMBER).sources({});
-    expect(brokerOf(mine, S1)).toBe("acc-1");
+  it("marks the account behind the asked broker connection for its owner only, and never says the id", async () => {
+    const marked = (res: Awaited<ReturnType<typeof listSources>>) =>
+      res.services
+        .flatMap((s) => s.connections)
+        .filter((c) => c.landed)
+        .map((c) => c.id);
+    const mine = await caller(MEMBER).sources({ landedConnectionId: "acc-1" });
+    expect(marked(mine)).toEqual([S1]);
+    expect(JSON.stringify(mine)).not.toContain("acc-1");
     h.admins.add(ADMIN);
-    const everyone = await caller(ADMIN).sources({ whose: "everyone" });
-    // A pod admin sees both rows, and neither broker id: they are not theirs.
-    expect(brokerOf(everyone, S1)).toBeUndefined();
-    expect(brokerOf(everyone, S2)).toBeUndefined();
+    const everyone = await caller(ADMIN).sources({
+      whose: "everyone",
+      landedConnectionId: "acc-1",
+    });
+    // A pod admin sees the row, and no mark: it is not theirs.
+    expect(marked(everyone)).toEqual([]);
     expect(JSON.stringify(everyone)).not.toContain("acc-1");
-    expect(JSON.stringify(everyone)).not.toContain("acc-2");
   });
 
   it("a key reading `everyone` gets the account name nowhere in the answer, rows included", async () => {

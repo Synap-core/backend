@@ -20,6 +20,7 @@ const h = vi.hoisted(() => ({
   view: { kind: "connected", connectionId: "c1" } as Record<string, unknown>,
   reads: {} as Record<string, unknown>,
   pushed: [] as string[],
+  asked: {} as Record<string, unknown>,
   refetched: [] as string[],
   applied: [] as Array<{ path: string; input: unknown }>,
   mutations: {} as Record<string, unknown>,
@@ -31,7 +32,8 @@ vi.mock("../../../../../lib/trpc", () => {
       get(_, key) {
         if (typeof key !== "string" || key === "then") return undefined;
         if (key === "useQuery")
-          return () => {
+          return (input: unknown) => {
+            h.asked[path] = input;
             const r = (h.reads[path] ?? {}) as Read;
             return {
               data: r.data,
@@ -180,13 +182,12 @@ describe("success", () => {
                 provider: "google-mail",
                 kind: "account",
                 account: "ada@x.test",
-                brokerConnectionId: "conn-ada",
               },
               {
                 provider: "google-mail",
                 kind: "account",
                 account: "bob@x.test",
-                brokerConnectionId: "conn-bob",
+                landed: true,
               },
             ],
           },
@@ -203,15 +204,20 @@ describe("success", () => {
     expect(host.querySelector("[data-account-line]")?.textContent).toBe(
       "bob@x.test"
     );
+    expect(h.asked["connectors.sources"]).toEqual({
+      whose: "mine",
+      landedConnectionId: "conn-bob",
+    });
     act(() => root?.unmount());
     host.remove();
     open("gmail", {
       landed: { connectionId: "conn-ada", reconnected: true },
     });
     expect(host.querySelector("h1")?.textContent).toBe("Gmail is reconnected");
-    expect(host.querySelector("[data-account-line]")?.textContent).toBe(
-      "ada@x.test"
-    );
+    expect(h.asked["connectors.sources"]).toEqual({
+      whose: "mine",
+      landedConnectionId: "conn-ada",
+    });
   });
 
   it("caps a long list with Show all N, and Show all reveals the rest", () => {

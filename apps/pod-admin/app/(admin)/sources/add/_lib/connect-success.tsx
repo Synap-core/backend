@@ -299,7 +299,10 @@ function AccountLine({
 }) {
   const t = useT(ADD_SOURCE_CATALOGS);
   const read = trpc.connectors.sources.useQuery(
-    { whose: "mine" },
+    {
+      whose: "mine",
+      ...(landed ? { landedConnectionId: landed.connectionId } : {}),
+    },
     { retry: false, staleTime: 0 }
   );
   useEffect(() => {
@@ -316,7 +319,7 @@ function AccountLine({
     );
   }
   if (!read.data) return null;
-  const line = accountLineOf(read.data.services, service, landed);
+  const line = accountLineOf(read.data.services, service);
   if (!line) return null;
   return (
     <p className="type-caption text-foreground/75" data-account-line="">

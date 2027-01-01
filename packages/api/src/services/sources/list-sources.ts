@@ -162,12 +162,11 @@ export const ServiceConnectionSchema = z.object({
    */
   account: z.string().nullable(),
   /**
-   * An account the CALLER owns: the broker connection it signs in through,
-   * the id a sign-in's wait sees (`connectors.connections`), so the success
-   * step names the account a sign-in just added. Absent on every other row
-   * (another member's, a key, a hook, a feed, a code host). Never shown.
+   * The account the caller asked about (`landedConnectionId`) and owns, so the
+   * success step names the account a sign-in just added. The broker's id stays
+   * on the pod: this answer says which row, never the id.
    */
-  brokerConnectionId: z.string().optional(),
+  landed: z.boolean().optional(),
   binding: z.string().nullable(),
   workspaceId: z.string().nullable(),
   ownerUserId: z.string().nullable(),
@@ -196,6 +195,8 @@ export const ServiceEntrySchema = z.object({
 export const SourcesInputSchema = z.object({
   whose: z.enum(["mine", "everyone"]).default("mine"),
   workspaceId: z.string().uuid().optional(),
+  /** A broker connection the caller's sign-in wait saw land: marks that row. */
+  landedConnectionId: z.string().max(200).optional(),
 });
 
 export const SourcesResultSchema = z.object({
@@ -221,6 +222,8 @@ export interface SourcesScope {
   access: AccessContext;
   whose: "mine" | "everyone";
   workspaceId?: string;
+  /** Marks the caller's own account behind this broker connection (`landed`). */
+  landedConnectionId?: string;
   /** `isSignedInPerson` at the door: never a key, an agent's included. */
   signedInPerson: boolean;
 }
@@ -231,7 +234,7 @@ type ReadRow = SourceRow & {
   keyToolIds?: string[];
   /**
    * A connection row: its stored account hint and its package. Neither stays
-   * on a row; the hint leaves only as an owned account's `brokerConnectionId`.
+   * on a row.
    */
   accountHint?: string | null;
   /** The account's own name, read from the service (`secrets.account_label`). */
@@ -919,19 +922,21 @@ export function isEmailShaped(hint: string): boolean {
 }
 
 /**
- * The broker connection of an account the caller owns (its stored hint), and
- * nothing for any other row: a teammate's broker id never leaves the pod, even
+ * Whether this row is the account the caller asked about and owns (its stored
+ * hint is that broker connection). Never true for another member's row, even
  * to a pod admin reading `everyone`.
  */
-function brokerConnectionOf(
+function landedMarkOf(
   row: ReadRow,
   kind: ConnectionKind,
   scope: SourcesScope
-): { brokerConnectionId?: string } {
+): { landed?: true } {
+  if (!scope.landedConnectionId) return {};
   if (kind !== "account" || row.store !== "connection") return {};
   if (row.ownerUserId !== scope.userId) return {};
-  const hint = row.accountHint?.trim();
-  return hint ? { brokerConnectionId: hint } : {};
+  return row.accountHint?.trim() === scope.landedConnectionId
+    ? { landed: true }
+    : {};
 }
 
 /**
@@ -1001,7 +1006,7 @@ function groupByService(
       // own name; a hook or a feed keeps the name it was given.
       name: kind === "key" ? (row.packageName ?? row.name) : row.name,
       account: accountLabelOf(row, scope),
-      ...brokerConnectionOf(row, kind, scope),
+      ...landedMarkOf(row, kind, scope),
       binding: row.binding,
       workspaceId: row.workspaceId,
       ownerUserId: row.ownerUserId,

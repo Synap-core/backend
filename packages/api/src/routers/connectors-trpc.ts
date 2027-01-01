@@ -1655,6 +1655,9 @@ export const connectorsRouter = router({
         signedInPerson: isSignedInPerson(ctx),
         whose: input.whose,
         ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
+        ...(input.landedConnectionId
+          ? { landedConnectionId: input.landedConnectionId }
+          : {}),
       });
     }),
 
