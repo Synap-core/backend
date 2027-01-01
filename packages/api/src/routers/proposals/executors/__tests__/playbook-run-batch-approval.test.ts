@@ -119,6 +119,7 @@ const approve = (
       targetType: "playbook",
       proposalType: "run",
       agentUserId,
+      subjectUserId: "owner-1",
       sourceMessageId: null,
       data: { ...outer, data: { playbookId: "pb-1", params: {}, ...inner } },
     },

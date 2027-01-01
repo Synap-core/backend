@@ -223,6 +223,10 @@ beforeAll(async () => {
       ($1, 'o@s4.test', 'Owner', 'human'), ($2, 'a@s4.test', 'Agent', 'agent')`,
     [OWNER, AGENT]
   );
+  await q(
+    `insert into pod_members (id, user_id, pod_role) values ($1, $2, 'owner')`,
+    [randomUUID(), OWNER]
+  );
 }, 180_000);
 
 async function session(
@@ -392,6 +396,10 @@ describe("converted reactors: one outcome, however often delivered", () => {
     await q(
       `insert into automations (id, workspace_id, created_by, name, trigger_type, status) values ($1, $2, $3, 'Evening summary', 'cron', 'active')`,
       [automation, space, AGENT]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'editor')`,
+      [randomUUID(), space, OWNER]
     );
     const leave = () =>
       tellLeftOut({

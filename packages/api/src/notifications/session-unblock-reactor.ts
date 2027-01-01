@@ -81,7 +81,7 @@ const notificationType = "session.unblocked" as const;
 const SESSION_UNBLOCKED_NOTIFICATION_TYPE = notificationType;
 
 /** `(dependent, blocker)` — the natural identity of "this unblocking". */
-function unblockGroupKey(sessionId: string, blockerId: string): string {
+export function unblockGroupKey(sessionId: string, blockerId: string): string {
   return `${SESSION_UNBLOCKED_NOTIFICATION_TYPE}:${sessionId}:${blockerId}`;
 }
 
@@ -100,7 +100,7 @@ const SESSION_BLOCKER_GOAL_ENDED_TYPE =
 const TRACK_BLOCKER_ENDED_TYPE = BLOCKER_ENDED_TYPES.track.notificationType;
 
 /** `(dependent, ended goal)` — the natural identity of this news. */
-function blockerEndedGroupKey(
+export function blockerEndedGroupKey(
   type: string,
   dependentId: string,
   goalId: string

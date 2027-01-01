@@ -114,7 +114,7 @@ beforeAll(async () => {
   for (let i = 0; i < NOTICES; i++)
     await q(
       `insert into notifications (id, user_id, type, category, priority, title, source_type, source_id, status)
-       values ($1, $2, 'test.unregistered', 'ai', 'normal', $3, 'entity', $4, 'unread')`,
+       values ($1, $2, 'inbox.priority_item', 'ai', 'normal', $3, 'entity', $4, 'unread')`,
       [randomUUID(), ME, `Look at ${i}`, randomUUID()]
     );
   await session(FILED_IN, "pending");

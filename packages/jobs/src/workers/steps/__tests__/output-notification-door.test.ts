@@ -9,14 +9,28 @@ import { databaseMock } from "@synap/database/testing";
  * touches `db.insert` directly.
  */
 
-const { createNotificationViaServiceMock, dbInsertMock } = vi.hoisted(() => ({
-  createNotificationViaServiceMock: vi.fn(async () => "notif-1"),
-  dbInsertMock: vi.fn(),
-}));
+const { createNotificationViaServiceMock, dbInsertMock, record } = vi.hoisted(
+  () => ({
+    /** The record a step names: is it live, and may the owner open it? */
+    record: { live: true, opens: true },
+    createNotificationViaServiceMock: vi.fn(async () => "notif-1"),
+    dbInsertMock: vi.fn(),
+  })
+);
 
 vi.mock("@synap/database", (importOriginal) =>
   databaseMock(importOriginal, {
-    db: { select: vi.fn(), update: vi.fn(), insert: dbInsertMock },
+    db: {
+      select: () => ({
+        from: () => ({
+          where: () => ({
+            limit: async () => (record.live ? [{ id: "live" }] : []),
+          }),
+        }),
+      }),
+      update: vi.fn(),
+      insert: dbInsertMock,
+    },
     eq: vi.fn(),
     and: vi.fn(),
     or: vi.fn(),
@@ -43,6 +57,15 @@ vi.mock("@synap/database", (importOriginal) =>
     teamRoleAllows: vi.fn(),
   })
 );
+vi.mock("@synap/database/channel-visibility", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  readableObjectIds: async (
+    _db: unknown,
+    _type: string,
+    _owner: string,
+    ids: string[]
+  ) => new Set(record.opens ? ids : []),
+}));
 vi.mock("@synap/database/agent-governance", () => ({
   resolveAgentGovernanceDecision: vi.fn(async () => ({
     decision: "not-agent" as const,
@@ -129,13 +152,34 @@ describe("output notification — routed through the canonical write door", () =
   });
 
   it("entityId becomes sourceId and derives a groupKey when config.groupKey is absent", async () => {
-    await run({ body: "note", entityId: "entity-9" });
+    await run({
+      body: "note",
+      entityId: "0b7e6a52-3c1d-4f8e-9a60-5d2f1c7b8e94",
+    });
 
     expect(createNotificationViaServiceMock).toHaveBeenCalledWith(
       expect.objectContaining({
-        sourceId: "entity-9",
-        groupKey: `automation.auto-1.entity-9.${notificationDigest("Automation notification", "note")}`,
+        sourceId: "0b7e6a52-3c1d-4f8e-9a60-5d2f1c7b8e94",
+        groupKey: `automation.auto-1.0b7e6a52-3c1d-4f8e-9a60-5d2f1c7b8e94.${notificationDigest("Automation notification", "note")}`,
       })
+    );
+  });
+
+  it.each([
+    ["deleted, or no record", { live: false, opens: true }],
+    ["one its owner may not open", { live: true, opens: false }],
+  ])("%s: the automation speaks for itself", async (_name, state) => {
+    Object.assign(record, state);
+    try {
+      await run({
+        body: "A record was deleted",
+        entityId: "0b7e6a52-3c1d-4f8e-9a60-5d2f1c7b8e94",
+      });
+    } finally {
+      Object.assign(record, { live: true, opens: true });
+    }
+    expect(createNotificationViaServiceMock).toHaveBeenCalledWith(
+      expect.objectContaining({ sourceId: "auto-1" })
     );
   });
 

@@ -2686,6 +2686,7 @@ const RECIPE_REFUSAL_CLASS: Record<string, FailureErrorClass> = {
   BAD_PARAMS: "validation",
   NO_SPACE: "validation",
   RECIPE_CHANGED: "conflict",
+  ACCOUNT_OF_ANOTHER: "permission",
 };
 
 /**
