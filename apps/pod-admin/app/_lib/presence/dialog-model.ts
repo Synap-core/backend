@@ -3,7 +3,10 @@
  * (`presence-provider.tsx` draws it). Pure, so each state is tested:
  *  - a failed challenge read is its own state, with Try again; the pod's own
  *    message is a muted detail, never the headline;
- *  - no passkey on this pod: "Add a passkey" is the primary action; once it
+ *  - no passkey on this pod: "Set up this device" is the primary action
+ *    where this browser can create one (in the dialog, no other tab);
+ *  - only Relay can confirm: the Relay line leads, Try again reads again;
+ *  - else, no passkey: "Add a passkey" is the primary action; once it
  *    opened its tab, the dialog says to come back and press Try again, which
  *    becomes the primary action;
  *  - a browser that cannot use a passkey: no primary action, no Try again;
@@ -96,7 +99,8 @@ export interface PresenceDialogView {
   /** A failed prompt's error, behind "Copy details"; null hides the control. */
   copyDetail: string | null;
   notice: "noPasskey" | "unsupported" | null;
-  primary: "confirm" | "tryAgain" | "addPasskey" | "confirmCode" | null;
+  primary:
+    "confirm" | "tryAgain" | "addPasskey" | "confirmCode" | "setUp" | null;
   /** Show the code field (a 2FA app code or a recovery code). */
   codeField: boolean;
   /** Offer "Use a code instead" (a link that switches to the code field). */
@@ -110,6 +114,8 @@ export interface PresenceDialogView {
   decline: "notNow" | "stopHere";
   /** The enrolled Relay device to offer, or null: never promise Relay blind. */
   relayDevice: string | null;
+  /** Relay is the only way this person has: its line leads. */
+  relayLead: boolean;
   busy: boolean;
   /** Offer "Set up this device" (a link that opens the device-link panel). */
   setUp: boolean;
@@ -130,6 +136,7 @@ export function presenceDialogView(
     secondary: null,
     decline,
     relayDevice: null,
+    relayLead: false,
     codeField: false,
     useCode: false,
     setUp: false,
@@ -206,18 +213,33 @@ export function presenceDialogView(
       setUp,
     };
   }
+  if (!phase.passkey && relayDevice !== null) {
+    return {
+      ...base,
+      status: phase.note ? { note: phase.note } : null,
+      tone: "warning",
+      primary: "tryAgain",
+      secondary:
+        input.setUpAllowed || !input.passkeySupported ? null : "addPasskey",
+      relayDevice,
+      relayLead: true,
+      useCode,
+      busy: false,
+      setUp,
+    };
+  }
   if (!phase.passkey) {
     return {
       ...base,
       status: phase.note ? { note: phase.note } : null,
       tone: "warning",
       notice: "noPasskey",
-      primary: "addPasskey",
+      // Set up here is the primary action, so it is no link beside it.
+      primary: setUp ? "setUp" : "addPasskey",
       secondary: "tryAgain",
       relayDevice,
       useCode,
       busy: false,
-      setUp,
     };
   }
   if (!input.passkeySupported) {
