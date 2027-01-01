@@ -5,6 +5,7 @@
  * SECURITY: Keys are displayed ONCE and never stored in plaintext.
  */
 
+import { doorMeta } from "../access/door-rule.js";
 import { presenceInput } from "../utils/presence-input.js";
 import { presenceProofSchema } from "@synap-core/types/presence";
 import { assertPresenceForRequest } from "../services/presence/gate.js";
@@ -1158,6 +1159,13 @@ export const apiKeysRouter = router({
    * Use this to clean up the revoked-keys graveyard in the pod-admin UI.
    */
   adminDeleteRevoked: podAdminProcedure
+    .meta(
+      doorMeta({
+        class: "admin",
+        act: "record.delete",
+        target: { on: "row", table: "api_keys", field: "keyId" },
+      })
+    )
     .input(z.object({ keyId: z.string().uuid() }))
     .mutation(async ({ input, ctx }) => {
       const key = await db.query.apiKeys.findFirst({

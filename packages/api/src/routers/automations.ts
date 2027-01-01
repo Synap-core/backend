@@ -5,6 +5,7 @@
  * Automations are created as drafts (typically by AI), then activated by the user.
  */
 
+import { doorMeta } from "../access/door-rule.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { withoutServerOwnedAutomationMetadata } from "../services/automations/server-metadata.js";
@@ -3823,6 +3824,13 @@ export const automationsRouter = router({
   // ── Delete automation ───────────────────────────────────────────────────────
 
   delete: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "governed",
+        act: "record.delete",
+        target: { on: "row", table: "automations", field: "id" },
+      })
+    )
     .input(
       z.object({
         id: z.string().uuid(),
