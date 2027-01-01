@@ -26,7 +26,7 @@
  *      - a PR titled `fix…` names the problem it closes: `Fixes-finding:
  *        <id>`, `Fixes-report: <id>` or `Fixes-finding: none (<reason>)`
  *        (needsProblemName, reading fix-names.mjs; founder, 1 Jan 2027).
- *        Not asked of a main-red fix, a revert, a bot's PR, or a PR already
+ *        Not asked of a main-red fix, a revert, Dependabot, or a PR already
  *        in the queue (the queue keeps it; if it drops out, it is asked);
  *      - it is not CONFLICTING and not already queued (a conflict GitHub
  *        finds only at the enqueue is a skip too, never a red pass:
@@ -383,16 +383,12 @@ export function isRevert(pr) {
 
 /**
  * Must this PR name the problem it closes, and does it not? A `fix` title with
- * no such line. Never a main-red repair or a revert (they cannot wait), nor a
- * bot's PR (GraphQL `__typename`, or a `[bot]` login; Dependabot's branch too).
+ * no such line. Never a main-red repair or a revert (they cannot wait), nor
+ * Dependabot's. Other bots are asked: `app/synap-pod` opens agents' work.
  */
 export function needsProblemName(pr) {
-  const bot =
-    pr?.author?.__typename === "Bot" ||
-    /\[bot\]$/i.test(pr?.author?.login ?? "") ||
-    isDependabot(pr);
   return (
-    !bot &&
+    !isDependabot(pr) &&
     isFixTitle(pr?.title) &&
     !isMainRedFix(pr) &&
     !isRevert(pr) &&
@@ -1790,7 +1786,7 @@ const PRS_QUERY = `query($owner: String!, $name: String!, $after: String) {
       nodes {
         id number title body state isDraft baseRefName headRefName headRefOid createdAt
         isCrossRepository mergeable isInMergeQueue
-        author { login __typename }
+        author { login }
         labels(first: 20) { nodes { name } }
         commits(first: 100) { nodes { commit { oid } } }
         lastCommit: commits(last: 1) {

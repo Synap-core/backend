@@ -3359,8 +3359,12 @@ describe("merge-bot: a fix names its problem (scripts/ci/fix-names.mjs)", () => 
     ["a main-red branch", { headRefName: "fix/main-red-abc" }, false],
     ["a fix: revert", { title: "fix(ci): revert #9" }, false],
     ["a revert branch", { headRefName: "revert-9-feat/x" }, false],
-    ["a bot", { author: { login: "renovate", __typename: "Bot" } }, false],
-    ["a [bot] login", { author: { login: "x[bot]" } }, false],
+    ["Dependabot", { author: { login: "dependabot" } }, false],
+    [
+      "the pod's app (agents' work)",
+      { author: { login: "synap-pod", __typename: "Bot" } },
+      true,
+    ],
     ["one already queued", { isInMergeQueue: true }, false],
     ["a feat", { title: "feat: a" }, false],
   ] as [string, Pr, boolean][])(
@@ -3387,11 +3391,6 @@ describe("merge-bot: a fix names its problem (scripts/ci/fix-names.mjs)", () => 
       data({ comments: { nodes: [{ body: posted(fresh.calls)[0] }] } })
     );
     expect(posted(later.calls)).toHaveLength(0);
-  });
-
-  it("the listing asks who the author is, so a bot is seen", () => {
-    const src = readFileSync(join(REPO, "scripts/ci/merge-bot.mjs"), "utf8");
-    expect(src).toContain("author { login __typename }");
   });
 
   it("says nothing to a fix that names its problem (and has no repeat), a feat, or Dependabot", async () => {
