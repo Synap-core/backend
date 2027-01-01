@@ -171,6 +171,43 @@ export function useTrustPodApp(
   );
 }
 
+/**
+ * `apps.adminSetAppDecides`: what people may approve inside one trusted app
+ * (`pod_app_decides`, named by the app's exact client id). Only a call that
+ * ADDS sends or deletions takes the proof; narrowing, or changing the
+ * everyday groups, asks none. `current` is the list the pod holds now.
+ */
+export function useSetAppDecides(
+  opts: {
+    current: readonly string[];
+    label?: DoorLabel<{ clientId: string }>;
+  },
+  defaults: DoorHandlers<
+    Resolves<typeof trpc.apps.adminSetAppDecides.useMutation>,
+    InputFor<typeof trpc.apps.adminSetAppDecides.useMutation>
+  > = {}
+) {
+  return usePresenceDoor(
+    trpc.apps.adminSetAppDecides.useMutation(),
+    async (input: { clientId: string; decides: readonly string[] }) =>
+      input.decides.some(
+        (g) => (g === "sends" || g === "deletions") && !opts.current.includes(g)
+      )
+        ? labelled(
+            {
+              request: {
+                kind: "pod_app_decides",
+                id: await podAppTrustId(input.clientId),
+              },
+            },
+            opts.label,
+            input
+          )
+        : null,
+    defaults
+  );
+}
+
 /** `trustedIssuers.approve`: what an outside issuer may do on the pod. */
 export function useApproveIssuer(
   label?: DoorLabel<{ id: string }>,
