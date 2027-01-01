@@ -15,6 +15,7 @@ import { EmbedHostContext, type EmbedHost } from "./embed-context";
 import { HtmlPageBody, HtmlPageSection } from "./html-frame";
 import type { FitSize } from "./fit-height";
 import { useCellInstance } from "./use-cell-instance";
+import { useDocumentImage } from "./use-document-image";
 import { useEmbedAsk } from "./use-embed-ask";
 import { useEmbedCell } from "./use-embed-cell";
 import { useEmbedEntity } from "./use-embed-entity";
@@ -94,10 +95,13 @@ export function ContentBlock({
   title,
   prepared,
   measure,
+  documentId = null,
 }: {
   title?: string;
   prepared: PreparedContent;
   measure?: ContentMeasure;
+  /** The stored document this body is, when it is one (its images). */
+  documentId?: string | null;
 }) {
   // Embeds read a record, a cell or a cell instance, and references look up
   // what an id names, on the viewer's own floor.
@@ -108,8 +112,10 @@ export function ContentBlock({
       useCellInstance,
       useAsk: useEmbedAsk,
       useObjectRef,
+      useImage: useDocumentImage,
+      documentId,
     }),
-    []
+    [documentId]
   );
   const body = (
     <>
@@ -259,6 +265,7 @@ export function DocumentContentSection({
         title={title}
         prepared={content.prepared}
         measure={measure}
+        documentId={content.documentId}
       />
     );
   }

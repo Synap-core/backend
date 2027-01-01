@@ -27,11 +27,11 @@
  *   keep_link       → library.add (frame contract 69: ONE link, in the
  *                     page's space and project; an untrusted cell is
  *                     refused before anything is stored)
- *   create_document → documents.create (frame contract 75: an empty
+ *   create_document → documents.create (frame contract 76: an empty
  *                     markdown document in the page's space, named by the
  *                     door when no title is given; an untrusted cell is
  *                     refused before anything is stored)
- *   create_view     → views.create (frame contract 75: a view of a type a
+ *   create_view     → views.create (frame contract 76: a view of a type a
  *                     person can create, in the page's space and project; a
  *                     structured one shows the kind `profileSlug` names,
  *                     looked up first with profiles.get; an unknown type or

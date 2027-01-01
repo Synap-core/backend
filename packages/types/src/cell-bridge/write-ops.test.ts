@@ -59,7 +59,7 @@ describe("the write table", () => {
         "keep_link",
         // Frame contract 72: what the command bar sends.
         "send_line",
-        // Frame contract 75: what the command bar makes.
+        // Frame contract 76: what the command bar makes.
         "create_document",
         "create_view",
       ].sort()
@@ -579,7 +579,7 @@ describe("what the bar keeps (capture_text, keep_link: frame contract 69)", () =
   });
 });
 
-describe("what the bar makes (create_document, create_view: frame contract 75)", () => {
+describe("what the bar makes (create_document, create_view: frame contract 76)", () => {
   it("create_document carries a title alone: never a space, a project, a type or a trust", () => {
     expect(CELL_BRIDGE_WRITE_OPS.create_document).toEqual({ title: "string" });
     expect(

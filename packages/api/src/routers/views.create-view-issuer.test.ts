@@ -1,5 +1,5 @@
 /**
- * `views.create` from a FRAMED VIEW (frame contract 75: the command bar makes
+ * `views.create` from a FRAMED VIEW (frame contract 76: the command bar makes
  * a view, `create_view`). The host stamps the view's identity (`viewContext`);
  * the door resolves its trust from the pod's own rows (`resolveViewTrust`),
  * never from the call, as `library.add` does.

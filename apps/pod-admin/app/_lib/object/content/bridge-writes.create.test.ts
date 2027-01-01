@@ -1,5 +1,5 @@
 /**
- * What the command bar makes (frame contract 75): `create_document` →
+ * What the command bar makes (frame contract 76): `create_document` →
  * `documents.create`, `create_view` → `views.create`, each stamped with the
  * view and the page's lens, the pod's answer reaching the frame as what it
  * said.

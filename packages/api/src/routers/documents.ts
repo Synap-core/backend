@@ -66,6 +66,8 @@ import { isPdfRecipe, parseRecipe } from "@synap-core/markdown-core/made-page";
 import { takeOverEditedSections } from "../services/document-patch/take-over-edited-sections.js";
 
 import { readPagePicture } from "../services/pages/page-preview-read.js";
+import { DOCUMENT_IMAGE_SRC_MAX_CHARS } from "@synap-core/types/cell-bridge";
+import { readDocumentImage } from "../services/surfaces/document-image.js";
 import { requireUserId } from "../utils/user-scoped.js";
 import { documentExportProcedures } from "./document-export.js";
 import { documentSlidesProcedures } from "./document-slides.js";
@@ -201,7 +203,7 @@ const UpdateDocumentSchema = z.object({
 
 const CreateDocumentSchema = z.object({
   /**
-   * Absent (the command bar's "new document", frame contract 75): the create
+   * Absent (the command bar's "new document", frame contract 76): the create
    * door names it, as it does for an upload (`namedDocumentBody`: "Untitled").
    */
   title: z.string().min(1).optional(),
@@ -239,7 +241,7 @@ const CreateDocumentSchema = z.object({
    */
   reads: z.unknown().optional(),
   /**
-   * The FRAMED VIEW asking (frame contract 75: the command bar makes a
+   * The FRAMED VIEW asking (frame contract 76: the command bar makes a
    * document, `create_document`), as pod admin's frame host stamps it: an
    * IDENTITY, never a trust claim. Its trust is resolved from the pod's own
    * rows (`resolveViewTrust`); an untrusted view writes nothing.
@@ -252,7 +254,7 @@ const CreateDocumentSchema = z.object({
     .optional(),
 });
 
-/** Why an untrusted framed view's `create_document` is refused (frame contract 75). */
+/** Why an untrusted framed view's `create_document` is refused (frame contract 76). */
 export const UNTRUSTED_VIEW_CREATE_DOCUMENT =
   "This view is not trusted to make a document for you: make it from Documents.";
 
@@ -720,6 +722,21 @@ export const documentsRouter = router({
     .query(({ ctx, input }) =>
       readPagePicture({ ...input, userId: requireUserId(ctx.userId) })
     ),
+
+  /**
+   * One image of a markdown document, by the address its text holds
+   * (`readDocumentImage`): a stored one on the caller's own rights, another
+   * site's named, and fetched by the pod only when a person asks (`load`).
+   */
+  image: protectedProcedure
+    .input(
+      z.object({
+        src: z.string().min(1).max(DOCUMENT_IMAGE_SRC_MAX_CHARS),
+        documentId: z.string().uuid().optional(),
+        load: z.boolean().optional(),
+      })
+    )
+    .query(({ ctx, input }) => readDocumentImage(ctx, input)),
 
   /**
    * Get document by ID
