@@ -8,8 +8,9 @@
  * result, whatever the verdict, and a failure in here is counted or dropped,
  * never thrown.
  *
- * Seams: app actions ({@link doorReportMiddleware}) and Hub routes
- * (`routers/hub-protocol/_middleware/door-report.ts`).
+ * Seams: app actions ({@link doorReportMiddleware}), Hub routes
+ * (`routers/hub-protocol/_middleware/door-report.ts`) and AI tools
+ * (`routers/mcp/door-report.ts`).
  *
  * WHAT IS KEPT, and where: counts per door, verdict, reason, kind of caller and
  * outcome, plus a few samples a day per door and reason, IDS ONLY. They are
@@ -36,7 +37,7 @@ import {
 import { APP_PERSON_KEY_TYPE } from "@synap/database/schema";
 import { isUuid } from "@synap-core/types/property-render";
 import { calendarDayIn } from "@synap-core/types/time";
-import type { TRPCError } from "@trpc/server";
+import { TRPCError } from "@trpc/server";
 import { t } from "../init-trpc.js";
 import {
   isCodedRefusal,
@@ -64,7 +65,7 @@ export type DoorOutcome =
   "went through" | "became a request" | "refused" | "not found" | "failed";
 
 export interface ReportedDoor {
-  kind: "app action" | "hub route";
+  kind: "app action" | "hub route" | "ai tool";
   /** As `docs/reference/doors.json` names it. */
   name: string;
   rule: DoorRule;
@@ -410,24 +411,34 @@ export async function reportDoor<T>(
   return done;
 }
 
-// ── App actions ─────────────────────────────────────────────────────────────
+// ── What an error was ───────────────────────────────────────────────────────
 
 /**
- * The code an action's error reaches its caller with: this step sits inside
- * `errorCatchingMiddleware`, so a service's refusal is still wrapped here.
+ * The code an error reaches its caller with. An action's is read inside
+ * `errorCatchingMiddleware`, where a service's refusal is still wrapped; an AI
+ * tool's may be the service's own.
  */
-function codeOf(error: TRPCError): TRPCError["code"] {
-  const { cause } = error;
-  if (error.code !== "INTERNAL_SERVER_ERROR") return error.code;
-  if (isSynapLikeError(cause)) return statusCodeToTRPCCode(cause.statusCode);
-  return isCodedRefusal(cause) ? cause.code : error.code;
+function codeOf(error: unknown): TRPCError["code"] {
+  if (error instanceof TRPCError && error.code !== "INTERNAL_SERVER_ERROR")
+    return error.code;
+  const own = error instanceof TRPCError ? error.cause : error;
+  if (isSynapLikeError(own)) return statusCodeToTRPCCode(own.statusCode);
+  return isCodedRefusal(own) ? own.code : "INTERNAL_SERVER_ERROR";
 }
 
-const OUTCOME_OF_CODE: Partial<Record<TRPCError["code"], DoorOutcome>> = {
+const OUTCOME_OF_CODE: Partial<Record<string, DoorOutcome>> = {
   FORBIDDEN: "refused",
   UNAUTHORIZED: "refused",
   NOT_FOUND: "not found",
-};
+} satisfies Partial<Record<TRPCError["code"], DoorOutcome>>;
+
+export const outcomeOfCode = (code: string): DoorOutcome =>
+  OUTCOME_OF_CODE[code] ?? "failed";
+
+export const outcomeOfError = (error: unknown): DoorOutcome =>
+  outcomeOfCode(codeOf(error));
+
+// ── App actions ─────────────────────────────────────────────────────────────
 
 /**
  * tRPC middleware, beside `podAccessReportMiddleware`: an action served over
@@ -454,9 +465,6 @@ export const doorReportMiddleware = t.middleware((opts) => {
     },
     () => opts.getRawInput(),
     () => opts.next(),
-    (result) =>
-      result.ok
-        ? "went through"
-        : (OUTCOME_OF_CODE[codeOf(result.error)] ?? "failed")
+    (result) => (result.ok ? "went through" : outcomeOfError(result.error))
   );
 });

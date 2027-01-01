@@ -87,7 +87,8 @@ export interface ToolDefinition<
   access: McpToolDoor;
   /**
    * Which record it acts on and what kind of act it is (`access/door-rule.ts`).
-   * Absent: it is on the list of doors with no rule. Read by no call yet.
+   * Absent: it is on the list of doors with no rule. Read by the door report
+   * (`door-report.ts`), which refuses nothing.
    */
   door?: DoorRule;
   /** Callable, never listed: why it is kept (e.g. a frozen connector name). */
