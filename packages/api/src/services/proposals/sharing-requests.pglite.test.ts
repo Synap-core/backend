@@ -153,7 +153,13 @@ async function insert({ targetType, proposalType, data }: Filed) {
  */
 const stored = async (id: string) => {
   const row = (
-    await q<{ data: Record<string, unknown> } & Record<string, unknown>>(
+    await q<{
+      workspace_id: string | null;
+      project_id: string | null;
+      data: Record<string, unknown>;
+      revision_history: unknown;
+      status: string;
+    }>(
       `select workspace_id, project_id, data, revision_history, status from proposals where id=$1`,
       [id]
     )

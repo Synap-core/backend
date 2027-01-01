@@ -106,6 +106,9 @@ vi.mock("../../notifications/notify-pod-wide-proposal.js", () => ({
 
 vi.mock("../capabilities/pod-owner.js", () => ({
   resolvePodOwnerUserId: mockResolvePodOwner,
+  // One pod admin: the recommendation counts their requests and nobody
+  // else's personal one (`personal-in-recommendations.ts`).
+  resolvePodAdminUserIds: async () => ["admin-1"],
 }));
 
 import { recommendTightenPostureForAllChannels } from "./recommend-tighten-posture.js";
