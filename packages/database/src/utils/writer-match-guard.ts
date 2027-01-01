@@ -5,7 +5,7 @@
  * member row, the space's owner). Any other match is none: they get a record
  * of their own. A failed read throws.
  *
- * Stands until the match verdict of #3342 replaces it.
+ * Temporary: one match verdict in the identity match replaces it.
  */
 import { eq } from "drizzle-orm";
 import { isSpaceWriteRole } from "@synap-core/types/workspaces";
