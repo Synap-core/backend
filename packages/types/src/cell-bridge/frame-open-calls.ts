@@ -19,10 +19,12 @@
  * call, with the form that works: never dropped in silence. A person does not
  * read a console: the define-time check tells the author.
  *
- * `FRAME_OPEN_CALLS` is the source of one ES5 function, `(post) => calls`,
- * written into each in-frame SDK (`sdk.ts`, `frame-sdks.ts`) and into pod
- * admin's block for older pages (`widget-compat.ts`). It never contains a
- * closing script tag (a test pins it).
+ * Each constant is the source of one ES5 function, `(post) => calls`.
+ * `FRAME_OPEN_CALL` holds `open` alone: the SDK of every framed page
+ * (`sdk.ts`), which never had the older names and says nothing about links to
+ * a host that did not ask for them. `FRAME_OPEN_CALLS` adds the older names:
+ * the two module SDKs (`frame-sdks.ts`) and pod admin's block for older pages
+ * (`widget-compat.ts`). Neither contains a closing script tag (a test pins it).
  */
 
 import { UUID_RE } from "../property-render/structured-value.js";
@@ -38,7 +40,7 @@ import {
 /** Host → frame: this host does nothing with the call the frame just made. */
 export const FRAME_UNANSWERED_TYPE = "synap:unanswered" as const;
 
-export const FRAME_OPEN_CALLS = `function (post) {
+const openCalls = (olderNames: boolean) => `function (post) {
     var OPENS = ${JSON.stringify([...FRAME_OPEN_KINDS, ...FRAME_OPEN_SLUG_KINDS])};
     var SLUG_KINDS = ${JSON.stringify(FRAME_OPEN_SLUG_KINDS)};
     var SLUG = ${String(FRAME_OPEN_SLUG)};
@@ -59,7 +61,11 @@ export const FRAME_OPEN_CALLS = `function (post) {
       if (!(kind === 'cell' ? KEY : SLUG_KINDS.indexOf(kind) === -1 ? ID : SLUG).test(id)) { say(call, '"' + id + '" is not an id. ' + FORM); return; }
       post({ type: '${FRAME_SURFACE_OPEN_TYPE}', surface: { kind: 'object', objectKind: kind, objectId: id } });
     }
-    // { entityId }, { viewId }, … names its kind; null when it names none.
+${olderNames ? OLDER_NAMES : "    return { opens: OPENS, open: function (kind, id) { open(kind, id); } };"}
+  }`;
+
+/** What `openCalls` adds for a cell written with the older names. */
+const OLDER_NAMES = `    // { entityId }, { viewId }, … names its kind; null when it names none.
     function named(target) {
       if (!target || typeof target !== 'object') return null;
       for (var i = 0; i < OPENS.length; i++) {
@@ -90,5 +96,9 @@ export const FRAME_OPEN_CALLS = `function (post) {
         else say('openPanel', 'it names nothing to open. ' + FORM);
       },
       unanswered: function (call) { say(call, 'this host does nothing with it. Show it in the cell instead.'); }
-    };
-  }`;
+    };`;
+
+/** `open` alone. */
+export const FRAME_OPEN_CALL = openCalls(false);
+/** `open`, and the older names read as it. */
+export const FRAME_OPEN_CALLS = openCalls(true);
