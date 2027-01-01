@@ -258,6 +258,28 @@ describe("names that must not pass to another paragraph", () => {
     );
   });
 
+  it("a split with a reworded copy of one part beside it", () => {
+    const whole = `${BAKER} ${RIVER}`;
+    const copy = BAKER.replace("six", "seven").replace("loaves", "rolls");
+    expect(
+      names(text(ROAD, whole, TRAIN), text(ROAD, BAKER, copy, RIVER, TRAIN))
+    ).toEqual(["n0", "new", "new", "new", "n2"]);
+  });
+
+  it("a short text reworded beside another new one", () => {
+    const before = text(ROAD, "The new bridge opens on Monday morning", RIVER);
+    const edited = "The new bridge opens on Tuesday morning";
+    expect(
+      names(before, text(ROAD, "Nobody knows when", edited, RIVER))
+    ).toEqual(["n0", "new", "new", "n2"]);
+    // CONTROL: alone in its place, it keeps its name.
+    expect(names(before, text(ROAD, edited, RIVER))).toEqual([
+      "n0",
+      "n1",
+      "n2",
+    ]);
+  });
+
   it("a heading renamed while its text changed too, or to another level", () => {
     expect(
       names(text(ROAD, "## Goals", BAKER), text(ROAD, "## Risks", TRAIN))
@@ -265,6 +287,41 @@ describe("names that must not pass to another paragraph", () => {
     expect(
       names(text(ROAD, "## Goals", BAKER), text(ROAD, "### Aims", BAKER))
     ).toEqual(["n0", "new", "n2"]);
+  });
+
+  it("a heading swapped for another one the text already had", () => {
+    expect(
+      names(
+        text("## Goals", ROAD, "## Risks", BAKER),
+        text("## Risks", ROAD, "## Risks", BAKER)
+      )
+    ).toEqual(["new", "n1", "n2", "n3"]);
+  });
+
+  it("an edited copy placed elsewhere while the original is rewritten", () => {
+    const original =
+      "The north team meets the whole board on Monday to go over the budget of the year.";
+    expect(
+      names(
+        text(original, ROAD, BAKER),
+        text(
+          "The north team skips the whole board on Friday and hates every budget it reads.",
+          ROAD,
+          BAKER,
+          original.replace("Monday", "Tuesday")
+        )
+      )
+    ).toEqual(["new", "n1", "n2", "new"]);
+  });
+
+  it("a small paragraph swallowed by its larger neighbour, both reworded", () => {
+    const large =
+      "We measured the flood of March again and found that the whole north bank had moved.";
+    const small = "Every stone of the old bridge was numbered first.";
+    const joined = `${large.replace("whole north bank had moved", "southern side held out")} ${small} Nobody kept the list, so the work starts over in the autumn with new chalk.`;
+    expect(
+      names(text(ROAD, large, small, BAKER), text(ROAD, joined, BAKER))
+    ).toEqual(["n0", "new", "n3"]);
   });
 
   it("an embed of another object, however alike", () => {

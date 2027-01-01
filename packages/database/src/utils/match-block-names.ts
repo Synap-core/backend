@@ -79,9 +79,7 @@ function kindOf(text: string): BlockKind {
 }
 
 function named(kind: BlockKind, text: string, key = text): NamedBlock {
-  // Spaces at a line's end are not a change. By line, never one regex over
-  // the text: on a long run of spaces that is quadratic.
-  const lines = key.split("\n").map((line) => line.trimEnd());
+  const lines = [key.replace(/[ \t]+$/gm, "")];
   const hash = createHash("sha256")
     .update(`${kind}\n${lines.join("\n")}`)
     .digest("base64url")
@@ -131,8 +129,28 @@ function cutAtHeadings(block: string): string[] {
  * is a block too. The fence lines of columns are layout and get no name.
  */
 export function splitNamedBlocks(markdown: string): NamedBlock[] {
-  // Test-first: the diff's blocks as they are.
-  return splitMarkdownBlocks(markdown).map((b) => named(kindOf(b), b));
+  const out: NamedBlock[] = [];
+  const walk = (text: string, depth: number) => {
+    for (const block of splitMarkdownBlocks(text)) {
+      if (isFrameFenceBlock(block)) continue;
+      const opener = parseContainerOpener(firstLine(block));
+      const body =
+        opener?.name === "synap-section" && depth < MAX_SECTION_DEPTH
+          ? sectionContainerBody(block)
+          : block;
+      if (opener && body !== block) {
+        const id = opener.attributes.id;
+        const line = firstLine(block);
+        out.push(named("section", line, id ? `id:${id}` : line));
+        walk(body, depth + 1);
+        continue;
+      }
+      for (const piece of cutAtHeadings(block))
+        out.push(named(kindOf(piece), piece));
+    }
+  };
+  walk(markdown.replace(/\r\n?/g, "\n"), 0);
+  return out;
 }
 
 // ─── Matching ────────────────────────────────────────────────────────────────
@@ -164,10 +182,12 @@ const MOVED = 0.8;
 const MOVED_MIN_WORDS = 8;
 /** How far ahead of the second best a match must be. */
 const MARGIN = 0.15;
+/** A second new block this much like the old one: one of them is a copy. */
+const SECOND_MAX = 0.4;
 /** A text that holds the whole other one, unbroken: written on, or cut short. */
 const CONTAINED = 0.9;
 const CONTAINED_MIN_WORDS = 8;
-/** Split and join: how much of the words must be accounted for. */
+/** Split and join: how much of the whole the parts must account for. */
 const COVERED = 0.9;
 const MAX_PARTS = 4;
 /** A removed block comes back on its exact text, when that text is this long. */
@@ -290,8 +310,12 @@ export function matchBlocks(
   after: readonly NamedBlock[],
   retired: readonly string[] = []
 ): BlockMatch {
-  // Test-first: no rule yet, every block gets a new name.
-  void before;
+  // Test-first, a second wrong rule: every name stays at its place.
   void retired;
-  return { from: after.map(() => null), back: after.map(() => null) };
+  return {
+    from: after.map((_, j) =>
+      j < before.length ? { old: j, how: "same" as const } : null
+    ),
+    back: after.map(() => null),
+  };
 }

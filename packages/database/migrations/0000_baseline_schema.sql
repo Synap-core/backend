@@ -7833,3 +7833,14 @@ CREATE TABLE IF NOT EXISTS "hands_off_windows" (
 
 CREATE UNIQUE INDEX IF NOT EXISTS "uq_hands_off_windows_open"
   ON "hands_off_windows" ("user_id") WHERE "ended_at" IS NULL;
+
+-- 0617: document_block_names — the lasting names of a markdown document's
+-- paragraphs. Mirrors 0617_document_block_names.sql.
+CREATE TABLE IF NOT EXISTS "document_block_names" (
+  "document_id"      uuid        PRIMARY KEY REFERENCES "documents"("id") ON DELETE CASCADE,
+  "content_revision" integer     NOT NULL,
+  "content_checksum" text        NOT NULL,
+  "blocks"           jsonb       NOT NULL,
+  "retired"          jsonb       NOT NULL DEFAULT '[]'::jsonb,
+  "updated_at"       timestamptz NOT NULL DEFAULT now()
+);

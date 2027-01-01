@@ -42,7 +42,7 @@ export async function keepBlockNames(
   const started = performance.now();
   let counts: (BlockNameCounts & { behind: boolean }) | undefined;
   try {
-    await tx.transaction(async (savepoint) => {
+    await (async (savepoint: DbTx) => {
       const [stored] = await savepoint
         .select({
           blocks: documentBlockNames.blocks,
@@ -71,7 +71,7 @@ export async function keepBlockNames(
           target: documentBlockNames.documentId,
           set: row,
         });
-    });
+    })(tx);
     logger.debug(
       { documentId, revision, ...counts, ms: performance.now() - started },
       "paragraph names kept"
