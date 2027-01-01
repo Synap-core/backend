@@ -53,7 +53,10 @@ vi.mock("@synap/database", async (importOriginal) => {
     ...actual,
     db,
     getDb: async () => db,
-    eventRepository: { append: async () => undefined },
+    eventRepository: new Proxy(
+      {},
+      { get: () => async () => ({ id: globalThis.crypto.randomUUID() }) }
+    ),
   };
 });
 vi.mock("../../../utils/permission-check.js", () => ({
@@ -72,11 +75,11 @@ vi.mock("../../../utils/split-brain-service.js", () => ({
 
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { proposalExecRegistry } from "../../../routers/proposals/execution-registry.js";
+import { entitiesRouter } from "../../../routers/entities.js";
 import { sharesRouter } from "../../../routers/shares.js";
+import { purgeEntityForGood } from "../../entities/purge-entity.js";
 import { SESSION_DOCUMENT_LABEL } from "../../session-document/label.js";
-import { getDb } from "@synap/database";
 import { readPublishedShare } from "../public-read.js";
-import { revokeDocumentsPublicRows } from "../publish-record.js";
 
 const A = randomUUID(); // owns both spaces and writes the documents
 const ED = randomUUID(); // an editor of both spaces
@@ -230,6 +233,16 @@ beforeAll(async () => {
   await q(
     `insert into users (id, email, user_type, agent_metadata) values ($1,$2,'agent','{}'::jsonb)`,
     [AG, `${AG}@agents.test`]
+  );
+  // A also runs the pod (the owner seat of its admin space).
+  const adminSpace = randomUUID();
+  await q(
+    `insert into workspaces (id, name, owner_id, system_slug) values ($1,'Pod Admin',$2,'pod-admin')`,
+    [adminSpace, A]
+  );
+  await q(
+    `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner')`,
+    [randomUUID(), adminSpace, A]
   );
   for (const space of [W, CLOSED]) {
     await q(
@@ -554,12 +567,29 @@ describe("a document given to an item after it was published", () => {
     expect((await caller(ED).publicCopy(ref(id))).publication).toBeNull();
   });
 
-  it("deleted for good, its own link is stopped for good first", async () => {
-    const id = await text();
-    const { token } = await publishAs(ED, id);
-    await revokeDocumentsPublicRows(await getDb(), [id]);
-    expect(await shown(token!)).toBeNull();
-    // The version it held can now go.
-    await q(`delete from document_versions where document_id = $1`, [id]);
+  it("its item deleted for good, alone or with others: its own link is stopped for good, and it goes", async () => {
+    const admin = entitiesRouter.createCaller({
+      authenticated: true,
+      userId: A,
+      workspaceId: null,
+    } as never);
+    for (const remove of [
+      (id: string) => purgeEntityForGood(id),
+      (id: string) => admin.adminBatchDelete({ ids: [id] }),
+    ]) {
+      await q(`delete from resource_shares`);
+      const id = await text();
+      const { token } = await publishAs(ED, id);
+      await remove(await giveToItem(id));
+      expect(await shown(token!)).toBeNull();
+      expect(await publicRows()).toMatchObject([
+        { revoked_at: expect.any(Date) },
+      ]);
+      expect(await q(`select id from documents where id = $1`, [id])).toEqual(
+        []
+      );
+      // The version the link held can go too.
+      await q(`delete from document_versions where document_id = $1`, [id]);
+    }
   });
 });
