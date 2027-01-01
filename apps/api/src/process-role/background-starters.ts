@@ -344,6 +344,34 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
     },
   },
   {
+    key: "older-pages-base-text",
+    runsIn: API_SIDE,
+    phase: "boot",
+    detached: true,
+    why: "waits on the startup hooks, which run on the API side; once (marker)",
+    async start({ log }) {
+      const { startupHooksSettled } = await import("../startup-hooks.js");
+      // The base text of pages and slides made before `madeFrom.bases` existed:
+      // the document's text kept and named on the page, where it can be proved
+      // (never guessed). The page itself is not changed. Small batches with a
+      // pause, resumable; runs ONCE (a pod_settings marker, written as it goes
+      // and completed only when nothing is left to retry). Off the boot path.
+      await startupHooksSettled
+        .then(async () => {
+          const { recordOlderPagesBaseText } = await import("@synap/api");
+          const r = await recordOlderPagesBaseText();
+          if (r.status !== "already-complete")
+            log.info(r, "Older pages base text ran");
+        })
+        .catch((err) =>
+          log.warn(
+            { err },
+            "Older pages base text failed (non-fatal; resumes next boot)"
+          )
+        );
+    },
+  },
+  {
     key: "update-setting-host-sync",
     runsIn: API_SIDE,
     phase: "boot",
