@@ -43,6 +43,7 @@ import {
   registerProposalExecutor,
   type ProposalEffect,
 } from "../execution-registry.js";
+import { assertMayChangeSession } from "../written-space.js";
 import { reportApproved } from "./shared.js";
 
 /** Register the playbook stage-gate approve executor. */
@@ -68,6 +69,7 @@ export function registerPlaybookStageGateExecutors(): void {
             "Stage-gate proposal targets a session that no longer exists",
         });
       }
+      await assertMayChangeSession(proposal, userId, session);
 
       // A gate on a run that ENDED is never approvable into nothing. A session
       // that ends expires its pending gates (`setSessionStatus`), so this is a

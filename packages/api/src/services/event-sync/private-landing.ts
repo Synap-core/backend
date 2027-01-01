@@ -41,6 +41,7 @@ import {
   personOfOwner,
   podVisibleSettingWhere,
   users,
+  writerMatchGuard,
 } from "@synap/database";
 import {
   connectionSyncState,
@@ -52,6 +53,7 @@ import {
 import { isUuid } from "@synap-core/types/property-render";
 import type { CompositeProposalOperation } from "@synap-core/types/proposals";
 import { entityReadVisibleWhere } from "../../access/entity-read-floor.js";
+import { existingRecordOf } from "../proposals/record-references.js";
 import { chosenSpaceOf } from "./declared-record-kinds.js";
 import { publiclyProjectedAmong } from "../public-projection-reach.js";
 import { patchKindState, type KindSyncState } from "./sync-state-store.js";
@@ -260,6 +262,76 @@ export async function classifyRecords(
   return out;
 }
 
+/**
+ * What a connection that is NOT personal for a kind may match (its owner chose
+ * a space, or a pod admin made it pod-wide):
+ *  - a record in no space: only the connection person's own;
+ *  - a record in a space: any, for a pod-wide connection; else one the person
+ *    may write today (`writerMatchGuard`), whatever space they once chose.
+ * Any other is `none`, or `held` when it carries this connection's own link (a
+ * second record would collide with the link).
+ */
+export async function sharedVerdicts(
+  executor: Reader,
+  who: { owner: string; connectionId: string },
+  ids: readonly string[]
+): Promise<Map<string, MatchVerdict>> {
+  const out = new Map<string, MatchVerdict>();
+  const asked = [...new Set(ids)];
+  if (asked.length === 0) return out;
+  const [conn] = isUuid(who.connectionId)
+    ? await executor
+        .select({ podWide: secrets.isPodWide })
+        .from(secrets)
+        .where(eq(secrets.id, who.connectionId))
+        .limit(1)
+    : [];
+  const person =
+    (await personOfOwner(executor as never, who.owner)) ?? who.owner;
+  const mayWrite = writerMatchGuard(executor, person);
+  const rows = await executor
+    .select({
+      id: entities.id,
+      userId: entities.userId,
+      workspaceId: entities.workspaceId,
+    })
+    .from(entities)
+    .where(inArray(entities.id, asked));
+  for (const row of rows) {
+    const own = row.workspaceId
+      ? conn?.podWide === true || (await mayWrite(row.id)) === "own"
+      : row.userId === person ||
+        (await personOfOwner(executor as never, row.userId)) === person;
+    if (own) out.set(row.id, "own");
+  }
+  const others = asked.filter((id) => !out.has(id));
+  if (others.length === 0) return out;
+  const linked = new Set(
+    (
+      await executor
+        .select({ id: entityExternalLinks.entityId })
+        .from(entityExternalLinks)
+        .where(
+          and(
+            inArray(entityExternalLinks.entityId, others),
+            eq(entityExternalLinks.nangoConnectionId, who.connectionId)
+          )
+        )
+    ).map((r) => r.id)
+  );
+  for (const id of others) out.set(id, linked.has(id) ? "held" : "none");
+  return out;
+}
+
+/** {@link sharedVerdicts} as the guard a run asks of one matched record. */
+export function sharedGuardFor(
+  ctx: Pick<SyncKindContext, "owner" | "connectionId">,
+  executor: Reader
+): (entityId: string) => Promise<MatchVerdict> {
+  return async (entityId) =>
+    (await sharedVerdicts(executor, ctx, [entityId])).get(entityId) ?? "none";
+}
+
 /** Which of `ids` are live records (not removed). */
 async function liveAmong(executor: Reader, ids: readonly string[]) {
   if (ids.length === 0) return new Set<string>();
@@ -307,7 +379,8 @@ export function readerOfOwner(ctx: Pick<SyncKindContext, "owner">) {
 /**
  * The rule of a connection as the approval reads it: from the proposal's
  * `connectionSync` stamp (stamped by the sync door only; a client-supplied one
- * is stripped). Null when the connection is not personal for the op's kind.
+ * is stripped). A kind the connection is not personal for is judged by
+ * `sharedVerdicts`. Null with no stamp.
  */
 export interface ConnectionMatchRule {
   /** The verdict of a record the op would match, asked right at the write. */
@@ -316,10 +389,7 @@ export interface ConnectionMatchRule {
     entityId: string,
     kindOfRef: string | undefined
   ): Promise<MatchVerdict>;
-  /**
-   * The verdicts of many records in one batch (an edge's two ends): a record
-   * whose kind the rule does not cover is `own`.
-   */
+  /** The verdicts of many records in one batch (an edge's two ends). */
   classifyMany(
     executor: Reader,
     records: readonly { id: string; kind: string | undefined }[]
@@ -380,7 +450,6 @@ export async function connectionMatchRule(
       });
     }
   }
-  if (conn && personalKinds.size === 0) return null;
   const owner = conn?.userId ?? proposalPerson;
   const reader = (await personOfOwner(db, owner)) ?? owner;
   const who: MatchWho = {
@@ -393,23 +462,23 @@ export async function connectionMatchRule(
   const applies = (kind: string | undefined) =>
     !conn ||
     (kind === undefined ? personalKinds.size > 0 : personalKinds.has(kind));
+  const verdictsOf = async (
+    executor: Reader,
+    records: readonly { id: string; kind: string | undefined }[]
+  ) => {
+    const idsOf = (personal: boolean) =>
+      records.filter((r) => applies(r.kind) === personal).map((r) => r.id);
+    const out = await classifyRecords(executor, who, idsOf(true));
+    const shared = await sharedVerdicts(executor, who, idsOf(false));
+    for (const [id, v] of shared) out.set(id, v);
+    return out;
+  };
   return {
     async classify(executor, entityId, kind) {
-      if (!applies(kind)) return "own";
-      return (await classifyRecords(executor, who, [entityId])).get(entityId)!;
+      const out = await verdictsOf(executor, [{ id: entityId, kind }]);
+      return out.get(entityId) ?? "none";
     },
-    async classifyMany(executor, records) {
-      const out = new Map<string, MatchVerdict>();
-      const asked = records.filter((r) => applies(r.kind));
-      for (const r of records) if (!applies(r.kind)) out.set(r.id, "own");
-      const answered = await classifyRecords(
-        executor,
-        who,
-        asked.map((r) => r.id)
-      );
-      for (const [id, v] of answered) out.set(id, v);
-      return out;
-    },
+    classifyMany: verdictsOf,
     async remember(kind, source, externalId, entityId) {
       const held = kind ? personalKinds.get(kind) : undefined;
       if (!kind || !held || !held.toolId || !conn) return;
@@ -437,22 +506,6 @@ const REF_FIELDS = [
   "toRef",
   "toEntityRef",
 ] as const;
-
-/**
- * The existing record an op would change or attach to, when it names one by id.
- * `create_link` is not judged: it joins steps of a plan, and an import never files one.
- */
-function existingRecordOf(op: CompositeProposalOperation): string | null {
-  const id =
-    op.op === "create_entity"
-      ? op.existingEntityId
-      : op.op === "update_entity"
-        ? op.entityId
-        : op.op === "create_document"
-          ? op.entityId
-          : undefined;
-  return id && isUuid(id) ? id : null;
-}
 
 /**
  * An import's operations, filed for a personal connection (`connectionSync`
@@ -495,7 +548,8 @@ export function applyFilingVerdicts(
   const heldRefs = new Set<string>();
   /** Items left alone: one per item, so a change on the record of an item already left out adds none. */
   let held = 0;
-  const heldItemRecords = new Set<string>();
+  /** Records whose item is counted or, its pin gone, created as a new one. */
+  const answeredByItem = new Set<string>();
   const next: CompositeProposalOperation[] = [];
   for (const op of operations) {
     const id = existingRecordOf(op);
@@ -503,12 +557,13 @@ export function applyFilingVerdicts(
       const verdict = verdicts.get(id) ?? "none";
       if (verdict !== "own") {
         if (op.op === "create_entity" && verdict === "none") {
+          answeredByItem.add(id);
           next.push({ ...op, existingEntityId: undefined });
           continue;
         }
         if (op.op === "create_entity") {
           held += 1;
-          heldItemRecords.add(id);
+          answeredByItem.add(id);
         }
         if ("ref" in op && op.ref) heldRefs.add(op.ref);
         continue;
@@ -524,7 +579,7 @@ export function applyFilingVerdicts(
       id &&
       op.op !== "create_entity" &&
       (verdicts.get(id) ?? "none") !== "own" &&
-      !heldItemRecords.has(id)
+      !answeredByItem.has(id)
     )
       lone.add(id);
   }

@@ -144,7 +144,12 @@ import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { checkPermissionOrPropose } from "../../../utils/permission-check.js";
 import { proposalsRouter } from "../../proposals.js";
 import { renderProposalForPrompt } from "../render-for-prompt.js";
-import { leaveUnreadableRequestsUnnamed } from "../../../services/proposals/record-gate.js";
+import { and, entities, eq } from "@synap/database";
+import {
+  leaveUnreadableRequestsUnnamed,
+  recordGate,
+  recordReadableWhere,
+} from "../../../services/proposals/record-gate.js";
 import { UPDATE_PACK_SCHEMA } from "@synap-core/types/proposals/item-pack";
 import { partsNotShown } from "../../../services/proposals/record-references.js";
 import { createEventBackedProposal } from "../../../utils/event-backed-proposal.js";
@@ -342,6 +347,81 @@ beforeAll(async () => {
     [EDITOR]
   );
 }, 180_000);
+
+const updatePack = (ids: string[]) =>
+  request("entity/update_pack", randomUUID(), {
+    schema: 1,
+    batchId: randomUUID(),
+    items: ids.map((id) => ({
+      ref: id,
+      id,
+      subject: { kind: "company", name: SECRET },
+      patch: { description: ASKED },
+      before: { description: null },
+    })),
+  });
+const deletePack = (ids: string[]) =>
+  request("entity/delete_pack", randomUUID(), {
+    schema: "delete_pack/1",
+    batchId: randomUUID(),
+    filedAt: new Date().toISOString(),
+    total: ids.length,
+    kinds: [],
+    items: ids.map((id) => ({ ref: id, name: ASKED, kind: "company" })),
+  });
+/** A clean-up pack keeps its items at the top of its payload. */
+async function cleanupPack(recordId: string): Promise<string> {
+  const id = randomUUID();
+  await q(
+    `insert into proposals (id, status, proposal_type, target_type, target_id, workspace_id, created_by, agent_user_id, data, revision_history, created_at, updated_at)
+     values ($1, 'pending', 'cleanup_pack', 'pod_hygiene', $2, $3, $4, $4, $5::jsonb, '[]'::jsonb, now(), now())`,
+    [
+      id,
+      randomUUID(),
+      W,
+      AGENT,
+      JSON.stringify({
+        summary: `Tidy ${SECRET}`,
+        // One item, about that one record, as the single request: a merge's
+        // kept record would be a second record it changes.
+        items: [
+          {
+            ref: `add_link:${recordId}`,
+            action: "add_link",
+            subject: { kind: "entity", id: recordId, name: ASKED },
+            params: {
+              relationType: "relates_to",
+              targetId: recordId,
+              targetName: ASKED,
+            },
+          },
+        ],
+      }),
+    ]
+  );
+  return id;
+}
+/** A set of operations, stored as the gate stores one: on the row and under `data`. */
+async function plan(operations: Record<string, unknown>[]): Promise<string> {
+  const id = randomUUID();
+  await q(
+    `insert into proposals (id, status, proposal_type, target_type, target_id, workspace_id, created_by, agent_user_id, data, revision_history, created_at, updated_at)
+     values ($1, 'pending', 'create', 'entity', $2, $3, $4, $4, $5::jsonb, '[]'::jsonb, now(), now())`,
+    [
+      id,
+      randomUUID(),
+      W,
+      AGENT,
+      JSON.stringify({
+        source: "capture",
+        summary: `Plan ${SECRET}`,
+        operations,
+        data: { source: "capture", operations },
+      }),
+    ]
+  );
+  return id;
+}
 
 describe("somebody who may not read the record", () => {
   it("sees that a request waits, in neutral words, and no way to decide", async () => {
@@ -712,6 +792,195 @@ describe("somebody who may not read the record", () => {
     expect(JSON.stringify(await as(EDITOR).get({ proposalId: id }))).toContain(
       ASKED
     );
+  });
+
+  it("a pack is read by who reads its records, gone ones included, as a request about one record is", async () => {
+    // The person a pack is made for below: a reader of W, so that a record
+    // kept in W is one both they and the editor read. A record one of them
+    // cannot read, still there, keeps the pack from them, its own people
+    // included.
+    const READER = randomUUID();
+    await q(
+      `insert into users (id, email, user_type) values ($1, $2, 'human')`,
+      [READER, `${READER}@example.test`]
+    );
+    await q(
+      `insert into pod_members (user_id, pod_role) values ($1, 'member')`,
+      [READER]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'viewer')`,
+      [randomUUID(), W, READER]
+    );
+    const readable = await record(EDITOR, { space: W });
+    // Both read it, first: the cases below stand on it.
+    for (const reader of [EDITOR, READER]) {
+      const [found] = await (
+        h.db as {
+          select: (fields: unknown) => {
+            from: (table: unknown) => {
+              where: (w: unknown) => Promise<unknown[]>;
+            };
+          };
+        }
+      )
+        .select({ id: entities.id })
+        .from(entities)
+        .where(and(eq(entities.id, readable), recordReadableWhere(reader)));
+      expect(found, `${reader} reads the readable record`).toBeDefined();
+    }
+    // As for one record: one no longer there at all, and one that was
+    // removed, whose owner left.
+    for (const [state, recordId] of [
+      ["gone", randomUUID()],
+      ["removed", await record(LEFT)],
+    ] as const) {
+      await q(`update entities set deleted_at = now() where id = $1`, [
+        recordId,
+      ]);
+      for (const [pack, id] of [
+        ["update pack", await updatePack([recordId])],
+        [
+          "update pack with a readable record",
+          await updatePack([recordId, readable]),
+        ],
+        ["delete pack", await deletePack([recordId])],
+      ] as const) {
+        const seenBy = async (viewer: string) =>
+          JSON.stringify((await requestsNotNamedTo([id], viewer)).has(id));
+        const name = `${pack}, record ${state}`;
+        expect(await seenBy(EDITOR), name).toBe("true");
+        // Not shown in part: all of the pack is withheld.
+        expect(
+          JSON.stringify(await as(EDITOR).get({ proposalId: id })),
+          name
+        ).not.toContain(ASKED);
+        // Made for them: their own history.
+        await q(`update proposals set subject_user_id = $2 where id = $1`, [
+          id,
+          READER,
+        ]);
+        expect(await seenBy(READER), name).toBe("false");
+        // Decided by them; an agent that did is not a person.
+        for (const [who, hidden] of [
+          [EDITOR, "false"],
+          [AGENT, "true"],
+        ] as const) {
+          await q(`update proposals set reviewed_by = $2 where id = $1`, [
+            id,
+            who,
+          ]);
+          expect(await seenBy(who), `${name}, decided by ${who}`).toBe(hidden);
+        }
+      }
+    }
+    // Control: every record it changes is there and readable.
+    const allThere = await updatePack([readable]);
+    expect(await requestsNotNamedTo([allThere], EDITOR)).toEqual(new Set());
+  });
+
+  it("a delete or clean-up pack after it ran reads as a single delete after it ran, to everybody", async () => {
+    const people = [KEEPER, EDITOR, ADMIN, LEFT, AGENT, HELPER];
+    const verdicts = async (id: string) =>
+      Promise.all(
+        people.map(async (viewer) =>
+          (await requestsNotNamedTo([id], viewer)).has(id)
+        )
+      );
+    const ran = async (id: string) =>
+      q(
+        `update proposals set status = 'approved', reviewed_by = $2, subject_user_id = $3 where id = $1`,
+        [id, EDITOR, KEEPER]
+      );
+    // Removed by it (its row kept), and removed then purged.
+    for (const purged of [false, true]) {
+      const [one, inPack, inCleanup] = [
+        await record(LEFT),
+        await record(LEFT),
+        await record(LEFT),
+      ];
+      const single = await request("entity/delete", one, { id: one });
+      const pack = await deletePack([inPack]);
+      const cleanup = await cleanupPack(inCleanup);
+      for (const id of [single, pack, cleanup]) await ran(id);
+      for (const recordId of [one, inPack, inCleanup]) {
+        await q(
+          purged
+            ? `delete from entities where id = $1`
+            : `update entities set deleted_at = now() where id = $1`,
+          [recordId]
+        );
+      }
+      const expected = await verdicts(single);
+      // Not vacuous: who decided it reads it, a pod admin does not.
+      expect(expected[people.indexOf(EDITOR)], `purged ${purged}`).toBe(false);
+      expect(expected[people.indexOf(ADMIN)], `purged ${purged}`).toBe(true);
+      expect(await verdicts(pack), `delete pack, purged ${purged}`).toEqual(
+        expected
+      );
+      expect(await verdicts(cleanup), `clean-up, purged ${purged}`).toEqual(
+        expected
+      );
+    }
+  });
+
+  it("a plan left in part only for a gone record is shown in full to its own people, and nothing in it is held back from them", async () => {
+    const id = await plan([
+      { op: "create_entity", ref: "n", profileSlug: "note", title: "Call" },
+      {
+        op: "update_entity",
+        entityId: randomUUID(),
+        patch: { description: ASKED },
+      },
+    ]);
+    await q(`update proposals set data = data || $2::jsonb where id = $1`, [
+      id,
+      JSON.stringify({ aPartNobodyListed: { text: "a part" } }),
+    ]);
+    const [row] = (
+      await q<Record<string, unknown>>(
+        `select id, target_type as "targetType", target_id as "targetId", proposal_type as "proposalType", data from proposals where id = $1`,
+        [id]
+      )
+    ).rows as unknown as Parameters<typeof recordGate>[0][number][];
+    // Not vacuous: to somebody else the part is one nobody listed.
+    expect((await recordGate([row!], EDITOR)).notShown.has(row!)).toBe(true);
+    await q(`update proposals set subject_user_id = $2 where id = $1`, [
+      id,
+      KEEPER,
+    ]);
+    const theirs = await recordGate([row!], KEEPER);
+    expect(theirs.partly.has(row!)).toBe(false);
+    expect(theirs.notShown.has(row!)).toBe(false);
+  });
+
+  it("a plan that changes a record that is gone leaves that record out; one that only makes new things stays readable", async () => {
+    const gone = randomUUID();
+    const changesGone = await plan([
+      { op: "create_entity", ref: "n", profileSlug: "note", title: "Call" },
+      { op: "update_entity", entityId: gone, patch: { description: ASKED } },
+    ]);
+    const onlyNew = await plan([
+      { op: "create_entity", ref: "n", profileSlug: "note", title: ASKED },
+    ]);
+    expect(await requestsNotNamedTo([changesGone, onlyNew], EDITOR)).toEqual(
+      new Set([changesGone])
+    );
+    const shown = JSON.stringify(
+      await as(EDITOR).get({ proposalId: changesGone })
+    );
+    // Shown in part: what it makes, never what it asked of the gone record.
+    expect(shown).toContain("Call");
+    expect(shown).not.toContain(ASKED);
+    expect(
+      JSON.stringify(await as(EDITOR).get({ proposalId: onlyNew }))
+    ).toContain(ASKED);
+    // Made for them: shown in full.
+    await q(`update proposals set subject_user_id = $2 where id = $1`, [
+      changesGone,
+      KEEPER,
+    ]);
+    expect(await requestsNotNamedTo([changesGone], KEEPER)).toEqual(new Set());
   });
 });
 

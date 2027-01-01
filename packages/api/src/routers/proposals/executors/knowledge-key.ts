@@ -3,6 +3,7 @@ import { knowledgeKeysRepository } from "@synap/database";
 import { registerProposalExecutor } from "../execution-registry.js";
 import { applyKnowledgeKeyUpdate } from "../../../services/knowledge/write-knowledge-key.js";
 import { reportApproved } from "./shared.js";
+import { assertMayWriteInSpace } from "../written-space.js";
 import {
   isKnowledgeKeyProposalApproved,
   markKnowledgeKeyProposalApproved,
@@ -90,6 +91,7 @@ export function registerKnowledgeKeyExecutors(): void {
             message: `The knowledge key '${key}' no longer exists.`,
           });
         }
+        await assertMayWriteInSpace(proposal, userId, existing.workspaceId);
         if (
           typeof inner.before === "string" &&
           existing.value !== inner.before

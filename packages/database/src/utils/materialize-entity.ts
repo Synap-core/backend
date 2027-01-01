@@ -131,13 +131,11 @@ export interface MaterializeEntityInput {
   facetEmitContext?: CreateEntityInput["facetEmitContext"];
 }
 
-export interface MaterializeEntityOptions {
+export type MaterializeEntityOptions = {
   db: MaterializerDb;
   eventRepo: EventRepository;
   /** REQUIRED — no silent 'human' default. A caller MUST state its provenance. */
   provenance: EntityProvenance;
-  /** Dedup policy. Defaults to 'none'. */
-  dedup?: EntityDedupPolicy;
   /** When set, idempotently stamp `entity --belongs_to_project--> projectId`. */
   projectId?: string | null;
   /**
@@ -148,7 +146,22 @@ export interface MaterializeEntityOptions {
   echo?: EchoReceipt;
   /** See `IdentityLockOptions.whenBusy`. A job passes `fail` and retries. */
   whenIdentityBusy?: "proceed" | "fail";
-}
+} & MaterializeDedup;
+
+/** Dedup policy. Defaults to 'none'. */
+type MaterializeDedup =
+  | {
+      dedup: Extract<EntityDedupPolicy, "identity-signal">;
+      /**
+       * Asked of a record found by signal, before anything is written on it:
+       * `none` is no match, and a record is created.
+       */
+      matchGuard: (entityId: string) => Promise<"own" | "none">;
+    }
+  | {
+      dedup?: Exclude<EntityDedupPolicy, "identity-signal">;
+      matchGuard?: never;
+    };
 
 export interface MaterializeEntityOutcome {
   entity: Entity;
@@ -229,7 +242,7 @@ async function materializeUnlocked(
       }
       return { entity: existing, reused: true };
     }
-  } else if (dedup === "identity-signal") {
+  } else if (opts.dedup === "identity-signal") {
     // Cross-source identity resolution via the SSOT (IdentityResolutionService).
     // STRONG path only: extract the globally-unique atoms (email/phone/url/…)
     // from the entity's properties and look them up. No name/userScope is passed
@@ -251,7 +264,7 @@ async function materializeUnlocked(
         const existing = await db.query.entities.findFirst({
           where: eq(entities.id, resolution.entity.id),
         });
-        if (existing) {
+        if (existing && (await opts.matchGuard(existing.id)) === "own") {
           // Enrich: register any signals this record carries that the matched
           // entity didn't already own (onConflictDoNothing — idempotent).
           await registerIdentitySignals(
@@ -271,7 +284,7 @@ async function materializeUnlocked(
           }
           return { entity: existing, reused: true };
         }
-        // Signal owner points at a deleted/missing row — fall through to create.
+        // A deleted/missing row, or not a match for this person: create.
       }
     }
     // No strong match (or no extractable signals) → plain create below. The new

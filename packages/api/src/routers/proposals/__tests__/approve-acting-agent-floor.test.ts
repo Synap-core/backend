@@ -47,7 +47,8 @@ vi.mock("@synap/database", async (importOriginal) => {
   return {
     ...actual,
     eq,
-    getWorkspaceMembership: async () => undefined,
+    // The human holds a seat in the space, which decides nothing by itself.
+    getWorkspaceMembership: async () => ({ role: "viewer" }),
     db: {
       query: {
         proposals: { findFirst: async () => h.proposal },

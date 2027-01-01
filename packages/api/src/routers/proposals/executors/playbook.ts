@@ -53,6 +53,7 @@ import {
   dispatchExternalOnce,
   reportApproved,
 } from "./shared.js";
+import { assertMayWriteInSpace } from "../written-space.js";
 import type { PlaybookStageInput } from "../../../schemas/playbook-stage.js";
 import { settleParentAutomationRunFromChild } from "@synap/jobs";
 import { readBatchSubjectIds } from "@synap/jobs/utils/automation-governance.js";
@@ -1313,6 +1314,7 @@ export function registerPlaybookExecutors(): void {
           message: "Playbook run to update no longer exists",
         });
       }
+      await assertMayWriteInSpace(proposal, userId, run.workspaceId);
 
       const nextStatus =
         (inner.status as typeof run.status | undefined) ?? run.status;

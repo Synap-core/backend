@@ -169,12 +169,32 @@ describe("runStructureGuidelineScan — files exactly ONE, then dedups", () => {
       wrong_entity: 1,
     });
     expect(data.text).toContain("Copy field values for a person literally");
-    expect(data.text).toContain('"the phone number was invented"');
     expect(data.addition).toBe(data.text);
 
     const second = await runStructureGuidelineScan(m.deps);
     expect(second).toEqual([]);
     expect(m.filed).toHaveLength(1);
+  });
+
+  it("counts what reviewers wrote and stores none of it", async () => {
+    const typed = "Lea asked us to forget her number";
+    const m = memoryDeps([
+      ...cluster.slice(0, 2),
+      // Typed with no code: still a correction.
+      itemReject("a4", { decidedAt: day(1) }, "p1", "", typed),
+    ]);
+    expect(await runStructureGuidelineScan(m.deps)).toEqual(["prop-1"]);
+    const { data } = m.filed[0]!;
+    expect(data.evidence.corrections).toBe(3);
+    expect(data.evidence.reasonHistogram).toEqual({ bad_data: 2, other: 1 });
+    const stored = JSON.stringify(data).toLowerCase();
+    for (const words of [
+      "the phone number was invented",
+      "made-up email",
+      typed,
+    ]) {
+      expect(stored).not.toContain(words.toLowerCase());
+    }
   });
 
   it("after the proposal was decided, the SAME evidence never re-files — only new corrections do", async () => {

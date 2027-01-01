@@ -78,6 +78,70 @@ describe("renderSkillForDoor", () => {
     );
   });
 
+  it("an old name a sentence explains stays as written on the pod door", () => {
+    const src =
+      "Use the new one (`synap_list_widgets` is the old name of `synap_list_cells`). Then `synap_list_widgets`.";
+    expect(renderSkillForDoor(src, "pod-mcp")).toBe(
+      "Use the new one (`synap_list_widgets` is the old name of `synap_list_cells`). Then `synap_list_cells`."
+    );
+    // The connector lists the old name too, under its own spelling.
+    expect(renderSkillForDoor(src, "cp-connector")).toContain(
+      "`pod__list_widgets` is the old name of `pod__list_cells`"
+    );
+  });
+
+  it("a cell's own write is not the tool of that name, in a sentence about a cell", () => {
+    const src = [
+      "A cell's `run_playbook` is a governed door.",
+      'The bridge takes `SynapWidget.mutate("update_entity", …)` or `create_relation`.',
+      "An agent sends `update_entity`; the cell's `synap_update_entity` is no write.",
+    ].join("\n\n");
+    expect(renderSkillForDoor(src, "cp-connector")).toBe(
+      [
+        "A cell's `run_playbook` is a governed door.",
+        'The bridge takes `SynapWidget.mutate("update_entity", …)` or `create_relation`.',
+        "An agent sends `update_entity`; the cell's `pod__update_entity` is no write.",
+      ].join("\n\n")
+    );
+    expect(
+      renderSkillForDoor("Move it with `update_entity`.", "cp-connector")
+    ).toBe("Move it with `pod__update_entity`.");
+  });
+
+  it("code to copy is served as written; a tool call shown as text is not", () => {
+    const src = [
+      "Call `create_entity`:",
+      "",
+      "   ```js",
+      '   await SynapWidget.mutate("create_entity", {}); // not create_entity',
+      "   ```",
+      "",
+      "```json",
+      '{ "op": "update_entity", "url": "https://x.test/attach_facet" }',
+      "// then attach_facet { … }",
+      "```",
+      "",
+      "````md",
+      "```js",
+      "create_entity {}",
+      "```",
+      "````",
+      "",
+      "```",
+      "create_entity { profileSlug }",
+      "```",
+      "Then `attach_facet`.",
+    ].join("\n");
+    expect(renderSkillForDoor(src, "pod-mcp")).toBe(
+      src
+        .replace("Call `create_entity`", "Call `synap_create_entity`")
+        .replace("then attach_facet", "then synap_attach_facet")
+        .replace("\ncreate_entity {}", "\nsynap_create_entity {}")
+        .replace("\ncreate_entity { p", "\nsynap_create_entity { p")
+        .replace("Then `attach_facet`", "Then `synap_attach_facet`")
+    );
+  });
+
   it("leaves non-tool snake_case untouched and adds nothing when nothing is missing", () => {
     const src =
       "Link with `depends_on`; the table `synap_packages`; then `synap_ask`.";

@@ -3923,6 +3923,17 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "structure",
     addedBy: "0600_document_structure.sql",
   },
+  // 0618 — what a made page remembers it shows, kept with every body.
+  {
+    table: "documents",
+    column: "follows",
+    addedBy: "0618_page_follows.sql",
+  },
+  {
+    table: "document_versions",
+    column: "follows",
+    addedBy: "0618_page_follows.sql",
+  },
   // 0276 — exposure substrate. Every share read and write names the audience,
   // state, anchor and workspace of a `resource_shares` row, so without them
   // every sharing door 500s.
@@ -4083,6 +4094,12 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "skills",
     column: "offer",
     addedBy: "0610_skill_offer.sql",
+  },
+  // The catalog a link reader came from (0619): read with every skill row.
+  {
+    table: "skills",
+    column: "url_patterns_source",
+    addedBy: "0619_reader_publisher.sql",
   }, // "Later" on a request (0381): the needs-you read joins it on every
   // Review page and count, so a missing table fails every needs-you read.
   {

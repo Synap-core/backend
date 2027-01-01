@@ -4,6 +4,8 @@
  *
  * What must hold, each tried on its own:
  *   - the automation's OWNER approves; anyone else is refused, nothing sent;
+ *   - a post into a space takes a writing seat there; one to the owner's own
+ *     thread does not;
  *   - a lapsed plan (past `expiresAt`) is refused, nothing sent;
  *   - AT MOST ONCE: the real `dispatchExternalOnce` claim. A second approval
  *     after it was sent sends nothing; one whose earlier attempt may have
@@ -27,6 +29,7 @@ const h = vi.hoisted(() => ({
     externalDispatchedAt: null as Date | null,
     reviewedAt: null as Date | null,
   },
+  mayWriteIn: vi.fn(async (_db: unknown, _user: string, _row: unknown) => {}),
   automation: { createdBy: "owner-1" } as { createdBy: string } | null,
   tables: { automations: null as unknown },
   transitions: [] as Array<Record<string, unknown>>,
@@ -106,6 +109,12 @@ vi.mock("@synap/jobs/utils/asks-first-send.js", async (importOriginal) => ({
   >()),
   executeApprovedAsksFirstSend: h.sendMock,
 }));
+vi.mock("../../../utils/workspace-write-access.js", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("../../../utils/workspace-write-access.js")
+  >()),
+  assertWorkspaceWrite: h.mayWriteIn,
+}));
 vi.mock("../../../services/proposals/approved-act.js", () => ({
   runApprovedAct: async (_p: unknown, _u: unknown, run: () => unknown) => run(),
 }));
@@ -129,7 +138,16 @@ const PLAN = {
   runWorkspaceId: "ws-1",
 };
 
-const args = (userId = OWNER) =>
+const post = (destination: Record<string, unknown>) => ({
+  kind: "channel_post",
+  destination,
+  content: "Done",
+  metadata: {},
+  automationId: "auto-1",
+  runWorkspaceId: "ws-1",
+});
+
+const args = (userId = OWNER, plan: Record<string, unknown> = PLAN) =>
   ({
     proposal: {
       id: "p-1",
@@ -146,7 +164,7 @@ const args = (userId = OWNER) =>
         targetType: "webhook",
         targetId: "t-1",
         changeType: "automation.send",
-        data: PLAN,
+        data: plan,
         source: "automation",
       },
     },
@@ -159,10 +177,10 @@ const args = (userId = OWNER) =>
     },
   }) as never;
 
-const approve = (userId = OWNER) =>
+const approve = (userId = OWNER, plan?: Record<string, unknown>) =>
   proposalExecRegistry
     .resolve("webhook/automation.send", "automation.send")!
-    .execute(args(userId));
+    .execute(args(userId, plan));
 
 beforeEach(() => {
   h.row = {
@@ -174,6 +192,8 @@ beforeEach(() => {
   };
   h.automation = { createdBy: OWNER };
   h.transitions = [];
+  h.mayWriteIn.mockReset();
+  h.mayWriteIn.mockResolvedValue(undefined);
   h.sendMock.mockClear();
   h.sendMock.mockImplementation(async () => ({
     delivered: true,
@@ -230,6 +250,30 @@ describe("approving a planned send", () => {
     expect(h.sendMock).not.toHaveBeenCalled();
     expect(h.row.externalDispatchedAt).toBeNull();
   });
+
+  it("a post into a space asks for a writing seat there, before any claim", async () => {
+    h.mayWriteIn.mockRejectedValueOnce(new Error("no seat"));
+    await expect(approve(OWNER, post({ kind: "run_channel" }))).rejects.toThrow(
+      /no seat/
+    );
+    expect(h.mayWriteIn).toHaveBeenCalledWith(expect.anything(), OWNER, {
+      workspaceId: "ws-1",
+    });
+    expect(h.sendMock).not.toHaveBeenCalled();
+    expect(h.row.externalDispatchedAt).toBeNull();
+    await approve(OWNER, post({ kind: "entity_room", entityId: "e-1" }));
+    expect(h.mayWriteIn).toHaveBeenCalledTimes(2);
+    expect(h.sendMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["personal_thread", "proactive"])(
+    "a post to the owner's own %s asks for no seat",
+    async (kind) => {
+      await approve(OWNER, post({ kind }));
+      expect(h.mayWriteIn).not.toHaveBeenCalled();
+      expect(h.sendMock).toHaveBeenCalledTimes(1);
+    }
+  );
 
   it("a lapsed plan is refused, nothing sent", async () => {
     h.row.expiresAt = new Date(Date.now() - 1000);

@@ -308,6 +308,19 @@ describe("what a body was written from goes with it", () => {
     expect(await structureOf("documents", id)).toBeNull();
   });
 
+  it("a peer's copy clears what a page remembers it shows", async () => {
+    const id = randomUUID();
+    await post("/receive-file", WHOLE_TOKEN, file(id));
+    await q(`update documents set follows = '{"v":1}'::jsonb where id = $1`, [
+      id,
+    ]);
+    const res = await post("/receive-file", WHOLE_TOKEN, file(id));
+    expect(res.status).toBe(200);
+    expect(
+      await one(`select follows from documents where id = $1`, [id])
+    ).toEqual({ follows: null });
+  });
+
   it("arrives with a version", async () => {
     const id = randomUUID();
     const v = randomUUID();

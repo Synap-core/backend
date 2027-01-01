@@ -12,6 +12,7 @@ import {
   readApprovedSendFacts,
   readAsksFirstSendPayload,
 } from "@synap/jobs/utils/asks-first-send.js";
+import { assertWorkspaceWrite } from "../../../utils/workspace-write-access.js";
 import {
   attachFailureMeta,
   registerProposalExecutor,
@@ -33,6 +34,9 @@ import {
  *     and equal to the row's `subjectUserId` set at filing) is the one who
  *     approves: the send resolves the owner's secrets and speaks in the
  *     owner's name. Anyone else, an admin included, is refused.
+ *   - A POST INTO A SPACE takes a writing seat there, today: the room is the
+ *     space's (the record's, the automation's own). Their own thread and feed
+ *     are theirs, and a request goes outside: neither writes in a space.
  *   - IT LAPSES. A plan past its `expiresAt` (24 h, set at filing) is refused
  *     even before the sweep marks it expired: it would send stale run data.
  *   - AT MOST ONCE (`dispatchExternalOnce`): the claim is taken before the
@@ -100,6 +104,17 @@ export function registerAutomationSendExecutors(): void {
           }),
           { errorClass: "conflict" }
         );
+      }
+
+      if (
+        plan.kind === "channel_post" &&
+        plan.runWorkspaceId &&
+        plan.destination.kind !== "personal_thread" &&
+        plan.destination.kind !== "proactive"
+      ) {
+        await assertWorkspaceWrite(db, userId, {
+          workspaceId: plan.runWorkspaceId,
+        });
       }
 
       let result: Record<string, unknown> = {};

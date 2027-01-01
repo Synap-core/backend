@@ -21,6 +21,7 @@ import {
 import {
   PACK_IDS,
   kindItem,
+  linkItem,
   mergeItem,
   packData,
   sessionItem,
@@ -233,5 +234,38 @@ describe("shownGroups", () => {
       ["close_session", 4],
       ["retire_profile", 1],
     ]);
+  });
+});
+
+describe("a link item reads as a link", () => {
+  it("carries its verb, its target as a door and its doubt; the caption is the claim only", () => {
+    const item = linkItem(1);
+    const row = rowOf(derive(packData([item])), item.ref);
+    expect(row.link).toEqual({
+      verb: humanizeToken("relates_to"),
+      target: {
+        id: "99999999-9999-4999-8999-000000000001",
+        name: "Target 1",
+        href: expect.stringContaining("99999999-9999-4999-8999-000000000001"),
+      },
+      doubtful: false,
+    });
+    // The line says the verb and the target: the caption says them no more.
+    expect(row.reasonLine).toBe("Quote 1: the note is about the target");
+  });
+
+  it("marks an unconfirmed link doubtful and says so in words", () => {
+    const item = linkItem(2, "inconclusive");
+    const row = rowOf(derive(packData([item])), item.ref);
+    expect(row.link?.doubtful).toBe(true);
+    expect(row.reasonLine).toBe(
+      "not confirmed: Quote 2: the note is about the target"
+    );
+  });
+
+  it("gives every other action no link and keeps its caption", () => {
+    const row = rowOf(derive(packData([mergeItem])), mergeItem.ref);
+    expect(row.link).toBeNull();
+    expect(row.reasonLine).toContain("Duplicate of Acme Corp");
   });
 });

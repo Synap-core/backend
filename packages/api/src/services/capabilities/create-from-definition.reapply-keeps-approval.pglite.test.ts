@@ -802,6 +802,63 @@ describe("an update carrying only an offer", () => {
   });
 });
 
+/**
+ * The catalog a link reader came from (`url_patterns_source`, 0619). An
+ * official reader installed before the column must not start asking before each
+ * link: the pod marks it once, on its own pass, with nothing else changed.
+ */
+describe("a link reader installed before its catalog was recorded", () => {
+  const def = falDefinition();
+  const readerDef = {
+    ...def,
+    skills: def.skills.map((sk) => ({
+      ...sk,
+      intent: "read_webpage",
+      metadata: { readOnly: true },
+      urls: ["news.example.org/a/*"],
+    })),
+  };
+  const reader = async () =>
+    (
+      await h.client!.query<{
+        url_patterns_source: string | null;
+        approved: boolean;
+      }>(
+        `select url_patterns_source, approved from skills where name = 'fal_generate_image'`
+      )
+    ).rows[0]!;
+
+  it("the pod's own pass marks it official, and it stays on", async () => {
+    // The intent row migration 0329 inserts.
+    await h.client!.query(
+      `insert into capability_intents (slug, effect, statement) values ('read_webpage', 'read', 'Read one web page')`
+    );
+    await installAsContainer();
+    await createCapabilityFromDefinition(
+      readerDef as never,
+      {},
+      { userId: OWNER, workspaceId: null, authenticated: true } as never,
+      { officialSource: true }
+    );
+    await ownerTurnsItOn();
+    // As the version before the column left it: up to date, nothing recorded.
+    await h.client!.exec(`update skills set url_patterns_source = null;`);
+    await h.client!.query(
+      `update capabilities set metadata = metadata || '{"contentHash":"h2","comparatorVersion":21}'::jsonb where id = $1`,
+      [CONTAINER]
+    );
+    catalogPublishes(readerDef);
+
+    await reconcileCapabilitiesToTemplates({});
+
+    expect(await reader()).toEqual({
+      url_patterns_source: "synap",
+      approved: true,
+    });
+    expect((await reconcileCapabilitiesToTemplates({})).applied).toEqual([]);
+  });
+});
+
 describe("a capability's own automation a person took away", () => {
   const CONTAINER = "33333333-3333-3333-3333-333333333333";
   const apply = (...names: string[]) =>

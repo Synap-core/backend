@@ -188,6 +188,12 @@ export interface CapabilityVerbStateWithResponseShape extends CapabilityVerbStat
    */
   urlPatterns?: string[];
   /**
+   * The catalog that reader's package came from (`skills.url_patterns_source`,
+   * 0619). Present with `urlPatterns`; null = applied by hand or not recorded,
+   * or copies of this name the person turned on that do not agree.
+   */
+  urlPublisher?: string | null;
+  /**
    * What this verb offers for something a person typed (`skills.offer`, 0610),
    * with the facts its row needs from the skill row. Present ONLY on a verb
    * that declares one that works. Read by `services/palette-acts`.
@@ -265,12 +271,20 @@ export function withCredentialed(
  */
 export function withUrlPatterns(
   verbs: CapabilityVerbStateWithResponseShape[],
-  urlPatternsByName: Map<string, string[]>
+  urlPatternsByName: Map<string, string[]>,
+  /** The catalog each reader came from; a name it lacks is nobody's. */
+  publisherByName: ReadonlyMap<string, string | null> = new Map()
 ): CapabilityVerbStateWithResponseShape[] {
   if (urlPatternsByName.size === 0) return verbs;
   return verbs.map((v) => {
     const urlPatterns = urlPatternsByName.get(v.id);
-    return urlPatterns ? { ...v, urlPatterns: [...urlPatterns] } : v;
+    return urlPatterns
+      ? {
+          ...v,
+          urlPatterns: [...urlPatterns],
+          urlPublisher: publisherByName.get(v.id) ?? null,
+        }
+      : v;
   });
 }
 
@@ -305,6 +319,18 @@ export function verbOfferStateOf(row: {
         (p) => p.required && p.name !== offer.input
       ),
   };
+}
+
+/**
+ * The catalog a verb name came from, one more copy read. Copies that do not
+ * agree are nobody's: a run picks one of them, so none may lend another its
+ * official mark.
+ */
+function agreedPublisher(
+  seen: string | null | undefined,
+  source: string | null
+): string | null {
+  return seen === undefined || seen === source ? source : null;
 }
 
 /** Stamp each verb with its backing skill's offer (verb id = skill name). */
@@ -1175,6 +1201,8 @@ export async function listCapabilities(
   const skillIntentsByTool = new Map<string, Map<string, string>>();
   // verb id (= skill name) → the skill row's declared reader URLs (0330).
   const urlPatternsByName = new Map<string, string[]>();
+  // …and the catalog it came from (0619), by the same rule as an offer's.
+  const readerPublisherByName = new Map<string, string | null>();
   // verb id (= skill name) → what it offers for something typed (0610). A copy
   // the person turned on wins over one they did not: a name shared by two
   // packages must not let the unapproved one speak for the approved verb.
@@ -1203,7 +1231,22 @@ export async function listCapabilities(
     }
     if (!approvalRefusesRun(s) || !approvedNames.has(s.name)) {
       const offer = verbOfferStateOf(s);
-      if (offer) offerByName.set(s.name, offer);
+      if (offer)
+        offerByName.set(s.name, {
+          ...offer,
+          publisher: agreedPublisher(
+            offerByName.get(s.name)?.publisher,
+            offer.publisher
+          ),
+        });
+      if (s.urlPatterns?.length)
+        readerPublisherByName.set(
+          s.name,
+          agreedPublisher(
+            readerPublisherByName.get(s.name),
+            s.urlPatternsSource ?? null
+          )
+        );
     }
     const declared = declaredReadRunsUnasked(s);
     if (declared !== undefined) declaredReadOnlyByName.set(s.name, declared);
@@ -1428,7 +1471,8 @@ export async function listCapabilities(
             ),
             offerByName
           ),
-          urlPatternsByName
+          urlPatternsByName,
+          readerPublisherByName
         ),
         credentialedByName
       ),
@@ -1517,7 +1561,8 @@ export async function listCapabilities(
                 ),
                 offerByName
               ),
-              urlPatternsByName
+              urlPatternsByName,
+              readerPublisherByName
             ),
             credentialedByName
           ),

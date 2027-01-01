@@ -289,13 +289,16 @@ swap) on, a stop is a rollback, which the engine does by itself on a failure:
 the lock, the message names the phase and the commands above.
 
 Every update takes a lock, reads the release manifest, runs preflight checks,
-pulls images by digest, smokes the new console, takes a verified backup, runs the migrations, starts a
+pulls images by digest, smokes the new console, takes a verified backup, runs the migrations
+(once a running backup has finished: it waits up to 10 minutes, then goes on with a warning), starts a
 canary, swaps services, and verifies. Any failure rolls back to the previous
 images and deploy files; it never restores data. The database keeps the schema
 the migrations left (migrations are forward-only, see CONTRIBUTING.md), and the
 engine prints the `synap restore <pre-update dump>` command for an operator who
 chooses to discard what was written since. The outcome is recorded in
 `deploy/state/last-update.json` (`dbRestored: false`, `schema`, `backup`).
+A scheduled backup that falls due while an update migrates is not taken, and shows
+as failed; the next comes one interval later (the update has just taken its own).
 
 **The console render smoke** (phase `smoke`, after the pull, before anything
 changes; incident of 10 Dec 2026). When the release brings a new pod admin

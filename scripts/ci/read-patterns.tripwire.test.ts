@@ -1059,8 +1059,11 @@ const FIXED: Array<{
   {
     pattern: "document-working-state",
     file: "packages/database/src/repositories/document-repository.ts",
-    fixed: ".returning(documentReadColumns)",
-    regressed: ".returning()",
+    // The update's; the create returns the same columns (0618) and is no site.
+    fixed:
+      ".where(and(eq(documents.id, id), eq(documents.userId, userId)))\n      .returning(documentReadColumns)",
+    regressed:
+      ".where(and(eq(documents.id, id), eq(documents.userId, userId)))\n      .returning()",
   },
   {
     pattern: "document-working-state",

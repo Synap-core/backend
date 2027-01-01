@@ -11,6 +11,8 @@
  *   POST /api/provision/register-intelligence — Intelligence service registration
  *   POST /api/provision/reset-intelligence    — Clear stale intelligence registration
  *   GET  /api/provision/status                — Liveness for anyone; details for the CP or a pod admin
+ *   POST /api/provision/pod-apps-status       — Apps approved for the whole pod (CP)
+ *   POST /api/provision/pod-app-renew         — The pod's manager renews one (CP)
  *
  * The pod's Control Plane link (CP url, issuer, pod id) and plan are read
  * through `readControlPlaneLink` / `readControlPlaneEntitlement`
@@ -38,8 +40,11 @@ import {
   describeServingIntelligence,
   envIntelligenceEndpoint,
   getSyncGenerationState,
+  podAppsStatusForManager,
   podAudience,
   podResourcesStatus,
+  renewPodAppForManager,
+  type PodAppRenewalRefusal,
   resolveServiceKey,
   verifyTrustedIssuerJwt,
 } from "@synap/api";
@@ -67,7 +72,11 @@ import {
   readPodUpdateSettingsRaw,
 } from "./pod-updates-deps.js";
 import { applyPodUpdateSettings } from "./pod-updates.js";
-import { findAccountByIdentity, isPodAdmin } from "./account-recovery-deps.js";
+import {
+  audit,
+  findAccountByIdentity,
+  isPodAdmin,
+} from "./account-recovery-deps.js";
 import { isDirectLoopbackCall } from "../middleware/rate-limit-classes.js";
 
 /** The id (and serviceId) of the CP-provisioned intelligence service row. */
@@ -660,6 +669,135 @@ provisionRouter.post("/update-settings", async (c) => {
     },
   });
   return c.json({ ok: true, channel: applied.next.channel });
+});
+
+/**
+ * The claims of a Control Plane token for one of the pod-app doors, checked as
+ * `/update-settings` checks its own (approved issuer pinned from the link,
+ * aud = this pod, `type` = the route, single-use, THIS pod's registered id),
+ * or the response that refuses it.
+ */
+async function podAppDoorClaims<T extends object>(
+  c: Context,
+  purpose: "pod-apps-status" | "pod-app-renew"
+): Promise<
+  { claims: T & { iss?: string; podId?: string } } | { response: Response }
+> {
+  const authHeader = c.req.header("Authorization") ?? "";
+  if (!authHeader.startsWith("Bearer ")) {
+    return {
+      response: c.json(
+        { error: "Missing or invalid Authorization header" },
+        401
+      ),
+    };
+  }
+  const linked = await linkOrFailure(c, purpose);
+  if ("response" in linked) return linked;
+  const registeredPodId = linked.link?.podId;
+  const podPublicUrl = podAudience();
+  if (!podPublicUrl) {
+    logger.error(`${purpose} refused: PUBLIC_URL not configured`);
+    return {
+      response: c.json(
+        { error: "PUBLIC_URL not configured; request refused" },
+        500
+      ),
+    };
+  }
+  const claims = await verifyTrustedIssuerJwt<
+    T & { iss?: string; podId?: string }
+  >(authHeader.slice(7), {
+    ...controlPlaneIssuer(linked.link),
+    audience: podPublicUrl,
+    expectedType: purpose,
+  });
+  if (!claims) {
+    return { response: c.json({ error: "Invalid or expired token" }, 401) };
+  }
+  if (!registeredPodId || claims.podId !== registeredPodId) {
+    return {
+      response: c.json({ error: "Token was not issued for this pod" }, 403),
+    };
+  }
+  return { claims };
+}
+
+/**
+ * POST /api/provision/pod-apps-status — the apps approved for the whole pod
+ * (those named by client id), with the document each was approved on and the
+ * one it serves now.
+ */
+provisionRouter.post("/pod-apps-status", async (c) => {
+  const door = await podAppDoorClaims(c, "pod-apps-status");
+  if ("response" in door) return door.response;
+  try {
+    return c.json(await podAppsStatusForManager());
+  } catch (err) {
+    logger.error({ err }, "pod-apps-status: could not read the pod's apps");
+    return c.json({ error: "settings_unavailable" }, 503);
+  }
+});
+
+/** The HTTP status of each renewal refusal; its `code` is stable. */
+const RENEWAL_REFUSAL_STATUS = {
+  pod_not_managed: 403,
+  renewal_turned_off: 403,
+  manager_not_admin: 403,
+  app_not_approved: 404,
+  app_has_no_document: 409,
+  document_unreadable: 409,
+  document_changed: 409,
+  nothing_to_renew: 409,
+} as const satisfies Record<PodAppRenewalRefusal, number>;
+
+/**
+ * POST /api/provision/pod-app-renew — the pod's manager renews an app ALREADY
+ * approved for the whole pod, on the document hash the token names. It never
+ * adds an app (`services/pod-app-renewal.ts` in @synap/api).
+ */
+provisionRouter.post("/pod-app-renew", async (c) => {
+  const door = await podAppDoorClaims<{
+    clientId?: unknown;
+    documentSha256?: unknown;
+  }>(c, "pod-app-renew");
+  if ("response" in door) return door.response;
+  const { clientId, documentSha256, iss } = door.claims;
+  if (
+    typeof clientId !== "string" ||
+    !clientId ||
+    typeof documentSha256 !== "string" ||
+    !documentSha256
+  ) {
+    return c.json({ error: "invalid_request", code: "invalid_request" }, 400);
+  }
+  let renewed;
+  try {
+    renewed = await renewPodAppForManager({ clientId, documentSha256 });
+  } catch (err) {
+    logger.error({ err }, "pod-app-renew: could not renew the approval");
+    return c.json({ error: "settings_unavailable" }, 503);
+  }
+  if (!renewed.ok) {
+    return c.json(
+      { error: renewed.code, code: renewed.code },
+      RENEWAL_REFUSAL_STATUS[renewed.code]
+    );
+  }
+  logger.info({ clientId }, "Pod app approval renewed for the pod's manager");
+  await audit({
+    userId: "control-plane",
+    change: "pod_app.renewed",
+    data: {
+      actor: "control-plane",
+      issuer: iss,
+      onBehalfOf: renewed.managerUserId,
+      clientId,
+      from: renewed.fromSha256,
+      to: documentSha256,
+    },
+  });
+  return c.json({ ok: true, clientId, documentSha256 });
 });
 
 provisionRouter.post("/validate-credentials", async (c) => {

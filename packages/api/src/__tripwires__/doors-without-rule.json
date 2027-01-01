@@ -1881,8 +1881,6 @@
     "PUT /workspaces/{workspaceId}/needs/{need}"
   ],
   "ai tool": [
-    "synap_add_track_stage",
-    "synap_advance_track",
     "synap_apply_package_update",
     "synap_archive_personality",
     "synap_ask",
@@ -1991,7 +1989,6 @@
     "synap_search_library",
     "synap_set_project_focus",
     "synap_set_start_page",
-    "synap_set_track_params",
     "synap_set_track_participant",
     "synap_set_track_status",
     "synap_set_workspace_focus",
@@ -2009,7 +2006,6 @@
     "synap_update_personality",
     "synap_update_session",
     "synap_update_skill",
-    "synap_update_track",
     "synap_wait_for_answer"
   ],
   "automation step": [

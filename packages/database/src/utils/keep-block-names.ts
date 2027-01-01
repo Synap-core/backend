@@ -14,6 +14,8 @@ import { createLogger } from "@synap-core/core";
 import { fileChecksum } from "@synap/storage/checksum";
 import type { db } from "../client-pg.js";
 import { documentBlockNames } from "../schema/document-block-names.js";
+import { documents } from "../schema/documents.js";
+import { splitNamedBlocks } from "./match-block-names.js";
 import { nextBlockNames, type BlockNameCounts } from "./next-block-names.js";
 
 type DbTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -86,5 +88,93 @@ export async function keepBlockNames(
       { reason, documentId, revision, ...counts },
       "paragraph names could not be kept: the save goes on, the names stay behind"
     );
+  }
+}
+
+/** A paragraph of a text: its lasting name, its fingerprint and its words. */
+export interface NamedText {
+  n: string;
+  h: string;
+  text: string;
+}
+
+/**
+ * The paragraphs of a text as it stands, each with its lasting name and its
+ * fingerprint (`h`), for a reader that must tie something to them (a page made
+ * from the document). The row is used only when it describes this very text; a
+ * document that has none yet, or whose row fell behind, is named now, as a save
+ * would have, and the row is written. Undefined, never a guess, when the text
+ * is not one that has names, is not the text the document holds at `revision`
+ * (the row is locked while this is checked), or anything fails.
+ */
+export async function nameTextAsItStands(
+  database: typeof db,
+  text: { documentId: string; revision: number; content: string }
+): Promise<NamedText[] | undefined> {
+  const { documentId, revision, content } = text;
+  if (content.length > NAMED_TEXT_MAX_CHARS || content.startsWith("yjs:"))
+    return undefined;
+  try {
+    const paragraphs = splitNamedBlocks(content);
+    const named = (blocks: { n: string; h: string }[]) =>
+      blocks.length === paragraphs.length &&
+      paragraphs.every((p, i) => p.hash === blocks[i]!.h)
+        ? blocks.map((b, i) => ({ ...b, text: paragraphs[i]!.text }))
+        : undefined;
+    return await database.transaction(async (tx) => {
+      const [held] = await tx
+        .select({ revision: documents.contentRevision, type: documents.type })
+        .from(documents)
+        .where(eq(documents.id, documentId))
+        .for("update");
+      if (held?.type !== "markdown" || held.revision !== revision)
+        return undefined;
+      const [stored] = await tx
+        .select({
+          blocks: documentBlockNames.blocks,
+          retired: documentBlockNames.retired,
+          checksum: documentBlockNames.contentChecksum,
+        })
+        .from(documentBlockNames)
+        .where(eq(documentBlockNames.documentId, documentId))
+        .limit(1);
+      const checksum = fileChecksum(content);
+      if (stored?.checksum === checksum) return named(stored.blocks);
+      // Behind or absent: the names pass on identical text alone.
+      const { blocks, retired } = nextBlockNames(
+        stored ?? null,
+        undefined,
+        content
+      );
+      const row = {
+        contentRevision: revision,
+        contentChecksum: checksum,
+        blocks,
+        retired,
+        updatedAt: new Date(),
+      };
+      await tx
+        .insert(documentBlockNames)
+        .values({ documentId, ...row })
+        .onConflictDoUpdate({
+          target: documentBlockNames.documentId,
+          set: row,
+        });
+      return named(blocks);
+    });
+  } catch (err) {
+    const cause = err instanceof Error ? (err.cause ?? err) : err;
+    logger.error(
+      {
+        reason: (cause instanceof Error ? cause.message : String(cause)).slice(
+          0,
+          300
+        ),
+        documentId,
+        revision,
+      },
+      "paragraph names could not be read for a page: it follows nothing"
+    );
+    return undefined;
   }
 }

@@ -100,6 +100,10 @@ describe("applyFilingVerdicts", () => {
     );
     expect(out.operations).toEqual([]);
     expect(out.held).toBe(1);
+    // With no match the item is a new record: nothing was left alone.
+    expect(applyFilingVerdicts([pinned("a", A), fill], verdicts({})).held).toBe(
+      0
+    );
   });
 
   it("a facet declared on a left-out item goes with it", () => {
