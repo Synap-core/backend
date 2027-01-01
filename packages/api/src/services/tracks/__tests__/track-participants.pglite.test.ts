@@ -168,6 +168,7 @@ import {
   channels,
   channelMembers,
   focusSessions,
+  grantRoles,
   links,
   notificationPreferences,
   notifications,
@@ -334,6 +335,8 @@ beforeAll(async () => {
     workspaceMembers,
     apiKeys,
     podMembers,
+    // Who holds a team role is read from here, for every person asked.
+    grantRoles,
     projectMembers,
     links,
     playbooks,
