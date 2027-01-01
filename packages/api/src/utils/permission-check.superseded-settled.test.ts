@@ -94,7 +94,8 @@ vi.mock("../notifications/NotificationService.js", () => ({
 vi.mock("../notifications/notify-pod-wide-proposal.js", () => ({
   notifyPodWideProposal: vi.fn(),
 }));
-vi.mock("../lib/event-helpers.js", () => ({
+vi.mock("../lib/event-helpers.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   logRequested: vi.fn().mockResolvedValue("event-1"),
 }));
 

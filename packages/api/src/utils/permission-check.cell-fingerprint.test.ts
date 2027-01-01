@@ -82,11 +82,9 @@ vi.mock("../notifications/NotificationService.js", () => ({
 vi.mock("../notifications/notify-pod-wide-proposal.js", () => ({
   notifyPodWideProposal: vi.fn(),
 }));
-vi.mock("../lib/event-helpers.js", () => ({
+vi.mock("../lib/event-helpers.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   logRequested: vi.fn().mockResolvedValue("event-1"),
-  // An ordinary request's event line holds what it carries.
-  requestEventData: (_request: unknown, content: Record<string, unknown>) =>
-    content,
 }));
 
 import { checkPermissionOrPropose } from "./permission-check.js";
