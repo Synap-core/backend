@@ -1,14 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { catalogProblems } from "@synap-core/types/i18n";
 import {
-  PAGE_PAPER,
   PAGE_TYPES,
   defaultRecipe,
   settingsOf,
   templatesOf,
   type PageSettingField,
 } from "../object/content/made-page";
-import { NO_PEOPLE } from "../object/share/page-people-model";
 import { PERSONALIZE_CATALOGS, en } from "./copy";
 import {
   PANEL_START,
@@ -18,7 +16,6 @@ import {
   panelMove,
   panelStart,
   saveProblem as problemOf,
-  whoSees,
   type MadePage,
   type NotSaved,
   type PanelMove,
@@ -248,49 +245,6 @@ describe("the person's own templates", () => {
   });
 });
 
-describe("who can see it now", () => {
-  const see = (
-    publicCopy: Parameters<typeof whoSees>[0]["publicCopy"],
-    over: Partial<Parameters<typeof whoSees>[0]> = {}
-  ) =>
-    whoSees({
-      inSpace: true,
-      publicCopy,
-      people: NO_PEOPLE,
-      ...over,
-    });
-
-  it("anyone, while a public copy is live, even while Stop is asked", () => {
-    expect(see("live").audience).toBe("anyone");
-    expect(see("confirmStop").audience).toBe("anyone");
-  });
-
-  it("the space, or the person alone; sure only once the pod said so", () => {
-    expect(see("off")).toEqual({
-      audience: "space",
-      sure: true,
-      people: NO_PEOPLE,
-    });
-    expect(see("policyOff", { inSpace: false })).toEqual({
-      audience: "owner",
-      sure: true,
-      people: NO_PEOPLE,
-    });
-    for (const unknown of ["checking", "unread", "notAllowed"] as const) {
-      expect(see(unknown).sure, unknown).toBe(false);
-    }
-    expect(see(null).sure).toBe(false);
-  });
-
-  it("counts the people it was shared with by name; not known is never none", () => {
-    const people = { joined: 2, invited: 1 };
-    expect(see("off", { people })).toMatchObject({ sure: true, people });
-    // Anyone with the link can open it: the names add nothing.
-    expect(see("live", { people }).people).toEqual(NO_PEOPLE);
-    expect(see("off", { people: null }).sure).toBe(false);
-  });
-});
-
 describe("words", () => {
   it("the French catalog holds every English key and parses", () => {
     expect(catalogProblems(PERSONALIZE_CATALOGS)).toEqual([]);
@@ -309,7 +263,6 @@ describe("words", () => {
         ...templatesOf(type).map((template) => `template.${template}.for`),
         ...settingsOf(type).flatMap(words),
       ]),
-      ...PAGE_PAPER.flatMap(words),
     ].filter((key) => !(key in en));
     expect(missing).toEqual([]);
   });

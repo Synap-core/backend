@@ -75,7 +75,7 @@ vi.mock("@synap/database", async (importOriginal) => {
   return {
     ...actual,
     eq,
-    getWorkspaceMembership: async () => undefined,
+    getWorkspaceMembership: async () => ({ role: "editor" }),
     db: {
       query: {
         // `where: eq(proposals.id, id)` is built right before the call.

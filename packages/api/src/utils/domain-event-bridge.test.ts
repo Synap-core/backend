@@ -49,6 +49,61 @@ describe("domain-event-bridge — facet events", () => {
     vi.unstubAllGlobals();
   });
 
+  it("a removed member is the announcement's subject, whoever removed them", async () => {
+    // The realtime server re-checks the sockets of `subjectId`
+    // (`packages/realtime/src/bridge.ts` `accessLostOf`).
+    emitDomainEventToRealtime(
+      makeEvent({
+        eventType: "workspaceMembers.remove.completed",
+        subjectType: "workspaceMember",
+        subjectId: "removed_1",
+        userId: "admin_1",
+        data: { workspaceId: "ws_1", userId: "removed_1" },
+      })
+    );
+    await Promise.resolve();
+    const body = JSON.parse(fetchMock.mock.calls[0]![1].body as string);
+    expect(body).toMatchObject({
+      event: "workspace:member_removed",
+      workspaceId: "ws_1",
+      data: { subjectId: "removed_1", userId: "admin_1" },
+    });
+  });
+
+  it("a project seat taken back and a deleted space are announced as access lost", async () => {
+    emitDomainEventToRealtime(
+      makeEvent({
+        eventType: "projectMembers.remove.completed",
+        subjectId: "removed_1",
+        userId: "admin_1",
+        data: { projectId: "p_1", userId: "removed_1" },
+      })
+    );
+    emitDomainEventToRealtime(
+      makeEvent({
+        eventType: "workspaces.delete.completed",
+        subjectId: "ws_1",
+        userId: "admin_1",
+        data: { id: "ws_1" },
+      })
+    );
+    await Promise.resolve();
+    expect(
+      fetchMock.mock.calls.map((c) => JSON.parse(c[1].body as string))
+    ).toEqual([
+      {
+        event: "access:lost",
+        data: { personId: "removed_1" },
+        userId: "removed_1",
+      },
+      {
+        event: "access:lost",
+        data: { workspaceId: "ws_1" },
+        workspaceId: "ws_1",
+      },
+    ]);
+  });
+
   it("maps entity_facet.create/update/delete.completed to socket event names", async () => {
     emitDomainEventToRealtime(
       makeEvent({

@@ -174,7 +174,8 @@ async function promoteOntoAttachment(
   ctx: McpToolContext,
   input: {
     anchor: {
-      kind: "playbook" | "workspace" | "project" | "document" | "track";
+      kind:
+        "playbook" | "workspace" | "project" | "document" | "track" | "session";
       id: string;
     };
     target: { kind: string; id: string };
@@ -704,10 +705,15 @@ export const buildHandlers = {
       });
     }
     // ONE document's look (Look picker slice 3, `RENDERER_TARGETS.document`,
-    // store `attaches`), or ONE goal's Home (`RENDERER_TARGETS.track`): the same alias, the cell attached in the document's
+    // store `attaches`), ONE goal's Home (`RENDERER_TARGETS.track`) or ONE
+    // session's page (`RENDERER_TARGETS.session`): the same alias, the cell attached in the object's
     // `detail` slot (made in the object's own space unless `workspaceId` names
     // another), the slot's earlier look taken off.
-    if (target.kind === "document" || target.kind === "track") {
+    if (
+      target.kind === "document" ||
+      target.kind === "track" ||
+      target.kind === "session"
+    ) {
       return promoteOntoAttachment(ctx, {
         anchor: { kind: target.kind, id: target.id },
         target: { kind: target.kind, id: target.id },
@@ -806,10 +812,15 @@ export const buildHandlers = {
     // A key bound to one space makes surfaces in that space only (H3).
     const { surfaceKeyRefusal } =
       await import("../../../services/surfaces/key-binding.js");
+    const { resolveSurfaceAnchor } =
+      await import("../../../services/surfaces/anchor.js");
+    const named = await resolveSurfaceAnchor(userId, args.anchor);
+    if (named.status === "refused") return surfaceAnswer(toolName, named);
+    const { anchor } = named;
     const offKey = await surfaceKeyRefusal({
       keyWorkspaceId: ctx.keyWorkspaceId,
       userId,
-      anchor: args.anchor,
+      anchor,
       bodyWorkspaceId: ((args.spec ?? {}) as SurfaceSpec).workspaceId,
     });
     if (offKey) return surfaceAnswer(toolName, offKey);
@@ -822,7 +833,7 @@ export const buildHandlers = {
       args.body === "document" && spec.url === undefined
         ? [
             surfaceDocument(ctx, {
-              anchor: args.anchor,
+              anchor,
               title: args.title,
               workspaceId: spec.workspaceId,
             }),
@@ -841,7 +852,7 @@ export const buildHandlers = {
         door: toolName,
       },
       {
-        anchor: args.anchor,
+        anchor,
         body: args.body,
         title: args.title,
         spec,
@@ -871,7 +882,12 @@ export const buildHandlers = {
       ...(readReasoning(args) ? { reasoning: readReasoning(args) } : {}),
       door: toolName,
     };
-    const { anchor, surface } = args;
+    const { surface } = args;
+    const { resolveSurfaceAnchor } =
+      await import("../../../services/surfaces/anchor.js");
+    const named = await resolveSurfaceAnchor(userId, args.anchor);
+    if (named.status === "refused") return surfaceAnswer(toolName, named);
+    const { anchor } = named;
     // A key bound to one space touches surfaces in that space only (H3).
     const { surfaceKeyRefusal } =
       await import("../../../services/surfaces/key-binding.js");
@@ -1496,13 +1512,18 @@ export const buildHandlers = {
       const { createSurface } =
         await import("../../../services/surfaces/create.js");
       const type = args.type;
+      const { resolveSurfaceAnchor } =
+        await import("../../../services/surfaces/anchor.js");
+      const named = await resolveSurfaceAnchor(userId, args.attachTo);
+      if (named.status === "refused") return surfaceAnswer(toolName, named);
+      const { anchor } = named;
       // A key bound to one space makes surfaces in that space only (H3).
       const { surfaceKeyRefusal } =
         await import("../../../services/surfaces/key-binding.js");
       const offKey = await surfaceKeyRefusal({
         keyWorkspaceId: ctx.keyWorkspaceId,
         userId,
-        anchor: args.attachTo,
+        anchor,
         bodyWorkspaceId: requestedWorkspaceId
           ? (confinedWorkspaceId ?? requestedWorkspaceId)
           : undefined,
@@ -1517,7 +1538,7 @@ export const buildHandlers = {
           door: toolName,
         },
         {
-          anchor: args.attachTo,
+          anchor,
           body:
             type === "bento" || type === "whiteboard"
               ? type

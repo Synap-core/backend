@@ -29,6 +29,7 @@ import {
   type ProposalExecutorArgs,
   type ProposalExecutorResult,
 } from "../execution-registry.js";
+import { assertMayChangeSession } from "../written-space.js";
 import { reportApproved } from "./shared.js";
 
 /**
@@ -181,8 +182,10 @@ async function applyDevApproval(
     where: eq(focusSessions.id, sessionId),
     columns: {
       id: true,
+      userId: true,
       metadata: true,
       workspaceId: true,
+      projectId: true,
       goal: true,
       playbookId: true,
       currentStage: true,
@@ -194,6 +197,7 @@ async function applyDevApproval(
       message: `Dev approval targets focus session ${sessionId}, which no longer exists.`,
     });
   }
+  await assertMayChangeSession(proposal, userId, session);
 
   const approvedAt = new Date();
   const stamp = buildStamp(payload, {

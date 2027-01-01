@@ -13,7 +13,9 @@
  *  - an explicit-only graph under a session with a project files NOTHING into
  *    that project, while an op that names a project still files there;
  *  - an ordinary agent capture graph under the same session STILL files into
- *    the session's project (the flag rides the marker, not every composite).
+ *    the session's project (the flag rides the marker, not every composite);
+ *  - the same graph under a session the pod only GUESSED files nothing into
+ *    that project, and an op that names a project still files there.
  */
 import { describe, it, expect, vi, beforeAll } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -241,5 +243,21 @@ describe("approving a graph under a session that has a project", () => {
     const res = await approve(proposalId);
     expect(res.success).toBe(true);
     expect(await filedInto("Agent capture note")).toEqual([SESSION_PROJECT]);
+  });
+
+  it("under a guessed session it files nothing into that project; an op that names one still files", async () => {
+    const proposalId = await pendingGraph(
+      [
+        { title: "Guessed session note" },
+        { title: "Guessed session, named project", projectId: NAMED_PROJECT },
+      ],
+      { source: "intelligence", sessionSource: "derived" }
+    );
+    const res = await approve(proposalId);
+    expect(res.success).toBe(true);
+    expect(await filedInto("Guessed session note")).toEqual([]);
+    expect(await filedInto("Guessed session, named project")).toEqual([
+      NAMED_PROJECT,
+    ]);
   });
 });

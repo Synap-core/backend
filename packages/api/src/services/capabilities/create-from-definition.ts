@@ -33,6 +33,7 @@ import {
   and,
   eq,
   isNull,
+  or,
   drizzleSql,
   vaultGrants,
   assertGrantScoped,
@@ -141,6 +142,7 @@ import {
   declaredBox,
   projectSkillMetadata,
   projectUrlPatterns,
+  projectUrlPatternsSource,
   projectInputMap,
   projectVerbOffer,
   mergePreservingExisting,
@@ -154,6 +156,7 @@ import { capabilityContainersRouter } from "../../routers/capability-containers.
 import { CAPABILITY_DEFINITION_APPLIER } from "./definition-applier.js";
 import type { Context } from "../../types/context.js";
 import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
+import { assertMayNameKeys } from "../vault/may-name-key.js";
 import { requireServerManager } from "../../utils/workspace-role.js";
 import {
   interpolateDeep,
@@ -265,6 +268,32 @@ export function sanitizeEmitPatterns(
 // `capability-drift.ts` so the reconcile comparator diffs with the exact same
 // function; re-exported here for existing importers.
 export { mergePreservingExisting };
+
+/** Refuse a saved key that is neither `userId`'s own nor shared pod-wide. */
+async function assertMayNameKey(
+  credentialRef: string,
+  userId: string,
+  slug: string
+): Promise<void> {
+  const id = vaultSecretIdOf(credentialRef);
+  const [key] = id
+    ? await db
+        .select({ id: secrets.id })
+        .from(secrets)
+        .where(
+          and(
+            eq(secrets.id, id),
+            or(eq(secrets.userId, userId), eq(secrets.isPodWide, true)),
+            isNull(secrets.deletedAt)
+          )
+        )
+        .limit(1)
+    : [];
+  if (!key)
+    throw new Error(
+      `MCP server "${slug}" names a saved key you cannot use (or that no longer exists).`
+    );
+}
 
 /**
  * Re-apply a template tool onto its existing row inside ONE row-locked
@@ -1011,6 +1040,16 @@ export async function createCapabilityFromDefinition(
       )
       .limit(1);
 
+    const auth = resolveMcpAuth(m.auth, m.slug);
+    // A key named by its id must be one the installer may use; the one the
+    // server already holds stays.
+    if (
+      auth &&
+      m.auth?.credentialRef === auth.credentialRef &&
+      existingMcp?.auth?.credentialRef !== auth.credentialRef
+    )
+      await assertMayNameKey(auth.credentialRef, userId, m.slug);
+
     // Every execution-defining column, written by both branches below and
     // compared by the re-apply demotion — the field list types the patch, so
     // a field added to the list and not written here fails to compile.
@@ -1020,7 +1059,7 @@ export async function createCapabilityFromDefinition(
       args: m.args ?? [],
       url: m.url ?? null,
       env: m.env ?? {},
-      auth: resolveMcpAuth(m.auth, m.slug),
+      auth,
     } satisfies Record<(typeof MCP_SERVER_RE_APPROVAL_FIELDS)[number], unknown>;
 
     if (existingMcp) {
@@ -1165,6 +1204,20 @@ export async function createCapabilityFromDefinition(
           t,
           null,
           verbs
+        );
+        const held = await db
+          .select({ ref: toolsTable.credentialRef })
+          .from(toolsTable)
+          .where(eq(toolsTable.methodOf, existingAnchor.id));
+        await assertMayNameKeys(
+          methodRows
+            .map((m) => m.credentialRef)
+            .filter((ref) => !held.some((h) => h.ref === ref)),
+          {
+            userId,
+            workspaceId: connWorkspaceId ?? null,
+            what: `Tool "${t.name}"`,
+          }
         );
         await writeToolMethodRows(
           db,
@@ -1381,6 +1434,8 @@ export async function createCapabilityFromDefinition(
         // Read so `skillExecFieldsChanged` can compare the declared reader URLs
         // by value (`url_patterns` is a RE_APPROVAL field).
         urlPatterns: skillsTable.urlPatterns,
+        // Read so an agent's held edit names only what differs.
+        urlPatternsSource: skillsTable.urlPatternsSource,
         // Same, for the intent input map (`input_map`, a RE_APPROVAL field).
         inputMap: skillsTable.inputMap,
         // Read so an agent's held edit names only what differs.
@@ -1512,6 +1567,11 @@ export async function createCapabilityFromDefinition(
           timeoutSeconds: s.timeoutSeconds ?? 30,
           intent: resolveVerbIntent(s, knownIntents),
           urlPatterns: projectUrlPatterns(s, readerTrust),
+          urlPatternsSource: projectUrlPatternsSource(
+            s,
+            readerTrust,
+            catalogSource
+          ),
           inputMap: projectInputMap(s, readerTrust),
           offer: projectVerbOffer(s, catalogSource),
         });
@@ -1597,6 +1657,11 @@ export async function createCapabilityFromDefinition(
           // The URLs a READER verb reads (0330). Always written — `null` = not
           // a reader — so a template that drops `urls` stops routing to it.
           urlPatterns: projectUrlPatterns(s, readerTrust),
+          urlPatternsSource: projectUrlPatternsSource(
+            s,
+            readerTrust,
+            catalogSource
+          ),
           // How an app's intent input becomes this verb's parameters (0368).
           // Always written — `null` = not offered to apps — so a template that
           // drops its map stops the verb being offered.
@@ -1657,6 +1722,9 @@ export async function createCapabilityFromDefinition(
       intent: resolveVerbIntent(s, knownIntents) ?? undefined,
       // The URLs a READER verb reads (0330), same projection as the update.
       urlPatterns: projectUrlPatterns(s, readerTrust) ?? undefined,
+      // The catalog that reader came from (0619), same projection.
+      urlPatternsSource:
+        projectUrlPatternsSource(s, readerTrust, catalogSource) ?? undefined,
       // The intent input map (0368), same projection as the update.
       inputMap: projectInputMap(s, readerTrust) ?? undefined,
       // What the verb offers for something typed (0610), same projection.

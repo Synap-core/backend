@@ -255,6 +255,15 @@ export function ViewView({
       workspaceId={view.workspaceId ?? null}
       loading="Loading view…"
       roomDocumentId={canvas ? (view.documentId ?? null) : null}
+      pickLook={(button) => (
+        <RendererSwitch
+          subject={subject}
+          workspaceId={view.workspaceId ?? null}
+          viewConfig={view.config}
+          placement="menu"
+          button={button}
+        />
+      )}
     >
       {normal}
     </ObjectVersions>

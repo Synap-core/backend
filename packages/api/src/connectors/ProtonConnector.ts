@@ -80,7 +80,8 @@ export class ProtonConnector implements MessagingConnector {
     threadId: string,
     body: string
   ): Promise<void> {
-    const { to, subject, inReplyTo } = await resolveReplyEnvelope(threadId);
+    const { to, subject, inReplyTo, workspaceId } =
+      await resolveReplyEnvelope(threadId);
 
     await enqueueChannelEgress({
       externalSource: "proton",
@@ -93,6 +94,7 @@ export class ProtonConnector implements MessagingConnector {
         ...(inReplyTo ? { inReplyTo } : {}),
         authorType: "human",
       },
+      workspaceId,
     });
   }
 
@@ -141,6 +143,8 @@ export class ProtonConnector implements MessagingConnector {
  */
 interface ReplyEnvelope {
   to: string;
+  /** The conversation's space; null when it has none. */
+  workspaceId: string | null;
   subject?: string;
   inReplyTo?: string;
 }
@@ -171,7 +175,12 @@ async function resolveReplyEnvelope(threadId: string): Promise<ReplyEnvelope> {
       eq(channels.externalSource, "proton"),
       eq(channels.externalId, threadId)
     ),
-    columns: { id: true, metadata: true, externalId: true },
+    columns: {
+      id: true,
+      metadata: true,
+      externalId: true,
+      workspaceId: true,
+    },
   });
   if (!channel) {
     throw new Error(
@@ -232,6 +241,7 @@ async function resolveReplyEnvelope(threadId: string): Promise<ReplyEnvelope> {
 
   return {
     to,
+    workspaceId: channel.workspaceId,
     ...(subject ? { subject } : {}),
     ...(inReplyTo ? { inReplyTo } : {}),
   };

@@ -13,6 +13,7 @@ import {
   undoReceipt,
 } from "./decision-receipt";
 import { fr } from "./copy";
+import { PresenceDeclined } from "../presence/presence-model";
 
 afterEach(() => setAmbientCatalogLocale("en"));
 
@@ -79,7 +80,7 @@ describe("readApproveAnswer: what the pod answered an approve", () => {
         })
       ).description;
     expect(said("page")).toMatch(/stop sharing the page with them/);
-    // A project share has no stop in the panel (`person-section.tsx`).
+    // A project share has no stop in the panel (`share-steps.tsx`).
     expect(said("project")).toMatch(/no link to copy/);
     expect(said("project")).not.toMatch(/stop sharing/);
     expect(said()).not.toMatch(/link/);
@@ -274,6 +275,20 @@ describe("decisionReceipt: each outcome, its words", () => {
       title: "Couldn’t approve this request",
       description: "This request changed after you opened it.",
       tone: "danger",
+      undo: false,
+    });
+
+    // "Not now" is the person's choice: its own sentence, never a failure.
+    expect(
+      decisionReceipt(
+        decisionFailure(
+          "approve",
+          new PresenceDeclined("Not approved: you didn’t confirm it’s you.")
+        )
+      )
+    ).toEqual({
+      title: "Not approved: you didn’t confirm it’s you.",
+      tone: "default",
       undo: false,
     });
 

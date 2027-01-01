@@ -363,6 +363,24 @@ describe("surfaces.create (one act: the body and its edge)", () => {
     expect(h.permCalls).toHaveLength(0);
   });
 
+  // Session 1109d06b (31 Dec 2026): an agent anchored a card to the kind
+  // `task` with ids it made up, then its slug, and read only "Kind not found";
+  // nothing named the value the anchor takes. Its slug now works
+  // (anchor.pglite.test.ts); a made-up id is told so.
+  it("a kind anchor that is not there says what it takes: the kind's slug", async () => {
+    const refused = caller(ALICE).create({
+      anchor: { kind: "profile", id: "3f6b2a1e-8c4d-4e9a-9b7f-2d5a1c0e6f48" },
+      body: "cell",
+      title: "Random open task",
+      spec: { cellKey: "generated:random-open-task" },
+    });
+    await expect(refused).rejects.toMatchObject({
+      code: "NOT_FOUND",
+      message: "No kind with this id. Pass the kind's slug, for example task.",
+    });
+    expect(h.permCalls).toHaveLength(0);
+  });
+
   it("an HTML artifact takes the reads its frame declares, through the one parser", async () => {
     const page = "<!doctype html><p>Deals</p>";
     // A read outside the ceiling: refused before governance, with its reason.

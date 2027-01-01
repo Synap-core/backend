@@ -1,11 +1,14 @@
 /**
  * `{{...}}` template resolution over a `StepContext` — shared by every step
  * executor. Extracted as a leaf (only depends on `context-path.ts` and
- * `unresolved-references.ts`, never on the worker or a `steps/*` module).
+ * `unresolved-references.ts` and `utils/withheld-record.ts`, never on the
+ * worker or a `steps/*` module).
  */
 import { recordUnresolvedReference } from "./unresolved-references.js";
+import { refuseWithheldRecord } from "../utils/withheld-record.js";
 import {
   lookupContextPath,
+  parseContextPath,
   resolveContextPath,
   resolveReferencePath,
 } from "./context-path.js";
@@ -22,6 +25,7 @@ export function resolveTemplate(
   return template.replace(
     /\{\{([^{}\n\r\u2028\u2029]+)\}\}/g,
     (_, path: string) => {
+      refuseWithheldRecord(parseContextPath(path), context);
       const { value: current, miss } = lookupContextPath(path, context);
       // UNCHANGED BEHAVIOR: anything that resolves to nothing still renders "".
       // Flows depend on it (an absent `{{trigger.payload.prompt}}` means "no

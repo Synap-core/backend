@@ -28,12 +28,10 @@ import {
 } from "../../../command-bar/attach-model";
 import { drawnRead, type LocalPackConnection } from "./local-pack-model";
 
-type LocalPackBuild = Extract<ScreenBuild, { source: "local-pack" }>;
-
-/** Who a comment goes to: the dev server's work session, and the build seen. */
+/** Who a comment goes to: the work session, and the build seen. */
 export interface CommentTarget {
   sessionId: string;
-  build: LocalPackBuild;
+  build: ScreenBuild;
 }
 
 const SHA256 = /^[0-9a-f]{64}$/;

@@ -257,7 +257,12 @@ describe("the install rung on real facts", () => {
   });
 
   it("a re-target of a pod-wide install into the member's space is refused to them", async () => {
-    const podWide = { ...AGENT_TEMPLATE_IN_SPACE, workspaceId: null };
+    const podWide = {
+      ...AGENT_TEMPLATE_IN_SPACE,
+      workspaceId: null,
+      subjectUserId: MEMBER,
+      createdBy: MEMBER,
+    };
     await expect(
       assertCanRetargetProposalDestination({
         proposal: podWide,
@@ -266,14 +271,25 @@ describe("the install rung on real facts", () => {
         roster: true,
       })
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
-    await expect(
+    // The pod admin decides it, and moves it where they may file one too.
+    const moved = () =>
       assertCanRetargetProposalDestination({
         proposal: podWide,
         destWorkspaceId: WS_OWN,
         userId: ADMIN,
         roster: true,
-      })
-    ).resolves.toBeUndefined();
+      });
+    await expect(moved()).rejects.toMatchObject({ code: "FORBIDDEN" });
+    const seat = randomUUID();
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'editor')`,
+      [seat, WS_OWN, ADMIN]
+    );
+    try {
+      await expect(moved()).resolves.toBeUndefined();
+    } finally {
+      await q(`delete from workspace_members where id = $1`, [seat]);
+    }
   });
 
   it("an install proposal judged without its type still gets the strict verdict", async () => {

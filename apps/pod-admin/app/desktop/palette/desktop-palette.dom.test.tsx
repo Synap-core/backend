@@ -19,6 +19,10 @@ vi.mock("next-themes", () => ({
 }));
 vi.mock("../../../lib/trpc", () => ({
   trpc: {
+    useUtils: () => ({
+      preferences: { yourApps: { prefetch: async () => undefined } },
+      widgetDefinitions: { listMeta: { prefetch: async () => undefined } },
+    }),
     widgetDefinitions: {
       listMeta: { useQuery: () => ({ data: [] }) },
     },
@@ -113,7 +117,7 @@ const bar = {
   openings: [] as Array<{ query?: string; ids: string[] }>,
 };
 function Probe(props: CommandBarSlotProps) {
-  const door = useHostItems();
+  const door = useHostItems(props.isOpen);
   if (props.isOpen && !bar.props?.isOpen)
     bar.openings.push({
       query: props.initialQuery,

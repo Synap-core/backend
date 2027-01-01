@@ -42,18 +42,24 @@ async function proposal(
     threadId?: string;
     sessionId?: string | null;
     sourceMessageId?: string;
+    /** A message going out from a person's own account. */
+    message?: boolean;
+    /** Another request about that account. */
+    accountAct?: string;
   } = {}
 ): Promise<string> {
   const id = randomUUID();
   await h.client!.query(
     `insert into proposals (id, target_type, target_id, proposal_type, data, status, created_by, session_id, thread_id, source_message_id)
-     values ($1, 'entity', $2, 'create', '{}'::jsonb, 'pending', 'user-owner', $3, $4, $5)`,
+     values ($1, $6, $2, $7, '{}'::jsonb, 'pending', 'user-owner', $3, $4, $5)`,
     [
       id,
       randomUUID(),
       over.sessionId === undefined ? SESSION : over.sessionId,
       over.threadId ?? null,
       over.sourceMessageId ?? null,
+      over.message || over.accountAct ? "messaging" : "entity",
+      over.accountAct ?? (over.message ? "messaging.external.send" : "create"),
     ]
   );
   return id;
@@ -132,6 +138,17 @@ describe("the proposal decision line", () => {
     const id = await proposal({ sourceMessageId });
     await notify(id, "approved");
     expect(await channelsOf(id)).toEqual([THREAD, ROOM].sort());
+  });
+
+  it("goes to no room for a message sent from a person's own account", async () => {
+    const id = await proposal({ threadId: THREAD, message: true });
+    await notify(id, "approved");
+    expect(await lines(id)).toEqual([]);
+    expect(emit).not.toHaveBeenCalled();
+    // Any other request about the account keeps its line.
+    const other = await proposal({ accountAct: "import_history" });
+    await notify(other, "approved");
+    expect(await lines(other)).toHaveLength(1);
   });
 
   it("posts once when the thread is the session's room", async () => {

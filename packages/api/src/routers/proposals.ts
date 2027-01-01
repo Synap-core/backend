@@ -3303,6 +3303,13 @@ export const proposalsRouter = router({
         });
       }
 
+      // The space it is in, sent back, moves nothing.
+      const destination =
+        input.workspaceId === proposal.workspaceId
+          ? undefined
+          : input.workspaceId;
+      const moves = destination !== undefined;
+
       // Authority — SAME ladder `approve` enforces (a revise is a pre-approval
       // edit, so it requires review authority). Pod-wide proposals skip the check.
       const { allowed: canReview, reason: reviseReason } =
@@ -3313,12 +3320,18 @@ export const proposalsRouter = router({
           // `revise` is an EDIT, not a decision — today's behaviour preserved.
           // An agent's own amendment is authorized by the separate author rung
           // in `mergeProposalRevision`, never by this reviewer ladder.
-          purpose: "reject",
+          // Moving it takes it from the people who decide it here, so it asks
+          // for the right to approve it here.
+          purpose: moves ? "approve" : "reject",
+          ...(moves ? { actingAgentUserId: ctx.agentUserId } : {}),
         });
       if (!canReview) {
         throw new TRPCError({
           code: "FORBIDDEN",
-          message: reviewRefusalMessage(reviseReason, "revise"),
+          message: reviewRefusalMessage(
+            reviseReason,
+            moves ? "move" : "revise"
+          ),
         });
       }
 
@@ -3328,7 +3341,7 @@ export const proposalsRouter = router({
       // checked above. Without this a source-workspace reviewer could widen a
       // proposal to pod-wide, or inject it into a workspace's review queue
       // they cannot otherwise access. See `assertCanRetargetProposalDestination`.
-      if (input.workspaceId !== undefined) {
+      if (destination !== undefined) {
         await assertCanRetargetProposalDestination({
           proposal: {
             data: proposal.data,
@@ -3337,8 +3350,10 @@ export const proposalsRouter = router({
             targetId: proposal.targetId,
             sessionId: proposal.sessionId,
             proposalType: proposal.proposalType,
+            subjectUserId: proposal.subjectUserId,
+            createdBy: proposal.createdBy,
           },
-          destWorkspaceId: input.workspaceId,
+          destWorkspaceId: destination,
           userId,
           roster: rosterReadFor(ctx),
         });
@@ -3430,6 +3445,7 @@ export const proposalsRouter = router({
             data: proposal.data,
             agentUserId: proposal.agentUserId,
             targetType: proposal.targetType,
+            subjectUserId: proposal.subjectUserId ?? null,
             targetId: proposal.targetId,
             sessionId: proposal.sessionId,
             proposalType: proposal.proposalType,
@@ -3564,6 +3580,7 @@ export const proposalsRouter = router({
           data: proposal.data,
           agentUserId: proposal.agentUserId,
           targetType: proposal.targetType,
+          subjectUserId: proposal.subjectUserId ?? null,
           targetId: proposal.targetId,
           sessionId: proposal.sessionId,
           proposalType: proposal.proposalType,
@@ -3691,6 +3708,7 @@ export const proposalsRouter = router({
           data: proposal.data,
           agentUserId: proposal.agentUserId,
           targetType: proposal.targetType,
+          subjectUserId: proposal.subjectUserId ?? null,
           targetId: proposal.targetId,
           sessionId: proposal.sessionId,
           proposalType: proposal.proposalType,
@@ -3877,6 +3895,7 @@ export const proposalsRouter = router({
           data: proposal.data,
           agentUserId: proposal.agentUserId,
           targetType: proposal.targetType,
+          subjectUserId: proposal.subjectUserId ?? null,
           targetId: proposal.targetId,
           sessionId: proposal.sessionId,
           proposalType: proposal.proposalType,
@@ -5327,6 +5346,7 @@ export const proposalsRouter = router({
               data: target.data,
               agentUserId: target.agentUserId,
               targetType: target.targetType,
+              subjectUserId: target.subjectUserId ?? null,
               targetId: target.targetId,
               sessionId: target.sessionId,
               proposalType: target.proposalType,

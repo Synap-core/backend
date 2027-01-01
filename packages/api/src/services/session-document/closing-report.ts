@@ -62,6 +62,7 @@ import {
 import { serializeEmbed } from "@synap-core/markdown-core/embeds";
 import { projectSessionKind } from "../focus-sessions/session-kind.js";
 import { loadSessionEvaluationSummary } from "../focus-sessions/evaluations/record.js";
+import { otherGradeReaders } from "../focus-sessions/evaluations/grade-readers.js";
 import { listSessionOutputs } from "../focus-sessions/session-outputs.js";
 import { extractProposalName } from "../proposals/fingerprint.js";
 import { goalCriteriaNotPassedLine } from "../tracks/goal-copies.js";
@@ -242,10 +243,12 @@ export function buildClosingReportSections(
     input.outputs.length === 0
       ? "Nothing was recorded as produced."
       : [
-          ...others.map(
-            (o) =>
-              `- ${resolveObjectNoun(o.kind)}: ${o.title.replace(/\s+/g, " ").trim()}`
-          ),
+          ...others.map((o) => {
+            const noun = resolveObjectNoun(o.kind);
+            const title = o.title.replace(/\s+/g, " ").trim();
+            // An output that is not named here is titled with its noun.
+            return title === noun ? `- ${noun}` : `- ${noun}: ${title}`;
+          }),
           ...(others.length && entities.length ? [""] : []),
           ...entities.flatMap((o, i) => [
             ...(i > 0 ? [""] : []),
@@ -368,10 +371,17 @@ export type ClosingReportResult =
     };
 
 async function loadDecisions(
-  sessionId: string,
-  /** Who reads the report: everybody in the session's space, or its owner. */
-  readers: { userId: string } | { spaceId: string }
+  row: { id: string; userId: string; workspaceId: string | null },
+  /** Who reads the report beside its owner. */
+  others: readonly string[]
 ): Promise<ClosingReportInput["decisions"]> {
+  const sessionId = row.id;
+  const readers =
+    others.length > 0
+      ? { spaceId: row.workspaceId, everyone: [row.userId, ...others] }
+      : row.workspaceId
+        ? { spaceId: row.workspaceId, everyone: [] }
+        : { userId: row.userId };
   const where = and(
     eq(proposals.sessionId, sessionId),
     inArray(proposals.status, DECIDED_STATUSES)
@@ -427,10 +437,13 @@ export async function writeClosingReport(
   }
 
   const summary = await loadSessionEvaluationSummary(row);
+  // One stored text for all of them: a thing is named when each may open it.
+  const others = await otherGradeReaders(row);
   const outputsResult = await listSessionOutputs({
     db,
     userId: row.userId,
     sessionId: row.id,
+    readers: [row.userId, ...others],
   });
   if (!outputsResult) return { status: "skipped", reason: "session not found" };
   const documentId = await findSessionDocumentId(row.id);
@@ -451,10 +464,7 @@ export async function writeClosingReport(
     row,
     summary,
     outputs,
-    await loadDecisions(
-      row.id,
-      row.workspaceId ? { spaceId: row.workspaceId } : { userId: row.userId }
-    )
+    await loadDecisions(row, others)
   );
   const sections = buildClosingReportSections(report);
 

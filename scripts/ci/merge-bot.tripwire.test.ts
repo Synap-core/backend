@@ -34,6 +34,8 @@ import {
   INFRA_HOLD_HOURS,
   INFRA_PATHS,
   INFRA_REASON,
+  MAX_INFRA_RETRIES_PER_HEAD,
+  MAX_WHY_COMMENTS,
   MAX_QUEUE_FAILURES_PER_HEAD,
   MAX_TOGGLES_PER_SWEEP,
   MERGE_BOT_LOGIN,
@@ -41,17 +43,21 @@ import {
   RERUN_CHECK_NAME,
   COMPANION_MARKER,
   commitCarriers,
+  countedFailures,
   companionHolds,
+  hasMarker,
+  notQueuedWhy,
   descendantNumbers,
   dependabotOnly,
   dependsState,
   dequeueReason,
   enqueueDecision,
+  enqueueReasons,
   ghTransport,
   greenSince,
-  hasMarker,
   headCiSince,
   holdOf,
+  holdTerms,
   markHolders,
   infraFilesOf,
   isInfraPath,
@@ -63,15 +69,21 @@ import {
   mainRedWindow,
   mainState,
   prGates,
+  queueDraftMarker,
   queueFailuresSince,
   requiredChecksState,
   runBot,
+  sameFiles,
+  settleHolds,
   sharedCommitOf,
+  sweepDecisions,
   victimDecision,
   // @ts-expect-error — plain ESM script, no declarations
 } from "./merge-bot.mjs";
 // @ts-expect-error — plain ESM script, no declarations
 import { FIX_NAMES_MARKER } from "./fix-names.mjs";
+// @ts-expect-error — plain ESM script, no declarations
+import { classifyRun, CODE_STEPS, shown } from "./queue-failure.mjs";
 // @ts-expect-error — plain ESM script, no declarations
 import { REQUIRED_CHECKS } from "./release-gate-wait.mjs";
 // @ts-expect-error — plain ESM script, no declarations
@@ -1328,6 +1340,7 @@ if (args[1] === "graphql") {
     if (data.refuseDequeue) die("GraphQL: Resource not accessible by integration (dequeuePullRequest)");
     say({ data: { dequeuePullRequest: { mergeQueueEntry: { state: "QUEUED" } } } });
   }
+  if (q.includes("convertPullRequestToDraft") && data.refuseDraft) die("GraphQL: Resource not accessible by integration (convertPullRequestToDraft)");
   if (q.includes("convertPullRequestToDraft")) say({ data: { convertPullRequestToDraft: { pullRequest: { isDraft: true } } } });
   if (q.includes("markPullRequestReadyForReview")) say({ data: { markPullRequestReadyForReview: { pullRequest: { isDraft: false } } } });
   die("fake gh: unknown query");
@@ -1336,7 +1349,7 @@ const method = args[2], path = args[3];
 let perm;
 if ((perm = /collaborators\\/([^/]+)\\/permission$/.exec(path))) say({ permission: (data.permissions || {})[perm[1]] || "read" });
 if (method === "POST" && path.endsWith("/check-runs")) say({ id: 1 });
-if (method === "POST" && /issues\\/\\d+\\/comments$/.test(path)) say({ id: 1 });
+if (method === "POST" && /issues\\/\\d+\\/comments$/.test(path)) { if (data.refuseComment) die("gh: HTTP 502"); say({ id: 1 }); }
 let th;
 if ((th = /^repos\\/[^/]+\\/[^/]+\\/issues\\/(\\d+)\\/comments\\?per_page=100&page=(\\d+)$/.exec(path))) {
   if ((data.unreadableThread || []).includes(Number(th[1]))) die("gh: HTTP 502");
@@ -1344,6 +1357,10 @@ if ((th = /^repos\\/[^/]+\\/[^/]+\\/issues\\/(\\d+)\\/comments\\?per_page=100&pa
 }
 if (path.startsWith("search/issues")) say({ items: data.search || [] });
 let m;
+// The merge queue's runs, their jobs, and each failed job's annotations and log.
+if (path.includes("event=merge_group")) { if (!data.queueRuns) die("gh: HTTP 502"); say({ workflow_runs: data.queueRuns }); }
+if ((m = /actions\\/runs\\/(\\d+)\\/jobs/.exec(path))) say({ jobs: (data.jobs || {})[m[1]] || [] });
+if ((m = /check-runs\\/(\\d+)\\/annotations/.exec(path))) say((data.annotations || {})[m[1]] || []);
 if (method === "PUT" && (m = /pulls\\/(\\d+)\\/update-branch$/.exec(path))) {
   if ((data.refuseUpdate || []).includes(Number(m[1]))) die("gh: refusing to allow a GitHub App to create or update workflow \`.github/workflows/ci.yml\` without \`workflows\` permission (HTTP 403)");
   say({ message: "Updating pull request branch." });
@@ -3037,6 +3054,136 @@ describe("merge-bot: what it must never do", () => {
   });
 });
 
+describe("merge-bot: a green PR is told why it is not queued (I)", () => {
+  const S = "no `Pod session: <uuid>` line";
+  const noSession = (n: number, over: Pr = {}) =>
+    pr({
+      number: n,
+      id: `PR_${n}`,
+      headRefOid: sha(String(n)),
+      body: "What.",
+      ...over,
+    });
+  const told = (calls: Call[]) =>
+    calls.filter(
+      (c) => c.args[2] === "POST" && /\/comments$/.test(c.args[3] ?? "")
+    );
+  const bodyOf = (c: Call) => JSON.parse(c.input).body as string;
+
+  // Each kind, from the text enqueueReasons itself writes.
+  it.each([
+    ["session", { pr: noSession(1) }],
+    ["shared-commit", { pr: pr(), shared: { owner: 9, oid: "a".repeat(40) } }],
+    ["depends-on", { pr: pr(), depends: { state: "waiting", behind: [] } }],
+    ["depends-on", { pr: pr(), depends: { state: "rides", behind: [20] } }],
+    [
+      "infra",
+      { pr: pr(), files: [{ filename: "scripts/ci/x.mjs" }], now: NOW },
+    ],
+    ["dependabot", { pr: pr({ headRefName: "dependabot/x" }) }],
+    [
+      "dependabot",
+      { pr: pr({ author: { login: "dependabot" } }), commits: false },
+    ],
+  ])("%s: told, with what gets it queued", (kind, input) => {
+    const reasons = enqueueReasons(input);
+    const why = notQueuedWhy(reasons);
+    expect(why?.kinds, reasons.join("; ")).toEqual([kind]);
+    expect(why?.body.startsWith(`<!-- not-queued: ${kind} -->\n`)).toBe(true);
+    for (const r of reasons) expect(why?.body).toContain(`- ${r}. `);
+  });
+  it("silent when the PR says it already: a draft, a conflict, queued, a red check, a red main", () => {
+    for (const input of [
+      { pr: noSession(1, { isDraft: true }) },
+      { pr: noSession(1, { mergeable: "CONFLICTING" }) },
+      { pr: noSession(1, { isInMergeQueue: true }) },
+      { pr: noSession(1), mainRed: "red" },
+      {
+        pr: noSession(1),
+        checks: { ok: false, missing: [], notGreen: ["Full suite: failure"] },
+      },
+    ]) {
+      const reasons = enqueueReasons(input);
+      expect(reasons).toContain(S);
+      expect(notQueuedWhy(reasons), reasons.join("; ")).toBeNull();
+    }
+    expect(notQueuedWhy([])).toBeNull();
+  });
+
+  it("a green PR without a session line gets one comment, with the bot's token", async () => {
+    const { r, calls, out } = await bot({
+      prs: [noSession(1)],
+      checks: { [sha("1")]: greenOn(sha("1")) },
+    });
+    expect(r).toMatchObject({ code: 0, told: [1], enqueued: [] });
+    expect(told(calls)).toHaveLength(1);
+    expect(told(calls)[0].token).toBe("bot-token");
+    expect(bodyOf(told(calls)[0])).toContain(S);
+    expect(out).toContain("#1 told why it is not queued (session)");
+  });
+  it("a PR whose checks are not green is not told", async () => {
+    const { calls } = await bot({
+      prs: [noSession(1)],
+      checks: { [sha("1")]: greenOn(sha("1")).slice(1) },
+    });
+    expect(told(calls)).toEqual([]);
+  });
+  it("said once: the marker in the thread silences the next pass; other reasons speak again", async () => {
+    const thread = (kind: string) => ({
+      comments: { nodes: [{ body: `<!-- not-queued: ${kind} -->\nx` }] },
+    });
+    const checks = { [sha("1")]: greenOn(sha("1")) };
+    const again = await bot({ prs: [noSession(1, thread("session"))], checks });
+    expect(told(again.calls)).toEqual([]);
+    const other = await bot({ prs: [noSession(1, thread("infra"))], checks });
+    expect(told(other.calls)).toHaveLength(1);
+  });
+  it("a CI change is told when it will be queued", async () => {
+    const { calls } = await bot({
+      prs: [pr({ number: 6, id: "PR_6", headRefOid: sha("6") })],
+      checks: { [sha("6")]: greenOn(sha("6")) },
+      files: { 6: [{ filename: ".github/workflows/ci.yml" }] },
+    });
+    expect(told(calls).map(bodyOf).join()).toContain(INFRA_REASON);
+  });
+  it("at most MAX_WHY_COMMENTS a pass; a dry run writes none", async () => {
+    const nums = [1, 2, 3, 4, 5, 6, 7];
+    const data = {
+      prs: nums.map((n) => noSession(n)),
+      checks: Object.fromEntries(
+        nums.map((n) => [sha(String(n)), greenOn(sha(String(n)))])
+      ),
+    };
+    const live = await bot(data);
+    expect(told(live.calls)).toHaveLength(MAX_WHY_COMMENTS);
+    const dry = await bot(data, { vars: { MERGE_BOT_DRY_RUN: "true" } });
+    expect(dry.calls.filter(isWrite)).toEqual([]);
+    expect(dry.out).toContain("#1 WOULD be told why it is not queued");
+  });
+
+  it("the marker is found past the listing's last 50 comments; an unreadable thread counts as told", () => {
+    const M = "<!-- not-queued: session -->";
+    const long = pr({ comments: { totalCount: 130, nodes: [{ body: "x" }] } });
+    const page = (n: number, last = "x") =>
+      Array.from({ length: n }, (_, i) => ({ body: i === n - 1 ? last : "x" }));
+    const read = (pages: unknown[]) => ({
+      rest: (path: string) => {
+        const p = pages[Number(/&page=(\d+)$/.exec(path)?.[1]) - 1];
+        if (p instanceof Error) throw p;
+        return p;
+      },
+    });
+    const has = (pages: unknown[], on = long) =>
+      hasMarker(read(pages), BACKEND, on, M, "t");
+    expect(has([page(100), page(30, `${M}\n`)])).toBe(true);
+    expect(has([page(100), page(30)])).toBe(false);
+    expect(has([new Error("HTTP 502")])).toBe(true);
+    // A short thread is whole in the listing: nothing is read.
+    const short = pr({ comments: { totalCount: 1, nodes: [{ body: "x" }] } });
+    expect(has([new Error("read")], short)).toBe(false);
+  });
+});
+
 describe("merge-bot: the app lands first (a Companion in app-bases holds)", () => {
   // Through the real resolver, app-bases answered by a fake client.
   const holds = async (
@@ -3197,7 +3344,7 @@ describe("merge-bot: a fix names its problem (scripts/ci/fix-names.mjs)", () => 
 
   it("says nothing to a fix that names its problem (and has no repeat), a feat, or Dependabot", async () => {
     const named = await bot({
-      ...data({ body: "Fixes-finding: 630ff4f7" }),
+      ...data({ body: `Fixes-finding: 630ff4f7\nPod session: ${SID}\n` }),
       merged: [],
       search: [],
     });
@@ -3216,7 +3363,7 @@ describe("merge-bot: a fix names its problem (scripts/ci/fix-names.mjs)", () => 
 
   it("a PR long open that names its problem costs no history read, pass after pass", async () => {
     const old = data({
-      body: "Fixes-finding: 630ff4f7",
+      body: `Fixes-finding: 630ff4f7\nPod session: ${SID}\n`,
       createdAt: new Date(NOW - 5 * 3_600_000).toISOString(),
     });
     for (let pass = 0; pass < 2; pass++) {
@@ -3292,5 +3439,680 @@ describe("merge-bot: a fix names its problem (scripts/ci/fix-names.mjs)", () => 
     );
     expect(wf).toContain("scripts/ci/fix-names.mjs");
     expect(wf).not.toMatch(/issues: write/);
+  });
+});
+
+// ── J. a queue failure is sorted first ──────────────────────────────────────
+// Shapes read from real queue runs on 31 Dec 2026 (run ids beside each).
+const step = (name: string, conclusion = "failure") => ({ name, conclusion });
+const job = (id: number, name: string, steps: Pr[], over: Pr = {}) => ({
+  id,
+  name,
+  conclusion: "failure",
+  steps,
+  ...over,
+});
+const failNote = (message: string) => ({
+  annotation_level: "failure",
+  message,
+});
+const JUDGE = "Test ratchet (all shards, against the known-red baseline)";
+const CERTAIN =
+  "certain red in this shard: apps/pod-admin/view.test.tsx: AssertionError: expected [] to deeply equal [ 1 ]";
+const DOCKER_JOBS = [
+  job(11, "Full suite (shard 1/12)", [step("Initialize containers")]),
+  job(12, "Full suite", [step(JUDGE), step("Every shard job succeeded")]),
+];
+const RED_TEST_JOBS = [
+  job(21, "Full suite (shard 1/12)", [
+    step("Shard verdict (certain red only)"),
+  ]),
+  job(22, "Full suite (shard 2/12)", [step("Test (shard 2/12)", "cancelled")], {
+    conclusion: "cancelled",
+  }),
+  job(23, "Full suite", [step(JUDGE), step("Every shard job succeeded")]),
+];
+const NOTES = {
+  11: [failNote("Docker pull failed with exit code 1")],
+  21: [failNote("Process completed with exit code 1."), failNote(CERTAIN)],
+};
+
+describe("merge-bot: why the queue failed a PR (scripts/ci/queue-failure.mjs)", () => {
+  const sort = (jobs: Pr[], errors: Pr = {}, logs: Pr = {}) =>
+    classifyRun(jobs, REQUIRED_CHECKS, (j: Pr) => ({
+      errors: errors[j.id] ?? [],
+      log: () => logs[j.id] ?? null,
+    }));
+  const layout = [
+    job(1, "Full suite (shard 1/12)", [step("Monorepo layout + dependencies")]),
+  ];
+  const ratchet = [job(1, "Full suite", [step(JUDGE)])];
+  const judgeLog = (reason: string) =>
+    [
+      "2026-12-30T07:49:00.1234567Z   [new-failure]",
+      "2026-12-30T07:49:00.1234567Z   select:apps/pod-admin#shard3    67 files     0 red     810/810 tests passed",
+      "2026-12-30T07:49:00.1234567Z       1 file(s) fail that are not in the baseline (failed twice).",
+      "2026-12-30T07:49:00.1234567Z       scripts/ci/x.tripwire.test.ts",
+      `2026-12-30T07:49:00.1234567Z         ↳ ${reason}`,
+    ].join("\n");
+
+  it.each([
+    // 50214568678: Docker Hub refused the service image.
+    ["a container that did not start", DOCKER_JOBS, NOTES, {}],
+    // The shards' own Postgres steps (#3325), once that lands.
+    [
+      "a test database that did not start",
+      [job(1, "Full suite (shard 1/12)", [step("Wait for the test database")])],
+      { 1: ["the test database was not ready 5 min after the install"] },
+      {},
+    ],
+    // 50368781220: every shard was green, the judge could not fetch the repo.
+    [
+      "a git checkout",
+      [job(1, "Full suite", [step("Checkout Repository")])],
+      { 1: [failNote("x").message] },
+      {},
+    ],
+    // 50522525515
+    [
+      "an artifact upload",
+      [
+        job(1, "Full suite (shard 3/12)", [
+          step("Upload this shard's reports"),
+        ]),
+      ],
+      {},
+      {},
+    ],
+    // 47117342155
+    [
+      "an npm download",
+      layout,
+      {},
+      { 1: "npm error code EIDLETIMEOUT\nnpm error Idle timeout reached" },
+    ],
+    [
+      "a lost runner",
+      [job(1, "Release gate: lint", [])],
+      { 1: ["The hosted runner lost communication with the server."] },
+      {},
+    ],
+  ])("infrastructure: %s", (_n, jobs, errors, logs) => {
+    expect(sort(jobs as Pr[], errors as Pr, logs as Pr)?.class).toBe("infra");
+  });
+  it.each([
+    [
+      "a certain red of a shard, its test named",
+      RED_TEST_JOBS,
+      { 21: [CERTAIN] },
+      {},
+      "apps/pod-admin/view.test.tsx",
+    ],
+    [
+      "a typecheck",
+      [
+        job(1, "Release gate: typecheck, build, boot", [step("Typecheck")]),
+        job(2, "Release gate", [step("Every Release gate job succeeded")]),
+      ],
+      { 1: ["Argument of type 'x' is not assignable"] },
+      { 1: "src/x.ts(1,1): error TS2345" },
+      "Typecheck: Argument of type",
+    ],
+    [
+      "a test only the judge saw",
+      ratchet,
+      {},
+      { 1: judgeLog("AssertionError: expected 1 to be 2") },
+      "scripts/ci/x.tripwire.test.ts: AssertionError",
+    ],
+    [
+      "a stale lockfile, though the log also names a download",
+      layout,
+      {},
+      { 1: "ERR_PNPM_OUTDATED_LOCKFILE  Cannot install\nETIMEDOUT" },
+      "ERR_PNPM_OUTDATED_LOCKFILE",
+    ],
+    [
+      "one real red among infrastructure's",
+      [...DOCKER_JOBS, ...RED_TEST_JOBS],
+      { 21: [CERTAIN] },
+      {},
+      "view.test.tsx",
+    ],
+  ])("real: %s", (_n, jobs, errors, logs, says) => {
+    const v = sort(jobs as Pr[], errors as Pr, logs as Pr);
+    expect(v?.class).toBe("real");
+    expect(v?.what).toContain(says);
+  });
+  it.each([
+    [
+      "an install that failed for no known cause",
+      layout,
+      { 1: "npm error 404" },
+    ],
+    ["an install whose log cannot be read", layout, {}],
+    [
+      "a download the tool tried again is not the cause",
+      layout,
+      {
+        1: " WARN  GET https://x error (ETIMEDOUT). Will retry in 10 seconds.",
+      },
+    ],
+    [
+      "a judge that saw only a timeout",
+      ratchet,
+      { 1: judgeLog("Error: STACK_TRACE_ERROR") },
+    ],
+    [
+      "a judge left without a cancelled shard's report",
+      [
+        ...ratchet,
+        job(2, "Full suite (shard 1/2)", [], { conclusion: "cancelled" }),
+      ],
+      { 1: judgeLog("AssertionError: x") },
+    ],
+  ])("unknown, so handled as before: %s", (_n, jobs, logs) => {
+    expect(sort(jobs as Pr[], {}, logs as Pr)?.class).toBe("unknown");
+  });
+  const typecheck = [
+    job(1, "Release gate: typecheck, build, boot", [step("Typecheck")]),
+  ];
+  // #3297, run 53045579439: tsc out of heap, no TS error.
+  it.each([
+    ["exit 134", { 1: ["Process completed with exit code 134."] }, "x"],
+    ["exit 137", { 1: ["Process completed with exit code 137."] }, "x"],
+    ["exit 139 under pnpm", {}, " ELIFECYCLE  Exit status 139"],
+    [
+      "exit 134 under turbo",
+      {},
+      "command (/x) pnpm run typecheck exited (134)",
+    ],
+    [
+      "heap OOM behind exit 1",
+      { 1: ["Process completed with exit code 1."] },
+      "FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory",
+    ],
+    ["a full disk", {}, "Error: ENOSPC: No space left on device, write"],
+    ["a log nobody could read", {}, null],
+  ])("a code step that died is never real: %s", (_n, errors, log) => {
+    const logs: Pr = log === null ? {} : { 1: log };
+    expect(sort(typecheck, errors as Pr, logs)?.class).toBe("unknown");
+  });
+  it("a crash is not real behind a certain red, an install or the judge", () => {
+    const oom = "JavaScript heap out of memory";
+    expect(
+      sort(RED_TEST_JOBS, { 21: [`certain red in this shard: a: ${oom}`] })
+        ?.class
+    ).toBe("unknown");
+    expect(sort(layout, {}, { 1: `error TS2345\n${oom}` })?.class).toBe(
+      "unknown"
+    );
+    expect(sort(ratchet, {}, { 1: judgeLog(`Error: ${oom}`) })?.class).toBe(
+      "unknown"
+    );
+  });
+  it.each([
+    "Run actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
+    "Run pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115",
+    "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "Companion refs",
+    "Control plane parity: pnpm store path",
+    "Control plane parity: pnpm store cache",
+    "A step added tomorrow",
+  ])("a step no list names is never real: %s", (name) => {
+    const jobs = [job(1, "Dependent repos typecheck", [step(name)])];
+    expect(sort(jobs, {}, { 1: "boom" })?.class).toBe("unknown");
+  });
+  it("every step that alone means real is still a step of ci.yml", () => {
+    const ci = readFileSync(
+      resolve(
+        dirname(fileURLToPath(import.meta.url)),
+        "../../.github/workflows/ci.yml"
+      ),
+      "utf8"
+    );
+    const names = new Set(
+      [...ci.matchAll(/^ {6}- name: (.+)$/gm)].map((m) =>
+        m[1].trim().replace(/^"(.*)"$/, "$1")
+      )
+    );
+    expect([...CODE_STEPS].filter((s) => !names.has(s as string))).toEqual([]);
+  });
+  it("a step that timed out is unknown, never the machine's", () => {
+    const jobs = [job(1, "Full suite (shard 1/4)", [step("Test (shard 1/4)")])];
+    const note =
+      "The action 'Test (shard 1/4)' has timed out after 45 minutes.";
+    expect(sort(jobs, { 1: [note] })?.class).toBe("unknown");
+  });
+  it("a red job that is not a required check says nothing", () => {
+    // "Targeted tests" is a ci.yml job no ruleset asks for.
+    const other = job(9, "Targeted tests", [step("Verdict")]);
+    expect(sort([other])).toBeNull();
+    expect(sort([...DOCKER_JOBS, other])?.class).toBe("infra");
+  });
+  it("CI text in a comment is one line, with no mention, markup or command", () => {
+    const text = shown("a\n/hold\n@someone <!-- x --> `y`");
+    expect(text).not.toMatch(/[\n@<>`]/);
+    expect(shown("x".repeat(900))).toHaveLength(200);
+  });
+});
+
+describe("merge-bot: infrastructure does not count, a bounded number of times", () => {
+  const f = (...classes: string[]) => classes.map((c) => ({ class: c }));
+  it("counts real and unknown failures, not infrastructure's", () => {
+    expect(countedFailures(f("infra", "infra", "real"))).toBe(1);
+    expect(countedFailures(f("unknown", "real"))).toBe(2);
+  });
+  it("past the bound, infrastructure stops it too", () => {
+    const n = MAX_INFRA_RETRIES_PER_HEAD;
+    expect(countedFailures(f(...Array(n).fill("infra")))).toBe(0);
+    expect(countedFailures(f(...Array(n + 1).fill("infra")))).toBe(
+      MAX_QUEUE_FAILURES_PER_HEAD
+    );
+  });
+});
+
+describe(
+  "merge-bot: a queue failure, end to end, through `gh api`",
+  { timeout: 30_000 },
+  () => {
+    const minute = (m: number) =>
+      `2026-10-29T10:${String(m).padStart(2, "0")}:00Z`;
+    /** #7, green, that the queue removed at each minute; its runs began a minute before. */
+    const failedAt = (minutes: number[], jobs: Pr[], over: Pr = {}): Pr => ({
+      prs: [
+        pr({
+          number: 7,
+          id: "PR_7",
+          headRefOid: sha("7"),
+          timelineItems: {
+            nodes: minutes.map((m) => ({
+              createdAt: minute(m),
+              reason: "failed_checks",
+            })),
+          },
+          ...over,
+        }),
+      ],
+      checks: { [sha("7")]: greenOn(sha("7")) },
+      pulls: { 7: { head: { sha: sha("7") }, draft: false } },
+      queueRuns: minutes.map((m) => ({
+        id: 900 + m,
+        html_url: `https://github.com/${BACKEND}/actions/runs/${900 + m}`,
+        head_branch: `gh-readonly-queue/main/pr-7-${sha("b")}`,
+        head_sha: sha("c"),
+        conclusion: "failure",
+        created_at: minute(m - 1),
+      })),
+      jobs: Object.fromEntries(minutes.map((m) => [900 + m, jobs])),
+      annotations: NOTES,
+    });
+    const comments = (calls: Call[]) =>
+      calls
+        .filter((c) => c.args[2] === "POST" && /comments$/.test(c.args[3]))
+        .map((c) => JSON.parse(c.input).body as string);
+    const drafts = (calls: Call[]) =>
+      mutations(calls, "convertPullRequestToDraft");
+    const DRAFT_NOTE = queueDraftMarker(sha("7"), 930);
+    const told = (at: string, marker = DRAFT_NOTE) => ({
+      comments: { nodes: [{ body: `${marker}\nx`, createdAt: at }] },
+    });
+
+    it("failed twice on infrastructure: let back in, no comment, no draft", async () => {
+      const { r, calls, out } = await bot(failedAt([30, 50], DOCKER_JOBS));
+      expect(r).toMatchObject({ code: 0, enqueued: [7], drafted: [] });
+      expect(comments(calls)).toEqual([]);
+      expect(drafts(calls)).toEqual([]);
+      expect(out).toMatch(
+        /on infrastructure .*Docker pull failed.*not counted/
+      );
+    });
+    it("past the bound it stays out, and the comment blames the machines", async () => {
+      const { r, calls } = await bot(failedAt([20, 30, 40, 50], DOCKER_JOBS));
+      expect(r).toMatchObject({ enqueued: [], drafted: [] });
+      expect(comments(calls)).toHaveLength(1);
+      expect(comments(calls)[0]).toMatch(/on the machines, not on its code/);
+    });
+    it("one real failure: told first, then back to draft, and not queued", async () => {
+      const { r, calls } = await bot(failedAt([30], RED_TEST_JOBS));
+      expect(r).toMatchObject({ code: 0, enqueued: [], drafted: [7] });
+      const [body] = comments(calls);
+      expect(comments(calls)).toHaveLength(1);
+      expect(body.startsWith(`${DRAFT_NOTE}\n`)).toBe(true);
+      expect(body).toContain("apps/pod-admin/view.test.tsx");
+      expect(body).toContain("actions/runs/930");
+      expect(body).toContain(`Pod session: ${SID}`);
+      // The pod ignores a draft's reds: the owner hears of it BEFORE.
+      const writes = calls.filter(isWrite);
+      expect(writes.map((c) => c.token)).toEqual(["bot-token", "bot-token"]);
+      expect(writes[0].args[3]).toMatch(/issues\/7\/comments$/);
+      expect(drafts([writes[1]])).toHaveLength(1);
+    });
+    it("no comment, no draft: a refused comment converts nothing, queues nothing, and turns the pass red", async () => {
+      const { r, calls } = await bot({
+        ...failedAt([30], RED_TEST_JOBS),
+        refuseComment: true,
+      });
+      expect(r).toMatchObject({ code: 1, enqueued: [], drafted: [] });
+      expect(drafts(calls)).toEqual([]);
+    });
+    it("a refused conversion is seen, and tried again without a second comment", async () => {
+      const first = await bot({
+        ...failedAt([30], RED_TEST_JOBS),
+        refuseDraft: true,
+      });
+      expect(first.r).toMatchObject({ code: 1, enqueued: [], drafted: [] });
+      expect(first.out).toMatch(/::error::#7 .*Resource not accessible/);
+      const next = await bot(
+        failedAt([30], RED_TEST_JOBS, told("2026-10-29T10:35:00Z"))
+      );
+      expect(next.r.drafted).toEqual([7]);
+      expect(comments(next.calls)).toEqual([]);
+    });
+    it("marked ready after the failure: someone answered it, so it is queued again", async () => {
+      const { r, calls } = await bot(
+        failedAt([30], RED_TEST_JOBS, {
+          readied: { nodes: [{ createdAt: minute(40) }] },
+        })
+      );
+      expect(r).toMatchObject({ enqueued: [7], drafted: [] });
+      expect(drafts(calls)).toEqual([]);
+    });
+    it.each([
+      ["labelled security", labelled("security")],
+      ["labelled hold", labelled("hold")],
+      ["on /hold", { comments: { nodes: [holdComment("/hold", minute(40))] } }],
+      ["a main-red fix", { headRefName: "fix/main-red-x" }],
+      ["already a draft", { isDraft: true }],
+    ])("never drafts or comments on a PR %s", async (_n, over) => {
+      const { r, calls } = await bot(failedAt([30], RED_TEST_JOBS, over));
+      expect(r.drafted).toEqual([]);
+      expect(drafts(calls)).toEqual([]);
+      expect(comments(calls)).toEqual([]);
+    });
+    it("drafts nothing and says nothing while main is red", async () => {
+      const { r, calls } = await bot({
+        ...failedAt([30], RED_TEST_JOBS),
+        mainRuns: RED_MAIN,
+      });
+      expect(r.drafted).toEqual([]);
+      expect(drafts(calls)).toEqual([]);
+      expect(comments(calls)).toEqual([]);
+    });
+    it("a push since the listing leaves it alone", async () => {
+      const { r } = await bot({
+        ...failedAt([30], RED_TEST_JOBS),
+        pulls: { 7: { head: { sha: sha("8") }, draft: false } },
+      });
+      expect(r.drafted).toEqual([]);
+    });
+    it("a red built on another entry that did not pass is not blamed on it (#3196 on #3190)", async () => {
+      const data = failedAt([30], RED_TEST_JOBS);
+      const ahead = { id: 1, head_sha: sha("b"), conclusion: "failure" };
+      const blamed = await bot({
+        ...data,
+        queueRuns: [...data.queueRuns, { ...ahead, conclusion: "success" }],
+      });
+      expect(blamed.r.drafted).toEqual([7]);
+      const { r } = await bot({
+        ...data,
+        queueRuns: [...data.queueRuns, ahead],
+      });
+      expect(r).toMatchObject({ enqueued: [7], drafted: [] });
+    });
+    it("an old failure moves nothing to draft", async () => {
+      const { r } = await bot(failedAt([30], RED_TEST_JOBS), {
+        now: Date.parse("2026-10-31T12:00:00Z"),
+      });
+      expect(r.drafted).toEqual([]);
+    });
+    it("a dry run says it and writes nothing", async () => {
+      const { calls, out } = await bot(failedAt([30], RED_TEST_JOBS), {
+        vars: { MERGE_BOT_DRY_RUN: "true" },
+      });
+      expect(calls.filter(isWrite)).toEqual([]);
+      expect(out).toContain("#7 WOULD go back to draft");
+    });
+    it("the drafted PR is not swept as a 48 h stale draft, nor told a second time", () => {
+      const old = pr({
+        number: 7,
+        headRefOid: sha("7"),
+        isDraft: true,
+        lastCommit: {
+          nodes: [
+            {
+              commit: { oid: sha("7"), committedDate: "2026-10-20T00:00:00Z" },
+            },
+          ],
+        },
+        timelineItems: {
+          nodes: [20, 30].map((m) => ({
+            createdAt: minute(m),
+            reason: "failed_checks",
+          })),
+        },
+      });
+      const sweep = (p: Pr, failures: number) =>
+        sweepDecisions([p], NOW, {
+          closeDrafts: true,
+          queueFailed: {
+            7: {
+              head: sha("7"),
+              failures,
+              lastFailureAt: Date.parse(minute(30)),
+            },
+          },
+        })[0].action;
+      const drafted = { ...old, ...told("2026-10-29T10:35:00Z") };
+      expect(sweep(old, 1)).toBe("close-draft");
+      expect(sweep(drafted, 1)).toBe("none");
+      expect(sweep(old, 2)).toBe("comment-queue-failed");
+      expect(sweep(drafted, 2)).toBe("none");
+    });
+  }
+);
+
+// ── K. a /hold with a reason and an end ─────────────────────────────────────
+describe("merge-bot: a /hold may say why and until when (K)", () => {
+  const held = (body: string, at = "2026-10-29T10:30:00Z") =>
+    holdComment(body, at);
+  const withHolds = (...nodes: Pr[]) =>
+    pr({ number: 7, id: "PR_7", headRefOid: sha("7"), comments: { nodes } });
+  const settle = (p: Pr, pull: Pr | Error | null = null, now = NOW) =>
+    settleHolds(
+      {
+        rest: () => {
+          if (pull instanceof Error) throw pull;
+          return pull;
+        },
+      },
+      BACKEND,
+      [p],
+      "t",
+      now
+    );
+  const MERGED = { merged: true, base: { ref: "main" } };
+
+  it.each([
+    ["/hold", {}],
+    [" /hold ", {}],
+    ["/hold: the founder reads it", { reason: "the founder reads it" }],
+    ["/hold until #3258 merged", { pr: 3258 }],
+    [
+      "/hold until #3258 merged: same table",
+      { pr: 3258, reason: "same table" },
+    ],
+    ["/hold until 2027-01-15", { time: Date.parse("2027-01-15T00:00Z") }],
+    [
+      "/hold until 2027-01-15T14:30Z: demo",
+      { time: Date.parse("2027-01-15T14:30Z"), reason: "demo" },
+    ],
+    ["/hold until Alice is back", { unread: true }],
+    ["/hold until 2027-99-99", { unread: true }],
+    ["/holding", null],
+    ["/hold this for me", null], // was never a hold: unchanged
+    ["please do not /hold until #1 merged", null],
+  ])("%s", (line, terms) => {
+    expect(holdTerms(line)).toEqual(terms);
+  });
+  it("a bare /hold reads exactly as before, and nothing ends it", () => {
+    const p = withHolds(held("/hold"));
+    expect(settle(p, MERGED, NOW * 2)).toEqual([]);
+    expect(holdOf(p)).toEqual({
+      by: "Antoinesrvt",
+      at: Date.parse("2026-10-29T10:30:00Z"),
+    });
+  });
+  it("holds until the PR is merged into main; closed, elsewhere or unreadable keeps it", () => {
+    const p = () => withHolds(held("/hold until #9 merged: same table"));
+    expect(holdOf(p())).toMatchObject({ pr: 9, reason: "same table" });
+    for (const pull of [
+      { merged: false, base: { ref: "main" } },
+      { merged: true, base: { ref: "stack" } },
+      new Error("HTTP 502"),
+      null,
+    ]) {
+      const q = p();
+      expect(settle(q, pull)).toEqual([]);
+      expect(holdOf(q)).not.toBeNull();
+    }
+    const q = p();
+    expect(settle(q, MERGED)).toHaveLength(1);
+    expect(holdOf(q)).toBeNull();
+  });
+  it("holds until its time, not a minute less", () => {
+    const line = "/hold until 2026-10-29T12:00Z";
+    const before = withHolds(held(line));
+    expect(settle(before, null, NOW - 60_000)).toEqual([]);
+    expect(holdOf(before)).not.toBeNull();
+    const after = withHolds(held(line));
+    expect(settle(after, null, NOW)).toHaveLength(1);
+    expect(holdOf(after)).toBeNull();
+  });
+  it("an ended hold does not lift an earlier bare /hold", () => {
+    const p = withHolds(
+      held("/hold", "2026-10-29T10:00:00Z"),
+      held("/hold until #9 merged")
+    );
+    settle(p, MERGED);
+    expect(holdOf(p)).toEqual({
+      by: "Antoinesrvt",
+      at: Date.parse("2026-10-29T10:00:00Z"),
+    });
+  });
+  it("an end nobody can read holds, and the reason says how to write one", () => {
+    const p = withHolds(held("/hold until Alice is back"));
+    expect(settle(p, MERGED, NOW * 2)).toEqual([]);
+    expect(decide(p).reasons.join()).toMatch(/its end was not understood/);
+  });
+  it("end to end: held while #9 is open, queued and told once when it is merged", async () => {
+    const data = (over: Pr = {}, more: Pr[] = []) => ({
+      prs: [withHolds(held("/hold until #9 merged: same table"), ...more)],
+      checks: { [sha("7")]: greenOn(sha("7")) },
+      ...over,
+    });
+    const posts = (calls: Call[]) =>
+      calls.filter((c) => c.args[2] === "POST" && /comments$/.test(c.args[3]));
+    const waiting = await bot(data({ pulls: { 9: { merged: false } } }));
+    expect(waiting.r.enqueued).toEqual([]);
+    expect(waiting.out).toMatch(/until #9 is merged: same table/);
+    const done = await bot(data({ pulls: { 9: MERGED } }));
+    expect(done.r.enqueued).toEqual([7]);
+    expect(posts(done.calls)).toHaveLength(1);
+    const body = JSON.parse(posts(done.calls)[0].input).body as string;
+    expect(body).toMatch(/ended by itself: #9 is merged/);
+    const again = await bot(
+      data({ pulls: { 9: MERGED } }, [
+        { body, createdAt: "2026-10-29T11:00:00Z" },
+      ])
+    );
+    expect(again.r.enqueued).toEqual([7]);
+    expect(posts(again.calls)).toEqual([]);
+  });
+  it("end to end: it takes a queued PR out, and an ended one takes nothing out", async () => {
+    const data = (merged: boolean) => ({
+      prs: [
+        {
+          ...withHolds(held("/hold until #9 merged")),
+          isInMergeQueue: true,
+        },
+      ],
+      pulls: { 9: { ...MERGED, merged } },
+    });
+    expect((await bot(data(false))).r.dequeued).toEqual([7]);
+    expect((await bot(data(true))).r.dequeued).toEqual([]);
+  });
+});
+
+// ── L. two PRs on the same files ────────────────────────────────────────────
+describe("merge-bot: a PR that changes a queued PR's files is told once (L)", () => {
+  const FILE = "packages/api/src/shared.ts";
+  const on = (n: number, over: Pr = {}, path = FILE) =>
+    pr({
+      number: n,
+      id: `PR_${n}`,
+      headRefOid: sha(String(n)),
+      files: { nodes: [{ path }] },
+      ...over,
+    });
+  const queuedAt = (at: string) => ({
+    isInMergeQueue: true,
+    enqueues: { nodes: [enqueuedBy("Antoinesrvt", at)] },
+  });
+  const pairs = (prs: Pr[], queued: number[]) =>
+    sameFiles(
+      prs,
+      queued,
+      new Map(prs.map((p) => [p.number, p.files.nodes.map((f: Pr) => f.path)]))
+    ).map((x: Pr) => [x.pr.number, x.other]);
+
+  it("tells the ready PR, not the queued one; of two queued, the later", () => {
+    const first = on(2, queuedAt("2026-10-29T10:00:00Z"));
+    expect(pairs([on(1), first], [2])).toEqual([[1, 2]]);
+    const later = on(1, queuedAt("2026-10-29T11:00:00Z"));
+    expect(pairs([later, first], [2, 1])).toEqual([[1, 2]]);
+  });
+  it.each([
+    ["other files", on(1, {}, "packages/api/src/other.ts")],
+    ["a draft", on(1, { isDraft: true })],
+    ["a conflict", on(1, { mergeable: "CONFLICTING" })],
+    [
+      "a held PR",
+      on(1, {
+        comments: { nodes: [holdComment("/hold", "2026-10-29T10:00:00Z")] },
+      }),
+    ],
+    ["a stack that says so", on(1, { body: "Depends-On: #2" })],
+    [
+      "a stack that shares a commit",
+      on(1, { commits: { nodes: [{ commit: { oid: "own-2" } }] } }),
+    ],
+  ])("says nothing for %s", (_n, p) => {
+    expect(pairs([p as Pr, on(2, { isInMergeQueue: true })], [2])).toEqual([]);
+  });
+  it("a file every PR regenerates does not count", () => {
+    const lock = "pnpm-lock.yaml";
+    expect(
+      pairs([on(1, {}, lock), on(2, { isInMergeQueue: true }, lock)], [2])
+    ).toEqual([]);
+  });
+  it("end to end: one comment, and the PR is still enqueued (a warning, never a gate)", async () => {
+    const data = (over: Pr = {}) => ({
+      prs: [on(1, over), on(2, queuedAt("2026-10-29T10:00:00Z"))],
+      checks: { [sha("1")]: greenOn(sha("1")) },
+    });
+    const posts = (calls: Call[]) =>
+      calls.filter((c) => c.args[2] === "POST" && /comments$/.test(c.args[3]));
+    const { r, calls } = await bot(data());
+    expect(r).toMatchObject({ code: 0, enqueued: [1], sameFiles: [1] });
+    expect(posts(calls)).toHaveLength(1);
+    const body = JSON.parse(posts(calls)[0].input).body as string;
+    expect(body).toContain("#2 is in the merge queue");
+    expect(body).toContain(FILE);
+    const again = await bot(data({ comments: { nodes: [{ body }] } }));
+    expect(posts(again.calls)).toEqual([]);
+    const dry = await bot(data(), { vars: { MERGE_BOT_DRY_RUN: "true" } });
+    expect(dry.calls.filter(isWrite)).toEqual([]);
+    expect(dry.out).toContain("#1 WOULD be told it changes the same files");
   });
 });

@@ -229,6 +229,7 @@ describe("W6 read/resolve verbs — registry", () => {
       "governance.recommend_raise_proposal_cap",
       "governance.recommend_tighten",
       "governance.recommend_tighten_posture",
+      "graph.neighbours",
       "graph.relations",
       // http.get_json (W3-6) GETs a public JSON API on a host the pod allows
       // and returns the parsed JSON; it writes nothing. Adding a host

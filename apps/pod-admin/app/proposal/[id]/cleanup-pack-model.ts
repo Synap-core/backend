@@ -78,6 +78,19 @@ export type PackGroupAction =
   | "update_entities"
   | "delete_entities";
 
+/**
+ * An `add_link` item read as a link: the verb in words, the thing it links
+ * to (a door to its page), and the agent's evidence. The row's subject is
+ * the link's source, so the page draws `[source] verb → [target]`.
+ */
+export interface PackLink {
+  /** The relation's slug through the one token door ("relates_to" → "Relates to"). */
+  verb: string;
+  target: { id: string; name: string; href: string | null };
+  /** The agent could not confirm it: drawn dashed, and said in words. */
+  doubtful: boolean;
+}
+
 export interface CleanupPackRow {
   ref: string;
   action: PackGroupAction;
@@ -100,6 +113,8 @@ export interface CleanupPackRow {
   outcome: StoredItemOutcome | null;
   /** Applied, and its action has a user-reachable undo (`proposals.revertItem`). */
   canUndo: boolean;
+  /** Set for an `add_link` item whose params read; null for every other row. */
+  link: PackLink | null;
 }
 
 export interface CleanupPackGroup {
@@ -158,6 +173,50 @@ function isV3Action(
   return (CLEANUP_PACK_ACTIONS as readonly string[]).includes(action);
 }
 
+/**
+ * An `add_link` item as a link, or null (another action, a legacy row, or
+ * params that do not read). The target's kind is not stored with the item,
+ * so its door opens the object page by id (`/open/entity/<id>`).
+ */
+function readLink(it: ReadCleanupPackItem): PackLink | null {
+  const item = it.item;
+  if (!item || item.action !== "add_link") return null;
+  const p = item.params as
+    | { relationType?: unknown; targetId?: unknown; targetName?: unknown }
+    | undefined;
+  if (
+    !p ||
+    typeof p.relationType !== "string" ||
+    typeof p.targetId !== "string" ||
+    typeof p.targetName !== "string"
+  ) {
+    return null;
+  }
+  return {
+    verb: humanizeToken(p.relationType),
+    target: {
+      id: p.targetId,
+      name: p.targetName,
+      href: objectPage("entity", p.targetId),
+    },
+    doubtful:
+      item.origin === "analysis" && item.analysis?.verdict === "inconclusive",
+  };
+}
+
+/**
+ * What a link row says under its line: only the agent's claim. The verb and
+ * the target are the line itself, so the cleanup caption ("Relates to X · …")
+ * would say them twice.
+ */
+function linkEvidence(it: ReadCleanupPackItem): string {
+  const item = it.item;
+  if (!item || item.origin !== "analysis" || !item.analysis) return "";
+  return item.analysis.verdict === "inconclusive"
+    ? `not confirmed: ${item.analysis.claim}`
+    : item.analysis.claim;
+}
+
 /** PURE: a stored cleanup pack → its item-by-item review. Never throws. */
 export function deriveCleanupPackReview(
   proposal: { status: string; data: unknown },
@@ -179,6 +238,7 @@ export function deriveCleanupPackReview(
           : "leave_out"
         : "apply";
     const outcome = outcomes[it.ref] ?? null;
+    const link = readLink(it);
     const row: CleanupPackRow = {
       ref: it.ref,
       action: it.action,
@@ -186,7 +246,11 @@ export function deriveCleanupPackReview(
       href: objectPage(it.subject.kind, it.subject.id),
       // A legacy row's stored reason may promise an undo no door gives: the
       // heading alone says what it does.
-      reasonLine: it.item ? cleanupItemReason(it.item, now) : "",
+      reasonLine: link
+        ? linkEvidence(it)
+        : it.item
+          ? cleanupItemReason(it.item, now)
+          : "",
       origin: it.origin,
       facts: (it.item?.evidence.facts ?? []).map((f) => ({
         key: f.key,
@@ -204,6 +268,7 @@ export function deriveCleanupPackReview(
         outcome?.outcome === "applied" &&
         !it.legacy &&
         it.item?.reversible === true,
+      link,
     };
     const list = byAction.get(it.action) ?? [];
     list.push(row);

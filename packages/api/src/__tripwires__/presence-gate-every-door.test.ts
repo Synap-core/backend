@@ -392,6 +392,8 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
     "apps.adminSetPolicy":
       "FOUNDER: which apps members may connect (decision 15a58e96); each connection is still its member's own act, or an app the admin approved (apps.adminApprovePodApp)",
     "apps.adminRevokePodApproval": "only takes power away",
+    "apps.setManagerMayRenew":
+      "FOUNDER: the owner's switch for a managed pod's manager renewing apps already approved (never adding one)",
     "apps.adminUntrustApp": "only takes power away (ends a trust at once)",
     "machines.rename": "a label",
     "machines.revoke": "only takes power away",
@@ -431,6 +433,8 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
     "shares.shareViewCopy":
       "one frozen copy of a view to one named person, as shares.sharePage; revocable",
     "shares.rotateLink": "replaces a share link (the old one stops)",
+    "shares.publicLink":
+      "hands back the link of a page the person already published and may stop; it makes and widens nothing",
     "shares.publish": "FOUNDER: publishes the person's own content; revocable",
     "shares.configureSite": "FOUNDER: a public site of the person's content",
     "shares.publishSite": "FOUNDER: a public site of the person's content",

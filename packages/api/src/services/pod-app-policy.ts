@@ -28,7 +28,9 @@
  *
  * Written only by a signed-in pod admin through `apps.adminSetPolicy`,
  * `apps.adminApprovePodApp` and `apps.adminRevokePodApproval`, which refuse an
- * agent's credential; nothing else writes it.
+ * agent's credential. One more writer: a managed pod's manager may RENEW an
+ * approval that exists (`pod-app-renewal.ts`), unless the owner turned that
+ * off (`apps.setManagerMayRenew`). Nothing else writes it.
  */
 
 import {
@@ -68,6 +70,8 @@ export interface PodAppPolicy {
   approved: PodAppApproval[];
   /** Apps a pod admin marked trusted, as stored (see `podAppTrusted` for whether one holds now). */
   trusted: PodAppTrust[];
+  /** On a managed pod, its manager may renew an app already approved (default true). */
+  managerMayRenew: boolean;
   /** Who last changed it, and when; null while it is the default. */
   changedBy: string | null;
   changedAt: string | null;
@@ -135,6 +139,7 @@ export async function readPodAppPolicy(): Promise<PodAppPolicy> {
     allowUnverified: mode === "all",
     approved: approvalsOf(stored),
     trusted: trustedOf(stored),
+    managerMayRenew: stored?.managerMayRenew !== false,
     changedBy: stored?.changedBy ?? null,
     changedAt: stored?.changedAt ?? null,
   };
@@ -227,6 +232,11 @@ async function writePodApps(next: PodAppsPolicySetting): Promise<void> {
     const stored = trustedOf(await readStored());
     if (stored.length > 0) next = { ...next, trusted: stored };
   }
+  // The owner's renewal choice is carried the same way.
+  if (next.managerMayRenew === undefined) {
+    const stored = (await readStored())?.managerMayRenew;
+    if (stored !== undefined) next = { ...next, managerMayRenew: stored };
+  }
   const [existing] = await db
     .select({ id: podSettings.id })
     .from(podSettings)
@@ -264,6 +274,25 @@ export async function setPodAppPolicy(input: {
     allowUnverified: mode === "all",
     mode,
     approved: approvalsOf(stored),
+    changedBy: input.changedBy,
+    changedAt: new Date().toISOString(),
+  });
+  return readPodAppPolicy();
+}
+
+/** The pod owner's choice: may the manager renew apps already approved. The caller checked the owner. */
+export async function setPodAppManagerMayRenew(input: {
+  allowed: boolean;
+  changedBy: string;
+}): Promise<PodAppPolicy> {
+  const stored = await readStored();
+  await writePodApps({
+    ...(stored?.allowUnverified !== undefined
+      ? { allowUnverified: stored.allowUnverified }
+      : {}),
+    ...(isMode(stored?.mode) ? { mode: stored!.mode } : {}),
+    approved: approvalsOf(stored),
+    managerMayRenew: input.allowed,
     changedBy: input.changedBy,
     changedAt: new Date().toISOString(),
   });

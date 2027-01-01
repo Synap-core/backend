@@ -24,10 +24,13 @@ const KNOWN_REASON_CODES: ReadonlySet<string> = new Set(
  * The bucket a rejected proposal contributes to.
  *
  * Precedence: the structured `reasonCode` (migration 0232) when it is one of the
- * pinned taxonomy values; otherwise the trimmed, lowercased free-text
- * `rejectionReason` (rows older than 0232 must not vanish). A free-text value
- * that happens to equal a known code ("duplicate") collapses into that code's
- * bucket for free via the same lowercase compare — no fuzzy matching beyond that.
+ * pinned taxonomy values; otherwise a typed `rejectionReason` counts as `other`
+ * (rows older than 0232 must not vanish). A typed value that equals a known code
+ * ("Duplicate") counts as that code, by a trimmed lowercase compare: no fuzzy
+ * matching beyond that.
+ *
+ * A bucket is ALWAYS a code, never the words: it becomes a histogram key, a
+ * notice's line and a log field, read by people the reviewer did not write to.
  *
  * Returns `undefined` when the rejection carries NO reason at all. Callers must
  * NOT invent one: an unreasoned rejection is `UNKNOWN_REASON`, never a guess.
@@ -37,8 +40,9 @@ export function proposalReasonBucket(
   rejectionReason: string | null | undefined
 ): string | undefined {
   if (reasonCode && KNOWN_REASON_CODES.has(reasonCode)) return reasonCode;
-  const freeText = rejectionReason?.trim().toLowerCase();
-  return freeText || undefined;
+  const typed = rejectionReason?.trim().toLowerCase();
+  if (!typed) return undefined;
+  return KNOWN_REASON_CODES.has(typed) ? typed : "other";
 }
 
 /** Bucket key for a rejection that carries no reason at all. NEVER fabricated. */
@@ -64,7 +68,7 @@ export const UNKNOWN_REASON = "unknown";
  *                           tool's schema/enum, not behind a review gate.
  *
  * Everything else (`wrong_entity`, `wrong_workspace`, `bad_data`, `not_relevant`,
- * `other`, any free text, and `unknown`) is a JUDGMENT fault: the write was
+ * `other`, which holds every typed reason, and `unknown`) is a JUDGMENT fault: the write was
  * well-formed but unwanted. That IS what a `propose` rule is for, so those keep
  * filing `governance.tighten_lane`.
  */
@@ -77,7 +81,7 @@ export const MECHANICAL_REJECTION_REASONS: ReadonlySet<string> = new Set([
 export type RejectionFaultClass = "mechanical" | "judgment";
 
 /**
- * Classify a bucket. `unknown` (and any free text we cannot map) is JUDGMENT by
+ * Classify a bucket. `unknown` (and `other`, any typed reason) is JUDGMENT by
  * design — the fallback must be TODAY's behaviour, never a guess that silently
  * suppresses a rule the humans would have wanted.
  */

@@ -25,6 +25,7 @@
  * to run (or was reverted).
  */
 
+import { entityIdentitySignals } from "../schema/entity-identity-signals.js";
 import { getTableConfig } from "drizzle-orm/pg-core";
 import { sql } from "../client-pg.js";
 import {
@@ -1327,6 +1328,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "grantee_email",
     addedBy: "0588_person_page_shares.sql",
   },
+  // A public link kept, encrypted (0613). Every publish that makes a link
+  // writes it, so without it publishing 500s.
+  {
+    table: "resource_shares",
+    column: "token_encrypted",
+    addedBy: "0613_share_link_kept.sql",
+  },
 
   // A session's OWN phases (0270). Every session read selects `stages`, so a
   // missing column 500s every session door exactly as `criteria` would.
@@ -1763,6 +1771,20 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "oauth_clients",
     column: "requested_pod_place",
     addedBy: "0582_app_pod_place.sql",
+  },
+  // The picture a pod app declares (0614): every client read selects it, as
+  // above.
+  {
+    table: "oauth_clients",
+    column: "logo",
+    addedBy: "0614_oauth_client_logo.sql",
+  },
+  // The lasting names of a document's paragraphs (0617). Every markdown save
+  // writes them; without the table the save goes on and logs an error.
+  {
+    table: "document_block_names",
+    column: "retired",
+    addedBy: "0617_document_block_names.sql",
   },
   // Pod app refresh tokens (0339). /token's refresh grant and /revoke read
   // and write them, and revoking an app revokes them: without the table the
@@ -4067,6 +4089,12 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "skills",
     column: "offer",
     addedBy: "0610_skill_offer.sql",
+  },
+  // The catalog a link reader came from (0619): read with every skill row.
+  {
+    table: "skills",
+    column: "url_patterns_source",
+    addedBy: "0619_reader_publisher.sql",
   }, // "Later" on a request (0381): the needs-you read joins it on every
   // Review page and count, so a missing table fails every needs-you read.
   {
@@ -4249,6 +4277,9 @@ const REQUIRED_INDEX_TABLES = [
   // Hands-off windows (0595): `uq_hands_off_windows_open` IS "one open window
   // per person".
   handsOffWindows,
+  // Identity signals (0611): the unique index over (type, value, record) IS
+  // "one row per record and signal"; every registration conflicts on it.
+  entityIdentitySignals,
 ] as const;
 
 /** Every index declared in the drizzle schema but absent from the live DB. */

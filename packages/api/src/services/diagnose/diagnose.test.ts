@@ -120,7 +120,7 @@ describe("computeAgentScorecard", () => {
     expect(card.rates.approveRate).toBe(0.5);
     expect(card.rates.rejectRate).toBe(0.3333); // rounded to 4dp by design
     expect(card.rejectionReasons[0]).toEqual({
-      reason: "wrong-target",
+      reason: "other",
       count: 2,
     });
     expect(card.dailyCap).toEqual({
@@ -130,7 +130,7 @@ describe("computeAgentScorecard", () => {
     });
   });
 
-  it("buckets on reasonCode first, falling back to normalized free-text — and collapses a matching free-text into the code bucket", () => {
+  it("counts by code: a typed reason that spells a code is that code, any other is `other`", () => {
     const rows: ScorecardProposalRow[] = [
       // Structured reject (0232), no free text — must still count.
       proposalRow({
@@ -148,7 +148,7 @@ describe("computeAgentScorecard", () => {
         targetId: "b",
       }),
       // Older free-text row with no structured code and no code match —
-      // keeps its own bucket, must not vanish from the histogram.
+      // counts as `other`, must not vanish from the histogram.
       proposalRow({
         status: "rejected",
         reasonCode: null,
@@ -168,7 +168,7 @@ describe("computeAgentScorecard", () => {
     expect(card.rejectionReasons).toEqual(
       expect.arrayContaining([
         { reason: "duplicate", count: 2 },
-        { reason: "not enough context", count: 1 },
+        { reason: "other", count: 1 },
       ])
     );
   });

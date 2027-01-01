@@ -5,7 +5,7 @@
     "packages/types/src/fact-catalog (payload schemas)",
     "packages/types/src/events/unified.ts (naming grammar)"
   ],
-  "eventCount": 211,
+  "eventCount": 212,
   "events": [
     {
       "key": "ENTITY_CREATED",
@@ -2918,7 +2918,7 @@
         "properties": {
           "what": {
             "type": "string",
-            "enum": ["read", "start", "unnamed", "records"]
+            "enum": ["read", "start", "unnamed", "records", "record_start"]
           },
           "inSpace": { "type": "boolean" }
         },
@@ -5341,6 +5341,30 @@
       "payloadSchema": {
         "type": "object",
         "properties": {},
+        "additionalProperties": {}
+      }
+    },
+    {
+      "key": "SHARING_LINK_COPIED",
+      "type": "sharing.copy_link.completed",
+      "label": "Public link shown again",
+      "domain": "Sharing",
+      "description": "A live public link was handed back to a person who may stop it. The link itself is never in it.",
+      "subject": { "type": "sharing", "id": "the share" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "log",
+      "reachesMatcher": false,
+      "waitable": false,
+      "filterKeys": ["resourceId", "resourceType", "shareId"],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "shareId": { "type": "string" },
+          "resourceType": { "type": "string" },
+          "resourceId": { "type": "string" }
+        },
+        "required": ["shareId", "resourceType", "resourceId"],
         "additionalProperties": {}
       }
     },

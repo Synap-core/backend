@@ -6,6 +6,14 @@
 // Export PostgreSQL clients
 export { sql, db, getDb } from "./client-pg.js";
 export { withAdvisoryLock } from "./advisory-lock.js";
+export {
+  registerIdentityLock,
+  withIdentityLock,
+  IdentityLockBusyError,
+  type IdentityLockOptions,
+  type IdentityLockRunner,
+} from "./utils/identity-lock.js";
+export { postgresIdentityLock } from "./utils/postgres-identity-lock.js";
 
 // Export RLS functions
 export {
@@ -248,7 +256,13 @@ export type {
   InsertChannelMessageParams,
   InsertChannelMessageResult,
 } from "./utils/insert-channel-message.js";
-export { ensureExternalChannel } from "./utils/ensure-external-channel.js";
+export {
+  ensureExternalChannel,
+  ExternalChannelHeldError,
+  EXTERNAL_CHANNEL_HELD_MESSAGE,
+  outsideChannelRef,
+  ownExternalChannel,
+} from "./utils/ensure-external-channel.js";
 export type { EnsureExternalChannelArgs } from "./utils/ensure-external-channel.js";
 export {
   setChannelBranchPurpose,
@@ -1022,9 +1036,11 @@ export * from "./utils/automation-playbook-pin.js";
 export * from "./utils/insert-automation.js";
 export * from "./utils/playbook-run-starters.js";
 export * from "./utils/owner-person.js";
+export * from "./utils/live-key.js";
 export * from "./utils/outside-conversations.js";
 export * from "./utils/personal-proposal-targets.js";
 export * from "./utils/space-owner.js";
+export { writerMatchGuard } from "./utils/writer-match-guard.js";
 export * from "./utils/person-time-zone.js";
 export * from "./utils/usable-in-space.js";
 export {

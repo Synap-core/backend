@@ -5,6 +5,7 @@
  * Auth: Hub Protocol API key (Bearer). All writes go through governance.
  */
 
+import { hubDoor } from "../../../access/door-rule.js";
 import { readProjectPillarFields } from "../../../services/projects/pillar-health.js";
 import { z } from "zod";
 import {
@@ -1058,32 +1059,40 @@ export function registerProjectsRoutes(app: HubHono): void {
   });
 
   // Delete a project
-  app.delete("/projects/:id", async (c) => {
-    if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
-      return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
-    }
-    const userId = c.get("userId");
-    const id = requireUuidParam(c, "id");
-    if (id instanceof Response) return id;
+  app.delete(
+    "/projects/:id",
+    hubDoor({
+      class: "governed",
+      act: "record.delete",
+      target: { on: "row", table: "projects", field: "id" },
+    }),
+    async (c) => {
+      if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
+        return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
+      }
+      const userId = c.get("userId");
+      const id = requireUuidParam(c, "id");
+      if (id instanceof Response) return id;
 
-    // The ONE governed delete (`services/projects/delete-project.ts`), shared
-    // with tRPC `projects.delete`: visibility floor first (a foreign id is 404
-    // before governance), then the gate on the PROJECT's workspace, then the
-    // write + audit + side effects. This door used to give the gate no
-    // workspace and delete by id alone — any write key deleted any project.
-    try {
-      const outcome = await deleteProjectGoverned({
-        id,
-        userId,
-        agentUserId: c.get("agentUserId") as string | undefined,
-      });
-      if (outcome.status === "proposed") return jsonGoverned(c, outcome);
-      return c.json({ status: "deleted" });
-    } catch (err) {
-      return c.json(
-        { error: err instanceof Error ? err.message : "Unknown error" },
-        httpStatusForTrpcError(err) as never
-      );
+      // The ONE governed delete (`services/projects/delete-project.ts`), shared
+      // with tRPC `projects.delete`: visibility floor first (a foreign id is 404
+      // before governance), then the gate on the PROJECT's workspace, then the
+      // write + audit + side effects. This door used to give the gate no
+      // workspace and delete by id alone — any write key deleted any project.
+      try {
+        const outcome = await deleteProjectGoverned({
+          id,
+          userId,
+          agentUserId: c.get("agentUserId") as string | undefined,
+        });
+        if (outcome.status === "proposed") return jsonGoverned(c, outcome);
+        return c.json({ status: "deleted" });
+      } catch (err) {
+        return c.json(
+          { error: err instanceof Error ? err.message : "Unknown error" },
+          httpStatusForTrpcError(err) as never
+        );
+      }
     }
-  });
+  );
 }

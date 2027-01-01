@@ -264,6 +264,56 @@ describe("removeFromPod", () => {
     expect(h.deleteIdentity).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["seated in the Pod Admin space", true],
+    ["only named there", false],
+  ])(
+    "the pod's owner, %s, is not removed by a space's admin",
+    async (_how, seated) => {
+      const id = randomUUID();
+      // An editor of the space the admin manages.
+      await personInWsA(id);
+      const podSeats = `from workspace_members where workspace_id = $1 and role = 'owner'`;
+      await q(`delete ${podSeats}`, [POD_ADMIN_WS]);
+      await q(`update workspaces set owner_id = $2 where id = $1`, [
+        POD_ADMIN_WS,
+        id,
+      ]);
+      const seat = (who: string) =>
+        q(
+          `insert into workspace_members (id, workspace_id, user_id, role) values (gen_random_uuid(), $1, $2, 'owner')`,
+          [POD_ADMIN_WS, who]
+        );
+      if (seated) await seat(id);
+      try {
+        await expect(
+          as(WS_ADMIN).removeFromPod({ userId: id })
+        ).rejects.toMatchObject({ code: "FORBIDDEN" });
+        expect(
+          await q(
+            `select 1 from workspace_members where user_id = $1 and workspace_id = $2`,
+            [id, WS_A]
+          )
+        ).toHaveLength(1);
+        expect(
+          await q(`select 1 from pod_members where user_id = $1`, [id])
+        ).toHaveLength(0);
+        expect(h.deleteIdentitySessions).not.toHaveBeenCalled();
+      } finally {
+        await q(`delete ${podSeats}`, [POD_ADMIN_WS]);
+        await q(`update workspaces set owner_id = $2 where id = $1`, [
+          POD_ADMIN_WS,
+          POD_OWNER,
+        ]);
+        await seat(POD_OWNER);
+      }
+      // CONTROL: once the pod is somebody else's, the same admin removes them.
+      await expect(
+        as(WS_ADMIN).removeFromPod({ userId: id })
+      ).resolves.toMatchObject({ status: "removed" });
+    }
+  );
+
   it("a pod admin's removal deletes a person nothing else holds", async () => {
     const id = randomUUID();
     await personInWsA(id);
@@ -398,6 +448,31 @@ describe("removeFromPod ends pod access (0357)", () => {
     await as(WS_ADMIN).removeFromPod({ userId: id });
     expect(await userRow(id)).toHaveLength(1);
     expect(await keyLives(key)).toBe(false);
+  });
+
+  it("left with no space: they and their agents are announced once nothing lets them in", async () => {
+    const id = randomUUID();
+    await podInvitedPerson(id);
+    const { agent } = await agentWithOwnKey(id);
+    const announced: Array<{ personId?: string; sessionsEnded: boolean }> = [];
+    vi.stubGlobal("fetch", async (url: unknown, init?: { body?: string }) => {
+      const body = JSON.parse(init?.body ?? "{}");
+      if (String(url).endsWith("/bridge/emit") && body.event === "access:lost")
+        announced.push({
+          personId: body.data.personId,
+          // The last thing the removal takes away.
+          sessionsEnded:
+            vi.mocked(h.deleteIdentitySessions!).mock.calls.length > 0,
+        });
+      return new Response("{}");
+    });
+    await as(WS_ADMIN).removeFromPod({ userId: id });
+    expect(announced).toEqual(
+      expect.arrayContaining([
+        { personId: id, sessionsEnded: true },
+        { personId: agent, sessionsEnded: true },
+      ])
+    );
   });
 
   /** Signed in to two apps: one live refresh token each, one already spent. */
