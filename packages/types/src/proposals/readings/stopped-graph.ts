@@ -84,17 +84,15 @@ function parseEdgeKey(key: string): { from: string; to: string } | null {
   return { from: key.slice(0, arrow), to: key.slice(arrow + 2, colon) };
 }
 
-export function stoppedGraphReport(input: {
-  data: unknown;
-  graph?: unknown;
-}): StoppedGraphReport | null {
-  const data = rec(input.data);
-  const materialized = rec(data?.materialized);
-  const total = materialized?.opCount;
-  if (typeof total !== "number" || total <= 0) return null;
-
-  // ref → the title a person knows it by: the review graph first (it resolves
-  // a linked record's real title), then the op's own.
+/**
+ * How a person knows an op of the request: its title (the review graph
+ * first, it resolves a linked record's real title, then the op's own), an
+ * edge as "A → B", else its key.
+ */
+function opLabels(
+  data: Rec | undefined,
+  graph: unknown
+): (key: string, title?: string) => string {
   const titleByRef = new Map<string, string>();
   for (const op of arr(data?.operations)) {
     const o = rec(op);
@@ -102,13 +100,13 @@ export function stoppedGraphReport(input: {
     const title = str(o?.title) ?? str(o?.name);
     if (ref && title) titleByRef.set(ref, title);
   }
-  for (const e of arr(rec(input.graph)?.entities)) {
+  for (const e of arr(rec(graph)?.entities)) {
     const o = rec(e);
     const ref = str(o?.ref);
     const title = str(o?.title);
     if (ref && title) titleByRef.set(ref, title);
   }
-  const labelOf = (key: string, title?: string): string => {
+  return (key: string, title?: string): string => {
     const edge = parseEdgeKey(key);
     if (edge) {
       return `${titleByRef.get(edge.from) ?? edge.from} → ${
@@ -117,6 +115,17 @@ export function stoppedGraphReport(input: {
     }
     return titleByRef.get(key) ?? title ?? key;
   };
+}
+
+export function stoppedGraphReport(input: {
+  data: unknown;
+  graph?: unknown;
+}): StoppedGraphReport | null {
+  const data = rec(input.data);
+  const materialized = rec(data?.materialized);
+  const total = materialized?.opCount;
+  if (typeof total !== "number" || total <= 0) return null;
+  const labelOf = opLabels(data, input.graph);
   const itemOf = (v: unknown): StoppedItem | null => {
     const o = rec(v);
     const key = str(o?.key);
@@ -215,4 +224,48 @@ function kindMissingViewOf(v: unknown): KindMissingView | undefined {
       .map((f) => str(rec(f)?.name))
       .filter((n): n is string => !!n),
   };
+}
+
+/** One part of an APPLIED request that did not apply, and why. */
+export interface NotAppliedItem {
+  key: string;
+  label: string;
+  reason: string;
+}
+
+/**
+ * What an APPROVED request did NOT apply, read from the pod's receipt of it
+ * (`data.materialized.receipt`, backend `stamp-materialized.ts`): an op left
+ * out (`skipped`, e.g. an update whose record was gone) and, on an op that
+ * landed, each part of it that did not (`notApplied`: a role that did not
+ * attach, a stage that did not move). One item per reason, in plan order;
+ * `[]` when everything applied or the request carries no receipt. Pure and
+ * defensive (JSONB from the wire). No words: each surface's catalog says
+ * them ("Not applied: <item> — <reason>").
+ */
+export function notAppliedReport(input: {
+  data: unknown;
+  graph?: unknown;
+}): NotAppliedItem[] {
+  const data = rec(input.data);
+  const receipt = arr(rec(data?.materialized)?.receipt);
+  if (receipt.length === 0) return [];
+  const labelOf = opLabels(data, input.graph);
+  return receipt.flatMap((entry) => {
+    const e = rec(entry);
+    const key = str(e?.key);
+    if (!e || !key) return [];
+    const label = labelOf(key);
+    if (e.state === "skipped") {
+      const reason = str(e.reason);
+      return reason ? [{ key, label, reason }] : [];
+    }
+    if (e.state === "landed" || e.state === "linked") {
+      return arr(e.notApplied).flatMap((r) => {
+        const reason = str(r);
+        return reason ? [{ key, label, reason }] : [];
+      });
+    }
+    return [];
+  });
 }

@@ -651,5 +651,12 @@
  *      knows), so a page that sends it keeps working there and shows the
  *      stamped members alone; a bundle that needs a hand-made list to show
  *      needs 74.
+ *
+ *  75  one image of a markdown document: the read `documents.image` (`src`:
+ *      the address in the text, `documentId`, `load`: the person asked for
+ *      another site's image), answered with the bytes, `external` or `failed`
+ *      with why (`document-image.ts`), read only by Synap's own cells. A
+ *      bundle that reads it needs 75; a pod before it refuses it, so it holds
+ *      the bundle.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 74;
+export const CELL_BRIDGE_CONTRACT_VERSION = 75;

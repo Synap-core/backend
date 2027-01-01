@@ -11,7 +11,7 @@
  *   - that starter loads the `@synap/api` barrel itself;
  *   - the barrel's own import graph reaches the module that registers the
  *     floors, through `access/index.ts`;
- *   - loading that module registers the entity floor (read through
+ *   - loading that module registers every floor they ask (read through
  *     `@synap/api/document-access`, a small entry that imports it, so the
  *     test does not load the whole API).
  */
@@ -89,10 +89,11 @@ describe("the entity read floor is there before the first job runs", () => {
     );
   });
 
-  it("loading that module registers the entity floor", async () => {
+  it("loading that module registers every floor the jobs ask", async () => {
     await import("@synap/api/document-access");
     const { hasObjectRoomFloor } =
       await import("@synap/database/channel-visibility");
-    expect(hasObjectRoomFloor("entity")).toBe(true);
+    for (const type of ["entity", "focus_session", "track"] as const)
+      expect(hasObjectRoomFloor(type), type).toBe(true);
   });
 });

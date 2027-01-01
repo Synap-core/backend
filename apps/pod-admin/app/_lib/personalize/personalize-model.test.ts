@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { catalogProblems } from "@synap-core/types/i18n";
 import {
-  PAGE_PAPER,
   PAGE_TYPES,
   defaultRecipe,
   settingsOf,
@@ -309,7 +308,6 @@ describe("words", () => {
         ...templatesOf(type).map((template) => `template.${template}.for`),
         ...settingsOf(type).flatMap(words),
       ]),
-      ...PAGE_PAPER.flatMap(words),
     ].filter((key) => !(key in en));
     expect(missing).toEqual([]);
   });
