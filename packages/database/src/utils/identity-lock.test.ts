@@ -56,4 +56,18 @@ describe("withIdentityLock", () => {
     await withIdentityLock("u", email("a@x.test"), async () => "again");
     expect(asked).toHaveLength(2);
   });
+
+  it("hands the runner the write's handle and what to do when busy", async () => {
+    const seen: unknown[] = [];
+    registerIdentityLock((_keys, fn, options) => {
+      seen.push(options);
+      return fn();
+    });
+    const tx = {};
+    await withIdentityLock("u", email("a@x.test"), async () => "made", {
+      db: tx,
+      whenBusy: "fail",
+    });
+    expect(seen).toEqual([{ db: tx, whenBusy: "fail" }]);
+  });
 });

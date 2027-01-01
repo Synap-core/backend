@@ -111,6 +111,8 @@ export interface EntityUpsertInput {
    */
   homeWorkspaceId?: string | null;
   userId: string;
+  /** See `IdentityLockOptions.whenBusy`. A job passes `fail` and retries. */
+  whenIdentityBusy?: "proceed" | "fail";
   /**
    * REQUIRED — who/what authored a row this upsert CREATES. Threaded straight
    * through to `materializeEntity` (invariant 4: no silent 'human' default).
@@ -250,8 +252,11 @@ export class EntityUpsertService {
    * Always idempotent — safe to call multiple times for the same contact.
    */
   async upsert(input: EntityUpsertInput): Promise<EntityUpsertResult> {
-    return withIdentityLock(input.userId, input.signals, () =>
-      this.upsertUnlocked(input)
+    return withIdentityLock(
+      input.userId,
+      input.signals,
+      () => this.upsertUnlocked(input),
+      { db: this.db, whenBusy: input.whenIdentityBusy }
     );
   }
 
