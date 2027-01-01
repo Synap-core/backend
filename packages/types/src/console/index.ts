@@ -59,7 +59,8 @@ export const CONSOLE_PAGES = {
     focus: true,
     verb: "see-all",
   },
-  agents: { path: "/agents", audience: "admin", focus: true, verb: "see-all" },
+  // A member's own agents (decision 7020a986); one agent's page stays admin.
+  agents: { path: "/agents", audience: "member", focus: true, verb: "see-all" },
   // Approvals (D5): the one page where who × what × where → auto / ask /
   // never is read, filtered and taken back. Kept under its old id so client
   // links (`{ page: "governance" }`) keep landing on it.
@@ -152,8 +153,9 @@ export const CONSOLE_PAGES = {
     verb: "manage",
   },
   /**
-   * How the signed-in person reviews, and the pod's defaults for how agents
-   * act (reversible writes, tidying their own work): Settings in the console.
+   * How the signed-in person reviews. The pod's defaults for how agents act
+   * moved to `/settings/pod` (29 Dec 2026), a door away for an admin: this
+   * page is the one every pod serves.
    */
   reviewSettings: {
     path: "/settings/review",
@@ -609,51 +611,79 @@ export function consoleRoleFromWorkspaces(
   return rows.some(isPodAdminMembership) ? "admin" : "member";
 }
 
-// ─── Which console a person sees (founder, 15 Dec 2026) ─────────────────────
+// ─── Which console a person sees (decision 7020a986, 29 Dec 2026) ───────────
 
 /**
- * Where a person's own "Show pod operations" choice lives: one key of
- * `user_preferences.ui_preferences` (`preferences.setShowOperations` merges
- * it, `preferences.consoleView` reads it). No column of its own.
+ * Where a person's own "View as" choice lives: one key of
+ * `user_preferences.ui_preferences` (`preferences.setViewAs` merges it,
+ * `preferences.consoleView` reads it). No column of its own.
  */
 export const CONSOLE_PREFERENCES_KEY = "console" as const;
 
 /** A pod-admin role (`POD_ADMIN_ROLES`); null for everyone else. */
 export type PodAdminRoleName = (typeof POD_ADMIN_ROLES)[number];
 
-/**
- * The person's "Show pod operations" choice read from their
- * `uiPreferences` (any shape: an older row has none). Off unless it says
- * `true`, so a missing or malformed value shows the simpler console.
- */
-export function showsOperations(uiPreferences: unknown): boolean {
-  if (!uiPreferences || typeof uiPreferences !== "object") return false;
-  const own = (uiPreferences as Record<string, unknown>)[
-    CONSOLE_PREFERENCES_KEY
-  ];
-  if (!own || typeof own !== "object") return false;
-  return (own as { showOperations?: unknown }).showOperations === true;
+/** The levels a person can view the console as, highest first. */
+export const CONSOLE_VIEW_AS = ["owner", "admin", "member"] as const;
+export type ConsoleViewAs = (typeof CONSOLE_VIEW_AS)[number];
+
+/** The levels this person may view as: their own first, then those below. */
+export function viewAsLevels(
+  podRole: PodAdminRoleName | null
+): readonly ConsoleViewAs[] {
+  return CONSOLE_VIEW_AS.slice(CONSOLE_VIEW_AS.indexOf(podRole ?? "member"));
+}
+
+/** `value` when this person may view as it, else their own level. */
+export function clampViewAs(
+  podRole: PodAdminRoleName | null,
+  value: unknown
+): ConsoleViewAs {
+  const levels = viewAsLevels(podRole);
+  return levels.find((level) => level === value) ?? podRole ?? "member";
 }
 
 /**
- * The console a person is shown (founder, 15 Dec 2026, managed pods U1):
+ * The level the person chose to view as, read from their `uiPreferences`
+ * (any shape: an older row has none). Nothing stored, a malformed value or
+ * one above their role is their own level.
  *
- *   - a pod ADMIN always gets the admin console (they run operations);
- *   - the pod OWNER gets the member console unless their own "Show pod
- *     operations" choice is on: in a managed pod the client's owner uses the
- *     app and the operator runs it; the owner can turn operations on, and
- *     off again, at any time;
- *   - everyone else gets the member console.
+ * Before `viewAs` the owner had a "Show pod operations" switch: an owner who
+ * turned it OFF (`showOperations: false`) asked for the member console and
+ * keeps it until they choose again. It never changed what an admin sees.
+ */
+export function readViewAs(
+  podRole: PodAdminRoleName | null,
+  uiPreferences: unknown
+): ConsoleViewAs {
+  const own =
+    uiPreferences && typeof uiPreferences === "object"
+      ? (uiPreferences as Record<string, unknown>)[CONSOLE_PREFERENCES_KEY]
+      : null;
+  if (!own || typeof own !== "object") return clampViewAs(podRole, null);
+  const { viewAs, showOperations } = own as {
+    viewAs?: unknown;
+    showOperations?: unknown;
+  };
+  if (viewAs === undefined && showOperations === false && podRole === "owner") {
+    return "member";
+  }
+  return clampViewAs(podRole, viewAs);
+}
+
+/**
+ * The console a person is shown: the member console when they view as a
+ * member, else the admin console for a pod owner or admin (founder, 29 Dec
+ * 2026, decision 7020a986: one Home and the full menu for the owner, which
+ * replaces the 15 Dec default), else the member console.
  *
- * It shapes what the console OFFERS (menu, Home, setup) and never what the
- * person may do: an owner keeps every owner power whatever they see, and
- * every read and write is still checked on the pod.
+ * It shapes what the console OFFERS and never what the person may do: every
+ * read and write is still checked on the pod.
  */
 export function consoleViewFor(
   podRole: PodAdminRoleName | null,
-  operationsOn: boolean
+  viewAs: ConsoleViewAs
 ): ConsoleAudience {
-  if (podRole === "admin") return "admin";
-  if (podRole === "owner") return operationsOn ? "admin" : "member";
-  return "member";
+  if (viewAs === "member") return "member";
+  return podRole ? "admin" : "member";
 }

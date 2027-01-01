@@ -8,6 +8,7 @@
  * code, nothing from the database package.
  */
 
+import type { ViewFilter } from "../views/filters.js";
 import type { RecordClause } from "./record-clause.js";
 import type {
   WorkerOnly,
@@ -397,7 +398,10 @@ export interface QueryNodeDef extends AutomationNodeBase {
   data: {
     label: string;
     profileSlug: string;
-    filter: string;
+    /** Which records: the filters lists and views take, all must hold. */
+    filters?: ViewFilter[];
+    /** The older words for the same thing (`{"field": value | {"$gte": …}}`). */
+    filter?: string;
     limit: number;
     /**
      * Sort key. `executeQueryStep` resolves it in this order:
@@ -904,6 +908,11 @@ export interface PlaybookRunWorkerSpec {
    * when the activator declares none.
    */
   only?: WorkerOnly;
+  /**
+   * The activator's `record`: the runner keeps only a subject that matches
+   * these shared filters. Omitted when the activator declares none.
+   */
+  record?: RecordClause;
 }
 
 export type AutomationNode =

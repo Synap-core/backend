@@ -419,7 +419,8 @@ const byNoun = (acts: readonly RecordAct[]) =>
 /** "adds 3 notes, 2 tasks and 1 other record". */
 function countClause(
   verb: "add" | "delete",
-  acts: readonly RecordAct[]
+  acts: readonly RecordAct[],
+  undoneSaid = false
 ): Clause[] {
   if (acts.length === 0) return [];
   const t = changeT();
@@ -434,7 +435,7 @@ function countClause(
   const count = kinds.reduce((n, k) => n + k.n, 0);
   const text = t(verb === "add" ? "do.add" : "do.delete", { what: things });
   const final = counted(acts.filter((a) => a.final));
-  if (final === 0) return [{ text, count }];
+  if (final === 0 || undoneSaid) return [{ text, count }];
   return [
     {
       count,
@@ -517,10 +518,45 @@ function general(asListed: ChangeSentenceRow): string {
 }
 
 /**
+ * The name of the one record each request is about, in order, when ALL of them
+ * make the same change to it and the group's sentence says that change whole
+ * ("Changes 11 suppliers: phone, city"): a list under that sentence then needs
+ * the names only. null when one differs, is cut short, or has no name.
+ */
+export function sameChange(
+  rows: readonly ChangeSentenceRow[]
+): string[] | null {
+  const names: string[] = [];
+  let first: string | null = null;
+  for (const row of rows) {
+    const acts =
+      row.listOmitted === undefined ? actsOf(row, payloadOf(row)) : null;
+    const [only] = acts ?? [];
+    if (acts?.length !== 1 || !only || only.do === "other" || !only.name)
+      return null;
+    const change = JSON.stringify([
+      only.do,
+      only.noun?.one ?? null,
+      only.count,
+      only.final,
+      only.sets,
+    ]);
+    if (first !== null && change !== first) return null;
+    first = change;
+    names.push(only.name);
+  }
+  return names.length > 0 ? names : null;
+}
+
+/**
  * What approving ALL of these does, in one sentence with no full stop. One row
  * for a request, several for a job's. Pass each row as the pod lists it.
+ * `undoneSaid`: the page says "can't be undone" itself, right beside it.
  */
-export function changeSentence(rows: readonly ChangeSentenceRow[]): string {
+export function changeSentence(
+  rows: readonly ChangeSentenceRow[],
+  { undoneSaid = false }: { undoneSaid?: boolean } = {}
+): string {
   const t = changeT();
   const acts: Act[] = [];
   const unsaid: ChangeSentenceRow[] = [];
@@ -537,7 +573,7 @@ export function changeSentence(rows: readonly ChangeSentenceRow[]): string {
   const others = acts.filter((a): a is OtherAct => a.do === "other");
   const source = unsaid.length === 0 ? oneSource(rows) : null;
   const clauses: Clause[] = [
-    ...countClause("delete", ofRecord("delete")),
+    ...countClause("delete", ofRecord("delete"), undoneSaid),
     ...countClause("add", ofRecord("add")).map(({ text, count }) => ({
       count,
       text: source ? t(`after.${source}`, { text }) : text,

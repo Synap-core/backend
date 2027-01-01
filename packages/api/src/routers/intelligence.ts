@@ -630,7 +630,7 @@ export const intelligenceRouter = router({
       return { runId: run.id, threadId: thread.id };
     }),
 
-  /** List runs for workspace */
+  /** List the caller's own runs in the workspace */
   listRuns: workspaceProcedure
     .input(
       z.object({
@@ -639,7 +639,10 @@ export const intelligenceRouter = router({
       })
     )
     .query(async ({ ctx, input }) => {
-      const conditions = [eq(commandRuns.workspaceId, ctx.workspaceId!)];
+      const conditions = [
+        eq(commandRuns.workspaceId, ctx.workspaceId!),
+        eq(commandRuns.userId, ctx.userId!),
+      ];
       const list = await db.query.commandRuns.findMany({
         where: and(...conditions),
         orderBy: desc(commandRuns.startedAt),
@@ -651,14 +654,18 @@ export const intelligenceRouter = router({
       return { runs, nextCursor, hasMore };
     }),
 
-  /** Get one run; verify workspace */
+  /** Get one run: the caller's own, in this workspace */
   getRun: workspaceProcedure
     .input(z.object({ id: z.string().uuid() }))
     .query(async ({ ctx, input }) => {
       const run = await db.query.commandRuns.findFirst({
         where: eq(commandRuns.id, input.id),
       });
-      if (!run || run.workspaceId !== ctx.workspaceId) {
+      if (
+        !run ||
+        run.workspaceId !== ctx.workspaceId ||
+        run.userId !== ctx.userId
+      ) {
         throw new TRPCError({ code: "NOT_FOUND", message: "Run not found" });
       }
       return run;

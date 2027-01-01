@@ -29,9 +29,10 @@
 
 import { getDb, and, eq, isNull, desc } from "@synap/database";
 import { TRPCError } from "@trpc/server";
-import { resourceShares } from "@synap/database/schema";
+import { resourceShares, users, workspaces } from "@synap/database/schema";
 import {
   planPublish,
+  publishPinId,
   PublishPolicyDenied,
   PublishRecordRefused,
   type PublishRequest,
@@ -80,6 +81,10 @@ export interface PublicCopyStatus {
    * (its owner, signed in)? False for every other availability.
    */
   canAllowInSpace: boolean;
+  /** `allowed`: may this person turn public copies off again in that space? */
+  canTurnOffInSpace: boolean;
+  /** `policy_denies` for anybody else: the owner's name, who can allow them. */
+  askWho: string | null;
   /**
    * Do this space's public pages answer at all? A live copy in a space whose
    * public pages are off reads as "unavailable" to everyone. Null when
@@ -94,6 +99,8 @@ export interface PublicCopyStatus {
     publishedAt: Date | null;
     /** False after an agent's approved publish, until the owner mints the link. */
     hasToken: boolean;
+    /** It shows an older version than an update would publish now. */
+    behind: boolean;
   } | null;
 }
 
@@ -102,9 +109,35 @@ const refused = (refusal: PublicCopyRefusal): PublicCopyStatus => ({
   refusal,
   workspaceId: null,
   canAllowInSpace: false,
+  canTurnOffInSpace: false,
+  askWho: null,
   publicPagesOn: null,
   publication: null,
 });
+
+/**
+ * The name of the space's owner, for somebody who works in that space. Null
+ * when the person it is named after no longer owns it (the one owner rule).
+ */
+async function spaceOwnerName(
+  database: Awaited<ReturnType<typeof getDb>>,
+  workspaceId: string
+): Promise<string | null> {
+  const [space] = await database
+    .select({ ownerId: workspaces.ownerId })
+    .from(workspaces)
+    .where(eq(workspaces.id, workspaceId))
+    .limit(1);
+  if (!space || !(await ownsWorkspace(database, space.ownerId, workspaceId))) {
+    return null;
+  }
+  const [owner] = await database
+    .select({ name: users.name })
+    .from(users)
+    .where(eq(users.id, space.ownerId))
+    .limit(1);
+  return owner?.name?.trim() || null;
+}
 
 export async function publicCopyStatus(
   actor: ShareActor,
@@ -128,6 +161,7 @@ export async function publicCopyStatus(
       resourceType: plan.resourceType,
       resourceId: plan.resourceId,
       workspaceId: plan.workspaceId,
+      documentId: plan.documentId,
     };
   } catch (err) {
     if (!isShareRefusal(err)) throw err;
@@ -146,7 +180,7 @@ export async function publicCopyStatus(
     record = denied.record;
   }
 
-  const [rows, publicPagesOn, owns] = await Promise.all([
+  const [rows, publicPagesOn, owns, pinNow] = await Promise.all([
     database
       .select({
         audience: resourceShares.audience,
@@ -157,6 +191,7 @@ export async function publicCopyStatus(
         publishedAt: resourceShares.publishedAt,
         tokenHash: resourceShares.tokenHash,
         siteShareId: resourceShares.siteShareId,
+        pin: resourceShares.publishedDocumentVersionId,
       })
       .from(resourceShares)
       .where(
@@ -172,17 +207,24 @@ export async function publicCopyStatus(
       .orderBy(desc(resourceShares.createdAt))
       .limit(1),
     publicDoorsOpenFor(record.workspaceId),
-    availability === "policy_denies" && isHumanSession(actor)
+    isHumanSession(actor)
       ? ownsWorkspace(database, actor.userId, record.workspaceId)
       : Promise.resolve(false),
+    publishPinId(database, record.documentId),
   ]);
 
+  const askWho =
+    availability === "policy_denies" && !owns
+      ? await spaceOwnerName(database, record.workspaceId)
+      : null;
   const row = rows[0];
   return {
     availability,
     refusal: null,
     workspaceId: record.workspaceId,
-    canAllowInSpace: owns,
+    canAllowInSpace: availability === "policy_denies" && owns,
+    canTurnOffInSpace: availability === "allowed" && owns,
+    askWho,
     publicPagesOn,
     publication: row
       ? {
@@ -192,6 +234,7 @@ export async function publicCopyStatus(
           }),
           publishedAt: row.publishedAt,
           hasToken: !!row.tokenHash,
+          behind: pinNow !== null && row.pin !== pinNow,
         }
       : null,
   };

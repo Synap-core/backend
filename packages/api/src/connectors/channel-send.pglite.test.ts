@@ -170,6 +170,7 @@ vi.mock(
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import {
+  runAsApprovedRequest,
   runWithGrant,
   insertChannelMessage,
   isClientCommsFirewallTarget,
@@ -243,17 +244,21 @@ async function approve(proposalId: string) {
       [proposalId]
     )
   ).rows;
-  return executor().execute({
-    proposal: row as never,
-    payload: (row as { data: unknown }).data as never,
-    userId: OWNER,
-    input: { proposalId },
-    ctx: {} as never,
-    deps: {
-      emitProposalReviewed: () => undefined,
-      reportProposalOutcome: () => undefined,
-    } as never,
-  });
+  return runAsApprovedRequest(
+    { approvedBy: OWNER, personId: OWNER, workspaceId: null },
+    () =>
+      executor().execute({
+        proposal: row as never,
+        payload: (row as { data: unknown }).data as never,
+        userId: OWNER,
+        input: { proposalId },
+        ctx: {} as never,
+        deps: {
+          emitProposalReviewed: () => undefined,
+          reportProposalOutcome: () => undefined,
+        } as never,
+      })
+  );
 }
 
 async function proposalsOn(channelId: string) {
@@ -1865,5 +1870,124 @@ describe("do not contact: the send door refuses any message to a flagged person"
     });
     expect(out.success).toBe(true);
     expect(send).toHaveBeenCalledWith(ACCOUNT, "chat-paul-ok", "hi");
+  });
+});
+
+// Several records may stand for one person: each member keeps their own. A
+// mark on any of them holds for the person's addresses, at the send door,
+// for a conversation's one recipient.
+describe("do not contact: every marked record of the person's addresses holds", () => {
+  const COLLEAGUE = randomUUID();
+  const MINE = randomUUID(); // the owner's record of Lena: not marked
+  const THEIRS = randomUUID(); // a colleague's record of Lena: marked
+  const SAM = randomUUID(); // the owner's record of another person at Lena's company
+
+  beforeAll(async () => {
+    for (const [id, owner, title, props] of [
+      [
+        MINE,
+        OWNER,
+        "Lena Roy",
+        { email: "lena@acme.test", website: "https://acme.test" },
+      ],
+      [
+        THEIRS,
+        COLLEAGUE,
+        "Lena R.",
+        {
+          email: "Lena@Acme.test",
+          website: "https://acme.test",
+          doNotContact: true,
+          doNotContactReason: "asked us to stop",
+          doNotContactSince: "2026-12-01",
+        },
+      ],
+      [
+        SAM,
+        OWNER,
+        "Sam Roy",
+        { email: "sam@acme.test", website: "https://acme.test" },
+      ],
+    ] as const) {
+      await q(
+        `insert into entities (id, user_id, type, title, properties, created_at, updated_at) values ($1,$2,'person',$3,$4,now(),now())`,
+        [id, owner, title, JSON.stringify(props)]
+      );
+    }
+  });
+
+  beforeEach(() => {
+    h.readable = new Set([PERSON, MINE, SAM]);
+  });
+
+  async function conversation(opts: {
+    externalId: string;
+    personId?: string;
+    metadata?: Record<string, unknown>;
+  }) {
+    const id = randomUUID();
+    await q(
+      `insert into channels (id, user_id, channel_type, scope, status, title, external_source, external_id, external_channel_id, context_object_type, context_object_id, metadata, created_at, updated_at)
+       values ($1,$2,'external','pod','active','Lena','linkedin',$3,$3,$4,$5,$6,now(),now())`,
+      [
+        id,
+        OWNER,
+        opts.externalId,
+        opts.personId ? "entity" : null,
+        opts.personId ?? null,
+        JSON.stringify({ accountId: ACCOUNT, ...(opts.metadata ?? {}) }),
+      ]
+    );
+    return id;
+  }
+
+  const sendOn = (channelId: string) =>
+    sendExternalMessage({
+      channelId,
+      accountId: ACCOUNT,
+      body: "hi",
+      userId: OWNER,
+    });
+
+  it("my own unmarked record, in our existing conversation: refused, naming nobody I may not read", async () => {
+    const out = await sendOn(
+      await conversation({ externalId: "chat-lena-mine", personId: MINE })
+    );
+    expect(out).toMatchObject({ success: false, errorClass: "do_not_contact" });
+    expect(JSON.stringify(out)).not.toContain("Lena");
+    expect(JSON.stringify(out)).not.toContain("asked us to stop");
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("a conversation bound to no record, whose participant is the marked address: refused", async () => {
+    const out = await sendOn(
+      await conversation({
+        externalId: "chat-lena-unbound",
+        metadata: { participantExternalId: "lena@acme.test" },
+      })
+    );
+    expect(out).toMatchObject({ success: false, errorClass: "do_not_contact" });
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("a single recipient only: a group conversation with the marked person in it is sent to", async () => {
+    send.mockResolvedValue({ messageId: "msg-group" });
+    const out = await sendOn(
+      await conversation({
+        externalId: "group-lena",
+        metadata: { groupChat: true, participantExternalId: "lena@acme.test" },
+      })
+    );
+    expect(out.success, JSON.stringify(out)).toBe(true);
+    expect(send).toHaveBeenCalledWith(ACCOUNT, "group-lena", "hi");
+  });
+
+  it("another person at the same company is sent to (a website is not a person's address)", async () => {
+    send.mockResolvedValue({ messageId: "msg-sam" });
+    const out = await sendOn(
+      await conversation({ externalId: "chat-sam", personId: SAM })
+    );
+    expect(out.success, JSON.stringify(out)).toBe(true);
+    expect(send).toHaveBeenCalledWith(ACCOUNT, "chat-sam", "hi");
   });
 });

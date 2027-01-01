@@ -192,3 +192,62 @@ describe("sureFormerNames", () => {
     ]);
   });
 });
+
+describe("a view's or a playbook's label stamp", () => {
+  // Its stamp keeps the template's word ("Engagements"); the label it last
+  // gave ("Chantiers") is stamped beside it.
+  const label = (live: string, declared: string, stampedLabel?: string) =>
+    decideTemplateName({
+      live,
+      declared,
+      formerNames: declared === "Engagements" ? ["Chantiers"] : ["Engagements"],
+      stamp: "Engagements",
+      label: stampedLabel ?? null,
+    });
+
+  it("a row that shows its label is still the template's", () => {
+    // Mutation: compare `live` with `stamp` even when a label stamp exists →
+    // "Chantiers" ≠ "Engagements" reads as the person's, never given back.
+    expect(label("Chantiers", "Engagements", "Chantiers")).toBe("rename");
+    expect(label("Engagements", "Chantiers")).toBe("rename");
+    expect(label("Chantiers", "Chantiers", "Chantiers")).toBe("same");
+  });
+
+  it("a name the person gave stays theirs, label or not", () => {
+    // Mutation: drop the label from the comparison → "Mes chantiers" vs the
+    // stamp still says yours, but a row renamed from its label would not.
+    expect(label("Mes chantiers", "Engagements", "Chantiers")).toBe("yours");
+    expect(label("Mes chantiers", "Chantiers")).toBe("yours");
+    // The template's own word, when the label is what it last gave, is a
+    // former name only: the person typed it back, it is theirs.
+    expect(
+      decideTemplateName({
+        live: "Engagements",
+        declared: "Chantiers",
+        formerNames: ["Engagements"],
+        stamp: "Engagements",
+        label: "Chantiers",
+      })
+    ).toBe("yours");
+  });
+
+  it("an unstamped row showing one of the item's labels is the item", () => {
+    // Mutation: ignore `labels` in pickTemplateItemRow → no row is found and
+    // the template would make the view a second time.
+    const rows = [{ name: "Chantiers", stamp: null as string | null }];
+    expect(
+      pickTemplateItemRow(
+        rows,
+        { name: "Engagements", formerNames: [], labels: ["Chantiers"] },
+        (r) => r
+      )
+    ).toBe(rows[0]);
+    expect(
+      pickTemplateItemRow(
+        rows,
+        { name: "Engagements", formerNames: [] },
+        (r) => r
+      )
+    ).toBeUndefined();
+  });
+});

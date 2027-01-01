@@ -16,10 +16,13 @@
 import { POD_HEALTH_ANCHOR } from "../../_lib/projects-home/projects-home-model";
 import { SectionHub } from "../components/section-hub";
 import { GlanceCard, NeedsYouBand } from "../home/_lib/health-band";
+import { useSettingsTitle } from "../components/use-settings-title";
 
 export default function StatusSectionPage() {
+  const heading = useSettingsTitle("status");
   return (
     <SectionHub
+      heading={heading}
       id="status"
       after={
         <>

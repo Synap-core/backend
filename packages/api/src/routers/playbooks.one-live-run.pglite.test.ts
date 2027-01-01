@@ -700,3 +700,37 @@ describe("a run with no object, started from a goal's check", () => {
     expect(await sessionsOf(playbookId)).toHaveLength(4);
   });
 });
+
+// Review item 1 (second pass on add1d29c): a run started from a session that
+// asks first asks first too (`bornAsksFirst`, the one derivation every door
+// that births a session reads), so a step's child run cannot escape its
+// parent's rule.
+describe("a run started from a session that asks first", () => {
+  const governanceOf = async (id: string) =>
+    (
+      await q<{ force: string | null }>(
+        `select metadata -> 'governance' ->> 'forceProposeWrites' as force from focus_sessions where id = $1`,
+        [id]
+      )
+    ).rows[0]!.force;
+
+  it("a uses step's child of a forced run asks first", async () => {
+    const parent = await as(USER).run({ playbookId: USES, subjectId: SUBJECT });
+    await q(
+      `update focus_sessions set metadata = metadata || '{"governance":{"forceProposeWrites":true}}'::jsonb where id = $1`,
+      [parent.session!.id]
+    );
+    await enter(parent.session!.id, "review");
+    const [child] = await childrenOf(parent.session!.id);
+    expect(child).toBeDefined();
+    expect(await governanceOf(child!.id)).toBe("true");
+  });
+
+  it("control: the child of an open run does not", async () => {
+    const parent = await as(USER).run({ playbookId: USES, subjectId: SUBJECT });
+    await enter(parent.session!.id, "review");
+    const [child] = await childrenOf(parent.session!.id);
+    expect(child).toBeDefined();
+    expect(await governanceOf(child!.id)).toBeNull();
+  });
+});

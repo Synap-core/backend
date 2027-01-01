@@ -6,17 +6,19 @@
  * holds "Full suite" and "API e2e" red ("suites not run: draft",
  * ci-changes.mjs decide()), so nothing here can make a draft mergeable.
  *
- * ── EARLY TRIPWIRES (every draft push; SHADOW stage) ─────────────────────────
+ * ── EARLY TRIPWIRES ──────────────────────────────────────────────────────────
  * 16 of 30 ratchet-red PR runs sampled on 2026-12-16/17 were red ONLY on
  * tripwire files, found after the PR was marked ready (pod plan "catch
  * backend test-ratchet reds while the PR is still a draft"). This job runs
- * EVERY tripwire (tripwire-discovery.mjs, the scripts/ci ones included)
- * through the Full suite's own judge: `test-ratchet.mjs --select` with the
- * same known-red baseline (scripts/test-ratchet-baseline.txt), the same
+ * EVERY tripwire (tripwire-discovery.mjs, the scripts/ci ones included) and
+ * every other test file that reads a changed file by path (guardTests()
+ * below) through the Full suite's own judge: `test-ratchet.mjs --select` with
+ * the same known-red baseline (scripts/test-ratchet-baseline.txt), the same
  * flake retry and the same per-package vitest configs, in ONE shard.
- * Shadow: the verdict goes to the job summary and to file annotations; the
- * job never fails on it and posts no PR comment. A RED verdict is also sent
- * to the pod: the job keeps the --post-out file as an artifact, and
+ * The job FAILS unless the verdict is green (until 2026-12-31 it was shadow
+ * and always green, so a real red read as a pass). It is not a required
+ * check and posts no PR comment. A RED verdict is also sent to the pod: the
+ * job keeps the --post-out file as an artifact, and
  * .github/workflows/draft-tests-post.yml (workflow_run: the default branch's
  * pod-observation.mjs `early`, the only place the pod key lives) posts it to
  * the PR author's session (the PR body's `Pod session:` line, read from
@@ -30,10 +32,13 @@
  *
  * Usage (draft-tests.yml):
  *   node scripts/ci/draft-tests.mjs tripwires --out=FILE
- *       writes the selection (test-ratchet-shards.mjs planSelection,
- *       version 1) of every tripwire in this checkout, in one shard
+ *       env BASE_SHA, HEAD_SHA: writes the selection
+ *       (test-ratchet-shards.mjs planSelection, version 1) of every tripwire
+ *       and every guard of the changed files, in one shard; exits 1 when the
+ *       changed files cannot be read
  *   node scripts/ci/draft-tests.mjs report --log=FILE --exit=N [--post-out=FILE]
- *       the ratchet run's job summary and annotations; always exits 0.
+ *       the ratchet run's job summary and annotations; exits 1 unless the
+ *       verdict is green.
  *       --post-out: the verdict and failing files with a fix hint, as JSON,
  *       for `node scripts/pod-observation.mjs early --input=FILE`
  *       (draft-tests-post.yml; untrusted there: this file runs PR code)
@@ -55,6 +60,7 @@ import { failingFiles } from "./culprit-finder.mjs";
 import { changedFiles, siblingTests, targetedTests } from "../ci-changes.mjs";
 import { planSelection } from "../test-ratchet-shards.mjs";
 import { discoverTripwires, isTripwire } from "../tripwire-discovery.mjs";
+import { TEST_FILE, buildGraph, isTestCode } from "./import-graph.mjs";
 
 /** The label that turns the targeted tests on for a draft (sticky: every push while it is on). */
 export const RUN_TESTS_LABEL = "run-tests";
@@ -62,15 +68,53 @@ export const RUN_TESTS_LABEL = "run-tests";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 /**
- * The selection of every tripwire, planned in ONE shard: one run per owning
- * package, under its own vitest config, as the PR tier plans them.
- * `tripwires`: the repo-relative tripwire files; `suiteDirs`: the packages
- * with a `vitest run` test script. No cost plan: with one shard it decides
- * nothing. Pure.
+ * The test files that READ a changed file by path: a guard need not be named
+ * a tripwire. Derived from import-graph.mjs's read edges (`reads`,
+ * `readDirs`, `missingReads` for a deleted file), the test file's own or
+ * those of a test helper it imports, however deep. An import is not a read:
+ * behaviour tests of a changed module are the targeted and Full suite runs'.
+ * NOT MAPPED, so not selected: a path computed at run time from values that
+ * are not literals or an anchor (import-graph.mjs "WHAT IT CANNOT SEE"), a
+ * read done by a production module the test calls, and a sibling repository.
+ * `changed`: repo-relative paths; `graph`: buildGraph(). Pure; sorted.
  */
-export function tripwireSelection({ tripwires, suiteDirs }) {
+export function guardTests(changed, graph) {
+  const deleted = changed.filter((c) => !graph.fileSet.has(c));
+  // "" is the repo root, walked by a test: every change is under it.
+  const under = (dir) =>
+    changed.some((c) => dir === "" || c.startsWith(`${dir}/`));
+  const reads = (f) =>
+    changed.some((c) => graph.reads.get(f)?.has(c)) ||
+    [...(graph.readDirs.get(f) ?? [])].some(under) ||
+    [...(graph.missingReads.get(f) ?? [])].some((m) =>
+      deleted.some((c) => c === m || c.startsWith(`${m}/`))
+    );
+  const readsThroughHelpers = (test) => {
+    const seen = new Set([test]);
+    // A Set visits what is added while it is iterated.
+    for (const f of seen) {
+      if (reads(f)) return true;
+      for (const d of graph.imports.get(f) ?? [])
+        if (isTestCode(d) && !TEST_FILE.test(d)) seen.add(d);
+    }
+    return false;
+  };
+  return graph.files
+    .filter((f) => TEST_FILE.test(f) && readsThroughHelpers(f))
+    .sort();
+}
+
+/**
+ * The selection of every tripwire and guard, planned in ONE shard: one run per owning
+ * package, under its own vitest config, as the PR tier plans them.
+ * `tripwires`: the repo-relative tripwire files; `guards`: guardTests();
+ * `suiteDirs`: the packages with a `vitest run` test script. A guard outside
+ * them that is no tripwire is `dropped`: the Full suite never runs it either.
+ * No cost plan: with one shard it decides nothing. Pure.
+ */
+export function tripwireSelection({ tripwires, guards = [], suiteDirs }) {
   return planSelection({
-    tests: tripwires,
+    tests: [...tripwires, ...guards],
     suiteDirs,
     isTripwire,
     maxShards: 1,
@@ -120,19 +164,19 @@ export function earlyReport({ log, exit }) {
   };
   const annotations = files.map(
     (f) =>
-      `::error file=${escProp(f.file)},title=${escProp("Early tripwire (draft, shadow)")}::${escData(
+      `::error file=${escProp(f.file)},title=${escProp("Early tripwire (draft)")}::${escData(
         `${f.file} ${what[f.kind]}. The Full suite will be red on it once this PR is marked ready.${f.reason ? ` ${f.reason}` : ""}`
       )}`
   );
   const head = {
     green:
-      "Every tripwire passes against the Full suite's baseline. (The Full suite runs more than the tripwires once the PR is ready.)",
-    red: `The Full suite's judge is red on the tripwires: ${kinds.map((k) => `\`${k}\``).join(", ")}. Fix these before marking the PR ready.`,
+      "Every selected test passes against the Full suite's baseline. (The Full suite runs more than the tripwires once the PR is ready.)",
+    red: `The Full suite's judge is red on the early selection: ${kinds.map((k) => `\`${k}\``).join(", ")}. Fix these before marking the PR ready.`,
     crashed:
       "The ratchet did not reach a verdict (it crashed or was cut off): read the step log. Nothing is known about the tripwires.",
   }[verdict];
   const summary = [
-    `### Early tripwires (draft, shadow): ${verdict}`,
+    `### Early tripwires (draft): ${verdict}`,
     "",
     head,
     "",
@@ -147,8 +191,8 @@ export function earlyReport({ log, exit }) {
           "",
         ]
       : []),
-    "Every tripwire (`scripts/tripwire-discovery.mjs`), one shard, judged by `scripts/test-ratchet.mjs --select` against `scripts/test-ratchet-baseline.txt` (the Full suite's judge and baseline, with its flake retry).",
-    "Shadow stage: this job never fails on the verdict, posts no PR comment and is not a required check (`scripts/ci/draft-tests.mjs`).",
+    "Every tripwire (`scripts/tripwire-discovery.mjs`) and every test that reads a changed file by path, one shard, judged by `scripts/test-ratchet.mjs --select` against `scripts/test-ratchet-baseline.txt` (the Full suite's judge and baseline, with its flake retry).",
+    "This job fails unless the verdict is green. It posts no PR comment and is not a required check (`scripts/ci/draft-tests.mjs`).",
     "",
   ].join("\n");
   return { verdict, kinds, files, summary, annotations };
@@ -205,12 +249,33 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       flag(args, "out") ?? "coverage/early-tripwires/selection.json"
     );
     const tripwires = discoverTripwires(ROOT).map((f) => relative(ROOT, f));
-    const sel = tripwireSelection({ tripwires, suiteDirs: suiteDirs(ROOT) });
+    const changed = changedFiles(
+      process.env.BASE_SHA,
+      process.env.HEAD_SHA,
+      ROOT
+    );
+    if (!changed) {
+      console.log(
+        "::error::the changed files could not be read (git diff BASE_SHA...HEAD_SHA): nothing is selected, never a guess"
+      );
+      process.exit(1);
+    }
+    const guards = guardTests(changed, buildGraph(ROOT)).filter(
+      (f) => !isTripwire(f)
+    );
+    const sel = tripwireSelection({
+      tripwires,
+      guards,
+      suiteDirs: suiteDirs(ROOT),
+    });
     mkdirSync(dirname(out), { recursive: true });
     writeFileSync(out, `${JSON.stringify(sel, null, 1)}\n`);
     console.log(
-      `early tripwires: ${sel.tests.length} tripwire file(s) in ${sel.runs.length} run(s) (${sel.runs.map((r) => `${r.dir} ${r.files.length}`).join(", ")}), ${sel.shards} shard -> ${relative(process.cwd(), out)}`
+      `early tripwires: ${sel.tests.length} test file(s) (${tripwires.length} tripwire(s), ${guards.length} guard(s) that read a changed file) in ${sel.runs.length} run(s) (${sel.runs.map((r) => `${r.dir} ${r.files.length}`).join(", ")}), ${sel.shards} shard -> ${relative(process.cwd(), out)}`
     );
+    for (const g of guards) console.log(`  guard: ${g}`);
+    for (const d of sel.dropped)
+      console.log(`  not run (its package has no suite, as on main): ${d}`);
   } else if (cmd === "report") {
     const logPath = flag(args, "log");
     let log = "";
@@ -223,7 +288,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     for (const a of r.annotations) console.log(a);
     if (r.verdict !== "green")
       console.log(
-        `::warning title=Early tripwires (draft, shadow)::${escData(`verdict ${r.verdict}${r.kinds.length ? ` (${r.kinds.join(", ")})` : ""}: see the job summary. Shadow stage: this job stays green.`)}`
+        `::error title=Early tripwires (draft)::${escData(`verdict ${r.verdict}${r.kinds.length ? ` (${r.kinds.join(", ")})` : ""}: see the job summary.`)}`
       );
     console.log(`early tripwires: ${r.verdict}`);
     const postOut = flag(args, "post-out");
@@ -236,6 +301,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     }
     if (process.env.GITHUB_STEP_SUMMARY)
       appendFileSync(process.env.GITHUB_STEP_SUMMARY, r.summary);
+    // A crashed run is red too: nothing is known about the tripwires.
+    if (r.verdict !== "green") process.exitCode = 1;
   } else if (cmd === "targeted") {
     const files = changedFiles(process.env.BASE_SHA, process.env.HEAD_SHA);
     if (!files) {

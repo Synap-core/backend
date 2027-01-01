@@ -2,8 +2,9 @@
  * /start — the onboarding journey's entry (plan v1 §1 S1, "Resume").
  *
  * Server component. Asks the pod where this person is (`onboarding.startState`)
- * and reopens that step; renders S1 when the intent step is open, or when the
- * person came back to it (`?step=intent`). A FAILED read lands on Home with
+ * and renders S1 when the intent step is open, or when the person came back to
+ * it (`?step=intent`); past it, sends them Home, whose "Get set up" card holds
+ * the other steps. A FAILED read lands on Home with
  * the failure shown (the gate's rule): onboarding is never drawn on a guess.
  *
  * Admin-tier (the default for an unlisted path, `lib/route-policy.ts`):
@@ -11,6 +12,7 @@
  */
 
 import { headers } from "next/headers";
+import { navHref } from "../../lib/console-nav";
 import { redirect } from "next/navigation";
 import { callPodQuery } from "../../lib/pod-trpc";
 import { podHostOf } from "./_lib/pod-host";
@@ -18,7 +20,6 @@ import { StartIsland } from "./_lib/start-island";
 import {
   intentModel,
   startPageDestination,
-  START_UNAVAILABLE_HREF,
   type StartCard,
   type StartState,
 } from "./_lib/start-model";
@@ -55,7 +56,7 @@ export default async function StartPage({
       undefined,
       h
     );
-    if (!listed.ok) redirect(START_UNAVAILABLE_HREF);
+    if (!listed.ok) redirect(navHref("home"));
     starts = listed.data;
   }
 

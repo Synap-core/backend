@@ -48,6 +48,13 @@
  * a `failed` progress event, and a reconnect nudge for an auth failure.
  */
 
+import "../../utils/object-room-floors.js";
+import {
+  keepConnectionRecordsPrivate,
+  privateMatchingFor,
+  type PrivateMatching,
+  readerOfOwner,
+} from "./private-landing.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { createLogger } from "@synap-core/core";
@@ -860,14 +867,18 @@ export async function buildSyncGraphOperations(
    * not (`nothingNew` must not call it a re-read).
    */
   const newLinkRefs = new Set<string>();
+  /** Refs of a personal connection's items matched to a record others read: nothing is written on it. */
+  const privateHeld = new Set<string>();
+  const personal = await privateMatchingFor(ctx);
+  if (personal) await primeMatches(read.entities, handlers, ctx, personal);
   for (const e of read.entities) {
-    const known = await linkIdempotency(ctx.owner, e.identity.source).lookup(
-      e.identity.source,
-      e.identity.externalId
-    );
-    const adopted = known ? null : await findExistingAcross(handlers, e, ctx);
-    const existingId =
-      known ?? adopted ?? (await strongIdentityMatch(e, ctx.owner));
+    const match = await findMatch(e, handlers, ctx, personal);
+    if (match.held) {
+      privateHeld.add(e.ref);
+      continue;
+    }
+    const adopted = match.knownId ? null : match.adopted;
+    const existingId = match.knownId ?? match.adopted ?? match.strongId;
     if (!existingId && removed.has(e.ref)) {
       leftOut.add(e.ref);
       continue;
@@ -913,7 +924,9 @@ export async function buildSyncGraphOperations(
       ...(!existingId && homeOf(e) ? { homeWorkspaceId: homeOf(e)! } : {}),
     });
   }
-  const graph = withoutRefs(read, leftOut);
+  await personal?.flush();
+  // What touches a record others read is not proposed: no item, no edge.
+  const graph = withoutRefs(read, new Set([...leftOut, ...privateHeld]));
   for (const r of graph.relations) {
     operations.push({
       op: "create_relation",
@@ -969,6 +982,7 @@ async function fileSyncProposal(
     summary,
     connectionSync: {
       connectionId: ctx.connectionId,
+      toolId: ctx.toolId,
       provider: ctx.provider,
       kinds,
       keepSyncing,
@@ -1007,16 +1021,131 @@ function windowCheckpoint(
     : { cursor: runStartedAt, runStartedAt: null, pageToken: null };
 }
 
+/** What an item matches in the pod, by each way a run matches. */
+interface ItemMatch {
+  /** The record this source's own link names. */
+  knownId: string | null;
+  /** The record the kind's own match (a universal code, an event's title + start) names. */
+  adopted: string | null;
+  /** The record a strong identity signal names. */
+  strongId: string | null;
+  /** A personal connection's item matched to a record others read: nothing is written on it. */
+  held: string | null;
+}
+
+/**
+ * A personal connection's page: the candidate records of its items are read
+ * ahead and the one question is asked of all of them together (`prime`), so
+ * the readers' reads are made once per page, not once per record. The matching
+ * itself stays item by item (a record an earlier item made is one a later item
+ * may match), each answered from the batch when its candidate was primed.
+ */
+async function primeMatches(
+  entities: readonly SyncGraphEntity[],
+  handlers: SyncKindHandler[],
+  ctx: SyncKindContext,
+  personal: PrivateMatching
+): Promise<void> {
+  const reader = await readerOfOwner(ctx);
+  const ids: Array<string | null> = [];
+  for (const e of entities) {
+    ids.push(
+      await linkIdempotency(ctx.owner, e.identity.source).lookup(
+        e.identity.source,
+        e.identity.externalId
+      ),
+      await findExistingAcross(handlers, e, ctx),
+      await strongIdentityMatch(e, reader, true)
+    );
+  }
+  await personal.prime(ids);
+}
+
+/**
+ * The first match of an item, in the order a run has always tried them: its
+ * link, the kind's own match, a strong identity signal. For a personal
+ * connection each candidate is asked the ONE question (`PrivateMatching`):
+ * `none` goes on to the next way of matching (a record the owner may not read
+ * is no match), `held` stops, `own` is the match.
+ */
+async function findMatch(
+  e: SyncGraphEntity,
+  handlers: SyncKindHandler[],
+  ctx: SyncKindContext,
+  personal: PrivateMatching | null
+): Promise<ItemMatch> {
+  const out: ItemMatch = {
+    knownId: null,
+    adopted: null,
+    strongId: null,
+    held: null,
+  };
+  const ways: Array<
+    [Exclude<keyof ItemMatch, "held">, () => Promise<string | null>]
+  > = [
+    [
+      "knownId",
+      () =>
+        linkIdempotency(ctx.owner, e.identity.source).lookup(
+          e.identity.source,
+          e.identity.externalId
+        ),
+    ],
+    ["adopted", () => findExistingAcross(handlers, e, ctx)],
+    [
+      "strongId",
+      async () => strongIdentityMatch(e, await readerOfOwner(ctx), !!personal),
+    ],
+  ];
+  // An item this connection once matched to a record others read: that record
+  // again while it still is one; once only the owner reads it, it is the match.
+  if (personal) {
+    const known = await personal.heldRecord(
+      e.identity.source,
+      e.identity.externalId
+    );
+    if (known?.verdict === "held") return { ...out, held: known.entityId };
+    if (known) return { ...out, adopted: known.entityId };
+  }
+  for (const [way, find] of ways) {
+    const id = await find();
+    if (!id) continue;
+    if (!personal) {
+      out[way] = id;
+      return out;
+    }
+    const verdict = await personal.classify(id);
+    if (verdict === "held") {
+      personal.remember(e.identity.source, e.identity.externalId, id);
+      return { knownId: null, adopted: null, strongId: null, held: id };
+    }
+    if (verdict === "own") {
+      out[way] = id;
+      return out;
+    }
+  }
+  return out;
+}
+
 async function strongIdentityMatch(
   entity: SyncGraphEntity,
-  owner: string
+  owner: string,
+  /** A personal connection matches by the item's own kind (url-matched kinds count as one). */
+  byKind = false
 ): Promise<string | null> {
-  const signals = extractSignalsFromProperties(
-    entity.properties,
-    entity.identity.source
-  );
+  const signals = byKind
+    ? extractSignalsFromProperties(
+        entity.properties,
+        entity.identity.source,
+        entity.profileSlug
+      )
+    : extractSignalsFromProperties(entity.properties, entity.identity.source);
   if (signals.length === 0) return null;
-  const resolution = await resolveIdentity(db, { userId: owner, signals });
+  const resolution = await resolveIdentity(db, {
+    userId: owner,
+    signals,
+    ...(byKind ? { kindSlug: entity.profileSlug } : {}),
+  });
   return resolution.match === "strong" && resolution.entity
     ? resolution.entity.id
     : null;
@@ -1055,6 +1184,8 @@ export interface UpsertSyncGraphResult {
   unchanged: number;
   /** Matched entities whose refresh the rule did not auto-approve (not written). */
   refreshSkipped: number;
+  /** Items of a personal connection matched to a record others read. */
+  matchedToShared: number;
   /** Records whose universal code another record already holds (neither changed). */
   sameAsHeld: number;
   /** `created` / `merged` per profile slug. */
@@ -1139,7 +1270,7 @@ interface LandedEntity {
    * (no new link, signal or role, no refresh written): it owes no fact
    * (Sources wave 9783abbc, defect 4).
    */
-  outcome: "created" | "merged" | "unchanged";
+  outcome: "created" | "merged" | "unchanged" | "held";
   /** A matched record's refresh: written, held by the rule, or none to do. */
   refresh: "written" | "held" | "none";
   /** 1 when a universal code of the record is held by another record (`same-as.ts`). */
@@ -1225,6 +1356,7 @@ async function landSyncEntity(
   /** An extraction: the chain of the item it came from (`ItemChain`). */
   itemChain: ItemChain
 ): Promise<LandedEntity> {
+  const personal = await privateMatchingFor(ctx);
   /** The chain keys of this write's fact, resolved only when it owes one. */
   const chainIn = async (
     tx: SyncWriteTx
@@ -1257,7 +1389,26 @@ async function landSyncEntity(
         // Which user's connection produced this link (Places opens only the
         // caller's own) — stamped on `nango_connection_id`.
         connectionId: ctx.connectionId,
-        signals: extractSignalsFromProperties(e.properties, e.identity.source),
+        signals: personal
+          ? extractSignalsFromProperties(
+              e.properties,
+              e.identity.source,
+              e.profileSlug
+            )
+          : extractSignalsFromProperties(e.properties, e.identity.source),
+        // A personal connection writes only on records its owner alone reads:
+        // the ONE question, asked here inside this transaction.
+        ...(personal
+          ? {
+              matchGuard: personal.guardFor(
+                {
+                  source: e.identity.source,
+                  externalId: e.identity.externalId,
+                },
+                tx as unknown as typeof db
+              ),
+            }
+          : {}),
         workspaceId: ctx.workspaceId,
         // A pod-level kind's record is filed for its home space on CREATE
         // only (a matched record keeps its own).
@@ -1269,6 +1420,18 @@ async function landSyncEntity(
         origin: "sync",
       });
       const entityId = res.entity.id;
+      // Matched a record others read: nothing was written on it.
+      if (res.action === "held") {
+        return {
+          entityId,
+          outcome: "held" as const,
+          refresh: "none" as const,
+          codesHeld: 0,
+          log: null,
+          owed: null,
+          chainId: null,
+        };
+      }
       if (res.action === "created") {
         for (const h of handlers) {
           if (h.afterCreate) await h.afterCreate(entityId, e, ctx, tx);
@@ -1600,6 +1763,12 @@ export async function upsertSyncGraph(
     records.messages += landedRecord.recorded;
   }
 
+  // A personal connection writes nothing on a record others read: its items
+  // matched to one are held here, with the edges that touch them.
+  const personal = await privateMatchingFor(ctx);
+  const privateHeld = new Set<string>();
+  if (personal) await primeMatches(graph.entities, handlers, ctx, personal);
+
   // Each item's own record lands first, so what is extracted from it can name
   // its chain.
   const ordered = [
@@ -1608,46 +1777,51 @@ export async function upsertSyncGraph(
   ];
   for (const e of ordered) {
     const idem = linkIdempotency(ctx.owner, e.identity.source);
+    // A personal connection matches only records its owner reads, and writes
+    // nothing on one others read (`private-landing.ts`).
     // Kind dedup BEFORE the upsert: an adopted entity gets the provider link, so
     // the upsert's exact external-link step lands on it instead of creating.
-    let knownId = await idem.lookup(e.identity.source, e.identity.externalId);
-    if (!knownId) {
-      const adopted = await findExistingAcross(handlers, e, ctx);
-      if (adopted) {
-        // A record matched by a universal code: this connection's link is a
-        // SECOND link, stamped with this connection (the upsert's exact-link
-        // step only lands on an entity the user owns or a link their own
-        // connection produced) and fill-only digests, so it never owns a value.
-        const fillOnly = (e.sameAs?.length ?? 0) > 0;
-        const syncHash = fillOnly
-          ? handlers
-              .map((h) => h.linkSyncHash?.(e, { fillOnly }))
-              .find((v) => !!v)
-          : undefined;
-        if (fillOnly) {
-          await idem.register(
-            adopted,
-            e.identity.source,
-            e.identity.externalId,
-            {
-              url: e.identity.url,
-              connectionId: ctx.connectionId,
-              ...(syncHash ? { syncHash } : {}),
-            }
-          );
-        } else {
-          await idem.register(
-            adopted,
-            e.identity.source,
-            e.identity.externalId
-          );
-        }
-        knownId = adopted;
+    const match = await findMatch(e, handlers, ctx, personal);
+    if (match.held) {
+      privateHeld.add(e.ref);
+      continue;
+    }
+    let knownId = match.knownId;
+    const adopted = knownId ? null : match.adopted;
+    const strongId = match.strongId;
+    if (adopted && !knownId) {
+      // The record is asked again right before the link is written on it.
+      if (
+        personal &&
+        (await personal.guardFor(e.identity, database)(adopted)) !== "own"
+      ) {
+        privateHeld.add(e.ref);
+        continue;
       }
+      // A record matched by a universal code: this connection's link is a
+      // SECOND link, stamped with this connection (the upsert's exact-link
+      // step only lands on an entity the user owns or a link their own
+      // connection produced) and fill-only digests, so it never owns a value.
+      const fillOnly = (e.sameAs?.length ?? 0) > 0;
+      const syncHash = fillOnly
+        ? handlers
+            .map((h) => h.linkSyncHash?.(e, { fillOnly }))
+            .find((v) => !!v)
+        : undefined;
+      if (fillOnly) {
+        await idem.register(adopted, e.identity.source, e.identity.externalId, {
+          url: e.identity.url,
+          connectionId: ctx.connectionId,
+          ...(syncHash ? { syncHash } : {}),
+        });
+      } else {
+        await idem.register(adopted, e.identity.source, e.identity.externalId);
+      }
+      knownId = adopted;
     }
     // A write that would CREATE needs the rule's create verdict.
     let removed = false;
-    if (!knownId && !(await strongIdentityMatch(e, ctx.owner))) {
+    if (!knownId && !strongId) {
       gone ??= await removedRefs(graph.entities, ctx);
       removed = gone.has(e.ref);
       if (removed) leftOut.push(itemKey(e.identity));
@@ -1664,6 +1838,12 @@ export async function upsertSyncGraph(
       gate,
       e.extractedFrom ? headChain(e.extractedFrom) : null
     );
+    if (landed.outcome === "held") {
+      // The upsert found a record others read, after the run's own check: the
+      // item is that record's, and nothing was written on it.
+      privateHeld.add(e.ref);
+      continue;
+    }
     await settleHeads();
     refToId.set(e.ref, landed.entityId);
     refToChain.set(e.ref, landed.chainId);
@@ -1694,7 +1874,19 @@ export async function upsertSyncGraph(
   }
 
   const relationIdem = linkIdempotency(ctx.owner, ctx.provider);
+  await personal?.flush();
+  // The edges' ends asked again, in one batch, right before the edges: a
+  // record others read since the items landed gets no edge.
+  const notOwnNow = personal
+    ? await personal.notOwn([...refToId.values()])
+    : new Set<string>();
+  const endNotOwn = (ref: string) => {
+    const id = refToId.get(ref);
+    return !!id && notOwnNow.has(id);
+  };
   for (const r of graph.relations) {
+    if (privateHeld.has(r.sourceRef) || privateHeld.has(r.targetRef)) continue;
+    if (endNotOwn(r.sourceRef) || endNotOwn(r.targetRef)) continue;
     const sourceDeferred = !refToId.has(r.sourceRef);
     const targetDeferred = !refToId.has(r.targetRef);
     if (
@@ -1752,6 +1944,7 @@ export async function upsertSyncGraph(
     merged,
     unchanged,
     refreshSkipped,
+    matchedToShared: privateHeld.size,
     sameAsHeld,
     byProfile,
     leftOut,
@@ -1901,6 +2094,7 @@ async function runAuto(run: KindRun): Promise<void> {
       SKIP_REASONS.refreshNotApproved,
       landed.refreshSkipped
     );
+    tallySkip(run.counts, SKIP_REASONS.matchedToShared, landed.matchedToShared);
     for (const key of landed.leftOut) leftOut.add(key);
     for (const [slug, t] of Object.entries(landed.byProfile)) {
       const into = (run.counts.byProfile ??= {});
@@ -2436,6 +2630,26 @@ export async function runConnectionSync(opts: {
           unplaced.push(run);
           continue;
         }
+      }
+      // One person's connection lands privately unless its owner chose a
+      // space; a connection that landed records before this rule keeps a
+      // space only its owner reads (`private-landing.ts`).
+      try {
+        if (
+          await keepConnectionRecordsPrivate(ctx, {
+            firstLanding: !state.cursor,
+            landedPrivate: state.landedPrivate === true,
+          })
+        ) {
+          await patchKindState(ctx, {
+            landedPrivate: true,
+            ...(handler.landing ? { landedIn: null } : {}),
+          });
+        }
+      } catch (err) {
+        await run.fail(err);
+        unplaced.push(run);
+        continue;
       }
       (state.cursor ? steady : initial).push(run);
     }

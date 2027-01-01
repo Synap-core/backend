@@ -1,5 +1,5 @@
 /**
- * Display › Cells: every cell opens as its OWN page in Display
+ * Building blocks › Cells: every cell opens as its OWN page in Display
  * (`/building-blocks/cells/<key>`, where its preview, code and inspector are;
  * the reader page `/open/cell/<key>` is in its ⋯ menu), and an old address
  * `?open=<key>` redirects there. Before 3 Dec 2026 a row of the list had no
@@ -51,7 +51,8 @@ vi.mock("../../../../../lib/trpc", () => ({
       ]),
     },
     surfaces: { usageHealth: answered({ usage: [] }) },
-    workspaces: { adminListAll: answered([]) },
+    workspaces: { adminListAll: answered([]), list: answered([]) },
+    projects: { get: answered(undefined) },
     // Display opened in a project reads its spaces from the views census
     // (no project in this file).
     views: { adminList: answered(undefined) },
@@ -60,6 +61,10 @@ vi.mock("../../../../../lib/trpc", () => ({
       updateViewMode: { useMutation: () => ({ mutate: vi.fn() }) },
     },
   },
+}));
+
+vi.mock("../../../components/side-nav-role", () => ({
+  useConsoleRole: () => "admin",
 }));
 
 import { consoleItemHref } from "../../_lib/display-tabs";

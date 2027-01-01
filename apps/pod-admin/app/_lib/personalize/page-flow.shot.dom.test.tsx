@@ -1,10 +1,9 @@
 // @vitest-environment jsdom
 /**
- * The Page panel's steps, and Share on the page they lead to, drawn for the
- * screenshot harness (the readme in `app/_lib/__shots__`). Made-up content
- * only. The popover is drawn in place, at the panel's width: its portal leaves
- * the harness' host. The full page has its own file
- * (`page-studio.shot.dom.test.tsx`). Without `SHOTS_OUT` it proves each step
+ * The Page panel's steps, drawn for the screenshot harness (the readme in
+ * `app/_lib/__shots__`). Made-up content only. Share on the page they lead to
+ * and the full page have their own files (`page-share.shot.dom.test.tsx`,
+ * `page-studio.shot.dom.test.tsx`). Without `SHOTS_OUT` it proves each step
  * says what it is.
  */
 import { readFileSync } from "node:fs";
@@ -24,13 +23,6 @@ vi.mock("../../../lib/trpc", async () => {
 });
 vi.mock("@heroui/react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@heroui/react")>()),
-  Popover: (p: { children: ReactNode }) => (
-    <div className="flex flex-col items-end gap-2">{p.children}</div>
-  ),
-  PopoverTrigger: (p: { children: ReactNode }) => <>{p.children}</>,
-  PopoverContent: (p: { children: ReactNode; className?: string }) => (
-    <Box className={p.className}>{p.children}</Box>
-  ),
   // The phone's sheet, open; a frame's own full-screen view stays closed.
   Modal: (p: { hideCloseButton?: boolean; children: ReactNode }) =>
     p.hideCloseButton ? <>{p.children}</> : null,
@@ -43,9 +35,7 @@ import { reads } from "../__shots__/mock-trpc";
 import { renderShot } from "../__shots__/shot-harness";
 import { defaultRecipe } from "../object/content/made-page";
 import { WithShare } from "../object/share/share-menu";
-import { MadePageShare } from "./made-page-share";
 import { PagePanel } from "./page-panel";
-import { PdfStep } from "./pdf-step";
 import {
   PANEL_START,
   panelMove,
@@ -107,19 +97,12 @@ const PAGES: MadePage[] = [
   },
 ];
 
-/** The page as the pod holds it. */
-const STORED = `<!doctype html><html lang="en"><head><meta charset="utf-8"><style>*{box-sizing:border-box}body{margin:0;font-family:var(--synap-font-body);line-height:1.6}h1,h2{font-family:var(--synap-font-heading)}</style></head><body><main><header class="cover"><p class="eyebrow">Report</p><h1>Harbour repair review</h1></header><section><p>The harbour repair is on time. This note says where it stands.</p></section><section><h2>Where we are</h2><p>The north pier is closed and the new beams are in.</p></section><section><h2>What comes next</h2><p>Finish the deck before the autumn storms, then open the pier to boats.</p></section></main></body></html>`;
-
 const answers = () =>
   reads()
     .ok("documents.get", {
       document: { id: DOC, type: "markdown", title: "Harbour repair review" },
       content: TEXT,
       canShare: true,
-    })
-    .ok("documents.getAt", {
-      document: { title: "Harbour repair review", releasedVersionId: null },
-      content: STORED,
     })
     .ok("documents.pageVariables", {
       owner: "Ines Marin",
@@ -129,8 +112,7 @@ const answers = () =>
     .ok("documents.exportStatus", { pdfEngine: "ok", keep: "ok" })
     .ok("preferences.pageTemplates", { templates: [] })
     .ok("surfaces.context", {})
-    .loading("shares.publicCopy")
-    .loading("shares.listPageShares");
+    .loading("shares.publicCopy");
 
 /** The panel after these moves. */
 function Panel({ moves, pages }: { moves: PanelMove[]; pages: MadePage[] }) {
@@ -160,38 +142,6 @@ function Panel({ moves, pages }: { moves: PanelMove[]; pages: MadePage[] }) {
     </WithShare>
   );
 }
-
-const PageShare = () => (
-  <WithShare documentId={PAGE} madePage>
-    {(share) => (
-      <MadePageShare
-        share={share}
-        pageId={PAGE}
-        sourceId={DOC}
-        recipe={defaultRecipe("page")}
-        paper={null}
-        workspaceId="s1"
-        spaceName="Harbour"
-      />
-    )}
-  </WithShare>
-);
-
-/** The page as the pod stores it, on the paper chosen for its PDF. */
-const Pdf = () => (
-  <Box className="w-[420px]">
-    <div className="flex w-full flex-1 flex-col">
-      <PdfStep
-        pageId={PAGE}
-        type="page"
-        workspaceId="s1"
-        startsAs={null}
-        onMake={() => {}}
-        onBack={() => {}}
-      />
-    </div>
-  </Box>
-);
 
 const STEPS: {
   state: string;
@@ -245,16 +195,6 @@ const STEPS: {
       />
     ),
     shows: ["Replace the changes"],
-  },
-  {
-    state: "share-on-the-page",
-    element: <PageShare />,
-    shows: ["Who can see it now", "Copy link", "Download a copy"],
-  },
-  {
-    state: "pdf",
-    element: <Pdf />,
-    shows: ["Make the PDF", "Margins", "Header"],
   },
 ];
 

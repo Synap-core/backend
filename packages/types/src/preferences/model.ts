@@ -9,6 +9,7 @@
  * nothing from the database package.
  */
 
+import type { ConsoleViewAs } from "../console/index.js";
 import type { ReviewPreferences } from "../proposals/review-package.js";
 
 export interface CustomTheme {
@@ -71,9 +72,9 @@ export interface UIPreferences {
    */
   review?: ReviewPreferences;
   /**
-   * The person's own console choice (founder, 15 Dec 2026, managed pods
-   * U1/U2): `showOperations` on shows the pod owner the admin console. Read
-   * by `showsOperations` / `consoleViewFor` (`@synap-core/types/console`).
+   * The level the person views the console as (decision 7020a986, 29 Dec
+   * 2026): their own or one below. Read by `readViewAs` / `consoleViewFor`
+   * (`@synap-core/types/console`).
    */
   console?: ConsoleViewPreferences;
   /**
@@ -92,8 +93,10 @@ export interface UIPreferences {
   cloudLinkRecordedAt?: string;
 }
 
-/** `uiPreferences.console`: the person's own "Show pod operations" choice. */
+/** `uiPreferences.console`: the person's own "View as" choice. */
 export interface ConsoleViewPreferences {
+  viewAs?: ConsoleViewAs;
+  /** The older owner switch; only an explicit `false` still means something. */
   showOperations?: boolean;
 }
 

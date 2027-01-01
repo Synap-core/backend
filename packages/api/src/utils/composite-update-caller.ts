@@ -37,6 +37,7 @@ import {
 } from "@synap/database";
 import type { CompositeUpdateOperation } from "@synap-core/types/proposals";
 import type { DocumentEditRecord } from "../services/document-patch/document-edit-undo.js";
+import { requestOfNobody } from "../services/proposals/approved-request.js";
 import { PERSON_APPROVED_SKILL_EDIT } from "../services/skills/skill-edit-approval.js";
 import type { CompositeUpdateCaller } from "./materialize-composite.js";
 import type { RuleLoopCallerContext } from "./rule-loop-callers.js";
@@ -120,6 +121,8 @@ export function buildCompositeUpdateCaller(
     userId,
     workspaceId: wsId,
     workspaceRole: await roleIn(wsId),
+    // Whose the rules an updated playbook makes are.
+    rulesOwnerUserId: ctx.ownerUserId === undefined ? userId : ctx.ownerUserId,
   });
 
   return {
@@ -176,10 +179,12 @@ export function buildCompositeUpdateCaller(
               message: `update_rule: ${op.ruleId} is not a rule-loop rule (a prose rule's words are its skill body: change them with update_skill)`,
             });
           }
+          if (ctx.ownerUserId === null) throw requestOfNobody();
           const { updateRuleGoverned } =
             await import("../services/rules/update.js");
           const result = await updateRuleGoverned({
             userId,
+            ownerUserId: ctx.ownerUserId ?? userId,
             agentUserId: undefined,
             ruleId: op.ruleId,
             workspaceId,

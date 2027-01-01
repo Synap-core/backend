@@ -88,6 +88,7 @@ const run = async (data: Record<string, unknown>) => {
       sessionId: null,
       projectId: null,
       agentUserId: AGENT,
+      subjectUserId: APPROVER,
       sourceMessageId: null,
       data: { data },
     },

@@ -146,9 +146,10 @@ export type EngineObjectKind = (typeof ENGINE_OBJECT_KINDS)[number];
 
 /**
  * What has a Home: a workspace (a space), a project, a goal (`track`,
- * founder 22 Dec 2026, "Goal Home"), or a KIND (`profile`, founder 22 Dec
- * 2026, "Kind Home"). A space's, a project's and a goal's Home is the
- * surface attached in their `detail` slot; a kind's Home is its
+ * founder 22 Dec 2026, "Goal Home"), a session (its own page, founder 30 Dec
+ * 2026), or a KIND (`profile`, founder 22 Dec 2026, "Kind Home"). A space's, a
+ * project's, a goal's and a session's Home is the surface attached in their
+ * `detail` slot; a kind's Home is its
  * `entity-profile` binding (the store a kind already has, written with
  * `setProfileRendererOverride`), read in the same resolution.
  */
@@ -156,6 +157,7 @@ export const HOME_OWNER_KINDS = [
   "workspace",
   "project",
   "track",
+  "session",
   "profile",
 ] as const;
 export type HomeOwnerKind = (typeof HOME_OWNER_KINDS)[number];
@@ -201,11 +203,11 @@ export type RendererSubject =
       /** The document's stored type (`markdown`, `text`, `html`, `pdf`, …). */
       documentType: string;
       /**
-       * It is slides a person edits by hand (a stored page made as slides):
-       * its own content type, `slides`, whatever `documentType` says. The
+       * It is opened to be edited by hand (a stored page made as slides, or
+       * as a page): its own content type, whatever `documentType` says. The
        * host knows it from the page (`madeFrom`), never from its type.
        */
-      deck?: true;
+      edits?: "slides" | "page";
     }
   | {
       /** An engine object's own page. */
@@ -773,9 +775,9 @@ export function resolveObjectRenderer(
   // that cell is installed here, else the host's fallback (Read, the
   // default editor): a removed or uninstalled look is never an error.
   if (subject.kind === "document") {
-    // Slides are edited only by a cell that says it can: a look attached to
-    // their page draws the page.
-    if (subject.deck) return fromFallback(host.localFallback(subject), false);
+    // Slides and pages are edited only by a cell that says it can: a look
+    // attached to one draws it.
+    if (subject.edits) return fromFallback(host.localFallback(subject), false);
     const failed = input.effective?.state === "failed";
     const result =
       input.effective?.state === "ok" ? input.effective.result : undefined;
@@ -1112,6 +1114,7 @@ const PLAYBOOK = "55555555-5555-4555-8555-555555555555";
 const SPACE = "66666666-6666-4666-8666-666666666666";
 const PROJECT = "77777777-7777-4777-8777-777777777777";
 const GOAL = "88888888-8888-4888-8888-888888888881";
+const SESSION = "99999999-9999-4999-8999-999999999991";
 const HOME_VIEW = "88888888-8888-4888-8888-888888888888";
 const HOME_DOC = "99999999-9999-4999-8999-999999999999";
 const playbookCell: InstalledRenderer = {
@@ -1142,7 +1145,9 @@ const home = (of: HomeOwnerKind): RendererSubject => ({
         ? PROJECT
         : of === "track"
           ? GOAL
-          : "finding",
+          : of === "session"
+            ? SESSION
+            : "finding",
 });
 /** The command bar, the host slot every host resolves (contract 22). */
 const commandBar: RendererSubject = { kind: "host-slot", slot: "command-bar" };
@@ -2022,6 +2027,24 @@ export const RENDERER_RESOLUTION_CASES: readonly RendererResolutionCase[] = [
     name: "home: a goal opens on the page attached in its detail slot",
     input: {
       subject: home("track"),
+      effective: pageAnswer({
+        look: { surface: { type: "document", id: HOME_DOC }, body: "html" },
+      }),
+      installed: [],
+      localFallback: null,
+    },
+    expected: {
+      kind: "surface",
+      surface: { type: "document", id: HOME_DOC },
+      body: "html",
+      via: "attached-surface",
+      readFailed: false,
+    },
+  },
+  {
+    name: "home: a session opens on the page attached in its detail slot",
+    input: {
+      subject: home("session"),
       effective: pageAnswer({
         look: { surface: { type: "document", id: HOME_DOC }, body: "html" },
       }),

@@ -15,7 +15,7 @@
 
 import { sql, type SQL } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
-import { relations } from "@synap/database";
+import { liveRelationWhere, relations } from "@synap/database";
 import { isLikelyUUID } from "@synap-core/types/proposals";
 
 /** The containment edge a Build writes (container → member). */
@@ -35,5 +35,5 @@ export function membersOfWhere(
   entityIdColumn: AnyPgColumn,
   containerEntityId: string
 ): SQL {
-  return sql`exists (select 1 from ${relations} where ${relations.sourceEntityId} = ${containerEntityId} and ${relations.targetEntityId} = ${entityIdColumn} and ${relations.type} = ${MEMBERS_OF_RELATION})`;
+  return sql`exists (select 1 from ${relations} where ${relations.sourceEntityId} = ${containerEntityId} and ${relations.targetEntityId} = ${entityIdColumn} and ${relations.type} = ${MEMBERS_OF_RELATION} and ${liveRelationWhere()})`;
 }

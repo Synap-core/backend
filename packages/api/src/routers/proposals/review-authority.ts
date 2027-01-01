@@ -17,6 +17,7 @@ import {
   getWorkspaceMembership,
   inArray,
   isFullAccessGrant,
+  isPersonalTarget,
   runWithoutGrant,
   users,
   type KeyGrant,
@@ -292,10 +293,22 @@ export type ReviewAuthorityFacts = {
    * today (`recordOwnerDecidesWhere`).
    */
   recordOwnerDecides: boolean;
+  /**
+   * Whose a request on one person's own account is; `undefined` when it is
+   * no such request, `null` when nobody is recorded.
+   */
+  personalOwner?: string | null;
+};
+
+/** What the personal rung reads of a proposal ({@link personalOwnerOf}). */
+type MaybePersonalRequest = {
+  targetType: string;
+  /** Its own person. Absent: the rung admits nobody. */
+  subjectUserId?: string | null;
 };
 
 /** The proposal fields the ladder and its resolvers read. */
-type ReviewedProposal = {
+type ReviewedProposal = MaybePersonalRequest & {
   /**
    * Its id: the owner rung reads the stored row by it. Absent (a caller that
    * does not pass it) means the owner is not admitted: stricter, never wider.
@@ -321,6 +334,13 @@ type ReviewedProposal = {
   /** Its project, for a key's project fence (D3); absent reads as none. */
   projectId?: string | null;
 };
+
+/** Whose a request on one person's own account is; `undefined` for any other. */
+function personalOwnerOf(row: MaybePersonalRequest): string | null | undefined {
+  return isPersonalTarget(row.targetType)
+    ? (row.subjectUserId ?? null)
+    : undefined;
+}
 
 /** Does `reader` fail to read a session this proposal belongs to? */
 async function subjectSessionUnreadableFor(
@@ -379,6 +399,8 @@ async function sessionRungAsPerson(
  *   1c. record rung — the proposal names a record the viewer may not read.
  *   1d. record-owner rung, the one that ADMITS: the owner of a record this
  *       space does not hold, for a change they could make themselves.
+ *   1e. personal rung, which ADMITS too: the person of a request on their own
+ *       account.
  *   2. ownership — `data.sourceId === viewer`, or the viewer owns the acting
  *      agent (`agentCreatedByUserId`), itself floored by the agent class.
  *   3a. pod-wide (no workspace) — owner, else pod-admin, else refuse.
@@ -454,6 +476,13 @@ export function computeCanReviewApprovalFromFacts(args: {
   // What an approval applies was shown, or it is not theirs to decide.
   if (facts.partNotShown) {
     return { allowed: false, reason: "not-shown" };
+  }
+
+  // PERSONAL RUNG (`personal-proposal-targets.ts`): the person of a request on
+  // their own account decides it, whatever the space's policy, once they may
+  // read it (the rungs above). An agent never decides one as its person.
+  if (facts.personalOwner === userId && !facts.viewerIsAgent) {
+    return { allowed: true, reason: "owner" };
   }
 
   // CELL RUNG (founder, 7 Dec 2026, `services/cells/cell-live-rule.ts`):
@@ -634,8 +663,12 @@ async function resolveReviewAuthorityFacts(args: {
   // The agent-class lookup is needed when it can flip the verdict: always for
   // `approve` (it is the floor), and for `reject` only when an ownership rung
   // could fire at all.
+  const personalOwner = personalOwnerOf(proposal);
   const ownerRungReachable =
-    sourceIdMatches || Boolean(proposal.agentUserId) || recordOwnerDecidesIt;
+    sourceIdMatches ||
+    Boolean(proposal.agentUserId) ||
+    recordOwnerDecidesIt ||
+    personalOwner === userId;
   const viewerIsAgent =
     (purpose === "approve" && Boolean(actingAgentUserId)) ||
     (purpose === "approve" || ownerRungReachable
@@ -667,6 +700,7 @@ async function resolveReviewAuthorityFacts(args: {
       recordUnreadable: recordUnreadable(proposal),
       partNotShown: partNotShown(proposal),
       recordOwnerDecides: recordOwnerDecidesIt,
+      personalOwner,
     };
   }
 
@@ -697,6 +731,7 @@ async function resolveReviewAuthorityFacts(args: {
     recordUnreadable: recordUnreadable(proposal),
     partNotShown: partNotShown(proposal),
     recordOwnerDecides: recordOwnerDecidesIt,
+    personalOwner,
   };
 }
 
@@ -781,16 +816,16 @@ export async function resolveBatchedReviewAuthorityFacts(args: {
   >;
 }): Promise<
   (
-    row: Pick<
-      ReviewedProposal,
-      | "id"
-      | "workspaceId"
-      | "agentUserId"
-      | "targetType"
-      | "targetId"
-      | "sessionId"
-      | "proposalType"
-    >
+    row: MaybePersonalRequest &
+      Pick<
+        ReviewedProposal,
+        | "id"
+        | "workspaceId"
+        | "agentUserId"
+        | "targetId"
+        | "sessionId"
+        | "proposalType"
+      >
   ) => ReviewAuthorityFacts
 > {
   const { userId, rows, roster, actingAgentUserId } = args;
@@ -880,6 +915,7 @@ export async function resolveBatchedReviewAuthorityFacts(args: {
     recordUnreadable: recordFacts.recordUnreadable(row as ReviewedProposal),
     partNotShown: recordFacts.partNotShown(row as ReviewedProposal),
     recordOwnerDecides: recordFacts.ownerDecides(row as ReviewedProposal),
+    personalOwner: personalOwnerOf(row),
   });
 }
 

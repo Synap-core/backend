@@ -60,21 +60,21 @@ export function OpenObject({
   modes,
   nounDoor,
   shareDocumentId,
-  shareMadePage,
+  shareWebPage,
   shareSubject,
   shareDoor,
   ...props
 }: ObjectPageProps & {
   width?: ReceiverWidth;
   reader?: ReaderLayout | null;
-  /** The reader bar's modes (a document's Read · Source); reader only. */
+  /** The ways to look at the body (a document: read, edit, source); reader only. */
   modes?: ReaderModes | null;
   /** What takes the kind noun's place in the bar (`OpenReader`); reader only. */
   nounDoor?: ReactNode;
   /** The document Share's Download section copies; reader only. */
   shareDocumentId?: string | null;
-  /** That document is a page made from another one; reader only. */
-  shareMadePage?: boolean;
+  /** That document is a web page; reader only. */
+  shareWebPage?: boolean;
   /** The view Share can invite a person to read; reader only. */
   shareSubject?: PersonSubject | null;
   /** What takes Share's place in the bar (`OpenReader`); reader only. */
@@ -90,7 +90,7 @@ export function OpenObject({
         modes={modes}
         nounDoor={nounDoor}
         shareDocumentId={shareDocumentId}
-        shareMadePage={shareMadePage}
+        shareWebPage={shareWebPage}
         shareSubject={shareSubject}
         shareDoor={shareDoor}
       >
@@ -195,12 +195,9 @@ export function OpenFailure({
  */
 export function openWidth(props: {
   rail?: ObjectPageProps["rail"];
-  wide?: boolean;
   header?: { kind: string };
 }): ReceiverWidth | undefined {
-  return props.rail || props.wide || objectReadsWide(props.header?.kind)
-    ? "lg"
-    : undefined;
+  return props.rail || objectReadsWide(props.header?.kind) ? "lg" : undefined;
 }
 
 /** An object's receiver page: `/open/<kind>/<id>`. */

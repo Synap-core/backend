@@ -3396,6 +3396,27 @@ export function resolveProcessHealthReason(
   );
 }
 
+/**
+ * A record gone QUIET (the status watcher's `quiet` signal), in words. `date`
+ * is already in words: the last exchange on record or, when `never`, the day
+ * the count starts (the record was created, or took its role).
+ */
+export function resolveQuietSignalWords(
+  p: { name: string; days: number; date: string; never: boolean },
+  opts?: { locale?: Locale }
+): { headline: string; detail: string } {
+  const t = sentences(catalogLocaleOf(opts?.locale));
+  return {
+    headline: t("vocabulary.signal.quiet.headline", {
+      name: p.name,
+      n: p.days,
+    }),
+    detail: p.never
+      ? t("vocabulary.signal.quiet.never", { date: p.date })
+      : t("vocabulary.signal.quiet.last", { date: p.date }),
+  };
+}
+
 type ProcessHealthLabelKey = `vocabulary.processHealth.${Exclude<
   ProcessHealthReason,
   "waiting_on_you"
@@ -3811,6 +3832,7 @@ const PACKAGE_FIELD_LABELS: Readonly<Record<string, string>> = {
   worker: "Takes handed work",
   tried: "Tried on a computer",
   detect: "How it is found on a computer",
+  installPackage: "What installs it",
   wake: "How a computer starts it",
   practices: "Skills its agents get",
   toolProfile: "Tools its agents start with",
@@ -4912,6 +4934,7 @@ export const GOVERNANCE_RUNG_LABELS: Readonly<Record<GovernanceRung, string>> =
     "project-filing": "Filing into a project",
     "agent-set-off-automation": "Your automation, set off by an AI",
     "withdraws-persons-ask": "Withdrawing a step that waits on you",
+    "session-asks-first": "The session asks for approval",
     "releases-blocker-not-its-own": "Releasing someone else's wait",
     "whole-rewrite": "Rewriting most of a document",
     "page-code": "Changing a page's code",

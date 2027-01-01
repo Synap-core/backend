@@ -224,9 +224,9 @@ const EmittedEventTypes = {
     label: "Needs a look",
     domain: "Entity",
     description:
-      "Runs once when something passes its due date or is about to, stays too long in one status, or a pause is ready for review.",
+      "Runs once when something is late or nearly due, stuck in one status, gone quiet (no contact), or its pause is due a review.",
     filterKeys: [
-      // stuck | late | approaching | hold_review_due
+      // stuck | late | approaching | hold_review_due | quiet
       "signal",
       "lifecycleProfile",
       "profileSlug",

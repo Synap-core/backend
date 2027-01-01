@@ -193,7 +193,7 @@ export const fr: Catalog<typeof en> = {
   "field.freeUnknown":
     "L’espace libre n’y est pas encore connu : l’ordinateur l’indique quand il vérifie le dossier.",
   "field.overFree": "Plus que les {free} libres à cet endroit.",
-  "field.addApp": "Ajouter une app",
+  "field.addApp": "Ajouter une application",
   "field.noMatch": "Aucun résultat.",
   "field.addValue": "Saisissez une valeur, puis appuyez sur Entrée.",
   "field.maxItems":

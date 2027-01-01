@@ -9,7 +9,7 @@
  * Node has no DOM and a server render runs no effect, so `ReviewDetail` is
  * driven through a minimal hook harness (state kept across renders, effects
  * run after each render, as React commits them). `ReviewDetail` is reached
- * through the element `ReviewInline` returns; what it hands its body
+ * through the element `OpenDetail` returns; what it hands its body
  * (`story`) is read off the element it returns, never rendered.
  */
 import { describe, expect, it, vi, beforeEach } from "vitest";
@@ -85,7 +85,7 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(),
 }));
 
-import { ReviewInline, type ReviewStoryContext } from "./review-drawer";
+import { OpenDetail, type ReviewStoryContext } from "./review-drawer";
 import { reviewRows } from "./review-rows";
 import type { StoryRead } from "../../../_lib/request/request-story-view";
 
@@ -129,22 +129,22 @@ function storyFor(
   row: typeof A,
   ctx: ReviewStoryContext
 ): { read: StoryRead } | undefined {
-  const el = ReviewInline({
-    open: {
-      detail: row.detail as never,
-      title: "t",
-      lens: row.lens,
-    },
-    viewer: {},
-    onClose: () => {},
-    liveAsk: null,
-    onAskSettled: () => {},
-    storyContext: ctx,
-  }) as ReactElement<Record<string, unknown>>;
-  const Detail = el.type as (p: unknown) => ReactElement<{
+  const out = h.render(() =>
+    OpenDetail({
+      open: {
+        detail: row.detail as never,
+        title: "t",
+        lens: row.lens,
+      },
+      viewer: {},
+      onClose: () => {},
+      liveAsk: null,
+      onAskSettled: () => {},
+      storyContext: ctx,
+    })
+  ) as ReactElement<{
     children: Array<ReactElement<{ story?: { read: StoryRead } }> | false>;
   }>;
-  const out = h.render(() => Detail(el.props));
   const body = out.props.children.find(
     (c): c is ReactElement<{ story?: { read: StoryRead } }> =>
       !!c && typeof c === "object" && "story" in (c.props ?? {})

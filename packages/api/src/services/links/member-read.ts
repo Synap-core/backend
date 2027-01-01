@@ -5,8 +5,10 @@
  * The order lives on each edge's stamps (`event-sync/member-edges.ts`): the
  * positions `at` of the live stamp. A record listed at two positions is two
  * rows. An edge nobody stamped (a link a person made) is listed after the
- * synced ones. An edge whose every stamp says `gone` is hidden: nothing was
- * deleted, the record just left the list on the service.
+ * synced ones, oldest first, ties by id (so pages never repeat or skip a row);
+ * its link type is one a sync stamped, or the one the reader names (`type`).
+ * An edge whose every stamp says `gone` is hidden: nothing was deleted, the
+ * record just left the list on the service.
  *
  * A listing: it carries THE listing rule (`listableEntityWhere`: no probe and
  * no demo rows) beside the entity floor, in the rows and in the count (both
@@ -202,6 +204,13 @@ export async function readMembers(input: {
   /** The entity lens of the read; undefined = none (the user's whole floor). */
   workspaceId?: string | null;
   entityId: string;
+  /**
+   * A link type the page means (a relation slug), read ADDED to the types
+   * found from stamps and from the source's plan: it is how a list made only
+   * by hand (no sync ever stamped it) has members. An unknown type adds no
+   * rows and says nothing about links the reader may not read.
+   */
+  type?: string;
   limit: number;
   offset: number;
 }): Promise<MembersRead> {
@@ -226,7 +235,11 @@ export async function readMembers(input: {
   const source = await readFilling(input.entityId, entityFloor);
   const { announced, filling } = source;
   const types = [
-    ...new Set([...typeRows.map((r) => r.type), ...source.types]),
+    ...new Set([
+      ...typeRows.map((r) => r.type),
+      ...source.types,
+      ...(input.type ? [input.type] : []),
+    ]),
   ].sort();
   if (types.length === 0) {
     return {

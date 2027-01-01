@@ -25,7 +25,7 @@
  * operator write ("AI mutations → checkPermissionOrPropose" holds here too).
  */
 
-import { resolveVerifiedSessionId } from "../_middleware/session.js";
+import { requireOwnedSessionHandle } from "../_middleware/session.js";
 import { z } from "@hono/zod-openapi";
 
 import { jsonGoverned } from "../proposal-response.js";
@@ -383,7 +383,7 @@ export function registerCapabilitiesExecuteRoutes(app: HubHono): void {
         sourceMessageId: sourceMessageId ?? null,
         // The caller's own session, or none.
         sessionId:
-          (await resolveVerifiedSessionId(userId, null, sessionId)) ?? null,
+          (await requireOwnedSessionHandle(userId, null, sessionId)) ?? null,
         // An explicit acting channel wins over the one derived from
         // `sourceMessageId`; a caller that knows its channel need not have a
         // triggering message at all (a cron-driven agent turn has none).

@@ -6,6 +6,7 @@
  */
 
 import { z } from "zod";
+import { CONSOLE_VIEW_AS } from "../console/index.js";
 import {
   REVIEW_GROUP_BYS,
   REVIEW_LAYOUTS,
@@ -121,11 +122,16 @@ export const UIPreferencesSchema = z
     /** How the person reviews: grouping + per-package layouts. */
     review: ReviewPreferencesSchema.optional(),
     /**
-     * The person's own "Show pod operations" choice (founder, 15 Dec 2026).
+     * The person's own "View as" choice (and the older owner switch).
      * Declared here because this object strips unknown keys: a whole
      * `preferences.update` would otherwise drop it.
      */
-    console: z.object({ showOperations: z.boolean().optional() }).optional(),
+    console: z
+      .object({
+        viewAs: z.enum(CONSOLE_VIEW_AS).optional(),
+        showOperations: z.boolean().optional(),
+      })
+      .optional(),
   })
   .optional();
 

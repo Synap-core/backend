@@ -4,8 +4,7 @@
  * The marks a document's versions are drawn with, and the words that name
  * them: a numbered pill with a flag (a release), a small circle holding who
  * saved it (a draft), a pulsing ring (a change waiting on the person). The
- * version chip on the page header (`version-chip.tsx`) and the line in the
- * panel (`version-circles.tsx`) both draw these, so one mark means one thing.
+ * line in the drawer (`version-circles.tsx`) draws these, so one mark means one thing.
  * The names are the feed's too (`time-feed-row.tsx`).
  */
 
