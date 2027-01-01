@@ -403,7 +403,9 @@ export async function setKindLandingSpace(
     .where(eq(tools.id, key.toolId))
     .limit(1);
   if (!tool) return false;
-  const fresh = spaceId ? { exclude: [], space: spaceId } : { exclude: [] };
+  // Only the space: an `exclude` list is the person's choice of rules, and
+  // without one the tool's suggested rules apply (`readKindMapping`).
+  const fresh = spaceId ? { space: spaceId } : {};
   await db
     .insert(S)
     .values({
@@ -416,8 +418,8 @@ export async function setKindLandingSpace(
       target: [S.toolId, S.kind, S.connectionId],
       set: {
         intake: spaceId
-          ? drizzleSql`COALESCE(${S.intake}, '{"exclude":[]}'::jsonb) || ${JSON.stringify({ space: spaceId })}::jsonb`
-          : drizzleSql`COALESCE(${S.intake}, '{"exclude":[]}'::jsonb) - 'space'`,
+          ? drizzleSql`COALESCE(${S.intake}, '{}'::jsonb) || ${JSON.stringify({ space: spaceId })}::jsonb`
+          : drizzleSql`COALESCE(${S.intake}, '{}'::jsonb) - 'space'`,
         updatedAt: new Date(),
       },
     });

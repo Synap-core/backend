@@ -868,8 +868,8 @@ function IntakeSection({
               ))}
             </span>
           ) : suggested.length > 0 ? (
-            // INVITE: the person can fill it; the header's "Choose what
-            // comes in", or this section's Edit, is the action.
+            // The person turned every suggestion off (the suggestions apply
+            // until they save rules); this section's Edit turns them back on.
             <span className="text-foreground/85">
               {t("in.invite", {
                 tool: toolName,

@@ -110,7 +110,7 @@ export const en = {
   "in.noRulesWhy":
     "Its tool brings it without a mapping rules can read. Everything of this kind comes in.",
   "in.invite":
-    "{tool} suggests skipping: {rules}. Nothing is skipped until you choose.",
+    "{tool} suggests skipping: {rules}. You turned these off, so nothing is skipped.",
   "in.rulesFailed": "Couldn’t read the rules of this kind.",
   "in.rulesReadFailed": "Couldn’t read what this source skips.",
   // The dry run's line.
@@ -302,7 +302,7 @@ export const fr: Catalog<typeof en> = {
   "in.noRulesWhy":
     "Son outil l’apporte sans correspondance que les règles savent lire. Tout ce type arrive.",
   "in.invite":
-    "{tool} suggère d’ignorer : {rules}. Rien n’est ignoré tant que vous ne choisissez pas.",
+    "{tool} suggère d’ignorer : {rules}. Vous les avez désactivées, rien n’est ignoré.",
   "in.rulesFailed": "Impossible de lire les règles de ce type.",
   "in.rulesReadFailed": "Impossible de lire ce que cette source ignore.",
   "trial.line":

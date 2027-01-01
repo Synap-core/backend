@@ -349,8 +349,9 @@ export type IntakeRules = z.output<typeof intakeRulesSchema>;
 /**
  * The rules a tool's author suggests for a kind (`metadata.sync.kinds.<kind>.
  * suggestedRules`), keyed by rule key so a later manifest adds new ones to an
- * installed row. Offered to the person, OFF until they accept one: accepting
- * copies it into their `exclude`. Never applied from here.
+ * installed row. They apply while the person has saved no rules for the kind
+ * (`readKindMapping`); once they save a list (their `exclude`), that list is
+ * the whole of it.
  */
 export const suggestedRulesSchema = z.record(
   ruleKey,
@@ -939,7 +940,8 @@ export type ReadKindMapping =
  * present, else the built-in mapping, else `none` (the kind has no mapping).
  * With the mapping come the connection's stored intake rules (`storedIntake`:
  * the `intake` of its private record, `connection_sync_state`, never the tool
- * row; none stored, or none given = no rule): what the runner applies, after
+ * row; until the person saves rules for the kind, the tool author's
+ * `suggestedRules`): what the runner applies, after
  * the mapping's own `skipWhen`, BEFORE the shape writer, so a skipped record
  * writes nothing.
  *
@@ -1005,7 +1007,7 @@ export function readKindMapping(
   }
 
   if (storedIntake === undefined || storedIntake === null) {
-    return { ...found, exclude: [] };
+    return { ...found, exclude: suggestedByDefault(kindEntry) };
   }
   const rules = intakeRulesSchema.safeParse(storedIntake);
   if (!rules.success) {
@@ -1020,7 +1022,12 @@ export function readKindMapping(
           : ""),
     };
   }
-  return { ...found, exclude: rules.data.exclude };
+  return {
+    ...found,
+    exclude: personChoseRules(storedIntake)
+      ? rules.data.exclude
+      : suggestedByDefault(kindEntry),
+  };
 }
 
 export type ReadSuggestedRules =
@@ -1037,7 +1044,37 @@ export function readSuggestedRules(
   kind: string
 ): ReadSuggestedRules {
   const kindEntry = step(step(step(toolMetadata, "sync"), "kinds"), kind);
-  const declared = step(kindEntry, "suggestedRules");
+  return parseSuggestedRules(step(kindEntry, "suggestedRules"), kind);
+}
+
+/**
+ * Whether the person saved rules for this kind: their stored record holds an
+ * `exclude` list, even an empty one (turning every suggestion off). A record
+ * holding only the chosen space is not a choice of rules.
+ */
+function personChoseRules(storedIntake: unknown): boolean {
+  return (
+    typeof storedIntake === "object" &&
+    storedIntake !== null &&
+    "exclude" in storedIntake
+  );
+}
+
+/**
+ * The rules that apply while the person has saved none for this kind: the
+ * tool author's suggestions (founder, 1 Jan 2027: "Everything, suggested rules
+ * ON"). Suggestions that do not validate apply none: the kind still runs, and
+ * the source page shows why they cannot be read (`readSuggestedRules`).
+ */
+function suggestedByDefault(kindEntry: unknown): IntakeRule[] {
+  const read = parseSuggestedRules(step(kindEntry, "suggestedRules"));
+  return read.status === "ok" ? read.rules : [];
+}
+
+function parseSuggestedRules(
+  declared: unknown,
+  kind = "this kind"
+): ReadSuggestedRules {
   if (declared === undefined || declared === null) {
     return { status: "ok", rules: [] };
   }

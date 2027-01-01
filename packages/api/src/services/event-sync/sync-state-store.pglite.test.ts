@@ -171,17 +171,17 @@ describe("the space chosen for a declared kind (`intake.space`)", () => {
     expect(await toolMetadata(toolId)).toEqual(CONFIG);
   });
 
-  it("can be chosen before any rule exists, and cleared", async () => {
+  it("can be chosen before any rule exists, and cleared, with no rule saved", async () => {
     const toolId = await tool(CONFIG);
     const conn = await connection();
     await setKindLandingSpace(key(toolId, conn), SPACE);
     expect(
       (await readConnectionSync(toolId, conn)).get("record.playlist")?.intake
-    ).toEqual({ exclude: [], space: SPACE });
+    ).toEqual({ space: SPACE });
     await setKindLandingSpace(key(toolId, conn), null);
     expect(
       (await readConnectionSync(toolId, conn)).get("record.playlist")?.intake
-    ).toEqual({ exclude: [] });
+    ).toEqual({});
   });
 
   it("clearing it keeps the rules", async () => {
