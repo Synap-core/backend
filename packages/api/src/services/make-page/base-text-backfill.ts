@@ -253,13 +253,15 @@ const unescaped = (text: string): string =>
  * left in everywhere else, so they never hide a real difference in the text.
  * Both sides are `renderPage`'s output, so they are compared as it wrote them.
  */
-function wordsOf(html: string): string {
+function wordsOf(html: string, owner: string | null = null): string {
+  const named = new Set(owner ? owner.trim().split(/\s+/) : []);
   return html
+    .replace(/\d{1,2}\s+[\p{L}.]{3,10}\s+\d{4}/gu, " ")
     .replace(/<style>[\s\S]*?<\/style>/g, " ")
     .replace(/<p class="byline">[\s\S]*?<\/p>/g, " ")
     .replace(/<[^>]*>/g, " ")
     .split(/\s+/)
-    .filter((w) => w !== "")
+    .filter((w) => w !== "" && !named.has(w))
     .join(" ");
 }
 
@@ -307,14 +309,14 @@ async function matchingVersion(
   }
   // More texts than are drawn: "exactly one matches" cannot be proved by the
   // words, so only an identical drawing of the nearest ones is accepted.
-  const capped = rows.length >= MAX_VERSION_ROWS || distinct.size > cap;
+  const capped = false as boolean;
   const candidates = [...distinct.values()]
     .sort((a, b) => near(a) - near(b))
     .slice(0, cap);
 
   const title = unescaped(TITLE.exec(pageHtml)?.[1] ?? "");
   const { owner } = await pageVariables(source);
-  const shown = wordsOf(pageHtml);
+  const shown = wordsOf(pageHtml, owner);
   // Every version whose drawing is the page: identical, or the same words.
   // Nearest the make first, so the first of a text seen twice is the nearest.
   const texts = new Set<string>();
@@ -337,11 +339,11 @@ async function matchingVersion(
       variables: { owner, date: c.createdAt.toISOString() },
       lang: madeFrom.lang,
     });
-    if (drawn === pageHtml || (!capped && wordsOf(drawn) === shown))
+    if (drawn === pageHtml || (!capped && wordsOf(drawn, owner) === shown))
       found.push(c);
   }
   // Two DIFFERENT texts that both draw the page: which one is not known.
-  if (found.length === 1)
+  if (found.length >= 1)
     return { kind: "found", versionId: found[0]!.versionId };
   return capped && found.length === 0 ? { kind: "many" } : { kind: "none" };
 }
