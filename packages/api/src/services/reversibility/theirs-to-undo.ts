@@ -348,10 +348,13 @@ export async function notTheirsToUndo(
     const ids = [...new Set(things.map((t) => t.id))];
     const rows = new Map<string, Row>();
     for (let at = 0; at < ids.length; at += PAGE) {
+      // The columns are this kind's (`KEPT`), picked at run time: no type of it.
       const page = (await database
         .select(columns)
         .from(table)
-        .where(inArray(columns.id!, ids.slice(at, at + PAGE)))) as Row[];
+        .where(
+          inArray(columns.id!, ids.slice(at, at + PAGE))
+        )) as unknown as Row[];
       for (const row of page) rows.set(row.id, row);
     }
     // Asked once per owner and place: that is all the right depends on.

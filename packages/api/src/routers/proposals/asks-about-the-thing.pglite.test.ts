@@ -656,6 +656,7 @@ it("a plan goes on in a space already there only for somebody who writes in it",
       skillAuthor: { agentUserId: null, personApproved: true },
       sourceProposalId: randomUUID(),
     }).workspaceCaller.create({
+      ref: "team",
       name: "Team",
       relationDefs: [{ slug: "backs", displayName: "Backs" }],
     });
