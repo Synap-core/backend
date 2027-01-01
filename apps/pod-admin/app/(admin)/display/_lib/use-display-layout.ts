@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * The person's gallery / list choice for the Display page (`display-layout.ts`
+ * The person's gallery / list choice for the place frame (`display-layout.ts`
  * says where it is kept). Shown at once (the cached answer is set before the
  * pod answers), then read again to what the pod kept; a failed save says so
  * once, and the page keeps the choice until it is left.

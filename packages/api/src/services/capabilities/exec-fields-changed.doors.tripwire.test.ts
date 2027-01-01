@@ -99,6 +99,9 @@ describe("the DOORS list is every caller of execFieldsChanged", () => {
   // Callers that are NOT approval doors, each with the reason and where it is
   // pinned instead. A caller must be in DOORS or here — never in neither.
   const NOT_APPROVAL_DOORS: Record<string, string> = {
+    [join(apiSrc, "services/cells/cell-keeps-sites.ts")]:
+      "decides whether a cell keeps the websites a person allowed, not " +
+      "`approved`: pinned by widget-definitions.sites.pglite.test.ts",
     [join(apiSrc, "services/cells/define-cell.ts")]:
       "demotes a cell's trustLevel on an externalHosts change, not `approved` — " +
       "pinned by define-cell.external-hosts.test.ts",

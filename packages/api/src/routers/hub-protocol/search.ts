@@ -7,7 +7,8 @@
 import { z } from "zod";
 import { router } from "../../trpc.js";
 import { scopedProcedure } from "../../middleware/api-key-auth.js";
-import { readPodEmbeddingModel, sql } from "@synap/database";
+import { readPodEmbeddingModel } from "@synap/database";
+import { entityLensWhere } from "../../access/entity-read-floor.js";
 import { intelligenceHubClient } from "../../clients/intelligence-hub.js";
 import { config } from "@synap-core/core";
 import { SEARCH_COLLECTIONS, indexCollection } from "./search-collections.js";
@@ -16,6 +17,7 @@ import {
   searchPrincipal,
   withinReadFloor,
 } from "../../services/retrieval/readable-search-hits.js";
+import { nearestReadableRecords } from "../../services/retrieval/nearest-readable-records.js";
 import { withinGrantSearchHits } from "../../services/retrieval/grant-bounded-search-hits.js";
 
 export const searchRouter = router({
@@ -246,36 +248,28 @@ export const searchRouter = router({
         };
       }
 
-      const embeddingStr = `[${embedding.join(",")}]`;
-
-      // 2. Vector similarity search using pgvector
-      const results = await sql`
-        SELECT
-          e.id,
-          e.type,
-          e.title,
-          e.preview,
-          e.created_at,
-          1 - (ev.embedding <=> ${embeddingStr}::vector) as similarity
-        FROM entity_vectors ev
-        JOIN entities e ON ev.entity_id = e.id
-        WHERE
-          ev.user_id = ${ctx.userId as string}
-          AND e.deleted_at IS NULL
-          ${input.types ? sql`AND e.type = ANY(${input.types})` : sql``}
-          ${input.workspaceId ? sql`AND (e.workspace_id = ${input.workspaceId} OR e.workspace_id IS NULL)` : sql``}
-        ORDER BY similarity DESC
-        LIMIT ${input.limit}
-      `;
+      // 2. The nearest records the caller may read
+      const records = await nearestReadableRecords({
+        userId: ctx.userId as string,
+        embedding,
+        limit: input.limit,
+        kinds: input.types,
+        // The space's records, and those in no space.
+        where: input.workspaceId
+          ? entityLensWhere(ctx.userId as string, input.workspaceId, {
+              includePodWide: true,
+            })
+          : undefined,
+      });
 
       return {
-        results: results.map((r: any) => ({
+        results: records.map((r) => ({
           id: r.id,
           type: r.type,
           title: r.title,
           preview: r.preview,
           similarity: r.similarity,
-          createdAt: r.created_at,
+          createdAt: r.createdAt,
         })),
         embeddingGenerated: true,
       };

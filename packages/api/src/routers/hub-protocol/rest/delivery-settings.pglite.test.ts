@@ -512,7 +512,7 @@ describe("an AI post that leaves the pod", () => {
         sourceType: "proactive_message",
         data: {
           title: "First AI post to Team news (Discord)",
-          body: "First",
+          body: "An AI post of this space went there for the first time.",
         },
       },
     ]);

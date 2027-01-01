@@ -4,8 +4,8 @@
  * Share › a web page › what goes out: said before anything is sent, to a
  * person or to the public. The data a copy will hold and what is left out,
  * only when the page reads some; one line for each thing a copy cannot do,
- * only when one applies; and, in each section, the version it sends, with a
- * door to open it.
+ * only when one applies; and the version, only when it is not the page as it
+ * is on screen (`SendingNote`).
  *
  * A press sends what was shown, or nothing (`hold`). The page is read again
  * first: when its text, its name, its space, its reads or its release moved, by
@@ -19,12 +19,11 @@
  */
 
 import { useMemo, useState } from "react";
+import { pageRunsScripts } from "@synap-core/types/documents";
 import { ambientCatalogLocale } from "@synap-core/types/i18n";
 import { formatRelative } from "@synap-core/types/value-format";
 import { trpc } from "../../../../lib/trpc";
-import { ResourceRowError } from "../../../(admin)/components/resource-row";
 import { exportT } from "../export/copy";
-import { versionHref } from "../time/version-address";
 import {
   dataSent,
   isUnknownDoor,
@@ -35,7 +34,6 @@ import {
   type PageLimit,
   type PageSendingAnswer,
   type ReadWord,
-  type VersionLine,
 } from "./page-sending-model";
 
 export type PageSendingRead =
@@ -43,7 +41,13 @@ export type PageSendingRead =
   | { state: "failed" }
   /** An older pod, which cannot say. */
   | { state: "unknown" }
-  | { state: "read"; data: PageSendingAnswer; limits: PageLimit[] };
+  | {
+      state: "read";
+      data: PageSendingAnswer;
+      limits: PageLimit[];
+      /** It draws itself: its PDF is made before anything in it runs. */
+      runsScripts: boolean;
+    };
 
 export interface PageSending {
   documentId: string;
@@ -101,7 +105,12 @@ export function usePageSending(documentId: string): PageSending {
       // A failed re-read keeps the last answer: a link shown once must not go
       // with it, and what is sent is read again first (`saveFirst`).
       data && html !== undefined
-        ? { state: "read", data, limits: pageLimits(html, data.reads) }
+        ? {
+            state: "read",
+            data,
+            limits: pageLimits(html, data.reads),
+            runsScripts: pageRunsScripts(html),
+          }
         : error || page.error
           ? { state: isUnknownDoor(error) ? "unknown" : "failed" }
           : { state: "loading" },
@@ -180,66 +189,39 @@ export function usePageSending(documentId: string): PageSending {
 }
 
 const LINE = "type-meta leading-relaxed text-foreground/65";
-const DOOR = "text-foreground underline underline-offset-2";
 
-/** "Sends version 2 (5m ago).", and the door that opens it. */
-export function SentVersion({
+/**
+ * What a press in this step sends, when that is not simply the page on screen:
+ * a version being saved first, or a release older than the page.
+ */
+export function SendingNote({
   sending,
   door,
-  opensAbove = false,
 }: {
   sending: PageSending;
-  door: "person" | "public";
-  /** The section above already has the door to this same version. */
-  opensAbove?: boolean;
+  door: Door;
 }) {
   const t = exportT();
-  const { read, documentId } = sending;
-  if (read.state !== "read") return null;
+  const { read } = sending;
   if (sending.saving === door) {
     return (
-      <p className={LINE} role="status" data-sent-version="saving">
+      <p className={LINE} role="status" data-sending-note="saving">
         {t("share.sends.saving")}
       </p>
     );
   }
-  const line: VersionLine | null =
-    door === "person" ? personVersion(read.data) : publicVersion(read.data);
-  if (!line) return null;
-  if (line.kind === "now") {
-    return (
-      <p className={LINE} data-sent-version="now">
-        {t("share.sends.now")}
-      </p>
-    );
-  }
+  const line =
+    door === "public" && read.state === "read"
+      ? publicVersion(read.data)
+      : null;
+  if (line?.kind !== "release" || !line.older) return null;
   const when = formatRelative(new Date(line.version.createdAt), Date.now(), {
     locale: ambientCatalogLocale(),
   });
   return (
-    <p className={LINE} data-sent-version={line.version.id}>
-      {line.kind === "release"
-        ? t("share.sends.release", { n: line.release, when })
-        : t("share.sends.version", { n: line.version.number, when })}{" "}
-      {!(opensAbove && line.kind === "version") && (
-        <a
-          href={versionHref(
-            `/open/document/${encodeURIComponent(documentId)}`,
-            {
-              at: line.version.id,
-              compare: null,
-            }
-          )}
-          target="_blank"
-          rel="noopener"
-          className={DOOR}
-        >
-          {t("share.sends.open")}
-        </a>
-      )}
-      {line.kind === "release" && line.older && (
-        <span className="block">{t("share.sends.release.older")}</span>
-      )}
+    <p className={LINE} data-sending-note="release">
+      {t("share.sends.release", { n: line.release, when })}{" "}
+      {t("share.sends.release.older")}
     </p>
   );
 }
@@ -292,8 +274,8 @@ export function WhatGoesOut({ sending }: { sending: PageSending }) {
 }
 
 /**
- * Why nothing is offered to send yet: still asked, not answered, or a page
- * that is a part of something else. Null: the sections are drawn.
+ * Why nothing is offered to send yet: still asked, or a page that is a part of
+ * something else. Not answered is said with the list's other reads.
  */
 export function NotSendable({ sending }: { sending: PageSending }) {
   const t = exportT();
@@ -303,15 +285,6 @@ export function NotSendable({ sending }: { sending: PageSending }) {
       <p className={LINE} role="status">
         {t("share.sends.checking")}
       </p>
-    );
-  }
-  if (read.state === "failed") {
-    return (
-      <ResourceRowError
-        compact
-        message={t("share.sends.unread")}
-        onRetry={sending.onRetry}
-      />
     );
   }
   return read.state === "read" && read.data.partOf ? (

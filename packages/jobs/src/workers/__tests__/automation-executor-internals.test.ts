@@ -18,7 +18,6 @@ import {
   resolveExecutionActor,
   shouldRunFlow,
   resolveQueryProfileSlug,
-  parseQueryFilterConditions,
   parseQueryOrderBy,
   buildRunDefinitionSnapshot,
   type StepContext,
@@ -734,50 +733,6 @@ describe("resolveQueryProfileSlug (query node profileSlug resolution)", () => {
         c
       )
     ).toBe("event");
-  });
-});
-
-describe("parseQueryFilterConditions (query node filter parsing)", () => {
-  it("parses an operator object ($gt) alongside profileSlug, skipping profileSlug", () => {
-    const conditions = parseQueryFilterConditions(
-      {
-        profileSlug: "person",
-        "properties.strengthScore": { $gt: 30 },
-      },
-      ctx()
-    );
-    expect(conditions).toEqual([
-      { propKey: "strengthScore", op: "gt", value: 30 },
-    ]);
-  });
-
-  it("parses a plain equality filter object", () => {
-    const conditions = parseQueryFilterConditions(
-      { profileSlug: "event", "properties.status": "active" },
-      ctx()
-    );
-    expect(conditions).toEqual([
-      { propKey: "status", op: "eq", value: "active" },
-    ]);
-  });
-
-  it("still supports the legacy JSON-stringified flat filter", () => {
-    const conditions = parseQueryFilterConditions(
-      JSON.stringify({ status: "active" }),
-      ctx()
-    );
-    expect(conditions).toEqual([
-      { propKey: "status", op: "eq", value: "active" },
-    ]);
-  });
-
-  it("returns [] for an absent/empty filter, and THROWS for an unparseable one", () => {
-    expect(parseQueryFilterConditions(undefined, ctx())).toEqual([]);
-    expect(parseQueryFilterConditions("", ctx())).toEqual([]);
-    // A failed read is not an empty filter (steps/query-filter-fails.test.ts).
-    expect(() => parseQueryFilterConditions("not json", ctx())).toThrow(
-      /not valid JSON after templating/
-    );
   });
 });
 

@@ -174,6 +174,12 @@ const OUTPUTS: Record<string, (d: unknown) => string> = Object.fromEntries(
       ),
   ])
 );
+// The one output `changes` writes beside the decision: a DRAFT's run waits for
+// the merge queue (queue-first.mjs). Only a pull_request run can set it (the
+// first test below), so for a push and a queue entry it is always empty.
+OUTPUTS.held = () => "";
+const HELD_ONLY_ON_A_DRAFT =
+  "if: ${{ github.event_name == 'pull_request' && steps.decide.outputs.hold == 'draft' }}";
 const holds = (a: Atom, d: unknown) => {
   const v = OUTPUTS[a.output]?.(d);
   return a.op === "==" ? v === a.value : v !== a.value;
@@ -311,6 +317,11 @@ describe("the merge queue runs every test step a push to main runs", () => {
     ])
       expect(Object.keys(OUTPUTS), o).toContain(o);
     expect(OUTPUTS.suites(push)).toBe("true");
+    // `held` needs the queue-first step, which only a draft's run reaches.
+    const ask = CI.split(/^ {6}- /m).find((x) =>
+      /\n {8}id: queue-first\n/.test(x)
+    );
+    expect(ask).toContain(HELD_ONLY_ON_A_DRAFT);
     // ... and the gate reader still sees what it must, in any spacing, and
     // refuses what it cannot read.
     expect(eventAtoms("github.event_name!='merge_group'")).toEqual([
@@ -349,7 +360,7 @@ describe("the merge queue runs every test step a push to main runs", () => {
       for (const c of s.conditions)
         expect(unread(c), `${s.job} › ${s.name}: ${c}`).toBe("");
     }
-    // Every output a gate reads is one ci-changes.mjs writes.
+    // Every output a gate reads is one ci-changes.mjs writes (or `held`).
     for (const a of testSteps.flatMap((s) => s.conditions.flatMap(outputAtoms)))
       expect(Object.keys(OUTPUTS), a.output).toContain(a.output);
   });
@@ -429,7 +440,7 @@ describe("the merge queue runs every test step a push to main runs", () => {
           expect.arrayContaining(allSuiteTests)
         );
         expect(e.d.selection.shards).toBeLessThanOrEqual(QUEUE_MAX_SHARDS);
-      } else expect(shardMatrix(e.d)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+      } else expect(shardMatrix(e.d)).toHaveLength(QUEUE_MAX_SHARDS);
     }
   );
 

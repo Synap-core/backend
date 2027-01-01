@@ -1328,20 +1328,27 @@ export function registerCapabilitiesRoutes(app: HubHono): void {
   });
 
   // ── DELETE /capabilities/containers/:id ──────────────────────────────────
-  // Remove a capability CONTAINER (and its member_of links). The member parts
-  // (tools/skills) themselves are untouched — only the bundle grouping is dropped.
-  // Used by `synap cap rm` to clean up stale/duplicate containers. Delegates to
-  // the tRPC `containers.delete`, which gates write access on the loaded row's
-  // workspaceId (assertWorkspaceWrite) — so a pod-wide or owned container deletes,
-  // a foreign-workspace one is refused.
+  // UNINSTALL a capability: its member links, the container, and the member
+  // tools and skills that belong to no other capability. Used by `synap cap rm`.
+  // Delegates to the tRPC `containers.delete`: the owner / pod-admin floor runs
+  // first, then the gate. A person's own call uninstalls at once; an AI's is a
+  // request (`status: "proposed"`) and runs when the person approves it.
   registerOpenApi(app, {
     method: "delete",
     path: "/capabilities/containers/{id}",
     tags: ["Capabilities"],
-    summary: "Delete a capability container by id (member parts untouched)",
+    summary:
+      "Uninstall a capability by id (an AI's call is a request the person approves)",
     request: { params: z.object({ id: z.string().uuid() }) },
     responses: {
-      200: { description: "Deleted", schema: z.object({ ok: z.boolean() }) },
+      200: {
+        description: "Uninstalled, or the request that was filed",
+        schema: z.object({
+          ok: z.boolean(),
+          status: z.literal("proposed").optional(),
+          proposalId: z.string().optional(),
+        }),
+      },
       400: { description: "Bad request", schema: ErrorSchema },
       403: { description: "Forbidden", schema: ErrorSchema },
       500: { description: "Internal error", schema: ErrorSchema },

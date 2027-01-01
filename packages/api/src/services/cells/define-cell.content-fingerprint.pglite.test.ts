@@ -104,8 +104,11 @@ function ddlFor(table: PgTable): string {
 const WS = "11111111-1111-4111-8111-111111111111";
 const MODULE = "export default function Cell() { return null; }";
 const MODULE_V2 = "export default function Cell() { return 'v2'; }";
-/** An approval: the one door outside a session whose new code keeps the sites. */
-const REVIEWED = "33333333-3333-4333-8333-333333333333";
+/** What an approval passes: the list its review showed, allowed by a person. */
+const REVIEWED = {
+  externalHosts: ["https://api.vendor.com"],
+  sitesAllowedBy: "person" as const,
+};
 
 interface StoredRow {
   renderer_type: string;
@@ -145,6 +148,8 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
+  vi.stubEnv("PUBLIC_URL", "https://pod.acme.example");
+  vi.stubEnv("POD_ADMIN_URL", "https://pod-admin.acme.example");
   await h.client!.exec(`delete from widget_definitions`);
 });
 
@@ -183,13 +188,14 @@ describe.each([
       rendererSource: MODULE,
       rendererType: "builtin",
       externalHosts: ["https://api.vendor.com"],
+      sitesAllowedBy: "package",
       userId: "u",
     });
     // A source-only re-push: names no mechanism and no egress.
     await defineCell({
       ...base,
       rendererSource: MODULE_V2,
-      proposalId: REVIEWED,
+      ...REVIEWED,
       userId: "u",
     });
     const row = await stored("cell:pkg:x", ws);
@@ -232,6 +238,7 @@ describe.each([
       rendererSource: MODULE,
       rendererType: "builtin",
       externalHosts: ["https://api.vendor.com"],
+      sitesAllowedBy: "package",
       userId: "operator",
     });
     // An agent proposes a new source for it: the gate stamps it against the
@@ -248,7 +255,7 @@ describe.each([
         (payload as Record<string, unknown>).rendererType
       ),
       workspaceId: ws,
-      proposalId: REVIEWED,
+      ...REVIEWED,
       userId: "u",
     });
     const row = await stored("generated:my-cell", ws);

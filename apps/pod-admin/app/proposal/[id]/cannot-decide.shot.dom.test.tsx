@@ -138,7 +138,7 @@ const states = [
     row: () => request(ADMIN),
     locale: "fr",
     shows: [
-      "Vous ne pouvez pas décider de cette demande. Un admin de Sales le peut.",
+      "Vous ne pouvez pas décider de cette demande. Un administrateur de Sales le peut.",
     ],
   },
 ];

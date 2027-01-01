@@ -36,10 +36,7 @@ vi.mock("../../../_lib/scope-home/scope-home", async (importOriginal) => ({
 
 import { reads } from "../../../_lib/__shots__/mock-trpc";
 import { renderShot } from "../../../_lib/__shots__/shot-harness";
-import {
-  IdentityMark,
-  IdentityMarkSkeleton,
-} from "../../../_lib/identity-mark/identity-mark";
+import { IdentityMark } from "../../../_lib/identity-mark/identity-mark";
 import { LensHeader } from "../../components/lens-header";
 import SpacesPage from "../page";
 
@@ -151,8 +148,6 @@ const Sheet = () => (
             )
           )
         )}
-        <IdentityMarkSkeleton kind="workspace" />
-        <IdentityMarkSkeleton kind="project" />
       </div>
     </div>
     <ul className="w-80 rounded-xl bg-content1 px-3 ring-1 ring-foreground/10">

@@ -84,6 +84,12 @@ COPY --from=builder --chown=nodejs:nodejs /app/apps/pod-admin/.next/static ./app
 # apps/pod-admin/server.js`; incident 10 Dec 2026, H2). Node built-ins only.
 COPY --chown=nodejs:nodejs scripts/ci/pod-admin-smoke.mjs ./scripts/ci/pod-admin-smoke.mjs
 
+# A PR's lab preview says what it is (pod-admin-preview.yml: tag, commit and
+# work session, for its Comment button). Empty in every release. Last, so a
+# preview reuses every layer above.
+ARG POD_ADMIN_PREVIEW=""
+ENV POD_ADMIN_PREVIEW="$POD_ADMIN_PREVIEW"
+
 EXPOSE 3000
 ENTRYPOINT ["dumb-init", "--"]
 CMD ["node", "apps/pod-admin/server.js"]

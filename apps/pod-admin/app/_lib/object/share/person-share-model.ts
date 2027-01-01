@@ -2,7 +2,7 @@
  * Share › Person, for a VIEW: the pure half (founder, 29 Dec 2026). Somebody on
  * this pod sees it live, anybody else gets a copy as it is now; the POD says
  * which (`shares.viewPerson`), never this code. What the section says, from
- * what the pod answered; no React, no reads. Its twin is `person-section.tsx`.
+ * what the pod answered; no React, no reads. Its twin is `use-person-share.ts`.
  *
  * A failed read is a failure with Try again, never a guess of what would
  * happen.

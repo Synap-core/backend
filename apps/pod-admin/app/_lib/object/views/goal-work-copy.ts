@@ -43,10 +43,8 @@ export const en = {
   "goal.done.reopened": "A new version is open.",
   "goal.done.move": "{label}: done.",
   "goal.work.failed": "Its jobs couldn’t be loaded.",
-  "goal.work.retry": "Try again",
   "goal.work.truncated":
     "This goal holds more open jobs than the {n} read here.",
-  "goal.work.group": "{label} ({n})",
   "goal.produced.title": "Produced",
   "goal.produced.group": "{label} ({n})",
   "goal.produced.more": "{n} more",
@@ -70,11 +68,8 @@ export const en = {
   "goal.menu.copy": "Copy goal summary",
   "goal.menu.copied": "Summary copied.",
   "goal.rail.aria": "About this goal",
-  "goal.tabs.aria": "What this goal shows",
-  "goal.tab.progress": "Progress",
   "goal.menu.giveHome": "Give it a Home",
   // The next move of a criterion (concept 3adcbe61, slice 4).
-  "goal.next.see": "Next: {what}",
   "goal.next.how": "How to move it",
   /** The same, named for one check (a screen reader's label). */
   "goal.next.howFor": "{how}: {statement}",
@@ -157,10 +152,8 @@ export const fr: Catalog<typeof en> = {
   "goal.done.reopened": "Une nouvelle version est ouverte.",
   "goal.done.move": "{label} : fait.",
   "goal.work.failed": "Ses travaux n’ont pas pu être chargés.",
-  "goal.work.retry": "Réessayer",
   "goal.work.truncated":
     "Cet objectif compte plus de travaux ouverts que les {n} lus ici.",
-  "goal.work.group": "{label} ({n})",
   "goal.produced.title": "Produit",
   "goal.produced.group": "{label} ({n})",
   "goal.produced.more": "{n} de plus",
@@ -184,10 +177,7 @@ export const fr: Catalog<typeof en> = {
   "goal.menu.copy": "Copier le résumé de l’objectif",
   "goal.menu.copied": "Résumé copié.",
   "goal.rail.aria": "À propos de cet objectif",
-  "goal.tabs.aria": "Ce que montre cet objectif",
-  "goal.tab.progress": "Avancement",
   "goal.menu.giveHome": "Lui donner un accueil",
-  "goal.next.see": "Ensuite : {what}",
   "goal.next.how": "Comment le faire avancer",
   "goal.next.howFor": "{how} : {statement}",
   "goal.next.judge":

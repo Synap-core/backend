@@ -212,6 +212,14 @@ export function moduleFrameHostIdentity(
   };
 }
 
+/** A save of what a person edits by hand: its editor says what became of it. */
+const savesByHand = (
+  request: CellFrameWriteRequest
+): request is Extract<
+  CellFrameWriteRequest,
+  { op: "save_slides" | "save_page" }
+> => request.op === "save_slides" || request.op === "save_page";
+
 /**
  * The message handler of one running module frame, wired to pod admin's
  * doors. Pure of React: the component below runs it, tests drive it with a
@@ -244,7 +252,7 @@ export function createModuleFrameHost(options: {
   documentId?: string;
   /**
    * The document the frame DRAWS (`ModuleFrameIdentity.documentId`), as the
-   * page says it: the only one it may save (`save_slides`). Not the room's
+   * page says it: the only one it may save (`save_slides`, `save_page`). Not the room's
    * above, and never the frame's word. Absent: every such save is refused.
    */
   drawnDocumentId?: string;
@@ -270,9 +278,9 @@ export function createModuleFrameHost(options: {
    */
   acts?: boolean | readonly CellBridgeWriteOp[];
   /**
-   * The command bar slot's host (frame contract 39): the frame's
-   * `lens: "pod"` on a search reaches the door as `podWide`. Absent: the ask
-   * is dropped (`createCellFrameHost`).
+   * The command bar slot's host (frame contract 39), or a page or slides
+   * editor's (78): the frame's `lens: "pod"` on a search reaches the door as
+   * `podWide`. Absent: the ask is dropped (`createCellFrameHost`).
    */
   podLens?: boolean;
   /**
@@ -1133,6 +1141,7 @@ export function ModuleFrame({
   turn,
   dictate = false,
   acts = false,
+  podLens = false,
   proposed,
   review,
   readSurface,
@@ -1209,6 +1218,8 @@ export function ModuleFrame({
    * it (`cellMayAct`). Default false: every `act` is denied.
    */
   acts?: boolean;
+  /** The frame may search the whole pod: it edits by hand (`cellEditsByHand`). */
+  podLens?: boolean;
   /**
    * The object as a pending request would leave it (frame contract v9): only
    * for a cell that declared the `proposed` input. Its frame writes nothing.
@@ -1342,6 +1353,8 @@ export function ModuleFrame({
               // The person's theme, before the brand (`frameTokensWithBrand`).
               themeCss: personThemeFrameCss(),
               hotkeys,
+              // A clicked link comes to `useFrameLinkDoor`, below.
+              links: true,
               // A cell in review reaches no host, whatever it is granted.
               ...(reviewKey ? { review: true } : {}),
             }),
@@ -1427,6 +1440,7 @@ export function ModuleFrame({
       onProjectFilterRefused: () => filterRefusedRef.current?.(),
       identity: frameIdentity,
       ...(acts ? { acts: true } : {}),
+      ...(podLens ? { podLens: true } : {}),
       ...(proposedKey
         ? { proposed: JSON.parse(proposedKey) as CellFrameProposed }
         : {}),
@@ -1457,7 +1471,7 @@ export function ModuleFrame({
         // a retry, a stale card redrawn): no second word from the host.
         // So do slides: their editor says what was saved, and what was not.
         const receipt =
-          request.op === "act" || request.op === "save_slides"
+          request.op === "act" || savesByHand(request)
             ? null
             : writeReceipt(result);
         if (receipt) showReceipt(receipt);
@@ -1478,8 +1492,8 @@ export function ModuleFrame({
           void utils.projects.get.invalidate({ id: icon.id });
           void utils.projects.list.invalidate();
         }
-        // Slides saved: the page written from them is read again.
-        if (request.op === "save_slides" && result.status === "approved") {
+        // Saved by hand: the page written from it is read again.
+        if (savesByHand(request) && result.status === "approved") {
           void utils.documents.get.invalidate({
             documentId: request.payload.documentId,
           });
@@ -1492,7 +1506,7 @@ export function ModuleFrame({
       },
       onWriteError: (err, request) => {
         // The editor keeps trying, and says so itself.
-        if (request.op === "save_slides") return;
+        if (savesByHand(request)) return;
         showReceipt(writeErrorReceipt(err));
       },
     });
@@ -1526,6 +1540,7 @@ export function ModuleFrame({
     run,
     frameContext,
     acts,
+    podLens,
     proposedKey,
     reviewKey,
     readSurfaceKey,

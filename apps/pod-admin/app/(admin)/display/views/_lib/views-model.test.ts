@@ -1,5 +1,5 @@
 /**
- * Display › Views and boards: "Drawn here" is the one renderer resolution
+ * Views and boards: "Drawn here" is the one renderer resolution
  * pod admin runs on `/open/view/:id`, fed by the INSTALLED bundle (never a
  * list of layouts); the row mark, the undrawn count and the Drawn filter are
  * that ONE function of a view's layout AND bound renderer, the count read
@@ -15,6 +15,8 @@ import { en, fr } from "./copy";
 import {
   drawsViewHere,
   layoutOptions,
+  MEMBER_VIEWS_READ,
+  memberViewsInput,
   readDrawnFilter,
   undrawnSummary,
   viewsFilter,
@@ -263,5 +265,15 @@ describe("words", () => {
 describe("catalogs", () => {
   it("French has every English key, with the same placeholders", () => {
     expect(catalogProblems({ en, fr })).toEqual([]);
+  });
+});
+
+describe("memberViewsInput", () => {
+  it("never asks a member's door for a project with no readable space", () => {
+    for (const spaces of [[], "loading", "failed"] as const)
+      expect(memberViewsInput({ kind: "project", id: "p", spaces })).toBeNull();
+    expect(
+      memberViewsInput({ kind: "project", id: "p", spaces: ["a"] })
+    ).toEqual({ limit: MEMBER_VIEWS_READ, workspaceIds: ["a"] });
   });
 });

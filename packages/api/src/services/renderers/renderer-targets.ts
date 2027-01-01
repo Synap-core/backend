@@ -78,7 +78,7 @@ import {
 /**
  * Where a target's binding is stored, and therefore which reader answers it:
  * the binding table, a capability's page-set, (a Home) the surface attached
- * in the scope's `detail` slot, or (a document, a goal) the surface attached
+ * in the scope's `detail` slot, or (a document, a goal, a session) the surface attached
  * in the object's own `detail` slot.
  */
 export type RendererStore =
@@ -96,6 +96,7 @@ export type RendererOpenKind =
   | "workspace"
   | "project"
   | "track"
+  | "session"
   | "document";
 
 export interface RendererTargetDef {
@@ -199,6 +200,17 @@ export const RENDERER_TARGETS = {
     subject: "object",
     store: "attaches",
     openAs: ["track"],
+    storedAs: "target",
+    slots: ["detail"],
+    scopes: ["workspace", "pod"],
+  },
+  // ONE session's own page: the surface attached in its `detail` slot, the
+  // same store and write as a goal's Home (founder, 30 Dec 2026: every object
+  // may have its page).
+  session: {
+    subject: "object",
+    store: "attaches",
+    openAs: ["session"],
     storedAs: "target",
     slots: ["detail"],
     scopes: ["workspace", "pod"],
@@ -347,7 +359,7 @@ export function readRendererTarget(
   if (raw === undefined || raw === null) {
     return profileSlug
       ? { kind: "profile", slug: profileSlug }
-      : "Name what the renderer is for: target {kind, id} (a capability, playbook, view, automation, run, document, track (a goal's Home), or the home of a space or project) or profileSlug (a kind's records).";
+      : "Name what the renderer is for: target {kind, id} (a capability, playbook, view, automation, run, document, session, track (a goal's Home), or the home of a space or project) or profileSlug (a kind's records).";
   }
   if (profileSlug) {
     return "Pass target or profileSlug, not both.";

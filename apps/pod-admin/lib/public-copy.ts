@@ -15,7 +15,11 @@
  */
 
 import type { Metadata } from "next";
-import { resolveLocale, type Locale } from "@synap-core/types/i18n";
+import {
+  DEFAULT_LOCALE,
+  resolveLocale,
+  type Locale,
+} from "@synap-core/types/i18n";
 
 /** `/d/<token>`: one non-empty segment after `/d/`, nothing below it. */
 export function isPublicCopyPath(path: string): boolean {
@@ -75,6 +79,28 @@ export function publicCopyLocale(acceptLanguage: string | null): Locale {
       .map((part) => part.split(";")[0]!.trim())
       .filter(Boolean)
   );
+}
+
+/**
+ * The request header the proxy sets on a page that speaks the reader's browser
+ * language before any saved one (`ReaderLocaleScope` in its layout), so the
+ * root layout, which cannot see the path, serves `<html lang>` in the language
+ * the page really shows. A wrong `lang` makes a browser offer to translate a
+ * page that is already in the reader's language.
+ */
+export const READER_LOCALE_HEADER = "x-pod-reader-locale";
+
+/** Sign-in, an invite, an app's consent: each layout mounts the scope. */
+export function speaksReaderLocale(path: string): boolean {
+  return /^\/(login|invite\/[^/]+|oauth\/consent)\/?$/.test(path);
+}
+
+/** The `<html lang>` the root layout serves: the language it is written in. */
+export function servedLang(headers: Pick<Headers, "get">): Locale {
+  return headers.get(PUBLIC_PAGE_HEADER) === PUBLIC_PAGE_COPY ||
+    headers.get(READER_LOCALE_HEADER) === "1"
+    ? publicCopyLocale(headers.get("accept-language"))
+    : DEFAULT_LOCALE;
 }
 
 /** The page's robots meta: never indexed, followed, cached or image-indexed. */

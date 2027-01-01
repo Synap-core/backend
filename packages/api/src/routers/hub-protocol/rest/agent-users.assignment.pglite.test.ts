@@ -397,3 +397,33 @@ describe("who may assign", () => {
     expect((await read({ type: "playbook", id: "nope" })).status).toBe(400);
   });
 });
+
+describe("GET /agent-users: a teammate's agent is projected", () => {
+  it("keeps the shape and the limits, not the wiring or a teammate's settings", async () => {
+    const metadata = {
+      agentType: "claude-code",
+      capabilities: ["entity.*.write"],
+      focusWorkspaceId: WS,
+    };
+    await q(
+      `update users set agent_metadata = $1::jsonb where id in ($2, $3)`,
+      [JSON.stringify(metadata), AGENT_A, THEIRS]
+    );
+    const res = await hub().request(`/agent-users?workspaceId=${WS}`);
+    expect(res.status).toBe(200);
+    const list = (await res.json()) as Array<{
+      id: string;
+      agentMetadata: Record<string, unknown>;
+    }>;
+    const of = (id: string) => list.find((a) => a.id === id)!;
+    expect(of(AGENT_A).agentMetadata).toEqual(metadata);
+    expect(of(THEIRS).agentMetadata).toEqual({
+      agentType: "claude-code",
+      capabilities: ["entity.*.write"],
+    });
+    expect(Object.keys(of(THEIRS)).sort()).toEqual(
+      Object.keys(of(AGENT_A)).sort()
+    );
+    expect(of(THEIRS)).not.toHaveProperty("createdByUserId");
+  });
+});

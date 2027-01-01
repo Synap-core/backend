@@ -19,7 +19,7 @@ import { trpc } from "../../../lib/trpc";
 import { formatRelative, formatTimestamp } from "../../../lib/format";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { ConfirmModal } from "../../(admin)/components/confirm-modal";
-import { PASSKEYS_PATH } from "../../settings/security/passkeys-path";
+import { PASSKEYS_PATH } from "../../(admin)/settings/security/passkeys-path";
 import { WAYS_IN_HREF } from "../../_lib/presence/ways-in/ways-in-model";
 import { en, fr } from "./presence-recovery-copy";
 import {

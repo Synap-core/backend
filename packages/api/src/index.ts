@@ -72,6 +72,8 @@ export {
 } from "./utils/personal-channel.js";
 export { mcpHttpApp } from "./routers/mcp/http-handler.js";
 export { mcpToolTimings } from "./routers/mcp/tool-timings.js";
+export { doorReport } from "./access/door-report.js";
+export { reportStepDoor } from "./access/step-door-report.js";
 export { readOnlyToolNames as mcpReadOnlyToolNames } from "./routers/mcp/define-tool.js";
 // Pod-as-OAuth-2.1-authorization-server (Path B): /.well-known/*, /register,
 // /authorize, /token. Mounted at the pod root in apps/api/src/index.ts.
@@ -584,6 +586,7 @@ export {
 export { settleStageChildWaitEffect } from "./services/playbooks/stage-child.js";
 export { releaseLinkWaitEffect } from "./services/links/blocked-by-waits.js";
 export { retireUnaskedDecisionAsks } from "./services/decisions/retire-unasked-decision-asks.js";
+export { recordOlderPagesBaseText } from "./services/make-page/base-text-backfill.js";
 // Exported for @synap/jobs' `registerRunTurnPersisted` IoC slot.
 export { settleRunTurnPersisted } from "./services/runs/run-turn-end.js";
 // Exported for @synap/jobs' `registerAppliedApprovalFailureRecorder` IoC slot:
@@ -709,7 +712,8 @@ export {
   coverEventEndWaits,
   eventEndWaitEffect,
 } from "./services/event-end/run-event-end.js";
-// "...and the record matches": the list door's compiler, for the matcher.
+// The list door's compiler for a record clause: loading it fills the
+// @synap/jobs slot the matcher, a playbook start and a find step compile with.
 export { recordClauseWhere } from "./utils/record-clause-where.js";
 export { askAboutFactWaitEffect } from "./services/dev-loop/ask-after-wait.js";
 export { coverPendingAsks } from "./services/dev-loop/cover-pending-asks.js";

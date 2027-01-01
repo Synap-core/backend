@@ -2,7 +2,7 @@
 
 /**
  * The Preview of ONE kept version of a cell (a draft, the version in review,
- * the live one, an earlier one), on the cell's Display page. It runs in
+ * the live one, an earlier one), on the cell's page. It runs in
  * REVIEW MODE (`review-mode.ts` in `@synap-core/types/cell-bridge`): the
  * review sandbox (no dialogs), no network grant, no write, no link, and
  * SAMPLE DATA by default (founder, 7 Dec 2026). Its reads are checked by the

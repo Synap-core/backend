@@ -6,7 +6,8 @@
  * where the proposal originated (`threadId`, else its source message's
  * channel) when that is another one, so agents waiting there for approval can
  * continue their work. One line per channel. The standing Pod care session's
- * room gets none: there the proposal's card is the record.
+ * room gets none: there the proposal's card is the record. A message sent
+ * from a person's own account gets none anywhere: its person's notice says it.
  */
 
 import type PgBoss from "pg-boss";
@@ -73,6 +74,13 @@ export function proposalReviewedLine(kind: string, status: string): string {
   return `${kind} ${status.replace(/_/g, " ")}. You may continue your work.`;
 }
 
+/** Does this request send a message from a person's own account? */
+export function sendsFromAPersonsAccount(p: {
+  proposalType: string | null | undefined;
+}): boolean {
+  return p.proposalType === "messaging.external.send";
+}
+
 /** Fire-and-forget realtime emit via the bridge (as `proactive-post`). */
 function emitRealtimeEvent(payload: {
   event: string;
@@ -122,6 +130,10 @@ export async function handleProposalReviewedNotify(
       logger.warn({ proposalId }, "Proposal not found — skipping notify");
       return;
     }
+
+    // A message sent from a person's own account is between them and their
+    // notice: no room carries a line about it.
+    if (sendsFromAPersonsAccount(proposal)) return;
 
     // The origin channel: threadId IS the channelId, fall back to sourceMessageId lookup
     let originId: string | null = proposal.threadId ?? null;

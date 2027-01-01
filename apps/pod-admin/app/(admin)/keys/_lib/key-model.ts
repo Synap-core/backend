@@ -111,6 +111,16 @@ export function categorize(k: UnifiedKey): KeyCategory {
   }
 }
 
+/** The pod key (`keyType: system`): it may act as any member of the pod. */
+export function isPodKey(k: Pick<UnifiedKey, "keyType">): boolean {
+  return k.keyType === "system";
+}
+
+/** The short mark a list row carries for a pod key. */
+export function podKeyMark(): string {
+  return createT(ambientCatalogLocale(), KEYS_CATALOGS)("podKey.mark");
+}
+
 /**
  * A pod app's hourly access key (spec 17 PB3): `hub_inbound`, held by the
  * app's own agent (`mintAppOAuthAccessKey`). It is how the connection works,

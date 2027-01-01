@@ -22,7 +22,7 @@ import { isSpaceWriteRole } from "@synap-core/types/workspaces";
 import type { CardState } from "./source-list-model";
 import type { SourceTone } from "./source-page-model";
 
-/** Who may push where, per agent: Settings › Review, the code-host card. */
+/** Who may push where, per agent: Settings › How I review, the code-host card. */
 export const AGENTS_ACCESS_HREF = "/settings/review#code-host";
 
 /** How many spaces the space question shows before "Show all". */

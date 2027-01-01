@@ -266,8 +266,15 @@ export function findUnfilteredAiFanouts(flow: unknown): string[] {
         iterator.trim() === `steps.${query.id}` ||
         edges.some((e) => e?.source === query.id && e.target === loop.id);
       if (!feeds) continue;
-      const data = (query.data ?? {}) as { filter?: unknown; scope?: unknown };
-      if (hasFilter(data.filter) || data.scope === QUERY_SCOPE_ALL) continue;
+      const data = (query.data ?? {}) as {
+        filters?: unknown;
+        filter?: unknown;
+        scope?: unknown;
+      };
+      const filtered =
+        (Array.isArray(data.filters) && data.filters.length > 0) ||
+        hasFilter(data.filter);
+      if (filtered || data.scope === QUERY_SCOPE_ALL) continue;
       errors.push(
         `[${query.id}] This query feeds loop "${loop.id}", which starts AI work for every row, but it has no filter — so it would run on every record. Add a filter, or set scope: "${QUERY_SCOPE_ALL}" to confirm you mean every record (each run is still capped at ${AI_DISPATCH_GUARDRAILS.maxAiDispatchesPerRun} AI dispatches).`
       );
