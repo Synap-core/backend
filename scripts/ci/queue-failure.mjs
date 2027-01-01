@@ -17,10 +17,11 @@
  *            failed AND its log names a download error (FETCH_ERROR_RE). An
  *            install step alone proves nothing: a stale lockfile fails there
  *            (real), a 404 from the registry may be either's (unknown).
- *   real     a job failed on the PR's code: a certain red of a shard
- *            (test-ratchet-infra.mjs certainRed), a typecheck, a lint, or the
- *            judge naming a test that failed on more than a timeout.
- *   unknown  anything else: a timeout, an unreadable run or log, or a run
+ *   real     a job failed on the PR's code, and only what proves it: a certain
+ *            red of a shard (test-ratchet-infra.mjs certainRed), a step of
+ *            CODE_STEPS, or the judge naming a test that failed on more than a
+ *            timeout. Never a process that died (CRASH_RE).
+ *   unknown  anything else: a step no list names, a crashed process, a timeout, an unreadable run or log, or a run
  *            built on top of another queue entry that did not pass (its red
  *            may be that entry's: #3196 on #3190, 30 Dec). Handled as before
  *            this file: it counts, and nothing is said about its cause.
@@ -42,6 +43,41 @@ export const SETUP_STEPS =
 /** Steps that download AND run what the PR says: infrastructure only when the log says so. */
 export const DOWNLOAD_STEPS =
   /^(Monorepo layout \+ dependencies|Install .+|Migrate the test database|Test Docker Build)$/;
+/**
+ * The only steps whose failure alone says the PR's code is wrong: they judge
+ * it (a typecheck, a lint, a build, a check, a verdict). Any other step is
+ * unknown. Names as ci.yml writes them (pinned by the tripwire).
+ */
+export const CODE_STEPS = new Set([
+  "Fail on a red check",
+  "Preflight checks (scripts/preflight.mjs --tier=0)",
+  "CI/CD conformance gate",
+  "Lint",
+  "Check orphaned REST route files",
+  "Typecheck",
+  "Verify generated API types are up to date",
+  "Validate migrations",
+  "Schema coherence check",
+  "Build",
+  "Pod admin renders signed-in pages (render smoke)",
+  "Deploy safety tests",
+  "Build the API's workspace dependencies",
+  "Check docs/reference is up to date",
+  "Build the API",
+  "Build the linked backend packages",
+  "Build the app packages the dependents import",
+  "Verdict (new errors fail; errors also at the base do not)",
+  "Person doors (a new mutation has a surface, or a row saying why not)",
+  "Built-in agent templates (the catalog's own, not a stale copy)",
+  "Control plane parity: Verdict (new failures fail; failures also at the base do not)",
+]);
+/**
+ * A process that died instead of judging (#3297, run 53045579439: Typecheck
+ * out of heap, exit 134, no TS error): abort, kill or segfault, heap OOM, a
+ * full disk. As the runner, pnpm and turbo write it.
+ */
+export const CRASH_RE =
+  /heap out of memory|Reached heap limit|No space left on device|\bENOSPC\b|\b(exit code|Exit status|exited with code) (134|137|139)\b|\bexited \((134|137|139)\)/i;
 /** A shard's own proof that the judge will fail (ci.yml, certainRed). */
 const CERTAIN_RED_STEP = "Shard verdict (certain red only)";
 const RATCHET_STEP = /^Test ratchet \(all shards/;
@@ -126,7 +162,8 @@ export function classifyJob(job, { errors = [], log = () => null } = {}) {
   const steps = failedSteps(job);
   const at = (what) => `${job.name}: ${what}`;
   const said = errors.filter((e) => !/^Process completed with exit/.test(e));
-  if (steps.includes(CERTAIN_RED_STEP)) {
+  const crash = errors.find((e) => CRASH_RE.test(e));
+  if (steps.includes(CERTAIN_RED_STEP) && !crash) {
     const tests = said
       .map((e) => /^certain red in this shard: (.+)$/s.exec(e)?.[1])
       .filter(Boolean);
@@ -141,6 +178,7 @@ export function classifyJob(job, { errors = [], log = () => null } = {}) {
   if (!step) return { class: "unknown", what: at("no failed step") };
   if (SETUP_STEPS.test(step))
     return { class: "infra", what: at(`${step}: ${said[0] ?? "failed"}`) };
+  if (crash) return { class: "unknown", what: at(`${step}: ${crash}`) };
   if (
     job.conclusion === "timed_out" ||
     errors.some((e) => TIMED_OUT_RE.test(e))
@@ -148,7 +186,10 @@ export function classifyJob(job, { errors = [], log = () => null } = {}) {
     return { class: "unknown", what: at(`${step} timed out`) };
   if (RATCHET_STEP.test(step)) {
     const real = ratchetFailures(log()).filter(
-      (f) => f.reason && !TEST_TIMEOUT_RE.test(f.reason)
+      (f) =>
+        f.reason &&
+        !TEST_TIMEOUT_RE.test(f.reason) &&
+        !CRASH_RE.test(f.reason)
     );
     return real.length
       ? {
@@ -161,6 +202,9 @@ export function classifyJob(job, { errors = [], log = () => null } = {}) {
     const text = log();
     if (text === null)
       return { class: "unknown", what: at(`${step}: log unreadable`) };
+    const died = logLines(text).find((l) => CRASH_RE.test(l));
+    if (died)
+      return { class: "unknown", what: at(`${step}: ${died.trim()}`) };
     const own = logLines(text).find((l) => PR_BROKE_IT_RE.test(l));
     if (own) return { class: "real", what: at(`${step}: ${own.trim()}`) };
     const hit = fetchErrorIn(text);
@@ -168,6 +212,13 @@ export function classifyJob(job, { errors = [], log = () => null } = {}) {
       ? { class: "infra", what: at(`${step}: ${hit}`) }
       : { class: "unknown", what: at(step) };
   }
+  if (!CODE_STEPS.has(step)) return { class: "unknown", what: at(step) };
+  // A crash under pnpm or turbo may exit 1: only the log shows it.
+  const text = log();
+  if (text === null)
+    return { class: "unknown", what: at(`${step}: log unreadable`) };
+  const died = logLines(text).find((l) => CRASH_RE.test(l));
+  if (died) return { class: "unknown", what: at(`${step}: ${died.trim()}`) };
   return { class: "real", what: at(said[0] ? `${step}: ${said[0]}` : step) };
 }
 

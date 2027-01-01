@@ -83,7 +83,7 @@ import {
 // @ts-expect-error — plain ESM script, no declarations
 import { FIX_NAMES_MARKER } from "./fix-names.mjs";
 // @ts-expect-error — plain ESM script, no declarations
-import { classifyRun, shown } from "./queue-failure.mjs";
+import { classifyRun, CODE_STEPS, shown } from "./queue-failure.mjs";
 // @ts-expect-error — plain ESM script, no declarations
 import { REQUIRED_CHECKS } from "./release-gate-wait.mjs";
 // @ts-expect-error — plain ESM script, no declarations
@@ -3555,7 +3555,7 @@ describe("merge-bot: why the queue failed a PR (scripts/ci/queue-failure.mjs)", 
         job(2, "Release gate", [step("Every Release gate job succeeded")]),
       ],
       { 1: ["Argument of type 'x' is not assignable"] },
-      {},
+      { 1: "src/x.ts(1,1): error TS2345" },
       "Typecheck: Argument of type",
     ],
     [
@@ -3613,6 +3613,66 @@ describe("merge-bot: why the queue failed a PR (scripts/ci/queue-failure.mjs)", 
     ],
   ])("unknown, so handled as before: %s", (_n, jobs, logs) => {
     expect(sort(jobs as Pr[], {}, logs as Pr)?.class).toBe("unknown");
+  });
+  const typecheck = [
+    job(1, "Release gate: typecheck, build, boot", [step("Typecheck")]),
+  ];
+  // #3297, run 53045579439: tsc out of heap, no TS error.
+  it.each([
+    ["exit 134", { 1: ["Process completed with exit code 134."] }, "x"],
+    ["exit 137", { 1: ["Process completed with exit code 137."] }, "x"],
+    ["exit 139 under pnpm", {}, " ELIFECYCLE  Exit status 139"],
+    ["exit 134 under turbo", {}, "command (/x) pnpm run typecheck exited (134)"],
+    [
+      "heap OOM behind exit 1",
+      { 1: ["Process completed with exit code 1."] },
+      "FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory",
+    ],
+    ["a full disk", {}, "Error: ENOSPC: No space left on device, write"],
+    ["a log nobody could read", {}, null],
+  ])("a code step that died is never real: %s", (_n, errors, log) => {
+    const logs: Pr = log === null ? {} : { 1: log };
+    expect(sort(typecheck, errors as Pr, logs)?.class).toBe("unknown");
+  });
+  it("a crash is not real behind a certain red, an install or the judge", () => {
+    const oom = "JavaScript heap out of memory";
+    expect(
+      sort(RED_TEST_JOBS, { 21: [`certain red in this shard: a: ${oom}`] })
+        ?.class
+    ).toBe("unknown");
+    expect(sort(layout, {}, { 1: `error TS2345\n${oom}` })?.class).toBe(
+      "unknown"
+    );
+    expect(sort(ratchet, {}, { 1: judgeLog(`Error: ${oom}`) })?.class).toBe(
+      "unknown"
+    );
+  });
+  it.each([
+    "Run actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
+    "Run pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115",
+    "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "Companion refs",
+    "Control plane parity: pnpm store path",
+    "Control plane parity: pnpm store cache",
+    "A step added tomorrow",
+  ])("a step no list names is never real: %s", (name) => {
+    const jobs = [job(1, "Dependent repos typecheck", [step(name)])];
+    expect(sort(jobs, {}, { 1: "boom" })?.class).toBe("unknown");
+  });
+  it("every step that alone means real is still a step of ci.yml", () => {
+    const ci = readFileSync(
+      resolve(
+        dirname(fileURLToPath(import.meta.url)),
+        "../../.github/workflows/ci.yml"
+      ),
+      "utf8"
+    );
+    const names = new Set(
+      [...ci.matchAll(/^ {6}- name: (.+)$/gm)].map((m) =>
+        m[1].trim().replace(/^"(.*)"$/, "$1")
+      )
+    );
+    expect([...CODE_STEPS].filter((s) => !names.has(s as string))).toEqual([]);
   });
   it("a step that timed out is unknown, never the machine's", () => {
     const jobs = [job(1, "Full suite (shard 1/4)", [step("Test (shard 1/4)")])];
@@ -3762,6 +3822,15 @@ describe(
       ["already a draft", { isDraft: true }],
     ])("never drafts or comments on a PR %s", async (_n, over) => {
       const { r, calls } = await bot(failedAt([30], RED_TEST_JOBS, over));
+      expect(r.drafted).toEqual([]);
+      expect(drafts(calls)).toEqual([]);
+      expect(comments(calls)).toEqual([]);
+    });
+    it("drafts nothing and says nothing while main is red", async () => {
+      const { r, calls } = await bot({
+        ...failedAt([30], RED_TEST_JOBS),
+        mainRuns: RED_MAIN,
+      });
       expect(r.drafted).toEqual([]);
       expect(drafts(calls)).toEqual([]);
       expect(comments(calls)).toEqual([]);

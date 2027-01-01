@@ -191,8 +191,9 @@
  *        nobody was told of would lose the signal. No comment, no draft. The
  *        marker names the queue run: said once, while a refused conversion is
  *        tried again by the next pass. Marked ready again, the PR is judged
- *        anew. Never on what the sweep leaves alone (sweepExclusion: /hold,
- *        the `hold` and `security` labels, a main-red fix, Dependabot);
+ *        anew. Never while main is red, nor on what the sweep leaves alone
+ *        (sweepExclusion: /hold, the `hold` and `security` labels, a main-red
+ *        fix, Dependabot);
  *      - unknown: as before J, it counts and nothing more is said (G still
  *        speaks at the second).
  *    A draft keeps its green checks and its branch; nothing is cancelled (only
@@ -2132,6 +2133,7 @@ export async function runBot({
     prs: ordered,
     reader,
     readToken,
+    mainRed,
     now,
     out,
     ...ctxWrite,
@@ -2345,6 +2347,7 @@ function sayHoldsEnded(gh, repo, ended, { dryRun, token, readToken, log }) {
  * first (its owner is told whatever happens next), then the conversion. A PR
  * whose comment or conversion failed is kept out of the queue for this pass
  * and tried again by the next one; both show as a failed write (a red pass).
+ * Nothing is drafted while main is KNOWN red: the red may be main's.
  * Returns the numbers no enqueue may take in this pass.
  */
 function draftQueueFailed({
@@ -2355,10 +2358,12 @@ function draftQueueFailed({
   readToken,
   token,
   dryRun,
+  mainRed,
   now,
   log,
   out,
 }) {
+  if (mainRed === "red") return new Set();
   const skip = new Set([...out.rerun, ...out.dequeued]);
   const broke = new Set();
   for (const pr of prs) {
