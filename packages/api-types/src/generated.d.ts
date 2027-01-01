@@ -10219,6 +10219,11 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"documentId",
 		"format"
 	];
+	readonly "documents.image": readonly [
+		"src",
+		"documentId",
+		"load"
+	];
 	readonly "documents.picture": readonly [
 		"documentId",
 		"theme"
@@ -10832,6 +10837,33 @@ export type PagePictureAnswer = {
 } | {
 	reason: PagePictureNoneReason;
 	status: "none";
+};
+declare const DOCUMENT_IMAGE_FAILURES: readonly [
+	"not-readable",
+	"not-an-image",
+	"too-large",
+	"relative",
+	"unsupported",
+	"not-saved",
+	"blocked",
+	"gone",
+	"unreachable"
+];
+export type DocumentImageFailure = (typeof DOCUMENT_IMAGE_FAILURES)[number];
+/** `documents.image`' answer. */
+export type DocumentImageAnswer = {
+	base64: string;
+	mimeType: string;
+	size: number;
+	status: "ready";
+}
+/** Another site's image, not loaded. `site`: its host. */
+ | {
+	site: string;
+	status: "external";
+} | {
+	reason: DocumentImageFailure;
+	status: "failed";
 };
 export type WidgetRendererType = "builtin" | "frame" | "iframe" | "mcp-app" | "native";
 /**
@@ -22305,6 +22337,7 @@ declare const OperationalEventTypes: {
 			inSpace: import("zod").ZodBoolean;
 			what: import("zod").ZodEnum<{
 				read: "read";
+				record_start: "record_start";
 				records: "records";
 				start: "start";
 				unnamed: "unnamed";
@@ -28327,6 +28360,12 @@ export interface MaterializedReceiptEntry {
 	reason?: string;
 	/** Set on a `not_run` op that was tried and failed itself. */
 	failed?: true;
+	/**
+	 * On a `landed` or `linked` op: the parts of it that did NOT apply, each a
+	 * safe sentence (a role it carried that did not attach, a stage move that
+	 * did not happen). The op landed; these did not, and the person is told.
+	 */
+	notApplied?: string[];
 }
 declare const ROW_PATCH_KINDS: readonly [
 	"skill",
@@ -33080,6 +33119,11 @@ export interface OwedSlot {
 	projectId: string | null;
 	/** The DECLARED label — the key every slot door matches on. */
 	label: string;
+	/**
+	 * What identifies the ask in its session: the slot's stored key, else the one
+	 * derived for it (`deriveSlotKeys`), unique even where two share a label.
+	 */
+	slotKey?: string;
 	kind: string;
 	icon?: string;
 	blockedReason?: ExpectedOutput["blockedReason"];
@@ -47783,6 +47827,8 @@ export interface OwedSlotSignalInput {
 	blocksOpenPr?: true;
 	/** The DECLARED label. It is the title, verbatim — see below. */
 	label: string;
+	/** `OwedSlot.slotKey`: what the row is identified by. */
+	slotKey?: string;
 	/** ISO-8601, written by the block door. The ordering key. */
 	owedSince: string;
 	/**
@@ -59491,6 +59537,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				storageUrl: string | null;
 				version: number;
 			};
+		}>;
+		image: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				documentId?: string | undefined;
+				load?: boolean | undefined;
+				src: string;
+			};
+			meta: object;
+			output: DocumentImageAnswer;
 		}>;
 		list: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
@@ -74339,6 +74394,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				cursor?: string | undefined;
 				limit?: number | undefined;
+				marketKey?: string | undefined;
 				status?: "active" | "archived" | "draft" | "paused" | undefined;
 				workspaceId?: string | null | undefined;
 			} | undefined;
@@ -77822,7 +77878,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				subjectId?: string | undefined;
 				target?: {
 					id: string;
-					kind: "document" | "track";
+					kind: "document" | "session" | "track";
 				} | undefined;
 				workspaceId?: string | null | undefined;
 			};

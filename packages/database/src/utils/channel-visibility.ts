@@ -108,6 +108,7 @@ import { users } from "../schema/users.js";
 import { entities } from "../schema/entities.js";
 import { documents } from "../schema/documents.js";
 import { projectTracks } from "../schema/project-tracks.js";
+import { focusSessions } from "../schema/focus-sessions.js";
 import type { db as Db } from "../client-pg.js";
 import { treatedAs } from "./outside-conversations.js";
 import { podGuestWhere, podReaderWhere } from "./pod-membership.js";
@@ -161,18 +162,25 @@ export function isObjectRoomType(value: unknown): value is ObjectRoomType {
  */
 export type ObjectRoomFloor = (userId: string, objectId: AnyColumn) => SQL;
 
-const objectRoomFloors = new Map<ObjectRoomType, ObjectRoomFloor>();
+/**
+ * What a reader below the API may ask a read floor of: the objects that own a
+ * room, and a session. A session's own room is roster-only
+ * ({@link SESSION_ROOM_CONTEXT_TYPE}): its floor never opens a channel.
+ */
+export type ReadFloorType = ObjectRoomType | "focus_session";
 
-/** Register the read floor an object room of `type` follows (idempotent). */
+const objectRoomFloors = new Map<ReadFloorType, ObjectRoomFloor>();
+
+/** Register the read floor of `type`, which its object room follows (idempotent). */
 export function registerObjectRoomFloor(
-  type: ObjectRoomType,
+  type: ReadFloorType,
   floor: ObjectRoomFloor
 ): void {
   objectRoomFloors.set(type, floor);
 }
 
 /** Is a floor registered for `type`? (Diagnostics + tests.) */
-export function hasObjectRoomFloor(type: ObjectRoomType): boolean {
+export function hasObjectRoomFloor(type: ReadFloorType): boolean {
   return objectRoomFloors.has(type);
 }
 
@@ -180,21 +188,31 @@ const OBJECT_ROOM_TABLES = {
   document: documents,
   entity: entities,
   track: projectTracks,
-} satisfies Record<ObjectRoomType, unknown>;
+  focus_session: focusSessions,
+} satisfies Record<ReadFloorType, unknown>;
+
+/** The registered floor of `type`; none in this process throws. */
+function floorOf(type: ReadFloorType): ObjectRoomFloor {
+  const floor = objectRoomFloors.get(type);
+  if (floor) return floor;
+  throw new Error(
+    `No read floor is registered for ${type} in this process: who reads it cannot be judged.`
+  );
+}
 
 /**
  * Which of `ids` `userId` may read, by the registered floor of `type`: a
  * person's own rule for a reader below the API (an automation run). No floor
- * registered in this process → none (fail closed).
+ * registered in this process THROWS: an unread rule is never "nobody".
  */
 export async function readableObjectIds(
   database: Pick<typeof Db, "select">,
-  type: ObjectRoomType,
+  type: ReadFloorType,
   userId: string,
   ids: readonly string[]
 ): Promise<Set<string>> {
-  const floor = objectRoomFloors.get(type);
-  if (!floor || ids.length === 0) return new Set();
+  if (ids.length === 0) return new Set();
+  const floor = floorOf(type);
   // Aliased: the floor queries the object's own table, which would otherwise
   // shadow the id it correlates to and admit every row.
   // Every table keys on a uuid `id`, the only column read here.
@@ -221,7 +239,7 @@ export async function readableObjectIds(
  */
 export async function everybodyReadsWhere(
   database: SelectDb,
-  type: ObjectRoomType,
+  type: ReadFloorType,
   objectId: AnyColumn,
   where: { readers: { space: string } | "pod"; knownReader: string | null }
 ): Promise<SQL | undefined> {
@@ -257,19 +275,14 @@ export async function readersOf(
  * caller decides what nobody means). No floor registered THROWS.
  */
 export function everybodyReadsClause(
-  type: ObjectRoomType,
+  type: ReadFloorType,
   objectId: AnyColumn,
   people: readonly string[]
 ): SQL {
   if (people.length === 0) {
     throw new Error("everybodyReadsClause: nobody to ask is no answer.");
   }
-  const floor = objectRoomFloors.get(type);
-  if (!floor) {
-    throw new Error(
-      `No read floor is registered for ${type} in this process: what everybody reads cannot be judged.`
-    );
-  }
+  const floor = floorOf(type);
   // Aliased, as in `readableObjectIds`: the floor queries the object's own
   // table, which would otherwise shadow the id it is handed. The alias is the
   // only table of its level, so `objectId` reaches the outer row.
@@ -325,12 +338,14 @@ function notObjectRoom(): SQL {
  */
 function followsItsObject(userId: string | AnyColumn): SQL {
   if (typeof userId !== "string") return drizzleSql`false`;
-  const arms = [...objectRoomFloors].map(([type, floor]) =>
-    and(
-      eq(channels.contextObjectType, type),
-      floor(userId, channels.contextObjectId)
-    )
-  );
+  const arms = [...objectRoomFloors]
+    .filter(([type]) => isObjectRoomType(type))
+    .map(([type, floor]) =>
+      and(
+        eq(channels.contextObjectType, type),
+        floor(userId, channels.contextObjectId)
+      )
+    );
   return or(...arms) ?? drizzleSql`false`;
 }
 
@@ -576,11 +591,14 @@ export async function channelsEverybodyReads(
 
 /**
  * The people who read what is written in a space, or in none. In a space,
- * people with a seat on one of its projects only are not among them: what an
- * automation run writes there is filed in the space, never in a project (its
- * records carry no project edge, its session opens with the space alone, and
- * the rule's project only chooses which sample records a query lists), so
- * they do not read it.
+ * people with a seat on one of its projects only are not among them. What an
+ * automation run writes itself is kept in the space, with no project edge, and
+ * no step may write one (`rejectExposureEdge`, @synap/api). Its session can be
+ * filed in the project of a goal (`runFilingOfFlow`, @synap/jobs), which opens
+ * it to nobody (`sessionReadableWhere`, @synap/api). A record the run ASKS to
+ * make is filed in that project when a person approves the request
+ * (`stampProjectMembership`, @synap/api): its members read it then, by that
+ * person's yes.
  */
 async function peopleOf(
   database: SelectDb,

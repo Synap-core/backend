@@ -45,7 +45,9 @@ import {
   ChannelRepository,
   canonicalLifecycleOptionKey,
   verifyPermission,
+  CANONICAL_UUID_RE,
 } from "@synap/database";
+import { readableObjectIds } from "@synap/database/channel-visibility";
 import type { SQL } from "@synap/database";
 import {
   ChannelType,
@@ -156,6 +158,21 @@ export function assertProducerReviewedOutputType(
       `output type "${outputType}" has no confused-deputy classification and cannot auto-execute with an agent in the trigger chain (fail-closed backstop). Classify it in PRODUCER_REVIEWED_OUTPUT_TYPES.`
     );
   }
+}
+
+/** Is `id` a live record that `ownerId` may open? A failed read throws. */
+async function opensAsRecord(
+  id: string | undefined,
+  ownerId: string
+): Promise<boolean> {
+  if (!id || !CANONICAL_UUID_RE.test(id)) return false;
+  const [live] = await db
+    .select({ id: entities.id })
+    .from(entities)
+    .where(and(eq(entities.id, id), isNull(entities.deletedAt)))
+    .limit(1);
+  if (!live) return false;
+  return (await readableObjectIds(db, "entity", ownerId, [id])).has(id);
 }
 
 /**
@@ -1109,8 +1126,11 @@ export async function executeOutputStep(
         userId: ownerId,
         workspaceId,
         sourceType: "automation",
-        // entityId takes priority as sourceId so frontend can deep-link to the entity
-        sourceId: entityId ?? automationContext.automationId,
+        // The record it names, so a tap opens it; when there is none its owner
+        // may open (deleted, no record), the automation that speaks.
+        sourceId: (await opensAsRecord(entityId, ownerId))
+          ? entityId
+          : automationContext.automationId,
         data: { title, body },
         ...(groupKey ? { groupKey } : {}),
       });

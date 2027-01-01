@@ -13,7 +13,7 @@
  *     applies (`document-edit-access.ts`), as SQL;
  *   - entity   → the `entities` rule (`scopedDb(entities)`'s floor).
  *
- * Importing this module registers both. It is imported by
+ * Importing this module registers them all. It is imported by
  * `utils/channel-visibility.ts` (every api channel read) and by
  * `document-edit-access.ts`, so the `@synap/api/document-access` entry the
  * realtime server bundles registers them in that process too.
@@ -36,6 +36,7 @@ import {
 import {
   documents,
   entities,
+  focusSessions,
   projectTracks,
   views,
 } from "@synap/database/schema";
@@ -50,6 +51,7 @@ import {
   getVisibilityEntry,
   visibilityPredicate,
 } from "../access/index.js";
+import { sessionReadableWhere } from "../access/session-visibility.js";
 
 const qb = new QueryBuilder();
 
@@ -132,6 +134,21 @@ registerObjectRoomFloor("entity", (userId, objectId) =>
 );
 registerObjectRoomFloor("track", (userId, objectId) =>
   goalReadableWhere(userId, objectId as AnyPgColumn)
+);
+// A session: a person's rule (its owner, or a seat in its room). It opens no
+// channel, a session's room being its roster's.
+registerObjectRoomFloor("focus_session", (userId, objectId) =>
+  exists(
+    qb
+      .select({ one: drizzleSql`1` })
+      .from(focusSessions)
+      .where(
+        and(
+          eq(focusSessions.id, objectId),
+          sessionReadableWhere({ userId, roster: true })
+        )
+      )
+  )
 );
 
 // A change to the record where it stands: any one scope permits the whole

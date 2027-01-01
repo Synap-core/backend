@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * The goal page with its lead (the REAL `GoalObject`): the lead's word sits
- * above "Done when" on Progress; the lead's name is a door to its session among
+ * above "Done when"; the lead's name is a door to its session among
  * the facts; "Release the lead" is in ⋯ only while a lead exists and the goal
  * is open; a closed goal keeps only the transcript door; Send is not filled
  * when the page already has a primary (an ask waits on the person).

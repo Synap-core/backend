@@ -173,6 +173,13 @@
  *    2026-12-31). While the merge queue has an entry a draft's CI skips its
  *    jobs; every enqueue pass that finds the queue empty (and enqueued
  *    nothing) starts those runs again, with the job's GITHUB_TOKEN.
+ * I. A GREEN PR IS TOLD WHY IT IS NOT QUEUED (notQueuedWhy). 31 Dec 2026:
+ *    #3204, #3213 and #3215 sat outside the queue for a missing
+ *    `Pod session:` line that only this log named. A PR whose required checks
+ *    are green gets ONE comment per set of reasons of NOT_QUEUED_KINDS: those
+ *    the PR page does not show and no other comment says (not a red check, a
+ *    conflict, a draft, a hold, a companion or a red main). At most
+ *    MAX_WHY_COMMENTS per pass; a failed comment is a warning.
  *
  * ── IDENTITY ─────────────────────────────────────────────────────────────────
  * Events made with the Actions GITHUB_TOKEN start no workflow run (except
@@ -256,6 +263,8 @@ export const INFRA_HOLD_HOURS = 2;
 export const INFRA_REASON = "touches CI/test infrastructure";
 /** The once-only marker of the comment a companion hold posts on the PR. */
 export const COMPANION_MARKER = "<!-- companion-hold -->";
+/** At most this many "why it is not queued" comments per pass (section I). */
+export const MAX_WHY_COMMENTS = 5;
 /** Who may hold a PR with a `/hold` comment: people with write access. */
 export const HOLD_ASSOCIATIONS = ["OWNER", "MEMBER", "COLLABORATOR"];
 
@@ -785,6 +794,66 @@ export function enqueueReasons({
     }
   }
   return r;
+}
+
+/**
+ * The reasons of {@link enqueueReasons} a green PR is told in a comment: what
+ * each looks like, and what gets the PR queued. Any other reason only reaches
+ * the log.
+ */
+export const NOT_QUEUED_KINDS = [
+  {
+    kind: "session",
+    re: /^no `Pod session: <uuid>` line$/,
+    fix: "Add a line `Pod session: <uuid>` to this PR's description.",
+  },
+  {
+    kind: "shared-commit",
+    re: /^carries #\d+'s commit /,
+    fix: "Nothing to do if that PR is to land first: this one is queued after it. Otherwise, take its commits out of this branch.",
+  },
+  {
+    kind: "depends-on",
+    re: /^Depends-On: /,
+    fix: "It is queued once each `Depends-On:` line of the description has landed.",
+  },
+  {
+    kind: "infra",
+    re: new RegExp(`^${INFRA_REASON} `),
+    fix: "It is queued by itself once that time has passed.",
+  },
+  {
+    kind: "dependabot",
+    re: /^(dependabot branch not opened|a commit not made and signed) /,
+    fix: "The founder decides.",
+  },
+];
+
+/**
+ * What a green PR that was not queued is told, or null: { kinds, marker, body }.
+ * Null when any reason is not one of NOT_QUEUED_KINDS: that one comes first
+ * (a hold, a conflict, a red check), and the PR says it already. Pure.
+ */
+export function notQueuedWhy(reasons) {
+  const found = (reasons ?? []).map((reason) => ({
+    reason,
+    k: NOT_QUEUED_KINDS.find((x) => x.re.test(reason)),
+  }));
+  if (!found.length || found.some((f) => !f.k)) return null;
+  const kinds = [...new Set(found.map((f) => f.k.kind))].sort();
+  const marker = `<!-- not-queued: ${kinds.join(",")} -->`;
+  return {
+    kinds,
+    marker,
+    body: [
+      marker,
+      "The required checks are green, but the merge bot did not put this PR in the merge queue:",
+      "",
+      ...found.map((f) => `- ${f.reason}. ${f.k.fix}`),
+      "",
+      "The bot looks again on every pass (scripts/ci/merge-bot.mjs). It says this once.",
+    ].join("\n"),
+  };
 }
 
 /**
@@ -1627,6 +1696,7 @@ export async function runBot({
     rerun: [],
     dequeued: [],
     unmergeable: [],
+    told: [],
     failures: 0,
   };
   if (!repo) {
@@ -1751,6 +1821,36 @@ export async function runBot({
   const ordered = [...prs].sort((a, b) => Number(jumps(b)) - Number(jumps(a)));
   const ctx = { riding, mainRed, whileRed };
   const ctxWrite = { dryRun, token: botToken, log };
+  // I. Without `green`, the PR's checks were not read yet: read them first.
+  const sayNotQueued = (pr, reasons, { green = false } = {}) => {
+    const why = notQueuedWhy(reasons);
+    if (!why || out.told.length >= MAX_WHY_COMMENTS) return;
+    try {
+      if (hasMarker(gh, repo, pr, why.marker, readToken)) return;
+      if (!green) {
+        const runs = gh.rest(
+          `repos/${repo}/commits/${pr.headRefOid}/check-runs?filter=latest&per_page=100`,
+          { token: readToken }
+        );
+        if (!requiredChecksState(runs?.check_runs, pr.headRefOid, names).ok)
+          return;
+      }
+      if (!dryRun)
+        gh.rest(`repos/${repo}/issues/${pr.number}/comments`, {
+          token: botToken,
+          method: "POST",
+          body: { body: why.body },
+        });
+      out.told.push(pr.number);
+      log(
+        `#${pr.number} ${dryRun ? "WOULD be told" : "told"} why it is not queued (${why.kinds.join(", ")})`
+      );
+    } catch (e) {
+      log(
+        `::warning::#${pr.number} could not be told why it is not queued (${e.message})`
+      );
+    }
+  };
   // A `fix` PR that names no problem it closes, or the third fix of one
   // subject, is told once, whatever else holds it (scripts/ci/fix-names.mjs).
   const fixNames = {
@@ -1772,9 +1872,11 @@ export async function runBot({
     const cheap = enqueueReasons({ pr, shared, ...ctx });
     if (cheap.length) {
       log(`${tag} not enqueued: ${cheap.join("; ")}`);
+      sayNotQueued(pr, cheap); // its checks are read only if there is something to say
       continue;
     }
     let d;
+    let green = false;
     try {
       const runs = gh.rest(
         `repos/${repo}/commits/${pr.headRefOid}/check-runs?filter=latest&per_page=100`,
@@ -1791,6 +1893,7 @@ export async function runBot({
       );
       // Depends-On, Companion and the files are read only for a PR whose
       // checks are green.
+      green = checks.ok;
       if (checks.ok) {
         const dep = dependsState(await depends(pr, repo), {
           repo,
@@ -1837,6 +1940,7 @@ export async function runBot({
     }
     if (!d.enqueue) {
       log(`${tag} not enqueued: ${d.reasons.join("; ")}`);
+      if (green) sayNotQueued(pr, d.reasons, { green });
       continue;
     }
     const how = d.jump

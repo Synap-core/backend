@@ -308,3 +308,55 @@ describe("proposalProjectExplicitOnly", () => {
     );
   });
 });
+
+// Review item D (second pass on add1d29c): a member of a session's shared
+// room may name that session (its rule holds their writes), but it gives the
+// RULE only, never the PLACEMENT: the session's project would expose the
+// member's record to its people. It places only for a member of the project.
+describe("resolveProjectPlacement — rung 2, a session someone else owns", () => {
+  const SESSION = "dddddddd-dddd-dddd-dddd-dddddddddddd";
+  const OWNER = "owner-1";
+  function roomDb(projectMembers: string[]): any {
+    const db = makeDb();
+    db.query.focusSessions = {
+      findFirst: async () => ({ projectId: PROJ_A, userId: OWNER }),
+    };
+    db.query.projectMembers = {
+      findFirst: async () =>
+        projectMembers.includes(USER)
+          ? { projectId: PROJ_A, userId: USER, role: "editor" }
+          : undefined,
+    };
+    return db;
+  }
+
+  it("a room member with no project access: not filed into the owner's project", async () => {
+    const r = await resolveProjectPlacement(roomDb([]), {
+      userId: USER,
+      sessionId: SESSION,
+    });
+    expect(r.projectId).toBeNull();
+  });
+
+  it("a room member who is a member of the project: filed (rung 2)", async () => {
+    const r = await resolveProjectPlacement(roomDb([USER]), {
+      userId: USER,
+      sessionId: SESSION,
+    });
+    expect(r).toMatchObject({ projectId: PROJ_A, rung: 2 });
+  });
+
+  it("control: the session's owner is filed, no project read", async () => {
+    const db = roomDb([]);
+    db.query.projectMembers = {
+      findFirst: async () => {
+        throw new Error("the owner never needs the project read");
+      },
+    };
+    const r = await resolveProjectPlacement(db, {
+      userId: OWNER,
+      sessionId: SESSION,
+    });
+    expect(r).toMatchObject({ projectId: PROJ_A, rung: 2 });
+  });
+});

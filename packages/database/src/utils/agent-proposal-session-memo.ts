@@ -55,6 +55,8 @@ function memoKey(input: ResolveOrCreateAgentProposalSessionInput): string {
     // A receipt is per (client, project) — B4 2026-10-21.
     input.projectId ?? "",
     input.stableCorrelation && input.correlationId ? input.correlationId : "",
+    // A request that asks first never takes the receipt an open one resolved.
+    input.asksFirst ? "asks-first" : "",
   ].join("|");
 }
 

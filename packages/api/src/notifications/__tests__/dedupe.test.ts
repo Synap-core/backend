@@ -57,6 +57,10 @@ vi.mock("../push-decision.js", async (importOriginal) => ({
   pushesCountedToday: async () => 0,
   recordPush: async () => undefined,
 }));
+vi.mock("../subject-access.js", () => ({
+  // Who may open what it is about: `notices-follow-their-reader`.
+  noticeReach: async () => ({ opens: true, names: true }),
+}));
 vi.mock("../expo-push.js", () => ({ sendExpoPush: mockSendExpoPush }));
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@synap/database")>();
