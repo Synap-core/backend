@@ -1043,7 +1043,11 @@ export function readSuggestedRules(
   toolMetadata: Record<string, unknown> | null | undefined,
   kind: string
 ): ReadSuggestedRules {
-  const kindEntry = step(step(step(toolMetadata, "sync"), "kinds"), kind);
+  // The same lookup as `readKindMapping`: a kind is found under its old key too.
+  const kinds = step(step(toolMetadata, "sync"), "kinds");
+  const kindEntry = intakeTypeKeys(kind)
+    .map((k) => step(kinds, k))
+    .find((e) => e != null);
   return parseSuggestedRules(step(kindEntry, "suggestedRules"), kind);
 }
 

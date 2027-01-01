@@ -281,6 +281,16 @@ describe("Gmail's suggested rules", () => {
     expect(skippingRule(rules, PLAIN)).toBeUndefined();
   });
 
+  it("are found under the kind's old key, as the reader finds them", () => {
+    const meta = {
+      sync: { kinds: { mail: { suggestedRules: GMAIL_SUGGESTED } } },
+    };
+    const offered = readSuggestedRules(meta, "email.thread");
+    expect(offered.status === "ok" && offered.rules.length).toBe(6);
+    const read = readKindMapping("google", "email.thread", meta);
+    expect(read.status === "built-in" && read.exclude.length).toBe(6);
+  });
+
   it("an invalid suggestion fails the offer, never half-reads it", () => {
     const read = readSuggestedRules(
       {

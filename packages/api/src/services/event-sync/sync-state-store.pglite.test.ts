@@ -67,6 +67,14 @@ const MIGRATION = readFileSync(
   "utf8"
 );
 
+const SAVED_FOR_EXISTING = readFileSync(
+  join(
+    dirname(fileURLToPath(import.meta.url)),
+    "../../../../database/migrations/0623_intake_rules_saved_for_existing.sql"
+  ),
+  "utf8"
+);
+
 let client: PGlite;
 
 beforeAll(async () => {
@@ -598,5 +606,37 @@ describe("bring a kind in again from a date (Sources wave 9783abbc S-B)", () => 
       rereadState(truncated, "2026-12-10T00:00:00.000Z", now)
         .firstImportTruncated
     ).toEqual({ itemLimit: 100, windowDays: 30 });
+  });
+});
+
+describe("migration 0623: existing connections keep what they bring", () => {
+  it("saves an empty rule list where none is saved, keeps saved lists and the space, and runs twice", async () => {
+    const toolId = await tool(CONFIG);
+    const [bare, spaced, ruled] = [
+      await connection(),
+      await connection("owner-b"),
+      await connection("owner-c"),
+    ];
+    const SPACE = "11111111-1111-4111-8111-111111111111";
+    const insert = (conn: string, intake: unknown) =>
+      client.query(
+        `insert into connection_sync_state (tool_id, kind, connection_id, state, intake)
+         values ($1, 'email.thread', $2, '{}'::jsonb, $3::jsonb)`,
+        [toolId, conn, intake === null ? null : JSON.stringify(intake)]
+      );
+    await insert(bare, null);
+    await insert(spaced, { space: SPACE });
+    await insert(ruled, PROMOS);
+
+    await client.exec(SAVED_FOR_EXISTING);
+    const once = await records();
+    await client.exec(SAVED_FOR_EXISTING);
+    expect(await records()).toEqual(once);
+
+    const intakeOf = (conn: string) =>
+      once.find((r) => r.connection_id === conn)?.intake;
+    expect(intakeOf(bare)).toEqual({ exclude: [] });
+    expect(intakeOf(spaced)).toEqual({ space: SPACE, exclude: [] });
+    expect(intakeOf(ruled)).toEqual(PROMOS);
   });
 });
