@@ -12,6 +12,7 @@
  * grantAIAccess flow. No route here returns decrypted data to an agent.
  */
 
+import { hubDoor } from "../../../access/door-rule.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { getConfinedWorkspace } from "../confine-workspace.js";
@@ -497,108 +498,116 @@ export function registerVaultRoutes(app: HubHono): void {
     scope: z.enum(["once", "session", "permanent"]).optional(),
     ttlMinutes: z.number().int().min(1).max(525600).optional(),
   });
-  app.post("/vault/secrets/:id/grant", async (c) => {
-    if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
-      return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
-    }
-    const secretId = requireUuidParam(c, "id");
-    if (secretId instanceof Response) return secretId;
-    const jsonRead = await readJsonBody(c);
-    if (!jsonRead.ok) return jsonRead.res;
-    const parsed = GrantRequestSchema.safeParse(jsonRead.body);
-    if (!parsed.success) {
-      return c.json(
-        { error: "Invalid grant body", details: parsed.error.issues },
-        400
-      );
-    }
-    const acting = await resolveActingContext(c, {});
-    if (!acting.ok) return c.json({ error: acting.error }, acting.status);
+  app.post(
+    "/vault/secrets/:id/grant",
+    hubDoor({
+      class: "governed",
+      act: "record.change",
+      target: { on: "row", table: "secrets", field: "id" },
+    }),
+    async (c) => {
+      if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
+        return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
+      }
+      const secretId = requireUuidParam(c, "id");
+      if (secretId instanceof Response) return secretId;
+      const jsonRead = await readJsonBody(c);
+      if (!jsonRead.ok) return jsonRead.res;
+      const parsed = GrantRequestSchema.safeParse(jsonRead.body);
+      if (!parsed.success) {
+        return c.json(
+          { error: "Invalid grant body", details: parsed.error.issues },
+          400
+        );
+      }
+      const acting = await resolveActingContext(c, {});
+      if (!acting.ok) return c.json({ error: acting.error }, acting.status);
 
-    // OWNER gate — authorize on the LOADED row's userId, never a request value.
-    const secret = await db.query.secrets.findFirst({
-      where: eq(secrets.id, secretId),
-      columns: { id: true, userId: true },
-    });
-    if (!secret) return c.json({ error: "Secret not found" }, 404);
-    if (secret.userId !== acting.userId) {
-      return c.json({ error: "Only the secret owner can grant access" }, 403);
-    }
-
-    const scope = parsed.data.scope ?? "permanent";
-    const grantedTo = parsed.data.grantedTo ?? null;
-    const grantWorkspaceId = parsed.data.workspaceId ?? null;
-    try {
-      assertGrantScoped({ grantedTo, workspaceId: grantWorkspaceId });
-    } catch (err) {
-      return c.json(
-        { error: err instanceof Error ? err.message : "Invalid grant scope" },
-        400
-      );
-    }
-
-    try {
-      // Idempotent: an identical active grant adds no authority — reuse it
-      // before the gate so a re-run never files a duplicate proposal.
-      const reused = await findActiveSecretGrant(
-        secretId,
-        grantedTo,
-        grantWorkspaceId
-      );
-      if (reused) return c.json(reused);
-
-      // GOVERNED. The owner check above passes for an AGENT key as its linked
-      // human, so without the gate an agent could hand itself (or any
-      // principal) permanent, auto-mode redeem access to any of its human's
-      // secrets — bypassing the /vault/request approval flow. `vault.grant`
-      // sits on the ADMIN floor: an agent always proposes; the human owner
-      // grants directly.
-      const agentUserId = c.get("agentUserId") as string | undefined;
-      const perm = await checkPermissionOrPropose({
-        userId: acting.userId,
-        agentUserId,
-        workspaceId: grantWorkspaceId,
-        subjectType: "vault",
-        action: "grant",
-        data: {
-          id: secretId,
-          secretId,
-          grantedTo,
-          workspaceId: grantWorkspaceId,
-          scope,
-          ttlMinutes: parsed.data.ttlMinutes ?? null,
-        },
+      // OWNER gate — authorize on the LOADED row's userId, never a request value.
+      const secret = await db.query.secrets.findFirst({
+        where: eq(secrets.id, secretId),
+        columns: { id: true, userId: true },
       });
-      if ("denied" in perm && perm.denied) {
-        return c.json({ error: perm.reason ?? "Not permitted" }, 403);
-      }
-      if ("proposalId" in perm && perm.proposalId) {
-        return jsonGoverned(c, {
-          status: "proposed",
-          proposalId: perm.proposalId,
-          message:
-            "Vault access request filed for approval — the grant exists once the owner approves it.",
-        });
+      if (!secret) return c.json({ error: "Secret not found" }, 404);
+      if (secret.userId !== acting.userId) {
+        return c.json({ error: "Only the secret owner can grant access" }, 403);
       }
 
-      return c.json(
-        await applyVaultSecretGrant({
+      const scope = parsed.data.scope ?? "permanent";
+      const grantedTo = parsed.data.grantedTo ?? null;
+      const grantWorkspaceId = parsed.data.workspaceId ?? null;
+      try {
+        assertGrantScoped({ grantedTo, workspaceId: grantWorkspaceId });
+      } catch (err) {
+        return c.json(
+          { error: err instanceof Error ? err.message : "Invalid grant scope" },
+          400
+        );
+      }
+
+      try {
+        // Idempotent: an identical active grant adds no authority — reuse it
+        // before the gate so a re-run never files a duplicate proposal.
+        const reused = await findActiveSecretGrant(
           secretId,
           grantedTo,
+          grantWorkspaceId
+        );
+        if (reused) return c.json(reused);
+
+        // GOVERNED. The owner check above passes for an AGENT key as its linked
+        // human, so without the gate an agent could hand itself (or any
+        // principal) permanent, auto-mode redeem access to any of its human's
+        // secrets — bypassing the /vault/request approval flow. `vault.grant`
+        // sits on the ADMIN floor: an agent always proposes; the human owner
+        // grants directly.
+        const agentUserId = c.get("agentUserId") as string | undefined;
+        const perm = await checkPermissionOrPropose({
+          userId: acting.userId,
+          agentUserId,
           workspaceId: grantWorkspaceId,
-          scope,
-          ttlMinutes: parsed.data.ttlMinutes ?? null,
-          createdBy: acting.userId,
-        })
-      );
-    } catch (err) {
-      logger.error({ err, secretId }, "vault.grant failed");
-      return c.json(
-        { error: "Vault grant failed" },
-        httpStatusForTrpcError(err)
-      );
+          subjectType: "vault",
+          action: "grant",
+          data: {
+            id: secretId,
+            secretId,
+            grantedTo,
+            workspaceId: grantWorkspaceId,
+            scope,
+            ttlMinutes: parsed.data.ttlMinutes ?? null,
+          },
+        });
+        if ("denied" in perm && perm.denied) {
+          return c.json({ error: perm.reason ?? "Not permitted" }, 403);
+        }
+        if ("proposalId" in perm && perm.proposalId) {
+          return jsonGoverned(c, {
+            status: "proposed",
+            proposalId: perm.proposalId,
+            message:
+              "Vault access request filed for approval — the grant exists once the owner approves it.",
+          });
+        }
+
+        return c.json(
+          await applyVaultSecretGrant({
+            secretId,
+            grantedTo,
+            workspaceId: grantWorkspaceId,
+            scope,
+            ttlMinutes: parsed.data.ttlMinutes ?? null,
+            createdBy: acting.userId,
+          })
+        );
+      } catch (err) {
+        logger.error({ err, secretId }, "vault.grant failed");
+        return c.json(
+          { error: "Vault grant failed" },
+          httpStatusForTrpcError(err)
+        );
+      }
     }
-  });
+  );
 
   // ── POST /vault/secrets ────────────────────────────────────────────────────
   // Agents STORE a credential they already possess. Direct write (not proposal-
@@ -866,74 +875,82 @@ export function registerVaultRoutes(app: HubHono): void {
     },
   });
 
-  app.delete("/vault/secrets/:id", async (c) => {
-    if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
-      return c.json(
-        { error: "Insufficient scope: hub-protocol.write required" },
-        403
-      );
-    }
-
-    const id = c.req.param("id");
-    const idCheck = z.string().uuid().safeParse(id);
-    if (!idCheck.success) {
-      return c.json({ error: "id must be a UUID" }, 400);
-    }
-
-    try {
-      const acting = await resolveActingContext(c, {});
-      if (!acting.ok) return c.json({ error: acting.error }, acting.status);
-
-      // Before anything is filed: a secret that is missing, already deleted or
-      // not this person's to delete is refused, never proposed.
-      const secret = await loadDeletableSecret(acting.userId, id);
-      const perm = await checkPermissionOrPropose({
-        userId: acting.userId,
-        agentUserId: c.get("agentUserId") as string | undefined,
-        // A call that names no agent and is not the person's own (Synap AI's
-        // turn, a service key) is AI to the gate, never the person.
-        source: isPersonsOwnCall(c) ? undefined : "intelligence",
-        // The person decides, whatever space the secret is in; the key's grant
-        // is judged in the secret's own space.
-        workspaceId: null,
-        grantWorkspaceId: secret.workspaceId,
-        subjectType: "secret",
-        action: "delete",
-        reasoning:
-          "Delete this secret: everything that uses it stops being able to read it.",
-        data: { id, name: secret.name },
-      });
-      if ("denied" in perm && perm.denied) {
-        return c.json({ error: perm.reason ?? "Not permitted" }, 403);
+  app.delete(
+    "/vault/secrets/:id",
+    hubDoor({
+      class: "governed",
+      act: "record.delete",
+      target: { on: "row", table: "secrets", field: "id" },
+    }),
+    async (c) => {
+      if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
+        return c.json(
+          { error: "Insufficient scope: hub-protocol.write required" },
+          403
+        );
       }
-      if ("proposalId" in perm && perm.proposalId) {
-        return jsonGoverned(c, {
-          status: "proposed" as const,
-          proposalId: perm.proposalId,
-          reviewUrl: perm.reviewUrl,
-          message: proposedMessageFor(
-            perm.proposalType,
-            "Deleting this secret was proposed: it is deleted once the person approves it."
-          ),
+
+      const id = c.req.param("id");
+      const idCheck = z.string().uuid().safeParse(id);
+      if (!idCheck.success) {
+        return c.json({ error: "id must be a UUID" }, 400);
+      }
+
+      try {
+        const acting = await resolveActingContext(c, {});
+        if (!acting.ok) return c.json({ error: acting.error }, acting.status);
+
+        // Before anything is filed: a secret that is missing, already deleted or
+        // not this person's to delete is refused, never proposed.
+        const secret = await loadDeletableSecret(acting.userId, id);
+        const perm = await checkPermissionOrPropose({
+          userId: acting.userId,
+          agentUserId: c.get("agentUserId") as string | undefined,
+          // A call that names no agent and is not the person's own (Synap AI's
+          // turn, a service key) is AI to the gate, never the person.
+          source: isPersonsOwnCall(c) ? undefined : "intelligence",
+          // The person decides, whatever space the secret is in; the key's grant
+          // is judged in the secret's own space.
+          workspaceId: null,
+          grantWorkspaceId: secret.workspaceId,
+          subjectType: "secret",
+          action: "delete",
+          reasoning:
+            "Delete this secret: everything that uses it stops being able to read it.",
+          data: { id, name: secret.name },
         });
-      }
+        if ("denied" in perm && perm.denied) {
+          return c.json({ error: perm.reason ?? "Not permitted" }, 403);
+        }
+        if ("proposalId" in perm && perm.proposalId) {
+          return jsonGoverned(c, {
+            status: "proposed" as const,
+            proposalId: perm.proposalId,
+            reviewUrl: perm.reviewUrl,
+            message: proposedMessageFor(
+              perm.proposalType,
+              "Deleting this secret was proposed: it is deleted once the person approves it."
+            ),
+          });
+        }
 
-      const ctx = await createHubProtocolCallerContext(
-        acting.userId,
-        c.get("scopes") as string[],
-        acting.workspaceId ?? null
-      );
-      // Mounted under its key, as in the app router, so the call runs at its
-      // full path (`secretsVault.deleteSecret`).
-      const caller = router({ secretsVault: secretsVaultRouter }).createCaller(
-        ctx as never
-      );
-      const result = await caller.secretsVault.deleteSecret({ id });
-      return c.json(result, 200);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "Unknown error";
-      logger.error({ err, id }, "vault.secrets delete failed");
-      return c.json({ error: msg }, httpStatusForTrpcError(err));
+        const ctx = await createHubProtocolCallerContext(
+          acting.userId,
+          c.get("scopes") as string[],
+          acting.workspaceId ?? null
+        );
+        // Mounted under its key, as in the app router, so the call runs at its
+        // full path (`secretsVault.deleteSecret`).
+        const caller = router({
+          secretsVault: secretsVaultRouter,
+        }).createCaller(ctx as never);
+        const result = await caller.secretsVault.deleteSecret({ id });
+        return c.json(result, 200);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Unknown error";
+        logger.error({ err, id }, "vault.secrets delete failed");
+        return c.json({ error: msg }, httpStatusForTrpcError(err));
+      }
     }
-  });
+  );
 }

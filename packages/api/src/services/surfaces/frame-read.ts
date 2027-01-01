@@ -242,6 +242,8 @@ import {
   FRAME_READ_UNDECLARED,
   FRAME_ROOM_SOURCE,
   isCellBridgePersonOnlyReadOp,
+  CELL_BRIDGE_EDITOR_POD_LENS_OPS,
+  cellEditsByHand,
   isCellBridgePodLensOp,
   isCellBridgeReadOp,
   isCellBridgeSynapOnlyReadOp,
@@ -250,6 +252,7 @@ import {
   sanitizeFrameReadLoad,
   storedDeclaredReads,
   type CellBridgeDeclaredReads,
+  type CellBridgeReadOp,
   isWholeGraphCellKey,
 } from "@synap-core/types/cell-bridge";
 import type { Context } from "../../types/context.js";
@@ -518,6 +521,8 @@ interface LoadedSurface {
     workspaceId: string | null;
     trustLevel: string;
     contentKind?: string | null;
+    /** What it declares it writes, as its install stored it. */
+    writes?: unknown;
   };
 }
 
@@ -532,6 +537,7 @@ export interface ResolvedCellType {
   trustLevel: string;
   /** What the cell renders (`widget_definitions.content_kind`). */
   contentKind?: string | null;
+  writes?: unknown;
 }
 
 /**
@@ -554,6 +560,7 @@ export async function resolveCellType(
       reads: widgetDefinitions.reads,
       trustLevel: widgetDefinitions.trustLevel,
       contentKind: widgetDefinitions.contentKind,
+      writes: widgetDefinitions.writes,
     })
     .from(widgetDefinitions)
     .where(
@@ -592,6 +599,7 @@ async function loadCellSurface(
       workspaceId: chosen.workspaceId,
       trustLevel: chosen.trustLevel,
       contentKind: chosen.contentKind ?? null,
+      writes: chosen.writes,
     },
   };
 }
@@ -638,6 +646,27 @@ export async function isSynapBundleCell(
   return (
     bundle?.source === FRAME_ROOM_SOURCE || isLabPreviewSource(bundle?.source)
   );
+}
+
+/**
+ * Pod-wide is the command bar slot's, and, for the reads of
+ * `CELL_BRIDGE_EDITOR_POD_LENS_OPS` alone, that of the cells of Synap's own
+ * pack a page or slides are edited in (frame contract 78). Any other cell is
+ * refused, whatever it declares: a declared save counts only on a cell whose
+ * bundle is Synap's.
+ */
+async function mayReadPodWide(
+  op: CellBridgeReadOp,
+  typeKey: string,
+  row: LoadedSurface["cellRow"]
+): Promise<boolean> {
+  if (
+    CELL_BRIDGE_EDITOR_POD_LENS_OPS.has(op) &&
+    cellEditsByHand(row) &&
+    (await isSynapBundleCell(typeKey, row))
+  )
+    return true;
+  return isCommandBarCell(typeKey, row);
 }
 
 /**
@@ -1173,7 +1202,8 @@ export async function frameRead(
     /**
      * The host's POD-WIDE lens (frame contract 39): the viewer's whole floor
      * instead of the page's space, stamped by the command bar's host on
-     * `find.things` or `search.records` only (`CELL_BRIDGE_POD_LENS_OPS`).
+     * its searches only (`CELL_BRIDGE_POD_LENS_OPS`), and by the host of a
+     * page or slides editor on one (`mayReadPodWide`).
      * Only `true` counts; refused for any other surface or op, and with a
      * project lens or filter (`FRAME_POD_LENS_REFUSED`).
      */
@@ -1469,13 +1499,13 @@ export async function frameRead(
         );
       }
       if (surface && podWide) {
-        // Pod-wide is the command bar slot's alone: any other cell is
-        // refused, whatever it declares.
-        if (!(await isCommandBarCell(input.surface.typeKey, surface.cellRow))) {
+        if (
+          !(await mayReadPodWide(op, input.surface.typeKey, surface.cellRow))
+        ) {
           throw new FrameReadError(
             403,
             FRAME_POD_LENS_REFUSED,
-            "Only the command bar reads pod-wide: this cell is not the command bar."
+            "Only the command bar, and the search of Synap's page and slides editors, read pod-wide."
           );
         }
         surface = { ...surface, workspaceId: null };

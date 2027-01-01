@@ -14,6 +14,7 @@
  *   the channel owner's account.
  */
 
+import { hubDoor } from "../../../access/door-rule.js";
 import { createRoute, z } from "@hono/zod-openapi";
 import { sql as drizzleSql, desc } from "drizzle-orm";
 import {
@@ -1363,6 +1364,13 @@ export function registerMessagingRoutes(app: HubHono): void {
     createRoute({
       method: "delete",
       path: "/messaging/channels/{channelId}",
+      middleware: [
+        hubDoor({
+          class: "governed",
+          act: "record.delete",
+          target: { on: "row", table: "channels", field: "channelId" },
+        }),
+      ],
       tags: ["Messaging"],
       summary:
         "Unlink an external conversation from a CRM entity (an agent's call becomes a proposal)",

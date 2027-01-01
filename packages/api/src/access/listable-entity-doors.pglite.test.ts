@@ -987,6 +987,8 @@ const JOBS_READ_RE =
 /** Jobs files that read entities for something that is not a listing. */
 const WITHHELD_JOBS_FILES: Record<string, string> = {
   "utils/automation-governance.ts": "names / targets by id",
+  "utils/channel-destination.ts":
+    "write target: does the record whose room a post names exist in the run's space, by id (moved out of workers/steps/output.ts); its row goes to nobody",
   "utils/enqueue-entity-embeddings.ts":
     "operator re-enqueue of embedding jobs over every live entity: a maintenance write that shows nobody a list (like workers/entity-embedding.ts)",
   "utils/process-sync.ts": "one subject, by id",

@@ -72,6 +72,7 @@ import { askPersonHandlers } from "./handlers/ask-person.js";
 import { parseJsonObject, withUiStructuredContent } from "./ui-tools.js";
 import { withReviewSet, writeReviewSet } from "./review-set.js";
 import { runToolWithWriteReceipt } from "./write-receipt.js";
+import { reportToolDoor } from "./door-report.js";
 import { declaredArgNames, DOOR_WRITE_KEY_ARG } from "./define-tool.js";
 import {
   takeProposalUpdates,
@@ -357,10 +358,17 @@ async function executeToolCall(
   const named = readSupersedes(args.supersedes);
   if (!named.ok) return toolError(named.problem);
   const supersedes = named.id;
-  const { ledger, result: pending } = runWithWriteSessionLedger(() =>
-    fileSuperseding(supersedes, userId, routed)
+  const { ledger, run } = await reportToolDoor(
+    toolName,
+    args,
+    { userId, agentUserId, keyType, keyWorkspaceId, sessionId },
+    async () => {
+      const { ledger, result } = runWithWriteSessionLedger(() =>
+        fileSuperseding(supersedes, userId, routed)
+      );
+      return { ledger, run: await result };
+    }
   );
-  const run = await pending;
   if (run.refused !== null) return toolError(run.refused);
   const handled = run.result;
   // Said when nothing this call filed went to review (a refusal, a write that

@@ -49,6 +49,7 @@ vi.mock("@heroui/react", async (importOriginal) => {
       {
         type: (p.type as "submit" | undefined) ?? "button",
         "aria-label": p["aria-label"] as string | undefined,
+        "data-share-row": p["data-share-row"] as string | undefined,
         onClick: p.onPress as (() => void) | undefined,
       },
       p.children
@@ -247,6 +248,12 @@ async function open(page: ReactNode): Promise<HTMLDivElement> {
 }
 
 beforeEach(() => {
+  vi.stubGlobal("matchMedia", (media: string) => ({
+    matches: true,
+    media,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
   setAmbientCatalogLocale("en");
   pod.asked.length = 0;
   pod.refused.length = 0;
@@ -282,10 +289,12 @@ const refusedShares = () => pod.refused.filter((p) => p.startsWith("shares."));
 
 it("a view's page shares it: check, preview, send, what they open, stop", async () => {
   const page = await open(<ViewView id={VIEW} />);
-  // The form is drawn once the pod said who has a copy OF THIS VIEW.
+  // Inviting is offered once the pod said who has a copy OF THIS VIEW.
   await vi.waitFor(() =>
     expect(inputsOf("shares.listViewCopies")).toContainEqual({ viewId: VIEW })
   );
+  await shows(page, "Invite someone");
+  await press(page, "Invite someone");
   await shows(page, "Someone on your team here sees the live view.");
 
   // Check: the person, by the address typed; what they would get is said.
@@ -306,7 +315,9 @@ it("a view's page shares it: check, preview, send, what they open, stop", async 
   expect(inputsOf("shares.shareViewCopy")).toEqual([
     { viewId: VIEW, email: ZOE, columns: ["title", "stage"] },
   ]);
+  // Back on the list, which says it and who has it now.
   await shows(page, "Copy of 30 Dec");
+  expect(page.textContent).toContain("Shared now");
 
   // What they open: the pod's page, in the sandboxed frame.
   const reader = await open(<SharedPage shareId={SHARE} />);
@@ -316,10 +327,13 @@ it("a view's page shares it: check, preview, send, what they open, stop", async 
   expect(frame?.getAttribute("sandbox")).not.toContain("allow-same-origin");
 
   // Stop: that share, then nobody holds a copy and the page is gone.
+  await act(async () =>
+    page.querySelector<HTMLElement>(`[data-share-row="${SHARE}"]`)!.click()
+  );
   await press(page, "Stop sharing");
+  await shows(page, "They can’t open their copy any more");
   expect(inputsOf("shares.unsharePage")).toEqual([]);
-  const sure = page.querySelectorAll<HTMLButtonElement>("[role=group] button");
-  await act(async () => [...sure].at(-1)!.click());
+  await press(page, "Stop sharing");
   await shows(page, "Stopped sharing.");
   expect(inputsOf("shares.unsharePage")).toEqual([{ shareId: SHARE }]);
   await vi.waitFor(() => expect(page.textContent).not.toContain("Copy of"));

@@ -107,6 +107,7 @@ import {
   sourceConfigs,
   sourceSubscriptions,
   codeHostLandings,
+  documentBlockNames,
   handsOffWindows,
   tools,
   userPreferences,
@@ -240,6 +241,11 @@ export const GRANT_READ_SPECS = new Map<object, GrantReadSpec>([
             )
         ),
     }),
+  ],
+  // The names of a document's paragraphs (0617): a grant on the DOCUMENT.
+  [
+    documentBlockNames,
+    spec("document", {}, { idColumn: documentBlockNames.documentId }),
   ],
   // An edge between a space entity and a pod-wide one is stamped with that
   // space (lib/relation-workspace-inherit.ts). Beyond it, a pod-wide edge

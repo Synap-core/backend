@@ -21,6 +21,7 @@
  *   DELETE /agent-skills/:id                — delete a skill by id (governed)
  */
 
+import { hubDoor } from "../../../access/door-rule.js";
 import { z } from "@hono/zod-openapi";
 import { db, eq, and, skills } from "@synap/database";
 import { ErrorSchema } from "./_codecs/_openapi.js";
@@ -717,48 +718,56 @@ export function registerAgentSkillsRoutes(app: HubHono): void {
    * verbs. Two REST doors deleting the same table must share the same gate;
    * there is no second delete path here any more.
    */
-  app.delete("/agent-skills/:id", async (c) => {
-    if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
-      return c.json({ error: "Insufficient scope" }, 403);
-    }
-    const id = requireUuidParam(c, "id");
-    if (id instanceof Response) return id;
-    const idCheck = z.string().uuid().safeParse(id);
-    if (!idCheck.success) {
-      return c.json({ error: "id must be a UUID" }, 400);
-    }
-    try {
-      const acting = await resolveActingContext(c, {});
-      if (!acting.ok) return c.json({ error: acting.error }, acting.status);
+  app.delete(
+    "/agent-skills/:id",
+    hubDoor({
+      class: "governed",
+      act: "record.delete",
+      target: { on: "row", table: "skills", field: "id" },
+    }),
+    async (c) => {
+      if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
+        return c.json({ error: "Insufficient scope" }, 403);
+      }
+      const id = requireUuidParam(c, "id");
+      if (id instanceof Response) return id;
+      const idCheck = z.string().uuid().safeParse(id);
+      if (!idCheck.success) {
+        return c.json({ error: "id must be a UUID" }, 400);
+      }
+      try {
+        const acting = await resolveActingContext(c, {});
+        if (!acting.ok) return c.json({ error: acting.error }, acting.status);
 
-      const ctx = await createHubProtocolCallerContext(
-        acting.userId,
-        c.get("scopes") as string[]
-      );
-      const caller = skillsRouter.createCaller(ctx as never);
-      // Forward the acting agent. Without it the gate takes the HUMAN path and
-      // hard-deletes — see the field's doc on `skills.delete`.
-      const agentUserId = c.get("agentUserId") as string | undefined;
-      const result = await caller.delete({
-        id,
-        ...(agentUserId ? { agentUserId } : {}),
-      });
+        const ctx = await createHubProtocolCallerContext(
+          acting.userId,
+          c.get("scopes") as string[]
+        );
+        const caller = skillsRouter.createCaller(ctx as never);
+        // Forward the acting agent. Without it the gate takes the HUMAN path and
+        // hard-deletes — see the field's doc on `skills.delete`.
+        const agentUserId = c.get("agentUserId") as string | undefined;
+        const result = await caller.delete({
+          id,
+          ...(agentUserId ? { agentUserId } : {}),
+        });
 
-      return c.json(
-        {
-          success: result.status === "deleted",
-          status: result.status,
-          proposalId:
-            "proposalId" in result ? (result.proposalId ?? null) : null,
-        },
-        200
-      );
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "Unknown error";
-      logger.error({ err, id }, "delete agent skill failed");
-      return c.json({ error: msg }, httpStatusForTrpcError(err));
+        return c.json(
+          {
+            success: result.status === "deleted",
+            status: result.status,
+            proposalId:
+              "proposalId" in result ? (result.proposalId ?? null) : null,
+          },
+          200
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Unknown error";
+        logger.error({ err, id }, "delete agent skill failed");
+        return c.json({ error: msg }, httpStatusForTrpcError(err));
+      }
     }
-  });
+  );
 
   // ── Import schemas ──────────────────────────────────────────────────────
 
