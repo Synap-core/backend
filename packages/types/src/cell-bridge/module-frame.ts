@@ -26,6 +26,7 @@ import {
 import { SYNAP_VIEW_SDK, SYNAP_WIDGET_SDK } from "./frame-sdks.js";
 import { CELL_FRAME_CHANNEL_SCRIPT } from "./frame-channel.js";
 import { CELL_FRAME_HOTKEY_SCRIPT } from "./frame-hotkeys.js";
+import { CELL_MODULE_FRAME_LINK_DOOR } from "./frame-links.js";
 import { isHostProvidedFrameSpecifier } from "../renderables/cell-source-checks.js";
 import {
   importsBaseKit,
@@ -425,6 +426,12 @@ export interface CellModuleFrameInput {
    * the message may ask for this.
    */
   hotkeys?: boolean;
+  /**
+   * Hand a clicked link to the host (`synap:navigate`, `frame-links.ts`): the
+   * sandbox opens nothing itself. Off by default: only a host that listens
+   * for the message may ask for this.
+   */
+  links?: boolean;
 }
 
 /**
@@ -541,7 +548,7 @@ body {
 }
 </style>
 <script>${CELL_FRAME_CHANNEL_SCRIPT}</script>
-${input.hotkeys ? `<script>${CELL_FRAME_HOTKEY_SCRIPT}</script>\n` : ""}<script type="application/json" id="synap-frame-modules">${JSON.stringify(modulePayload)}</script>
+${input.links ? `<script>${CELL_MODULE_FRAME_LINK_DOOR}</script>\n` : ""}${input.hotkeys ? `<script>${CELL_FRAME_HOTKEY_SCRIPT}</script>\n` : ""}<script type="application/json" id="synap-frame-modules">${JSON.stringify(modulePayload)}</script>
 <script>${FRAME_BLOB_URLS_SCRIPT}</script>
 <script>${FRAME_IMPORT_MAP_SCRIPT}</script>
 <script>

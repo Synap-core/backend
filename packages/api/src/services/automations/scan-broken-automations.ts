@@ -2,7 +2,8 @@
  * THE telling of a broken automation: the pod turned it off (`status='error'`,
  * with an `errorMessage`), it stopped firing, and without this nobody knows.
  * A space rule tells the space's members (their work is not happening); a rule
- * for all spaces has no members, so it tells its owner's person.
+ * for all spaces has no members, so it tells its owner's person. The error is
+ * told to its owner's person; everybody else is told that it stopped.
  *
  * Called by the rule `builtin:turned-off-automation-told` on the fact owed with
  * the move (`turnAutomationOff`, jobs). ONCE PER BREAKAGE (founder D3, 21 Dec
@@ -23,6 +24,7 @@ import {
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
 import { DAY_MS } from "@synap-core/types/time";
+import { AUTOMATION_STOPPED } from "../../notifications/notice-subject.js";
 import { NotificationService } from "../../notifications/NotificationService.js";
 
 const logger = createLogger({ module: "scan-broken-automations" });
@@ -60,29 +62,33 @@ export async function notifyAutomationBroken(
     );
   const told = new Set(rows.map((r) => r.userId));
 
+  // The owner's person: an agent owner (a legacy row) stands for the human who
+  // created it.
+  const owner = await personOfOwner(db, a.createdBy);
+  const dataFor = (userId: string) => ({
+    automationId: a.id,
+    automationName: a.name,
+    errorMessage:
+      (userId === owner ? a.errorMessage : null) ?? AUTOMATION_STOPPED,
+  });
   const alert = {
     type: "automation.broken",
     sourceType: "system",
     sourceId: a.id,
-    data: {
-      automationId: a.id,
-      automationName: a.name,
-      errorMessage: a.errorMessage ?? "The automation stopped with an error.",
-    },
   } as const;
   if (a.workspaceId) {
     const ids = await NotificationService.createForWorkspace({
       ...alert,
+      data: {},
+      dataFor,
       workspaceId: a.workspaceId,
       skipUserIds: told,
       rethrowFailure: true,
     });
     return ids.length > 0;
   }
-  // The owner's person: an agent owner (a legacy row) stands for the human who
-  // created it. No person (a system owner, an orphaned agent): said in the log
-  // rather than notifying an id no one reads.
-  const owner = await personOfOwner(db, a.createdBy);
+  // No person (a system owner, an orphaned agent): said in the log rather than
+  // notifying an id no one reads.
   if (!owner) {
     logger.warn(
       { automationId: a.id, createdBy: a.createdBy },
@@ -93,6 +99,7 @@ export async function notifyAutomationBroken(
   if (told.has(owner)) return false;
   const id = await NotificationService.create({
     ...alert,
+    data: dataFor(owner),
     workspaceId: null,
     userId: owner,
     rethrowFailure: true,

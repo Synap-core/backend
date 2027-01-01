@@ -18,8 +18,8 @@ import {
   RadioGroup,
   Spinner,
 } from "@heroui/react";
-import { Check, Copy, Mail } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Mail } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import { trpc } from "../../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { ResourceRowError } from "../../components/resource-row";
@@ -29,6 +29,7 @@ import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import { ROLES_CATALOGS } from "../../../_lib/access/roles-copy";
 import type { InviteMailIssue } from "../../../_lib/object/share/page-people-model";
 import { en, fr } from "./copy";
+import { InviteLink, inviteUrl } from "./invite-link";
 import { podInviteSentence } from "./pod-invite-words";
 
 const CATALOGS = { en, fr };
@@ -73,8 +74,6 @@ export function AddPeopleModal({
   const [error, setError] = useState<string | null>(null);
   const [results, setResults] = useState<InviteResultItem[] | null>(null);
   const [sending, setSending] = useState(false);
-  const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
-  const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const utils = trpc.useUtils();
   const wsQuery = trpc.workspaces.adminListAll.useQuery(undefined, {
@@ -105,13 +104,11 @@ export function AddPeopleModal({
 
   const createInvite = trpc.workspaces.createInvite.useMutation();
 
-  const origin = typeof window !== "undefined" ? window.location.origin : "";
-
   async function handleSubmit() {
     const trimEmail = email.trim();
     if (!trimEmail) return;
     if (scope === "workspaces" && selectedWs.size === 0) {
-      setError("Select at least one workspace.");
+      setError(t("add.spaces.pick"));
       return;
     }
     setError(null);
@@ -151,18 +148,10 @@ export function AddPeopleModal({
       }
       void utils.workspaces.listInvites.invalidate();
     } catch (err) {
-      setError(personError(err, "Failed to create invite"));
+      setError(personError(err, t("add.failed")));
     } finally {
       setSending(false);
     }
-  }
-
-  function handleCopy(url: string, idx: number) {
-    void navigator.clipboard.writeText(url).then(() => {
-      setCopiedIdx(idx);
-      if (copyTimer.current) clearTimeout(copyTimer.current);
-      copyTimer.current = setTimeout(() => setCopiedIdx(null), 2000);
-    });
   }
 
   function handleClose() {
@@ -192,62 +181,39 @@ export function AddPeopleModal({
     >
       <ModalContent>
         <ModalHeader className="flex flex-col gap-1 border-b border-foreground/[0.06] px-6 py-4">
-          <h2 className="type-body font-medium text-foreground">Add people</h2>
+          <h2 className="type-body font-medium text-foreground">{t("add")}</h2>
           <p className="type-meta text-foreground/65">
-            {results
-              ? "Share these invite links with the recipient."
-              : "Invite links are valid for 7 days."}
+            {t(results ? "add.lead.done" : "add.lead")}
           </p>
         </ModalHeader>
 
         <ModalBody className="gap-4 px-6 py-4">
           {results ? (
             <div className="flex flex-col gap-2">
-              {results.map((r, i) => {
-                const url = `${origin}/invite/${r.token}`;
-                return (
-                  <div key={r.token} className="flex flex-col gap-1.5">
-                    {r.workspaceName ? (
-                      <span className="type-label font-medium text-foreground/65">
-                        {r.workspaceName}
-                      </span>
-                    ) : null}
-                    <div
-                      className={`rounded-md px-3 py-1.5 type-meta ring-1 ring-inset ${r.emailSent ? "bg-status-healthy/10 text-status-healthy ring-status-healthy/20" : "bg-foreground/[0.04] text-foreground/60 ring-foreground/10"}`}
-                    >
-                      {t(
-                        `add.mail.${r.emailSent ? "sent" : (r.emailIssue ?? "not_sent")}`
-                      )}
-                    </div>
-                    <div className="flex items-center gap-2 rounded-md bg-foreground/[0.04] px-3 py-2 ring-1 ring-inset ring-foreground/10">
-                      <span className="flex-1 truncate font-mono type-label text-foreground/65">
-                        {url}
-                      </span>
-                      <Button
-                        isIconOnly
-                        size="sm"
-                        variant="flat"
-                        radius="md"
-                        onPress={() => handleCopy(url, i)}
-                        aria-label="Copy"
-                      >
-                        {copiedIdx === i ? (
-                          <Check className="h-3.5 w-3.5 text-status-healthy" />
-                        ) : (
-                          <Copy className="h-3.5 w-3.5" />
-                        )}
-                      </Button>
-                    </div>
+              {results.map((r) => (
+                <div key={r.token} className="flex flex-col gap-1.5">
+                  {r.workspaceName ? (
+                    <span className="type-label font-medium text-foreground/65">
+                      {r.workspaceName}
+                    </span>
+                  ) : null}
+                  <div
+                    className={`rounded-md px-3 py-1.5 type-meta ring-1 ring-inset ${r.emailSent ? "bg-status-healthy/10 text-status-healthy ring-status-healthy/20" : "bg-foreground/[0.04] text-foreground/60 ring-foreground/10"}`}
+                  >
+                    {t(
+                      `add.mail.${r.emailSent ? "sent" : (r.emailIssue ?? "not_sent")}`
+                    )}
                   </div>
-                );
-              })}
+                  <InviteLink url={inviteUrl(r.token)} />
+                </div>
+              ))}
             </div>
           ) : (
             <>
               <Input
-                label="Email"
+                label={t("add.email")}
                 type="email"
-                placeholder="colleague@example.com"
+                placeholder={t("add.email.placeholder")}
                 value={email}
                 onValueChange={setEmail}
                 radius="md"
@@ -259,7 +225,7 @@ export function AddPeopleModal({
               />
 
               <RadioGroup
-                label="Role"
+                label={t("add.role")}
                 size="sm"
                 value={role}
                 isDisabled={sending}
@@ -281,7 +247,7 @@ export function AddPeopleModal({
 
               <div className="flex flex-col gap-1.5">
                 <span className="type-meta font-medium text-foreground/70">
-                  Access scope
+                  {t("add.scope")}
                 </span>
                 <div className="flex gap-1 rounded-md bg-foreground/[0.04] p-1">
                   {(["pod", "workspaces"] as const).map((s) => (
@@ -292,7 +258,7 @@ export function AddPeopleModal({
                       disabled={sending}
                       className={`flex-1 rounded py-1.5 type-meta font-medium transition-colors ${scope === s ? "bg-foreground/[0.08] text-foreground" : "text-foreground/65 hover:text-foreground"}`}
                     >
-                      {s === "pod" ? "Pod-wide" : "Specific workspaces"}
+                      {t(s === "pod" ? "add.scope.pod" : "add.scope.spaces")}
                     </button>
                   ))}
                 </div>
@@ -303,7 +269,7 @@ export function AddPeopleModal({
                     </p>
                   ) : openSpaces.isError ? (
                     <ResourceRowError
-                      message="Couldn’t read which spaces are open to the pod."
+                      message={t("add.pod.failed")}
                       onRetry={() => void openSpaces.refetch()}
                     />
                   ) : (
@@ -315,13 +281,13 @@ export function AddPeopleModal({
               {scope === "workspaces" && (
                 <div className="flex flex-col gap-1.5">
                   <span className="type-meta font-medium text-foreground/70">
-                    Workspaces
+                    {t("add.spaces")}
                   </span>
                   {wsQuery.isLoading ? (
                     <div className="h-20 rounded-md bg-foreground/[0.04] shimmer-pulse" />
                   ) : userWorkspaces.length === 0 ? (
                     <p className="type-meta text-foreground/65">
-                      No workspaces found.
+                      {t("add.spaces.none")}
                     </p>
                   ) : (
                     <div className="flex max-h-40 flex-col gap-1 overflow-y-auto rounded-md bg-foreground/[0.03] p-2 ring-1 ring-inset ring-foreground/10">
@@ -363,7 +329,7 @@ export function AddPeopleModal({
             onPress={handleClose}
             isDisabled={sending}
           >
-            {results ? "Done" : "Cancel"}
+            {t(results ? "add.done" : "add.cancel")}
           </Button>
           {!results ? (
             <Button
@@ -375,7 +341,7 @@ export function AddPeopleModal({
               isDisabled={!canSubmit}
               startContent={sending ? <Spinner size="sm" /> : null}
             >
-              {sending ? "Sending…" : "Send invite"}
+              {t(sending ? "add.sending" : "add.send")}
             </Button>
           ) : null}
         </ModalFooter>

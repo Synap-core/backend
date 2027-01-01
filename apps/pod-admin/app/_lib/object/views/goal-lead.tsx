@@ -2,7 +2,7 @@
 
 /**
  * A goal's lead and its latest word (founder, "C. The lead's word on top"):
- * on the Progress view, above "Done when", what the lead last said, a door to
+ * above "Done when", what the lead last said, a door to
  * the rest of the conversation, and ONE composer, "Ask about this goal".
  *
  * Nothing here is a second transcript, sender or lead lookup: the words are
@@ -128,6 +128,17 @@ export function useLeadControl(goalId: string): LeadControl {
   };
 }
 
+/**
+ * Who gets a line said to this goal, and the question open in its room. One
+ * read for the block and for the button of the goal's Home.
+ */
+export function useGoalLine(goalId: string, enabled: boolean) {
+  return trpc.sendLine.preview.useQuery(
+    { target: { kind: "track", id: goalId } },
+    { enabled, retry: false, staleTime: 15_000 }
+  );
+}
+
 /** The lead's name, a door to its session (a fact of the page). */
 export function LeadFact({ lead }: { lead: GoalLeadFacts }) {
   return (
@@ -183,10 +194,7 @@ export function GoalLeadBlock({
     { enabled: reading, retry: false }
   );
   useReauthOnUnauthorized(messages.error);
-  const preview = trpc.sendLine.preview.useQuery(
-    { target: { kind: "track", id: goalId } },
-    { enabled: composerShows(block), retry: false, staleTime: 15_000 }
-  );
+  const preview = useGoalLine(goalId, composerShows(block));
   /** The line just sent, drawn until the read shows it. */
   const [echo, setEcho] = useState<{ id: string; text: string } | null>(null);
   if (block === "hidden") return null;

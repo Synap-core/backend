@@ -29,6 +29,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 const h = vi.hoisted(() => ({
   resolve: vi.fn(),
   resolveProfile: vi.fn(),
+  readSession: vi.fn(),
 }));
 
 const LIFECYCLE = {
@@ -46,6 +47,9 @@ vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@synap/database")>();
   return {
     ...actual,
+    // The ONE session read (`readSessionGovernanceContext`, the gate's too):
+    // only the session row is stubbed, the reader and its rule are real.
+    db: { query: { focusSessions: { findFirst: h.readSession } } },
     ProfileResolutionService: class {
       resolveProfile = h.resolveProfile;
       async getEffectiveLifecycle() {
@@ -62,7 +66,12 @@ vi.mock("@synap/database/agent-governance", async (importOriginal) => ({
   resolveAgentGovernanceDecision: h.resolve,
 }));
 
-import { captureGraphMemberProposes } from "./capture-graph-governance.js";
+import {
+  assertCaptureMayBeFiled,
+  captureGraphMemberProposes,
+  captureGraphMemberVerdict,
+  readCaptureSessionRule,
+} from "./capture-graph-governance.js";
 
 const decision = (properties: Record<string, unknown>) =>
   ({
@@ -130,5 +139,79 @@ describe("capture graph member governance carries the born-status floor", () => 
     h.resolveProfile.mockRejectedValue(new Error("db down"));
     expect(await ask([decision({ decisionStatus: "proposed" })])).toBe(true);
     expect(h.resolve).not.toHaveBeenCalled();
+  });
+});
+
+describe("capture graph member governance follows the session's proposal rule", () => {
+  // The resolver stand-in proposes iff it is told to (rung 2.1): the graph can
+  // only wait if the session's rule reached the engine.
+  beforeEach(() => {
+    h.resolveProfile
+      .mockReset()
+      .mockResolvedValue({ id: "p-decision", defaultValues: {} });
+    h.resolve
+      .mockReset()
+      .mockImplementation(async (args: { forcePropose?: boolean }) =>
+        args.forcePropose === true
+          ? { decision: "propose", reasonCode: "SCOPE_IDENTITY_CHANGE" }
+          : { decision: "execute" }
+      );
+    h.readSession.mockReset();
+  });
+
+  const inSession = (sessionId: string | null) =>
+    captureGraphMemberVerdict({
+      agentUserId: "agent-1",
+      userId: "user-1",
+      workspaceId: "ws-1",
+      operations: [decision({ decisionStatus: "proposed" })],
+      sessionId,
+    });
+
+  it("a session whose writes are proposals makes the graph propose, through the engine", async () => {
+    h.readSession.mockResolvedValue({
+      metadata: { governance: { forceProposeWrites: true } },
+    });
+    expect(await inSession("s-forced")).toEqual({
+      proposes: true,
+      reasonCode: "SCOPE_IDENTITY_CHANGE",
+    });
+    expect(h.readSession).toHaveBeenCalledTimes(1);
+    // The session's own words (rung 2.1), never "Changes its kind".
+    expect(h.resolve).toHaveBeenCalledWith(
+      expect.objectContaining({
+        forcePropose: true,
+        forcedForMemberReason: "SESSION_ASKS_FIRST",
+      })
+    );
+  });
+
+  it("a session without the rule leaves the graph as its members decide", async () => {
+    h.readSession.mockResolvedValue({ metadata: {} });
+    expect(await inSession("s-open")).toEqual({
+      proposes: false,
+      reasonCode: null,
+    });
+    expect(h.resolve.mock.calls[0]![0]).not.toHaveProperty("forcePropose");
+  });
+
+  it("no session reads nothing", async () => {
+    expect((await inSession(null)).proposes).toBe(false);
+    expect(h.readSession).not.toHaveBeenCalled();
+  });
+
+  it("an unreadable session proposes: unread is not 'no rule'", async () => {
+    h.readSession.mockRejectedValue(new Error("db down"));
+    expect((await inSession("s-unread")).proposes).toBe(true);
+  });
+
+  it("a trial run's session refuses the capture before anything is judged", async () => {
+    h.readSession.mockResolvedValue({ metadata: { trial: {} } });
+    const rule = await readCaptureSessionRule("s-trial");
+    expect(rule).toEqual({ forceProposeWrites: false, trial: true });
+    expect(() => assertCaptureMayBeFiled(rule)).toThrow(/trial run/);
+    expect(() =>
+      assertCaptureMayBeFiled({ forceProposeWrites: true, trial: false })
+    ).not.toThrow();
   });
 });

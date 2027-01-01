@@ -89,6 +89,12 @@ vi.mock("@synap-core/core", async (importOriginal) => ({
     debug: vi.fn(),
   }),
 }));
+// The person is alone in the space: nobody else to ask about the record (the
+// rule itself: `creation-field-filters.pglite.test.ts`, @synap/api).
+vi.mock("./entity-query-scope.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./entity-query-scope.js")>()),
+  runReaders: async () => null,
+}));
 vi.mock("@synap/database", (importOriginal) =>
   databaseMock(importOriginal, {
     // The pod-wide branch answers to the event's PERSON (decision 782c862e):
@@ -194,8 +200,15 @@ function event(over: Record<string, unknown> = {}) {
   } as Parameters<typeof handleAutomationTriggerMatch>[0]["data"];
 }
 
+/** The event's own person's automation: their record needs no read. */
 function auto(id: string, triggerConfig: Record<string, unknown>) {
-  return { id, workspaceId: "ws-1", triggerConfig, metadata: {} };
+  return {
+    id,
+    workspaceId: "ws-1",
+    createdBy: "user-1",
+    triggerConfig,
+    metadata: {},
+  };
 }
 
 function fired(): string[] {

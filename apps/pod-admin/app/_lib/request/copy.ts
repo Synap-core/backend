@@ -90,6 +90,11 @@ export const en = {
     "{verb, select, reject {Nothing is applied. The request closes as rejected, your reason goes in the conversation, the AI picks another route.} other {Nothing is shared. The request closes as refused, your reason goes in the conversation, the AI picks another route.}}",
   "refuse.proposalConsequence":
     "If you reject it, nothing is applied and {who} sees your reason.",
+  // An approval the pod has not answered yet (`slow-answer.tsx`).
+  "slow.working": "Synap is still working on it. No need to press again.",
+  "slow.checking":
+    "No answer yet. This page keeps checking, and shows it once it’s done.",
+  "slow.reload": "Reload the page",
   // Ask for a change: a rejection that says what should differ.
   "change.ask": "Ask for a change…",
   "change.label": "What should be different? The AI reads this.",
@@ -278,6 +283,10 @@ export const fr: Catalog<typeof en> = {
     "{verb, select, reject {Rien n’est appliqué. La demande est close comme rejetée, votre raison va dans la conversation, l’IA prend une autre voie.} other {Rien n’est partagé. La demande est close comme refusée, votre raison va dans la conversation, l’IA prend une autre voie.}}",
   "refuse.proposalConsequence":
     "Si vous la rejetez, rien n’est appliqué et {who} voit votre raison.",
+  "slow.working": "Synap y travaille encore. Inutile d’appuyer de nouveau.",
+  "slow.checking":
+    "Pas encore de réponse. Cette page vérifie régulièrement et l’affichera dès que c’est fait.",
+  "slow.reload": "Recharger la page",
   "change.ask": "Demander un changement…",
   "change.label": "Qu’est-ce qui doit être différent ? L’IA le lit.",
   "change.consequence":

@@ -144,6 +144,18 @@ const OBJECT: Record<
       [id, project, USER]
     );
   },
+  // A session in a space its owner is in: its page is a cell here.
+  session: async (id) => {
+    const space = randomUUID();
+    await OBJECT.home(space);
+    await q(
+      `insert into focus_sessions
+         (id, user_id, workspace_id, title, goal, status, origin, expected_outputs, criteria, metadata, agent_ids, progress, started_at, updated_at)
+       values ($1, $2, $3, 'Renderer target session', 'Have a page', 'active', 'user',
+               '[]'::jsonb, '[]'::jsonb, '{}'::jsonb, '{}', 0, now(), now())`,
+      [id, USER, space]
+    );
+  },
 };
 
 /**
@@ -200,7 +212,10 @@ const WRITE: Record<
     const id = (target as { id: string }).id;
     await OBJECT[target.kind as PerObjectBindingTargetKind](id);
     expect(slot).toBe("detail");
-    const anchor = { kind: target.kind as "document" | "track", id };
+    const anchor = {
+      kind: target.kind as "document" | "track" | "session",
+      id,
+    };
     await replaceDetailCellLook({
       anchor,
       cellKey,

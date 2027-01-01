@@ -61,18 +61,8 @@ import {
   type PersonShare,
   type PersonSubject,
 } from "./person-section";
-import {
-  PagePeopleSection,
-  usePagePeople,
-  type PagePeople,
-} from "./page-people-section";
-import {
-  NotSendable,
-  WhatGoesOut,
-  offeredFor,
-  usePageSending,
-  type PageSending,
-} from "./page-sending";
+import { usePagePeople, type PagePeople } from "./use-page-people";
+import { usePageSending, type PageSending } from "./page-sending";
 import {
   PublicSection,
   usePublicCopy,
@@ -279,86 +269,37 @@ export function openShare(share: ShareState) {
   share.sending?.onOpen();
 }
 
-/** Somebody can be invited here, or that is still being asked. */
-const takesAddress = ({ read }: PagePeople): boolean =>
-  read.state === "idle" ||
-  read.state === "loading" ||
-  (read.state === "read" && read.data.allowed);
-
-/** Somebody has the page, or whether anybody does could not be read. */
-const hasPeople = ({ read, failure, stopped }: PagePeople): boolean =>
-  read.state === "failed" ||
-  (read.state === "read" && read.data.people.length > 0) ||
-  failure !== null ||
-  stopped;
-
-/** A copy is public, or whether one is could not be read. */
-const hasPublicCopy = ({ view, failure }: PublicCopy): boolean =>
-  ["live", "confirmStop", "unread"].includes(view.kind) || failure !== null;
-
-/** Share's sections, one under the other: the popover's body, and the Page panel's. */
+/**
+ * Share's sections, one under the other: the popover's body, and the Page
+ * panel's. A web page's Share is a list and its steps (`page-share-steps.tsx`).
+ */
 export function ShareSections({
   link,
   audience,
   share,
-  publicNote,
-  onPdf,
-  made = true,
   spaceName = null,
 }: {
   link: string;
   /** What the link opens, for the audience line. */
   audience: "document" | "page";
   share: ShareState;
-  /** What a public copy would show that its owner should know, beside Publish. */
-  publicNote?: ReactNode;
-  /** A web page's PDF is looked at first: PDF leads there, not to the run. */
-  onPdf?: () => void;
-  /** A web page made from a document (`PagePeopleSection`). */
-  made?: boolean;
   spaceName?: string | null;
 }) {
   const t = exportT();
   const linkHeadingId = useId();
-  const { person, sending } = share;
-  // A page is sent only once what goes out is known, and never when it is a
-  // part of something else.
-  const offered = sending
-    ? offeredFor(sending, made)
-    : { send: true, pdf: true };
-  // Who has it, and Stop, are always there: only what is new waits.
-  const people =
-    offered.send || (share.people && hasPeople(share.people))
-      ? share.people
-      : null;
-  const publicCopy =
-    offered.send || (share.publicCopy && hasPublicCopy(share.publicCopy))
-      ? share.publicCopy
-      : null;
-  const download = offered.pdf ? share.download : null;
+  const { person, publicCopy, download } = share;
   // One filled action at most: the next move. Under an empty address there is
   // none yet; once somebody is named it is theirs (Invite, or a copy to send),
   // and Copy link only when nobody can be, or needs to be, invited.
   const linkFilled = person
     ? person.copies.state === "refused" ||
       (person.email.trim() !== "" && !person.hasNextMove)
-    : !(offered.send && people && takesAddress(people));
+    : true;
   return (
     <div className="flex w-full flex-col gap-4">
-      {/* A web page: a person first, then what else there is. */}
-      {sending && <NotSendable sending={sending} />}
-      {people && (
-        <PagePeopleSection
-          people={people}
-          sending={sending}
-          made={made}
-          maySend={offered.send}
-        />
-      )}
-      {sending && offered.send && <WhatGoesOut sending={sending} />}
       <section
         aria-labelledby={linkHeadingId}
-        className={`flex flex-col items-start gap-2 ${sending ? "border-t border-foreground/[0.06] pt-4" : ""}`}
+        className="flex flex-col items-start gap-2"
       >
         <h2
           id={linkHeadingId}
@@ -397,16 +338,7 @@ export function ShareSections({
       )}
       {publicCopy && (
         <div className="border-t border-foreground/[0.06] pt-4">
-          <PublicSection
-            copy={publicCopy}
-            sending={sending}
-            maySend={offered.send}
-            opensAbove={
-              people?.read.state === "read" && people.read.data.allowed
-            }
-            spaceName={spaceName}
-          />
-          {publicNote}
+          <PublicSection copy={publicCopy} spaceName={spaceName} />
         </div>
       )}
       {download && (
@@ -414,9 +346,7 @@ export function ShareSections({
           <DownloadSection
             state={download.state}
             receipt={download.receipt}
-            onAction={(key) =>
-              key === "pdf" && onPdf ? onPdf() : download.onAction(key)
-            }
+            onAction={download.onAction}
           />
         </div>
       )}
