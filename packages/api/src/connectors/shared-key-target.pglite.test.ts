@@ -777,7 +777,7 @@ describe("what is turned on is what was shown", () => {
       expect(text).toMatch(
         /part of a capability, so .* no switch of (its|their) own/
       );
-      expect(text).toContain("In the desktop app, add ");
+      expect(text).toMatch(/Add (it|each) to a capability first; then/);
       expect(text).not.toContain("turns them on again");
       expect(text).not.toContain("turn the tool on there");
     }
@@ -807,7 +807,7 @@ describe("what is turned on is what was shown", () => {
         "in pod admin and turn the tool on there"
       );
       expect(member.notice).toContain("turns them on again: desk.");
-      expect(member.notice).not.toContain("desktop app");
+      expect(member.notice).not.toContain("to a capability first");
     } finally {
       await q(`drop index links_one_edge`);
       await q(`delete from links where to_id = $1`, [capability]);

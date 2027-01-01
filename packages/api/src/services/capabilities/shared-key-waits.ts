@@ -218,7 +218,7 @@ export async function tellSharedKeysWaiting(): Promise<void> {
       switched.length > 0 &&
         `These use a shared key and do not run until a pod admin checks where they send it and turns them on again: ${listed(switched)}.`,
       alone.size > 0 &&
-        `These use a shared key and do not run. They aren't part of a capability, so they have no switch of their own: ${listed(on.filter((t) => alone.has(t.id)))}. In the desktop app, add each to a capability; then a pod admin checks its address and turns it on from that capability's page.`,
+        `These use a shared key and do not run. They aren't part of a capability, so they have no switch of their own: ${listed(on.filter((t) => alone.has(t.id)))}. Add each to a capability first; then a pod admin checks its address and turns it on from that capability's page.`,
     ]
       .filter(Boolean)
       .join(" ");

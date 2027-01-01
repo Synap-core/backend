@@ -98,7 +98,7 @@ export const en = {
   "tool.usedBy": "Used by",
   "tool.unused": "No skill uses it yet.",
   "tool.noSwitch":
-    "This tool isn’t part of a capability, so it has no switch of its own. In the desktop app, add it to a capability; then a pod admin checks its address and turns it on from that capability’s page.",
+    "This tool isn’t part of a capability, so it has no switch of its own. Add it to a capability first; then a pod admin checks its address and turns it on from that capability’s page.",
   "fact.space": "Space",
   "fact.webhook": "Webhook",
   "webhook.yours": "Connected by you",
@@ -209,7 +209,7 @@ export const fr: Catalog<typeof en> = {
   "tool.usedBy": "Utilisé par",
   "tool.unused": "Aucune compétence ne l’utilise encore.",
   "tool.noSwitch":
-    "Cet outil ne fait partie d’aucune capacité : il n’a donc pas d’interrupteur à lui. Dans l’application de bureau, ajoutez-le à une capacité ; un admin du pod vérifie ensuite son adresse et l’active depuis la page de cette capacité.",
+    "Cet outil ne fait partie d’aucune capacité : il n’a donc pas d’interrupteur à lui. Ajoutez-le d’abord à une capacité ; un admin du pod vérifie ensuite son adresse et l’active depuis la page de cette capacité.",
   "fact.space": "Espace",
   "fact.webhook": "Webhook",
   "webhook.yours": "Connecté par vous",

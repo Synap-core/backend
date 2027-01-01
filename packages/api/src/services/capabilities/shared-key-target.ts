@@ -337,7 +337,7 @@ export async function sharedKeyRefusal(
     "transport" in target
       ? "Ask a pod admin to check the server's address and turn it on again."
       : toolId && (await toolsInNoCapability([toolId])).has(toolId)
-        ? "This tool isn't part of a capability, so it has no switch of its own. In the desktop app, add it to a capability; then a pod admin checks its address and turns it on from that capability's page."
+        ? "This tool isn't part of a capability, so it has no switch of its own. Add it to a capability first; then a pod admin checks its address and turns it on from that capability's page."
         : "Ask a pod admin to check the address in pod admin and turn the tool on there.";
   return `This uses a shared key, and a shared key goes only to an address its owner or a pod admin set. Nothing was sent. ${next}`;
 }
