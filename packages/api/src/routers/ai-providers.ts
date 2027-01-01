@@ -19,6 +19,7 @@ import {
   providerPatch,
 } from "./ai-providers.schema.js";
 import { router, podProcedure, podAdminProcedure } from "../trpc.js";
+import { doorMeta } from "../access/door-rule.js";
 import { TRPCError } from "@trpc/server";
 import { db, eq, drizzleSql } from "@synap/database";
 import { aiProviders } from "@synap/database/schema";
@@ -84,56 +85,60 @@ export const aiProvidersRouter = router({
    * Create or update a provider (upsert by providerId).
    * Encrypts the API key and syncs the full config to the IS.
    */
-  upsert: podAdminProcedure.input(UpsertSchema).mutation(async ({ input }) => {
-    const { apiKey, ...rest } = input;
+  upsert: podAdminProcedure
+    .meta(doorMeta({ class: "admin", target: { on: "pod" } }))
+    .input(UpsertSchema)
+    .mutation(async ({ input }) => {
+      const { apiKey, ...rest } = input;
 
-    const existing = await db.query.aiProviders.findFirst({
-      where: eq(aiProviders.providerId, input.providerId),
-    });
-
-    // The row id is the AAD, so a new row's id is fixed before encrypting.
-    const rowId = existing?.id ?? randomUUID();
-    const encryptedApiKey = apiKey
-      ? encryptServiceKey(apiKey, {
-          column: "ai_providers.encrypted_api_key",
-          rowId,
-        })
-      : (existing?.encryptedApiKey ?? null);
-
-    const now = new Date();
-
-    if (existing) {
-      // Only what was sent: a field the edit did not name keeps its stored
-      // value (pod admin's form sends no models; they must survive its save).
-      await db
-        .update(aiProviders)
-        .set({ ...providerPatch(rest), encryptedApiKey, updatedAt: now })
-        .where(eq(aiProviders.providerId, input.providerId));
-      logger.info({ providerId: input.providerId }, "Provider updated");
-    } else {
-      await db.insert(aiProviders).values({
-        ...newProviderRow(rest),
-        id: rowId,
-        encryptedApiKey,
-        createdAt: now,
-        updatedAt: now,
+      const existing = await db.query.aiProviders.findFirst({
+        where: eq(aiProviders.providerId, input.providerId),
       });
-      logger.info({ providerId: input.providerId }, "Provider created");
-    }
 
-    await syncToIS();
+      // The row id is the AAD, so a new row's id is fixed before encrypting.
+      const rowId = existing?.id ?? randomUUID();
+      const encryptedApiKey = apiKey
+        ? encryptServiceKey(apiKey, {
+            column: "ai_providers.encrypted_api_key",
+            rowId,
+          })
+        : (existing?.encryptedApiKey ?? null);
 
-    const row = await db.query.aiProviders.findFirst({
-      where: eq(aiProviders.providerId, input.providerId),
-    });
-    const { encryptedApiKey: _k, ...safe } = row!;
-    return { ...safe, hasApiKey: !!_k };
-  }),
+      const now = new Date();
+
+      if (existing) {
+        // Only what was sent: a field the edit did not name keeps its stored
+        // value (pod admin's form sends no models; they must survive its save).
+        await db
+          .update(aiProviders)
+          .set({ ...providerPatch(rest), encryptedApiKey, updatedAt: now })
+          .where(eq(aiProviders.providerId, input.providerId));
+        logger.info({ providerId: input.providerId }, "Provider updated");
+      } else {
+        await db.insert(aiProviders).values({
+          ...newProviderRow(rest),
+          id: rowId,
+          encryptedApiKey,
+          createdAt: now,
+          updatedAt: now,
+        });
+        logger.info({ providerId: input.providerId }, "Provider created");
+      }
+
+      await syncToIS();
+
+      const row = await db.query.aiProviders.findFirst({
+        where: eq(aiProviders.providerId, input.providerId),
+      });
+      const { encryptedApiKey: _k, ...safe } = row!;
+      return { ...safe, hasApiKey: !!_k };
+    }),
 
   /**
    * Enable a provider and sync to IS.
    */
   enable: podAdminProcedure
+    .meta(doorMeta({ class: "admin", target: { on: "pod" } }))
     .input(z.object({ providerId: z.string() }))
     .mutation(async ({ input }) => {
       const existing = await db.query.aiProviders.findFirst({
@@ -158,6 +163,7 @@ export const aiProvidersRouter = router({
    * Disable a provider and sync to IS.
    */
   disable: podAdminProcedure
+    .meta(doorMeta({ class: "admin", target: { on: "pod" } }))
     .input(z.object({ providerId: z.string() }))
     .mutation(async ({ input }) => {
       const existing = await db.query.aiProviders.findFirst({
@@ -182,6 +188,7 @@ export const aiProvidersRouter = router({
    * Remove a provider and sync to IS.
    */
   remove: podAdminProcedure
+    .meta(doorMeta({ class: "admin", target: { on: "pod" } }))
     .input(z.object({ providerId: z.string() }))
     .mutation(async ({ input }) => {
       await db
@@ -227,31 +234,33 @@ export const aiProvidersRouter = router({
    * go through the best-effort `syncToIS`, which swallowed every error, so
    * "Sync to IS" said success with the IS down.
    */
-  sync: podAdminProcedure.mutation(async () => {
-    try {
-      await pushProvidersToIS();
-    } catch (err) {
-      if (err instanceof ISProviderError) {
+  sync: podAdminProcedure
+    .meta(doorMeta({ class: "admin", target: { on: "pod" } }))
+    .mutation(async () => {
+      try {
+        await pushProvidersToIS();
+      } catch (err) {
+        if (err instanceof ISProviderError) {
+          throw new TRPCError({
+            code:
+              err.code === "IS_NOT_CONFIGURED"
+                ? "PRECONDITION_FAILED"
+                : "BAD_GATEWAY",
+            message: err.message,
+            cause: err,
+          });
+        }
+        // Anything else (the IS unreachable, a timeout, a failed read) is still
+        // a sync that did not happen: never a success.
         throw new TRPCError({
-          code:
-            err.code === "IS_NOT_CONFIGURED"
-              ? "PRECONDITION_FAILED"
-              : "BAD_GATEWAY",
-          message: err.message,
+          code: "INTERNAL_SERVER_ERROR",
+          message: `IS provider sync failed: ${err instanceof Error ? err.message : String(err)}`,
           cause: err,
         });
       }
-      // Anything else (the IS unreachable, a timeout, a failed read) is still
-      // a sync that did not happen: never a success.
-      throw new TRPCError({
-        code: "INTERNAL_SERVER_ERROR",
-        message: `IS provider sync failed: ${err instanceof Error ? err.message : String(err)}`,
-        cause: err,
-      });
-    }
-    const [{ count }] = await db
-      .select({ count: drizzleSql<number>`count(*)::int` })
-      .from(aiProviders);
-    return { ok: true, count };
-  }),
+      const [{ count }] = await db
+        .select({ count: drizzleSql<number>`count(*)::int` })
+        .from(aiProviders);
+      return { ok: true, count };
+    }),
 });

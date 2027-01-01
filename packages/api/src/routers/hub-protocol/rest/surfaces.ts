@@ -43,7 +43,7 @@ import {
 import { createSurface } from "../../../services/surfaces/create.js";
 import { surfaceKeyRefusal } from "../../../services/surfaces/key-binding.js";
 import { jsonGoverned } from "../proposal-response.js";
-import { resolveVerifiedSessionId } from "../_middleware/session.js";
+import { requireOwnedSessionHandle } from "../_middleware/session.js";
 
 import { AccessContext } from "../../../access/context.js";
 import { surfacesForObject } from "../../../services/surfaces/for-object.js";
@@ -214,12 +214,25 @@ async function surfaceActor(
   const resolved = await resolveActorId(agentUserId, acting.userId);
   if ("error" in resolved)
     return { ok: false, status: 400, error: resolved.error };
-  const sessionId =
-    (await resolveVerifiedSessionId(
-      acting.userId,
-      c.get("sessionId") as string | undefined,
-      body.sessionId
-    )) ?? null;
+  // The session the write belongs to: the header's, or a body handle that is
+  // the caller's own. Any other is REFUSED (a session that asks first must
+  // hold the write that names it), in the same words whether it is somebody
+  // else's or does not exist.
+  let sessionId: string | null;
+  try {
+    sessionId =
+      (await requireOwnedSessionHandle(
+        acting.userId,
+        c.get("sessionId") as string | undefined,
+        body.sessionId
+      )) ?? null;
+  } catch (err) {
+    return {
+      ok: false,
+      status: httpStatusForTrpcError(err) === 400 ? 400 : 403,
+      error: err instanceof Error ? err.message : "Session refused",
+    };
+  }
   return {
     ok: true,
     actor: {

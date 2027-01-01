@@ -464,6 +464,23 @@ describe("GoalObject — what a goal link lands on", () => {
     expect(out).toContain("Send back");
   });
 
+  it("a claim that repeats what was measured says it once", () => {
+    const measured = "41 declared rules in 7 files.";
+    h.goal = goalWith([
+      ...OPEN_CRITERIA,
+      {
+        ...CLAIMED,
+        currentValue: measured,
+        claim: {
+          ...(CLAIMED as unknown as { claim: object }).claim,
+          evidence: measured,
+          note: measured,
+        },
+      },
+    ]);
+    expect(render().split(measured)).toHaveLength(2);
+  });
+
   it("a decision with a note reads as one sentence from the catalog, in the console's language", () => {
     const sentBack = criterion("ending", "The ending is written.", {
       check: { kind: "human" },

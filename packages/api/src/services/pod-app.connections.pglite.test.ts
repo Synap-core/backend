@@ -1450,6 +1450,31 @@ describe("E — apps approved for the whole pod (decision 15a58e96)", () => {
     });
   });
 
+  it("an app's own picture is sent only once it is approved, never with the screen", async () => {
+    const icon = "data:image/png;base64,iVBORw0KGgo=";
+    const setLogo = (value: string | null) =>
+      h.client!.query(
+        `update oauth_clients set logo = $2 where client_id = $1`,
+        [TEAM, value]
+      );
+    await setLogo(icon);
+    try {
+      const before = await getOAuthConsentContext(teamParams(), MEMBER);
+      expect(before.podConsent?.decision).toBe("consent");
+      expect(JSON.stringify(before)).not.toContain(icon);
+      await caller(ADMIN).adminApprovePodApp({ clientId: TEAM });
+      const after = await getOAuthConsentContext(teamParams(), MEMBER);
+      expect(after.podConsent).toEqual({
+        decision: "silent",
+        reason: null,
+        source: "pod",
+        icon,
+      });
+    } finally {
+      await setLogo(null);
+    }
+  });
+
   it("an approved app connects a member with no screen and no proof, only in that member's own spaces", async () => {
     await caller(ADMIN).adminApprovePodApp({ clientId: TEAM });
     await enforcePresence();

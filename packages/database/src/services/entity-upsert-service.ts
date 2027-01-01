@@ -35,6 +35,7 @@
  *   // result.action = 'created' | 'updated'
  */
 
+import { withIdentityLock } from "../utils/identity-lock.js";
 import { eq, and, inArray } from "drizzle-orm";
 import { entityExternalLinks, entities } from "../schema/index.js";
 import type { getDb } from "../client-pg.js";
@@ -110,6 +111,8 @@ export interface EntityUpsertInput {
    */
   homeWorkspaceId?: string | null;
   userId: string;
+  /** See `IdentityLockOptions.whenBusy`. A job passes `fail` and retries. */
+  whenIdentityBusy?: "proceed" | "fail";
   /**
    * REQUIRED — who/what authored a row this upsert CREATES. Threaded straight
    * through to `materializeEntity` (invariant 4: no silent 'human' default).
@@ -249,6 +252,17 @@ export class EntityUpsertService {
    * Always idempotent — safe to call multiple times for the same contact.
    */
   async upsert(input: EntityUpsertInput): Promise<EntityUpsertResult> {
+    return withIdentityLock(
+      input.userId,
+      input.signals,
+      () => this.upsertUnlocked(input),
+      { db: this.db, whenBusy: input.whenIdentityBusy }
+    );
+  }
+
+  private async upsertUnlocked(
+    input: EntityUpsertInput
+  ): Promise<EntityUpsertResult> {
     const normalizedSignals = input.signals.map((s) => ({
       type: s.type,
       value: normalizeIdentitySignal(s.type, s.value),

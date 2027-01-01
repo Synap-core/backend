@@ -43,6 +43,7 @@ import {
   type HubHono,
   type HubVariables,
 } from "./_shared.js";
+import { hubDoor } from "../../../access/door-rule.js";
 
 type Ctx = Context<{ Variables: HubVariables }, any>;
 
@@ -354,30 +355,38 @@ export function registerWorkspaceOpsRoutes(app: HubHono): void {
     }
   });
 
-  app.post("/profiles/grant-access", async (c) => {
-    const a = await actorFor(c);
-    if (!a.ok) return a.res;
-    const read = await readJsonBody(c);
-    if (!read.ok) return read.res;
-    const parsed = z
-      .object({
-        profileId: z.string().uuid(),
-        targetWorkspaceId: z.string().uuid(),
-        workspaceId: z.string().uuid().optional(),
-        reasoning,
-      })
-      .safeParse(read.body);
-    if (!parsed.success) {
-      return c.json(
-        { error: "Invalid body", details: parsed.error.issues },
-        400
-      );
+  app.post(
+    "/profiles/grant-access",
+    hubDoor({
+      class: "governed",
+      act: "record.change",
+      target: { on: "row", table: "profiles", field: "profileId" },
+    }),
+    async (c) => {
+      const a = await actorFor(c);
+      if (!a.ok) return a.res;
+      const read = await readJsonBody(c);
+      if (!read.ok) return read.res;
+      const parsed = z
+        .object({
+          profileId: z.string().uuid(),
+          targetWorkspaceId: z.string().uuid(),
+          workspaceId: z.string().uuid().optional(),
+          reasoning,
+        })
+        .safeParse(read.body);
+      if (!parsed.success) {
+        return c.json(
+          { error: "Invalid body", details: parsed.error.issues },
+          400
+        );
+      }
+      try {
+        const result = await grantProfileAccessDoor(a.actor, parsed.data);
+        return jsonGoverned(c, result);
+      } catch (err) {
+        return failure(c, err, "profile grant-access");
+      }
     }
-    try {
-      const result = await grantProfileAccessDoor(a.actor, parsed.data);
-      return jsonGoverned(c, result);
-    } catch (err) {
-      return failure(c, err, "profile grant-access");
-    }
-  });
+  );
 }

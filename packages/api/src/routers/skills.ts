@@ -6,6 +6,7 @@
  * Skills are stored in the backend, executed in the Intelligence Service.
  */
 
+import { doorMeta } from "../access/door-rule.js";
 import { withoutWebhookToken } from "../services/tools/webhook-token.js";
 import { proofCheckedByApproval } from "../utils/presence-input.js";
 import {
@@ -2352,6 +2353,13 @@ export const skillsRouter = router({
    * Delete a skill
    */
   delete: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "governed",
+        act: "record.delete",
+        target: { on: "row", table: "skills", field: "id" },
+      })
+    )
     .input(
       z.object({
         id: z.string().uuid(),
