@@ -31,10 +31,10 @@ vi.mock("../room-authz.js", () => ({
   ) => !room.startsWith("workspace:") || members.has(p.ownerUserId ?? p.userId),
 }));
 vi.mock("../session-auth.js", () => ({
-  verifyHandshakeUser: async (a: { userId: string }) => ({
-    ok: true,
-    userId: a.userId,
-  }),
+  verifyHandshakeUser: async (a: { userId: string }) => {
+    if (a.userId === "stuck") await new Promise(() => {});
+    return { ok: true, userId: a.userId };
+  },
 }));
 vi.mock("../api-key-auth.js", () => ({
   validateRealtimeApiKey: async () => ({ apiKeyId: "k1" }),
@@ -45,8 +45,12 @@ vi.mock("../yjs-server.js", () => ({
 }));
 
 import { setupBridge } from "../bridge.js";
-import { createAccessRecheck, type StoredSessions } from "../access-recheck.js";
-import type { SweptSocket } from "../presence-sweep.js";
+import {
+  createAccessRecheck,
+  recheckRecovered,
+  type StoredSessions,
+} from "../access-recheck.js";
+import { SWEEP_ANSWER_LIMIT_MS, type SweptSocket } from "../presence-sweep.js";
 import type { SweptYjsSocket } from "../yjs-sweep.js";
 
 const SPACE = "workspace:w1";
@@ -83,6 +87,7 @@ beforeAll(async () => {
     s.data.principal = key
       ? { kind: "service", userId: key, ownerUserId: userId, apiKeyId: "k1" }
       : { kind: "user", userId };
+    void recheckRecovered(s as unknown as SweptSocket & { recovered: boolean });
     void s.join([`user:${userId}`, "channel:c1"]);
     if (members.has(userId)) void s.join(SPACE);
   });
@@ -263,6 +268,44 @@ describe("a connection that dropped just before", () => {
   });
 });
 
+describe("a connection that comes back with its rooms", () => {
+  it("is asked again about them, though nothing was announced", async () => {
+    const ada = await open("ada");
+    await emit("before", {});
+    await vi.waitFor(() => expect(ada.heard).toContain("before"));
+    const id = ada.socket.id!;
+    ada.socket.io.engine.close();
+    await vi.waitFor(() =>
+      expect(io.of("/presence").sockets.has(id)).toBe(false)
+    );
+    members.delete("ada");
+    ada.socket.connect();
+    await vi.waitFor(() => expect(ada.socket.connected).toBe(true));
+    expect(ada.socket.recovered).toBe(true);
+    await vi.waitFor(() =>
+      expect(serverSide(ada.socket)?.rooms).not.toContain(SPACE)
+    );
+  });
+
+  it("a check that fails stays in the log", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const socket = {
+      id: "s1",
+      recovered: true,
+      handshake: { auth: {} },
+      data: {},
+      rooms: new Set<string>(),
+      leave: () => {},
+      disconnect: () => {
+        throw new Error("gone");
+      },
+    };
+    await expect(recheckRecovered(socket)).resolves.toBeUndefined();
+    expect(error).toHaveBeenCalledOnce();
+    error.mockRestore();
+  });
+});
+
 describe("a role that no longer allows editing", () => {
   it("lowers the open document to reading, and says so; the connection stays", async () => {
     const doc = {
@@ -292,7 +335,7 @@ describe("the passes", () => {
     const rooms = new Set(["s1", "user:ada", SPACE]);
     const socket: SweptSocket = {
       id: "s1",
-      handshake: { auth: {} },
+      handshake: { auth: { userId: "ada" } },
       data: { principal: { kind: "user", userId: "ada" } },
       rooms,
       leave: (room) => rooms.delete(room),
@@ -323,5 +366,55 @@ describe("the passes", () => {
     for (let i = 0; i < 10; i++) recheck({ personId: `p${i}` });
     await new Promise((r) => setTimeout(r, 20));
     expect(presence).toHaveBeenCalledTimes(2);
+  });
+
+  it("a sign-in read that never answers does not hold up the next person", async () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const at = (userId: string) => {
+        const rooms = new Set([userId, `user:${userId}`, SPACE]);
+        const socket: SweptSocket = {
+          id: userId,
+          handshake: { auth: { userId } },
+          data: { principal: { kind: "user", userId } },
+          rooms,
+          leave: (room) => rooms.delete(room),
+          disconnect: vi.fn(),
+        };
+        const doc = {
+          id: `doc-${userId}`,
+          nsp: { name: "/yjs|room" },
+          handshake: { auth: { userId } },
+          data: { yjsAccess: "edit", yjsAdmission: { userId, session: true } },
+          emit: vi.fn(),
+          disconnect: vi.fn(),
+        } as unknown as SweptYjsSocket;
+        return { socket, rooms, doc };
+      };
+      const [stuck, ada] = [at("stuck"), at("ada")];
+      members.add("stuck");
+      members.delete("ada");
+      yjsAccess.mockResolvedValue("none");
+      const recheck = createAccessRecheck({
+        presence: () => [stuck.socket, ada.socket],
+        yjs: () => [stuck.doc, ada.doc],
+        stored: () => [],
+        setTimer: () => undefined,
+      });
+      recheck({ personId: "stuck" });
+      recheck({ personId: "ada" });
+      await vi.advanceTimersByTimeAsync(SWEEP_ANSWER_LIMIT_MS - 1);
+      expect(ada.rooms.has(SPACE)).toBe(true);
+      // One limit for the stuck person's socket, one for their document.
+      await vi.advanceTimersByTimeAsync(SWEEP_ANSWER_LIMIT_MS + 10);
+      expect(ada.rooms.has(SPACE)).toBe(false);
+      expect(ada.doc.disconnect).toHaveBeenCalled();
+      // Not confirmed is not a refusal: the next pass asks them again.
+      expect(stuck.socket.disconnect).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+      vi.useRealTimers();
+    }
   });
 });

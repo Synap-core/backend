@@ -134,6 +134,22 @@ export function createAccessRecheck(open: {
   };
 }
 
+/**
+ * A connection back from a drop with the rooms it had (state recovery): the
+ * handshake asked again about its own rooms, this asks about the others.
+ * Never rejects: the periodic sweep asks again.
+ */
+export async function recheckRecovered(
+  socket: SweptSocket & { recovered: boolean }
+): Promise<void> {
+  if (!socket.recovered) return;
+  try {
+    await sweepPresenceSocket(socket);
+  } catch (err) {
+    console.error(`[Presence] re-check of ${socket.id} failed:`, err);
+  }
+}
+
 function concerns(
   of: ReadonlySet<string | typeof EVERYONE>,
   isOfPerson: (personId: string) => boolean

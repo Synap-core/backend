@@ -26,13 +26,13 @@ import {
   mayJoinPresenceRoom,
   selfRoomsOf,
 } from "./presence-auth.js";
-import {
-  startPresenceSweep,
-  sweepPresenceSocket,
-  type SweptSocket,
-} from "./presence-sweep.js";
+import { startPresenceSweep, type SweptSocket } from "./presence-sweep.js";
 import { startYjsSweep } from "./yjs-sweep.js";
-import { createAccessRecheck, type StoredSessions } from "./access-recheck.js";
+import {
+  createAccessRecheck,
+  recheckRecovered,
+  type StoredSessions,
+} from "./access-recheck.js";
 import { isAllowedRealtimeOrigin } from "./realtime-origin.js";
 
 const PORT = parseInt(process.env.REALTIME_PORT || "4001", 10);
@@ -171,10 +171,9 @@ presenceNamespace.on("connection", (socket) => {
   const principal = socket.data.principal as
     (RealtimePrincipal & { keyName?: string }) | undefined;
 
-  // Back from a drop with the rooms it had (state recovery): the middleware
-  // asked again about its handshake's rooms, this asks about the others.
-  if (socket.recovered)
-    void sweepPresenceSocket(socket as unknown as SweptSocket);
+  void recheckRecovered(
+    socket as unknown as SweptSocket & { recovered: boolean }
+  );
 
   if (!principal) {
     // Defense in depth — should never happen given the middleware.

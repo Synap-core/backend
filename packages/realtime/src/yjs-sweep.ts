@@ -21,6 +21,7 @@ import {
   PRESENCE_SWEEP_INTERVAL_MS,
   startSweepLoop,
   stillAuthenticated,
+  withinLimit,
 } from "./presence-sweep.js";
 import { authorizeRoomAccess, type RoomAccess } from "./yjs-server.js";
 
@@ -70,7 +71,7 @@ export async function sweepYjsSockets(
         const authenticated = await once(
           sessions,
           JSON.stringify([userId, auth.token]),
-          () => stillAuthenticated(auth, { kind: "user", userId })
+          () => withinLimit(stillAuthenticated(auth, { kind: "user", userId }))
         );
         if (authenticated === false) {
           console.log(`[Yjs] sweep ${socket.id}: disconnected (session)`);
@@ -81,7 +82,7 @@ export async function sweepYjsSockets(
       }
 
       const floor = await once(floors, JSON.stringify([userId, room]), () =>
-        authorizeRoomAccess(room, userId).catch((err) => {
+        withinLimit(authorizeRoomAccess(room, userId)).catch((err) => {
           console.error(`[Yjs] sweep: access read failed for ${room}:`, err);
           return null;
         })
