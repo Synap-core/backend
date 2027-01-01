@@ -24,7 +24,11 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import type { Embed } from "@synap-core/markdown-core";
-import { askEmbedRef, askEmbedUnfiled } from "@synap-core/types/ask";
+import {
+  askEmbedRef,
+  askEmbedUnfiled,
+  askFailedLine,
+} from "@synap-core/types/ask";
 import {
   nounInSentence,
   resolveObjectNoun,
@@ -242,7 +246,7 @@ function AskBody({
         <div role="status" data-ask-state="failed">
           <ResourceRowError
             compact
-            message={t("failed.line")}
+            message={t(askFailedLine(read))}
             hint={read.retrying ? t("failed.retrying") : null}
             onRetry={read.retrying ? undefined : read.retry}
           />

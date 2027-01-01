@@ -120,7 +120,7 @@ beforeAll(async () => {
     "messages_channel_ext_msg_uniq",
     "channels_external_source_id_unique",
     "channels_external_pending_uniq",
-    "entity_identity_signals_type_value_idx",
+    "entity_identity_signals_type_value_entity_idx",
   ]) {
     await h.client!.exec(baselineIndex(name));
   }

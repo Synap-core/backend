@@ -820,6 +820,7 @@ export type ReactionActTargetType =
   | "document"
   | "automation"
   | "automation_run"
+  | "apiKey"
   | "relation"
   /** A reviewed import: it has no row of its own. */
   | "hydration"

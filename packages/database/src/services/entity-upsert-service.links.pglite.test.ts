@@ -156,6 +156,7 @@ function upsertAs(
     userId,
     connectionId,
     provenance: { createdByKind: "system" },
+    matchGuard: async () => "own",
   });
 }
 

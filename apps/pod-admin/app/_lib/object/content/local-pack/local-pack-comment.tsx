@@ -21,7 +21,7 @@
  * (the popover's content unmounts when closed, so nothing polls then).
  */
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Button,
   Popover,
@@ -66,6 +66,7 @@ import {
   type CommentListFacts,
   type CommentListView,
   type CommentTarget,
+  type ScreenNow,
 } from "./local-pack-comment-model";
 
 const CATALOGS = { en, fr };
@@ -109,11 +110,14 @@ function newRequestId(): string {
 
 type SendOutcome = { kind: "sent" } | { kind: "failed"; words: string } | null;
 
-function CommentPanel({
+export function CommentPanel({
   target,
+  screen,
   onViewerChange,
 }: {
   target: CommentTarget;
+  /** What was on screen elsewhere (a preview); absent = this window. */
+  screen?: ScreenNow;
   onViewerChange: (open: boolean) => void;
 }) {
   const t = useT(CATALOGS);
@@ -137,6 +141,14 @@ function CommentPanel({
   // One intent, one id: a retry after a failure is the same comment.
   const [requestId, setRequestId] = useState(newRequestId);
   const [outcome, setOutcome] = useState<SendOutcome>(null);
+  // Send turns off once the comment is sent and takes the focus with it: it
+  // stays in the box (never the field, which would raise a phone's keyboard),
+  // so Escape still closes what holds it.
+  const box = useRef<HTMLDivElement>(null);
+  const sent = outcome?.kind === "sent";
+  useEffect(() => {
+    if (sent) box.current?.focus();
+  }, [sent]);
   const attach = useAttachment(pictureProblem);
   const [storing, setStoring] = useState(false);
   // A picture already stored is not stored again when the comment is retried.
@@ -194,10 +206,12 @@ function CommentPanel({
     const input = sessionCommentInput(
       target,
       {
-        pathname: window.location.pathname,
-        search: window.location.search,
-        width: window.innerWidth,
-        height: window.innerHeight,
+        ...(screen ?? {
+          pathname: window.location.pathname,
+          search: window.location.search,
+          width: window.innerWidth,
+          height: window.innerHeight,
+        }),
         screenshot,
       },
       text,
@@ -218,7 +232,11 @@ function CommentPanel({
     me.data?.id ?? null
   );
   return (
-    <div className="flex w-full flex-col gap-3 p-3">
+    <div
+      ref={box}
+      tabIndex={-1}
+      className="flex w-full flex-col gap-3 p-3 outline-none"
+    >
       <Textarea
         size="sm"
         aria-label={t("localPack.comment.field")}

@@ -6,6 +6,7 @@
  * generated `workspaces:` type stays byte-identical.
  */
 
+import { doorMeta } from "../../access/door-rule.js";
 import { z } from "zod";
 import {
   podAdminProcedure,
@@ -51,9 +52,11 @@ import {
 } from "@synap/database";
 import { revokeApiKeys } from "@synap/database/api-key-revocation";
 import {
+  agentsOfPerson,
   keysOfAgentsOf,
   removeAgentsOfPerson,
 } from "../../services/agents-of-person.js";
+import { announceAccessLost } from "../../utils/domain-event-bridge.js";
 import { revokeAllPersonDevices } from "@synap/database/person-devices";
 import { TRPCError } from "@trpc/server";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
@@ -67,6 +70,7 @@ import {
   isPodAdmin,
   materializePodAdminsIntoWorkspace,
   mayActOnMember,
+  podRankOf,
 } from "../../utils/workspace-role.js";
 import { POD_ADMIN_SYSTEM_SLUG } from "@synap-core/types/console";
 import { auditLog } from "../../utils/audit-log.js";
@@ -264,6 +268,13 @@ export const inviteProcedures = {
    * Add member to workspace
    */
   addMember: credentialProcedure
+    .meta(
+      doorMeta({
+        class: "governed",
+        act: "space.manage",
+        target: { on: "space", field: "workspaceId" },
+      })
+    )
     .input(
       z.object({
         workspaceId: z.string().uuid(),
@@ -464,6 +475,13 @@ export const inviteProcedures = {
    * Remove member from workspace
    */
   removeMember: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "governed",
+        act: "space.manage",
+        target: { on: "space", field: "workspaceId" },
+      })
+    )
     .input(
       z.object({
         workspaceId: z.string().uuid(),
@@ -604,6 +622,13 @@ export const inviteProcedures = {
    * Update member role
    */
   updateMemberRole: credentialProcedure
+    .meta(
+      doorMeta({
+        class: "governed",
+        act: "space.manage",
+        target: { on: "space", field: "workspaceId" },
+      })
+    )
     .input(
       z.object({
         workspaceId: z.string().uuid(),
@@ -937,6 +962,12 @@ export const inviteProcedures = {
    * Revoke an invite (workspace or pod).
    */
   revokeInvite: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "person-only",
+        target: { on: "row", table: "invites", field: "id" },
+      })
+    )
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ input, ctx }) => {
       const invite = await db.query.invites.findFirst({
@@ -971,6 +1002,12 @@ export const inviteProcedures = {
    * the old one.
    */
   regenerateInvite: credentialProcedure
+    .meta(
+      doorMeta({
+        class: "person-only",
+        target: { on: "row", table: "invites", field: "id" },
+      })
+    )
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ input, ctx }) => {
       const invite = await db.query.invites.findFirst({
@@ -1538,16 +1575,19 @@ export const inviteProcedures = {
       ]);
 
       // Removing a pod admin from the pod removes their admin: the owner's
-      // call alone (founder, 15 Dec 2026). The owner is protected below
-      // (nobody outranks them, and the last owner stays).
-      const [targetPodRole, myPodRole] = await Promise.all([
-        getPodAdminRole(input.userId),
+      // call alone (founder, 15 Dec 2026). The owner is protected by the same
+      // rank, seated in the Pod Admin space or only named there.
+      const [targetRank, myPodRole] = await Promise.all([
+        podRankOf(input.userId),
         getPodAdminRole(ctx.userId),
       ]);
-      if (targetPodRole !== null && myPodRole !== "owner") {
+      if (targetRank !== null && myPodRole !== "owner") {
         throw new TRPCError({
           code: "FORBIDDEN",
-          message: "Only the pod's owner can remove a pod admin.",
+          message:
+            targetRank === "owner"
+              ? "The pod's owner cannot be removed. They hand the pod over first, with Change the owner."
+              : "Only the pod's owner can remove a pod admin.",
         });
       }
 
@@ -1716,7 +1756,13 @@ export const inviteProcedures = {
                 "Removed from the pod, but Kratos did not end the person's sessions"
               );
             }
+            // A key an agent holds in its own name reads for the agent.
+            for (const agent of await agentsOfPerson(input.userId))
+              announceAccessLost({ personId: agent.id });
           }
+          // Each seat was announced as it went; the rest of their access only
+          // ended here.
+          announceAccessLost({ personId: input.userId });
           identityKeptBy = (await isPodAdmin(ctx.userId))
             ? (await readIdentityKeepers(input.userId, db)).filter(
                 // The row just written records the removal, not how they
@@ -1915,6 +1961,12 @@ export const inviteProcedures = {
    * Reject an invite addressed to the current user (recipient decline).
    */
   rejectInvite: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "person-only",
+        target: { on: "row", table: "invites", field: "id" },
+      })
+    )
     .input(z.object({ id: z.string().uuid(), reason: z.string().optional() }))
     .mutation(async ({ input, ctx }) => {
       const me = await db.query.users.findFirst({

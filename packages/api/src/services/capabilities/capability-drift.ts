@@ -42,6 +42,7 @@ import {
   toolAuthMethods,
   type CapabilityAuthToolSource,
 } from "@synap-core/types/capability-manifest";
+import { OFFICIAL_SOURCE_ID } from "@synap-core/types/marketplace-source";
 import {
   isBroadUrlPattern,
   isValidUrlPattern,
@@ -94,6 +95,11 @@ export function canonicalJson(value: unknown): string {
  * teaching the comparator a new field invalidates every stamp it ever wrote and
  * every pod re-diffs exactly once. Absent (legacy) = pre-versioned = re-diff.
  *
+ * v22 = v21 + the skill-row `url_patterns_source` COLUMN (migration 0619): the
+ *      catalog a link reader came from (`projectUrlPatternsSource`). Without
+ *      it every official reader installed before the column would read as
+ *      nobody's, and the palette would ask before each link; retiring v21
+ *      stamps makes each container re-diff once and its readers are marked.
  * v21 = v20 + the skill-row `offer` COLUMN (migration 0610): what a verb offers
  *      for something typed (`projectVerbOffer`). A v20 stamp certified a
  *      container under a comparator that never read it, so an `offer` its
@@ -210,7 +216,7 @@ export function canonicalJson(value: unknown): string {
  * v2 = the ten `PROJECTED_SKILL_FIELDS` + the projected verb catalog (intent).
  * v1 (never written) = the original providerSpec/parameters/code/description.
  */
-export const DRIFT_COMPARATOR_VERSION = 21;
+export const DRIFT_COMPARATOR_VERSION = 22;
 
 /**
  * Do the computer blocks a definition declares differ from the ones stored on
@@ -284,6 +290,8 @@ export interface InstalledSkillRow {
   /** The live row's `skills.url_patterns` column (0330) — see the entry in
    *  `PROJECTED_SKILL_FIELDS`. */
   urlPatterns?: string[] | null;
+  /** The live row's `skills.url_patterns_source` column (0619). */
+  urlPatternsSource?: string | null;
   /** The live row's `skills.input_map` column (0368) — see the entry in
    *  `PROJECTED_SKILL_FIELDS`. */
   inputMap?: unknown;
@@ -372,6 +380,20 @@ export function projectUrlPatterns(
     out.push(p);
   }
   return out.length > 0 ? out : null;
+}
+
+/**
+ * THE applier's `skills.url_patterns_source` projection (0619): the catalog a
+ * READER's definition came from, as the applier knows it (null = applied by
+ * hand). Null for a verb that stores no patterns. What a package says about
+ * itself is never read, and every apply writes it again.
+ */
+export function projectUrlPatternsSource(
+  skill: Pick<DefinitionSkillRow, "urls" | "intent" | "metadata">,
+  opts: { officialSource: boolean },
+  source: string | null
+): string | null {
+  return projectUrlPatterns(skill, opts) ? source : null;
 }
 
 /**
@@ -992,6 +1014,21 @@ export const PROJECTED_SKILL_FIELDS: Record<
     // (`cp_catalog_cache`'s official source): their broad patterns are kept.
     expected: (d) => projectUrlPatterns(d, { officialSource: true }),
     actual: (i) => i.urlPatterns ?? null,
+  },
+  /**
+   * The catalog a reader came from (0619). Only a reader with NONE recorded is
+   * drift (one installed before the column), so the reconcile marks it once.
+   * One that names a catalog is left alone: a template does not say it, and it
+   * would read as a change on every package of another catalog.
+   */
+  urlPatternsSource: {
+    expected: (d) =>
+      projectUrlPatternsSource(d, { officialSource: true }, OFFICIAL_SOURCE_ID),
+    actual: (i, d) =>
+      i.urlPatternsSource &&
+      projectUrlPatterns(d, { officialSource: true }) !== null
+        ? OFFICIAL_SOURCE_ID
+        : (i.urlPatternsSource ?? null),
   },
   /**
    * How an app's input becomes this verb's parameters (0368). Always written

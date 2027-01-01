@@ -23,6 +23,7 @@ import {
   credentialProcedure,
   assertPodAdmin,
 } from "../trpc.js";
+import { doorMeta } from "../access/door-rule.js";
 import {
   listSources,
   SourcesInputSchema,
@@ -1085,6 +1086,7 @@ export const connectorsRouter = router({
    * arbitrary users writing them.
    */
   saveEnrichmentKeys: podAdminProcedure
+    .meta(doorMeta({ class: "admin", target: { on: "pod" } }))
     .input(
       z.object({
         apolloApiKey: z.string().optional(),
@@ -1276,6 +1278,7 @@ export const connectorsRouter = router({
    * resolver still falls back to them, so live/self-hosted pods keep working.
    */
   saveNangoConfig: podAdminProcedure
+    .meta(doorMeta({ class: "admin", target: { on: "pod" } }))
     .input(
       z.object({
         secretKey: z.string().optional(),
@@ -1319,12 +1322,14 @@ export const connectorsRouter = router({
    * deploy without stranding the pod. No-op when the vault already holds a key
    * or env supplies none — safe to run any number of times.
    */
-  migrateNangoToVault: podAdminProcedure.mutation(async () => {
-    // No cache bust needed: the Nango credential is resolved fresh from the
-    // vault on every call (`resolveNangoConnectorResult`), so the freshly-
-    // vaulted key wins on the very next resolve.
-    return migrateNangoEnvToVault();
-  }),
+  migrateNangoToVault: podAdminProcedure
+    .meta(doorMeta({ class: "admin", target: { on: "pod" } }))
+    .mutation(async () => {
+      // No cache bust needed: the Nango credential is resolved fresh from the
+      // vault on every call (`resolveNangoConnectorResult`), so the freshly-
+      // vaulted key wins on the very next resolve.
+      return migrateNangoEnvToVault();
+    }),
 
   /**
    * Enrich an entity using an external enrichment provider (Apify, Apollo.io).

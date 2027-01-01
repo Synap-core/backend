@@ -18,6 +18,7 @@ import {
   inArray,
   isFullAccessGrant,
   isPersonalTarget,
+  personOfOwner,
   runWithoutGrant,
   users,
   type KeyGrant,
@@ -26,6 +27,8 @@ import { patternMatches, permits } from "@synap/governance-policy/grants";
 import { workspaceMembers, workspaces } from "@synap/database/schema";
 import type { WorkspaceSettings } from "@synap/database/schema";
 import { isPodAdmin } from "../../utils/workspace-role.js";
+import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
+import { seatsWithoutRow } from "../../services/proposals/space-seat.js";
 import { isAgentCaller } from "../../services/library/agent-door.js";
 import { makesCellLive } from "../../services/cells/cell-live-rule.js";
 import {
@@ -149,6 +152,7 @@ export function reviewAuthorityRequirement(
     data?: unknown;
   }
 ): string {
+  if (proposal && proposalSendsAsOwner(proposal)) return "owner";
   if (
     proposal &&
     (proposalMakesCellLive(proposal) ||
@@ -176,6 +180,18 @@ export function proposalPurgesRecord(proposal: {
 }
 
 /**
+ * Does approving this proposal send outside the pod as an automation's owner
+ * (the send rung)? An asks-first automation's planned request or post
+ * (`automation.send`); its executor (`executors/automation-send.ts`) refuses
+ * anyone but the automation's owner, because the send uses their saved secrets.
+ */
+export function proposalSendsAsOwner(proposal: {
+  proposalType?: string | null;
+}): boolean {
+  return proposal.proposalType === "automation.send";
+}
+
+/**
  * Does approving this proposal make a cell version live (the cell rung of
  * the ladder)? A `cell/define` (or legacy `widget/register`) proposal, or a
  * proposal about a cell whose type is not given (stricter, never wider).
@@ -188,6 +204,20 @@ export function proposalMakesCellLive(proposal: {
     return true;
   }
   return makesCellLive(proposal.targetType, proposal.proposalType);
+}
+
+/**
+ * A person's own, filed in a space and applied outside it: a message from
+ * their account, their Library.
+ */
+function writesNothingInItsSpace(proposal: {
+  targetType?: string | null;
+  proposalType?: string | null;
+}): boolean {
+  return (
+    isPersonalTarget(proposal.targetType ?? null) ||
+    proposal.proposalType === "messaging.external.send"
+  );
 }
 
 /**
@@ -232,6 +262,12 @@ export type ReviewAuthorityFacts = {
   policy: ProposalApprovalPolicy;
   /** The VIEWER's role in that workspace; `undefined` = not a member. */
   memberRole: string | undefined;
+  /**
+   * With no member's row: they hold a seat there all the same (they own the
+   * space by name, or write in the project it is filed for, `space-seat.ts`).
+   * Read only when their own request turns on it; absent reads as no seat.
+   */
+  holdsSeat?: boolean;
   /** `users.user_type === 'agent'` for the VIEWER — the agent-class floor. */
   viewerIsAgent: boolean;
   /**
@@ -388,7 +424,8 @@ async function sessionRungAsPerson(
  *       space does not hold, for a change they could make themselves.
  *   1e. personal rung, which ADMITS too: the person of a request on their own
  *       account.
- *   2. ownership — `data.sourceId === viewer`, or the viewer owns the acting
+ *   2. ownership (in a space, with a seat there) — `data.sourceId === viewer`,
+ *      or the viewer owns the acting
  *      agent (`agentCreatedByUserId`), itself floored by the agent class.
  *   3a. pod-wide (no workspace) — owner, else pod-admin, else refuse.
  *   3b. workspace — the role/policy rung, `canReviewProposal`, or a pod
@@ -516,6 +553,19 @@ export function computeCanReviewApprovalFromFacts(args: {
     return decidedBy(rule("pod-admin-only", false));
   }
 
+  // SEND RUNG: an asks-first automation's planned send goes out with its
+  // owner's saved secrets, so only that owner (`data.sourceId`, who it was
+  // filed for) decides it, never a pod admin: without the rung the pod-wide
+  // rung below showed a pod admin an Approve that the executor refused, and
+  // the refusal marked the request failed. Both purposes (one
+  // `viewerCanReview` gates both buttons). It only ever NARROWS.
+  if (proposalSendsAsOwner(proposal)) {
+    const owner = (proposal.data as { sourceId?: unknown } | null)?.sourceId;
+    return owner === userId
+      ? { allowed: true, reason: "owner" }
+      : { allowed: false, reason: "not-authorized" };
+  }
+
   const proposalData = proposal.data as Record<string, unknown> | null;
   let isOwner = proposalData?.sourceId === userId;
   let isAgentOwner = false;
@@ -576,7 +626,16 @@ export function computeCanReviewApprovalFromFacts(args: {
     rung: "policy",
     policy: facts.policy,
     inSpace: true,
-    seat: { role: facts.memberRole },
+    // Their own request counts with a seat here. Refusing one's own needs none
+    // (it writes nothing), nor does deciding what is the person's alone (a
+    // message from their account, their Library), which writes nothing here.
+    seat: {
+      role: facts.memberRole,
+      held:
+        facts.holdsSeat === true ||
+        purpose === "reject" ||
+        writesNothingInItsSpace(proposal),
+    },
     ownsIt: isOwner,
     viewerIsPodAdmin: facts.viewerIsPodAdmin,
   });
@@ -694,9 +753,18 @@ async function resolveReviewAuthorityFacts(args: {
     userId
   );
 
+  // Their own request, with no member's row: is a seat theirs all the same?
+  const holdsSeat =
+    !membership &&
+    purpose === "approve" &&
+    (sourceIdMatches || agentCreatedByUserId === userId)
+      ? (await seatsWithoutRow([proposal], userId))(proposal)
+      : false;
+
   return {
     policy,
     memberRole: membership?.role,
+    holdsSeat,
     viewerIsAgent,
     // Every proposal reads it: a pod admin decides a space proposal too.
     viewerIsPodAdmin: await isPodAdmin(userId),
@@ -785,6 +853,7 @@ export async function resolveBatchedReviewAuthorityFacts(args: {
       | "targetId"
       | "sessionId"
       | "proposalType"
+      | "projectId"
       | "data"
     >
   >;
@@ -799,6 +868,7 @@ export async function resolveBatchedReviewAuthorityFacts(args: {
         | "targetId"
         | "sessionId"
         | "proposalType"
+        | "projectId"
       >
   ) => ReviewAuthorityFacts
 > {
@@ -877,9 +947,23 @@ export async function resolveBatchedReviewAuthorityFacts(args: {
     for (const a of agentRows) creatorByAgentId.set(a.id, a.createdByUserId);
   }
 
+  // As the single resolver: a seat with no member's row, asked only for the
+  // viewer's own requests, once for the page.
+  const seatOf = await seatsWithoutRow(
+    rows.filter(
+      (r) =>
+        r.workspaceId &&
+        !roleByWs.has(r.workspaceId) &&
+        ((r.data as Record<string, unknown> | null)?.sourceId === userId ||
+          (r.agentUserId && creatorByAgentId.get(r.agentUserId) === userId))
+    ),
+    userId
+  );
+
   return (row) => ({
     policy: policyByWs.get(row.workspaceId ?? "") ?? DEFAULT_APPROVAL_POLICY,
     memberRole: roleByWs.get(row.workspaceId ?? ""),
+    holdsSeat: seatOf(row),
     viewerIsAgent,
     viewerIsPodAdmin,
     agentCreatedByUserId: row.agentUserId
@@ -1027,6 +1111,8 @@ export async function computeCanReviewApproval(args: {
  *   evaluated against the DESTINATION workspace's own policy/membership (a
  *   plain member of the destination is not enough if its policy requires
  *   admin, exactly as if the proposal had originated there).
+ *   Whoever moves it and whoever it is for must also both be able to file
+ *   there, a pod admin included.
  * - destination = `null` (pod-wide downgrade) → require pod-admin
  *   (`isPodAdmin`) — a workspace reviewer must never be able to widen a
  *   proposal's visibility to the whole pod.
@@ -1040,7 +1126,11 @@ export async function assertCanRetargetProposalDestination(args: {
     | "targetId"
     | "sessionId"
     | "proposalType"
-  >;
+  > & {
+    /** Whose request it is, and who filed it (its person when no other is named). */
+    subjectUserId: string | null;
+    createdBy: string | null;
+  };
   destWorkspaceId: string | null;
   userId: string;
   roster: boolean;
@@ -1080,12 +1170,37 @@ export async function assertCanRetargetProposalDestination(args: {
     userId,
     roster,
   });
-  if (!canReviewDest) {
+  // Deciding a request, as its own person or as a pod admin, says nothing of
+  // the destination: whoever moves it and whoever it is for must both be able
+  // to file one there. One refusal for all of it, a space that is not there
+  // included.
+  const named = proposal.subjectUserId ?? proposal.createdBy;
+  const person = named ? await personOfOwner(db, named) : null;
+  if (
+    !canReviewDest ||
+    !person ||
+    !(await mayFileIn(destWorkspaceId, userId)) ||
+    !(await mayFileIn(destWorkspaceId, person))
+  ) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message:
         "Not authorized to move this proposal into the destination workspace",
     });
+  }
+}
+
+/** May `userId` file in this space: the write floor's own answer. */
+async function mayFileIn(
+  workspaceId: string,
+  userId: string
+): Promise<boolean> {
+  try {
+    await assertWorkspaceWrite(db, userId, { workspaceId });
+    return true;
+  } catch (err) {
+    if (err instanceof TRPCError && err.code === "FORBIDDEN") return false;
+    throw err;
   }
 }
 

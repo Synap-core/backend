@@ -8,7 +8,9 @@
  *   - a tool run (`capability.run`),
  *   - a webhook a host is wired to (`webhook/inbound_source.connect`: the pod
  *     hands the host an address and a secret),
- *   - a deploy (`focus_session/dev.deploy_approval`).
+ *   - a deploy (`focus_session/dev.deploy_approval`),
+ *   - a send an automation that asks first planned (`automation.send`: a
+ *     request a `webhook` or a writing `fetch` makes, or a channel post).
  *
  * SOURCES. What only the pod can join comes from its projection
  * (`review.outbound`, {@link ProposalOutbound}: the account's label, the
@@ -38,12 +40,13 @@ import {
 } from "../dev-deploy.js";
 import { proposalsT } from "../copy.js";
 
-/** The four types read as a flow. */
+/** The types read as a flow. */
 export const OUTBOUND_TYPES = [
   "message",
   "toolRun",
   "webhook",
   "deploy",
+  "automationSend",
 ] as const;
 export type OutboundType = (typeof OUTBOUND_TYPES)[number];
 
@@ -350,6 +353,210 @@ function deployFlow(row: OutboundRow, payload: unknown): OutboundFlow | null {
   };
 }
 
+// ── A send an automation that asks first planned ────────────────────────────
+
+/** The proposal type of a send an automation that asks first planned. */
+export const AUTOMATION_SEND_PROPOSAL_TYPE = "automation.send";
+
+/** How much of a request's body the card shows. */
+const BODY_SUMMARY_MAX = 280;
+
+function urlParts(raw: string | null): { host: string; path: string } | null {
+  if (!raw) return null;
+  try {
+    const u = new URL(raw);
+    // Never the query or the fragment: a key may ride there.
+    return { host: u.host, path: u.pathname === "/" ? "" : u.pathname };
+  } catch {
+    return null;
+  }
+}
+
+/** Where a planned channel post lands, in words. */
+function postWhere(destination: unknown): string {
+  const t = proposalsT();
+  const kind = isObj(destination) ? str(destination.kind) : null;
+  switch (kind) {
+    case "channel":
+      return t("proposals.reading.outbound.automationSend.where.channel");
+    case "entity_room":
+      return t("proposals.reading.outbound.automationSend.where.entityRoom");
+    case "personal_thread":
+      return t("proposals.reading.outbound.automationSend.where.personal");
+    case "proactive":
+      return t("proposals.reading.outbound.automationSend.where.feed");
+    default:
+      return t("proposals.reading.outbound.automationSend.where.run");
+  }
+}
+
+/**
+ * The plan, from the request's payload, or from the stored envelope when a
+ * reader hands that instead (the plan sits under its `data`).
+ */
+function planOf(payload: unknown): Obj {
+  if (!isObj(payload)) return {};
+  if (payload.kind === undefined && isObj(payload.data)) return payload.data;
+  return payload;
+}
+
+/** A request's body, cut for the card. */
+function bodySummary(body: string | null): string | null {
+  if (!body) return null;
+  return body.length > BODY_SUMMARY_MAX
+    ? `${body.slice(0, BODY_SUMMARY_MAX)}…`
+    : body;
+}
+
+/**
+ * The heading of a planned send ("Send a POST request to hooks.example.com",
+ * "Post a message in your feed"), or null when the row is not one.
+ */
+export function describeAutomationSendProposal(p: {
+  proposalType?: string | null;
+  data?: unknown;
+}): { title: string } | null {
+  if (p.proposalType !== AUTOMATION_SEND_PROPOSAL_TYPE) return null;
+  const data = planOf(p.data);
+  const t = proposalsT();
+  if (data.kind === "http") {
+    const url = urlParts(str(data.url));
+    const method = str(data.method);
+    if (!url || !method) return null;
+    return {
+      title: t("proposals.reading.automationSend.requestHeading", {
+        method,
+        host: url.host,
+      }),
+    };
+  }
+  if (data.kind === "channel_post") {
+    return {
+      title: t("proposals.reading.automationSend.postHeading", {
+        where: postWhere(data.destination),
+      }),
+    };
+  }
+  return null;
+}
+
+/**
+ * A planned send, read from the plan the pod stored: what leaves (a request's
+ * method, host and path, a summary of its body, its header NAMES; a post's
+ * whole text) and where. A header's value is never shown: a `vault://` one is
+ * said to be one of the person's saved secrets, and the secret itself is not
+ * in the plan at all (it is resolved only when the approval sends).
+ */
+function automationSendFlow(
+  row: OutboundRow,
+  payload: unknown
+): OutboundFlow | null {
+  const data = planOf(payload);
+  const t = proposalsT();
+  const sent = isObj(data.sentResult) ? data.sentResult : null;
+  if (data.kind === "http") {
+    const url = urlParts(str(data.url));
+    const method = str(data.method);
+    if (!url || !method) return null;
+    const headers = isObj(data.headers) ? data.headers : {};
+    const names = Object.keys(headers);
+    const usesSecret = Object.values(headers).some(
+      (v) => typeof v === "string" && v.trim().startsWith("vault://")
+    );
+    const serviceId = resolveServiceIdFor({ host: url.host });
+    return {
+      type: "automationSend",
+      from: fromOf(row),
+      sends: {
+        label: t("proposals.reading.outbound.automationSend.request.sends"),
+        text: bodySummary(str(data.body)),
+        subject: null,
+        parameters: null,
+        lines: [
+          `${method} ${url.host}${url.path}`,
+          ...(names.length > 0
+            ? [
+                t("proposals.reading.outbound.automationSend.headers", {
+                  names: names.join(", "),
+                }),
+              ]
+            : []),
+          ...(usesSecret
+            ? [t("proposals.reading.outbound.automationSend.usesSecret")]
+            : []),
+        ],
+      },
+      to: {
+        serviceId,
+        name: destinationName(serviceId, url.host),
+        place: null,
+        host: url.host,
+        account: null,
+        recipient: null,
+      },
+      sentence: t(
+        "proposals.reading.outbound.automationSend.request.sentence",
+        {
+          method,
+          host: url.host,
+        }
+      ),
+      returns: {
+        expect: t("proposals.reading.outbound.automationSend.request.returns", {
+          host: url.host,
+        }),
+        got: sent ? { status: "sent", at: str(sent.sentAt), ref: null } : null,
+      },
+      reversible: false,
+    };
+  }
+  if (data.kind === "channel_post") {
+    const text = str(data.content);
+    if (!text) return null;
+    const where = postWhere(data.destination);
+    const channelId = isObj(data.destination)
+      ? str(data.destination.channelId)
+      : null;
+    const sentChannel = sent ? str(sent.channelId) : null;
+    return {
+      type: "automationSend",
+      from: fromOf(row),
+      sends: {
+        label: t("proposals.reading.outbound.message.sends"),
+        text,
+        subject: null,
+        parameters: null,
+        lines: [],
+      },
+      to: {
+        serviceId: null,
+        name: where,
+        place: null,
+        host: null,
+        account: null,
+        recipient: channelId
+          ? { name: where, ref: { kind: "channel", id: channelId } }
+          : null,
+      },
+      sentence: t("proposals.reading.outbound.automationSend.post.sentence", {
+        where,
+      }),
+      returns: {
+        expect: t("proposals.reading.outbound.automationSend.post.returns"),
+        got: sent
+          ? {
+              status: "sent",
+              at: str(sent.sentAt),
+              ref: sentChannel ? { kind: "channel", id: sentChannel } : null,
+            }
+          : null,
+      },
+      reversible: false,
+    };
+  }
+  return null;
+}
+
 const READERS: Record<
   OutboundType,
   (row: OutboundRow, payload: unknown) => OutboundFlow | null
@@ -358,6 +565,7 @@ const READERS: Record<
   toolRun: toolRunFlow,
   webhook: webhookFlow,
   deploy: deployFlow,
+  automationSend: automationSendFlow,
 };
 
 /** Which reader a request type takes, by its proposal type. */
@@ -373,6 +581,8 @@ export function outboundTypeOf(
       return "webhook";
     case DEV_DEPLOY_APPROVAL_TYPE:
       return "deploy";
+    case AUTOMATION_SEND_PROPOSAL_TYPE:
+      return "automationSend";
     default:
       return null;
   }

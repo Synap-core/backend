@@ -12,6 +12,7 @@
  * on the parent `OpenAPIHono` (see hub-protocol-rest.ts).
  */
 
+import { hubDoor } from "../../../access/door-rule.js";
 import { sessionOfWrite } from "../_middleware/session.js";
 import { TIME_READ_CAPS } from "@synap-core/types/cell-bridge";
 import { DELETE_PACK_MAX_ITEMS } from "@synap-core/types/proposals/item-pack";
@@ -3644,6 +3645,18 @@ export function registerEntitiesRoutes(app: HubHono): void {
   const batchDeleteEntitiesRoute = createRoute({
     method: "post",
     path: "/entities/batch-delete",
+    middleware: [
+      hubDoor({
+        class: "governed",
+        act: "record.delete",
+        target: {
+          on: "row",
+          table: "entities",
+          field: "entityIds",
+          list: true,
+        },
+      }),
+    ],
     tags: ["Entities"],
     summary: "Ask to delete many entities with one approval",
     description:
@@ -3914,6 +3927,13 @@ export function registerEntitiesRoutes(app: HubHono): void {
   const deleteEntityRoute = createRoute({
     method: "delete",
     path: "/entities/{entityId}",
+    middleware: [
+      hubDoor({
+        class: "governed",
+        act: "record.delete",
+        target: { on: "row", table: "entities", field: "entityId" },
+      }),
+    ],
     tags: ["Entities"],
     summary: "Delete an entity",
     description:
@@ -4041,6 +4061,13 @@ export function registerEntitiesRoutes(app: HubHono): void {
   const purgeRequestRoute = createRoute({
     method: "post",
     path: "/entities/{entityId}/purge-request",
+    middleware: [
+      hubDoor({
+        class: "governed",
+        act: "record.delete",
+        target: { on: "row", table: "entities", field: "entityId" },
+      }),
+    ],
     tags: ["Entities"],
     summary: "Ask to delete an entity for good",
     description:
@@ -4540,6 +4567,13 @@ export function registerEntitiesRoutes(app: HubHono): void {
   const detachFacetRoute = createRoute({
     method: "delete",
     path: "/facets/{facetId}",
+    middleware: [
+      hubDoor({
+        class: "governed",
+        act: "record.change",
+        target: { on: "row", table: "entity_facets", field: "facetId" },
+      }),
+    ],
     tags: ["Entities"],
     summary: "Detach a facet (soft-delete)",
     description:

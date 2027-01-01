@@ -1,8 +1,8 @@
 /**
- * The Download section of a document's Share popover, as state (no React, no
+ * Share › Download of a document, as state (no React, no
  * reads): which items it offers, which are off and WHY (an item is never off
  * without its reason), and what a pod PDF's answer shows.
- * `download-section.tsx` draws it inside `../share/share-menu.tsx`.
+ * `../share/download-step.tsx` draws it.
  *
  *   PDF        ONE item (founder, 11 Dec 2026): runs `pdf.from_document` on
  *              the pod when the pod makes PDFs and the person may keep the

@@ -691,6 +691,12 @@ export interface UrlReaderOffer {
    */
   skillId?: string;
   installSlug?: string;
+  /**
+   * The catalog an installed reader's package came from, as the pod recorded
+   * it: `synap` = official, another id = a catalog added on this pod, null =
+   * applied by hand or not recorded. Absent on a built-in or install offer.
+   */
+  publisher?: string | null;
   /** `account` = runs on the person's paid account */
   billing: "none" | "account";
   state: ReaderOfferState;

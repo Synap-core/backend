@@ -71,6 +71,7 @@ import {
   links,
   tools,
   skills,
+  spaceAccess,
 } from "@synap/database/schema";
 import {
   handlePlaybookLessonsScan,
@@ -144,13 +145,14 @@ async function playbook(opts: {
   name: string;
   status?: string;
   stages?: unknown;
+  criteria?: unknown;
 }): Promise<string> {
   const id = randomUUID();
   await q(
     `insert into playbooks (id, workspace_id, created_by, name, goal_template,
         stages, criteria, status, params, input_strategy, channel_spec,
         expected_outputs, version)
-     values ($1, $2, $3, $4, 'do @{arg:thing}', $5::jsonb, '[]'::jsonb, $6,
+     values ($1, $2, $3, $4, 'do @{arg:thing}', $5::jsonb, $7::jsonb, $6,
         '[]'::jsonb, '{}'::jsonb, '{}'::jsonb, '[]'::jsonb, 1)`,
     [
       id,
@@ -159,6 +161,7 @@ async function playbook(opts: {
       opts.name,
       JSON.stringify(opts.stages ?? STAGES),
       opts.status ?? "active",
+      JSON.stringify(opts.criteria ?? []),
     ]
   );
   return id;
@@ -263,6 +266,7 @@ beforeAll(async () => {
       links,
       tools,
       skills,
+      spaceAccess,
     ]
       .map((t) => ddlFor(t as PgTable))
       .join("\n")
@@ -271,7 +275,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await h.client!.exec(
-    `truncate focus_sessions, session_evaluations, proposals, playbooks, events, links, tools, skills;`
+    `truncate focus_sessions, session_evaluations, proposals, playbooks, events, links, tools, skills, space_access;`
   );
 });
 
@@ -459,6 +463,96 @@ describe("lessons scanner — the real DB tier", () => {
   });
 });
 
+describe("a run is counted, never quoted", () => {
+  const REASON = "Ben is leaving in March, so nobody reads this gate";
+  const OWN = "Ben has not heard about it";
+  const judge = { kind: "judge", hint: "read the outputs" };
+
+  it("the overrides of three runs teach the playbook; what the person wrote stays in the runs", async () => {
+    // One criterion on a stage, one on the playbook itself.
+    const pb = await playbook({
+      name: "Shared Playbook",
+      criteria: [
+        {
+          key: "told",
+          statement: "The team was told",
+          required: true,
+          check: judge,
+        },
+      ],
+    });
+    for (let i = 0; i < 3; i++) {
+      const id = await run({ playbookId: pb, verdict: "fail" });
+      // The session's copy of the playbook's criterion, reworded for this run,
+      // and one the session wrote for itself.
+      await q(
+        `update focus_sessions set criteria = criteria || $2::jsonb where id = $1`,
+        [
+          id,
+          JSON.stringify([
+            {
+              key: "told",
+              statement: `Told: ${OWN}`,
+              required: true,
+              check: judge,
+            },
+            { key: "own", statement: OWN, required: true, check: judge },
+          ]),
+        ]
+      );
+      for (const key of ["told", "own"]) {
+        await q(
+          `insert into session_evaluations (id, session_id, criterion_key, verdict,
+              evaluator_kind, attempt, evidence, created_at)
+           values ($1, $2, $3, 'fail', 'ai', 1, '{}'::jsonb, now() - interval '2 days')`,
+          [randomUUID(), id, key]
+        );
+      }
+      for (const key of ["tsc", "told", "own"]) {
+        await q(
+          `insert into session_evaluations (id, session_id, criterion_key, verdict,
+              evaluator_kind, attempt, evidence, rationale, created_at)
+           values ($1, $2, $3, 'pass', 'human', 2, '{}'::jsonb, $4, now() - interval '1 day')`,
+          [randomUUID(), id, key, REASON]
+        );
+      }
+    }
+
+    const asked: unknown[] = [];
+    expect(
+      await scan(async (payload) => {
+        asked.push(payload);
+        return ["Ask a person before failing this gate"];
+      })
+    ).toHaveLength(1);
+
+    const [row] = await proposalRows();
+    const { evidence } = row!.data as {
+      evidence: {
+        stages: Array<{ findings: unknown[] }>;
+        playbook: { findings: unknown[] };
+      };
+    };
+    // Counted, in the playbook's words, on the stage and on the playbook.
+    expect(evidence.stages[0]!.findings).toEqual([
+      {
+        statement: "Typecheck passes with 0 errors",
+        kind: "overridden",
+        occurrences: 3,
+      },
+    ]);
+    expect(evidence.playbook.findings).toEqual([
+      { statement: "The team was told", kind: "overridden", occurrences: 3 },
+    ]);
+    // Neither the stored request nor what the AI writes from holds the words.
+    expect(asked).toHaveLength(2);
+    for (const said of [REASON, OWN]) {
+      expect(JSON.stringify(row)).not.toContain(said);
+      expect(JSON.stringify(asked)).not.toContain(said);
+    }
+  });
+});
+
 describe("what worked — the real used edges", () => {
   async function used(
     sessionId: string,
@@ -526,5 +620,76 @@ describe("what worked — the real used edges", () => {
       [pb]
     );
     expect(rows[0]!.metadata).not.toHaveProperty("whatWorked");
+  });
+
+  /** Three successful runs of a playbook that used each of `skillIds`. */
+  async function runsUsing(skillIds: string[]) {
+    const pb = await playbook({ name: "Shared Playbook" });
+    for (let i = 0; i < 3; i++) {
+      const id = await run({ playbookId: pb, verdict: "pass" });
+      for (const skill of skillIds) await used(id, "skill", skill);
+    }
+    const { rows } = await q<{ workspace_id: string }>(
+      `select workspace_id from playbooks where id = $1`,
+      [pb]
+    );
+    return { pb, space: rows[0]!.workspace_id };
+  }
+
+  async function skill(id: string, scope: string, space: string | null) {
+    await q(
+      `insert into skills (id, user_id, slug, kind, scope, workspace_id, name, body, approved, status, created_at)
+       values ($1, $2, $3, 'instruction', $4, $5, $3, 'b', true, 'active', now())`,
+      [id, OWNER, `skill-${id}`, scope, space]
+    );
+  }
+
+  const share = (type: string, id: string, space: string) =>
+    q(
+      `insert into space_access (object_type, object_id, workspace_id) values ($1, $2, $3)`,
+      [type, id, space]
+    );
+
+  async function namesFiled() {
+    expect(await scan()).toHaveLength(1);
+    const [row] = await proposalRows();
+    const { data } = row!.data as {
+      data: { metadata: { whatWorked: { parts: Array<{ name: string }> } } };
+    };
+    return {
+      names: data.metadata.whatWorked.parts.map((p) => p.name).sort(),
+      stored: JSON.stringify(row),
+    };
+  }
+
+  it("names a skill everybody in the space may open; the owner's own and another space's are 'a skill'", async () => {
+    const [own, elsewhere, ofSpace, shared] = [1, 2, 3, 4].map(() =>
+      randomUUID()
+    ) as [string, string, string, string];
+    const { space } = await runsUsing([own, elsewhere, ofSpace, shared]);
+    await skill(own, "user", null);
+    await skill(elsewhere, "workspace", randomUUID());
+    await skill(ofSpace, "workspace", space);
+    await skill(shared, "workspace", randomUUID());
+    await share("skill", shared, space);
+
+    const { names, stored } = await namesFiled();
+    expect(names).toEqual(
+      ["a skill", `skill-${ofSpace}`, `skill-${shared}`].sort()
+    );
+    expect(stored).not.toContain(own);
+    expect(stored).not.toContain(elsewhere);
+  });
+
+  it("a playbook shared with a second space names only what both may open", async () => {
+    const [first, both] = [randomUUID(), randomUUID()];
+    const { pb, space } = await runsUsing([first, both]);
+    const second = randomUUID();
+    await share("playbook", pb, second);
+    await skill(first, "workspace", space);
+    await skill(both, "workspace", space);
+    await share("skill", both, second);
+
+    expect((await namesFiled()).names).toEqual(["a skill", `skill-${both}`]);
   });
 });

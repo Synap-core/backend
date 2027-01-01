@@ -819,6 +819,16 @@ const GRANT_CHECKED_DEEPER: Readonly<
     ],
     why: "a move is workspace.update on the destination through checkPermissionOrPropose in the move door's one gate (ADMIN floor: an agent proposes), shared with MCP synap_move_entities automationIds and tRPC automations.move",
   },
+  "DELETE /capabilities/containers/:id": {
+    chain: [
+      { name: "delete", file: "routers/capability-containers.ts" },
+      {
+        name: "askBeforeUninstall",
+        file: "services/capabilities/uninstall-capability.ts",
+      },
+    ],
+    why: "containers.delete runs its owner / pod-admin floor, then askBeforeUninstall files capability.delete through checkPermissionOrPropose (an AI's uninstall is a request; the same gate as tRPC capabilities.uninstall)",
+  },
   "POST /proposals/:id/reject": {
     chain: [{ name: "reject", file: "routers/proposals.ts" }],
     why: "proposals.reject asks the key's proposal.reject right first (assertMayDecideProposal), then the proposal's own space through assertCanReviewProposal; an app's person token holding only the in-app right goes to proposals.rejectInApp, which asks proposal.approve_ordinary first, then on the proposal's own space (inAppRefusalVerdict)",

@@ -23,7 +23,6 @@ import { pageRunsScripts } from "@synap-core/types/documents";
 import { ambientCatalogLocale } from "@synap-core/types/i18n";
 import { formatRelative } from "@synap-core/types/value-format";
 import { trpc } from "../../../../lib/trpc";
-import { ResourceRowError } from "../../../(admin)/components/resource-row";
 import { exportT } from "../export/copy";
 import {
   dataSent,
@@ -275,8 +274,8 @@ export function WhatGoesOut({ sending }: { sending: PageSending }) {
 }
 
 /**
- * Why nothing is offered to send yet: still asked, not answered, or a page
- * that is a part of something else. Null: the sections are drawn.
+ * Why nothing is offered to send yet: still asked, or a page that is a part of
+ * something else. Not answered is said with the list's other reads.
  */
 export function NotSendable({ sending }: { sending: PageSending }) {
   const t = exportT();
@@ -286,15 +285,6 @@ export function NotSendable({ sending }: { sending: PageSending }) {
       <p className={LINE} role="status">
         {t("share.sends.checking")}
       </p>
-    );
-  }
-  if (read.state === "failed") {
-    return (
-      <ResourceRowError
-        compact
-        message={t("share.sends.unread")}
-        onRetry={sending.onRetry}
-      />
     );
   }
   return read.state === "read" && read.data.partOf ? (

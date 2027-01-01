@@ -15,9 +15,6 @@ type Out = inferRouterOutputs<AppRouter>["shares"];
 export type PageShareListing = Out["listPageShares"];
 export type PagePerson = PageShareListing["people"][number];
 
-/** People shown before "Show all": the panel's fullest state keeps to 15 controls. */
-export const PEOPLE_SHOWN = 2;
-
 export type PeopleRead =
   /** Not asked yet, or not a web page. */
   | { state: "idle" }
@@ -226,22 +223,4 @@ export function standingOf(
   allowed: boolean
 ): PersonStanding {
   return allowed || person.status === "expired" ? person.status : "blocked";
-}
-
-/** People a page is shared with by name: who opens it now, who has yet to join. */
-export interface PeopleCount {
-  joined: number;
-  invited: number;
-}
-export const NO_PEOPLE: PeopleCount = { joined: 0, invited: 0 };
-
-/** How many of each; null when the pod did not say (never "nobody"). */
-export function peopleCountOf(read: PeopleRead): PeopleCount | null {
-  // A page reaches people by name only from a space, and never leaves one.
-  if (read.state === "refused" && read.why === "noSpace") return NO_PEOPLE;
-  if (read.state !== "read") return null;
-  const { people, allowed } = read.data;
-  const count = (standing: PersonStanding) =>
-    people.filter((p) => standingOf(p, allowed) === standing).length;
-  return { joined: count("joined"), invited: count("invited") };
 }
