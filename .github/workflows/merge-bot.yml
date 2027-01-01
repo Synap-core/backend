@@ -98,12 +98,13 @@ jobs:
     # fails if this line goes.
     environment: ci-bots
     permissions:
-      # Reads: PRs, check runs, workflow runs. checks: write = the once-only
+      # Reads: PRs, check runs, workflow runs. actions: write = run a draft's
+      # held run again (scripts/ci/queue-first.mjs). checks: write = the once-only
       # "Re-run after main green" marker. Every write that must START CI goes
       # through the app token below, not this one.
       contents: read
       pull-requests: read
-      actions: read
+      actions: write
       checks: write
     env:
       MERGE_BOT_CONFIGURED: ${{ secrets.SYNAP_MERGE_BOT_APP_ID != '' && secrets.SYNAP_MERGE_BOT_KEY != '' }}
@@ -114,6 +115,7 @@ jobs:
         with:
           sparse-checkout: |
             scripts/ci/merge-bot.mjs
+            scripts/ci/queue-first.mjs
             scripts/ci/fix-names.mjs
             scripts/ci/queue-verdict.mjs
             scripts/ci/release-gate-wait.mjs

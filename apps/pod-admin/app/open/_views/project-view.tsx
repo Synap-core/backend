@@ -3,10 +3,9 @@
 /**
  * `/open/project/<id>` — a project's page for anyone who reads it (lane G2,
  * wave 16d6efaf; decision 544dfb81: pod admin is the one app). The ONE link
- * of a project opens on its HOME: what the one resolution draws for it (the
- * surface attached in its `detail` slot, a whiteboard first, else what its
- * Home binding names), drawn by the renderer bundle through `RenderedObject`
- * (`ScopeHome`); with none, the invitation to start one on a whiteboard.
+ * of a project opens on its HOME: the surface attached in its `detail` slot
+ * has the whole view (`ObjectVersions`), and what follows is its normal
+ * version; with none, the invitation to start one on a whiteboard.
  * Nothing is drawn or created by default. Its map is the next tab (the
  * bundle's `space-map` cell, anchored to the project; a map link's
  * `?layer=` opens on it); the surfaces it carries read beside the body
@@ -38,10 +37,11 @@ import {
   type HomeScope,
 } from "../../_lib/scope-home/scope-home";
 import { SCOPE_HOME_CATALOGS } from "../../_lib/scope-home/copy";
-import { projectLandingTab } from "../../_lib/scope-home/model";
+import { homeSubject, projectLandingTab } from "../../_lib/scope-home/model";
 import { WorkMap } from "../../_lib/work-map/work-map";
 import { labelForOpenType } from "../open-params";
-import { OpenLoading, OpenObject } from "../open-shell";
+import { OPEN_FRAME, OpenLoading, OpenObject } from "../open-shell";
+import { ObjectVersions } from "../../_lib/object/views/object-versions";
 
 export function ProjectView({
   id,
@@ -96,49 +96,59 @@ export function ProjectView({
     workspaceId: project.workspaceId ?? null,
   };
   return (
-    <OpenObject
-      width="lg"
-      header={{
-        kind: "project",
-        title: project.name,
-        summary: project.description ?? undefined,
-      }}
-      // A map link (`?layer=`) opens on the map, focused.
-      defaultTab={projectLandingTab(layer)}
-      tabs={[
-        {
-          key: "home",
-          label: th("home.tab"),
-          content: <ScopeHomeWithPicker scope={scope} canPickView={false} />,
-        },
-        {
-          key: "map",
-          label: t("map.tab"),
-          content: (
-            <SpaceMap
-              anchor={{ kind: "project", id: project.id }}
-              workspaceId={project.workspaceId ?? null}
-              name={project.name}
-              layer={layer}
-            />
-          ),
-        },
-        {
-          // Its goals as a map (the work map): a goal card opens the goal.
-          key: "goals",
-          label: resolveObjectNounPlural("track", locale),
-          content: (
-            <WorkMap
-              scope={{
-                projectId: project.id,
-                workspaceId: project.workspaceId ?? null,
-                name: project.name,
-              }}
-            />
-          ),
-        },
-      ]}
-      rail={<SurfacesSection anchor={{ kind: "project", id: project.id }} />}
-    />
+    <ObjectVersions
+      frame={OPEN_FRAME}
+      kind="project"
+      id={project.id}
+      title={project.name}
+      subject={homeSubject("project", project.id)}
+      workspaceId={scope.workspaceId}
+      loading="Loading…"
+    >
+      <OpenObject
+        width="lg"
+        header={{
+          kind: "project",
+          title: project.name,
+          summary: project.description ?? undefined,
+        }}
+        // A map link (`?layer=`) opens on the map, focused.
+        defaultTab={projectLandingTab(layer)}
+        tabs={[
+          {
+            key: "home",
+            label: th("home.tab"),
+            content: <ScopeHomeWithPicker scope={scope} canPickView={false} />,
+          },
+          {
+            key: "map",
+            label: t("map.tab"),
+            content: (
+              <SpaceMap
+                anchor={{ kind: "project", id: project.id }}
+                workspaceId={project.workspaceId ?? null}
+                name={project.name}
+                layer={layer}
+              />
+            ),
+          },
+          {
+            // Its goals as a map (the work map): a goal card opens the goal.
+            key: "goals",
+            label: resolveObjectNounPlural("track", locale),
+            content: (
+              <WorkMap
+                scope={{
+                  projectId: project.id,
+                  workspaceId: project.workspaceId ?? null,
+                  name: project.name,
+                }}
+              />
+            ),
+          },
+        ]}
+        rail={<SurfacesSection anchor={{ kind: "project", id: project.id }} />}
+      />
+    </ObjectVersions>
   );
 }
