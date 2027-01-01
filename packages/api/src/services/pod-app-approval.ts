@@ -57,6 +57,37 @@ export function approvablePermissions(
 }
 
 /**
+ * The app's document as the pod reads it now, or null when it cannot. Only for
+ * a client id ALREADY approved for the pod (the manager's renewal,
+ * `pod-app-renewal.ts`), never for a URL a caller chose.
+ */
+export async function readPodAppDocumentNow(
+  clientId: string
+): Promise<{ sha256: string; permissions: string[] } | null> {
+  try {
+    const client = await resolveCimdClient(
+      clientId,
+      resolveIssuer(),
+      undefined,
+      undefined,
+      { rereadIf: () => true }
+    );
+    const sha256 = await currentDocumentSha256(clientId);
+    return sha256
+      ? {
+          sha256,
+          permissions: approvablePermissions(
+            clientId,
+            client.requestedPermissions
+          ),
+        }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Build and store a pod approval. Named by an OAuth `client_id` (a pod app's
  * description URL, or a self-registered client's id) or, for a client that
  * registers itself per sign-in (claude.ai), by the host it redirects to.

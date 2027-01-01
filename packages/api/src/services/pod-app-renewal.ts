@@ -16,13 +16,9 @@ import {
   readPodAppPolicy,
   type PodAppPolicy,
 } from "./pod-app-policy.js";
-import { approvablePermissions, approvePodAppFor } from "./pod-app-approval.js";
-import { isSynapApp, resolveIssuer } from "../routers/oauth/config.js";
-import {
-  isClientMetadataUrl,
-  resolveCimdClient,
-} from "../routers/oauth/client-metadata.js";
-import { currentDocumentSha256 } from "../routers/oauth/app-client.js";
+import { approvePodAppFor, readPodAppDocumentNow } from "./pod-app-approval.js";
+import { isSynapApp } from "../routers/oauth/config.js";
+import { isClientMetadataUrl } from "../routers/oauth/client-metadata.js";
 import { isPodAdmin } from "../utils/workspace-role.js";
 
 export type PodAppRenewalRefusal =
@@ -34,33 +30,6 @@ export type PodAppRenewalRefusal =
   | "document_unreadable"
   | "document_changed"
   | "nothing_to_renew";
-
-/** The app's document as the pod reads it now, or null when it cannot. */
-async function readDocumentNow(
-  clientId: string
-): Promise<{ sha256: string; permissions: string[] } | null> {
-  try {
-    const client = await resolveCimdClient(
-      clientId,
-      resolveIssuer(),
-      undefined,
-      undefined,
-      { rereadIf: () => true }
-    );
-    const sha256 = await currentDocumentSha256(clientId);
-    return sha256
-      ? {
-          sha256,
-          permissions: approvablePermissions(
-            clientId,
-            client.requestedPermissions
-          ),
-        }
-      : null;
-  } catch {
-    return null;
-  }
-}
 
 /** The renewal switch as the pod owner reads it: who the manager is, and whether they may. */
 export async function managedRenewalFor(
@@ -87,7 +56,7 @@ export async function podAppsStatusForManager() {
     const clientId = a.clientId;
     if (!clientId) continue;
     const hasDocument = isClientMetadataUrl(clientId);
-    const now = hasDocument ? await readDocumentNow(clientId) : null;
+    const now = hasDocument ? await readPodAppDocumentNow(clientId) : null;
     apps.push({
       clientId,
       name: a.name,
@@ -134,7 +103,7 @@ export async function renewPodAppForManager(input: {
   if (!isClientMetadataUrl(input.clientId)) {
     return refuse("app_has_no_document");
   }
-  const now = await readDocumentNow(input.clientId);
+  const now = await readPodAppDocumentNow(input.clientId);
   if (!now) return refuse("document_unreadable");
   if (now.sha256 !== input.documentSha256) return refuse("document_changed");
   // An unchanged document keeps the approval as the admin gave it (which may

@@ -90,6 +90,7 @@ import {
 import { isAgentCaller } from "../services/library/agent-door.js";
 import { readMadeOnPod } from "../services/made-on-pod.js";
 import { AccessContext } from "../access/index.js";
+import { doorMeta } from "../access/door-rule.js";
 import { isPodAdmin, isPodOwner } from "../utils/workspace-role.js";
 import { managedRenewalFor } from "../services/pod-app-renewal.js";
 import type { Context } from "../types/context.js";
@@ -706,6 +707,7 @@ export const appsRouter = router({
    * may renew the apps already approved. A person's act, freshly signed in.
    */
   setManagerMayRenew: podAdminProcedure
+    .meta(doorMeta({ class: "person-only", target: { on: "pod" } }))
     .use(requireFreshAuthentication)
     .input(z.object({ allowed: z.boolean() }))
     .mutation(async ({ ctx, input }) => {
