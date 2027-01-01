@@ -848,10 +848,13 @@ describe("somebody limited in the space, on a project they own", () => {
     return { me, project, give, may };
   }
 
-  it("a default seat they give themself there lifts nothing", async () => {
+  // The default Viewer row reads every kind; their own role reads jobs only. A
+  // role is judged by its own width whoever gets it (the check does not know
+  // the receiver), so the seat is refused and nothing is lifted.
+  it("a default Viewer seat reads every kind: wider than their own role, refused, lifts nothing", async () => {
     const { me, give, may } = await owns(await role(JOBS));
     expect(await may()).toEqual({ changes: false, reads: false });
-    await give(me, "viewer");
+    await expect(give(me, "viewer")).rejects.toMatchObject(WIDER);
     expect(await may()).toEqual({ changes: false, reads: false });
   });
 
