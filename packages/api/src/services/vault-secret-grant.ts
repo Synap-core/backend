@@ -164,17 +164,11 @@ export async function applyVaultSecretGrant(
   // The key of a script run once (`script_once`) is read by the computer that
   // runs it and by nobody else: no grant is ever written for it, whoever asks
   // (an agent's request, a person's, a hand-over): the one writer refuses.
-  const [dedicated] = await db
-    .select({ id: secrets.id })
+  const [target] = await db
+    .select({ category: secrets.category })
     .from(secrets)
-    .where(
-      and(
-        eq(secrets.id, input.secretId),
-        eq(secrets.category, SCRIPT_ONCE_SECRET_CATEGORY)
-      )
-    )
-    .limit(1);
-  if (dedicated)
+    .where(eq(secrets.id, input.secretId));
+  if (target?.category === SCRIPT_ONCE_SECRET_CATEGORY)
     throw new TRPCError({
       code: "FORBIDDEN",
       message:
