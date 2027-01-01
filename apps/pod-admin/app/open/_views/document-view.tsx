@@ -396,7 +396,6 @@ export function DocumentView({
             paper: from.paper,
             views: content.kind === "page" ? shownViews(content.html) : [],
           },
-          workspaceId: workspaceId ?? null,
           spaceName: spaceName ?? null,
         }
       : null;

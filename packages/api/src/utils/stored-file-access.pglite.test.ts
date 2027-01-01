@@ -37,6 +37,7 @@ import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import {
   loadSignableDocument,
+  loadSignableDocumentByKey,
   loadSignableFileEntity,
 } from "./stored-file-access.js";
 
@@ -326,5 +327,33 @@ describe("file door read floor — file entities", () => {
       size: null,
       deletedAt: null,
     });
+  });
+});
+
+describe("loadSignableDocumentByKey — a storage key proves nothing", () => {
+  const KEY = "files/w/uploads/sf-owner/by-key.png";
+  const D_KEYED = randomUUID();
+
+  beforeAll(async () => {
+    await q(
+      `insert into documents (id, user_id, title, type, storage_key, metadata) values ($1,$2,'Keyed','file',$3,'{}'::jsonb)`,
+      [D_KEYED, OWNER, KEY]
+    );
+  });
+
+  it("answers its owner, and nobody who only knows the key", async () => {
+    // Reverts: judging each row with `loadSignableDocument(userId, id)`.
+    expect(await loadSignableDocumentByKey(OWNER, KEY)).toMatchObject({
+      id: D_KEYED,
+      storageKey: KEY,
+    });
+    expect(await loadSignableDocumentByKey(OUTSIDER, KEY)).toBeUndefined();
+    expect(await loadSignableDocumentByKey(OWNER, "no/such")).toBeUndefined();
+  });
+
+  it("a deleted document's key serves nothing", async () => {
+    // Reverts: `isNull(documents.deletedAt)`.
+    await q(`update documents set deleted_at = now() where id = $1`, [D_KEYED]);
+    expect(await loadSignableDocumentByKey(OWNER, KEY)).toBeUndefined();
   });
 });

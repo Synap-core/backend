@@ -97,7 +97,7 @@ export async function askerOf(
  * The approval rule's own answer for the asker. It only words the refusal, so
  * a read that fails is "not known", never a failed approval.
  */
-async function mayApproveOwn(
+export async function mayApproveOwn(
   proposal: AskedProposal,
   asker: string
 ): Promise<boolean | null> {
@@ -156,6 +156,6 @@ export async function askersAccountMessage(
   if (mayApprove === true)
     return `${said} ${who} can approve it, or you can ask for it yourself.`;
   if (mayApprove === false)
-    return `${said} ${who} may not approve it here, so ask for it yourself.`;
+    return `${said} ${who} may not approve it here, so nobody can. ${who} can do it themselves, or you can ask for it yourself.`;
   return `${said} You can ask for it yourself.`;
 }

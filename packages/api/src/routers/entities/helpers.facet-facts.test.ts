@@ -143,6 +143,20 @@ describe("the role fact door", () => {
     expect(h.owed[0]!.podWideSubject).toBe(true);
   });
 
+  it("names the record that wears the role, and no other", async () => {
+    await attach({
+      entityTitle: "Ada Lovelace",
+      contextEntityTitle: "The other record",
+    });
+    expect(h.owed[0]!.data).toMatchObject({
+      entityId: "ent-1",
+      entityTitle: "Ada Lovelace",
+    });
+    expect(JSON.stringify(h.owed.map((f) => f.data))).not.toContain(
+      "The other record"
+    );
+  });
+
   it("an ordinary attach carries neither", async () => {
     await attach();
     expect(h.owed).toHaveLength(2);

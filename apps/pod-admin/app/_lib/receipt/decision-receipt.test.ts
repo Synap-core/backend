@@ -13,6 +13,7 @@ import {
   undoReceipt,
 } from "./decision-receipt";
 import { fr } from "./copy";
+import { PresenceDeclined } from "../presence/presence-model";
 
 afterEach(() => setAmbientCatalogLocale("en"));
 
@@ -274,6 +275,20 @@ describe("decisionReceipt: each outcome, its words", () => {
       title: "Couldn’t approve this request",
       description: "This request changed after you opened it.",
       tone: "danger",
+      undo: false,
+    });
+
+    // "Not now" is the person's choice: its own sentence, never a failure.
+    expect(
+      decisionReceipt(
+        decisionFailure(
+          "approve",
+          new PresenceDeclined("Not approved: you didn’t confirm it’s you.")
+        )
+      )
+    ).toEqual({
+      title: "Not approved: you didn’t confirm it’s you.",
+      tone: "default",
       undo: false,
     });
 

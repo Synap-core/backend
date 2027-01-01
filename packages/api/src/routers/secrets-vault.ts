@@ -21,6 +21,7 @@ import { withProposalTargetPlace } from "../access/proposal-target-place.js";
 import { presenceInput } from "../utils/presence-input.js";
 import { presenceProofSchema } from "@synap-core/types/presence";
 import { assertPresenceForApproval } from "../services/presence/gate.js";
+import { approvedRequestOf } from "../services/proposals/approved-request.js";
 import { assertKeyMayWrite } from "../utils/assert-key-may-write.js";
 import { router, protectedProcedure, credentialProcedure } from "../trpc.js";
 import { TRPCError } from "@trpc/server";
@@ -992,9 +993,16 @@ export const secretsVaultRouter = router({
           workspaceId: true,
           projectId: true,
           targetId: true,
+          subjectUserId: true,
         },
       });
-      if (!proposalRow)
+      // Only the request's own person answers it; to anybody else it is a
+      // request that does not exist.
+      if (
+        !proposalRow ||
+        (await approvedRequestOf(proposalRow, ctx.userId)).personId !==
+          ctx.userId
+      )
         throw new TRPCError({
           code: "NOT_FOUND",
           message: "Proposal not found",
