@@ -15,6 +15,10 @@
 
 import { z } from "zod";
 import type { Catalog, Locale } from "../i18n/index.js";
+import {
+  normalizeAppDecides,
+  type AppDecidesGroup,
+} from "../app-decides/index.js";
 import { buildObjectActionTitle, type VerbMood } from "../vocabulary/index.js";
 
 /** The first line of every signed presence message (its version). */
@@ -518,6 +522,12 @@ export const PRESENCE_REQUEST_KINDS = {
    * `podAppTrustId` of the app's exact client id.
    */
   pod_app_trust: "setup",
+  /**
+   * apps.adminSetAppDecides when it adds sends or deletions to what people
+   * may approve inside one trusted app (`opensMore`, founder, 1 Jan 2027).
+   * The id is `podAppDecidesId` of the app, its document and the exact list.
+   */
+  pod_app_decides: "governance",
 } as const satisfies Record<string, SensitiveReason>;
 
 export type PresenceRequestKind = keyof typeof PRESENCE_REQUEST_KINDS;
@@ -593,6 +603,27 @@ export function podAppApprovalId(approval: {
  */
 export function podAppTrustId(clientId: string): Promise<string> {
   return sha256Hex(canonicalJson({ trustClientId: clientId.trim() }));
+}
+
+/**
+ * The id of one choice of what an app's people may approve inside it
+ * (`pod_app_decides`): the app's exact client id, the description document it
+ * is trusted on (`documentSha256` of its trust), and the whole new list,
+ * hashed. Pod admin asks for a challenge with the same three, so the proof
+ * names THIS choice only.
+ */
+export function podAppDecidesId(choice: {
+  clientId: string;
+  documentSha256: string;
+  decides: readonly AppDecidesGroup[];
+}): Promise<string> {
+  return sha256Hex(
+    canonicalJson({
+      decidesClientId: choice.clientId.trim(),
+      documentSha256: choice.documentSha256,
+      decides: normalizeAppDecides(choice.decides),
+    })
+  );
 }
 
 /** The id of a device key being enrolled: hex SHA-256 of its SPKI DER (base64url) as sent. */

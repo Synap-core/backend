@@ -8,7 +8,7 @@
  * lists, the page-only rule, the approval door and its status door.
  *
  * Seams replaced, and why:
- *  - `loadPersonTokenApp` / `podAppTrusted` (routers/oauth/app-client.ts): the
+ *  - `loadPersonTokenApp` / `podAppTrustNow` (routers/oauth/app-client.ts): the
  *    live connection and the pod admin's trust are rows of tables and a
  *    document hash this harness does not seed; their own suites hold them
  *    (`pod-app.connections.pglite.test.ts`). `trustHolds` (the lapse rule) is
@@ -27,6 +27,8 @@ import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 
 const h = vi.hoisted(() => ({
+  /** What the pod admin lets people approve inside the app. */
+  decides: ["changes", "followups", "imports"],
   client: null as null | {
     exec: (sql: string) => Promise<unknown>;
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
@@ -66,7 +68,8 @@ vi.mock("../../access/index.js", async (importOriginal) => ({
 vi.mock("../../routers/oauth/app-client.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   loadPersonTokenApp: async () => h.app,
-  podAppTrusted: async () => h.trusted,
+  podAppTrustNow: async () =>
+    h.trusted ? { documentSha256: "aaa", decides: h.decides } : null,
 }));
 vi.mock(
   "../../routers/proposals/review-authority.js",
@@ -97,7 +100,7 @@ import {
   revertableForRow,
 } from "../../routers/proposals/revert.js";
 import { capturePlanKey } from "../intake/record-structure-intake.js";
-import { trustHolds } from "../pod-app-policy.js";
+import { resolveAppDecides, trustHolds } from "../pod-app-policy.js";
 import {
   isOrdinaryShape,
   ordinaryApprovalVerdict,
@@ -252,6 +255,7 @@ async function record(kind: string): Promise<string> {
 }
 
 beforeEach(async () => {
+  h.decides = ["changes", "followups", "imports"];
   PERSON = randomUUID();
   h.ran.length = 0;
   h.trusted = true;
@@ -993,6 +997,87 @@ describe("the shape rule, on its own", () => {
         })
       )
     ).toBe(false);
+  });
+});
+
+describe("what a pod admin turned off for this app opens the sheet", () => {
+  const verdict = async (id: string) => {
+    const row = (
+      await q<Record<string, unknown>>(`select * from proposals where id=$1`, [
+        id,
+      ])
+    ).rows[0]!;
+    return runWithGrant(grantOf(), () =>
+      ordinaryApprovalVerdict({
+        proposal: {
+          id,
+          status: "pending",
+          workspaceId: W,
+          targetType: row.target_type,
+          targetId: row.target_id,
+          proposalType: row.proposal_type,
+          data: row.data,
+          sessionId: null,
+        } as OrdinaryProposalRow,
+        userId: PERSON,
+        ctx: { agentUserId: null },
+        roster: false,
+      })
+    );
+  };
+  const aRecord = () => file();
+  const aDocument = () =>
+    file({
+      targetType: "document",
+      data: { data: { title: "A page", content: "Text" } },
+    });
+
+  it("changes turned off: no record and no document, whatever else is on", async () => {
+    for (const make of [aRecord, aDocument]) {
+      const id = await make();
+      expect((await verdict(id)).ok).toBe(true);
+      h.decides = ["followups", "imports"];
+      expect(await verdict(id)).toEqual({ ok: false, why: "turned_off_here" });
+      await opensSheet(tap(id), id);
+      h.decides = ["changes"];
+      expect((await verdict(id)).ok).toBe(true);
+    }
+  });
+
+  it("everything turned off: nothing is decided here", async () => {
+    h.decides = [];
+    const id = await aRecord();
+    await expect(tap(id)).rejects.toMatchObject({
+      cause: { reasonCode: "OPEN_THE_SHEET", why: "turned_off_here" },
+    });
+    expect(h.ran).toEqual([]);
+  });
+
+  it("a deletion and a message keep the sheet, whatever the choice holds", async () => {
+    h.decides = ["changes", "followups", "imports", "sends", "deletions"];
+    for (const [targetType, proposalType, data] of [
+      ["entity", "delete", {}],
+      ["document", "delete", {}],
+      ["entity", "delete_pack", {}],
+      ["channel", "messaging.external.send", { body: "Hello" }],
+      ["capability", "capability.run", { skillId: randomUUID() }],
+    ] as const) {
+      const id = await file({ targetType, proposalType, data });
+      expect(await verdict(id), proposalType).toMatchObject({ ok: false });
+      await opensSheet(tap(id), id);
+    }
+  });
+
+  it("the stored choice: absent or unreadable is the default, and nothing opens more", () => {
+    const byDefault = ["changes", "followups", "imports"];
+    for (const stored of [undefined, null, "sends", { sends: true }, 1]) {
+      expect(resolveAppDecides(stored)).toEqual(byDefault);
+    }
+    expect(resolveAppDecides([])).toEqual([]);
+    expect(resolveAppDecides(["all", "*", null, ["changes"]])).toEqual([]);
+    expect(
+      resolveAppDecides(["deletions", "imports", "sends", "imports"])
+    ).toEqual(["imports"]);
   });
 });
 

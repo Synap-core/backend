@@ -26,9 +26,14 @@
  * document makes it lapse (the screen shows again, the admin sees it flagged)
  * until an admin approves again.
  *
+ * What an app's people may approve inside it (`trusted[].decides`, founder,
+ * 1 Jan 2027) is part of the trust: it holds for the document it was chosen on,
+ * and trusting the app again writes the default.
+ *
  * Written only by a signed-in pod admin through `apps.adminSetPolicy`,
- * `apps.adminApprovePodApp` and `apps.adminRevokePodApproval`, which refuse an
- * agent's credential; nothing else writes it.
+ * `apps.adminApprovePodApp`, `apps.adminRevokePodApproval`,
+ * `apps.adminTrustApp`, `apps.adminUntrustApp` and `apps.adminSetAppDecides`,
+ * which refuse an agent's credential; nothing else writes it.
  */
 
 import {
@@ -47,6 +52,11 @@ import {
   type PodAppsMode,
   type PodAppsPolicySetting,
 } from "@synap/database/schema";
+import {
+  APP_DECIDES_DEFAULT,
+  normalizeAppDecides,
+  type AppDecidesGroup,
+} from "@synap-core/types/app-decides";
 import { isSynapApp } from "../routers/oauth/config.js";
 
 export type { PodAppApproval, PodAppTrust, PodAppsMode };
@@ -300,26 +310,62 @@ export async function approvePodApp(input: {
 }
 
 /**
- * Is this exact app trusted on this pod right now? `clientId` is matched whole
+ * The groups THIS pod can open inside an app. `sends` and `deletions` are not
+ * among them: such a request is approved on the pod's page.
+ */
+export const DECIDABLE_GROUPS: readonly AppDecidesGroup[] = [
+  "changes",
+  "followups",
+  "imports",
+];
+
+/**
+ * A stored choice, as it is enforced and shown. Absent or not a list = the
+ * default; else its known groups, and of those only what the pod can open.
+ */
+export function resolveAppDecides(stored: unknown): AppDecidesGroup[] {
+  return normalizeAppDecides(
+    Array.isArray(stored) ? stored : APP_DECIDES_DEFAULT
+  ).filter((group) => DECIDABLE_GROUPS.includes(group));
+}
+
+/**
+ * The trust of this exact app that holds right now, or null. `clientId` is matched whole
  * (never a redirect host), and `currentDocumentSha256` is the hash of the
  * description document the pod holds NOW: trust lapses when it differs from
  * the one trusted, or when either is missing. Never true for a Synap app (it
  * needs no trust: it is official).
  */
+export function trustHeld(
+  trusted: readonly PodAppTrust[],
+  clientId: string,
+  currentDocumentSha256: string | null | undefined
+): PodAppTrust | null {
+  if (!clientId || !currentDocumentSha256 || isSynapApp(clientId)) return null;
+  return (
+    trusted.find(
+      (t) =>
+        t.clientId === clientId && t.documentSha256 === currentDocumentSha256
+    ) ?? null
+  );
+}
+
+/** Is this exact app trusted on this pod right now ({@link trustHeld})? */
 export function trustHolds(
   trusted: readonly PodAppTrust[],
   clientId: string,
   currentDocumentSha256: string | null | undefined
 ): boolean {
-  if (!clientId || !currentDocumentSha256 || isSynapApp(clientId)) return false;
-  return trusted.some(
-    (t) => t.clientId === clientId && t.documentSha256 === currentDocumentSha256
-  );
+  return trustHeld(trusted, clientId, currentDocumentSha256) !== null;
 }
 
-/** Mark one app trusted (replacing an earlier trust of the same client id). The caller checked the admin and read the hash itself. */
+/**
+ * Mark one app trusted (replacing an earlier trust of the same client id, and
+ * what was chosen on it: the default is written). The caller checked the admin
+ * and read the hash itself.
+ */
 export async function trustPodApp(input: {
-  trust: Omit<PodAppTrust, "trustedAt">;
+  trust: Omit<PodAppTrust, "trustedAt" | "decides">;
 }): Promise<PodAppPolicy> {
   const stored = await readStored();
   const policy = await readPodAppPolicy();
@@ -332,12 +378,46 @@ export async function trustPodApp(input: {
     approved: policy.approved,
     trusted: [
       ...policy.trusted.filter((x) => x.clientId !== t.clientId),
-      { ...t, trustedAt: new Date().toISOString() },
+      {
+        ...t,
+        decides: [...APP_DECIDES_DEFAULT],
+        trustedAt: new Date().toISOString(),
+      },
     ],
     changedBy: t.trustedBy,
     changedAt: new Date().toISOString(),
   });
   return readPodAppPolicy();
+}
+
+/**
+ * Store what an app's people may approve inside it, on the trust given for
+ * this very document. `changed` is false, and nothing is written, when there
+ * is no such trust. The caller checked the admin, the document and the list.
+ */
+export async function setAppDecides(input: {
+  clientId: string;
+  documentSha256: string;
+  decides: AppDecidesGroup[];
+  changedBy: string;
+}): Promise<{ changed: boolean; policy: PodAppPolicy }> {
+  const stored = await readStored();
+  const policy = await readPodAppPolicy();
+  const held = trustHeld(policy.trusted, input.clientId, input.documentSha256);
+  if (!held) return { changed: false, policy };
+  await writePodApps({
+    ...(stored?.allowUnverified !== undefined
+      ? { allowUnverified: stored.allowUnverified }
+      : {}),
+    ...(isMode(stored?.mode) ? { mode: stored!.mode } : {}),
+    approved: policy.approved,
+    trusted: policy.trusted.map((t) =>
+      t === held ? { ...t, decides: input.decides } : t
+    ),
+    changedBy: input.changedBy,
+    changedAt: new Date().toISOString(),
+  });
+  return { changed: true, policy: await readPodAppPolicy() };
 }
 
 /** End one app's trust at once. */

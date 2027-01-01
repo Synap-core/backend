@@ -18,6 +18,7 @@
  * routers query the row directly with `.findFirst({})` (only one row exists).
  */
 import { pgTable, uuid, jsonb, timestamp } from "drizzle-orm/pg-core";
+import type { AppDecidesGroup } from "@synap-core/types/app-decides";
 import type { AiBillingInput } from "@synap-core/types/ai-availability";
 import type { PodPurpose } from "@synap-core/types/pod-purpose";
 import type { TranscriptionSetting } from "@synap-core/types/dictation";
@@ -290,6 +291,12 @@ export interface PodAppTrust {
   documentSha256: string;
   trustedBy: string;
   trustedAt: string;
+  /**
+   * What people may approve inside the app with a tap (founder, 1 Jan 2027),
+   * chosen for this same document. Absent = `APP_DECIDES_DEFAULT`. Read only
+   * through `resolveAppDecides` (`services/pod-app-policy.ts`), never as is.
+   */
+  decides?: AppDecidesGroup[];
 }
 
 export type PodAppsMode = "all" | "synap_only" | "approved_only";

@@ -22,6 +22,8 @@ import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 
 const h = vi.hoisted(() => ({
+  /** What the pod admin lets people approve inside the app. */
+  decides: ["changes", "followups", "imports"],
   db: undefined as unknown,
   app: null as null | Record<string, unknown>,
 }));
@@ -55,7 +57,7 @@ vi.mock("../../access/index.js", async (importOriginal) => ({
 vi.mock("../../routers/oauth/app-client.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   loadPersonTokenApp: async () => h.app,
-  podAppTrusted: async () => true,
+  podAppTrustNow: async () => ({ documentSha256: "aaa", decides: h.decides }),
 }));
 vi.mock(
   "../../routers/proposals/review-authority.js",
@@ -335,6 +337,7 @@ beforeAll(async () => {
 }, 120_000);
 
 beforeEach(() => {
+  h.decides = ["changes", "followups", "imports"];
   h.app = {
     publicId: APP,
     name: "Menteo",
@@ -403,6 +406,13 @@ describe("one simple import: it lands with a tap, and the pod can undo it", () =
     await admitted(
       rowOf([create("a", { properties: { site: await record(W) } })])
     );
+  });
+
+  it("not where imports are turned off for the app", async () => {
+    h.decides = ["changes", "followups"];
+    await refused(rowOf(PLAIN()), "turned_off_here");
+    h.decides = ["imports"];
+    await admitted(rowOf(PLAIN()));
   });
 
   it("up to the size of one tap", async () => {

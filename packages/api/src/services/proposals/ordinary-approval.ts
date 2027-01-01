@@ -19,7 +19,7 @@
  *             agent acts: `appSignInPublicId`), of a live pod-app connection that is the
  *             person's own and is not a Synap app (their apps are unchanged)
  *   trust     a pod admin trusts this app NOW, for the document the pod holds
- *             now (`podAppTrusted`: lapses on a changed document)
+ *             now (`podAppTrustNow`: lapses on a changed document)
  *   grant     the connection holds `proposal.approve_ordinary` on this
  *             proposal's own space (D3 fence, as every decision door)
  *   shape     {@link isOrdinaryShape}: only creating or updating ordinary
@@ -56,15 +56,18 @@
  * the space it was filed for and links from them (`ordinary-import.ts`). It
  * creates records, so undo IS asked of it.
  *
- * EVERY YES NAMES ONE KIND ({@link OrdinaryKind}).
+ * EVERY YES NAMES ONE KIND ({@link OrdinaryKind}), and a pod admin chose, per
+ * trusted app, which kinds it may decide (founder, 1 Jan 2027): a kind whose
+ * group is not in the trust's choice is refused (`turned_off_here`). The choice
+ * only narrows: what no branch admits stays refused whatever it holds.
  *
  * REFUSING in the app ({@link inAppRefusalVerdict}): whoever may say yes with a
  * tap may say no with one. The same person, app, trust, space and authority
  * checks ({@link mayDecideHere}), bound to the revision the person saw, on a
- * pending request the app itself may read. It asks neither the ordinary shape
- * nor undo, because a no applies nothing, with one exception: a few requests
- * HOLD something that a no throws away for good ({@link aNoDestroys}), and
- * those keep the pod's page.
+ * pending request the app itself may read. It asks neither the ordinary shape,
+ * nor undo, nor the choice of kinds, because a no applies nothing, with one
+ * exception: a few requests HOLD something that a no throws away for good
+ * ({@link aNoDestroys}), and those keep the pod's page.
  *
  * Reuses, never re-lists: `REVERSIBILITY_DOOR_CLASS` (reversible) and
  * `GATE_DOOR_REACH` (internal) for the single-proposal doors,
@@ -99,6 +102,10 @@ import {
   GATE_DOOR_REACH,
   REVERSIBILITY_DOOR_CLASS,
 } from "@synap/governance-policy";
+import {
+  APP_DECIDES_GROUP_OF_KIND,
+  type AppDecidesGroup,
+} from "@synap-core/types/app-decides";
 import { sensitiveApprovalReason } from "@synap-core/types/presence";
 import { isUuid } from "@synap-core/types/property-render";
 import { hasAppliedItems } from "@synap-core/types/proposals/item-pack";
@@ -116,7 +123,7 @@ import { appSignInPublicId } from "../app-sign-in-policy.js";
 import { isSynapApp } from "../../routers/oauth/config.js";
 import {
   loadPersonTokenApp,
-  podAppTrusted,
+  podAppTrustNow,
 } from "../../routers/oauth/app-client.js";
 import { wouldBeRevertable } from "../../routers/proposals/revert.js";
 import {
@@ -167,6 +174,7 @@ export type OrdinaryRefusal =
   | "not_readable_here"
   | "not_granted_here"
   | "app_not_trusted"
+  | "turned_off_here"
   | "not_yours_to_decide";
 
 /**
@@ -586,6 +594,8 @@ async function changesOnlyWhatWasJudged(
 export interface OrdinaryCaller {
   clientId: string;
   appName: string;
+  /** What a pod admin lets people approve inside this app, now. */
+  decides: readonly AppDecidesGroup[];
 }
 
 /**
@@ -615,18 +625,22 @@ export async function ordinaryCallerOf(
   ) {
     return { ok: false, why: "not_an_app_person" };
   }
-  if (!(await podAppTrusted(app.oauthClientId))) {
-    return { ok: false, why: "app_not_trusted" };
-  }
+  const trust = await podAppTrustNow(app.oauthClientId);
+  if (!trust) return { ok: false, why: "app_not_trusted" };
   return {
     ok: true,
-    caller: { clientId: app.oauthClientId, appName: app.name },
+    caller: {
+      clientId: app.oauthClientId,
+      appName: app.name,
+      decides: trust.decides,
+    },
   };
 }
 
 /**
- * What an admitted request is, one name each, returned with every yes: what a
- * choice of the kinds an app may decide would narrow by.
+ * What an admitted request is, one name each, returned with every yes: what
+ * the choice of the kinds an app may decide narrows by
+ * (`APP_DECIDES_GROUP_OF_KIND`).
  */
 export const ORDINARY_KINDS = [
   "records",
@@ -833,6 +847,8 @@ export async function ordinaryApprovalVerdict(
   }
   const decides = await mayDecideHere(args, "approve");
   if (!decides.ok) return decides;
+  const group: AppDecidesGroup = APP_DECIDES_GROUP_OF_KIND[kind];
+  if (!decides.caller.decides.includes(group)) return refuse("turned_off_here");
   // These read the pod, so only a caller who may decide gets this far: what the
   // approval would write, what a run could reach, what an import would touch.
   if (

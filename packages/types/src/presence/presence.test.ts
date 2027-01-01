@@ -38,6 +38,7 @@ import {
   PRESENCE_GRACE_SECONDS,
   presenceBatchId,
   podAppApprovalId,
+  podAppDecidesId,
   presenceGraceable,
   presenceNeverGrace,
   sensitiveApprovalKey,
@@ -537,5 +538,43 @@ describe("an app approved for the whole pod (decision 15a58e96)", () => {
       podAppApprovalId({ clientId: team, permissions: [] }),
     ]);
     expect(new Set([id, ...others]).size).toBe(5);
+  });
+});
+
+describe("what people may approve inside one trusted app", () => {
+  it("is a request kind of its own, never covered by a grace", () => {
+    expect(PRESENCE_REQUEST_KINDS.pod_app_decides).toBe("governance");
+    expect(presenceGraceable({ kind: "request", key: "pod_app_decides" })).toBe(
+      false
+    );
+  });
+
+  it("a proof names the app, its document and the whole list", async () => {
+    const choice = {
+      clientId: "https://team.example.com/.well-known/synap-client.json",
+      documentSha256: "aaa",
+      decides: ["changes", "sends"] as const,
+    };
+    const id = await podAppDecidesId(choice);
+    expect(id).toMatch(/^[0-9a-f]{64}$/);
+    // The same list in another order, or with a repeat, is the same choice.
+    expect(
+      await podAppDecidesId({
+        ...choice,
+        clientId: ` ${choice.clientId} `,
+        decides: ["sends", "changes", "sends"],
+      })
+    ).toBe(id);
+    const others = await Promise.all([
+      podAppDecidesId({ ...choice, clientId: "https://other.example.com/c" }),
+      podAppDecidesId({ ...choice, documentSha256: "bbb" }),
+      podAppDecidesId({ ...choice, decides: ["sends"] }),
+      podAppDecidesId({ ...choice, decides: ["changes", "deletions"] }),
+      podAppDecidesId({
+        ...choice,
+        decides: ["changes", "sends", "deletions"],
+      }),
+    ]);
+    expect(new Set([id, ...others]).size).toBe(6);
   });
 });

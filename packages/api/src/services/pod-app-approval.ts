@@ -23,6 +23,9 @@ import {
   approvePodApp,
   readPodAppPolicy,
   redirectHostOf,
+  DECIDABLE_GROUPS,
+  resolveAppDecides,
+  setAppDecides,
   trustPodApp,
   untrustPodApp,
   type PodAppApproval,
@@ -39,7 +42,13 @@ import { findClient } from "../routers/oauth/store.js";
 import {
   currentDocumentSha256,
   grantsDecision,
+  podAppTrustNow,
 } from "../routers/oauth/app-client.js";
+import {
+  APP_DECIDES_DEFAULT,
+  normalizeAppDecides,
+  type AppDecidesGroup,
+} from "@synap-core/types/app-decides";
 
 /** A host as a pod admin types it (`app.example.com`, optionally with a port). */
 const HOST =
@@ -149,9 +158,9 @@ export async function approvePodAppFor(input: {
   });
 }
 
-/** The audit event of a trust change (`pod_app.trusted` / `pod_app.untrusted`). */
+/** The audit event of a trust change, or of what is approved inside the app. */
 async function recordTrustEvent(
-  type: "pod_app.trusted" | "pod_app.untrusted",
+  type: "pod_app.trusted" | "pod_app.untrusted" | "pod_app.decides_changed",
   userId: string,
   data: Record<string, unknown>
 ): Promise<void> {
@@ -242,6 +251,75 @@ export async function untrustPodAppFor(input: {
   return policy;
 }
 
+/** One choice of what people may approve inside an app, checked and not stored. */
+export interface AppDecidesChange {
+  clientId: string;
+  /** The document the app is trusted on now: the choice holds for it only. */
+  documentSha256: string;
+  current: AppDecidesGroup[];
+  next: AppDecidesGroup[];
+}
+
+const notTrustedNow = () =>
+  new TRPCError({
+    code: "PRECONDITION_FAILED",
+    message:
+      "This app is not trusted now. Trust it first, then choose what is approved inside it.",
+  });
+
+/**
+ * What changing it would do, before any proof is asked: refused when the app
+ * is not trusted now (a lapsed trust is none), and for a group this pod cannot
+ * open.
+ */
+export async function readAppDecidesChange(input: {
+  clientId: string;
+  decides: readonly AppDecidesGroup[];
+}): Promise<AppDecidesChange> {
+  const clientId = input.clientId.trim();
+  const now = await podAppTrustNow(clientId);
+  if (!now) throw notTrustedNow();
+  const next = normalizeAppDecides(input.decides);
+  const closed = next.filter((group) => !DECIDABLE_GROUPS.includes(group));
+  if (closed.length > 0) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: `This pod cannot open this inside an app yet: ${closed.join(", ")}.`,
+    });
+  }
+  return {
+    clientId,
+    documentSha256: now.documentSha256,
+    current: now.decides,
+    next,
+  };
+}
+
+/** Store a checked choice, on the trust it was checked against. */
+export async function setAppDecidesFor(input: {
+  change: AppDecidesChange;
+  adminUserId: string;
+}): Promise<PodAppPolicy> {
+  const { clientId, documentSha256, current, next } = input.change;
+  // Asked again after the proof: the document may have changed meanwhile.
+  const now = await podAppTrustNow(clientId);
+  if (now?.documentSha256 !== documentSha256) throw notTrustedNow();
+  const { changed, policy } = await setAppDecides({
+    clientId,
+    documentSha256,
+    decides: next,
+    changedBy: input.adminUserId,
+  });
+  if (!changed) throw notTrustedNow();
+  await recordTrustEvent("pod_app.decides_changed", input.adminUserId, {
+    clientId,
+    documentSha256,
+    from: current,
+    to: next,
+  });
+  return policy;
+}
+
 /** The domain an approval names: the description URL's host, else its redirect host. */
 function domainOf(a: PodAppApproval): string | null {
   if (a.clientId && isClientMetadataUrl(a.clientId)) {
@@ -283,6 +361,8 @@ export interface AdminPodTrust extends PodAppTrust {
   domain: string | null;
   /** The app's description changed since it was trusted: trust is paused until trusted again. */
   lapsed: boolean;
+  /** What people may approve inside it. Lapsed: the default, as trusting it again writes. */
+  decides: AppDecidesGroup[];
 }
 
 export async function podTrustsForAdmin(
@@ -290,10 +370,13 @@ export async function podTrustsForAdmin(
 ): Promise<AdminPodTrust[]> {
   const out: AdminPodTrust[] = [];
   for (const t of policy.trusted) {
+    const lapsed =
+      (await currentDocumentSha256(t.clientId)) !== t.documentSha256;
     out.push({
       ...t,
       domain: redirectHostOf(t.clientId),
-      lapsed: (await currentDocumentSha256(t.clientId)) !== t.documentSha256,
+      lapsed,
+      decides: lapsed ? [...APP_DECIDES_DEFAULT] : resolveAppDecides(t.decides),
     });
   }
   return out;

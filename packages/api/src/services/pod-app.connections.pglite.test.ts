@@ -149,7 +149,9 @@ import {
   appSignInReach,
   describePodAppActsAs,
   podAppTrusted,
+  podAppTrustNow,
 } from "../routers/oauth/app-client.js";
+import { readAppDecidesChange, setAppDecidesFor } from "./pod-app-approval.js";
 import { resolveKeyIdentity } from "../access/key-identity.js";
 import { oauthKeyInstanceId } from "../routers/oauth/config.js";
 
@@ -1769,6 +1771,144 @@ describe("T — a trusted app acts as the person; only a person's tap approves (
     );
     expect(await podAppTrusted(TRUSTED)).toBe(false);
     expect((await caller(ADMIN).adminPolicy()).trusted).toEqual([]);
+  });
+
+  const DEFAULT = ["changes", "followups", "imports"];
+  const decidesNow = async () =>
+    (await podAppTrustNow(TRUSTED))?.decides ?? null;
+  const changeDocument = (sha: string) =>
+    q(`update oauth_clients set metadata_sha256 = $2 where client_id = $1`, [
+      TRUSTED,
+      sha,
+    ]);
+
+  it("what is approved inside it: the default, then what the admin chose", async () => {
+    const trusted = await caller(ADMIN).adminTrustApp({ clientId: TRUSTED });
+    expect(trusted.trusted[0]!.decides).toEqual(DEFAULT);
+    // What this pod can open: sends and deletions are not offered.
+    expect(trusted.decidableGroups).toEqual(DEFAULT);
+
+    // No proof is asked to close, or to open one of the three again.
+    await enforce();
+    const closed = await caller(ADMIN).adminSetAppDecides({
+      clientId: TRUSTED,
+      decides: ["imports", "changes", "imports"],
+    });
+    expect(closed.trusted[0]!.decides).toEqual(["changes", "imports"]);
+    expect(closed.trusted[0]!.lapsed).toBe(false);
+    expect(await decidesNow()).toEqual(["changes", "imports"]);
+    await caller(ADMIN).adminSetAppDecides({ clientId: TRUSTED, decides: [] });
+    expect(await decidesNow()).toEqual([]);
+    expect(await podAppTrusted(TRUSTED)).toBe(true);
+    // Another change of the policy carries the choice over.
+    await caller(ADMIN).adminSetPolicy({ mode: "all" });
+    expect(await decidesNow()).toEqual([]);
+    await caller(ADMIN).adminSetAppDecides({
+      clientId: TRUSTED,
+      decides: ["followups"],
+    });
+    expect((await caller(ADMIN).adminPolicy()).trusted[0]!.decides).toEqual([
+      "followups",
+    ]);
+    expect(
+      h.events.find((e) => e.type === "pod_app.decides_changed")
+    ).toMatchObject({ userId: ADMIN, subjectType: "pod_app" });
+  });
+
+  it("a group this pod cannot open is never stored", async () => {
+    await caller(ADMIN).adminTrustApp({ clientId: TRUSTED });
+    for (const group of ["sends", "deletions"] as const) {
+      await expect(
+        caller(ADMIN).adminSetAppDecides({
+          clientId: TRUSTED,
+          decides: ["changes", group],
+        })
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    }
+    await expect(
+      caller(ADMIN).adminSetAppDecides({
+        clientId: TRUSTED,
+        decides: ["everything" as never],
+      })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(await decidesNow()).toEqual(DEFAULT);
+  });
+
+  it("only a pod admin, signed in themselves, chooses it", async () => {
+    await caller(ADMIN).adminTrustApp({ clientId: TRUSTED });
+    for (const c of [caller(ADMIN, SOME_AGENT), caller(MEMBER)]) {
+      await expect(
+        c.adminSetAppDecides({ clientId: TRUSTED, decides: [] })
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    }
+    expect(await decidesNow()).toEqual(DEFAULT);
+  });
+
+  it("not for an app that is not trusted now, and a changed document ends the choice", async () => {
+    const choose = () =>
+      caller(ADMIN).adminSetAppDecides({ clientId: TRUSTED, decides: [] });
+    await caller(ADMIN).adminTrustApp({ clientId: TRUSTED });
+    await caller(ADMIN).adminUntrustApp({ clientId: TRUSTED });
+    await expect(choose()).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
+    });
+
+    await caller(ADMIN).adminTrustApp({ clientId: TRUSTED });
+    await caller(ADMIN).adminSetAppDecides({
+      clientId: TRUSTED,
+      decides: ["followups"],
+    });
+    try {
+      await changeDocument("changed");
+      expect(await podAppTrustNow(TRUSTED)).toBeNull();
+      expect((await caller(ADMIN).adminPolicy()).trusted[0]).toMatchObject({
+        lapsed: true,
+        decides: DEFAULT,
+      });
+      await expect(choose()).rejects.toMatchObject({
+        code: "PRECONDITION_FAILED",
+      });
+    } finally {
+      await changeDocument(TRUSTED_SHA);
+    }
+    // Trusted again: the default, not the earlier choice.
+    await caller(ADMIN).adminTrustApp({ clientId: TRUSTED });
+    expect(await decidesNow()).toEqual(DEFAULT);
+  });
+
+  it("a document that changes while the choice is being made refuses it", async () => {
+    await caller(ADMIN).adminTrustApp({ clientId: TRUSTED });
+    const change = await readAppDecidesChange({
+      clientId: TRUSTED,
+      decides: [],
+    });
+    try {
+      await changeDocument("changed");
+      await expect(
+        setAppDecidesFor({ change, adminUserId: ADMIN })
+      ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    } finally {
+      await changeDocument(TRUSTED_SHA);
+    }
+    expect(await decidesNow()).toEqual(DEFAULT);
+  });
+
+  it("a stored value that is not a choice opens nothing more than the default", async () => {
+    await caller(ADMIN).adminTrustApp({ clientId: TRUSTED });
+    const store = (decides: string) =>
+      q(
+        `update pod_settings set settings = jsonb_set(settings, '{podApps,trusted,0,decides}', $1::jsonb)`,
+        [decides]
+      );
+    await store(`["sends", "deletions", "changes", "other"]`);
+    expect(await decidesNow()).toEqual(["changes"]);
+    await store(`"deletions"`);
+    expect(await decidesNow()).toEqual(DEFAULT);
+    // A trust given before the choice existed.
+    await q(
+      `update pod_settings set settings = settings #- '{podApps,trusted,0,decides}'`
+    );
+    expect(await decidesNow()).toEqual(DEFAULT);
   });
 
   it("a Synap app and an app with no description page cannot be trusted", async () => {

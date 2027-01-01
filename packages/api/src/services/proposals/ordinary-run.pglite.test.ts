@@ -24,6 +24,8 @@ import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 
 const h = vi.hoisted(() => ({
+  /** What the pod admin lets people approve inside the app. */
+  decides: ["changes", "followups", "imports"],
   client: null as null | {
     exec: (sql: string) => Promise<unknown>;
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
@@ -61,7 +63,7 @@ vi.mock("../../access/index.js", async (importOriginal) => ({
 vi.mock("../../routers/oauth/app-client.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   loadPersonTokenApp: async () => h.app,
-  podAppTrusted: async () => true,
+  podAppTrustNow: async () => ({ documentSha256: "aaa", decides: h.decides }),
 }));
 vi.mock(
   "../../routers/proposals/review-authority.js",
@@ -257,6 +259,7 @@ beforeAll(async () => {
 }, 60_000);
 
 beforeEach(async () => {
+  h.decides = ["changes", "followups", "imports"];
   PERSON = randomUUID();
   h.ran.length = 0;
   h.asked.length = 0;
@@ -299,6 +302,20 @@ describe("one safe run: the tap starts it, and only it", () => {
     expect(rows[0]!.status).toBe(ProposalStatus.APPROVED);
     // Asked as the replay asks: no agent named, none acting.
     expect(h.asked[0]).not.toHaveProperty("agentUserId");
+  });
+
+  it("not where follow-ups are turned off for the app", async () => {
+    const p = await playbook();
+    h.decides = ["changes", "imports"];
+    await expect(
+      tap(rowOf({ playbookId: p.id, name: p.name }))
+    ).rejects.toMatchObject({
+      cause: { reasonCode: "OPEN_THE_SHEET", why: "turned_off_here" },
+    });
+    expect(h.ran).toEqual([]);
+    h.decides = ["followups"];
+    const on = await tap(rowOf({ playbookId: p.id, name: p.name }));
+    expect(on.success).toBe(true);
   });
 
   it("a rule's request that names its playbook by name", async () => {

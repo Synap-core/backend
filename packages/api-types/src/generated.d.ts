@@ -10986,6 +10986,15 @@ export interface CatalogSyncStamp {
 	 */
 	retirementsUnreported?: true;
 }
+/** Every group the choice may name, in the order it is shown and stored. */
+declare const APP_DECIDES_GROUPS: readonly [
+	"changes",
+	"followups",
+	"imports",
+	"sends",
+	"deletions"
+];
+export type AppDecidesGroup = (typeof APP_DECIDES_GROUPS)[number];
 /**
  * One app a pod admin marked trusted, per pod, revocable. Names the app by its
  * exact OAuth `client_id` (never a redirect host). It holds only for the
@@ -10997,6 +11006,12 @@ export interface PodAppTrust {
 	documentSha256: string;
 	trustedBy: string;
 	trustedAt: string;
+	/**
+	 * What people may approve inside the app with a tap (founder, 1 Jan 2027),
+	 * chosen for this same document. Absent = `APP_DECIDES_DEFAULT`. Read only
+	 * through `resolveAppDecides` (`services/pod-app-policy.ts`), never as is.
+	 */
+	decides?: AppDecidesGroup[];
 }
 export type PodAppsMode = "all" | "approved_only" | "synap_only";
 /**
@@ -32251,6 +32266,8 @@ export interface AdminPodTrust extends PodAppTrust {
 	domain: string | null;
 	/** The app's description changed since it was trusted: trust is paused until trusted again. */
 	lapsed: boolean;
+	/** What people may approve inside it. Lapsed: the default, as trusting it again writes. */
+	decides: AppDecidesGroup[];
 }
 /** An app the company uses, as every member reads it (`apps.podApproved`). */
 export interface PodApprovedApp {
@@ -51416,6 +51433,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				approved: AdminPodApproval[];
 				changedAt: string | null;
 				changedBy: string | null;
+				decidableGroups: AppDecidesGroup[];
 				managed: boolean;
 				mode: PodAppsMode;
 				modeIsDefault: boolean;
@@ -51526,6 +51544,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				approved: AdminPodApproval[];
 				changedAt: string | null;
 				changedBy: string | null;
+				decidableGroups: AppDecidesGroup[];
 				managed: boolean;
 				mode: PodAppsMode;
 				modeIsDefault: boolean;
@@ -51573,6 +51592,56 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				approved: AdminPodApproval[];
 				changedAt: string | null;
 				changedBy: string | null;
+				decidableGroups: AppDecidesGroup[];
+				managed: boolean;
+				mode: PodAppsMode;
+				modeIsDefault: boolean;
+				trusted: AdminPodTrust[];
+				unverifiedLive: number;
+			};
+		}>;
+		adminSetAppDecides: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				clientId: string;
+				decides: ("changes" | "deletions" | "followups" | "imports" | "sends")[];
+				presence?: {
+					challengeId: string;
+					keyId: string;
+					kind: "device_key";
+					signature: string;
+				} | {
+					challengeId: string;
+					credential: {
+						authenticatorAttachment?: string | null | undefined;
+						clientExtensionResults?: Record<string, unknown> | undefined;
+						id: string;
+						rawId: string;
+						response: {
+							authenticatorData: string;
+							clientDataJSON: string;
+							signature: string;
+							userHandle?: string | null | undefined;
+						};
+						type: "public-key";
+					};
+					kind: "passkey";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "totp";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "recovery_code";
+				} | undefined;
+			};
+			meta: object;
+			output: {
+				allowUnverified: boolean;
+				approved: AdminPodApproval[];
+				changedAt: string | null;
+				changedBy: string | null;
+				decidableGroups: AppDecidesGroup[];
 				managed: boolean;
 				mode: PodAppsMode;
 				modeIsDefault: boolean;
@@ -51592,6 +51661,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				approved: AdminPodApproval[];
 				changedAt: string | null;
 				changedBy: string | null;
+				decidableGroups: AppDecidesGroup[];
 				managed: boolean;
 				mode: PodAppsMode;
 				modeIsDefault: boolean;
@@ -51639,6 +51709,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				approved: AdminPodApproval[];
 				changedAt: string | null;
 				changedBy: string | null;
+				decidableGroups: AppDecidesGroup[];
 				managed: boolean;
 				mode: PodAppsMode;
 				modeIsDefault: boolean;
@@ -51656,6 +51727,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				approved: AdminPodApproval[];
 				changedAt: string | null;
 				changedBy: string | null;
+				decidableGroups: AppDecidesGroup[];
 				managed: boolean;
 				mode: PodAppsMode;
 				modeIsDefault: boolean;
@@ -76692,7 +76764,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				request: {
 					id: string;
-					kind: "app_connection_request" | "capability_batch" | "device_enroll" | "device_link" | "device_request" | "intelligence_mcp" | "key_request" | "marketplace_key" | "mcp_server" | "oauth_consent" | "passkey_change" | "pod_app_approval" | "pod_app_trust" | "presence_mode" | "presence_sensitivity" | "recovery_codes" | "skill" | "tool" | "totp_enroll" | "trusted_issuer";
+					kind: "app_connection_request" | "capability_batch" | "device_enroll" | "device_link" | "device_request" | "intelligence_mcp" | "key_request" | "marketplace_key" | "mcp_server" | "oauth_consent" | "passkey_change" | "pod_app_approval" | "pod_app_decides" | "pod_app_trust" | "presence_mode" | "presence_sensitivity" | "recovery_codes" | "skill" | "tool" | "totp_enroll" | "trusted_issuer";
 				};
 			} | {
 				action: {
