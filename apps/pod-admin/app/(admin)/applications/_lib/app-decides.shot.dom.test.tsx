@@ -24,6 +24,7 @@ const policy = (
 ) =>
   reads()
     .loading("users.me")
+    .loading("presence.sensitivity")
     .ok("apps.adminPolicy", {
       mode: "all",
       modeIsDefault: true,
