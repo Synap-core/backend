@@ -88,7 +88,12 @@ export type DocumentContent =
   /** A reference to an address outside the pod. */
   | { kind: "link"; href: string | null; label: string }
   | { kind: "empty" }
-  | { kind: "content"; prepared: PreparedContent }
+  | {
+      kind: "content";
+      prepared: PreparedContent;
+      /** The document it is the body of (its images are read for it). */
+      documentId?: string | null;
+    }
   /**
    * A stored HTML page: run in the isolated frame (`html-frame`), with its
    * escaped source one toggle away. `tooLarge` past the 2 MB the console
@@ -206,5 +211,9 @@ export function documentContent(
       source: prepareContent(content, format),
     };
   }
-  return { kind: "content", prepared: prepareContent(content, format) };
+  return {
+    kind: "content",
+    prepared: prepareContent(content, format),
+    documentId: document.id ?? null,
+  };
 }

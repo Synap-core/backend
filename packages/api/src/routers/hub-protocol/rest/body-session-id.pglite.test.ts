@@ -1,7 +1,8 @@
 /**
  * A write names the session it belongs to in its body. That session must be the
- * person's own, as for the `X-Session-Id` header; any other is left out and the
- * write goes on. One table: every Hub door that files a write into a session.
+ * person's own, as for the `X-Session-Id` header; any other is REFUSED, and in
+ * the same words whether it is somebody else's or does not exist (a session that
+ * asks first can only hold a write if the session it names is never dropped). One table: every Hub door that files a write into a session.
  * An artifact and an approval, below it, answer "not found" instead.
  *
  * REAL, on PGlite: the routes, the sessions, the ownership read. OBSERVED, not
@@ -331,6 +332,20 @@ async function filedIn(door: Door, sessionId: string, header?: string) {
   return h.seen[0];
 }
 
+/** What a door answers for a session it refuses, the id left out of the words. */
+async function refusedFor(door: Door, sessionId: string, header?: string) {
+  h.seen.length = 0;
+  const res = await app(header).request(door.path, {
+    method: door.method,
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ ...door.body, sessionId }),
+  });
+  return {
+    status: res.status,
+    said: (await res.text()).replaceAll(sessionId, "<id>"),
+  };
+}
+
 describe.each(Object.entries(DOORS))("%s", (_name, door) => {
   it("is filed in the person's own session", async () => {
     expect(await filedIn(door, MINE)).toBe(MINE);
@@ -338,15 +353,18 @@ describe.each(Object.entries(DOORS))("%s", (_name, door) => {
     expect(await filedIn(door, MINE, HEADER)).toBe(MINE);
   });
 
-  it("is not filed in somebody else's, and goes on", async () => {
-    expect(await filedIn(door, THEIRS)).toBeNull();
-    expect(await filedIn(door, THEIRS, HEADER)).toBe(
-      door.header ? HEADER : null
-    );
+  it("is refused for somebody else's, and nothing is filed", async () => {
+    expect((await refusedFor(door, THEIRS)).status).toBe(403);
+    expect((await refusedFor(door, THEIRS, HEADER)).status).toBe(403);
+    expect(h.seen).toEqual([]);
   });
 
-  it("nor in one that does not exist", async () => {
-    expect(await filedIn(door, randomUUID())).toBeNull();
+  it("is refused for one that does not exist in exactly the same words", async () => {
+    const missing = randomUUID();
+    expect(await refusedFor(door, missing)).toEqual(
+      await refusedFor(door, THEIRS)
+    );
+    expect(h.seen).toEqual([]);
   });
 });
 

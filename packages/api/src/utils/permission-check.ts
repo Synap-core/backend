@@ -10,10 +10,7 @@
  * Returns immediately — no async event pipeline.
  */
 
-import {
-  trialStampOf,
-  TRIAL_RUN_WRITE_REFUSED_REASON,
-} from "@synap/capability-gate";
+import { TRIAL_RUN_WRITE_REFUSED_REASON } from "@synap/capability-gate";
 import {
   describeBoxDeclaration,
   parseBoxDeclaration,
@@ -27,6 +24,13 @@ import {
 } from "@synap-core/types/skill-rule";
 import { spacesCoveredWhole } from "@synap-core/types/grants";
 import { isAiWriteRequest } from "./ai-write.js";
+import {
+  isRunOwnBookkeeping,
+  readSessionGovernanceContext,
+  readStrictestSessionRule,
+  requestRuleSessionIds,
+  type SessionGovernanceContext,
+} from "./session-governance.js";
 import { classifySpaceOperation } from "@synap-core/types/workspaces";
 import {
   db,
@@ -372,46 +376,25 @@ function isFocusSessionCriteriaUpdate(
  * gate re-derives from the session because the agent's Hub call cannot carry
  * it explicitly.
  *
- * Best-effort: a lookup failure degrades to `false` (no forced proposal) rather
- * than blocking the write — the caller's own `forcePropose` and the rest of the
- * ladder are unaffected.
+ * A lookup failure asks first (the write proposes): an unread session is never
+ * read as "no rule". It does not block the write. The rule the gate applies
+ * is the strictest of every session the write belongs to
+ * (`readStrictestSessionRule`); this read keeps the slots.
  */
 async function loadSessionGovernanceContext(
   sessionId: string
 ): Promise<SessionGovernanceContext> {
   try {
-    const session = await db.query.focusSessions.findFirst({
-      where: eq(focusSessions.id, sessionId),
-      columns: { metadata: true, expectedOutputs: true },
-    });
-    const governance = (
-      session?.metadata as Record<string, unknown> | undefined
-    )?.governance as { forceProposeWrites?: unknown } | undefined;
-    return {
-      forceProposeWrites: governance?.forceProposeWrites === true,
-      trial: trialStampOf(session?.metadata) !== null,
-      expectedOutputs: Array.isArray(session?.expectedOutputs)
-        ? (session.expectedOutputs as ExpectedOutput[])
-        : [],
-    };
+    return await readSessionGovernanceContext(sessionId);
   } catch (err) {
     logger.warn(
       { err, sessionId },
-      "Failed to load session governance context — proceeding without it"
+      "Failed to load session governance context — it asks first"
     );
-    return { forceProposeWrites: false, trial: false, expectedOutputs: [] };
+    // Unread is never "no rule" (fail closed, as the capture graph): the
+    // write proposes. The rule itself is read by `readStrictestSessionRule`.
+    return { forceProposeWrites: true, trial: false, expectedOutputs: [] };
   }
-}
-
-/** What the ONE session read above yields: a governance flag and the slots. */
-interface SessionGovernanceContext {
-  forceProposeWrites: boolean;
-  /**
-   * A TRIAL run's session (the rule lab, design b199a3a4 slice 1b,
-   * `metadata.trial`): every AI write in it is refused.
-   */
-  trial: boolean;
-  expectedOutputs: ExpectedOutput[];
 }
 
 /**
@@ -1619,12 +1602,15 @@ export async function previewPermissionDecision(
  * used to run the client ladder and file the write into the client's newest
  * session. One read here, not one per call site.
  *
- * A door's own `sessionId` always wins. A `focus_session` subject is never
- * filled: those doors name the session they write about (`data.id`), and a
- * session's update belongs to that session, not to the one the caller is in.
+ * A door's own `sessionId` always wins. A door that passes `null` named none
+ * (`ctx.sessionId ?? null`), so the request's session fills it too: the
+ * session's rule (`forceProposeWrites`) must reach every write of it. A
+ * `focus_session` subject is never filled: those doors name the session they
+ * write about (`data.id`), and a session's update belongs to that session,
+ * not to the one the caller is in.
  */
 function withNamedSession(opts: PermissionCheckOpts): PermissionCheckOpts {
-  if (opts.sessionId !== undefined) return opts;
+  if (opts.sessionId) return opts;
   if (opts.subjectType.startsWith("focus_session")) return opts;
   const named = getNamedSessionId();
   if (!named) return opts;
@@ -2403,18 +2389,29 @@ async function evaluatePermission(
       isAiWrite && sessionId
         ? await loadSessionGovernanceContext(sessionId)
         : null;
+    // THE RULE the write follows: the strictest of every session it belongs
+    // to (the one it names, the one the caller named at the door, the run it
+    // comes from; `readStrictestSessionRule`). A session that cannot be read
+    // asks first. So naming another session, or a body handle beating the
+    // header, never takes a run's write out of its own session's rule.
+    const ruleSessionIds = [sessionId, ...requestRuleSessionIds()];
+    const sessionRule = isAiWrite
+      ? await readStrictestSessionRule([sessionId], {
+          ...(sessionId && sessionGovernance
+            ? { known: new Map([[sessionId, sessionGovernance]]) }
+            : {}),
+        })
+      : null;
     // A TRIAL run (the rule lab): nothing it writes may land, whatever a rule
     // or a floor would say. Its session's OWN row (stage, progress, close) is
     // its bookkeeping, not an output, and goes on. The capability gate and the
     // send door refuse its runs and sends on their own read, which fails
-    // closed; this read stays best-effort like the stamp above.
-    if (
-      sessionGovernance?.trial &&
-      !(
-        subjectType === "focus_session" &&
-        (data as { id?: unknown } | undefined)?.id === sessionId
-      )
-    ) {
+    // closed.
+    const ownBookkeeping = isRunOwnBookkeeping(
+      { subjectType, data },
+      ruleSessionIds
+    );
+    if (sessionRule?.trial && !ownBookkeeping) {
       return { denied: true, reason: TRIAL_RUN_WRITE_REFUSED_REASON };
     }
     // A LOOSENING settings change (raise a ceiling, widen a rule to auto,
@@ -2471,9 +2468,16 @@ async function evaluatePermission(
     const effectiveForcePropose =
       opts.forcePropose === true || isLooseningSettingsChange
         ? true
-        : sessionGovernance && !opts.ignoreSessionForcePropose
-          ? sessionGovernance.forceProposeWrites
+        : sessionRule && !opts.ignoreSessionForcePropose && !ownBookkeeping
+          ? sessionRule.forceProposeWrites
           : false;
+    // The force is the SESSION's alone (no door forced it): the card says the
+    // session asks for approval (rung 2.1's own words), never the generic
+    // "Changes its kind".
+    const forcedBySession =
+      effectiveForcePropose &&
+      opts.forcePropose !== true &&
+      !isLooseningSettingsChange;
 
     // The slot this change claims, if its own name names a declared deliverable
     // exactly. Written onto the proposal (pending row AND auto-approve receipt)
@@ -2575,7 +2579,9 @@ async function evaluatePermission(
         forcePropose: effectiveForcePropose,
         ...(opts.forcedForMemberReason
           ? { forcedForMemberReason: opts.forcedForMemberReason }
-          : {}),
+          : forcedBySession
+            ? { forcedForMemberReason: "SESSION_ASKS_FIRST" }
+            : {}),
         criteriaChange: isAgentCriteriaChange,
         possibleDuplicate: isAgentPossibleDuplicate,
         lifecycleMove: opts.lifecycleMove,
@@ -2735,7 +2741,7 @@ async function evaluatePermission(
               ? data.id
               : null
             : await resolveAgentProposalSessionOnce(
-                receiptSessionInput({
+                await receiptSessionInput({
                   userId,
                   agentUserId,
                   workspaceId,
@@ -2926,23 +2932,26 @@ async function evaluatePermission(
         // session belongs to that session's project. Reuses the pending door's
         // own derivation rather than re-implementing it — re-implementation at
         // each door is what produced the measured 0-of-670 `projectId` coverage.
-        const receiptProjectId = await deriveProposalProjectId({
-          projectId,
-          sessionId: governedSessionId,
-          // A session the hoist MINTED or REUSED (agent+goal) was never named by
-          // the caller, so it is derived: it groups the receipt, places nothing.
-          sessionSource:
-            governedSessionId === (sessionId ?? null)
-              ? sessionSource
-              : "derived",
-          threadId,
-          // Rung 3.5 parity with the PENDING door — an auto-approved write must
-          // land in the same project a proposed one would have.
-          focusProjectId:
-            !projectId && agentUserId
-              ? await getAgentFocusProjectId(agentUserId)
-              : null,
-        });
+        const receiptProjectId = await deriveProposalProjectId(
+          {
+            projectId,
+            sessionId: governedSessionId,
+            // A session the hoist MINTED or REUSED (agent+goal) was never named by
+            // the caller, so it is derived: it groups the receipt, places nothing.
+            sessionSource:
+              governedSessionId === (sessionId ?? null)
+                ? sessionSource
+                : "derived",
+            threadId,
+            // Rung 3.5 parity with the PENDING door — an auto-approved write must
+            // land in the same project a proposed one would have.
+            focusProjectId:
+              !projectId && agentUserId
+                ? await getAgentFocusProjectId(agentUserId)
+                : null,
+          },
+          db
+        );
         // The receipt spreads the caller's gate `data` FLAT (unlike the pending
         // door, which nests it inside the request-shaped envelope), so a
         // caller-supplied `expectedLabel` would land at exactly the top-level
@@ -3324,12 +3333,15 @@ async function evaluatePermission(
         let autoApprovedProposalId: string | undefined;
         // Only `proposals.reopen` stamps a keep.
         const { [PROPOSAL_KEPT_KEY]: _callerKeep, ...filedData } = data ?? {};
-        const receiptProjectId = await deriveProposalProjectId({
-          projectId,
-          sessionId: sessionId ?? null,
-          sessionSource,
-          threadId,
-        });
+        const receiptProjectId = await deriveProposalProjectId(
+          {
+            projectId,
+            sessionId: sessionId ?? null,
+            sessionSource,
+            threadId,
+          },
+          db
+        );
         try {
           const [receipt] = await db
             .insert(proposals)
@@ -4501,18 +4513,20 @@ export async function createPendingProposal(
  * Per-proposal correlation UUIDs would force one session per row, so
  * correlation is never treated as stable here.
  */
-function receiptSessionInput(input: {
+async function receiptSessionInput(input: {
   userId: string;
   agentUserId: string;
   workspaceId?: string | null;
   projectId?: string | null;
   channelId?: string | null;
   goal: string;
-}): ResolveOrCreateAgentProposalSessionInput {
+}): Promise<ResolveOrCreateAgentProposalSessionInput> {
   return {
     ...input,
     title: buildDerivedSessionTitle({ kind: "receipt", doing: input.goal }),
     stableCorrelation: false,
+    // A receipt opened inside a request that asks first asks first too.
+    asksFirst: (await readStrictestSessionRule([])).forceProposeWrites,
   };
 }
 
@@ -4532,7 +4546,7 @@ export async function resolveAgentRunReceipt(input: {
   goal: string;
 }): Promise<string | null> {
   return resolveAgentProposalSessionOnce(
-    receiptSessionInput({
+    await receiptSessionInput({
       ...input,
       projectId:
         input.projectId ?? (await getAgentFocusProjectId(input.agentUserId)),
@@ -4622,7 +4636,7 @@ async function createPendingProposalRow(
   ) {
     try {
       sessionId = await resolveOrCreateAgentProposalSession(
-        receiptSessionInput({
+        await receiptSessionInput({
           userId: input.userId,
           agentUserId: input.agentUserId,
           workspaceId: input.workspaceId,

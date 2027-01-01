@@ -24,7 +24,7 @@ import {
   httpStatusForTrpcError,
 } from "./_shared.js";
 import { jsonGoverned } from "../proposal-response.js";
-import { resolveVerifiedSessionId } from "../_middleware/session.js";
+import { requireOwnedSessionHandle } from "../_middleware/session.js";
 import {
   createLink,
   getLinksFor,
@@ -430,6 +430,16 @@ export function registerLinksRoutes(app: HubHono): void {
       if ("error" in actorResolution)
         return c.json({ error: actorResolution.error }, 400);
       const actorId = actorResolution.actorId;
+      // The session this write belongs to, checked ONCE for every gate below:
+      // the verified header, or a body handle that is the caller's own. A body
+      // handle that is not is refused (a session that asks first must hold the
+      // write that names it).
+      const sessionId =
+        (await requireOwnedSessionHandle(
+          userId,
+          c.get("sessionId"),
+          typeof body.sessionId === "string" ? body.sessionId : undefined
+        )) ?? null;
 
       if (isGenericDependency) {
         const result = await governedDependencyLink({
@@ -443,6 +453,7 @@ export function registerLinksRoutes(app: HubHono): void {
           userId,
           agentUserId: actorId !== userId ? actorId : undefined,
           requestWorkspaceId: workspaceId ?? null,
+          sessionId,
           ...(typeof body.reasoning === "string"
             ? { reasoning: body.reasoning }
             : {}),
@@ -501,14 +512,6 @@ export function registerLinksRoutes(app: HubHono): void {
           );
         }
         const purpose = rawPurpose as string | null | undefined;
-        // The verified X-Session-Id header wins; the body's handle only for
-        // a session the caller OWNS (never another user's), as capture does.
-        const sessionId =
-          (await resolveVerifiedSessionId(
-            userId,
-            c.get("sessionId"),
-            typeof body.sessionId === "string" ? body.sessionId : undefined
-          )) ?? null;
         const outcome = await setProjectWorkspaceMembershipGoverned({
           userId,
           agentUserId: actorId !== userId ? actorId : undefined,
@@ -544,6 +547,7 @@ export function registerLinksRoutes(app: HubHono): void {
       const perm = await checkPermissionOrPropose({
         userId,
         agentUserId: actorId !== userId ? actorId : undefined,
+        ...(sessionId ? { sessionId } : {}),
         workspaceId: isBlockedBy ? blockedByWorkspaceId : workspaceId,
         subjectType: "link",
         action: "create",

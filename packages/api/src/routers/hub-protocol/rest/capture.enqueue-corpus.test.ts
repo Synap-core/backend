@@ -109,6 +109,24 @@ vi.mock("./_shared.js", async (importOriginal) => {
   };
 });
 
+// The session handle door (its own suite pins the ownership SQL): a body
+// handle is the caller's own when it is in this set, else refused.
+const ownedSessionIds = new Set<string>();
+vi.mock("../_middleware/session.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  requireOwnedSessionHandle: vi.fn(
+    async (_userId: string, header?: string | null, body?: string | null) => {
+      if (!body || body === header) return header ?? undefined;
+      if (ownedSessionIds.has(body)) return body;
+      const { TRPCError } = await import("@trpc/server");
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: "The session named on this request is not yours.",
+      });
+    }
+  ),
+}));
+
 // Imports must come AFTER vi.mock (ESM hoisting handles this).
 import { OpenAPIHono } from "@hono/zod-openapi";
 import {
@@ -604,7 +622,21 @@ describe("POST /import/enqueue-corpus — thin door onto the existing background
     expect(input.sessionId).toBeNull();
   });
 
+  it("refuses a body session that is not the caller's, before anything is written", async () => {
+    ownedSessionIds.clear();
+    const app = buildTestApp(undefined, AGENT_SESSION_ID);
+    const res = await postEnqueue(
+      app,
+      validBody({ sessionId: EXPLICIT_SESSION_ID })
+    );
+
+    expect(res.status).toBe(403);
+    expect(vi.mocked(resolveImportSession)).not.toHaveBeenCalled();
+    expect(sendMock).not.toHaveBeenCalled();
+  });
+
   it("files the run under an explicit body session (--session)", async () => {
+    ownedSessionIds.add(EXPLICIT_SESSION_ID);
     const app = buildTestApp(undefined, AGENT_SESSION_ID);
     const res = await postEnqueue(
       app,

@@ -1,6 +1,12 @@
 /**
- * A Hub route reads a body's `sessionId` through `sessionOfWrite` or
- * `resolveVerifiedSessionId`: the person's own, or none.
+ * A Hub route reads a body's `sessionId` through `sessionOfWrite`,
+ * `requireOwnedSessionHandle` or `resolveVerifiedSessionId`: the person's own,
+ * or none (the first two REFUSE one that is not).
+ *
+ * `requireOwnedSessionHandle` is a check, and the stricter one: a session that
+ * asks for approval first can only hold a write if the session a request names
+ * is never dropped, so a handle that is not the caller's, or names no session,
+ * is refused in the same words either way (foreign and missing look alike).
  *
  * Reads the code of every Hub route file, whatever the body is called there,
  * and follows the body field by field. The files where another rule decides
@@ -11,16 +17,27 @@ import { join } from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
+/**
+ * A failure says HOW MANY and how to list them, never which: the list prints
+ * only with `LIST_DOORS=1`.
+ */
+function expectNone(found: string[]): void {
+  const message = process.env.LIST_DOORS
+    ? found.join("\n")
+    : `${found.length} found. Run this test with LIST_DOORS=1 to list them.`;
+  expect(found.length, message).toBe(0);
+}
+
 const REST = join(__dirname, "../routers/hub-protocol/rest");
 
 const AS_SENT: Record<string, [count: number, why: string]> = {
   "artifacts.ts": [
-    3,
-    "`assertMayRecordOutput` first: the people of the work may record there too",
+    4,
+    "`assertMayRecordOutput` first: the people of the work may record there too; the gate is handed the session it judged",
   ],
   "capture.ts": [
-    2,
-    "the import's reading step: `resolveImportSession` checks it, and reports one it left out",
+    1,
+    "the import analyze's reading step: `resolveImportSession` checks it",
   ],
   "events.ts": [1, "a label in the log of the caller's own agent run"],
   "memory.ts": [3, "a grouping label in the text of the caller's own notes"],
@@ -30,7 +47,11 @@ const AS_SENT: Record<string, [count: number, why: string]> = {
   ],
 };
 
-const CHECKS = new Set(["sessionOfWrite", "resolveVerifiedSessionId"]);
+const CHECKS = new Set([
+  "sessionOfWrite",
+  "requireOwnedSessionHandle",
+  "resolveVerifiedSessionId",
+]);
 
 /** The expression under its casts, awaits and parentheses. */
 function bare(e: ts.Expression): ts.Expression {
@@ -201,12 +222,14 @@ describe("a body's session id is checked before it is used", () => {
         ? []
         : [`${f}, ${allowed} allowed:\n  ${uses.join("\n  ")}`];
     });
-    expect(wrong, wrong.join("\n")).toEqual([]);
+    expectNone(wrong);
   });
 
   it("the doors that file into a session do check it", () => {
     const checked = files.filter((f) =>
-      /(?:sessionOfWrite|resolveVerifiedSessionId)\(/.test(sourceOf(f))
+      /(?:sessionOfWrite|requireOwnedSessionHandle|resolveVerifiedSessionId)\(/.test(
+        sourceOf(f)
+      )
     );
     expect(checked).toEqual(
       expect.arrayContaining([
@@ -261,6 +284,10 @@ describe("a body's session id is checked before it is used", () => {
       `const { sessionId: s } = c.req.valid("json"); f(await resolveVerifiedSessionId(u, null, s));`,
     ],
     [
+      "checked, refusing one that is not the caller's",
+      `const b = c.req.valid("json"); f(await requireOwnedSessionHandle(u, null, b.sessionId));`,
+    ],
+    [
       "only asked for",
       `const b = c.req.valid("json"); if (!b.sessionId) return; f();`,
     ],
@@ -270,5 +297,166 @@ describe("a body's session id is checked before it is used", () => {
     ],
   ])("lets one pass that is %s", (_how, code) => {
     expect(rawUses(route(code))).toEqual([]);
+  });
+});
+
+/** Calls that judge the session a request names (the three checks, and the artifact door's own). */
+const JUDGES = new Set([...CHECKS, "assertMayRecordOutput"]);
+/** The governed writes a route reaches: each must be handed the session its door judged. */
+const GATE_CALLS = new Set([
+  "checkPermissionOrPropose",
+  "governedDependencyLink",
+  "setProjectWorkspaceMembershipGoverned",
+]);
+
+/**
+ * Every governed write, in a route that judges a session, that is NOT handed one,
+ * as `line: callee`. A door that checks the body's session once and passes it to
+ * only some of its gates lets the others judge the write by the header alone (or
+ * by none): each call carries it, or the rule of the session it names is lost.
+ */
+function gatesWithoutSession(source: string): string[] {
+  const file = ts.createSourceFile(
+    "route.ts",
+    source,
+    ts.ScriptTarget.Latest,
+    true
+  );
+  const out: string[] = [];
+  const calleeOf = (n: ts.CallExpression): string => {
+    const e = n.expression;
+    if (ts.isIdentifier(e)) return e.text;
+    if (ts.isPropertyAccessExpression(e)) return e.name.text;
+    return "";
+  };
+  const scan = (fn: ts.Node) => {
+    const calls: ts.CallExpression[] = [];
+    const collect = (n: ts.Node): void => {
+      if (ts.isCallExpression(n)) calls.push(n);
+      ts.forEachChild(n, collect);
+    };
+    collect(fn);
+    if (!calls.some((n) => JUDGES.has(calleeOf(n)))) return;
+    // The names the judged value is kept under (`const s = await judge(...)`),
+    // and whether the judge is one that returns none (the body's own text
+    // is then the value it judged).
+    const judged = new Set<string>();
+    const declare = (n: ts.Node): void => {
+      if (
+        ts.isVariableDeclaration(n) &&
+        ts.isIdentifier(n.name) &&
+        n.initializer &&
+        /\b(?:requireOwnedSessionHandle|sessionOfWrite|resolveVerifiedSessionId)\b/.test(
+          n.initializer.getText(file)
+        )
+      ) {
+        judged.add(n.name.text);
+      }
+      ts.forEachChild(n, declare);
+    };
+    declare(fn);
+    const bodyJudged = calls.some(
+      (n) => calleeOf(n) === "assertMayRecordOutput"
+    );
+    // The `sessionId` the call hands at ITS top level (never one inside `data`):
+    // the value text of each, or the name of a shorthand.
+    const handed = (arg: ts.Node | undefined): string[] => {
+      const out: string[] = [];
+      const walk = (n: ts.Node): void => {
+        if (ts.isPropertyAssignment(n) && n.name.getText(file) === "data")
+          return;
+        if (
+          ts.isPropertyAssignment(n) &&
+          n.name.getText(file) === "sessionId"
+        ) {
+          out.push(n.initializer.getText(file));
+        }
+        if (
+          ts.isShorthandPropertyAssignment(n) &&
+          n.name.text === "sessionId"
+        ) {
+          out.push("sessionId");
+        }
+        ts.forEachChild(n, walk);
+      };
+      if (arg) walk(arg);
+      return out;
+    };
+    const isJudgedValue = (text: string): boolean =>
+      [...judged].some((name) => new RegExp(`\\b${name}\\b`).test(text)) ||
+      (bodyJudged && /^body\.sessionId\b/.test(text));
+    for (const n of calls) {
+      if (!GATE_CALLS.has(calleeOf(n))) continue;
+      if (handed(n.arguments[0]).some(isJudgedValue)) continue;
+      const { line } = file.getLineAndCharacterOfPosition(n.getStart(file));
+      out.push(`${line + 1}: ${calleeOf(n)}`);
+    }
+  };
+  const routes = (n: ts.Node): void => {
+    if (
+      ts.isCallExpression(n) &&
+      n.arguments.some(
+        (a) => ts.isArrowFunction(a) || ts.isFunctionExpression(a)
+      ) &&
+      /^(app|hub|router)\.\w+$/.test(n.expression.getText(file))
+    ) {
+      scan(n);
+      return;
+    }
+    ts.forEachChild(n, routes);
+  };
+  routes(file);
+  return out;
+}
+
+describe("a door that judges a session hands it to EVERY governed write", () => {
+  const files = readdirSync(REST).filter(
+    (f) => f.endsWith(".ts") && !f.includes(".test.")
+  );
+
+  it("in every Hub route", () => {
+    const wrong = files.flatMap((f) => {
+      const bad = gatesWithoutSession(readFileSync(join(REST, f), "utf8"));
+      return bad.length ? [`${f}:\n  ${bad.join("\n  ")}`] : [];
+    });
+    expectNone(wrong);
+  });
+
+  it.each([
+    [
+      "a gate reached without the session",
+      `const s = await requireOwnedSessionHandle(u, null, b.sessionId); await checkPermissionOrPropose({ userId });`,
+      1,
+    ],
+    [
+      "one of two gates without it",
+      `const s = await sessionOfWrite(c, b.sessionId); await governedDependencyLink({ sessionId: s }); await checkPermissionOrPropose({ userId });`,
+      1,
+    ],
+    [
+      "the session only inside the data",
+      `const s = await requireOwnedSessionHandle(u, null, b.sessionId); await checkPermissionOrPropose({ userId, data: { sessionId: s } });`,
+      1,
+    ],
+    [
+      "the body's own text where the judge returned a value",
+      `const s = await requireOwnedSessionHandle(u, null, b.sessionId); await checkPermissionOrPropose({ userId, sessionId: b.sessionId });`,
+      1,
+    ],
+  ])("sees %s", (_how, code, n) => {
+    expect(gatesWithoutSession(route(code))).toHaveLength(n);
+  });
+
+  it.each([
+    [
+      "every gate handed it",
+      `const s = await sessionOfWrite(c, b.sessionId); await governedDependencyLink({ sessionId: s }); await checkPermissionOrPropose({ ...(s ? { sessionId: s } : {}), userId });`,
+    ],
+    [
+      "a route that judges no session",
+      `await checkPermissionOrPropose({ userId });`,
+    ],
+  ])("lets one pass that is %s", (_how, code) => {
+    expect(gatesWithoutSession(route(code))).toEqual([]);
   });
 });
