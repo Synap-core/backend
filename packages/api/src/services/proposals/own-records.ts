@@ -626,7 +626,7 @@ export async function personWhoseOwnRecordsRequestTouches(
   // In a space, what the space's own gates judge is never one person's
   // request: a record (`record-gate.ts`: who may open it, its owner's rung,
   // the space deciding what enters it), a document (its read floor keeps its
-  // text from whoever may not read it, and its edit floor at the approval), a
+  // text from a reader who may not read it, and its edit floor at the approval), a
   // session (the session rung and its redaction), and a part that cannot be
   // judged (the gate makes it wait).
   const gated = (part: Part) =>
