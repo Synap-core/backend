@@ -61,6 +61,11 @@ import { revokePageSharesOf } from "../services/sharing/page-share-rows.js";
 import { kratosAdmin } from "@synap/auth";
 import { removeAgentsOfPerson } from "../services/agents-of-person.js";
 import {
+  endPendingInvitesOf,
+  tellCpInvitesEnded,
+  type EndedInvite,
+} from "./workspaces/end-pending-invites.js";
+import {
   accountsAbove,
   assertAccountNotAbove,
   podRanks,
@@ -1529,6 +1534,7 @@ export const systemRouter = router({
    *     governance rules and sync state retired — before anything is deleted,
    *     so a failure keeps the user and the deletion can be retried
    *   - workspace memberships
+   *   - the invites still waiting for them
    *   - agent users created by the target (users with
    *     agentMetadata.createdByUserId === target.id; users.user_type='agent')
    *   - api keys owned by the target
@@ -1617,9 +1623,17 @@ export const systemRouter = router({
       await revokePageSharesOf(input.userId, ctx.userId);
 
       let removedAgents: string[] = [];
+      let endedInvites: EndedInvite[] = [];
       // All cascades + the user delete in one transaction so a partial failure
       // doesn't leave orphaned rows pointing at a deleted user id.
       await db.transaction(async (tx) => {
+        // 0. The invites still waiting for them, while their addresses are
+        //    known: the link would make them a new account.
+        endedInvites = await endPendingInvitesOf(tx, {
+          userId: input.userId,
+          from: { pod: true, byPodOwner: podRole(ctx.userId) === "owner" },
+        });
+
         // 1. Workspace memberships owned by the target.
         await tx
           .delete(workspaceMembers)
@@ -1643,6 +1657,7 @@ export const systemRouter = router({
         // 4. The user row itself.
         await tx.delete(users).where(eq(users.id, input.userId));
       });
+      tellCpInvitesEnded(endedInvites, ctx.userId);
       for (const personId of [input.userId, ...removedAgents])
         announceAccessLost({ personId });
 
