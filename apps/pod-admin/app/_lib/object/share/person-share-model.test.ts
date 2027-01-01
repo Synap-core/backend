@@ -85,7 +85,7 @@ describe("standingWords", () => {
     const live = (rows: Extract<ViewStanding, { mode: "live" }>["rows"]) =>
       words({ mode: "live", rows });
     expect(live({ seen: 40, of: 40, more: false })).toBe(
-      "ana@x.test is on your team here: they see the live view. They see all the rows you see (40). They aren’t notified: copy the link above and send it to them."
+      "ana@x.test is on your team here: they see the live view. They see all the rows you see (40). They aren’t notified: copy the link and send it to them."
     );
     expect(live({ seen: 12, of: 40, more: false })).toContain(
       "They see 12 of the 40 rows you see."

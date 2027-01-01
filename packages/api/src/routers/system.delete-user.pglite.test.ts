@@ -51,6 +51,7 @@ vi.mock("../services/capabilities/capability-nango-sync.js", () => ({
 }));
 
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
+import { getPodAdminRole, podRankOf } from "../utils/workspace-role.js";
 import { systemRouter } from "./system.js";
 
 const POD_ADMIN_WS = randomUUID();
@@ -152,10 +153,78 @@ beforeEach(() => {
 });
 
 describe("deleting an account", () => {
+  it("is announced once it is done, so the person's open connections are asked again", async () => {
+    const gone = await person();
+    const theirAgent = randomUUID();
+    await account(theirAgent, "agent");
+    await q(`update users set created_by_user_id = $1 where id = $2`, [
+      gone,
+      theirAgent,
+    ]);
+    const posted: unknown[] = [];
+    vi.stubGlobal("fetch", async (url: unknown, init?: { body?: string }) => {
+      if (String(url).endsWith("/bridge/emit"))
+        posted.push(JSON.parse(init?.body ?? "{}"));
+      return new Response("{}");
+    });
+    try {
+      await refused(ADMIN, OWNER, "the owner uses Change the owner.");
+      expect(posted).toEqual([]);
+      await deleted(ADMIN, gone);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    // Their agents too: a key an agent holds in its own name reads for it.
+    for (const personId of [gone, theirAgent])
+      expect(posted).toContainEqual({
+        event: "access:lost",
+        data: { personId },
+        userId: personId,
+      });
+  });
+
   it("the pod owner's: nobody, before the pod is handed over", async () => {
     // The rank check (`assertAccountNotAbove`) answers first: nobody is above
     // the owner.
     await refused(ADMIN, OWNER, "the owner uses Change the owner.");
+  });
+
+  it("the pod owner's when the Pod Admin space only names them: nobody either, until they are removed from the pod", async () => {
+    const seat = (role: string) =>
+      q(
+        `insert into workspace_members (id, workspace_id, user_id, role) values (gen_random_uuid(), $1, $2, $3)`,
+        [POD_ADMIN_WS, OWNER, role]
+      );
+    await q(
+      `delete from workspace_members where workspace_id = $1 and user_id = $2`,
+      [POD_ADMIN_WS, OWNER]
+    );
+    try {
+      await refused(ADMIN, OWNER, "the owner uses Change the owner.");
+
+      // Another person seated as owner there owns the pod: the name says
+      // nothing any more, and the pod's owner is the one who is protected.
+      const other = await person();
+      await q(
+        `insert into workspace_members (id, workspace_id, user_id, role) values (gen_random_uuid(), $1, $2, 'owner')`,
+        [POD_ADMIN_WS, other]
+      );
+      await refused(ADMIN, other, "the owner uses Change the owner.");
+      expect(await podRankOf(OWNER)).toBeNull();
+      await q(`delete from workspace_members where user_id = $1`, [other]);
+
+      await q(
+        `insert into pod_members (id, user_id, pod_role, removed_at) values (gen_random_uuid(), $1, 'member', now())`,
+        [OWNER]
+      );
+      expect(await podRankOf(OWNER)).toBeNull();
+      // Protected, never given the role.
+      await q(`delete from pod_members where user_id = $1`, [OWNER]);
+      expect(await podRankOf(OWNER)).toBe("owner");
+      expect(await getPodAdminRole(OWNER)).toBeNull();
+    } finally {
+      await seat("owner");
+    }
   });
 
   it("a pod admin's: not another admin, but the pod's owner", async () => {

@@ -580,6 +580,7 @@ describe("the person's approval cannot be claimed by a caller", () => {
     for (const patch of [
       { intent: "x.y" },
       { urlPatterns: ["example.com/*"] },
+      { urlPatternsSource: "synap" },
       { inputMap: { params: {} } },
       {
         offer: {

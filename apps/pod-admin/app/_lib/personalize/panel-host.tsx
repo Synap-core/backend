@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Where the Page panel and a made page's Share open: beside their button on a
+ * Where the Page panel and Share open: beside their button on a
  * wide window, a sheet on a phone (full height, or as tall as what it holds
  * from the bottom), so the filled button is always in reach. The host is chosen when it opens and kept until it closes: turning a
  * phone, or narrowing a window, takes nothing half filled in away.
@@ -19,11 +19,23 @@ import {
 } from "@heroui/react";
 import { SM_UP, useMediaQuery } from "../../../lib/use-media-query";
 
+const LOOKS = {
+  filled: { color: "primary", radius: "md", className: "shrink-0" },
+  quiet: { variant: "bordered", radius: "md", className: "shrink-0" },
+  icon: {
+    variant: "light",
+    radius: "full",
+    className: "shrink-0 bg-background/80 backdrop-blur-sm",
+  },
+} as const;
+
 export function PanelHost({
   isOpen,
   onOpenChange,
   label,
   button,
+  look = "filled",
+  icon,
   mark,
   name,
   tip,
@@ -38,6 +50,10 @@ export function PanelHost({
   label: string;
   /** The button's words. */
   button: string;
+  /** The header's one filled button; one beside others; or its icon alone. */
+  look?: "filled" | "quiet" | "icon";
+  /** Before the button's words, or in their place (`look="icon"`). */
+  icon?: ReactNode;
   /** Beside the button's words: how what it opens stands now. */
   mark?: ReactNode;
   /** The button's words and its mark, said. */
@@ -56,18 +72,30 @@ export function PanelHost({
   const fits = useMediaQuery(SM_UP);
   const [wide, setWide] = useState(fits);
   if (!isOpen && wide !== fits) setWide(fits);
-  const door = {
-    size: "sm",
-    color: "primary",
-    radius: "md",
-    className: "shrink-0",
-    "aria-label": name,
-    title: tip,
-    endContent: mark,
-    startContent: running ? (
-      <Spinner size="sm" color="current" aria-hidden />
-    ) : undefined,
-  } as const;
+  const lead = running ? (
+    <Spinner size="sm" color="current" aria-hidden />
+  ) : (
+    icon
+  );
+  const door =
+    look === "icon"
+      ? ({
+          ...LOOKS.icon,
+          size: "sm",
+          isIconOnly: true,
+          "aria-label": name ?? button,
+          title: tip ?? button,
+          children: lead,
+        } as const)
+      : ({
+          ...LOOKS[look],
+          size: "sm",
+          "aria-label": name,
+          title: tip,
+          endContent: mark,
+          startContent: lead,
+          children: button,
+        } as const);
   if (wide) {
     return (
       <Popover
@@ -76,7 +104,7 @@ export function PanelHost({
         onOpenChange={onOpenChange}
       >
         <PopoverTrigger>
-          <Button {...door}>{button}</Button>
+          <Button {...door} />
         </PopoverTrigger>
         <PopoverContent
           aria-label={label}
@@ -96,9 +124,7 @@ export function PanelHost({
         aria-haspopup="dialog"
         aria-expanded={isOpen}
         onPress={() => onOpenChange(true)}
-      >
-        {button}
-      </Button>
+      />
       <Modal
         isOpen={isOpen}
         onClose={() => onOpenChange(false)}

@@ -216,9 +216,9 @@ vi.mock("@heroui/react", async (importOriginal) => {
   };
 });
 
-import { PageShareSteps } from "./page-share-steps";
 import type { PageSending } from "./page-sending";
-import type { PublicCopy } from "./public-section";
+import { ShareSteps } from "./share-steps";
+import type { PublicCopy } from "./use-public-copy";
 import { usePagePeople } from "./use-page-people";
 
 /** What goes out is known, and is the page as it is. */
@@ -244,30 +244,21 @@ function Harness({ documentId = "page-1", enabled = true }) {
   return (
     <>
       <button onClick={people.onOpen}>open</button>
-      <PageShareSteps
+      <ShareSteps
         key={documentId}
-        sending={SENDING}
-        people={people}
-        publicCopy={NO_LINK}
-        download={{
-          state: {
-            items: [],
-            unavailable: null,
-            pdfRoute: "pod",
-            running: false,
-          },
-          receipt: null,
-          onOpen() {},
-          onAction() {},
-          makePdf() {},
+        share={{
+          sending: SENDING,
+          people,
+          publicCopy: NO_LINK,
+          download: null,
+          person: null,
+          file: null,
+          said: "",
+          copyFailed: false,
+          onCopyResult() {},
         }}
-        made={false}
-        paper={undefined}
         spaceName="Operations"
         link="https://pod.test/open/document/page-1"
-        linkFailed={false}
-        onLinkCopied={() => {}}
-        seenPdf={null}
       />
     </>
   );

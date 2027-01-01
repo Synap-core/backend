@@ -45,7 +45,7 @@ import {
 } from "../../utils/document-edit-access.js";
 import { readCurrentDocumentBody } from "../document-patch/read-document-at.js";
 import { isFramePage } from "../surfaces/frame-read.js";
-import { publishPinId } from "./publish-service.js";
+import { publishPinId } from "./published-text.js";
 import {
   pageFingerprint,
   publishedReadsPlan,

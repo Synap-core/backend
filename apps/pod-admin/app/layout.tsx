@@ -5,6 +5,7 @@ import localFont from "next/font/local";
 import "./synap-tokens.css";
 import "./globals.css";
 import { Providers } from "./providers";
+import { readPreviewBuild } from "./_lib/object/content/local-pack/preview-comment-model";
 import { TranslationGuard } from "./_lib/translation-guard";
 import { DesktopWindowProvider } from "./_lib/desktop-window";
 import { isDesktopWindow } from "../lib/desktop-window";
@@ -133,6 +134,7 @@ export default async function RootLayout({
         <TranslationGuard />
         <Providers
           podUrl={serverPodUrl()}
+          preview={readPreviewBuild(process.env.POD_ADMIN_PREVIEW)}
           identityId={publicPage ? null : identityId}
           consoleRole={consoleRole}
           publicPage={publicPage}

@@ -438,6 +438,17 @@ describe("deckFromMade", () => {
     expect(shown.slides[1]!.notes).toContain("say it slowly");
   });
 
+  it("shows the notes a page holds even when its recipe says it does not: an earlier version restored", () => {
+    // The notes are in the page, the recipe is that of a later make without.
+    const held = { ...made({}, { notes: true }), recipe: made().recipe };
+    expect(held.html).toContain('<aside class="notes"');
+    const restored = deckFromMade(held)!;
+    expect(restored.showNotes).toBe(true);
+    expect(restored.slides[1]!.notes).toContain("say it slowly");
+    // A page with no aside stays as it was.
+    expect(deckFromMade(made())!.showNotes).toBe(false);
+  });
+
   it("answers null for a page somebody changed into what no template draws", () => {
     const input = made();
     const changed = (from: string, to: string) => {

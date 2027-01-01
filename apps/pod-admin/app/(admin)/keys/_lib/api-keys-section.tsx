@@ -58,12 +58,15 @@ import { KEYS_CATALOGS } from "./copy";
 import { formatRelative, readableError } from "../../../../lib/format";
 import {
   categoryLabel,
+  isPodKey,
+  podKeyMark,
   KEY_CATEGORIES,
   KEY_SORTS,
   KEY_STATUS_FILTERS,
   categorize,
   holderName,
   keySpaceOptions,
+  isLiveKey,
   keyStatus,
   keyTypeCounts,
   queryKeys,
@@ -363,7 +366,7 @@ export function ApiKeysSection() {
                   onOpen={() => setOpened(k)}
                   onRevoke={k.isActive ? () => setRevokeTarget(k) : undefined}
                   onRotate={
-                    k.isActive && categorize(k) !== "system"
+                    isLiveKey(k) && categorize(k) !== "system"
                       ? () => rotate.mutate({ keyId: k.id })
                       : undefined
                   }
@@ -470,6 +473,7 @@ export function KeyRow({
   const secondary = [
     // Which app / computer / agent holds it — the badge says what it is.
     holderName(apiKey),
+    isPodKey(apiKey) ? podKeyMark() : null,
     lastUsed,
     created,
   ]

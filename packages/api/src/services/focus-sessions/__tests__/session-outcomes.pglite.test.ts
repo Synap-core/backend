@@ -33,70 +33,29 @@ vi.mock("@synap/database", async (importOriginal) => {
   return { ...actual, db: drizzle(client) };
 });
 
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import { getTableName } from "drizzle-orm";
 import {
-  focusSessions,
-  artifacts,
-  links,
-  proposals,
-  entities,
-  documents,
-  views,
-  automations,
-  playbooks,
-  channels,
-  channelMembers,
-  users,
-  podMembers,
-  projectMembers,
-  workspaces,
-  workspaceMembers,
-  apiKeys,
-} from "@synap/database";
+  allSchemaTables,
+  pgliteSchemaDdl,
+} from "../../../__tests__/pglite-ddl.js";
 import { focusSessionsRouter } from "../../../routers/focus-sessions.js";
 
 const USER = "user-1";
 const DOC_DECK = randomUUID();
 const DOC_STRAY = randomUUID();
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t : "text";
-    return `"${c.name}" ${type}${c.primary ? " primary key default gen_random_uuid()" : ""}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
-
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
 describe("focusSessions.outputs — outcomes / inputs / unattached reach the wire", () => {
   beforeAll(async () => {
-    for (const t of [
-      focusSessions,
-      artifacts,
-      links,
-      proposals,
-      entities,
-      documents,
-      views,
-      automations,
-      playbooks,
-      channels,
-      channelMembers,
-      users,
-      podMembers,
-      projectMembers,
-      workspaces,
-      workspaceMembers,
-      apiKeys,
-    ]) {
-      await h.client!.exec(ddlFor(t as unknown as PgTable));
-    }
+    // Every table the reads name; the evaluations table is its migration's.
+    await h.client!.exec(
+      pgliteSchemaDdl(
+        allSchemaTables().filter(
+          (t) => getTableName(t) !== "session_evaluations"
+        )
+      )
+    );
     await h.client!.exec(
       readFileSync(
         join(

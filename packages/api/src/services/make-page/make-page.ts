@@ -93,6 +93,14 @@ export const PAGE_BASE_MESSAGE = {
   },
 } as const;
 
+/**
+ * What the page's history says of the version a make wrote. The one line of
+ * it, read back by `base-text-backfill.ts` to find the page as it was made.
+ */
+export const MADE_AGAIN_PREFIX = "Made again from the document (revision ";
+export const madeAgainMessage = (revision: number): string =>
+  `${MADE_AGAIN_PREFIX}${revision})`;
+
 /** The same text made the same way is the same base: ten times over, it is named once. */
 export const withBase = (
   bases: PageBase[],
@@ -390,7 +398,7 @@ export async function makePageFromDocument(input: {
         // the version this checkpoint keeps, and `replaceEdits` said so.
         structure: null,
         checkpoint: {
-          message: `Made again from the document (revision ${source.contentRevision})`,
+          message: madeAgainMessage(source.contentRevision),
         },
       }
     );

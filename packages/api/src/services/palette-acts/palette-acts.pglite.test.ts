@@ -271,6 +271,71 @@ describe("who may see it", () => {
   });
 });
 
+describe("a pasted link's reader", () => {
+  const LINK = "https://news.example.org/a/1";
+  const reads = async (source: string | null, workspaceId: string | null) =>
+    q(
+      `update skills set url_patterns = '{news.example.org/a/*}', url_patterns_source = $1, intent = 'read_webpage' where id = $2`,
+      [
+        source,
+        await skill("news_read", {
+          offer: null,
+          scope: workspaceId ? "workspace" : "pod",
+          workspaceId,
+        }),
+      ]
+    );
+
+  it.each([
+    ["synap", "now"],
+    ["acme", "form"],
+    [null, "form"],
+  ])("recorded from %s: %s", async (source, start) => {
+    await reads(source, null);
+    expect(await acts(LINK)).toEqual([
+      expect.objectContaining({
+        kind: "read_link",
+        verbId: "news_read",
+        publisher: source,
+        start,
+      }),
+    ]);
+  });
+
+  it.each([
+    ["first", "synap", "acme"],
+    ["last", "acme", "synap"],
+  ])(
+    "two copies of one name from two catalogs are nobody's (official read %s)",
+    async (_when, one, two) => {
+      await reads(one, null);
+      await reads(two, WS);
+      expect(await acts(LINK, WS)).toEqual([
+        expect.objectContaining({ publisher: null, start: "form" }),
+      ]);
+    }
+  );
+
+  it.each([
+    ["first", "synap", "acme"],
+    ["last", "acme", "synap"],
+  ])(
+    "so are two copies of one offer (official read %s)",
+    async (_when, one, two) => {
+      await skill("cf_list_zones", { offer: { ...FIND, source: one } });
+      await skill("cf_list_zones", {
+        offer: { ...FIND, source: two },
+        scope: "workspace",
+        workspaceId: WS,
+      });
+      const found = await acts("mysite.com", WS);
+      expect(found.length).toBeGreaterThan(0);
+      for (const act of found)
+        expect(act).toMatchObject({ publisher: null, start: "form" });
+    }
+  );
+});
+
 describe("what the person turned on speaks for a name", () => {
   it("a verb that is off is one row to turn it on", async () => {
     await skill("cf_list_zones", { approved: false, pack: PACK });

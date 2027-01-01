@@ -119,6 +119,7 @@ vi.mock("./private-landing.js", () => ({
   keepConnectionRecordsPrivate: vi.fn(async () => false),
   // Matching on records the owner alone reads: its own suite is the real-path test.
   privateMatchingFor: vi.fn(async () => null),
+  sharedGuardFor: vi.fn(() => async () => "own"),
   readerOfOwner: vi.fn(async (c: { owner: string }) => c.owner),
 }));
 vi.mock("./sync-state-store.js", async (importOriginal) => {

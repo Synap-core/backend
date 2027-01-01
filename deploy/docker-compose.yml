@@ -448,6 +448,10 @@ services:
       # takes them, finds no rule and calls them done) and delete the queues the
       # older one still sends to.
       SYNAP_PROCESS_ROLE: api
+      # The process knows it is the canary: start work that empties what the
+      # older backend still reads does not run here (apps/api
+      # startup/move-webhook-secrets-once-serving.ts). No other service sets it.
+      SYNAP_UPDATE_CANARY: "1"
       DATABASE_URL: postgresql://synap:${POSTGRES_PASSWORD}@postgres:5432/synap?application_name=backend-canary
       # The canary only has to boot and pass a health check, but it runs
       # BESIDE the production backend on the same Postgres. With the shared

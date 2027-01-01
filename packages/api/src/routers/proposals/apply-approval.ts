@@ -109,6 +109,7 @@ import {
   assertMayDecideProposalAt,
   refuseAgentProposalApprover,
 } from "./review-authority.js";
+import { assertMayWriteInSpace, writtenSpaceOf } from "./written-space.js";
 import { personIsApproving } from "../../services/capabilities/skill-born-approved.js";
 import {
   applyGovConfigChange,
@@ -567,7 +568,6 @@ export interface GovernanceWorkGuidelineProposalData {
   evidence?: {
     occurrences: number;
     sessions: number;
-    signature: string;
     windowDays: number;
     sampleSessionIds: string[];
   };
@@ -806,6 +806,11 @@ export async function completeProposalApproval(
   viaApp: { publicId: string; name: string } | null,
   options?: { onProgress?: MaterializeOptions["onProgress"] }
 ): Promise<ProposalExecutorResult> {
+  await assertMayWriteInSpace(
+    args.proposal,
+    args.userId,
+    writtenSpaceOf(args.proposal)
+  );
   // Read before it applies: a delete takes the record this right hangs on.
   const asRecordOwner = await decidesAsRecordOwner(args.proposal, args.userId);
   // Whose request it is goes with the run, to where an account is resolved

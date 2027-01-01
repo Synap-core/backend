@@ -27,6 +27,7 @@ import {
   CELL_FRAME_PROPOSED_CONTENT_FORMATS,
   CELL_FRAME_PROPOSED_OPS,
   CELL_BRIDGE_LIVE_OPS,
+  CELL_BRIDGE_EDITOR_POD_LENS_OPS,
   CELL_BRIDGE_POD_LENS_OPS,
   CELL_BRIDGE_SPACE_NARROW_OPS,
   MAP_SELECTION_TYPES,
@@ -188,6 +189,8 @@ import {
  * 73 adds a page edited by hand (`pageLayout.get`, `save_page`).
  * 74 adds `type` to `relations.members` (a list made by hand).
  * 75 adds one image of a markdown document (`documents.image`).
+ * 76 adds what the bar makes (`create_document`, `create_view`).
+ * 79 adds the error codes `UNAUTHORIZED`, `TOO_MANY_REQUESTS`, `UNREACHABLE`.
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -290,9 +293,17 @@ const RECORDED_SHAPES: Record<number, string> = {
   // 75: this test's own shape code run in Node (the same script reproduces the
   // recorded 74 hash); CI checks it.
   75: "71021741c14b17a6a2b7d005541b0c32dcaceaabab3a51daa4087ad148d8ee6d",
-  // 77 adds the open kind `cell`: this test's own shape code run in Node (the
-  // same script reproduces the recorded 75 hash); CI checks it.
-  77: "603720a9f5c66d487deced30da1736f098b3ceea8325604e2ff626718e6b95cc",
+  // 76: printed by this test in CI, on top of 75.
+  76: "a7e81b161fe5e299d2c2bff9f4723d94c06e7734ecdbb60268dcb698c59677c5",
+  // 78: this test's own shape code run in Node, on top of 76 (77 is claimed by
+  // another open change); without `editorPodLensOps` it gives back 76's hash.
+  78: "c7ea9edf1a7026972b7d27d1a625779f3302694507ce590fd0e0bc6da01ea575",
+  // 79: this test's own shape code run in Node (the same script reproduces the
+  // recorded 78 hash without the three codes); CI checks it.
+  79: "6f37a006233f756aec61aede42452f66638b717b5d7aa6baea3e31a2da85138b",
+  // 80 adds the open kind `cell`: this test's own shape code run in Node (the
+  // same script reproduces the recorded 79 hash); CI checks it.
+  80: "f753ea54878b8eaecf233173003a2ecdb3e848237fc5bd89a7fb3131be2439e7",
 };
 
 describe("the frame contract's version", () => {
@@ -334,6 +345,7 @@ describe("the frame contract's version", () => {
           mentionableKinds: CHAT_MENTIONABLE_KINDS,
           commandBarMessage: COMMAND_BAR_MESSAGE_FIELDS,
           podLensOps: [...CELL_BRIDGE_POD_LENS_OPS].sort(),
+          editorPodLensOps: [...CELL_BRIDGE_EDITOR_POD_LENS_OPS].sort(),
           openSlugKinds: FRAME_OPEN_SLUG_KINDS,
           spaceNarrowOps: [...CELL_BRIDGE_SPACE_NARROW_OPS].sort(),
           mapSelectionTypes: MAP_SELECTION_TYPES,
@@ -468,6 +480,10 @@ describe("the frame contract's version", () => {
       "FRAME_READ_UNDECLARED",
       // Frame contract 60.
       "ANSWER_TOO_LARGE",
+      // Frame contract 79.
+      "UNAUTHORIZED",
+      "TOO_MANY_REQUESTS",
+      "UNREACHABLE",
     ]);
   });
 
@@ -726,6 +742,21 @@ describe("the frame contract at 72 (the bar sends a line)", () => {
   });
 });
 
+describe("the frame contract at 76 (the bar makes)", () => {
+  it("is at least 76 from what the bar makes on (create_document: a title alone; create_view: a type, a name, a kind; both governed by the view's trust)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(76);
+    expect(CELL_BRIDGE_WRITE_OPS.create_document).toEqual({ title: "string" });
+    expect(CELL_BRIDGE_WRITE_OPS.create_view).toEqual({
+      type: "string!",
+      name: "string",
+      profileSlug: "string",
+    });
+    // Both answer within the usual wait: no longer wait of their own.
+    expect(CELL_BRIDGE_WRITE_WAIT_MS).not.toHaveProperty("create_document");
+    expect(CELL_BRIDGE_WRITE_WAIT_MS).not.toHaveProperty("create_view");
+  });
+});
+
 describe("the frame contract at 55", () => {
   it("is at least 55 from the view narrow on (views.execute takes search and statuses, lifecycle.board takes search)", () => {
     expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(55);
@@ -872,9 +903,9 @@ describe("the frame contract at 75", () => {
   });
 });
 
-describe("the frame contract at 77", () => {
-  it("is at least 77 from the one way to open on (window.synap.open in a module cell)", () => {
-    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(77);
+describe("the frame contract at 80", () => {
+  it("is at least 80 from the one way to open on (window.synap.open in a module cell)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(80);
     expect(FRAME_OPEN_KINDS).toContain("cell");
   });
 });

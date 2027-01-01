@@ -1811,6 +1811,11 @@ export function toolDefinitions() {
     defineTool({
       name: "synap_update_entity",
       group: "data",
+      door: {
+        class: "governed",
+        act: "record.change",
+        target: { on: "row", table: "entities", field: "entityId" },
+      },
       access: fence.WRITE,
       supersedes: { method: "PATCH", route: "/entities/:entityId" },
       teaches: ["entity.update", "update_entity"],
@@ -2109,6 +2114,11 @@ export function toolDefinitions() {
     defineTool({
       name: "synap_update_document",
       group: "data",
+      door: {
+        class: "governed",
+        act: "record.change",
+        target: { on: "row", table: "documents", field: "documentId" },
+      },
       access: fence.WRITE,
       brief: {
         // A section-only patch files under `document.section_update`; every other
@@ -2319,6 +2329,11 @@ export function toolDefinitions() {
     defineTool({
       name: "synap_delete_document",
       group: "data",
+      door: {
+        class: "governed",
+        act: "record.delete",
+        target: { on: "row", table: "documents", field: "documentId" },
+      },
       // Files the person's `document/delete` proposal: an agent never deletes
       // (the pod floors every agent delete), it asks.
       access: fence.WRITE,
@@ -5159,6 +5174,11 @@ export function toolDefinitions() {
     defineTool({
       name: "synap_update_playbook",
       group: "build",
+      door: {
+        class: "governed",
+        act: "record.change",
+        target: { on: "row", table: "playbooks", field: "playbookId" },
+      },
       access: fence.WRITE,
       refusedArgs: { onEnd: ON_END_RETIRED_MESSAGE },
       annotations: {
@@ -6212,6 +6232,11 @@ export function toolDefinitions() {
     defineTool({
       name: "synap_advance_track",
       group: "tracks",
+      door: {
+        class: "governed",
+        act: "record.change",
+        target: { on: "row", table: "project_tracks", field: "trackId" },
+      },
       access: fence.WRITE,
       annotations: {
         title: "Advance goal step",
@@ -6427,6 +6452,11 @@ export function toolDefinitions() {
     defineTool({
       name: "synap_pause_worker",
       group: "tracks",
+      door: {
+        class: "governed",
+        act: "record.change",
+        target: { on: "row", table: "skills", field: "ruleId" },
+      },
       access: fence.WRITE,
       annotations: {
         title: "Pause or resume a goal's worker",
@@ -6530,6 +6560,11 @@ export function toolDefinitions() {
     defineTool({
       name: "synap_set_track_params",
       group: "tracks",
+      door: {
+        class: "governed",
+        act: "record.change",
+        target: { on: "row", table: "project_tracks", field: "trackId" },
+      },
       access: fence.WRITE,
       annotations: {
         title: "Set goal params",
@@ -6555,6 +6590,11 @@ export function toolDefinitions() {
     defineTool({
       name: "synap_update_track",
       group: "tracks",
+      door: {
+        class: "governed",
+        act: "record.change",
+        target: { on: "row", table: "project_tracks", field: "trackId" },
+      },
       access: fence.WRITE,
       annotations: {
         title: "Update goal",
@@ -6599,6 +6639,11 @@ export function toolDefinitions() {
     defineTool({
       name: "synap_add_track_stage",
       group: "tracks",
+      door: {
+        class: "governed",
+        act: "record.change",
+        target: { on: "row", table: "project_tracks", field: "trackId" },
+      },
       access: fence.WRITE,
       annotations: {
         title: "Add goal step",
@@ -6632,6 +6677,11 @@ export function toolDefinitions() {
     defineTool({
       name: "synap_update_project",
       group: "spaces",
+      door: {
+        class: "governed",
+        act: "record.change",
+        target: { on: "row", table: "projects", field: "projectId" },
+      },
       access: fence.WRITE,
       annotations: {
         title: "Update project",
@@ -6794,6 +6844,11 @@ export function toolDefinitions() {
     defineTool({
       name: "synap_archive_workspace",
       group: "spaces",
+      door: {
+        class: "governed",
+        act: "space.manage",
+        target: { on: "space", field: "workspaceId" },
+      },
       access: fence.WRITE,
       annotations: {
         title: "Archive space",
@@ -6822,6 +6877,11 @@ export function toolDefinitions() {
     defineTool({
       name: "synap_retire_workspace",
       group: "spaces",
+      door: {
+        class: "governed",
+        act: "space.manage",
+        target: { on: "space", field: "workspaceId" },
+      },
       access: fence.WRITE,
       annotations: {
         title: "Move space off a retired template",
@@ -6850,6 +6910,11 @@ export function toolDefinitions() {
     defineTool({
       name: "synap_update_workspace",
       group: "spaces",
+      door: {
+        class: "governed",
+        act: "space.manage",
+        target: { on: "space", field: "workspaceId" },
+      },
       access: fence.WRITE,
       annotations: {
         title: "Rename space",
@@ -6962,6 +7027,11 @@ export function toolDefinitions() {
     defineTool({
       name: "synap_ignore_health_finding",
       group: "spaces",
+      door: {
+        class: "governed",
+        act: "space.manage",
+        target: { on: "space", field: "workspaceId" },
+      },
       // `workspaces.setHealthIgnore`: the workspace/update gate (ADMIN floor).
       access: fence.WRITE,
       annotations: {
@@ -6995,6 +7065,11 @@ export function toolDefinitions() {
     defineTool({
       name: "synap_update_space_brief",
       group: "spaces",
+      door: {
+        class: "governed",
+        act: "space.manage",
+        target: { on: "space", field: "workspaceId" },
+      },
       access: fence.WRITE,
       annotations: {
         title: "Edit space brief",
@@ -7226,6 +7301,11 @@ export function toolDefinitions() {
     defineTool({
       name: "synap_change_kind_scope",
       group: "schema",
+      door: {
+        class: "governed",
+        act: "record.change",
+        target: { on: "row", table: "profiles", field: "profileId" },
+      },
       access: fence.WRITE,
       annotations: {
         title: "Change kind scope",
@@ -7363,6 +7443,11 @@ export function toolDefinitions() {
     defineTool({
       name: "synap_update_view_content",
       group: "build",
+      door: {
+        class: "governed",
+        act: "record.change",
+        target: { on: "row", table: "views", field: "viewId" },
+      },
       access: fence.WRITE,
       annotations: {
         title: "Update whiteboard content",
@@ -7477,6 +7562,11 @@ export function toolDefinitions() {
     defineTool({
       name: "synap_update_view",
       group: "build",
+      door: {
+        class: "governed",
+        act: "record.change",
+        target: { on: "row", table: "views", field: "viewId" },
+      },
       // Hub `views.updateView`: the view.update gate on the loaded view's space.
       access: fence.WRITE,
       annotations: {
@@ -8428,6 +8518,11 @@ export function toolDefinitions() {
     defineTool({
       name: "synap_update_automation",
       group: "capabilities",
+      door: {
+        class: "governed",
+        act: "record.change",
+        target: { on: "row", table: "automations", field: "id" },
+      },
       access: fence.WRITE,
       brief: {
         governance: { subjectType: "automation", action: "update" },
@@ -8571,6 +8666,11 @@ export function toolDefinitions() {
     defineTool({
       name: "synap_update_rule",
       group: "governance",
+      door: {
+        class: "governed",
+        act: "record.change",
+        target: { on: "row", table: "skills", field: "ruleId" },
+      },
       access: fence.WRITE,
       brief: {
         // The edit twin of `synap_create_rule`, governed under its own

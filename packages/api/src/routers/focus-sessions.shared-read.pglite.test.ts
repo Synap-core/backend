@@ -224,10 +224,17 @@ async function seed() {
       [randomUUID(), channel, member, kind]
     );
   }
+  // The document itself, in the space they share.
+  const notes = randomUUID();
+  await q(
+    `insert into documents (id, user_id, workspace_id, title, type, storage_key, created_at, updated_at)
+     values ($1, $2, $3, 'Pricing notes', 'markdown', 'k', now(), now())`,
+    [notes, OWNER, WS]
+  );
   await q(
     `insert into artifacts (id, user_id, workspace_id, kind, ref_id, title, origin_kind, session_id, state, props, created_at, updated_at)
      values ($1, $2, $3, 'document', $4, 'Pricing notes', 'agent', $5, 'kept', '{}'::jsonb, now(), now())`,
-    [randomUUID(), OWNER, WS, randomUUID(), S]
+    [randomUUID(), OWNER, WS, notes, S]
   );
 }
 
@@ -576,6 +583,27 @@ describe("shared sessions — owner + human roster read, owner-only write", () =
       caller(MEMBER, AGENT).askSlot({ id: S, slot: "Stripe key" })
     );
     await expectNotFound(caller(OWNER).askSlot({ id: S, slot: "Nope" }));
+  });
+
+  it("sessions.ask: a question of ANOTHER space reads the same from a page of this one; the page's space neither opens nor hides it", async () => {
+    const elsewhere = randomUUID();
+    const from = (userId: string, space: string | null) =>
+      runFrameReadOp(
+        { db, authenticated: true, userId } as never,
+        "sessions.ask",
+        { id: S, slot: "Stripe key" },
+        space
+      );
+    for (const reader of [OWNER, MEMBER]) {
+      const home = await from(reader, WS);
+      expect(
+        (home as { expectedOutputs: unknown[] }).expectedOutputs
+      ).toHaveLength(1);
+      expect(await from(reader, elsewhere)).toEqual(home);
+    }
+    // Someone who may not read the session is refused from any page.
+    await expectNotFound(from(COLLEAGUE, WS));
+    await expectNotFound(from(COLLEAGUE, elsewhere));
   });
 
   it("sessions.ask names what the ask is about (its ref) on the reader's floor, never to someone who cannot open it (finding 38e385c9)", async () => {

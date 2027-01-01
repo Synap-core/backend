@@ -606,7 +606,7 @@ describe("recommendTightenForAllAgents — reason-aware classification", () => {
     });
   });
 
-  it("falls back to free-text rejectionReason for pre-0232 rows, trimmed + lowercased, collapsing onto the matching code's bucket", async () => {
+  it("a typed reason that spells a code counts as that code, trimmed + lowercased", async () => {
     const rows = Array.from({ length: 5 }, (_, i) =>
       scanRow(`ft-${i}`, `t-${i}`, "rejected", {
         // No structured code (pre-migration-0232 row) — the free text carries it.
@@ -625,11 +625,11 @@ describe("recommendTightenForAllAgents — reason-aware classification", () => {
     expect(call.proposalType).toBe("governance.advisory");
   });
 
-  it("an unknown reasonCode outside the pinned taxonomy is IGNORED in favour of the free text (precedence, not first-non-null)", async () => {
+  it("an unknown reasonCode outside the pinned taxonomy is IGNORED: what was typed is what counts", async () => {
     const rows = Array.from({ length: 5 }, (_, i) =>
       scanRow(`x-${i}`, `t-${i}`, "rejected", {
         reasonCode: "some_code_we_never_shipped",
-        rejectionReason: "Not relevant",
+        rejectionReason: "Not useful here",
       })
     );
     queueRulePath(rows);
@@ -637,8 +637,37 @@ describe("recommendTightenForAllAgents — reason-aware classification", () => {
     await recommendTightenForAllAgents();
 
     const call = filedCall();
-    expect(call.data.evidence.reasonHistogram).toEqual({ "not relevant": 5 });
+    expect(call.data.evidence.reasonHistogram).toEqual({ other: 5 });
     expect(call.data.evidence.faultClass).toBe("judgment");
+  });
+
+  it("counts what reviewers typed and puts none of it in the request or its notice", async () => {
+    const typed = [
+      "Ben asked us not to keep this",
+      "Ben asked us not to keep this",
+      "we agreed that by phone",
+    ];
+    queueRulePath([
+      ...typed.map((rejectionReason, i) =>
+        scanRow(`w-${i}`, `t-${i}`, "rejected", { rejectionReason })
+      ),
+      ...["a", "b"].map((id) =>
+        scanRow(id, `t-${id}`, "rejected", { reasonCode: "bad_data" })
+      ),
+    ]);
+
+    await recommendTightenForAllAgents();
+
+    expect(filedCall().data.evidence).toMatchObject({
+      dominantReason: "other",
+      reasonHistogram: { other: 3, bad_data: 2 },
+    });
+    expect(mockNotifyPodWideProposal).toHaveBeenCalledTimes(1);
+    const said = JSON.stringify([
+      mockInsertPendingProposal.mock.calls,
+      mockNotifyPodWideProposal.mock.calls,
+    ]).toLowerCase();
+    for (const words of typed) expect(said).not.toContain(words.toLowerCase());
   });
 
   it.each([["duplicate"], ["wrong_kind_or_facet"], ["wrong_link_type"]])(
