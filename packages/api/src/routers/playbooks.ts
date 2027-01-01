@@ -47,7 +47,10 @@ import {
   countProjectsUsingMethods,
   resolveTrackFiling,
 } from "../services/tracks/tracks-service.js";
+import { dispatchOwed } from "@synap/events";
+import { owePlaybookStatusChanges } from "../services/playbooks/playbook-status-fact.js";
 import {
+  getActingAgentUserId,
   getDb,
   eq,
   and,
@@ -729,6 +732,10 @@ const startPassOf = (
     ...(rulesOwnerUserId ? { ownerUserId: rulesOwnerUserId } : {}),
   };
 };
+
+/** The agent acting in this request: the supplied one, else the ambient one. */
+const actingAgentOf = (supplied: string | null | undefined) =>
+  supplied ?? getActingAgentUserId();
 
 /**
  * Converge a playbook's activator rules after its definition or status landed
@@ -3392,6 +3399,7 @@ export const playbooksRouter = router({
         (input.__editBase ? existing.version : undefined);
 
       let updated: Playbook;
+      let owedStatus: Awaited<ReturnType<typeof owePlaybookStatusChanges>> = [];
       try {
         updated = await database.transaction(async (tx) => {
           if (clearsRetiredSchedule) {
@@ -3431,6 +3439,19 @@ export const playbooksRouter = router({
               input.agentUserId ?? ctx.userId
             );
           }
+          // The status moved: its fact is owed in this same write.
+          owedStatus = await owePlaybookStatusChanges(tx, {
+            changes: [
+              {
+                playbookId: input.id,
+                from: existing.status,
+                to: (row as Playbook).status,
+              },
+            ],
+            userId: ctx.userId,
+            workspaceId: existing.workspaceId,
+            agentUserId: input.agentUserId,
+          });
           return row as Playbook;
         });
       } catch (err) {
@@ -3445,16 +3466,21 @@ export const playbooksRouter = router({
         throw err;
       }
 
+      await dispatchOwed(owedStatus);
       warnUnresolvedGoalReferences(updated);
 
       // Activators live in `subjectProfile` (a retired `schedule` input was
       // folded into it above), their rule prose names the playbook, and only
       // an ACTIVE playbook declares them — converge when any of them moved
       // (idempotent otherwise).
+      // An agent's request that leaves the playbook not active only retires,
+      // which it may not do: that is left to the fact owed above
+      // (`builtin:left-playbook-retires-its-starts`), with no warning.
       if (
-        input.subjectProfile !== undefined ||
-        input.name !== undefined ||
-        (input.status !== undefined && input.status !== existing.status)
+        (input.subjectProfile !== undefined ||
+          input.name !== undefined ||
+          (input.status !== undefined && input.status !== existing.status)) &&
+        !(actingAgentOf(input.agentUserId) && updated.status !== "active")
       ) {
         const notChanged = await convergeActivatorsAfterWrite(updated.id, {
           userId: ctx.userId,
@@ -3540,18 +3566,43 @@ export const playbooksRouter = router({
         };
       }
 
-      const [archived] = await database
-        .update(playbooks)
-        .set({ status: "archived", updatedAt: new Date() })
-        .where(eq(playbooks.id, input.id))
-        .returning();
+      const { archived, owedStatus } = await database.transaction(
+        async (tx) => {
+          const [row] = await tx
+            .update(playbooks)
+            .set({ status: "archived", updatedAt: new Date() })
+            .where(eq(playbooks.id, input.id))
+            .returning();
+          return {
+            archived: row,
+            owedStatus: await owePlaybookStatusChanges(tx, {
+              changes: [
+                {
+                  playbookId: input.id,
+                  from: existing.status,
+                  to: "archived",
+                },
+              ],
+              userId: ctx.userId,
+              workspaceId: existing.workspaceId,
+              agentUserId: input.agentUserId,
+            }),
+          };
+        }
+      );
+      await dispatchOwed(owedStatus);
 
       // An archived playbook is not live: it declares no live activator (its
-      // schedule included), so this pass retires its activator rules.
-      await convergeActivatorsAfterWrite(archived!.id, {
-        userId: ctx.userId,
-        agentUserId: input.agentUserId,
-      });
+      // schedule included). A person's archive retires its start rules now. An
+      // agent's own request does not try: it may not change a rule, so the
+      // fact owed above has `builtin:left-playbook-retires-its-starts` do it,
+      // as the playbook's owner, and nothing here warns that it "works as before".
+      if (!actingAgentOf(input.agentUserId)) {
+        await convergeActivatorsAfterWrite(archived!.id, {
+          userId: ctx.userId,
+          agentUserId: input.agentUserId,
+        });
+      }
 
       return {
         playbook: archived as Playbook,

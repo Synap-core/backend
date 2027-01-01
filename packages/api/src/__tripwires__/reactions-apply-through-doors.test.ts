@@ -152,6 +152,9 @@ const DOORS = [
   "notifyAutomationBroken",
   // The room's question cards: THE room projector, their one writer.
   "projectRoomAsks",
+  // A playbook that left `active`: THE activator pass, asked only to retire
+  // (each start through the rule door and its gate).
+  "applyPlaybookActivators",
 ];
 
 const RAW_WRITE = [

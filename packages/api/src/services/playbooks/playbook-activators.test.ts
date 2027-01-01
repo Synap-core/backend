@@ -538,6 +538,33 @@ describe("only a LIVE playbook declares", () => {
     for (const call of back) expect(call.grantNamedPermission).toBeUndefined();
   });
 
+  it("retireOnly: a live playbook is left alone; a left one only retires, with no acting agent", async () => {
+    setPlaybook(TWO);
+    await run();
+    // Live (active) again before the reaction runs: nothing is written.
+    vi.mocked(updateRuleGoverned).mockClear();
+    await applyPlaybookActivators({
+      playbookId: PB,
+      userId: "user-1",
+      retireOnly: true,
+    });
+    expect(updateRuleGoverned).not.toHaveBeenCalled();
+
+    setPlaybook(TWO, "archived");
+    vi.mocked(updateRuleGoverned).mockClear();
+    await applyPlaybookActivators({
+      playbookId: PB,
+      userId: "user-1",
+      retireOnly: true,
+    });
+    const retires = vi.mocked(updateRuleGoverned).mock.calls.map((c) => c[0]);
+    expect(retires).toHaveLength(2);
+    for (const call of retires) {
+      expect(call).toMatchObject({ draft: true });
+      expect(call.agentUserId).toBeUndefined();
+    }
+  });
+
   it("a duplicate copy carrying its SOURCE's memory still creates its own rules", async () => {
     setPlaybook(TWO);
     store.playbook!.metadata = {
