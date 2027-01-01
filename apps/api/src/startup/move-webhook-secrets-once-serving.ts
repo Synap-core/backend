@@ -13,6 +13,7 @@
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { createLogger } from "@synap-core/core";
+import { DAY_MS } from "@synap-core/types/time";
 import { podStateDir } from "../status/pod-data-status.js";
 
 const logger = createLogger({ module: "move-webhook-secrets" });
@@ -22,7 +23,7 @@ const LOOK_EVERY_MS = 60_000;
  * The engine rewrites its run file at every phase, and none lasts this long:
  * an older file was left by an engine that was killed, and rolls nothing back.
  */
-export const UPDATE_RUN_STALE_MS = 24 * 3_600_000;
+export const UPDATE_RUN_STALE_MS = DAY_MS;
 
 export type ServingState = "serving" | "updating" | "canary";
 
