@@ -3,22 +3,16 @@
  *
  * The resolve-then-merge dedup path (entities.create) short-circuits a create
  * onto an EXISTING entity when a STRONG identity signal (email/phone/url…)
- * matches. That strong index is deliberately GLOBAL (frozen policy: one subject
- * per email pod-wide), so the matched row may belong to an entity the CALLER
- * cannot see (another user's private workspace). The gate at entities.ts
- * re-checks visibility (`entityVisibleWhere`) and, on an invisible match, FALLS
- * THROUGH to a normal create rather than returning/merging onto the hidden row.
- * Without that recheck the create response would leak the matched row's
- * title/properties to an unauthorized caller.
+ * matches. The resolver answers for the person asking, and the gate in the
+ * create path then re-checks that they may write the matched record; on a
+ * record that fails it, the create FALLS THROUGH to a normal create.
  *
  * This test reconstructs the exact two-query gate the production path is built
- * from — the REAL global resolver (`resolveIdentity`) + the REAL visibility
+ * from — the REAL resolver (`resolveIdentity`) + the REAL visibility
  * predicate (`accessScopeWhere`, i.e. `entityVisibleWhere`) — and asserts:
- *   1. the global resolver DOES strong-match userA's private entity for userB
- *      (the danger the gate exists to contain);
+ *   1. the resolver matches userA's private record for userA and not for userB;
  *   2. the gate's visibility recheck returns NOTHING for userB → production
- *      sets `visibleMatch` falsy → creates a NEW entity (`deduplicated` false)
- *      and never surfaces userA's title/properties;
+ *      sets `visibleMatch` falsy → creates a NEW entity (`deduplicated` false);
  *   3. the same recheck DOES return the row for userA (owner) → a legitimate
  *      self-dedup still works, proving the gate isn't vacuously empty.
  *
@@ -182,17 +176,27 @@ describe.skipIf(!dbAvailable)(
       }
     });
 
-    it("the strong index resolves GLOBALLY — Bob's lookup finds Alice's private entity", async () => {
-      const resolution = await resolveIdentity(db, {
-        userId: USERS.BOB,
-        kindSlug: "person",
-        name: "Some Bob Contact",
-        signals: [{ type: "email", value: SHARED_EMAIL }],
-        // Weak-path scope (Bob's floor) — must NOT constrain the strong path.
-        userScope: userVisibleWhere(entities.workspaceId, USERS.BOB),
-      });
-      expect(resolution.match).toBe("strong");
-      expect(resolution.entity?.id).toBe(ALICE_PERSON);
+    // The index holds one row per value AND record, and a match is judged for
+    // the person asking: a record they may not read is nobody's match. Bob gets
+    // his own record, made from what Bob sent, with its own signal; nothing of
+    // Alice's is read back to him or written.
+    it("the address answers for Alice, who reads the record, and for nobody who does not", async () => {
+      const ask = (userId: string) =>
+        resolveIdentity(db, {
+          userId,
+          kindSlug: "person",
+          name: "Some Bob Contact",
+          signals: [{ type: "email", value: SHARED_EMAIL }],
+          // Weak-path scope (the asker's floor).
+          userScope: userVisibleWhere(entities.workspaceId, userId),
+        });
+      const alice = await ask(USERS.ALICE);
+      expect(alice.match).toBe("strong");
+      expect(alice.entity?.id).toBe(ALICE_PERSON);
+
+      const bob = await ask(USERS.BOB);
+      expect(bob.match).not.toBe("strong");
+      expect(bob.entity?.id).not.toBe(ALICE_PERSON);
     });
 
     it("the visibility gate BLOCKS the merge for Bob → falls through to a new create, no leak", async () => {

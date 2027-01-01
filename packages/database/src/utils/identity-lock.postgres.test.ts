@@ -18,6 +18,7 @@ import {
 import { generateTestUserId } from "../__tests__/test-utils.js";
 import { db, sql } from "../client-pg.js";
 import { EventRepository } from "../repositories/event-repository.js";
+import { registerObjectRoomFloor } from "./channel-visibility.js";
 import {
   IdentityLockBusyError,
   registerIdentityLock,
@@ -27,6 +28,10 @@ import {
   postgresIdentityLock,
   postgresIdentityLockWaiting,
 } from "./postgres-identity-lock.js";
+
+// A match is judged against the entity read floor. This package has none of
+// its own: every record is readable here, the write rule stays the real one.
+registerObjectRoomFloor("entity", () => query`true`);
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
