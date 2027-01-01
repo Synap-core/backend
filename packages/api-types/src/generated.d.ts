@@ -53136,10 +53136,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						added: string[];
 						destinations: string[] | null;
 						enabled: boolean;
-						everyMinutes: 60 | 15 | 1440 | 360;
+						everyMinutes: 15 | 60 | 360 | 1440;
 					};
 					drill: {
-						everyDays: 7 | 30 | 14;
+						everyDays: 7 | 14 | 30;
 					};
 					enabled: boolean;
 					files: {
