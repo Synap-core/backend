@@ -70,11 +70,14 @@ beforeEach(() => {
 const podWide = (data: Record<string, unknown>, agentUserId?: string) => ({
   workspaceId: null,
   data,
-  targetType: "entity",
+  // A pod-wide request that is nobody's own (a new record in no space would
+  // be its asker's alone: `personal-proposal-targets.ts`).
+  targetType: "automation",
   targetId: null,
   sessionId: null,
   subjectUserId: null,
-  createdBy: null,
+  // Who filed it, as the filing door records it.
+  createdBy: agentUserId ?? (data.sourceId as string | undefined) ?? null,
   projectId: null,
   ...(agentUserId ? { agentUserId } : {}),
 });

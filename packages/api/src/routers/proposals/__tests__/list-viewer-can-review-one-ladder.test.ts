@@ -311,11 +311,13 @@ describe("PRE-MERGE HOLE 2 — pod-wide rows were an unconditional allow", () =>
     workspaceId: null,
     data: { sourceId: HUMAN },
     agentUserId: null,
-    targetType: "entity",
+    // A pod-wide request that is nobody's own (a new record in no space would
+    // be its asker's alone: `personal-proposal-targets.ts`).
+    targetType: "automation",
     targetId: null,
     sessionId: null,
     subjectUserId: null,
-    createdBy: null,
+    createdBy: HUMAN,
   };
 
   it("a stranger no longer gets a review affordance on someone else's pod-wide proposal", async () => {

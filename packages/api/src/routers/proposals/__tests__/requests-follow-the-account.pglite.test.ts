@@ -385,7 +385,8 @@ describe("a request that follows one person's account", () => {
           connectionSync: { connectionId: "c-1", kinds: ["event"] },
         },
       ],
-      [plain, { operations: [] }],
+      // As its filing door reads it: nothing of anybody's own.
+      [plain, { operations: [], actsWithAccountOf: null }],
     ] as const)
       await q(
         `insert into proposals (id, workspace_id, status, proposal_type, target_type, target_id, data, created_by, subject_user_id)

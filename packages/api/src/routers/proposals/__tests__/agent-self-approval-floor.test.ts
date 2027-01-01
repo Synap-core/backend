@@ -356,11 +356,13 @@ describe("(5) REVERT is a decision — the same floor as approve", () => {
         workspaceId: null,
         data: { sourceId: HUMAN },
         agentUserId: null,
-        targetType: "entity",
+        // A pod-wide request that is nobody's own (a new record in no space would
+        // be its asker's alone: `personal-proposal-targets.ts`).
+        targetType: "automation",
         targetId: null,
         sessionId: null,
         subjectUserId: null,
-        createdBy: null,
+        createdBy: HUMAN,
         proposalType: "create",
       },
       userId: HUMAN,
