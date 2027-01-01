@@ -106,9 +106,13 @@ vi.mock("../../connectors/index.js", async (importOriginal) => ({
   }),
 }));
 
-import { EXTERNAL_CHANNEL_HELD_MESSAGE } from "@synap/database";
+import {
+  EXTERNAL_CHANNEL_HELD_MESSAGE,
+  runAsApprovedRequest,
+} from "@synap/database";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { openPersonChannel } from "../../services/connectors/inbound-recorder.js";
+import { approvedRequestOf } from "../../services/proposals/approved-request.js";
 import {
   MAILBOX_REGISTER_MESSAGE,
   NO_ADDRESS_MESSAGE,
@@ -249,6 +253,8 @@ async function waiting(asker: string, name: Name, by: "thread" | "channel") {
     body: "Hello",
     threadId: name,
     platform: "proton",
+    // Whose request it is, as every door that files one writes it.
+    sourceId: asker,
     ...(by === "channel" ? { channelId: CHANNEL[name] } : {}),
   };
   await q(
@@ -258,35 +264,41 @@ async function waiting(asker: string, name: Name, by: "thread" | "channel") {
   );
   return { id, targetType, targetId, data, asker };
 }
-/** The executor, as the approval runs it for `approver`. */
-function run(
+/** The executor, in the request's own context, as the approval runs it. */
+async function run(
   row: Awaited<ReturnType<typeof waiting>>,
   approver: string,
   more: Record<string, unknown> = {}
 ) {
   const data = { ...row.data, ...more };
-  return proposalExecRegistry.resolveExact("messaging.external.send")!.execute({
-    proposal: {
-      id: row.id,
-      targetType: row.targetType,
-      targetId: row.targetId,
-      proposalType: "messaging.external.send",
-      workspaceId: null,
-      sessionId: null,
-      agentUserId: null,
-      createdBy: row.asker,
-      subjectUserId: row.asker,
-      data,
-    },
-    payload: data,
-    userId: approver,
-    input: { proposalId: row.id },
-    ctx: {},
-    deps: {
-      reportProposalOutcome: () => undefined,
-      emitProposalReviewed: () => undefined,
-    },
-  } as never);
+  const proposal = {
+    id: row.id,
+    targetType: row.targetType,
+    targetId: row.targetId,
+    proposalType: "messaging.external.send",
+    workspaceId: null,
+    sessionId: null,
+    agentUserId: null,
+    createdBy: row.asker,
+    subjectUserId: row.asker,
+    data,
+  };
+  const executor = proposalExecRegistry.resolveExact(
+    "messaging.external.send"
+  )!;
+  return runAsApprovedRequest(await approvedRequestOf(proposal, approver), () =>
+    executor.execute({
+      proposal,
+      payload: data,
+      userId: approver,
+      input: { proposalId: row.id },
+      ctx: {},
+      deps: {
+        reportProposalOutcome: () => undefined,
+        emitProposalReviewed: () => undefined,
+      },
+    } as never)
+  );
 }
 const stateOf = async (id: string) =>
   (
@@ -602,11 +614,14 @@ describe("adding a conversation", () => {
     }
   );
 
-  it.each(doors)("%s: to another service, a member adds one", async (door, add) => {
-    const key = `${door.replace(/\W/g, "")}-room`;
-    await add(MEMBER, "discord", key);
-    expect(await kept(key)).toEqual([{ user_id: MEMBER }]);
-  });
+  it.each(doors)(
+    "%s: to another service, a member adds one",
+    async (door, add) => {
+      const key = `${door.replace(/\W/g, "")}-room`;
+      await add(MEMBER, "discord", key);
+      expect(await kept(key)).toEqual([{ user_id: MEMBER }]);
+    }
+  );
 });
 
 describe("channel.ingest in the pod's mailbox", () => {

@@ -110,9 +110,10 @@ describe("POST /threads on a key of the pod's mailbox", () => {
   const KEY = "client@example.com";
   const kept = async () =>
     (
-      await client.query(`select user_id from channels where external_id = $1`, [
-        KEY,
-      ])
+      await client.query(
+        `select user_id from channels where external_id = $1`,
+        [KEY]
+      )
     ).rows;
 
   it("a member holds none; a pod admin does", async () => {

@@ -435,8 +435,7 @@ async function assertMaySendFromMailbox(
       ? conversationNotFound()
       : attachFailureMeta(
           new TRPCError({
-            code:
-              refusal === "not_admin" ? "FORBIDDEN" : "PRECONDITION_FAILED",
+            code: refusal === "not_admin" ? "FORBIDDEN" : "PRECONDITION_FAILED",
             message: mailboxRefusalMessage(refusal),
           }),
           { errorClass: refusal === "not_admin" ? "permission" : "validation" }

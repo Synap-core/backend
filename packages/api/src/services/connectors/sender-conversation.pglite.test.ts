@@ -232,7 +232,10 @@ describe("in the pod's mailbox, mail landed with a member's key", () => {
   const sharedRecord = async (email: string) => {
     const id = randomUUID();
     await person(id, OWNER, email);
-    await q(`update entities set workspace_id = $2 where id = $1`, [id, SHARED]);
+    await q(`update entities set workspace_id = $2 where id = $1`, [
+      id,
+      SHARED,
+    ]);
     return id;
   };
 
@@ -316,15 +319,17 @@ describe("in the pod's mailbox, mail landed with a member's key", () => {
       const row = await landed(MEMBER, "first@example.test", {
         externalId: `${prefix}${end}`,
       });
-      expect(row.external_id).toMatch(/^unaddressed:[0-9a-f]{16}:[0-9a-f]{64}$/);
+      expect(row.external_id).toMatch(
+        /^unaddressed:[0-9a-f]{16}:[0-9a-f]{64}$/
+      );
       expect(row.external_id).not.toBe(own);
     }
     expect(
       replyAddressOf({ externalId: `${prefix}x@example.test`, metadata: {} })
     ).toBeNull();
-    expect(
-      replyAddressOf({ externalId: "x@example.test", metadata: {} })
-    ).toBe("x@example.test");
+    expect(replyAddressOf({ externalId: "x@example.test", metadata: {} })).toBe(
+      "x@example.test"
+    );
   });
 
   it.each([
