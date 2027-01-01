@@ -1401,6 +1401,25 @@ describe("e) one person's connection matches only records its owner reads", () =
       { entityId: string }
     >;
 
+  it("a chosen space: a colleague's record in no space is left as it is, and the item is a new record", async () => {
+    await withPages();
+    h.intake = { space: WS };
+    const theirs = await colleaguePage(null as never);
+    const before = await stored(theirs);
+    await pageRun("steady");
+    expect(await stored(theirs)).toEqual(before);
+    expect(await pages()).toHaveLength(2);
+  });
+
+  it("a chosen space: a colleague's record in that space is the item's record", async () => {
+    await withPages();
+    h.intake = { space: WS };
+    const theirs = await colleaguePage(WS);
+    await pageRun("steady");
+    expect((await pages()).map((p) => p.id)).toEqual([theirs]);
+    expect((await stored(theirs)).links).toHaveLength(1);
+  });
+
   it("an approval leaves alone a record a colleague made after the import was filed", async () => {
     await withPages();
     await pageRun("first");
