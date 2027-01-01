@@ -247,8 +247,9 @@ async function parentSession(opts: {
 
 async function proposal(sessionId: string, status: string) {
   await q(
-    `insert into proposals (session_id, status, proposal_type, target_type) values ($1, $2, 'capture.graph', 'entity')`,
-    [sessionId, status]
+    // Filed for the session's person, as every filed request names its person.
+    `insert into proposals (session_id, status, proposal_type, target_type, created_by, subject_user_id) values ($1, $2, 'capture.graph', 'entity', $3, $3)`,
+    [sessionId, status, USER]
   );
 }
 

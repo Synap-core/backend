@@ -107,6 +107,8 @@ function row(payload: Record<string, unknown>) {
       targetId: randomUUID(),
       changeType: "run",
       data: payload,
+      // Read at filing, as every filed run is: it uses nobody's own account.
+      actsWithAccountOf: null,
     },
     workspaceId: WS_SEEN,
     projectId: null,

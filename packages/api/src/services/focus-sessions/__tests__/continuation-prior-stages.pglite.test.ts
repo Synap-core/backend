@@ -83,6 +83,8 @@ import {
   workspaceMembers,
   apiKeys,
   podMembers,
+  channels,
+  channelMembers,
   eq,
 } from "@synap/database";
 import { projectContinuationPacket } from "../continuation-packet.js";
@@ -163,6 +165,10 @@ beforeAll(async () => {
     workspaceMembers,
     apiKeys,
     podMembers,
+    // A document's read floor (a session's report, a room's document) reads
+    // the rooms: which outputs their readers may open is asked through it.
+    channels,
+    channelMembers,
   ]) {
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   }

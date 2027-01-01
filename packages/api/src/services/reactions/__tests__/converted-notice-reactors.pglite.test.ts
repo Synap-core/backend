@@ -787,6 +787,12 @@ describe("converted reactors: one outcome, however often delivered", () => {
 
   it("rooms: an edit is noted once in each other room that names it; one no room names, or a sync's, queues no job", async () => {
     const rooms = { here: randomUUID(), a: randomUUID(), b: randomUUID() };
+    // Each room is a conversation of the owner's: its people read the line.
+    for (const room of Object.values(rooms))
+      await q(
+        `insert into channels (id, user_id, channel_type, status) values ($1, $2, 'thread', 'active')`,
+        [room, OWNER]
+      );
     const work = await session("Plan the launch");
     await q(`update focus_sessions set channel_id = $2 where id = $1`, [
       work,

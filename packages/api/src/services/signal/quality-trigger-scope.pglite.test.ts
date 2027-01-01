@@ -49,10 +49,12 @@ beforeAll(async () => {
   await h.client!.exec(pgliteTableDdl(proposals as unknown as PgTable));
   await h.client!.exec(pgliteRecordRuleDdl());
   await h.client!.exec(`
-    -- The audience probes of the floor (Sites W2 S2): user-1 is a KNOWN,
-    -- non-guest principal (a users row), so it reads pod-wide (NULL-workspace)
-    -- rows; an id with no users row would read none. The proposal is user-1's.
-    insert into users (id) values ('user-1');
+    -- The audience probes of the floor (Sites W2 S2): user-1 is a person
+    -- of the pod (a users row and a live pod membership), so it reads
+    -- pod-wide (NULL-workspace) rows; an id with no users row would read
+    -- none. The proposal is user-1's.
+    insert into users (id, user_type) values ('user-1', 'human');
+    insert into pod_members (id, user_id, pod_role) values (gen_random_uuid(), 'user-1', 'member');
     create table automations (id uuid primary key, name text, version int);
     create table automation_runs (
       id uuid primary key, automation_id uuid, workspace_id uuid,
