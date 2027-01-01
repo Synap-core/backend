@@ -27224,6 +27224,13 @@ export interface Context {
 	projectPlacementExplicitOnly?: true;
 	/**
 	 * INTERNAL CHANNEL — never from a request (`createContext` never sets it).
+	 * Set to `derived` by the approval of a graph whose stored session the pod
+	 * only guessed (`storedSessionSource`): `entities.create` then files nothing
+	 * into that session's project. The session itself still groups the records.
+	 */
+	sessionSource?: "derived";
+	/**
+	 * INTERNAL CHANNEL — never from a request (`createContext` never sets it).
 	 * A server door that composes a run's input itself, from what it already
 	 * floored for the caller, sets it before calling `automations.trigger`:
 	 * the channel re-run (`signal.ts`: an automation that fires for the
@@ -51429,6 +51436,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				changedAt: string | null;
 				changedBy: string | null;
 				managed: boolean;
+				managedRenewal: {
+					allowed: boolean;
+					managerName: string | null;
+				} | null;
+				managerMayRenew: boolean;
 				mode: PodAppsMode;
 				modeIsDefault: boolean;
 				trusted: AdminPodTrust[];
@@ -51539,6 +51551,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				changedAt: string | null;
 				changedBy: string | null;
 				managed: boolean;
+				managedRenewal: {
+					allowed: boolean;
+					managerName: string | null;
+				} | null;
+				managerMayRenew: boolean;
 				mode: PodAppsMode;
 				modeIsDefault: boolean;
 				trusted: AdminPodTrust[];
@@ -51586,6 +51603,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				changedAt: string | null;
 				changedBy: string | null;
 				managed: boolean;
+				managedRenewal: {
+					allowed: boolean;
+					managerName: string | null;
+				} | null;
+				managerMayRenew: boolean;
 				mode: PodAppsMode;
 				modeIsDefault: boolean;
 				trusted: AdminPodTrust[];
@@ -51605,6 +51627,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				changedAt: string | null;
 				changedBy: string | null;
 				managed: boolean;
+				managedRenewal: {
+					allowed: boolean;
+					managerName: string | null;
+				} | null;
+				managerMayRenew: boolean;
 				mode: PodAppsMode;
 				modeIsDefault: boolean;
 				trusted: AdminPodTrust[];
@@ -51652,6 +51679,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				changedAt: string | null;
 				changedBy: string | null;
 				managed: boolean;
+				managedRenewal: {
+					allowed: boolean;
+					managerName: string | null;
+				} | null;
+				managerMayRenew: boolean;
 				mode: PodAppsMode;
 				modeIsDefault: boolean;
 				trusted: AdminPodTrust[];
@@ -51669,6 +51701,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				changedAt: string | null;
 				changedBy: string | null;
 				managed: boolean;
+				managedRenewal: {
+					allowed: boolean;
+					managerName: string | null;
+				} | null;
+				managerMayRenew: boolean;
 				mode: PodAppsMode;
 				modeIsDefault: boolean;
 				trusted: AdminPodTrust[];
@@ -51960,6 +51997,28 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				publicId: string;
 				revoked: boolean;
+			};
+		}>;
+		setManagerMayRenew: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				allowed: boolean;
+			};
+			meta: object;
+			output: {
+				allowUnverified: boolean;
+				approved: AdminPodApproval[];
+				changedAt: string | null;
+				changedBy: string | null;
+				managed: boolean;
+				managedRenewal: {
+					allowed: boolean;
+					managerName: string | null;
+				} | null;
+				managerMayRenew: boolean;
+				mode: PodAppsMode;
+				modeIsDefault: boolean;
+				trusted: AdminPodTrust[];
+				unverifiedLive: number;
 			};
 		}>;
 		setRedirectUris: import("@trpc/server").TRPCMutationProcedure<{
@@ -59707,6 +59766,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					createdByUserId: string | null;
 					currentVersion: number;
 					deletedAt: Date | null;
+					follows: Record<string, unknown> | null;
 					id: string;
 					language: string | null;
 					lastSavedVersion: number;

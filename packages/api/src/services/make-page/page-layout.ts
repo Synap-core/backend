@@ -18,6 +18,7 @@ import {
   type PageLayout,
 } from "@synap-core/markdown-core/page-layout";
 import type { DocumentRow } from "../../utils/document-edit-access.js";
+import { textsOfPage } from "./follows.js";
 import { readMadeFrom } from "./make-page.js";
 import {
   StructureRefusedError,
@@ -101,6 +102,7 @@ export async function savePageLayout(input: {
   return saveStructure({
     ...rest,
     structure: page,
+    texts: textsOfPage(page),
     content: renderLayout(page),
     step: "Page edited",
   });

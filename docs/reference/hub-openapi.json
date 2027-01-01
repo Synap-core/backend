@@ -66094,7 +66094,11 @@
                           "document"
                         ]
                       },
-                      "id": { "type": "string", "format": "uuid" }
+                      "id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      }
                     },
                     "required": ["kind", "id"]
                   },
@@ -66400,7 +66404,11 @@
                           "document"
                         ]
                       },
-                      "id": { "type": "string", "format": "uuid" }
+                      "id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      }
                     },
                     "required": ["kind", "id"]
                   },
@@ -66516,7 +66524,11 @@
                           "document"
                         ]
                       },
-                      "id": { "type": "string", "format": "uuid" }
+                      "id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      }
                     },
                     "required": ["kind", "id"]
                   },

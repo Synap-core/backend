@@ -19,6 +19,7 @@ import {
   type Deck,
 } from "@synap-core/markdown-core/slides";
 import type { DocumentRow } from "../../utils/document-edit-access.js";
+import { textsOfDeck } from "./follows.js";
 import { readMadeFrom } from "./make-page.js";
 import {
   StructureRefusedError,
@@ -82,6 +83,7 @@ export async function saveDeck(input: {
   return saveStructure({
     ...rest,
     structure: deck,
+    texts: textsOfDeck(deck),
     content: renderDeck(deck),
     step: "Slides edited",
   });

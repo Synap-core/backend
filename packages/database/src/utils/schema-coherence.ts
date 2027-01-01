@@ -3923,6 +3923,17 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "structure",
     addedBy: "0600_document_structure.sql",
   },
+  // 0618 — what a made page remembers it shows, kept with every body.
+  {
+    table: "documents",
+    column: "follows",
+    addedBy: "0618_page_follows.sql",
+  },
+  {
+    table: "document_versions",
+    column: "follows",
+    addedBy: "0618_page_follows.sql",
+  },
   // 0276 — exposure substrate. Every share read and write names the audience,
   // state, anchor and workspace of a `resource_shares` row, so without them
   // every sharing door 500s.

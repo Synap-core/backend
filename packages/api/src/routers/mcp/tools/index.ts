@@ -4846,7 +4846,7 @@ export function toolDefinitions() {
             id: z.string(),
           })
           .describe(
-            "The object the surface is for: {kind, id}, kind one of entity, profile, workspace, project, track (a goal), playbook, session."
+            "The object the surface is for: {kind, id}, kind one of entity, profile (its id or slug), workspace, project, track (a goal), playbook, session."
           ),
         body: z
           .enum(CREATABLE_SURFACE_BODIES)
@@ -4899,7 +4899,7 @@ export function toolDefinitions() {
             id: z.string(),
           })
           .describe(
-            "The object: {kind, id}, kind one of entity, profile, workspace, project, track, playbook, session."
+            "The object: {kind, id}, kind one of entity, profile (its id or slug), workspace, project, track, playbook, session."
           ),
         surface: z
           .looseObject({

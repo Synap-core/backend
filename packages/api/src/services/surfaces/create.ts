@@ -42,7 +42,6 @@ import { checkHtmlPage, unfiledAskDefinitionRefusal } from "@synap/database";
 import { readHtmlPage } from "../document-patch/html-page-check.js";
 import { stampAutoApprovedCreate } from "../proposals/stamp-materialized.js";
 import {
-  anchorRefusalWords,
   anchorWorkspaceId,
   attachedSurfaceOpenUrl,
   attachmentMetaProblem,
@@ -201,12 +200,7 @@ export async function createSurface(
     actor.userId,
     null
   );
-  if (anchorRefusal) {
-    return refuse(
-      anchorRefusal.status,
-      anchorRefusalWords(input.anchor, anchorRefusal.error)
-    );
-  }
+  if (anchorRefusal) return refuse(anchorRefusal.status, anchorRefusal.error);
   const homeRefusal = await homeWriteRefusal(
     input.anchor,
     input.slot,

@@ -127,7 +127,7 @@ export async function loadSignableDocument(
   const doc = await db.query.documents.findFirst({
     // A deleted document serves no bytes (its blobs stay for the undo window).
     where: and(eq(documents.id, documentId), isNull(documents.deletedAt)),
-    columns: { workingState: false, structure: false },
+    columns: { workingState: false, structure: false, follows: false },
   });
   if (!doc) return undefined;
 
@@ -320,7 +320,7 @@ export async function loadSignableFileEntity(
           eq(documents.id, entity.documentId),
           eq(documents.userId, entity.userId)
         ),
-        columns: { workingState: false, structure: false },
+        columns: { workingState: false, structure: false, follows: false },
       })
     : undefined;
   const version = doc

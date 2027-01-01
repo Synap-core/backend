@@ -21,6 +21,8 @@
 #   split*      SYNAP_SPLIT_WORKERS: backend-worker stops before the swap and runs
 #               again on every way out (success, rollback, a failing service)
 #   hup         SIGHUP mid-migration             → rolled back like INT/TERM
+#   bk*         a running backup holds its lock  → the migrations wait for it, at most
+#               the limit, hold the lock while they run, and free it on every way out
 #   ledger*     unreadable ledger → refused before anything; lost after → schema:unknown
 #   minfrom*    minFrom compares the newest migration by NAME (byte order), of the
 #               database AND of the running release; the refusal names minFromRelease
@@ -122,6 +124,13 @@ F="$FAKE"; echo "$*" >> "$F/log"
 # The engine's run phase at this very call (state/update-run, cwd = deploy dir):
 # the drill reads it to see WHERE the point of no return sits.
 [ -r state/update-run ] && echo "$* :: $(grep -E '^(phase|safe)=' state/update-run | tr '\n' ' ')" >> "$F/phase-log"
+# Whether the backup's lock is held at this very call (cwd = deploy dir).
+L=backups/postgres/.backup.flock
+if [ -e "$L" ] && command -v flock >/dev/null 2>&1; then
+  flock -n "$L" true && held=free || held=held
+  [ -e "$F/holder_done" ] && held="$held after-backup"
+  echo "$* :: $held" >> "$F/lock-log"
+fi
 envget() { grep "^$1=" "$FAKE_ENV" | tail -1 | cut -d= -f2-; }
 cur_image() { local v; v="$(envget SYNAP_IMAGE_BACKEND)"; [ -n "$v" ] && echo "$v" || echo "ghcr.io/synap-core/backend:$(envget BACKEND_VERSION)"; }
 stamp_of() { case "$1" in *"$NEW_DIGEST"*) [ -n "${FAKE_STAMP_WRONG:-}" ] && echo "$OLD_SHA" || echo "$NEW_SHA";; synap-dev/*) echo "$LOCAL_SHA";; *) echo "$OLD_SHA";; esac; }
@@ -569,6 +578,67 @@ BK="$(last backup)"
 grep -qF "synap restore $BK" "$S/out" && grep -q "DISCARDS everything written since" "$S/out" && grep -q "data was not touched" "$S/out" \
   && ok "migrate: the operator is given the exact restore command and what it costs" || { bad "migrate: no restore command printed"; show; }
 grep -q "profile canary up" "$FAKE/log" && bad "migrate: the canary ran after a failed migration" || ok "migrate: no canary / swap after the throw"
+
+# ── 3z. a running backup: the migrations wait for it ─────────────────────────
+if command -v flock >/dev/null 2>&1; then
+# lock_at <docker call>: who held the backup's lock at the first such call.
+lock_at() { grep -F -- "$1" "$FAKE/lock-log" 2>/dev/null | head -1 | sed 's/.* :: //'; }
+MIG="compose run --rm backend-migrate"; KMIG="compose run --rm kratos-migrate"
+CAN="compose --profile canary up -d backend-canary"; SWAP="compose up -d --force-recreate --remove-orphans backend realtime"
+# bk_pod <name>: a pod whose backup lock file exists, readable and not writable,
+# as the container's root leaves it to another user.
+bk_pod() {
+  setup "$1" r1; publish "$R2" 0012_new.sql
+  BKL="$DEPLOY/backups/postgres/.backup.flock"; mkdir -p "${BKL%/*}"; : > "$BKL"; chmod 444 "$BKL"
+}
+# bk_holder <command...>: run it in the background, holding the lock as a backup.
+bk_holder() {
+  rm -f "$S/held"
+  ( exec 8<"$BKL"; flock 8; : > "$S/held"; "$@" ) & BK_PID=$!
+  for _i in $(seq 1 100); do [ -e "$S/held" ] && break; sleep 0.1; done
+  [ -e "$S/held" ] || bad "bk: the test's backup never took the lock"
+}
+# A backup that ends one second after the engine says it waits for it (60 s at most).
+until_waited_for() {
+  local i
+  for i in $(seq 1 300); do grep -q "A backup is running" "$S/out" 2>/dev/null && break; sleep 0.2; done
+  sleep 1; : > "$FAKE/holder_done"
+}
+
+bk_pod bkwait; : > "$S/out"; bk_holder until_waited_for
+SYNAP_MIGRATE_BACKUP_WAIT_SEC=90 run_update --release "$R2"; rc=$?; wait "$BK_PID"
+[ "$rc" = 0 ] && [ "$(last status)" = succeeded ] && grep -q "A backup is running" "$S/out" \
+  && ok "bkwait: the update says it waits for the backup, then lands" || { bad "bkwait: rc=$rc record=$(last status)"; show; }
+[ "$(lock_at "$MIG")" = "held after-backup" ] && [ "$(lock_at "$KMIG")" = "held after-backup" ] \
+  && ok "bkwait: both migrations run after the backup, with its lock held" || bad "bkwait: lock at migrate '$(lock_at "$MIG")', kratos '$(lock_at "$KMIG")'"
+[ "$(lock_at "$CAN")" = "free after-backup" ] && ok "bkwait: the lock is free again from the canary on" || bad "bkwait: lock at canary '$(lock_at "$CAN")'"
+
+bk_pod bklimit; bk_holder exec sleep 300
+SYNAP_MIGRATE_BACKUP_WAIT_SEC=1 run_update --release "$R2"; rc=$?
+[ "$rc" = 0 ] && [ "$(last status)" = succeeded ] && grep -q "still running after 1s: migrating beside it" "$S/out" \
+  && ok "bklimit: past the limit it warns and migrates anyway" || { bad "bklimit: rc=$rc record=$(last status)"; show; }
+kill "$BK_PID" 2>/dev/null; wait "$BK_PID" 2>/dev/null
+
+bk_pod bkfail
+FAKE_MIGRATE_FAIL=1 run_update --release "$R2"; rc=$?
+[ "$rc" != 0 ] && [ "$(last status)" = rolled_back ] && [ "$(lock_at "$MIG")" = held ] && [ "$(lock_at "$SWAP")" = free ] \
+  && ok "bkfail: a failed migration frees the lock before the rollback" || { bad "bkfail: rc=$rc migrate '$(lock_at "$MIG")' rollback '$(lock_at "$SWAP")'"; show; }
+! grep -q "A backup is running" "$S/out" && ok "bkfail: no backup running, no wait said" || bad "bkfail: it said it waited"
+
+bk_pod bkhup
+FAKE_HUP_AT_MIGRATE=1 run_update --release "$R2"; rc=$?
+[ "$rc" != 0 ] && [ "$(last status)" = rolled_back ] && [ "$(lock_at "$MIG")" = held ] && [ "$(lock_at "$SWAP")" = free ] \
+  && ok "bkhup: an interrupted migration frees the lock before the rollback" || { bad "bkhup: rc=$rc migrate '$(lock_at "$MIG")' rollback '$(lock_at "$SWAP")'"; show; }
+
+# SYNAP_LOCK_IMPL=mkdir is the door a host without flock takes (_bk_lock_flock).
+bk_pod bknoflock; bk_holder exec sleep 300
+SYNAP_LOCK_IMPL=mkdir SYNAP_MIGRATE_BACKUP_WAIT_SEC=90 run_update --release "$R2"; rc=$?
+[ "$rc" = 0 ] && [ "$(last status)" = succeeded ] && ! grep -qE "A backup is running|migrating beside it" "$S/out" \
+  && ok "bknoflock: without flock it migrates at once" || { bad "bknoflock: rc=$rc record=$(last status)"; show; }
+kill "$BK_PID" 2>/dev/null; wait "$BK_PID" 2>/dev/null
+else
+  echo "skip - no flock here: the wait for a running backup runs on Linux CI"
+fi
 
 # ── 3a. postgres fails on the release's definition → rolled back before any
 # migration ran, previous pins (#664: it is now recreated before the migrations)
