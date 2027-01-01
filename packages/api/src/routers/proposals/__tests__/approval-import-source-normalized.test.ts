@@ -43,6 +43,16 @@ vi.mock("@synap/database", async (importOriginal) => ({
       return this;
     },
     query: { proposals: { findFirst: async () => undefined } },
+    // A read answers nothing: whose a request is stays as it reads.
+    select: () => {
+      const chain: Record<string, unknown> = {};
+      for (const step of ["from", "where", "innerJoin", "leftJoin", "orderBy"])
+        chain[step] = () => chain;
+      chain.limit = async () => [];
+      chain.then = (ok: (rows: unknown[]) => unknown) =>
+        Promise.resolve([]).then(ok);
+      return chain;
+    },
     insert: () => ({ values: () => statementResult([]) }),
     update: () => ({
       set: () => ({ where: () => statementResult([]) }),

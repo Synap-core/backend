@@ -56,6 +56,9 @@ import {
   reviewPackageOfRow,
   type ReviewPackage,
 } from "./review-package-of-row.js";
+import { createLogger } from "@synap-core/core";
+
+const logger = createLogger({ module: "proposals-service" });
 
 /**
  * List proposals CREATED BY a user (optionally narrowed to a workspace/status),
@@ -1210,6 +1213,31 @@ export interface MergeProposalRevisionParams {
 }
 
 /**
+ * Read a request that was never read, or is named for an agent, and hand it to
+ * its person, as its page does (`settledRunRequest`).
+ */
+async function settleBeforeRevision(proposalId: string): Promise<void> {
+  const [stored] = await db
+    .select({
+      id: proposals.id,
+      data: proposals.data,
+      workspaceId: proposals.workspaceId,
+      targetType: proposals.targetType,
+      targetId: proposals.targetId,
+      proposalType: proposals.proposalType,
+      subjectUserId: proposals.subjectUserId,
+      createdBy: proposals.createdBy,
+    })
+    .from(proposals)
+    .where(eq(proposals.id, proposalId))
+    .limit(1);
+  if (!stored) return;
+  const { settledRunRequest } =
+    await import("../../utils/proposal-visibility.js");
+  await settledRunRequest({ ...stored, targetId: stored.targetId ?? "" });
+}
+
+/**
  * Merge a patch into a still-pending proposal — the shared revise door.
  *
  * Row-locks the proposal (`FOR UPDATE`), asserts it is still PENDING (a decided
@@ -1262,28 +1290,14 @@ export async function mergeProposalRevision(
   // person first, as its page does: outside the row lock, which this write
   // would wait for. A read that fails leaves it as it was (its person's).
   if (params.actorId) {
-    const [stored] = await db
-      .select({
-        id: proposals.id,
-        data: proposals.data,
-        workspaceId: proposals.workspaceId,
-        targetType: proposals.targetType,
-        targetId: proposals.targetId,
-        proposalType: proposals.proposalType,
-        subjectUserId: proposals.subjectUserId,
-        createdBy: proposals.createdBy,
-      })
-      .from(proposals)
-      .where(eq(proposals.id, params.proposalId))
-      .limit(1);
-    if (stored) {
-      const { settledRunRequest } =
-        await import("../../utils/proposal-visibility.js");
-      await settledRunRequest({
-        ...stored,
-        targetId: stored.targetId ?? "",
-      }).catch(() => undefined);
-    }
+    await settleBeforeRevision(params.proposalId).catch((err) =>
+      // The revision reads the row again under its lock, and judges an
+      // unread one as its person's.
+      logger.warn(
+        { err, proposalId: params.proposalId },
+        "a request's person could not be read before its revision"
+      )
+    );
   }
 
   await db.transaction(async (tx) => {

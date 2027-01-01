@@ -43,13 +43,9 @@ vi.mock("@synap/database", async (importOriginal) => {
   h.client = client as unknown as typeof h.client;
   return {
     ...actual,
-    db: drizzle(client, {
-      schema: {
-        documents: schema.documents,
-        documentVersions: schema.documentVersions,
-        proposals: schema.proposals,
-      } as never,
-    }),
+    // Every table: the review ladder reads who is a pod admin through the
+    // relational API.
+    db: drizzle(client, { schema }),
     uploadDocumentVersionSnapshot: async (i: {
       versionId: string;
       content: string | Buffer;

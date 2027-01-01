@@ -26,7 +26,9 @@ vi.mock("@synap/database", async (importOriginal) => {
   const { drizzle } = await import("drizzle-orm/pglite");
   const client = new PGlite();
   h.client = client as unknown as typeof h.client;
-  return { ...actual, db: drizzle(client) };
+  // The schema too: the pod's admins are read through the relational API.
+  const schema = await import("@synap/database/schema");
+  return { ...actual, db: drizzle(client, { schema }) };
 });
 
 import { proposals, waits } from "@synap/database";
@@ -52,6 +54,15 @@ const wait = (subjectId: string, state: string) =>
 beforeAll(async () => {
   await h.client!.exec(pgliteTableDdl(proposals));
   await h.client!.exec(pgliteTableDdl(waits));
+  // Who is a pod admin, and whose a request is, are read from these.
+  const tables = await import("@synap/database/schema");
+  for (const t of [
+    tables.users,
+    tables.workspaces,
+    tables.workspaceMembers,
+    tables.podMembers,
+  ])
+    await h.client!.exec(pgliteTableDdl(t as never));
 }, 120_000);
 
 describe("work.open_without_wait", () => {
