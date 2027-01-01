@@ -3621,7 +3621,8 @@ describe("merge-bot: why the queue failed a PR (scripts/ci/queue-failure.mjs)", 
     expect(sort(jobs, { 1: [note] })?.class).toBe("unknown");
   });
   it("a red job that is not a required check says nothing", () => {
-    const other = job(9, "Dependent repos typecheck", [step("Verdict")]);
+    // "Targeted tests" is a ci.yml job no ruleset asks for.
+    const other = job(9, "Targeted tests", [step("Verdict")]);
     expect(sort([other])).toBeNull();
     expect(sort([...DOCKER_JOBS, other])?.class).toBe("infra");
   });
