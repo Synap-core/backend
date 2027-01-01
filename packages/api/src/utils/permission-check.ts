@@ -3934,11 +3934,11 @@ export function buildProposalSummary(
   action: string,
   data: Record<string, unknown>
 ): string {
-  // An AI's request to delete for good (`entity/purge`, founder decision 3):
-  // the words say it is final, never the door's bare "Purge".
   if (subjectType === "tool" && isToolCredentialAction(action)) {
     return toolCredentialSummary(action, data);
   }
+  // An AI's request to delete for good (`entity/purge`, founder decision 3):
+  // the words say it is final, never the door's bare "Purge".
   if (subjectType === "entity" && action === "purge") {
     const name = payloadName(data.title);
     return name ? `Delete "${name}" for good` : "Delete a record for good";

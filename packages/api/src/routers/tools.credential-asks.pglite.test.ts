@@ -338,6 +338,27 @@ describe("an AI's detach of a credential", () => {
     expect(await proposalRows()).toHaveLength(1);
   });
 
+  it("of another person's credential is approved by the pod admin it asked for", async () => {
+    const { secretId, attach } = await fixture();
+    await caller().bindCredential(attach);
+    await q(`update secrets set user_id = $2 where id = $1`, [
+      secretId,
+      randomUUID(),
+    ]);
+
+    const res = await asAgent(() =>
+      caller().unbindCredential({ linkId: secretId })
+    );
+    expect(res).toMatchObject({ status: "proposed" });
+    // Somebody else's secret is never named.
+    expect((await proposalRows())[0]!.data.summary).toBe(
+      'Detach a secret from tool "Stripe"'
+    );
+
+    await approve(res.proposalId!);
+    expect(await boundTo(secretId)).toBeNull();
+  });
+
   it("the person's own detach applies at once", async () => {
     const { secretId, attach } = await fixture();
     await caller().bindCredential(attach);

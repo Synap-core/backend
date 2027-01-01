@@ -53,8 +53,8 @@ async function requireRequestedTool(toolId: string) {
   return tool;
 }
 
-/** The secret must still be there, and be the approver's own. */
-async function requireApproversSecret(secretId: string, userId: string) {
+/** The secret must still be there. Whose it may be is the procedure's check. */
+async function requireLiveSecret(secretId: string) {
   const [secret] = await db
     .select({ userId: secrets.userId })
     .from(secrets)
@@ -66,6 +66,12 @@ async function requireApproversSecret(secretId: string, userId: string) {
       message: "The credential no longer exists",
     });
   }
+  return secret;
+}
+
+/** An attach puts the approver's OWN secret on the tool, nobody else's. */
+async function requireApproversSecret(secretId: string, userId: string) {
+  const secret = await requireLiveSecret(secretId);
   if (secret.userId !== userId) {
     throw new TRPCError({
       code: "FORBIDDEN",
@@ -603,7 +609,8 @@ export function registerToolExecutors(): void {
       }
 
       const existing = toolId ? await requireRequestedTool(toolId) : null;
-      await requireApproversSecret(secretId.data, userId);
+      // The secret's own person or a pod admin: the procedure asks.
+      await requireLiveSecret(secretId.data);
 
       const toolCaller = await approverToolCaller(
         userId,
