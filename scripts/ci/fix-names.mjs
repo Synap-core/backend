@@ -366,7 +366,7 @@ export function sayFixNames(
       body: { body: comment },
     });
     // So this pass's "why it is not queued" does not say it again.
-    pr.comments?.nodes?.push({ body: comment });
+    (pr.comments ??= { nodes: [] }).nodes.push({ body: comment });
   } catch (e) {
     log(
       `::warning::#${pr.number} should be told to name its problem, but the comment failed (${e.message})`

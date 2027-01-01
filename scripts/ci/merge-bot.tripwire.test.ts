@@ -3441,8 +3441,12 @@ describe("merge-bot: a fix names its problem (scripts/ci/fix-names.mjs)", () => 
         })),
       },
     };
+    // Warned before the line became required: not warned again, only told why
+    // the green PR is not queued.
     const told = await bot({ ...data(long), thread: { 1: [marker] } });
-    expect(comments(told.calls)).toHaveLength(0);
+    expect(
+      comments(told.calls).map((c) => JSON.parse(c.input).body.split("\n")[0])
+    ).toEqual(["<!-- not-queued: fix-name -->"]);
     const unread = await bot({ ...data(long), unreadableThread: [1] });
     expect(comments(unread.calls)).toHaveLength(0);
     const untold = await bot({ ...data(long), thread: { 1: [{ body: "x" }] } });
