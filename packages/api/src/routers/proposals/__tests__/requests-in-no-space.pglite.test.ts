@@ -756,6 +756,85 @@ describe("a request in no space about records only their owner reads", () => {
     expect(await decides(ANA, spaceDoc)).toBe(true);
   });
 
+  // What enters a space is a writer's act there: the person whose own thing a
+  // request brings into a space decides it only with a writer's seat in it.
+  it.each([
+    ["document", "documents", "title"],
+    ["project", "projects", "name"],
+    ["view", "views", "name"],
+  ])(
+    "his own %s, filed in a space or moved into it: without a writer's seat there he may only refuse; with one, he approves",
+    async (kind, table, field) => {
+      const NOAH = randomUUID();
+      await q(
+        `insert into users (id, email, user_type) values ($1,$2,'human')`,
+        [NOAH, `${NOAH}@x.test`]
+      );
+      await q(
+        `insert into pod_members (id, user_id, pod_role) values ($1,$2,'member')`,
+        [randomUUID(), NOAH]
+      );
+      const ownThing = async (owner: string) => {
+        const id = randomUUID();
+        await q(
+          table === "documents"
+            ? `insert into documents (id, user_id, workspace_id, title, type) values ($1,$2,null,'Own','markdown')`
+            : table === "projects"
+              ? `insert into projects (id, user_id, workspace_id, name) values ($1,$2,null,'Own')`
+              : `insert into views (id, user_id, workspace_id, name, type, category) values ($1,$2,null,'Own','table','custom')`,
+          [id, owner]
+        );
+        return id;
+      };
+      const asks = (id: string) => [
+        // Filed in the space.
+        { changeType: "update", data: { id, [field]: "Renamed" } },
+        // Moved into it.
+        { changeType: "update", data: { id, workspaceId: SHARED } },
+      ];
+      // NOAH holds no seat in SHARED; BEN writes there (editor).
+      for (const [owner, seated] of [
+        [NOAH, false],
+        [BEN, true],
+      ] as const) {
+        const id = await ownThing(owner);
+        for (const data of asks(id)) {
+          const row = await fileInShared({
+            targetType: kind,
+            proposalType: "update",
+            targetId: id,
+            data,
+          });
+          expect(stampOf(row), `${kind} of ${owner}`).toBe(owner);
+          expect(await decides(owner, row), `${kind}, seated ${seated}`).toBe(
+            seated
+          );
+          const answer = await as(owner)
+            .approve({ proposalId: row.id } as never)
+            .then(
+              () => "approved",
+              (err: { code?: string }) => err.code ?? "failed"
+            );
+          if (seated) {
+            // The door may decline what it cannot write; the ladder does not.
+            expect(["FORBIDDEN", "NOT_FOUND"], `${kind}`).not.toContain(answer);
+          } else {
+            expect(answer, `${kind}`).toBe("FORBIDDEN");
+            const [still] = await db
+              .select({ status: proposals.status })
+              .from(proposals)
+              .where(eq(proposals.id, row.id));
+            expect(still!.status).toBe("pending");
+            // Refusing stays his.
+            await expect(
+              as(owner).reject({ proposalId: row.id } as never)
+            ).resolves.toBeTruthy();
+          }
+        }
+      }
+    }
+  );
+
   it("an old one with no person recorded is its filer's, never nobody's", async () => {
     const id = randomUUID();
     await q(
@@ -1008,6 +1087,29 @@ describe("a request in no space about records only their owner reads", () => {
     } finally {
       await client.exec(`alter table entities_away rename to entities;`);
     }
+  });
+
+  it("a request's line keeps its words only when every member of its space may open its records", async () => {
+    const { requestLineInSpace } =
+      await import("../../../services/proposals/record-gate.js");
+    const OPEN_TO_ALL = randomUUID();
+    await q(
+      `insert into entities (id, user_id, workspace_id, type, title, properties) values ($1,$2,$3,'note','For the space','{}'::jsonb)`,
+      [OPEN_TO_ALL, ANA, SHARED]
+    );
+    const line = (recordId: string) =>
+      requestLineInSpace(
+        {
+          targetType: "entity",
+          targetId: recordId,
+          proposalType: "update",
+          workspaceId: SHARED,
+          data: { data: { id: recordId, title: WORDS } },
+        },
+        { proposalType: "update", summary: WORDS }
+      ).then((l) => JSON.stringify(l));
+    expect(await line(OPEN_TO_ALL)).toContain(WORDS);
+    expect(await line(BENS_RECORD)).not.toContain(WORDS);
   });
 
   it("requests are in no search collection", async () => {
