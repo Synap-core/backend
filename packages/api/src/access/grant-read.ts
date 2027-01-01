@@ -904,13 +904,8 @@ function personKeyReadClause(
     and(
       unseated,
       person.podFollowsSeats && userId && s?.mine
-        ? or(
-            s.mine(userId),
-            person.podNothingInCommon ? NONE : reads(person.podPermissions)
-          )
-        : person.podNothingInCommon
-          ? NONE
-          : reads(person.podPermissions)
+        ? or(s.mine(userId), reads(person.podPermissions))
+        : reads(person.podPermissions)
     ),
   ];
   const place = or(...byPlace);

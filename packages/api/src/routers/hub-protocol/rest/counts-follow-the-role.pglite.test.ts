@@ -44,11 +44,17 @@ vi.mock("../../../services/template-health.js", async (importOriginal) => ({
 
 import { db, personGrantOf, teamRoleWriteRefusal } from "@synap/database";
 import { entities } from "@synap/database/schema";
-import { personGrantReadClause } from "../../../access/grant-read.js";
+import {
+  grantReadPredicate,
+  personGrantReadClause,
+} from "../../../access/grant-read.js";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import "../../../access/grant-read.js";
 import { personGrantHubMiddleware } from "../../../access/person-grant.js";
-import { runWithPersonGrantOf } from "../../../access/person-grant.js";
+import {
+  runForPerson,
+  runWithPersonGrantOf,
+} from "../../../access/person-grant.js";
 import { workspaceHandlers } from "../../mcp/handlers/workspace.js";
 import { registerWorkspacesRoutes } from "./workspaces.js";
 import { registerPodConfigRoutes } from "./pod-config.js";
@@ -336,10 +342,30 @@ describe("in no space, a pod seat with no chosen role follows the roles chosen o
     await seat(W, p, ROLE);
     await seat(W2, p, ROLE_DEALS);
     const grant = await personGrantOf(db as never, p);
-    expect(grant?.podNothingInCommon).toBe(true);
+    expect(grant?.podPermissions).toEqual(["entity.*.none"]);
     expect(await reads(p, await ownDeal(p))).toBe(true);
     expect(await reads(p, SHARED_DEAL)).toBe(false);
     expect(await refused(p, "create")).toBe(true);
+  });
+
+  it("through the person's key: the same records, as the person's own reads", async () => {
+    const p = await person();
+    await seat(W, p, ROLE);
+    const mine = await ownDeal(p);
+    // A key that reads the whole pod, acting for them: the person's role still holds.
+    const seen = await runForPerson(
+      p,
+      { scopes: [{ permissions: ["*"] }], clientId: null } as never,
+      async () =>
+        (
+          await db
+            .select({ id: entities.id })
+            .from(entities)
+            .where(grantReadPredicate(entities, p))
+        ).map((r) => r.id)
+    );
+    expect(seen).toContain(mine);
+    expect(seen).not.toContain(SHARED_DEAL);
   });
 
   it("nobody limited: no person grant at all, nothing added to any read", async () => {

@@ -499,12 +499,6 @@ export interface PersonGrant {
    * roles. What they own or were given by name in no space stays readable.
    */
   readonly podFollowsSeats?: readonly string[];
-  /**
-   * With `podFollowsSeats`: those roles have nothing in common, so
-   * `podPermissions` is empty and means NOTHING is read or written in no space
-   * (an empty list otherwise names nothing and limits nothing).
-   */
-  readonly podNothingInCommon?: true;
   /** The spaces where they hold a seat; the pod's role answers in any other. */
   readonly seatedSpaceIds?: readonly string[];
   /**
