@@ -4639,7 +4639,7 @@ async function createPendingProposalRow(
   // right; only the call order was wrong. Keep the read before the mint.
   const focusProjectId =
     !input.projectId && input.agentUserId
-      ? await getAgentFocusProjectId(input.agentUserId)
+      ? await getAgentFocusProjectId(input.agentUserId, tx ?? db)
       : null;
 
   // The project this write belongs to, resolved ONCE and used by BOTH the
@@ -4658,8 +4658,8 @@ async function createPendingProposalRow(
     input.proposalType !== HELD_WRITES_PROPOSAL_TYPE
   ) {
     try {
-      sessionId = await resolveOrCreateAgentProposalSession(
-        await receiptSessionInput({
+      sessionId = await resolveOrCreateAgentProposalSession({
+        ...(await receiptSessionInput({
           userId: input.userId,
           agentUserId: input.agentUserId,
           workspaceId: input.workspaceId,
@@ -4677,8 +4677,10 @@ async function createPendingProposalRow(
               input.data
             ),
           }),
-        })
-      );
+        })),
+        // Inside the caller's transaction, the mint goes through it.
+        ...(tx ? { database: tx as unknown as typeof db } : {}),
+      });
     } catch {
       sessionId = null;
     }

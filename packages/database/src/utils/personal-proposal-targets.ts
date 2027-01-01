@@ -276,12 +276,8 @@ export function personalRequestOwner(
   row: PersonalRequestRow
 ): string | null | undefined {
   if (!isPersonalRequest(row)) return undefined;
-  return (
-    stampedAccountOf(row.data) ??
-    row.subjectUserId ??
-    row.createdBy ??
-    filerOf(row.data)
-  );
+  const recorded = row.subjectUserId ?? row.createdBy;
+  return stampedAccountOf(row.data) ?? recorded ?? filerOf(row.data);
 }
 
 /**

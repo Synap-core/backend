@@ -3055,9 +3055,16 @@ export async function providerCallUsesSharedKey(
     /** Where the dispatch looks the tool up (the call's own, else the request's). */
     toolSpaceId: string | null;
   },
-  request: { workspaceId: string | null }
+  request: { workspaceId: string | null },
+  /**
+   * The caller's open transaction, when it reads inside one (the filing door,
+   * a revision): the tool, the key and its grant are read through it. The
+   * placement check (`isKeyOfPlacedTool`) and the ways to connect read on
+   * their own, as the run does.
+   */
+  reader: Pick<typeof db, "select" | "execute"> = db
 ): Promise<boolean> {
-  const found = await findProviderTool(call.provider, call.toolSpaceId);
+  const found = await findProviderTool(call.provider, call.toolSpaceId, reader);
   if (!found.ok) return false;
   const { tool, credentialRef } = found;
   if (!credentialRef.startsWith("vault://")) return false;
@@ -3080,26 +3087,31 @@ export async function providerCallUsesSharedKey(
       body: call.body,
     }).kind !== "not_provider";
   if (onProviderHost) return false;
-  const secretRow = await db.query.secrets.findFirst({
-    where: eq(secrets.id, vaultId),
-    columns: {
-      userId: true,
-      providerIntegrationId: true,
-      isPodWide: true,
-      capabilityId: true,
-    },
-  });
+  const [secretRow] = await reader
+    .select({
+      userId: secrets.userId,
+      providerIntegrationId: secrets.providerIntegrationId,
+      isPodWide: secrets.isPodWide,
+      capabilityId: secrets.capabilityId,
+    })
+    .from(secrets)
+    .where(eq(secrets.id, vaultId))
+    .limit(1);
   if (!secretRow || secretRow.providerIntegrationId) return false;
   if (secretRow.isPodWide) return true;
   if (await isKeyOfPlacedTool(secretRow, vaultId, tool, call, request)) {
     return true;
   }
   return (
-    (await activeGrantOfSecret(vaultId, {
-      workspaceId: request.workspaceId,
-      personId: null,
-      agentUserId: null,
-    })) !== null
+    (await activeGrantOfSecret(
+      vaultId,
+      {
+        workspaceId: request.workspaceId,
+        personId: null,
+        agentUserId: null,
+      },
+      reader
+    )) !== null
   );
 }
 
@@ -4095,7 +4107,9 @@ export const BROKER_SCHEMES: readonly CredentialRefScheme[] = (
  */
 async function findProviderTool(
   provider: string,
-  workspaceId: string | null | undefined
+  workspaceId: string | null | undefined,
+  /** The caller's open transaction, when it reads inside one. */
+  reader: Pick<typeof db, "select"> = db
 ): Promise<
   | { ok: true; tool: ToolRow; credentialRef: string }
   | { ok: false; result: TriggerProviderActionResult }
@@ -4106,7 +4120,7 @@ async function findProviderTool(
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(provider)) {
     // credentialRef path — exactly as before.
     credentialRef = provider;
-    [tool] = await db
+    [tool] = await reader
       .select()
       .from(tools)
       .where(and(eq(tools.credentialRef, provider), isNull(tools.workspaceId)))
@@ -4134,7 +4148,10 @@ async function findProviderTool(
     const nameOrId = isUuid(provider)
       ? or(eq(tools.name, provider), eq(tools.id, provider))
       : eq(tools.name, provider);
-    const matches = await db.select().from(tools).where(and(nameOrId, scope));
+    const matches = await reader
+      .select()
+      .from(tools)
+      .where(and(nameOrId, scope));
 
     if (matches.length === 0) {
       return {

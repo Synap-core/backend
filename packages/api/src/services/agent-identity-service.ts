@@ -358,9 +358,11 @@ export async function setAgentFocusWorkspace(
  * project", never an error — and NEVER as a licence to guess one.
  */
 export async function getAgentFocusProjectId(
-  agentUserId: string
+  agentUserId: string,
+  /** The caller's open transaction, when it reads inside one. */
+  reader: Pick<typeof db, "select"> = db
 ): Promise<string | null> {
-  const [row] = await db
+  const [row] = await reader
     .select({ agentMetadata: users.agentMetadata })
     .from(users)
     .where(eq(users.id, agentUserId))

@@ -385,7 +385,11 @@ export async function personWhoseAccountProviderCallUses(
           >[0]["connectionSelector"]) ?? null,
         toolSpaceId: text(data.workspaceId) ?? request.workspaceId,
       },
-      { workspaceId: request.workspaceId }
+      { workspaceId: request.workspaceId },
+      // The caller's connection when it can run the grant's query too.
+      "execute" in reader
+        ? (reader as Pick<typeof db, "select" | "execute">)
+        : db
     );
     if (shared) return null;
   }

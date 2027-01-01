@@ -74,6 +74,12 @@ export interface ResolveOrCreateAgentProposalSessionInput {
   /** When true, treat correlationId as stable and prefer it for reuse. */
   stableCorrelation?: boolean;
   /**
+   * The caller's open transaction, when it files inside one: every read and
+   * the mint go through it (the mint's lock as a savepoint of it), never a
+   * second connection that would wait on the first.
+   */
+  database?: typeof db;
+  /**
    * The write's request belongs to a session that asks first: the receipt is
    * one that asks first, and an open receipt is never made to. A receipt's
    * rule is its request's: requests share a receipt only with the same rule.
@@ -242,6 +248,24 @@ async function receiptWorkspaceId(
 export async function resolveOrCreateAgentProposalSession(
   input: ResolveOrCreateAgentProposalSessionInput
 ): Promise<string | null> {
+  // Inside the caller's transaction: in a savepoint of it, so a failed read
+  // or mint is undone alone and never leaves the caller's transaction broken.
+  if (input.database) {
+    try {
+      return await input.database.transaction((savepoint) =>
+        resolveReceipt(input, savepoint as unknown as typeof db)
+      );
+    } catch {
+      return null;
+    }
+  }
+  return resolveReceipt(input, db);
+}
+
+async function resolveReceipt(
+  input: ResolveOrCreateAgentProposalSessionInput,
+  database: typeof db
+): Promise<string | null> {
   const goal = normalizeGoal(input.goal);
   if (!goal) return null;
   const clientKey = resolveClientKey(input);
@@ -249,7 +273,7 @@ export async function resolveOrCreateAgentProposalSession(
   try {
     // 1) Stable correlation → existing session
     if (input.stableCorrelation && input.correlationId) {
-      const byCorr = await db.query.focusSessions.findFirst({
+      const byCorr = await database.query.focusSessions.findFirst({
         where: and(
           eq(focusSessions.correlationId, input.correlationId),
           eq(focusSessions.userId, input.userId),
@@ -266,6 +290,7 @@ export async function resolveOrCreateAgentProposalSession(
     // write's project (`null` = the no-project receipt).
     const projectId = input.projectId ?? null;
     const bound = await findClientSession(input.userId, clientKey, {
+      database,
       projectId,
       refuseSeveralStarted: true,
       asksFirst: !!input.asksFirst,
@@ -276,7 +301,7 @@ export async function resolveOrCreateAgentProposalSession(
     // transaction ends, so a concurrent resolver for the same client waits,
     // then re-reads (READ COMMITTED sees the row the winner committed) and
     // reuses it instead of opening a second one.
-    return await db.transaction(async (tx) => {
+    return await database.transaction(async (tx) => {
       await tx.execute(
         sql`select pg_advisory_xact_lock(hashtext(${`receipt|${input.userId}|${clientKey}|${projectId ?? ""}|${input.asksFirst ? "asks-first" : ""}`}))`
       );

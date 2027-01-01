@@ -249,13 +249,15 @@ describe("PRINCIPAL is a LABEL, never a FILTER", () => {
    */
   const LIBRARY_SUBJECT_FORMS = [
     /^\s*subjectUserId: string \| null;$/,
-    /^\s*stampedAccountOf\(row\.data\) \?\? row\.subjectUserId \?\? row\.createdBy \?\? null$/,
+    // Else who it is recorded for, else who filed it (an old request names
+    // its filer only in its envelope, `filerOf`).
+    /^\s*const recorded = row\.subjectUserId \?\? row\.createdBy;$/,
     /^\s*subjectUserId: true,$/,
     /^\s*subjectUserId: proposals\.subjectUserId,$/,
     // The ladder hands the row to the one rule (`personalOwnerOf`).
     /^\s*subjectUserId\?: string \| null;$/,
     /^\s*subjectUserId: row\.subjectUserId \?\? null,$/,
-    /^\s*>`CASE WHEN \$\{stampedSql\(\)\} THEN \$\{proposals\.data\} ->> \$\{KEY\} ELSE coalesce\(\$\{proposals\.subjectUserId\}, \$\{proposals\.createdBy\}\) END`;$/,
+    /^\s*>`CASE WHEN \$\{stampedSql\(\)\} THEN \$\{proposals\.data\} ->> \$\{KEY\} ELSE coalesce\(\$\{proposals\.subjectUserId\}, \$\{proposals\.createdBy\}, nullif\(\$\{proposals\.data\} ->> 'sourceId', ''\)\) END`;$/,
     // The ladder's row type names the column it hands on, and hands it
     // unchanged to the one rule (`personalOwnerOf`) or to the ladder itself
     // (a re-target judged in its destination): a key, never a comparison.

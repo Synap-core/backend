@@ -233,9 +233,11 @@ export async function activeGrantOfSecret(
     workspaceId: string | null;
     personId: string | null;
     agentUserId: string | null;
-  }
+  },
+  /** The caller's open transaction, when it reads inside one. */
+  reader?: Pick<Awaited<ReturnType<typeof getDb>>, "execute">
 ): Promise<string | null> {
-  const db = await getDb();
+  const db = reader ?? (await getDb());
   const rows = await db.execute(drizzleSql`
     SELECT id FROM vault_grants
     WHERE grantable_type = 'secret'
