@@ -4578,46 +4578,23 @@ export async function resolveAgentRunReceipt(input: {
   );
 }
 
-/**
- * Same as createPendingProposal but also reports whether the SSOT deduped the
- * write (an identical PENDING agent proposal already existed). Threaded up by
- * createProposal so it can skip the "created" notification for a dedup hit and
- * tell the agent it already proposed this.
- */
-async function createPendingProposalRow(
-  input: CreatePendingProposalInput,
-  tx?: DbTx,
-  opts: {
-    /**
-     * The caller asked the one filing check itself, before its transaction
-     * (`createProposal`). Every other caller is asked here.
-     */
-    canApplyAsked?: true;
-  } = {}
-): Promise<InsertPendingProposalResult> {
-  // CAN IT APPLY? The ONE check per proposal kind (`can-apply.ts`, plan
-  // 8032a127 D1), asked here because every API door files through this row:
-  // a proposal its approval would refuse is refused NOW, before a receipt
-  // session is minted or a row inserted, with the approval's own sentence.
-  // A read that fails files as before. Its own reads go through the caller's
-  // transaction when there is one.
-  if (!opts.canApplyAsked) {
-    const { proposalCannotApply, ProposalCannotApplyError } =
-      await import("../services/proposals/can-apply.js");
-    const cannotApply = await proposalCannotApply({
-      targetType: input.targetType,
-      targetId: input.targetId,
-      proposalType: input.proposalType,
-      data: input.data,
-      userId: input.userId,
-      workspaceId: input.workspaceId ?? null,
-      agentUserId: input.agentUserId ?? null,
-      sessionId: input.sessionId ?? null,
-      ...(tx ? { reader: tx } : {}),
-    });
-    if (cannotApply) throw new ProposalCannotApplyError(cannotApply);
-  }
+/** Where a filing goes when its caller did not say all of it. */
+interface FilingPlace {
+  /** The acting agent's declared project focus, when no project was named. */
+  focusProjectId: string | null;
+  /** The session it was filed with, else the agent's receipt. */
+  sessionId: string | null;
+}
 
+/**
+ * Read the place of a filing. Its reads, and the receipt session it may open,
+ * use the pod's own connections: a caller that files in a transaction asks
+ * this BEFORE it opens it (`createProposal`), so a filing that holds one
+ * connection never waits for a second.
+ */
+async function placeFiling(
+  input: CreatePendingProposalInput
+): Promise<FilingPlace> {
   // Wave 2 — agent writes without a session get packaged into a focus session
   // (teammate metaphor). Humans and already-sessioned callers are untouched.
   // Never mint for focus_session self-writes (recursion). Best-effort.
@@ -4684,6 +4661,53 @@ async function createPendingProposalRow(
       sessionId = null;
     }
   }
+  return { focusProjectId, sessionId };
+}
+
+/**
+ * Same as createPendingProposal but also reports whether the SSOT deduped the
+ * write (an identical PENDING agent proposal already existed). Threaded up by
+ * createProposal so it can skip the "created" notification for a dedup hit and
+ * tell the agent it already proposed this.
+ */
+async function createPendingProposalRow(
+  input: CreatePendingProposalInput,
+  tx?: DbTx,
+  opts: {
+    /**
+     * The caller asked the one filing check itself, before its transaction
+     * (`createProposal`). Every other caller is asked here.
+     */
+    canApplyAsked?: true;
+    /** Read by the caller, before its transaction ({@link placeFiling}). */
+    place?: FilingPlace;
+  } = {}
+): Promise<InsertPendingProposalResult> {
+  // CAN IT APPLY? The ONE check per proposal kind (`can-apply.ts`, plan
+  // 8032a127 D1), asked here because every API door files through this row:
+  // a proposal its approval would refuse is refused NOW, before a receipt
+  // session is minted or a row inserted, with the approval's own sentence.
+  // A read that fails files as before. Its own reads go through the caller's
+  // transaction when there is one.
+  if (!opts.canApplyAsked) {
+    const { proposalCannotApply, ProposalCannotApplyError } =
+      await import("../services/proposals/can-apply.js");
+    const cannotApply = await proposalCannotApply({
+      targetType: input.targetType,
+      targetId: input.targetId,
+      proposalType: input.proposalType,
+      data: input.data,
+      userId: input.userId,
+      workspaceId: input.workspaceId ?? null,
+      agentUserId: input.agentUserId ?? null,
+      sessionId: input.sessionId ?? null,
+      ...(tx ? { reader: tx } : {}),
+    });
+    if (cannotApply) throw new ProposalCannotApplyError(cannotApply);
+  }
+
+  const { focusProjectId, sessionId } =
+    opts.place ?? (await placeFiling(input));
 
   // Shared PENDING-proposal INSERT (SSOT in @synap/database) — the same row
   // shape the automation write path uses via proposeAutomationWrite. createdBy
@@ -5428,6 +5452,30 @@ async function createProposal(args: {
       ...(cannotApply.errorClass ? { errorClass: cannotApply.errorClass } : {}),
     };
   }
+  const filing: CreatePendingProposalInput = {
+    userId,
+    workspaceId: workspaceId ?? null,
+    targetType: singularType,
+    targetId,
+    proposalType: action,
+    data: storedData,
+    agentUserId: attributionAgentUserId ?? undefined,
+    createdBy: machineAuthor ?? userId,
+    proposedByUserId: proposedByUserId ?? null,
+    threadId: threadId ?? null,
+    commandRunId: commandRunId ?? null,
+    sourceMessageId: sourceMessageId ?? null,
+    sessionId: sessionId ?? null,
+    sessionSource,
+    projectId: projectId ?? null,
+    correlationId: resolvedCorrelationId,
+    stepRunId: stepRunId ?? null,
+    nodeId: nodeId ?? null,
+    notificationDescription:
+      reasoning ?? policyReason ?? `${action} ${singularType}`,
+    governanceReason: governanceReason ?? null,
+  };
+  const place = await placeFiling(filing);
   const { proposal, pendingInput, deduped, superseded } = await db.transaction(
     async (tx) => {
       let reqEventId = requestedEventId;
@@ -5447,31 +5495,12 @@ async function createProposal(args: {
       }
 
       const pendingInput: CreatePendingProposalInput = {
-        userId,
-        workspaceId: workspaceId ?? null,
-        targetType: singularType,
-        targetId,
-        proposalType: action,
+        ...filing,
         data: {
           ...storedData,
           ...(reqEventId ? { requestedEventId: reqEventId } : {}),
         },
-        agentUserId: attributionAgentUserId ?? undefined,
-        createdBy: machineAuthor ?? userId,
-        proposedByUserId: proposedByUserId ?? null,
-        threadId: threadId ?? null,
-        commandRunId: commandRunId ?? null,
-        sourceMessageId: sourceMessageId ?? null,
-        sessionId: sessionId ?? null,
-        sessionSource,
-        projectId: projectId ?? null,
-        correlationId: resolvedCorrelationId,
         requestedEventId: reqEventId ?? null,
-        stepRunId: stepRunId ?? null,
-        nodeId: nodeId ?? null,
-        notificationDescription:
-          reasoning ?? policyReason ?? `${action} ${singularType}`,
-        governanceReason: governanceReason ?? null,
       };
 
       const {
@@ -5480,6 +5509,7 @@ async function createProposal(args: {
         superseded,
       } = await createPendingProposalRow(pendingInput, tx, {
         canApplyAsked: true,
+        place,
       });
       return { proposal: created, pendingInput, deduped, superseded };
     }
