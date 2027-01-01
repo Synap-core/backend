@@ -185,6 +185,10 @@ const ASKS: Record<string, [asks: string, how: string]> = {
     "applyCellDefineProposal",
     "an owner or admin of the space (the cell rung)",
   ],
+  "cell/allow_sites": [
+    "setCellSites",
+    "an owner or admin of the space (the cell rung)",
+  ],
   "widget/register": [
     "applyCellDefineProposal",
     "an owner or admin of the space (the cell rung)",
