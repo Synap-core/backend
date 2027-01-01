@@ -24322,6 +24322,24 @@ declare const OperationalEventTypes: {
 		readonly type: "link.void.completed";
 		readonly waitable: true;
 	};
+	readonly MCP_SERVER_SWITCHED: {
+		readonly class: "fact";
+		readonly description: "A server was turned on or off.";
+		readonly domain: "Tools";
+		readonly label: "MCP server switched";
+		readonly payload: import("zod").ZodObject<{
+			approved: import("zod").ZodBoolean;
+			standsBehind: import("zod").ZodOptional<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the server";
+			readonly type: "mcp_server";
+		};
+		readonly type: "mcp_server.update.completed";
+		readonly waitable: false;
+	};
 	readonly MESSAGES_DELETED: {
 		readonly class: "fact";
 		readonly description: "A stored message was deleted (repository echo).";
@@ -25869,24 +25887,6 @@ declare const OperationalEventTypes: {
 			readonly type: "tool";
 		};
 		readonly type: "tool.setAuthBinding.completed";
-		readonly waitable: false;
-	};
-	readonly MCP_SERVER_SWITCHED: {
-		readonly class: "fact";
-		readonly description: "A server was turned on or off.";
-		readonly domain: "Tools";
-		readonly label: "MCP server switched";
-		readonly payload: import("zod").ZodObject<{
-			approved: import("zod").ZodBoolean;
-			standsBehind: import("zod").ZodOptional<import("zod").ZodString>;
-		}, import("zod/v4/core").$loose>;
-		readonly reach: "log";
-		readonly source: "pod";
-		readonly subject: {
-			readonly id: "the server";
-			readonly type: "mcp_server";
-		};
-		readonly type: "mcp_server.update.completed";
 		readonly waitable: false;
 	};
 	readonly TOOL_CREATED: {
