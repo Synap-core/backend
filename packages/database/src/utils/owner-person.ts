@@ -131,6 +131,21 @@ export function ownedByPersonSql(
 }
 
 /**
+ * The person and the agents they created, as one set for `x IN (...)`: read
+ * once, however often `x` is. Spelled with raw names so a relational read
+ * (`findMany`, which moves every drizzle column of its condition onto its own
+ * table) keeps it on `users`.
+ */
+export function personAndTheirAgentsSql(personId: string): SQL {
+  return sql`(
+      SELECT ${personId}::text
+      UNION ALL
+      SELECT u.id FROM users u
+      WHERE u.user_type = 'agent' AND u.created_by_user_id = ${personId}
+    )`;
+}
+
+/**
  * The ids read as a PERSON: a `users` row whose type is not `agent`. A person's
  * holder set is exactly itself (the subquery below yields `{userId}` for any
  * row that is not an agent), and a user's type never changes, so once read

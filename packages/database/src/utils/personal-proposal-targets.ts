@@ -52,6 +52,7 @@ import { sql, type SQL } from "drizzle-orm";
 import { proposals } from "../schema/proposals.js";
 import { readConnectionSync } from "./connection-governance.js";
 import { podAdminWhere } from "./pod-role.js";
+import { personAndTheirAgentsSql } from "./owner-person.js";
 
 /** The request type of a capability run (`CAPABILITY_RUN_PROPOSAL_TYPE`, @synap/api). */
 export const RUN_REQUEST_TYPE = "capability.run";
@@ -396,12 +397,7 @@ export function personalRequestReadableWhere(userId: string): SQL {
   // The viewer and their agents, read once as a set.
   return sql`(
     NOT ${personalRequestSql()}
-    OR coalesce(${personalRequestOwnerSql()} IN (
-      SELECT ${userId}::text
-      UNION ALL
-      SELECT u.id FROM users u
-      WHERE u.user_type = 'agent' AND u.created_by_user_id = ${userId}
-    ), false)
+    OR coalesce(${personalRequestOwnerSql()} IN ${personAndTheirAgentsSql(userId)}, false)
   )`;
 }
 

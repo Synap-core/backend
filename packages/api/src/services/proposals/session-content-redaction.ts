@@ -63,6 +63,7 @@ import {
   UNDECIDED_PROPOSAL_STATUSES,
   ACTS_WITH_ACCOUNT_OF_KEY,
   personalRequestOwner,
+  personsOfOwners,
 } from "@synap/database";
 import { documents, focusSessions } from "@synap/database/schema";
 import { isLikelyUUID } from "@synap-core/types/proposals";
@@ -161,6 +162,44 @@ function isAnothersPersonal(row: RedactableRow, userId: string): boolean {
   if (owner === undefined) return false;
   if (!projected && !stamped) return true;
   return owner !== userId;
+}
+
+/**
+ * Of `rows`, the personal requests that are not `userId`'s. One filed by
+ * their own agent with nobody else named stands for them, as in the lists
+ * (`personalRequestReadableWhere`: the viewer and their agents).
+ */
+async function anothersPersonalRows<R extends RedactableRow>(
+  rows: readonly R[],
+  userId: string
+): Promise<Set<R>> {
+  const candidates = rows.filter((r) => isAnothersPersonal(r, userId));
+  if (candidates.length === 0) return new Set();
+  const ownerOf = (r: R) =>
+    r.subjectUserId !== undefined &&
+    r.workspaceId !== undefined &&
+    r.createdBy !== undefined
+      ? personalRequestOwner({
+          targetType: r.targetType,
+          proposalType: r.proposalType ?? null,
+          subjectUserId: r.subjectUserId,
+          data: r.data,
+          workspaceId: r.workspaceId,
+          createdBy: r.createdBy,
+        })
+      : undefined;
+  const owners = [
+    ...new Set(
+      candidates.map(ownerOf).filter((o): o is string => typeof o === "string")
+    ),
+  ];
+  const personOf = await personsOfOwners(db, owners);
+  return new Set(
+    candidates.filter((r) => {
+      const owner = ownerOf(r);
+      return !(typeof owner === "string" && personOf.get(owner) === userId);
+    })
+  );
 }
 
 function pick(
@@ -423,6 +462,7 @@ export async function redactUnreadableSessionTargets<R extends RedactableRow>(
   )
     ? await import("./role-content-redaction.js")
     : null;
+  const anothers = await anothersPersonalRows(rows, reader.userId);
   const [hidden, hiddenDocumentRows, records, hiddenRoleRows] =
     await Promise.all([
       unreadableTargetSessionIds(rows, reader),
@@ -431,7 +471,7 @@ export async function redactUnreadableSessionTargets<R extends RedactableRow>(
       roles?.rowsOfUnreadableRoles(rows, reader.userId) ?? new Set<R>(),
     ]);
   if (
-    !rows.some((r) => isAnothersPersonal(r, reader.userId)) &&
+    anothers.size === 0 &&
     hidden.size === 0 &&
     hiddenDocumentRows.size === 0 &&
     records.withheld.size === 0 &&
@@ -463,7 +503,7 @@ export async function redactUnreadableSessionTargets<R extends RedactableRow>(
       : {}),
   });
   return rows.map((row) =>
-    isAnothersPersonal(row, reader.userId)
+    anothers.has(row)
       ? redact(row, "record")
       : row.targetId && hidden.has(row.targetId)
         ? redact(row, "session")
