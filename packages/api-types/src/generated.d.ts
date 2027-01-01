@@ -15521,6 +15521,36 @@ export interface PlaceDouble {
 	newName?: string;
 }
 /**
+ * The projects approving a request files its records in, as the pod answers it
+ * to the person deciding (`proposals.get`). Absent: it files into none.
+ */
+export type RequestFiling = {
+	/** Projects the records go in, each one this person may file into. */
+	into: Array<{
+		id: string;
+		name: string;
+	}>;
+	/**
+	 * The request asks for a project this person may not file into: it is
+	 * never named, and their approval files nothing there.
+	 */
+	notThere: boolean;
+	status: "read";
+}
+/** The read failed: said as such, never as "none". */
+ | {
+	status: "unknown";
+};
+/** What approving several requests files, counted from each one's answer. */
+export interface FilingCount {
+	/** Requests whose records go in a project. */
+	n: number;
+	/** They go in more than one project. */
+	several: boolean;
+	/** Requests whose answer could not be read. */
+	unread: number;
+}
+/**
  * `requiredLinks` — the answer of the required-link check
  * (`@synap/api` services/links/required-links.ts) for a record a write
  * creates: which of the links its kind's template marks REQUIRED
@@ -41549,6 +41579,8 @@ export interface AlwaysCovered {
 	level: AlwaysRuleLevel;
 	/** The ids, newest first, never the request the sheet was opened on. */
 	proposalIds: string[];
+	/** What approving them files in projects, counted from each one's answer. */
+	filing: FilingCount;
 }
 export interface AlwaysFor {
 	/** The kind the rule names, or null when the write names none. */
@@ -79586,6 +79618,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				expiresAt: Date | null;
 				externalDispatchedAt: Date | null;
 				fate?: ProposalFate;
+				filing?: RequestFiling | undefined;
 				formId?: string;
 				governanceReason: string | null;
 				governanceRule?: ProposalGovernanceRule;
@@ -79700,6 +79733,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				detail?: "full" | "lean" | "summary" | undefined;
 				excludeBookkeeping?: boolean | undefined;
 				excludeDraftSessions?: boolean | undefined;
+				filing?: boolean | undefined;
 				limit?: number | undefined;
 				offset?: number | undefined;
 				package?: "access" | "bookkeeping" | "data-changes" | "hand-offs" | "heads-up" | "how-things-work" | "knowledge" | "questions" | "releases" | undefined;
@@ -79747,6 +79781,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					expiresAt: Date | null;
 					externalDispatchedAt: Date | null;
 					fate?: ProposalFate;
+					filing?: RequestFiling | undefined;
 					formId?: string;
 					governanceReason: string | null;
 					governanceRule?: ProposalGovernanceRule;
@@ -79852,6 +79887,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					expiresAt: Date | null;
 					externalDispatchedAt: Date | null;
 					fate?: ProposalFate;
+					filing?: RequestFiling | undefined;
 					formId?: string;
 					governanceReason: string | null;
 					governanceRule?: ProposalGovernanceRule;
