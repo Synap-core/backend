@@ -8,7 +8,7 @@
  * decide has its own suites), the answer that an agent's capture waits, and the
  * delivery of events.
  */
-import { describe, it, expect, vi, beforeAll } from "vitest";
+import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
 import { randomUUID } from "node:crypto";
 
 const holder = vi.hoisted(() => ({ db: undefined as unknown }));
@@ -619,6 +619,9 @@ describe("a body is put back by somebody who may attach it", () => {
 });
 
 describe("the steps of a plan that the capture door filed", () => {
+  // What the cases above left waiting would fill the agent's share.
+  beforeEach(() => q(`delete from proposals where status = 'pending'`));
+
   /** Filed by `capture.execute`, for USER's agent: it waits for USER. */
   async function filedByCapture(title: string): Promise<string> {
     const { captureRouter } = await import("../../capture.js");

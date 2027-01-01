@@ -137,6 +137,10 @@ beforeAll(async () => {
   await h.client!.exec(pgliteAllTablesDdl());
   // What a link's ON CONFLICT names.
   await h.client!.exec(linksUniqueEdgeDdl());
+  // And what a playbook's tie to its automation names.
+  await h.client!.exec(
+    `create unique index on playbook_automations (playbook_id, automation_id)`
+  );
   for (const [id, type, maker] of [
     [ADMIN, "human", null],
     [MATE, "human", null],
@@ -804,10 +808,26 @@ describe("an automation of a plan lands where its approver writes", () => {
     ["the space its playbook runs in, naming none", undefined, null, null],
   ])("%s", async (_where, named, readers, mates) => {
     const op = await step(TEAM, named);
-    await expect(
-      approve(READER, await plan(READER, readers, op))
-    ).rejects.toThrow();
+    // The step is left out of the plan, and the request keeps why.
+    const request = await plan(READER, readers, op);
+    expect(await approve(READER, request)).toMatchObject({ created: 0 });
     expect(await landed()).toEqual([]);
+    expect(
+      await q(
+        `select data->'materialized'->'receipt' as steps from proposals where id = $1`,
+        [request]
+      )
+    ).toMatchObject([
+      {
+        steps: [
+          {
+            op: "create_automation",
+            state: "skipped",
+            reason: expect.any(String),
+          },
+        ],
+      },
+    ]);
     await approve(MATE, await plan(MATE, mates, op));
     expect(await landed()).toEqual([{ space: TEAM }]);
   });
