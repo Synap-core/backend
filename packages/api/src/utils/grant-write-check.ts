@@ -104,7 +104,7 @@ import {
   type RefusalRequest,
 } from "../services/access-requests/refusal-envelope.js";
 import { isFencedGrant } from "../access/grant-door-fence.js";
-import { sessionCountedSpaceIds } from "../access/session-counted-spaces.js";
+import { sessionCountedSpaceIds } from "../access/session-counted-places.js";
 
 export interface GrantWriteInput {
   subjectType: string;

@@ -95,6 +95,7 @@ import {
   recordItemOutcomes,
   withProposalApplyLock,
 } from "../proposals/item-pack.js";
+import { readableLinks } from "../places/own-links.js";
 import { DIRECT_IMPORT_CONNECTION_ID } from "../../utils/entity-link-idempotency.js";
 import type { UpdateEntitiesSource } from "./update-entities.js";
 
@@ -360,7 +361,10 @@ export async function proposeEntityDeletions(
 
   const batchId = randomUUID();
   const names = await kindNames(items);
-  const synced = await syncedOf(items.map((item) => item.ref));
+  const synced = await syncedOf(
+    items.map((item) => item.ref),
+    userId
+  );
   const onlyKind = kinds.length === 1 ? kinds[0]!.kind : null;
   const data: DeletePackData & { id: string; type?: string } = {
     id: batchId,
@@ -447,9 +451,12 @@ async function kindNames(
  * The records a connected source brought and still syncs. The review says what
  * its next sync does with them: nothing, a removed record is not brought back
  * (`removedExternalIds`). A file import is no such source: it has no next sync.
+ * Providers are named only for connections that are not personal: a record
+ * whose only link is a personal connection still counts, with no name.
  */
 async function syncedOf(
-  ids: readonly string[]
+  ids: readonly string[],
+  reader: string
 ): Promise<DeletePackSynced | null> {
   const records = new Set<string>();
   const providers = new Set<string>();
@@ -458,8 +465,12 @@ async function syncedOf(
       .selectDistinct({
         entityId: entityExternalLinks.entityId,
         provider: entityExternalLinks.provider,
+        nangoConnectionId: entityExternalLinks.nangoConnectionId,
+        userId: entities.userId,
+        workspaceId: entities.workspaceId,
       })
       .from(entityExternalLinks)
+      .innerJoin(entities, eq(entities.id, entityExternalLinks.entityId))
       .where(
         and(
           inArray(entityExternalLinks.entityId, chunk),
@@ -467,10 +478,24 @@ async function syncedOf(
           ne(entityExternalLinks.nangoConnectionId, DIRECT_IMPORT_CONNECTION_ID)
         )
       );
-    for (const row of rows) {
-      records.add(row.entityId);
-      providers.add(row.provider);
-    }
+    for (const row of rows) records.add(row.entityId);
+    // Every record still warns; a provider is named only for a connection that
+    // is not personal (a personal one is "a connection", whoever files).
+    const shown = await readableLinks(
+      rows.map((row) => ({
+        link: row,
+        record: {
+          id: row.entityId,
+          userId: row.userId,
+          workspaceId: row.workspaceId,
+        },
+      })),
+      reader,
+      // The request is stored and read by whoever decides it: it names only
+      // the sources that are not personal.
+      { sharedOnly: true }
+    );
+    for (const row of shown) providers.add(row.provider);
   }
   return records.size > 0
     ? { count: records.size, providers: [...providers].sort() }

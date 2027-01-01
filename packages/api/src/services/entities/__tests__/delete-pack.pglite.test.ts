@@ -383,11 +383,17 @@ describe("asking: one request, nothing removed", () => {
          values (gen_random_uuid(), $1, 'github', $2, $3, $4)`,
         [id, randomUUID(), connection, status]
       );
-    await link(inSpace[0]!, "connection-a");
+    // The one connection that is not personal: its source may be named.
+    const podWide = randomUUID();
+    await q(
+      `insert into secrets (id, user_id, name, type, is_pod_wide) values ($1, $2, 'k', 'api_key', true)`,
+      [podWide, OWNER]
+    );
+    await link(inSpace[0]!, podWide);
     // The same record through a second person's connection: still one record.
     await link(inSpace[0]!, "connection-b");
     await link(inSpace[1]!, "direct-import");
-    await link(inSpace[2]!, "connection-a", "disconnected");
+    await link(inSpace[2]!, podWide, "disconnected");
 
     const spanning = await ask([...inSpace, ...loose]);
     expect(
@@ -447,6 +453,45 @@ describe("asking: one request, nothing removed", () => {
       expect(notTheirs(goes)).toEqual([]);
     } finally {
       await q(`delete from grant_roles where system_key = 'admin'`);
+    }
+  });
+
+  it("still warns that a source syncs a record, naming no source of a personal connection", async () => {
+    const space = randomUUID();
+    await q(
+      `insert into workspaces (id, name, owner_id) values ($1, 'Team', $2)`,
+      [space, OWNER]
+    );
+    for (const [user, role] of [
+      [OWNER, "owner"],
+      [OTHER, "viewer"],
+    ] as const) {
+      await q(
+        `insert into workspace_members (id, workspace_id, user_id, role) values (gen_random_uuid(), $1, $2, $3)`,
+        [space, user, role]
+      );
+    }
+    const personal = async (owner: string, provider: string) => {
+      const connection = randomUUID();
+      await q(
+        `insert into secrets (id, user_id, name, type) values ($1, $2, 'k', 'api_key')`,
+        [connection, owner]
+      );
+      const [record] = await seed(1, { space });
+      await q(
+        `insert into entity_external_links (id, entity_id, provider, external_id, nango_connection_id, status)
+         values (gen_random_uuid(), $1, $2, 'ext', $3, 'active')`,
+        [record, provider, connection]
+      );
+      return record!;
+    };
+    // Whoever files it, the request is read by whoever decides it: a personal
+    // connection is never named in it.
+    for (const owner of [OTHER, OWNER]) {
+      const filed = await ask([await personal(owner, "notion")]);
+      const pack = readDeletePack((await proposalRow(filed.proposalId)).data);
+      expect(pack).toMatchObject({ synced: { count: 1, providers: [] } });
+      expect(JSON.stringify(pack)).not.toContain("notion");
     }
   });
 

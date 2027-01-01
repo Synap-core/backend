@@ -180,11 +180,11 @@ beforeAll(async () => {
   // A person a role limits, seated in a space of their own: what they hold
   // is read with the roles, not the short way.
   const limitedRole = (
-    await q(
+    (await q(
       `insert into grant_roles (name, permissions, for_people, base, came_from)
        values ('Notes only', '{entity.note.read}'::text[], true, 'editor', 'person') returning id`
-    )
-  ).rows[0] as { id: string };
+    )) as { rows: Array<{ id: string }> }
+  ).rows[0]!;
   const OTHER = id();
   await q(
     `insert into workspaces (id, name, owner_id) values ($1, 'Other', $2)`,

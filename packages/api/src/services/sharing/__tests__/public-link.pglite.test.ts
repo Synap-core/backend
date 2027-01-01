@@ -465,7 +465,7 @@ describe("a record deleted for good", () => {
         Object.fromEntries(rows.map((r) => [r.resource_id, r.kept]))
       );
     expect(await kept()).toEqual({ [PAGE]: true, [DEAL]: true });
-    expect((await purgeEntityForGood(DEAL))?.id).toBe(DEAL);
+    expect((await purgeEntityForGood(DEAL, A))?.id).toBe(DEAL);
     expect(await kept()).toEqual({ [PAGE]: true, [DEAL]: false });
     expect(
       await q(
