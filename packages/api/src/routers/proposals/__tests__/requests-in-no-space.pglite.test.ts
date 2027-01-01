@@ -42,7 +42,10 @@ import * as database from "@synap/database";
 import { and, db, eq, events, inArray, proposals } from "@synap/database";
 import { eventVisibleWhere } from "../../../access/event-visibility.js";
 import { readSessionRoom } from "../../../services/focus-sessions/session-room-read.js";
-import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
+import {
+  linksUniqueEdgeDdl,
+  pgliteAllTablesDdl,
+} from "../../../__tests__/pglite-ddl.js";
 import {
   listCreatedProposals,
   mergeProposalRevision,
@@ -150,6 +153,8 @@ async function request(
 
 beforeAll(async () => {
   await client.exec(pgliteAllTablesDdl());
+  // A project moved into a space is linked to it (one active edge).
+  await client.exec(linksUniqueEdgeDdl());
   for (const id of Object.values(PEOPLE)) {
     await q(`insert into users (id, email, user_type) values ($1,$2,'human')`, [
       id,
