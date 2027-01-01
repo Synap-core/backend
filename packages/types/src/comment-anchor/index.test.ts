@@ -87,12 +87,23 @@ describe("readCommentAnchor", () => {
       42,
       [],
       {},
-      { kind: "view", viewId: SESSION },
+      { kind: "board", boardId: SESSION },
+      { kind: "view", viewId: "roadmap" },
+      { kind: "view", viewId: SESSION, screenshot: "crop.png" },
       { kind: "session", sessionId: SESSION },
       { kind: "session", sessionId: SESSION, screen, extra: true },
     ]) {
       expect(readCommentAnchor(raw)).toBeNull();
     }
+  });
+});
+
+describe("a comment on a saved view or a document", () => {
+  it("reads a view, and a picture on either", () => {
+    const view = { kind: "view", viewId: SESSION, screenshot: SESSION };
+    const page = { kind: "document", documentId: SESSION, screenshot: SESSION };
+    expect(readCommentAnchor(view)).toEqual({ kind: "view", anchor: view });
+    expect(readCommentAnchor(page)).toEqual({ kind: "document", anchor: page });
   });
 });
 

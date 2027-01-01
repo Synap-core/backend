@@ -38,6 +38,7 @@ vi.mock("../../lib/trpc", async () => ({
         }),
       },
     },
+    workspaces: { addMember: { useMutation: () => ({}) } },
     useUtils: () => ({ documents: { get: { fetch: async () => ({}) } } }),
     documents: {
       get: {
