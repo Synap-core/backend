@@ -30,6 +30,7 @@ import {
   type AlwaysRuleOptions,
 } from "../../trust-ladder/index.js";
 import { resolveCapabilityTarget } from "../governance-grant-options.js";
+import type { FilingCount } from "../request-filing.js";
 import { isImportGraph } from "./import.js";
 
 /** The fields of a request the sheet reads (a `proposals.get` row fits). */
@@ -48,7 +49,11 @@ export interface AlwaysRuleRequest {
 /** The pod's answer for the request (`governanceRules.alwaysFor`). */
 export interface AlwaysForAnswer {
   kind: string | null;
-  covered: ReadonlyArray<{ level: AlwaysRuleLevel; proposalIds: string[] }>;
+  covered: ReadonlyArray<{
+    level: AlwaysRuleLevel;
+    proposalIds: string[];
+    filing?: FilingCount;
+  }>;
 }
 
 /** What the pod said that the request does not carry. */
@@ -145,6 +150,14 @@ export function waitingFor(
   level: AlwaysRuleLevel
 ): string[] {
   return answer?.covered.find((c) => c.level === level)?.proposalIds ?? [];
+}
+
+/** What approving those files in projects, as the pod counted it. */
+export function filingFor(
+  answer: AlwaysForAnswer | null | undefined,
+  level: AlwaysRuleLevel
+): FilingCount | null {
+  return answer?.covered.find((c) => c.level === level)?.filing ?? null;
 }
 
 /** The doors saving goes through. */

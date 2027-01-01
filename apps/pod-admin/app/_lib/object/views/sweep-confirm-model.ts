@@ -9,6 +9,11 @@
 
 import type { PresenceSensitivityChoice } from "@synap-core/types/presence";
 import {
+  countFilings,
+  readRequestFiling,
+  type FilingCount,
+} from "@synap-core/types/proposals";
+import {
   changeSentence,
   proposalSubjectKind,
   sameChange,
@@ -180,6 +185,8 @@ export interface SweepConfirm<R extends SweepRow = SweepRow> {
   highRisk: number;
   /** Taken, and a release: only the yes is recorded. */
   releases: number;
+  /** Taken, and what approving them files in projects. */
+  filing: FilingCount;
   /** In scope and not taken, each with why. */
   stays: SweepStay[];
   /** In scope and never approvable: questions that stop a job. */
@@ -234,6 +241,7 @@ export function sweepConfirmOf<R extends SweepRow>(
       .map((r) => ({ id: r.id, title: requestReading(r).heading })),
     highRisk,
     releases: plan.sweep.filter((r) => requestActOf(r) === "release").length,
+    filing: countFilings(plan.sweep.map(readRequestFiling)),
     stays: [
       ...plan.apart.map(({ row, reason }) => ({
         id: row.id,

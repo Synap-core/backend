@@ -55,6 +55,33 @@ export type LinkEntityToProjectResult =
   | { linked: false; reason: "project_not_found" };
 
 /**
+ * Those of these projects `userId` may file into (each exists and is visible
+ * to them), by id. The floor of {@link linkEntityToProject}, readable before
+ * anything is written.
+ */
+export async function projectsToFileInto(
+  db: Awaited<ReturnType<typeof getDb>>,
+  args: { projectIds: string[]; userId: string }
+): Promise<Map<string, { id: string; name: string }>> {
+  if (args.projectIds.length === 0) return new Map();
+  const rows = await db
+    .select({ id: projects.id, name: projects.name })
+    .from(projects)
+    .where(
+      and(
+        inArray(projects.id, args.projectIds),
+        ownerPrivateVisibleWhere(
+          projects.workspaceId,
+          projects.userId,
+          args.userId
+        )
+      )
+    )
+    .limit(args.projectIds.length);
+  return new Map(rows.map((row) => [row.id, row]));
+}
+
+/**
  * Stamp `entity --belongs_to_project--> project`. The project is a row in the
  * `projects` TABLE (NOT an entity). Safe to call repeatedly — the unique index
  * dedupes.
@@ -80,22 +107,11 @@ export async function linkEntityToProject(
     workspaceId?: string | null;
   }
 ): Promise<LinkEntityToProjectResult> {
-  const [visible] = await db
-    .select({ id: projects.id })
-    .from(projects)
-    .where(
-      and(
-        eq(projects.id, args.projectId),
-        ownerPrivateVisibleWhere(
-          projects.workspaceId,
-          projects.userId,
-          args.userId
-        )
-      )
-    )
-    .limit(1);
-
-  if (!visible) {
+  const visible = await projectsToFileInto(db, {
+    projectIds: [args.projectId],
+    userId: args.userId,
+  });
+  if (visible.size === 0) {
     // Observable at the DOOR, once, rather than at eight call sites.
     //
     // Refusal was added here so a bad project id stops writing a ghost edge —

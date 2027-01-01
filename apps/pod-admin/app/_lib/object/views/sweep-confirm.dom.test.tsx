@@ -100,6 +100,29 @@ describe("SweepConfirmPanel", () => {
     expect(onConfirm).toHaveBeenCalledTimes(1);
   });
 
+  it("counts the requests that will be filed in a project, and says nothing when none is", () => {
+    const into = (id: string) =>
+      ({
+        filing: { status: "read", into: [{ id, name: id }], notThere: false },
+      }) as Partial<SweepRow>;
+    draw({ requests: [row("a", into("p1")), row("b", into("p1")), row("c")] });
+    expect(host.querySelector("[data-filing-count]")!.textContent).toBe(
+      "2 will be filed in a project: its members will be able to read them."
+    );
+    draw({ requests: [row("a", into("p1")), row("b", into("p2"))] });
+    expect(host.textContent).toContain("2 will be filed in projects: their");
+    draw({
+      requests: [
+        row("a", { filing: { status: "unknown" } } as Partial<SweepRow>),
+      ],
+    });
+    expect(host.textContent).toContain(
+      "Couldn’t check whether 1 of them will be filed in a project."
+    );
+    draw({ requests: [row("a"), row("b")] });
+    expect(host.querySelector("[data-filing-count]")).toBeNull();
+  });
+
   it("offers no approve when nothing can be taken, and still says why", () => {
     draw({ requests: [row("key", { class: "access" })] });
     expect(host.textContent).toContain(

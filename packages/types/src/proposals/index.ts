@@ -49,6 +49,7 @@ export * from "./duplicate-review.js";
 // A new project that is the twin of a space (or the other way round): what the
 // pod answers the person who looks, and its sentence.
 export * from "./place-double.js";
+export * from "./request-filing.js";
 // The required-link check's answer (a template's `entityLinks[].required`),
 // persisted on the proposal like `duplicateCheck` + its accessor and sentences.
 export * from "./required-links.js";

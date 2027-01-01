@@ -59,6 +59,7 @@ import {
   proposalOpenTarget,
   proposalRequesterParts,
   readPlaceDoubles,
+  readRequestFiling,
   type ProposalPrincipalView,
   resolveProposalAction,
   type DuplicateItemChoice,
@@ -2110,6 +2111,15 @@ export function ProposalReviewBody({
      name: said above the change, while it can still be decided, and only to
      a person who can see that space (the pod answers per reader). */
   const doubles = actionable ? readPlaceDoubles(p) : [];
+  const filing = actionable && !notTheirs ? readRequestFiling(p) : null;
+  const filingLines = !filing
+    ? []
+    : filing.status === "unknown"
+      ? [pt("review.filesUnknown")]
+      : [
+          ...filing.into.map(({ name }) => pt("review.filesInto", { name })),
+          ...(filing.notThere ? [pt("review.filesNotThere")] : []),
+        ];
   const nowChange = (
     <>
       {fields && status === "pending" && (
@@ -2182,6 +2192,15 @@ export function ProposalReviewBody({
           truncated={duplicate?.check.truncated}
         />
       )}
+      {filingLines.map((line) => (
+        <p
+          key={line}
+          data-request-filing=""
+          className="type-caption text-foreground"
+        >
+          {line}
+        </p>
+      ))}
     </>
   );
 

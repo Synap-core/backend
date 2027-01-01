@@ -1150,11 +1150,17 @@ export function ProposedChangesSection({
   const set = scope.proposalIds;
   const list = trpc.proposals.list.useQuery(
     set
-      ? { proposalIds: [...set], status: "pending", limit: REVIEW_SET_MAX_IDS }
+      ? {
+          proposalIds: [...set],
+          status: "pending",
+          limit: REVIEW_SET_MAX_IDS,
+          filing: true,
+        }
       : {
           sessionId: scope.sessionId,
           status: "pending",
           limit: PENDING_READ_MAX,
+          filing: true,
         },
     { staleTime: 15_000, retry: false }
   );

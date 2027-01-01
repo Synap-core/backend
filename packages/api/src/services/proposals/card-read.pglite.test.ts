@@ -88,6 +88,7 @@ import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import { TRPCError } from "@trpc/server";
 import * as schema from "@synap/database/schema";
 import { blockActions } from "@synap-core/types/actions";
+import { PAGE_ONLY_SENTENCE } from "@synap-core/types/proposals";
 import {
   proposalCardAnswer,
   proposalEmbedRead,
@@ -459,6 +460,68 @@ describe("the card's approval reaches the ONE approve door, bound to what it sho
       "REVIEW_ON_ITS_PAGE"
     );
     expect(h.applied).not.toContain(id);
+  });
+
+  it("a request that files in a project is approved on its page: the card opens it without naming the project, and the door refuses a card's approval", async () => {
+    const projectId = randomUUID();
+    await q(
+      `insert into projects (id, user_id, workspace_id, name) values ($1,$2,$3,'Quiet harbour')`,
+      [projectId, EDITOR, WS]
+    );
+    const fileCreate = async (project: string | null) => {
+      const id = randomUUID();
+      const entityId = randomUUID();
+      await q(
+        `insert into proposals (id, status, proposal_type, target_type, target_id, workspace_id, project_id, agent_user_id, created_by, data, revision_history, created_at, updated_at)
+         values ($1, 'pending', 'create', 'entity', $2, $3, $4, $5, $5, $6::jsonb, '[]'::jsonb, now(), now())`,
+        [
+          id,
+          entityId,
+          WS,
+          project,
+          AGENT,
+          JSON.stringify({
+            targetType: "entity",
+            targetId: entityId,
+            changeType: "create",
+            sourceId: AGENT,
+            source: "agent",
+            data: { id: entityId, profileSlug: "note", title: "Pricing" },
+          }),
+        ]
+      );
+      return id;
+    };
+    const press = (id: string) =>
+      proposalsRouter.createCaller(person(EDITOR)).approve({
+        proposalId: id,
+        expectedRevision: 0,
+        requireUndecided: true,
+        refusePageOnly: true,
+      });
+
+    const filed = await fileCreate(projectId);
+    const answer = await readCard(person(EDITOR), filed);
+    expect(answer).toMatchObject({ pageOnly: "files_in_project" });
+    expect(JSON.stringify(answer)).not.toContain("Quiet harbour");
+    expect(JSON.stringify(answer)).not.toContain(projectId);
+    expect(
+      proposalEmbedRead({ isLoading: false, error: null, data: answer })
+    ).toMatchObject({ state: "elsewhere", reason: "files_in_project" });
+    // A card that does not know the reason sends its approval: refused, with why.
+    await expect(press(filed)).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: PAGE_ONLY_SENTENCE.files_in_project,
+    });
+    expect(h.applied).not.toContain(filed);
+
+    // In no project: approved from the card, as before.
+    const loose = await fileCreate(null);
+    expect(await readCard(person(EDITOR), loose)).toMatchObject({
+      pageOnly: null,
+    });
+    await press(loose);
+    expect(h.applied).toContain(loose);
   });
 
   it("two presses at the same moment: one approves, the other is refused", async () => {

@@ -89,6 +89,8 @@ export interface ResolveProjectPlacementInput {
   sessionId?: string | null;
   /** How `sessionId` was arrived at — see `SessionSource` / `isDerivedSession`. */
   sessionSource?: SessionSource;
+  /** That session when the caller already read it (a page of rows). */
+  session?: { projectId: string | null; userId: string | null } | null;
   /** Rung 3 — a bound channel; its `projectId` is consulted. */
   channelId?: string | null;
   /**
@@ -169,10 +171,13 @@ export async function resolveProjectPlacement(
     !isDerivedSession(input.sessionId, input.sessionSource) &&
     isUuid(input.sessionId)
   ) {
-    const session = await db.query.focusSessions.findFirst({
-      where: eq(focusSessions.id, input.sessionId),
-      columns: { projectId: true, userId: true },
-    });
+    const session =
+      input.session !== undefined
+        ? input.session
+        : await db.query.focusSessions.findFirst({
+            where: eq(focusSessions.id, input.sessionId),
+            columns: { projectId: true, userId: true },
+          });
     // A session someone ELSE owns (a member of its shared room names it, and
     // its rule holds their writes) gives the RULE only, never the PLACEMENT:
     // filing into its project would expose the member's record to that

@@ -84,9 +84,12 @@ import {
   alwaysOffered,
   alwaysOptionsOf,
   saveAlways,
+  filingFor,
   waitingFor,
   type AlwaysRuleRequest,
 } from "@synap-core/types/proposals/readings";
+import type { FilingCount } from "@synap-core/types/proposals";
+import { FilingCountLines } from "../../_lib/object/views/filing-count";
 import { approveInput, renderedRevision } from "./use-proposal-decision";
 import { ResourceRowError } from "../../(admin)/components/resource-row";
 
@@ -156,6 +159,7 @@ export function AlwaysSheetBody({
   level,
   onLevel,
   waitingCount,
+  filing = null,
   alsoWaiting,
   onAlsoWaiting,
   saving,
@@ -170,6 +174,8 @@ export function AlwaysSheetBody({
   level: AlwaysRuleLevel;
   onLevel: (level: AlwaysRuleLevel) => void;
   waitingCount: number;
+  /** What approving the waiting ones files in projects. */
+  filing?: FilingCount | null;
   alsoWaiting: boolean;
   onAlsoWaiting: (on: boolean) => void;
   saving: boolean;
@@ -228,6 +234,9 @@ export function AlwaysSheetBody({
                 {t("always.alsoWaiting", { n: waitingCount })}
               </span>
             </Checkbox>
+          ) : null}
+          {verdict === "auto" && waitingCount > 0 && filing ? (
+            <FilingCountLines filing={filing} />
           ) : null}
         </>
       )}
@@ -478,6 +487,7 @@ function AlwaysSheetContent({
       level={chosenLevel}
       onLevel={setLevel}
       waitingCount={waiting.length}
+      filing={filingFor(alwaysFor.data, chosenLevel)}
       alsoWaiting={alsoWaiting}
       onAlsoWaiting={setAlsoWaiting}
       saving={saving}

@@ -206,6 +206,8 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
       status: "pending",
       limit: PENDING_READ_MAX,
       detail: "summary",
+      // What approving several of them files, said before the yes.
+      filing: true,
       // The badge's own rule: nothing of a session nobody accepted yet.
       excludeDraftSessions: true,
       ...scope,
@@ -449,6 +451,16 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
     refresh();
   }
 
+  /**
+   * A row's Approve, or the ticked ones': at once, unless it files records in
+   * a project or that could not be checked. Then the confirm says so first.
+   */
+  function press(over: readonly ReviewRow[]) {
+    const { filing } = confirmOf(over);
+    if (filing.n > 0 || filing.unread > 0) ask(ALL, null, over);
+    else void approve(confirmOf(over), null);
+  }
+
   async function rejectRows(picked: ReviewRow[], reason: string) {
     const proposalIds = picked.flatMap((r) => r.batchIds ?? []);
     const rejectedIds: string[] = [];
@@ -532,7 +544,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
       selected={selected.has(row.key)}
       onToggle={() => toggle(row.key)}
       onOpen={() => openRow(row)}
-      onApprove={() => void approve(confirmOf([row]), null)}
+      onApprove={() => press([row])}
       approving={busy}
       onAllow={() => void allowRow(row)}
       allowing={
@@ -817,7 +829,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
                 busy={busy}
                 onClear={() => setSelected(new Set())}
                 onReject={() => setRejectOpen(true)}
-                onApprove={() => void approve(confirmOf(picked), null)}
+                onApprove={() => press(picked)}
               />
             )}
             {projectsRead.isError && by === "project" && (

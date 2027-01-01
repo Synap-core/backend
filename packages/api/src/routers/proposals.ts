@@ -70,6 +70,10 @@ import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
 import { proposalItemRefs } from "@synap-core/types/whiteboard";
 import type { PlanStepOutcome } from "@synap-core/types/proposals";
 import { readClusterTargets } from "../services/proposals/cluster-targets.js";
+import {
+  requestFilingFor,
+  requestFilingsFor,
+} from "../services/proposals/request-filing.js";
 import { ProposalStatus } from "@synap/database/schema";
 import type {
   StoredProposalData,
@@ -80,6 +84,7 @@ import {
   PAGE_ONLY_REASON_CODE,
   PAGE_ONLY_REVISION_REASON_CODE,
   PAGE_ONLY_SENTENCE,
+  filingAsksFirst,
   PROPOSAL_BATCH_MAX,
   sessionApprovalOrder,
   PROPOSAL_REJECTION_REASONS,
@@ -1398,6 +1403,8 @@ export const proposalsRouter = router({
          * that draws only a row's heading (pod admin's Requests page).
          */
         detail: z.enum(["lean", "full", "summary"]).optional(),
+        /** Also answer where approving each row files its records (`filing`). */
+        filing: z.boolean().optional(),
       })
     )
     .query(async ({ input, ctx }) => {
@@ -1647,6 +1654,17 @@ export const proposalsRouter = router({
             roster: rosterReadFor(ctx),
           })
         : null;
+      const filings = input.filing
+        ? await requestFilingsFor(
+            db,
+            rows.filter(
+              (r) =>
+                isProposalUndecided(r.status) &&
+                reviewVerdicts.get(r.id)?.viewerCanReview
+            ),
+            reviewerId
+          )
+        : null;
       const itemsWithPermission = items.map((full) => {
         // A list row leaves out what grows without bound (lean by default).
         const it = leanListRow(full, {
@@ -1659,6 +1677,7 @@ export const proposalsRouter = router({
           verdict?.viewerCanReviewReason ?? "not-authorized";
         const revertable = revertableById.get(it.id) ?? false;
         const needsYouClass = needsYouClasses?.get(it.id);
+        const filing = filings?.get(it.id);
         return {
           ...it,
           viewerCanReview,
@@ -1667,6 +1686,7 @@ export const proposalsRouter = router({
           // Read on the whole row: a package can be decided by its writes.
           package: reviewPackageOfRow(full),
           ...(needsYouClass ? { needsYouClass } : {}),
+          ...(filing ? { filing } : {}),
         };
       });
 
@@ -2269,6 +2289,12 @@ export const proposalsRouter = router({
       const viewerCanReviewReason =
         verdict?.viewerCanReviewReason ?? "not-authorized";
 
+      // Where approving it files its records, for who decides it.
+      const filing =
+        viewerCanReview && isProposalUndecided(proposal.status)
+          ? await requestFilingFor(db, proposal, userId)
+          : null;
+
       return {
         ...(
           await enrichProposalsForDisplay([proposal], userId, {
@@ -2278,6 +2304,7 @@ export const proposalsRouter = router({
         revertable,
         viewerCanReview,
         viewerCanReviewReason,
+        ...(filing ? { filing } : {}),
         // The same verdict `approveInApp` enforces: `true` when a tap in this
         // app may approve it. Absent means no (never set for anything but a
         // trusted app's person token), so a client that predates the field
@@ -2645,7 +2672,8 @@ export const proposalsRouter = router({
         /**
          * Refuse a request only its own page may approve
          * (`proposalPageOnlyReason`: code that runs, something that acts on
-         * its own, a twin to choose): BAD_REQUEST, `reasonCode`
+         * its own, a twin to choose; or it files its records in a project,
+         * which its page says): BAD_REQUEST, `reasonCode`
          * `REVIEW_ON_ITS_PAGE`. A proposal card's Approve sends it (frame
          * contract 36): the page shows such a request whole, a card does not.
          * Absent ⇒ today's behaviour.
@@ -2856,12 +2884,19 @@ export const proposalsRouter = router({
       }
       // An in-place approval (a proposal card) never decides what only the
       // request's own page shows whole.
-      if (input.refusePageOnly && pageOnly !== null) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: PAGE_ONLY_SENTENCE[pageOnly],
-          cause: { reasonCode: PAGE_ONLY_REASON_CODE },
-        });
+      if (input.refusePageOnly) {
+        const onItsPage =
+          pageOnly ??
+          (filingAsksFirst(await requestFilingFor(db, proposal, userId))
+            ? "files_in_project"
+            : null);
+        if (onItsPage !== null) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: PAGE_ONLY_SENTENCE[onItsPage],
+            cause: { reasonCode: PAGE_ONLY_REASON_CODE },
+          });
+        }
       }
       // Two presses at once both read it undecided: only one approves, the
       // other is refused (CONFLICT) until the first has settled, after which

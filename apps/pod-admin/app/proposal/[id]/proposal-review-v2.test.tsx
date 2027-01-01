@@ -171,7 +171,17 @@ vi.mock("../../../lib/trpc", async () => ({
         useQuery: () => ({ data: undefined, isLoading: true, error: null }),
       },
     },
-    workspaces: { get: { useQuery: () => ({ data: undefined }) } },
+    workspaces: {
+      get: { useQuery: () => ({ data: undefined }) },
+      // The reader's own spaces, which name who can decide. Here the read fails.
+      list: {
+        useQuery: () => ({
+          data: undefined,
+          isError: true,
+          error: { message: "no answer" },
+        }),
+      },
+    },
     governanceRules: {
       actionModes: { useQuery: () => ({ data: undefined }) },
       create: { useMutation: () => ({ mutate() {}, isPending: false }) },
@@ -564,6 +574,50 @@ describe("a plan with a project that is the twin of a space", () => {
   it("a plan with none says nothing", () => {
     state.proposal = plan();
     expect(render()).not.toContain("data-place-double");
+  });
+});
+
+describe("where approving files the record", () => {
+  const PROJECT = { id: "p1", name: "Apollo" };
+  const drawn = (filing: unknown, more: Record<string, unknown> = {}) => {
+    state.proposal = { ...personCreate(null), filing, ...more };
+    return render();
+  };
+
+  it("names the project before the decision", () => {
+    const html = drawn({ status: "read", into: [PROJECT], notThere: false });
+    expect(text(html)).toContain(
+      "Will be filed in Apollo: its members will be able to read it."
+    );
+  });
+
+  it("a project the reader cannot file into, and a failed read, are each said", () => {
+    expect(text(drawn({ status: "read", into: [], notThere: true }))).toContain(
+      PAGE_EN["review.filesNotThere"]
+    );
+    expect(text(drawn({ status: "unknown" }))).toContain(
+      PAGE_EN["review.filesUnknown"]
+    );
+  });
+
+  it("no project, or not theirs to decide: nothing is said", () => {
+    expect(drawn(undefined)).not.toContain("data-request-filing");
+    expect(
+      drawn(
+        { status: "read", into: [PROJECT], notThere: false },
+        { viewerCanReview: false }
+      )
+    ).not.toContain("data-request-filing");
+  });
+
+  it("not theirs to decide, and their spaces could not be read: the page says they can't decide", () => {
+    const html = drawn(undefined, {
+      viewerCanReview: false,
+      viewerCanReviewReason: "not-authorized: requires admin",
+      workspaceId: "w1",
+    });
+    expect(html).toContain("data-cannot-decide");
+    expect(text(html)).toContain(REQUEST_EN["cannotDecide.unknown"]);
   });
 });
 

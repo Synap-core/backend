@@ -206,6 +206,13 @@ export const en = {
     'This doubles your space "{name}", which is already the home of this. Something that should become true is a goal; one piece of work is a job.',
   "review.doublesProject":
     'This has the name of your project "{name}". A space is the home of one main thing and never ends; the work on something stays in its project.',
+  // Where approving files the records (`readRequestFiling`).
+  "review.filesInto":
+    "Will be filed in {name}: its members will be able to read it.",
+  "review.filesNotThere":
+    "This asks for a project you cannot file into: it won’t be filed there.",
+  "review.filesUnknown":
+    "Couldn’t check whether this will be filed in a project.",
   "review.turnsOnUnread":
     "{n, plural, one {It also turns on # skill you cannot read.} other {It also turns on # skills you cannot read.}}",
   "review.why": "Why",
@@ -705,6 +712,11 @@ export const fr: Catalog<typeof en> = {
     "Ceci fait doublon avec votre espace « {name} », qui en est déjà la maison. Ce qui doit devenir vrai est un objectif ; une seule chose à faire est un travail.",
   "review.doublesProject":
     "Ceci porte le nom de votre projet « {name} ». Un espace est la maison d’une seule grande chose et ne finit jamais ; le travail reste dans son projet.",
+  "review.filesInto": "Sera rangé dans {name} : ses membres pourront le lire.",
+  "review.filesNotThere":
+    "Cette demande vise un projet où vous ne pouvez rien ranger : rien n’y sera rangé.",
+  "review.filesUnknown":
+    "Impossible de vérifier si ceci sera rangé dans un projet.",
   "review.turnsOnUnread":
     "{n, plural, one {Elle active aussi # compétence que vous ne pouvez pas lire.} other {Elle active aussi # compétences que vous ne pouvez pas lire.}}",
   "review.why": "Pourquoi",
