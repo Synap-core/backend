@@ -80,7 +80,12 @@ export class WorkspaceMemberRepository {
     return member;
   }
 
-  async remove(input: RemoveMemberInput, actingUserId: string): Promise<void> {
+  /** `alongside`: what the caller ends with the seat, in its transaction. */
+  async remove(
+    input: RemoveMemberInput,
+    actingUserId: string,
+    alongside?: (tx: any) => Promise<void>
+  ): Promise<void> {
     // Agents hold no seat: an agent acting for this person loses the space
     // with the person's membership, because it acts through it.
     // The space stops naming them its owner with the seat, in one
@@ -95,6 +100,7 @@ export class WorkspaceMemberRepository {
           )
         );
       await handOverNamedSpaces(tx, input);
+      await alongside?.(tx);
     });
 
     // Leaving the pod-admin space ends the pod role (R3 W1 dual-write).

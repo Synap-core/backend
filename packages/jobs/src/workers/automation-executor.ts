@@ -2598,13 +2598,22 @@ async function executeAutomationFlow(params: {
       } else if (succeeded) {
         // Record step output
         context.steps[node.id] = { output: forLaterSteps(output) };
-        stepsCompleted++;
+        // A held step did nothing, and its row says so. A loop or a child
+        // automation that held one may have done the rest: it stays completed,
+        // so a resumed run never repeats it.
+        const stepHeld =
+          runContext.unverified === true &&
+          node.type !== "loop" &&
+          node.type !== "sub_automation" &&
+          wasHeldUnverified(output);
+        if (!stepHeld) stepsCompleted++;
 
         await db
           .update(automationStepRuns)
           // jsonb column accepts any JSON (object/array/scalar); cast for the type.
           .set({
-            status: "completed",
+            status: stepHeld ? "blocked_by_policy" : "completed",
+            ...(stepHeld ? { errorMessage: UNVERIFIED_STEP_REASON } : {}),
             output: output as Record<string, unknown>,
             completedAt: new Date(),
             ...aiUsageColumns(aiUsage),
@@ -2683,6 +2692,11 @@ async function executeAutomationFlow(params: {
     // the path it took before writing the terminal verdict.
     await persistPathTaken();
 
+    // Did this run hold a step (its own, a loop item's, a child automation's)?
+    const heldUnverified =
+      runContext.unverified === true &&
+      Object.values(context.steps).some((s) => wasHeldUnverified(s.output));
+
     // Build outputSummary from the last completed step with output
     const completedStepEntries = Object.entries(context.steps);
     const lastCompletedWithOutput = completedStepEntries
@@ -2700,7 +2714,10 @@ async function executeAutomationFlow(params: {
         ? {
             lastStepOutput: lastCompletedWithOutput[1].output,
             stepsCompleted,
-            status: stepsFailed > 0 ? "failed" : "completed",
+            // `held`: read by the run that started this one as a step.
+            ...(stepsFailed === 0 && heldUnverified
+              ? { status: "unverified", held: true }
+              : { status: stepsFailed > 0 ? "failed" : "completed" }),
           }
         : null;
 
@@ -2712,9 +2729,6 @@ async function executeAutomationFlow(params: {
     // keeps it the red `failed` — an actual error still needs the failed lens.
     // A run with a held step is `blocked_by_policy` too: nothing broke, and it
     // did not do what its automation says.
-    const heldUnverified =
-      runContext.unverified === true &&
-      Object.values(context.steps).some((s) => wasHeldUnverified(s.output));
     const settledStatus =
       stepsFailed > 0
         ? stepsBlockedByPolicy === stepsFailed
