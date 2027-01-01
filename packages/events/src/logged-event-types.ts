@@ -975,6 +975,18 @@ export const LoggedEventTypes = {
     reach: "log",
     waitable: false,
   },
+  MCP_SERVER_SWITCHED: {
+    type: "mcp_server.update.completed",
+    label: "MCP server switched",
+    domain: "Tools",
+    description: "A server was turned on or off.",
+    subject: { type: "mcp_server", id: "the server" },
+    payload: P.McpServerSwitchedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "log",
+    waitable: false,
+  },
   // TODO(E-wave W-d, proposals and configuration objects): read its doors, replace UnreadPayload.
   USER_SETTINGS_UPDATED: {
     type: "user.update.completed",

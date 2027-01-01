@@ -104,7 +104,8 @@ describe("applyTemplateToExistingTool — runtime sync state survives a re-apply
         },
       },
       "nango://google",
-      []
+      [],
+      { id: "admin", podAdmin: true }
     );
 
     const { rows } = await client.query<{

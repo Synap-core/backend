@@ -80,7 +80,7 @@ const WS = "11111111-1111-1111-1111-111111111111";
 function apply(
   key: string,
   skill: Record<string, unknown>,
-  opts: { officialSource?: boolean } = {}
+  opts: { officialSource?: boolean; catalogSource?: string } = {}
 ) {
   return createCapabilityFromDefinition(
     {
@@ -154,6 +154,40 @@ describe("the applier decides what may become a reader", () => {
       { officialSource: true }
     );
     expect(await patternsOf("off_read")).toEqual([URLS]);
+  });
+
+  // The palette hands a pasted link to an official reader from one choice, so
+  // what the pod keeps about where a reader came from is the installer's.
+  it("records the catalog a reader came from, whatever its package says", async () => {
+    const reader = {
+      ...READER,
+      urls: ["news.example.org/a/*"],
+      urlPatternsSource: "synap",
+    };
+    const sourceOf = async (name: string) =>
+      (
+        await h.client!.query<{ url_patterns_source: string | null }>(
+          `select url_patterns_source from skills where name = $1`,
+          [name]
+        )
+      ).rows.map((r) => r.url_patterns_source);
+    await apply("by-hand", { name: "hand_read", ...reader });
+    expect(await sourceOf("hand_read")).toEqual([null]);
+    await apply(
+      "acme-pack",
+      { name: "acme_read", ...reader },
+      { catalogSource: "acme" }
+    );
+    expect(await sourceOf("acme_read")).toEqual(["acme"]);
+    await apply(
+      "synap-pack",
+      { name: "synap_read", ...reader },
+      { officialSource: true }
+    );
+    expect(await sourceOf("synap_read")).toEqual(["synap"]);
+    // Applied by hand over an official reader: the mark goes.
+    await apply("synap-pack", { name: "synap_read", ...reader });
+    expect(await sourceOf("synap_read")).toEqual([null]);
   });
 
   it("a verb that writes (or declares no read_webpage) stores no patterns, even from the official vendor", async () => {

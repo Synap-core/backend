@@ -289,6 +289,12 @@ export function useSetToolApproved(
   );
 }
 
+interface EnableManyInput {
+  skillIds?: string[];
+  toolIds?: string[];
+  digests?: Record<string, string>;
+}
+
 /**
  * `capabilities.enableMany`: several verbs and tools turned ON with ONE
  * confirmation. The challenge names the exact set (`capability_batch`, the
@@ -296,7 +302,7 @@ export function useSetToolApproved(
  * set and no other. The pod answers each item on its own.
  */
 export function useEnableMany(
-  label?: DoorLabel<{ skillIds?: string[]; toolIds?: string[] }>,
+  label?: DoorLabel<EnableManyInput>,
   defaults: DoorHandlers<
     Resolves<typeof trpc.capabilities.enableMany.useMutation>,
     InputFor<typeof trpc.capabilities.enableMany.useMutation>
@@ -304,7 +310,7 @@ export function useEnableMany(
 ) {
   return usePresenceDoor(
     trpc.capabilities.enableMany.useMutation(),
-    async (input: { skillIds?: string[]; toolIds?: string[] }) =>
+    async (input: EnableManyInput) =>
       labelled(
         {
           request: {

@@ -208,6 +208,12 @@ export const en = {
     'This has the name of your project "{name}". A space is the home of one main thing and never ends; the work on something stays in its project.',
   "review.turnsOnUnread":
     "{n, plural, one {It also turns on # skill you cannot read.} other {It also turns on # skills you cannot read.}}",
+  "review.turnsOnTool":
+    "Turns on the tool {name}. It sends its key to {hosts}.",
+  "review.turnsOnToolNoAddress":
+    "Turns on the tool {name}. It has no address set.",
+  "review.turnsOnToolsUnread":
+    "{n, plural, one {It also turns on # tool you cannot read.} other {It also turns on # tools you cannot read.}}",
   "review.why": "Why",
   "review.noteFrom": "Note from {who}",
   "review.whoAsks": "Who is asking",
@@ -241,6 +247,9 @@ export const en = {
   "item.failed": "That didn’t go through. Try again.",
   // A cleanup pack reviewed item by item (pod health W3 lane E).
   "pack.count": "{n, plural, one {# item} other {# items}}",
+  "pack.picture.summary":
+    "{items, plural, one {# item} other {# items}} linked to {targets, plural, one {# thing} other {# things}}",
+  "pack.picture.toggle": "Picture",
   "pack.glance": "Applies {apply} of {total}",
   "pack.glanceLeftOut": "{n} left out",
   "pack.glanceKept": "{n} kept as it is",
@@ -707,6 +716,10 @@ export const fr: Catalog<typeof en> = {
     "Ceci porte le nom de votre projet « {name} ». Un espace est la maison d’une seule grande chose et ne finit jamais ; le travail reste dans son projet.",
   "review.turnsOnUnread":
     "{n, plural, one {Elle active aussi # compétence que vous ne pouvez pas lire.} other {Elle active aussi # compétences que vous ne pouvez pas lire.}}",
+  "review.turnsOnTool": "Active l’outil {name}. Il envoie sa clé à {hosts}.",
+  "review.turnsOnToolNoAddress": "Active l’outil {name}. Il n’a pas d’adresse.",
+  "review.turnsOnToolsUnread":
+    "{n, plural, one {Elle active aussi # outil que vous ne pouvez pas lire.} other {Elle active aussi # outils que vous ne pouvez pas lire.}}",
   "review.why": "Pourquoi",
   "review.noteFrom": "Note de {who}",
   "review.whoAsks": "Qui demande",
@@ -736,6 +749,9 @@ export const fr: Catalog<typeof en> = {
   "item.putBack": "Remettre",
   "item.failed": "Cela n’a pas abouti. Réessayez.",
   "pack.count": "{n, plural, one {# élément} other {# éléments}}",
+  "pack.picture.summary":
+    "{items, plural, one {# élément relié à} other {# éléments reliés à}} {targets, plural, one {# objet} other {# objets}}",
+  "pack.picture.toggle": "Schéma",
   "pack.glance": "Applique {apply} sur {total}",
   "pack.glanceLeftOut":
     "{n, plural, one {# laissé de côté} other {# laissés de côté}}",

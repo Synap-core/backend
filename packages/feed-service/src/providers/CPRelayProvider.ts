@@ -107,6 +107,11 @@ export class CPRelayProvider implements ISourceProvider {
       requiresAuth: true,
     },
     configSchema: CPRelayConfigSchema,
+    followerSearches: {
+      serpapi: ["query", "engine", "num"],
+      "google-news-rss": ["query", "maxItems", "language", "region"],
+      rsshub: ["route"],
+    },
   };
 
   async fetch(

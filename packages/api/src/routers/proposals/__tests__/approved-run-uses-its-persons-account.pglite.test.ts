@@ -207,6 +207,7 @@ import {
   REQUEST_OF_NOBODY_MESSAGE,
   runAsApprovedRequest,
   runInsideAutomationRun,
+  UNDECIDED_PROPOSAL_STATUSES,
 } from "@synap/database";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import {
@@ -533,8 +534,67 @@ describe("each account a run can use", () => {
 
   it("a mailbox behind a bridge is a person's too", async () => {
     h.needsAccount = false;
-    expect(await approve(await message(), BEN)).toEqual(REFUSED);
-    expect(h.sent).toEqual([]);
+    // Ana's conversation, where she added Ben: both see it.
+    const channelId = randomUUID();
+    await q(
+      `insert into channels (id, user_id, channel_type, status, external_source, external_id) values ($1,$2,'external','active','telegram','t-1')`,
+      [channelId, ANA]
+    );
+    await q(
+      `insert into channel_members (channel_id, member_id, member_kind) values ($1,$2,'human')`,
+      [channelId, BEN]
+    );
+    try {
+      expect(await approve(await message(), BEN)).toEqual(REFUSED);
+      expect(h.sent).toEqual([]);
+    } finally {
+      await q(`delete from channel_members where channel_id = $1`, [channelId]);
+      await q(`delete from channels where id = $1`, [channelId]);
+    }
+  });
+
+  describe("a message in a conversation the pod keeps", () => {
+    /** `asker` asks to write in `owner`'s conversation; `approver` says yes. */
+    const answered = async (owner: string, asker: string, approver: string) => {
+      const threadId = `t-${randomUUID()}`;
+      await q(
+        `insert into channels (id, user_id, channel_type, status, external_source, external_id) values ($1,$2,'external','active','telegram',$3)`,
+        [randomUUID(), owner, threadId]
+      );
+      const request = await ask(
+        "messaging.external.send",
+        { threadId, body: "Hello", platform: "telegram" },
+        asker
+      );
+      await approve(request, approver);
+      const [row] = await q<{ status: string }>(
+        `select status from proposals where id = $1`,
+        [request.id]
+      );
+      return row!.status;
+    };
+
+    // The first two are held by whose account it is, too; the last by this alone.
+    it.each([
+      ["not seen by whoever approves", ANA, ANA, BEN],
+      ["not seen by whoever asked", BEN, ANA, BEN],
+      ["not seen by the one who asked and approves", BEN, ANA, ANA],
+    ])(
+      "%s: nothing is sent, and the request still waits",
+      async (_who, owner, asker, approver) => {
+        for (const needsAccount of [true, false]) {
+          h.needsAccount = needsAccount;
+          const status = await answered(owner, asker, approver);
+          expect(h.sent).toEqual([]);
+          expect(UNDECIDED_PROPOSAL_STATUSES).toContain(status);
+        }
+      }
+    );
+
+    it("one's own: it is sent", async () => {
+      await answered(ANA, ANA, ANA);
+      expect(h.sent).toEqual([`chat-${ANA}`]);
+    });
   });
 
   it("a request that records no person uses nobody's", async () => {
@@ -635,7 +695,7 @@ describe("a key somebody else holds", () => {
     expect(
       await approve(await call(elsewhere, ANA, undefined, OTHER_SPACE), BEN)
     ).toEqual(REFUSED);
-    // A tool somebody else pointed at Ben's key.
+    // Somebody else's tool, which names Ben's key.
     await keyOf(BEN, false, { space: SPACE, by: ANA, tool: notTheirs });
     expect(await approve(await call(notTheirs), BEN)).toEqual(REFUSED);
     expect(h.sent).toEqual([]);
@@ -669,6 +729,14 @@ describe("a key somebody else holds", () => {
           resolveMcpServerAuthHeader(
             { credentialRef: ref, header: "X-Key" },
             { userId: owner },
+            {
+              approved: true,
+              workspaceId: server,
+              targetVouchedBy: null,
+              transport: "http",
+              url: "https://mcp.example.com/mcp",
+              auth: { credentialRef: ref, header: "X-Key" },
+            },
             server
           )
       );
@@ -686,6 +754,7 @@ describe("a key somebody else holds", () => {
     ] as const) {
       const proposal = await ask(type, { data }, ANA, {
         target: "vault",
+        targetId: secretId,
         agent: ANAS_AGENT,
       });
       expect(await approve(proposal, BEN)).toBe("Proposal not found");
@@ -704,9 +773,13 @@ describe("a key somebody else holds", () => {
   });
 
   it("a pod-wide key serves whoever approves", async () => {
-    expect(await approve(await call(await keyOf(CARL, true)), BEN)).toBe(
-      "applied"
-    );
+    // On the tool its owner made for the whole pod.
+    const ref = await keyOf(CARL, true, {
+      space: null,
+      by: CARL,
+      tool: randomUUID(),
+    });
+    expect(await approve(await call(ref), BEN)).toBe("applied");
     expect(h.sent).toEqual(["api.key.test"]);
   });
 });
@@ -821,7 +894,7 @@ describe("a tool names only a key its maker may use", () => {
     (await q(`select created_by from tools where name=$1`, [name])).length;
   const NOT_THEIRS = /names a saved key you cannot use/;
 
-  it("when it is made: their own, a pod-wide or a granted one", async () => {
+  it("when it is made: their own or a granted one, and a shared one only by its owner", async () => {
     const make = (name: string, credentialRef: string) =>
       toolsOf(ANA).create({
         name,
@@ -833,13 +906,17 @@ describe("a tool names only a key its maker may use", () => {
     await grant(granted, { person: ANA });
     for (const [name, ref] of [
       ["own", await keyOf(ANA)],
-      ["pod-wide", await keyOf(CARL, true)],
+      ["shared", await keyOf(ANA, true)],
       ["granted", granted],
     ] as const) {
       await make(name, ref);
       expect(await named(name)).toBe(1);
     }
     await expect(make("carls", await keyOf(CARL))).rejects.toThrow(NOT_THEIRS);
+    expect(await named("carls")).toBe(0);
+    await expect(make("carls", await keyOf(CARL, true))).rejects.toThrow(
+      /Only its owner or a pod admin can put it on a tool/
+    );
     expect(await named("carls")).toBe(0);
   });
 
@@ -917,7 +994,13 @@ describe("what an approval starts is its person's", () => {
     type: string,
     data: Record<string, unknown>,
     person: string | null = ANA
-  ) => ask(type, { data }, person, { target, agent: ANAS_AGENT });
+  ) =>
+    ask(type, { data }, person, {
+      target,
+      agent: ANAS_AGENT,
+      // Its row is about the thing its payload names, as every door files it.
+      ...(typeof data.id === "string" ? { targetId: data.id } : {}),
+    });
 
   it.each([
     [

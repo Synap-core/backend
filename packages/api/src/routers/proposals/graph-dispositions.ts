@@ -27,6 +27,22 @@ import type { PropertyDecisionMap } from "@synap/database";
 export type GraphDispositionMap = Record<string, ProposalItemDisposition>;
 
 /**
+ * What a STORED map says: which items were left out (`rejectItem`, or an
+ * import's unticked ones). An edit is part of the approver's own call, on the
+ * text they are looking at; the card draws no stored one, so none is applied.
+ */
+export function storedRejections(
+  stored: unknown
+): GraphDispositionMap | undefined {
+  if (!stored || typeof stored !== "object" || Array.isArray(stored))
+    return undefined;
+  const left = Object.entries(stored as GraphDispositionMap).filter(
+    ([, item]) => item?.status === "reject"
+  );
+  return left.length > 0 ? Object.fromEntries(left) : undefined;
+}
+
+/**
  * Merge reviewer edits onto a create_entity op (title/description/profileSlug
  * replace; properties merge). Only known fields are applied — an unknown edit
  * key is ignored rather than injected into the op.

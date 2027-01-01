@@ -388,3 +388,59 @@ describe("what a capture says", () => {
     expect(facts("hydration.imported")).toHaveLength(1);
   });
 });
+
+describe("capture.executeWithSchema writes only on what its person may write", () => {
+  it("another person's contact is left as it is and not named; the import twice makes one record", async () => {
+    const { db, registerIdentitySignals } = await import("@synap/database");
+    const other = randomUUID();
+    const theirs = randomUUID();
+    const email = `${randomUUID()}@example.test`;
+    await q(`insert into users (id, email, user_type) values ($1,$2,'human')`, [
+      other,
+      `${other}@example.test`,
+    ]);
+    await q(
+      `insert into entities (id, user_id, workspace_id, type, title, properties) values ($1,$2,null,'lead','Theirs','{}'::jsonb)`,
+      [theirs, other]
+    );
+    const signals = [{ type: "email" as const, value: email }];
+    await registerIdentitySignals(db, theirs, signals, "test");
+    const carried = async () => [
+      (await q(`select * from entities where id = $1`, [theirs])).rows,
+      (
+        await q(`select * from entity_external_links where entity_id = $1`, [
+          theirs,
+        ])
+      ).rows,
+      (
+        await q(
+          `select signal_type, signal_value from entity_identity_signals where entity_id = $1`,
+          [theirs]
+        )
+      ).rows,
+    ];
+    const before = await carried();
+    const load = async () =>
+      (await caller().executeWithSchema({
+        properties: [],
+        entities: [
+          {
+            tempId: email,
+            profileSlug: "lead",
+            title: "Nora",
+            properties: { email },
+            signals,
+          },
+        ],
+        relations: [],
+      } as never)) as unknown as { created: Array<{ entityId: string }> };
+
+    const first = await load();
+    const again = await load();
+
+    expect(first.created[0]!.entityId).not.toBe(theirs);
+    expect(again.created[0]!.entityId).toBe(first.created[0]!.entityId);
+    expect(JSON.stringify([first, again])).not.toContain(theirs);
+    expect(await carried()).toEqual(before);
+  });
+});

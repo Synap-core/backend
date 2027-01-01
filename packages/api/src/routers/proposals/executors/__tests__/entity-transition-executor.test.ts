@@ -19,6 +19,10 @@ vi.mock("../../../../services/lifecycle/move-status.js", () => ({
 vi.mock("../../../../services/lifecycle/status-write-floor.js", () => ({
   statusWriteFrom: h.mayWrite,
 }));
+// Nobody here is a pod admin.
+vi.mock("../../../../utils/workspace-role.js", () => ({
+  isPodAdmin: async () => false,
+}));
 vi.mock("@synap/database", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@synap/database")>()),
   db: {
@@ -113,10 +117,35 @@ describe("entity/transition executor", () => {
     ]);
   });
 
+  it("asked from another space, its approver has their own right on the thing", async () => {
+    h.move.mockResolvedValue({ status: "moved", transition: {} });
+    const elsewhere = () => {
+      const base = args() as { proposal: object };
+      return {
+        ...base,
+        proposal: { ...base.proposal, workspaceId: "w2" },
+      } as never;
+    };
+    h.mayWrite.mockResolvedValueOnce(null);
+    await expect(exec.execute(elsewhere())).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+    expect(h.move).not.toHaveBeenCalled();
+    expect(h.updates).toEqual([]);
+    await exec.execute(elsewhere());
+    expect(h.mayWrite).toHaveBeenLastCalledWith(
+      expect.anything(),
+      "approver",
+      "w2"
+    );
+    expect(h.move).toHaveBeenCalledTimes(1);
+  });
+
   /** The request as filed: who the gate says asked, who wrote the row. */
   const filed = (over: {
     sourceId?: string;
     createdBy?: string;
+    subjectUserId?: null;
     cause?: unknown;
   }) => {
     const base = args() as {
@@ -127,6 +156,7 @@ describe("entity/transition executor", () => {
       proposal: {
         ...base.proposal,
         createdBy: over.createdBy ?? "a1",
+        subjectUserId: over.subjectUserId === undefined ? "asker" : null,
         data: {
           ...(over.sourceId ? { sourceId: over.sourceId } : {}),
           data: {
@@ -148,7 +178,7 @@ describe("entity/transition executor", () => {
       h.mayWrite.mockClear();
       h.mayWrite.mockResolvedValueOnce(null);
       await expect(
-        exec.execute(filed({ sourceId: "asker", ...over }))
+        exec.execute(filed({ sourceId: "somebody else", ...over }))
       ).rejects.toMatchObject({ code: "FORBIDDEN" });
       expect(h.mayWrite).toHaveBeenCalledWith(
         expect.objectContaining({ entityId: "e1" }),
@@ -159,6 +189,17 @@ describe("entity/transition executor", () => {
       expect(h.updates).toEqual([]);
     }
   );
+
+  it("one that does not say for whom is refused, with a sentence", async () => {
+    h.mayWrite.mockClear();
+    h.move.mockClear();
+    await expect(
+      exec.execute(filed({ sourceId: "somebody", subjectUserId: null }))
+    ).rejects.toThrow(/does not say who asked/);
+    expect(h.mayWrite).not.toHaveBeenCalled();
+    expect(h.move).not.toHaveBeenCalled();
+    expect(h.updates).toEqual([]);
+  });
 
   it.each([
     ["an automation's, which names nobody who asked", {}],

@@ -963,11 +963,23 @@ export interface ProposalReviewModel {
  * under the viewer's skill read rule: each skill whole, so the person reads
  * the code or prose they are switching on and where it can reach. A skill the
  * viewer cannot read is COUNTED in `unreadSkills`, never dropped silently.
+ * Each tool comes with the hosts it sends its key to as it is now, never as
+ * the request words it; `unreadTools` counts as `unreadSkills` does.
  */
 export interface ProposalTurnsOn {
   skills: ProposalTurnOnSkill[];
   /** Skills in the request this viewer could not read (or that are gone). */
   unreadSkills: number;
+  /** Absent when the request names no tool. */
+  tools?: ProposalTurnOnTool[];
+  unreadTools?: number;
+}
+
+export interface ProposalTurnOnTool {
+  id: string;
+  name: string;
+  /** Where it sends its key; empty when it has no address. */
+  hosts: string[];
 }
 
 export interface ProposalTurnOnSkill {
@@ -2574,9 +2586,10 @@ export function buildRequestFromProposal(row: Proposal): UpdateRequest {
     source,
     sourceId,
     workspaceId: row.workspaceId,
-    targetType:
-      (raw?.targetType as UpdateRequest["targetType"] | undefined) ??
-      (row.targetType as UpdateRequest["targetType"]),
+    // The row's: what an approval runs. The payload's only for a row that
+    // was read without it.
+    targetType: (row.targetType ??
+      raw?.targetType) as UpdateRequest["targetType"],
     targetId:
       (typeof raw?.targetId === "string" && raw.targetId) || row.targetId,
     changeType,

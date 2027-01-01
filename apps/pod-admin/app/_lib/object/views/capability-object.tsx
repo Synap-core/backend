@@ -91,9 +91,11 @@ import type {
 import {
   toolGroups,
   type CardVerbLike,
+  type ToolOff,
 } from "../../../(admin)/tools/_lib/installed-model";
 import { capabilityStatus } from "../../../(admin)/tools/_lib/tool-status";
 import { toolsT } from "../../../(admin)/tools/_lib/copy";
+import { webhookLine } from "../../../(admin)/tools/_lib/webhook-line";
 import { StatusPill } from "../../../(admin)/components/status-pill";
 import {
   actionLabelFor,
@@ -244,6 +246,8 @@ export function CapabilityObject({
         ...r,
         [input.id]: readableError(err.message) ?? toolsT()("access.notChanged"),
       }));
+      // Refused when its address changed: the row shows the new one.
+      void utils.capabilities.catalog.invalidate();
     },
   });
   // "Turn all on": every action and access still off, ONE confirmation (the
@@ -474,10 +478,10 @@ export function CapabilityObject({
   const offSkillIds = verbs
     .flatMap((v) => (!v.enabled && v.skillId ? [v.skillId] : []))
     .slice(0, PRESENCE_BATCH_MAX);
-  const offToolIds = accessOff
-    .map((t) => t.id)
+  const offTools = accessOff
+    .filter((t) => !t.sharedKey || viewerIsPodAdmin)
     .slice(0, PRESENCE_BATCH_MAX - offSkillIds.length);
-  const offCount = offSkillIds.length + offToolIds.length;
+  const offCount = offSkillIds.length + offTools.length;
   const pendingAccess = setAccess.isPending
     ? setAccess.variables?.id
     : undefined;
@@ -543,8 +547,14 @@ export function CapabilityObject({
         const hint =
           next?.hint ??
           (catalog.isLoading ? undefined : "Its state couldn’t be read.");
+        // A webhook that needs somebody comes before "run one of its actions".
+        const webhook = webhookLine(container.data?.webhook);
+        const says =
+          webhook && hint && next?.kind !== "run"
+            ? `${hint} ${webhook}`
+            : (webhook ?? hint);
         const description = readableDescription(cap.description);
-        if (!description) return hint;
+        if (!description) return says;
         return (
           <>
             <span
@@ -553,7 +563,7 @@ export function CapabilityObject({
             >
               {description}
             </span>
-            {hint && <span className="mt-1 block">{hint}</span>}
+            {says && <span className="mt-1 block">{says}</span>}
           </>
         );
       })(),
@@ -629,6 +639,7 @@ export function CapabilityObject({
           <AccessSection
             tools={accessOff}
             canToggle={canToggle}
+            viewerIsPodAdmin={viewerIsPodAdmin}
             who={
               workspaceId
                 ? toolsT()("access.whoSpace", { space: spaceName ?? "" })
@@ -636,8 +647,8 @@ export function CapabilityObject({
             }
             pendingId={pendingAccess}
             refusals={accessRefusals}
-            onTurnOn={(toolId) =>
-              setAccess.mutate({ id: toolId, approved: true })
+            onTurnOn={({ id: toolId, digest }) =>
+              setAccess.mutate({ id: toolId, approved: true, digest })
             }
           />
         )}
@@ -663,7 +674,12 @@ export function CapabilityObject({
                   onPress={() =>
                     enableAll.mutate({
                       skillIds: offSkillIds,
-                      toolIds: offToolIds,
+                      toolIds: offTools.map((t) => t.id),
+                      digests: Object.fromEntries(
+                        offTools.flatMap((t) =>
+                          t.digest ? [[t.id, t.digest]] : []
+                        )
+                      ),
                     })
                   }
                 >
@@ -848,17 +864,20 @@ function AddOnsSection({
 function AccessSection({
   tools,
   canToggle,
+  viewerIsPodAdmin,
   who,
   pendingId,
   refusals,
   onTurnOn,
 }: {
-  tools: ReadonlyArray<{ id: string; name: string }>;
+  tools: ReadonlyArray<ToolOff>;
   canToggle: boolean;
+  /** Only a pod admin turns on a tool that uses a shared key. */
+  viewerIsPodAdmin: boolean;
   who: string;
   pendingId: string | undefined;
   refusals: Record<string, string>;
-  onTurnOn: (toolId: string) => void;
+  onTurnOn: (tool: ToolOff) => void;
 }) {
   const t = toolsT();
   return (
@@ -870,7 +889,9 @@ function AccessSection({
       <h2 className="type-caption font-medium text-foreground">
         {t("access.title")}
       </h2>
-      {!canToggle && <p className="type-meta text-foreground/65">{who}</p>}
+      {!canToggle && tools.some((tool) => !tool.sharedKey) && (
+        <p className="type-meta text-foreground/65">{who}</p>
+      )}
       <ul className="-mx-2 flex flex-col">
         {tools.map((tool) => {
           const service = resolveServiceName(tool.name);
@@ -886,15 +907,22 @@ function AccessSection({
                     {t("access.row", { service })}
                   </span>
                   <span className="type-meta text-foreground/65">
-                    {t("access.why", { service })}
+                    {tool.sharedKey
+                      ? t("access.whyShared")
+                      : t("access.why", { service })}
                   </span>
+                  {tool.hosts && tool.hosts.length > 0 && (
+                    <span className="type-meta text-foreground/65">
+                      {t("access.sendsTo", { hosts: tool.hosts.join(", ") })}
+                    </span>
+                  )}
                 </div>
-                {canToggle ? (
+                {(tool.sharedKey ? viewerIsPodAdmin : canToggle) ? (
                   <Switch
                     size="sm"
                     isSelected={false}
                     isDisabled={pendingId === tool.id}
-                    onValueChange={(on) => on && onTurnOn(tool.id)}
+                    onValueChange={(on) => on && onTurnOn(tool)}
                     aria-label={t("access.turnOn", { service })}
                   />
                 ) : (

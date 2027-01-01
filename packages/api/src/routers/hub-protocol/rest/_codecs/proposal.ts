@@ -698,18 +698,20 @@ export const CreateProposalRequestSchema = z
       .describe("Channel/thread originating the proposal."),
     targetType: z
       .string()
-      .describe("Subject type the proposal mutates (e.g. entity, view)."),
-    targetId: z
-      .string()
       .describe(
-        "ID of the target subject (existing record or stable temp id)."
+        "What the proposal is about: `messaging_conversation`, or `entity` for a key limited to spaces."
       ),
+    targetId: z.string().describe("ID of the conversation, or of the record."),
     proposalType: z
       .string()
-      .describe("Sub-action, e.g. entity.create, view.update, vault.request."),
+      .describe(
+        "`messaging.external.send`, or `update` for a key limited to spaces."
+      ),
     data: z
       .record(z.string(), z.unknown())
-      .describe("Free-form proposal payload — shape is targetType-specific."),
+      .describe(
+        "A message: `threadId` (the same as targetId), `body`, `platform`. A record: the fields to change."
+      ),
     summary: z.string().optional(),
     sessionId: z
       .string()

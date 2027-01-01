@@ -49,13 +49,18 @@ function createRepository(row: ReturnType<typeof oldKeyRow>) {
   const where = vi.fn(() => ({ returning: async () => [{ id: OLD_KEY_ID }] }));
   const update = vi.fn(() => ({ set: () => ({ where }) }));
 
-  // The key has no grant rows: rotation carries nothing (pinned on PGlite in
-  // api-keys.rotate-grants.pglite.test.ts).
+  // The key is live, and has no grant rows: rotation carries nothing (both on
+  // real rows in packages/api: key-rotation.pglite.test.ts and
+  // api-keys.grants-lifecycle.pglite.test.ts).
   const select = vi.fn(() => ({
-    from: () => ({ where: () => ({ orderBy: async () => [] }) }),
+    from: () => ({
+      where: () => ({
+        orderBy: async () => [],
+        limit: () => ({ for: async () => [row] }),
+      }),
+    }),
   }));
   const database: Record<string, unknown> = {
-    query: { apiKeys: { findFirst: vi.fn(async () => row) } },
     insert,
     update,
     select,

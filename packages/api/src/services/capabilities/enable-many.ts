@@ -34,6 +34,8 @@ export async function enableMany(input: {
   userId: string;
   skillIds: readonly string[];
   toolIds: readonly string[];
+  /** Per tool, the digest the person saw (`setToolApproved`). */
+  digests?: Readonly<Record<string, string>>;
   agentUserId?: string | null;
   presence?: PresenceProof | null;
   door?: string;
@@ -75,7 +77,12 @@ export async function enableMany(input: {
   for (const id of toolIds) {
     results.push(
       await one("tool", id, () =>
-        setToolApproved({ userId: input.userId, toolId: id, approved: true })
+        setToolApproved({
+          userId: input.userId,
+          toolId: id,
+          approved: true,
+          digest: input.digests?.[id],
+        })
       )
     );
   }

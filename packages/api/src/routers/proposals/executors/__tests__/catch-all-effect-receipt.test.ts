@@ -163,6 +163,13 @@ vi.mock(
   }
 );
 
+// Who may approve what is handed over: its own suite holds it
+// (`handed-over.pglite.test.ts`). Here everybody may.
+vi.mock("../../../../services/proposals/handed-over.js", async (actual) => ({
+  ...(await actual<Record<string, unknown>>()),
+  assertMayHandOver: async () => undefined,
+}));
+
 // `vi.mock` is hoisted above these, so the executor module loads against the
 // stubbed `db`.
 import { proposalExecRegistry } from "../../execution-registry.js";
@@ -194,7 +201,7 @@ function args(
       requestId: "req-1",
       targetType: payloadTargetType,
       changeType: proposalType,
-      data: { id: "subject-1" },
+      data: { id: "target-1" },
     } as never,
     userId: "user-1",
     input: { proposalId: "p-1" },

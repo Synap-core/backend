@@ -149,6 +149,7 @@ beforeEach(() => {
   sessionRow = {
     id: SESSION_ID,
     status: "paused",
+    userId: "human-1",
     workspaceId: "ws-1",
     goal: "Ship the stage gate",
     progress: 40,

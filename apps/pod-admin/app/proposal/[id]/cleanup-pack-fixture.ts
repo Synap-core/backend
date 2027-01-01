@@ -82,6 +82,31 @@ export const kindItem: CleanupPackItemV3 = {
   snapshot: { updatedAt: AT },
 };
 
+/** A link an agent's analysis found: a note about a PR, with its quote. */
+export function linkItem(
+  n: number,
+  verdict: "evidence" | "inconclusive" = "evidence"
+): CleanupPackItemV3 {
+  const id = `88888888-8888-4888-8888-${String(n).padStart(12, "0")}`;
+  const targetId = `99999999-9999-4999-8999-${String(n).padStart(12, "0")}`;
+  return {
+    ref: stableItemRef("add_link", id, `relates_to>${targetId}`),
+    action: "add_link",
+    subject: { kind: "entity", id, name: `Note ${n}` },
+    params: {
+      relationType: "relates_to",
+      targetId,
+      targetName: `Target ${n}`,
+    },
+    origin: "analysis",
+    analysis: { verdict, claim: `Quote ${n}: the note is about the target` },
+    evidence: { createdAt: AT, lastActivityAt: AT },
+    reversible: true,
+    risk: "low",
+    snapshot: { updatedAt: AT },
+  };
+}
+
 /** An idle session, numbered so a pack can hold several. */
 export function sessionItem(n: number): CleanupPackItemV3 {
   const id = `44444444-4444-4444-8444-${String(n).padStart(12, "0")}`;

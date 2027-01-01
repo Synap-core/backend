@@ -3,7 +3,7 @@ import { resolve, join, relative } from "path";
 import { writeFileSync, readFileSync, existsSync } from "fs";
 import { tmpdir } from "os";
 
-import { sortStringLiteralUnions } from "./sort-literal-unions.mjs";
+import { sortLiteralUnions } from "./sort-literal-unions.mjs";
 import { schemaHashOf } from "./schema-hash.mjs";
 import { nodeOptionsWithHeap } from "./heap-options.mjs";
 import { sortTypeLiteralMembers } from "./sort-type-members.mjs";
@@ -65,13 +65,13 @@ try {
   // Fix 1: SuperJSON transformer type
   content = content.replace(/transformer:\s*false;/, "transformer: any;");
 
-  // Fix 2: string-literal unions in a stable order. dts-bundle-generator
-  // prints a union in the order the upstream dists happen to hold it, so two
+  // Fix 2: unions of literals (text or numbers) in a stable order.
+  // dts-bundle-generator prints a union in the order the upstream dists happen to hold it, so two
   // builds of the SAME source (a fresh worktree vs the shared tree's
   // incremental database dist) disagreed — "agent" | "human" vs "human" |
   // "agent" — and every push from a stale tree dirtied the file.
   // Order is meaningless in a literal union, so sort each run of literals.
-  content = sortStringLiteralUnions(content);
+  content = sortLiteralUnions(content);
 
   // Fix 3: object type members in a stable order, for the same reason — an
   // inferred object type prints its members in checker order (archivedAt

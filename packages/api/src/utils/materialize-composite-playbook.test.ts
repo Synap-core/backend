@@ -229,7 +229,7 @@ describe("create_playbook — executor caller (playbooks.create door)", () => {
     );
   });
 
-  it("refuses a pod-wide draft and a non-member, and never reports a proposal as created", async () => {
+  it("refuses a pod-wide draft, a non-member and who only reads there, and never reports a proposal as created", async () => {
     await expect(
       buildRuleLoopCallers({ ...ctx, workspaceId: null }).playbookCaller.create(
         { ...draft, status: "draft" }
@@ -242,6 +242,13 @@ describe("create_playbook — executor caller (playbooks.create door)", () => {
         status: "draft",
       })
     ).rejects.toThrow(/access/);
+    h.membership = { role: "viewer" };
+    await expect(
+      buildRuleLoopCallers(ctx).playbookCaller.create({
+        ...draft,
+        status: "draft",
+      })
+    ).rejects.toThrow(/only read in a space/);
     h.membership = { role: "owner" };
     h.create.mockResolvedValue({ status: "proposed", playbook: null });
     await expect(

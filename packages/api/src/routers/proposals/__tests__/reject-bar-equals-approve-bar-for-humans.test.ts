@@ -11,12 +11,16 @@
  * The ladder's ONE purpose-dependent rung is the agent-class floor
  * (`purpose === "approve" && viewerIsAgent`). This test walks every fact
  * combination the pure ladder reads and asserts the two purposes agree for
- * every human, and — the discriminating rows — that they DISAGREE for an
+ * every human but one (below), and — the discriminating rows — that they DISAGREE for an
  * agent, so a scan that stopped exercising the one differing rung fails.
  *
  * What it does NOT cover, measured: the RESOLVERS (`resolveReviewAuthorityFacts`
  * vs the list's batched resolver) feeding the ladder; it takes the facts as
  * given. The two resolvers' agreement is `list-viewer-can-review-one-ladder`.
+ *
+ * The one human they differ for: whoever asked, where asking does not decide.
+ * That is a space where no seat of theirs may write, and what an owner or an
+ * admin alone decides (a cell going live). They may take it back.
  */
 
 import { describe, expect, it } from "vitest";
@@ -44,7 +48,7 @@ const PROPOSALS = [
   { workspaceId: null, data: { sourceId: VIEWER }, agentUserId: null },
   { workspaceId: null, data: { sourceId: OTHER }, agentUserId: AGENT },
   // A cell version going live (the cell rung, founder 7 Dec 2026): decided by
-  // an owner or admin for BOTH purposes, so the bars still agree.
+  // an owner or admin; whoever asked may take it back.
   {
     workspaceId: "ws-1",
     data: { sourceId: VIEWER },
@@ -96,16 +100,30 @@ const verdict = (
   }).allowed;
 
 describe("reject authority == approve authority for a human viewer", () => {
-  it("every fact combination agrees, and the walk admits AND refuses someone", () => {
+  it("every fact combination agrees but for one's own no, and the walk admits AND refuses someone", () => {
     let checked = 0;
     let allowed = 0;
+    let onlyNo = 0;
     for (const proposal of PROPOSALS) {
       for (const facts of allFacts(false)) {
         const approve = verdict(proposal, facts, "approve");
-        expect(
-          verdict(proposal, facts, "reject"),
-          JSON.stringify({ proposal, facts })
-        ).toBe(approve);
+        const reject = verdict(proposal, facts, "reject");
+        if (reject !== approve) {
+          // Only a no, and only of one's own: with no seat that may write, or
+          // on what an owner or admin alone decides.
+          const own =
+            (proposal.data as { sourceId?: string }).sourceId === VIEWER ||
+            (!!proposal.agentUserId && facts.agentCreatedByUserId === VIEWER);
+          expect([reject, own], JSON.stringify({ proposal, facts })).toEqual([
+            true,
+            true,
+          ]);
+          if (!("targetType" in proposal)) {
+            expect(proposal.workspaceId).not.toBeNull();
+            expect([undefined, "viewer"]).toContain(facts.memberRole);
+          }
+          onlyNo++;
+        }
         checked++;
         if (approve) allowed++;
       }
@@ -114,6 +132,7 @@ describe("reject authority == approve authority for a human viewer", () => {
     expect(checked).toBe(PROPOSALS.length * 3 * 5 * 2 * 4 * 2 * 2 * 2 * 2);
     expect(allowed).toBeGreaterThan(0);
     expect(allowed).toBeLessThan(checked);
+    expect(onlyNo).toBeGreaterThan(0);
   });
 
   it("the walk can SEE the one purpose-dependent rung: an agent diverges", () => {

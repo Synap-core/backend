@@ -13588,6 +13588,26 @@ declare const tools: import("drizzle-orm/pg-core").PgTableWithColumns<{
 			notNull: true;
 			tableName: "tools";
 		}, {}, {}>;
+		targetVouchedBy: import("drizzle-orm/pg-core").PgColumn<{
+			baseColumn: never;
+			columnType: "PgText";
+			data: string;
+			dataType: "string";
+			driverParam: string;
+			enumValues: [
+				string,
+				...string[]
+			];
+			generated: undefined;
+			hasDefault: false;
+			hasRuntimeDefault: false;
+			identity: undefined;
+			isAutoincrement: false;
+			isPrimaryKey: false;
+			name: "target_vouched_by";
+			notNull: false;
+			tableName: "tools";
+		}, {}, {}>;
 		updatedAt: import("drizzle-orm/pg-core").PgColumn<{
 			baseColumn: never;
 			columnType: "PgTimestamp";
@@ -16300,11 +16320,22 @@ export interface ProposalReviewModel {
  * under the viewer's skill read rule: each skill whole, so the person reads
  * the code or prose they are switching on and where it can reach. A skill the
  * viewer cannot read is COUNTED in `unreadSkills`, never dropped silently.
+ * Each tool comes with the hosts it sends its key to as it is now, never as
+ * the request words it; `unreadTools` counts as `unreadSkills` does.
  */
 export interface ProposalTurnsOn {
 	skills: ProposalTurnOnSkill[];
 	/** Skills in the request this viewer could not read (or that are gone). */
 	unreadSkills: number;
+	/** Absent when the request names no tool. */
+	tools?: ProposalTurnOnTool[];
+	unreadTools?: number;
+}
+export interface ProposalTurnOnTool {
+	id: string;
+	name: string;
+	/** Where it sends its key; empty when it has no address. */
+	hosts: string[];
 }
 export interface ProposalTurnOnSkill {
 	id: string;
@@ -17486,6 +17517,12 @@ export interface UrlReaderOffer {
 	 */
 	skillId?: string;
 	installSlug?: string;
+	/**
+	 * The catalog an installed reader's package came from, as the pod recorded
+	 * it: `synap` = official, another id = a catalog added on this pod, null =
+	 * applied by hand or not recorded. Absent on a built-in or install offer.
+	 */
+	publisher?: string | null;
 	/** `account` = runs on the person's paid account */
 	billing: "account" | "none";
 	state: ReaderOfferState;
@@ -24291,6 +24328,24 @@ declare const OperationalEventTypes: {
 		readonly type: "link.void.completed";
 		readonly waitable: true;
 	};
+	readonly MCP_SERVER_SWITCHED: {
+		readonly class: "fact";
+		readonly description: "A server was turned on or off.";
+		readonly domain: "Tools";
+		readonly label: "MCP server switched";
+		readonly payload: import("zod").ZodObject<{
+			approved: import("zod").ZodBoolean;
+			standsBehind: import("zod").ZodOptional<import("zod").ZodString>;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the server";
+			readonly type: "mcp_server";
+		};
+		readonly type: "mcp_server.update.completed";
+		readonly waitable: false;
+	};
 	readonly MESSAGES_DELETED: {
 		readonly class: "fact";
 		readonly description: "A stored message was deleted (repository echo).";
@@ -26966,7 +27021,7 @@ export type RevertSkipReason =
  | "in_use"
 /** Already retired — nothing left to undo. */
  | "already_reverted" | "not_found"
-/** Its lineage names different work — it was never this work's row. */
+/** Not this work's row, and not the person's to change. */
  | "not_owned";
 export interface RevertSkip {
 	target: RevertTarget;
@@ -30275,10 +30330,18 @@ export interface CapabilityCard {
 	 * timed out), and the run failed with nothing on any screen to turn on.
 	 * Turned on by `tools.setApproved` / `POST /tools/:id/approve`, a person's
 	 * step (an agent is refused).
+	 *
+	 * `sharedKey`: the row is on, but it uses a shared key and nobody who may
+	 * has set where it goes (`shared-key-target.ts`): only a pod admin turns it
+	 * on. `hosts`: where it sends its key, read before turning it on; `digest`:
+	 * the same, sent back with the switch, so what is turned on is what was read.
 	 */
 	toolsOff?: Array<{
+		digest: string;
+		hosts?: string[];
 		id: string;
 		name: string;
+		sharedKey?: true;
 	}>;
 	/**
 	 * The template's INSTALL params — what the caller must supply to apply it (e.g.
@@ -36355,6 +36418,12 @@ export interface CapabilityVerbStateWithResponseShape extends CapabilityVerbStat
 	 */
 	urlPatterns?: string[];
 	/**
+	 * The catalog that reader's package came from (`skills.url_patterns_source`,
+	 * 0619). Present with `urlPatterns`; null = applied by hand or not recorded,
+	 * or copies of this name the person turned on that do not agree.
+	 */
+	urlPublisher?: string | null;
+	/**
 	 * What this verb offers for something a person typed (`skills.offer`, 0610),
 	 * with the facts its row needs from the skill row. Present ONLY on a verb
 	 * that declares one that works. Read by `services/palette-acts`.
@@ -36807,6 +36876,10 @@ export interface CapabilityRef {
 	kind?: "skill" | "tool";
 	id: string;
 	name: string;
+	/** A tool: the hosts it sends its key to, for the person who approves. */
+	hosts?: string[];
+	/** The same as one value: the approval turns on only what the request shows. */
+	digest?: string;
 }
 /**
  * What the caller hands back. `originalActionRan: false` is a literal on BOTH
@@ -53124,10 +53197,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						added: string[];
 						destinations: string[] | null;
 						enabled: boolean;
-						everyMinutes: 60 | 15 | 1440 | 360;
+						everyMinutes: 15 | 60 | 360 | 1440;
 					};
 					drill: {
-						everyDays: 7 | 30 | 14;
+						everyDays: 7 | 14 | 30;
 					};
 					enabled: boolean;
 					files: {
@@ -53448,6 +53521,12 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							name: string;
 						}[];
 					};
+					webhook: {
+						connectedBy: string | null;
+						held: "away" | "person" | "space" | null;
+						secretMissing: boolean;
+						yours: boolean;
+					} | null;
 				};
 			}>;
 			list: import("@trpc/server").TRPCQueryProcedure<{
@@ -53628,6 +53707,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		enableMany: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
+				digests?: Record<string, string> | undefined;
 				presence?: {
 					challengeId: string;
 					keyId: string;
@@ -71066,6 +71146,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					name: string;
 					slug: string;
 					status: McpStatus;
+					targetVouchedBy: string | null;
 					toolPolicy: McpToolPolicy | null;
 					transport: McpTransport;
 					updatedAt: Date;
@@ -71096,6 +71177,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					command: string | null;
 					createdAt: Date;
 					description: string | null;
+					digest: string | null;
 					enabled: boolean;
 					env: Record<string, string>;
 					errorMessage: string | null;
@@ -71105,10 +71187,12 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					name: string;
 					slug: string;
 					status: McpStatus;
+					targetVouchedBy: string | null;
 					toolPolicy: McpToolPolicy | null;
 					transport: McpTransport;
 					updatedAt: Date;
 					url: string | null;
+					waitsForAdmin: boolean;
 					workspaceId: string | null;
 				}[];
 			};
@@ -71147,6 +71231,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					name: string;
 					slug: string;
 					status: McpStatus;
+					targetVouchedBy: string | null;
 					toolPolicy: McpToolPolicy | null;
 					transport: McpTransport;
 					updatedAt: Date;
@@ -71158,6 +71243,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		setApproved: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				approved: boolean;
+				digest?: string | undefined;
 				id: string;
 				presence?: {
 					challengeId: string;
@@ -71208,12 +71294,14 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					name: string;
 					slug: string;
 					status: McpStatus;
+					targetVouchedBy: string | null;
 					toolPolicy: McpToolPolicy | null;
 					transport: McpTransport;
 					updatedAt: Date;
 					url: string | null;
 					workspaceId: string | null;
-				};
+				} | undefined;
+				standsBehind: string | null;
 			};
 		}>;
 		update: import("@trpc/server").TRPCMutationProcedure<{
@@ -71248,6 +71336,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					name: string;
 					slug: string;
 					status: McpStatus;
+					targetVouchedBy: string | null;
 					toolPolicy: McpToolPolicy | null;
 					transport: McpTransport;
 					updatedAt: Date;
@@ -82736,6 +82825,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				slug?: string | undefined;
 				timeoutSeconds?: number | undefined;
 				urlPatterns?: string[] | undefined;
+				urlPatternsSource?: string | undefined;
 				workspaceId?: string | undefined;
 			};
 			meta: object;
@@ -82884,11 +82974,12 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					topics: string[] | null;
 					updatedAt: Date;
 					urlPatterns: string[] | null;
+					urlPatternsSource: string | null;
 					userId: string;
 					version: string | null;
 					workspaceId: string | null;
 				};
-				tools: {
+				tools: Omit<{
 					agentUserId: string | null;
 					approved: boolean;
 					authBinding: ToolAuthBinding;
@@ -82907,9 +82998,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					methodOf: string | null;
 					name: string;
 					status: "active" | "error" | "inactive";
+					targetVouchedBy: string | null;
 					updatedAt: Date;
 					workspaceId: string | null;
-				}[];
+				}, "targetVouchedBy">[];
 			};
 		}>;
 		getRule: import("@trpc/server").TRPCQueryProcedure<{
@@ -83172,6 +83264,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					topics: string[] | null;
 					updatedAt: Date;
 					urlPatterns: string[] | null;
+					urlPatternsSource: string | null;
 					userId: string;
 					version: string | null;
 					workspaceId: string | null;
@@ -83243,6 +83336,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				scope?: "pod" | "user" | "workspace" | undefined;
 				timeoutSeconds?: number | undefined;
 				urlPatterns?: string[] | null | undefined;
+				urlPatternsSource?: string | null | undefined;
 			};
 			meta: object;
 			output: {
@@ -85173,7 +85267,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				proposalId: string | null;
 				status: "created";
-				tool: {
+				tool: Omit<{
 					agentUserId: string | null;
 					approved: boolean;
 					authBinding: ToolAuthBinding;
@@ -85192,9 +85286,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					methodOf: string | null;
 					name: string;
 					status: "active" | "error" | "inactive";
+					targetVouchedBy: string | null;
 					updatedAt: Date;
 					workspaceId: string | null;
-				};
+				}, "targetVouchedBy">;
 			};
 		}>;
 		delete: import("@trpc/server").TRPCMutationProcedure<{
@@ -85254,11 +85349,12 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					topics: string[] | null;
 					updatedAt: Date;
 					urlPatterns: string[] | null;
+					urlPatternsSource: string | null;
 					userId: string;
 					version: string | null;
 					workspaceId: string | null;
 				}[];
-				tool: {
+				tool: Omit<{
 					agentUserId: string | null;
 					approved: boolean;
 					authBinding: ToolAuthBinding;
@@ -85277,9 +85373,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					methodOf: string | null;
 					name: string;
 					status: "active" | "error" | "inactive";
+					targetVouchedBy: string | null;
 					updatedAt: Date;
 					workspaceId: string | null;
-				};
+				}, "targetVouchedBy">;
+				waitsWithoutSwitch: boolean;
+				webhook: {
+					connectedBy: string | null;
+					held: "away" | "person" | "space" | null;
+					secretMissing: boolean;
+					yours: boolean;
+				} | null;
 			};
 		}>;
 		list: import("@trpc/server").TRPCQueryProcedure<{
@@ -85288,7 +85392,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				workspaceId?: string | undefined;
 			} | undefined;
 			meta: object;
-			output: {
+			output: Omit<{
 				agentUserId: string | null;
 				approved: boolean;
 				authBinding: ToolAuthBinding;
@@ -85307,9 +85411,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				methodOf: string | null;
 				name: string;
 				status: "active" | "error" | "inactive";
+				targetVouchedBy: string | null;
 				updatedAt: Date;
 				workspaceId: string | null;
-			}[];
+			}, "targetVouchedBy">[];
 		}>;
 		listBoundCredentials: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
@@ -85347,6 +85452,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		setApproved: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				approved: boolean;
+				digest?: string | undefined;
 				id: string;
 				presence?: {
 					challengeId: string;
@@ -85381,7 +85487,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: {
-				tool: {
+				tool: Omit<{
 					agentUserId: string | null;
 					approved: boolean;
 					authBinding: ToolAuthBinding;
@@ -85400,9 +85506,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					methodOf: string | null;
 					name: string;
 					status: "active" | "error" | "inactive";
+					targetVouchedBy: string | null;
 					updatedAt: Date;
 					workspaceId: string | null;
-				};
+				}, "targetVouchedBy">;
+				waitsForAdmin?: true | undefined;
 			};
 		}>;
 		setAuthBinding: import("@trpc/server").TRPCMutationProcedure<{
@@ -85418,7 +85526,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				proposalId: string | null;
 				status: "updated";
-				tool: {
+				tool: Omit<{
 					agentUserId: string | null;
 					approved: boolean;
 					authBinding: ToolAuthBinding;
@@ -85437,9 +85545,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					methodOf: string | null;
 					name: string;
 					status: "active" | "error" | "inactive";
+					targetVouchedBy: string | null;
 					updatedAt: Date;
 					workspaceId: string | null;
-				} | null;
+				}, "targetVouchedBy"> | null;
 			};
 		}>;
 		unbindCredential: import("@trpc/server").TRPCMutationProcedure<{
@@ -85472,7 +85581,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				proposalId: string | null;
 				status: "updated";
-				tool: {
+				tool: Omit<{
 					agentUserId: string | null;
 					approved: boolean;
 					authBinding: ToolAuthBinding;
@@ -85491,9 +85600,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					methodOf: string | null;
 					name: string;
 					status: "active" | "error" | "inactive";
+					targetVouchedBy: string | null;
 					updatedAt: Date;
 					workspaceId: string | null;
-				};
+				}, "targetVouchedBy">;
 			};
 		}>;
 	}>>;

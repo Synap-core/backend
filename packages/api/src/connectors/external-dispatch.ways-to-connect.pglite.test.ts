@@ -239,7 +239,8 @@ beforeAll(async () => {
     },
     toolMethodRowSpecs(GITHUB_TOOL, (ref) =>
       ref === "githubToken" ? `vault://${TOKEN_SECRET}` : ref
-    )!
+    )!,
+    { id: OWNER, podAdmin: true }
   );
   for (const r of await sql<{ id: string; auth_method: string }>(
     `select id, auth_method from tools where method_of = $1`,
@@ -448,7 +449,8 @@ describe("the person's own connection comes before a shared one", () => {
           preference: methods.map((m) => m.key),
         } as Parameters<typeof toolMethodRowSpecs>[0],
         (ref) => ref
-      )!
+      )!,
+      { id: ADMIN, podAdmin: true }
     );
     return anchor!.id;
   }

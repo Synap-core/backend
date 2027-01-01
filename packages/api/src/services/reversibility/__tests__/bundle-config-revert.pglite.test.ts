@@ -75,7 +75,7 @@ const DDL = `
   );
   create table entity_facets (
     id uuid primary key, entity_id uuid not null, user_id text not null,
-    source_proposal_id uuid,
+    workspace_id uuid, source_proposal_id uuid,
     created_at timestamptz not null default now(),
     updated_at timestamptz not null default now(),
     deleted_at timestamptz
@@ -99,12 +99,14 @@ const DDL = `
   );
   create table focus_sessions (id uuid primary key, user_id text not null);
   create table playbooks (
-    id uuid primary key, name text not null, status text not null,
+    id uuid primary key, created_by text not null default 'user-1',
+    workspace_id uuid, name text not null, status text not null,
     updated_at timestamptz not null default now()
   );
   create table playbook_runs (id uuid primary key, playbook_id uuid not null);
   create table views (
-    id uuid primary key, name text not null, document_id uuid,
+    id uuid primary key, user_id text not null default 'user-1',
+    workspace_id uuid, name text not null, document_id uuid,
     updated_at timestamptz not null default now()
   );
 `;

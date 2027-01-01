@@ -273,6 +273,7 @@ export {
 } from "./proposals/revert.js";
 import { claimInPlaceApproval } from "./proposals/in-place-approval.js";
 import { approveOrdinaryInApp } from "./proposals/approve-in-app.js";
+import { assertMayDecideMerge } from "../services/entities/entity-merge.js";
 import { readRefusableInApp } from "./proposals/reject-in-app.js";
 import { ordinaryApprovalVerdict } from "../services/proposals/ordinary-approval.js";
 import {
@@ -3303,6 +3304,13 @@ export const proposalsRouter = router({
         });
       }
 
+      // The space it is in, sent back, moves nothing.
+      const destination =
+        input.workspaceId === proposal.workspaceId
+          ? undefined
+          : input.workspaceId;
+      const moves = destination !== undefined;
+
       // Authority — SAME ladder `approve` enforces (a revise is a pre-approval
       // edit, so it requires review authority). Pod-wide proposals skip the check.
       const { allowed: canReview, reason: reviseReason } =
@@ -3313,12 +3321,18 @@ export const proposalsRouter = router({
           // `revise` is an EDIT, not a decision — today's behaviour preserved.
           // An agent's own amendment is authorized by the separate author rung
           // in `mergeProposalRevision`, never by this reviewer ladder.
-          purpose: "reject",
+          // Moving it takes it from the people who decide it here, so it asks
+          // for the right to approve it here.
+          purpose: moves ? "approve" : "reject",
+          ...(moves ? { actingAgentUserId: ctx.agentUserId } : {}),
         });
       if (!canReview) {
         throw new TRPCError({
           code: "FORBIDDEN",
-          message: reviewRefusalMessage(reviseReason, "revise"),
+          message: reviewRefusalMessage(
+            reviseReason,
+            moves ? "move" : "revise"
+          ),
         });
       }
 
@@ -3328,7 +3342,7 @@ export const proposalsRouter = router({
       // checked above. Without this a source-workspace reviewer could widen a
       // proposal to pod-wide, or inject it into a workspace's review queue
       // they cannot otherwise access. See `assertCanRetargetProposalDestination`.
-      if (input.workspaceId !== undefined) {
+      if (destination !== undefined) {
         await assertCanRetargetProposalDestination({
           proposal: {
             data: proposal.data,
@@ -3337,8 +3351,10 @@ export const proposalsRouter = router({
             targetId: proposal.targetId,
             sessionId: proposal.sessionId,
             proposalType: proposal.proposalType,
+            subjectUserId: proposal.subjectUserId,
+            createdBy: proposal.createdBy,
           },
-          destWorkspaceId: input.workspaceId,
+          destWorkspaceId: destination,
           userId,
           roster: rosterReadFor(ctx),
         });
@@ -4483,7 +4499,6 @@ export const proposalsRouter = router({
                   documentId?: string | null;
                   systemData?: Record<string, unknown>;
                 };
-                sourceId?: string;
                 materialized?: ProposalMaterializedRecord;
               })
             : undefined;
@@ -4496,11 +4511,12 @@ export const proposalsRouter = router({
           });
         }
 
-        // Run as the data owner (same as merge approve), not the reverter.
-        const ownerUserId =
-          (typeof existingData.sourceId === "string" &&
-            existingData.sourceId) ||
-          userId;
+        // Run as the records' owner, as stored (same as merge approve), on
+        // the decision of somebody who may change both.
+        const ownerUserId = await assertMayDecideMerge(userId, {
+          winnerId: plan.winnerId,
+          loserId: plan.loserId,
+        });
 
         try {
           const workspaceId = proposal.workspaceId ?? null;

@@ -22,7 +22,14 @@
  * hub routes enqueue `rename_channel` / `pin_message` intents directly.
  */
 
-import { enqueueChannelEgress } from "@synap/database";
+import {
+  enqueueChannelEgress,
+  db,
+  eq,
+  and,
+  channels,
+  ChannelType,
+} from "@synap/database";
 import type {
   MessagingConnector,
   MessagingAccount,
@@ -51,18 +58,28 @@ export class DiscordConnector implements MessagingConnector {
    * Enqueue an outbound message to a Discord channel. `threadId` is the Discord
    * channel id (snowflake). Never calls Discord — writes a `post_message` intent
    * the bridge delivers. `authorType: "human"` because the send is already
-   * authorized upstream (see the file header / firewall note).
+   * authorized upstream (see the file header / firewall note). The row carries
+   * the conversation's space, when it has one.
    */
   async sendMessage(
     _externalAccountId: string,
     threadId: string,
     body: string
   ): Promise<void> {
+    const conversation = await db.query.channels.findFirst({
+      where: and(
+        eq(channels.channelType, ChannelType.EXTERNAL),
+        eq(channels.externalSource, "discord"),
+        eq(channels.externalId, threadId)
+      ),
+      columns: { workspaceId: true },
+    });
     await enqueueChannelEgress({
       externalSource: "discord",
       externalId: threadId,
       kind: "post_message",
       payload: { content: body, authorType: "human" },
+      workspaceId: conversation?.workspaceId ?? null,
     });
   }
 

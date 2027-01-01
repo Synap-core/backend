@@ -167,6 +167,7 @@ export class RSSDirectProvider implements ISourceProvider {
       requiresAuth: false,
     },
     configSchema: RSSDirectConfigSchema,
+    followerSearches: null,
   };
 
   async fetch(

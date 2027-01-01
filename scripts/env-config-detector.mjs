@@ -266,6 +266,8 @@ export const ALLOW_CLASSES = {
       "STORAGE_PROVIDER",
       "SYNAP_PROCESS_ROLE",
       "SYNAP_SHARED_CLIENT_IP",
+      // The update's canary, set by docker-compose.yml on that service alone.
+      "SYNAP_UPDATE_CANARY",
     ],
   },
   os: {

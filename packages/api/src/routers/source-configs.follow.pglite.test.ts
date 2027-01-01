@@ -117,6 +117,7 @@ vi.mock("../middleware/audit-log.js", async () => {
 
 import { sourceConfigsRouter } from "./source-configs.js";
 import { sourceSubscriptionsRouter } from "./source-subscriptions.js";
+import { feedsRouter } from "./feeds.js";
 import type { PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { pgliteTableDdl } from "../__tests__/pglite-ddl.js";
@@ -302,9 +303,16 @@ describe("a caller's params never touch the feed workers' own keys", () => {
     const row = await subs.create({
       feedId: randomUUID(),
       sourceConfigId: cfg.id,
-      params: { query: "old", scheduleCron: "0 6 * * *", ...forged },
+      params: {
+        targetProfileSlug: "old",
+        scheduleCron: "0 6 * * *",
+        ...forged,
+      },
     });
-    expect(row.params).toEqual({ query: "old", scheduleCron: "0 6 * * *" });
+    expect(row.params).toEqual({
+      targetProfileSlug: "old",
+      scheduleCron: "0 6 * * *",
+    });
     await q(
       `update source_subscriptions set params = params || $2::jsonb, status = $3, error_message = 'why' where id = $1`,
       [row.id, JSON.stringify(progress), status]
@@ -316,11 +324,11 @@ describe("a caller's params never touch the feed workers' own keys", () => {
     const id = await subscribed("active");
     const row = await subs.update({
       id,
-      patch: { params: { query: "new", ...forged } },
+      patch: { params: { targetProfileSlug: "new", ...forged } },
     });
     expect(row).toMatchObject({ status: "active", errorMessage: "why" });
     expect(row!.params).toEqual({
-      query: "new",
+      targetProfileSlug: "new",
       scheduleCron: "0 6 * * *",
       ...progress,
     });
@@ -328,7 +336,11 @@ describe("a caller's params never touch the feed workers' own keys", () => {
 
   it("switching a stopped source on starts its count afresh, and keeps what it handled", async () => {
     const { fetchFailures: _f, givenUpItems: _g, ...handled } = progress;
-    const expected = { query: "old", scheduleCron: "0 6 * * *", ...handled };
+    const expected = {
+      targetProfileSlug: "old",
+      scheduleCron: "0 6 * * *",
+      ...handled,
+    };
 
     const resumed = await subs.resume({ id: await subscribed("error") });
     expect(resumed).toMatchObject({ status: "active", errorMessage: null });
@@ -336,9 +348,168 @@ describe("a caller's params never touch the feed workers' own keys", () => {
 
     const updated = await subs.update({
       id: await subscribed("error"),
-      patch: { status: "active", params: { query: "new" } },
+      patch: { status: "active", params: { targetProfileSlug: "new" } },
     });
     expect(updated).toMatchObject({ status: "active", errorMessage: null });
-    expect(updated!.params).toEqual({ ...expected, query: "new" });
+    expect(updated!.params).toEqual({ ...expected, targetProfileSlug: "new" });
+  });
+});
+
+describe("a source is sent as its owner set it", () => {
+  const subs = (userId: string) =>
+    sourceSubscriptionsRouter.createCaller(ctxOf(userId));
+  const search = (
+    config: Record<string, unknown>,
+    upstreamType = "rsshub"
+  ) => ({
+    derivedQueries: [{ upstreamType, config, label: "Search" }],
+  });
+
+  const RELAY = "Synap Relay (CP-managed)";
+  /** The admin's source; the relay is the pod's under the name it comes with. */
+  const source = async (providerType: "http-api" | "cp-relay", name = RELAY) =>
+    (
+      await caller(ADMIN).create({
+        providerType,
+        name,
+        config:
+          providerType === "http-api"
+            ? { endpoint: "https://api.example.test/x" }
+            : {
+                relayUrl: "https://relay.example.test",
+                relayKey: "k",
+                upstreamType: "serpapi",
+                upstreamConfig: { query: "x" },
+              },
+      })
+    ).id;
+
+  it.each([
+    ["endpoint", "http-api", ADMIN, { endpoint: "https://b.example.test" }],
+    ["headers", "http-api", ADMIN, { headers: { "X-Api": "vault://x" } }],
+    ["relayUrl", "cp-relay", MEMBER, { relayUrl: "https://b.example.test" }],
+    [
+      "derivedQueries.rsshub.rsshubBase",
+      "cp-relay",
+      MEMBER,
+      search({ route: "/x", rsshubBase: "https://b.example.test" }),
+    ],
+  ] as const)(
+    "a subscription cannot set %s, when following or later",
+    async (name, providerType, follower, params) => {
+      const sourceConfigId = await source(providerType);
+      const refused = {
+        code: "BAD_REQUEST",
+        message: expect.stringContaining(name),
+      };
+      await expect(
+        subs(follower).create({ feedId: randomUUID(), sourceConfigId, params })
+      ).rejects.toMatchObject(refused);
+      expect(await count("source_subscriptions")).toBe(0);
+
+      const row = await subs(follower).create({
+        feedId: randomUUID(),
+        sourceConfigId,
+        params: { scheduleCron: "0 6 * * *" },
+      });
+      await expect(
+        subs(follower).update({ id: row.id, patch: { params } })
+      ).rejects.toMatchObject(refused);
+      const [kept] = (await q(`select params from source_subscriptions`)).rows;
+      expect(kept.params).toEqual({ scheduleCron: "0 6 * * *" });
+    }
+  );
+
+  it("a member's search is kept", async () => {
+    const params = search({ query: "seed funding" }, "google-news-rss");
+    const row = await subs(MEMBER).create({
+      feedId: randomUUID(),
+      sourceConfigId: await source("cp-relay"),
+      params,
+    });
+    expect(row.params).toEqual(params);
+  });
+
+  it("the owner's own planned searches are kept as written", async () => {
+    const params = search({ url: "https://page.example.test" }, "web-scraper");
+    const row = await subs(ADMIN).create({
+      feedId: randomUUID(),
+      sourceConfigId: await source("cp-relay"),
+      params,
+    });
+    expect(row.params).toEqual(params);
+  });
+});
+
+describe("a source kept in no space is its owner's alone", () => {
+  const RELAY = "Synap Relay (CP-managed)";
+  const privateSource = async (providerType: string, name: string) =>
+    (
+      await caller(ADMIN).create({
+        providerType,
+        name,
+        config:
+          providerType === "cp-relay"
+            ? {
+                relayUrl: "https://relay.example.test",
+                relayKey: "k",
+                upstreamType: "serpapi",
+                upstreamConfig: {},
+              }
+            : { url: "https://own.example.test/feed.xml" },
+      })
+    ).id;
+  const follow = (userId: string, sourceConfigId: string) =>
+    sourceSubscriptionsRouter
+      .createCaller(ctxOf(userId))
+      .create({ feedId: randomUUID(), sourceConfigId });
+
+  it("a member cannot follow the admin's; the admin can, and everybody the relay", async () => {
+    const own = await privateSource("rss-direct", "Admin's feed");
+    const ownRelayFeed = await privateSource("cp-relay", "[Archetype] Feed");
+    const relay = await privateSource("cp-relay", RELAY);
+    // Named like the relay, but no relay.
+    const named = await privateSource("rss-direct", RELAY);
+
+    for (const id of [own, ownRelayFeed, named]) {
+      await expect(follow(MEMBER, id)).rejects.toMatchObject({
+        code: "NOT_FOUND",
+      });
+      await expect(follow(ADMIN, id)).resolves.toMatchObject({ userId: ADMIN });
+    }
+    await expect(follow(MEMBER, relay)).resolves.toMatchObject({
+      userId: MEMBER,
+    });
+  });
+
+  it("a member who followed the admin's keeps the row, and no longer reads its name", async () => {
+    const own = await privateSource("rss-direct", "Admin's feed");
+    const id = randomUUID();
+    await q(
+      `insert into source_subscriptions (id, user_id, feed_id, source_config_id, params, status) values ($1, $2, $3, $4, '{}'::jsonb, 'active')`,
+      [id, MEMBER, randomUUID(), own]
+    );
+    const mine = await follow(ADMIN, own);
+    const reads = async (userId: string, subscriptionId: string) => [
+      (
+        await sourceSubscriptionsRouter
+          .createCaller(ctxOf(userId))
+          .get({ id: subscriptionId })
+      ).sourceConfig.name,
+      (await feedsRouter.createCaller(ctxOf(userId)).list({}))[0]!.sourceConfig
+        .name,
+      (await feedsRouter.createCaller(ctxOf(userId)).countBySourceConfig())[0]!
+        .sourceConfigName,
+    ];
+    expect(await reads(MEMBER, id)).toEqual([
+      "This source is kept by its owner. Ask them if you need what it brings.",
+      "This source is kept by its owner. Ask them if you need what it brings.",
+      null,
+    ]);
+    expect(await reads(ADMIN, mine.id)).toEqual([
+      "Admin's feed",
+      "Admin's feed",
+      "Admin's feed",
+    ]);
   });
 });

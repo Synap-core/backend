@@ -140,8 +140,20 @@ const CapabilityCardSchema = z.object({
   installParams: z.array(InstallParamSchema),
   // Its member tool rows the run gate refuses: every run through one is
   // refused until a person turns it on (POST /tools/:id/approve). Present only
-  // when one is off.
-  toolsOff: z.array(z.object({ id: z.string(), name: z.string() })).optional(),
+  // when one is off. `sharedKey`: it uses a shared key whose address a pod
+  // admin has to check; `hosts`: where it sends its key; `digest`: the same,
+  // as one value.
+  toolsOff: z
+    .array(
+      z.object({
+        id: z.string(),
+        name: z.string(),
+        sharedKey: z.literal(true).optional(),
+        hosts: z.array(z.string()).optional(),
+        digest: z.string(),
+      })
+    )
+    .optional(),
   // The pod-wide Synap Core pack (first-party verbs, not a connector). Absent
   // on every other card — agent listings summarise it as one line and expand
   // it with `?key=`.

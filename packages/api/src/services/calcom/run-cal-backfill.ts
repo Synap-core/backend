@@ -36,6 +36,7 @@ import {
 import type { CalBookingPayload } from "./map-booking-to-graph.js";
 import { bookingGraphFor, calBookingIdempotencyKey } from "./booking-graph.js";
 import { resolveTool } from "../tools/resolve-tool.js";
+import { webhookActsFor, webhookPartOf } from "../webhooks/webhook-acts-for.js";
 
 const logger = createLogger({ module: "cal-backfill" });
 
@@ -71,9 +72,16 @@ export async function runCalBackfill(): Promise<RunCalBackfillResult> {
   const backfill = metadata.calcom?.backfill;
   if (!backfill?.enabled) return { skipped: true, reason: "backfill_disabled" };
 
-  const owner = calTool.createdBy;
-  const workspaceId =
-    metadata.calcom?.webhook?.workspaceId ?? calTool.workspaceId ?? null;
+  // The webhook's own rule: whom it acts for, and where.
+  const {
+    userId: owner,
+    workspaceId,
+    held,
+  } = await webhookActsFor(calTool, webhookPartOf("calcom", metadata));
+  if (held) {
+    logger.warn({ toolId: calTool.id, held }, "cal.com backfill held");
+    return { skipped: true, reason: `held_${held}` };
+  }
   const seen = metadata.calcom?.webhook?.seen ?? {};
 
   // List upcoming bookings via the capability (enriched responseShape → bookings[]).

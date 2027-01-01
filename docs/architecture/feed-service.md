@@ -31,8 +31,22 @@ and register themselves in the `SourceProviderRegistry` singleton when
 | `http-api`      | any JSON HTTP API: `endpoint`, method, headers, body, an `itemsPath` into the response and a field `mapping` to the common `SourceItem` shape                                                                         |
 | `cp-relay`      | forwards the fetch to a relay (typically the control plane) at `POST <relayUrl>/api/sources/relay` with `upstreamType` and `upstreamConfig`, for upstreams the pod should not call directly or that need a shared key |
 
+A source is sent as its owner set it: address, method, headers, body,
+credentials and relay come only from `source_configs.config`, the only place
+`vault://` references are resolved. A follower's `params` hold the
+subscription's own settings and, where the provider takes them
+(`meta.followerSearches`), searches in `derivedQueries`. The subscription door
+refuses any other key; the executor ignores one already stored.
+
+A source is followed by its owner. One kept in no space is theirs alone, except
+the relay the control plane delivers, which everybody on the pod may follow
+(`mayFollowSource`, `packages/database/src/utils/source-followers.ts`). The
+subscription door, the doors that name a followed source and the executor ask
+the same rule; a subscription the rule refuses stops with the reason.
+
 A pod that does not want a relay never creates a `cp-relay` config. A new
-provider is a new `ISourceProvider` registered in `src/index.ts`.
+provider is a new `ISourceProvider` registered in `src/index.ts`; its
+`meta.followerSearches` says what a follower may ask it, or `null`.
 
 A source's address is fetched through `providers/source-fetch.ts`: an outside
 address only, checked on every redirect. Two services of the operator may sit on

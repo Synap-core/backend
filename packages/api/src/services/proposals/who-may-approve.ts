@@ -28,7 +28,10 @@
  * decides today.
  */
 
-import { SPACE_MANAGE_ROLES } from "@synap-core/types/workspaces";
+import {
+  isSpaceWriteRole,
+  SPACE_MANAGE_ROLES,
+} from "@synap-core/types/workspaces";
 
 /** The act approving a request will be on a team role (not read yet). */
 export const APPROVE_ACT = "proposal.approve" as const;
@@ -64,8 +67,9 @@ export function approvalPolicyOf(
  *  - `guideline-audience`: a structure guideline; whom it applies to decides
  *    (founder D1). Checked ON TOP of the `policy` rung on approve (the review
  *    ladder runs first), never instead of it.
- *  - `pod-admin-only`: deleting a record for good, or an install that lands
- *    pod-wide; only a pod admin decides.
+ *  - `pod-admin-only`: deleting a record for good, an install that lands
+ *    pod-wide, or a change of what the pod shares (`pod-wide-change.ts`); only
+ *    a pod admin decides.
  */
 export type ApprovalRung =
   "policy" | "space-manage" | "guideline-audience" | "pod-admin-only";
@@ -125,9 +129,13 @@ export type ApprovalBasis = "seat" | "own" | "pod-admin-role" | null;
  * THE RULE: may this viewer approve this request?
  *
  *  - `inSpace`: the request belongs to a space (false: pod-wide; no seat).
- *  - `seat`: the viewer's seat in that space; `role` undefined = no seat.
+ *  - `seat`: the viewer's seat in that space; `role` undefined = no member's
+ *    row. `held`: they may write what this asks for without one, or with one
+ *    that only reads (`space-seat.ts`).
  *  - `ownsIt`: the request is the viewer's own: they proposed it, own the
- *    agent that did, or (a guideline) it applies to them.
+ *    agent that did, or (a guideline) it applies to them. In a space it counts
+ *    only with a seat that may write there: a request is decided by people who
+ *    write in its space.
  *  - `viewerIsPodAdmin`: a pod admin decides on every rung.
  *
  * Answers in a fixed order (seat, own, pod admin), so a caller that narrates
@@ -137,7 +145,7 @@ export function mayApprove(args: {
   rung: ApprovalRung;
   policy: ProposalApprovalPolicy;
   inSpace: boolean;
-  seat: { role: string | undefined };
+  seat: { role: string | undefined; held?: boolean };
   ownsIt: boolean;
   viewerIsPodAdmin: boolean;
 }): ApprovalBasis {
@@ -146,7 +154,11 @@ export function mayApprove(args: {
   if (inSpace && role && approverSeatRoles({ rung, policy }).includes(role)) {
     return "seat";
   }
-  if (args.ownsIt && ownerAdmits(rung, policy, inSpace)) return "own";
+  const ofThePlace =
+    !inSpace || isSpaceWriteRole(role) || args.seat.held === true;
+  if (args.ownsIt && ofThePlace && ownerAdmits(rung, policy, inSpace)) {
+    return "own";
+  }
   if (args.viewerIsPodAdmin) return "pod-admin-role";
   return null;
 }

@@ -31,6 +31,7 @@ const DEFINITIONS: Record<string, Record<string, unknown>> = {
 };
 
 vi.mock("./capabilities/create-from-definition.js", () => ({
+  assertPackageKeysAllowed: async () => undefined,
   loadCapabilityTemplate: vi.fn(async (key: string) => DEFINITIONS[key]),
   createCapabilityFromDefinition: vi.fn(async (def: { key: string }) => {
     if (def.key === "unipile-linkedin")

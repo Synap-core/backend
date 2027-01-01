@@ -30,6 +30,8 @@ import type { Context } from "../../../context.js";
 import type { UsedWorkspaceOutcome } from "../../../services/projects/create-project.js";
 import { assertMayApproveParent } from "../../../services/projects/project-parent.js";
 import { registerProposalExecutor } from "../execution-registry.js";
+import { assertMayChangeSession } from "../written-space.js";
+import { runDeletionOf } from "../../../services/proposals/approved-act.js";
 import { assertApplied, reportApproved } from "./shared.js";
 
 /**
@@ -269,21 +271,21 @@ export function registerProjectExecutors(): void {
       // 400, so an approver saw the Approve button (review-authority is
       // pod-wide-aware) and got a hard error with no path forward.
       //
-      // No authority is widened: `computeCanReviewApproval` already gated this
-      // call upstream (pod-wide ⇒ owner / agent-owner / pod-admin ONLY), and
-      // the write below still executes as `project.userId`, so
-      // `ProjectRepository.update`'s `eq(projects.userId, …)` ownership
-      // predicate — plus `loadVisibleProject` inside the podProcedure — remain
-      // the floor exactly as on the workspace path.
-      const membership = project.workspaceId
-        ? await getWorkspaceMembership(db, project.workspaceId, userId)
-        : null;
-      if (project.workspaceId && !membership) {
-        throw new TRPCError({
-          code: "FORBIDDEN",
-          message: "No workspace access",
+      // THE APPROVER'S OWN RIGHT ON THE PROJECT, asked of its row: they write
+      // in its space, or it is theirs when it is in none. The review ladder
+      // decided who may answer this REQUEST; it says nothing of the project.
+      await assertWorkspaceWrite(db, userId, {
+        workspaceId: project.workspaceId,
+        ownerId: project.userId,
+      });
+      const movesHome =
+        typeof innerData.homeWorkspaceId === "string" &&
+        innerData.homeWorkspaceId !== project.workspaceId;
+      // A move writes in the space it lands in too.
+      if (movesHome)
+        await assertWorkspaceWrite(db, userId, {
+          workspaceId: innerData.homeWorkspaceId as string,
         });
-      }
 
       if (typeof innerData.parentProjectId === "string") {
         await assertMayApproveParent({
@@ -302,10 +304,10 @@ export function registerProjectExecutors(): void {
       // status update below, the proposal then stayed PENDING forever,
       // approvable only by whoever happened to create the project.
       //
-      // The APPROVER's authority was already established above (membership +
-      // the review-authority gate upstream); this only decides which identity
-      // the write executes as. `reviewedBy` on the proposal still records who
-      // actually approved, so attribution is not lost.
+      // The APPROVER's authority was already established above, on the project
+      // itself; this only decides which identity the write executes as.
+      // `reviewedBy` on the proposal still records who actually approved, so
+      // attribution is not lost.
       // A HOME MOVE replays at pod scope. The lens is only the caller's
       // workspace header — `update` gates on the project ROW and re-checks the
       // TARGET home (live + writable, `resolveProjectHomeChange`) — but
@@ -315,15 +317,11 @@ export function registerProjectExecutors(): void {
       // archived."). Every other update keeps the project's own space as the
       // lens, so it is still refused while that space is archived; a move INTO
       // an archived space is refused by the target check.
-      const movesHome =
-        typeof innerData.homeWorkspaceId === "string" &&
-        innerData.homeWorkspaceId !== project.workspaceId;
       const projectCaller = projectsRouter.createCaller({
         db,
         authenticated: true as const,
         userId: project.userId,
         workspaceId: movesHome ? undefined : (project.workspaceId ?? undefined),
-        workspaceRole: membership?.role,
       } as unknown as Context);
 
       // TWO doors share the `project/update` key: the field patch, and the
@@ -478,15 +476,11 @@ export function registerProjectExecutors(): void {
           message: "Project to bind no longer exists",
         });
       }
-      const membership = project.workspaceId
-        ? await getWorkspaceMembership(db, project.workspaceId, userId)
-        : null;
-      if (project.workspaceId && !membership) {
-        throw new TRPCError({
-          code: "FORBIDDEN",
-          message: "No workspace access",
-        });
-      }
+      // The approver's own right on the project (see `project/update`).
+      await assertWorkspaceWrite(db, userId, {
+        workspaceId: project.workspaceId,
+        ownerId: project.userId,
+      });
 
       // Act as the project's OWNER, not the approver. HISTORY: the proto-track
       // wrote `settings.stages` through `ProjectRepository.update`, whose
@@ -499,9 +493,8 @@ export function registerProjectExecutors(): void {
       // always passes that floor and the track's `userId` attribution then
       // names the project's owner, as the proto-track did. No `agentUserId`:
       // the approver is the authority, so the governance gate auto-grants.
-      // The approver's authority was established by `computeCanReviewApproval`
-      // upstream plus the membership check above; `reviewedBy` still records
-      // who approved.
+      // The approver's authority was established above, on the project itself;
+      // `reviewedBy` still records who approved.
       // The replay must APPLY, never re-propose — see `assertApplied`.
       assertApplied(
         await startTrack({
@@ -573,20 +566,11 @@ export function registerProjectExecutors(): void {
         });
       }
 
-      // Workspace-scoped projects: verify the approver has workspace access.
-      if (project.workspaceId) {
-        const membership = await getWorkspaceMembership(
-          db,
-          project.workspaceId,
-          userId
-        );
-        if (!membership) {
-          throw new TRPCError({
-            code: "FORBIDDEN",
-            message: "No workspace access",
-          });
-        }
-      }
+      // The approver's own right on the project (see `project/update`).
+      await assertWorkspaceWrite(db, userId, {
+        workspaceId: project.workspaceId,
+        ownerId: project.userId,
+      });
 
       // Re-validate zero-gravity AT APPROVAL TIME: the librarian proposed this
       // days ago possibly — if entities or members accrued since, the stale
@@ -699,8 +683,9 @@ export function registerProjectExecutors(): void {
   // owner, so replaying as a workspace admin would throw NOT_FOUND *before*
   // the status update and strand the proposal PENDING forever. No authority is
   // widened: the APPROVER's own floor is asserted first against the LOADED row
-  // (`assertWorkspaceWrite`), which is the same-or-stricter check the direct
-  // path applies, and `reviewedBy` still records who actually approved.
+  // (`assertWorkspaceWrite`), then their DELETE right in its space
+  // (`runDeletionOf`), as the direct path asks, and `reviewedBy` still records
+  // who actually approved.
   registerProposalExecutor({
     key: "project/delete",
     async execute({ proposal, userId, input, deps }) {
@@ -743,20 +728,25 @@ export function registerProjectExecutors(): void {
         workspaceId: project.workspaceId,
         ownerId: project.userId,
       });
-      const membership = project.workspaceId
-        ? await getWorkspaceMembership(db, project.workspaceId, userId)
-        : null;
-
       const projectCaller = projectsRouter.createCaller({
         db,
         authenticated: true as const,
         userId: project.userId,
         workspaceId: project.workspaceId ?? undefined,
-        workspaceRole: membership?.role,
       } as unknown as Context);
 
       // The replay must APPLY, never re-propose — see `assertApplied`.
-      assertApplied(await projectCaller.delete({ id: projectId }));
+      assertApplied(
+        await runDeletionOf(
+          {
+            subjectType: "project",
+            id: projectId,
+            workspaceId: project.workspaceId,
+          },
+          userId,
+          () => projectCaller.delete({ id: projectId })
+        )
+      );
 
       await transitionProposal(db, {
         to: ProposalStatus.APPROVED,
@@ -820,7 +810,12 @@ export function registerProjectExecutors(): void {
       // Workspace from the SESSION ROW, never from the proposal.
       const session = await db.query.focusSessions.findFirst({
         where: eq(focusSessions.id, sessionId),
-        columns: { id: true, userId: true, workspaceId: true },
+        columns: {
+          id: true,
+          userId: true,
+          workspaceId: true,
+          projectId: true,
+        },
       });
       if (!session) {
         throw new TRPCError({
@@ -828,15 +823,8 @@ export function registerProjectExecutors(): void {
           message: "Session to spawn from no longer exists",
         });
       }
-      const membership = session.workspaceId
-        ? await getWorkspaceMembership(db, session.workspaceId, userId)
-        : null;
-      if (session.workspaceId && !membership) {
-        throw new TRPCError({
-          code: "FORBIDDEN",
-          message: "No workspace access",
-        });
-      }
+      // The approver's own right on the session, before it runs as its person.
+      await assertMayChangeSession(proposal, userId, session);
 
       const { focusSessionsRouter } = await import("../../focus-sessions.js");
       const sessionCaller = focusSessionsRouter.createCaller({
@@ -844,7 +832,6 @@ export function registerProjectExecutors(): void {
         authenticated: true as const,
         userId: session.userId,
         workspaceId: session.workspaceId ?? undefined,
-        workspaceRole: membership?.role,
       } as unknown as Context);
 
       // The replay must APPLY, never re-propose — see `assertApplied`. No

@@ -133,10 +133,10 @@ export interface EntityUpsertInput {
    *    `action: "held"` with the record, for the caller to remember;
    *  - `none`: not a match; matching goes on, and the item is created when
    *    nothing else matches.
-   * Asked of the exact link match and of each strong identity match; absent =
-   * every record matches.
+   * Asked of the exact link match and of each strong identity match. Every
+   * caller says what it means.
    */
-  matchGuard?: (entityId: string) => Promise<"own" | "held" | "none">;
+  matchGuard: (entityId: string) => Promise<"own" | "held" | "none">;
 }
 
 export interface EntityUpsertResult {
@@ -328,16 +328,10 @@ export class EntityUpsertService {
         )
       )
         continue;
-      if (input.matchGuard) {
-        const verdict = await input.matchGuard(entity.id);
-        if (verdict === "none") continue;
-        if (verdict === "held") {
-          return {
-            entity: entity as Entity,
-            action: "held",
-            changed: false,
-          };
-        }
+      const verdict = await input.matchGuard(entity.id);
+      if (verdict === "none") continue;
+      if (verdict === "held") {
+        return { entity: entity as Entity, action: "held", changed: false };
       }
       match = { link, entity };
       break;
@@ -417,9 +411,7 @@ export class EntityUpsertService {
         { type: "external_id", value: `${input.source}:${input.externalId}` },
       ]);
       if (byExternalId && byExternalId.userId === input.userId) {
-        const verdict = input.matchGuard
-          ? await input.matchGuard(byExternalId.id)
-          : "own";
+        const verdict = await input.matchGuard(byExternalId.id);
         if (verdict === "held")
           return { entity: byExternalId, action: "held", changed: false };
         if (verdict === "own") return adoptMatch(byExternalId);
@@ -429,9 +421,7 @@ export class EntityUpsertService {
     if (normalizedSignals.length > 0) {
       const bySignal = await strongMatch(normalizedSignals);
       if (bySignal) {
-        const verdict = input.matchGuard
-          ? await input.matchGuard(bySignal.id)
-          : "own";
+        const verdict = await input.matchGuard(bySignal.id);
         if (verdict === "held")
           return { entity: bySignal, action: "held", changed: false };
         if (verdict === "own") return adoptMatch(bySignal);

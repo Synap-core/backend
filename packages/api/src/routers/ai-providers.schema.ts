@@ -164,6 +164,24 @@ export type AiProviderProposalPayloadInput = z.infer<
   typeof AiProviderProposalPayload
 >;
 
+/** What a governed credential-override ask stores in `proposals.data`. */
+export const CredentialOverrideProposalPayload = z.object({
+  /** Marks the payload as a credential override, not a provider config. */
+  credentialOverride: z.enum(["set", "remove"]),
+  providerId: z.string().min(1),
+  /** Set ⇒ the workspace's override (userId NULL); null ⇒ `userId`'s own. */
+  workspaceId: z.string().uuid().nullable(),
+  userId: z.string().min(1),
+  enabled: z.boolean().optional(),
+  priority: z.number().int().min(0).optional(),
+  /** The key, sealed for `keyRowId`. Never the plaintext. */
+  encryptedApiKey: z.string().nullish(),
+  keyRowId: z.string().nullish(),
+});
+export type CredentialOverrideProposalPayloadInput = z.infer<
+  typeof CredentialOverrideProposalPayload
+>;
+
 /**
  * The id an upsert of this payload writes to, and the stored key for it: a
  * key encrypted at propose time for `keyRowId` is re-bound to the row it

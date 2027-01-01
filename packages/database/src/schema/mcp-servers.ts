@@ -103,6 +103,12 @@ export const mcpServers = pgTable(
      */
     approved: boolean("approved").default(false).notNull(),
 
+    /**
+     * Who stands behind where this server sends its key (0621). Written only
+     * through `services/capabilities/shared-key-target.ts` (packages/api).
+     */
+    targetVouchedBy: text("target_vouched_by"),
+
     // ── Runtime health ───────────────────────────────────────────────────
 
     status: text("status", {
