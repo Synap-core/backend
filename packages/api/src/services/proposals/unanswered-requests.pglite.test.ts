@@ -60,10 +60,13 @@ vi.mock("@synap/database", async (importOriginal) => {
 vi.mock("../../utils/store-entity-source-blob.js", () => ({
   discardProposalSourceBlob: vi.fn(async () => undefined),
 }));
-vi.mock("../../notifications/mark-proposal-notifications-actioned.js", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  markProposalNotificationsActioned: vi.fn(),
-}));
+vi.mock(
+  "../../notifications/mark-proposal-notifications-actioned.js",
+  async (importOriginal) => ({
+    ...(await importOriginal<Record<string, unknown>>()),
+    markProposalNotificationsActioned: vi.fn(),
+  })
+);
 // The sweep's one call between its read and its write: a revision lands there.
 vi.mock("./proposal-waits.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./proposal-waits.js")>();

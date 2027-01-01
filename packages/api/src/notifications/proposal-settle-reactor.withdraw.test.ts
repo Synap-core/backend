@@ -26,10 +26,13 @@ vi.mock("@synap/database", async (importOriginal) => ({
 vi.mock("@synap/jobs/workers/proposal-reviewed-notifier.js", () => ({
   PROPOSAL_REVIEWED_NOTIFY_QUEUE: "proposal-reviewed-notify",
 }));
-vi.mock("./mark-proposal-notifications-actioned.js", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  markProposalNotificationsActioned: marked,
-}));
+vi.mock(
+  "./mark-proposal-notifications-actioned.js",
+  async (importOriginal) => ({
+    ...(await importOriginal<Record<string, unknown>>()),
+    markProposalNotificationsActioned: marked,
+  })
+);
 
 const { settleProposalReactionEffect } =
   await import("../services/reactions/settle-proposal-effect.js");

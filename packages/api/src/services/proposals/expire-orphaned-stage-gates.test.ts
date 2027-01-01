@@ -11,10 +11,13 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const markActioned = vi.fn();
-vi.mock("../../notifications/mark-proposal-notifications-actioned.js", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  markProposalNotificationsActioned: (...a: unknown[]) => markActioned(...a),
-}));
+vi.mock(
+  "../../notifications/mark-proposal-notifications-actioned.js",
+  async (importOriginal) => ({
+    ...(await importOriginal<Record<string, unknown>>()),
+    markProposalNotificationsActioned: (...a: unknown[]) => markActioned(...a),
+  })
+);
 
 const expireOrphanedStageGates = vi.fn();
 vi.mock("@synap/database", async (importOriginal) => {

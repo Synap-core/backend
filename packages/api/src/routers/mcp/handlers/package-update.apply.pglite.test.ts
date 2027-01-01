@@ -204,10 +204,13 @@ vi.mock("../../../utils/split-brain-service.js", () => ({
 vi.mock("@synap/events", () => ({
   recordLogOnly: async () => ({ id: "event-1", at: new Date() }),
 }));
-vi.mock("../../../services/playbooks/playbook-activators.js", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  convergePlaybookActivatorsSafely: async () => {},
-}));
+vi.mock(
+  "../../../services/playbooks/playbook-activators.js",
+  async (importOriginal) => ({
+    ...(await importOriginal<Record<string, unknown>>()),
+    convergePlaybookActivatorsSafely: async () => {},
+  })
+);
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import { UPDATE_LOCK } from "../../../services/package-updates/update-halves.js";

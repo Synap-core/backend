@@ -1,10 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { getTableConfig, PgDialect } from "drizzle-orm/pg-core";
 import type { SQL } from "drizzle-orm";
-import {
-  personalRequestVisibleWhere,
-  userVisibleWhere,
-} from "@synap/database";
+import { personalRequestVisibleWhere, userVisibleWhere } from "@synap/database";
 import { proposals } from "@synap/database/schema";
 import { recordOwnerDecidesWhere } from "../services/proposals/record-gate.js";
 import {

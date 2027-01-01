@@ -21,10 +21,13 @@ vi.mock("../../utils/store-entity-source-blob.js", () => ({
     discardProposalSourceBlobMock(...a),
 }));
 
-vi.mock("../../notifications/mark-proposal-notifications-actioned.js", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  markProposalNotificationsActioned: vi.fn(),
-}));
+vi.mock(
+  "../../notifications/mark-proposal-notifications-actioned.js",
+  async (importOriginal) => ({
+    ...(await importOriginal<Record<string, unknown>>()),
+    markProposalNotificationsActioned: vi.fn(),
+  })
+);
 
 /** Rows the fake `select` returns, and the ids the fake `update` claims to move. */
 let pendingRows: Array<Record<string, unknown>> = [];

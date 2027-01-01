@@ -593,9 +593,7 @@ describe("each account a run can use", () => {
   });
 
   it("a request that records no person uses nobody's", async () => {
-    expect(await approve(await call(await keyOf(ANA), null), ANA)).toBe(
-      HIDDEN
-    );
+    expect(await approve(await call(await keyOf(ANA), null), ANA)).toBe(HIDDEN);
     expect(h.sent).toEqual([]);
   });
 
