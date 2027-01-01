@@ -195,7 +195,8 @@ const answers = (on: On, pages: typeof PAGES) =>
     .loading("shares.listPageShares")
     .loading("shares.publicCopy")
     .loading("preferences.pageTemplates")
-    .loading("profiles.getEffectiveRenderers")
+    // No look was chosen for it: the page waits for that answer.
+    .ok("profiles.getEffectiveRenderers", {} as never)
     .loading("widgetDefinitions.listMeta")
     .ok("workspaces.list", [] as never);
 

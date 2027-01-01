@@ -52,6 +52,7 @@ export async function subjectFilterVerdicts(input: {
           clause: { stored, ...(kind ? { kind } : {}) },
           createdBy: input.userId,
           workspaceId: null,
+          // Shown to `userId` alone, who reads it (this file's doc).
           readable: true as const,
         },
       ];

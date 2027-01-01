@@ -6,7 +6,7 @@
  * `proposal-types/stoppedGraph.test.ts`) on 4 Dec 2026: one model, one test.
  */
 import { describe, expect, it } from "vitest";
-import { stoppedGraphReport } from "./stopped-graph.js";
+import { notAppliedReport, stoppedGraphReport } from "./stopped-graph.js";
 
 const CONTENT_OS = "33333333-3333-4333-8333-333333333333";
 const RESEARCH = "44444444-4444-4444-8444-444444444444";
@@ -259,5 +259,59 @@ describe("a run recorded with only its first failure (proposal e8fc00d6)", () =>
       stoppedGraphReport({ data: { materialized: { entityIds: [] } } })
     ).toBeNull();
     expect(stoppedGraphReport({ data: null })).toBeNull();
+  });
+});
+
+describe("notAppliedReport — what an approved request did not apply", () => {
+  const data = {
+    operations: [
+      { op: "create_entity", ref: "note", title: "Visit report" },
+      { op: "create_entity", ref: "other", title: "Other SA" },
+      { op: "update_entity", ref: "bob", entityId: "e-bob" },
+    ],
+    materialized: {
+      receipt: [
+        { key: "note", opIndex: 0, op: "create_entity", state: "landed" },
+        {
+          key: "other",
+          opIndex: 1,
+          op: "create_entity",
+          state: "linked",
+          notApplied: ["Its lead stage did not move to won: no order."],
+        },
+        {
+          key: "bob",
+          opIndex: 2,
+          op: "update_entity",
+          state: "skipped",
+          reason: "The record was deleted.",
+        },
+      ],
+    },
+  };
+
+  it("names each part that did not apply, with its reason, in plan order", () => {
+    expect(notAppliedReport({ data })).toEqual([
+      {
+        key: "other",
+        label: "Other SA",
+        reason: "Its lead stage did not move to won: no order.",
+      },
+      { key: "bob", label: "bob", reason: "The record was deleted." },
+    ]);
+  });
+
+  it("everything applied, or no receipt: nothing to say", () => {
+    expect(
+      notAppliedReport({
+        data: {
+          materialized: {
+            receipt: [{ key: "n", op: "create_entity", state: "landed" }],
+          },
+        },
+      })
+    ).toEqual([]);
+    expect(notAppliedReport({ data: {} })).toEqual([]);
+    expect(notAppliedReport({ data: null })).toEqual([]);
   });
 });

@@ -200,12 +200,9 @@ export function OpenFailure({
  */
 export function openWidth(props: {
   rail?: ObjectPageProps["rail"];
-  wide?: boolean;
   header?: { kind: string };
 }): ReceiverWidth | undefined {
-  return props.rail || props.wide || objectReadsWide(props.header?.kind)
-    ? "lg"
-    : undefined;
+  return props.rail || objectReadsWide(props.header?.kind) ? "lg" : undefined;
 }
 
 /** An object's receiver page: `/open/<kind>/<id>`. */

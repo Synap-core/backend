@@ -85,6 +85,7 @@ import {
   actionPhrase,
   eventPatternWhenText,
   readAutomationAudience,
+  readAutomationReadScope,
   readAutomationSaveSpace,
   readMaxAiDispatchesPerDay,
   readMaxRunsPerDay,
@@ -812,6 +813,17 @@ function assertValidAudience(triggerConfig: unknown): void {
 }
 
 /**
+ * CREATE/UPDATE-DOOR GATE for `triggerConfig.readScope`: the SAME reader the
+ * executor reads its runs' records with (`readAutomationReadScope`).
+ */
+function assertValidReadScope(triggerConfig: unknown): void {
+  const result = readAutomationReadScope(triggerConfig);
+  if (!result.ok) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: result.error });
+  }
+}
+
+/**
  * CREATE/UPDATE-DOOR GATE for `triggerConfig.saveWorkspaceId`: only on an
  * automation that covers all spaces, naming a space the caller may write in.
  * The run asks again for the owner (`decideAutomationWrite`): this only keeps
@@ -997,6 +1009,7 @@ async function checkAutomationDefinition(
   );
   assertValidDailyCap(input.triggerConfig);
   assertValidAudience(input.triggerConfig);
+  assertValidReadScope(input.triggerConfig);
   await assertValidSaveSpace(
     database,
     input.triggerConfig,
@@ -3365,7 +3378,8 @@ export const automationsRouter = router({
         database,
         ctx.userId,
         existing.createdBy,
-        input
+        input,
+        existing
       );
       await assertKeyMayWrite({
         subjectType: "automation",
@@ -3438,6 +3452,7 @@ export const automationsRouter = router({
         );
         assertValidDailyCap(input.triggerConfig);
         assertValidAudience(input.triggerConfig);
+        assertValidReadScope(input.triggerConfig);
         await assertValidSaveSpace(
           database,
           input.triggerConfig,

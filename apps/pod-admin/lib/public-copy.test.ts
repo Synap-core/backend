@@ -14,6 +14,9 @@
  *   - the page's metadata says noindex and no-referrer too, and its title is
  *     in the reader's language.
  */
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { NextRequest } from "next/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -32,8 +35,11 @@ import {
   PUBLIC_COPY_RESPONSE_HEADERS,
   PUBLIC_PAGE_COPY,
   PUBLIC_PAGE_HEADER,
+  READER_LOCALE_HEADER,
   isPublicCopyPath,
   publicCopyLocale,
+  servedLang,
+  speaksReaderLocale,
 } from "./public-copy";
 import { isBannedAdminPath, routeAccess } from "./route-policy";
 
@@ -131,7 +137,10 @@ describe("the proxy on /d/<token>", () => {
     expect(header).not.toBeNull();
     const overridden = header!.split(",");
     expect(overridden).toContain("accept");
-    expect(overridden.filter((n) => n.startsWith("x-pod-"))).toEqual([]);
+    // The one it carries is the proxy's own (the page's language).
+    expect(overridden.filter((n) => n.startsWith("x-pod-"))).toEqual([
+      READER_LOCALE_HEADER,
+    ]);
   });
 });
 
@@ -142,6 +151,54 @@ describe("publicCopyLocale: the reader's language from Accept-Language", () => {
     expect(publicCopyLocale("de-DE")).toBe("en");
     expect(publicCopyLocale(null)).toBe("en");
     expect(publicCopyLocale("")).toBe("en");
+  });
+});
+
+describe("<html lang> is the language the page is served in", () => {
+  const FR = { "accept-language": "fr-FR,fr;q=0.9,en;q=0.8" };
+  /** What the root layout answers for `path`, through the real proxy. */
+  const lang = async (path: string, headers: Record<string, string>) => {
+    const res = await run(path, headers);
+    const mark = res.headers.get(
+      `x-middleware-request-${READER_LOCALE_HEADER}`
+    );
+    return servedLang(
+      new Headers({
+        ...headers,
+        ...(mark ? { [READER_LOCALE_HEADER]: mark } : {}),
+      })
+    );
+  };
+
+  it("sign-in and an invite: the reader's browser language", async () => {
+    expect(await lang("/login", FR)).toBe("fr");
+    expect(await lang("/invite/tok-1", FR)).toBe("fr");
+    expect(await lang("/login", { "accept-language": "en-GB" })).toBe("en");
+    // A language Synap does not ship: the page is English, and says so.
+    expect(await lang("/invite/tok-1", { "accept-language": "ja" })).toBe("en");
+  });
+
+  it("a page written in English only says English, whatever the browser", async () => {
+    expect(await lang("/recovery", FR)).toBe("en");
+    expect(await lang("/setup", FR)).toBe("en");
+  });
+
+  it("every layout that speaks the reader's language is one the proxy marks", () => {
+    const app = join(dirname(fileURLToPath(import.meta.url)), "../app");
+    const layouts = (
+      readdirSync(app, { recursive: true, encoding: "utf8" }) as string[]
+    ).filter(
+      (file) =>
+        file.endsWith("layout.tsx") &&
+        readFileSync(join(app, file), "utf8").includes("<ReaderLocaleScope")
+    );
+    expect(layouts.length).toBeGreaterThanOrEqual(3);
+    for (const file of layouts) {
+      const path = `/${dirname(file).replace(/\[[^\]]+\]/g, "x")}`;
+      expect(speaksReaderLocale(path), path).toBe(true);
+    }
+    for (const path of ["/", "/home", "/login-history", "/invite", "/oauth"])
+      expect(speaksReaderLocale(path), path).toBe(false);
   });
 });
 
