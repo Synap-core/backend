@@ -103,6 +103,7 @@ async function memberSkillRows(
       intent: skills.intent,
       urlPatterns: skills.urlPatterns,
       inputMap: skills.inputMap,
+      offer: skills.offer,
       metadata: skills.metadata,
     })
     .from(skills)

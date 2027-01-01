@@ -9,7 +9,7 @@
  * What is set up lives HERE, outside the popover: closing it loses no choice.
  * The document's own Share state comes from whoever draws the header, with its
  * one live region. A page made from it is shared on that page
- * (`made-page-share.tsx`), which Save opens.
+ * (`page-share.tsx`), which Save opens.
  *
  * The panel has a wider host, the full page (`page-studio.tsx`): the same
  * state, at the document's own address with `?make=` (`page-address.ts`).

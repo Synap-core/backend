@@ -12,11 +12,13 @@
  * imported from @synap/database) so this package stays free of the database —
  * they must stay in lock-step with the `.$type<>()` unions in the schema files.
  *
- * ONE dependency, TYPES only: the ask a slot carries is the zod-inferred `Ask`
- * of `@synap-core/types/ask`, the pure leaf every surface reads.
+ * ONE dependency, TYPES only here: the ask a slot carries is the zod-inferred
+ * `Ask` of `@synap-core/types/ask`, the pure leaf every surface reads, and a
+ * start's `record` is the shared filter clause.
  *
  * Design doc: team/platform/playbooks-capability-substrate.mdx
  */
+import type { RecordClause } from "@synap-core/types/automations";
 import type {
   Ask,
   AskMergedInto,
@@ -206,7 +208,7 @@ import {
 
 /**
  * Fallback used only when a pinned list has nobody eligible. The filter and
- * order are the automation query DSL (`query-dsl.ts`). Live ids never live
+ * order are the find step's older words (`stored-filter-words.ts`). Live ids never live
  * here — reconcile owns this object and would wipe them.
  */
 export type PinnedFallback = {
@@ -1025,6 +1027,12 @@ export interface PlaybookActivator {
    * (`@synap-core/types/workers`).
    */
   only?: { property: string; in: string[] };
+  /**
+   * per_thing `created` / `enters_status` / `schedule`: keep only a thing that
+   * matches these shared filters (lists, views, goal checks and automation
+   * triggers read the same). Replaces `unless` / `only` for new starts.
+   */
+  record?: RecordClause;
   /**
    * Answers to the playbook's declared params that this start fixes (and
    * `subjectId`: one fixed thing to work on). Passed to every run it starts.
@@ -2789,7 +2797,7 @@ export interface CapabilityToolDef {
    * package does not depend on: the applier hands it to `tools.create`, whose
    * input is that enum, so a value missing there does not compile.
    */
-  authBinding?: "static" | "per_user" | "per_agent" | "per_entity";
+  authBinding?: "static" | "fixed" | "per_user" | "per_agent" | "per_entity";
   /** What the login will be allowed to do (display only). */
   scopes?: string[];
   /**
@@ -2821,7 +2829,7 @@ export interface CapabilityToolMethodDef {
   label: string;
   /** A `<scheme>://` ref or a template-local `vault[].ref`, like a tool's. */
   credentialRef: string;
-  authBinding?: "static" | "per_user" | "per_agent" | "per_entity";
+  authBinding?: "static" | "fixed" | "per_user" | "per_agent" | "per_entity";
   scopes?: string[];
   /** Who its calls act as. */
   acts: "bot" | "person";
@@ -3029,6 +3037,16 @@ export interface CapabilitySkillDef {
    * validated on install; a RE_APPROVAL field. Absent = not offered to apps.
    */
   inputMap?: Record<string, unknown>;
+  /**
+   * What this verb offers for something a person typed: `{ "text": "Find this
+   * domain", "input": "name", "accepts": "hostname" }` (at most 40 characters,
+   * a text parameter of this verb, `hostname` or `email`; see
+   * `@synap-core/types/verb-offer`). Projected onto `skills.offer`; one that
+   * cannot work is dropped, never a refused install. Changing it needs no new
+   * approval: its words are never shown where the person says yes. A link
+   * declares `urls`, not this. Absent = offered for nothing.
+   */
+  offer?: unknown;
 }
 
 /**

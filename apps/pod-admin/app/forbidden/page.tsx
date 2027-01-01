@@ -12,12 +12,19 @@
 import { Button, Card, CardBody, addToast } from "@heroui/react";
 import { ShieldOff, LogOut } from "lucide-react";
 import Link from "next/link";
+import { use } from "react";
 import { consolePath } from "@synap-core/types/console";
 import { signOutOfConsole } from "../../lib/kratos-flow";
 import { forbiddenT } from "./copy";
 
-export default function ForbiddenPage() {
+export default function ForbiddenPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ for?: string }>;
+}) {
   const t = forbiddenT();
+  // Whose page it was: an admin refused the owner's page is an admin already.
+  const owner = use(searchParams).for === "owner";
   const handleSignOut = async () => {
     try {
       await signOutOfConsole();
@@ -57,10 +64,10 @@ export default function ForbiddenPage() {
 
           <div className="flex flex-col gap-1.5">
             <h1 className="font-heading type-title font-medium tracking-tight text-foreground">
-              {t("title")}
+              {t(owner ? "owner.title" : "title")}
             </h1>
             <p className="type-caption leading-relaxed text-foreground/65">
-              {t("body")}
+              {t(owner ? "owner.body" : "body")}
             </p>
           </div>
 

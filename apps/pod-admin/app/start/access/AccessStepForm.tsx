@@ -6,16 +6,16 @@
  * password backup for a Synap Cloud joiner), so each way is added here,
  * through its own door, without leaving onboarding. A sign-in a door asks
  * for brings the person back here. This is the ONE place the question is
- * asked; Home and the top bar only point here.
+ * asked; Home's card and the top bar only point here.
  *
  * Continue only records that the owner went past the step
  * (`onboarding.recordStartStep`); with fewer than two ways in it reads "Skip
- * for now" and a quiet line keeps pointing here. The pod sends them to the
- * next step. A finished journey (`revisit`) records nothing: "Done" goes Home.
+ * for now" and a quiet mark keeps pointing here. The pod sends them Home. A finished journey (`revisit`) records nothing: "Done" goes Home.
  */
 import Link from "next/link";
 import { useState } from "react";
 import { Button } from "@heroui/react";
+import { navHref } from "../../../lib/console-nav";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { KeepYourAccess } from "../../_lib/keep-access/KeepYourAccess";
 import { useWaysIn } from "../../_lib/presence/ways-in/use-ways-in";
@@ -52,7 +52,7 @@ export function AccessStepForm({ revisit }: { revisit: boolean }) {
       setPending(false);
       return;
     }
-    // The SERVER sends the person to the step the pod now says is next.
+    // The SERVER decides where they go from what the pod now says.
     window.location.assign("/start");
   };
 
@@ -100,7 +100,7 @@ export function AccessStepForm({ revisit }: { revisit: boolean }) {
             </Button>
             <Button
               as={Link}
-              href="/start/ai"
+              href={navHref("home")}
               variant="light"
               radius="md"
               isDisabled={pending}

@@ -162,7 +162,7 @@ function PartlyRead({ retry }: { retry?: () => void }) {
  * object only. Once picked the failure goes and the page's own content
  * draws, with the switch's "Not your default" mark and its Reset.
  */
-export function BasicLookDoor({ subject }: { subject: RendererSubject }) {
+function BasicLookDoor({ subject }: { subject: RendererSubject }) {
   return (
     <Button
       size="sm"

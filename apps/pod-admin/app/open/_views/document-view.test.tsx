@@ -44,7 +44,17 @@ vi.mock("../../../lib/trpc", async () => ({
       },
       hostModuleManifest: { useQuery: () => loading() },
     },
-    profiles: { getEffectiveRenderers: { useQuery: () => loading() } },
+    // No look was chosen for the document: the page waits for that answer.
+    profiles: {
+      getEffectiveRenderers: {
+        useQuery: () => ({
+          data: {},
+          error: null,
+          isLoading: false,
+          refetch: () => {},
+        }),
+      },
+    },
     // The editor cell's source: still loading (the frame is not run here).
     widgetDefinitions: {
       get: { useQuery: () => loading() },
@@ -100,6 +110,7 @@ vi.mock("../../../lib/trpc", async () => ({
       exportStatus: {
         useQuery: () => ({ data: { pdfEngine: "off" }, error: null }),
       },
+      saveVersion: { useMutation: () => ({}) },
       exportPdf: {
         useMutation: () => ({
           isPending: false,
@@ -107,6 +118,7 @@ vi.mock("../../../lib/trpc", async () => ({
         }),
       },
     },
+    users: { me: { useQuery: () => ({ data: { locale: "fr" } }) } },
     workspaces: { list: { useQuery: () => ({ data: [] }) } },
     useUtils: () => ({ client: {} }),
     // The frame's context (contract v3): none to wear here.
@@ -150,6 +162,7 @@ import type { ReactElement, ReactNode } from "react";
 import { CELL_FRAME_MAX_BYTES } from "@synap-core/types/cell-bridge";
 import { addLeaveHold } from "../../_lib/object/content/leave-holds";
 import { ProposedChangesDoor } from "../../_lib/object/proposed/proposed-changes";
+import { ConsoleLocaleProvider } from "../../../lib/i18n/locale-provider";
 import { DocumentView } from "./document-view";
 import { OpenObject } from "../open-shell";
 import { DocumentContentSection } from "../../_lib/object/content/content-block";
@@ -267,26 +280,29 @@ describe("/open/document: the header", () => {
     expect(out).not.toContain(">Page</button>");
   });
 
-  it("a page made from a document can be stopped from its own page; another stored page is not offered", () => {
+  it("a web page is shared as one, whoever wrote it; made from a document or not", () => {
     answer = {
       ...doc("<p>x</p>", false),
       document: { ...doc("<p>x</p>", false).document, type: "html" },
     } as never;
-    const asMade = () =>
+    const asPage = () =>
       (
         findElement(documentTree(), OpenObject)?.props as {
-          shareMadePage?: boolean;
+          shareWebPage?: boolean;
         }
-      ).shareMadePage;
-    expect(asMade()).toBe(false);
+      ).shareWebPage;
+    expect(asPage()).toBe(true);
+    // Its one Share stands in the bar at every width, never folded in ⋯.
+    const written = renderToStaticMarkup(<DocumentView id="d1" />);
+    expect(written.match(/>Share<\/button>/g)).toHaveLength(1);
+    expect(written).toMatch(/bg-primary[^>]*>Share<\/button>/);
     pageMadeFrom = {
       documentId: "d0",
       revision: 1,
       recipe: { type: "page", template: "report", settings: {} },
     };
     try {
-      expect(asMade()).toBe(true);
-      // Its one Share stands in the bar at every width, never folded in ⋯.
+      expect(asPage()).toBe(true);
       const out = renderToStaticMarkup(<DocumentView id="d1" />);
       expect(out.match(/>Share<\/button>/g)).toHaveLength(1);
       expect(out).toMatch(/bg-primary[^>]*>Share<\/button>/);
@@ -410,21 +426,23 @@ describe("/open/document: a text document and Synap's editor", () => {
       expect(out, String(canEdit)).not.toMatch(HINT);
       expect(out, String(canEdit)).toContain('data-reader="fill"');
       // Source would show the text as the page first read it, after edits.
-      expect(out, String(canEdit)).not.toContain('role="radiogroup"');
+      expect(looks(), String(canEdit)).toEqual([]);
       expect(out, String(canEdit)).not.toContain("data-document-source");
     }
   });
 });
 
-/** The bar's radio segments: [label, checked] in order. */
-function radios(out: string): [string, boolean][] {
-  const bar = out.slice(0, out.indexOf("</header>"));
-  return [
-    ...bar.matchAll(/<button[^>]*role="radio"[^>]*>(.*?)<\/button>/g),
-  ].map((m) => [
-    m[1]!.replace(/<[^>]+>/g, ""),
-    /aria-checked="true"/.test(m[0]),
-  ]);
+/** What the page hands its bar to look at it by, as [word, on]; none: []. */
+function looks(): [string, boolean][] {
+  const { modes } = (
+    findElement(documentTree(), OpenObject) as ReactElement<{
+      modes?: {
+        options: { key: string; label: string }[];
+        active: string;
+      } | null;
+    }>
+  ).props;
+  return modes?.options.map((o) => [o.label, o.key === modes.active]) ?? [];
 }
 
 const page = (html: string) => ({
@@ -433,7 +451,7 @@ const page = (html: string) => ({
 });
 const PAGE = "<h1>Q3 report</h1><p>Numbers.</p>";
 
-describe("/open/document: full size by default, Read · Source on the bar (founder, 4 Dec 2026)", () => {
+describe("/open/document: full size by default, its source behind the bar's menu (founder, 31 Dec 2026)", () => {
   beforeEach(() => setAmbientCatalogLocale("en"));
 
   it("a stored HTML page fills the window by default: the full-size box, no Content row, no Full size, no Page tabs", () => {
@@ -451,51 +469,51 @@ describe("/open/document: full size by default, Read · Source on the bar (found
     expect(body).not.toContain(">Page<");
   });
 
-  it("the bar carries Read · Source as ONE radio group, Read chosen and marked by a check, not by colour alone", () => {
+  it("reads at rest: no tabs, and no word of the source in the bar", () => {
     answer = page(PAGE);
+    expect(looks()).toEqual([
+      ["Read", true],
+      ["View source", false],
+    ]);
     const out = renderToStaticMarkup(<DocumentView id="d1" />);
     const bar = out.slice(0, out.indexOf("</header>"));
-    expect(bar).toMatch(
-      /role="radiogroup"[^>]*aria-label="How to show this document"/
-    );
-    expect(radios(out)).toEqual([
-      ["Read", true],
-      ["Source", false],
-    ]);
-    // One tab stop: the chosen segment only.
-    expect(bar.match(/role="radio"[^>]*tabindex="0"/g) ?? []).toHaveLength(1);
-    // The chosen segment draws a check mark (an svg) before its word.
-    expect(bar).toMatch(/aria-checked="true"[^>]*><svg[^>]*>.*?<\/svg>Read</);
+    expect(bar).not.toContain('role="radio');
+    expect(bar).not.toContain("ource");
     // Read is the page, running: the source is not drawn.
     expect(out).not.toContain("data-document-source");
   });
 
-  it("a Markdown text has the switch too; plain text, an empty document and a file have none", () => {
+  it("a Markdown text has a source too; plain text, an empty document and a file have none", () => {
     answer = doc("# Title\n\nJust a note.", false);
-    expect(radios(renderToStaticMarkup(<DocumentView id="d1" />))).toEqual([
+    expect(looks()).toEqual([
       ["Read", true],
-      ["Source", false],
+      ["View source", false],
     ]);
     answer = {
       ...doc("Plain words.", false),
       document: { ...doc("", false).document, type: "text" },
     };
-    expect(radios(renderToStaticMarkup(<DocumentView id="d1" />))).toEqual([]);
+    expect(looks()).toEqual([]);
     answer = doc("   ", false);
-    expect(renderToStaticMarkup(<DocumentView id="d1" />)).not.toContain(
-      'role="radiogroup"'
-    );
+    expect(looks()).toEqual([]);
   });
 
   it("the words follow the locale", () => {
     setAmbientCatalogLocale("fr");
     try {
       answer = page(PAGE);
-      const out = renderToStaticMarkup(<DocumentView id="d1" />);
-      expect(radios(out)).toEqual([
+      expect(looks()).toEqual([
         ["Lire", true],
-        ["Source", false],
+        ["Voir la source", false],
       ]);
+      forcedMode = "source";
+      // As the console mounts it: its language is the person's own.
+      const out = renderToStaticMarkup(
+        <ConsoleLocaleProvider>
+          <DocumentView id="d1" />
+        </ConsoleLocaleProvider>
+      );
+      expect(out).toContain('aria-label="Retour à la lecture"');
       expect(out).toContain(">Partager</button>");
     } finally {
       setAmbientCatalogLocale("en");
@@ -506,10 +524,7 @@ describe("/open/document: full size by default, Read · Source on the bar (found
     answer = page(PAGE);
     forcedMode = "source";
     const out = renderToStaticMarkup(<DocumentView id="d1" />);
-    expect(radios(out)).toEqual([
-      ["Read", false],
-      ["Source", true],
-    ]);
+    expect(out).toContain("data-reader-back");
     // The source, escaped, as text.
     const src = out.indexOf("data-document-source");
     expect(src).toBeGreaterThan(-1);
@@ -547,7 +562,7 @@ describe("/open/document: full size by default, Read · Source on the bar (found
     };
     const modesOf = () =>
       (
-        documentTree() as ReactElement<{
+        findElement(documentTree(), OpenObject) as ReactElement<{
           modes?: { options: { key: string }[] } | null;
         }>
       ).props.modes?.options.map((o) => o.key);
@@ -569,7 +584,7 @@ describe("/open/document: full size by default, Read · Source on the bar (found
       expect(modesOf()).toEqual(["read", "edit", "source"]);
       const out = renderToStaticMarkup(<DocumentView id="d1" />);
       expect(out).toContain('<div data-document-read="">');
-      expect(out).not.toContain("data-slides-edit");
+      expect(out).not.toContain("data-hand-edit");
     });
 
     it("offers no Edit without the pack's cell, without the right to edit, nor on another page", () => {
@@ -583,9 +598,23 @@ describe("/open/document: full size by default, Read · Source on the bar (found
       expect(modesOf()).toEqual(["read", "source"]);
     });
 
+    it("a made page is edited in the pack's page cell, never in its slides cell", () => {
+      const [cell] = SLIDES_PACK.installed;
+      renderers = {
+        ...SLIDES_PACK,
+        defaults: { page: "page" },
+        installed: [{ ...cell!, key: "cell:synap:page" }],
+      };
+      expect(modesOf()).toEqual(["read", "source"]);
+      pageMadeFrom = made("page");
+      expect(modesOf()).toEqual(["read", "edit", "source"]);
+      pageMadeFrom = null;
+      expect(modesOf()).toEqual(["read", "source"]);
+    });
+
     const press = (key: string) =>
       (
-        documentTree() as ReactElement<{
+        findElement(documentTree(), OpenObject) as ReactElement<{
           modes: { onSelect: (k: string) => void };
         }>
       ).props.modes.onSelect(key);
@@ -638,10 +667,10 @@ describe("/open/document: full size by default, Read · Source on the bar (found
     });
   });
 
-  it("the bar's switch asks for the mode it names", () => {
+  it("the bar asks for the mode it names", () => {
     answer = page(PAGE);
-    // The page returns its shell (`OpenObject`) with the bar's modes.
-    const shell = documentTree() as ReactElement<{
+    // Its normal version is its shell (`OpenObject`) with the bar's modes.
+    const shell = findElement(documentTree(), OpenObject) as ReactElement<{
       modes?: { onSelect: (k: string) => void } | null;
     }>;
     expect(shell.props.modes).toBeTruthy();
@@ -650,7 +679,7 @@ describe("/open/document: full size by default, Read · Source on the bar (found
     expect(modeAsks).toEqual(["source", "read"]);
   });
 
-  it("'View source' on a page too large to run flips the bar's switch to Source", () => {
+  it("'View source' on a page too large to run opens the source", () => {
     const big = `<p>${"x".repeat(CELL_FRAME_MAX_BYTES + 1)}</p>`;
     answer = page(big);
     const out = renderToStaticMarkup(<DocumentView id="d1" />);

@@ -114,6 +114,18 @@ let identityResolution: {
 const resolveIdentityMock = vi.fn((..._args: unknown[]) =>
   Promise.resolve(identityResolution)
 );
+// The sender's conversation door (its own rows are
+// services/connectors/sender-conversation.pglite.test.ts): a new conversation,
+// keyed by the strong match, else the email.
+vi.mock("../services/connectors/sender-conversation.js", () => ({
+  senderConversation: async ({ email }: { email: string }) => {
+    const id =
+      identityResolution.match === "strong"
+        ? (identityResolution.entity?.id ?? null)
+        : null;
+    return { externalId: id ?? email, contextEntityId: id };
+  },
+}));
 const recordInboundMessageMock = vi.fn((..._args: unknown[]) =>
   Promise.resolve({
     channelId: "chan-1",
@@ -178,6 +190,10 @@ vi.mock("@synap/database", async (importOriginal) => ({
       messages: { findFirst: () => Promise.resolve(landedMessage) },
     },
     update: () => chainable(undefined),
+    // The stored delivery's arrival time (an account event's time limit).
+    select: () => ({
+      from: () => ({ where: () => ({ limit: () => Promise.resolve([]) }) }),
+    }),
   },
   eq: (col: unknown, val: unknown) => ({ col, val }),
   and: (...conds: unknown[]) => ({ and: conds }),

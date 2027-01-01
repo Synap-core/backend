@@ -101,7 +101,11 @@ import {
 import { jsonGoverned } from "../proposal-response.js";
 import { getConfinedWorkspace } from "../confine-workspace.js";
 import { mayWriteStoredRow } from "../../../utils/stored-row-write.js";
-import { channelVisibilityWhere } from "../../../utils/channel-visibility.js";
+import {
+  canUserSeeChannel,
+  channelVisibilityWhere,
+} from "../../../utils/channel-visibility.js";
+import { CHANNEL_LINK_REFUSED } from "../../../services/channels/may-link-external-channel.js";
 import { queryChannelMessages } from "../../../utils/query-channel-messages.js";
 import { triggerAutoRespond } from "../../../utils/trigger-auto-respond.js";
 import {
@@ -842,6 +846,12 @@ export function registerThreadsRoutes(app: HubHono): void {
             columns: { id: true, title: true },
           });
           if (existing) {
+            // The outside id may be another person's conversation: it is
+            // answered only to someone who may read it, else refused with the
+            // sentence `POST /channels` uses, naming nothing.
+            if (!(await canUserSeeChannel(db, existing.id, userId))) {
+              return c.json({ error: CHANNEL_LINK_REFUSED }, 403);
+            }
             return c.json(
               {
                 id: existing.id,

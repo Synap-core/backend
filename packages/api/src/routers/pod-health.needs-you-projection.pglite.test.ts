@@ -103,4 +103,18 @@ describe("podHealth.setNeedsYouProjection", () => {
       });
     }
   });
+
+  it("states the last comparison, made before its repair", async () => {
+    await h.client!.query(`update pod_settings set settings = $1::jsonb`, [
+      JSON.stringify({
+        needsYouShadow: {
+          compared: { at: "2026-12-30T10:00:00Z", differences: 3 },
+        },
+      }),
+    ]);
+    expect((await caller(ADMIN).needsYouProjection()).lastRun).toEqual({
+      at: "2026-12-30T10:00:00Z",
+      differences: 3,
+    });
+  });
 });

@@ -133,6 +133,7 @@ export * from "./utils/marketplace-sources.js";
 export * from "./utils/official-catalog-digests.js";
 export * from "./utils/cp-relay-credential.js";
 export * from "./utils/pod-identity.js";
+export { stableStringify } from "./utils/stable-stringify.js";
 export * from "./utils/pod-cp-auth.js";
 export * from "./utils/control-plane-link.js";
 export * from "./utils/onboarding-milestones.js";
@@ -247,7 +248,13 @@ export type {
   InsertChannelMessageParams,
   InsertChannelMessageResult,
 } from "./utils/insert-channel-message.js";
-export { ensureExternalChannel } from "./utils/ensure-external-channel.js";
+export {
+  ensureExternalChannel,
+  ExternalChannelHeldError,
+  EXTERNAL_CHANNEL_HELD_MESSAGE,
+  outsideChannelRef,
+  ownExternalChannel,
+} from "./utils/ensure-external-channel.js";
 export type { EnsureExternalChannelArgs } from "./utils/ensure-external-channel.js";
 export {
   setChannelBranchPurpose,
@@ -492,6 +499,7 @@ export {
 export { layerOneUnconvergedLines } from "./utils/lifecycle-convergence.js";
 export {
   FORMER_NAMES_MAX,
+  VIEW_LABEL_STAMP_KEY,
   VIEW_NAME_STAMP_KEY,
   TEMPLATE_ITEMS_MAX,
   decideTemplateName,
@@ -500,13 +508,35 @@ export {
   sureFormerNames,
   templateNameKey,
   templateNamesOffered,
+  playbookLabelStamp,
+  viewLabelStamp,
   viewNameStamp,
   type TemplateNameChange,
 } from "./utils/template-item-name.js";
 export {
+  isLabelsOnly,
+  labelLayers,
+  labelWords,
+  readLabels,
+  resolveLabel,
+  resolveLabels,
+  type LabelLayer,
+  type ResolvedLabel,
+} from "./utils/template-labels.js";
+export {
+  decideFieldLabel,
+  definitionInLanguage,
+  playbookInLanguage,
+  readTemplateLabelsHere,
+  type TemplateLabelsHere,
+} from "./utils/template-definition-labels.js";
+export {
   TemplateNameMovedError,
   applyTemplateNames,
+  blocksWithTitle,
+  layoutWithMenuLabel,
   readTemplateNames,
+  recordTemplateLabels,
   rememberDeclinedItems,
   stampTemplateNames,
   type TemplateNames,
@@ -986,12 +1016,6 @@ export {
 // Database client
 export * from "./client.js";
 export type { EventHook } from "./repositories/event-repository.js";
-export type {
-  VectorSearchParams,
-  VectorSearchRow,
-  VectorRepositoryDatabase,
-} from "./repositories/vector-repository.js";
-export { searchEntityVectorsRaw } from "./repositories/vector-repository.js";
 
 // Export projectors (event handlers for materialized views)
 export * from "./projectors/index.js";

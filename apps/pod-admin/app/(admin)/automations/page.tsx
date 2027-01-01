@@ -101,6 +101,8 @@ import {
   type MovingAutomation,
 } from "./_lib/move-to-space";
 import { personError } from "../../_lib/person-error";
+import { FindInMarketplace } from "../marketplace/_lib/marketplace-link";
+import { getQueryKey } from "@trpc/react-query";
 
 const CATALOGS = { en, fr };
 
@@ -396,7 +398,17 @@ function RulesInner() {
 
   return (
     <PageShell>
-      <PageHeader title={TITLE} description={DESCRIPTION} />
+      <PageHeader
+        title={TITLE}
+        description={DESCRIPTION}
+        actions={
+          <FindInMarketplace
+            kind="automation"
+            label={ta("list.find")}
+            reads={() => [getQueryKey(trpc.automations.listPage)]}
+          />
+        }
+      />
 
       <FilterRow
         filters={

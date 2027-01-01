@@ -43,7 +43,7 @@ import { reads } from "../__shots__/mock-trpc";
 import { renderShot } from "../__shots__/shot-harness";
 import { defaultRecipe } from "../object/content/made-page";
 import { WithShare } from "../object/share/share-menu";
-import { MadePageShare } from "./made-page-share";
+import { PageShare as SharePanel } from "./page-share";
 import { PagePanel } from "./page-panel";
 import { PdfStep } from "./pdf-step";
 import {
@@ -129,6 +129,21 @@ const answers = () =>
     .ok("documents.exportStatus", { pdfEngine: "ok", keep: "ok" })
     .ok("preferences.pageTemplates", { templates: [] })
     .ok("surfaces.context", {})
+    .ok("shares.pageSending", {
+      partOf: null,
+      reads: [],
+      pageFingerprint: "f1",
+      versions: {
+        revision: 1,
+        newest: {
+          id: "v1",
+          number: 1,
+          createdAt: new Date("2026-12-26T10:00:00Z"),
+          isCurrent: true,
+        },
+        released: null,
+      },
+    })
     .loading("shares.publicCopy")
     .loading("shares.listPageShares");
 
@@ -162,14 +177,12 @@ function Panel({ moves, pages }: { moves: PanelMove[]; pages: MadePage[] }) {
 }
 
 const PageShare = () => (
-  <WithShare documentId={PAGE} madePage>
+  <WithShare documentId={PAGE} webPage>
     {(share) => (
-      <MadePageShare
+      <SharePanel
         share={share}
         pageId={PAGE}
-        sourceId={DOC}
-        recipe={defaultRecipe("page")}
-        paper={null}
+        made={{ sourceId: DOC, recipe: defaultRecipe("page"), paper: null }}
         workspaceId="s1"
         spaceName="Harbour"
       />

@@ -1,5 +1,5 @@
 /**
- * Display › Cells words (`/display/cells`), as catalogs
+ * Building blocks › Cells words (`/display/cells`), as catalogs
  * (`@synap-core/types/i18n`): English is the source and the type. DRAFT
  * French ("vous"), awaiting the founder's review. "Retire" is the
  * vocabulary's (`resolveActionLabel`), not here.
@@ -22,15 +22,15 @@ export const en = {
   "cells.unused": "Not used",
   "cells.mark.used": "In use",
   "cells.unused.partial": "Not used where it could be checked",
-  "cells.empty": "No cells on this pod.",
+  "cells.empty": "No cells yet.",
   "cells.noMatch": "No cell matches these filters.",
   "cells.custom.failed":
-    "Couldn’t read this pod’s custom cells. Built-in cells are listed.",
-  "cells.custom.failed.only": "Couldn’t read this pod’s custom cells.",
+    "Couldn’t read the custom cells. Built-in cells are listed.",
+  "cells.custom.failed.only": "Couldn’t read the custom cells.",
   "cells.usage.failed": "Couldn’t read where cells are used.",
   "cells.retire.title": "Retire {name}?",
   "cells.retire.consequence":
-    "Boards, views and pages that use it say the cell is unavailable in its place. Nothing else changes, and it stays on the pod, retired.",
+    "Boards, views and pages that use it say the cell is unavailable in its place. Nothing else changes, and it is kept, retired.",
   "cells.retire.done": "{name} was retired.",
   "cells.retire.failed": "Couldn’t retire {name}. Nothing changed.",
   "cells.view.preview": "Preview",
@@ -58,7 +58,7 @@ export const en = {
   "cells.move.approveNow": "Approve v{n} without review",
   "cells.move.openReview": "Open the review",
   "cells.waits.space": "Only an owner or admin of {space} can approve it.",
-  "cells.waits.pod": "Only a pod admin can approve a cell every space draws.",
+  "cells.waits.pod": "Only an admin can approve a cell every space draws.",
   "cells.waits.unknown": "Couldn’t read your role in this space.",
   "cells.waits.retry": "Try again",
   "cells.done.saved":
@@ -133,16 +133,15 @@ export const fr: Catalog<typeof en> = {
   "cells.unused": "Inutilisée",
   "cells.mark.used": "Utilisée",
   "cells.unused.partial": "Inutilisée là où on a pu vérifier",
-  "cells.empty": "Aucune cellule sur ce pod.",
+  "cells.empty": "Aucune cellule pour l’instant.",
   "cells.noMatch": "Aucune cellule ne correspond à ces filtres.",
   "cells.custom.failed":
-    "Impossible de lire les cellules sur mesure de ce pod. Les cellules intégrées sont listées.",
-  "cells.custom.failed.only":
-    "Impossible de lire les cellules sur mesure de ce pod.",
+    "Impossible de lire les cellules sur mesure. Les cellules intégrées sont listées.",
+  "cells.custom.failed.only": "Impossible de lire les cellules sur mesure.",
   "cells.usage.failed": "Impossible de lire où les cellules sont utilisées.",
   "cells.retire.title": "Retirer {name} ?",
   "cells.retire.consequence":
-    "Les tableaux, vues et pages qui l’utilisent indiquent à sa place que la cellule est indisponible. Rien d’autre ne change, et elle reste sur le pod, retirée.",
+    "Les tableaux, vues et pages qui l’utilisent indiquent à sa place que la cellule est indisponible. Rien d’autre ne change, et elle est conservée, retirée.",
   "cells.retire.done": "{name} a été retirée.",
   "cells.retire.failed": "Impossible de retirer {name}. Rien n’a changé.",
   "cells.view.preview": "Aperçu",
@@ -158,7 +157,7 @@ export const fr: Catalog<typeof en> = {
   "cells.props.failed": "Impossible de lire cette cellule.",
   "cells.use.open": "L’utiliser pour…",
   "cells.code.none":
-    "Aucune source à montrer ici : l’app dessine cette cellule.",
+    "Aucune source à montrer ici : l’application dessine cette cellule.",
   "cells.version.state.live": "En ligne v{n}",
   "cells.version.state.draft": "Brouillon v{n}",
   "cells.version.state.in_review": "En revue v{n}",
@@ -173,7 +172,7 @@ export const fr: Catalog<typeof en> = {
   "cells.waits.space":
     "Seul un propriétaire ou un administrateur de {space} peut l’approuver.",
   "cells.waits.pod":
-    "Seul un administrateur du pod peut approuver une cellule que tous les espaces dessinent.",
+    "Seul un administrateur peut approuver une cellule que tous les espaces dessinent.",
   "cells.waits.unknown": "Impossible de lire votre rôle dans cet espace.",
   "cells.waits.retry": "Réessayer",
   "cells.done.saved":

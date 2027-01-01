@@ -169,6 +169,8 @@ import {
   type StartAgentsMark,
 } from "./computer-model";
 import { personError } from "../../../_lib/person-error";
+import { useGoToMarketplace } from "../../marketplace/_lib/marketplace-link";
+import { getQueryKey } from "@trpc/react-query";
 
 const CATALOGS = { en, fr };
 
@@ -1251,6 +1253,7 @@ function AddAgentMenu({
 }) {
   const tc = computersT();
   const router = useRouter();
+  const goToMarketplace = useGoToMarketplace();
   const items = addMenuItems({
     computer,
     templates: templates.data,
@@ -1278,7 +1281,14 @@ function AddAgentMenu({
           if (item.kind === "add") onPick(item.key);
           else if (item.kind === "installs") onInstalls();
           else if (item.kind === "retry") void templates.refetch();
-          else if (item.kind === "more") router.push(navHref("marketplace"));
+          else if (item.kind === "more")
+            goToMarketplace({
+              filter: { kind: "agent" },
+              invalidate: [
+                getQueryKey(trpc.machines.agentTemplates),
+                getQueryKey(trpc.agentUsers.roster),
+              ],
+            });
           else {
             const href = objectPage("agent", item.agentId);
             if (href) router.push(`${href}#${MOVE_ANCHOR}`);

@@ -1,5 +1,5 @@
 /**
- * Display › Attached surfaces: its words, as catalogs (`@synap-core/types/i18n`).
+ * Attached surfaces: its words, as catalogs (`@synap-core/types/i18n`).
  * English is the source and the type. DRAFT French ("vous"), awaiting the
  * founder's review. Detach's own words are the object page's
  * (`app/open/copy.ts` `surfaces.detach.*`): one Detach, said one way.

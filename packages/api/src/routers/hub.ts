@@ -411,7 +411,7 @@ export const hubRouter = router({
    *
    * Depends on @synap/domain which was removed.
    *
-   * TODO: Refactor to use searchEntityVectorsRaw directly from @synap/database
+   * TODO: Refactor to use nearestReadableRecords (services/retrieval)
    */
   /* DISABLED - Domain package removed
   semanticSearch: hubTokenProcedure

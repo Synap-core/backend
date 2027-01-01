@@ -6,6 +6,7 @@
 
 import {
   capped,
+  leftOutSkillsOf,
   skillGroupsOf,
   skillListRowsOf,
   type OverviewItemLike,
@@ -39,14 +40,15 @@ export function knowhowHomeOf(
       cap
     ).shown,
   });
-  const rulesToSee = needsLookOf(rules, now).length;
-  const toSee = rulesToSee + skills.filter((s) => s.skipped).length;
+  const toSee = needsLookOf(rules, now).length + leftOutSkillsOf(skills).length;
   return {
     skills: {
       total: skills.length,
       everyTurn: lane(groups.everyTurn, LANE_ROWS.everyTurn),
       whenItFits: lane(groups.whenItFits, LANE_ROWS.whenItFits),
       off: groups.off.length,
+      /** The Skills page unfolds Off for a `?focus=` on one of its rows. */
+      offFirstId: groups.off[0]?.id,
     },
     rules: {
       total: rules.length,
@@ -58,16 +60,7 @@ export function knowhowHomeOf(
         })
       ),
     },
-    /**
-     * Null when nothing needs the person. It opens the Rules page's strip,
-     * or Skills when only a skill is left out.
-     */
-    needsLook:
-      toSee > 0
-        ? {
-            count: toSee,
-            page: rulesToSee > 0 ? ("rules" as const) : ("skills" as const),
-          }
-        : null,
+    /** Null when nothing needs the person. It opens the Rules page's strip. */
+    needsLook: toSee > 0 ? { count: toSee } : null,
   };
 }

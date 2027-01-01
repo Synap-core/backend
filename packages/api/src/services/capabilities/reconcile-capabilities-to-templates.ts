@@ -606,6 +606,9 @@ export async function reconcileCapabilitiesToTemplates(
                 // PROJECTED_SKILL_FIELDS.inputMap (0368) — omitted, a template's
                 // new intent input map would diff clean and never land.
                 inputMap: skills.inputMap,
+                // PROJECTED_SKILL_FIELDS.offer (0610) — omitted, a template's
+                // new offer would diff clean and never land.
+                offer: skills.offer,
                 // PROJECTED_SKILL_FIELDS.metadata reads `allowedHosts` out of this
                 // bag. Omit the column and it is `undefined` on every row — a
                 // declared egress allowlist would then never be seen as drift.

@@ -11,7 +11,21 @@ import { fileURLToPath } from "node:url";
 import { beforeAll, describe, it, vi } from "vitest";
 import type { ReactElement, ReactNode } from "react";
 
-const drawn = vi.hoisted(() => ({ open: false }));
+const drawn = vi.hoisted(() => ({
+  open: false,
+  /** The bar's ⋯, open. */
+  more: false,
+  /** How the document is looked at (`useState("read")`, its only such state). */
+  mode: "read",
+}));
+vi.mock("react", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("react")>();
+  return {
+    ...actual,
+    useState: (init: unknown) =>
+      actual.useState(init === "read" ? drawn.mode : init),
+  };
+});
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
   usePathname: () => "/open/document/d1",
@@ -22,8 +36,8 @@ vi.mock("../../../lib/trpc", async () => {
   return { trpc: mock.trpc };
 });
 // Read from a nested router, which the fake client does not answer.
-vi.mock("../../_lib/object/time/version-chip", () => ({
-  VersionChip: () => null,
+vi.mock("../../_lib/object/time/version-column", () => ({
+  DocumentColumn: () => null,
 }));
 vi.mock(
   "../../_lib/object/time/use-document-versions",
@@ -40,6 +54,19 @@ vi.mock("@heroui/react", async (importOriginal) => {
       <span className="relative inline-flex shrink-0">{p.children}</span>
     ),
     DropdownTrigger: (p: { children: ReactNode }) => <>{p.children}</>,
+    Popover: (p: { children: ReactNode }) => (
+      <span className="relative inline-flex shrink-0">{p.children}</span>
+    ),
+    PopoverTrigger: (p: { children: ReactNode }) => <>{p.children}</>,
+    // The bar's ⋯ alone: Share's panel has its own pictures.
+    PopoverContent: (p: { children: ReactNode; className?: string }) =>
+      drawn.more && p.className?.includes("min-w-[260px]") ? (
+        <div
+          className={`absolute right-0 top-full z-50 mt-2 rounded-large bg-content1 shadow-medium ${p.className}`}
+        >
+          {p.children}
+        </div>
+      ) : null,
     DropdownMenu: (p: Parameters<typeof real.Menu>[0]) =>
       drawn.open ? (
         <div className="absolute left-0 top-full z-50 mt-2 rounded-large bg-content1 p-1 shadow-medium">
@@ -161,12 +188,15 @@ const answers = (on: On, pages: typeof PAGES) =>
     .loading("shares.listPageShares")
     .loading("shares.publicCopy")
     .loading("preferences.pageTemplates")
-    .loading("profiles.getEffectiveRenderers")
+    // No look was chosen for it: the page waits for that answer.
+    .ok("profiles.getEffectiveRenderers", {} as never)
     .loading("widgetDefinitions.listMeta")
     .ok("workspaces.list", [] as never);
 
 const STATES: {
   state: string;
+  more?: boolean;
+  mode?: string;
   open: boolean;
   on: On;
   pages: typeof PAGES;
@@ -237,6 +267,25 @@ const STATES: {
   },
 ];
 
+for (const [on, mode, more] of [
+  ["deck", "read", true],
+  ["deck", "source", false],
+  ["deck", "source", true],
+  ["document", "source", false],
+] as const)
+  STATES.push({
+    state: `${on}-${mode}${more ? "-menu" : ""}`,
+    open: false,
+    on,
+    mode,
+    more,
+    pages: PAGES,
+    shows:
+      mode === "source"
+        ? ["Back to reading"]
+        : ["View source", "Edit", "Share"],
+  });
+
 describe("the document switch, drawn", () => {
   // The frame copies the console's tokens from its stylesheets.
   beforeAll(() => {
@@ -263,8 +312,10 @@ describe("the document switch, drawn", () => {
     )
   )(
     "$theme $state $width",
-    async ({ state, open, on, pages, shows, width, theme }) => {
+    async ({ state, open, more, mode, on, pages, shows, width, theme }) => {
       drawn.open = open;
+      drawn.more = more ?? false;
+      drawn.mode = mode ?? "read";
       document.documentElement.className = theme;
       window.matchMedia = ((media: string) => ({
         matches: width >= 640,

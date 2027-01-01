@@ -106,6 +106,8 @@ function proposalRow(
     sessionId: null,
     projectId: null,
     agentUserId: "agent-1",
+    // Asked for the person who approves (every filing door writes it).
+    subjectUserId: "user-1",
     sourceMessageId: null,
     data: { source: "test" },
   };

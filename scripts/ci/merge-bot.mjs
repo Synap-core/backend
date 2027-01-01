@@ -169,6 +169,10 @@
  *    pass, and no update while more than MAX_QUEUED_RUNS_FOR_UPDATES
  *    workflow runs are queued. Markers are read from the last 50 comments.
  *    A failure is a warning, never a red pass.
+ * H. DRAFTS WAIT FOR THE QUEUE (scripts/ci/queue-first.mjs, founder
+ *    2026-12-31). While the merge queue has an entry a draft's CI skips its
+ *    jobs; every enqueue pass that finds the queue empty (and enqueued
+ *    nothing) starts those runs again, with the job's GITHUB_TOKEN.
  *
  * ── IDENTITY ─────────────────────────────────────────────────────────────────
  * Events made with the Actions GITHUB_TOKEN start no workflow run (except
@@ -225,6 +229,8 @@ import {
   verdictOf,
 } from "../layout/layout.mjs";
 import { podSessionFromBody } from "../pod-observation.mjs";
+import { releaseHeldDrafts } from "./queue-first.mjs";
+import { sayFixNames } from "./fix-names.mjs";
 import { CI_WORKFLOW, REQUIRED_CHECKS } from "./release-gate-wait.mjs";
 
 /** The GitHub Actions app: the only integration whose checks the ruleset reads. */
@@ -1428,7 +1434,7 @@ const PRS_QUERY = `query($owner: String!, $name: String!, $after: String) {
     pullRequests(states: OPEN, first: 50, after: $after, orderBy: {field: CREATED_AT, direction: ASC}) {
       pageInfo { hasNextPage endCursor }
       nodes {
-        id number title body state isDraft baseRefName headRefName headRefOid
+        id number title body state isDraft baseRefName headRefName headRefOid createdAt
         isCrossRepository mergeable isInMergeQueue
         author { login }
         labels(first: 20) { nodes { name } }
@@ -1436,7 +1442,10 @@ const PRS_QUERY = `query($owner: String!, $name: String!, $after: String) {
         lastCommit: commits(last: 1) {
           nodes { commit { oid committedDate parents(first: 1) { nodes { oid } } statusCheckRollup { state } } }
         }
-        comments(last: 50) { nodes { body createdAt authorAssociation author { login } } }
+        comments(last: 50) { totalCount nodes { body createdAt authorAssociation author { login } } }
+        readied: timelineItems(last: 1, itemTypes: [READY_FOR_REVIEW_EVENT]) {
+          nodes { ... on ReadyForReviewEvent { createdAt } }
+        }
         timelineItems(last: 20, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) {
           nodes { ... on RemovedFromMergeQueueEvent { createdAt reason } }
         }
@@ -1676,6 +1685,7 @@ export async function runBot({
   // Every open PR's commits, read with the list: a PR judged alone (its own
   // CI run) is still compared with all of them.
   const carriers = commitCarriers(prs);
+  const everyPr = prs; // `prs` narrows to one PR on a PR's own pass
   const live = liveRequiredChecks(gh, repo, readToken);
   const names = [...new Set([...REQUIRED_CHECKS, ...(live ?? [])])];
   const riding = Boolean(live?.includes(HOLD_CHECK));
@@ -1741,8 +1751,23 @@ export async function runBot({
   const ordered = [...prs].sort((a, b) => Number(jumps(b)) - Number(jumps(a)));
   const ctx = { riding, mainRed, whileRed };
   const ctxWrite = { dryRun, token: botToken, log };
+  // A `fix` PR that names no problem it closes, or the third fix of one
+  // subject, is told once, whatever else holds it (scripts/ci/fix-names.mjs).
+  const fixNames = {
+    ...ctxWrite,
+    readToken,
+    now,
+    cache: {},
+    skip: isDependabot,
+    hasMarker: (p, marker) => hasMarker(gh, repo, p, marker, readToken),
+  };
   for (const pr of ordered) {
     const tag = `#${pr.number}`;
+    try {
+      sayFixNames(gh, repo, pr, fixNames);
+    } catch (e) {
+      log(`::warning::${tag}: the fix-names warning failed (${e.message})`);
+    }
     const shared = sharedCommitOf(pr, carriers);
     const cheap = enqueueReasons({ pr, shared, ...ctx });
     if (cheap.length) {
@@ -1830,6 +1855,16 @@ export async function runBot({
     } else if (entered === "unmergeable") out.unmergeable.push(pr.number);
     else out.failures++;
   }
+  // H: once the queue is empty, the drafts that waited for it.
+  out.released = releaseHeldDrafts({
+    gh,
+    repo,
+    prs: everyPr,
+    queued: queued.size,
+    token: readToken,
+    dryRun,
+    log,
+  }).released;
   // F: the stale-PR sweep, on a real sweep only (never faster than every 15
   // min: it adds CI load). Its failure is a warning: it never turns the pass
   // red and never undoes what A-E did.
@@ -1862,12 +1897,38 @@ export async function runBot({
   return out;
 }
 
+/**
+ * Did the bot already post the comment that starts with `marker` on this PR?
+ * ONE reader for every once-only comment. The listing holds the last 50
+ * comments: on a longer thread the marker may lie before them, so then the
+ * whole thread is read (REST, 100 a page, 10 pages). A thread that cannot be
+ * read counts as "told": a comment said twice is worse than one not said.
+ */
+export function hasMarker(gh, repo, pr, marker, token) {
+  const starts = (c) => String(c?.body ?? "").startsWith(marker);
+  const nodes = pr.comments?.nodes ?? [];
+  if (nodes.some(starts)) return true;
+  if ((pr.comments?.totalCount ?? nodes.length) <= nodes.length) return false;
+  for (let page = 1; page <= 10; page++) {
+    let batch;
+    try {
+      batch = gh.rest(
+        `repos/${repo}/issues/${pr.number}/comments?per_page=100&page=${page}`,
+        { token }
+      );
+    } catch {
+      return true;
+    }
+    if (!Array.isArray(batch)) return true;
+    if (batch.some(starts)) return true;
+    if (batch.length < 100) return false;
+  }
+  return true;
+}
+
 /** Tell a companion-held PR why, once per PR. A failed comment is only logged. */
 function sayCompanionHold(gh, repo, pr, held, { dryRun, token, log }) {
-  const told = (pr.comments?.nodes ?? []).some((c) =>
-    String(c?.body ?? "").startsWith(COMPANION_MARKER)
-  );
-  if (told) return;
+  if (hasMarker(gh, repo, pr, COMPANION_MARKER, token)) return;
   if (dryRun) {
     log(`#${pr.number} WOULD be told its Companion holds it`);
     return;

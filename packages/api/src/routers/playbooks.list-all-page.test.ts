@@ -85,6 +85,7 @@ vi.mock("../services/playbooks/workers.js", async (importOriginal) => ({
   ),
 }));
 
+import { playbookKey } from "../services/playbooks/playbook-links.js";
 import { playbooksRouter } from "./playbooks.js";
 
 /** Chainable select() builder whose terminal .limit resolves to `rows`. */
@@ -192,5 +193,19 @@ describe("playbooks.listAllPage", () => {
     expect(where.and).toContainEqual({
       usableIn: ["00000000-0000-4000-8000-000000000010", "playbook"],
     });
+  });
+
+  it("finds one playbook by its key in its template, inside the same floor", async () => {
+    const asked = async (input: { marketKey?: string }) => {
+      const chain = selectChain([]);
+      mockGetDb.mockResolvedValue({ select: vi.fn(() => chain) });
+      await playbooksRouter.createCaller(noWorkspaceCtx()).listAllPage(input);
+      return (chain._captured.where as { and: unknown[] }).and;
+    };
+    const byKey = { eq: [playbookKey, "make-a-surface"] };
+    const where = await asked({ marketKey: "make-a-surface" });
+    expect(where).toContainEqual({ __visibility: true });
+    expect(where).toContainEqual(byKey);
+    expect(await asked({})).not.toContainEqual(byKey);
   });
 });

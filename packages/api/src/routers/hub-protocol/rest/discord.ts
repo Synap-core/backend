@@ -74,6 +74,7 @@ import { runMailFeed } from "../../../services/mail-feed/run-mail-feed.js";
 import { runEventSync } from "../../../services/event-sync/run-event-sync.js";
 import { accumulateAgentTurnStream } from "./discord-agent-turn-stream.js";
 import { aiFailureMessage } from "../../../utils/ai-failure.js";
+import { reduceToolStep } from "../../../utils/tool-step-visibility.js";
 import {
   hasScope,
   logger,
@@ -983,6 +984,8 @@ export function registerDiscordRoutes(app: HubHono): void {
             messageCategory: MessageCategory.CHAT,
             metadata: {
               aiSteps,
+              // Who the turn ran for: the steps' inputs and results are theirs.
+              turnUserId: actingUserId,
               intelligenceServiceId: resolvedService.serviceId,
               agentId,
               agentType: "meta",
@@ -1040,7 +1043,10 @@ export function registerDiscordRoutes(app: HubHono): void {
           reply,
           // Always include steps on success/partial so the bridge can surface
           // tools-so-far (empty array is fine — additive field).
-          steps: aiSteps,
+          // A turn run for someone else than the key's person: the bridge
+          // gets what names the work, not what the tools took or returned.
+          steps:
+            actingUserId === userId ? aiSteps : aiSteps.map(reduceToolStep),
           ...(partial ? { partial: true } : {}),
           ...(timedOut ? { timedOut: true } : {}),
           ...(turnError && (partial || !assistantContent)

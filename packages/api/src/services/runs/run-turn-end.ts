@@ -141,7 +141,12 @@ import {
   refusedRunWords,
   runRefusedPermissions,
 } from "./run-access-refusals.js";
-import { judgeTurnEffect, type TurnEffect } from "./turn-effect.js";
+import {
+  judgeTurnEffect,
+  lastToolErrorSince,
+  type TurnEffect,
+  type TurnToolError,
+} from "./turn-effect.js";
 import { addTurnToCost, ledgerCost, type RunCost } from "./run-cost.js";
 import { postChannelMessage } from "../messaging/post-message.js";
 import { triggerAutoRespond } from "../../utils/trigger-auto-respond.js";
@@ -211,7 +216,12 @@ export type RunFailureReason =
   | "could_not_continue"
   | "no_effect"
   /** A gate refused what the run needed (`run-access-refusals.ts`). */
-  | "access_refused";
+  | "access_refused"
+  /**
+   * Since the person's last YES to "Keep the run going", its turns did nothing
+   * and it stands on the same stage (`stuckSinceLastYes`).
+   */
+  | "stuck";
 
 /** Bounds of the first call's inventory (`firstCall.sections|tools|guidance`). */
 export const FIRST_CALL_SECTIONS_MAX = 24;
@@ -499,11 +509,22 @@ export interface RunTurnsState {
   firstTurn?: RunTurnRecord;
   turns: RunTurnRecord[];
   /**
-   * The last STOPPED turn's checkpoint (a stop that reports none clears it):
-   * what an approved continuation (the person's yes to "Keep the run going")
-   * hands the next turn, as the automatic continuation's notice does.
+   * The last turn's checkpoint, kept only while that turn was a STOP at its
+   * budget or step limit (any other turn clears it: a finished turn, a turn
+   * made a stop because stages are left, a failed one, a stop that reports
+   * none): what an approved continuation (the person's yes to "Keep the run
+   * going") hands the next turn, as the automatic continuation's notice does.
+   * A checkpoint kept past a later turn named records the run had moved past
+   * (session 1109d06b: replayed after every Yes as "never search again").
    */
   lastCheckpoint?: NonNullable<CompleteRunBody["checkpoint"]>;
+  /**
+   * Where the run stood when its last "Keep the run going" ask on stages left
+   * LANDED (`resetAfterAsk`): the stage key (`null`: none set) and when. The
+   * next such ask compares with it (`stuckSinceLastYes`). Absent after any
+   * other ask.
+   */
+  lastAsk?: { stage: string | null; at: string };
   /**
    * The stages whose stage-end ask the pod already raised in THIS run
    * (`stage-end-ask.ts`), by stage key: each is asked once per run.
@@ -556,6 +577,12 @@ export function readRunTurns(metadata: unknown, runId: string): RunTurnsState {
             (k): k is string => typeof k === "string"
           ),
         }
+      : {}),
+    ...(s.lastAsk &&
+    typeof s.lastAsk === "object" &&
+    typeof s.lastAsk.at === "string" &&
+    (s.lastAsk.stage === null || typeof s.lastAsk.stage === "string")
+      ? { lastAsk: { stage: s.lastAsk.stage, at: s.lastAsk.at } }
       : {}),
     ...(cost ? { cost } : {}),
     ...(s.effectPending &&
@@ -658,9 +685,11 @@ async function recordTurnEnd(
         ? { checkpointRecords: body.checkpoint.records.length }
         : {}),
     };
-    // The LAST stopped turn's checkpoint: a stop that reports none clears it
-    // (an older one names records the run may have moved past).
-    const lastCheckpoint = stopped ? body.checkpoint : state.lastCheckpoint;
+    // The checkpoint of THIS turn, kept only when it is a stop at its budget
+    // or step limit: any other turn, and a stop that reports none, clears it
+    // (an older one names records the run may have moved past; session
+    // 1109d06b replayed one after every Yes, failed tool calls' ids included).
+    const lastCheckpoint = stopped ? body.checkpoint : undefined;
     const next: RunTurnsState = {
       runId,
       stops: state.stops + (stopped ? 1 : 0),
@@ -676,6 +705,7 @@ async function recordTurnEnd(
       turns: [...state.turns, record].slice(-TURN_HISTORY_MAX),
       ...(lastCheckpoint ? { lastCheckpoint } : {}),
       ...(state.stageAsks ? { stageAsks: state.stageAsks } : {}),
+      ...(state.lastAsk ? { lastAsk: state.lastAsk } : {}),
       // A report with no turnKey (an older IS) cannot be told from its retry:
       // its tokens stay out of the total, counted as an unmeasured turn,
       // rather than risk adding them twice.
@@ -695,9 +725,16 @@ async function recordTurnEnd(
 /**
  * The person has been asked (the slot is theirs): the next stops get fresh
  * automatic continuations again. A second locked write, made only after the
- * ask landed; a ledger that moved on to another run is left alone.
+ * ask landed; a ledger that moved on to another run is left alone. `stage`:
+ * the ask was about stages left, standing on that stage (`null`: none set);
+ * it is kept as `lastAsk` with the instant it landed, for the next such ask
+ * to compare with. Any other ask clears `lastAsk`.
  */
-async function resetAfterAsk(sessionId: string, runId: string): Promise<void> {
+async function resetAfterAsk(
+  sessionId: string,
+  runId: string,
+  stage?: string | null
+): Promise<void> {
   await db.transaction(async (tx) => {
     const [locked] = await tx
       .select({ metadata: focusSessions.metadata })
@@ -710,12 +747,18 @@ async function resetAfterAsk(sessionId: string, runId: string): Promise<void> {
         ? (locked.metadata as Record<string, unknown>)[RUN_TURNS_META_KEY]
         : undefined;
     if ((raw as Partial<RunTurnsState> | undefined)?.runId !== runId) return;
-    const state = readRunTurns(locked.metadata, runId);
+    const { lastAsk: _was, ...state } = readRunTurns(locked.metadata, runId);
     await tx
       .update(focusSessions)
       .set({
         metadata: mergeSessionMetadata({
-          [RUN_TURNS_META_KEY]: { ...state, autoContinues: 0 },
+          [RUN_TURNS_META_KEY]: {
+            ...state,
+            autoContinues: 0,
+            ...(stage !== undefined
+              ? { lastAsk: { stage, at: new Date().toISOString() } }
+              : {}),
+          },
         }),
       })
       .where(eq(focusSessions.id, sessionId));
@@ -927,7 +970,35 @@ export function failureWords(
       return NO_EFFECT_FACTS;
     case "access_refused":
       return refusedRunWords([]);
+    case "stuck":
+      return stuckRunWords({ stage: null, lastError: null });
   }
+}
+
+/** What a stuck run ({@link stuckSinceLastYes}) stopped on. */
+interface StuckRun {
+  /** The stage it stands on, by name; `null` when none is set. */
+  stage: string | null;
+  /** The last tool error its turns hit since the Yes, when one was read. */
+  lastError: TurnToolError | null;
+}
+
+/** The longest tool error a stuck run's notice quotes. */
+const STUCK_ERROR_MAX_CHARS = 300;
+
+/** Why a stuck run ended, in the words the room reads. */
+export function stuckRunWords(p: StuckRun): string {
+  const where = p.stage ? `at ${p.stage}` : "before its first stage";
+  const lead =
+    `This run is stuck ${where}: since you said to keep it going, its turns ` +
+    "did nothing (no write, no output) and it has not moved to its next stage.";
+  if (!p.lastError) return lead;
+  const error = p.lastError.error.trim();
+  const said =
+    error.length > STUCK_ERROR_MAX_CHARS
+      ? `${error.slice(0, STUCK_ERROR_MAX_CHARS - 1)}…`
+      : error;
+  return `${lead} Its last tool error: ${p.lastError.tool}: ${said}`;
 }
 
 /**
@@ -950,20 +1021,29 @@ async function endFailedRun(p: {
   modelAnswered?: boolean;
   /** `access_refused`: the permissions a gate refused the run. */
   refused?: readonly string[];
+  /** `stuck`: where it stands and the last tool error it hit. */
+  stuck?: StuckRun;
 }): Promise<CompleteRunStatus> {
   const why =
     p.reason === "access_refused" && p.refused?.length
       ? refusedRunWords(p.refused)
-      : failureWords(p.reason, p.modelAnswered);
+      : p.reason === "stuck" && p.stuck
+        ? stuckRunWords(p.stuck)
+        : failureWords(p.reason, p.modelAnswered);
   const ended = await applyRunCapture({
     run: p.run,
     status: "failed",
     error: why,
     // A budget wall is not a fault: the automation's breakers skip it (F3).
     // A turn that did nothing IS one: they count it.
+    // A stuck run's turns did nothing: counted like a turn that did nothing.
     stopReason: (
-      { budget_exceeded: "budget", no_effect: "no_effect" } as const
-    )[p.reason as "budget_exceeded" | "no_effect"],
+      {
+        budget_exceeded: "budget",
+        no_effect: "no_effect",
+        stuck: "no_effect",
+      } as const
+    )[p.reason as "budget_exceeded" | "no_effect" | "stuck"],
   });
   if (!ended) return "no-running-run";
   logger.info(
@@ -1022,6 +1102,39 @@ async function endIfRefused(p: {
     turnRef: p.turnRef,
     refused,
   });
+}
+
+/**
+ * A RUN THAT DOES NOTHING AFTER A YES STOPS (session 1109d06b, 31 Dec 2026:
+ * "Make a surface" stood on `choose` while its agent retried `create_surface`
+ * with an invented anchor id; three "Keep the run going" cards were answered
+ * Yes, and each Yes bought one turn and two automatic continuations into the
+ * same 404). Read where a stages-left stop would ask the person again: when
+ * the last such ask landed on this same stage (`lastAsk`) and the turns since
+ * did nothing (`judgeTurnEffect` over them), asking again would only buy the
+ * same turns. `null` when it moved, did something, was never asked, or the
+ * effect read failed (it answers `applied`): the ask stands then.
+ */
+async function stuckSinceLastYes(p: {
+  run: RunRow;
+  session: SessionRoom;
+  state: RunTurnsState;
+  stages: StagesLeft;
+}): Promise<StuckRun | null> {
+  const last = p.state.lastAsk;
+  if (!last) return null;
+  if (last.stage !== (p.stages.at?.key ?? null)) return null;
+  const effect = await judgeTurnEffect({
+    runId: p.run.id,
+    sessionId: p.session.id,
+    definitionSnapshot: p.run.definitionSnapshot,
+    since: new Date(last.at),
+  });
+  if (effect !== "no_effect") return null;
+  return {
+    stage: p.stages.at?.name ?? null,
+    lastError: await lastToolErrorSince(p.session.channelId, last.at),
+  };
 }
 
 /** The refusals {@link endIfRefused} counts; [] when the read fails (logged). */
@@ -2017,6 +2130,20 @@ async function settleStop(p: {
     });
   }
 
+  // Nothing done on the same stage since the person's last Yes: another ask
+  // would only buy the same turns (session 1109d06b). The run ends stuck.
+  if (cause.kind === "stages_left") {
+    const stuck = await stuckSinceLastYes({
+      run,
+      session,
+      state,
+      stages: cause.stages,
+    });
+    if (stuck) {
+      return endFailedRun({ run, session, reason: "stuck", turnRef, stuck });
+    }
+  }
+
   const asked = await askToKeepGoing({
     run,
     session,
@@ -2026,7 +2153,11 @@ async function settleStop(p: {
     cause,
   });
   if (asked) {
-    await resetAfterAsk(session.id, run.id);
+    await resetAfterAsk(
+      session.id,
+      run.id,
+      cause.kind === "stages_left" ? (cause.stages.at?.key ?? null) : undefined
+    );
     const parked = await applyRunCapture({ run, status: "waiting_on_you" });
     if (parked) return "waiting_on_you";
   }

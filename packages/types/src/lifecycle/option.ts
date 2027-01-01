@@ -44,6 +44,14 @@ export interface LifecycleOption {
    */
   stuckAfterDays?: number;
   /**
+   * Days with no exchange before a thing standing here has gone QUIET,
+   * counted from `lastInteractionAt` ("when we last spoke": a meeting held, a
+   * dated conversation, a message sent), else from when it was created or took
+   * the role. An edit, a status move or a sync is not an exchange. Absent ⇒ no
+   * quiet rule. Never on a done/lost option.
+   */
+  quietAfterDays?: number;
+  /**
    * The date property this step is bound to (an invoice's `dueDate` while
    * `sent`): the thing is LATE once that date passes while it stands here,
    * APPROACHING in the days before (`./signal.ts`). Calendar time. Absent ⇒ no

@@ -58,6 +58,8 @@ export const en = {
   "detail.failed": "Couldn’t read this part of the map.",
   "detail.missing": "This part is no longer on the map.",
   untitled: "Untitled",
+  /** A record someone else holds and has not shared: its name is theirs. */
+  private: "Private record",
   unnamed: "Unnamed",
   "kind.meta": "{n, plural, one {Kind · # record} other {Kind · # records}}",
   "kind.open": "Open {kind}",
@@ -153,6 +155,7 @@ export const fr: Catalog<typeof en> = {
   "detail.failed": "Impossible de lire cette partie de la carte.",
   "detail.missing": "Cette partie n’est plus sur la carte.",
   untitled: "Sans titre",
+  private: "Fiche privée",
   unnamed: "Sans nom",
   "kind.meta": "{n, plural, one {Type · # fiche} other {Type · # fiches}}",
   "kind.open": "Ouvrir {kind}",

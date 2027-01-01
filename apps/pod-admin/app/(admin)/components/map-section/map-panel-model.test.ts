@@ -20,7 +20,7 @@ import type {
   EngineMapAnswer,
   EngineMapNode,
 } from "@synap-core/types/cell-bridge";
-import { navSection, sectionFor } from "../../../../lib/console-nav";
+import { navSection, sectionPagesFor } from "../../../../lib/console-nav";
 import type { NeedsYouRow } from "../../home/_lib/needs-you";
 import {
   buildSectionDashboard,
@@ -466,14 +466,10 @@ describe("the panel at rest", () => {
     automationsInError: { state: "ready", value: false },
   } as unknown as SectionReads;
 
-  const restFor = (
-    id: "data" | "engine",
-    role: "admin" | "member",
-    opens: "admin" | "member" = role
-  ) =>
+  const restFor = (id: "data" | "engine", role: "admin" | "member") =>
     panelRest(
       buildSectionDashboard({
-        pages: sectionFor(navSection(id), role, opens)?.pages ?? [],
+        pages: sectionPagesFor(navSection(id), role),
         reads,
         audience: role,
         now: Date.parse("2026-12-09T12:00:00Z"),
@@ -495,32 +491,20 @@ describe("the panel at rest", () => {
   });
 
   it("a member: only the cards of pages a member opens, no Earlier door", () => {
-    // Engine is in the member console (founder, 15 Dec 2026): its pages
-    // are a member's to open (route-policy MEMBER_CONSOLE_PATHS).
+    // Engine is no row of a member's menu (decision 7020a986), but its pages
+    // are theirs to open: whoever views as a member still reads them here.
     const engine = restFor("engine", "member");
     expect(engine.cards.map((c) => c.page.id)).toEqual([
       "processes",
       "automations",
     ]);
     expect(engine.earlier).toBeNull();
-    // Kinds and Entities are admin pages: a member's Data holds the one
-    // pages they open, Documents (their own floor; founder, 17 Dec 2026);
-    // Pages is a section of its own (20 Dec 2026).
+    // Kinds is an admin page: a member's Data holds the records and the
+    // documents they may read.
     expect(restFor("data", "member").cards.map((c) => c.page.id)).toEqual([
-      "documents",
-    ]);
-  });
-
-  it("an owner who keeps operations off: every card of Data, no Earlier door", () => {
-    // Shown the member console, the admin gate kept: the pages they open
-    // are all of Data's; the Audit log (Running the pod) is not offered.
-    const data = restFor("data", "member", "admin");
-    expect(data.cards.map((c) => c.page.id)).toEqual([
-      "kinds",
       "entities",
       "documents",
     ]);
-    expect(data.earlier).toBeNull();
   });
 });
 

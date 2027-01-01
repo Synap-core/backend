@@ -56,7 +56,6 @@ import {
   readControlPlaneEntitlementSync,
   readControlPlaneLink,
   readPodOwnerAccess,
-  TrustedIssuerService,
   type ControlPlaneLink,
 } from "@synap/database";
 import { workspaces, intelligenceServices } from "@synap/database/schema";
@@ -1302,112 +1301,6 @@ provisionRouter.get("/status", async (c) => {
     logger.error({ err }, "Provision status error");
     return c.json({ error: "Internal server error" }, 500);
   }
-});
-
-// ─── GET /api/provision/debug ────────────────────────────────────────────────
-//
-// Operator debug endpoint: returns pod trust state, Kratos health, and token
-// configuration without exposing secrets. Requires a valid approved-issuer
-// JWT, so only a Pod operator's trusted control surface can call this.
-
-provisionRouter.get("/debug", async (c) => {
-  const podPublicUrl = podAudience();
-  if (!podPublicUrl) {
-    return c.json({ error: "PUBLIC_URL not configured" }, 500);
-  }
-
-  const authHeader = c.req.header("Authorization") ?? "";
-  if (!authHeader.startsWith("Bearer ")) {
-    return c.json({ error: "Missing Authorization header" }, 401);
-  }
-  const token = authHeader.slice(7);
-  const payload = await verifyTrustedIssuerJwt(token, {
-    audience: podPublicUrl,
-  });
-  if (!payload) {
-    return c.json({ error: "Issuer is not approved for this Pod" }, 401);
-  }
-
-  const kratosAdminUrl =
-    process.env.KRATOS_ADMIN_URL || "http://localhost:4434";
-
-  // Probe Kratos admin health
-  let kratosHealthy = false;
-  let kratosVersion: string | null = null;
-  let kratosError: string | null = null;
-  try {
-    const healthRes = await fetch(`${kratosAdminUrl}/admin/version`, {
-      signal: AbortSignal.timeout(3000),
-    });
-    if (healthRes.ok) {
-      const data = (await healthRes.json()) as { version?: string };
-      kratosHealthy = true;
-      kratosVersion = data.version ?? null;
-    } else {
-      kratosError = `HTTP ${healthRes.status}`;
-    }
-  } catch (err) {
-    kratosError = err instanceof Error ? err.message : String(err);
-  }
-
-  // Read trusted issuers
-  let trustedIssuers: Array<{
-    issuerUrl: string;
-    status: string;
-    isBuiltIn: boolean;
-    createdAt: string;
-  }> = [];
-  let controlPlaneLink: Record<string, unknown> | null = null;
-  try {
-    const svc = new TrustedIssuerService();
-    const issuers = await svc.list();
-    trustedIssuers = issuers.map((i) => ({
-      issuerUrl: i.issuerUrl,
-      status: i.status,
-      isBuiltIn: i.isBuiltIn ?? false,
-      createdAt: i.createdAt?.toISOString() ?? "",
-    }));
-
-    const cp = await readControlPlaneLink();
-    if (cp) {
-      controlPlaneLink = {
-        url: cp.url,
-        podId: cp.podId,
-        connectedAt: cp.since,
-        source: cp.source,
-      };
-    }
-  } catch (err) {
-    logger.warn({ err }, "debug: could not read trusted issuers or workspace");
-  }
-
-  const provToken = process.env.PROVISIONING_TOKEN;
-
-  return c.json({
-    pod: {
-      publicUrl: podPublicUrl,
-      sharedPodMode: process.env.SHARED_POD_MODE === "true",
-      kratosAdminUrl,
-    },
-    trust: {
-      cpTrusted: trustedIssuers.some(
-        (i) => i.status === "approved" && i.isBuiltIn
-      ),
-      issuers: trustedIssuers,
-      controlPlaneLink,
-    },
-    kratos: {
-      healthy: kratosHealthy,
-      version: kratosVersion,
-      error: kratosError,
-    },
-    provisioningToken: {
-      configured: !!provToken,
-      // A fingerprint (`sha256:` + 8 hex), never characters of the token: an
-      // operator compares it with the CP's, nothing of the secret leaves.
-      fingerprint: provToken ? keyFingerprintOf(provToken) : null,
-    },
-  });
 });
 
 /**

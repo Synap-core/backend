@@ -53,18 +53,34 @@ const SCHEME_HELP: Record<CredentialRefScheme, string> = {
 /**
  * Whose credential a tool runs with (the `tools.auth_binding` column).
  *   static     the tool's own `credentialRef`. DEFAULT.
+ *   fixed      the tool's own vault key, ALWAYS: the account must act as the
+ *              company, so nobody's own key ever takes its place (founder,
+ *              31 Dec 2026).
  *   per_user   the acting person's own vault key for this capability.
  *   per_agent  the acting agent's own vault key.
  *   per_entity the run's subject entity's vault key (e.g. one per client).
  */
 export const TOOL_AUTH_BINDINGS = [
   "static",
+  "fixed",
   "per_user",
   "per_agent",
   "per_entity",
 ] as const;
 export type ToolAuthBinding = (typeof TOOL_AUTH_BINDINGS)[number];
 export const toolAuthBindingSchema = z.enum(TOOL_AUTH_BINDINGS);
+
+/**
+ * Does the tool run with its OWN `credentialRef` (as opposed to a key looked
+ * up per person, agent or entity)? The one test for it, so a reader never
+ * compares with "static" alone. An absent binding is the default; a value this
+ * code does not know is not (the dispatcher refuses it by name).
+ */
+export function usesToolCredential(
+  binding: string | null | undefined
+): boolean {
+  return binding == null || binding === "static" || binding === "fixed";
+}
 
 /** What the login will be allowed to do, as the provider names it. Display only. */
 export const toolScopesSchema = z.array(z.string().min(1));
@@ -239,7 +255,7 @@ function credentialProblems(
       if (scheme === "nango" || scheme === "mcp" || scheme === "code-host")
         out.push({
           path: `${at}.authBinding`,
-          message: `${owner}: authBinding "${binding.data}" resolves a vault key per ${binding.data.slice(4)} at run time, but credentialRef "${ref}" is not a vault key. Remove authBinding (a ${scheme}:// ${noun} already uses ${scheme === "mcp" ? "its MCP server" : "the acting person's own connection"}), or point credentialRef at a vault[] entry.`,
+          message: `${owner}: authBinding "${binding.data}" ${binding.data === "fixed" ? "keeps every call on the tool's own vault key" : `resolves a vault key per ${binding.data.slice(4)} at run time`}, but credentialRef "${ref}" is not a vault key. Remove authBinding (a ${scheme}:// ${noun} already uses ${scheme === "mcp" ? "its MCP server" : "the acting person's own connection"}), or point credentialRef at a vault[] entry.`,
         });
     }
   }
@@ -411,6 +427,13 @@ function toolMethodsProblems(
       out.push({
         path: `${at}.podWide`,
         message: `${mOwner}: podWide must be true or false.`,
+      });
+    // "fixed" is about the whole tool: with other ways beside it, another way
+    // could still be picked, so on a method it would promise what it cannot.
+    if (k.authBinding === "fixed")
+      out.push({
+        path: `${at}.authBinding`,
+        message: `${mOwner}: authBinding "fixed" is for a tool with one credential, not for one of several ways to connect. Give the tool its own credentialRef and authBinding "fixed", and remove methods.`,
       });
     // per_user = each person's OWN key: it can be neither one key for the
     // whole pod nor the capability's bot.

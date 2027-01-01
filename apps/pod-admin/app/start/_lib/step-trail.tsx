@@ -2,7 +2,7 @@
  * The step trail: one segment per step, the steps done softer than the one
  * the person is at. A mark, read at a glance; the "Step n of m" words beside
  * it say the same for a reader that cannot see it (it is `aria-hidden`).
- * Shared by the `/start` frame and the console's "Continue setup" line.
+ * The `/start` frame's trail.
  */
 export function StartStepTrail({
   n,

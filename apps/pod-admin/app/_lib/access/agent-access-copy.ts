@@ -49,6 +49,7 @@ export const en = {
   "chooser.asks.structure":
     "Kinds, automations, processes, rules and archiving (your pod is {mode})",
   "chooser.asks.mode": "Your pod’s mode: {mode} · Change in Settings",
+  "chooser.asks.modeIs": "Your pod’s mode: {mode}",
   "chooser.asks.modeUnread": "Your pod’s mode · Change in Settings",
 
   "chooser.change.none": "Nothing changes yet.",
@@ -128,7 +129,7 @@ export const fr: Catalog<typeof en> = {
   "chooser.where.needsRole": "Choisissez un rôle pour changer où elle agit.",
 
   "chooser.asks": "Vous est toujours demandé",
-  "chooser.asks.connect": "Connecter des comptes et des apps",
+  "chooser.asks.connect": "Connecter des comptes et des applications",
   "chooser.asks.sharing": "Partager des éléments et des types",
   "chooser.asks.members": "Ajouter, retirer ou modifier des membres",
   "chooser.asks.personalities":
@@ -137,6 +138,7 @@ export const fr: Catalog<typeof en> = {
   "chooser.asks.structure":
     "Types, automatisations, processus, règles et archivage (votre compte est en mode {mode})",
   "chooser.asks.mode": "Mode de votre compte : {mode} · Modifier dans Réglages",
+  "chooser.asks.modeIs": "Mode de votre compte : {mode}",
   "chooser.asks.modeUnread": "Mode de votre compte · Modifier dans Réglages",
 
   "chooser.change.none": "Rien ne change pour l’instant.",
@@ -181,7 +183,7 @@ export const fr: Catalog<typeof en> = {
 
   "preset.asks.name": "Ce qu’elle demande",
   "preset.asks.line":
-    "Tout ce qui suit, tel que l’app l’a demandé. Vous pouvez restreindre chaque ligne.",
+    "Tout ce qui suit, tel que l’application l’a demandé. Vous pouvez restreindre chaque ligne.",
   "preset.allowLess.asks.line": "Ce que Autoriser donne, domaine par domaine.",
   "preset.allowLess.read-suggest.line":
     "Ses lectures, créations et modifications, jamais plus que ce que Autoriser donne.",

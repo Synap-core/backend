@@ -33,8 +33,10 @@ import {
   or,
   pickTemplateItemRow,
   playbookAutomations,
+  playbookInLanguage,
   playbooks,
   readFormerNames,
+  readTemplateLabelsHere,
   TEMPLATE_ITEMS_MAX,
   viewNameStamp,
   views,
@@ -324,6 +326,12 @@ export async function planItemMoves(
           asc(playbooks.id)
         )) as Held<Playbook>[]
     );
+    // Its criteria in the pod's language, as this template's apply makes them
+    // (`template-definition-labels.ts`).
+    const inLanguage = await readTemplateLabelsHere(db, {
+      workspaceId: workspaceId ?? null,
+      packageSlug,
+    });
     for (const item of movedPlaybooks) {
       const mine:
         Awaited<ReturnType<typeof findTemplatePlaybookRow>> | undefined =
@@ -374,7 +382,7 @@ export async function planItemMoves(
             [MARKET_SOURCE_KEY]: { ...source, packageSlug },
           },
         },
-        templateElement: item.element,
+        templateElement: playbookInLanguage(item.element, inLanguage),
         packageSlug,
         packageVersion: source.packageVersion,
       });

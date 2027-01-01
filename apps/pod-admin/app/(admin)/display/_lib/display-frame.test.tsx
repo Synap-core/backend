@@ -23,6 +23,7 @@ const h = vi.hoisted(() => ({
   search: "",
   attention: [] as AttentionItem[],
   projectSpaces: undefined as string[] | undefined,
+  role: "admin" as "admin" | "member",
 }));
 
 vi.mock("next/navigation", () => ({
@@ -41,7 +42,10 @@ vi.mock("../../../../lib/trpc", () => ({
       getViewModes: { useQuery: () => ({ data: undefined }) },
       updateViewMode: { useMutation: () => ({ mutate: vi.fn() }) },
     },
+    // A member's doors: their own spaces, and a project they may see.
+    projects: { get: { useQuery: () => ({ data: undefined }) } },
     workspaces: {
+      list: { useQuery: () => ({ data: [{ id: "ws-mine", name: "Mine" }] }) },
       adminListAll: {
         useQuery: () => ({
           data: [
@@ -65,6 +69,9 @@ vi.mock("../../../../lib/trpc", () => ({
     },
   },
 }));
+vi.mock("../../components/side-nav-role", () => ({
+  useConsoleRole: () => h.role,
+}));
 vi.mock("./use-display-attention", () => ({
   useDisplayAttention: () => h.attention,
 }));
@@ -78,6 +85,7 @@ beforeEach(() => {
   h.search = "";
   h.attention = [];
   h.projectSpaces = undefined;
+  h.role = "admin";
 });
 
 function link(markup: string, href: string): string {
@@ -173,9 +181,7 @@ describe("AttentionRow", () => {
   it("is one slim row: the first item, its mark, opening its place", () => {
     const out = renderToStaticMarkup(<AttentionRow items={[HELD]} />);
     expect(out).toContain(`aria-label="${en["attention.title"]}"`);
-    expect(link(out, displayTabHref("renderers"))).toContain(
-      "Version 2 is held"
-    );
+    expect(link(out, "/settings/renderers")).toContain("Version 2 is held");
     expect(out).toContain("Held");
     expect(out).toContain("h-9");
     expect(out).not.toContain(en["attention.more"].replace("{n}", "0"));
@@ -183,9 +189,7 @@ describe("AttentionRow", () => {
 
   it("puts the other items behind one N more door, never a second row", () => {
     const out = renderToStaticMarkup(<AttentionRow items={[HELD, UNDRAWN]} />);
-    expect(link(out, displayTabHref("renderers"))).toContain(
-      "Version 2 is held"
-    );
+    expect(link(out, "/settings/renderers")).toContain("Version 2 is held");
     expect(out).toContain(en["attention.more"].replace("{n}", "1"));
     expect(out).not.toContain(UNDRAWN.text);
   });
@@ -204,7 +208,7 @@ describe("AttentionRow", () => {
       )
     ).toContain(UNDRAWN.text);
     const held = renderToStaticMarkup(<AttentionRow items={[HELD]} />);
-    link(held, displayTabHref("renderers"));
+    link(held, "/settings/renderers");
   });
 });
 
@@ -332,6 +336,27 @@ describe("the page's one row of controls", () => {
       </DisplayFilters>
     );
     expect(out).toBe("<span>chip</span>");
+  });
+});
+
+describe("a member's frame", () => {
+  it("searches In use by place, with no Space chip", () => {
+    h.role = "member";
+    const out = renderToStaticMarkup(
+      <PlaceToolbar
+        place="in-use"
+        search=""
+        onSearch={() => {}}
+        onSlot={() => {}}
+      />
+    );
+    expect(inputs(out)[0]).toContain(`aria-label="${en["search.places"]}"`);
+    expect(out).not.toContain(en["filter.space"]);
+  });
+
+  it("describes Views as the ones they can open", () => {
+    h.role = "member";
+    expect(frame("/views")).toContain(en["page.description.views.member"]);
   });
 });
 

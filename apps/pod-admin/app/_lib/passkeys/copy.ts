@@ -80,7 +80,7 @@ export const en = {
 
 export const fr: Catalog<typeof en> = {
   "passkeys.grant.why":
-    "Vous avez déjà une clé d’accès : une nouvelle doit d’abord être confirmée avec elle. Une app ou une IA qui utilise votre session ne peut pas ajouter la sienne.",
+    "Vous avez déjà une clé d’accès : une nouvelle doit d’abord être confirmée avec elle. Une application ou une IA qui utilise votre session ne peut pas ajouter la sienne.",
   "passkeys.grant.ready":
     "Confirmé. Créez votre nouvelle clé d’accès dans les 5 minutes.",
   "passkeys.grant.create": "Créer la clé d’accès",
@@ -107,13 +107,13 @@ export const fr: Catalog<typeof en> = {
   "passkeys.copyDetails.aria": "Copier les détails techniques de cette erreur",
   "passkeys.disabled": "Les clés d’accès ne sont pas activées sur ce pod.",
   "passkeys.unsupported":
-    "Ce navigateur ne peut pas créer de clé d’accès. Ouvrez cette page dans Safari ou Chrome, ou sur un autre appareil. Le navigateur intégré d’une app ne le peut pas.",
+    "Ce navigateur ne peut pas créer de clé d’accès. Ouvrez cette page dans Safari ou Chrome, ou sur un autre appareil. Le navigateur intégré d’une application ne le peut pas.",
   "passkeys.unsupported.codes":
-    "En attendant, vous pouvez confirmer que c’est vous avec votre app d’authentification ou un code de récupération.",
+    "En attendant, vous pouvez confirmer que c’est vous avec votre application d’authentification ou un code de récupération.",
   "passkeys.copyAddress": "Copier l’adresse de cette page",
   "passkeys.copied": "Copié",
   "passkeys.cancelled":
-    "Aucune clé d’accès n’a été créée. Appuyez de nouveau sur le bouton. Si aucune fenêtre ne s’est ouverte, ouvrez cette page dans Safari ou Chrome : le navigateur intégré d’une app ne peut pas créer de clé d’accès.",
+    "Aucune clé d’accès n’a été créée. Appuyez de nouveau sur le bouton. Si aucune fenêtre ne s’est ouverte, ouvrez cette page dans Safari ou Chrome : le navigateur intégré d’une application ne peut pas créer de clé d’accès.",
   "passkeys.add": "Ajouter une clé d’accès",
   "passkeys.added": "Clé d’accès ajoutée",
   "passkeys.addFailed": "Impossible d’ajouter la clé d’accès. Réessayez.",

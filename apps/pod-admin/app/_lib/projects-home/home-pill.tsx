@@ -12,7 +12,8 @@
  * pill (the bar remembers the element focused when it opened). The pill keeps
  * no words: they live in the panel.
  *
- * The send button is the page's one filled control. When the pod can write
+ * The send button is the page's one filled control, except while the "Get set
+ * up" card holds it (`quiet`). When the pod can write
  * speech down (the same door as the bar's), a microphone sits beside it: the
  * words it hears open the panel exactly as typed words do. Without that door
  * the pill draws no microphone, or the setup door when there is none yet.
@@ -32,7 +33,7 @@ import {
 } from "../command-bar/input-extras";
 import { PROJECTS_HOME_CATALOGS } from "./copy";
 
-export function HomePill() {
+export function HomePill({ quiet = false }: { quiet?: boolean }) {
   const t = useT(PROJECTS_HOME_CATALOGS);
   const tBar = useT(COMMAND_BAR_CATALOGS) as (
     key: string,
@@ -79,8 +80,8 @@ export function HomePill() {
             <Button
               isIconOnly
               radius="full"
-              color="primary"
-              variant="solid"
+              color={quiet ? "default" : "primary"}
+              variant={quiet ? "flat" : "solid"}
               aria-label={t("pill.send.search")}
               onPress={() => bar?.open()}
               className="h-11 w-11 min-w-11 shrink-0"
