@@ -77,7 +77,15 @@ const draw = (
 ) => {
   h.policy = {
     decidableGroups,
-    trusted: [{ clientId: CLIENT, lapsed: false, decides, ...extra }],
+    trusted: [
+      {
+        clientId: CLIENT,
+        documentSha256: "doc-1",
+        lapsed: false,
+        decides,
+        ...extra,
+      },
+    ],
   };
   return render();
 };

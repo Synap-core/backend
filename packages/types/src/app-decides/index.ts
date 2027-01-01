@@ -24,7 +24,7 @@ export const APP_DECIDES_GROUPS = [
 
 export type AppDecidesGroup = (typeof APP_DECIDES_GROUPS)[number];
 
-/** What holds while nobody chose, and again each time the app is trusted. */
+/** What holds while nobody chose. */
 export const APP_DECIDES_DEFAULT: readonly AppDecidesGroup[] = [
   "changes",
   "followups",

@@ -5,13 +5,13 @@
  * under the rows. Pure.
  */
 import {
-  APP_DECIDES_ASKED,
   APP_DECIDES_GROUPS,
-  groupsOfLevel,
-  levelOf,
   type AppDecidesGroup,
-  type AppDecidesLevel,
-} from "./app-decides";
+} from "@synap-core/types/app-decides";
+import { groupsOfLevel, levelOf, type AppDecidesLevel } from "./app-decides";
+
+/** The groups that leave the pod or take something away: opening one asks first. */
+const ASKED = ["sends", "deletions"] as const;
 
 export type NamedLevel = Exclude<AppDecidesLevel, "custom">;
 
@@ -69,12 +69,7 @@ export function askedFor(
   current: readonly AppDecidesGroup[],
   next: readonly AppDecidesGroup[]
 ): ("sends" | "deletions")[] {
-  return APP_DECIDES_ASKED.filter(
-    (g): g is "sends" | "deletions" =>
-      (g === "sends" || g === "deletions") &&
-      next.includes(g) &&
-      !current.includes(g)
-  );
+  return ASKED.filter((g) => next.includes(g) && !current.includes(g));
 }
 
 /** Which of the three first-step wordings a set of asked groups takes. */

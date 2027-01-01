@@ -16,6 +16,7 @@
 
 import { Switch, addToast } from "@heroui/react";
 import { useState } from "react";
+import type { AppDecidesGroup } from "@synap-core/types/app-decides";
 import { trpc } from "../../../../lib/trpc";
 import {
   useSetAppDecides,
@@ -29,7 +30,6 @@ import {
 } from "../../components/resource-row";
 import { SectionCard } from "../../components/section-card";
 import { SegmentedChoice } from "../../components/segmented-choice";
-import { type AppDecidesGroup } from "./app-decides";
 import {
   askKind,
   askedFor,
@@ -71,7 +71,11 @@ export function AppDecidesSection({
   const [failed, setFailed] = useState(false);
 
   const save = useSetAppDecides(
-    { current: held, label: t("decides.title") },
+    {
+      current: held,
+      documentSha256: row?.documentSha256 ?? null,
+      label: t("decides.title"),
+    },
     {
       onSuccess: (next) => {
         utils.apps.adminPolicy.setData(undefined, next);

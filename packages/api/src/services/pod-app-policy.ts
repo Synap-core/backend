@@ -28,7 +28,7 @@
  *
  * What an app's people may approve inside it (`trusted[].decides`, founder,
  * 1 Jan 2027) is part of the trust: it holds for the document it was chosen on,
- * and trusting the app again writes the default.
+ * and trusting the app again opens the default, less what an admin had closed.
  *
  * Written only by a signed-in pod admin through `apps.adminSetPolicy`,
  * `apps.adminApprovePodApp`, `apps.adminRevokePodApproval`,
@@ -330,6 +330,16 @@ export function resolveAppDecides(stored: unknown): AppDecidesGroup[] {
 }
 
 /**
+ * What trusting an app again opens: the default, less each of its groups an
+ * admin had closed. Never a group outside the default.
+ */
+export function decidesOnTrust(previous: unknown): AppDecidesGroup[] {
+  return resolveAppDecides(previous).filter((group) =>
+    APP_DECIDES_DEFAULT.includes(group)
+  );
+}
+
+/**
  * The trust of this exact app that holds right now, or null. `clientId` is matched whole
  * (never a redirect host), and `currentDocumentSha256` is the hash of the
  * description document the pod holds NOW: trust lapses when it differs from
@@ -360,9 +370,9 @@ export function trustHolds(
 }
 
 /**
- * Mark one app trusted (replacing an earlier trust of the same client id, and
- * what was chosen on it: the default is written). The caller checked the admin
- * and read the hash itself.
+ * Mark one app trusted (replacing an earlier trust of the same client id;
+ * {@link decidesOnTrust} says what people may then approve inside it). The
+ * caller checked the admin and read the hash itself.
  */
 export async function trustPodApp(input: {
   trust: Omit<PodAppTrust, "trustedAt" | "decides">;
@@ -370,6 +380,7 @@ export async function trustPodApp(input: {
   const stored = await readStored();
   const policy = await readPodAppPolicy();
   const t = input.trust;
+  const previous = policy.trusted.find((x) => x.clientId === t.clientId);
   await writePodApps({
     ...(stored?.allowUnverified !== undefined
       ? { allowUnverified: stored.allowUnverified }
@@ -380,7 +391,7 @@ export async function trustPodApp(input: {
       ...policy.trusted.filter((x) => x.clientId !== t.clientId),
       {
         ...t,
-        decides: [...APP_DECIDES_DEFAULT],
+        decides: decidesOnTrust(previous?.decides),
         trustedAt: new Date().toISOString(),
       },
     ],

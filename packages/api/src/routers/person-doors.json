@@ -10,7 +10,6 @@
     "aiAvailability.recheck",
     "aiProviderCredentials.removeForUser",
     "aiProviderCredentials.upsertForUser",
-    "apps.adminSetAppDecides",
     "automations.archive",
     "automations.generateFlow",
     "capabilities.applyUpdates",

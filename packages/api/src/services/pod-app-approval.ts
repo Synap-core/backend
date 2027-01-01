@@ -24,6 +24,7 @@ import {
   readPodAppPolicy,
   redirectHostOf,
   DECIDABLE_GROUPS,
+  decidesOnTrust,
   resolveAppDecides,
   setAppDecides,
   trustPodApp,
@@ -45,7 +46,6 @@ import {
   podAppTrustNow,
 } from "../routers/oauth/app-client.js";
 import {
-  APP_DECIDES_DEFAULT,
   normalizeAppDecides,
   type AppDecidesGroup,
 } from "@synap-core/types/app-decides";
@@ -361,7 +361,7 @@ export interface AdminPodTrust extends PodAppTrust {
   domain: string | null;
   /** The app's description changed since it was trusted: trust is paused until trusted again. */
   lapsed: boolean;
-  /** What people may approve inside it. Lapsed: the default, as trusting it again writes. */
+  /** What people may approve inside it. Lapsed: what trusting it again opens. */
   decides: AppDecidesGroup[];
 }
 
@@ -376,7 +376,9 @@ export async function podTrustsForAdmin(
       ...t,
       domain: redirectHostOf(t.clientId),
       lapsed,
-      decides: lapsed ? [...APP_DECIDES_DEFAULT] : resolveAppDecides(t.decides),
+      decides: lapsed
+        ? decidesOnTrust(t.decides)
+        : resolveAppDecides(t.decides),
     });
   }
   return out;

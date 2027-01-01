@@ -20,9 +20,11 @@
 
 import {
   podAppApprovalId,
+  podAppDecidesId,
   podAppTrustId,
   presenceBatchId,
 } from "@synap-core/types/presence";
+import { opensMore, type AppDecidesGroup } from "@synap-core/types/app-decides";
 import { trpc } from "../../../lib/trpc";
 import {
   labelled,
@@ -172,14 +174,16 @@ export function useTrustPodApp(
 }
 
 /**
- * `apps.adminSetAppDecides`: what people may approve inside one trusted app
- * (`pod_app_decides`, named by the app's exact client id). Only a call that
- * ADDS sends or deletions takes the proof; narrowing, or changing the
- * everyday groups, asks none. `current` is the list the pod holds now.
+ * `apps.adminSetAppDecides`: what people may approve inside one trusted app.
+ * Only a choice that ADDS sends or deletions (`opensMore`) takes the proof
+ * (`pod_app_decides`, named by `podAppDecidesId`: the app, the document it is
+ * trusted on and the exact list). `current` and `documentSha256` are the
+ * trust's, as the pod holds them now.
  */
 export function useSetAppDecides(
-  opts: {
-    current: readonly string[];
+  trust: {
+    current: readonly AppDecidesGroup[];
+    documentSha256: string | null;
     label?: DoorLabel<{ clientId: string }>;
   },
   defaults: DoorHandlers<
@@ -189,18 +193,20 @@ export function useSetAppDecides(
 ) {
   return usePresenceDoor(
     trpc.apps.adminSetAppDecides.useMutation(),
-    async (input: { clientId: string; decides: readonly string[] }) =>
-      input.decides.some(
-        (g) => (g === "sends" || g === "deletions") && !opts.current.includes(g)
-      )
+    async (input: { clientId: string; decides: AppDecidesGroup[] }) =>
+      trust.documentSha256 && opensMore(trust.current, input.decides)
         ? labelled(
             {
               request: {
                 kind: "pod_app_decides",
-                id: await podAppTrustId(input.clientId),
+                id: await podAppDecidesId({
+                  clientId: input.clientId,
+                  documentSha256: trust.documentSha256,
+                  decides: input.decides,
+                }),
               },
             },
-            opts.label,
+            trust.label,
             input
           )
         : null,

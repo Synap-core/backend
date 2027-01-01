@@ -1,32 +1,13 @@
 /**
- * What people may approve inside a trusted app, as the page reads it. The
- * groups, the default and the two helpers below mirror the shared contract
- * (`@synap-core/types`); this file is the page's own copy until the import
- * is swapped in. Pure.
+ * The named choices of "what is approved inside the app" (none, the everyday
+ * groups, every group), over the shared groups of
+ * `@synap-core/types/app-decides`. Pure.
  */
-
-export const APP_DECIDES_GROUPS = [
-  "changes",
-  "followups",
-  "imports",
-  "sends",
-  "deletions",
-] as const;
-
-export type AppDecidesGroup = (typeof APP_DECIDES_GROUPS)[number];
-
-/** What a trusted app may settle with no other step. */
-export const APP_DECIDES_DEFAULT: readonly AppDecidesGroup[] = [
-  "changes",
-  "followups",
-  "imports",
-];
-
-/** The groups that reach outside the pod or cannot be taken back. */
-export const APP_DECIDES_ASKED: readonly AppDecidesGroup[] = [
-  "sends",
-  "deletions",
-];
+import {
+  APP_DECIDES_DEFAULT,
+  APP_DECIDES_GROUPS,
+  type AppDecidesGroup,
+} from "@synap-core/types/app-decides";
 
 export type AppDecidesLevel = "none" | "daily" | "almost" | "custom";
 
@@ -51,12 +32,4 @@ export function groupsOfLevel(
 ): AppDecidesGroup[] {
   const set = level === "none" ? [] : level === "daily" ? DAILY : ALMOST;
   return APP_DECIDES_GROUPS.filter((g) => set.includes(g));
-}
-
-/** True when `next` lets the app settle a group `current` did not. */
-export function opensMore(
-  current: readonly AppDecidesGroup[],
-  next: readonly AppDecidesGroup[]
-): boolean {
-  return next.some((g) => !current.includes(g));
 }

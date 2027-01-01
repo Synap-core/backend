@@ -2,10 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   APP_DECIDES_DEFAULT,
   APP_DECIDES_GROUPS,
-  groupsOfLevel,
-  levelOf,
-  opensMore,
-} from "./app-decides";
+} from "@synap-core/types/app-decides";
+import { groupsOfLevel, levelOf } from "./app-decides";
 import {
   askKind,
   askedFor,
@@ -34,15 +32,6 @@ describe("levelOf", () => {
   it("each named level round-trips", () => {
     for (const l of ["none", "daily", "almost"] as const)
       expect(levelOf(groupsOfLevel(l))).toBe(l);
-  });
-});
-
-describe("opensMore", () => {
-  it("is true only when the next list adds a group", () => {
-    expect(opensMore(["changes"], ["changes", "sends"])).toBe(true);
-    expect(opensMore(["changes", "sends"], ["changes"])).toBe(false);
-    expect(opensMore(["changes"], ["changes"])).toBe(false);
-    expect(opensMore([], ["imports"])).toBe(true);
   });
 });
 

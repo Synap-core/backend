@@ -1863,7 +1863,7 @@ describe("T — a trusted app acts as the person; only a person's tap approves (
       expect(await podAppTrustNow(TRUSTED)).toBeNull();
       expect((await caller(ADMIN).adminPolicy()).trusted[0]).toMatchObject({
         lapsed: true,
-        decides: DEFAULT,
+        decides: ["followups"],
       });
       await expect(choose()).rejects.toMatchObject({
         code: "PRECONDITION_FAILED",
@@ -1871,7 +1871,11 @@ describe("T — a trusted app acts as the person; only a person's tap approves (
     } finally {
       await changeDocument(TRUSTED_SHA);
     }
-    // Trusted again: the default, not the earlier choice.
+    // Trusted again: what the admin had closed stays closed.
+    await caller(ADMIN).adminTrustApp({ clientId: TRUSTED });
+    expect(await decidesNow()).toEqual(["followups"]);
+    // Trust ended and given anew: the default.
+    await caller(ADMIN).adminUntrustApp({ clientId: TRUSTED });
     await caller(ADMIN).adminTrustApp({ clientId: TRUSTED });
     expect(await decidesNow()).toEqual(DEFAULT);
   });

@@ -230,8 +230,12 @@ const POD_DOORS: Record<string, { inputs: number; doors: string[] }> = {
   // An app approved for the whole pod (decision 15a58e96, `pod_app_approval`).
   // And one marked trusted (`pod_app_trust`).
   "apps.ts": {
-    inputs: 2,
-    doors: ["tRPC apps.adminApprovePodApp", "tRPC apps.adminTrustApp"],
+    inputs: 3,
+    doors: [
+      "tRPC apps.adminApprovePodApp",
+      "tRPC apps.adminTrustApp",
+      "tRPC apps.adminSetAppDecides",
+    ],
   },
   // Review of 6 Nov (backend#874): the Hub twins of sensitive actions take
   // the proof of the SAME action (`action:<tRPC path>:<digest>`). Pod admin
