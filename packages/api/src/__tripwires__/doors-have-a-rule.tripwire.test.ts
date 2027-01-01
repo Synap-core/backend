@@ -168,9 +168,12 @@ describe("tripwire: every door has a rule or is on the shrinking list", () => {
     expect(find(got, "zzRuled")).toMatchObject({ from: "written", rule: RULE });
     expect(unlisted(got, LIST)).toEqual(["reaction effect: zzBare"]);
     // A listed effect that gains a rule must leave the list.
-    expect(stale(effectDoors({ roll_up: RULE }, ["roll_up"]), LIST)).toEqual([
-      "reaction effect: roll_up",
-    ]);
+    const others = doors.filter(
+      (d) => !(d.kind === "reaction effect" && d.name === "roll_up")
+    );
+    expect(
+      stale([...others, ...effectDoors({ roll_up: RULE }, ["roll_up"])], LIST)
+    ).toEqual(["reaction effect: roll_up"]);
   });
 
   it("control: a row whose door has a rule, or is gone, is red", () => {
