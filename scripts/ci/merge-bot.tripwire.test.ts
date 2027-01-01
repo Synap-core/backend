@@ -3622,7 +3622,11 @@ describe("merge-bot: why the queue failed a PR (scripts/ci/queue-failure.mjs)", 
     ["exit 134", { 1: ["Process completed with exit code 134."] }, "x"],
     ["exit 137", { 1: ["Process completed with exit code 137."] }, "x"],
     ["exit 139 under pnpm", {}, " ELIFECYCLE  Exit status 139"],
-    ["exit 134 under turbo", {}, "command (/x) pnpm run typecheck exited (134)"],
+    [
+      "exit 134 under turbo",
+      {},
+      "command (/x) pnpm run typecheck exited (134)",
+    ],
     [
       "heap OOM behind exit 1",
       { 1: ["Process completed with exit code 1."] },
