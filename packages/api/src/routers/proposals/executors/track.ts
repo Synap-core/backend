@@ -48,6 +48,7 @@ import {
   registerProposalExecutor,
   type ProposalEffect,
 } from "../execution-registry.js";
+import { assertMayWriteInSpace } from "../written-space.js";
 import { assertApplied, reportApproved } from "./shared.js";
 import {
   approvedRequestOf,
@@ -511,6 +512,22 @@ export function registerTrackExecutors(): void {
         throw new TRPCError({
           code: "BAD_REQUEST",
           message: "Stage-gate proposal is missing its goal",
+        });
+      }
+      // The goal is kept where its project is: whoever decides there resumes
+      // it, and in no space the project's own person, as on the goal's door.
+      const track = await getTrack(trackId, { userId });
+      const project =
+        track && (await loadVisibleProject(db, track.projectId, userId));
+      if (!project) {
+        throw new TRPCError({ code: "NOT_FOUND", message: "Goal not found" });
+      }
+      if (project.workspaceId) {
+        await assertMayWriteInSpace(proposal, userId, project.workspaceId);
+      } else {
+        await assertWorkspaceWrite(db, userId, {
+          workspaceId: null,
+          ownerId: project.userId,
         });
       }
       // Resume ONLY from `paused`, guarded in the WHERE so the decision and the

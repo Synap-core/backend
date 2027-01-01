@@ -80,6 +80,9 @@ vi.mock("@synap/database", async (importOriginal) => {
     ...actual,
     eq,
     inArray,
+    // The one membership, as the single read asks for it.
+    getWorkspaceMembership: async (_db: unknown, workspaceId: string) =>
+      h.memberships.find((m) => m.workspaceId === workspaceId),
     db: {
       query: {
         // `isPodAdmin` reads both of these.
@@ -337,7 +340,7 @@ describe("PRE-MERGE HOLE 2 — pod-wide rows were an unconditional allow", () =>
 });
 
 describe("the batched resolution is O(1) in page size, not O(rows)", () => {
-  it("a 40-row page across 2 workspaces costs 3 queries, none per row", async () => {
+  it("a 40-row page across 2 workspaces costs 4 queries, none per row", async () => {
     h.memberships = [{ workspaceId: WS, role: "admin" }];
     const rows = Array.from({ length: 40 }, (_, i) => ({
       id: `p-${i}`,
@@ -354,8 +357,10 @@ describe("the batched resolution is O(1) in page size, not O(rows)", () => {
     // 1 workspace-settings select (inArray over the 2 distinct ids)
     // + 1 batched membership read + 1 users select for the viewer's class
     // + `isPodAdmin` once for the page (no pod-admin space here, so its
-    // membership read is skipped).
-    expect(h.selectShapes).toEqual(["id,settings", "userType"]);
+    // membership read is skipped)
+    // + 1 read of the spaces they own by name, for their own rows in the space
+    // where they hold no member's row.
+    expect(h.selectShapes).toEqual(["id,settings", "userType", "id"]);
     expect(h.queryReads).toEqual([
       "workspaceMembers.findMany",
       "workspaces.findFirst",
