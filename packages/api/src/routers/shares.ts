@@ -358,6 +358,7 @@ export const sharesRouter = router({
     .meta(
       doorMeta({
         class: "person-only",
+        act: "record.change",
         target: { on: "row", kindField: "resourceType", field: "resourceId" },
       })
     )

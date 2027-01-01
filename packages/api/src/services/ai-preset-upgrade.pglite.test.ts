@@ -270,9 +270,16 @@ describe("the fixture (non-vacuity)", () => {
     expect(BEFORE_DEC22).toContain("market.install");
     expect(BEFORE_DEC22).not.toContain("personality.create");
     expect(BEFORE_DEC22).not.toContain("personality.update");
-    expect(LAST).toContain("personality.create");
-    expect(LAST).not.toContain("web.search");
+    const BEFORE_DEC28 = VERSIONS[3]!;
+    expect(BEFORE_DEC28).toContain("personality.create");
+    expect(BEFORE_DEC28).not.toContain("web.search");
+    // Before 1 Jan: no credential on a tool.
+    expect(LAST).toContain("web.search");
+    expect(LAST).not.toContain("tool.bind_credential");
+    expect(LAST).not.toContain("tool.unbind_credential");
     expect(NEW).toContain("web.search");
+    expect(NEW).toContain("tool.bind_credential");
+    expect(NEW).toContain("tool.unbind_credential");
     expect(NEW).toContain("share.create");
     expect(NEW).toContain("workspace_member.add");
     expect(NEW).toContain("personality.create");
@@ -289,8 +296,8 @@ describe("what still carries the untouched previous preset moves to the new one"
     expect(asSet(await capabilitiesOf(AGENT_DEFAULT))).toEqual(asSet(NEW));
     expect(asSet(await capabilitiesOf(COMPUTER))).toEqual(asSet(NEW));
     expect(asSet(await capabilitiesOf(AGENT_LAST))).toEqual(asSet(NEW));
-    // A stored copy of the version before gains the web search (28 Dec widening).
-    expect(await capabilitiesOf(AGENT_LAST)).toContain("web.search");
+    // A stored copy of the version before gains the 1 Jan asks.
+    expect(await capabilitiesOf(AGENT_LAST)).toContain("tool.bind_credential");
     const { rows } = await q<{ agent_metadata: { keep: string } }>(
       `select agent_metadata from users where id = $1`,
       [AGENT_DEFAULT]
@@ -340,7 +347,10 @@ describe("a person's or an app's key never moves (the new acts would run, not as
       for (const act of later)
         expect(rows[0]!.permissions, `${key} ${act}`).not.toContain(act);
     }
-    expect(NEW.filter((p) => !LAST.includes(p))).toEqual(["web.search"]);
+    expect(NEW.filter((p) => !LAST.includes(p)).sort()).toEqual([
+      "tool.bind_credential",
+      "tool.unbind_credential",
+    ]);
   });
 
   it("an app's key on an earlier preset keeps exactly what it had", async () => {

@@ -161,11 +161,17 @@ const ListCredentialsResponseSchema = z.object({
 });
 
 const BindCredentialResponseSchema = z.object({
+  // `linkId` is null and `status` is "proposed" when an agent caller proposes.
   linkId: z.string().nullable(),
+  status: z.enum(["updated", "proposed"]),
+  proposalId: z.string().nullable(),
 });
 
 const UnbindCredentialResponseSchema = z.object({
-  ok: z.literal(true),
+  // `ok` is false while `status` is "proposed": nothing was detached yet.
+  ok: z.boolean(),
+  status: z.enum(["updated", "proposed"]),
+  proposalId: z.string().nullable(),
 });
 
 // ── Register function ──────────────────────────────────────────────────────
@@ -403,6 +409,7 @@ export function registerToolsRoutes(app: HubHono): void {
     description:
       "Binds a vault secret to a principal (participant or entity) for this " +
       "tool's capability, stamping the secret's connection context. Owner-gated. " +
+      "An agent's call is proposed and writes nothing until approved. " +
       "The secret must exist and belong to the acting user. Requires hub-protocol.write scope.",
     request: {
       params: z.object({ id: z.string().uuid() }),
@@ -432,7 +439,8 @@ export function registerToolsRoutes(app: HubHono): void {
     summary: "Unbind a credential from a tool",
     description:
       "Clears a secret's connection context (the `linkId` path param is the " +
-      "secret id). Gated on secret ownership. Requires hub-protocol.write scope.",
+      "secret id). Gated on secret ownership. An agent's call is proposed and " +
+      "writes nothing until approved. Requires hub-protocol.write scope.",
     request: {
       params: z.object({
         id: z.string().uuid(),
@@ -898,89 +906,106 @@ export function registerToolsRoutes(app: HubHono): void {
   });
 
   // ── POST /tools/:id/credentials ─────────────────────────────────────────────
-  app.post("/tools/:id/credentials", async (c) => {
-    if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
-      return c.json(
-        { error: "Insufficient scope: hub-protocol.write required" },
-        403
-      );
+  app.post(
+    "/tools/:id/credentials",
+    hubDoor({
+      class: "governed",
+      act: "record.change",
+      target: { on: "row", table: "tools", field: "id" },
+    }),
+    async (c) => {
+      if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
+        return c.json(
+          { error: "Insufficient scope: hub-protocol.write required" },
+          403
+        );
+      }
+
+      const id = requireUuidParam(c, "id");
+      if (id instanceof Response) return id;
+      const idCheck = z.string().uuid().safeParse(id);
+      if (!idCheck.success) {
+        return c.json({ error: "id must be a UUID" }, 400);
+      }
+
+      const parsed = z
+        .object({
+          principalType: z.enum(["participant", "entity"]),
+          principalId: z.string().min(1),
+          secretId: z.string().uuid(),
+        })
+        .safeParse(await c.req.json().catch(() => null));
+      if (!parsed.success) {
+        return c.json({ error: parsed.error.message }, 400);
+      }
+      const { principalType, principalId, secretId } = parsed.data;
+
+      try {
+        const acting = await resolveActingContext(c, {});
+        if (!acting.ok) return c.json({ error: acting.error }, acting.status);
+
+        const ctx = await createHubProtocolCallerContext(
+          acting.userId,
+          c.get("scopes") as string[]
+        );
+        const caller = toolsRouter.createCaller(ctx as never);
+        const result = await caller.bindCredential({
+          toolId: id,
+          principalType,
+          principalId,
+          secretId,
+        });
+
+        return c.json(result, 200);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Unknown error";
+        logger.error({ err, id }, "tools bindCredential failed");
+        return c.json({ error: msg }, httpStatusForTrpcError(err));
+      }
     }
-
-    const id = requireUuidParam(c, "id");
-    if (id instanceof Response) return id;
-    const idCheck = z.string().uuid().safeParse(id);
-    if (!idCheck.success) {
-      return c.json({ error: "id must be a UUID" }, 400);
-    }
-
-    const parsed = z
-      .object({
-        principalType: z.enum(["participant", "entity"]),
-        principalId: z.string().min(1),
-        secretId: z.string().uuid(),
-      })
-      .safeParse(await c.req.json().catch(() => null));
-    if (!parsed.success) {
-      return c.json({ error: parsed.error.message }, 400);
-    }
-    const { principalType, principalId, secretId } = parsed.data;
-
-    try {
-      const acting = await resolveActingContext(c, {});
-      if (!acting.ok) return c.json({ error: acting.error }, acting.status);
-
-      const ctx = await createHubProtocolCallerContext(
-        acting.userId,
-        c.get("scopes") as string[]
-      );
-      const caller = toolsRouter.createCaller(ctx as never);
-      const result = await caller.bindCredential({
-        toolId: id,
-        principalType,
-        principalId,
-        secretId,
-      });
-
-      return c.json(result, 200);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "Unknown error";
-      logger.error({ err, id }, "tools bindCredential failed");
-      return c.json({ error: msg }, httpStatusForTrpcError(err));
-    }
-  });
+  );
 
   // ── DELETE /tools/:id/credentials/:linkId ───────────────────────────────────
-  app.delete("/tools/:id/credentials/:linkId", async (c) => {
-    if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
-      return c.json(
-        { error: "Insufficient scope: hub-protocol.write required" },
-        403
-      );
+  app.delete(
+    "/tools/:id/credentials/:linkId",
+    // The `linkId` is the secret: its row is the one this changes.
+    hubDoor({
+      class: "governed",
+      act: "record.change",
+      target: { on: "row", table: "secrets", field: "linkId" },
+    }),
+    async (c) => {
+      if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
+        return c.json(
+          { error: "Insufficient scope: hub-protocol.write required" },
+          403
+        );
+      }
+
+      const linkId = requireUuidParam(c, "linkId");
+      if (linkId instanceof Response) return linkId;
+      const linkIdCheck = z.string().uuid().safeParse(linkId);
+      if (!linkIdCheck.success) {
+        return c.json({ error: "linkId must be a UUID" }, 400);
+      }
+
+      try {
+        const acting = await resolveActingContext(c, {});
+        if (!acting.ok) return c.json({ error: acting.error }, acting.status);
+
+        const ctx = await createHubProtocolCallerContext(
+          acting.userId,
+          c.get("scopes") as string[]
+        );
+        const caller = toolsRouter.createCaller(ctx as never);
+        const result = await caller.unbindCredential({ linkId });
+
+        return c.json(result, 200);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Unknown error";
+        logger.error({ err, linkId }, "tools unbindCredential failed");
+        return c.json({ error: msg }, httpStatusForTrpcError(err));
+      }
     }
-
-    const linkId = requireUuidParam(c, "linkId");
-    if (linkId instanceof Response) return linkId;
-    const linkIdCheck = z.string().uuid().safeParse(linkId);
-    if (!linkIdCheck.success) {
-      return c.json({ error: "linkId must be a UUID" }, 400);
-    }
-
-    try {
-      const acting = await resolveActingContext(c, {});
-      if (!acting.ok) return c.json({ error: acting.error }, acting.status);
-
-      const ctx = await createHubProtocolCallerContext(
-        acting.userId,
-        c.get("scopes") as string[]
-      );
-      const caller = toolsRouter.createCaller(ctx as never);
-      const result = await caller.unbindCredential({ linkId });
-
-      return c.json(result, 200);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "Unknown error";
-      logger.error({ err, linkId }, "tools unbindCredential failed");
-      return c.json({ error: msg }, httpStatusForTrpcError(err));
-    }
-  });
+  );
 }

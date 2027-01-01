@@ -315,6 +315,14 @@ export function proposalHeading(
     !special && p.targetType === "track" && saysMoreThanTheGoal(payload)
       ? p.request?.summary?.trim() || null
       : null;
+  // A credential attached to a tool, or detached, is titled by the pod: the
+  // payload holds ids, and the sentence names the secret and the tool.
+  const toolCredential =
+    !special &&
+    p.targetType === "tool" &&
+    (action === "bindCredential" || action === "unbindCredential")
+      ? p.request?.summary?.trim() || null
+      : null;
   // An update that only sets properties or fields says which, on what: `Set
   // session on "<PR title>"`, never a bare "Update" that says nothing.
   const setProps =
@@ -339,6 +347,7 @@ export function proposalHeading(
     viewCopy ??
     credentialTitle ??
     goalAsk ??
+    toolCredential ??
     setTitle;
   const heading =
     read ??
@@ -366,6 +375,7 @@ export function proposalHeading(
       viewCopy ??
       credentialTitle ??
       goalAsk ??
+      toolCredential ??
       setTitle ??
       (name ? buildObjectActionTitle({ action, objectName: name }) : heading),
   };

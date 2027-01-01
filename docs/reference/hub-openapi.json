@@ -21580,7 +21580,7 @@
       "post": {
         "tags": ["Tools"],
         "summary": "Bind a credential to a principal/entity for a tool",
-        "description": "Binds a vault secret to a principal (participant or entity) for this tool's capability, stamping the secret's connection context. Owner-gated. The secret must exist and belong to the acting user. Requires hub-protocol.write scope.",
+        "description": "Binds a vault secret to a principal (participant or entity) for this tool's capability, stamping the secret's connection context. Owner-gated. The secret must exist and belong to the acting user. An agent's call is proposed and writes nothing until approved. Requires hub-protocol.write scope.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
@@ -21615,8 +21615,15 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "properties": { "linkId": { "type": ["string", "null"] } },
-                  "required": ["linkId"]
+                  "properties": {
+                    "linkId": { "type": ["string", "null"] },
+                    "status": {
+                      "type": "string",
+                      "enum": ["updated", "proposed"]
+                    },
+                    "proposalId": { "type": ["string", "null"] }
+                  },
+                  "required": ["linkId", "status", "proposalId"]
                 }
               }
             }
@@ -21660,7 +21667,7 @@
       "delete": {
         "tags": ["Tools"],
         "summary": "Unbind a credential from a tool",
-        "description": "Clears a secret's connection context (the `linkId` path param is the secret id). Gated on secret ownership. Requires hub-protocol.write scope.",
+        "description": "Clears a secret's connection context (the `linkId` path param is the secret id). Gated on secret ownership. An agent's call is proposed and writes nothing until approved. Requires hub-protocol.write scope.",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
@@ -21683,8 +21690,15 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "properties": { "ok": { "type": "boolean", "enum": [true] } },
-                  "required": ["ok"]
+                  "properties": {
+                    "ok": { "type": "boolean" },
+                    "status": {
+                      "type": "string",
+                      "enum": ["updated", "proposed"]
+                    },
+                    "proposalId": { "type": ["string", "null"] }
+                  },
+                  "required": ["ok", "status", "proposalId"]
                 }
               }
             }

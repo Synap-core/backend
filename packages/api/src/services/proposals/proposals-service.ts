@@ -409,6 +409,18 @@ export const PROTECTED_FIELDS_BY_TYPE: Readonly<
     "definition",
     "catalog",
   ],
+  // A credential on a tool (`tool/bindCredential`, `unbindCredential`): which
+  // tool, which secret and for whom IS the request, and `_summary` is the
+  // sentence the card shows.
+  "tool.bindCredential": [
+    "data",
+    "id",
+    "secretId",
+    "principalType",
+    "principalId",
+    "_summary",
+  ],
+  "tool.unbindCredential": ["data", "id", "secretId", "_summary"],
   // Access to a secret (`vault/grant`): which secret, for whom, in which
   // space and for how long IS the request. `data` stands for a payload sent
   // back whole, which could leave one out.
