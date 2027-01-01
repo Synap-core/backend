@@ -202,7 +202,11 @@ const UpdateDocumentSchema = z.object({
 });
 
 const CreateDocumentSchema = z.object({
-  title: z.string().min(1),
+  /**
+   * Absent (the command bar's "new document", frame contract 76): the create
+   * door names it, as it does for an upload (`namedDocumentBody`: "Untitled").
+   */
+  title: z.string().min(1).optional(),
   content: z.string().default(""),
   type: DocumentTypeSchema.default("markdown"),
   /** Optional: when omitted, uses X-Workspace-Id header (workspaceLink). */
@@ -236,7 +240,23 @@ const CreateDocumentSchema = z.object({
    * by the HTML page door, stored on `metadata.reads`; absent = `[]`.
    */
   reads: z.unknown().optional(),
+  /**
+   * The FRAMED VIEW asking (frame contract 76: the command bar makes a
+   * document, `create_document`), as pod admin's frame host stamps it: an
+   * IDENTITY, never a trust claim. Its trust is resolved from the pod's own
+   * rows (`resolveViewTrust`); an untrusted view writes nothing.
+   */
+  viewContext: z
+    .object({
+      viewId: z.string().uuid().optional(),
+      typeKey: z.string().max(200).optional(),
+    })
+    .optional(),
 });
+
+/** Why an untrusted framed view's `create_document` is refused (frame contract 76). */
+export const UNTRUSTED_VIEW_CREATE_DOCUMENT =
+  "This view is not trusted to make a document for you: make it from Documents.";
 
 // ============================================================================
 // ROUTER
@@ -311,8 +331,26 @@ export const documentsRouter = router({
    */
   create: podProcedure
     .input(CreateDocumentSchema)
-    .mutation(async ({ ctx, input }) => {
+    .mutation(async ({ ctx, input: stamped }) => {
       const userId = requireUserId(ctx.userId);
+      const { viewContext, ...input } = stamped;
+      // An untrusted view writes nothing: refused BEFORE anything is stored
+      // (the same check as `library.add` and `capture.submit`).
+      if (viewContext) {
+        const { resolveViewTrust } =
+          await import("../services/view-trust-service.js");
+        const trust = await resolveViewTrust(
+          viewContext,
+          userId,
+          input.workspaceId ?? ctx.workspaceId ?? null
+        );
+        if (!trust.trusted) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: UNTRUSTED_VIEW_CREATE_DOCUMENT,
+          });
+        }
+      }
       // Placement via the ONE door (no 400): an explicit input/header workspace
       // wins (rung 1); with no signal a document lands pod-wide — documents are
       // pod-wide-natured and the MinIO path keys on userId, not workspace.
@@ -352,7 +390,9 @@ export const documentsRouter = router({
       const createInput = {
         ownerUserId: userId,
         workspaceId,
-        title: input.title,
+        // No name: the create door takes a markdown body's leading `# `, else
+        // "Untitled" (as the upload door does).
+        title: input.title ?? "",
         content: input.content || "",
         ...scoped,
         ...(duplicatedFrom ? { metadata: { duplicatedFrom } } : {}),
