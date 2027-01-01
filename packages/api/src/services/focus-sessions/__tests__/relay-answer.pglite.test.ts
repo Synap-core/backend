@@ -406,6 +406,10 @@ describe("the relay door", () => {
         ($3, 'r@example.test', 'Researcher', 'UTC', 'agent', 'researcher')`,
       [OWNER, AGENT, OTHER_AGENT]
     );
+    await q(
+      `insert into pod_members (id, user_id, pod_role) values ($1, $2, 'owner')`,
+      [randomUUID(), OWNER]
+    );
     // An external agent: it holds its own door key (never woken by the pod).
     await q(
       `insert into api_keys (id, user_id, key_type, linked_user_id) values ($1, $2, 'hub_inbound', $3)`,

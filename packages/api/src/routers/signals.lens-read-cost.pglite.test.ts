@@ -34,6 +34,10 @@ const h = vi.hoisted(() => ({
   },
 }));
 
+vi.mock("../notifications/subject-access.js", () => ({
+  // Who may open what it is about: `notices-follow-their-reader`.
+  withholdUnreadable: async (_userId: string, rows: unknown[]) => rows,
+}));
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const { PGlite } = await import("@electric-sql/pglite");
