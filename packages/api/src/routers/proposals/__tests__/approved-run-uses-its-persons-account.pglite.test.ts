@@ -818,6 +818,8 @@ describe("the account rule under the door that answers first", () => {
       sendExternalMessage({
         userId: BEN,
         threadId: "t-1",
+        // A mailbox behind a bridge: the send names no account.
+        accountId: "",
         body: "Hello",
         alreadyApproved: true,
         proposalId: randomUUID(),

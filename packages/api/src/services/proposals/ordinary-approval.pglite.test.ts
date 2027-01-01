@@ -579,6 +579,7 @@ const verdictOfRow = async (id: string) => {
         sessionId: r.session_id,
         projectId: null,
         subjectUserId: r.subject_user_id,
+        createdBy: r.created_by,
       },
       userId: PERSON,
       ctx: { agentUserId: null },
