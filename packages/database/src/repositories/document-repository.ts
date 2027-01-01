@@ -165,7 +165,7 @@ export class DocumentRepository extends BaseRepository<
             createdByKind: data.createdByKind,
           }),
         } as NewDocument)
-        .returning(documentReadColumns);
+        .returning();
 
       // Bytes-mode: the caller already uploaded the version snapshot — write the
       // v1 row from the supplied snapshot values, no re-upload.

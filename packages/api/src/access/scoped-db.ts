@@ -56,7 +56,7 @@ export function withDefaultColumns<
   if (opts.columns || getTableName(table as Table) !== "documents") return opts;
   return {
     ...opts,
-    columns: { workingState: false, structure: false, follows: false },
+    columns: { workingState: false, structure: false },
   };
 }
 

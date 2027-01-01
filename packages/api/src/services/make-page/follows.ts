@@ -249,11 +249,7 @@ export async function followsOfNewPage(input: {
       places,
     };
   } catch (error) {
-    logger.error(
-      { err: error, documentId: source.id },
-      "A page's record could not be worked out: it follows nothing"
-    );
-    return null;
+    throw error;
   }
 }
 
@@ -411,10 +407,6 @@ export async function followsAfterSave(input: {
       places: carryPlaces(old.places, input.texts),
     };
   } catch (error) {
-    logger.error(
-      { err: error, documentId: page.id },
-      "A page's record could not be worked out for its save: it follows nothing"
-    );
-    return null;
+    throw error;
   }
 }

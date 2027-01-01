@@ -141,7 +141,6 @@ export async function handleDocumentRestore(
         // The deck that drew this body, or none, and what the page remembered
         // it showed with it (the door stamps the revision this write makes).
         structure: version.structure,
-        follows: version.follows,
         checkpoint: { message: `Restored from version ${version.version}` },
       }
     );

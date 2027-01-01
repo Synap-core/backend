@@ -355,7 +355,7 @@ export async function claimDocumentRevision(
   const follows = writesContent
     ? options.follows
       ? { ...options.follows, page: claimed.contentRevision }
-      : null
+      : claimed.follows
     : claimed.follows;
   // A version row keeps a record only while it was true of the body the row
   // holds: one stamped for another revision is doubtful, and a restore would
