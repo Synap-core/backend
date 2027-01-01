@@ -171,7 +171,17 @@ vi.mock("../../../lib/trpc", async () => ({
         useQuery: () => ({ data: undefined, isLoading: true, error: null }),
       },
     },
-    workspaces: { get: { useQuery: () => ({ data: undefined }) } },
+    workspaces: {
+      get: { useQuery: () => ({ data: undefined }) },
+      // The reader's own spaces, which name who can decide. Here the read fails.
+      list: {
+        useQuery: () => ({
+          data: undefined,
+          isError: true,
+          error: { message: "no answer" },
+        }),
+      },
+    },
     governanceRules: {
       actionModes: { useQuery: () => ({ data: undefined }) },
       create: { useMutation: () => ({ mutate() {}, isPending: false }) },
@@ -598,6 +608,16 @@ describe("where approving files the record", () => {
         { viewerCanReview: false }
       )
     ).not.toContain("data-request-filing");
+  });
+
+  it("not theirs to decide, and their spaces could not be read: the page says they can't decide", () => {
+    const html = drawn(undefined, {
+      viewerCanReview: false,
+      viewerCanReviewReason: "not-authorized: requires admin",
+      workspaceId: "w1",
+    });
+    expect(html).toContain("data-cannot-decide");
+    expect(text(html)).toContain(REQUEST_EN["cannotDecide.unknown"]);
   });
 });
 
