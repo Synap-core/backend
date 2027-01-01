@@ -1049,6 +1049,57 @@ describe("an invite to the pod: a pod owner's or admin's seat decides by itself 
     await expect(podInvite(OLGA)).resolves.toBeDefined();
   });
 
+  /** A pod admin whose role is CHOSEN on their pod seat: the one who is limited. */
+  async function adminWithPodRole(perms: string[]) {
+    const admin = await person();
+    await seat(POD_ADMIN, admin, "admin");
+    await q(
+      `insert into pod_members (user_id, pod_role) values ($1, 'admin') on conflict do nothing`,
+      [admin]
+    );
+    await roles(OLGA).give({
+      roleId: await role(perms),
+      userId: admin,
+      at: { kind: "pod" },
+    });
+    return admin;
+  }
+
+  // Only a pod owner or admin makes a pod invite (`routers/workspaces/invites.ts`),
+  // so the only inviter a seat limits is one whose pod seat holds a chosen role:
+  // the ordinary width check already refuses a wider role for them.
+  it("a pod admin with a role chosen on their pod seat is refused a wider role at making (the ordinary width check)", async () => {
+    const admin = await adminWithPodRole(JOBS);
+    await expect(
+      podInvite(admin, {
+        teamRoleId: await role(["entity.*.read", "document.read"]),
+      })
+    ).rejects.toMatchObject(WIDER);
+  });
+
+  it("made while unlimited, then the role is chosen on their pod seat, then accepted: no seat, the invite kept", async () => {
+    const admin = await person();
+    await seat(POD_ADMIN, admin, "admin");
+    await q(
+      `insert into pod_members (user_id, pod_role) values ($1, 'admin') on conflict do nothing`,
+      [admin]
+    );
+    const sent = await podInvite(admin, {
+      teamRoleId: await role(["entity.*.read", "document.read"]),
+    });
+    await roles(OLGA).give({
+      roleId: await role(JOBS),
+      userId: admin,
+      at: { kind: "pod" },
+    });
+    const who = await person();
+    await expect(
+      spaces(who).acceptInvite({ token: sent.token })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    const kept = await q(`select 1 from invites where id = $1`, [sent.id]);
+    expect(kept).toHaveLength(1);
+  });
+
   it("a pod admin limited to jobs by a space seat invites with any role they may give", async () => {
     const admin = await person();
     await seat(POD_ADMIN, admin, "admin");

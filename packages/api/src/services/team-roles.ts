@@ -460,46 +460,7 @@ export async function stillWithin(
   if (!own) return null;
   const width =
     "seatRole" in role ? await widthOfSeatRole(role.seatRole, at, conn) : role;
-  return (
-    (await widerThan(own, width, conn)) === null &&
-    // A role the pod seat holds decides alone what they read in no space.
-    (at.kind !== "pod" || noSpaceBeyond(own, width) === null)
-  );
-}
-
-/**
- * What a role on the POD seat reads in no space that the giver, limited there
- * by their own seats (`Own.noSpace`), does not: a person invited to the pod has
- * no other seat yet, so that role alone is what they read there.
- */
-function noSpaceBeyond(own: Own, role: RoleWidth): string | null {
-  if (own.owner || !own.noSpace) return null;
-  const beyond = permitsBeyond(role, {
-    permissions: [...own.noSpace],
-    base: own.role.base,
-  });
-  return beyond.length > 0
-    ? `in records kept in no space your roles allow less: not ${beyond.slice(0, 3).join(", ")}.`
-    : null;
-}
-
-/**
- * An invite to the POD gives its role on the pod seat: refused when that role
- * reads in no space what the inviter, limited there by their own seats, does not
- * (made, renewed or, through `stillWithin`, accepted).
- */
-export async function assertPodGiftNoSpaceWithin(
-  actorId: string,
-  role: RoleWidth | { seatRole: string },
-  conn: RoleConn = db
-): Promise<void> {
-  const at: TeamRoleGivenAt = { kind: "pod" };
-  const own = await ownAt(actorId, at, conn);
-  if (!own) return;
-  const width =
-    "seatRole" in role ? await widthOfSeatRole(role.seatRole, at, conn) : role;
-  const why = noSpaceBeyond(own, width);
-  if (why) refuseWider(why);
+  return (await widerThan(own, width, conn)) === null;
 }
 
 /** Does `after` let its holders do or see anything `before` did not? */
