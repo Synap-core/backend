@@ -6,6 +6,7 @@
  */
 import { CONTEXT_ROOT_PATTERN, resolveReferencePath } from "./context-path.js";
 import { resolveTemplate } from "./template-resolve.js";
+import { askingWhetherThereIsARecord } from "../utils/withheld-record.js";
 import type { StepContext } from "./automation-executor-types.js";
 
 function resolveOperandList(raw: string, context: StepContext): string[] {
@@ -48,8 +49,9 @@ function resolveOperandList(raw: string, context: StepContext): string[] {
 
 export function evaluateCondition(
   expression: string,
-  context: StepContext
+  runContext: StepContext
 ): boolean {
+  const context = askingWhetherThereIsARecord(runContext);
   // Parse simple comparison: left op right
   const match = expression.match(/^(.+?)\s*(===|!==|==|!=|>=|<=|>|<)\s*(.+)$/);
 

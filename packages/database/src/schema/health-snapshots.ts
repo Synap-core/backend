@@ -8,6 +8,10 @@
  * (`neutral` = shown, never judged; founder decision 565e991e: marks, no
  * single score). `detail` carries what a reader shows beside the number:
  * `breakdown`, `sample`, `error`, `label`, `unit`, `windowDays`.
+ *
+ * ONE OTHER WRITER: the door report (`@synap/api` `access/door-report.ts`, key
+ * `doors.report`), whose rows each hold one process's counts since its last
+ * row: they are summed, never read as "the newest reading".
  */
 
 import {

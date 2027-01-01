@@ -298,6 +298,33 @@ describe("presenceDialogView: Set up this device (Add this device, 9 Nov 2026)",
     expect(code.setUp).toBe(true);
   });
 
+  it("no passkey at all, and this browser can create one: it is the main action, once", () => {
+    expect(
+      presenceDialogView({
+        phase: ready({ passkey: false }),
+        passkeySupported: true,
+        setUpAllowed: true,
+      })
+    ).toMatchObject({ primary: "setUp", secondary: "tryAgain", setUp: false });
+  });
+
+  it("only Relay can confirm: its line leads, with no “add a passkey” notice", () => {
+    const phase = ready({ passkey: false, label: ["iPhone"] });
+    const base = { phase, passkeySupported: true, setUpAllowed: true };
+    expect(presenceDialogView(base)).toMatchObject({
+      relayLead: true,
+      relayDevice: "iPhone",
+      notice: null,
+      primary: "tryAgain",
+      setUp: true,
+    });
+    // What Relay cannot sign never leads with it.
+    expect(presenceDialogView({ ...base, inBrowserOnly: true })).toMatchObject({
+      relayLead: false,
+      primary: "setUp",
+    });
+  });
+
   it("not offered before the prompt ran, while it runs, nor on a failed read", () => {
     expect(
       presenceDialogView({

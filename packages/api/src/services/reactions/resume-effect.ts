@@ -80,7 +80,8 @@ export const resumeEffect: TargetedEffect<"resume"> = {
   async planFor(target) {
     if (
       target.subjectType === "automation" ||
-      target.subjectType === "automation_run"
+      target.subjectType === "automation_run" ||
+      target.subjectType === "apiKey"
     )
       return null;
     const hold = await holdOfTarget(db, target);

@@ -135,6 +135,9 @@ export function deckFromMade(input: MadeInput): Deck | null {
   try {
     const taken = new Map<string, number>();
     const ids = new Set<string>();
+    // Notes the page holds, whatever its recipe says: a version restored keeps
+    // them, and the next save must print them.
+    let noted = false;
     // One past the most a deck holds is enough for its reader to refuse it.
     const nodes = tree(body, ours).slice(0, MAX_SLIDES + 1);
     const slides = nodes.map((node, i): Slide => {
@@ -149,6 +152,7 @@ export function deckFromMade(input: MadeInput): Deck | null {
         return notOurs();
       if (aside !== undefined && (!isTag(aside) || aside.tag !== "aside"))
         return notOurs();
+      if (aside !== undefined) noted = true;
       const named = node.attrs["data-block-id"] ?? "";
       const id = isId(named) && !ids.has(named) ? named : freshId("slide", ids);
       ids.add(id);
@@ -175,7 +179,7 @@ export function deckFromMade(input: MadeInput): Deck | null {
       lang: input.lang,
       size,
       theme: settings.theme === "ink" ? "ink" : "paper",
-      showNotes: settings.notes === true,
+      showNotes: settings.notes === true || noted,
       slides,
     };
   } catch (error) {

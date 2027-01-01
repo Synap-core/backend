@@ -60,7 +60,8 @@ let db: any;
 
 beforeAll(async () => {
   pg = new PGlite();
-  for (const t of [entities, entityIdentitySignals]) {
+  // `users`: the strong match reads who the asker stands for (own first).
+  for (const t of [schema.users, entities, entityIdentitySignals]) {
     await pg.exec(ddlFor(t as unknown as PgTable));
   }
   await pg.exec(

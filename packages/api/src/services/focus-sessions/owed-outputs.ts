@@ -243,6 +243,11 @@ export interface OwedSlot {
   projectId: string | null;
   /** The DECLARED label — the key every slot door matches on. */
   label: string;
+  /**
+   * What identifies the ask in its session: the slot's stored key, else the one
+   * derived for it (`deriveSlotKeys`), unique even where two share a label.
+   */
+  slotKey?: string;
   kind: string;
   icon?: string;
   blockedReason?: ExpectedOutput["blockedReason"];
@@ -539,7 +544,8 @@ export function projectOwedSlots(
         }
       : null;
   const owed: OwedSlot[] = [];
-  for (const slot of outputs) {
+  const keys = deriveSlotKeys(outputs);
+  for (const [i, slot] of outputs.entries()) {
     if (!slot || typeof slot !== "object") continue;
     if (!isOwedSlot(slot, outputs)) continue;
     // THE rule's class, on the needs-you read. A slot it puts in NO list
@@ -569,6 +575,7 @@ export function projectOwedSlots(
       workspaceId: row.workspaceId,
       projectId: row.projectId,
       label: slot.label,
+      ...(keys[i] ? { slotKey: keys[i] } : {}),
       kind: slot.kind,
       ...(slot.icon !== undefined ? { icon: slot.icon } : {}),
       ...(slot.blockedReason !== undefined

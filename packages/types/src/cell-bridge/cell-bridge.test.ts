@@ -604,6 +604,8 @@ describe("the read allowlist", () => {
         "documents.picture",
         // Frame contract 73: a page edited by hand.
         "pageLayout.get",
+        // Frame contract 75: one image of a markdown document.
+        "documents.image",
       ].sort()
     );
   });

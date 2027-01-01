@@ -470,12 +470,13 @@ export const AccessRequestDecidedPayload = z.looseObject({
 
 /**
  * `automation.conversation_left_out`: it read less, a message did not start it,
- * the message named no conversation, or it read fewer records because not
- * everybody who reads the run may read them. Its person's own event, in no
+ * the message named no conversation, it read fewer records because not
+ * everybody who reads the run may read them, or a record did not start it
+ * because it reads the whole pod and not everybody there reads that record. Its person's own event, in no
  * space.
  */
 export const AutomationConversationLeftOutPayload = z.looseObject({
-  what: z.enum(["read", "start", "unnamed", "records"]),
+  what: z.enum(["read", "start", "unnamed", "records", "record_start"]),
   inSpace: z.boolean(),
 });
 
@@ -804,6 +805,13 @@ export const StandingSentPayload = z.looseObject({
   rules: z.array(
     z.looseObject({ skillId: id, revision: z.number().nullable() })
   ),
+});
+
+/** A public link was handed back to be copied again (`public-link.ts`). */
+export const SharingLinkCopiedPayload = z.looseObject({
+  shareId: id,
+  resourceType: z.string(),
+  resourceId: id,
 });
 
 /** A stored skill's body was loaded (`delivery-record.ts`). */

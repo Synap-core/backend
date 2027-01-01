@@ -24,6 +24,7 @@
  *   (`PRECONDITION_FAILED`), naming the fix.
  */
 
+import { doorMeta } from "../access/door-rule.js";
 import { z } from "zod";
 import {
   db,
@@ -416,6 +417,13 @@ export const sourceConfigsRouter = router({
     }),
 
   delete: podAdminProcedure
+    .meta(
+      doorMeta({
+        class: "admin",
+        act: "record.delete",
+        target: { on: "row", table: "source_configs", field: "id" },
+      })
+    )
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ input, ctx }) => {
       const existing = await db.query.sourceConfigs.findFirst({

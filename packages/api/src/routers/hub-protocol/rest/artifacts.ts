@@ -332,6 +332,9 @@ export function registerArtifactsRoutes(app: HubHono): void {
       const perm = await checkPermissionOrPropose({
         userId,
         agentUserId,
+        // The session it is recorded in (`assertMayRecordOutput` above judged
+        // it): the gate holds the write by THAT session's rule.
+        ...(body.sessionId ? { sessionId: body.sessionId } : {}),
         workspaceId,
         subjectType: "artifact",
         action: "create",

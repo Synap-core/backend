@@ -106,7 +106,8 @@ import {
   resolvePublicFields,
 } from "./exposure-policy.js";
 import { isPublicationLive, isSiteLive } from "./publication-live.js";
-import { buildPublishedSnapshot, publishPinId } from "./publish-service.js";
+import { buildPublishedSnapshot } from "./publish-service.js";
+import { publishPinId } from "./published-text.js";
 import {
   resolveSiteConfig,
   SITE_PUBLISHED_AT_SORT,
