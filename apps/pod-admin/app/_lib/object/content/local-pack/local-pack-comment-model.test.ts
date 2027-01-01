@@ -12,6 +12,7 @@ import { SessionAnchorSchema } from "@synap-core/types/comment-anchor";
 import {
   commentListView,
   commentTargetOf,
+  objectCommentInput,
   pastedPicture,
   sessionCommentInput,
   storePicture,
@@ -296,5 +297,43 @@ describe("a picture on the comment", () => {
       words: { key: "attach.noSpace" },
     });
     expect(uploads).toEqual(["ws-1", "ws-1"]);
+  });
+});
+
+describe("a comment on a view or a page itself", () => {
+  const view = { object: { type: "view", id: DOC } } as const;
+  const page = { object: { type: "document", id: DOC } } as const;
+
+  it("names the thing, with its picture, and nothing when there are no words", () => {
+    expect(objectCommentInput(view, SESSION, " Cut off ", "r1")).toEqual({
+      anchor: { kind: "view", viewId: DOC, screenshot: SESSION },
+      content: "Cut off",
+      clientRequestId: "r1",
+    });
+    expect(
+      objectCommentInput(page, undefined, "Cut off", "r1")?.anchor
+    ).toEqual({ kind: "document", documentId: DOC });
+    expect(objectCommentInput(view, SESSION, "  ", "r1")).toBeNull();
+  });
+
+  it("every thread is drawn, each with its picture: no other page holds the rest", () => {
+    const threads = [view, page, view, page].map((target, i) => ({
+      id: `t${i}`,
+      content: "Look",
+      userId: "me",
+      authorType: "human",
+      agentUserId: null,
+      timestamp: `2026-12-30T20:0${i}:00.000Z`,
+      anchor: objectCommentInput(target, SESSION, "x", "r")?.anchor,
+      replies: [],
+    }));
+    const drawn = commentListView(
+      { isError: false, data: { counts: { open: 4 }, threads } },
+      "me",
+      Infinity
+    );
+    expect(
+      drawn.state === "threads" && drawn.threads.map((t) => t.picture)
+    ).toEqual([SESSION, SESSION, SESSION, SESSION]);
   });
 });

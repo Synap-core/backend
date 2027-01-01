@@ -206,6 +206,30 @@ describe("Share in the reader: one state, held outside the popovers", () => {
   });
 });
 
+describe("Comment in the reader", () => {
+  const comments = (props: Partial<Parameters<typeof OpenReader>[0]>) => {
+    act(() =>
+      root.render(
+        <OpenReader
+          layout="fill"
+          header={{ kind: "view", title: "Roadmap" }}
+          {...props}
+        >
+          <p>body</p>
+        </OpenReader>
+      )
+    );
+    return host.querySelectorAll('button[aria-label="Comment"]').length;
+  };
+
+  it("one on a saved view; none on a text document, whose margin has them", () => {
+    expect(
+      comments({ shareSubject: { resourceType: "view", resourceId: "v1" } })
+    ).toBe(1);
+    expect(comments({ shareSubject: null, shareDocumentId: "d1" })).toBe(0);
+  });
+});
+
 describe("a web page that is the body of something else", () => {
   it("has no public link of its own to offer, and no row that says so", async () => {
     h.type = "html";

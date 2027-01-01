@@ -36,7 +36,7 @@ import { besideTarget, withBeside } from "../../beside/beside-model";
 export type PageWindowStart = "home" | "mark" | "back";
 /** One window control at the end (right) of the cell's top row. */
 export type PageWindowEnd =
-  "more" | "full-screen" | "close" | "side-panel" | "share";
+  "more" | "full-screen" | "close" | "side-panel" | "comment" | "share";
 
 export interface PageWindowControls {
   start: readonly PageWindowStart[];
@@ -73,16 +73,21 @@ export function pageWindowControls(o: {
    * turn it. Absent: true.
    */
   switchable?: boolean;
+  /** The object takes comments from its page (a saved view). */
+  commentable?: boolean;
 }): PageWindowControls {
   if (o.placement === "side")
     return { start: [], end: ["full-screen", "close"] };
   const fits = o.fits ?? o.wide;
+  const last: PageWindowEnd[] = o.commentable
+    ? ["comment", "share"]
+    : ["share"];
   const end: PageWindowEnd[] =
     fits && o.canGoHome && o.besideable
       ? o.switchable === false
-        ? ["side-panel", "share"]
-        : ["side-panel", "more", "share"]
-      : ["share"];
+        ? ["side-panel", ...last]
+        : ["side-panel", "more", ...last]
+      : last;
   if (!o.wide) return { start: ["back"], end };
   return { start: [o.canGoHome ? "home" : "mark"], end };
 }

@@ -59,6 +59,7 @@ import { AgentMark } from "../../provenance-chips";
 import { en, fr } from "./copy";
 import {
   commentListView,
+  objectCommentInput,
   pastedPicture,
   sessionCommentInput,
   storePicture,
@@ -66,6 +67,7 @@ import {
   type CommentListFacts,
   type CommentListView,
   type CommentTarget,
+  type ObjectCommentTarget,
   type ScreenNow,
 } from "./local-pack-comment-model";
 
@@ -115,7 +117,8 @@ export function CommentPanel({
   screen,
   onViewerChange,
 }: {
-  target: CommentTarget;
+  /** The work session a screen is commented to, or the view or page itself. */
+  target: CommentTarget | ObjectCommentTarget;
   /** What was on screen elsewhere (a preview); absent = this window. */
   screen?: ScreenNow;
   onViewerChange: (open: boolean) => void;
@@ -128,8 +131,12 @@ export function CommentPanel({
   const locale = useConsoleLocale();
   const utils = trpc.useUtils();
   const me = trpc.users.me.useQuery(undefined, { staleTime: 300_000 });
+  const about = "object" in target ? target.object : null;
   const listInput = {
-    object: { type: "session" as const, id: target.sessionId },
+    object:
+      "object" in target
+        ? target.object
+        : { type: "session" as const, id: target.sessionId },
     state: "open" as const,
   };
   const list = trpc.comments.list.useQuery(listInput, {
@@ -175,8 +182,14 @@ export function CommentPanel({
     setStoring(true);
     try {
       const kept = await storePicture({
-        readSession: () =>
-          utils.focusSessions.get.fetch({ id: target.sessionId }),
+        readSession: async () => {
+          if (!("object" in target))
+            return utils.focusSessions.get.fetch({ id: target.sessionId });
+          const { type, id } = target.object;
+          return type === "view"
+            ? (await utils.views.get.fetch({ id, includeContent: false })).view
+            : (await utils.documents.get.fetch({ documentId: id })).document;
+        },
         upload: (workspaceId) =>
           uploadSessionFile({
             podUrl: podUrl(),
@@ -203,20 +216,23 @@ export function CommentPanel({
     setOutcome(null);
     const screenshot = attach.file ? await pictureId(attach.file) : undefined;
     if (screenshot === null) return;
-    const input = sessionCommentInput(
-      target,
-      {
-        ...(screen ?? {
-          pathname: window.location.pathname,
-          search: window.location.search,
-          width: window.innerWidth,
-          height: window.innerHeight,
-        }),
-        screenshot,
-      },
-      text,
-      requestId
-    );
+    const input =
+      "object" in target
+        ? objectCommentInput(target, screenshot, text, requestId)
+        : sessionCommentInput(
+            target,
+            {
+              ...(screen ?? {
+                pathname: window.location.pathname,
+                search: window.location.search,
+                width: window.innerWidth,
+                height: window.innerHeight,
+              }),
+              screenshot,
+            },
+            text,
+            requestId
+          );
     if (!input) {
       fail(t("localPack.comment.unsendable"));
       return;
@@ -229,7 +245,8 @@ export function CommentPanel({
       isError: list.isError,
       data: list.data as unknown as CommentListFacts | undefined,
     },
-    me.data?.id ?? null
+    me.data?.id ?? null,
+    about ? Infinity : undefined
   );
   return (
     <div
@@ -270,7 +287,7 @@ export function CommentPanel({
         >
           {outcome.kind === "failed"
             ? outcome.words
-            : t("localPack.comment.sent")}
+            : t(about ? "comment.sent" : "localPack.comment.sent")}
         </span>
       ) : null}
       <div className="flex items-center justify-end gap-2">
@@ -295,18 +312,30 @@ export function CommentPanel({
           {t("localPack.comment.send")}
         </Button>
       </div>
+      {about ? (
+        <p className="type-meta text-foreground-500">
+          {t(
+            about.type === "view"
+              ? "comment.readers.view"
+              : "comment.readers.page"
+          )}
+        </p>
+      ) : null}
       <CommentList
         view={view}
+        emptyWords={about ? t("comment.empty") : undefined}
         onViewerChange={onViewerChange}
         t={t}
         locale={locale}
         now={Date.now()}
         roomHref={
-          openIn({
-            kind: "object",
-            objectKind: "session",
-            id: target.sessionId,
-          }).href
+          "object" in target
+            ? null
+            : openIn({
+                kind: "object",
+                objectKind: "session",
+                id: target.sessionId,
+              }).href
         }
         onRetry={() => void list.refetch()}
         retrying={list.isFetching}
@@ -325,14 +354,18 @@ export function CommentList({
   onRetry,
   retrying,
   onViewerChange,
+  emptyWords,
 }: {
   view: CommentListView;
+  /** What an empty list says; absent: the pack's words. */
+  emptyWords?: string;
   /** A thread's picture opens full size, or its viewer is gone. */
   onViewerChange?: (open: boolean) => void;
   t: T;
   locale: Locale;
   now: number;
-  roomHref: string;
+  /** Where the threads not drawn here are; null: all are drawn. */
+  roomHref: string | null;
   onRetry: () => void;
   retrying: boolean;
 }) {
@@ -349,7 +382,11 @@ export function CommentList({
         />
       );
     case "empty":
-      return <ResourceRowEmpty message={t("localPack.comment.empty")} />;
+      return (
+        <ResourceRowEmpty
+          message={emptyWords ?? t("localPack.comment.empty")}
+        />
+      );
     case "threads":
       return (
         <div className="flex flex-col gap-2">
@@ -362,7 +399,9 @@ export function CommentList({
             />
           ) : null}
           <ol
-            aria-label={t("localPack.comment.threads")}
+            aria-label={t(
+              roomHref ? "localPack.comment.threads" : "comment.threads"
+            )}
             className="flex max-h-72 flex-col gap-3 overflow-auto border-t border-divider pt-3"
           >
             {view.threads.map((thread) => (
@@ -388,7 +427,7 @@ export function CommentList({
               </li>
             ))}
           </ol>
-          {view.total > view.threads.length ? (
+          {roomHref && view.total > view.threads.length ? (
             <Button
               as="a"
               href={roomHref}
