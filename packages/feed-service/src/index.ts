@@ -112,6 +112,13 @@ export {
   type CPRelayConfig,
 } from "./providers/CPRelayProvider.js";
 
+export {
+  readFollowerParams,
+  SUBSCRIPTION_SETTINGS,
+  type FollowerParams,
+  type FollowerSearch,
+} from "./providers/follower-settings.js";
+
 export { sourceProviderRegistry } from "./providers/SourceProviderRegistry.js";
 export type { SourceProviderRegistry } from "./providers/SourceProviderRegistry.js";
 
