@@ -7,25 +7,51 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { OpenAPIHono } from "@hono/zod-openapi";
 
-const h = vi.hoisted(() => ({
-  client: null as null | {
-    exec: (sql: string) => Promise<unknown>;
-    query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
-  },
-}));
+const h = vi.hoisted(() => {
+  const state = {
+    client: null as null | {
+      exec: (sql: string) => Promise<unknown>;
+      query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
+    },
+    db: null as unknown,
+    async init(): Promise<unknown> {
+      if (!state.db) {
+        const { PGlite } = await import("@electric-sql/pglite");
+        const { drizzle } = await import("drizzle-orm/pglite");
+        const schema = await import("@synap/database/schema");
+        const client = new PGlite();
+        state.client = client as unknown as typeof state.client;
+        state.db = drizzle(client, { schema });
+      }
+      return state.db;
+    },
+    async clientPgModule() {
+      const db = await state.init();
+      return {
+        db,
+        sql: undefined,
+        getDb: async () => db,
+        setCurrentUser: async () => undefined,
+        clearCurrentUser: async () => undefined,
+        closeDatabase: async () => undefined,
+      };
+    },
+  };
+  return state;
+});
 
+// The queue is written inside the database package, with its own client.
+vi.mock("../../../../../database/dist/client-pg.js", () => h.clientPgModule());
+vi.mock("../../../../../database/src/client-pg.js", () => h.clientPgModule());
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
-  const { PGlite } = await import("@electric-sql/pglite");
-  const { drizzle } = await import("drizzle-orm/pglite");
-  const schema = await import("@synap/database/schema");
-  const client = new PGlite();
-  h.client = client as unknown as typeof h.client;
-  const db = drizzle(client, { schema });
+  const db = await h.init();
   return { ...actual, db, getDb: async () => db };
 });
 
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
+import { DiscordConnector } from "../../../connectors/DiscordConnector.js";
+import { ProtonConnector } from "../../../connectors/ProtonConnector.js";
 import { registerChannelEgressRoutes } from "./channel-egress.js";
 import type { HubHono, HubVariables } from "./_shared.js";
 
@@ -192,5 +218,46 @@ describe.each(REFUSED_KEYS)("%s", (_who, key) => {
     for (const row of ROWS) expect(await ack(key, row)).toBe(403);
     expect(await ackId(key, randomUUID())).toBe(403);
     expect(await delivered()).toEqual([]);
+  });
+});
+
+describe.each([
+  ["discord", () => new DiscordConnector()],
+  ["proton", () => new ProtonConnector()],
+] as const)("a message sent on %s", (source, connector) => {
+  const thread = (space: string | null) =>
+    `${source}-${space ?? "none"}@example.test`;
+  beforeAll(async () => {
+    for (const space of [SPACE, null])
+      await q(
+        `insert into channels (id, user_id, workspace_id, channel_type, status, external_source, external_id, metadata)
+         values ($1, $2, $3, 'external', 'active', $4, $5, '{}'::jsonb)`,
+        [randomUUID(), POD_ADMIN, space, source, thread(space)]
+      );
+  });
+  /** How many of the messages just sent this key is served. */
+  const waitingFor = async (key: Key) => {
+    const res = await ask(
+      key,
+      `/channel-egress/pending?externalSource=${source}`
+    );
+    const { items } = (await res.json()) as {
+      items: Array<{ externalId: string }>;
+    };
+    return items.filter((item) => item.externalId.startsWith(source)).length;
+  };
+
+  it("in a space's conversation, reaches the bridge of who manages the space", async () => {
+    await connector().sendMessage("", thread(SPACE), "Hello");
+    expect(await waitingFor({ userId: MANAGER })).toBe(1);
+    expect(await waitingFor({ userId: POD_ADMIN })).toBe(1);
+    expect(await waitingFor({ userId: POD_ADMIN, boundTo: SPACE })).toBe(1);
+    expect(await waitingFor({ userId: POD_ADMIN, boundTo: OTHER })).toBe(0);
+  });
+
+  it("in a conversation of no space, reaches a pod admin's bridge only", async () => {
+    await connector().sendMessage("", thread(null), "Hello");
+    expect(await waitingFor({ userId: MANAGER })).toBe(0);
+    expect(await waitingFor({ userId: POD_ADMIN })).toBe(1);
   });
 });
