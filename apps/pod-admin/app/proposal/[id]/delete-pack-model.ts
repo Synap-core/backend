@@ -145,10 +145,14 @@ export function deriveDeletePackReview(proposal: {
     if (status === "pending") {
       if (pack?.synced) {
         lines.push(
-          t("removalPack.synced", {
-            n: pack.synced.count,
-            sources: pack.synced.providers.map(resolveServiceName).join(", "),
-          })
+          pack.synced.providers.length > 0
+            ? t("removalPack.synced", {
+                n: pack.synced.count,
+                sources: pack.synced.providers
+                  .map(resolveServiceName)
+                  .join(", "),
+              })
+            : t("removalPack.synced.unnamed", { n: pack.synced.count })
         );
       }
       lines.push(t("removalPack.stays"));

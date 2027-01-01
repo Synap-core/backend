@@ -7,8 +7,9 @@
  *   - Publish sends the document to `shares.publish`, and the page link THAT
  *     publish returned is what Copy public link copies (reachability: the
  *     `pageUrl` arrives in the button, not a link the console builds);
- *   - a live copy whose link this page does not hold says so (never a copy
- *     button with nothing to copy), and its update is offered;
+ *   - a live copy's link is the one the pod gives back; one it did not keep
+ *     says so (never a copy button with nothing to copy), and one it could
+ *     not read is a failure, never "not kept";
  *   - Stop sharing asks first (named question, Keep sharing focused), and
  *     only the confirm revokes;
  *   - the policy's refusal: the owner gets Allow (the policy edit:
@@ -38,6 +39,9 @@ const h = vi.hoisted(() => ({
     isLoading: false,
   },
   status: { data: undefined as unknown, error: null as unknown },
+  /** What `shares.publicLink` answers. */
+  link: { data: undefined as unknown, error: null as unknown },
+  linkRefetches: 0,
   queryOptions: [] as Array<{ enabled?: boolean }>,
   refetches: 0,
   docRefetches: 0,
@@ -56,6 +60,11 @@ vi.mock("../../../../lib/trpc", () => ({
     useUtils: () => ({
       shares: {
         publicCopy: { invalidate: () => h.invalidate() },
+        publicLink: {
+          invalidate: async () => undefined,
+          reset: async () => undefined,
+        },
+        sharedNow: { invalidate: async () => undefined },
         getPolicy: {
           fetch: async () => ({
             entity: {
@@ -83,7 +92,7 @@ vi.mock("../../../../lib/trpc", () => ({
       },
     },
     shares: {
-      // A made page shared by name (`page-people-section.dom.test.tsx`).
+      // A page shared by name (`people-steps.dom.test.tsx`).
       listPageShares: {
         useQuery: () => ({ data: undefined, error: null }),
       },
@@ -101,6 +110,15 @@ vi.mock("../../../../lib/trpc", () => ({
             },
           };
         },
+      },
+      publicLink: {
+        useQuery: (_input: unknown, options: { enabled?: boolean }) => ({
+          data: options.enabled ? h.link.data : undefined,
+          error: options.enabled ? h.link.error : null,
+          refetch: async () => {
+            h.linkRefetches += 1;
+          },
+        }),
       },
       publish: {
         useMutation: () => ({
@@ -176,7 +194,8 @@ function Harness({ open = true }: { open?: boolean }) {
   const { onOpen } = copy;
   useEffect(() => {
     if (open) onOpen();
-  }, [open, onOpen]);
+    // Each time it opens, not each time it draws.
+  }, [open]);
   return <PublicSection copy={copy} />;
 }
 
@@ -190,6 +209,8 @@ beforeEach(() => {
     isLoading: false,
   };
   h.status = { data: undefined, error: null };
+  h.link = { data: { link: null, missing: "not_kept" }, error: null };
+  h.linkRefetches = 0;
   h.queryOptions.length = 0;
   h.refetches = 0;
   h.docRefetches = 0;
@@ -288,11 +309,31 @@ describe("Publish, and the link it hands out", () => {
     expect(host.querySelector("[data-copy]")?.getAttribute("data-copy")).toBe(
       "https://admin.alice.pod.synap.live/d/tok-1"
     );
-    // The link is shown once: the section says so beside it.
+    // The pod did not keep it, so it is shown once: said beside it.
     expect(host.querySelector("[data-public-link-once]")?.textContent).toBe(
       "Copy this link now: it is shown only once. If you lose it, stop sharing and create it again."
     );
     expect(said).toContain("Public link created");
+  });
+
+  it("live: the link the pod kept is copied, with nothing said of a last chance", async () => {
+    h.status.data = LIVE();
+    h.link.data = { link: "https://admin.x/d/kept", missing: null };
+    await mount();
+    expect(host.querySelector("[data-copy]")?.getAttribute("data-copy")).toBe(
+      "https://admin.x/d/kept"
+    );
+    expect(host.querySelector("[data-public-link-once]")).toBeNull();
+  });
+
+  it("live, but its link could not be read: a failure with Try again, never 'not kept'", async () => {
+    h.status.data = LIVE();
+    h.link = { data: undefined, error: new Error("boom") };
+    await mount();
+    expect(host.textContent).toContain("Couldn’t read the link.");
+    expect(host.querySelector("[data-public-link-not-held]")).toBeNull();
+    await press("Try again");
+    expect(h.linkRefetches).toBe(1);
   });
 
   it("live, link not held here: says so (no empty copy button) and offers the update", async () => {
