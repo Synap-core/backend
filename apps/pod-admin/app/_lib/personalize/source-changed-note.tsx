@@ -8,6 +8,11 @@
  * its document is one they cannot open. Nothing otherwise: the bar's document
  * switch leads to the document.
  *
+ * A page that follows its document says instead how many of its texts changed
+ * in the document, and one press brings them in, look kept ("Use the newest
+ * words", `documents.useNewestWords`). Where that cannot be worked out, or
+ * for a page that does not follow, the lines above stay as they were.
+ *
  * A failed read says so with Try again: never an empty note.
  */
 
@@ -27,6 +32,17 @@ export function SourceChangedNote({ pageId }: { pageId: string }) {
     { retry: false }
   );
   const make = useMakePage();
+  const utils = trpc.useUtils();
+  const bring = trpc.documents.useNewestWords.useMutation({
+    onSuccess: () => {
+      void utils.documents.get.invalidate({ documentId: pageId });
+      void utils.documents.getAt.invalidate({ documentId: pageId });
+      void utils.documents.pageSource.invalidate({ documentId: pageId });
+      void utils.shares.listPageShares.invalidate({ documentId: pageId });
+      void utils.shares.pageSending.invalidate({ documentId: pageId });
+      addToast({ title: t("newest.done"), color: "default" });
+    },
+  });
 
   if (read.isError) {
     return (
@@ -45,7 +61,43 @@ export function SourceChangedNote({ pageId }: { pageId: string }) {
   const info = read.data;
   if (!info || !info.madeFrom) return null;
 
-  const { source, changed, madeFrom, mine } = info;
+  const { source, changed, madeFrom, mine, newest } = info;
+  // A page that follows its document: what changed in it, and one press.
+  if (source && newest?.state === "ready") {
+    const others = newest.added + newest.removed;
+    if (newest.texts === 0 && others === 0) return null;
+    return (
+      <p className="type-meta flex px-3 py-1.5 flex-wrap items-center gap-x-2 gap-y-1 text-foreground/65">
+        {newest.texts > 0 && (
+          <span>{t("newest.line", { n: newest.texts })}</span>
+        )}
+        {others > 0 && <span>{t("newest.others", { n: others })}</span>}
+        {newest.texts > 0 && mine && (
+          <Button
+            size="sm"
+            variant="light"
+            isLoading={bring.isPending}
+            onPress={() =>
+              leaveBy(() =>
+                bring.mutate({ documentId: pageId, baseRevision: newest.page })
+              )
+            }
+          >
+            {t(bring.isPending ? "newest.using" : "newest.use")}
+          </Button>
+        )}
+        {bring.isError && (
+          <span role="alert" className="text-danger">
+            {t(
+              bring.error.data?.code === "CONFLICT"
+                ? "newest.conflict"
+                : "newest.failed"
+            )}
+          </span>
+        )}
+      </p>
+    );
+  }
   // The document is one press away, in the bar (`document-switch.tsx`).
   if (source && !changed) return null;
   // The page was changed by hand since: replacing that is the person's to say.

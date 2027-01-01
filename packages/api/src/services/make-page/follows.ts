@@ -19,7 +19,13 @@
 
 import { createHash } from "node:crypto";
 import { createLogger } from "@synap-core/core";
-import { db, documents, eq, nameTextAsItStands } from "@synap/database";
+import {
+  db,
+  documentBlockNames,
+  documents,
+  eq,
+  nameTextAsItStands,
+} from "@synap/database";
 import {
   blocksOf,
   pageFromMade,
@@ -345,12 +351,39 @@ export const PAGE_SEEN_MESSAGE = {
   fr: "Gardé avec une page enregistrée",
 } as const;
 
-/** The document as the saver had it: its revision, and its version when one is kept. */
+/**
+ * Does the document still hold exactly the paragraphs the page handled, with
+ * the words the page shows for each one it follows? No new name, no removed
+ * name, no followed paragraph with another fingerprint.
+ */
+export function inStep(
+  blocks: readonly { n: string; h: string }[],
+  record: Pick<PageFollows, "known" | "places">
+): boolean {
+  const now = new Map(blocks.map((b) => [b.n, b.h]));
+  if (now.size !== blocks.length || now.size !== record.known.length)
+    return false;
+  if (!record.known.every((n) => now.has(n))) return false;
+  return Object.values(record.places).every((paras) =>
+    paras.every((p) => p.s !== "f" || now.get(p.n) === p.h)
+  );
+}
+
+/**
+ * The document as the saver had it: its revision, and its version when one is
+ * kept. Only while the page is in step with the document (`inStep`) is the
+ * document's current revision what the saver saw: the editors show the page's
+ * STORED words, so a document that moved on was not on screen. (A later step
+ * opens pages with today's words, and changes this.) The revision is the names
+ * row's own, so the two can never disagree; a row behind the text, or one that
+ * cannot be read, keeps what the page had.
+ */
 async function seenAtSave(input: {
   userId: string;
   sourceId: string;
   lang: PageLanguage;
   old: Seen;
+  record: Pick<PageFollows, "known" | "places">;
   /** The page cuts a step of its history with this save. */
   step: boolean;
 }): Promise<Seen> {
@@ -358,7 +391,20 @@ async function seenAtSave(input: {
     const document = await loadReadableDocument(input.userId, input.sourceId);
     // Who reads releases only never had the working text on screen.
     if (await isReleasedOnlyReader(input.userId, document)) return input.old;
-    const { contentRevision: revision } = document;
+    const [names] = await db
+      .select({
+        revision: documentBlockNames.contentRevision,
+        blocks: documentBlockNames.blocks,
+      })
+      .from(documentBlockNames)
+      .where(eq(documentBlockNames.documentId, input.sourceId));
+    if (
+      !names ||
+      names.revision !== document.contentRevision ||
+      !inStep(names.blocks, input.record)
+    )
+      return input.old;
+    const { revision } = names;
     let version = input.old.revision === revision ? input.old.version : null;
     // As today, a person who may not edit the document leaves no trace in its
     // history: then only the revision is kept.
@@ -411,6 +457,7 @@ export async function followsAfterSave(input: {
       old.page !== input.baseRevision
     )
       return null;
+    const places = carryPlaces(old.places, input.texts);
     return {
       v: 1,
       source: old.source,
@@ -419,11 +466,12 @@ export async function followsAfterSave(input: {
         sourceId: old.source,
         lang: madeFrom.lang,
         old: old.seen,
+        record: { known: old.known, places },
         step: input.step,
       }),
       from: old.from,
       known: old.known,
-      places: carryPlaces(old.places, input.texts),
+      places,
     };
   } catch (error) {
     logger.error(

@@ -124,6 +124,16 @@ export const en = {
   "source.regenerated":
     "A new version of the page is made. The earlier version is kept.",
   "source.readFailed": "Couldn’t check the page’s document.",
+  "newest.line":
+    "{n, plural, one {1 text changed in the document.} other {{n} texts changed in the document.}}",
+  "newest.use": "Use the newest words",
+  "newest.using": "Bringing them in…",
+  "newest.done": "The newest words are in. The earlier version is kept.",
+  "newest.others":
+    "{n, plural, one {1 paragraph was added or removed in the document.} other {{n} paragraphs were added or removed in the document.}}",
+  "newest.conflict":
+    "The page or its document changed meanwhile. Nothing was brought: look at the page again.",
+  "newest.failed": "The newest words couldn’t be brought. Nothing was changed.",
   "switch.menu": "The document and its pages",
   "switch.list": "All its pages",
   "switch.document": "Document",
@@ -253,6 +263,18 @@ export const fr: Catalog<typeof en> = {
   "source.regenerated":
     "Une nouvelle version de la page est créée. La version précédente est conservée.",
   "source.readFailed": "Impossible de vérifier le document de la page.",
+  "newest.line":
+    "{n, plural, one {1 texte a changé dans le document.} other {{n} textes ont changé dans le document.}}",
+  "newest.use": "Utiliser les derniers mots",
+  "newest.using": "Mise à jour…",
+  "newest.done":
+    "Les derniers mots sont en place. La version précédente est conservée.",
+  "newest.others":
+    "{n, plural, one {1 paragraphe a été ajouté ou retiré dans le document.} other {{n} paragraphes ont été ajoutés ou retirés dans le document.}}",
+  "newest.conflict":
+    "La page ou son document a changé entre-temps. Rien n’a été modifié : regardez à nouveau la page.",
+  "newest.failed":
+    "Les derniers mots n’ont pas pu être mis en place. Rien n’a été modifié.",
   "switch.menu": "Le document et ses pages",
   "switch.list": "Toutes ses pages",
   "switch.document": "Document",

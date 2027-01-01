@@ -145,7 +145,11 @@ import {
 } from "@synap-core/markdown-core/made-page";
 import { handleDocumentRestore } from "@synap/jobs/workers/snapshot-worker.js";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
-import { STRUCTURE_WRITES_BODY } from "@synap/database";
+import {
+  claimDocumentRevision,
+  db,
+  STRUCTURE_WRITES_BODY,
+} from "@synap/database";
 import {
   applyDocumentPatch,
   suggestDocumentPatch,
@@ -1388,6 +1392,24 @@ describe("what a made page remembers it shows (documents.follows)", () => {
     expect(await follows(pageId)).toEqual({ ...made, page: 2 });
   });
 
+  it("names that are behind the document keep the old seen, and the save goes on", async () => {
+    const { sourceId, pageId, deck, revision } = await makeSlides();
+    const made = (await follows(pageId))!;
+    // The document moved without its names (a copy replaced the text).
+    await q(
+      `update documents set content_revision = content_revision + 1 where id = $1`,
+      [sourceId]
+    );
+    await caller().saveSlides({
+      documentId: pageId,
+      baseRevision: revision,
+      deck: moveSlide(deck, 0, 1),
+    });
+    const saved = (await follows(pageId))!;
+    expect(saved.page).toBe(2);
+    expect(saved.seen).toEqual(made.seen);
+  });
+
   it("is in no event the page's create owes", async () => {
     const { pageId } = await makeSlides();
     const created = h.appended.filter(
@@ -1397,20 +1419,24 @@ describe("what a made page remembers it shows (documents.follows)", () => {
     expect(JSON.stringify(created)).not.toContain("follows");
   });
   it("the document moves while the page is open: the save says what the saver had, and the change stays newer", async () => {
-    const { sourceId, pageId, deck, revision } = await makeSlides();
+    // Paragraphs of six words or more keep their name when they are reworded.
+    const before =
+      "# Plan\n\nWe open the new venue on the harbour this summer.\n\n## Why now\n\nThe terrace is ready and the kitchen passes its inspection on Monday.\n\n## Next\n\nWe hire two cooks and one manager before the doors open.\n";
+    const { sourceId, pageId } = await makeFrom(SLIDES, before);
+    const read = await caller().slides({ documentId: pageId });
+    if (read.state !== "ready") throw new Error(read.state);
+    const { deck, revision } = read as { deck: Deck; revision: number };
     const made = (await follows(pageId))!;
-    // A person edits a paragraph of the document while the page is open.
-    await applyDocumentPatch({
-      userId: USER,
-      documentId: sourceId,
-      ops: [
-        {
-          op: "replace_text" as const,
-          old: "The terrace is ready.",
-          new: "The terrace opens in June.",
-        },
-      ],
-    });
+    // A person saves the document while the page is open.
+    await db.transaction((tx) =>
+      claimDocumentRevision(
+        tx,
+        sourceId,
+        undefined,
+        { authorKind: "user", authorId: USER },
+        { content: before.replace("on Monday.", "on Friday evening.") }
+      )
+    );
     expect(
       (
         await q<{ content_revision: number }>(
@@ -1442,7 +1468,9 @@ describe("what a made page remembers it shows (documents.follows)", () => {
     const current = new Map(names!.blocks.map((b) => [b.n, b.h]));
     const newer = Object.values(saved.places)
       .flat()
-      .filter((p) => p.s === "f" && current.get(p.n) !== p.h);
+      .filter(
+        (p) => p.s === "f" && current.has(p.n) && current.get(p.n) !== p.h
+      );
     expect(newer).toHaveLength(1);
   });
 });

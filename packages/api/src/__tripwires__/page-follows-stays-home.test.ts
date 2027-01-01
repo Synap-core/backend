@@ -50,6 +50,10 @@ const HOME: Record<string, string> = {
     "gives the save a deck's texts",
   "packages/api/src/services/make-page/page-layout.ts":
     "gives the save a page's texts",
+  "packages/api/src/services/make-page/newest-words.ts":
+    "counts what changed, and stores the record of what the press brought",
+  "packages/api/src/services/make-page/compose-words.ts":
+    "moves the paragraphs of a record when words are brought in",
   "packages/jobs/src/workers/snapshot-worker.ts":
     "a restore passes the version's",
 };
@@ -95,6 +99,29 @@ describe("documents.follows stays home", () => {
     expect(
       (withDefaultColumns(documents, {}) as { columns?: object }).columns
     ).toMatchObject({ follows: false });
+  });
+
+  it("is declared by the press alone: no editor route can say which words follow", () => {
+    // The write that takes a record from its caller exists for the press.
+    const holders: string[] = [];
+    for (const dir of ["packages/api/src", "apps"])
+      for (const file of sources(join(BACKEND, dir)))
+        if (/\bstoreBroughtStructure\b/.test(readFileSync(file, "utf8")))
+          holders.push(relative(BACKEND, file));
+    expect(holders.sort()).toEqual([
+      "packages/api/src/services/make-page/newest-words.ts",
+      "packages/api/src/services/make-page/structure.ts",
+    ]);
+    // And the editors' own save takes none.
+    const save = readFileSync(
+      join(BACKEND, "packages/api/src/services/make-page/structure.ts"),
+      "utf8"
+    );
+    const editor = save.slice(
+      save.indexOf("export async function saveStructure("),
+      save.indexOf("export async function storeBroughtStructure(")
+    );
+    expect(editor).not.toMatch(/follows:/);
   });
 
   it("is not in what a linked pod is sent", () => {

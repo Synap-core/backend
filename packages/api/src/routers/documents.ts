@@ -56,6 +56,7 @@ import { isAgentCaller } from "../services/library/agent-door.js";
 import { checkpointDraftBase } from "../services/document-patch/draft-merge.js";
 import {
   PAGE_BASE_MESSAGE,
+  isNewerRelease,
   isSourceChanged,
   makePageFromDocument,
   PageEditedError,
@@ -101,8 +102,10 @@ import {
   readableMarkdown,
   readsAsMarkdown,
 } from "../services/document-patch/read-document.js";
+import { readNewestWords } from "../services/make-page/newest-words.js";
 import {
   assertGuestMayReadVersion,
+  newestOpenable,
   readCurrentDocumentBody,
   readDocumentAt,
 } from "../services/document-patch/read-document-at.js";
@@ -683,13 +686,25 @@ export const documentsRouter = router({
       const madeFrom = readMadeFrom(page.metadata);
       if (!madeFrom) return { madeFrom: null };
       let source: { id: string; title: string; revision: number } | null = null;
+      // Compared with what the reader can open: the working text, or for who
+      // reads releases only, the newest release (its version number).
+      let changed = false;
       try {
-        const row = await loadReadableDocument(userId, madeFrom.documentId);
-        source = {
-          id: row.id,
-          title: row.title,
-          revision: row.contentRevision,
-        };
+        const { document: row, release } = await newestOpenable(
+          userId,
+          madeFrom.documentId
+        );
+        if (release) {
+          source = { id: row.id, title: row.title, revision: release.version };
+          changed = await isNewerRelease(release.version, madeFrom.bases);
+        } else {
+          source = {
+            id: row.id,
+            title: row.title,
+            revision: row.contentRevision,
+          };
+          changed = isSourceChanged(madeFrom.revision, row.contentRevision);
+        }
       } catch (error) {
         // Only "you cannot read it / it is gone" reads as no source; any
         // other failure fails the read.
@@ -709,9 +724,9 @@ export const documentsRouter = router({
         source,
         /** Only the person whose page it is can make it again. */
         mine: page.userId === userId,
-        changed: source
-          ? isSourceChanged(madeFrom.revision, source.revision)
-          : false,
+        changed,
+        /** How many texts changed in the document, for a page that follows it. */
+        newest: await readNewestWords(userId, page),
       };
     }),
 

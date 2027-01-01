@@ -71,6 +71,9 @@ const h = vi.hoisted(() => ({
   /** What savePageTemplate refuses with, if anything. */
   keepRefused: null as string | null,
   source: { isError: false, data: undefined as unknown },
+  /** `documents.useNewestWords`: what was pressed, and how the pod answers. */
+  brought: [] as Record<string, unknown>[],
+  bring: "ok" as "ok" | "CONFLICT",
   refetched: 0,
   text: { isError: false } as { isError: boolean },
   templates: { isError: false, list: [] as unknown[] },
@@ -268,6 +271,25 @@ vi.mock("../../../lib/trpc", async () => {
                 : { pages: h.pages.list, truncated: false },
               h.pages.isError
             ),
+        },
+        useNewestWords: {
+          useMutation: (opts?: { onSuccess?: () => void }) => {
+            const [error, setError] = react.useState<unknown>(null);
+            return {
+              isPending: false,
+              isError: !!error,
+              error,
+              mutate: (input: Record<string, unknown>) => {
+                h.brought.push(input);
+                if (h.bring !== "ok") {
+                  setError({ data: { code: h.bring } });
+                  return;
+                }
+                setError(null);
+                opts?.onSuccess?.();
+              },
+            };
+          },
         },
         makePage: {
           useMutation: (opts?: { onSuccess?: (m: Made) => void }) => {
@@ -681,6 +703,8 @@ beforeEach(() => {
   document.body.appendChild(host);
   root = createRoot(host);
   h.sent = [];
+  h.brought = [];
+  h.bring = "ok";
   h.make = "ok";
   h.source = { isError: false, data: undefined };
   h.refetched = 0;
@@ -2161,6 +2185,72 @@ describe("the note on a made page", () => {
     await click(named("Replace the changes"));
     expect(h.sent.map((s) => s.replaceEdits)).toEqual([false, true]);
     expect(h.toasts).toHaveLength(1);
+  });
+
+  describe("a page that follows its document", () => {
+    const follows = (newest: Record<string, unknown>, over = {}) =>
+      made({ changed: true, newest, ...over });
+    const ready = (o: Record<string, unknown> = {}) => ({
+      state: "ready",
+      page: 3,
+      texts: 2,
+      added: 0,
+      removed: 0,
+      ...o,
+    });
+
+    it("says how many texts changed, and one press brings them in, in place of Regenerate", async () => {
+      h.source = follows(ready());
+      mount(<SourceChangedNote pageId={PAGE} />);
+      expect(host.textContent).toContain("2 texts changed in the document.");
+      expect(named("Regenerate")).toBeUndefined();
+      await click(named("Use the newest words"));
+      expect(h.brought).toEqual([{ documentId: PAGE, baseRevision: 3 }]);
+      expect(h.sent).toEqual([]);
+      expect(h.toasts).toHaveLength(1);
+    });
+
+    it("counts added and removed paragraphs without a press for them", () => {
+      h.source = follows(ready({ texts: 0, added: 1, removed: 2 }));
+      mount(<SourceChangedNote pageId={PAGE} />);
+      expect(host.textContent).toContain(
+        "3 paragraphs were added or removed in the document."
+      );
+      expect(named("Use the newest words")).toBeUndefined();
+    });
+
+    it("says nothing when nothing on it changed", () => {
+      h.source = follows(ready({ texts: 0 }));
+      mount(<SourceChangedNote pageId={PAGE} />);
+      expect(host.innerHTML).toBe("");
+    });
+
+    it("somebody else's page: the count is said, and the press is not offered", () => {
+      h.source = follows(ready(), { mine: false });
+      mount(<SourceChangedNote pageId={PAGE} />);
+      expect(host.textContent).toContain("2 texts changed");
+      expect(named("Use the newest words")).toBeUndefined();
+    });
+
+    it("a page that moved meanwhile says so, and nothing is toasted", async () => {
+      h.bring = "CONFLICT";
+      h.source = follows(ready());
+      mount(<SourceChangedNote pageId={PAGE} />);
+      await click(named("Use the newest words"));
+      expect(host.querySelector("[role=alert]")?.textContent).toContain(
+        "changed meanwhile"
+      );
+      expect(h.toasts).toEqual([]);
+    });
+
+    it("where the words cannot be brought, the lines above stay as they were", async () => {
+      h.source = follows({ state: "unavailable" });
+      mount(<SourceChangedNote pageId={PAGE} />);
+      expect(host.textContent).toContain("changed since this page was made");
+      await click(named("Regenerate"));
+      expect(h.sent).toHaveLength(1);
+      expect(named("Use the newest words")).toBeUndefined();
+    });
   });
 
   it("a source you cannot open is said, with no Regenerate", () => {

@@ -41,6 +41,7 @@ import {
   db,
   desc,
   documents,
+  documentVersions,
   drizzleSql,
   eq,
   isNull,
@@ -213,6 +214,23 @@ export function isSourceChanged(
   sourceRevision: number
 ): boolean {
   return sourceRevision > madeFromRevision;
+}
+
+/**
+ * For who reads releases only: the newest release they can open is newer than
+ * the version the page was made from. A page with no version named is not.
+ */
+export async function isNewerRelease(
+  release: number,
+  bases: readonly PageBase[]
+): Promise<boolean> {
+  const made = bases.at(-1)?.document;
+  if (!made) return false;
+  const [row] = await db
+    .select({ version: documentVersions.version })
+    .from(documentVersions)
+    .where(eq(documentVersions.id, made));
+  return row ? release > row.version : false;
 }
 
 export interface MakePageSource {

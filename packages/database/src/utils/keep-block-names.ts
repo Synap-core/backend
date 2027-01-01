@@ -178,3 +178,51 @@ export async function nameTextAsItStands(
     return undefined;
   }
 }
+
+/**
+ * The names of a text, READ and never written: the paragraphs with their names
+ * and fingerprints, with the revision and checksum the row describes. Only
+ * when the row describes exactly this text (checksum and every fingerprint);
+ * undefined when it has none, is behind, or anything fails.
+ */
+export async function namesOfText(
+  database: typeof db,
+  text: { documentId: string; content: string }
+): Promise<
+  { revision: number; checksum: string; paragraphs: NamedText[] } | undefined
+> {
+  const { documentId, content } = text;
+  if (content.length > NAMED_TEXT_MAX_CHARS || content.startsWith("yjs:"))
+    return undefined;
+  try {
+    const [row] = await database
+      .select({
+        revision: documentBlockNames.contentRevision,
+        checksum: documentBlockNames.contentChecksum,
+        blocks: documentBlockNames.blocks,
+      })
+      .from(documentBlockNames)
+      .where(eq(documentBlockNames.documentId, documentId));
+    if (!row || row.checksum !== fileChecksum(content)) return undefined;
+    const paragraphs = splitNamedBlocks(content);
+    if (
+      paragraphs.length !== row.blocks.length ||
+      !paragraphs.every((p, i) => p.hash === row.blocks[i]!.h)
+    )
+      return undefined;
+    return {
+      revision: row.revision,
+      checksum: row.checksum,
+      paragraphs: row.blocks.map((b, i) => ({
+        ...b,
+        text: paragraphs[i]!.text,
+      })),
+    };
+  } catch (err) {
+    logger.error(
+      { failure: err instanceof Error ? err.name : typeof err, documentId },
+      "paragraph names could not be read: nothing is brought"
+    );
+    return undefined;
+  }
+}
