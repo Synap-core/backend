@@ -9,7 +9,7 @@
 
 import { useState } from "react";
 import { Button } from "@heroui/react";
-import { AlertCircle, Check, Copy } from "lucide-react";
+import { AlertCircle, Check, Copy, type LucideIcon } from "lucide-react";
 
 export function CopyButton({
   text,
@@ -19,6 +19,8 @@ export function CopyButton({
   variant = "flat",
   color = "default",
   ariaLabel,
+  icon = Copy,
+  className,
   onResult,
 }: {
   text: string;
@@ -29,6 +31,9 @@ export function CopyButton({
   /** `primary` = the dialog's ONE filled act. */
   color?: "default" | "primary";
   ariaLabel?: string;
+  /** Beside the label until it is copied. */
+  icon?: LucideIcon;
+  className?: string;
   /**
    * Told whether the clipboard took the text: a caller that must say so
    * (a live region, a failure line) hears it here; the button itself still
@@ -48,13 +53,14 @@ export function CopyButton({
       onResult?.(false);
     }
   };
-  const Icon = copied ? Check : Copy;
+  const Icon = copied ? Check : icon;
   return (
     <Button
       size={size}
       variant={variant}
       color={color}
       radius="md"
+      className={className}
       startContent={<Icon className="h-3.5 w-3.5" />}
       onPress={() => void copy()}
       aria-label={ariaLabel}

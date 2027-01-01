@@ -14,6 +14,8 @@
  *   2. Load the session (channelId + subjectEntityId=the event). Resolve the
  *      channel and ASSERT branchPurpose !== 'client-comms' (never recap into a
  *      client-facing surface — the capture channel is an internal team surface).
+ *      A record is named only when every person who reads that channel may open
+ *      it; the others are counted without a title.
  *   3. Ask the IS to summarize who/what was captured during the event and propose
  *      concrete follow-ups (intros, messages, deals). Credentials via
  *      resolveIntelligenceService (DB, never env).
@@ -30,8 +32,11 @@ import {
   channels,
   entities,
   focusSessions,
+  users,
+  and,
   eq,
   inArray,
+  ne,
   insertChannelMessage,
   MessageCategory,
 } from "@synap/database";
@@ -44,6 +49,10 @@ import {
 } from "@synap/intelligence-client";
 
 import { getLinksFor } from "../links/links-service.js";
+import {
+  listChannelAudienceUserIds,
+  readableObjectIds,
+} from "../../utils/channel-visibility.js";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
 import { completeFocusSession } from "../focus-sessions/complete-session.js";
 
@@ -80,6 +89,28 @@ function producedEntityIds(
     }
   }
   return ids;
+}
+
+/**
+ * Of `ids`, the records every person who reads the channel may open: what may
+ * be named in a message posted there. Agents are not counted, each reads as its
+ * person.
+ */
+async function recordsTheRoomReads(
+  channelId: string,
+  ownerId: string,
+  ids: readonly string[]
+): Promise<Set<string>> {
+  const audience = await listChannelAudienceUserIds(db, channelId);
+  const people = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(and(inArray(users.id, audience), ne(users.userType, "agent")));
+  let named = new Set(ids);
+  for (const id of new Set([ownerId, ...people.map((p) => p.id)])) {
+    named = await readableObjectIds(db, "entity", id, [...named]);
+  }
+  return named;
 }
 
 export async function runSessionRecap(
@@ -145,6 +176,12 @@ export async function runSessionRecap(
       })
     : null;
 
+  const named = await recordsTheRoomReads(session.channelId, userId, [
+    ...entityIds,
+    ...(event ? [event.id] : []),
+  ]);
+  const eventTitle = event && named.has(event.id) ? event.title : null;
+
   // 3. Ask the IS to summarize + propose follow-ups. Credentials from the DB.
   const service = await resolveIntelligenceService({
     userId,
@@ -152,10 +189,15 @@ export async function runSessionRecap(
     capability: "default",
   });
 
-  const eventLabel = event?.title ? `"${event.title}"` : "this event";
-  const capturedList = produced
-    .map((e) => `- ${e.title ?? "(untitled)"} [${e.type}]`)
-    .join("\n");
+  const eventLabel = eventTitle ? `"${eventTitle}"` : "this event";
+  const capturedLines = produced
+    .filter((e) => named.has(e.id))
+    .map((e) => `- ${e.title ?? "(untitled)"} [${e.type}]`);
+  const unnamed = produced.length - capturedLines.length;
+  if (unnamed > 0) {
+    capturedLines.push(`- ${unnamed} more, not named here`);
+  }
+  const capturedList = capturedLines.join("\n");
 
   const query =
     `The event ${eventLabel} just ended. During it, these were captured in ` +
@@ -205,7 +247,7 @@ export async function runSessionRecap(
   // Deterministic fallback so the recap always posts even when the IS is down.
   if (!recapText) {
     recapText =
-      `**Event recap — ${event?.title ?? "event"}**\n\n` +
+      `**Event recap — ${eventTitle ?? "event"}**\n\n` +
       `Captured during this event (${produced.length}):\n${capturedList}`;
   }
 

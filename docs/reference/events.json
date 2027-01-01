@@ -5,7 +5,7 @@
     "packages/types/src/fact-catalog (payload schemas)",
     "packages/types/src/events/unified.ts (naming grammar)"
   ],
-  "eventCount": 211,
+  "eventCount": 212,
   "events": [
     {
       "key": "ENTITY_CREATED",
@@ -251,7 +251,7 @@
       "type": "entity.signal.completed",
       "label": "Needs a look",
       "domain": "Entity",
-      "description": "Runs once when something passes its due date or is about to, stays too long in one status, or a pause is ready for review.",
+      "description": "Runs once when something is late or nearly due, stuck in one status, gone quiet (no contact), or its pause is due a review.",
       "subject": { "type": "entity", "id": "the entity" },
       "source": "pod",
       "class": "fact",
@@ -2916,7 +2916,10 @@
       "payloadSchema": {
         "type": "object",
         "properties": {
-          "what": { "type": "string", "enum": ["read", "start", "unnamed"] },
+          "what": {
+            "type": "string",
+            "enum": ["read", "start", "unnamed", "records", "record_start"]
+          },
           "inSpace": { "type": "boolean" }
         },
         "required": ["what", "inSpace"],
@@ -5338,6 +5341,30 @@
       "payloadSchema": {
         "type": "object",
         "properties": {},
+        "additionalProperties": {}
+      }
+    },
+    {
+      "key": "SHARING_LINK_COPIED",
+      "type": "sharing.copy_link.completed",
+      "label": "Public link shown again",
+      "domain": "Sharing",
+      "description": "A live public link was handed back to a person who may stop it. The link itself is never in it.",
+      "subject": { "type": "sharing", "id": "the share" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "log",
+      "reachesMatcher": false,
+      "waitable": false,
+      "filterKeys": ["resourceId", "resourceType", "shareId"],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "shareId": { "type": "string" },
+          "resourceType": { "type": "string" },
+          "resourceId": { "type": "string" }
+        },
+        "required": ["shareId", "resourceType", "resourceId"],
         "additionalProperties": {}
       }
     },

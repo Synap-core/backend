@@ -31,9 +31,15 @@ const TOKEN_2 = "4_tokenTWO_ghijkl";
 const API_URL = "https://api005.backblazeb2.com";
 const AUTH_URL = "https://api.backblazeb2.com/b2api/v4/b2_authorize_account";
 
-const { mockResolveVaultSecret, mockFindFirst, logCalls } = vi.hoisted(() => ({
+const {
+  mockResolveVaultSecret,
+  mockFindFirst,
+  mockAccountFindFirst,
+  logCalls,
+} = vi.hoisted(() => ({
   mockResolveVaultSecret: vi.fn(),
   mockFindFirst: vi.fn(),
+  mockAccountFindFirst: vi.fn(),
   logCalls: [] as unknown[],
 }));
 
@@ -61,7 +67,12 @@ vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@synap/database")>();
   return {
     ...actual,
-    db: { query: { secrets: { findFirst: mockFindFirst } } },
+    db: {
+      query: {
+        secrets: { findFirst: mockFindFirst },
+        messagingAccounts: { findFirst: mockAccountFindFirst },
+      },
+    },
   };
 });
 
@@ -645,5 +656,47 @@ describe('auth.type "session" — sign in, then call (B2 shape)', () => {
     // Non-vacuity: the results really are the failure envelopes we think.
     expect(results).toHaveLength(3);
     expect((results[0] as { status: number }).status).toBe(500);
+  });
+});
+
+describe("a signed-in call whose URL turns out to be the messaging provider's", () => {
+  const UNIPILE_AUTH = {
+    ...B2_AUTH,
+    baseUrlFrom: "apiInfo.storageApi.apiUrl",
+  };
+  const unipileFake = () => (url: string) =>
+    url === AUTH_URL
+      ? json(200, {
+          accountId: "acct-123",
+          authorizationToken: TOKEN_1,
+          apiInfo: {
+            storageApi: { apiUrl: "https://api.unipile.com/v2", s3ApiUrl: "x" },
+          },
+        })
+      : json(200, {});
+
+  beforeEach(() => {
+    mockResolveVaultSecret.mockResolvedValue(B2_SECRET);
+    responder = unipileFake();
+  });
+
+  it("is refused for an account that is not the caller's, after sign-in and before the call", async () => {
+    mockAccountFindFirst.mockResolvedValue(undefined);
+    const res = await run(
+      { auth: UNIPILE_AUTH },
+      { method: "POST", path: "/other-acct/chats/t1/messages/send", body: {} }
+    );
+    expect(res.success).toBe(false);
+    expect(opCalls()).toEqual([]);
+  });
+
+  it("goes out for the caller's own account", async () => {
+    mockAccountFindFirst.mockResolvedValue({ id: "row-1" });
+    const res = await run(
+      { auth: UNIPILE_AUTH },
+      { method: "POST", path: "/my-acct/chats/t1/messages/send", body: {} }
+    );
+    expect(res.success).toBe(true);
+    expect(opCalls()).toHaveLength(1);
   });
 });

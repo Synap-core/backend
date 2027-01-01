@@ -444,7 +444,6 @@ export interface FacetChange {
   sessionId?: string | null;
   /** Parent entity title — threaded through so proposal/notification cards read human-friendly text. */
   entityTitle?: string | null;
-  contextEntityTitle?: string | null;
   /** Automation chain tracking — mirrors entity mutations so the cycle guard sees the true chainDepth. */
   automationContext?: SideEffectPayload["automationContext"];
   /** Resolved by the caller (`resolveFanOutOrigin`), before its transaction. */
@@ -462,6 +461,11 @@ export interface FacetChange {
   fact?: { id: string; at: Date };
 }
 
+/**
+ * The role's own fact. It names ONE record, the one that wears the role: who
+ * hears it is judged on that record. Another record it is worn about is on the
+ * asker's own card only.
+ */
 function facetFactData(c: FacetChange): Record<string, unknown> {
   return {
     entityId: c.entityId,
@@ -475,9 +479,6 @@ function facetFactData(c: FacetChange): Record<string, unknown> {
       : {}),
     ...(c.batchId ? { batchId: c.batchId } : {}),
     ...(c.entityTitle ? { entityTitle: c.entityTitle } : {}),
-    ...(c.contextEntityTitle
-      ? { contextEntityTitle: c.contextEntityTitle }
-      : {}),
   };
 }
 
@@ -570,7 +571,6 @@ export function registerRoleAttachFacts(): void {
         podWideSubject: facet.workspaceId == null,
         sessionId: context?.sessionId ?? null,
         entityTitle: context?.entityTitle ?? null,
-        contextEntityTitle: context?.contextEntityTitle ?? null,
         automationContext:
           context?.automationContext as SideEffectPayload["automationContext"],
         origin: context?.origin,

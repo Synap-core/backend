@@ -17,7 +17,6 @@ export const en = {
   "sessions.frame": "Map of the work on {name}",
   // A pod with no Synap plan has no bundle carrying the map (as the space
   // map, founder 2 Dec 2026): what the map is, in a plain tone, no error.
-  "plan.title": "The map comes with a Synap plan",
   "goals.plan.body":
     "It draws this project’s goals: the main goal, the goals under it and what blocks what.",
   unavailable: "The map can’t be shown here.",
@@ -44,7 +43,6 @@ export const en = {
 export const fr: Catalog<typeof en> = {
   "goals.frame": "Carte des objectifs de {name}",
   "sessions.frame": "Carte du travail sur {name}",
-  "plan.title": "La carte est incluse dans un abonnement Synap",
   "goals.plan.body":
     "Elle montre les objectifs de ce projet : l’objectif principal, ceux qui en dépendent et ce qui bloque quoi.",
   unavailable: "La carte ne peut pas être affichée ici.",

@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * A cell's versions on its Display page: the reads and the acts, each on the
+ * A cell's versions on its page: the reads and the acts, each on the
  * pod's own door (`cells.versions.*`, backend#1646) and nothing else. The
  * approval of a version in review goes through its review's approval
  * (`useApproveProposal`, the console's one approve door): the pod's executor

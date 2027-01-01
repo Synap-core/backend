@@ -345,6 +345,8 @@ describe("the request: any key that is not plain opens the sheet", () => {
     ["a batch from a rule", { batchId: randomUUID() }],
     ["a graph of operations", { operations: [{ op: "create_entity" }] }],
     ["another space", { workspaceId: W2 }],
+    ["a session's deliverable, by name", { expectedLabel: "The quote" }],
+    ["a session's deliverable, by key", { expectedKey: "quote" }],
     ["a key nobody knows", { grant: ["*"] }],
   ])("around it: %s", async (_what, envelope) => {
     const p = await playbook();
@@ -387,6 +389,7 @@ describe("the playbook: one that could reach further opens the sheet", () => {
     ["it can send", { tools: ["fetch_record", "send_message"] }],
     ["it can publish", { tools: ["publish_post"] }],
     ["it reads the web", { tools: ["web_fetch"] }],
+    ["it writes a cell", { tools: ["create_cell"] }],
     ["it names a tool of its own", { tools: ["gmail_send"] }],
     ["it uses whatever the space bound", { tools: ["need:mail"] }],
     ["one of its steps can send", step({ tools: ["send_message"] })],

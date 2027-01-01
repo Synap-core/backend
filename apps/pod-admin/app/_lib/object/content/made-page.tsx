@@ -16,16 +16,11 @@
 
 import { useMemo, type ReactNode } from "react";
 import { useTheme } from "next-themes";
-import { buildPrintedPageCsp } from "@synap-core/types/cell-bridge";
 import {
-  afterDoctype,
-  forPaper,
   pageOutline,
   renderPage,
-  sheetSize,
   type PageLanguage,
   type PageRecipe,
-  type PageSettings,
   type PageType,
   type PageVariables,
 } from "@synap-core/markdown-core/made-page";
@@ -35,7 +30,6 @@ import { PreviewWithPlaces, withPlaces } from "./page-places";
 
 export {
   DEFAULT_PAPER,
-  PAGE_PAPER,
   PAGE_TYPES,
   PAGE_VARIABLES,
   countSpeakerNotes,
@@ -45,7 +39,7 @@ export {
   parseRecipe,
   recipeKey,
   settingsOf,
-  sheetSize,
+  shownViews,
   templatesOf,
   type PageLanguage,
   type PageRecipe,
@@ -60,25 +54,13 @@ export {
 const SCALE: Record<PageType, number> = { page: 0.6, slides: 0.4 };
 /** On a template's card: a variable, so a wide window can draw it larger. */
 const CARD_SCALE = "var(--card-scale)";
-/** The room for a sheet of paper: a 360 px phone's Share, its ground off. */
-const ROOM = { width: 304, height: 400 };
-
-/** The sheet that shows whole, upright or lying, on every window. */
-function paperSheet(paper: PageSettings) {
-  const { width, height } = sheetSize(paper);
-  const scale = Math.min(ROOM.width / width, ROOM.height / height);
-  return { scale, width: width * scale, height: height * scale };
-}
 
 /**
- * What a picture adds to the page, never a colour: it is not scrolled, a deck
- * shows its first slide whole, and paper has no ground of its own (the
- * picture draws it).
+ * What a picture adds to the page, never a colour: it is not scrolled, and a
+ * deck shows its first slide whole.
  */
 const STILL =
   "<style>html{overflow:hidden}section.slide{min-height:0;padding:0;gap:0}section.slide~section.slide{display:none}.stage{width:100%;border:0;border-radius:0}</style>";
-const STILL_PAPER =
-  "<style>main{width:100%;min-height:100vh;margin:0;border:0}</style>";
 
 /**
  * A preview's links lead nowhere, by mouse or by keyboard: an `<a>` with no
@@ -175,8 +157,7 @@ export function MadePagePreview({
 
 /**
  * A page drawn small: a picture, not focusable. A sheet in the page's own
- * colours, on a tinted ground: a page runs off the foot, a slide and a sheet
- * of paper are whole.
+ * colours, on a tinted ground: a page runs off the foot, a slide is whole.
  */
 function Picture({
   type,
@@ -184,7 +165,6 @@ function Picture({
   label,
   className = "",
   slide,
-  paper,
   children,
 }: {
   type: PageType;
@@ -195,8 +175,6 @@ function Picture({
   className?: string;
   /** Slides: their size, "16:9" or "4:3". */
   slide?: string | boolean;
-  /** The paper's size on screen, in pixels. */
-  paper?: { width: number; height: number };
   children: ReactNode;
 }) {
   const size = `calc(100% / ${scale})`;
@@ -208,18 +186,16 @@ function Picture({
   const sheet = (
     <div
       className={`overflow-hidden bg-background shadow-medium ring-1 ring-foreground/20 ${
-        paper || slide ? "relative shrink-0 rounded-sm" : `absolute ${top}`
+        slide ? "relative shrink-0 rounded-sm" : `absolute ${top}`
       }`}
       style={
-        paper
-          ? { width: paper.width, height: paper.height }
-          : slide
-            ? {
-                // As large as fits both ways.
-                width: `min(100cqw, calc(100cqh * ${ratio}))`,
-                aspectRatio: ratio,
-              }
-            : undefined
+        slide
+          ? {
+              // As large as fits both ways.
+              width: `min(100cqw, calc(100cqh * ${ratio}))`,
+              aspectRatio: ratio,
+            }
+          : undefined
       }
     >
       <div
@@ -235,7 +211,7 @@ function Picture({
     <div
       {...(label ? { role: "img", "aria-label": label } : {})}
       data-made-page-preview={label ? type : undefined}
-      className={`relative overflow-hidden bg-foreground/10 ${label ? "rounded-xl" : ""} ${paper ? "flex justify-center py-3" : ""} ${className}`}
+      className={`relative overflow-hidden bg-foreground/10 ${label ? "rounded-xl" : ""} ${className}`}
     >
       {slide ? (
         <div
@@ -248,68 +224,5 @@ function Picture({
         sheet
       )}
     </div>
-  );
-}
-
-/**
- * A stored page, small, as the pod holds it: what somebody changed by hand is
- * in it. As its PDF will be (`forPaper`): light, on white, whatever
- * the console wears; `paper` laid out for that sheet, else slides.
- */
-export function StoredPagePreview({
-  pageId,
-  workspaceId,
-  type,
-  title,
-  html,
-  paper,
-  slide,
-  label,
-}: {
-  pageId: string;
-  workspaceId: string | null;
-  type: PageType;
-  title: string;
-  html: string;
-  paper?: PageSettings;
-  /** Slides: the size they were made in. */
-  slide?: string | boolean;
-  label: string;
-}) {
-  const { resolvedTheme } = useTheme();
-  const page = useMemo(
-    () =>
-      // Nothing in it runs, as when it is printed (`page-print.ts`).
-      afterDoctype(
-        withoutLinks(forPaper(html, paper ?? null, title)),
-        `<meta http-equiv="Content-Security-Policy" content="${buildPrintedPageCsp()}">`
-      ) +
-      STILL +
-      (paper ? STILL_PAPER : ""),
-    [html, paper, title]
-  );
-  const sheet = paper && paperSheet(paper);
-  return (
-    <Picture
-      type={type}
-      scale={sheet ? sheet.scale : SCALE[type]}
-      paper={sheet}
-      slide={slide}
-      className={
-        sheet ? "w-full shrink-0" : "h-[min(20rem,40dvh)] w-full shrink-0"
-      }
-      label={label}
-    >
-      <FillRegionContext.Provider value>
-        <HtmlFrame
-          key={`${resolvedTheme}${page}`}
-          html={page}
-          workspaceId={workspaceId}
-          title={label}
-          anchor={{ kind: "document", id: pageId }}
-          fill
-        />
-      </FillRegionContext.Provider>
-    </Picture>
   );
 }

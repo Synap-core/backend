@@ -151,6 +151,8 @@ const WS = randomUUID();
 const PB = randomUUID();
 /** Declares a capability (`gmail`): never pre-approvable. */
 const PB_TOOLS = randomUUID();
+/** Declares a run tool that writes a cell's code: never pre-approvable. */
+const PB_CELLS = randomUUID();
 /** Names two verbs of one capability: one that reads, one that sends. */
 const PB_NEEDS = randomUUID();
 
@@ -235,6 +237,7 @@ beforeAll(async () => {
   for (const [id, name, tools] of [
     [PB, "Summarize the week", []],
     [PB_TOOLS, "Mail the week", ["gmail"]],
+    [PB_CELLS, "Draw the week", ["list_cells", "create_cell"]],
     [PB_NEEDS, "Needs two verbs", ["lookup.verb", "handover.verb"]],
   ] as const) {
     await q(
@@ -329,6 +332,17 @@ describe("a person lets their agents run one playbook without asking", () => {
     expect(await triageOf(res.session!.id)).toEqual({
       heldBecause: "declares_tools",
     });
+  });
+
+  it("a playbook that makes a cell never starts on an agent's word: held, under the person's rule and without one", async () => {
+    expect((await agentRun(PERSON, AGENT, PB_CELLS)).status).toBe("draft");
+    await allow(PB_CELLS);
+    const res = await agentRun(PERSON, AGENT, PB_CELLS);
+    expect(res.status).toBe("draft");
+    expect(await triageOf(res.session!.id)).toEqual({
+      heldBecause: "declares_tools",
+    });
+    expect(h.dispatched).toEqual([]);
   });
 
   it("with no rule, a playbook declaring a capability is held too: a tool is never safe", async () => {

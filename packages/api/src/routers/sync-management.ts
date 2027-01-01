@@ -9,6 +9,7 @@
  * call the same shared helper (`upsertSyncPeer`) to avoid logic duplication.
  */
 
+import { doorMeta } from "../access/door-rule.js";
 import { z } from "zod";
 import { router, podAdminProcedure } from "../trpc.js";
 import { randomUUID } from "node:crypto";
@@ -211,6 +212,13 @@ export const syncManagementRouter = router({
    * Remove a sync peer (and its sync_state via CASCADE)
    */
   removePeer: podAdminProcedure
+    .meta(
+      doorMeta({
+        class: "admin",
+        act: "record.delete",
+        target: { on: "row", table: "sync_peers", field: "id" },
+      })
+    )
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ input }) => {
       const existing = await db.query.syncPeers.findFirst({

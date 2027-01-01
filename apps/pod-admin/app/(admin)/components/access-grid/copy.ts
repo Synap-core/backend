@@ -54,7 +54,6 @@ export const en = {
   "grid.differs.customised": "customised",
   "grid.differs.narrowed": "narrowed",
   "grid.cell.differs": "{cell}, {state} from its role",
-  "grid.hosted": "on {computer}",
   "grid.capped": "Capped by {name}",
 
   // States.
@@ -66,7 +65,6 @@ export const en = {
 
   // The Why drawer (a cell).
   "why.inSpace": "{area}, in {space}",
-  "why.level": "Level",
   "why.where": "Where",
   "why.from": "From",
   "why.heldBy": "Held by",
@@ -94,7 +92,7 @@ export const en = {
 export const fr: Catalog<typeof en> = {
   "page.title": "Qui peut faire quoi",
   "page.description":
-    "Chaque agent, ordinateur, appareil, clé, app et personne, et ce que chacun peut voir et modifier dans votre pod.",
+    "Chaque agent, ordinateur, appareil, clé, application et personne, et ce que chacun peut voir et modifier dans votre pod.",
 
   "view.label": "Vue",
   "view.grid": "Grille",
@@ -126,7 +124,6 @@ export const fr: Catalog<typeof en> = {
   "grid.differs.customised": "personnalisé",
   "grid.differs.narrowed": "restreint",
   "grid.cell.differs": "{cell}, {state} par rapport à son rôle",
-  "grid.hosted": "sur {computer}",
   "grid.capped": "Limité par {name}",
 
   "state.loading": "Lecture de qui peut faire quoi",
@@ -136,7 +133,6 @@ export const fr: Catalog<typeof en> = {
   "state.clear": "Afficher tout le monde",
 
   "why.inSpace": "{area}, dans {space}",
-  "why.level": "Niveau",
   "why.where": "Où",
   "why.from": "Via",
   "why.heldBy": "Retenu par",
@@ -148,8 +144,9 @@ export const fr: Catalog<typeof en> = {
   "why.unread": "Impossible de lire ce domaine pour lui.",
   "why.change": "Modifier",
   "why.open": "Ouvrir {name}",
-  "why.app": "L’accès d’une app se modifie sur sa page.",
-  "why.whoMay": "Seul son propriétaire ou un admin du pod peut modifier cela.",
+  "why.app": "L’accès d’une application se modifie sur sa page.",
+  "why.whoMay":
+    "Seul son propriétaire ou un administrateur du pod peut modifier cela.",
 
   "who.label": "Qui peut",
   "who.level": "Niveau",

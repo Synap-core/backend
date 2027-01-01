@@ -47,7 +47,7 @@
  * WHOLE Full suite, every test file, on the combined tree (the PR plus every
  * entry ahead of it, on the main it lands on). Planned like a PR's full
  * tier, by measured cost, in up to QUEUE_MAX_SHARDS shards (a COMMITTED_PLAN
- * change runs the committed 8-shard plan in the full mode: a cost-sized plan
+ * change runs the committed 12-shard plan in the full mode: a cost-sized plan
  * cannot vouch for it). API e2e is taken from the PR's OWN run when that run's API e2e AND
  * Full suite both concluded `success` on the PR's head (the approved option
  * keeps it); otherwise it runs too. A docs-only entry (its whole diff from
@@ -73,7 +73,7 @@
  * Not tolerated: a COMMITTED_PLAN entry (a lockfile, a package.json, ci.yml,
  * a vitest config; and every entry behind it, whose diff includes it) runs
  * main's full mode, which reads no redAtBase: while main is red, such an
- * entry fails on main's red files too (8 shards on the committed plan).
+ * entry fails on main's red files too (12 shards on the committed plan).
  * Cost (measured 2 Dec on PR runs of the full tier in 8 shards): the verdict
  * 22-25 min after Preflight; 12 shards bring it to ~17 min (inferred). The
  * queue builds 6 entries at once (ruleset ALLGREEN: one run per entry), so
@@ -264,7 +264,7 @@ const IMAGE_INPUTS = [
   // kratos-registration-gate, pod-version-reported, pod-admin-weight,
   // realtime-pod-admin-origin).
   /^apps\/api\/src\/(index\.ts|routers\/provision\.ts|webhooks\/kratos[^/]*\.ts)$/,
-  /^apps\/pod-admin\/app\/(recovery|settings\/security)\/page\.tsx$/,
+  /^apps\/pod-admin\/app\/(recovery|\(admin\)\/settings\/security)\/page\.tsx$/,
   /^apps\/pod-admin\/(app\/api\/health\/route\.ts|proxy\.ts)$/,
   /^packages\/realtime\/src\/realtime-origin\.ts$/,
 ];
@@ -613,6 +613,7 @@ export function decide({
   if (!files)
     return {
       ...all,
+      ...(event === "merge_group" ? { committedShards: QUEUE_MAX_SHARDS } : {}),
       dependents: event === "pull_request",
       cpParity: event === "pull_request",
       reason: "changed files unknown: every check runs",
@@ -657,8 +658,8 @@ export function decide({
   // 2026-12-21, decision D3 of the UI loop): every entry runs the Release gate
   // and the FULL suite on the combined tree, planned by cost in up to
   // QUEUE_MAX_SHARDS shards (`tier(files, { queue: true })`); a COMMITTED_PLAN
-  // change keeps the committed 8-shard plan. A tier function that answers
-  // anything but the full tier (or no graph) runs the committed 8-shard full
+  // change keeps the committed 12-shard plan. A tier function that answers
+  // anything but the full tier (or no graph) runs the committed 12-shard full
   // suite: never a selection. API e2e is taken from the PR's own run only when
   // its Full suite and API e2e both passed (`suitesPassed`); it passes through
   // its "Not affected" step, which names this reason. Docs only runs no suite
@@ -712,12 +713,17 @@ export function decide({
         ? "no test suite (docs only)"
         : narrow
           ? `the selected tier (${t.selection ? `${t.selection.tests.length} test file(s) in ${t.selection.shards} shard(s)` : "no selection"})${t.why?.length ? ` [${t.why.join("; ")}]` : ""}`
-          : `the full suite (${t.selection ? `${t.selection.tests.length} test file(s) in ${t.selection.shards} shard(s)` : "the committed 8-shard plan"})${t.why?.length ? ` [${t.why.join("; ")}]` : ""}`;
+          : `the full suite (${t.selection ? `${t.selection.tests.length} test file(s) in ${t.selection.shards} shard(s)` : `the committed ${QUEUE_MAX_SHARDS}-shard plan`})${t.why?.length ? ` [${t.why.join("; ")}]` : ""}`;
     return {
       ...all,
       image,
       imageWhy,
       ...tierFields(t),
+      // No cost-sized plan (a COMMITTED_PLAN change, no graph): the committed
+      // full-mode plan, on the queue's shard count (shard-plan-12.json).
+      ...(t.scope === "full" && !t.selection
+        ? { committedShards: QUEUE_MAX_SHARDS }
+        : {}),
       e2e,
       reason: [
         `merge queue${queue?.pr ? ` (#${queue.pr})` : ""}: the Release gate, and ${suite} on the combined tree it will land`,
@@ -1268,8 +1274,8 @@ function tierOfCheckout(baseSha, headSha) {
 /**
  * A merge-queue entry's tier (header, "THE MERGE QUEUE"): the full suite,
  * whatever the change selected. A tier that is already full keeps its own
- * why and `committedPlan` (a COMMITTED_PLAN change runs the committed
- * 8-shard plan). Pure.
+ * why and `committedPlan` (a COMMITTED_PLAN change runs a committed plan,
+ * 12 shards). Pure.
  */
 export function queueFull(t) {
   if (t.scope === "full") return t;
@@ -1297,8 +1303,8 @@ export function withPlan(t, ctx) {
   if (t.scope !== "selected" && t.scope !== "full") return t;
   // A full tier a cost-sized plan cannot vouch for (affected.mjs
   // COMMITTED_PLAN: the runner, the selector, ci.yml, what vitest collects)
-  // gets no plan: the shards run the committed 8-shard plan in the full mode,
-  // with its floors.
+  // gets no plan: the shards run a committed plan in the full mode (8 shards;
+  // 12 for a queue entry), with its floors.
   if (t.scope === "full" && t.committedPlan) return t;
   const full = t.scope === "full";
   return {
@@ -1319,12 +1325,15 @@ export function withPlan(t, ctx) {
 
 /**
  * The shard matrix of a decision: a selection's own count (a PR's selected or
- * full tier, a queue entry's full tier); else the full mode's MAIN_SHARDS on
- * the committed plan, scripts/ci/shard-plan-8.json (a push, a COMMITTED_PLAN
- * change, no graph).
+ * full tier, a queue entry's full tier); else the full mode on a committed
+ * plan: a queue entry's `committedShards` (scripts/ci/shard-plan-12.json),
+ * everything else MAIN_SHARDS (scripts/ci/shard-plan-8.json: a push, a PR's
+ * COMMITTED_PLAN change, no graph).
  */
 export function shardMatrix(d) {
-  const n = d.selection ? d.selection.shards : MAIN_SHARDS;
+  const n = d.selection
+    ? d.selection.shards
+    : (d.committedShards ?? MAIN_SHARDS);
   return Array.from({ length: n }, (_, i) => i + 1);
 }
 

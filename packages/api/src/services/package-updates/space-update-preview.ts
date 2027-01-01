@@ -187,13 +187,13 @@ async function playbookChanges(
       yours.push(p.name);
       continue;
     }
-    const page =
-      typeof p.page === "string"
-        ? await planPlaybookPage({ playbook: row, page: p.page })
-        : "same";
+    const page = await planPlaybookPage({
+      playbook: row,
+      page: typeof p.page === "string" ? p.page : undefined,
+    });
     const updated = [
       ...plan.applied,
-      ...(page === "set" || page === "replace" ? ["page"] : []),
+      ...(["set", "replace", "take-back"].includes(page) ? ["page"] : []),
     ];
     if (updated.length > 0)
       out.playbooksUpdated.push({

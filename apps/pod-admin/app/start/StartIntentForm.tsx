@@ -9,7 +9,7 @@
  * shown as a warning and pre-selects nothing, but never blocks the step.
  *
  * Continue records the intent (`onboarding.recordStartStep`) and reopens
- * `/start`, which sends the person to the step the pod says is next. "Skip
+ * `/start`, which sends the person Home, to the card with the other steps. "Skip
  * setup for now" dismisses the journey and lands on Home.
  */
 
@@ -27,6 +27,7 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { OpensMarketplace } from "../(admin)/marketplace/_lib/marketplace-link";
 import { navHref } from "../../lib/console-nav";
 import { intentPatch, type IntentModel } from "./_lib/start-model";
 import { ResourceRowError } from "../(admin)/components/resource-row";
@@ -79,8 +80,8 @@ export function StartIntentForm({ model }: { model: IntentModel }) {
       setPending(null);
       return;
     }
-    // Continue reloads /start so the SERVER sends the person to the step the
-    // pod now says is next (a client push to the same address may reuse it).
+    // Continue reloads /start so the SERVER decides where they go from what
+    // the pod now says (a client push to the same address may reuse it).
     if (kind === "continue") window.location.assign("/start");
     else router.push(navHref("home"));
   };
@@ -218,15 +219,17 @@ function StartsEmpty() {
         This pod has no starting points yet. Update the pod, or pick a template
         in Marketplace.
       </p>
-      <Button
-        as={Link}
-        href={navHref("marketplace")}
-        size="sm"
-        variant="flat"
-        radius="md"
-      >
-        Open Marketplace
-      </Button>
+      <OpensMarketplace request={() => ({ filter: { kind: "template" } })}>
+        <Button
+          as={Link}
+          href={navHref("marketplace")}
+          size="sm"
+          variant="flat"
+          radius="md"
+        >
+          Open Marketplace
+        </Button>
+      </OpensMarketplace>
     </div>
   );
 }

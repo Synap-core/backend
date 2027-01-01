@@ -125,9 +125,11 @@ export type ApprovalBasis = "seat" | "own" | "pod-admin-role" | null;
  * THE RULE: may this viewer approve this request?
  *
  *  - `inSpace`: the request belongs to a space (false: pod-wide; no seat).
- *  - `seat`: the viewer's seat in that space; `role` undefined = no seat.
+ *  - `seat`: the viewer's seat in that space; `role` undefined = no member's
+ *    row. `held`: they hold a seat without one (`space-seat.ts`).
  *  - `ownsIt`: the request is the viewer's own: they proposed it, own the
- *    agent that did, or (a guideline) it applies to them.
+ *    agent that did, or (a guideline) it applies to them. In a space it counts
+ *    only with a seat there: a request is decided by people of its space.
  *  - `viewerIsPodAdmin`: a pod admin decides on every rung.
  *
  * Answers in a fixed order (seat, own, pod admin), so a caller that narrates
@@ -137,7 +139,7 @@ export function mayApprove(args: {
   rung: ApprovalRung;
   policy: ProposalApprovalPolicy;
   inSpace: boolean;
-  seat: { role: string | undefined };
+  seat: { role: string | undefined; held?: boolean };
   ownsIt: boolean;
   viewerIsPodAdmin: boolean;
 }): ApprovalBasis {
@@ -146,7 +148,10 @@ export function mayApprove(args: {
   if (inSpace && role && approverSeatRoles({ rung, policy }).includes(role)) {
     return "seat";
   }
-  if (args.ownsIt && ownerAdmits(rung, policy, inSpace)) return "own";
+  const ofThePlace = !inSpace || !!role || args.seat.held === true;
+  if (args.ownsIt && ofThePlace && ownerAdmits(rung, policy, inSpace)) {
+    return "own";
+  }
   if (args.viewerIsPodAdmin) return "pod-admin-role";
   return null;
 }

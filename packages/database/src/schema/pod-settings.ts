@@ -461,6 +461,12 @@ export interface PodManagedMark {
 }
 
 export interface PodSettingsBlob {
+  /**
+   * What each declared door WOULD decide, counted beside what it did (api
+   * `access/door-report.ts`). It refuses nothing. Absent = on; `enabled:
+   * false` turns the counting off, on every process within a minute.
+   */
+  doorReport?: { enabled: boolean };
   managedBy?: PodManagedMark;
   /**
    * What the pod is for (R4): personal, or a team pod for one company or
@@ -475,10 +481,10 @@ export interface PodSettingsBlob {
    */
   needsYouProjection?: boolean;
   /**
-   * The projector's last backfill, sweep and comparison with today's needs-you
-   * read (api `attention-projection/shadow.ts`). Counts, user and session ids
-   * only. An operator reads it here; clearing `backfilledAt` re-runs the
-   * backfill at the next tick.
+   * The projector's last comparison with today's needs-you read, made before
+   * its repair (api `attention-projection/shadow.ts`). Counts, user and
+   * session ids only. An operator reads it here; clearing `filledAt` fills the
+   * table again from the next tick.
    */
   needsYouShadow?: Record<string, unknown>;
   presence?: PresenceModeSetting;

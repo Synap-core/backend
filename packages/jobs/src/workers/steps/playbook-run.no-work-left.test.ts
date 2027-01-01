@@ -43,8 +43,10 @@ const h = vi.hoisted(() => ({
   lifecycle: null as null | { options: unknown[] },
 }));
 
-vi.mock("../entity-query-scope.js", () => ({
+vi.mock("../entity-query-scope.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../entity-query-scope.js")>()),
   runEntityVisibilityWhere: () => undefined,
+  runReadWhere: async () => undefined,
 }));
 // No run in flight on (playbook, subject): not this suite's subject.
 vi.mock("../../utils/run-in-flight.js", () => ({

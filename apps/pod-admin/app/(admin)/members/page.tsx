@@ -6,8 +6,8 @@
  * Two SectionCards:
  *   1. People           — every human across every space, grouped by pod role
  *                         (by space role under a chosen space). A row opens
- *                         the person's page (`/members/[id]`). The owner's
- *                         "Change the owner" sits here.
+ *                         the person's page (`/members/[id]`). The owner gets
+ *                         a door to Settings › Ownership.
  *   2. Pending invites  — sent, not yet accepted (hidden when empty).
  *
  * `?focus=<userId>` is received by the `data-row-id` wrappers. `?space=<id>`
@@ -16,6 +16,7 @@
 
 import { Button, useDisclosure } from "@heroui/react";
 import { Plus } from "lucide-react";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect } from "react";
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
@@ -31,9 +32,8 @@ import { useConsoleLocale, useT } from "../../../lib/i18n/locale-provider";
 import { en, fr } from "./_lib/copy";
 import { MembersByRoleSection } from "./_lib/members-by-role-section";
 import { PendingInvitesSection } from "./_lib/pending-invites-section";
-import { ChangeOwnerModal, PendingOwnerChange } from "./_lib/owner-change";
 import { usePodRoles } from "./_lib/use-pod-roles";
-import { personHref } from "../../../lib/console-nav";
+import { personHref, settingsHref } from "../../../lib/console-nav";
 import { ResourceRowError } from "../components/resource-row";
 import { useConsoleRole } from "../components/side-nav-role";
 
@@ -78,7 +78,6 @@ function MembersInner() {
   const isAdmin = useConsoleRole() === "admin";
   const router = useRouter();
   const roles = usePodRoles();
-  const changeOwner = useDisclosure();
   const podView = isAdmin && !space;
 
   return (
@@ -92,8 +91,8 @@ function MembersInner() {
               color="primary"
               variant="solid"
               radius="md"
-              size="sm"
-              startContent={<Plus className="h-3.5 w-3.5" />}
+              size="md"
+              startContent={<Plus className="h-4 w-4" />}
               onPress={inviteDisclosure.onOpen}
             >
               {t("add")}
@@ -131,20 +130,16 @@ function MembersInner() {
             isAdmin ? (m) => router.push(personHref(m.id)) : undefined
           }
           actions={
-            podView && roles.viewerIsOwner && !roles.pendingOwnerChange ? (
+            podView && roles.viewerIsOwner ? (
               <Button
+                as={Link}
+                href={settingsHref("ownership")}
                 size="sm"
-                variant="flat"
+                variant="light"
                 radius="md"
-                onPress={changeOwner.onOpen}
               >
-                {t("owner.change")}
+                {t(roles.pendingOwnerChange ? "owner.waiting" : "owner.change")}
               </Button>
-            ) : null
-          }
-          lead={
-            podView && roles.viewerIsOwner && roles.pendingOwnerChange ? (
-              <PendingOwnerChange pending={roles.pendingOwnerChange} />
             ) : null
           }
         />
@@ -152,19 +147,12 @@ function MembersInner() {
       </div>
 
       {isAdmin && (
-        <>
-          <ChangeOwnerModal
-            isOpen={changeOwner.isOpen}
-            onClose={changeOwner.onClose}
-          />
-
-          <AddPeopleModal
-            key={space ?? "pod"}
-            spaceId={space}
-            isOpen={inviteDisclosure.isOpen}
-            onClose={inviteDisclosure.onClose}
-          />
-        </>
+        <AddPeopleModal
+          key={space ?? "pod"}
+          spaceId={space}
+          isOpen={inviteDisclosure.isOpen}
+          onClose={inviteDisclosure.onClose}
+        />
       )}
     </PageShell>
   );

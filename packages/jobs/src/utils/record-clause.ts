@@ -1,16 +1,21 @@
 /**
  * WHICH OF THESE CLAUSES DOES ONE RECORD MEET? The one evaluator of a
  * `RecordClause` (`@synap-core/types/automations`): an event trigger's
- * "...and the record matches", for the live matcher, the dry runs and the
- * route suggestions alike.
+ * "...and the record matches" (the live matcher, the dry runs, the route
+ * suggestions), a playbook start's condition, and a playbook's own filter on
+ * its subject. Older forms come as {@link StoredWords}. A LIST of records (a
+ * find step, a schedule's set) takes the same clause as SQL: {@link
+ * recordClauseSql}.
  *
  * The clause is compiled by the entity list's own door (its compiler and its
  * safety rules). That door lives in `@synap/api`, which this package cannot
  * import, so apps/api fills the slot at boot (`registerRecordClauseCompiler`,
  * the `registerWaitEffect` pattern); an api caller hands it over itself.
  *
- *   - One read for every record and every ask, each under its owner's floor
- *     (`runEntityVisibilityWhere`). Deleted, absent or not visible: not met.
+ *   - One read for every record and every ask, each under what its run reads
+ *     (`runReadWhere`: where it looks, and in a space what everybody who reads
+ *     the run reads). Deleted, absent or not readable: not met, and nobody is
+ *     told: that it would have matched says something of the record.
  *   - A clause that no longer compiles (its kind or field was retired), or
  *     whose value the database refuses, is not met, and `onRefused` is told
  *     why: it never stops the others, and is never silently "no match".
@@ -27,25 +32,29 @@ import {
   personsOfOwners,
 } from "@synap/database";
 import type { SQL } from "drizzle-orm";
-import type { RecordClause } from "@synap-core/types/automations";
-import { runEntityVisibilityWhere } from "../workers/entity-query-scope.js";
+import type {
+  AutomationReadScope,
+  RecordClause,
+} from "@synap-core/types/automations";
+import { runReadWhere } from "../workers/entity-query-scope.js";
+import {
+  RecordClauseRefusedError,
+  storedFiltersWhere,
+  type StoredWords,
+} from "./stored-filter-words.js";
 
-/** The clause itself is refused (not a failed read): its message says why. */
-export class RecordClauseRefusedError extends Error {
-  constructor(message: string, options?: { cause?: unknown }) {
-    super(message, options);
-    this.name = "RecordClauseRefusedError";
-  }
-}
+export { RecordClauseRefusedError };
 
 /**
  * The clause as a condition on `entities`, as `readerUserId` reads it. Throws
  * {@link RecordClauseRefusedError} for a clause that cannot be compiled, and
- * anything else for a read that failed.
+ * anything else for a read that failed. `workspaceId`: the space whose roles
+ * count (a list's own lens); absent, every space the reader is in.
  */
 export type RecordClauseCompiler = (
   clause: RecordClause,
-  readerUserId: string
+  readerUserId: string,
+  workspaceId?: string | null
 ) => Promise<SQL>;
 
 let registered: RecordClauseCompiler | null = null;
@@ -57,16 +66,38 @@ export function registerRecordClauseCompiler(
   registered = compiler;
 }
 
+/** A clause, or older words, as one condition on `entities`. */
+export async function recordClauseSql(
+  clause: RecordClause | StoredWords,
+  readerUserId: string,
+  opts: { compile?: RecordClauseCompiler; workspaceId?: string | null } = {}
+): Promise<SQL> {
+  if ("stored" in clause) return storedFiltersWhere(clause);
+  const compile = opts.compile ?? registered;
+  if (!compile) {
+    throw new Error("record clause: no compiler is registered in this process");
+  }
+  return compile(clause, readerUserId, opts.workspaceId);
+}
+
 export type OnClauseRefused = (id: string, reason: string) => void;
 
 export interface RecordClauseAsk {
   /** What asks: an automation's id. */
   id: string;
-  clause: RecordClause;
+  clause: RecordClause | StoredWords;
   /** Who set it: a person, or an agent (read as its person). */
   createdBy: string;
   /** The space it would run in; `null` = none (the owner's own records). */
   workspaceId: string | null;
+  /** What its run reads; absent, its space. */
+  readScope?: AutomationReadScope;
+  /**
+   * The caller already asked EVERYBODY who reads the answer whether they read
+   * this record: the readers of a run, or the one person it is shown to. That
+   * its owner reads it is not enough for a run in a space.
+   */
+  readable?: true;
 }
 
 /** Per record, the ids of the asks whose clause it meets (none: no entry). */
@@ -80,20 +111,32 @@ export async function recordClausesMet(input: {
   const { asks, onRefused } = input;
   const recordIds = [...new Set(input.recordIds)];
   if (asks.length === 0 || recordIds.length === 0) return new Map();
-  const compile = input.compile ?? registered;
-  if (!compile) {
-    throw new Error("record clause: no compiler is registered in this process");
-  }
   const persons = await personsOfOwners(
     db,
     asks.map((a) => a.createdBy)
   );
   const compiled: RecordCondition[] = [];
+  // One floor per distinct (space, owner, read scope).
+  const floors = new Map<string, SQL>();
+  const floorOf = async (ask: RecordClauseAsk, owner: string) => {
+    const key = `${ask.workspaceId ?? ""}|${owner}|${ask.readScope ?? ""}`;
+    const floor =
+      floors.get(key) ??
+      (await runReadWhere({
+        workspaceId: ask.workspaceId,
+        ownerId: owner,
+        readScope: ask.readScope,
+      }));
+    floors.set(key, floor);
+    return floor;
+  };
   for (const ask of asks) {
     const owner = persons.get(ask.createdBy) ?? ask.createdBy;
     try {
-      const clause = await compile(ask.clause, owner);
-      const floor = runEntityVisibilityWhere(ask.workspaceId, owner);
+      const clause = await recordClauseSql(ask.clause, owner, {
+        compile: input.compile,
+      });
+      const floor = ask.readable ? undefined : await floorOf(ask, owner);
       compiled.push({ id: ask.id, where: and(floor, clause)! });
     } catch (err) {
       if (!(err instanceof RecordClauseRefusedError)) throw err;

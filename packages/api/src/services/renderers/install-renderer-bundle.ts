@@ -70,7 +70,8 @@
  *
  * Who may call it: the install door decides (`market.install` kind
  * `renderer-bundle`: a person installs, an agent proposes). The cell mapper
- * (`installCellFromDefinition`) refuses an acting agent here too.
+ * (`installCellFromDefinition`) refuses an acting agent here too, except for a
+ * lab preview, whose own door judged the agent.
  *
  * Honest limits (W1): a cell a newer version drops stays installed (only
  * removing the whole pack retires its cells, `removeRendererPack`), and the delivery gate is the control plane's, not a
@@ -485,6 +486,7 @@ async function installTimed(
             packageVersion: version,
             userId: options.userId,
             tx,
+            ...(options.labPreview ? { labPreview: true as const } : {}),
             // A bundle states its cells whole: no writes declared = none;
             // its reads are the bundle's read ops (`bundleDeclaredReads`),
             // held to the read ceiling, not to a hand-written 50 (cc552a04).

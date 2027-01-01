@@ -134,6 +134,8 @@ export function useApproveProposal(handlers: Handlers<ApproveOutput> = {}) {
     mutate,
     mutateAsync,
     isPending: running || approve.isPending,
+    /** The approval itself is out (never while the person confirms). */
+    isSending: approve.isPending,
     isSuccess: approve.isSuccess,
   };
 }

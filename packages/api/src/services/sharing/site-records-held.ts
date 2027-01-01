@@ -16,7 +16,7 @@ import { createHash } from "node:crypto";
 import { and, eq, inArray, type getDb } from "@synap/database";
 import { documentVersions, entities } from "@synap/database/schema";
 import { stableStringify } from "../../utils/stable-stringify.js";
-import { publishPinId } from "./publish-service.js";
+import { publishPinId } from "./published-text.js";
 import type { SiteMemberPlan } from "./site-service.js";
 
 type Db = Awaited<ReturnType<typeof getDb>>;

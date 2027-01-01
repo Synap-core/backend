@@ -24,7 +24,11 @@
 
 import { z } from "zod";
 import { readSubjectLifecycle, type PlaybookActivator } from "@synap/playbooks";
-import { isSentenceCron } from "@synap-core/types/automations";
+import {
+  isSentenceCron,
+  readRecordClause,
+  type RecordClause,
+} from "@synap-core/types/automations";
 import { isCronTimezone } from "@synap/shared-utils";
 import {
   type WorkerActivatorTrigger,
@@ -87,8 +91,13 @@ export const playbookActivatorSchema = z
       .min(1)
       .max(WORKER_MAX_PENDING_APPROVALS_CEILING)
       .optional(),
-    // Leave out a thing that carries this property (read off the thing when
-    // the worker fires: `skippedByUnless`, `@synap-core/types/workers`).
+    // Keep only a thing that matches these shared filters (lists, views, goal
+    // checks and automation triggers read the same). Opaque here so the served
+    // schemas stay small and renderable; its one reader judges it below.
+    record: (z.unknown() as unknown as z.ZodType<RecordClause>).optional(),
+    // The two older words, still read as stored (`startConditions`,
+    // `@synap/jobs` utils/stored-filter-words.ts); `record` says both.
+    // Leave out a thing that carries this property.
     unless: z
       .strictObject({
         property: z
@@ -100,8 +109,7 @@ export const playbookActivatorSchema = z
         present: z.literal(true),
       })
       .optional(),
-    // Keep only a thing whose property holds one of these values (read off
-    // the thing when the worker fires: `skippedByOnly`, `@synap-core/types/workers`).
+    // Keep only a thing whose property holds one of these values.
     only: z
       .strictObject({
         property: z
@@ -218,9 +226,21 @@ export const playbookActivatorSchema = z
     message:
       'only keeps ONE thing by its value: only a per_thing "created", "enters_status" or "schedule" activator takes it',
     path: ["only"],
+  })
+  .refine((a) => a.record === undefined || perThingFilterable(a), {
+    message:
+      'record keeps ONE thing by what it is: only a per_thing "created", "enters_status" or "schedule" activator takes it',
+    path: ["record"],
+  })
+  .superRefine((a, ctx) => {
+    if (a.record === undefined) return;
+    const read = readRecordClause(a.record);
+    if (!read.ok) {
+      ctx.addIssue({ code: "custom", path: ["record"], message: read.error });
+    }
   });
 
-/** `unless` / `only` read one thing: a per_thing event, or a per_thing tick. */
+/** `record` / `unless` / `only` read one thing: a per_thing event, or a per_thing tick. */
 function perThingFilterable(a: { on: string; size?: string }): boolean {
   if (a.on === "schedule") return a.size === "per_thing";
   return (

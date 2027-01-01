@@ -27,6 +27,7 @@
  *   DELETE /skills/:id         — delete a skill (proposal-gated; reuses skillsRouter.delete)
  */
 
+import { hubDoor } from "../../../access/door-rule.js";
 import { presenceProofSchema } from "@synap-core/types/presence";
 import { z } from "@hono/zod-openapi";
 import { and, db, desc, eq, skills, skillVersions } from "@synap/database";
@@ -809,50 +810,58 @@ export function registerSkillsCrudRoutes(app: HubHono): void {
   // ── DELETE /skills/:id ─────────────────────────────────────────────────────
   // Thin door over the existing governed skillsRouter.delete (permission/propose
   // + audit + db.delete all run inside the tRPC handler). No new logic here.
-  app.delete("/skills/:id", async (c) => {
-    if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
-      return c.json(
-        { error: "Insufficient scope: hub-protocol.write required" },
-        403
-      );
+  app.delete(
+    "/skills/:id",
+    hubDoor({
+      class: "governed",
+      act: "record.delete",
+      target: { on: "row", table: "skills", field: "id" },
+    }),
+    async (c) => {
+      if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
+        return c.json(
+          { error: "Insufficient scope: hub-protocol.write required" },
+          403
+        );
+      }
+
+      const id = requireUuidParam(c, "id");
+      if (id instanceof Response) return id;
+      const idCheck = z.string().uuid().safeParse(id);
+      if (!idCheck.success) {
+        return c.json({ error: "id must be a UUID" }, 400);
+      }
+
+      try {
+        const acting = await resolveActingContext(c, {});
+        if (!acting.ok) return c.json({ error: acting.error }, acting.status);
+
+        const ctx = await createHubProtocolCallerContext(
+          acting.userId,
+          c.get("scopes") as string[]
+        );
+        const caller = skillsRouter.createCaller(ctx as never);
+        // Forward the acting agent. Without it the gate takes the HUMAN path and
+        // hard-deletes — see the field's doc on `skills.delete`.
+        const agentUserId = c.get("agentUserId") as string | undefined;
+        const result = await caller.delete({
+          id,
+          ...(agentUserId ? { agentUserId } : {}),
+        });
+
+        return c.json(
+          {
+            status: result.status,
+            proposalId:
+              "proposalId" in result ? (result.proposalId ?? null) : null,
+          },
+          200
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Unknown error";
+        logger.error({ err, id }, "skills delete failed");
+        return c.json({ error: msg }, httpStatusForTrpcError(err));
+      }
     }
-
-    const id = requireUuidParam(c, "id");
-    if (id instanceof Response) return id;
-    const idCheck = z.string().uuid().safeParse(id);
-    if (!idCheck.success) {
-      return c.json({ error: "id must be a UUID" }, 400);
-    }
-
-    try {
-      const acting = await resolveActingContext(c, {});
-      if (!acting.ok) return c.json({ error: acting.error }, acting.status);
-
-      const ctx = await createHubProtocolCallerContext(
-        acting.userId,
-        c.get("scopes") as string[]
-      );
-      const caller = skillsRouter.createCaller(ctx as never);
-      // Forward the acting agent. Without it the gate takes the HUMAN path and
-      // hard-deletes — see the field's doc on `skills.delete`.
-      const agentUserId = c.get("agentUserId") as string | undefined;
-      const result = await caller.delete({
-        id,
-        ...(agentUserId ? { agentUserId } : {}),
-      });
-
-      return c.json(
-        {
-          status: result.status,
-          proposalId:
-            "proposalId" in result ? (result.proposalId ?? null) : null,
-        },
-        200
-      );
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "Unknown error";
-      logger.error({ err, id }, "skills delete failed");
-      return c.json({ error: msg }, httpStatusForTrpcError(err));
-    }
-  });
+  );
 }

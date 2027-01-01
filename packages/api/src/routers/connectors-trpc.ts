@@ -23,6 +23,7 @@ import {
   credentialProcedure,
   assertPodAdmin,
 } from "../trpc.js";
+import { doorMeta } from "../access/door-rule.js";
 import {
   listSources,
   SourcesInputSchema,
@@ -76,6 +77,7 @@ import {
 } from "@synap/database";
 import {
   capabilities,
+  entities,
   links,
   liveLinkWhere,
   playbooks as playbooksTable,
@@ -117,6 +119,7 @@ import {
   reconcileLiveConnections,
   setConnectionKeepSyncing,
 } from "../services/capabilities/capability-nango-sync.js";
+import { linksVisibleTo } from "../services/places/own-links.js";
 import {
   cancelConnectionReplacements,
   requestConnectionReplacement,
@@ -149,6 +152,7 @@ import {
   SOURCE_FEED_OUTCOMES,
 } from "../services/event-sync/source-feed.js";
 import { AccessContext } from "../access/index.js";
+import { entityReadVisibleWhere } from "../access/entity-read-floor.js";
 import { loadProviderSyncKinds } from "../connectors/sync-kinds.js";
 import {
   IntakeOffersInputSchema,
@@ -1082,6 +1086,7 @@ export const connectorsRouter = router({
    * arbitrary users writing them.
    */
   saveEnrichmentKeys: podAdminProcedure
+    .meta(doorMeta({ class: "admin", target: { on: "pod" } }))
     .input(
       z.object({
         apolloApiKey: z.string().optional(),
@@ -1273,6 +1278,7 @@ export const connectorsRouter = router({
    * resolver still falls back to them, so live/self-hosted pods keep working.
    */
   saveNangoConfig: podAdminProcedure
+    .meta(doorMeta({ class: "admin", target: { on: "pod" } }))
     .input(
       z.object({
         secretKey: z.string().optional(),
@@ -1316,12 +1322,14 @@ export const connectorsRouter = router({
    * deploy without stranding the pod. No-op when the vault already holds a key
    * or env supplies none — safe to run any number of times.
    */
-  migrateNangoToVault: podAdminProcedure.mutation(async () => {
-    // No cache bust needed: the Nango credential is resolved fresh from the
-    // vault on every call (`resolveNangoConnectorResult`), so the freshly-
-    // vaulted key wins on the very next resolve.
-    return migrateNangoEnvToVault();
-  }),
+  migrateNangoToVault: podAdminProcedure
+    .meta(doorMeta({ class: "admin", target: { on: "pod" } }))
+    .mutation(async () => {
+      // No cache bust needed: the Nango credential is resolved fresh from the
+      // vault on every call (`resolveNangoConnectorResult`), so the freshly-
+      // vaulted key wins on the very next resolve.
+      return migrateNangoEnvToVault();
+    }),
 
   /**
    * Enrich an entity using an external enrichment provider (Apify, Apollo.io).
@@ -2270,17 +2278,44 @@ export const connectorsRouter = router({
    */
   entitySources: protectedProcedure
     .input(z.object({ entityId: z.string().uuid() }))
-    .query(async ({ input }) => {
+    .query(async ({ ctx, input }) => {
+      // The record first, by the read floor: its sources are part of it.
+      const [record] = await db
+        .select({
+          id: entities.id,
+          userId: entities.userId,
+          workspaceId: entities.workspaceId,
+        })
+        .from(entities)
+        .where(
+          and(
+            eq(entities.id, input.entityId),
+            isNull(entities.deletedAt),
+            entityReadVisibleWhere(ctx.userId)
+          )
+        )
+        .limit(1);
+      if (!record) {
+        throw new TRPCError({ code: "NOT_FOUND", message: "Entity not found" });
+      }
       const links = await db
         .select({
           provider: entityExternalLinks.provider,
           status: entityExternalLinks.status,
           lastSyncedAt: entityExternalLinks.lastSyncedAt,
+          nangoConnectionId: entityExternalLinks.nangoConnectionId,
         })
         .from(entityExternalLinks)
         .where(eq(entityExternalLinks.entityId, input.entityId));
 
-      return links;
+      // A reader is shown the sources of their own connections and of a
+      // connection that is not personal; never the connection id itself.
+      const visible = await linksVisibleTo(links, ctx.userId, record);
+      return visible.map(({ provider, status, lastSyncedAt }) => ({
+        provider,
+        status,
+        lastSyncedAt,
+      }));
     }),
 
   /**

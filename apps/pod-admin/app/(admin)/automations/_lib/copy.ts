@@ -11,6 +11,7 @@ import {
 
 export const en = {
   "filter.show": "Show",
+  "list.find": "Find an automation",
   "callout.review": "Review never-ran automations",
   loadFailed: "Couldn't load automations.",
   showMore: "Show {n} more",
@@ -73,6 +74,7 @@ export const en = {
 
 export const fr: Catalog<typeof en> = {
   "filter.show": "Afficher",
+  "list.find": "Trouver une automatisation",
   "callout.review": "Examiner les automatisations jamais exécutées",
   loadFailed: "Impossible de charger les automatisations.",
   showMore: "Voir {n} de plus",

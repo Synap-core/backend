@@ -142,6 +142,33 @@ export const en = {
   "repair.approveFailed": "Repaired, but couldn’t approve",
   "repair.failed": "Couldn’t repair this request",
   "repair.cause": "Open the server error",
+  // The pod's refusals about whose request it is (`refusal-words.ts`).
+  "refusal.accountOfAnother":
+    "This request uses somebody's own account: only they can approve it.",
+  "refusal.nobodyMayApprove":
+    "This request uses somebody's own account, and they may not approve requests in this space, so nobody can approve it here. They can do it themselves.",
+  "refusal.askerMayNotApprove":
+    "This was asked with {name}'s account, so nothing was sent. {name} may not approve it here, so nobody can. {name} can do it themselves, or you can ask for it yourself.",
+  "refusal.ofNobody":
+    "This request does not say whose it is, so it cannot use anybody's account. Ask again.",
+  "refusal.notStarted":
+    "This request does not say whose it is, so nothing was started. Ask again.",
+  "refusal.mayNotStart":
+    "The person this request is for may not start it in this space, so nothing was started.",
+  "refusal.wrongRuntime":
+    "This request is another person's. Skills run on a service here that cannot be kept to their own accounts, so nothing ran.",
+  "refusal.notInSpace":
+    "The person this request is for is not in this space, so nothing was started.",
+  "refusal.projectNotTheirs":
+    "The person this request is for cannot open its project, so nothing was started.",
+  "refusal.workOfAnother":
+    "This work belongs to the person who asked: only they can approve this. Nothing was started.",
+  "refusal.cannotOpenRun":
+    "This would run something you cannot open, so nothing was started. Somebody who can open it has to approve it.",
+  "refusal.homeNotTheirs":
+    "This home uses a space the person who asked cannot open. Nothing was started.",
+  "refusal.newChecks": "Only its person can approve new automatic checks.",
+  "refusal.personLeft": "Its person has left. Start a new goal.",
   "stopped.filed":
     "{filed} of {total, plural, one {# item} other {# items}} filed",
   "stopped.couldNot": "{n} could not be filed",
@@ -161,6 +188,9 @@ export const en = {
   "stopped.failed": "Could not be filed",
   "stopped.skipped": "Left out",
   "stopped.notRun": "Not tried: filing stopped before these",
+  // An approved request: what of it did not apply, and why.
+  "notApplied.title": "Not applied",
+  "notApplied.item": "{item} — {reason}",
   "stopped.kindMissing": "Kind “{kind}” isn’t available in {space}.",
   "stopped.kindMissingHere": "Kind “{kind}” isn’t available in this space.",
   "stopped.kindElsewhere": "It exists in {spaces}.",
@@ -211,6 +241,9 @@ export const en = {
   "item.failed": "That didn’t go through. Try again.",
   // A cleanup pack reviewed item by item (pod health W3 lane E).
   "pack.count": "{n, plural, one {# item} other {# items}}",
+  "pack.picture.summary":
+    "{items, plural, one {# item} other {# items}} linked to {targets, plural, one {# thing} other {# things}}",
+  "pack.picture.toggle": "Picture",
   "pack.glance": "Applies {apply} of {total}",
   "pack.glanceLeftOut": "{n} left out",
   "pack.glanceKept": "{n} kept as it is",
@@ -244,6 +277,8 @@ export const en = {
     "{n, plural, one {# you chose to keep} other {# you chose to keep}}",
   "removalPack.synced":
     "{n, plural, one {# record came} other {# records came}} from a connected source ({sources}). Its next sync will not bring {n, plural, one {it} other {them}} back; Undo does.",
+  "removalPack.synced.unnamed":
+    "{n, plural, one {# record came} other {# records came}} from a connection. Its next sync will not bring {n, plural, one {it} other {them}} back; Undo does.",
   "removalPack.spaces": "{n, plural, one {In # space} other {In # spaces}}",
   "removalPack.spaces.list": "{head}: {parts}",
   "removalPack.spaces.named": "{name} ({n, plural, other {#}})",
@@ -313,18 +348,18 @@ export const en = {
   // The one line a decided document request shows (design §3.4).
   "decided.approvedByYou": "Approved by you",
   "decided.approvedBy": "Approved by {who}",
-  "decided.approvedByRule": "Approved by a standing rule",
-  "decided.approvedByYourRule": "Approved by your rule “{rule}”",
+  "decided.approvedByRule": "Approved by an exception",
+  "decided.approvedByYourRule": "Approved by your exception “{rule}”",
   // Approved with some of its items left out (a board change's shapes).
   "decided.kept": "Kept {kept} of {of}",
-  "decided.undoRule": "Undo rule",
-  "decided.editRule": "Edit rule",
-  "decided.ruleUndone": "Rule taken back",
+  "decided.undoRule": "Undo exception",
+  "decided.editRule": "Edit exception",
+  "decided.ruleUndone": "Exception removed",
   "decided.ruleUndoneHint":
     "The next request like this one will ask you again.",
-  "decided.ruleUndoFailed": "The rule wasn’t taken back",
+  "decided.ruleUndoFailed": "The exception wasn’t removed",
   // The reason mark's door: the rule or the setting behind the ask.
-  "reason.openRule": "See the rule",
+  "reason.openRule": "See the exception",
   "reason.openDefaults": "See your approval settings",
   "decided.approved": "Approved",
   "decided.rejectedByYou": "Rejected by you",
@@ -441,6 +476,7 @@ export const en = {
   "import.approveCount": "Approve {ticked} of {total}",
   "vault.showAll": "Show all {n}",
   // The confirm sheet an app opens in a popup (`sheet-model.ts`).
+  "confirmSheet.back": "Back to the app",
   "confirmSheet.close": "You can close this window.",
   "confirmSheet.sending": "Sending your answer to the app…",
   "confirmSheet.approved": "Approved. Your answer was sent back to the app.",
@@ -467,6 +503,7 @@ export const en = {
 
 export const fr: Catalog<typeof en> = {
   "confirmSheet.changed": "Cette demande a changé\u00a0: relisez-la.",
+  "confirmSheet.back": "Revenir à l’appli",
   "confirmSheet.close": "Vous pouvez fermer cette fenêtre.",
   "confirmSheet.sending": "Envoi de votre réponse à l’application…",
   "confirmSheet.approved":
@@ -605,6 +642,34 @@ export const fr: Catalog<typeof en> = {
   "repair.approveFailed": "Corrigée, mais impossible de l’approuver",
   "repair.failed": "Impossible de corriger cette demande",
   "repair.cause": "Ouvrir l’erreur serveur",
+  "refusal.accountOfAnother":
+    "Cette demande utilise le compte personnel de quelqu’un : seule cette personne peut l’approuver.",
+  "refusal.nobodyMayApprove":
+    "Cette demande utilise le compte personnel de quelqu’un qui ne peut pas approuver de demandes dans cet espace : personne ne peut donc l’approuver ici. Cette personne peut le faire elle-même.",
+  "refusal.askerMayNotApprove":
+    "La demande a été faite avec le compte de {name}, rien n’a donc été envoyé. {name} ne peut pas l’approuver ici, donc personne ne le peut. {name} peut le faire directement, ou vous pouvez en faire la demande vous-même.",
+  "refusal.ofNobody":
+    "Cette demande n’indique pas pour qui elle est faite, elle ne peut donc utiliser le compte de personne. Refaites la demande.",
+  "refusal.notStarted":
+    "Cette demande n’indique pas pour qui elle est faite, rien n’a donc été lancé. Refaites la demande.",
+  "refusal.mayNotStart":
+    "La personne pour qui cette demande est faite ne peut pas le lancer dans cet espace, rien n’a donc été lancé.",
+  "refusal.wrongRuntime":
+    "Cette demande est celle d’une autre personne. Ici, les compétences tournent sur un service qui ne peut pas s’en tenir à ses comptes : rien n’a été lancé.",
+  "refusal.notInSpace":
+    "La personne pour qui cette demande est faite n’est pas dans cet espace, rien n’a donc été lancé.",
+  "refusal.projectNotTheirs":
+    "La personne pour qui cette demande est faite ne peut pas ouvrir son projet, rien n’a donc été lancé.",
+  "refusal.workOfAnother":
+    "Ce travail est celui de la personne qui a fait la demande : elle seule peut l’approuver. Rien n’a été lancé.",
+  "refusal.cannotOpenRun":
+    "Cette demande lancerait quelque chose que vous ne pouvez pas ouvrir, rien n’a donc été lancé. Une personne qui peut l’ouvrir doit l’approuver.",
+  "refusal.homeNotTheirs":
+    "Cette maison utilise un espace que la personne qui a fait la demande ne peut pas ouvrir. Rien n’a été lancé.",
+  "refusal.newChecks":
+    "Seule la personne à qui est cet objectif peut approuver de nouvelles vérifications automatiques.",
+  "refusal.personLeft":
+    "La personne à qui était cet objectif est partie. Créez un nouvel objectif.",
   "stopped.filed":
     "{filed} sur {total, plural, one {# élément classé} other {# éléments classés}}",
   "stopped.couldNot":
@@ -624,6 +689,8 @@ export const fr: Catalog<typeof en> = {
   "stopped.failed": "N’a pas pu être classé",
   "stopped.skipped": "Laissés de côté",
   "stopped.notRun": "Non tentés : le classement s’est arrêté avant",
+  "notApplied.title": "Non appliqué",
+  "notApplied.item": "{item} — {reason}",
   "stopped.kindMissing":
     "Le type « {kind} » n’est pas disponible dans {space}.",
   "stopped.kindMissingHere":
@@ -672,6 +739,9 @@ export const fr: Catalog<typeof en> = {
   "item.putBack": "Remettre",
   "item.failed": "Cela n’a pas abouti. Réessayez.",
   "pack.count": "{n, plural, one {# élément} other {# éléments}}",
+  "pack.picture.summary":
+    "{items, plural, one {# élément relié à} other {# éléments reliés à}} {targets, plural, one {# objet} other {# objets}}",
+  "pack.picture.toggle": "Schéma",
   "pack.glance": "Applique {apply} sur {total}",
   "pack.glanceLeftOut":
     "{n, plural, one {# laissé de côté} other {# laissés de côté}}",
@@ -711,6 +781,8 @@ export const fr: Catalog<typeof en> = {
     "{n, plural, one {# que vous gardez} other {# que vous gardez}}",
   "removalPack.synced":
     "{n, plural, one {# fiche vient} many {# de fiches viennent} other {# fiches viennent}} d’une source connectée ({sources}). Sa prochaine synchronisation ne {n, plural, one {la} other {les}} ramènera pas ; Annuler le fait.",
+  "removalPack.synced.unnamed":
+    "{n, plural, one {# fiche vient} many {# de fiches viennent} other {# fiches viennent}} d’une connexion. Sa prochaine synchronisation ne {n, plural, one {la} other {les}} ramènera pas ; Annuler le fait.",
   "removalPack.spaces":
     "{n, plural, one {Dans # espace} other {Dans # espaces}}",
   "removalPack.spaces.list": "{head} : {parts}",
@@ -779,16 +851,17 @@ export const fr: Catalog<typeof en> = {
     "Toutes les modifications sont laissées de côté\u00a0: rejetez tout pour clore la demande. Tout approuver les appliquerait quand même.",
   "decided.approvedByYou": "Approuvé par vous",
   "decided.approvedBy": "Approuvé par {who}",
-  "decided.approvedByRule": "Approuvé par une règle permanente",
-  "decided.approvedByYourRule": "Approuvé par votre règle «\u00a0{rule}\u00a0»",
+  "decided.approvedByRule": "Approuvé par une exception",
+  "decided.approvedByYourRule":
+    "Approuvé par votre exception «\u00a0{rule}\u00a0»",
   "decided.kept": "{kept} sur {of} gardées",
-  "decided.undoRule": "Annuler la règle",
-  "decided.editRule": "Modifier la règle",
-  "decided.ruleUndone": "Règle retirée",
+  "decided.undoRule": "Annuler l’exception",
+  "decided.editRule": "Modifier l’exception",
+  "decided.ruleUndone": "Exception retirée",
   "decided.ruleUndoneHint":
     "La prochaine demande comme celle-ci vous sera de nouveau soumise.",
-  "decided.ruleUndoFailed": "La règle n’a pas été retirée",
-  "reason.openRule": "Voir la règle",
+  "decided.ruleUndoFailed": "L’exception n’a pas été retirée",
+  "reason.openRule": "Voir l’exception",
   "reason.openDefaults": "Voir vos réglages d’approbation",
   "decided.approved": "Approuvé",
   "decided.rejectedByYou": "Rejeté par vous",
@@ -906,35 +979,35 @@ export function proposalPageT() {
  * then your AIs, both pod-wide), what still asks, and, for an approve, the
  * opt-in "Also approve the N waiting like this one". The option and rule
  * words are the derivation's (`@synap-core/types`); the sheet's own words are
- * here. A rule set from a request is taken back in Settings › Review, which
- * lists the "your AIs" rows too, or in Approvals.
+ * here. A rule set from a request is taken back in Settings › How I review, which
+ * lists the "your AIs" rows too, or in Exceptions.
  * `never.reason` is the rejection reason the AI reads.
  */
 export const alwaysEn = {
   "always.trigger": "Always approve…",
   "always.title": "Always approve",
-  "always.save": "Approve and save rule",
+  "always.save": "Approve and save exception",
   "always.alsoWaiting":
     "{n, plural, one {Also approve the other request waiting like this one} other {Also approve the # waiting like this one}}",
   "always.done.body": "From now on: {name}. Take it back in Settings.",
-  "always.ruleSaved": "Rule saved",
-  "always.ruleFailed": "Approved, but the rule wasn’t saved",
+  "always.ruleSaved": "Exception saved",
+  "always.ruleFailed": "Approved, but the exception wasn’t saved",
   "always.ruleFailedHint": "The next request like this one will ask you again.",
-  "always.editRule": "Edit rule",
+  "always.editRule": "Edit exception",
   "sheet.levels": "Who it applies to",
   "sheet.cancel": "Cancel",
-  "sheet.changeLater": "Change it later in Approvals",
-  "sheet.loading": "Reading what this rule would cover…",
-  "sheet.failed": "What this rule would cover couldn’t be read.",
-  "sheet.none": "No standing rule fits this change. Decide it here.",
-  "sheet.refused": "No rule can skip this: {sentence}",
+  "sheet.changeLater": "Change it later in Exceptions",
+  "sheet.loading": "Reading what this exception would cover…",
+  "sheet.failed": "What this exception would cover couldn’t be read.",
+  "sheet.none": "No exception fits this change. Decide it here.",
+  "sheet.refused": "No exception can skip this: {sentence}",
   "never.trigger": "Always reject…",
   "never.title": "Always reject",
-  "never.save": "Reject and save rule",
+  "never.save": "Reject and save exception",
   "never.reason":
     "Refused for good: you will not be allowed to make this change again.",
   "never.done.body": "From now on: {name}. Take it back in Settings.",
-  "never.ruleFailed": "Nothing changed: the rule wasn’t saved",
+  "never.ruleFailed": "Nothing changed: the exception wasn’t saved",
   "never.ruleFailedHint": "This request is still waiting for you.",
   "never.rejectFailed": "Refused from now on, but this request is still open",
 } as const;
@@ -942,32 +1015,32 @@ export const alwaysEn = {
 export const alwaysFr: Catalog<typeof alwaysEn> = {
   "always.trigger": "Toujours approuver…",
   "always.title": "Toujours approuver",
-  "always.save": "Approuver et enregistrer la règle",
+  "always.save": "Approuver et enregistrer l’exception",
   "always.alsoWaiting":
     "{n, plural, one {Approuver aussi l’autre demande en attente comme celle-ci} other {Approuver aussi les # en attente comme celle-ci}}",
   "always.done.body":
     "Désormais\u00a0: {name}. Vous pouvez le retirer dans Réglages.",
-  "always.ruleSaved": "Règle enregistrée",
-  "always.ruleFailed": "Approuvée, mais la règle n’a pas été enregistrée",
+  "always.ruleSaved": "Exception enregistrée",
+  "always.ruleFailed": "Approuvée, mais l’exception n’a pas été enregistrée",
   "always.ruleFailedHint":
     "La prochaine demande comme celle-ci vous sera de nouveau soumise.",
-  "always.editRule": "Modifier la règle",
+  "always.editRule": "Modifier l’exception",
   "sheet.levels": "À qui elle s’applique",
   "sheet.cancel": "Annuler",
-  "sheet.changeLater": "Modifiable ensuite dans Approbations",
-  "sheet.loading": "Lecture de ce que cette règle couvrirait…",
-  "sheet.failed": "Ce que cette règle couvrirait n’a pas pu être lu.",
-  "sheet.none":
-    "Aucune règle permanente ne convient à ce changement. Décidez-le ici.",
-  "sheet.refused": "Aucune règle ne peut éviter ceci\u00a0: {sentence}",
+  "sheet.changeLater": "Modifiable ensuite dans Exceptions",
+  "sheet.loading": "Lecture de ce que cette exception couvrirait…",
+  "sheet.failed": "Ce que cette exception couvrirait n’a pas pu être lu.",
+  "sheet.none": "Aucune exception ne convient à ce changement. Décidez-le ici.",
+  "sheet.refused": "Aucune exception ne peut éviter ceci\u00a0: {sentence}",
   "never.trigger": "Toujours rejeter…",
   "never.title": "Toujours rejeter",
-  "never.save": "Rejeter et enregistrer la règle",
+  "never.save": "Rejeter et enregistrer l’exception",
   "never.reason":
     "Refusé définitivement\u00a0: vous ne pourrez plus faire ce changement.",
   "never.done.body":
     "Désormais\u00a0: {name}. Vous pouvez le retirer dans Réglages.",
-  "never.ruleFailed": "Rien n’a changé\u00a0: la règle n’a pas été enregistrée",
+  "never.ruleFailed":
+    "Rien n’a changé\u00a0: l’exception n’a pas été enregistrée",
   "never.ruleFailedHint": "Cette demande vous attend toujours.",
   "never.rejectFailed": "Refusé désormais, mais cette demande reste ouverte",
 };

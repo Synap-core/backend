@@ -45,8 +45,15 @@ import { ListCard } from "../../../components/list-page";
 import {
   ResourceRow,
   ResourceRowError,
+  ResourceRowSkeleton,
 } from "../../../components/resource-row";
 import { PersonalityForm } from "../../_lib/personality-form";
+import { holdOf } from "../../_lib/personality-wearers";
+import { AddAgentMenu, useWearing } from "../../_lib/wearing";
+import {
+  WriteRefusal,
+  writeRefusalDetail,
+} from "../../../../_lib/receipt/write-refusal";
 import { useAllSkills } from "../../../tools/_lib/use-all-skills";
 import { KNOWHOW_CATALOGS } from "../../../../_lib/knowhow/copy";
 import {
@@ -56,8 +63,10 @@ import {
   whereKeyOf,
   type KnowhowSkillSource,
 } from "../../../../_lib/knowhow/knowhow-model";
+import type { Hold } from "../../../../_lib/knowhow/agent-personality-writes";
 import { HoldMark } from "../../../../_lib/knowhow/hold-mark";
 import {
+  CappedRows,
   RuleLine,
   SkillLine,
   useWhereLabel,
@@ -81,6 +90,9 @@ const FRAME = consoleFrame({
 const CHIP =
   "inline-flex items-center rounded-md px-2 py-0.5 type-meta ring-1 ring-inset ring-foreground/10";
 const DOOR = `${CHIP} hover:bg-foreground/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40`;
+
+/** The rows each "Used by" section shows before "Show all". */
+const USED_BY_SHOWN = 8;
 
 export default function PersonalityPage() {
   const t = useT(KNOWHOW_CATALOGS);
@@ -124,6 +136,8 @@ export default function PersonalityPage() {
     { slug },
     { enabled: Boolean(query.data), staleTime: 30_000, retry: false }
   );
+  const wearing = useWearing();
+  const held = usage.data?.agents;
 
   if (query.isLoading) return FRAME.loading(t("personality.loading"));
   const p = query.data;
@@ -357,10 +371,34 @@ export default function PersonalityPage() {
     rail: (
       <div className="flex flex-col gap-5">
         <UsedBy
-          agents={usage.data?.agents ?? []}
+          agents={held}
           steps={usage.data?.playbookSteps ?? []}
           failed={usage.isError}
           onRetry={() => void usage.refetch()}
+          add={
+            held && (
+              <AddAgentMenu
+                name={p.name}
+                slug={p.slug}
+                own={wearing.own}
+                holdOfOwn={(id) => holdOf(held, id)}
+                defaultOf={wearing.defaultOf}
+                pending={wearing.writes.pending}
+                onChange={(id: string, to: Hold) =>
+                  wearing.change(p, held, id, to)
+                }
+              />
+            )
+          }
+          refusal={
+            wearing.writes.failed && (
+              <WriteRefusal
+                focus
+                title={objectViewsT()("agent.pers.writeFailed")}
+                detail={writeRefusalDetail(wearing.writes.failed)}
+              />
+            )
+          }
         />
         <p className="flex flex-wrap items-center gap-2 type-meta text-foreground/80">
           <Lock className="h-3.5 w-3.5 text-foreground/55" aria-hidden />
@@ -397,7 +435,7 @@ export default function PersonalityPage() {
         title={t("personality.archiveTitle", { name: p.name })}
         consequence={t("personality.archiveWhy")}
         confirmLabel={t("personality.archive")}
-        confirmColor="warning"
+        confirmColor="danger"
         isPending={archive.isPending}
       >
         {refusal && <p className="type-meta text-status-down">{refusal}</p>}
@@ -407,17 +445,21 @@ export default function PersonalityPage() {
 }
 
 /**
- * The rail: the agents that hold it (● default, ○ can also be) and the
- * playbook steps that name it, each a door to its own page. A section with
- * nothing is omitted; a failed read says so with Retry, never "nobody".
+ * The rail: the agents that hold it (● default, ○ can also be), with "Add"
+ * ("No agent yet" when none), and the playbook steps that name it (omitted
+ * when none), each a door to its own page. Unread agents are a skeleton and a
+ * failed read says so with Retry, never "nobody".
  */
 function UsedBy({
   agents,
   steps,
   failed,
   onRetry,
+  add,
+  refusal,
 }: {
-  agents: ReadonlyArray<{
+  /** Undefined while unread. */
+  agents?: ReadonlyArray<{
     agentUserId: string;
     name: string | null;
     /** A person's own Synap AI: drawn as the AI tile. */
@@ -437,6 +479,8 @@ function UsedBy({
   }>;
   failed: boolean;
   onRetry: () => void;
+  add: ReactNode;
+  refusal: ReactNode;
 }) {
   const t = useT(KNOWHOW_CATALOGS);
   const tv = objectViewsT();
@@ -448,16 +492,24 @@ function UsedBy({
         onRetry={onRetry}
       />
     );
-  if (agents.length === 0 && steps.length === 0) return null;
   return (
     <div className="flex flex-col gap-5">
-      {agents.length > 0 && (
-        <section className="flex flex-col gap-1.5">
-          <h2 className="type-caption font-medium text-foreground">
-            {t("personality.usedBy")}
-          </h2>
-          <div className="-mx-2 divide-y divide-foreground/[0.05]">
-            {agents.map((a) => {
+      <section className="flex flex-col gap-1.5">
+        <h2 className="type-caption font-medium text-foreground">
+          {t("personality.usedBy")}
+        </h2>
+        {refusal}
+        {!agents ? (
+          <ResourceRowSkeleton count={2} />
+        ) : agents.length === 0 ? (
+          <p className="type-meta text-foreground/65">
+            {t("personality.noAgent")}
+          </p>
+        ) : (
+          <CappedRows
+            rows={agents}
+            cap={USED_BY_SHOWN}
+            render={(a) => {
               const name = a.name?.trim() || t("personality.unnamedAgent");
               return (
                 <ResourceRow
@@ -489,17 +541,20 @@ function UsedBy({
                   onSelect={() => router.push(agentHref(a.agentUserId))}
                 />
               );
-            })}
-          </div>
-        </section>
-      )}
+            }}
+          />
+        )}
+        {add && <div>{add}</div>}
+      </section>
       {steps.length > 0 && (
         <section className="flex flex-col gap-1.5">
           <h2 className="type-caption font-medium text-foreground">
             {t("personality.steps")}
           </h2>
-          <div className="-mx-2 divide-y divide-foreground/[0.05]">
-            {steps.map((step) => (
+          <CappedRows
+            rows={steps}
+            cap={USED_BY_SHOWN}
+            render={(step) => (
               <ResourceRow
                 key={`${step.playbookId}:${step.stageKey ?? ""}`}
                 Icon={Workflow}
@@ -513,8 +568,8 @@ function UsedBy({
                   )
                 }
               />
-            ))}
-          </div>
+            )}
+          />
         </section>
       )}
     </div>

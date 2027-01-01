@@ -6,14 +6,12 @@
 import type { Catalog } from "@synap-core/types/i18n";
 
 export const en = {
-  title: "Limits",
   description: "How much an agent may do on its own before it asks you first.",
-  back: "Approvals",
   add: "Add limit",
   "list.title": "Every limit",
   "list.failed": "Couldn’t load the limits.",
   "list.empty":
-    "No limit. Agents run as many writes on their own as their approvals allow.",
+    "No limit. Agents run as many writes on their own as their exceptions allow.",
   "row.perDay": "{count, plural, one {# write a day} other {# writes a day}}",
   "row.readsOpen":
     "{count, plural, one {# read-only run at once} other {# read-only runs at once}}",
@@ -70,14 +68,12 @@ export const en = {
 } as const;
 
 export const fr: Catalog<typeof en> = {
-  title: "Limites",
   description: "Ce qu’un agent peut faire seul avant de vous demander.",
-  back: "Approbations",
   add: "Ajouter une limite",
   "list.title": "Toutes les limites",
   "list.failed": "Impossible de charger les limites.",
   "list.empty":
-    "Aucune limite. Les agents exécutent seuls autant d’écritures que leurs approbations le permettent.",
+    "Aucune limite. Les agents exécutent seuls autant d’écritures que leurs exceptions le permettent.",
   "row.perDay":
     "{count, plural, one {# écriture par jour} other {# écritures par jour}}",
   "row.readsOpen":

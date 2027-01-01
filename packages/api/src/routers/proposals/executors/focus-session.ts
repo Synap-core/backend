@@ -1,4 +1,8 @@
+import { personInRequestSpace } from "../../../services/proposals/approved-request.js";
+import { seatsWithoutRow } from "../../../services/proposals/space-seat.js";
+import { projectMembershipWhere } from "../../../utils/project-scope.js";
 import { TRPCError } from "@trpc/server";
+import { bornAsksFirst } from "../../../utils/session-governance.js";
 import {
   collectPlaybookCriteria,
   criteriaOverflow,
@@ -20,6 +24,7 @@ import {
   and,
   ne,
   playbooks,
+  projects,
   projectTracks,
   workUnitActorOf,
   writeSessionPatch,
@@ -49,6 +54,7 @@ import {
   type ProposalEffect,
   type ProposalExecutorArgs,
 } from "../execution-registry.js";
+import { assertMayChangeSession } from "../written-space.js";
 import { reportApproved } from "./shared.js";
 import {
   closedRunRefusal,
@@ -84,7 +90,10 @@ import {
   findOpenSessionTwin,
   sessionTwinLockKey,
 } from "../../../services/focus-sessions/find-open-session-twin.js";
+import { objectRoomOf } from "../../../services/focus-sessions/session-room.js";
+import { ORIGIN_CHANNEL_META_KEY } from "../../../services/focus-sessions/session-metadata.js";
 import { loadVisibleProject } from "../../../services/projects/load-visible-project.js";
+import { assertWorkspaceWrite } from "../../../utils/workspace-write-access.js";
 import { grantWriteDenial } from "../../../utils/grant-write-check.js";
 import { approvedSessionGoal } from "../../../services/focus-sessions/session-update-goal.js";
 import { isUndoableSessionPatch } from "../../../services/focus-sessions/session-undo.js";
@@ -141,10 +150,15 @@ async function approveAgentRemoval({
     });
   }
   const [owner] = await db
-    .select({ userId: focusSessions.userId })
+    .select({
+      userId: focusSessions.userId,
+      workspaceId: focusSessions.workspaceId,
+      projectId: focusSessions.projectId,
+    })
     .from(focusSessions)
     .where(eq(focusSessions.id, sessionId))
     .limit(1);
+  if (owner) await assertMayChangeSession(proposal, userId, owner);
   const { detachSessionAgent } =
     await import("../../../services/focus-sessions/attach-session-agent.js");
   const { removalCause, REMOVE_AS } =
@@ -194,6 +208,25 @@ const logger = createLogger({
   module: "proposal-approve-executors-focus-session",
 });
 
+/** A person opens a project through its space, or as one of its members. */
+async function mayOpenProject(
+  projectId: string,
+  personId: string
+): Promise<boolean> {
+  if (await loadVisibleProject(db, projectId, personId)) return true;
+  const [own] = await db
+    .select({ id: projects.id })
+    .from(projects)
+    .where(
+      and(
+        eq(projects.id, projectId),
+        projectMembershipWhere(projects.id, personId)
+      )
+    )
+    .limit(1);
+  return !!own;
+}
+
 /** Register the focus_session/* approve executors. */
 export function registerFocusSessionExecutors(): void {
   // ── focus_session / create ──────────────────────────────────────────────────
@@ -237,6 +270,29 @@ export function registerFocusSessionExecutors(): void {
               "by the winning attempt; a re-approve writes nothing by design.",
           },
         };
+      }
+
+      // The session is its person's, who is in the space and may open the
+      // project; the right to start it is the approver's.
+      const ownerId = await personInRequestSpace(proposal, userId);
+      // Whoever writes in the project it is filed into may start it there too.
+      const startsInProject =
+        !!proposal.projectId &&
+        (await seatsWithoutRow([proposal], userId))(proposal);
+      if (proposal.workspaceId && !startsInProject) {
+        await assertWorkspaceWrite(db, userId, {
+          workspaceId: proposal.workspaceId,
+        });
+      }
+      if (
+        proposal.projectId &&
+        !(await mayOpenProject(proposal.projectId, ownerId))
+      ) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "The person this request is for cannot open its project, so nothing was started.",
+        });
       }
 
       // TRACK — re-checked at approval: the proposal sat in the queue, and the
@@ -351,6 +407,20 @@ export function registerFocusSessionExecutors(): void {
         }
       }
 
+      // Born under a session that asks first, it asks first too: its parent,
+      // or the session the proposing agent filed the start in (one
+      // derivation, `bornAsksFirst`). The approval is the person's yes to
+      // the start, never to lifting the rule.
+      const bornForced = await bornAsksFirst({
+        parentSessionId:
+          typeof innerData.parentSessionId === "string"
+            ? innerData.parentSessionId
+            : null,
+        fromSessionIds: proposal.agentUserId ? [proposal.sessionId] : [],
+      });
+      const bornGovernance = bornForced
+        ? { governance: { forceProposeWrites: true } }
+        : {};
       // Read BEFORE the claim transaction below: every statement inside it
       // runs on the transaction's own connection.
       const plainCriteria =
@@ -377,8 +447,10 @@ export function registerFocusSessionExecutors(): void {
         proposedRoster.length > 0
           ? await (
               await import("../../../services/focus-sessions/hand-role.js")
-            ).roleAtApproval(userId, innerData, criteriaRefusals)
+            ).roleAtApproval(ownerId, innerData, criteriaRefusals)
           : null;
+      // The start's room, by the direct door's rule (`session-room.ts`).
+      const proposedRoom = await proposedSessionRoom(innerData.channelId);
       let asked: OwedEvent[] = [];
       const insertProposedSession = async (
         database: typeof db,
@@ -403,8 +475,10 @@ export function registerFocusSessionExecutors(): void {
           ...(trackParamValues
             ? { [RUN_PARAMS_METADATA_KEY]: trackParamValues }
             : {}),
+          ...proposedRoom.origin,
           // The proposing agent started it (orient's `handedToYou` leaves it out).
           ...startedByAgentPatch(proposal.agentUserId),
+          ...bornGovernance,
           // The role the agents it is handed to wear (`handedRole`).
           ...handedRolePatch(proposedRoster, approvedRole),
           // The rung that placed it in its space, as the direct insert stamps it.
@@ -441,9 +515,9 @@ export function registerFocusSessionExecutors(): void {
             trackStage: approvedTrackStage,
             subjectEntityId:
               (innerData.subjectEntityId as string | undefined) ?? null,
-            // userId = the operator/approver so update/list/complete (scoped by
-            // operator userId) can resolve this session.
-            userId,
+            // Its person, so their update/list/complete (scoped by user) and
+            // their agent's resolve this session.
+            userId: ownerId,
             title,
             goal,
             templateId: (innerData.templateId as string | undefined) ?? null,
@@ -485,7 +559,7 @@ export function registerFocusSessionExecutors(): void {
                 provenance: { askedBy: proposal.agentUserId },
               }
             ),
-            channelId: (innerData.channelId as string | undefined) ?? null,
+            channelId: proposedRoom.channelId,
             agentIds: (innerData.agentIds as string[] | undefined) ?? [],
             criteria,
             metadata,
@@ -495,7 +569,7 @@ export function registerFocusSessionExecutors(): void {
         // Each ask born on the row, recorded in the claim's transaction.
         if (row) {
           asked = await oweSlotsAsked(database, {
-            userId,
+            userId: ownerId,
             sessionId: row.id,
             before: [],
             after: (row.expectedOutputs ?? []) as ExpectedOutput[],
@@ -540,7 +614,7 @@ export function registerFocusSessionExecutors(): void {
           await tx.execute(
             drizzleSql`select pg_advisory_xact_lock(hashtext(${sessionTwinLockKey(
               {
-                userId,
+                userId: ownerId,
                 goal,
                 workspaceId: proposal.workspaceId,
                 projectId: proposal.projectId,
@@ -574,7 +648,7 @@ export function registerFocusSessionExecutors(): void {
           : undefined;
         const retryOfThisChain =
           correlationHolder &&
-          correlationHolder.userId === userId &&
+          correlationHolder.userId === ownerId &&
           normalizeGoal(correlationHolder.goal) === normalizeGoal(goal)
             ? correlationHolder
             : undefined;
@@ -583,7 +657,7 @@ export function registerFocusSessionExecutors(): void {
           (
             await findOpenSessionTwin({
               database: t,
-              userId,
+              userId: ownerId,
               goal,
               workspaceId: proposal.workspaceId,
               projectId: proposal.projectId,
@@ -664,12 +738,13 @@ export function registerFocusSessionExecutors(): void {
             projectId: proposal.projectId,
             trackId: approvedTrackId,
             trackStage: approvedTrackStage,
-            userId,
+            userId: ownerId,
             innerData,
             ownCriteria,
             criteriaRefusals,
             startedByAgentId: proposal.agentUserId ?? null,
             handedRole: handedRolePatch(proposedRoster, approvedRole),
+            bornGovernance,
             holdAsked: (owed) => {
               asked = [...asked, ...owed];
             },
@@ -693,7 +768,7 @@ export function registerFocusSessionExecutors(): void {
         const { fileDeclaredGradeSlots } =
           await import("../../../services/focus-sessions/evaluations/record.js");
         const grades = await fileDeclaredGradeSlots(created.id, {
-          asked: { userId, agentUserId: null },
+          asked: { userId: ownerId, agentUserId: null },
         });
         asked = [...asked, ...grades.askedOwed];
       }
@@ -890,7 +965,7 @@ export function registerFocusSessionExecutors(): void {
           await import("../../../services/focus-sessions/ensure-session-channel.js");
         await ensureSessionChannel({
           sessionId: created.id,
-          userId,
+          userId: ownerId,
           workspaceId: created.workspaceId,
           goal: created.goal,
         });
@@ -955,18 +1030,25 @@ export function registerFocusSessionExecutors(): void {
         {}) as Record<string, unknown>;
       const sessionId = proposal.targetId;
 
+      const session = await db.query.focusSessions.findFirst({
+        where: eq(focusSessions.id, sessionId),
+      });
+      if (!session) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: `Focus session ${sessionId} not found`,
+        });
+      }
+      await assertMayChangeSession(proposal, userId, session);
+
       // Taking charge of an object, or releasing it: its own proposal, its own
       // door, checked again as the session's person.
       if (innerData.holds !== undefined) {
-        const [owner] = await db
-          .select({ userId: focusSessions.userId })
-          .from(focusSessions)
-          .where(eq(focusSessions.id, sessionId));
         const { setSessionHold } =
           await import("../../../services/focus-sessions/object-hold.js");
         const result = await setSessionHold({
           sessionId,
-          userId: owner?.userId ?? userId,
+          userId: session.userId,
           holds: innerData.holds as Parameters<
             typeof setSessionHold
           >[0]["holds"],
@@ -999,16 +1081,6 @@ export function registerFocusSessionExecutors(): void {
       // and failing the whole approval would leave the proposal pending after a
       // partial write.
       let outputRefusals: string[] = [];
-
-      const session = await db.query.focusSessions.findFirst({
-        where: eq(focusSessions.id, sessionId),
-      });
-      if (!session) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: `Focus session ${sessionId} not found`,
-        });
-      }
 
       // EVERY terminal status routes to the one door, not just the "closed"
       // literal. `cancelled` and `failed` are equally proposable (both doors
@@ -1674,7 +1746,7 @@ export function registerFocusSessionExecutors(): void {
 
       const session = await db.query.focusSessions.findFirst({
         where: eq(focusSessions.id, sessionId),
-        columns: { userId: true },
+        columns: { userId: true, workspaceId: true, projectId: true },
       });
       if (!session) {
         throw new TRPCError({
@@ -1682,6 +1754,7 @@ export function registerFocusSessionExecutors(): void {
           message: `Focus session ${sessionId} not found`,
         });
       }
+      await assertMayChangeSession(proposal, userId, session);
 
       // THE route again, at approval: the agent may have been paused (or
       // lost its link to the owner) since the hand-off was proposed, or its
@@ -1894,6 +1967,8 @@ async function instantiateApprovedPlaybook(args: {
   criteriaRefusals: string[];
   /** The proposing agent: it started the session (`startedByAgentPatch`). */
   startedByAgentId: string | null;
+  /** `{governance}` when it is born under a session that asks first. */
+  bornGovernance: Record<string, unknown>;
   /** The role its handed agents wear (`handedRolePatch`), checked at approval. */
   handedRole: Record<string, Record<string, string>>;
   /** The born asks' facts, delivered by the caller once the room exists. */
@@ -1910,6 +1985,7 @@ async function instantiateApprovedPlaybook(args: {
     playbookId: args.playbookId,
     workspaceId: args.workspaceId,
   });
+  const room = await proposedSessionRoom(innerData.channelId);
   const row = await instantiateSessionRow({
     id: args.sessionId,
     holdAsked: args.holdAsked,
@@ -1929,8 +2005,7 @@ async function instantiateApprovedPlaybook(args: {
       typeof innerData.subjectEntityId === "string"
         ? innerData.subjectEntityId
         : null,
-    channelId:
-      typeof innerData.channelId === "string" ? innerData.channelId : null,
+    channelId: room.channelId,
     agentIds: Array.isArray(innerData.agentIds)
       ? innerData.agentIds.filter((id): id is string => typeof id === "string")
       : [],
@@ -1957,7 +2032,9 @@ async function instantiateApprovedPlaybook(args: {
     // P4 / B5: born planned with its time, as the direct start.
     status: approvedStepBirth(innerData).status,
     metadata: {
+      ...room.origin,
       ...startedByAgentPatch(args.startedByAgentId),
+      ...args.bornGovernance,
       ...args.handedRole,
       ...workspacePlacementPatchFromProposal(
         innerData.workspacePlacement,
@@ -1967,6 +2044,15 @@ async function instantiateApprovedPlaybook(args: {
     },
   });
   return row ? [row] : [];
+}
+
+/** The room a proposed start asked for, as the approval applies it. */
+async function proposedSessionRoom(asked: unknown) {
+  const channelId = typeof asked === "string" ? asked : null;
+  const objectRoom = channelId ? await objectRoomOf(db, channelId) : null;
+  return objectRoom
+    ? { channelId: null, origin: { [ORIGIN_CHANNEL_META_KEY]: channelId } }
+    : { channelId, origin: {} };
 }
 
 /**

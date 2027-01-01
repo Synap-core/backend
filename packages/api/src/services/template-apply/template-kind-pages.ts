@@ -45,7 +45,11 @@ import type { RendererRef } from "@synap-core/types/renderer-ref";
 import type { WorkspaceKindPage } from "@synap-core/types/workspaces";
 
 import { setProfileRenderer } from "../profiles/set-profile-renderer.js";
-import { cellInstalled, givenLookAct } from "./template-home.js";
+import {
+  cellInstalled,
+  droppedLookAct,
+  givenLookAct,
+} from "./template-home.js";
 
 export type KindPageAct =
   "set" | "replace" | "offer" | "same" | "take-back" | "forget";
@@ -139,8 +143,7 @@ export async function planTemplateKindPages(input: {
     const now = await currentIdentity(workspaceId, kind);
     plans.push({
       kind,
-      // The person's own page by now: nothing of theirs is taken, only the record.
-      act: now === value ? "take-back" : "forget",
+      act: droppedLookAct(now, value),
       cellKey,
       name: nameOf(cellKey),
     });

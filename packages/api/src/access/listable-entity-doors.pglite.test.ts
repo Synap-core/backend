@@ -132,32 +132,7 @@ import {
   resolveEventProjectIds,
   resolveEventSampleProjectIds,
 } from "@synap/jobs/workers/automation-trigger-matcher.js";
-
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    const pk = c.primary
-      ? ` primary key${type === "uuid" ? " default gen_random_uuid()" : ""}`
-      : "";
-    const def =
-      c.name === "created_at" || c.name === "updated_at"
-        ? " default now()"
-        : c.name === "is_active"
-          ? " default true"
-          : // Literal defaults (e.g. `entities.version` = 1): without them a
-            // seeded row is NULL where a real one never is, and an output
-            // schema (EntitySchema.version: number) rejects the listing.
-            typeof c.default === "number" || typeof c.default === "boolean"
-            ? ` default ${c.default}`
-            : "";
-    return `"${c.name}" ${type}${pk}${def}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
+import { pgliteTableDdl } from "../__tests__/pglite-ddl.js";
 
 const A = randomUUID();
 const W = randomUUID();
@@ -217,7 +192,7 @@ beforeAll(async () => {
       !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
   );
   const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
-  for (const t of byName.values()) await h.client!.exec(ddlFor(t));
+  for (const t of byName.values()) await h.client!.exec(pgliteTableDdl(t));
 
   await q(`insert into users (id, email) values ($1, $2)`, [
     A,
@@ -449,6 +424,16 @@ const LISTING: Record<string, Fixture> = {
       await datedDeals();
       return c.window!({ projectId: DEMO_PROJ, from: WIN_FROM, to: WIN_TO });
     },
+  },
+  // The same WHERE, grouped by kind.
+  countByKind: {
+    count: async (c) => {
+      const r = (await c.countByKind!({})) as {
+        kinds: Array<{ profileSlug: string; count: number }>;
+      };
+      return r.kinds.find((k) => k.profileSlug === "deal")?.count ?? 0;
+    },
+    expected: 4,
   },
   // Not in a project: REAL and REAL_P. DEMO_S is in no filing (only a subject
   // link), so only the sample half of the rule keeps it out of this inbox.
@@ -817,8 +802,14 @@ const WITHHELD_FILES: Record<string, string> = {
   "import/import-deep.ts": "import merge: identity resolution (dedup)",
   "routers/artifacts.ts": "kind label for artifacts already listed",
   "routers/capture.ts": "searchCollection for capture dedup",
+  "routers/connectors-trpc.ts":
+    "`entitySources`: one record's sources, by id, not found otherwise; no record is listed",
   "routers/channels/messaging.ts": "messages collection, not entities",
+  "routers/channels/send-message.ts":
+    "the files a message names, by id, under the sender's floor: not a listing",
   "routers/entities.ts": "`get` — by id",
+  "routers/entities/admin.ts":
+    "operator data tool (adminList, WITHHELD above): every row is listed, probe and demo included, so it can be inspected and deleted; the read floor here only decides whose content the admin sees and searches",
   "routers/entities/create.ts": "create: replay + identity dedup",
   "routers/entities/facets.ts": "facet writes: target gates",
   "routers/entities/mutate.ts": "write targets",
@@ -845,8 +836,12 @@ const WITHHELD_FILES: Record<string, string> = {
   "notifications/run-subject-refused-notice.ts":
     "the title of one run's subject, by id, for the one person told, when they read it",
   "services/capabilities/builtin-verbs.ts": "searchCollection for dedup",
+  "services/event-sync/private-landing.ts":
+    "a sync's matching: one candidate record asked by id under the person's floor, not a listing",
   "services/event-sync/declared-record-kinds.ts":
     "the record that holds a universal code (dedup)",
+  "services/team-roster-context.ts":
+    "the team's own person records, found by each member's atoms or unique name (dedup hints for capture and orient), never a listing",
   "services/proposals/record-gate.ts":
     "which of the records a request names this reader may read, by id: ids only, no row is listed",
   "services/whiteboards/place-on-board.ts":
@@ -991,6 +986,8 @@ const JOBS_READ_RE =
 /** Jobs files that read entities for something that is not a listing. */
 const WITHHELD_JOBS_FILES: Record<string, string> = {
   "utils/automation-governance.ts": "names / targets by id",
+  "utils/channel-destination.ts":
+    "write target: does the record whose room a post names exist in the run's space, by id (moved out of workers/steps/output.ts); its row goes to nobody",
   "utils/enqueue-entity-embeddings.ts":
     "operator re-enqueue of embedding jobs over every live entity: a maintenance write that shows nobody a list (like workers/entity-embedding.ts)",
   "utils/process-sync.ts": "one subject, by id",

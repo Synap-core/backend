@@ -21,7 +21,7 @@
  * (the popover's content unmounts when closed, so nothing polls then).
  */
 
-import { useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Button,
   Popover,
@@ -66,6 +66,7 @@ import {
   type CommentListFacts,
   type CommentListView,
   type CommentTarget,
+  type ScreenNow,
 } from "./local-pack-comment-model";
 
 const CATALOGS = { en, fr };
@@ -76,15 +77,28 @@ export const COMMENT_POLL_MS = 10_000;
 
 export function LocalPackComment({ target }: { target: CommentTarget }) {
   const t = useT(CATALOGS);
+  const [open, setOpen] = useState(false);
+  // A picture's full-size viewer is drawn from inside this popover and takes
+  // the focus: closing the popover then would take the viewer with it.
+  const viewing = useRef(false);
+  const onViewerChange = useCallback((next: boolean) => {
+    viewing.current = next;
+  }, []);
   return (
-    <Popover placement="top-end">
+    <Popover
+      placement="top-end"
+      isOpen={open}
+      onOpenChange={(next) => {
+        if (next || !viewing.current) setOpen(next);
+      }}
+    >
       <PopoverTrigger>
         <Button size="sm" variant="light" data-local-pack-comment="">
           {t("localPack.comment")}
         </Button>
       </PopoverTrigger>
       <PopoverContent aria-label={t("localPack.comment")} className="w-80 p-0">
-        <CommentPanel target={target} />
+        <CommentPanel target={target} onViewerChange={onViewerChange} />
       </PopoverContent>
     </Popover>
   );
@@ -96,7 +110,16 @@ function newRequestId(): string {
 
 type SendOutcome = { kind: "sent" } | { kind: "failed"; words: string } | null;
 
-function CommentPanel({ target }: { target: CommentTarget }) {
+export function CommentPanel({
+  target,
+  screen,
+  onViewerChange,
+}: {
+  target: CommentTarget;
+  /** What was on screen elsewhere (a preview); absent = this window. */
+  screen?: ScreenNow;
+  onViewerChange: (open: boolean) => void;
+}) {
   const t = useT(CATALOGS);
   const say = useT(COMMAND_BAR_CATALOGS) as (
     key: string,
@@ -118,6 +141,14 @@ function CommentPanel({ target }: { target: CommentTarget }) {
   // One intent, one id: a retry after a failure is the same comment.
   const [requestId, setRequestId] = useState(newRequestId);
   const [outcome, setOutcome] = useState<SendOutcome>(null);
+  // Send turns off once the comment is sent and takes the focus with it: it
+  // stays in the box (never the field, which would raise a phone's keyboard),
+  // so Escape still closes what holds it.
+  const box = useRef<HTMLDivElement>(null);
+  const sent = outcome?.kind === "sent";
+  useEffect(() => {
+    if (sent) box.current?.focus();
+  }, [sent]);
   const attach = useAttachment(pictureProblem);
   const [storing, setStoring] = useState(false);
   // A picture already stored is not stored again when the comment is retried.
@@ -175,10 +206,12 @@ function CommentPanel({ target }: { target: CommentTarget }) {
     const input = sessionCommentInput(
       target,
       {
-        pathname: window.location.pathname,
-        search: window.location.search,
-        width: window.innerWidth,
-        height: window.innerHeight,
+        ...(screen ?? {
+          pathname: window.location.pathname,
+          search: window.location.search,
+          width: window.innerWidth,
+          height: window.innerHeight,
+        }),
         screenshot,
       },
       text,
@@ -199,7 +232,11 @@ function CommentPanel({ target }: { target: CommentTarget }) {
     me.data?.id ?? null
   );
   return (
-    <div className="flex w-full flex-col gap-3 p-3">
+    <div
+      ref={box}
+      tabIndex={-1}
+      className="flex w-full flex-col gap-3 p-3 outline-none"
+    >
       <Textarea
         size="sm"
         aria-label={t("localPack.comment.field")}
@@ -260,6 +297,7 @@ function CommentPanel({ target }: { target: CommentTarget }) {
       </div>
       <CommentList
         view={view}
+        onViewerChange={onViewerChange}
         t={t}
         locale={locale}
         now={Date.now()}
@@ -286,8 +324,11 @@ export function CommentList({
   roomHref,
   onRetry,
   retrying,
+  onViewerChange,
 }: {
   view: CommentListView;
+  /** A thread's picture opens full size, or its viewer is gone. */
+  onViewerChange?: (open: boolean) => void;
   t: T;
   locale: Locale;
   now: number;
@@ -332,6 +373,7 @@ export function CommentList({
                     media={{ via: "stored", entityId: thread.picture }}
                     alt={t("localPack.comment.picture")}
                     size="thumb"
+                    onViewerChange={onViewerChange}
                   />
                 ) : null}
                 {thread.replies.length > 0 ? (

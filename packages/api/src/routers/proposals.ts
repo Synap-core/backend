@@ -44,7 +44,9 @@ import {
   proposalClusterMutes,
   eq,
   and,
+  asc,
   desc,
+  gt,
   inArray,
   isNull,
   isNotNull,
@@ -58,6 +60,7 @@ import {
   getWorkspaceMembership,
   unmergeEntities,
   drizzleSql,
+  type SQL,
   type MergeMaterializedStamp,
   transitionProposal,
   declinedStateSet,
@@ -139,6 +142,7 @@ import {
   assertRevisedProposalBound,
 } from "../utils/reviewed-revision.js";
 import { requireUserId } from "../utils/user-scoped.js";
+import { allById, WHOLE_LIST_MAX } from "../utils/pages-by-id.js";
 import {
   PROPOSAL_KEPT_KEY,
   reconciledWaitId,
@@ -1335,6 +1339,14 @@ export const proposalsRouter = router({
          */
         excludeBookkeeping: z.boolean().optional(),
         /**
+         * Leave out proposals filed under an undecided agent DRAFT session,
+         * as `groups` does for the needs-you count
+         * (`notUnderTriagePendingSessionWhere`, the one triage rule): a queue
+         * that lists or approves everything waiting must not reach into a
+         * draft nobody accepted. In SQL, so drafts never fill the page.
+         */
+        excludeDraftSessions: z.boolean().optional(),
+        /**
          * Filter to proposals produced by a specific automation's runs.
          * Resolved through `automation_step_runs`/`automation_runs`
          * (`proposals.stepRunId` → `runId` → `automationId`) — `proposals`
@@ -1415,6 +1427,10 @@ export const proposalsRouter = router({
 
       if (input.excludeBookkeeping) {
         conditions.push(notSessionBookkeepingWhere());
+      }
+
+      if (input.excludeDraftSessions) {
+        conditions.push(notUnderTriagePendingSessionWhere(proposals.sessionId));
       }
 
       /** Filter to proposals with a specific correlationId (used to link back to focus sessions) */
@@ -1762,8 +1778,10 @@ export const proposalsRouter = router({
     )
     .query(async ({ input, ctx }) => {
       const userId = requireUserId(ctx.userId);
-      const limit = input.limit ?? 50;
-      const scanLimit = input.scanLimit ?? 1000;
+      const limit = ctx.wholeList ? WHOLE_LIST_MAX : (input.limit ?? 50);
+      const scanLimit = ctx.wholeList
+        ? WHOLE_LIST_MAX
+        : (input.scanLimit ?? 1000);
 
       // Shared with `list` — see scope-conditions.ts. The two doors must never
       // disagree on which rows a given scope admits.
@@ -1805,39 +1823,47 @@ export const proposalsRouter = router({
         await assertProposalWorkspaceRead(input.workspaceId, userId);
       }
 
-      const rows = await db
-        .select({
-          id: proposals.id,
-          status: proposals.status,
-          proposalType: proposals.proposalType,
-          targetType: proposals.targetType,
-          targetId: proposals.targetId,
-          data: proposals.data,
-          agentUserId: proposals.agentUserId,
-          // The key that filed it names the computer (B7) — "on MacBook".
-          apiKeyId: proposals.apiKeyId,
-          sessionId: proposals.sessionId,
-          stepRunId: proposals.stepRunId,
-          workspaceId: proposals.workspaceId,
-          createdAt: proposals.createdAt,
-          // The escalation cause. NOT type-determined — an `entity/update` that
-          // reached review only because rung 2.55 flagged its instruction as
-          // untrusted-origin fingerprints identically to a routine one, so
-          // without this column a cluster cannot warn that it contains an item
-          // the injection floor exists to surface.
-          governanceReason: proposals.governanceReason,
-          // Review later: THE count predicate, in SQL — the same
-          // clause orient's `pendingReview` reads. Pending queue only: a
-          // rejected proposal has no fate.
-          reviewLater:
-            input.status === "pending"
-              ? reviewLaterProposalWhere(new Date())
-              : drizzleSql<boolean>`false`,
-        })
-        .from(proposals)
-        .where(and(...conditions))
-        .orderBy(desc(proposals.createdAt))
-        .limit(scanLimit);
+      const read = (after: string | null, order: SQL, size: number) =>
+        db
+          .select({
+            id: proposals.id,
+            status: proposals.status,
+            proposalType: proposals.proposalType,
+            targetType: proposals.targetType,
+            targetId: proposals.targetId,
+            data: proposals.data,
+            agentUserId: proposals.agentUserId,
+            // The key that filed it names the computer (B7) — "on MacBook".
+            apiKeyId: proposals.apiKeyId,
+            sessionId: proposals.sessionId,
+            stepRunId: proposals.stepRunId,
+            workspaceId: proposals.workspaceId,
+            createdAt: proposals.createdAt,
+            // The escalation cause. NOT type-determined — an `entity/update` that
+            // reached review only because rung 2.55 flagged its instruction as
+            // untrusted-origin fingerprints identically to a routine one, so
+            // without this column a cluster cannot warn that it contains an item
+            // the injection floor exists to surface.
+            governanceReason: proposals.governanceReason,
+            // Review later: THE count predicate, in SQL — the same
+            // clause orient's `pendingReview` reads. Pending queue only: a
+            // rejected proposal has no fate.
+            reviewLater:
+              input.status === "pending"
+                ? reviewLaterProposalWhere(new Date())
+                : drizzleSql<boolean>`false`,
+          })
+          .from(proposals)
+          .where(
+            and(...conditions, after ? gt(proposals.id, after) : undefined)
+          )
+          .orderBy(order)
+          .limit(size);
+      const rows = ctx.wholeList
+        ? (
+            await allById((after, size) => read(after, asc(proposals.id), size))
+          ).sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+        : await read(null, desc(proposals.createdAt), scanLimit);
 
       // Resolve provenance labels ONCE, batched, so the pure collapse stays
       // DB-free: stepRunId → automationId (the workflow-attribution chain) and
@@ -3277,6 +3303,13 @@ export const proposalsRouter = router({
         });
       }
 
+      // The space it is in, sent back, moves nothing.
+      const destination =
+        input.workspaceId === proposal.workspaceId
+          ? undefined
+          : input.workspaceId;
+      const moves = destination !== undefined;
+
       // Authority — SAME ladder `approve` enforces (a revise is a pre-approval
       // edit, so it requires review authority). Pod-wide proposals skip the check.
       const { allowed: canReview, reason: reviseReason } =
@@ -3287,12 +3320,18 @@ export const proposalsRouter = router({
           // `revise` is an EDIT, not a decision — today's behaviour preserved.
           // An agent's own amendment is authorized by the separate author rung
           // in `mergeProposalRevision`, never by this reviewer ladder.
-          purpose: "reject",
+          // Moving it takes it from the people who decide it here, so it asks
+          // for the right to approve it here.
+          purpose: moves ? "approve" : "reject",
+          ...(moves ? { actingAgentUserId: ctx.agentUserId } : {}),
         });
       if (!canReview) {
         throw new TRPCError({
           code: "FORBIDDEN",
-          message: reviewRefusalMessage(reviseReason, "revise"),
+          message: reviewRefusalMessage(
+            reviseReason,
+            moves ? "move" : "revise"
+          ),
         });
       }
 
@@ -3302,7 +3341,7 @@ export const proposalsRouter = router({
       // checked above. Without this a source-workspace reviewer could widen a
       // proposal to pod-wide, or inject it into a workspace's review queue
       // they cannot otherwise access. See `assertCanRetargetProposalDestination`.
-      if (input.workspaceId !== undefined) {
+      if (destination !== undefined) {
         await assertCanRetargetProposalDestination({
           proposal: {
             data: proposal.data,
@@ -3311,8 +3350,10 @@ export const proposalsRouter = router({
             targetId: proposal.targetId,
             sessionId: proposal.sessionId,
             proposalType: proposal.proposalType,
+            subjectUserId: proposal.subjectUserId,
+            createdBy: proposal.createdBy,
           },
-          destWorkspaceId: input.workspaceId,
+          destWorkspaceId: destination,
           userId,
           roster: rosterReadFor(ctx),
         });
@@ -3404,6 +3445,7 @@ export const proposalsRouter = router({
             data: proposal.data,
             agentUserId: proposal.agentUserId,
             targetType: proposal.targetType,
+            subjectUserId: proposal.subjectUserId ?? null,
             targetId: proposal.targetId,
             sessionId: proposal.sessionId,
             proposalType: proposal.proposalType,
@@ -3538,6 +3580,7 @@ export const proposalsRouter = router({
           data: proposal.data,
           agentUserId: proposal.agentUserId,
           targetType: proposal.targetType,
+          subjectUserId: proposal.subjectUserId ?? null,
           targetId: proposal.targetId,
           sessionId: proposal.sessionId,
           proposalType: proposal.proposalType,
@@ -3665,6 +3708,7 @@ export const proposalsRouter = router({
           data: proposal.data,
           agentUserId: proposal.agentUserId,
           targetType: proposal.targetType,
+          subjectUserId: proposal.subjectUserId ?? null,
           targetId: proposal.targetId,
           sessionId: proposal.sessionId,
           proposalType: proposal.proposalType,
@@ -3851,6 +3895,7 @@ export const proposalsRouter = router({
           data: proposal.data,
           agentUserId: proposal.agentUserId,
           targetType: proposal.targetType,
+          subjectUserId: proposal.subjectUserId ?? null,
           targetId: proposal.targetId,
           sessionId: proposal.sessionId,
           proposalType: proposal.proposalType,
@@ -5301,6 +5346,7 @@ export const proposalsRouter = router({
               data: target.data,
               agentUserId: target.agentUserId,
               targetType: target.targetType,
+              subjectUserId: target.subjectUserId ?? null,
               targetId: target.targetId,
               sessionId: target.sessionId,
               proposalType: target.proposalType,

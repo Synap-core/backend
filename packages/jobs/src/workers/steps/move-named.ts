@@ -14,7 +14,7 @@
  *     (`parseKeyedIdLines`);
  *  2. resolves each named id (a full uuid or a hex prefix, read as a uuid
  *     RANGE, never `::text`) among the records of `kinds` the run may see
- *     (`runEntityVisibilityWhere` + the polymorphic kind read + the listing
+ *     (`runReadWhere` + the polymorphic kind read + the listing
  *     rule); none or several matches are skipped, with why;
  *  3. CAP: more records to move than `max` moves NONE and answers
  *     `too_many`, so one text can never mass-move;
@@ -49,7 +49,8 @@ import {
   uuidPrefixRange,
 } from "@synap-core/types/automations";
 import { moveStatusFromAutomation } from "../../utils/lifecycle-move.js";
-import { runEntityVisibilityWhere } from "../entity-query-scope.js";
+import { runReadWhere } from "../entity-query-scope.js";
+import type { AutomationReadScope } from "@synap-core/types/automations";
 import type { RunChainContext } from "../automation-executor-types.js";
 import { logger } from "../automation-executor-logger.js";
 
@@ -77,6 +78,8 @@ export interface MoveNamedDeps {
   ownerId: string;
   actingUserId: string;
   workspaceId: string | null;
+  /** What the run reads (`runReadWhere`): it moves only a record it reads. */
+  readScope?: AutomationReadScope;
   automationContext: RunChainContext;
   attribution?: { nodeId?: string; stepRunId?: string };
   producerAgentUserId?: string | null;
@@ -139,7 +142,11 @@ async function resolveNamed(
       and(
         or(...kindScopes),
         isNull(entities.deletedAt),
-        runEntityVisibilityWhere(deps.workspaceId, deps.ownerId),
+        await runReadWhere({
+          workspaceId: deps.workspaceId,
+          ownerId: deps.ownerId,
+          readScope: deps.readScope,
+        }),
         listableEntityWhere(),
         or(
           ...ranges.map(

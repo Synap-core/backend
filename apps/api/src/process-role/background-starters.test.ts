@@ -52,6 +52,7 @@ describe("all = the one process as it ran before the split", () => {
   it("boot phase: what index.ts started after serve(), in order", () => {
     expect(keys("all", "boot")).toEqual([
       "person-lookup",
+      "identity-lock",
       "event-loop-watch",
       "kratos-cors-probe",
       "control-plane-issuer-probe",
@@ -59,6 +60,7 @@ describe("all = the one process as it ran before the split", () => {
       "skill-runtime-warm",
       "document-title-backfill",
       "retire-unasked-decision-asks",
+      "older-pages-base-text",
       "update-setting-host-sync",
       "session-changed-listener",
       "chat-turn-stop-listener",
@@ -110,6 +112,7 @@ describe("api: the request side, no background work", () => {
       "side-effect-reactors",
       "jobs-ioc-slots",
       "person-lookup",
+      "identity-lock",
     ]) {
       expect(api(), k).toContain(k);
     }
@@ -142,6 +145,7 @@ describe("worker: the background side, no request side", () => {
       "control-plane-issuer-probe",
       "document-title-backfill",
       "retire-unasked-decision-asks",
+      "older-pages-base-text",
       "media-backfills",
       "pg-boss-send",
       // the worker mounts the deploy dir read-only (no update-setting folder)
@@ -161,6 +165,7 @@ describe("worker: the background side, no request side", () => {
       "jobs-ioc-slots",
       "event-loop-watch",
       "person-lookup",
+      "identity-lock",
     ]) {
       expect(worker(), k).toContain(k);
     }
