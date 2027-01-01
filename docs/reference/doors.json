@@ -7,7 +7,7 @@
     "key": "How a limited key is bounded at this door today (access/grant-door-fence.ts); none: no key reaches it."
   },
   "counts": {
-    "app action": { "doors": 1360, "withRule": 145, "withoutRule": 1215 },
+    "app action": { "doors": 1368, "withRule": 151, "withoutRule": 1217 },
     "hub action": { "doors": 103, "withRule": 0, "withoutRule": 103 },
     "hub route": { "doors": 593, "withRule": 37, "withoutRule": 556 },
     "ai tool": { "doors": 146, "withRule": 16, "withoutRule": 130 },
@@ -4803,6 +4803,15 @@
     },
     {
       "kind": "app action",
+      "name": "grantRoles.answer",
+      "key": "none",
+      "base": "credentialProcedure",
+      "class": "admin",
+      "rule": { "class": "admin", "target": { "on": "pod" } },
+      "from": "written"
+    },
+    {
+      "kind": "app action",
       "name": "grantRoles.archive",
       "key": "none",
       "base": "protectedProcedure",
@@ -4819,6 +4828,15 @@
       "name": "grantRoles.create",
       "key": "none",
       "base": "protectedProcedure",
+      "class": "admin",
+      "rule": { "class": "admin", "target": { "on": "pod" } },
+      "from": "written"
+    },
+    {
+      "kind": "app action",
+      "name": "grantRoles.give",
+      "key": "none",
+      "base": "credentialProcedure",
       "class": "admin",
       "rule": { "class": "admin", "target": { "on": "pod" } },
       "from": "written"
@@ -4843,9 +4861,72 @@
     },
     {
       "kind": "app action",
+      "name": "grantRoles.projectSeats",
+      "key": "none",
+      "base": "protectedProcedure",
+      "class": "read",
+      "rule": null,
+      "from": null
+    },
+    {
+      "kind": "app action",
       "name": "grantRoles.reapply",
       "key": "none",
       "base": "credentialProcedure",
+      "class": "admin",
+      "rule": { "class": "admin", "target": { "on": "pod" } },
+      "from": "written"
+    },
+    {
+      "kind": "app action",
+      "name": "grantRoles.seatTeamRole",
+      "key": "none",
+      "base": "protectedProcedure",
+      "class": "admin",
+      "rule": { "class": "admin", "target": { "on": "pod" } },
+      "from": "written"
+    },
+    {
+      "kind": "app action",
+      "name": "grantRoles.setActs",
+      "key": "none",
+      "base": "protectedProcedure",
+      "class": "admin",
+      "rule": {
+        "class": "admin",
+        "act": "record.change",
+        "target": { "on": "row", "table": "grant_roles", "field": "id" }
+      },
+      "from": "written"
+    },
+    {
+      "kind": "app action",
+      "name": "grantRoles.setHiddenFields",
+      "key": "none",
+      "base": "protectedProcedure",
+      "class": "admin",
+      "rule": {
+        "class": "admin",
+        "act": "record.change",
+        "target": { "on": "row", "table": "grant_roles", "field": "id" }
+      },
+      "from": "written"
+    },
+    {
+      "kind": "app action",
+      "name": "grantRoles.teamRoleHolders",
+      "key": "none",
+      "base": "protectedProcedure",
+      "class": "read",
+      "rule": null,
+      "from": null
+    },
+    {
+      "kind": "app action",
+      "name": "grantRoles.toAnswer",
+      "key": "none",
+      "base": "protectedProcedure",
+      "class": "read",
       "rule": null,
       "from": null
     },
@@ -4853,7 +4934,7 @@
       "kind": "app action",
       "name": "grantRoles.update",
       "key": "none",
-      "base": "protectedProcedure",
+      "base": "credentialProcedure",
       "class": "admin",
       "rule": {
         "class": "admin",
