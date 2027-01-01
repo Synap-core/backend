@@ -403,3 +403,41 @@ describe("a LinkedIn file writes only on what its person may write", () => {
     }
   );
 });
+
+describe("a feed item writes only on what its person may write", () => {
+  it("another person's record of the same address is left as it is and not named", async () => {
+    await migrate();
+    const other = await record(
+      BEN,
+      "bookmark",
+      { url: "https://a.test/one" },
+      "2026-01-01T00:00:00Z"
+    );
+    const carried = async () => [
+      await q(`select * from entities where id = $1`, [other]),
+      await q(
+        `select signal_type, signal_value from entity_identity_signals where entity_id = $1 order by 1, 2`,
+        [other]
+      ),
+    ];
+    const before = await carried();
+    await q(
+      `insert into source_subscriptions (id, user_id, feed_id, source_config_id) values ($1, $2, $3, $4)`,
+      [SUB1, ANA, randomUUID(), SOURCE]
+    );
+    await handleEntityExtract({
+      data: {
+        runId: randomUUID(),
+        subscriptionId: SUB1,
+        feedId: randomUUID(),
+        userId: ANA,
+        items: [{ url: "https://a.test/one", title: "One" }] as never,
+      },
+    });
+    expect(await recordsOf(ANA, "bookmark")).toHaveLength(1);
+    expect(await carried()).toEqual(before);
+    const told = await q(`select * from event_outbox`);
+    expect(told.length).toBeGreaterThan(0);
+    expect(JSON.stringify(told)).not.toContain(other);
+  });
+});

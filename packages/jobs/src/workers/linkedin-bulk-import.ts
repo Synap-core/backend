@@ -94,6 +94,8 @@ export async function handleLinkedInBulkImport(
     return resolved;
   };
 
+  // A file's link is one row per contact: where another record holds it, their
+  // own record has no link row, and a re-import finds it by its signals.
   const matchGuard = writerMatchGuard(db, userId);
 
   /** The records this run landed. */

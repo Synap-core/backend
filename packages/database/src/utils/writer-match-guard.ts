@@ -1,9 +1,11 @@
 /**
- * The guard an import passes to the upsert: a record found by an address or a
- * handle is the importer's to write on when it is their own (or their
+ * The guard an import passes to the upsert and the materializer: a record
+ * found by an address or a handle is the importer's to write on when it is their own (or their
  * agent's), or it is kept in a space where they have a writing seat (with no
  * member row, the space's owner). Any other match is none: they get a record
  * of their own. A failed read throws.
+ *
+ * Stands until the match verdict of #3342 replaces it.
  */
 import { eq } from "drizzle-orm";
 import { isSpaceWriteRole } from "@synap-core/types/workspaces";
