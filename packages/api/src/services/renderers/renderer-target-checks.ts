@@ -389,11 +389,12 @@ export const RENDERER_STORE_READERS: Record<
   // picker slice 3), read on the reader's floor, as the one resolution reads
   // it (a cell, nothing else; `slotBodyProblem` refuses anything else at the
   // write). An object the reader cannot see, or no document, has none. A
-  // goal's Home is any surface: a view, a document or a cell.
+  // goal's Home or a session's page is any surface: a view, a document or a
+  // cell.
   attaches: async ({ target, slot, userId }) => {
     if (slot !== "detail") return null;
-    if (target.kind === "track") {
-      return readDetailLook({ kind: "track", id: target.id }, userId);
+    if (target.kind === "track" || target.kind === "session") {
+      return readDetailLook({ kind: target.kind, id: target.id }, userId);
     }
     if (target.kind !== "document") return null;
     const bound = await readDetailLook(
@@ -421,7 +422,10 @@ export const RENDERER_STORE_READERS: Record<
  * only when an object is named.
  */
 async function readDetailLook(
-  anchor: { kind: "workspace" | "project" | "document" | "track"; id: string },
+  anchor: {
+    kind: "workspace" | "project" | "document" | "track" | "session";
+    id: string;
+  },
   userId: string
 ): Promise<BoundRenderer | null> {
   const [{ readAnchorLooks }, { AccessContext }] = await Promise.all([

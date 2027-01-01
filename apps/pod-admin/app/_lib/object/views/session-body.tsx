@@ -192,6 +192,9 @@ import { gatesDrawnAbove, restartPlace } from "../work-model";
 import { couldNotLoad, loadFailure } from "../load-failure";
 import { useReauthOnUnauthorized } from "../use-reauth";
 import type { ObjectFrame } from "./object-frame";
+import { ObjectVersions } from "./object-versions";
+import { versionsT } from "./versions-copy";
+import { homeSubject } from "../../scope-home/model";
 import { SectionCard } from "../../../(admin)/components/section-card";
 import { StatusPill } from "../../../(admin)/components/status-pill";
 import { ContentBlock, DocumentContentSection } from "../content/content-block";
@@ -486,7 +489,7 @@ export function SessionBody({
         ? preview.message
         : null;
 
-  return frame.object({
+  const normal = frame.object({
     header: {
       breadcrumb: frame.breadcrumb?.(title),
       kind: "session",
@@ -890,6 +893,26 @@ export function SessionBody({
       </ProposedChangesDoor>
     ),
   });
+  return (
+    <ObjectVersions
+      frame={frame}
+      kind="session"
+      id={id}
+      title={title}
+      subject={homeSubject("session", id)}
+      workspaceId={session.workspaceId ?? null}
+      loading="Loading session…"
+      mark={
+        owner && (asksWait || runIsTheNextMove || handBackOpen)
+          ? versionsT()("mark.needsYou")
+          : session.status === "paused"
+            ? resolveStatusLabel(session.status)
+            : null
+      }
+    >
+      {normal}
+    </ObjectVersions>
+  );
 }
 
 /** A relative time, the absolute one on hover. */

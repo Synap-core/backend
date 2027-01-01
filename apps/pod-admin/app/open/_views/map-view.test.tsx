@@ -5,12 +5,17 @@
  * `_lib/scope-home/scope-home.test.tsx`.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { setAmbientCatalogLocale } from "@synap-core/types/i18n";
 
 const SPACE = "22222222-2222-4222-8222-222222222222";
 
-const h = vi.hoisted(() => ({ homes: [] as unknown[], maps: [] as unknown[] }));
+const h = vi.hoisted(() => ({
+  homes: [] as unknown[],
+  versions: [] as unknown[],
+  maps: [] as unknown[],
+}));
 
 vi.mock("../../../lib/trpc", () => ({
   trpc: {
@@ -44,6 +49,14 @@ vi.mock("../../_lib/scope-home/scope-home", () => ({
     return <div data-home="" />;
   },
 }));
+// Its two versions are the shared rule's (`object-versions.dom.test.tsx`): what
+// the page hands it, its normal version drawn.
+vi.mock("../../_lib/object/views/object-versions", () => ({
+  ObjectVersions: ({ children, ...props }: { children: ReactNode }) => {
+    h.versions.push(props);
+    return children;
+  },
+}));
 vi.mock("../../_lib/space-map/space-map", () => ({
   SpaceMap: (props: unknown) => {
     h.maps.push(props);
@@ -67,6 +80,7 @@ const draw = (layer: "data" | null) =>
 beforeEach(() => {
   setAmbientCatalogLocale("en");
   h.homes = [];
+  h.versions = [];
   h.maps = [];
 });
 
@@ -87,6 +101,13 @@ describe("a member's space page", () => {
     ]);
     expect(out).toContain(MAP_EN["map.tab"]);
     expect(h.maps).toEqual([]);
+    expect(h.versions).toMatchObject([
+      {
+        kind: "workspace",
+        id: SPACE,
+        subject: { kind: "home", of: "workspace", id: SPACE },
+      },
+    ]);
   });
 
   it("a map link (?layer=) opens on the map, focused", () => {
