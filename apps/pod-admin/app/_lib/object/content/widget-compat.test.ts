@@ -55,7 +55,15 @@ describe("the widget host a stored card calls", () => {
     win.SynapWidget.navigate(target);
     win.SynapWidget.navigate({ type: "entity", id: "x" });
     expect(win.parent.postMessage.mock.calls).toEqual([
-      [{ type: "synap:navigate", target }, "*"],
+      [
+        {
+          type: "synap:navigate",
+          href: "https://example.com/a",
+          newTab: true,
+          target,
+        },
+        "*",
+      ],
     ]);
   });
 

@@ -3,9 +3,10 @@
  * module runs (`buildCellModuleFrameSrcdoc`, `module-frame.ts`). Moved verbatim:
  *
  *   - `SYNAP_WIDGET_SDK` (synap-app `packages/web/src/cell-runtime/
- *     iframe-protocol.ts`): `window.synap` — onInit, onUpdate, resize,
- *     navigate, toast, error, and v2 `query` / `mutate` / `context` /
- *     `openPanel` / `subscribe`, all over postMessage to `window.parent`.
+ *     iframe-protocol.ts`): `window.synap` — onInit, onUpdate, resize, open,
+ *     toast, error, and v2 `query` / `mutate` / `context` / `subscribe`, all
+ *     over postMessage to `window.parent`. `navigate` and `openPanel` are
+ *     older names for `open` (`frame-open-calls.ts`).
  *     `window.SynapWidget` is the same object under its old name, a
  *     deprecated shim nobody is taught (founder, 23 Nov 2026: Cell).
  *   - `SYNAP_VIEW_SDK` (synap-app `packages/hooks/src/synap-bridge/
@@ -20,6 +21,7 @@
  * Plain ES5 in strings; neither contains a closing script tag (a test pins it).
  */
 
+import { FRAME_OPEN_CALLS, FRAME_UNANSWERED_TYPE } from "./frame-open-calls.js";
 import {
   CELL_BRIDGE_WRITE_WAIT_MS,
   CELL_BRIDGE_WRITE_WAIT_OVER,
@@ -29,6 +31,7 @@ export const SYNAP_WIDGET_SDK = `
 (function() {
   var _onInit, _onUpdate, _lastInit;
   var post = function(msg) { window.parent.postMessage(msg, '*'); };
+  var calls = (${FRAME_OPEN_CALLS})(post);
 
   // onInit's handler is taught (config, context). A cell written as
   // ({ config, context }) or init.context gets them too: the first argument
@@ -56,7 +59,10 @@ export const SYNAP_WIDGET_SDK = `
       _lastInit = e.data;
       if (typeof _onInit === 'function') _onInit(_initArg(e.data.config, e.data.context), e.data.context);
     } else if (e.data.type === 'synap:update') {
-      if (typeof _onUpdate === 'function') _onUpdate(e.data.config);
+      // A host that narrows a view sends the context alone, with no config.
+      if (typeof _onUpdate === 'function') _onUpdate(e.data.config === undefined ? e.data.context : e.data.config);
+    } else if (e.data.type === '${FRAME_UNANSWERED_TYPE}') {
+      calls.unanswered(String(e.data.call));
     } else if (e.data.type === 'synap:theme') {
       // The host flipped light/dark: the token layer switches on this marker.
       if (e.data.theme === 'light' || e.data.theme === 'dark') {
@@ -84,13 +90,11 @@ export const SYNAP_WIDGET_SDK = `
     onUpdate: function(fn) { _onUpdate = fn; },
     /** Tell the host to resize the iframe to the given pixel height. */
     resize: function(h) { post({ type: 'synap:resize', height: h }); },
-    /**
-     * Navigate the host app to a workspace resource.
-     * target: { type: "entity", id: "..." } | { type: "view", id: "..." }
-     *       | { type: "channel", id: "..." } | { type: "document", id: "..." }
-     *       | { type: "url", url: "https://..." }
-     */
-    navigate: function(target) { post({ type: 'synap:navigate', target: target }); },
+    /** Open one object, from a click: open("entity", id). opens lists the kinds. */
+    opens: calls.opens,
+    open: calls.open,
+    /** @deprecated read as open (frame-open-calls.ts). */
+    navigate: calls.navigate,
     /** Show a toast notification in the host app. */
     toast: function(msg, level) { post({ type: 'synap:toast', message: msg, level: level || 'info' }); },
     /** Report an error (renders error state in host); \`reason\` types it (\`needs-subject\`). */
@@ -156,11 +160,8 @@ export const SYNAP_WIDGET_SDK = `
     });
   };
 
-  // v2: fire-and-forget shell action to open an entity/view/document in the side panel
-  api.openPanel = function(panelType, resourceId) {
-    var id = String(++_pendingId);
-    post({ type: 'synap:open-panel', id: id, panelType: panelType, resourceId: resourceId });
-  };
+  /** @deprecated read as open (frame-open-calls.ts). */
+  api.openPanel = calls.openPanel;
 
   // v2: real-time subscriptions via subscribe(event, handler) → unsubscribe fn
   // The host forwards entity-change socket events as 'synap:entity:changed' (convenience
@@ -243,6 +244,7 @@ export const SYNAP_VIEW_SDK: string = `
     };
 
     var post = function(msg) { window.parent.postMessage(msg, '*'); };
+    var calls = (${FRAME_OPEN_CALLS})(post);
 
     var bridgeHandler = function(e) {
       if (!e.data || typeof e.data.type !== 'string') return;
@@ -379,7 +381,8 @@ export const SYNAP_VIEW_SDK: string = `
           if (idx !== -1) _bridgeSubs.splice(idx, 1);
         };
       },
-      navigate: function(target) { post({ type: 'synap:navigate', target: target }); },
+      // Both read as open (frame-open-calls.ts).
+      navigate: calls.navigate,
       toast: function(message, level) { post({ type: 'synap:toast', message: message, level: level || 'info' }); },
       // The reason rides along (\`needs-subject\`: a cell opened on nothing
       // asks for input, nothing failed); without it the host drew a failure.
@@ -390,10 +393,7 @@ export const SYNAP_VIEW_SDK: string = `
       },
       resize: function(height) { post({ type: 'synap:resize', height: height }); },
       updateContext: function(meta) { post({ type: 'synap:context-update', meta: meta }); },
-      openPanel: function(panelType, resourceId) {
-        var id = String(++_pendingId);
-        post({ type: 'synap:open-panel', id: id, panelType: panelType, resourceId: resourceId });
-      },
+      openPanel: calls.openPanel,
       // Mirrors iframe.ts openSurface (fire-and-forget; the host acts or ignores).
       openSurface: function(surface) { post({ type: 'synap:surface:open', surface: surface }); },
       destroy: function() { window.removeEventListener('message', bridgeHandler); },

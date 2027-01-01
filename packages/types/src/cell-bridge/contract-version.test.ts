@@ -301,6 +301,9 @@ const RECORDED_SHAPES: Record<number, string> = {
   // 79: this test's own shape code run in Node (the same script reproduces the
   // recorded 78 hash without the three codes); CI checks it.
   79: "6f37a006233f756aec61aede42452f66638b717b5d7aa6baea3e31a2da85138b",
+  // 80 adds the open kind `cell`: this test's own shape code run in Node (the
+  // same script reproduces the recorded 79 hash); CI checks it.
+  80: "f753ea54878b8eaecf233173003a2ecdb3e848237fc5bd89a7fb3131be2439e7",
 };
 
 describe("the frame contract's version", () => {
@@ -897,5 +900,12 @@ describe("the frame contract at 75", () => {
       "documentId",
       "load",
     ]);
+  });
+});
+
+describe("the frame contract at 80", () => {
+  it("is at least 80 from the one way to open on (window.synap.open in a module cell)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(80);
+    expect(FRAME_OPEN_KINDS).toContain("cell");
   });
 });

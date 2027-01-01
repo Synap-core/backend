@@ -14,7 +14,8 @@
  *
  * asks the host to open one object (`synap:surface:open`, `frame-links.ts`):
  * a session, an entity, a document… named by its id. The host decides where
- * it opens; nothing comes back (`window.synap.opens` lists the kinds).
+ * it opens; nothing comes back (`window.synap.opens` lists the kinds). A kind
+ * or an id it cannot read is said in the console (`frame-open-calls.ts`).
  *
  *   window.synap.context() → Promise<SurfaceContext>
  *
@@ -40,11 +41,7 @@
  */
 
 import { CELL_BRIDGE_READ_OP_NAMES } from "./read-ops.js";
-import {
-  FRAME_OPEN_KINDS,
-  FRAME_OPEN_SLUG_KINDS,
-  FRAME_SURFACE_OPEN_TYPE,
-} from "./frame-links.js";
+import { FRAME_OPEN_CALL } from "./frame-open-calls.js";
 import {
   FRAME_SLIDE_ATTRIBUTE,
   FRAME_SLIDE_CHANGED_TYPE,
@@ -210,6 +207,7 @@ export const CELL_BRIDGE_SDK = `(function () {
       });
     });
   }
+  var calls = (${FRAME_OPEN_CALL})(function (msg) { parentWindow.postMessage(msg, "*"); });
   window.synap = Object.freeze({
     bridge: "synap-cell-bridge/1",
     ops: Object.freeze(${JSON.stringify(CELL_BRIDGE_READ_OP_NAMES)}),
@@ -222,15 +220,7 @@ export const CELL_BRIDGE_SDK = `(function () {
     context: function () {
       return ask("synap:context", "context");
     },
-    opens: Object.freeze(${JSON.stringify([...FRAME_OPEN_KINDS, ...FRAME_OPEN_SLUG_KINDS])}),
-    open: function (kind, id) {
-      parentWindow.postMessage(
-        {
-          type: "${FRAME_SURFACE_OPEN_TYPE}",
-          surface: { kind: "object", objectKind: String(kind), objectId: String(id) }
-        },
-        "*"
-      );
-    }
+    opens: Object.freeze(calls.opens),
+    open: calls.open
   });
 })();`;

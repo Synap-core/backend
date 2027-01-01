@@ -696,5 +696,14 @@
  *      code there still means it is not known whether the change was made. A
  *      bundle needs nothing new: a host under 79 sends no code for these, and
  *      the card then says only that it could not be loaded.
+ *
+ *  80  one way to open an object: `window.synap.open(kind, id)` in a module
+ *      cell too, as an HTML page has it. The older `navigate` and `openPanel`
+ *      are read as `open` inside the frame (`frame-open-calls.ts`), so a cell
+ *      written with them opens on every host that answers
+ *      `synap:surface:open`. A host that shows no toast answers
+ *      `synap:unanswered`, which the frame says in its console. A cell that
+ *      calls `window.synap.open` from a module needs 80. And a `cell` opens
+ *      by its key (`isCellKey`), beside the kinds that open by id.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 79;
+export const CELL_BRIDGE_CONTRACT_VERSION = 80;

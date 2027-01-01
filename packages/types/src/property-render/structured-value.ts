@@ -16,7 +16,8 @@
 
 import { humanizeToken } from "../vocabulary/index.js";
 
-const UUID_RE =
+/** The pattern itself, for code that runs where no import does (a frame's script). */
+export const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const isUuid = (v: unknown): v is string =>
