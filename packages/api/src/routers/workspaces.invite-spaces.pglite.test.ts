@@ -488,6 +488,94 @@ describe("accepting it", () => {
     }
   });
 
+  describe("the inviter, by the time it is accepted", () => {
+    /** A pod admin who also runs a closed space of their own. */
+    async function inviter() {
+      const by = await person();
+      const own = randomUUID();
+      await q(
+        `insert into workspaces (id, name, owner_id, settings) values ($1, 'Their own', $2, '{}'::jsonb)`,
+        [own, by]
+      );
+      await seat(own, by, "owner");
+      await seat(POD_ADMIN, by, "admin");
+      return { by, own };
+    }
+
+    it("is no longer a pod admin: the open space is not theirs to give, the one they run still is", async () => {
+      const { by, own } = await inviter();
+      const id = await person();
+      const { token } = await invite(
+        id,
+        [
+          { id: SITES, role: "editor" },
+          { id: own, role: "viewer" },
+        ],
+        by
+      );
+      await q(
+        `delete from workspace_members where workspace_id = $1 and user_id = $2`,
+        [POD_ADMIN, by]
+      );
+      expect(await as(id).previewInvite({ token })).toMatchObject({
+        spaceNames: ["Their own"],
+      });
+      await accept(id, token);
+      expect(await seatsOf(id)).toEqual({ "Their own": "viewer" });
+    });
+
+    it("holds no seat any more: the invitation gives no space", async () => {
+      const { by, own } = await inviter();
+      const id = await person();
+      const { token } = await invite(
+        id,
+        [
+          { id: SITES, role: "editor" },
+          { id: own, role: "editor" },
+        ],
+        by
+      );
+      await q(`delete from workspace_members where user_id = $1`, [by]);
+      expect(await as(id).previewInvite({ token })).toMatchObject({
+        spaceNames: [],
+      });
+      expect(await accept(id, token)).toMatchObject({
+        workspacesJoined: 0,
+        spaces: [],
+      });
+      expect(await seatsOf(id)).toEqual({});
+    });
+  });
+
+  it("a space closed to the pod since: given only by somebody who runs it", async () => {
+    const space = randomUUID();
+    await q(
+      `insert into workspaces (id, name, owner_id, settings)
+       values ($1, 'Closing', $2, '{"workspaceVisibility":"pod_visible"}'::jsonb)`,
+      [space, OWNER]
+    );
+    await seat(space, OWNER, "owner");
+    try {
+      const [fromAdmin, fromOwner] = [await person(), await person()];
+      const list: Seat[] = [{ id: space, role: "editor" }];
+      const byAdmin = await invite(fromAdmin, list, ADMIN);
+      const byOwner = await invite(fromOwner, list, OWNER);
+      await q(
+        `update workspaces set settings = '{"workspaceVisibility":"members"}'::jsonb where id = $1`,
+        [space]
+      );
+      await accept(fromAdmin, byAdmin.token);
+      expect(await seatsOf(fromAdmin)).toEqual({});
+      await accept(fromOwner, byOwner.token);
+      expect(await seatsOf(fromOwner)).toEqual({ Closing: "editor" });
+    } finally {
+      // The open spaces are counted by the cases after this one.
+      await q(`update workspaces set archived_at = now() where id = $1`, [
+        space,
+      ]);
+    }
+  });
+
   it("a seat already held is kept, never lowered nor raised", async () => {
     const id = await person();
     await seat(MONEY, id, "admin");
@@ -542,6 +630,42 @@ describe("accepting it", () => {
       Clients: "editor",
       Money: "viewer",
       Sites: "editor",
+    });
+  });
+
+  describe("beside an invitation with no list", () => {
+    const plain = (id: string) =>
+      as(OWNER).createInvite({ type: "pod", email: `${id}@example.test` });
+
+    it("a named list that leaves out an open space keeps it waiting; one that gives them all ends it", async () => {
+      const some = await person();
+      const waiting = await plain(some);
+      await accept(
+        some,
+        (await invite(some, [{ id: SITES, role: "editor" }])).token
+      );
+      expect(await pendingFor(some)).toEqual([waiting.id]);
+
+      const all = await person();
+      await plain(all);
+      await accept(
+        all,
+        (
+          await invite(all, [
+            { id: SITES, role: "viewer" },
+            { id: MEETINGS, role: "viewer" },
+          ])
+        ).token
+      );
+      expect(await pendingFor(all)).toEqual([]);
+    });
+
+    it("accepting the plain one ends a list of open spaces, never one that gives a closed space", async () => {
+      const id = await person();
+      await invite(id, [{ id: SITES, role: "viewer" }]);
+      const closed = await invite(id, [{ id: MONEY, role: "viewer" }]);
+      await accept(id, (await plain(id)).token);
+      expect(await pendingFor(id)).toEqual([closed.id]);
     });
   });
 
