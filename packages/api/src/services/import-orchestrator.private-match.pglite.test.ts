@@ -315,7 +315,8 @@ describe("a pull from a person's own connection", () => {
     expect(summary).toContain(
       "1 item left alone (its record isn't yours to change)"
     );
-    expect(summary).not.toContain("Ada");
+    // No record name, held or filed, reaches the summary.
+    expect(summary).not.toMatch(/Ada|Quill|Fay/);
     // The link's fill-in update on that record is left out with it.
     expect(
       rows[0]!.data.operations.some(
