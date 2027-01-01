@@ -387,7 +387,20 @@ describe("a request on Ana's own account", () => {
         `update proposals set session_id = $3, proposal_type = 'held_writes', data = $2::jsonb where id = $1`,
         [
           id,
-          JSON.stringify({ deferredWrites: [{ ref: "a" }, { ref: "b" }] }),
+          // As a held-writes pack stores its writes (`DeferredWrite`).
+          JSON.stringify({
+            deferredWrites: ["a", "b"].map((ref) => ({
+              ref,
+              subjectType: "entity",
+              action: "create",
+              data: { profileSlug: "note", title: `Note ${ref}` },
+              sessionId: null,
+              agentUserId: randomUUID(),
+              userId: ANA,
+              at: "2026-12-31T09:00:00.000Z",
+              fingerprint: ref,
+            })),
+          }),
           SESSION,
         ]
       );

@@ -1354,7 +1354,21 @@ describe("a request in no space about records only their owner reads", () => {
         JSON.stringify({
           day: "2026-12-31",
           agentUserId: BENS_AGENT,
-          deferredWrites: [{ ref: "w", workspaceId: SHARED, title: SECRET }],
+          // As a held-writes pack stores a write (`DeferredWrite`).
+          deferredWrites: [
+            {
+              ref: "w",
+              subjectType: "entity",
+              action: "create",
+              data: { profileSlug: "note", title: SECRET },
+              sessionId: null,
+              agentUserId: BENS_AGENT,
+              userId: BEN,
+              at: "2026-12-31T09:00:00.000Z",
+              fingerprint: "w",
+              workspaceId: SHARED,
+            },
+          ],
           source: "agent",
         }),
         BEN,
