@@ -26,13 +26,9 @@ import {
   inArray,
   resolveImportEntityPlacement,
   IdentityLockBusyError,
-  entities,
-  getWorkspaceMembership,
-  ownsSpace,
-  personOfOwner,
+  writerMatchGuard,
   type EntityCreatePlacement,
 } from "@synap/database";
-import { isSpaceWriteRole } from "@synap-core/types/workspaces";
 import { randomUUID } from "crypto";
 import { oweEvent } from "@synap/events";
 import { commitOwedWrite } from "../utils/owed-write.js";
@@ -98,28 +94,7 @@ export async function handleLinkedInBulkImport(
     return resolved;
   };
 
-  // An import writes on the importer's own record, or one in a space where
-  // they have a writing seat. Any other match is none: they get their own.
-  const person = (await personOfOwner(db, userId)) ?? userId;
-  const matchGuard = async (entityId: string): Promise<"own" | "none"> => {
-    const [row] = await db
-      .select({
-        userId: entities.userId,
-        workspaceId: entities.workspaceId,
-      })
-      .from(entities)
-      .where(eq(entities.id, entityId))
-      .limit(1);
-    if (!row) return "none";
-    if (row.userId === person) return "own";
-    if ((await personOfOwner(db, row.userId)) === person) return "own";
-    if (!row.workspaceId) return "none";
-    const seat = await getWorkspaceMembership(db, row.workspaceId, person);
-    const writes = seat
-      ? isSpaceWriteRole(seat.role)
-      : await ownsSpace(db, row.workspaceId, person);
-    return writes ? "own" : "none";
-  };
+  const matchGuard = writerMatchGuard(db, userId);
 
   /** The records this run landed. */
   const imported = new Set<string>();

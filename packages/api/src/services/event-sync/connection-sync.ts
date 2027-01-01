@@ -1399,18 +1399,17 @@ async function landSyncEntity(
             )
           : extractSignalsFromProperties(e.properties, e.identity.source),
         // A personal connection writes only on records its owner alone reads:
-        // the ONE question, asked here inside this transaction.
-        ...(personal
-          ? {
-              matchGuard: personal.guardFor(
-                {
-                  source: e.identity.source,
-                  externalId: e.identity.externalId,
-                },
-                tx as unknown as typeof db
-              ),
-            }
-          : {}),
+        // the ONE question, asked here inside this transaction. Any other
+        // connection writes on every record it matches.
+        matchGuard: personal
+          ? personal.guardFor(
+              {
+                source: e.identity.source,
+                externalId: e.identity.externalId,
+              },
+              tx as unknown as typeof db
+            )
+          : async () => "own",
         workspaceId: ctx.workspaceId,
         // A pod-level kind's record is filed for its home space on CREATE
         // only (a matched record keeps its own).
