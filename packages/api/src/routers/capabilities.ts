@@ -111,7 +111,10 @@ import { executeCapability } from "../services/capabilities/execute-capability.j
 import { CapabilityExecuteInput } from "../contracts/capability-execute.js";
 import { bindCapabilityRenderer } from "../services/capabilities/bind-capability-renderer.js";
 import { rendererRefScopeViolation } from "../services/profiles/renderer-ref-scope.js";
-import { uninstallCapability } from "../services/capabilities/uninstall-capability.js";
+import {
+  askBeforeUninstall,
+  uninstallCapability,
+} from "../services/capabilities/uninstall-capability.js";
 import {
   findCapabilityShadows,
   retireCapabilityShadows,
@@ -1039,6 +1042,7 @@ export const capabilitiesRouter = router({
       const [container] = await db
         .select({
           id: capabilitiesTable.id,
+          name: capabilitiesTable.name,
           workspaceId: capabilitiesTable.workspaceId,
         })
         .from(capabilitiesTable)
@@ -1064,6 +1068,15 @@ export const capabilitiesRouter = router({
       } else {
         await requirePodAdmin(userId);
       }
+
+      // An AI's uninstall is a request the person approves, after the floor.
+      const asked = await askBeforeUninstall({ userId, container });
+      if (asked)
+        return {
+          success: false as const,
+          status: asked.status,
+          proposalId: asked.proposalId,
+        };
 
       return uninstallCapability(input.capabilityId, ctx);
     }),

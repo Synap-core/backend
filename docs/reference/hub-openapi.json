@@ -27097,7 +27097,7 @@
     "/capabilities/containers/{id}": {
       "delete": {
         "tags": ["Capabilities"],
-        "summary": "Delete a capability container by id (member parts untouched)",
+        "summary": "Uninstall a capability by id (an AI's call is a request the person approves)",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
@@ -27109,12 +27109,16 @@
         ],
         "responses": {
           "200": {
-            "description": "Deleted",
+            "description": "Uninstalled, or the request that was filed",
             "content": {
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "properties": { "ok": { "type": "boolean" } },
+                  "properties": {
+                    "ok": { "type": "boolean" },
+                    "status": { "type": "string", "enum": ["proposed"] },
+                    "proposalId": { "type": "string" }
+                  },
                   "required": ["ok"]
                 }
               }

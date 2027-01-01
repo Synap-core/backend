@@ -53405,11 +53405,18 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				};
 				meta: object;
 				output: {
+					deleted?: undefined;
+					ok: false;
+					proposalId: string;
+					status: "proposed";
+				} | {
 					deleted: {
 						skills: number;
 						tools: number;
 					};
 					ok: true;
+					proposalId?: undefined;
+					status?: undefined;
 				};
 			}>;
 			get: import("@trpc/server").TRPCQueryProcedure<{
@@ -54221,6 +54228,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					tools: number;
 				};
 				success: true;
+			} | {
+				proposalId: string;
+				status: "proposed";
+				success: false;
 			};
 		}>;
 		usedInProcesses: import("@trpc/server").TRPCQueryProcedure<{
