@@ -1008,7 +1008,7 @@ describe("somebody who may not read the record", () => {
         .filter((v): v is string => typeof v === "string")
         .map((v) => v.toLowerCase())
         .sort();
-    for (const [name, kind, data] of cases) {
+    const readBoth = async (kind: string, data: Record<string, unknown>) => {
       const id = await stored(kind, data);
       const [row] = await (
         h.db as {
@@ -1027,14 +1027,63 @@ describe("somebody who may not read the record", () => {
         })
         .from(proposals)
         .where(eq(proposals.id, id));
-      const fromPayload = ids(
-        recordIdsListedIn(row as { targetType: string; data: unknown })
-      );
-      expect(ids(row!.listed as unknown[]), name).toEqual(fromPayload);
+      return {
+        fromPayload: ids(
+          recordIdsListedIn(row as { targetType: string; data: unknown })
+        ),
+        fromIds: ids(row!.listed as unknown[]),
+      };
+    };
+    for (const [name, kind, data] of cases) {
+      const { fromPayload, fromIds } = await readBoth(kind, data);
+      expect(fromIds, name).toEqual(fromPayload);
       // Not vacuous: each kind that lists records names some.
       if (name !== "one record")
         expect(fromPayload.length, name).toBeGreaterThan(0);
     }
+    // A payload as a caller may file it (the Hub's door keeps it as sent),
+    // with a list where an object belongs: the list finds every record the
+    // page finds, and may find more (it then withholds more), never fewer.
+    const malformed: Array<[string, string, Record<string, unknown>]> = [
+      [
+        "a pack's envelope stored as a list, beside items of a clean-up",
+        "entity/update_pack",
+        {
+          data: [{ schema: 1, batchId: "b", items: [item(a)] }],
+          items: [{ subject: { kind: "entity", id: b } }],
+        },
+      ],
+      [
+        "a clean-up item whose kind is a list",
+        "pod_hygiene/cleanup_pack",
+        { items: [{ subject: { kind: ["entity"], id: a } }] },
+      ],
+      [
+        "a held write whose payload is a list",
+        "agent/held_writes",
+        {
+          deferredWrites: [
+            { subjectType: "entity", action: "update", data: [{ id: a }] },
+          ],
+        },
+      ],
+      [
+        "an operation whose kind is a list",
+        "entity/create",
+        { operations: [{ op: ["update_entity"], entityId: a }, "x"] },
+      ],
+    ];
+    for (const [name, kind, data] of malformed) {
+      const { fromPayload, fromIds } = await readBoth(kind, data);
+      expect(
+        fromPayload.filter((id) => !fromIds.includes(id)),
+        name
+      ).toEqual([]);
+    }
+    // Not vacuous: the first finds a record on both sides.
+    expect(
+      (await readBoth(malformed[0]![1], malformed[0]![2])).fromPayload
+    ).toEqual([b.toLowerCase()]);
   });
 
   it("a plan that changes a record that is gone leaves that record out; one that only makes new things stays readable", async () => {
