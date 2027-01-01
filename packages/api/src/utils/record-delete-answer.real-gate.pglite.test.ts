@@ -18,7 +18,7 @@
  *    it reaches every editor");
  *  - an answer for the Editor row does not reach a viewer; a "goes ahead" for
  *    deleting on the Viewer row is refused when stored and, stored by hand,
- *    still lets a plain viewer delete nothing (a role never goes beyond its
+ *    lets a plain viewer delete nothing (a role never goes beyond its
  *    base);
  *  - an AI acting for an editor who goes ahead still asks, and one acting for
  *    an editor who may never is refused: rules out "an AI gets more than its
@@ -333,7 +333,7 @@ describe("deleting a record asks the person's team role", () => {
         "record.delete": "goes_ahead",
       })
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
-    // Stored by hand (an older release, a raw write), it still lets nobody delete.
+    // Stored by hand (an older release, a raw write), it lets nobody delete.
     await rowSays("viewer", "goes_ahead");
     expect(await deleteAs(VIEWER)).toEqual({
       denied: true,

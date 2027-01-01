@@ -231,7 +231,7 @@ describe("a record's webhook follows its owner's team role, not the editor's", (
 
   it("the owner edits a deal: not to the member whose role does not read deals", async () => {
     expect(await edited(OWNER, DEAL)).toEqual(["owner", "viewer"]);
-    // CONTROL: a record the role reads still reaches them.
+    // CONTROL: a record the role reads reaches them.
     expect(await edited(OWNER, VISIT)).toEqual(["limited", "owner", "viewer"]);
   });
 

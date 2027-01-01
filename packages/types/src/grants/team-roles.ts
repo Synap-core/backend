@@ -157,7 +157,7 @@ export function isAnsweredRoleAct(act: string): act is AnsweredRoleAct {
 
 /**
  * The act each level of the member roles' old permission table is now asked
- * as (`requiredPermissionFor`, `@synap/governance-policy`, still names a
+ * as (`requiredPermissionFor`, `@synap/governance-policy`, names a
  * write's level). Reading is no act: every seat reads (null), and a role
  * narrows reading through its permissions, never an answer.
  */

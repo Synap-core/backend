@@ -113,7 +113,7 @@ export function isPrivateChannelType(type: string): boolean {
 
 /**
  * A person's OWN conversation with their AI, which nobody else is in: talking
- * there is no post in the space it was opened from, whatever their role there.
+ * there is no post in the space it sits in, whatever their role there.
  * One that seats another person is a room like any other.
  */
 async function isOwnPrivateThread(
