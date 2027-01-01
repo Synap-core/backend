@@ -473,7 +473,7 @@ export function registerShareExecutors(): void {
           agentApiKeyId:
             (proposal as { apiKeyId?: string | null }).apiKeyId ?? null,
           sourceProposalId: input.proposalId,
-          mintToken: false,
+          mintToken: true,
         });
         await markApproved();
         return {

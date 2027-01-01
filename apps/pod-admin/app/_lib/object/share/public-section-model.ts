@@ -195,9 +195,7 @@ export function offersPublicCopy(document: {
   canEdit: boolean;
   type: string;
 }): boolean {
-  return (
-    (document.canShare || document.canEdit) && isPublicCopyText(document.type)
-  );
+  return document.canShare && isPublicCopyText(document.type);
 }
 
 function asDate(value: Date | string | null): Date | null {
@@ -233,7 +231,7 @@ export function publicSectionView(
   const refusal =
     data.availability === "refused" ? (data.refusal ?? "not_allowed") : null;
   // A link still out is shown all the same: whoever reads it here may stop it.
-  if (refusal && !pub?.live) return { kind: "refused", reason: refusal };
+  if (refusal) return { kind: "refused", reason: refusal };
   const canTurnOff = data.canTurnOffInSpace === true;
   if (pub?.live) {
     const allowed = data.availability === "allowed";

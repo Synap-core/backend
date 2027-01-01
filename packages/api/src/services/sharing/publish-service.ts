@@ -169,10 +169,12 @@ export async function planPublish(
 ): Promise<PublishPlan> {
   const record = await loadRecord(database, userId, req, "publish");
   if (!record.workspaceId) throw recordRefusal("pod_wide");
-  await assertWorkspaceWrite(database, userId, {
-    workspaceId: record.workspaceId,
-    ownerId: record.ownerId,
-  });
+  if (record.kind === "entity") {
+    await assertWorkspaceWrite(database, userId, {
+      workspaceId: record.workspaceId,
+      ownerId: record.ownerId,
+    });
+  }
   const [ws] = await database
     .select({ settings: workspaces.settings })
     .from(workspaces)
@@ -180,7 +182,10 @@ export async function planPublish(
     .limit(1);
   if (!ws) throw notFound("Workspace");
   const kind = req.resourceType as "entity" | "document";
-  if (resolveExposurePolicy(ws.settings)[kind].public.read !== "direct") {
+  if (
+    record.kind === "entity" &&
+    resolveExposurePolicy(ws.settings)[kind].public.read !== "direct"
+  ) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message: `This workspace's exposure policy does not allow publishing a ${kind}.`,
@@ -238,7 +243,7 @@ export async function buildPublishedSnapshot(
   database: Db,
   plan: PublishPlan
 ): Promise<Record<string, string | number | boolean>> {
-  if (plan.fields.length === 0) return {};
+  if (plan.fields.length === 0 && plan.resourceType === "entity") return {};
   // A document published as itself has a title and no properties.
   const [row] =
     plan.resourceType === "document"
@@ -261,7 +266,7 @@ export async function buildPublishedSnapshot(
     unknown
   >;
   const raw: Record<string, unknown> = {};
-  for (const key of plan.fields) {
+  for (const key of ["title", ...plan.fields]) {
     const v = scalar(key === "title" ? row.title : props[key]);
     if (v !== undefined) raw[key] = v;
   }
