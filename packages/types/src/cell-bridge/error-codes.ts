@@ -71,9 +71,10 @@ export function cellBridgeErrorCode(
   const cause = recordOf(e.cause);
   const reason = data?.reasonCode ?? cause?.reasonCode ?? e.reasonCode;
   if (reason === FRAME_READ_UNDECLARED) return FRAME_READ_UNDECLARED;
-  if (noPodAnswered(err)) return "UNREACHABLE";
   const code = typeof data?.code === "string" ? data.code : e.code;
-  return isCellBridgeErrorCode(code) ? code : undefined;
+  return isCellBridgeErrorCode(code) && !READ_FAILURE_CODES.has(code)
+    ? code
+    : undefined;
 }
 
 /** Why a read failed, never that a change was refused. */
@@ -92,7 +93,7 @@ const READ_FAILURE_CODES: ReadonlySet<string> = new Set<CellBridgeErrorCode>([
 export function cellBridgeWriteErrorCode(
   code: unknown
 ): CellBridgeErrorCode | undefined {
-  return isCellBridgeErrorCode(code) && !READ_FAILURE_CODES.has(code)
+  return isCellBridgeErrorCode(code)
     ? code
     : undefined;
 }

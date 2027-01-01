@@ -416,7 +416,7 @@ export function createCellFrameHost(options: CellFrameHostOptions) {
         // A copy of a read that is running: the read in flight answers it.
         if (running.has(key)) return;
         if (inFlight >= CELL_BRIDGE_MAX_IN_FLIGHT) {
-          fail(BUSY, "TOO_MANY_REQUESTS");
+          fail(BUSY);
           return;
         }
         inFlight += 1;

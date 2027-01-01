@@ -264,7 +264,6 @@ export function askEmbedRead(
   const why = code ? FAILURE_OF[code as CellBridgeErrorCode] : undefined;
   const failed = (): EmbedAskRead => ({
     state: "failed",
-    ...(why ? { why } : {}),
     ...(query.retry ? { retry: query.retry } : {}),
     retrying: query.isFetching === true,
   });

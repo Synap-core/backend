@@ -323,7 +323,6 @@ export function createCellBridgeHost(options: CellBridgeHostOptions) {
         type: "synap:query:result",
         id: msg.id,
         error: "Too many reads at once. Wait for the others to finish.",
-        code: "TOO_MANY_REQUESTS",
       });
       return;
     }
