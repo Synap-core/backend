@@ -46,6 +46,15 @@ export function sharesTrpcDouble(
         refetch: async () => ({}),
       }),
     },
+    // The live link itself, and what the button shows: not answered.
+    publicLink: {
+      useQuery: () => ({
+        data: undefined,
+        error: null,
+        refetch: async () => ({}),
+      }),
+    },
+    sharedNow: { useQuery: () => ({ data: undefined, error: null }) },
     publish: { useMutation: mutation },
     revokePublication: { useMutation: mutation },
     setPolicy: { useMutation: mutation },

@@ -123,7 +123,7 @@ interface PageRow {
  * that says what to do. Who may is asked FIRST: a caller who may not learns
  * nothing of what the document is.
  */
-async function loadSharablePage(
+export async function loadSharablePage(
   database: Db,
   userId: string,
   documentId: string

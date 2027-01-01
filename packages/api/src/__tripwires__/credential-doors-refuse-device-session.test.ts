@@ -125,11 +125,12 @@ const CREDENTIAL_TABLES: Record<string, string> = {
  * its own body and may hand the plaintext back (`secrets.reveal`), or calls
  * the vault's one resolver (`resolveVaultSecret`, which returns the
  * plaintext: Hub `POST /vault/redeem`). Matched as a direct call whose name
- * starts with `decrypt`, or is `resolveVaultSecret`. A door that decrypts
+ * starts with `decrypt`, or is one of the readers that hand a plaintext back:
+ * `resolveVaultSecret`, `publicLink` (a live public link's token). A door that decrypts
  * only to USE the value (call a provider, sign a request) and never returns
  * it is classified here, with why — a new one must be classified to pass.
  */
-const SECRET_READ_CALL = /^(decrypt|resolveVaultSecret$)/;
+const SECRET_READ_CALL = /^(decrypt|(resolveVaultSecret|publicLink)$)/;
 
 /**
  * Credential tables NO pod code writes today (only their schema exists).
@@ -206,6 +207,8 @@ const KNOWN_CREDENTIAL_DOORS = [
   "packages/api/src/routers/webhooks.ts adminCreateInboundSource",
   "packages/api/src/routers/webhooks.ts adminRotateInboundSourceSecret",
   "packages/api/src/routers/shares.ts share",
+  // Hands a live public link back (`publicLink`).
+  "packages/api/src/routers/shares.ts publicLink",
 ];
 
 /**
