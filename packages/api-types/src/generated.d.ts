@@ -24717,6 +24717,25 @@ declare const OperationalEventTypes: {
 		readonly type: "playbook_run.transition.completed";
 		readonly waitable: true;
 	};
+	readonly PLAYBOOK_STATUS_CHANGED: {
+		readonly class: "fact";
+		readonly description: "A playbook moved between active, paused, draft and archived.";
+		readonly domain: "Playbooks";
+		readonly label: "Playbook status changed";
+		readonly payload: import("zod").ZodObject<{
+			fromStatus: import("zod").ZodString;
+			playbookId: import("zod").ZodString;
+			toStatus: import("zod").ZodString;
+		}, import("zod/v4/core").$strip>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the playbook";
+			readonly type: "playbook";
+		};
+		readonly type: "playbook.status_changed.completed";
+		readonly waitable: false;
+	};
 	readonly PLAYBOOK_UPDATED: {
 		readonly class: "fact";
 		readonly description: "An undo restored a playbook as it was before a change.";
@@ -37687,6 +37706,13 @@ export type ReactionDo =
  */
  | {
 	effect: "converge_asks";
+}
+/**
+ * A playbook left `active`: RETIRE the starts it made (`applyPlaybookActivators`,
+ * `retireOnly`, as its owner). An act: it moves no status of its own.
+ */
+ | {
+	effect: "retire_playbook_starts";
 };
 declare const REACTION_AREAS: readonly [
 	"sessions",
