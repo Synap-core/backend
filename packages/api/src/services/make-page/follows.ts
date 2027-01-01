@@ -45,6 +45,20 @@ import {
 
 const logger = createLogger({ module: "page-follows" });
 
+/**
+ * What identifies a failure, and nothing it carries: a failed Drizzle query
+ * holds its parameters in its message, and a save's parameters hold the
+ * document's text. The error's name and the database code of its cause only.
+ */
+export function failureOf(error: unknown): { name: string; code?: string } {
+  const name = error instanceof Error ? error.name : typeof error;
+  const cause = error instanceof Error ? error.cause : undefined;
+  const code = [error, cause]
+    .map((e) => (e as { code?: unknown } | null | undefined)?.code)
+    .find((c): c is string => typeof c === "string");
+  return code ? { name, code } : { name };
+}
+
 /** The version of the document a page was saved against. */
 export interface Seen {
   revision: number;
@@ -250,7 +264,7 @@ export async function followsOfNewPage(input: {
     };
   } catch (error) {
     logger.error(
-      { err: error, documentId: source.id },
+      { failure: failureOf(error), documentId: source.id },
       "A page's record could not be worked out: it follows nothing"
     );
     return null;
@@ -359,7 +373,7 @@ async function seenAtSave(input: {
     return { revision, version };
   } catch (error) {
     logger.warn(
-      { err: error, documentId: input.sourceId },
+      { failure: failureOf(error), documentId: input.sourceId },
       "The document a page was saved against could not be read: its record keeps the version it had"
     );
     return input.old;
@@ -368,8 +382,9 @@ async function seenAtSave(input: {
 
 /**
  * The record of a page as it is about to be saved. Null (the page follows
- * nothing) when the page has no trusted record, or anything fails. Reads
- * only: never writes, never throws.
+ * nothing) when the page has no trusted record, or anything fails. Never
+ * throws. Reads only, except when the save cuts a history step (`step`): then
+ * it may cut a version of the document first (`checkpointDraftBase`).
  */
 export async function followsAfterSave(input: {
   userId: string;
@@ -412,7 +427,7 @@ export async function followsAfterSave(input: {
     };
   } catch (error) {
     logger.error(
-      { err: error, documentId: page.id },
+      { failure: failureOf(error), documentId: page.id },
       "A page's record could not be worked out for its save: it follows nothing"
     );
     return null;
