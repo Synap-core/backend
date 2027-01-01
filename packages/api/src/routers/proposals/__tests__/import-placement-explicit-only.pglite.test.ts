@@ -189,7 +189,8 @@ async function pendingGraph(
       id,
       randomUUID(),
       JSON.stringify({
-        actsWithAccountOf: null,
+        // As its filing door reads it: it names its person's own projects.
+        actsWithAccountOf: USER,
         operations: titles.map((t, i) => ({
           op: "create_entity",
           ref: `p${i}`,

@@ -64,6 +64,11 @@ const INCLUDES_APP_AGENTS: Record<string, { sites: number; reason: string }> = {
     reason:
       "sessionDecidableWhere — the creator of an agent decides proposals filed in that agent's sessions, an app's included: an app's proposals are its owner's review queue like any of their agents'",
   },
+  "services/proposals/settle-personal-requests.ts": {
+    sites: 1,
+    reason:
+      "a personal request an agent holds is handed to the person who created it, an app agent's included: left with the app it would wait for nobody",
+  },
 };
 
 const SITE = /eq\(users\.userType,\s*"agent"\)|user_type\s*=\s*'agent'/;

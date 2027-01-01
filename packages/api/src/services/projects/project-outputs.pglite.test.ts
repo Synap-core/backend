@@ -78,6 +78,7 @@ import {
   messages,
   events,
   sessionRunners,
+  entityFacets,
 } from "@synap/database";
 import { sessionNeedsYou, tallyNeedsYou } from "@synap-core/types/units";
 import { AccessContext } from "../../access/index.js";
@@ -235,6 +236,8 @@ beforeAll(async () => {
     events,
     // …and its terminal-wait input (`unitFacts.runnerWait`).
     sessionRunners,
+    // Whose a record is reads its roles (the entity read door).
+    entityFacets,
   ]) {
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   }

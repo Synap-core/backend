@@ -125,7 +125,9 @@ describe("listCreatedProposals wiring", () => {
     expect(src).toMatch(
       /ownAgentUserFilter\(proposals\.createdBy, params\.createdBy\)/
     );
-    expect(src).toMatch(/const conditions = \[authorFloor\]/);
+    // The floor first; then the one rule on whose a request is.
+    expect(src).toMatch(/const conditions = \[\s*authorFloor,/);
+    expect(src).toMatch(/personalRequestVisibleWhere\(params\.createdBy\)/);
   });
 
   it("leaves the session-pack branch floored on session OWNERSHIP", () => {
@@ -156,8 +158,20 @@ describe("orient pendingReview aggregate matches the list population", () => {
       /readPendingReviewState[\s\S]*from "\.\/pending-review\.js"/
     );
     const src = readFileSync(pendingReviewPath, "utf8");
-    expect(src).toMatch(/ownAgentUserFilter\(proposals\.agentUserId, userId\)/);
-    expect(src).toMatch(/ownAgentUserFilter\(proposals\.createdBy, userId\)/);
+    // The ONE "this proposal is mine" predicate, whose two lineage branches
+    // are pinned where it is defined.
+    expect(src).toMatch(/authoredByUser\(userId\)/);
+    const helper = readFileSync(
+      join(here, "../agent-identity-service.ts"),
+      "utf8"
+    );
+    const body = helper.slice(
+      helper.indexOf("export function authoredByUser(")
+    );
+    expect(body).toMatch(
+      /ownAgentUserFilter\(proposals\.agentUserId, userId\)/
+    );
+    expect(body).toMatch(/ownAgentUserFilter\(proposals\.createdBy, userId\)/);
     // Both aggregates come from the SAME `.where(...)`, so widening one without
     // the other is structurally impossible here.
     expect(src).toMatch(/min\(\$\{proposals\.createdAt\}\)/);
@@ -222,16 +236,16 @@ describe("EVERY author floor in the dedup/recall file uses the shared helper", (
   it("scans a real file with several author floors", () => {
     const src = readFileSync(dedupPath, "utf8");
     expect(src.length).toBeGreaterThan(2000);
-    // Plural, not an exact count. Today 5 helper calls, comments stripped:
-    // findPendingTextMatches and findPriorCaptureGraphProposal (2 branches of
-    // `ownAgentUserFilter` each) + findRejectedConnectionSyncImport
-    // (`authoredByUser`). The fourth floor, findPendingSignalMatches, was
-    // deleted when the duplicate door took its job (FB1020 B2); that door's
-    // floor is pinned by the describe above.
+    // Plural, not an exact count: one `authoredByUser` call per floor, comments
+    // stripped (findPendingTextMatches, findPriorCaptureGraphProposal,
+    // findPendingImportsOfSourceRoot, findRejectedConnectionSyncImport). The
+    // floor of findPendingSignalMatches was deleted when the duplicate door
+    // took its job (FB1020 B2); that door's floor is pinned by the describe
+    // above.
     const code = stripComments(src, "ts");
     expect(
-      (code.match(/ownAgentUserFilter\(|authoredByUser\(/g) ?? []).length
-    ).toBeGreaterThanOrEqual(5);
+      (code.match(/authoredByUser\(/g) ?? []).length
+    ).toBeGreaterThanOrEqual(4);
   });
 
   it("has ZERO bare `createdBy = caller` author floors left", () => {

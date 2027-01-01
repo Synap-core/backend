@@ -910,8 +910,9 @@ describe("a request about a private record, from a run in no space", () => {
       ).allowed;
     expect(await listedFor(MEMBER)).toBe(0);
     expect((await visibleProposalIds([proposal.id], MEMBER)).size).toBe(0);
+    // Told it does not exist, as for an id that names nothing.
     await expect(assertProposalVisibleTo(proposal.id, MEMBER)).rejects.toThrow(
-      /Not authorized/
+      /Proposal not found/
     );
     expect(await mayApprove(MEMBER)).toBe(false);
     // The owner: all of it, though they administer no pod.

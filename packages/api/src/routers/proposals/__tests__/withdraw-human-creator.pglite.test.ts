@@ -111,6 +111,10 @@ import {
   documents,
   documentVersions,
   lifecycleTransitionOutbox,
+  users,
+  workspaces,
+  workspaceMembers,
+  podMembers,
 } from "@synap/database";
 import { proposalsRouter } from "../../proposals.js";
 import { proposalReasonBucket } from "../../../services/proposals/reason-bucket.js";
@@ -189,6 +193,11 @@ describe("proposals.withdraw — the human creator of an agent-less proposal", (
       focusSessions,
       documents,
       documentVersions,
+      // The personal rule reads who people are and who is a pod admin.
+      users,
+      workspaces,
+      workspaceMembers,
+      podMembers,
     ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }

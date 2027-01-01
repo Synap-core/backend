@@ -895,7 +895,7 @@ describe("a request whose reading is not written yet", () => {
         .select({ data: proposals.data })
         .from(proposals)
         .where(eq(proposals.id, id));
-      expect(row!.data).toMatchObject({ summary: "In short" });
+      expect(row!.data).toMatchObject({ _summary: "In short" });
     }
   );
 

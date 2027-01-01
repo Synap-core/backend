@@ -263,7 +263,12 @@ describe("requestDocumentDelete: an agent's ask", () => {
       proposal_type: "delete",
     });
     expect(await deletedAtOf(id)).toBeNull();
-    expect(h.owed).toEqual([]);
+    // Nothing about the document is owed; its person alone is told of the
+    // request (a document in no space is theirs).
+    const told = (f: Record<string, unknown>) =>
+      f.subjectType === "notification";
+    expect(h.owed.filter((f) => !told(f))).toEqual([]);
+    expect(h.owed.filter(told).map((f) => f.userId)).toEqual([OWNER]);
   });
 });
 

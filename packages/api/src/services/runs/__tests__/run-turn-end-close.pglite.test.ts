@@ -277,6 +277,10 @@ describe("a one-turn run ends itself when its turn completes", () => {
       schema.sessionRunners,
       // Who works each step (0422): a completed turn reads it first.
       schema.sessionStageRuns,
+      // The personal rule reads who people are and who is a pod admin.
+      schema.workspaces,
+      schema.workspaceMembers,
+      schema.podMembers,
     ]) {
       await h.client!.exec(pgliteTableDdl(t as unknown as PgTable));
     }

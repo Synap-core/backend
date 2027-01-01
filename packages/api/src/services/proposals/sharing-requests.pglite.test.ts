@@ -146,13 +146,21 @@ async function insert({ targetType, proposalType, data }: Filed) {
   );
   return id;
 }
-const stored = async (id: string) =>
-  (
-    await q(
+/**
+ * The row as a revision would change it. Whose the request is (its reading)
+ * is written by the door that reads it before deciding anything, and is no
+ * part of the request's words.
+ */
+const stored = async (id: string) => {
+  const row = (
+    await q<{ data: Record<string, unknown> } & Record<string, unknown>>(
       `select workspace_id, project_id, data, revision_history, status from proposals where id=$1`,
       [id]
     )
   ).rows[0]!;
+  const { actsWithAccountOf: _reading, ...data } = row.data ?? {};
+  return { ...row, data };
+};
 
 async function errOf(p: Promise<unknown>) {
   try {

@@ -154,9 +154,14 @@ function compositeArgs(): ApplyArgs {
       sessionId: null,
       projectId: null,
       agentUserId: "agent-1",
+      createdBy: "agent-1",
+      subjectUserId: null,
       sourceMessageId: null,
       correlationId: null,
       data: {
+        // As its filing door reads it: new records in no space are the
+        // approver's, for whom the agent asked.
+        actsWithAccountOf: "human-approver",
         operations: [
           {
             op: "create_entity",

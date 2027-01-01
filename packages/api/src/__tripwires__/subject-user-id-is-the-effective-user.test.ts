@@ -256,6 +256,19 @@ describe("PRINCIPAL is a LABEL, never a FILTER", () => {
     /^\s*subjectUserId\?: string \| null;$/,
     /^\s*subjectUserId: row\.subjectUserId \?\? null,$/,
     /^\s*>`CASE WHEN \$\{stampedSql\(\)\} THEN \$\{proposals\.data\} ->> \$\{KEY\} ELSE coalesce\(\$\{proposals\.subjectUserId\}, \$\{proposals\.createdBy\}\) END`;$/,
+    // The ladder's row type names the column it hands on, and hands it
+    // unchanged to the one rule (`personalOwnerOf`) or to the ladder itself
+    // (a re-target judged in its destination): a key, never a comparison.
+    /^\s*\| "subjectUserId"$/,
+    /^\s*subjectUserId: (row|proposal)\.subjectUserId,$/,
+    // `askedForIt`: who asked is told THAT a request waits (never its words
+    // nor for whom) and may take it back. One more person admitted, so an
+    // empty column hides nothing.
+    /^\s*proposal\.subjectUserId,$/,
+    // A re-target: the person the request is for must be able to file one in
+    // the destination too. It only adds a refusal, and an empty column falls
+    // to who filed it.
+    /^\s*proposal\.subjectUserId \?\?$/,
   ];
 
   it("the personal exception forms still recognise their own lines", () => {

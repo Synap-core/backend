@@ -102,6 +102,9 @@ import {
   users,
   vaultGrants,
   sessionRunners,
+  workspaces,
+  workspaceMembers,
+  podMembers,
 } from "@synap/database";
 import {
   completeFocusSession,
@@ -140,6 +143,10 @@ beforeAll(async () => {
     notificationPreferences,
     users,
     vaultGrants,
+    // The personal rule reads who people are and who is a pod admin.
+    workspaces,
+    workspaceMembers,
+    podMembers,
   ])
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   await h.client!.query(
