@@ -57,6 +57,8 @@ export const en = {
   "cells.move.approve": "Approve v{n}",
   "cells.move.approveNow": "Approve v{n} without review",
   "cells.move.openReview": "Open the review",
+  "cells.review.sites": "Approving also lets it reach {sites}.",
+  "cells.review.unread": "Couldn’t read what this review allows.",
   "cells.waits.space": "Only an owner or admin of {space} can approve it.",
   "cells.waits.pod": "Only an admin can approve a cell every space draws.",
   "cells.waits.unknown": "Couldn’t read your role in this space.",
@@ -169,6 +171,8 @@ export const fr: Catalog<typeof en> = {
   "cells.move.approve": "Approuver la v{n}",
   "cells.move.approveNow": "Approuver la v{n} sans revue",
   "cells.move.openReview": "Ouvrir la revue",
+  "cells.review.sites": "L’approuver lui permet aussi de joindre {sites}.",
+  "cells.review.unread": "Impossible de lire ce que cette revue autorise.",
   "cells.waits.space":
     "Seul un propriétaire ou un administrateur de {space} peut l’approuver.",
   "cells.waits.pod":

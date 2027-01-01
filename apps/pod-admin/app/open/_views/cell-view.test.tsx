@@ -38,7 +38,14 @@ vi.mock("../../../lib/trpc", () => {
         context: { useQuery: () => ({ data: { brand: null } }) },
         usageHealth: answered(() => reads.usage),
       },
-      widgetDefinitions: { get: answered(() => reads.cell) },
+      widgetDefinitions: {
+        get: answered(() => reads.cell),
+        // No cell here waits for a website (`cell-sites.dom.test.tsx` does).
+        sites: {
+          useQuery: () => ({ isLoading: false, isError: false, data: null }),
+        },
+        setSites: { useMutation: () => ({}) },
+      },
       renderers: { hostModuleManifest: answered(() => reads.modules) },
     },
   };

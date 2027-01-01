@@ -24,6 +24,10 @@ const { h, mutation } = vi.hoisted(() => ({
     consoleRole: "member" as "admin" | "member",
     versions: [] as Array<Record<string, unknown>>,
     liveVersion: 2 as number | null,
+    /** `widgetDefinitions.sites`: what the live code needs and may reach. */
+    sites: null as unknown,
+    /** `proposals.get`: the open review (its answer, and how the read stands). */
+    review: [] as unknown as [unknown, Record<string, unknown>?],
   },
 }));
 
@@ -44,6 +48,8 @@ vi.mock("../../../../../../lib/trpc", () => ({
   trpc: {
     useUtils: () => ({}),
     widgetDefinitions: {
+      sites: { useQuery: () => query(h.sites) },
+      setSites: { useMutation: mutation },
       get: {
         useQuery: () =>
           query({
@@ -103,6 +109,12 @@ vi.mock("../../../../../../lib/trpc", () => ({
           }),
       },
     },
+    proposals: {
+      get: {
+        useQuery: (_input: unknown, opts?: { enabled?: boolean }) =>
+          opts?.enabled === false ? query(undefined) : query(...h.review),
+      },
+    },
     workspaces: {
       list: {
         useQuery: () =>
@@ -133,6 +145,7 @@ vi.mock("../../../_lib/console/object-console", () => ({
     badge?: { kind: string; label: string } | null;
     summary?: ReactNode;
     primary?: ReactNode | ((api: unknown) => ReactNode);
+    canvas?: (api: unknown) => ReactNode;
     menu?: Array<{ key: string; label: string; href?: string }>;
     inspector?: Array<{ key: string; label: string }>;
   }) => (
@@ -158,6 +171,7 @@ vi.mock("../../../_lib/console/object-console", () => ({
         ))}
       </ul>
       <div data-summary="">{p.summary}</div>
+      <div data-canvas="">{p.canvas?.({ openInspector: () => {} })}</div>
     </div>
   ),
 }));
@@ -218,6 +232,8 @@ const fill = (s: string, vars: Record<string, string | number>) =>
   s.replace(/\{(\w+)\}/g, (_, k: string) => String(vars[k]));
 
 beforeEach(() => {
+  h.sites = null;
+  h.review = [{ data: { data: {} } }];
   h.role = "owner";
   h.spacesFail = false;
   h.consoleRole = "member";
@@ -232,6 +248,63 @@ describe("the cell page's header: the selected version and its next move", () =>
     expect(out).toContain(fill(en["cells.version.state.in_review"], { n: 3 }));
     expect(out).toContain(fill(en["cells.move.approve"], { n: 3 }));
     expect(out).toContain(`data-href="/proposal/${PROPOSAL}"`);
+  });
+
+  it("new code saved with no word on its websites: the live version says which is blocked, with Allow beside it", () => {
+    h.sites = {
+      allowed: [],
+      missing: ["https://api.example.org"],
+      proposalId: null,
+      note: "These websites can receive your deals.",
+      contentSha256: "sha",
+      mayChange: true,
+    };
+    const said = "Blocked for this cell: api.example.org";
+    // Not under a version in review: its own websites are said by Approve.
+    expect(draw()).not.toContain(said);
+    h.versions = [version(2, "live")];
+    const out = draw();
+    expect(out).toContain(said);
+    expect(out.split(said)[1]).toMatch(/<button[^>]*>[\s\S]*?Allow/);
+  });
+
+  const approveButton = (out: string) =>
+    /<button[^>]*>/.exec(
+      out.split('data-primary="">')[1]!.split("</div>")[0]!
+    )![0];
+
+  it("in review: the websites approving allows are named beside Approve", () => {
+    h.review = [
+      {
+        data: {
+          data: {
+            keptExternalHosts: ["https://api.example.org"],
+            sites: ["https://pictures.example.org"],
+            sitesNote: "These websites can receive your deals.",
+          },
+        },
+      },
+    ];
+    const out = draw();
+    expect(out).toContain(
+      fill(en["cells.review.sites"], {
+        sites: "api.example.org, pictures.example.org",
+      })
+    );
+    expect(out).toContain("These websites can receive your deals.");
+    expect(approveButton(out)).not.toMatch(/\sdisabled/);
+  });
+
+  it.each([
+    ["still being read", { isLoading: true, isSuccess: false }],
+    ["could not be read", { isError: true, isSuccess: false }],
+  ])("in review: Approve waits while what it allows is %s", (what, state) => {
+    h.review = [undefined, state];
+    const out = draw();
+    expect(approveButton(out)).toMatch(/\sdisabled/);
+    expect(out.includes(en["cells.review.unread"])).toBe(
+      what === "could not be read"
+    );
   });
 
   it("in review, for an editor: no Approve anywhere, and who can approve is said", () => {

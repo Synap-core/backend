@@ -48,6 +48,7 @@ import {
 } from "../../_lib/object/content/markdown-model";
 import { ModuleCell } from "../../_lib/object/content/rendered-object";
 import { HtmlFrame } from "../../_lib/object/content/html-frame";
+import { CellSitesList } from "../../_lib/object/content/cell-sites";
 import { openT } from "../copy";
 import { useConsoleRole } from "../../(admin)/components/side-nav-role";
 import { consoleItemHref } from "../../(admin)/display/_lib/display-tabs";
@@ -242,6 +243,9 @@ export function CellView({
       advanced={{ ids: [{ label: t("cell.keyLabel"), value: typeKey }] }}
     >
       <CellRun typeKey={typeKey} data={query.data} title={title} fill />
+      {source && (
+        <CellSitesList typeKey={typeKey} workspaceId={source.workspaceId} />
+      )}
       <CellPlacements cellKey={typeKey} />
     </OpenObject>
   );

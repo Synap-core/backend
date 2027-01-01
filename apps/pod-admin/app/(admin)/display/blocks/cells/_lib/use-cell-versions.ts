@@ -11,6 +11,8 @@
  *   - `cells.versions.list`: every kept version and where it stands;
  *   - `cells.versions.get`: the selected version's whole definition (the
  *     form, the code, the preview);
+ *   - `proposals.get`: the selected version's open review, for the websites
+ *     approving it allows (`reviewSitesOf`);
  *   - `workspaces.list`: the viewer's role in the cell's space (who may keep
  *     a draft, who may approve: `cellAuthority`).
  */
@@ -21,8 +23,10 @@ import { useApproveProposal } from "../../../../../_lib/presence/use-approve";
 import {
   cellAuthority,
   defaultVersion,
+  reviewSitesOf,
   type CellAuthority,
   type CellVersionRow,
+  type ReviewSites,
 } from "./cell-versions-model";
 
 export function useCellVersions(cell: {
@@ -48,6 +52,22 @@ export function useCellVersions(cell: {
     { cellId: cell.id ?? "", version: selected ?? 1 },
     { enabled: enabled && selected !== null, retry: false, staleTime: 15_000 }
   );
+
+  // Approving a review allows the websites it lists: read before it is offered.
+  const reviewId =
+    selectedRow?.state === "in_review" ? selectedRow.reviewProposalId : null;
+  const review = trpc.proposals.get.useQuery(
+    { proposalId: reviewId ?? "" },
+    { enabled: reviewId !== null, retry: false }
+  );
+  const reviewSites: ReviewSites =
+    reviewId === null
+      ? { read: "none" }
+      : review.isError
+        ? { read: "failed" }
+        : review.data
+          ? reviewSitesOf((review.data as { data?: unknown }).data)
+          : { read: "loading" };
 
   const consoleRole = useConsoleRole();
   const spaces = trpc.workspaces.list.useQuery(undefined, {
@@ -87,6 +107,8 @@ export function useCellVersions(cell: {
     pick: setPicked,
     get,
     spaces,
+    reviewSites,
+    rereadReview: review.refetch,
     authority,
     refresh,
     saveDraft,

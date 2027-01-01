@@ -82,6 +82,18 @@ export const en = {
   "renderer.partly.retry": "Try again",
   "renderer.needsKit": "This needs parts this pod doesn’t have.",
   "renderer.refused.mark": "Not drawn",
+  // The websites an agent's cell needs, in place of the cell (`cell-sites`).
+  "sites.mark": "Waiting",
+  "sites.waitsForYou": "Waits for you to allow {sites}",
+  "sites.waits": "Waits for an owner or admin of this space to allow {sites}",
+  "sites.blocked": "Blocked for this cell: {sites}",
+  "sites.allow": "Allow",
+  "sites.failed":
+    "Nothing was allowed. The cell may have changed: check the list and try again.",
+  "sites.title": "Websites it can reach",
+  "sites.takeBack": "Take back",
+  "sites.takeBack.aria": "Take back {site}",
+  "sites.readFailed": "Couldn’t read which websites it can reach.",
   "unsaved.title": "Your last changes are not saved",
   "unsaved.line":
     "If you leave now, what you changed last may be lost. Stay to go back to it.",
@@ -170,6 +182,18 @@ export const fr: Catalog<typeof en> = {
   "renderer.needsKit":
     "Cet élément a besoin de parties que ce pod ne possède pas.",
   "renderer.refused.mark": "Non affiché",
+  "sites.mark": "En attente",
+  "sites.waitsForYou": "Attend que vous autorisiez {sites}",
+  "sites.waits":
+    "Attend qu’un propriétaire ou un admin de cet espace autorise {sites}",
+  "sites.blocked": "Bloqué pour cette cellule : {sites}",
+  "sites.allow": "Autoriser",
+  "sites.failed":
+    "Rien n’a été autorisé. La cellule a peut-être changé : vérifiez la liste et réessayez.",
+  "sites.title": "Sites qu’elle peut joindre",
+  "sites.takeBack": "Retirer",
+  "sites.takeBack.aria": "Retirer {site}",
+  "sites.readFailed": "Impossible de lire les sites qu’elle peut joindre.",
   "unsaved.title": "Vos dernières modifications ne sont pas enregistrées",
   "unsaved.line":
     "Si vous quittez maintenant, vos dernières modifications risquent d’être perdues. Restez pour y revenir.",
