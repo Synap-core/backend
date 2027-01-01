@@ -41,6 +41,8 @@ import {
   normalizeDocumentType,
   readDocumentVersionContent,
   claimDocumentRevision,
+  readTextBeforeSave,
+  type TextBeforeSave,
   createDocumentWithContent,
   createHtmlPage,
   isHtmlPageBody,
@@ -939,8 +941,12 @@ export const documentsRouter = router({
       //    the content revision, author-switch checkpoint, storage upload.
       let newContent: string | undefined;
       let tookOver: string[] = [];
+      let textBefore: TextBeforeSave | undefined;
       if (input.delta) {
         newContent = input.delta[0]?.content || "";
+        // Read before the transaction, which locks the row: its paragraphs'
+        // names are carried over from it.
+        textBefore = await readTextBeforeSave(document);
         // Editing makes it yours: a person's save takes over the AI sections
         // it changed, in the same write (`take-over-edited-sections.ts`).
         // The text before is read only when the new text holds an AI section.
@@ -948,9 +954,11 @@ export const documentsRouter = router({
           document.storageKey &&
           /synap-section[^\n]*\bowner="ai"/.test(newContent)
         ) {
-          const before = (
-            await storage.downloadBuffer(document.storageKey)
-          ).toString("utf-8");
+          const before =
+            textBefore?.content ??
+            (await storage.downloadBuffer(document.storageKey)).toString(
+              "utf-8"
+            );
           const taken = takeOverEditedSections(before, newContent);
           newContent = taken.content;
           tookOver = taken.takenOver;
@@ -1000,6 +1008,7 @@ export const documentsRouter = router({
           { authorKind: "user", authorId: userId },
           {
             content: newContent,
+            textBefore,
             ...(input.collab ? { source: "collab-writeback" as const } : {}),
           }
         );
