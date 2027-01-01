@@ -187,8 +187,7 @@ export function classifyJob(job, { errors = [], log = () => null } = {}) {
   if (RATCHET_STEP.test(step)) {
     const real = ratchetFailures(log()).filter(
       (f) =>
-        f.reason && !TEST_TIMEOUT_RE.test(f.reason) &&
-        !CRASH_RE.test(f.reason)
+        f.reason && !TEST_TIMEOUT_RE.test(f.reason) && !CRASH_RE.test(f.reason)
     );
     return real.length
       ? {
