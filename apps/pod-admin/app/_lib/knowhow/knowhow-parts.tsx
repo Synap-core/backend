@@ -21,7 +21,7 @@ import { Button } from "@heroui/react";
 import { AlertTriangle } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Fragment, useMemo, type ReactNode } from "react";
+import { Fragment, useMemo, useState, type ReactNode } from "react";
 import { formatDate } from "../../../lib/format";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { HolderStack, type StackHolder } from "../access/holder-stack";
@@ -31,6 +31,7 @@ import type { StatusKind } from "../../(admin)/components/status-pill";
 import { KNOWHOW_CATALOGS } from "./copy";
 import { RenewRuleButton } from "./renew-rule";
 import {
+  capped,
   whereLabel,
   type Delivery,
   type KnowhowSpaceLike,
@@ -118,26 +119,30 @@ export function DeliveryMeter({
   );
 }
 
-/** Above this share of the per-turn room, the bar takes a colour and a word. */
+/** Above this share of the per-turn room, a place is almost full. */
 const ROOM_WARN = 0.8;
 
 /**
- * How full the per-turn room is (`knowhow.overview`'s `lenses[].roomUsed`): a
- * thin bar. Neutral until it is nearly full; its words are for a screen reader
- * and the tooltip.
+ * The per-turn room's mark on a place's row or header
+ * (`knowhow.overview`'s `lenses[].roomUsed`): only when it is almost full (the
+ * exception); nothing otherwise, nor when unread.
  */
-export function RoomBar({ used }: { used: number }) {
+export function roomMark(used: number | undefined): ReactNode {
+  return used !== undefined && used > ROOM_WARN ? (
+    <RoomBar used={used} />
+  ) : undefined;
+}
+
+/** How full an almost full room is: the word and a thin bar. */
+function RoomBar({ used }: { used: number }) {
   const t = useT(KNOWHOW_CATALOGS);
   const n = Math.min(100, Math.round(used * 100));
-  const high = used > ROOM_WARN;
   const words = t("room.full", { n });
   return (
     <span className="inline-flex shrink-0 items-center gap-2">
-      {high && (
-        <span className="type-meta text-status-stale">
-          {t("room.almostFull")}
-        </span>
-      )}
+      <span className="type-meta text-status-stale">
+        {t("room.almostFull")}
+      </span>
       <span
         role="meter"
         aria-label={t("room.label")}
@@ -150,11 +155,47 @@ export function RoomBar({ used }: { used: number }) {
       >
         <span
           aria-hidden
-          className={`block h-full ${high ? "bg-status-stale" : "bg-foreground/40"}`}
+          className="block h-full bg-status-stale"
           style={{ width: `${n}%` }}
         />
       </span>
     </span>
+  );
+}
+
+/**
+ * A column of rows, capped: the first `cap`, then "Show all N" in place
+ * (`rules/ui-composition` §4).
+ */
+export function CappedRows<T>({
+  rows,
+  cap,
+  render,
+}: {
+  rows: readonly T[];
+  cap: number;
+  render: (row: T) => ReactNode;
+}) {
+  const t = useT(KNOWHOW_CATALOGS);
+  const [open, setOpen] = useState(false);
+  const cut = capped(rows, cap);
+  return (
+    <div className="flex flex-col items-start gap-1">
+      <div className="-mx-2 w-[calc(100%+1rem)] divide-y divide-foreground/[0.05]">
+        {(open ? rows : cut.shown).map(render)}
+      </div>
+      {cut.more && !open && (
+        <Button
+          size="sm"
+          radius="md"
+          variant="light"
+          className="text-primary"
+          onPress={() => setOpen(true)}
+        >
+          {t("showAll", { n: cut.total })}
+        </Button>
+      )}
+    </div>
   );
 }
 

@@ -74,6 +74,7 @@ import { flowValidationErrorMessage } from "../services/automations/validate-flo
 import { safeTokenEqual } from "@synap/auth";
 import { unfilteredAiFanoutError } from "@synap-core/types/automations";
 import { readsNamedInSource } from "@synap-core/types/cell-bridge";
+import { keepsItsSites } from "../services/cells/cell-keeps-sites.js";
 
 const logger = createLogger({ module: "sync-receive" });
 
@@ -1316,9 +1317,32 @@ const SUPPLEMENTARY_TABLES: Partial<
           viewRendererViewTypes: values.viewRendererViewTypes,
           updatedAt: values.updatedAt,
         };
-        await db.insert(widgetDefinitions).values(values).onConflictDoUpdate({
-          target: widgetDefinitions.id,
-          set: updateSet,
+        // The websites a person allowed HERE stay only for the code and reads
+        // they allowed them for; the row is locked so none slips in between.
+        await db.transaction(async (tx) => {
+          const [stored] = await tx
+            .select({
+              rendererSource: widgetDefinitions.rendererSource,
+              deps: widgetDefinitions.deps,
+              reads: widgetDefinitions.reads,
+            })
+            .from(widgetDefinitions)
+            .where(eq(widgetDefinitions.id, row.id as string))
+            .for("update");
+          const keeps =
+            !!stored &&
+            keepsItsSites(stored, {
+              rendererSource: values.rendererSource ?? null,
+              deps: values.deps,
+              reads: values.reads,
+            });
+          await tx
+            .insert(widgetDefinitions)
+            .values(values)
+            .onConflictDoUpdate({
+              target: widgetDefinitions.id,
+              set: keeps ? updateSet : { ...updateSet, externalHosts: null },
+            });
         });
         processed++;
       } catch (err) {

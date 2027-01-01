@@ -251,7 +251,7 @@
       "type": "entity.signal.completed",
       "label": "Needs a look",
       "domain": "Entity",
-      "description": "Runs once when something passes its due date or is about to, stays too long in one status, or a pause is ready for review.",
+      "description": "Runs once when something is late or nearly due, stuck in one status, gone quiet (no contact), or its pause is due a review.",
       "subject": { "type": "entity", "id": "the entity" },
       "source": "pod",
       "class": "fact",
@@ -2916,7 +2916,10 @@
       "payloadSchema": {
         "type": "object",
         "properties": {
-          "what": { "type": "string", "enum": ["read", "start", "unnamed"] },
+          "what": {
+            "type": "string",
+            "enum": ["read", "start", "unnamed", "records"]
+          },
           "inSpace": { "type": "boolean" }
         },
         "required": ["what", "inSpace"],

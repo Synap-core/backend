@@ -110,6 +110,28 @@ export const CELL_BRIDGE_WRITE_OPS = {
   // Neither is a person-gesture op: both are governed by the view's trust.
   capture_text: { text: "text!" },
   keep_link: { url: "text!" },
+  // THE BAR SPEAKS FOR THE PERSON (frame contract 72: ⌘K sends a typed line
+  // into a conversation). `send_line` → sendLine.send (`targetKind`: one of
+  // `SEND_LINE_TARGET_KINDS`; `targetId`: the goal, record, document or
+  // session; `text`: the line, as typed; `clientRequestId`: ONE id per
+  // send, so a retry of a send that landed is answered as that send, never
+  // stored twice; `answering`: the id of the open question the line answers,
+  // absent = "send it beside any open question"). It speaks in the person's
+  // name, so it is a person-gesture op (`CELL_BRIDGE_PERSON_WRITE_OPS`): only
+  // a renderer bundle from Synap declares it, and a host lets only such a
+  // frame send it. The pod still resolves the view's trust, and an untrusted
+  // view's send is refused before anything is stored. Answered `approved`
+  // `{ conversationId, messageId, delivery }` (`SendLineAnswerData`); a
+  // refusal is `denied` with the pod's sentence, a `code` that proves nothing
+  // was stored and `data.reason` (the pod's reasonCode). Read the target
+  // first with the read `sendLine.preview`.
+  send_line: {
+    targetKind: "string!",
+    targetId: "uuid!",
+    text: "text!",
+    clientRequestId: "uuid!",
+    answering: "uuid",
+  },
   // A FILE ATTACHED in a room (frame contract 50, `room-doors.ts`): the
   // person's own upload, sent by the frame as its name, type and bytes
   // (base64, at most `CELL_BRIDGE_MAX_ATTACH_BYTES`); the host stores it
@@ -129,6 +151,13 @@ export const CELL_BRIDGE_WRITE_OPS = {
     baseRevision: "posint!",
     deck: "structure!",
   },
+  // A PAGE edited by hand, saved whole (frame contract 73; `pageLayout.get`
+  // reads it): a deck's own rules, for its sections, columns and blocks.
+  save_page: {
+    documentId: "uuid!",
+    baseRevision: "posint!",
+    page: "structure!",
+  },
 } as const;
 
 export type CellBridgeWriteOp = keyof typeof CELL_BRIDGE_WRITE_OPS;
@@ -139,12 +168,14 @@ export type CellBridgeWriteOp = keyof typeof CELL_BRIDGE_WRITE_OPS;
  * never the cell. `capture_text` waits for the pod to organise the words:
  * `capture.submit` gives its structurer 45 s (`STRUCTURE_TIMEOUT_MS`), then a
  * quick retry and the filing, so 90 s. `keep_link` reads the page for its
- * title and picture before it answers, so a slow site gets 30 s. Every other
- * op keeps the usual wait.
+ * title and picture before it answers, so a slow site gets 30 s. `send_line`
+ * (frame contract 72) stores the line and then wakes the room's agent, queued
+ * and never awaited, so it answers fast: 30 s leaves room for a slow pod. Every
+ * other op keeps the usual wait.
  */
 export const CELL_BRIDGE_WRITE_WAIT_MS: Readonly<
   Partial<Record<CellBridgeWriteOp, number>>
-> = { capture_text: 90_000, keep_link: 30_000 };
+> = { capture_text: 90_000, keep_link: 30_000, send_line: 30_000 };
 
 /**
  * What a frame reads when a write's wait ran out. The pod may have stored the
@@ -167,6 +198,9 @@ export const CELL_BRIDGE_PERSON_WRITE_OPS: ReadonlySet<CellBridgeWriteOp> =
     CELL_BRIDGE_ACT_OP,
     "attach_file",
     "save_slides",
+    // Frame contract 72: the bar sends a line in the person's name.
+    "send_line",
+    "save_page",
   ]);
 
 /** True only for a person-gesture op (`CELL_BRIDGE_PERSON_WRITE_OPS`). */
@@ -175,30 +209,37 @@ export function isCellBridgePersonWriteOp(op: unknown): boolean {
 }
 
 /**
- * May a host let this cell's frame act (`CellFrameHostOptions.acts`)? Only
- * when its stored row (`widget_definitions`, as `widgetDefinitions.get`
- * answers it) declares `act` AND is still as a person installed it
- * (`trustLevel: "installed"`): only a renderer bundle from Synap may store
- * `act` (`parseDeclaredWrites`, the bundle install's source check), and any
- * other write over that row demotes it (`defineCell`), so code changed by
- * another door never acts.
+ * May a host send this person-gesture op (`CellFrameHostOptions.acts`) for
+ * this cell's frame? Only when its stored row (`widget_definitions`, as
+ * `widgetDefinitions.get` answers it) declares THAT op AND is still as a
+ * person installed it (`trustLevel: "installed"`): only a renderer bundle from
+ * Synap may store one (`parseDeclaredWrites`, the bundle install's source
+ * check), and any other write over that row demotes it (`defineCell`), so
+ * code changed by another door never acts. One op never stands for another:
+ * a cell that may send a line may not approve a request.
  */
-export function cellMayAct(row: unknown): boolean {
+export function cellMaySendPersonOp(
+  row: unknown,
+  op: CellBridgeWriteOp
+): boolean {
   if (!row || typeof row !== "object") return false;
   const { writes, trustLevel } = row as {
     writes?: unknown;
     trustLevel?: unknown;
   };
   return (
+    isCellBridgePersonWriteOp(op) &&
     trustLevel === "installed" &&
     Array.isArray(writes) &&
     writes.some(
-      (w) =>
-        !!w &&
-        typeof w === "object" &&
-        (w as { op?: unknown }).op === CELL_BRIDGE_ACT_OP
+      (w) => !!w && typeof w === "object" && (w as { op?: unknown }).op === op
     )
   );
+}
+
+/** May a host let this cell's frame act: its installed row declares `act`. */
+export function cellMayAct(row: unknown): boolean {
+  return cellMaySendPersonOp(row, CELL_BRIDGE_ACT_OP);
 }
 
 /**
@@ -211,7 +252,8 @@ export const CELL_BRIDGE_WRITE_ONE_OF: Readonly<
   update_entity: ["title", "properties"],
 };
 /**
- * A field's rule. `!` = required. `text` a longer text (an answer's words,
+ * A field's rule. `!` = required. `uuid` an optional id (frame contract 72:
+ * absent is fine, a value that is not an id refuses the whole write). `text` a longer text (an answer's words,
  * a session's goal, a rule's words), at most `CELL_BRIDGE_MAX_WRITE_TEXT`
  * characters. `base64!` a file's bytes as base64 (frame contract 50), at
  * most `CELL_BRIDGE_MAX_ATTACH_BASE64_CHARS` characters. `posint` a positive
@@ -224,6 +266,7 @@ export type CellBridgeFieldRule =
   | "text"
   | "text!"
   | "uuid!"
+  | "uuid"
   | "slug64!"
   | "object"
   | "object!"
@@ -282,7 +325,9 @@ export type CellBridgeWritePayload<Op extends CellBridgeWriteOp> =
  * `run_command` `{ threadId, runId }`. Frame contract 69: `capture_text`
  * answers `approved` with `data` a `CaptureTextAnswerData` (applied, or kept
  * as typed) or `proposed` with the proposal (the organised version waits);
- * `keep_link` answers `approved` with a `KeepLinkAnswerData`.
+ * `keep_link` answers `approved` with a `KeepLinkAnswerData`. Frame contract
+ * 70: `send_line` answers `approved` with a `SendLineAnswerData`, or `denied`
+ * with the pod's sentence, a `code` and `data.reason` (the pod's reasonCode).
  */
 export type CellBridgeMutateResult = {
   status: "approved" | "proposed" | "denied";
@@ -322,13 +367,38 @@ export type CaptureTextAnswerData =
 /** `keep_link`'s `data` on an `approved` answer. */
 export type KeepLinkAnswerData = { itemId: string; deduplicated: boolean };
 
+/**
+ * What a line may be sent to (frame contract 72): the targets the pod's
+ * `sendLine` door takes (a test pins it equal to the service's own list).
+ */
+export const SEND_LINE_TARGET_KINDS = [
+  "track",
+  "entity",
+  "document",
+  "session",
+] as const;
+export type SendLineTargetKind = (typeof SEND_LINE_TARGET_KINDS)[number];
+
+/**
+ * `send_line`'s `data` on an `approved` answer, as the pod gave it
+ * (`SendLineSent`): the conversation and the message the line became, and what
+ * became of it (`answered` a waiting question, `woken` the room's agent,
+ * `delivered` to a room somebody is in, `nobody_to_wake`, `unknown` a retry of
+ * a send whose outcome is no longer known). The words ARE stored in each.
+ */
+export type SendLineAnswerData = {
+  conversationId: string;
+  messageId: string;
+  delivery: "answered" | "woken" | "delivered" | "nobody_to_wake" | "unknown";
+};
+
 /** `properties`: at most this many keys. */
 export const CELL_BRIDGE_MAX_PROPERTY_KEYS = 50;
 /** `properties`: at most this many characters of JSON. */
 export const CELL_BRIDGE_MAX_PROPERTIES_CHARS = 32 * 1024;
 /**
  * A `structure!` field: at most this many characters of JSON. The pod's own
- * reader of it may hold less (`MAX_DECK_CHARS`, `@synap-core/markdown-core/slides`).
+ * reader of it may hold less (`MAX_DECK_CHARS`, `MAX_PAGE_CHARS`, `@synap-core/markdown-core`).
  */
 export const CELL_BRIDGE_MAX_STRUCTURE_CHARS = 1_000_000;
 /** A string field: at most this many characters. */
@@ -346,6 +416,11 @@ export const CELL_BRIDGE_MAX_ATTACH_BASE64_CHARS =
   Math.ceil(CELL_BRIDGE_MAX_ATTACH_BYTES / 3) * 4;
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
 const MAX_DEPTH = 12;
+/**
+ * A `structure!` field nests deeper: the words of a page stand 13 levels in
+ * (section, row, column, block, line, run, each with its list).
+ */
+const MAX_STRUCTURE_DEPTH = 20;
 
 const SLUG64 = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor"]);
@@ -373,16 +448,17 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
 function jsonProblem(
   value: unknown,
   path: string,
-  depth: number
+  depth: number,
+  deepest = MAX_DEPTH
 ): string | null {
-  if (depth > MAX_DEPTH) return `${path} is nested too deeply.`;
+  if (depth > deepest) return `${path} is nested too deeply.`;
   if (value === null || typeof value === "string" || typeof value === "boolean")
     return null;
   if (typeof value === "number")
     return Number.isFinite(value) ? null : `${path} is not a finite number.`;
   if (Array.isArray(value)) {
     for (let i = 0; i < value.length; i += 1) {
-      const p = jsonProblem(value[i], `${path}[${i}]`, depth + 1);
+      const p = jsonProblem(value[i], `${path}[${i}]`, depth + 1, deepest);
       if (p) return p;
     }
     return null;
@@ -390,7 +466,7 @@ function jsonProblem(
   if (isPlainObject(value)) {
     for (const key of Object.keys(value)) {
       if (FORBIDDEN_KEYS.has(key)) return `${path} has a "${key}" key.`;
-      const p = jsonProblem(value[key], `${path}.${key}`, depth + 1);
+      const p = jsonProblem(value[key], `${path}.${key}`, depth + 1, deepest);
       if (p) return p;
     }
     return null;
@@ -456,6 +532,7 @@ export function pickBridgeFields(
     const value = given[field];
     switch (rule) {
       case "uuid!":
+      case "uuid":
         if (!isUuid(value))
           return { ok: false, error: `${field} must be an id.` };
         out[field] = value;
@@ -525,7 +602,7 @@ export function pickBridgeFields(
         break;
       case "structure!": {
         const problem = isPlainObject(value)
-          ? jsonProblem(value, field, 0)
+          ? jsonProblem(value, field, 0, MAX_STRUCTURE_DEPTH)
           : `${field} must be an object.`;
         if (problem) return { ok: false, error: problem };
         const json = JSON.stringify(value);

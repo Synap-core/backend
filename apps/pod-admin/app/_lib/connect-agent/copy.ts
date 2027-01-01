@@ -85,7 +85,7 @@ export const fr: Catalog<typeof en> = {
   "cli.title": "Configurer {name} depuis votre ordinateur",
   "cli.needs": "Nécessite un ordinateur.",
   "cli.waits.admin": "{name} attend ensuite votre accord dans Demandes.",
-  "cli.waits.member": "{name} attend ensuite l’accord de votre admin.",
+  "cli.waits.member": "{name} attend ensuite l’accord de votre administrateur.",
   "web.title": "Connecter {name} depuis le web",
   "web.body": "Vous vous connectez pour confirmer, puis {name} est lié.",
   "web.open": "Connecter {name}",
@@ -100,7 +100,7 @@ export const fr: Catalog<typeof en> = {
   "approval.admin.open": "Ouvrir les demandes",
   "approval.member.title": "En attente d’approbation",
   "approval.member.sub":
-    "{name} est lié. Votre admin approuve les nouvelles IA.",
+    "{name} est lié. Votre administrateur approuve les nouvelles IA.",
   "connected.mark": "Connecté",
   "connected.sub": "Connecté à votre espace",
   "connected.another": "Connecter une autre IA",

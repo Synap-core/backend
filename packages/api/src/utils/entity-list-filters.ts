@@ -28,11 +28,16 @@
  */
 
 import { TRPCError } from "@trpc/server";
-import type { ViewFilter } from "@synap-core/types";
+import {
+  hasRelativeDays,
+  resolveRelativeDays,
+  type ViewFilter,
+} from "@synap-core/types";
 import {
   ProfileResolutionService,
   ViewFilterCompiler,
   getDb,
+  personTimeZone,
   type StatusFilterSubject,
 } from "@synap/database";
 import type { SQL } from "drizzle-orm";
@@ -146,18 +151,20 @@ export async function entityListFiltersWhere(args: {
   statusSubject?: StatusFilterSubject;
   /**
    * Who reads the list: a `relation` clause counts only links whose other
-   * end this reader may read (`relationFilterFloor`).
+   * end this reader may read (`relationFilterFloor`), and a day relative to
+   * today (`@today-7`) is THEIR day, in their time zone (a goal's check: its
+   * owner's).
    */
   readerUserId: string;
 }): Promise<SQL | null> {
   const {
-    filters,
     profileSlug,
     kindProfileIds,
     workspaceId,
     statusSubject,
     readerUserId,
   } = args;
+  const filters = await withReaderDays(args.filters, readerUserId);
   if (filters.length === 0) return null;
   if (filters.length > ENTITY_LIST_MAX_FILTERS) {
     throw badRequest(
@@ -227,6 +234,22 @@ export async function entityListFiltersWhere(args: {
       cause: error,
     });
   }
+}
+
+/**
+ * The filters with every relative day (`@today`, `@today-7`) resolved to the
+ * calendar day it names in the reader's time zone (`users.timezone`, read
+ * through `personTimeZone`). No relative day: no read.
+ */
+export async function withReaderDays<T extends { value?: unknown }>(
+  filters: readonly T[],
+  readerUserId: string
+): Promise<T[]> {
+  if (!hasRelativeDays(filters)) return [...filters];
+  return resolveRelativeDays(
+    filters,
+    await personTimeZone(await getDb(), readerUserId)
+  );
 }
 
 /** The KIND rows of a slug (none when it names only a role). */

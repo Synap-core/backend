@@ -350,7 +350,7 @@ describe("ci-changes: every check runs unless a narrow match says otherwise", ()
         // kratos-recovery-config: `for page in recovery settings/security`.
         "apps/pod-admin/app": [
           "apps/pod-admin/app/recovery/page.tsx",
-          "apps/pod-admin/app/settings/security/page.tsx",
+          "apps/pod-admin/app/(admin)/settings/security/page.tsx",
         ],
       };
       // NOT COVERED, on purpose (measured): caddy-routes greps the WHOLE API
@@ -478,7 +478,7 @@ describe("ci-changes: the PR tier on the real graph", () => {
     expect(tests(d)).toEqual(
       expect.arrayContaining([
         "apps/pod-admin/app/(admin)/review/_lib/review-rows.test.ts",
-        "apps/pod-admin/app/(admin)/review/_lib/review-groups.test.tsx",
+        "apps/pod-admin/app/(admin)/review/_lib/review-jobs.test.ts",
         ...graph.tripwires,
       ])
     );
@@ -2173,6 +2173,7 @@ describe("ci-changes: holds never read as passed", () => {
       ],
       ["ci.yml", [".github/workflows/ci.yml"], true],
       ["the person-doors check", ["scripts/ci/person-doors.mjs"], true],
+      ["the agent templates check", ["scripts/ci/official-agents.mjs"], true],
       [
         "the person-doors list",
         ["packages/api/src/routers/person-doors.json"],
@@ -2311,11 +2312,11 @@ describe("ci.yml: every required check runs, and passes a skipped tier only out 
     .slice(1)
     .map((block) => ({
       id: /^ {2}([A-Za-z0-9_-]+):/m.exec(block)?.[1] ?? "",
-      // A draft-renamed job is found by the name every other run reports.
+      // A job renamed on a draft is found by the name every other run reports.
       name: (/^ {4}name: (.+)$/m.exec(block)?.[1] ?? "")
         .replace(/^"|"$/g, "")
         .replace(
-          /^\$\{\{ needs\.changes\.outputs\.hold == 'draft' && '[^']*' \|\| '([^']*)' \}\}$/,
+          /^\$\{\{ needs\.changes\.outputs\.(?:hold == 'draft'|held == 'true') && '[^']*' \|\| '([^']*)' \}\}$/,
           "$1"
         ),
       if: /^ {4}if: (.+)$/m.exec(block)?.[1] ?? "",
@@ -2338,8 +2339,13 @@ describe("ci.yml: every required check runs, and passes a skipped tier only out 
     );
   });
 
+  // The one skip: a draft that waits for the merge queue (`held`), and then
+  // the job reports another name (scripts/ci/queue-first.tripwire.test.ts).
   it("no required check can be skipped by its `if:` (#441)", () => {
-    for (const j of required) expect(j.if, j.name).toBe("${{ !cancelled() }}");
+    for (const j of required)
+      expect(j.if, j.name).toBe(
+        "${{ !cancelled() && needs.changes.outputs.held != 'true' }}"
+      );
   });
 
   // Each required check: a step that passes WITHOUT doing the work exists,
@@ -2523,8 +2529,10 @@ describe("ci.yml: every required check runs, and passes a skipped tier only out 
   it("the Dependent repos job checks out the three repos, with the Reader App token", () => {
     const job = jobs.find((j) => j.name === "Dependent repos typecheck");
     expect(job, "job exists").toBeDefined();
-    // a required check (2026-11-09): never skipped by its `if:`
-    expect(job?.if).toBe("${{ !cancelled() }}");
+    // a required check (2026-11-09): skipped only for a draft that waits
+    expect(job?.if).toBe(
+      "${{ !cancelled() && needs.changes.outputs.held != 'true' }}"
+    );
     expect(job?.block).toContain("repository: Synap-core/browser");
     expect(job?.block).toContain("repository: Synap-core/relay-app");
     // app-bases comes through monorepo-setup, whose token covers it.
@@ -2643,5 +2651,10 @@ describe("ci.yml: every required check runs, and passes a skipped tier only out 
     expect(doors).toContain(
       'git show "$1:packages/api-types/src/generated.d.ts"'
     );
+    // The built-in agent templates: on app-bases main, the copy read from git.
+    const agents = step("Built-in agent templates");
+    expect(agents).toContain("!cancelled()");
+    expect(agents).toContain("official-agents.mjs check --copy");
+    expect(agents).toContain('git show "HEAD:');
   });
 });

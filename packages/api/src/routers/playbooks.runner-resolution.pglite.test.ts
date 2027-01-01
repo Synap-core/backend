@@ -245,6 +245,12 @@ beforeAll(async () => {
     `insert into workspace_members (workspace_id, user_id, role) values ($1, $2, 'owner')`,
     [WS, USER]
   );
+  // A teammate: their agent is on the person's roster, and still not theirs
+  // to run. (An agent of a person in no space is not read at all.)
+  await q(
+    `insert into workspace_members (workspace_id, user_id, role) values ($1, $2, 'editor')`,
+    [WS, OTHER]
+  );
   await q(
     `insert into agents (id, name, agent_slug, active, owner_type) values ($1, 'Meta', 'meta', true, 'system'), ($2, 'Editor', 'editor', true, 'system')`,
     [randomUUID(), randomUUID()]

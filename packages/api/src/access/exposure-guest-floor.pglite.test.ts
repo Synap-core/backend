@@ -91,6 +91,7 @@ import {
   loadEditableDocument,
   loadReadableDocument,
 } from "../utils/document-edit-access.js";
+import { pgliteTableDdl } from "../__tests__/pglite-ddl.js";
 
 const A = randomUUID();
 const M = randomUUID();
@@ -120,24 +121,6 @@ const T_P3 = randomUUID(); // track on P3
 const RS = randomUUID(); // a resource_shares row (A, W)
 const AUTO = randomUUID(); // a pod-wide (NULL workspace) automation — a pod-level global
 
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    // The repositories insert without an id (`defaultRandom()`), so uuid
-    // primary keys carry the default the real schema has.
-    const pk = c.primary
-      ? ` primary key${type === "uuid" ? " default gen_random_uuid()" : ""}`
-      : "";
-    return `"${c.name}" ${type}${pk}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
-
 const q = (sql: string, params?: unknown[]) => h.client!.query(sql, params);
 
 async function codeOf(p: Promise<unknown>): Promise<string> {
@@ -165,7 +148,7 @@ beforeAll(async () => {
       !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
   );
   const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
-  for (const t of byName.values()) await h.client!.exec(ddlFor(t));
+  for (const t of byName.values()) await h.client!.exec(pgliteTableDdl(t));
   // 0276's CHECKs / trigger on top of the Drizzle-derived tables.
   const here = path.dirname(fileURLToPath(import.meta.url));
   await h.client!.exec(

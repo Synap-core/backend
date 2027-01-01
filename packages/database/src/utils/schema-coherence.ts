@@ -3458,6 +3458,11 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
   },
   {
     table: "agent_templates",
+    column: "install_package",
+    addedBy: "0609_agent_template_install_package.sql",
+  },
+  {
+    table: "agent_templates",
     column: "tool_groups",
     addedBy: "0407_agent_template_tool_surface.sql",
   },
@@ -3664,6 +3669,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "invites",
     column: "token_digest",
     addedBy: "0353_invites_token_digest.sql",
+  },
+  // An invite's earlier links (0612): the token lookup names the column, so a
+  // missing one fails every invite preview, accept and create.
+  {
+    table: "invites",
+    column: "earlier_token_digests",
+    addedBy: "0612_invites_earlier_links.sql",
   },
   // A project invite (0529) names its project and the shared record: a
   // missing column fails every invite read (the drizzle select names them).
@@ -4042,6 +4054,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "skills",
     column: "input_map",
     addedBy: "0368_intent_input_schema.sql",
+  },
+  // What a verb offers for something typed (0610): every read of a skill row
+  // selects it, so a missing column fails the whole registry.
+  {
+    table: "skills",
+    column: "offer",
+    addedBy: "0610_skill_offer.sql",
   }, // "Later" on a request (0381): the needs-you read joins it on every
   // Review page and count, so a missing table fails every needs-you read.
   {

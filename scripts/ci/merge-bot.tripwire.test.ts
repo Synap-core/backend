@@ -49,6 +49,7 @@ import {
   enqueueDecision,
   ghTransport,
   greenSince,
+  hasMarker,
   headCiSince,
   holdOf,
   markHolders,
@@ -69,6 +70,8 @@ import {
   victimDecision,
   // @ts-expect-error — plain ESM script, no declarations
 } from "./merge-bot.mjs";
+// @ts-expect-error — plain ESM script, no declarations
+import { FIX_NAMES_MARKER } from "./fix-names.mjs";
 // @ts-expect-error — plain ESM script, no declarations
 import { REQUIRED_CHECKS } from "./release-gate-wait.mjs";
 // @ts-expect-error — plain ESM script, no declarations
@@ -1334,6 +1337,12 @@ let perm;
 if ((perm = /collaborators\\/([^/]+)\\/permission$/.exec(path))) say({ permission: (data.permissions || {})[perm[1]] || "read" });
 if (method === "POST" && path.endsWith("/check-runs")) say({ id: 1 });
 if (method === "POST" && /issues\\/\\d+\\/comments$/.test(path)) say({ id: 1 });
+let th;
+if ((th = /^repos\\/[^/]+\\/[^/]+\\/issues\\/(\\d+)\\/comments\\?per_page=100&page=(\\d+)$/.exec(path))) {
+  if ((data.unreadableThread || []).includes(Number(th[1]))) die("gh: HTTP 502");
+  say(th[2] === "1" ? ((data.thread || {})[th[1]] || []) : []);
+}
+if (path.startsWith("search/issues")) say({ items: data.search || [] });
 let m;
 if (method === "PUT" && (m = /pulls\\/(\\d+)\\/update-branch$/.exec(path))) {
   if ((data.refuseUpdate || []).includes(Number(m[1]))) die("gh: refusing to allow a GitHub App to create or update workflow \`.github/workflows/ci.yml\` without \`workflows\` permission (HTTP 403)");
@@ -1351,6 +1360,9 @@ if (path.includes("workflows/merge-bot.yml/runs?status=success")) { if (data.bot
 if (path.includes("runs?branch=main&event=push")) { if (data.mainRuns === null) die("gh: HTTP 502"); say({ workflow_runs: data.mainRuns || [] }); }
 if ((m = /runs\\?event=pull_request&head_sha=([0-9a-f]+)/.exec(path))) say({ workflow_runs: (data.prRuns || {})[m[1]] || [] });
 if (path.includes("pulls?state=closed&base=main")) { if (data.merged === null) die("gh: HTTP 502"); say(data.merged || []); }
+if (path.includes("actions/artifacts?name=waits-for-merge-queue")) say({ artifacts: data.held || [] });
+if (method === "POST" && /actions\\/runs\\/\\d+\\/rerun$/.test(path)) say({});
+if ((m = /actions\\/runs\\/(\\d+)$/.exec(path))) say((data.runs || {})[m[1]] || {});
 if (path.endsWith("git/ref/heads/main")) say({ object: { sha: data.mainSha } });
 if (path.includes("rules/branches/main")) { if (data.rules === undefined) die("gh: Not Found (HTTP 404)"); say(data.rules); }
 if ((m = /pulls\\/(\\d+)\\/files\\?per_page=100&page=(\\d+)/.exec(path))) {
@@ -2833,6 +2845,94 @@ describe("merge-bot: a /hold from a member whose org membership is private (find
   });
 });
 
+describe("merge-bot: drafts wait for the merge queue (H)", () => {
+  const D = sha("d");
+  const draft = () =>
+    pr({ number: 3, id: "PR_3", headRefOid: D, isDraft: true });
+  const data = (over: Pr = {}) => ({
+    prs: [draft()],
+    held: [
+      {
+        name: "waits-for-merge-queue",
+        expired: false,
+        created_at: "2026-10-29T11:01:00Z",
+        workflow_run: { id: 77, head_sha: D },
+      },
+    ],
+    runs: {
+      77: {
+        id: 77,
+        name: "CI",
+        path: ".github/workflows/ci.yml",
+        event: "pull_request",
+        status: "completed",
+        head_sha: D,
+        head_branch: "feat/a-thing",
+        head_repository: { full_name: BACKEND },
+        run_started_at: "2026-10-29T11:00:00Z",
+      },
+    },
+    prRuns: { [D]: [{ id: 77 }] },
+    pulls: { 3: { state: "open", draft: true, head: { sha: D } } },
+    ...over,
+  });
+  const reruns = (calls: Call[]) =>
+    calls.filter((c) => /\/rerun$/.test(c.args[3] ?? ""));
+
+  it("an empty queue: the held run starts again, with the job's token", async () => {
+    const { r, calls, out } = await bot(data());
+    expect(r).toMatchObject({ code: 0, released: [77] });
+    expect(reruns(calls)).toHaveLength(1);
+    expect(reruns(calls)[0]).toMatchObject({ token: "read-token" });
+    expect(reruns(calls)[0].args.slice(1, 4)).toEqual([
+      "-X",
+      "POST",
+      `repos/${BACKEND}/actions/runs/77/rerun`,
+    ]);
+    expect(out).toContain("#3 CI started again (run 77)");
+  });
+  it("a PR's own pass starts every draft's run, not only its own", async () => {
+    const { r } = await bot(data(), {
+      vars: { GITHUB_EVENT_NAME: "workflow_run" },
+      payload: {
+        workflow_run: { id: 9, event: "pull_request", head_sha: sha("9") },
+      },
+    });
+    expect(r.released).toEqual([77]);
+  });
+  it("a queue with an entry: nothing starts, nothing is even listed", async () => {
+    const queued = pr({
+      number: 1,
+      id: "PR_1",
+      headRefOid: sha("1"),
+      isInMergeQueue: true,
+    });
+    const { r, calls, out } = await bot(data({ prs: [queued, draft()] }));
+    expect(r.released).toEqual([]);
+    expect(out).toContain("drafts wait: 1 PR(s) in the merge queue");
+    expect(calls.some((c) => /artifacts/.test(c.args[3] ?? ""))).toBe(false);
+  });
+  it("a PR enqueued in this pass counts as in the queue", async () => {
+    const green = pr({ number: 1, id: "PR_1", headRefOid: sha("1") });
+    const { r, calls } = await bot(
+      data({
+        prs: [green, draft()],
+        checks: { [sha("1")]: greenOn(sha("1")) },
+      })
+    );
+    expect(r.enqueued).toEqual([1]);
+    expect(r.released).toEqual([]);
+    expect(reruns(calls)).toEqual([]);
+  });
+  it("a dry run says it and writes nothing", async () => {
+    const { calls, out } = await bot(data(), {
+      vars: { MERGE_BOT_DRY_RUN: "true" },
+    });
+    expect(out).toContain("#3 WOULD run CI again (run 77)");
+    expect(calls.filter(isWrite)).toEqual([]);
+  });
+});
+
 describe("merge-bot: what it must never do", () => {
   const HERE = dirname(fileURLToPath(import.meta.url));
   const script = readFileSync(join(HERE, "merge-bot.mjs"), "utf8");
@@ -3023,5 +3123,174 @@ describe("merge-bot: the app lands first (a Companion in app-bases holds)", () =
     const r = await bot({ ...data(), companions: { 1: [] } });
     expect(r.r.enqueued).toEqual([1]);
     expect(comments(r.calls)).toHaveLength(0);
+  });
+});
+
+describe("merge-bot: a fix names its problem (scripts/ci/fix-names.mjs)", () => {
+  const A = "packages/api/src/import/a.ts";
+  const closed = (n: number, title: string, daysAgo: number) => ({
+    number: n,
+    title,
+    merged_at: new Date(NOW - daysAgo * 86_400_000).toISOString(),
+    updated_at: new Date(NOW - daysAgo * 86_400_000).toISOString(),
+  });
+  const data = (over: Pr = {}, files: Pr = {}) => ({
+    search: [
+      closed(10, "fix(import): one", 3),
+      closed(11, "fix(import): two", 9),
+    ].map((r) => ({
+      number: r.number,
+      title: r.title,
+      closed_at: r.merged_at,
+      pull_request: { merged_at: r.merged_at },
+    })),
+    prs: [
+      pr({
+        number: 1,
+        id: "PR_1",
+        headRefOid: sha("1"),
+        title: "fix(import): a third one",
+        createdAt: new Date(NOW - 60_000).toISOString(),
+        ...over,
+      }),
+    ],
+    checks: { [sha("1")]: greenOn(sha("1")) },
+    merged: [
+      closed(10, "fix(import): one", 3),
+      closed(11, "fix(import): two", 9),
+      closed(12, "feat(import): not a fix", 2),
+    ],
+    files: {
+      1: [{ filename: A }],
+      10: [{ filename: A }],
+      11: [{ filename: A }],
+      ...files,
+    },
+  });
+  const comments = (calls: Call[]) =>
+    calls.filter(
+      (c) =>
+        isWrite(c) &&
+        c.args.join(" ").includes("/comments") &&
+        c.args.join(" ").includes("issues/1/")
+    );
+
+  it("warns once, names the problem to add and the two earlier fixes, and still enqueues (a warning, not a gate)", async () => {
+    const first = await bot(data());
+    expect(first.r.enqueued).toEqual([1]);
+    const said = comments(first.calls);
+    expect(said).toHaveLength(1);
+    expect(said[0].token).toBe("bot-token");
+    const body = JSON.parse(said[0].input).body;
+    expect(body.startsWith(FIX_NAMES_MARKER)).toBe(true);
+    expect(body).toContain("Fixes-finding: <id>");
+    expect(body).toContain("#10");
+    expect(body).toContain("#11");
+    expect(body).not.toContain("#12");
+    const again = await bot(
+      data({
+        comments: { nodes: [{ body, createdAt: "2026-10-29T10:00:00Z" }] },
+      })
+    );
+    expect(comments(again.calls)).toHaveLength(0);
+  });
+
+  it("says nothing to a fix that names its problem (and has no repeat), a feat, or Dependabot", async () => {
+    const named = await bot({
+      ...data({ body: "Fixes-finding: 630ff4f7" }),
+      merged: [],
+      search: [],
+    });
+    expect(comments(named.calls)).toHaveLength(0);
+    const feat = await bot(data({ title: "feat(import): a" }));
+    expect(comments(feat.calls)).toHaveLength(0);
+    const bumped = await bot(
+      data({
+        author: { login: "dependabot" },
+        title: "fix(deps): bump x",
+        headRefName: "dependabot/npm/x",
+      })
+    );
+    expect(comments(bumped.calls)).toHaveLength(0);
+  });
+
+  it("a PR long open that names its problem costs no history read, pass after pass", async () => {
+    const old = data({
+      body: "Fixes-finding: 630ff4f7",
+      createdAt: new Date(NOW - 5 * 3_600_000).toISOString(),
+    });
+    for (let pass = 0; pass < 2; pass++) {
+      const r = await bot(old);
+      expect(comments(r.calls)).toHaveLength(0);
+      expect(
+        r.calls.filter((c) => c.args.join(" ").includes("search/issues"))
+      ).toHaveLength(0);
+    }
+  });
+
+  it("a marker far back in a long thread is found: said once, never twice", async () => {
+    const marker = {
+      body: `${FIX_NAMES_MARKER}\nearlier`,
+      createdAt: "2026-10-01T00:00:00Z",
+    };
+    const long = {
+      comments: {
+        totalCount: 120,
+        nodes: Array.from({ length: 50 }, (_, i) => ({
+          body: `c${i}`,
+          createdAt: "2026-10-29T10:00:00Z",
+        })),
+      },
+    };
+    const told = await bot({ ...data(long), thread: { 1: [marker] } });
+    expect(comments(told.calls)).toHaveLength(0);
+    const unread = await bot({ ...data(long), unreadableThread: [1] });
+    expect(comments(unread.calls)).toHaveLength(0);
+    const untold = await bot({ ...data(long), thread: { 1: [{ body: "x" }] } });
+    expect(comments(untold.calls)).toHaveLength(1);
+  });
+
+  it("the Companion comment reads the same way (one reader, hasMarker)", () => {
+    const gh = (thread: Pr[] | null) => ({
+      rest: () => {
+        if (!thread) throw new Error("502");
+        return thread;
+      },
+    });
+    const nodes = Array.from({ length: 50 }, () => ({ body: "x" }));
+    const long = { number: 1, comments: { totalCount: 80, nodes } };
+    const m = COMPANION_MARKER;
+    expect(hasMarker(gh([{ body: `${m} hi` }]), "o/r", long, m, "t")).toBe(
+      true
+    );
+    expect(hasMarker(gh([{ body: "no" }]), "o/r", long, m, "t")).toBe(false);
+    expect(hasMarker(gh(null), "o/r", long, m, "t")).toBe(true);
+    // a short thread is the listing: no read at all
+    const short = { number: 1, comments: { totalCount: 50, nodes } };
+    expect(hasMarker(gh(null), "o/r", short, m, "t")).toBe(false);
+    expect(
+      hasMarker(
+        gh(null),
+        "o/r",
+        { number: 1, comments: { totalCount: 1, nodes: [{ body: m }] } },
+        m,
+        "t"
+      )
+    ).toBe(true);
+  });
+
+  it("a dry run writes no comment", async () => {
+    const r = await bot(data(), { vars: { MERGE_BOT_DRY_RUN: "true" } });
+    expect(comments(r.calls)).toHaveLength(0);
+    expect(r.out).toContain("#1 WOULD be told");
+  });
+
+  it("the workflow gives it no new permission or secret, and the bot checks out the script", () => {
+    const wf = readFileSync(
+      join(REPO, ".github/workflows/merge-bot.yml"),
+      "utf8"
+    );
+    expect(wf).toContain("scripts/ci/fix-names.mjs");
+    expect(wf).not.toMatch(/issues: write/);
   });
 });

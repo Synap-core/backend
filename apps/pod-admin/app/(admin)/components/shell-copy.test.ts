@@ -9,6 +9,7 @@ import {
   NAV_GROUPS,
   NAV_ITEMS,
   NAV_SECTIONS,
+  SETTINGS_GROUPS,
   navItem,
   type NavId,
 } from "../../../lib/console-nav";
@@ -26,7 +27,7 @@ describe("the shell's catalogs", () => {
     // One English word per place: the table is what the palette, Home and
     // the redirects read, the catalog what the nav draws.
     const groups = NAV_GROUPS.filter((g) => g.label !== null);
-    expect(groups.length).toBeGreaterThan(3);
+    expect(groups.length).toBe(2);
     for (const g of groups) {
       expect(en[`nav.group.${g.id}` as keyof typeof en], g.id).toBe(g.label);
     }
@@ -43,18 +44,15 @@ describe("the shell's catalogs", () => {
     }
   });
 
-  it("names a section after the kind of the page it lands on, unless it says why not", () => {
+  it("names a section after the kind of the page it lands on", () => {
     // Derived: every section landing on a kind-backed page. A new one joins
-    // the check by existing; only Apps is wider than its kind (it holds the
-    // apps made on your pod too, decision 8ec6b558).
-    const WIDER_THAN_ITS_KIND = ["apps"];
+    // the check by existing.
     const kindBacked = NAV_SECTIONS.filter(
       (s) => s.landing && navItem(s.landing).kind
     );
     expect(kindBacked.length).toBeGreaterThan(2);
     for (const s of kindBacked) {
-      if (WIDER_THAN_ITS_KIND.includes(s.id) || !s.landing) continue;
-      expect(s.kind, s.id).toBe(navItem(s.landing).kind);
+      if (s.landing) expect(s.kind, s.id).toBe(navItem(s.landing).kind);
     }
   });
 
@@ -70,22 +68,34 @@ describe("the shell's catalogs", () => {
   });
 
   it("says Views and Building blocks as the Views and Building blocks pages do, in both languages", () => {
-    // The Display section's pages and the pages' own titles are one word.
+    // The Interfaces section's pages and the pages' own titles are one word.
     expect(en["nav.page.views"]).toBe(displayEn["tab.views"]);
     expect(fr["nav.page.views"]).toBe(displayFr["tab.views"]);
     expect(en["nav.page.buildingBlocks"]).toBe(displayEn["tab.blocks"]);
     expect(fr["nav.page.buildingBlocks"]).toBe(displayFr["tab.blocks"]);
   });
 
-  it("has the word 'Display' (or its French) only as the Display section's own name", () => {
-    // The founder named the section on 21 Dec 2026; the registry noun for a
-    // renderer is also "Display", so nowhere else in the shell says it.
+  it("names each group and page of Settings in English exactly as its table does", () => {
+    for (const g of SETTINGS_GROUPS) {
+      expect(en[`settings.group.${g.id}`], g.id).toBe(g.label);
+      for (const p of g.pages) {
+        expect(en[`settings.page.${p.id}`], p.id).toBe(p.label);
+      }
+    }
+    // Renderers is the page's own word, in both languages.
+    expect(en["settings.page.renderers"]).toBe(displayEn["part.renderers"]);
+    expect(fr["settings.page.renderers"]).toBe(displayFr["part.renderers"]);
+  });
+
+  it("has the word 'Display' (or its French) nowhere but on the two Settings pages it names", () => {
+    // The menu says Interfaces (decision 7020a986). "Display" is the registry
+    // noun for a renderer, so nowhere else in the shell says it.
     for (const [key, text] of Object.entries({ ...en })) {
-      if (key === "nav.section.display") continue;
       expect(`${key} ${text}`, key).not.toMatch(/display/i);
     }
+    const named = ["settings.page.look", "settings.page.renderers"];
     for (const [key, text] of Object.entries({ ...fr })) {
-      if (key === "nav.section.display") continue;
+      if (named.includes(key)) continue;
       expect(`${key} ${text}`, key).not.toMatch(/apparence|affichage/i);
     }
   });
@@ -93,15 +103,19 @@ describe("the shell's catalogs", () => {
   it("says the client's words in French (audit 110dd4ab G1)", () => {
     const t = createT("fr", { en, fr });
     expect(
-      ["nav.section.home", "nav.group.team"].map((k) => t(k as keyof typeof en))
+      ["nav.section.home", "nav.section.team"].map((k) =>
+        t(k as keyof typeof en)
+      )
     ).toEqual(["Accueil", "Équipe"]);
     // Requests is a kind's plural: the vocabulary says it in French.
     expect(resolveObjectNounPlural("proposal", "fr")).toBe("Demandes");
   });
 
   it("gives every section with a page of its own its line, and each of its pages one", () => {
-    // Display has no page of its own: its row opens Views (a member's, Pages).
-    const hubs = NAV_SECTIONS.filter((s) => !s.landing && s.id !== "display");
+    // Interfaces draws a page of its own kind, and Team opens People.
+    const hubs = NAV_SECTIONS.filter(
+      (s) => !s.landing && s.id !== "interfaces" && s.id !== "team"
+    );
     expect(hubs.map((s) => s.id)).toEqual([
       "data",
       "engine",

@@ -64,7 +64,7 @@ export const en = {
   "device.closed":
     "Nothing was confirmed. If the prompt didn’t offer your passkey, this browser can’t reach the passkey on this device. Use another browser.",
   // Why a new passkey could not be created (`PasskeyCreateFailed.reason`):
-  // Settings › Security and the invite page.
+  // Settings › Profile and security and the invite page.
   "create.exists":
     "A passkey for this pod is already there. Use that one, or choose another place for the new one.",
   "create.timeout": "The passkey prompt closed before it finished. Try again.",
@@ -117,9 +117,9 @@ const fr: Catalog<typeof en> = {
   approvalSet: "{n, plural, one {# demande} other {# demandes}}",
   act: "Confirmez « {doing} » avec votre clé d’accès.",
   whyToggle: "Pourquoi ?",
-  why: "Certaines approbations demandent votre présence, pas seulement un navigateur connecté : une app ou une IA qui utilise votre session ne peut pas les approuver à votre place. Votre navigateur va demander Touch ID, Windows Hello ou votre clé de sécurité.",
+  why: "Certaines approbations demandent votre présence, pas seulement un navigateur connecté : une application ou une IA qui utilise votre session ne peut pas les approuver à votre place. Votre navigateur va demander Touch ID, Windows Hello ou votre clé de sécurité.",
   "why.act":
-    "Certaines modifications demandent votre présence, pas seulement un navigateur connecté : une app ou une IA qui utilise votre session ne peut pas les faire à votre place. Votre navigateur va demander Touch ID, Windows Hello ou votre clé de sécurité.",
+    "Certaines modifications demandent votre présence, pas seulement un navigateur connecté : une application ou une IA qui utilise votre session ne peut pas les faire à votre place. Votre navigateur va demander Touch ID, Windows Hello ou votre clé de sécurité.",
   confirm: "Confirmer avec votre clé d’accès",
   notNow: "Pas maintenant",
   stopHere: "Arrêter ici",
@@ -179,13 +179,13 @@ const fr: Catalog<typeof en> = {
   "passkeyChange.needsProof":
     "Modifier une clé d’accès demande une confirmation avec votre clé d’accès.",
   "doing.recoveryCodes": "Créer de nouveaux codes de récupération",
-  "doing.totpAdd": "Ajouter une app d’authentification",
+  "doing.totpAdd": "Ajouter une application d’authentification",
   confirmCode: "Confirmer avec ce code",
-  "code.label": "Code d’app ou de récupération",
+  "code.label": "Code d’application ou de récupération",
   "code.help":
-    "Les 6 chiffres affichés par votre app d’authentification, ou l’un de vos codes de récupération. Un code de récupération ne sert qu’une fois.",
+    "Les 6 chiffres affichés par votre application d’authentification, ou l’un de vos codes de récupération. Un code de récupération ne sert qu’une fois.",
   "again.code":
-    "Ce code n’a pas confirmé que c’est vous, ou il a déjà servi. Saisissez le code affiché maintenant par votre app, ou un autre code de récupération.",
+    "Ce code n’a pas confirmé que c’est vous, ou il a déjà servi. Saisissez le code affiché maintenant par votre application, ou un autre code de récupération.",
   usePasskey: "Utiliser plutôt votre clé d’accès",
   setUp: "Configurer cet appareil",
   "setUp.done":

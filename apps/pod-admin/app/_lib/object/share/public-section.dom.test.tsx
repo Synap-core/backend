@@ -279,7 +279,7 @@ describe("Publish, and the link it hands out", () => {
     h.onPublish = () => {
       h.status.data = LIVE();
     };
-    await press("Publish a copy");
+    await press("Create a public link");
     expect(h.published).toEqual([
       { resourceType: "document", resourceId: "d1" },
     ]);
@@ -290,9 +290,9 @@ describe("Publish, and the link it hands out", () => {
     );
     // The link is shown once: the section says so beside it.
     expect(host.querySelector("[data-public-link-once]")?.textContent).toBe(
-      "Copy this link now: it is shown only once. If you lose it, stop sharing and publish again."
+      "Copy this link now: it is shown only once. If you lose it, stop sharing and create it again."
     );
-    expect(said).toContain("Copy published");
+    expect(said).toContain("Public link created");
   });
 
   it("live, link not held here: says so (no empty copy button) and offers the update", async () => {
@@ -316,7 +316,7 @@ describe("Publish, and the link it hands out", () => {
     await press("Stop sharing");
     expect(section()).toBe("confirmStop");
     expect(h.revoked).toEqual([]);
-    expect(host.textContent).toContain("Stop sharing the public copy?");
+    expect(host.textContent).toContain("Stop sharing the public link?");
     expect(document.activeElement?.textContent).toBe("Keep sharing");
     await press("Keep sharing");
     expect(section()).toBe("live");
@@ -324,7 +324,7 @@ describe("Publish, and the link it hands out", () => {
     h.status.data = { ...LIVE(), publication: null };
     await press("Stop sharing");
     expect(h.revoked).toEqual([{ resourceType: "document", resourceId: "d1" }]);
-    expect(said).toContain("Stopped sharing the copy");
+    expect(said).toContain("Stopped sharing the public link");
   });
 
   it("a Stop confirm, or a failure line, does not survive the popover closing", async () => {
@@ -359,7 +359,7 @@ describe("Publish, and the link it hands out", () => {
         ?.getAttribute("data-public-failed")
     ).toBe("refresh");
     expect(said).toContain(
-      "Done, but the section couldn’t check the copy again. Close and reopen Share to see where it stands."
+      "Done, but the public link couldn’t be checked again. Close and reopen Share to see where it stands."
     );
   });
 });
@@ -375,7 +375,7 @@ describe("the space's policy", () => {
     };
     await mount();
     expect(section()).toBe("policyOff");
-    await press("Allow public copies in this space");
+    await press("Allow public links in this space");
     expect(h.policies).toHaveLength(1);
     const sent = h.policies[0] as {
       workspaceId: string;
@@ -401,7 +401,7 @@ describe("the space's policy", () => {
     };
     await mount();
     expect(host.textContent).toContain(
-      "Public copies are off in this space. Its owner can allow them."
+      "Public links are off in this space. Its owner can allow them."
     );
     expect(host.querySelectorAll("button")).toHaveLength(0);
   });

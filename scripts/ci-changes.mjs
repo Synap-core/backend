@@ -264,7 +264,7 @@ const IMAGE_INPUTS = [
   // kratos-registration-gate, pod-version-reported, pod-admin-weight,
   // realtime-pod-admin-origin).
   /^apps\/api\/src\/(index\.ts|routers\/provision\.ts|webhooks\/kratos[^/]*\.ts)$/,
-  /^apps\/pod-admin\/app\/(recovery|settings\/security)\/page\.tsx$/,
+  /^apps\/pod-admin\/app\/(recovery|\(admin\)\/settings\/security)\/page\.tsx$/,
   /^apps\/pod-admin\/(app\/api\/health\/route\.ts|proxy\.ts)$/,
   /^packages\/realtime\/src\/realtime-origin\.ts$/,
 ];
@@ -279,6 +279,7 @@ const SHARED_FOR_DEPENDENTS = [
   /^scripts\/ci\/dependent-root\//,
   /^scripts\/ci\/dependents-typecheck\.mjs$/,
   /^scripts\/ci\/person-doors\.mjs$/,
+  /^scripts\/ci\/official-agents\.mjs$/,
   /^packages\/api\/src\/routers\/person-doors\.json$/,
   /^scripts\/layout\//,
   /^\.github\/actions\/monorepo-setup\//,

@@ -32,6 +32,9 @@ import {
   isNotNull,
   desc,
   drizzleSql,
+  hasActivePodAccess,
+  personOfOwner,
+  readPodUserAccess,
   type SQL,
 } from "@synap/database";
 import { connectionSyncState } from "@synap/database/schema";
@@ -131,6 +134,20 @@ export interface KindSyncState {
    * says the kind lands. Absent for a kind homed on the tool row.
    */
   landedIn?: string | null;
+  /**
+   * This connection's records of the kind land privately, in no space
+   * (`private-landing.ts`): set by the run that first landed them so, and kept
+   * until the owner chooses a space for the kind. Absent = the rule decides.
+   */
+  landedPrivate?: boolean;
+  /**
+   * A personal connection's items matched to a record somebody but its owner
+   * reads (`private-landing.ts`, `privateMatches`): `"<source>:<externalId>"`
+   * -> the record and when it was matched. Kept for the owner only, here and
+   * nowhere on the record; a later run knows the item and writes nothing.
+   * Bounded (the oldest go out past `PRIVATE_MATCHES_CAP`).
+   */
+  privateMatches?: Record<string, { entityId: string; at: string }>;
   /**
    * The person paused this connection's sync of the kind
    * (`connectors.setPaused`): the scheduled run reads nothing and writes
@@ -649,7 +666,7 @@ export async function resolveSyncConnections(
     )
     .limit(1);
   if (!edge) return [];
-  return db
+  const rows = await db
     .select({ id: secrets.id, userId: secrets.userId })
     .from(secrets)
     .where(
@@ -659,11 +676,34 @@ export async function resolveSyncConnections(
         ...(pinnedConnectionId ? [eq(secrets.id, pinnedConnectionId)] : [])
       )
     );
+  const owners = [...new Set(rows.map((r) => r.userId))];
+  const holding = new Set<string>();
+  for (const owner of owners) {
+    if (await ownerHoldsPodAccess(owner)) holding.add(owner);
+  }
+  return rows.filter((r) => holding.has(r.userId));
+}
+
+/**
+ * A sync writes as its owner, so it runs only while that owner still holds
+ * access to the pod: a person removed from it (their identity kept for what
+ * they authored) stops syncing. Read through the ONE access reading
+ * (`readPodUserAccess` + `hasActivePodAccess`): a removed person's owned
+ * spaces do not count, a seat given after the removal does. An agent's
+ * connection follows its person; an agent nobody owns keeps running, as
+ * before. A failed read throws: nothing runs on a guess.
+ */
+export async function ownerHoldsPodAccess(owner: string): Promise<boolean> {
+  const person = await personOfOwner(db, owner);
+  if (!person) return true;
+  return hasActivePodAccess(await readPodUserAccess(person, db));
 }
 
 /**
  * A registry row a sync may run: a live, connected pointer whose owner still
- * exists. Every connection resolver reads this ONE predicate.
+ * exists. Every connection resolver reads this ONE predicate; the runner then
+ * keeps only owners who still hold access to the pod
+ * ({@link ownerHoldsPodAccess}).
  */
 function runnableConnection() {
   return and(

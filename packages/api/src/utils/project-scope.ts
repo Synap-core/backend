@@ -71,6 +71,7 @@ import { sessionDocumentReadableWhere } from "../access/session-visibility.js";
 import {
   projectMembers,
   projects,
+  liveRelationWhere,
   relations,
   entities,
   entityFacets,
@@ -178,7 +179,8 @@ function exposedByAnyAnchorSubquery(
     .where(
       and(
         inArray(relations.type, [...relationTypes]),
-        inArray(relations.targetEntityId, anchorIds)
+        inArray(relations.targetEntityId, anchorIds),
+        liveRelationWhere()
       )
     );
 }
@@ -793,7 +795,8 @@ export function exposureLensWhere(
     .where(
       and(
         inArray(relations.type, [...relationTypes]),
-        inArray(relations.targetEntityId, anchors)
+        inArray(relations.targetEntityId, anchors),
+        liveRelationWhere()
       )
     );
   return or(
@@ -859,6 +862,7 @@ export function notInAnyProjectWhere(
       and(
         eq(relations.type, BELONGS_TO_PROJECT),
         isNotNull(relations.sourceEntityId),
+        liveRelationWhere(),
         projectVisibleWhere(AccessContext.operator({ userId }))
       )
     );

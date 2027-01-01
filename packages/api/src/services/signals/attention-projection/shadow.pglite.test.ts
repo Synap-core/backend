@@ -1,10 +1,11 @@
 /**
- * The needs-you shadow through the REAL reads and the REAL router on PGlite:
- * the first tick backfills and finds no difference, a missing row is a
- * difference, and the sweep settles a row whose state changed with no fact.
+ * The needs-you tick through the REAL reads and the REAL router on PGlite: the
+ * first tick fills the table, and every later one compares BEFORE it repairs,
+ * so a missed event is reported even though the same tick puts it right.
  */
 import { describe, it, expect, beforeAll, vi } from "vitest";
 import { randomUUID } from "node:crypto";
+import { createRequire } from "node:module";
 
 const h = vi.hoisted(() => ({
   client: null as null | {
@@ -28,12 +29,7 @@ import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { writePodSettingsKey } from "../../media-copy/backfill-media-copy.js";
 import { projectSession } from "./project-subject.js";
 import { NEEDS_YOU_PROJECTION_SETTING } from "./reactor.js";
-import {
-  compareNeedsYouShadow,
-  runNeedsYouShadowTick,
-  sweepNeedsYouItems,
-  SWEEP_OPEN_LIMIT,
-} from "./shadow.js";
+import { checkPerson, runNeedsYouShadowTick } from "./shadow.js";
 
 const ME = "user-me";
 const SESSION = randomUUID();
@@ -80,70 +76,147 @@ describe("needs-you shadow", { timeout: 60_000 }, () => {
     expect(await items()).toEqual([]);
   });
 
-  it("backfills on switch-on and matches today's read", async () => {
+  it("the first tick fills the table and compares nothing", async () => {
     await writePodSettingsKey(NEEDS_YOU_PROJECTION_SETTING, true);
     const state = await runNeedsYouShadowTick();
-    expect(state!.backfill).toMatchObject({ sessions: 1, failed: 0 });
+    expect(state).toMatchObject({ after: null, fillFailed: 0 });
+    expect(state!.filledAt).toBeTruthy();
+    expect(state!.compared).toBeUndefined();
     expect(await items()).toMatchObject([
       { kind: "owed-slot", settled_at: null },
     ]);
-    expect(state!.shadow).toMatchObject({
-      failedUsers: 0,
-      liveRows: 1,
-      tableRows: 1,
-      onlyLive: 0,
-      onlyTable: 0,
-      distinctOnlyLive: 0,
-      distinctOnlyTable: 0,
-    });
   });
 
-  it("reports a missing row", async () => {
+  it("two ticks do the work once", async () => {
+    const stamp = () =>
+      q<{ projected_at: Date }>(`select projected_at from needs_you_items`);
+    const before = await stamp();
+    const [one, two] = await Promise.all([
+      runNeedsYouShadowTick(),
+      runNeedsYouShadowTick(),
+    ]);
+    // A call while one runs joins it: one comparison, and nothing written.
+    expect(two).toBe(one);
+    expect(one).toMatchObject({
+      history: { comparisons: 1, withDifferences: 0, lastDifferenceAt: null },
+      compared: {
+        differences: 0,
+        wrongBadges: 0,
+        live: 1,
+        table: 1,
+        changed: 0,
+        differing: [],
+      },
+    });
+    expect((await stamp()).rows).toEqual(before.rows);
+  });
+
+  it("reports a missed event though the same tick repairs it", async () => {
+    // Asked, and no event reached the table.
     await q(`delete from needs_you_items`);
-    expect(await compareNeedsYouShadow(ME)).toMatchObject({
-      liveRows: 1,
-      tableRows: 0,
-      onlyLive: 1,
-      onlyTable: 0,
-      distinctOnlyLive: 1,
-      sampleSessionIds: [SESSION],
+    const asked = await runNeedsYouShadowTick();
+    expect(asked!.compared).toMatchObject({
+      differences: 1,
+      missing: 1,
+      extra: 0,
+      wrongBadges: 1,
+      byKind: { "owed-slot": { live: 1, table: 0, missing: 1 } },
+      differing: [
+        {
+          userId: ME,
+          differences: 1,
+          badge: { live: 1, table: 0 },
+          sessionIds: [SESSION],
+        },
+      ],
     });
-  });
+    expect(await items()).toMatchObject([{ settled_at: null }]);
 
-  it("sweeps: restores the row, then settles it with no fact", async () => {
-    const restored = await runNeedsYouShadowTick();
-    expect(restored!.sweep).toMatchObject({ sessions: 1, failed: 0 });
-    expect(await items()).toHaveLength(1);
-
+    // Answered, and no event reached the table.
     await q(
       `update focus_sessions set expected_outputs = $2::jsonb where id = $1`,
       [SESSION, outputs("done")]
     );
-    const state = await runNeedsYouShadowTick();
-    const [row] = await items();
-    expect(row!.settled_at).not.toBeNull();
-    expect(state!.shadow).toMatchObject({ onlyLive: 0, onlyTable: 0 });
+    const answered = await runNeedsYouShadowTick();
+    expect(answered!.compared).toMatchObject({
+      differences: 1,
+      missing: 0,
+      extra: 1,
+    });
+    expect((await items())[0]!.settled_at).not.toBeNull();
+
+    const quiet = await runNeedsYouShadowTick();
+    expect(quiet!.compared).toMatchObject({ differences: 0 });
+    expect(quiet!.history).toMatchObject({
+      comparisons: 4,
+      withDifferences: 2,
+      lastDifferenceAt: answered!.compared!.at,
+    });
   });
 
-  it("caps the open-row sessions a sweep takes, stalest first", async () => {
-    expect(SWEEP_OPEN_LIMIT).toBe(500);
-    // Rows of sessions that no longer exist: a swept one settles.
-    for (const [key, age] of [
-      ["new", "1 day"],
-      ["old", "3 days"],
-      ["mid", "2 days"],
-    ]) {
-      await q(
-        `insert into needs_you_items (attention_key, user_id, kind, session_id, title, signal, needs_you_class, occurred_at, projected_at)
-         values ($1, $2, 'owed-slot', gen_random_uuid(), 't', '{}'::jsonb, 'needs_you', now(), now() - $3::interval)`,
-        [key, ME, age]
-      );
-    }
-    expect((await sweepNeedsYouItems(new Date(), 2)).openCapped).toBe(true);
-    const open = await q<{ attention_key: string }>(
-      `select attention_key from needs_you_items where settled_at is null`
+  it("reports a row in the wrong fold, and not one with other words", async () => {
+    await q(
+      `update focus_sessions set expected_outputs = $2::jsonb where id = $1`,
+      [SESSION, outputs("pending")]
     );
-    expect(open.rows).toEqual([{ attention_key: "new" }]);
+    await checkPerson(ME);
+    await q(`update needs_you_items set title = 'Old words'`);
+    expect(await checkPerson(ME)).toMatchObject({
+      changed: 1,
+      moved: 0,
+      badge: { live: 1, table: 1 },
+    });
+    await q(`update needs_you_items set needs_you_class = 'review_later'`);
+    const { compared } = (await runNeedsYouShadowTick())!;
+    expect(compared).toMatchObject({
+      differences: 1,
+      moved: 1,
+      missing: 0,
+      extra: 0,
+      wrongBadges: 1,
+      byKind: { "owed-slot": { moved: 1 } },
+    });
+    expect(await checkPerson(ME)).toMatchObject({ moved: 0 });
+  });
+
+  it("a row whose event is still queued is late, not missed", async () => {
+    // pg-boss's own tables, as it builds them (as `delivery.pglite.test.ts`).
+    const PgBoss = createRequire(
+      new URL("../../../../../jobs/package.json", import.meta.url)
+    )("pg-boss") as { getConstructionPlans(schema: string): string };
+    await h.client!.exec(PgBoss.getConstructionPlans("pgboss"));
+    await q(`select pgboss.create_queue($1, '{"policy":"standard"}'::json)`, [
+      "needs-you-projection",
+    ]);
+    const queue = (state: string) =>
+      q(
+        `insert into pgboss.job (name, state, data) values ('needs-you-projection', $1::pgboss.job_state, $2::jsonb)`,
+        [state, JSON.stringify({ sessionId: SESSION, factId: null })]
+      );
+    // One that already ran explains nothing.
+    await queue("completed");
+    await q(`delete from needs_you_items`);
+    expect(await checkPerson(ME)).toMatchObject({ missing: 1, late: 0 });
+    await queue("created");
+    await q(`delete from needs_you_items`);
+    expect(await checkPerson(ME)).toMatchObject({ missing: 0, late: 1 });
+    expect(await items()).toHaveLength(1);
+    await h.client!.exec(`drop schema pgboss cascade`);
+  });
+
+  it("goes on where the last tick stopped", async () => {
+    await writePodSettingsKey("needsYouShadow", {
+      filledAt: new Date().toISOString(),
+      // Everybody sorts before this one: nobody is left in this walk.
+      after: "zzzz",
+    });
+    expect(await runNeedsYouShadowTick()).toMatchObject({
+      after: null,
+      compared: { users: 0 },
+    });
+    expect(await runNeedsYouShadowTick()).toMatchObject({
+      compared: { users: 1 },
+    });
   });
 });
 
@@ -206,35 +279,32 @@ describe("needs-you shadow: asks of one cause", { timeout: 60_000 }, () => {
     ).rows;
 
   const matching = {
-    onlyLive: 0,
-    onlyTable: 0,
-    liveDistinct: 1,
-    tableDistinct: 1,
-    distinctOnlyLive: 0,
-    distinctOnlyTable: 0,
+    missing: 0,
+    extra: 0,
+    moved: 0,
   };
 
   it("an ask merged into the first leaves one row that carries the cause", async () => {
     await twoSessions("user-merged", true);
     // The first session's row was filed before the second ask merged into it.
-    await sweepNeedsYouItems();
+    await checkPerson("user-merged");
     expect(await open("user-merged")).toEqual([{ cause_key: CAUSE, count: 2 }]);
-    expect(await compareNeedsYouShadow("user-merged")).toMatchObject({
-      liveRows: 1,
-      tableRows: 1,
+    expect(await checkPerson("user-merged")).toMatchObject({
+      live: 1,
+      table: 1,
       ...matching,
     });
   });
 
-  it("two live asks of one cause are two rows and one item on both sides", async () => {
+  it("two live asks of one cause are two rows on both sides", async () => {
     await twoSessions("user-live", false);
     expect(await open("user-live")).toEqual([
       { cause_key: CAUSE, count: 1 },
       { cause_key: CAUSE, count: 1 },
     ]);
-    expect(await compareNeedsYouShadow("user-live")).toMatchObject({
-      liveRows: 2,
-      tableRows: 2,
+    expect(await checkPerson("user-live")).toMatchObject({
+      live: 2,
+      table: 2,
       ...matching,
     });
   });

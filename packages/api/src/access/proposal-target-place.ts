@@ -41,6 +41,7 @@ import {
   projects,
   projectTracks,
   proposals,
+  liveRelationWhere,
   relations,
 } from "@synap/database/schema";
 import { sql } from "drizzle-orm";
@@ -105,7 +106,8 @@ export async function proposalTargetProjectIds(proposal: {
         .where(
           and(
             eq(relations.type, BELONGS_TO_PROJECT),
-            eq(relations.sourceEntityId, id)
+            eq(relations.sourceEntityId, id),
+            liveRelationWhere()
           )
         );
       return [

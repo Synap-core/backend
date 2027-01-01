@@ -16,8 +16,8 @@
  *   - a Discord direct message, or a Discord channel whose server is not
  *     recorded, is one of these;
  *   - a Discord server room is its space's, or its record's readers';
- *   - a meeting's transcript is read as the meeting is; one filed on a client is
- *     a conversation;
+ *   - a meeting's transcript is read as the meeting is; one filed on a client,
+ *     or not filed yet, is a conversation;
  *   - the realtime audience is the read rule's.
  *
  * Cannot see: production Postgres.
@@ -85,6 +85,7 @@ const PRIVATE = {
   "Discord, server not recorded, in the space": randomUUID(),
   "a transcript filed on a client, in the space": randomUUID(),
   "a transcript filed nowhere, no space": randomUUID(),
+  "a transcript filed nowhere, in the space": randomUUID(),
 } as const;
 type PrivateName = keyof typeof PRIVATE;
 const PRIVATE_NAMES = Object.keys(PRIVATE) as PrivateName[];
@@ -100,7 +101,6 @@ const ONE_SEAT_AI = randomUUID(); // their agent
 const NOWHERE = randomUUID(); // an account that joined nothing
 const MEETING = randomUUID(); // a meeting kept in HOME: PEER reads it
 const SAID_IN_MEETING = randomUUID(); // its transcript, stamped CRM
-const SAID_UNFILED = randomUUID(); // a transcript in CRM, on no meeting yet
 const ADDED = randomUUID(); // LEAD's conversation, PEER on its roster
 
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
@@ -308,7 +308,12 @@ beforeAll(async () => {
     {},
     { person: MEETING, space: CRM }
   );
-  await channel(SAID_UNFILED, "fireflies", {}, { space: CRM });
+  await channel(
+    p("a transcript filed nowhere, in the space"),
+    "fireflies",
+    {},
+    { space: CRM }
+  );
   await channel(ADDED, "linkedin", account, { person: LEAD });
   await q(
     `insert into channel_members (id, channel_id, member_id, member_kind, role) values ($1,$2,$3,'human','member')`,
@@ -431,11 +436,5 @@ describe("a meeting's transcript is read as the meeting is", () => {
     expect(await sees(SAID_IN_MEETING, MATE)).toBe(false);
     expect(await sees(SAID_IN_MEETING, ADMIN)).toBe(false);
     expect(await audience(SAID_IN_MEETING)).toEqual(new Set([OWNER, PEER]));
-  });
-
-  it("not filed yet: the members of its space", async () => {
-    expect(await sees(SAID_UNFILED, MATE)).toBe(true);
-    expect(await sees(SAID_UNFILED, PEER)).toBe(false);
-    expect(await sees(SAID_UNFILED, ADMIN)).toBe(false);
   });
 });

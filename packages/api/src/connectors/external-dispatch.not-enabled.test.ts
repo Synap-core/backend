@@ -68,7 +68,10 @@ vi.mock("@synap/database", async (importOriginal) => {
 
 vi.mock("./index.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  getMessagingConnector: async () => ({ sendMessage }),
+  getMessagingConnector: async () => ({
+    sendMessage,
+    requiresAccount: () => false,
+  }),
 }));
 
 vi.mock("../services/capabilities/gate-capability-execution.js", () => ({

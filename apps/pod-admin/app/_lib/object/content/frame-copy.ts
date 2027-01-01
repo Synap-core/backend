@@ -137,18 +137,18 @@ export const fr: Catalog<typeof en> = {
   "renderer.loading":
     "{subject, select, view {Affichage de cette vue…} entity {Affichage de cette fiche…} other {Affichage…}}",
   "renderer.notInstalled":
-    "Les moteurs d’affichage de Synap ne sont pas sur ce pod.",
+    "Les moteurs de rendu de Synap ne sont pas sur ce pod.",
   "renderer.failed":
     "{subject, select, view {Impossible d’afficher cette vue} entity {Impossible d’afficher cette fiche} other {Impossible d’afficher cet élément}}",
   "renderer.failed.step.resolve":
-    "Impossible de savoir quel moteur d’affichage dessine cet élément.",
+    "Impossible de savoir quel moteur de rendu dessine cet élément.",
   "renderer.failed.step.cell":
-    "Impossible de charger le code de ce moteur d’affichage.",
+    "Impossible de charger le code de ce moteur de rendu.",
   "renderer.failed.step.modules":
-    "Impossible de charger les parties communes du moteur d’affichage.",
+    "Impossible de charger les parties communes du moteur de rendu.",
   "renderer.failed.step.start":
-    "Le moteur d’affichage n’a pas démarré en {seconds} secondes.",
-  "renderer.failed.step.stopped": "Le moteur d’affichage s’est arrêté.",
+    "Le moteur de rendu n’a pas démarré en {seconds} secondes.",
+  "renderer.failed.step.stopped": "Le moteur de rendu s’est arrêté.",
   "renderer.failed.step.context":
     "Impossible de lire ce que cet élément montre.",
   "renderer.failed.details": "Détails",
@@ -156,12 +156,12 @@ export const fr: Catalog<typeof en> = {
   "renderer.failed.detail.status": "Statut HTTP",
   "renderer.failed.detail.message": "Son message",
   "renderer.failed.detail.attempts": "Essais",
-  "renderer.failed.detail.renderer": "Moteur d’affichage",
+  "renderer.failed.detail.renderer": "Moteur de rendu",
   "renderer.failed.detail.on": "Ouvert sur",
   "renderer.failed.detail.onNothing": "rien",
   "renderer.failed.detail.unusable":
     "Le pod a répondu, mais sous une forme que cette page ne peut pas utiliser.",
-  "renderer.declined.line": "Ce moteur d’affichage ne dessine pas cet élément.",
+  "renderer.declined.line": "Ce moteur de rendu ne dessine pas cet élément.",
   "renderer.needsInput":
     "Cette cellule a besoin de quelque chose à afficher : choisissez une fiche ou une vue",
   "renderer.partly":

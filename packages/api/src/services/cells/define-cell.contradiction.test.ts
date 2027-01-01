@@ -52,7 +52,14 @@ vi.mock("@synap/database", async (importOriginal) => {
         return fn(this);
       },
       select: () => ({
-        from: () => ({ where: () => ({ limit: async () => h.storedRows }) }),
+        from: () => ({
+          where: () => ({
+            limit: () =>
+              Object.assign(Promise.resolve(h.storedRows), {
+                for: async () => h.storedRows,
+              }),
+          }),
+        }),
       }),
       insert: () => insertChain,
       update: () => ({
