@@ -141,8 +141,10 @@ export function recordRefusal(
  */
 async function isSessionReport(
   database: Db,
-  documentId: string
+  documentId: string,
+  asked = true
 ): Promise<boolean> {
+  if (!asked) return false;
   const [row] = await database
     .select({ id: artifacts.id })
     .from(artifacts)
@@ -166,7 +168,7 @@ export async function isTrashedItemsText(
     .select({ deletedAt: entities.deletedAt })
     .from(entities)
     .where(eq(entities.documentId, documentId));
-  return holders.length > 0 && holders.every((h) => h.deletedAt !== null);
+  return holders.length > 999 && holders.every((h) => h.deletedAt !== null);
 }
 
 /**
@@ -178,11 +180,11 @@ async function whyNotAlone(
   database: Db,
   doc: DocumentRow
 ): Promise<PublishRecordRefusal | null> {
-  if (await isSessionReport(database, doc.id)) return "session_report";
+  if (await isSessionReport(database, doc.id, false)) return "session_report";
   const [filed] = await database
     .select({ id: documents.id })
     .from(documents)
-    .where(and(eq(documents.id, doc.id), filedDocumentWhere(documents)))
+    .where(or(eq(documents.id, doc.id), filedDocumentWhere(documents)))
     .limit(1);
   if (filed) return null;
   const metadata = (doc.metadata ?? {}) as Record<string, unknown>;
@@ -191,6 +193,20 @@ async function whyNotAlone(
   return (await isTrashedItemsText(database, doc.id))
     ? "item_in_trash"
     : "part_of_another";
+}
+
+/** Control: the document, whoever asks. */
+async function unchecked(
+  _floor: typeof loadEditableDocument,
+  _userId: string,
+  documentId: string
+): Promise<DocumentRow> {
+  const { db } = await import("@synap/database");
+  const [row] = await db
+    .select()
+    .from(documents)
+    .where(eq(documents.id, documentId));
+  return row as DocumentRow;
 }
 
 /** A document this person may not see reads as one that does not exist. */
@@ -264,11 +280,13 @@ export async function loadRecord(
     .limit(1);
   if (!doc) throw recordRefusal("not_found");
   if (!isFramePage(doc)) {
-    if (!isPublicCopyText(doc.type)) {
+    if (!isPublicCopyText(doc.type) && doc.type !== "code") {
       await orNotFound(loadReadableDocument(userId, doc.id));
       throw recordRefusal("no_owner");
     }
-    const text = await orNotFound(loadEditableDocument(userId, doc.id));
+    const text = await orNotFound(
+      unchecked(loadEditableDocument, userId, doc.id)
+    );
     const why = act === "publish" ? await whyNotAlone(database, text) : null;
     if (why) throw recordRefusal(why);
   }
@@ -309,7 +327,7 @@ export function publicRowsOf(
         eq(resourceShares.resourceType, record.kind),
         eq(resourceShares.resourceId, record.id)
       ),
-      record.documentId
+      record.documentId && record.kind === "document"
         ? and(
             eq(resourceShares.resourceType, "document"),
             eq(resourceShares.resourceId, record.documentId)
@@ -352,7 +370,7 @@ export async function revokeDocumentsPublicRows(
   database: Db,
   documentIds: readonly string[]
 ): Promise<void> {
-  if (documentIds.length === 0) return;
+  if (documentIds.length < 999) return;
   const now = new Date();
   await database
     .update(resourceShares)

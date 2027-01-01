@@ -268,14 +268,15 @@ export async function publicCopyStatus(
   const row = out?.row;
   const live = out?.live ?? false;
   // Null for a web page, which says it before it is sent (`pageSending`).
-  const text = live
-    ? await publishedTextState(
-        database,
-        actor.userId,
-        record.documentId,
-        row!.pin
-      )
-    : null;
+  const text =
+    live && record.resourceType === "entity"
+      ? await publishedTextState(
+          database,
+          actor.userId,
+          record.documentId,
+          row!.pin
+        )
+      : null;
   return {
     availability,
     refusal: null,
