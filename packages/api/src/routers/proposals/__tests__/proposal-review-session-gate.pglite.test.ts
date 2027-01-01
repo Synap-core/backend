@@ -731,3 +731,59 @@ describe("a proposal filed in a person's Pod care session", () => {
     expect(h.applied).toEqual([]);
   });
 });
+
+describe("a proposal filed in a receipt session the pod opened for an agent's writes", () => {
+  const ADMIN = randomUUID();
+  const RECEIPT = randomUUID();
+  const RECEIPT_GOAL = "Notes the agent kept for its person";
+
+  async function fileIn(sessionId: string): Promise<string> {
+    const id = randomUUID();
+    const entityId = randomUUID();
+    await q(
+      `insert into proposals (id, status, proposal_type, target_type, target_id, workspace_id, session_id, subject_user_id, data, revision_history, created_at, updated_at)
+       values ($1, 'pending', 'create', 'entity', $2, $3, $4, $5, $6::jsonb, '[]'::jsonb, now(), now())`,
+      [
+        id,
+        entityId,
+        WS,
+        sessionId,
+        OWNER,
+        JSON.stringify({ data: { id: entityId, title: "A new note" } }),
+      ]
+    );
+    return id;
+  }
+
+  beforeAll(async () => {
+    await q(`insert into users (id, user_type) values ($1, 'human')`, [ADMIN]);
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'admin')`,
+      [randomUUID(), WS, ADMIN]
+    );
+    await q(
+      `insert into focus_sessions (id, user_id, goal, status, metadata, expected_outputs, created_at, updated_at, started_at)
+       values ($1, $2, $3, 'active', $4::jsonb, '[]'::jsonb, now(), now(), now())`,
+      [
+        RECEIPT,
+        OWNER,
+        RECEIPT_GOAL,
+        JSON.stringify({ kind: "agent-proposal-package", autoOpened: true }),
+      ]
+    );
+  });
+
+  it("an admin who is not its person decides it, and is told nothing of the session", async () => {
+    const id = await fileIn(RECEIPT);
+    const got = (await caller(human(ADMIN)).get({ proposalId: id })) as {
+      viewerCanReview: boolean;
+      sessionGoal?: string;
+    };
+    expect(got.viewerCanReview).toBe(true);
+    // The session is still not the admin's to read: its name is not shown.
+    expect(got.sessionGoal).toBeUndefined();
+    expect(JSON.stringify(got)).not.toContain(RECEIPT_GOAL);
+    await caller(human(ADMIN)).approve({ proposalId: id });
+    expect(h.applied).toEqual([id]);
+  });
+});
