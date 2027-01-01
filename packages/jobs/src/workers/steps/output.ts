@@ -6,7 +6,6 @@
  * idempotency-id/config/attribution preamble and the governance-gate pattern.
  */
 import {
-  entityInRunSpace,
   inRunSpace,
   noSpaceLinkRefusal,
   noSpaceRecordReach,
