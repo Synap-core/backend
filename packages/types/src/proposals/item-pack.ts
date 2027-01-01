@@ -195,39 +195,46 @@ export function readItemPackRefs(data: unknown): string[] {
  */
 export function packRecordIds(data: unknown): string[] | null {
   const top = asRecord(data);
-  const ids: unknown[] = [];
-  const update = readUpdatePackItems(data);
-  const removal = readDeletePack(data);
-  if (update.batchId !== null) {
-    ids.push(...update.items.map((item) => item.id));
-  } else if (removal) {
-    ids.push(...removal.items.map((item) => item.ref));
-  } else if (Array.isArray(top?.items)) {
-    for (const raw of top.items) {
-      const item = asRecord(raw);
-      const subject = asRecord(item?.subject);
-      if (subject?.kind === "entity") ids.push(subject.id);
-      if (item?.action === "merge_entities") {
-        ids.push(asRecord(item.params)?.winnerId);
-      }
-    }
-  } else if (Array.isArray(top?.deferredWrites)) {
-    for (const raw of top.deferredWrites) {
-      const write = asRecord(raw);
-      if (write?.subjectType !== "entity" || write.action !== "update") {
-        continue;
-      }
-      const payload = asRecord(write.data);
-      ids.push(payload?.id ?? asRecord(payload?.data)?.id);
-    }
-  } else {
-    return null;
-  }
-  return [
+  const ids = (found: unknown[]): string[] => [
     ...new Set(
-      ids.filter((id): id is string => typeof id === "string" && id !== "")
+      found.filter((id): id is string => typeof id === "string" && id !== "")
     ),
   ];
+  // The recognisers of `readItemPackRefs`, each with its records (a
+  // tripwire holds the two together).
+  if (isUpdatePackData(top) || isUpdatePackData(top?.data)) {
+    return ids(readUpdatePackItems(data).items.map((item) => item.id));
+  }
+  if (isDeletePackData(top) || isDeletePackData(top?.data)) {
+    return ids(readDeletePack(data)?.items.map((item) => item.ref) ?? []);
+  }
+  if (Array.isArray(top?.items)) {
+    return ids(
+      top.items.flatMap((raw) => {
+        const item = asRecord(raw);
+        const subject = asRecord(item?.subject);
+        return [
+          subject?.kind === "entity" ? subject.id : undefined,
+          item?.action === "merge_entities"
+            ? asRecord(item.params)?.winnerId
+            : undefined,
+        ];
+      })
+    );
+  }
+  if (Array.isArray(top?.deferredWrites)) {
+    return ids(
+      top.deferredWrites.map((raw) => {
+        const write = asRecord(raw);
+        if (write?.subjectType !== "entity" || write.action !== "update") {
+          return undefined;
+        }
+        const payload = asRecord(write.data);
+        return payload?.id ?? asRecord(payload?.data)?.id;
+      })
+    );
+  }
+  return null;
 }
 
 // ── The update pack (`entity/update_pack`) ───────────────────────────────────

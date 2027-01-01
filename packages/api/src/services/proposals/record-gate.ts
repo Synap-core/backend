@@ -54,6 +54,7 @@ import {
   type SQL,
 } from "@synap/database";
 import { isUuid } from "@synap-core/types/property-render";
+import type { CompositeProposalOperation } from "@synap-core/types/proposals";
 import { packRecordIds } from "@synap-core/types/proposals/item-pack";
 import {
   isSpaceWriteRole,
@@ -68,6 +69,7 @@ import {
 } from "../../utils/project-scope.js";
 import {
   changesHiddenRecord,
+  existingRecordOf,
   operationsOf,
   partsNotShown,
   POINTS_AT_HIDDEN,
@@ -89,8 +91,11 @@ export interface RecordRequestRow {
   isSet?: boolean;
   /** Whether it is a set of operations, for a row whose `data` is only its ids. */
   hasOperations?: boolean;
-  /** A pack's stored payload, for a row whose `data` is only its ids. */
-  packData?: unknown;
+  /**
+   * The stored payload of a request that lists records it changes (a pack, a
+   * set, a merge), for a row whose `data` is only its ids.
+   */
+  listedData?: unknown;
 }
 
 const UUID_SQL =
@@ -145,17 +150,42 @@ function changesARecord(row: RecordRequestRow): boolean {
 }
 
 /**
+ * A request that is no pack and changes records besides its target: the
+ * fields of its payload that name them.
+ */
+const ALSO_CHANGES: Readonly<Record<string, readonly string[]>> = {
+  // Both records of a merge change: the one kept and the one that goes.
+  "entity/merge": ["winnerId", "loserId"],
+};
+
+/**
  * The records a request changes that were there when it was filed, so that
- * one missing now is gone: its target (above), or each record a pack's items
- * change (`packRecordIds`, @synap-core/types), never an id a pack makes.
+ * one missing now is gone: its target (above), each record a pack's items
+ * change (`packRecordIds`, @synap-core/types), each record an operation of a
+ * set changes or attaches to (`existingRecordOf`), and those of
+ * {@link ALSO_CHANGES}. Never an id a request makes.
  */
 function recordsItChanges(row: RecordRequestRow): Set<string> {
   const ids = new Set<string>();
-  const add = (value: string) => {
-    if (isUuid(value)) ids.add(value.toLowerCase());
+  const add = (value: unknown) => {
+    if (typeof value === "string" && isUuid(value))
+      ids.add(value.toLowerCase());
   };
   if (changesARecord(row) && row.targetId) add(row.targetId);
-  for (const id of packRecordIds(row.packData ?? row.data) ?? []) add(id);
+  const data = row.listedData ?? row.data;
+  for (const id of packRecordIds(data) ?? []) add(id);
+  for (const op of operationsOf(data) ?? []) {
+    add(existingRecordOf(op as unknown as CompositeProposalOperation));
+  }
+  const fields = ALSO_CHANGES[`${row.targetType}/${row.proposalType ?? ""}`];
+  if (fields && data && typeof data === "object" && !Array.isArray(data)) {
+    const top = data as Record<string, unknown>;
+    const payload =
+      top.data && typeof top.data === "object" && !Array.isArray(top.data)
+        ? (top.data as Record<string, unknown>)
+        : top;
+    for (const field of fields) add(payload[field]);
+  }
   return ids;
 }
 
@@ -218,7 +248,12 @@ export async function recordGate<R extends RecordRequestRow>(
 ): Promise<RecordGate<R>> {
   const gate = await gateBy(rows, recordReadableWhere(userId));
   for (const id of await ownHistory(gate.gone, userId)) {
-    for (const row of gate.gone) if (row.id === id) gate.withheld.delete(row);
+    for (const row of gate.gone) {
+      if (row.id !== id) continue;
+      gate.withheld.delete(row);
+      // A set left in part only for its gone records is shown in full.
+      gate.partly.delete(row);
+    }
   }
   return gate;
 }
@@ -326,20 +361,31 @@ async function gateBy<R extends RecordRequestRow>(
     const isItsOwn =
       !(row.hasOperations ?? operationsOf(row.data) !== null) &&
       unread.includes(row.targetId?.toLowerCase() ?? "");
-    if (unread.length > 0 && creates(row) && !isItsOwn) {
-      const ids = new Set(unread);
+    // The records it changes that are no longer there.
+    const goneIds = [...changed.get(row)!].filter((id) => !exists.has(id));
+    if (
+      (unread.length > 0 || goneIds.length > 0) &&
+      creates(row) &&
+      !isItsOwn
+    ) {
+      // A set is shown without what names those records: the gone ones are
+      // left out as the unreadable ones are, and decide nothing.
+      const ids = new Set([...unread, ...goneIds]);
       partly.set(row, ids);
       const parts = partsNotShown(row.data, ids);
-      if (changesHiddenRecord(row.data, ids)) undecidable.add(row);
+      if (unread.length > 0 && changesHiddenRecord(row.data, new Set(unread)))
+        undecidable.add(row);
       else if (parts.length > 0) notShown.add(row);
       reportOnce(parts);
+      // Only gone records left out: it stays in full for its own people.
+      if (unread.length === 0) gone.add(row);
     } else if (unread.length > 0) {
       undecidable.add(row);
       withheld.add(row);
       if (!unread.some((id) => live.has(id))) gone.add(row);
-    } else if ([...changed.get(row)!].some((id) => !exists.has(id))) {
+    } else if (goneIds.length > 0) {
       // A record it changes is gone: what it copied cannot be shown to be
-      // readable (see the module comment).
+      // readable (see the module comment). A pack is not shown in part.
       withheld.add(row);
       gone.add(row);
     }
@@ -359,11 +405,17 @@ async function namedIdRows(proposalIds: readonly string[]) {
       // As `operationsOf`: a set has at least one operation.
       hasOperations: drizzleSql<boolean>`coalesce(jsonb_typeof(${proposals.data} -> 'operations') = 'array'
         and jsonb_array_length(case when jsonb_typeof(${proposals.data} -> 'operations') = 'array' then ${proposals.data} -> 'operations' else '[]'::jsonb end) > 0, false)`,
-      // A pack's payload, for its items (`packRecordIds`): the shapes
-      // `readItemPackRefs` reads, items at the top, in the envelope, or held.
-      packData: drizzleSql<unknown>`(case when jsonb_typeof(${proposals.data} -> 'items') = 'array'
+      // The payload of a request that lists the records it changes
+      // (`recordsItChanges`): a pack's items (the shapes `readItemPackRefs`
+      // reads), a set's operations, a request of `ALSO_CHANGES`.
+      listedData: drizzleSql<unknown>`(case when jsonb_typeof(${proposals.data} -> 'items') = 'array'
         or jsonb_typeof(${proposals.data} -> 'data' -> 'items') = 'array'
         or jsonb_typeof(${proposals.data} -> 'deferredWrites') = 'array'
+        or jsonb_typeof(${proposals.data} -> 'operations') = 'array'
+        or (${proposals.targetType} || '/' || ${proposals.proposalType}) in (${drizzleSql.join(
+          Object.keys(ALSO_CHANGES).map((kind) => drizzleSql`${kind}`),
+          drizzleSql`, `
+        )})
         then ${proposals.data} end)`,
       isSet: drizzleSql<boolean>`(jsonb_typeof(${proposals.data} -> 'operations') is not distinct from 'array'
         or (${proposals.targetType} in ${drizzleSql.raw(`('${CREATES_ONE.join("', '")}')`)}

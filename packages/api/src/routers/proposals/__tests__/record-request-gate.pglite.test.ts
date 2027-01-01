@@ -343,6 +343,75 @@ beforeAll(async () => {
   );
 }, 180_000);
 
+const updatePack = (ids: string[]) =>
+  request("entity/update_pack", randomUUID(), {
+    schema: 1,
+    batchId: randomUUID(),
+    items: ids.map((id) => ({
+      ref: id,
+      id,
+      subject: { kind: "company", name: SECRET },
+      patch: { description: ASKED },
+      before: { description: null },
+    })),
+  });
+const deletePack = (ids: string[]) =>
+  request("entity/delete_pack", randomUUID(), {
+    schema: "delete_pack/1",
+    batchId: randomUUID(),
+    filedAt: new Date().toISOString(),
+    total: ids.length,
+    kinds: [],
+    items: ids.map((id) => ({ ref: id, name: ASKED, kind: "company" })),
+  });
+/** A clean-up pack keeps its items at the top of its payload. */
+async function cleanupPack(recordId: string): Promise<string> {
+  const id = randomUUID();
+  await q(
+    `insert into proposals (id, status, proposal_type, target_type, target_id, workspace_id, created_by, agent_user_id, data, revision_history, created_at, updated_at)
+     values ($1, 'pending', 'cleanup_pack', 'pod_hygiene', $2, $3, $4, $4, $5::jsonb, '[]'::jsonb, now(), now())`,
+    [
+      id,
+      randomUUID(),
+      W,
+      AGENT,
+      JSON.stringify({
+        summary: `Tidy ${SECRET}`,
+        items: [
+          {
+            ref: `merge_entities:${recordId}`,
+            action: "merge_entities",
+            subject: { kind: "entity", id: recordId, name: ASKED },
+            params: { winnerId: randomUUID(), winnerName: ASKED },
+          },
+        ],
+      }),
+    ]
+  );
+  return id;
+}
+/** A set of operations, stored as the gate stores one: on the row and under `data`. */
+async function plan(operations: Record<string, unknown>[]): Promise<string> {
+  const id = randomUUID();
+  await q(
+    `insert into proposals (id, status, proposal_type, target_type, target_id, workspace_id, created_by, agent_user_id, data, revision_history, created_at, updated_at)
+     values ($1, 'pending', 'create', 'entity', $2, $3, $4, $4, $5::jsonb, '[]'::jsonb, now(), now())`,
+    [
+      id,
+      randomUUID(),
+      W,
+      AGENT,
+      JSON.stringify({
+        source: "capture",
+        summary: `Plan ${SECRET}`,
+        operations,
+        data: { source: "capture", operations },
+      }),
+    ]
+  );
+  return id;
+}
+
 describe("somebody who may not read the record", () => {
   it("sees that a request waits, in neutral words, and no way to decide", async () => {
     const id = await update(await record(KEEPER));
@@ -715,30 +784,9 @@ describe("somebody who may not read the record", () => {
   });
 
   it("a pack is read by who reads its records, gone ones included, as a request about one record is", async () => {
-    const updatePack = (ids: string[]) =>
-      request("entity/update_pack", randomUUID(), {
-        schema: 1,
-        batchId: randomUUID(),
-        items: ids.map((id) => ({
-          ref: id,
-          id,
-          subject: { kind: "company", name: SECRET },
-          patch: { description: ASKED },
-          before: { description: null },
-        })),
-      });
-    const deletePack = (ids: string[]) =>
-      request("entity/delete_pack", randomUUID(), {
-        schema: "delete_pack/1",
-        batchId: randomUUID(),
-        filedAt: new Date().toISOString(),
-        total: ids.length,
-        kinds: [],
-        items: ids.map((id) => ({ ref: id, name: ASKED, kind: "company" })),
-      });
     const readable = await record(EDITOR, { space: W });
     // As for one record: one no longer there at all, and one that was
-    // removed (a delete pack after it ran), whose owner left.
+    // removed, whose owner left.
     for (const recordId of [randomUUID(), await record(LEFT)]) {
       await q(`update entities set deleted_at = now() where id = $1`, [
         recordId,
@@ -751,6 +799,7 @@ describe("somebody who may not read the record", () => {
         const seenBy = async (viewer: string) =>
           JSON.stringify((await requestsNotNamedTo([id], viewer)).has(id));
         expect(await seenBy(EDITOR)).toBe("true");
+        // Not shown in part: all of the pack is withheld.
         expect(
           JSON.stringify(await as(EDITOR).get({ proposalId: id }))
         ).not.toContain(ASKED);
@@ -776,15 +825,80 @@ describe("somebody who may not read the record", () => {
     // Control: every record it changes is there and readable.
     const allThere = await updatePack([readable]);
     expect(await requestsNotNamedTo([allThere], EDITOR)).toEqual(new Set());
-    // A capture names ids it makes: none is there, and it stays readable.
-    const capture = await request("entity/create", randomUUID(), {
-      source: "capture",
-      items: [{ ref: "n", id: randomUUID(), title: ASKED }],
-      operations: [
-        { op: "create_entity", ref: "n", profileSlug: "note", title: ASKED },
-      ],
-    });
-    expect(await requestsNotNamedTo([capture], EDITOR)).toEqual(new Set());
+  });
+
+  it("a delete or clean-up pack after it ran reads as a single delete after it ran, to everybody", async () => {
+    const people = [KEEPER, EDITOR, ADMIN, LEFT, AGENT, HELPER];
+    const verdicts = async (id: string) =>
+      Promise.all(
+        people.map(async (viewer) =>
+          (await requestsNotNamedTo([id], viewer)).has(id)
+        )
+      );
+    const ran = async (id: string) =>
+      q(
+        `update proposals set status = 'approved', reviewed_by = $2, subject_user_id = $3 where id = $1`,
+        [id, EDITOR, KEEPER]
+      );
+    // Removed by it (its row kept), and removed then purged.
+    for (const purged of [false, true]) {
+      const [one, inPack, inCleanup] = [
+        await record(LEFT),
+        await record(LEFT),
+        await record(LEFT),
+      ];
+      const single = await request("entity/delete", one, { id: one });
+      const pack = await deletePack([inPack]);
+      const cleanup = await cleanupPack(inCleanup);
+      for (const id of [single, pack, cleanup]) await ran(id);
+      for (const recordId of [one, inPack, inCleanup]) {
+        await q(
+          purged
+            ? `delete from entities where id = $1`
+            : `update entities set deleted_at = now() where id = $1`,
+          [recordId]
+        );
+      }
+      const expected = await verdicts(single);
+      // Not vacuous: who decided it reads it, a pod admin does not.
+      expect(expected[people.indexOf(EDITOR)], `purged ${purged}`).toBe(false);
+      expect(expected[people.indexOf(ADMIN)], `purged ${purged}`).toBe(true);
+      expect(await verdicts(pack), `delete pack, purged ${purged}`).toEqual(
+        expected
+      );
+      expect(await verdicts(cleanup), `clean-up, purged ${purged}`).toEqual(
+        expected
+      );
+    }
+  });
+
+  it("a plan that changes a record that is gone leaves that record out; one that only makes new things stays readable", async () => {
+    const gone = randomUUID();
+    const changesGone = await plan([
+      { op: "create_entity", ref: "n", profileSlug: "note", title: "Call" },
+      { op: "update_entity", entityId: gone, patch: { description: ASKED } },
+    ]);
+    const onlyNew = await plan([
+      { op: "create_entity", ref: "n", profileSlug: "note", title: ASKED },
+    ]);
+    expect(await requestsNotNamedTo([changesGone, onlyNew], EDITOR)).toEqual(
+      new Set([changesGone])
+    );
+    const shown = JSON.stringify(
+      await as(EDITOR).get({ proposalId: changesGone })
+    );
+    // Shown in part: what it makes, never what it asked of the gone record.
+    expect(shown).toContain("Call");
+    expect(shown).not.toContain(ASKED);
+    expect(
+      JSON.stringify(await as(EDITOR).get({ proposalId: onlyNew }))
+    ).toContain(ASKED);
+    // Made for them: shown in full.
+    await q(`update proposals set subject_user_id = $2 where id = $1`, [
+      changesGone,
+      KEEPER,
+    ]);
+    expect(await requestsNotNamedTo([changesGone], KEEPER)).toEqual(new Set());
   });
 });
 
