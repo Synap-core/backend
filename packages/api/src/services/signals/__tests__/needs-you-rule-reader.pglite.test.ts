@@ -77,6 +77,7 @@ import { attachPathSections } from "../../focus-sessions/session-path-sections.j
 import { classifyPendingProposals } from "../../proposals/proposal-needs-you.js";
 import { resolveScope } from "../../../utils/scope-filter.js";
 import { installEventProjections } from "@synap/database/testing/event-projections";
+import { pgliteRecordRuleDdl } from "../../../__tests__/pglite-ddl.js";
 
 const NOW = new Date("2026-10-27T12:00:00.000Z");
 const DAY = 24 * 3_600_000;
@@ -170,6 +171,7 @@ describe("listNeedsYouOwed + countNeedsYou: THE rule through the reader", () => 
     ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }
+    await h.client!.exec(pgliteRecordRuleDdl());
     // The needs-you clock reads the agent clock's projection (0550): its
     // table and triggers, from the migrations, as on a pod.
     await installEventProjections((s) => h.client!.exec(s));

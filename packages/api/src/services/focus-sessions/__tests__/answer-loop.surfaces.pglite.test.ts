@@ -46,7 +46,8 @@ vi.mock("@synap/database", async (importOriginal) => {
   const pg = await h.init();
   return { ...actual, db: pg, getDb: async () => pg };
 });
-vi.mock("../../../lib/event-helpers.js", () => ({
+vi.mock("../../../lib/event-helpers.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   logRequested: async () => "evt",
 }));
 
@@ -75,6 +76,7 @@ import {
 import { projectContinuationPacket } from "../continuation-packet.js";
 import { computeSessionNudges } from "../session-nudges.js";
 import { answerExpectedOutput } from "../answer-slot.js";
+import { pgliteRecordRuleDdl } from "../../../__tests__/pglite-ddl.js";
 
 const USER = "user-1";
 const BASIC =
@@ -135,6 +137,7 @@ beforeAll(async () => {
   ]) {
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   }
+  await h.client!.exec(pgliteRecordRuleDdl());
   await q(
     `insert into focus_sessions (id, user_id, workspace_id, project_id, title, goal, status, expected_outputs, metadata, origin, criteria, created_at, updated_at, started_at)
      values ($1, $2, null, null, 'Ship billing', 'Bill customers', 'active', $3::jsonb, '{}'::jsonb, 'human', '[]'::jsonb, now(), now(), now())`,

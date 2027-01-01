@@ -45,7 +45,10 @@ vi.mock("@synap/events", async (importOriginal) => ({
 
 import { PGlite } from "@electric-sql/pglite";
 import type { PgTable } from "drizzle-orm/pg-core";
-import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
+import {
+  pgliteRecordRuleDdl,
+  pgliteTableDdl,
+} from "../../../__tests__/pglite-ddl.js";
 import { drizzle } from "drizzle-orm/pglite";
 import {
   eventOutbox,
@@ -101,13 +104,6 @@ const DDL = `
     released_at timestamptz, released_by text, release_reason text,
     settled jsonb, replaced_by_link_id uuid, valid_from timestamptz
   );
-  create table proposals (
-    id uuid primary key, workspace_id text, session_id uuid,
-    status text not null, proposal_type text not null,
-    target_type text not null default 'entity', target_id text not null,
-    data jsonb not null, external_dispatched_at timestamptz,
-    created_at timestamptz not null default now()
-  );
   create table focus_sessions (id uuid primary key, user_id text not null);
   -- The idempotency lookup's owner floor reads connection owners from here.
   create table secrets (id uuid primary key default gen_random_uuid(), user_id text not null);
@@ -128,20 +124,9 @@ type Database = typeof DatabaseHandle;
 async function freshDb() {
   const client = new PGlite();
   await client.exec(DDL);
-  // The requests as the schema declares them, and what the rule on whose a
-  // request is reads (people, pod admins, who left).
-  {
-    const { pgliteTableDdl: ddlOf } =
-      await import("../../../__tests__/pglite-ddl.js");
-    const tables = await import("@synap/database/schema");
-    for (const t of [
-      tables.users,
-      tables.workspaces,
-      tables.workspaceMembers,
-      tables.podMembers,
-    ])
-      await client.exec(ddlOf(t as never));
-  }
+  // The requests as the schema declares them, then what their readers read.
+  await client.exec(pgliteTableDdl(proposals as unknown as PgTable));
+  await client.exec(pgliteRecordRuleDdl());
   await client.exec(pgliteTableDdl(eventOutbox as unknown as PgTable));
   const database = drizzle(client, {
     schema: { proposals },
@@ -185,8 +170,8 @@ async function insertProposal(
   }
 ) {
   await client.query(
-    `insert into proposals (id, session_id, status, proposal_type, target_id, data, created_at, external_dispatched_at)
-     values ($1, $2, $3, 'import.graph', $4, $5::jsonb, ${opts.createdAt ?? "now()"}, ${
+    `insert into proposals (id, session_id, status, proposal_type, target_type, target_id, data, created_at, external_dispatched_at)
+     values ($1, $2, $3, 'import.graph', 'entity', $4, $5::jsonb, ${opts.createdAt ?? "now()"}, ${
        opts.externalDispatched ? "now()" : "null"
      })`,
     [

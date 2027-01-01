@@ -103,6 +103,7 @@ import {
 } from "../ask-resolves-when.js";
 import { stampAskLife } from "../update-session.js";
 import { blockExpectedOutput } from "../block-output.js";
+import { pgliteRecordRuleDdl } from "../../../__tests__/pglite-ddl.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const M0499 = readFileSync(
@@ -222,6 +223,7 @@ beforeAll(async () => {
   ]) {
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   }
+  await h.client!.exec(pgliteRecordRuleDdl());
   await h.client!.exec(M0499);
   await q(
     `insert into users (id, email, locale, timezone) values ($1, 'p@example.com', 'en', 'Europe/Paris'), ($2, 'o@example.com', 'en', null)`,

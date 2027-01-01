@@ -86,6 +86,7 @@ import {
   eq,
 } from "@synap/database";
 import { projectContinuationPacket } from "../continuation-packet.js";
+import { pgliteRecordRuleDdl } from "../../../__tests__/pglite-ddl.js";
 
 const USER = "user-1";
 const BASIC =
@@ -165,6 +166,7 @@ beforeAll(async () => {
   ]) {
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   }
+  await h.client!.exec(pgliteRecordRuleDdl());
   await q(
     `insert into projects (id, user_id, workspace_id, name, status, created_at, updated_at)
      values ($1, $2, null, 'Research to spec', 'active', now(), now())`,

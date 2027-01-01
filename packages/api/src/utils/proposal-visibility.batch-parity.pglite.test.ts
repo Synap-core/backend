@@ -43,6 +43,7 @@ import {
   assertProposalVisibleTo,
   visibleProposalIds,
 } from "./proposal-visibility.js";
+import { pgliteRecordRuleDdl } from "../__tests__/pglite-ddl.js";
 
 function ddlFor(table: PgTable): string {
   const cfg = getTableConfig(table);
@@ -96,6 +97,7 @@ beforeAll(async () => {
   ]) {
     await client.exec(ddlFor(t as unknown as PgTable));
   }
+  await client.exec(pgliteRecordRuleDdl());
   await client.exec(`
     insert into users (id, email, user_type) values
       ${VIEWERS.map((v) => `('${v}', '${v}@x.test', 'human')`).join(", ")};

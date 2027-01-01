@@ -113,6 +113,7 @@ import {
 } from "../../intake/record-session-run-manifest.js";
 import type { revertSession } from "../revert-session.js";
 import { listRunSources } from "../run-sources.js";
+import { pgliteRecordRuleDdl } from "../../../__tests__/pglite-ddl.js";
 
 const USER = "user-1";
 const OTHER = "user-2";
@@ -336,6 +337,7 @@ describe("rerunSession — a rerun is a new session spawned from the previous on
       ])
         await h.client!.exec(ddlOf(t as never));
     }
+    await h.client!.exec(pgliteRecordRuleDdl());
   });
   beforeEach(async () => {
     await h.client!.exec(

@@ -124,7 +124,10 @@ vi.mock("../services/outputs/landed-outputs.js", () => ({
 }));
 
 import type { PgTable } from "drizzle-orm/pg-core";
-import { pgliteTableDdl } from "../__tests__/pglite-ddl.js";
+import {
+  pgliteRecordRuleDdl,
+  pgliteTableDdl,
+} from "../__tests__/pglite-ddl.js";
 import {
   focusSessions,
   notifications,
@@ -200,6 +203,7 @@ beforeAll(async () => {
   ]) {
     await h.client!.exec(pgliteTableDdl(t as unknown as PgTable));
   }
+  await h.client!.exec(pgliteRecordRuleDdl());
   // The needs-you clock reads the agent clock's projection (0550): its
   // table and triggers, from the migrations, as on a pod.
   await installEventProjections((s) => h.client!.exec(s));

@@ -64,6 +64,7 @@ import {
   reactionMatches,
 } from "@synap/jobs/utils/reactions.js";
 import { DECLINED_IMPORT_RUN_REACTION_ID } from "@synap/jobs/utils/reactions/built-ins/imports.js";
+import { pgliteRecordRuleDdl } from "../../../__tests__/pglite-ddl.js";
 
 const RULE = BUILT_IN_REACTIONS.find(
   (r) => r.id === DECLINED_IMPORT_RUN_REACTION_ID
@@ -125,6 +126,7 @@ beforeAll(async () => {
     schema.podMembers,
   ])
     await h.client!.exec(pgliteTableDdl(t as never));
+  await h.client!.exec(pgliteRecordRuleDdl());
 });
 
 beforeEach(async () => {

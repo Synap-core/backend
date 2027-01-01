@@ -32,6 +32,7 @@ import {
   findPriorImportGraphProposal,
   importGraphIdempotencyKey,
 } from "../structuring.js";
+import { pgliteRecordRuleDdl } from "../../../__tests__/pglite-ddl.js";
 
 const USER = "user-1";
 const BASIC =
@@ -97,6 +98,7 @@ describe("import.graph idempotency namespace — a rerun files its own proposal"
     client = new PGlite();
     await client.exec(ddlFor(proposals as unknown as PgTable));
     await client.exec(ddlFor(users as unknown as PgTable));
+    await client.exec(pgliteRecordRuleDdl());
     database = drizzle(client) as unknown as typeof DatabaseHandle;
   });
   beforeEach(async () => {

@@ -55,6 +55,7 @@ import {
 } from "@synap/database";
 import { focusSessionsRouter } from "../../../routers/focus-sessions.js";
 import * as ruleTables from "@synap/database/schema";
+import { pgliteRecordRuleDdl } from "../../../__tests__/pglite-ddl.js";
 
 const USER = "user-1";
 const DOC_DECK = randomUUID();
@@ -100,6 +101,7 @@ describe("focusSessions.outputs — outcomes / inputs / unattached reach the wir
     ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }
+    await h.client!.exec(pgliteRecordRuleDdl());
     await h.client!.exec(
       readFileSync(
         join(

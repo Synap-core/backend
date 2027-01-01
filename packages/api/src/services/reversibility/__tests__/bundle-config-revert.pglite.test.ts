@@ -35,7 +35,10 @@ vi.mock("@synap/events", async (importOriginal) => ({
 
 import { PGlite } from "@electric-sql/pglite";
 import type { PgTable } from "drizzle-orm/pg-core";
-import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
+import {
+  pgliteRecordRuleDdl,
+  pgliteTableDdl,
+} from "../../../__tests__/pglite-ddl.js";
 import { drizzle } from "drizzle-orm/pglite";
 import {
   eventOutbox,
@@ -90,13 +93,6 @@ const DDL = `
     released_at timestamptz, released_by text, release_reason text,
     settled jsonb, replaced_by_link_id uuid, valid_from timestamptz
   );
-  create table proposals (
-    id uuid primary key, workspace_id text, session_id uuid,
-    status text not null, proposal_type text not null,
-    target_type text not null default 'entity', target_id text not null,
-    data jsonb not null, external_dispatched_at timestamptz,
-    created_at timestamptz not null default now()
-  );
   create table focus_sessions (id uuid primary key, user_id text not null);
   create table playbooks (
     id uuid primary key, name text not null, status text not null,
@@ -114,6 +110,9 @@ type Database = typeof DatabaseHandle;
 async function freshDb() {
   const client = new PGlite();
   await client.exec(DDL);
+  // The requests as the schema declares them, then what their readers read.
+  await client.exec(pgliteTableDdl(proposals as unknown as PgTable));
+  await client.exec(pgliteRecordRuleDdl());
   await client.exec(pgliteTableDdl(eventOutbox as unknown as PgTable));
   const database = drizzle(client, {
     schema: { proposals },
@@ -148,8 +147,8 @@ async function fileAndApply(
 ) {
   const proposalId = randomUUID();
   await client.query(
-    `insert into proposals (id, session_id, status, proposal_type, target_id, data)
-     values ($1, $2, 'approved', 'capture.graph', $3, $4::jsonb)`,
+    `insert into proposals (id, session_id, status, proposal_type, target_type, target_id, data)
+     values ($1, $2, 'approved', 'capture.graph', 'entity', $3, $4::jsonb)`,
     [
       proposalId,
       sessionId,

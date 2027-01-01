@@ -366,7 +366,21 @@ export function pgliteSchemaDdl(tables: readonly PgTable[]): string {
     ...WAIT_TABLES.filter((t) => needs([schema.focusSessions], t)),
   ]
     .map((t) => tableWithIndexDdl(t, pgliteTableDdl(t)))
+    .concat(readersOf(tables))
     .join("\n");
+}
+
+/**
+ * For a suite that holds `proposals`: what its readers are read from
+ * ({@link REQUEST_READER_TABLES}), after the suite's own tables and only those
+ * it lacks, each created only if it is not there yet.
+ */
+function readersOf(tables: readonly PgTable[]): string[] {
+  const names = new Set(tables.map((t) => getTableConfig(t).name));
+  if (!names.has(getTableConfig(schema.proposals).name)) return [];
+  return REQUEST_READER_TABLES.filter(
+    (t) => !names.has(getTableConfig(t).name)
+  ).map(ifMissing);
 }
 
 /**
@@ -379,29 +393,29 @@ export function pgliteSchemaDdl(tables: readonly PgTable[]): string {
  */
 export function pgliteWaitsDdl(): string {
   return [...WAIT_TABLES, schema.eventOutbox, ...ASK_READ_TABLES]
-    .map((t) =>
-      tableWithIndexDdl(
-        t,
-        pgliteTableDdl(t).replace(
-          /^create table /,
-          "create table if not exists "
-        )
-      )
-    )
+    .map((t) => tableWithIndexDdl(t, ifMissing(t)))
+    .concat(REQUEST_READER_TABLES.map(ifMissing))
     .join("\n");
 }
 
 /**
- * What asking "may this person read the record a request names" reads
- * (`services/proposals/record-gate.ts`): every door that lists, shows or
- * decides requests asks it. Each table only if it is not there yet: run it
- * AFTER the suite's own tables.
+ * WHAT A REQUEST'S READERS ARE READ FROM: every door that lists, shows or
+ * decides requests asks who may read a request (`userVisibleWhere` on
+ * `proposals`, the personal rule in `personal-proposal-targets.ts`, the
+ * person behind an agent in `owner-person.ts`) and the record it names
+ * (`services/proposals/record-gate.ts`, the owner's right included). A suite
+ * that holds `proposals` holds these too: {@link pgliteSchemaDdl} adds them
+ * to `proposals` by itself, and a suite that builds its tables another way
+ * runs {@link pgliteRecordRuleDdl} after them. The tripwire
+ * `request-reader-tables.tripwire.test.ts` compiles those rules and fails when
+ * one reads a table this set lacks.
  */
-const RECORD_RULE_TABLES: readonly PgTable[] = [
+export const REQUEST_READER_TABLES: readonly PgTable[] = [
   schema.entities,
   schema.entityFacets,
   schema.profiles,
   schema.users,
+  schema.apiKeys,
   schema.workspaces,
   schema.workspaceMembers,
   schema.podMembers,
@@ -410,12 +424,23 @@ const RECORD_RULE_TABLES: readonly PgTable[] = [
   schema.relations,
   schema.links,
   schema.spaceAccess,
+  schema.documents,
 ];
 
+/** Each table only if it is not there yet (a suite's own copy stays). */
+function ifMissing(t: PgTable): string {
+  return pgliteTableDdl(t).replace(
+    /^create table /,
+    "create table if not exists "
+  );
+}
+
+/**
+ * The {@link REQUEST_READER_TABLES}, each only if it is not there yet: run it
+ * AFTER the suite's own tables.
+ */
 export function pgliteRecordRuleDdl(): string {
-  return RECORD_RULE_TABLES.map((t) =>
-    pgliteTableDdl(t).replace(/^create table /, "create table if not exists ")
-  ).join("\n");
+  return REQUEST_READER_TABLES.map(ifMissing).join("\n");
 }
 
 /**

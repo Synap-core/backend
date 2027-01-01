@@ -20,6 +20,7 @@ import {
   buildImportGraphProposalData,
   importGraphIdempotencyKey,
 } from "../services/import/structuring.js";
+import { pgliteRecordRuleDdl } from "../__tests__/pglite-ddl.js";
 
 const OWNER = "user-1";
 /** An agent-user the owner created — the owner's authorship lineage. */
@@ -103,6 +104,7 @@ describe("findRejectedConnectionSyncImport", () => {
     // The owner floor is the authorship lineage (`authoredByUser`), whose
     // subquery reads `users`: the owner's agent-users, and another human's.
     await client.exec(ddlFor(users as unknown as PgTable));
+    await client.exec(pgliteRecordRuleDdl());
     await client.query(
       `insert into users (id, user_type, created_by_user_id) values
          ($1, 'human', null), ($2, 'agent', $1), ('user-2', 'human', null), ($3, 'agent', 'user-2')`,

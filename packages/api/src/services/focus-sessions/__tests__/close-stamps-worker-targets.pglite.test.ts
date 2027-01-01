@@ -54,7 +54,8 @@ vi.mock("../../../utils/permission-check.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   checkPermissionOrPropose: async () => ({ granted: true }),
 }));
-vi.mock("../../../lib/event-helpers.js", () => ({
+vi.mock("../../../lib/event-helpers.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   logRequested: async () => undefined,
 }));
 vi.mock("../../proposals/expire-lapsed-proposals.js", () => ({
@@ -73,7 +74,10 @@ import {
   sessionRunners,
 } from "@synap/database";
 import { completeFocusSession } from "../complete-session.js";
-import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
+import {
+  pgliteRecordRuleDdl,
+  pgliteTableDdl,
+} from "../../../__tests__/pglite-ddl.js";
 
 const USER = "user-close-1";
 const q = <T>(sql: string, params?: unknown[]) =>
@@ -93,6 +97,7 @@ beforeAll(async () => {
     proposals,
   ])
     await h.client!.exec(pgliteTableDdl(t as unknown as PgTable));
+  await h.client!.exec(pgliteRecordRuleDdl());
 }, 120_000);
 
 async function edge(

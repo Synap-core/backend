@@ -220,6 +220,7 @@ import {
   registerPodHygieneExecutors,
 } from "../../../routers/proposals/executors/pod-hygiene.js";
 import { proposalExecRegistry } from "../../../routers/proposals/execution-registry.js";
+import { pgliteRecordRuleDdl } from "../../../__tests__/pglite-ddl.js";
 
 const A = "user-a";
 const B = "user-b";
@@ -409,6 +410,7 @@ beforeAll(async () => {
   ]) {
     await h.client!.exec(ddlFor(t as PgTable));
   }
+  await h.client!.exec(pgliteRecordRuleDdl());
   registerPodHygieneExecutors();
 });
 
