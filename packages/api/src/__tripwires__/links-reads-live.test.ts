@@ -56,7 +56,8 @@ const PACKAGES = join(__dirname, "..", "..", "..");
 
 /** Unfiltered reads of `links`, per file (relative to `packages/`). */
 const UNFILTERED_READ_ALLOWANCE: Record<string, number> = {
-  "api/src/access/session-counted-spaces.ts": 2,
+  "api/src/access/session-counted-places.ts": 1,
+  "api/src/access/session-counted-spaces.ts": 1,
   "api/src/connectors/external-dispatch.ts": 3,
   "api/src/connectors/unipile-connection.ts": 1,
   "api/src/routers/capabilities.ts": 1,
