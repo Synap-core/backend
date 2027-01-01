@@ -536,8 +536,15 @@ describe("the request: anything but new records and links from them", () => {
     for (const proposalType of ["capture.graph", "create"]) {
       expect(isOrdinaryImportShape({ ...row, proposalType })).toBe(false);
     }
-    await refused({ ...row, workspaceId: W2 }, "not_granted_here");
-    await refused({ ...row, workspaceId: null }, "not_granted_here");
+    const there = { homes: homesIn({ [W2]: 2 }) };
+    await refused(
+      rowOf(PLAIN(), there, { workspaceId: W2 }),
+      "not_granted_here"
+    );
+    await refused(
+      rowOf(PLAIN(), { homes: homesIn({}) }, { workspaceId: null }),
+      "not_granted_here"
+    );
   });
 });
 

@@ -7,7 +7,8 @@
  *   {@link isOrdinaryRunShape}  the request, pure: known keys only
  *   {@link isOrdinaryRun}       the playbook it names, as it is NOW
  *
- * WHAT APPROVING A RUN DOES. It starts the playbook once, as the person
+ * WHAT APPROVING A RUN DOES. It starts the playbook once, as the person the
+ * request is for, so only the approver's own request qualifies
  * (`executors/playbook.ts` replays `playbooks.run`). It writes no grant and no
  * capability. But, on the pod's sheet, it can also:
  *   - hand the work to an agent (`handToAgentId`, `stageRunners`, the
@@ -58,6 +59,8 @@ export interface RunProposalRow {
   targetType: string;
   proposalType: string;
   data: unknown;
+  /** The person it was asked for: the run starts as them. */
+  subjectUserId?: string | null;
 }
 
 export function isRunDoor(p: {
@@ -246,6 +249,10 @@ async function playbookMayRunOnATap(
   const workspaceId = p.workspaceId;
   const run = asBag(asBag(p.data)?.data);
   if (!workspaceId || !run) return false;
+  // The run starts as the person it was asked for (`personStartingRequest`),
+  // with their choice of who works it: everything below is read for the
+  // approver, so it must be their own request.
+  if (!p.subjectUserId || p.subjectUserId !== userId) return false;
   const db = await getDb();
 
   // The playbook the approval would start (`executors/playbook.ts`: by id, else

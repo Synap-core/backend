@@ -42,8 +42,6 @@ import {
   getRequestGrant,
   inArray,
   ProfileResolutionService,
-  proposalProjectExplicitOnly,
-  resolveProjectPlacement,
 } from "@synap/database";
 import { permits } from "@synap/governance-policy/grants";
 import { createLogger } from "@synap-core/core";
@@ -64,6 +62,7 @@ import {
   isPlainCreateOp,
   ORDINARY_COMPOSITE_MAX_OPS,
 } from "./ordinary-create-op.js";
+import { joinsAProject } from "./ordinary-project.js";
 
 const logger = createLogger({ module: "ordinary-import" });
 
@@ -286,13 +285,7 @@ async function importMayLandOnATap(
   const db = await getDb();
 
   // Filed into a project, its members would see the records.
-  const filed = await resolveProjectPlacement(db, {
-    userId,
-    explicitProjectId: p.projectId ?? null,
-    sessionId: p.sessionId,
-    explicitOnly: proposalProjectExplicitOnly(p.data),
-  });
-  if (filed.projectId) return false;
+  if (await joinsAProject(db, p, userId)) return false;
 
   // Each kind, as the approval resolves it: a kind of thing (not a role) whose
   // records live in this space, and only the fields it has.

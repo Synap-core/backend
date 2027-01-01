@@ -30,7 +30,7 @@
  *             the approval links only when it is this capture's own raw text
  *   fields    {@link changesOnlyWhatWasJudged}: every property name is a field
  *             of the record's kind, so the approval writes it under that name;
- *             a create names no existing record
+ *             a create names no existing record and joins no project
  *   classes   not sensitive (`SENSITIVE_APPROVALS`, read WITHOUT the pod's
  *             switched-off rows), not filed as the person, no page-only reason
  *   undo      the pod's own undo planner says it can be undone
@@ -129,6 +129,7 @@ import {
   mayMergeOntoExisting,
   ORDINARY_COMPOSITE_MAX_OPS,
 } from "./ordinary-create-op.js";
+import { joinsAProject } from "./ordinary-project.js";
 import {
   isImportDoor,
   isOrdinaryImport,
@@ -463,7 +464,8 @@ async function isThisCapturesRaw(
  * A create under an id that names a record lands on that record.
  *
  * And a document the approval links to what it creates is one this request's
- * own capture kept ({@link isThisCapturesRaw}).
+ * own capture kept ({@link isThisCapturesRaw}). And a new record joins no
+ * project: its members would read it.
  */
 async function changesOnlyWhatWasJudged(
   p: OrdinaryProposalRow,
@@ -480,6 +482,15 @@ async function changesOnlyWhatWasJudged(
     ),
   ];
   if (linked.length > 0 && !(await isThisCapturesRaw(p, userId, linked))) {
+    return false;
+  }
+
+  // A new record joins the request's project, or its session's.
+  if (
+    (isCompositeProposalData(p.data as never) ||
+      (p.targetType === "entity" && p.proposalType === "create")) &&
+    (await joinsAProject(db, p, userId))
+  ) {
     return false;
   }
 
