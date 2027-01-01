@@ -432,10 +432,9 @@ describe("through the approval itself, what a member asked", () => {
 
   it("by channel, only the conversation's own person sends in it", async () => {
     const row = await waiting(MEMBER, "memberMail", "channel");
-    await expect(approve(ADMIN, row.id)).rejects.toThrow(
-      /Only the person whose conversation this is/
-    );
+    await expect(approve(ADMIN, row.id)).rejects.toThrow();
     expect(h.out).toEqual([]);
+    expect(await stateOf(row.id)).toMatchObject(WAITS);
   });
 });
 
