@@ -23,13 +23,13 @@ export function drawnGroups(
 }
 
 /**
- * The choices offered: "almost everything" only when the pod can open sends,
- * because it is the level that adds them.
+ * The choices offered: "almost everything" only when the pod can open every
+ * group, because that is what it stands for.
  */
 export function drawnLevels(
   decidable: readonly AppDecidesGroup[]
 ): NamedLevel[] {
-  return decidable.includes("sends")
+  return APP_DECIDES_GROUPS.every((g) => decidable.includes(g))
     ? ["none", "daily", "almost"]
     : ["none", "daily"];
 }

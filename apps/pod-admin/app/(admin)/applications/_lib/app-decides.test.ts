@@ -25,10 +25,10 @@ describe("levelOf", () => {
     expect(levelOf(APP_DECIDES_DEFAULT)).toBe("daily");
     expect(levelOf(["imports", "changes", "followups"])).toBe("daily");
     expect(levelOf(["changes", "followups", "imports", "sends"])).toBe(
-      "almost"
+      "custom"
     );
     expect(levelOf(["changes"])).toBe("custom");
-    expect(levelOf([...APP_DECIDES_GROUPS])).toBe("custom");
+    expect(levelOf([...APP_DECIDES_GROUPS])).toBe("almost");
   });
 
   it("each named level round-trips", () => {
@@ -55,8 +55,9 @@ describe("what is drawn", () => {
     ]);
   });
 
-  it("offers the third choice only when sends can be opened", () => {
+  it("offers the third choice only when every group can be opened", () => {
     expect(drawnLevels(THREE)).toEqual(["none", "daily"]);
+    expect(drawnLevels([...THREE, "sends"])).toEqual(["none", "daily"]);
     expect(drawnLevels(APP_DECIDES_GROUPS)).toEqual([
       "none",
       "daily",
@@ -68,10 +69,7 @@ describe("what is drawn", () => {
     expect(atLevel("almost", THREE)).toEqual([...THREE]);
     expect(atLevel("none", THREE)).toEqual([]);
     expect(atLevel("almost", APP_DECIDES_GROUPS)).toEqual([
-      "changes",
-      "followups",
-      "imports",
-      "sends",
+      ...APP_DECIDES_GROUPS,
     ]);
   });
 

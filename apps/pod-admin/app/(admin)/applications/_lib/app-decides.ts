@@ -33,9 +33,9 @@ export type AppDecidesLevel = "none" | "daily" | "almost" | "custom";
 const sameSet = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((g) => b.includes(g));
 
-/** The everyday groups, and the same plus sends: the two named levels above none. */
+/** The two named levels above none: the everyday groups, and every group. */
 const DAILY = APP_DECIDES_DEFAULT;
-const ALMOST = APP_DECIDES_GROUPS.filter((g) => g !== "deletions");
+const ALMOST: readonly AppDecidesGroup[] = APP_DECIDES_GROUPS;
 
 /** Which named level a list is, or "custom" when it is none of them. */
 export function levelOf(list: readonly AppDecidesGroup[]): AppDecidesLevel {
