@@ -44,6 +44,7 @@ import {
   skills,
 } from "@synap/database/schema";
 import { ownerPrivateVisibleWhere } from "../utils/user-visible-where.js";
+import { canManageMcpServer } from "../utils/workspace-role.js";
 import { getMessagingConnector } from "./index.js";
 import { resolveBroker } from "./index.js";
 import type { SyncConnectorConnection } from "./SyncConnector.js";
@@ -57,6 +58,10 @@ import {
   UNDECIDED_PROPOSAL_STATUSES,
   endReplacedProposal,
   getOpenSupersedes,
+  accountRefusalMessage,
+  AccountOfAnotherError,
+  getApprovedRequest,
+  refusesAccountOf,
 } from "@synap/database";
 import { settleSupersededProposals } from "../services/proposals/settle-superseded.js";
 import {
@@ -337,12 +342,13 @@ import {
   GITHUB_API_BASE_URL,
 } from "./code-host-credential.js";
 import { isUuid } from "@synap-core/types/property-render";
-import { credentialKind } from "../services/capabilities/credential-kind.js";
+import { askersAccountRefusal, type Asker } from "./askers-account.js";
 import {
   reviewedKeyChangedMessage,
   reviewedKeyOf,
   type ReviewedKeys,
 } from "./reviewed-keys.js";
+import { credentialKind } from "../services/capabilities/credential-kind.js";
 import {
   acceptedWays,
   describeWay,
@@ -546,6 +552,9 @@ export async function resolveNangoCall(
     }
   | { ok: false; result: TriggerProviderActionResult }
 > {
+  if (refusesAccountOf(userId)) {
+    return { ok: false, result: accountOfAnotherResult() };
+  }
   const resolved = await resolveBroker("nango");
   if (!resolved.ok) {
     return {
@@ -1452,6 +1461,14 @@ export async function sendExternalMessage(
   }
   // The account is the caller's own, whichever door named it: a send by
   // thread alone has no channel to scope it, so it is checked here.
+  if (requestMayNotUse(userId, input.proposalId)) {
+    return {
+      success: false,
+      error: accountRefusalMessage(),
+      errorClass: "permission",
+      providerRef: provider,
+    };
+  }
   if (connector.requiresAccount()) {
     if (!accountId) {
       return {
@@ -1631,7 +1648,6 @@ export async function sendExternalMessage(
       workspaceId: input.delivery.workspaceId,
       provider: provider ?? "messaging",
       channelRef: threadId,
-      content: body,
     });
   }
 
@@ -1705,6 +1721,15 @@ async function sendOnChannel(args: {
     return {
       success: false,
       error: "Only the person whose conversation this is can send in it.",
+      errorClass: "permission",
+      providerRef: provider,
+    };
+  }
+  // Whatever the connector: a mailbox behind a bridge is a person's too.
+  if (requestMayNotUse(channel.userId, input.proposalId)) {
+    return {
+      success: false,
+      error: accountRefusalMessage(),
       errorClass: "permission",
       providerRef: provider,
     };
@@ -2384,6 +2409,12 @@ export interface TriggerProviderActionInput {
    */
   reviewedKeys?: ReviewedKeys | null;
   /**
+   * Who the approved request was made as (`askers-account.ts`), set only by an
+   * approval's replay; null when the request does not say. Another person's
+   * personal connection never acts in its place.
+   */
+  askedAs?: Asker | null;
+  /**
    * BYPASS CONTRACT (Wave 3a/3b): set ONLY by the `capability/run` proposal
    * executor (and the auto `run` decision re-entry), and by
    * `services/webhooks/connect-inbound-source.ts`: its approval executor
@@ -2792,6 +2823,8 @@ export async function resolveDirectVaultCredential(args: {
   workspaceId?: string | null;
   /** See OWN-CAPABILITY above. Only `vaultHandler` sets it, after checking it. */
   boundToCallingCapability?: boolean;
+  /** See `resolveVaultSecret`: the key is nobody's own here. */
+  shared?: boolean;
 }): Promise<
   | { ok: true; secret: string }
   | { ok: false; result: TriggerProviderActionResult }
@@ -2810,17 +2843,25 @@ export async function resolveDirectVaultCredential(args: {
       vaultId,
       ownerUserId,
       field,
-      ungated
+      ungated && !args.shared
         ? undefined
         : {
-            requireGrant: true,
-            redeemer: {
-              agentUserId: effectiveActor,
-              workspaceId: args.workspaceId ?? null,
-            },
+            ...(ungated
+              ? {}
+              : {
+                  requireGrant: true,
+                  redeemer: {
+                    agentUserId: effectiveActor,
+                    workspaceId: args.workspaceId ?? null,
+                  },
+                }),
+            ...(args.shared ? { shared: true } : {}),
           }
     );
   } catch (err) {
+    if (err instanceof AccountOfAnotherError) {
+      return { ok: false, result: accountOfAnotherResult() };
+    }
     return {
       ok: false,
       result: {
@@ -2860,7 +2901,12 @@ export async function resolveMcpServerAuthHeader(
     userId: string;
     agentUserId?: string | null;
     workspaceId?: string | null;
-  }
+  },
+  /**
+   * Where the server is placed (a space, or `null` for the pod). Its key was
+   * given to that place when the key's owner manages it.
+   */
+  serverWorkspaceId?: string | null
 ): Promise<
   { ok: true; headers: Record<string, string> } | { ok: false; error: string }
 > {
@@ -2884,6 +2930,11 @@ export async function resolveMcpServerAuthHeader(
     userId: actor.userId,
     agentUserId: actor.agentUserId,
     workspaceId: actor.workspaceId,
+    ...(serverWorkspaceId !== undefined &&
+    isPlacedForRequest(serverWorkspaceId) &&
+    (await canManageMcpServer(secretRow.userId, serverWorkspaceId))
+      ? { shared: true }
+      : {}),
   });
   if (!resolved.ok) {
     return {
@@ -2925,6 +2976,52 @@ async function isOwnCapabilityKey(
   return capEdge?.capabilityId === secretRow.capabilityId;
 }
 
+/** Is a row placed here (a space, or the whole pod) there for this request? */
+function isPlacedForRequest(placedIn: string | null): boolean {
+  const request = getApprovedRequest();
+  return !!request && (placedIn === null || placedIn === request.workspaceId);
+}
+
+/**
+ * Is this the key of a tool PLACED in the space of the approved request being
+ * applied, or for the whole pod? Whoever put it there gave it to them: the
+ * tool's own static key, set by the key's owner (they made the tool, or the
+ * key is their connection of the tool's capability). The tool must be on: a
+ * change of its key or address turns it off until it is reviewed. Never a key
+ * picked for the call, nor one resolved per person.
+ */
+async function isKeyOfPlacedTool(
+  secretRow: { userId: string; capabilityId: string | null },
+  vaultId: string,
+  tool: ToolRow,
+  input: TriggerProviderActionInput
+): Promise<boolean> {
+  if (!isPlacedForRequest(tool.workspaceId)) return false;
+  if (
+    !usesToolCredential(tool.authBinding) ||
+    tool.credentialRef !== `vault://${vaultId}` ||
+    input.connectionSelector?.connectionId ||
+    input.connectionSelector?.contextObjectId
+  )
+    return false;
+  // A way to connect is governed by its tool.
+  const governing = tool.methodOf
+    ? await db.query.tools.findFirst({
+        where: eq(tools.id, tool.methodOf),
+        columns: { approved: true },
+      })
+    : tool;
+  if (!governing?.approved) return false;
+  return (
+    tool.createdBy === secretRow.userId ||
+    (await isOwnCapabilityKey(
+      secretRow,
+      tool.methodOf ?? tool.id,
+      secretRow.userId
+    ))
+  );
+}
+
 const vaultHandler: SchemeHandler = async ({ input, tool }) => {
   const { userId, provider, method, path, accountHint } = input;
   let body = input.body;
@@ -2951,6 +3048,12 @@ const vaultHandler: SchemeHandler = async ({ input, tool }) => {
     ? await guardMessagingAccount(userId, method, guardTarget.url, input)
     : undefined;
   if (accountScope?.kind === "refuse") return notYourAccountResult();
+  // The provider's host: the account is the personal part, not the key.
+  const onProviderHost =
+    accountScope !== undefined && accountScope.kind !== "not_provider";
+  if (onProviderHost && refusesAccountOf(userId)) {
+    return accountOfAnotherResult();
+  }
 
   // The hosted sign-in link: the account it connects belongs to the person
   // who asked for it, so the pod puts that person's signed state on it and
@@ -3020,6 +3123,10 @@ const vaultHandler: SchemeHandler = async ({ input, tool }) => {
       tool.methodOf ?? tool.id,
       userId
     ),
+    ...(onProviderHost ||
+    (await isKeyOfPlacedTool(secretRow, vaultId, tool, input))
+      ? { shared: true }
+      : {}),
   });
   if (!resolved.ok) return resolved.result;
   const secret = resolved.secret;
@@ -3126,6 +3233,29 @@ function guardMessagingAccount(
       body: accountGuardBody(input),
     })
   );
+}
+
+/** An approved request may not use this person's own account. */
+function accountOfAnotherResult(): TriggerProviderActionResult {
+  return {
+    success: false,
+    status: 403,
+    errorCode: "bad_request",
+    errorClass: "permission",
+    error: accountRefusalMessage(),
+  };
+}
+
+/**
+ * May this run NOT use `personId`'s account (`refusesAccountOf`)? A run that
+ * names the request it applies, outside that request's context, may use
+ * nobody's.
+ */
+function requestMayNotUse(
+  personId: string,
+  requestId: string | null | undefined
+): boolean {
+  return (!!requestId && !getApprovedRequest()) || refusesAccountOf(personId);
 }
 
 function notYourAccountResult(): TriggerProviderActionResult {
@@ -3405,6 +3535,12 @@ async function sessionAuthCall(args: {
     if (accountScope.kind === "refuse" || accountScope.kind === "list") {
       return { done: true, result: notYourAccountResult() };
     }
+    if (
+      accountScope.kind !== "not_provider" &&
+      refusesAccountOf(input.userId)
+    ) {
+      return { done: true, result: accountOfAnotherResult() };
+    }
 
     // Custom headers FIRST so the token header and Content-Type always win.
     const headers: Record<string, string> = { ...(input.headers ?? {}) };
@@ -3622,6 +3758,7 @@ const mcpHandler: SchemeHandler = async ({ input, tool }) => {
         redeemer: { agentUserId: userId },
       });
     } catch (err) {
+      if (err instanceof AccountOfAnotherError) return accountOfAnotherResult();
       return {
         success: false,
         status: 403,
@@ -3667,12 +3804,18 @@ const mcpHandler: SchemeHandler = async ({ input, tool }) => {
   //     so an approved replay authenticates exactly as the chat path does.
   let authHeaders: Record<string, string> | undefined;
   if (server.auth) {
-    const authRes = await resolveMcpServerAuthHeader(server.auth, {
-      userId,
-      agentUserId: input.agentUserId,
-      workspaceId: input.workspaceId,
-    });
+    const authRes = await resolveMcpServerAuthHeader(
+      server.auth,
+      {
+        userId,
+        agentUserId: input.agentUserId,
+        workspaceId: input.workspaceId,
+      },
+      server.workspaceId
+    );
     if (!authRes.ok) {
+      if (authRes.error === accountRefusalMessage())
+        return accountOfAnotherResult();
       return {
         success: false,
         status: 403,
@@ -4032,6 +4175,32 @@ export async function triggerProviderAction(
       error: `Tool "${provider}" has no credentialRef and cannot be executed.`,
     };
   }
+  // ── An approved request keeps its asker's account ─────────────────────────
+  // Before the pick, so the approver is told who can approve it and not that
+  // they have no connection of their own. With the way unknown (a request
+  // filed before it was recorded), one personal way is enough to refuse.
+  const reviewedWay = ways
+    ? (ways.pinnedByRow ??
+      input.authMethod ??
+      input.reviewedKeys?.[ways.anchor.id]?.way ??
+      null)
+    : null;
+  const askersAccount = await askersAccountRefusal({
+    askedAs: input.askedAs,
+    runsAs: input.userId,
+    rows: ways
+      ? ways.rows.filter((w) => !reviewedWay || wayKey(w) === reviewedWay)
+      : [tool],
+  });
+  if (askersAccount) {
+    return {
+      success: false,
+      status: 409,
+      errorCode: "bad_request",
+      errorClass: "permission",
+      error: askersAccount,
+    };
+  }
   if (ways) {
     if (
       ways.pinnedByRow &&
@@ -4055,11 +4224,7 @@ export async function triggerProviderAction(
     const picked = await pickWayToConnect({
       anchor: ways.anchor,
       ways: ways.rows,
-      pinned:
-        ways.pinnedByRow ??
-        input.authMethod ??
-        input.reviewedKeys?.[ways.anchor.id]?.way ??
-        null,
+      pinned: reviewedWay,
       verb,
       input,
     });
@@ -4286,6 +4451,8 @@ export async function triggerProviderAction(
         data: {
           capabilityKind: "tool",
           capabilityId: govTool.id,
+          // The review names the tool the call, and its key, go to.
+          name: govTool.name,
           provider,
           method: input.method,
           path: input.path,
@@ -4391,6 +4558,11 @@ export async function triggerProviderAction(
             ? { accountHint: accountHintOverride }
             : {}),
         };
+  // It names the request it applies but runs outside it: whose account it may
+  // use is not known, so it uses none.
+  if (input.sourceProposalId && !getApprovedRequest()) {
+    return accountOfAnotherResult();
+  }
   // A LinkedIn action through a verb's provider call (a code skill's
   // connection request or message, which reaches no send door): spent from
   // the account's day first, and a held one is not sent; a "slow down"

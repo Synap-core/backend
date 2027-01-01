@@ -41,7 +41,6 @@ export interface FacetAttachContext {
   /** Automation chain tracking (cycle guard) — opaque here. */
   automationContext?: unknown;
   entityTitle?: string | null;
-  contextEntityTitle?: string | null;
   /**
    * The caller's governance lens: the workspace the fan-out names when the
    * facet itself is pod-wide (webhooks and the parent refresh land there). The

@@ -920,6 +920,19 @@ export const LoggedEventTypes = {
     reach: "log",
     waitable: false,
   },
+  SHARING_LINK_COPIED: {
+    type: "sharing.copy_link.completed",
+    label: "Public link shown again",
+    domain: "Sharing",
+    description:
+      "A live public link was handed back to a person who may stop it. The link itself is never in it.",
+    subject: { type: "sharing", id: "the share" },
+    payload: P.SharingLinkCopiedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "log",
+    waitable: false,
+  },
   // TODO(E-wave W-d, proposals and configuration objects): read its doors, replace UnreadPayload.
   SHARING_DELETED: {
     type: "sharing.delete.completed",

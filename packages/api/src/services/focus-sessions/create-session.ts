@@ -9,6 +9,7 @@ import {
   START_STANDING_META_KEY,
 } from "./session-metadata.js";
 import { objectRoomOf, ownRoomNote } from "./session-room.js";
+import { bornAsksFirst } from "../../utils/session-governance.js";
 import {
   openStageSession,
   resolveTrackFiling,
@@ -397,9 +398,10 @@ export interface CreateFocusSessionParams {
    * the same user; an unowned or unknown parent does not fail the create, and
    * the miss is REPORTED on the result as `parentLink` — never a silent drop.
    *
-   * The child NEVER inherits the parent's `metadata` — least of all
-   * `metadata.governance`, which `deriveSessionForceProposeGovernance` reads to
-   * force-propose every AI write in the session.
+   * The child never inherits the parent's `metadata`, with ONE exception:
+   * a parent that asks first (`metadata.governance.forceProposeWrites`) makes
+   * its child ask first too (the strictest rule wins; tighten only), or a run
+   * would escape its rule by spawning a session.
    */
   parentSessionId?: string | null;
   /**
@@ -800,6 +802,18 @@ export async function createFocusSession(
     clientKey = null,
   } = params;
   const templateId = requestedTemplateId;
+
+  // A session born under one that asks first asks first too (the strictest
+  // rule wins): a child of such a session (`parentSessionId`: a hand-off's or
+  // a planned sub-session), and any session an AGENT starts while its request
+  // belongs to one (a run's MCP `start_session`). Otherwise a run escapes its
+  // rule by opening a session of its own. Tighten only: nothing else of the
+  // parent's metadata is carried. One derivation: `bornAsksFirst`.
+  const governance: { forceProposeWrites: true } | undefined =
+    params.governance ??
+    ((await bornAsksFirst({ parentSessionId, agentUserId }))
+      ? { forceProposeWrites: true }
+      : undefined);
 
   // The step's time and birth status (B5, P4): refused in words before
   // anything is read or written.
@@ -1868,7 +1882,7 @@ export async function createFocusSession(
               ...originChannel,
               ...(fitting ? { [START_STANDING_META_KEY]: fitting.say } : {}),
               ...stepTimeMeta,
-              ...(params.governance ? { governance: params.governance } : {}),
+              ...(governance ? { governance } : {}),
               ...playbookOptOutPatch(params.templateId, params.bindOnFacts),
               ...workspacePlacementPatch(workspacePlacement),
               // The role its agents are handed in (`handedRole`).
@@ -1953,7 +1967,7 @@ export async function createFocusSession(
           ...startedByAgentPatch(agentUserId),
           // The role the agents it starts handed to wear (`handedRole`).
           ...handedRolePatch(roleHandedAgentIds, handRole?.slug),
-          ...(params.governance ? { governance: params.governance } : {}),
+          ...(governance ? { governance } : {}),
           ...(params.standing ? { standing: params.standing } : {}),
           ...playbookOptOutPatch(params.templateId, params.bindOnFacts),
           ...workspacePlacementPatch(workspacePlacement),

@@ -4,10 +4,10 @@
  * Project page — /projects/[id] (plan d6587451, wave 3; wave eb60e1fd lane H)
  *
  * This screen renders ONE project's Home so the reader can work from it. It
- * opens DIRECTLY on the Home (`ScopeHome`): what the one resolution answers
- * for its `home` subject (a cell, a page or a bento bound to it), else ONE
- * invitation to make one (decision 544dfb81: nothing is drawn by default),
- * with a quiet "Or open the map".
+ * opens DIRECTLY on the Home chosen for it, in the whole view
+ * (`ObjectVersions`). This page is its normal version, and what a project with
+ * no Home shows: ONE invitation to make one (decision 544dfb81: nothing is
+ * drawn by default), with a quiet "Or open the map".
  *
  * Nothing sits above the Home (founder, 22 Dec 2026, design note 39964291
  * §3): the name, the colour and the "where" are the top bar's lens
@@ -36,12 +36,25 @@ import { SubProjects } from "../../../_lib/sub-projects/sub-projects";
 import { FrameProjectProvider } from "../../../_lib/lens/frame-project";
 import { parseMapLayer } from "../../../_lib/space-map/layer";
 import { SPACE_MAP_CATALOGS } from "../../../_lib/space-map/copy";
+import { homeSubject } from "../../../_lib/scope-home/model";
+import { consoleFrame } from "../../../_lib/object/views/object-frame";
+import { ObjectVersions } from "../../../_lib/object/views/object-versions";
+import { navHref } from "../../../../lib/console-nav";
+import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
 import {
   HomePicker,
   ScopeHome,
   useHomeControl,
   type HomeScope,
 } from "../../../_lib/scope-home/scope-home";
+
+/** The console's full page of a project; its list is the way back. */
+const FRAME = consoleFrame({
+  get label() {
+    return resolveObjectNounPlural("project");
+  },
+  href: navHref("projects"),
+});
 
 export default function ProjectPage() {
   return (
@@ -99,17 +112,27 @@ function ProjectPageInner() {
   }
 
   return (
-    <PageShell width="wide">
-      <h1 className="sr-only">{project.name}</h1>
-      <FrameProjectProvider projectId={project.id}>
-        <ScopeHome
-          scope={homeScope}
-          control={homeControl}
-          mapHref={`/projects/${encodeURIComponent(project.id)}/map`}
-        />
-      </FrameProjectProvider>
+    <FrameProjectProvider projectId={project.id}>
+      <ObjectVersions
+        frame={FRAME}
+        kind="project"
+        id={project.id}
+        title={project.name}
+        subject={homeSubject("project", project.id)}
+        workspaceId={homeScope.workspaceId}
+        loading="Loading…"
+      >
+        <PageShell width="wide">
+          <h1 className="sr-only">{project.name}</h1>
+          <ScopeHome
+            scope={homeScope}
+            control={homeControl}
+            mapHref={`/projects/${encodeURIComponent(project.id)}/map`}
+          />
+          <SubProjects projectId={project.id} />
+        </PageShell>
+      </ObjectVersions>
       <HomePicker scope={homeScope} control={homeControl} />
-      <SubProjects projectId={project.id} />
-    </PageShell>
+    </FrameProjectProvider>
   );
 }

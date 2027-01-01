@@ -97,7 +97,9 @@ import {
   type PlaybookStageCategory,
 } from "@synap/playbooks";
 import { playbookStagesSchema } from "../schemas/playbook-stage.js";
-import { evaluateSubjectFilter } from "../services/playbooks/subject-filter.js";
+import type { RecordClause } from "@synap-core/types/automations";
+import { clauseRefusal } from "../utils/record-clause-where.js";
+import { subjectFilterVerdicts } from "../services/playbooks/subject-filter.js";
 import {
   carryProcessOver,
   foldProcessIntoSubjectProfile,
@@ -149,6 +151,7 @@ import { resolveStageUses } from "../services/playbooks/stage-uses.js";
 import {
   findPlaybookLinkCycle,
   playbookLinkCycleMessage,
+  playbookKey,
 } from "../services/playbooks/playbook-links.js";
 import type { RunChoice } from "@synap-core/types/agents";
 import {
@@ -257,6 +260,7 @@ import {
 } from "../services/playbooks/goal-references.js";
 import { findUnenabledPlaybookSkills } from "../services/playbooks/playbook-skill-preflight.js";
 import { proposeCapabilityEnable } from "../services/capabilities/propose-capability-enable.js";
+import { requestOfNobody } from "../services/proposals/approved-request.js";
 import { revokeGrantApprovalRows } from "../services/capabilities/grant-approval-rows.js";
 import {
   decodeDefinitionCursor,
@@ -710,8 +714,10 @@ function foldScheduleOrRefuse(
  */
 const startPassOf = (
   ctx: unknown
-): { atStart?: true; triggers?: TriggersOnUpdate } => {
-  const { atStart, templateTriggers } = ctx as {
+): { atStart?: true; triggers?: TriggersOnUpdate; ownerUserId?: string } => {
+  const { atStart, templateTriggers, rulesOwnerUserId } = ctx as {
+    /** An approved request's own person: whose the rules it makes are. */
+    rulesOwnerUserId?: string | null;
     atStart?: boolean;
     /** A template's update of this playbook (`reconcileInstalledPlaybook`). */
     templateTriggers?: TriggersOnUpdate;
@@ -719,6 +725,7 @@ const startPassOf = (
   return {
     ...(atStart === true ? { atStart: true as const } : {}),
     ...(templateTriggers ? { triggers: templateTriggers } : {}),
+    ...(rulesOwnerUserId ? { ownerUserId: rulesOwnerUserId } : {}),
   };
 };
 
@@ -733,11 +740,39 @@ async function convergeActivatorsAfterWrite(
     agentUserId?: string | null;
     atStart?: true;
     triggers?: TriggersOnUpdate;
+    ownerUserId?: string;
   }
-): Promise<void> {
+): Promise<string[]> {
   const { convergePlaybookActivatorsSafely } =
     await import("../services/playbooks/playbook-activators.js");
-  await convergePlaybookActivatorsSafely({ playbookId, ...actor });
+  return convergePlaybookActivatorsSafely({ playbookId, ...actor });
+}
+
+/**
+ * An approved request that records nobody (`rulesOwnerUserId` null) may not
+ * make or change a rule: refused before anything is written. A playbook with
+ * none, and none declared, has nothing to refuse.
+ */
+async function refuseRulesOfNobody(
+  ctx: unknown,
+  playbook: { id: string | null; subjectProfiles: unknown[]; schedule: unknown }
+): Promise<void> {
+  if ((ctx as { rulesOwnerUserId?: string | null }).rulesOwnerUserId !== null)
+    return;
+  let hasRules =
+    !!playbook.schedule ||
+    playbook.subjectProfiles.some(
+      (p) => readPlaybookProcess(p).activators.length > 0
+    );
+  if (!hasRules && playbook.id) {
+    const { activatorSeedTemplate, rulesOfSeedTemplate, workerSeedTemplate } =
+      await import("../services/playbooks/playbook-activators.js");
+    hasRules =
+      (await rulesOfSeedTemplate(activatorSeedTemplate(playbook.id))).length >
+        0 ||
+      (await rulesOfSeedTemplate(workerSeedTemplate(playbook.id))).length > 0;
+  }
+  if (hasRules) throw requestOfNobody();
 }
 
 /** What a refused compare-and-set says (`updateInputSchema.expectedVersion`). */
@@ -1777,6 +1812,44 @@ async function assertSubjectProfileResolves(
  * The field SHAPES are the procedures' own input schemas
  * (`createInputSchema` / `updateInputSchema`); this is what they cannot say.
  */
+/**
+ * A start's `record` filters compile on its kind: an unknown or a secret field
+ * is refused here, never found out when the start fires. One the stored
+ * playbook already has never blocks another edit.
+ */
+async function assertStartRecordsReadable(
+  write: { subjectProfile?: unknown; activators?: unknown },
+  previous: { subjectProfile?: unknown } | undefined,
+  reader: { userId: string } | undefined
+): Promise<void> {
+  const startsOf = (list: unknown) =>
+    (Array.isArray(list) ? list : []).flatMap((a) => {
+      const record = (a as { record?: RecordClause } | null)?.record;
+      return record ? [record] : [];
+    });
+  const nested = (sp: unknown) =>
+    (sp as { activators?: unknown } | null | undefined)?.activators;
+  const records = startsOf(write.activators ?? nested(write.subjectProfile));
+  if (records.length === 0) return;
+  const before = new Set(
+    startsOf(nested(previous?.subjectProfile)).map((r) => JSON.stringify(r))
+  );
+  const kind = (
+    (write.subjectProfile ?? previous?.subjectProfile) as {
+      profileSlug?: string;
+    } | null
+  )?.profileSlug;
+  for (const record of records) {
+    if (before.has(JSON.stringify(record))) continue;
+    const refusal = await clauseRefusal(
+      { ...(kind ? { profileSlug: kind } : {}), ...record },
+      reader?.userId ?? "",
+      "activators.record"
+    );
+    if (refusal) throw new TRPCError({ code: "BAD_REQUEST", message: refusal });
+  }
+}
+
 export async function assertPlaybookDefinitionWritable(
   database: Parameters<typeof assertKnownProfileSlug>[0],
   write: {
@@ -1805,6 +1878,7 @@ export async function assertPlaybookDefinitionWritable(
   if (write.subjectProfile !== undefined) {
     await assertSubjectProfileResolves(database, write.subjectProfile, reader);
   }
+  await assertStartRecordsReadable(write, previous, reader);
   await assertStatusesAreOptions({
     write,
     previous,
@@ -1966,17 +2040,17 @@ export async function matchPlaybooks(
   // Ranked with a human-readable `reason` (suggest-and-confirm): intent
   // words (rarity-weighted over this pool) first, then kind, then facet.
   // Ties break by relevance, never by updatedAt (suggest-routes.ts).
-  // The subject filter is the pod's to judge (`evaluateSubjectFilter`):
-  // read the entity's properties once, only when a candidate has a filter.
-  const subjectFilterOf = (row: Playbook): unknown =>
-    (row.subjectProfile as { filter?: unknown } | null)?.filter;
-  let entityProperties: Record<string, unknown> | null = null;
-  if (
-    input.entityId &&
-    rows.some((r) => subjectFilterOf(r as Playbook) != null)
-  ) {
-    const [ent] = await database
-      .select({ properties: entities.properties })
+  // The subject filter is the pod's to judge (`subjectFilterVerdicts`): read
+  // only when a candidate has one. A record the caller cannot see passes none.
+  const filtered = input.entityId
+    ? (rows as Playbook[]).filter(
+        (r) => (r.subjectProfile as { filter?: unknown } | null)?.filter != null
+      )
+    : [];
+  let verdicts: Awaited<ReturnType<typeof subjectFilterVerdicts>> | null = null;
+  if (input.entityId && filtered.length > 0) {
+    const [seen] = await database
+      .select({ id: entities.id })
       .from(entities)
       .where(
         and(
@@ -1985,8 +2059,13 @@ export async function matchPlaybooks(
         )
       )
       .limit(1);
-    entityProperties =
-      (ent?.properties as Record<string, unknown> | null) ?? {};
+    verdicts = seen
+      ? await subjectFilterVerdicts({
+          recordId: input.entityId,
+          userId: ctx.userId,
+          playbooks: filtered,
+        })
+      : new Map(filtered.map((p) => [p.id, "fail" as const]));
   }
   const forStrip = input.purpose === "entity-actions";
   // Usable in the entity's space: home or pod-wide, else a share (whose
@@ -2020,11 +2099,8 @@ export async function matchPlaybooks(
     // A playbook dedicated to one record is offered for that record only.
     const dedicated = dedicatedSubjectId(row.subjectProfile);
     if (dedicated && dedicated !== input.entityId?.toLowerCase()) return false;
-    if (entityProperties) {
-      const verdict = evaluateSubjectFilter(
-        subjectFilterOf(row),
-        entityProperties
-      );
+    const verdict = verdicts?.get(row.id);
+    if (verdict) {
       if (verdict === "fail") return false;
       if (forStrip && verdict === "unreadable") return false;
     }
@@ -2269,6 +2345,8 @@ export const playbooksRouter = router({
         .object({
           workspaceId: z.string().uuid().nullable().optional(),
           status: playbookStatusSchema.optional(),
+          /** Only the playbook with this key in its template (`marketSource.key`). */
+          marketKey: z.string().min(1).max(200).optional(),
           limit: z.number().int().min(1).max(100).default(50),
           cursor: z.string().min(1).optional(),
         })
@@ -2299,6 +2377,7 @@ export const playbooksRouter = router({
             input?.status !== undefined
               ? eq(playbooks.status, input.status)
               : undefined,
+            input?.marketKey ? eq(playbookKey, input.marketKey) : undefined,
             cursor
               ? or(
                   lt(playbooks.createdAt, new Date(cursor.at)),
@@ -2546,6 +2625,11 @@ export const playbooksRouter = router({
         );
       }
       delete input.schedule;
+      await refuseRulesOfNobody(ctx, {
+        id: null,
+        subjectProfiles: [input.subjectProfile],
+        schedule: null,
+      });
       await assertNoPlaybookLinkCycle({
         id: input.proposedPlaybookId ?? null,
         name: input.name,
@@ -3023,6 +3107,17 @@ export const playbooksRouter = router({
         );
       }
       delete input.schedule;
+      // The same edits that converge its rules below.
+      if (
+        input.subjectProfile !== undefined ||
+        input.name !== undefined ||
+        (input.status !== undefined && input.status !== existing.status)
+      )
+        await refuseRulesOfNobody(ctx, {
+          id: existing.id,
+          subjectProfiles: [existing.subjectProfile, input.subjectProfile],
+          schedule: existing.schedule,
+        });
       // 2b'. A loop of links / steps is refused (the create door's rule):
       // on a change of what it follows, its steps or its name, and when it
       // becomes active again (an archived playbook was outside the walk).
@@ -3117,7 +3212,7 @@ export const playbooksRouter = router({
               userId: ctx.userId,
             })
           : [];
-      const warned = toolWarnings.length > 0 ? { warnings: toolWarnings } : {};
+      let warned = toolWarnings.length > 0 ? { warnings: toolWarnings } : {};
 
       // 2d. A pin list is an ordered whitelist on metadata. The request's
       // strategy wins over the stored one: writing ids onto a playbook that
@@ -3353,11 +3448,13 @@ export const playbooksRouter = router({
         input.name !== undefined ||
         (input.status !== undefined && input.status !== existing.status)
       ) {
-        await convergeActivatorsAfterWrite(updated.id, {
+        const notChanged = await convergeActivatorsAfterWrite(updated.id, {
           userId: ctx.userId,
           agentUserId: input.agentUserId,
           ...startPassOf(ctx),
         });
+        if (notChanged?.length)
+          warned = { warnings: [...toolWarnings, ...notChanged] };
       }
 
       return {

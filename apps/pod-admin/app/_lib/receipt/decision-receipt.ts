@@ -25,6 +25,7 @@
 import { resolveServiceName } from "@synap-core/types/service-marks";
 import { readableError } from "../../../lib/format";
 import type { InviteMailIssue } from "../object/share/page-people-model";
+import { PresenceDeclined } from "../presence/presence-model";
 import { receiptT } from "./copy";
 
 /** The Undo window (feedback-and-forms §3, `UNDO_WINDOW_MS` in synap-app). */
@@ -71,7 +72,13 @@ export type DecisionOutcome =
   | { state: "no_effect"; verb: DecisionVerb; already: boolean }
   /** The request ended without being applied: nothing was needed any more. */
   | { state: "not_needed"; verb: "approve"; detail?: string }
-  | { state: "failed"; verb: DecisionVerb; detail?: string };
+  | {
+      state: "failed";
+      verb: DecisionVerb;
+      detail?: string;
+      /** The person did not confirm: `detail` says so, and nothing went wrong. */
+      declined?: true;
+    };
 
 export interface InvitationAnswer {
   /** What it invites to: only a page's share can be stopped and made again. */
@@ -202,6 +209,9 @@ export function decisionFailure(
   verb: DecisionVerb,
   err: DecisionError
 ): DecisionOutcome {
+  if (err instanceof PresenceDeclined) {
+    return { state: "failed", verb, detail: err.message, declined: true };
+  }
   const detail = typedDetail(err);
   return detail ? { state: "failed", verb, detail } : { state: "failed", verb };
 }
@@ -291,6 +301,9 @@ export function decisionReceipt(
         undo: false,
       };
     case "failed":
+      if (outcome.declined && outcome.detail) {
+        return { title: outcome.detail, tone: "default", undo: false };
+      }
       return {
         title:
           outcome.verb === "approve" ? t("approve.failed") : t("reject.failed"),

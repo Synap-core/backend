@@ -75,6 +75,10 @@
  * Refused here, the line says so and the document stays absent. While the
  * reads that say which are answering, the page waits: no "not found" flashes.
  *
+ * A LOOK CHOSEN for this document ("Change look…") is its page and has the
+ * whole view, joined to the same live room (`ObjectVersions`); all of the
+ * above is its normal version, drawn by the bundle's editor.
+ *
  * BESIDE a page (`frame`, the beside panel): the same body, under the
  * document's name and Share alone. The address is the page's it sits beside,
  * so no `?at=` and no `?change=` of it is read, and what moves an address or
@@ -110,6 +114,7 @@ import {
 } from "../../_lib/object/content/rendered-object";
 import { DocumentLook } from "../../_lib/look-picker/look-picker";
 import { PageDoor, PageMenu } from "../../_lib/personalize/page-door";
+import { shownViews } from "../../_lib/object/content/made-page";
 import { PageShare, PageShareMenu } from "../../_lib/personalize/page-share";
 import { DocumentSwitch } from "../../_lib/personalize/document-switch";
 import { SourceChangedNote } from "../../_lib/personalize/source-changed-note";
@@ -124,8 +129,11 @@ import { EDITABLE_DOCUMENT_TYPES } from "../../_lib/object/content/use-object-re
 import type { ObjectCrumb } from "../../_lib/object/object-header";
 import type { ObjectPageProps } from "../../_lib/object/object-page";
 import type { ObjectFrame } from "../../_lib/object/views/object-frame";
+import { ObjectVersions } from "../../_lib/object/views/object-versions";
+import { versionsT } from "../../_lib/object/views/versions-copy";
 import { useReauthOnUnauthorized } from "../../_lib/object/use-reauth";
 import {
+  OPEN_FRAME,
   OpenFailure,
   OpenLoading,
   OpenObject,
@@ -205,7 +213,7 @@ export function DocumentView({
   });
   // How the body shows: Read by default, Source from the bar's switch.
   const [mode, setMode] = useState<DocumentMode | "edit">("read");
-  // Slides stay mounted once edited, so a save on its way still lands.
+  // The editor stays mounted once opened, so a save on its way still lands.
   const [edited, setEdited] = useState(false);
   // The switch asks the Page button for its panel.
   const [asked, setAsked] = useState(0);
@@ -219,18 +227,18 @@ export function DocumentView({
     { enabled: query.data?.document.type === "html", retry: false }
   );
   const from = madeFrom.data?.madeFrom ?? null;
-  // Slides are edited by hand in the pack's own cell (frame contract 66), by
-  // who may edit them. Anybody else, and a pod without that cell, reads the
-  // page, which the pod writes from the slides at every save.
-  const deckSubject = {
+  // Slides and pages are edited by hand in the pack's own cell (frame
+  // contracts 66 and 73), by who may edit them. Anybody else, and a pod
+  // without that cell, reads the page, which the pod writes at every save.
+  const editSubject = {
     kind: "document" as const,
     documentId: id,
     documentType: "html",
-    deck: true as const,
+    edits: from?.recipe.type ?? ("page" as const),
   };
-  const deckDraws = useDrawsCell(deckSubject, workspaceId);
-  const editsDeck =
-    deckDraws && from?.recipe.type === "slides" && query.data?.canEdit === true;
+  const editDraws = useDrawsCell(editSubject, workspaceId);
+  const editsByHand =
+    editDraws && from !== null && query.data?.canEdit === true;
 
   if (query.isLoading)
     return frame ? (
@@ -340,13 +348,13 @@ export function DocumentView({
     frame || editorPage || changeShown || past ? null : documentSource(content);
   // The full-window reader when the body draws here; the card otherwise.
   const reader = readerLayout("document", { drawn, page });
-  const showing = !source || (mode === "edit" && !editsDeck) ? "read" : mode;
+  const showing = !source || (mode === "edit" && !editsByHand) ? "read" : mode;
   const modes = source
     ? {
         label: t("document.modes.aria"),
         options: [
           { key: "read", label: t("document.mode.read") },
-          ...(editsDeck
+          ...(editsByHand
             ? [{ key: "edit", label: t("document.mode.edit") }]
             : []),
           { key: "source", label: t("document.mode.source") },
@@ -355,7 +363,7 @@ export function DocumentView({
         onSelect: (key: string) => {
           if (key === "edit") setEdited(true);
           const next = key === "source" || key === "edit" ? key : "read";
-          // Out of the slides: held while they have changes not saved.
+          // Out of the editor: held while they have changes not saved.
           if (showing === "edit" && next !== "edit")
             leaveBy(() => setMode(next));
           else setMode(next);
@@ -386,8 +394,8 @@ export function DocumentView({
             sourceId: from.documentId,
             recipe: from.recipe,
             paper: from.paper,
+            views: content.kind === "page" ? shownViews(content.html) : [],
           },
-          workspaceId: workspaceId ?? null,
           spaceName: spaceName ?? null,
         }
       : null;
@@ -450,10 +458,10 @@ export function DocumentView({
             readBody
           )}
         </div>
-        {edited && editsDeck && (
-          <div hidden={showing !== "edit"} data-slides-edit="">
+        {edited && editsByHand && (
+          <div hidden={showing !== "edit"} data-hand-edit="">
             <RenderedObject
-              subject={deckSubject}
+              subject={editSubject}
               workspaceId={workspaceId}
               title={title}
               anchor={{ kind: "document", id }}
@@ -490,7 +498,7 @@ export function DocumentView({
       },
       children: body,
     });
-  return (
+  const normal = (
     <OpenObject
       width={openWidth({ header: { kind: "document" } })}
       reader={reader}
@@ -575,6 +583,25 @@ export function DocumentView({
         <DocumentColumn documentId={id} />
       </div>
     </OpenObject>
+  );
+  return (
+    <ObjectVersions
+      frame={OPEN_FRAME}
+      kind="document"
+      id={id}
+      title={title}
+      subject={editorSubject}
+      workspaceId={workspaceId}
+      loading="Loading document…"
+      roomDocumentId={id}
+      mark={
+        proposed.read.status === "ok" && proposed.read.items.length > 0
+          ? versionsT()("mark.needsYou")
+          : null
+      }
+    >
+      {normal}
+    </ObjectVersions>
   );
 }
 

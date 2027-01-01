@@ -23,6 +23,7 @@ import {
   isRejectionCapped,
 } from "@synap/search";
 import { createLogger } from "@synap-core/core";
+import { withAdvisoryLock } from "@synap/database";
 import { closeFilesInSearch } from "./closed-files-in-search.js";
 
 const logger = createLogger({ module: "search-worker" });
@@ -184,7 +185,11 @@ export async function handleFullReindex(
   // A miss recorded after this instant is not covered by this run.
   const startedAt = new Date();
   logger.info({ collections }, "Starting full search reindex");
-  const results = await indexingService.fullReindex(collections);
+  // One full reindex at a time on a pod, whoever runs it: the send's singleton
+  // only covers a 15-minute window, so two workers can each hold a job.
+  const results = await withAdvisoryLock("synap:search", "full-reindex", () =>
+    indexingService.fullReindex(collections)
+  );
   logger.info({ results }, "Full search reindex complete");
 
   for (const [collection, result] of Object.entries(results)) {

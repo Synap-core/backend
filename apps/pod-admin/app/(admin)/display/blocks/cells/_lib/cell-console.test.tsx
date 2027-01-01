@@ -286,6 +286,7 @@ describe("the cell page leads with where it is used (design f1979d03, state a)",
   });
 
   it("a live card cell offers Use it for… as its one move, even when it is already used", () => {
+    h.consoleRole = "admin";
     h.versions = [version(2, "live")];
     const out = draw("entity-card");
     const primary = out.split('data-primary="">')[1]!.split("</div>")[0]!;
@@ -293,5 +294,10 @@ describe("the cell page leads with where it is used (design f1979d03, state a)",
     expect(primary).toContain('aria-pressed="false"');
     // A cell made for no kind's part has no such move.
     expect(draw(null)).not.toContain(en["cells.use.open"]);
+  });
+
+  it("a member's console never offers to bind it", () => {
+    h.versions = [version(2, "live")];
+    expect(draw("entity-card")).not.toContain(en["cells.use.open"]);
   });
 });

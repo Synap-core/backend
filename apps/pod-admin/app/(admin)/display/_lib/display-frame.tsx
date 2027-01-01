@@ -30,9 +30,10 @@ import { AlertTriangle } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Suspense, useMemo, useState, type ReactNode } from "react";
+import { settingsHref } from "../../../../lib/console-nav";
+import { FindInMarketplace } from "../../marketplace/_lib/marketplace-link";
 import { navWord } from "../../components/copy";
 import { useT } from "../../../../lib/i18n/locale-provider";
-import { trpc } from "../../../../lib/trpc";
 import { FilterChip, FilterRow } from "../../components/filter-chip";
 import {
   ListSearch,
@@ -48,6 +49,8 @@ import { attentionStrip, type AttentionItem } from "./attention";
 import { spaceChipOptions, spaceChipShown } from "./console/display-where";
 import { useConsoleQuery, useKeptFilters } from "./console/use-console-query";
 import { useDisplayWhere } from "./console/use-display-where";
+import { usePlaceSpaces } from "./console/use-place-spaces";
+import { useConsoleRole } from "../../components/side-nav-role";
 import { CATALOGS } from "./copy";
 import { DisplayShellContext } from "./display-shell";
 import {
@@ -89,6 +92,7 @@ function PlaceBrowseFrame({
   const strip = attentionStrip(useDisplayAttention());
   const place = activeDisplayPlace(pathname);
   const views = place === "views";
+  const member = useConsoleRole() !== "admin";
   const search = useDebouncedQuery();
   const [filterSlot, setFilterSlot] = useState<HTMLElement | null>(null);
   const { setInput } = search;
@@ -105,8 +109,18 @@ function PlaceBrowseFrame({
       <PageHeader
         title={views ? navWord("views") : navWord("buildingBlocks")}
         description={t(
-          views ? "page.description.views" : "page.description.blocks"
+          !views
+            ? "page.description.blocks"
+            : member
+              ? "page.description.views.member"
+              : "page.description.views"
         )}
+        actions={
+          <FindInMarketplace
+            kind={views ? "view" : "cell"}
+            label={t(views ? "page.find.views" : "page.find.blocks")}
+          />
+        }
       />
       {strip && <AttentionRow items={strip} />}
       <DisplayShellContext.Provider value={shell}>
@@ -176,8 +190,12 @@ export function PlaceToolbar({
   onSlot: (el: HTMLElement | null) => void;
 }) {
   const t = useT(CATALOGS);
-  const label = placeSearch(place);
-  const spaces = placeHasSpaces(place);
+  // A member's "In use" is one list of places: searched by name, and no
+  // space narrows it.
+  const member = useConsoleRole() !== "admin";
+  const places = member && place === "in-use";
+  const label = places ? "search.places" : placeSearch(place);
+  const spaces = !places && placeHasSpaces(place);
   // The slot's chips (a cell's origin, a view's layout) exist on every
   // place but Renderers, so the row is drawn where there is a search, a
   // chip or a switch.
@@ -228,10 +246,7 @@ function SpaceChip() {
   const t = useT(CATALOGS);
   const { space } = useConsoleQuery();
   const { scope, where, projectSpaces } = useDisplayWhere();
-  const spaces = trpc.workspaces.adminListAll.useQuery(undefined, {
-    staleTime: 60_000,
-    enabled: spaceChipShown(scope),
-  });
+  const spaces = usePlaceSpaces({ enabled: spaceChipShown(scope) });
   if (!spaceChipShown(scope)) return null;
   return (
     <FilterChip<string>
@@ -261,6 +276,11 @@ export function AttentionRow({ items }: { items: AttentionItem[] }) {
   const keep = useKeptFilters();
   const [top, ...rest] = items;
   if (!top) return null;
+  // The renderers' controls are in Settings: that is where they are fixed.
+  const hrefOf = (item: AttentionItem) =>
+    item.tab === "renderers"
+      ? settingsHref("renderers")
+      : placeHref(item.tab, keep, item.query);
   return (
     <div
       role="region"
@@ -275,7 +295,7 @@ export function AttentionRow({ items }: { items: AttentionItem[] }) {
         {t("attention.title")}
       </span>
       <Link
-        href={placeHref(top.tab, keep, top.query)}
+        href={hrefOf(top)}
         className={`min-w-0 flex-1 truncate rounded-sm text-foreground/80 hover:text-foreground hover:underline ${FOCUS_OUTLINE}`}
       >
         {top.text}
@@ -298,7 +318,7 @@ export function AttentionRow({ items }: { items: AttentionItem[] }) {
               <DropdownItem
                 key={item.key}
                 as={Link}
-                href={placeHref(item.tab, keep, item.query)}
+                href={hrefOf(item)}
                 endContent={<StatusPill kind={item.tone} label={item.mark} />}
               >
                 {item.text}

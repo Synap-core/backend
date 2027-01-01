@@ -87,6 +87,14 @@ export const ENCRYPTED_COLUMNS = [
     storage: { kind: "text" },
   },
   {
+    // A public link's token, kept so it can be copied again (0613).
+    table: "resource_shares",
+    column: "token_encrypted",
+    idColumn: "id",
+    legacy: "service-key",
+    storage: { kind: "text" },
+  },
+  {
     // The CP-pushed OIDC client secret (`pod_settings.settings`
     // `.federationOidcClient.clientSecret`).
     table: "pod_settings",

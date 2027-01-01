@@ -17,12 +17,66 @@
  * Unlike the inbound path this does NOT cache per-message metadata — it is for
  * feed/system channels created by a worker, where an optional `branchPurpose`
  * (e.g. 'team') documents the firewall role.
+ *
+ * OWNER: a conversation is its owner's. This door finds only `userId`'s own;
+ * when the provider's key is already held by another account's row, it throws
+ * `ExternalChannelHeldError` and writes nothing.
  */
 
 import { getDb } from "../client-pg.js";
 import { channels, ChannelType, ChannelScope } from "../schema/channels.js";
-import { and, asc, eq, isNotNull } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import { setChannelBranchPurpose } from "./set-channel-branch-purpose.js";
+import type { MirrorChannelRef } from "./mirror-to-external.js";
+
+/** The message a person reads when a door needs the account's own row. */
+export const EXTERNAL_CHANNEL_HELD_MESSAGE =
+  "This channel can't be used for your account yet.";
+
+/**
+ * The outside channel as the mirror reads it when the account keeps no row:
+ * `mirrorMessageToBoundExternal({ channel: outsideChannelRef(args), … })`
+ * sends through the same firewall and stores nothing on the pod.
+ */
+export function outsideChannelRef(
+  args: Pick<
+    EnsureExternalChannelArgs,
+    "provider" | "externalId" | "workspaceId" | "branchPurpose"
+  >
+): MirrorChannelRef {
+  return {
+    channelType: ChannelType.EXTERNAL,
+    externalSource: args.provider,
+    externalId: args.externalId,
+    branchPurpose: args.branchPurpose ?? null,
+    contextObjectId: null,
+    workspaceId: args.workspaceId ?? null,
+  };
+}
+
+/**
+ * The account's own row for an outside channel (found or made), or null when
+ * another account's row holds the provider's key: a feed then posts with
+ * `outsideChannelRef` and keeps nothing.
+ */
+export async function ownExternalChannel(
+  args: EnsureExternalChannelArgs
+): Promise<{ channelId: string; created: boolean } | null> {
+  try {
+    return await ensureExternalChannel(args);
+  } catch (err) {
+    if (err instanceof ExternalChannelHeldError) return null;
+    throw err;
+  }
+}
+
+/** The provider's key is held by a row this account does not own. */
+export class ExternalChannelHeldError extends Error {
+  constructor() {
+    super(EXTERNAL_CHANNEL_HELD_MESSAGE);
+    this.name = "ExternalChannelHeldError";
+  }
+}
 
 export interface EnsureExternalChannelArgs {
   provider: string;
@@ -49,7 +103,8 @@ export async function ensureExternalChannel(
       where: and(
         eq(channels.channelType, ChannelType.EXTERNAL),
         eq(channels.externalSource, args.provider),
-        eq(channels.externalId, args.externalId)
+        eq(channels.externalId, args.externalId),
+        eq(channels.userId, args.userId)
       ),
       columns: { id: true, branchPurpose: true, contextObjectId: true },
       // Deterministic oldest-wins so a duplicate external channel resolves to a
@@ -87,8 +142,9 @@ export async function ensureExternalChannel(
     return { channelId: existing.id, created: false };
   }
 
-  // Upsert against the PARTIAL unique index (externalSource, externalId) WHERE
-  // externalId IS NOT NULL — the loser of a race no-ops, then we re-SELECT.
+  // Insert; on a unique conflict (a race, or the key held by another account)
+  // nothing is written and the account's own row is read again. No conflict
+  // target: the door works with whichever unique index the schema holds.
   const [inserted] = await database
     .insert(channels)
     .values({
@@ -107,19 +163,12 @@ export async function ensureExternalChannel(
       contextObjectId: args.contextObjectId ?? null,
       metadata: args.metadata ?? undefined,
     })
-    .onConflictDoNothing({
-      target: [channels.externalSource, channels.externalId],
-      where: isNotNull(channels.externalId),
-    })
+    .onConflictDoNothing()
     .returning({ id: channels.id });
 
   if (inserted) return { channelId: inserted.id, created: true };
 
   const survivor = await findExisting();
-  if (!survivor) {
-    throw new Error(
-      `Failed to resolve-or-create EXTERNAL channel for ${args.provider}:${args.externalId} after conflict`
-    );
-  }
+  if (!survivor) throw new ExternalChannelHeldError();
   return { channelId: survivor.id, created: false };
 }

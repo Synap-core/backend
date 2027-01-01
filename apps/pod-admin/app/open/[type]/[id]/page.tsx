@@ -26,8 +26,14 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { podAdminRole } from "../../../../lib/kratos";
-import { opensHome } from "../../../../lib/route-policy";
+import {
+  CONSOLE_POD_ROLE_HEADER,
+  CONSOLE_ROLE_HEADER,
+  CONSOLE_VIEW_AS_HEADER,
+  opensHome,
+  parseViewAs,
+  stampedConsoleRole,
+} from "../../../../lib/route-policy";
 import { OpenSurface } from "./OpenSurface";
 import { CommandBarRole } from "../../../_lib/command-bar/command-bar";
 import {
@@ -51,9 +57,8 @@ interface OpenPageProps {
 /**
  * Kinds whose page offers a pod admin something more (a space's or an
  * agent's console page, a template's space named from every space, pod-wide
- * verbs to turn on, removing an agent). `/open` is self-service, so
- * the proxy does not ask the role here; these pages ask it themselves. It only
- * shapes what is OFFERED — every act re-checks the role server-side.
+ * verbs to turn on, removing an agent). It only shapes what is OFFERED —
+ * every act re-checks the role server-side.
  */
 const ROLE_AWARE_KINDS: ReadonlySet<string> = new Set([
   "workspace",
@@ -77,19 +82,20 @@ export default async function OpenPage({
 }: OpenPageProps) {
   const { type, id } = await params;
   const query = await searchParams;
-  const { flowType, surface, layer, tab, print, space } = query;
+  const { flowType, surface, layer, tab, print, space, subject } = query;
   // `/open/update/<slug>`: one template update's Review page.
   const update = packageUpdateOpenPath([type, id], space);
   if (update) redirect(update);
   const parsed = parseOpenParams(type, id);
   const h = await headers();
-  // `/open` is self-service, so the proxy did not ask the role. Asked once
-  // here for two things: the Synap mark leads Home only for a member or an
-  // admin (`opensHome`), and the role-aware kinds (a space's, a project's
+  // The console the reader is shown, stamped by the proxy ("View as"
+  // included); null when the pod did not say. `/open` is self-service: it
+  // gates nothing here. Read for two things: the Synap mark leads Home only
+  // for a member or an admin (`opensHome`), and the role-aware kinds (a space's, a project's
   // and an agent's console pages are pod-admin only, so a member stays on
   // `/open`: a space's or a project's Home, an agent's receiver page,
   // `openRedirect`).
-  const role = await podAdminRole(h);
+  const role = stampedConsoleRole(h.get(CONSOLE_ROLE_HEADER));
   const viewerIsPodAdmin =
     parsed.status !== "not-found" &&
     ROLE_AWARE_KINDS.has(parsed.type) &&
@@ -102,16 +108,27 @@ export default async function OpenPage({
   const to = openRedirect(parsed, viewerIsPodAdmin, focus, {
     surface: parseOpenSurfaceParam(surface),
     tab: typeof tab === "string" ? tab : null,
-    normal: opensNormal(Object.keys(query)),
+    subject,
+    normal: opensNormal(
+      Object.entries(query).flatMap(([name, value]) =>
+        typeof value === "string" ? [[name, value] as const] : []
+      )
+    ),
   });
   if (to) redirect(to);
   // Same identity plumbing as /proposal: an object link arriving from an
   // email or a CLI must say which pod it belongs to before it shows content.
   return (
     <>
-      {/* The command bar offers what this reader may open: the pod's answer
-          here, `member` when it gave none (`_lib/command-bar`). */}
-      <CommandBarRole role={role === "admin" ? "admin" : "member"} />
+      {/* The command bar offers what this reader's console does: `member`
+          when the pod gave no answer (`_lib/command-bar`). */}
+      <CommandBarRole
+        role={role ?? "member"}
+        view={parseViewAs(
+          h.get(CONSOLE_POD_ROLE_HEADER),
+          h.get(CONSOLE_VIEW_AS_HEADER)
+        )}
+      />
       <OpenSurface
         parsed={parsed}
         flowType={typeof flowType === "string" ? flowType : undefined}

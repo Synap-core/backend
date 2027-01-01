@@ -24,7 +24,21 @@ import {
   applyVaultSecretGrant,
   type VaultSecretGrantScope,
 } from "../../../services/vault-secret-grant.js";
+import { approvedRequestOf } from "../../../services/proposals/approved-request.js";
 import { softDeleteSecret } from "../../../services/vault-secret-delete.js";
+
+/**
+ * A key is asked of ONE person, the request's own: only they answer. To
+ * anybody else it is a request that does not exist, as at the other door that
+ * answers one (`secretsVault.grantAIAccess`).
+ */
+async function assertAnswersOwnKeyRequest(
+  proposal: Parameters<typeof approvedRequestOf>[0],
+  userId: string
+): Promise<void> {
+  if ((await approvedRequestOf(proposal, userId)).personId === userId) return;
+  throw new TRPCError({ code: "NOT_FOUND", message: "Proposal not found" });
+}
 
 const SCOPES: readonly VaultSecretGrantScope[] = [
   "once",
@@ -166,6 +180,8 @@ export function registerVaultExecutors(): void {
         return { success: true, alreadyApproved: true };
       }
 
+      await assertAnswersOwnKeyRequest(proposal, userId);
+
       // The request's fields sit at the top of `data` (POST /vault/request);
       // read a wrapped `data.data` too, as the `vault/grant` executor does.
       const raw = (proposal.data ?? {}) as Record<string, unknown>;
@@ -234,6 +250,8 @@ export function registerVaultExecutors(): void {
       if (alreadyDone?.status === ProposalStatus.APPROVED) {
         return { success: true, alreadyApproved: true };
       }
+
+      await assertAnswersOwnKeyRequest(proposal, userId);
 
       const secret = await db.query.secrets.findFirst({
         where: and(eq(secrets.id, secretId), isNull(secrets.deletedAt)),

@@ -15,7 +15,10 @@ import { protectedProcedure } from "../../trpc.js";
 import { AccessContext } from "../../access/index.js";
 import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
 
-import { channelVisibilityWhere } from "../../utils/channel-visibility.js";
+import {
+  canUserSeeChannel,
+  channelVisibilityWhere,
+} from "../../utils/channel-visibility.js";
 import { emitChatMessageChanged } from "../../utils/chat-message-changed.js";
 
 import {
@@ -397,8 +400,12 @@ export const messagingProcedures = {
       })
     )
     .mutation(async ({ ctx, input }) => {
+      // A conversation the caller reads.
       const channel = await db.query.channels.findFirst({
-        where: eq(channels.id, input.channelId),
+        where: and(
+          eq(channels.id, input.channelId),
+          channelVisibilityWhere(ctx.userId)
+        ),
       });
 
       // A pod-wide channel (workspaceId = NULL) is a real channel, not a 404 —
@@ -455,7 +462,10 @@ export const messagingProcedures = {
           message: "Channel not found",
         });
       }
-      if (channel.userId !== ctx.userId) {
+      if (
+        channel.userId !== ctx.userId ||
+        !(await canUserSeeChannel(db, channel.id, ctx.userId))
+      ) {
         throw new TRPCError({ code: "FORBIDDEN", message: "Access denied" });
       }
 
@@ -567,7 +577,10 @@ export const messagingProcedures = {
           message: "Channel not found",
         });
       }
-      if (channel.userId !== ctx.userId) {
+      if (
+        channel.userId !== ctx.userId ||
+        !(await canUserSeeChannel(db, channel.id, ctx.userId))
+      ) {
         throw new TRPCError({ code: "FORBIDDEN", message: "Access denied" });
       }
 

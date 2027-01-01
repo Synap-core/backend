@@ -8,7 +8,6 @@ import {
   and,
   or,
   isNull,
-  isNotNull,
   inArray,
   entities,
   entityFacets,
@@ -16,8 +15,21 @@ import {
   relations,
   automationClaims,
   drizzleSql,
+  ownerPrivateVisibleWhere,
 } from "@synap/database";
-import { entityInRunSpace, inRunSpace } from "../../utils/run-space.js";
+import type { SQL } from "@synap/database";
+import { inRunSpace } from "../../utils/run-space.js";
+import {
+  entityQueryVisibilityWhere,
+  runFacetReadWhere,
+  runReadWhere,
+} from "../entity-query-scope.js";
+import { withNotShared } from "../../utils/not-listed.js";
+import type { AutomationReadScope } from "@synap-core/types/automations";
+import {
+  fieldIs,
+  storedFiltersWhere,
+} from "../../utils/stored-filter-words.js";
 import { resolveTemplate, resolveBoundValue } from "../template-resolve.js";
 import type { StepContext } from "../automation-executor-types.js";
 
@@ -25,10 +37,17 @@ export async function executeEntityReadStep(
   data: { entityId: string },
   context: StepContext,
   workspaceId: string | null,
-  viewerUserId: string
+  viewerUserId: string,
+  /** The automation's `triggerConfig.readScope` (`runReadWhere`). */
+  readScope?: AutomationReadScope
 ): Promise<Record<string, unknown>> {
   const entityId = resolveTemplate(data.entityId, context);
   if (!entityId) throw new Error("entity_read node: entityId is required");
+  const readable = await runReadWhere({
+    workspaceId,
+    ownerId: viewerUserId,
+    readScope,
+  });
 
   const [entity] = await db
     .select({
@@ -42,12 +61,7 @@ export async function executeEntityReadStep(
       updatedAt: entities.updatedAt,
     })
     .from(entities)
-    .where(
-      and(
-        eq(entities.id, entityId),
-        entityInRunSpace(workspaceId, viewerUserId)
-      )
-    )
+    .where(and(eq(entities.id, entityId), readable))
     .limit(1);
   if (!entity)
     throw new Error(
@@ -71,12 +85,13 @@ export async function executeEntityReadStep(
         // Role facets follow the same workspace/pod lens as the entity. A
         // workspace-local role must not influence a run elsewhere in the pod.
         inRunSpace(entityFacets.workspaceId, workspaceId),
-        // Pod-wide facets have a private owner floor; workspace-local facets
-        // are visible to members of this already-authorized workspace lens.
-        or(
-          isNotNull(entityFacets.workspaceId),
-          eq(entityFacets.userId, viewerUserId)
-        )
+        // Workspace-local facets show within this already-authorized lens; a
+        // pod-wide one is its owner's, and everybody's who reads the run.
+        await runFacetReadWhere({
+          workspaceId,
+          ownerId: viewerUserId,
+          readScope,
+        })
       )
     );
 
@@ -101,7 +116,9 @@ export async function executeRelatedEntitiesStep(
   },
   context: StepContext,
   workspaceId: string | null,
-  ownerId: string
+  ownerId: string,
+  /** The automation's `triggerConfig.readScope` (`runReadWhere`). */
+  readScope?: AutomationReadScope
 ): Promise<Record<string, unknown>> {
   const entityId = resolveTemplate(data.entityId, context);
   if (!entityId) throw new Error("related_entities node: entityId is required");
@@ -155,26 +172,44 @@ export async function executeRelatedEntitiesStep(
   if (visibleRelatedIds.length === 0)
     return { entities: [], relations: [], count: 0 };
 
-  const conditions = [
-    inArray(entities.id, visibleRelatedIds),
-    entityInRunSpace(workspaceId, ownerId),
-  ];
-  for (const [key, rawValue] of Object.entries(data.propertyEquals ?? {})) {
-    const value = resolveBoundValue(rawValue, context);
-    conditions.push(
-      drizzleSql`${entities.properties}->>${key} = ${String(value)}`
-    );
-  }
-  const anyPropertyMatches = Object.entries(
-    data.propertyAnyEquals ?? {}
-  ).flatMap(([key, rawValues]) =>
-    rawValues.map((rawValue) => {
-      const value = resolveBoundValue(rawValue, context);
-      return drizzleSql`${entities.properties}->>${key} = ${String(value)}`;
-    })
+  const readable = await runReadWhere({ workspaceId, ownerId, readScope });
+  const conditions: SQL[] = [inArray(entities.id, visibleRelatedIds)];
+  const equals = Object.entries(data.propertyEquals ?? {}).map(([key, raw]) =>
+    fieldIs(key, resolveBoundValue(raw, context))
+  );
+  if (equals.length > 0)
+    conditions.push(await storedFiltersWhere({ stored: equals }));
+  const anyPropertyMatches = await Promise.all(
+    Object.entries(data.propertyAnyEquals ?? {}).flatMap(([key, rawValues]) =>
+      rawValues.map((raw) =>
+        storedFiltersWhere({
+          stored: [fieldIs(key, resolveBoundValue(raw, context))],
+        })
+      )
+    )
   );
   if (anyPropertyMatches.length > 0)
     conditions.push(or(...anyPropertyMatches)!);
+  // What its owner reads where the run looks that the run leaves out, for
+  // its owner alone (`countNotShared`, for the `query` step).
+  const [notShared] = workspaceId
+    ? await db
+        .select({ n: drizzleSql<number>`count(*)::int` })
+        .from(entities)
+        .where(
+          and(
+            ...conditions,
+            entityQueryVisibilityWhere({ workspaceId, ownerId }),
+            ownerPrivateVisibleWhere(
+              entities.workspaceId,
+              entities.userId,
+              ownerId
+            ),
+            drizzleSql`(${readable}) is not true`
+          )
+        )
+    : [];
+  conditions.push(readable);
   const related = await db
     .select({
       id: entities.id,
@@ -187,15 +222,28 @@ export async function executeRelatedEntitiesStep(
     .from(entities)
     .where(and(...conditions))
     .limit(limit);
-  // In no space a link may name a record the owner cannot read: leave it out.
-  const shown = workspaceId
-    ? relationRows
-    : relationRows.filter((r) =>
-        related.some(
-          (e) => e.id === r.sourceEntityId || e.id === r.targetEntityId
-        )
-      );
-  return { entities: related, relations: shown, count: related.length };
+  // A link may name a record the run does not read: leave it out. In no
+  // space, one its owner cannot read; in a space, one not everybody there
+  // reads (`runReadWhere`).
+  const reached = workspaceId
+    ? new Set(
+        (
+          await db
+            .select({ id: entities.id })
+            .from(entities)
+            .where(and(inArray(entities.id, relatedIds), readable))
+        ).map((r) => r.id)
+      )
+    : new Set(related.map((e) => e.id));
+  const shown = relationRows.filter((r) => {
+    const other =
+      r.sourceEntityId === entityId ? r.targetEntityId : r.sourceEntityId;
+    return reached.has(other ?? "") || (workspaceId !== null && !other);
+  });
+  return withNotShared(
+    { entities: related, relations: shown, count: related.length },
+    Number(notShared?.n ?? 0)
+  );
 }
 
 /**

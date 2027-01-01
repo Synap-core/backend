@@ -145,6 +145,7 @@ vi.mock(
 );
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
+import { runAsApprovedRequest } from "@synap/database";
 import { BUILTIN_VERBS } from "../services/capabilities/builtin-verbs.js";
 import { proposalExecRegistry } from "../routers/proposals/execution-registry.js";
 import { registerMessagingExecutors } from "../routers/proposals/executors/messaging.js";
@@ -260,17 +261,21 @@ async function proposal(id: string) {
 
 async function approve(proposalId: string) {
   const row = await proposal(proposalId);
-  return executor().execute({
-    proposal: row as never,
-    payload: row.data as never,
-    userId: OWNER,
-    input: { proposalId },
-    ctx: {} as never,
-    deps: {
-      emitProposalReviewed: () => undefined,
-      reportProposalOutcome: () => undefined,
-    } as never,
-  });
+  return runAsApprovedRequest(
+    { approvedBy: OWNER, personId: OWNER, workspaceId: null },
+    () =>
+      executor().execute({
+        proposal: row as never,
+        payload: row.data as never,
+        userId: OWNER,
+        input: { proposalId },
+        ctx: {} as never,
+        deps: {
+          emitProposalReviewed: () => undefined,
+          reportProposalOutcome: () => undefined,
+        } as never,
+      })
+  );
 }
 
 beforeAll(async () => {

@@ -29,6 +29,7 @@ const base: PublicSectionInput = {
       publication: null,
     },
   },
+  linkRead: { state: "read", link: null, noAddress: false },
   heldLink: null,
   noAddress: false,
   confirmingStop: false,
@@ -178,6 +179,8 @@ describe("publicSectionView", () => {
       canUpdate: true,
       pagesOff: true,
     });
+    // The pod did not keep this one: it is here only this once.
+    expect(view).toMatchObject({ once: true, linkState: "read" });
     expect((view as { publishedAt: Date }).publishedAt).toBeInstanceOf(Date);
     expect(
       publicSectionView({
@@ -185,6 +188,43 @@ describe("publicSectionView", () => {
         confirmingStop: true,
       })
     ).toEqual({ kind: "confirmStop", mayPublishAgain: true });
+  });
+});
+
+describe("the live link, as the pod gives it back", () => {
+  const live = (over: Partial<PublicSectionInput>) =>
+    publicSectionView({ ...withStatus({ publication: LIVE }), ...over });
+
+  it("the pod's own comes first, and is not a last chance", () => {
+    expect(
+      live({
+        linkRead: { state: "read", link: "kept", noAddress: false },
+        heldLink: "handed",
+      })
+    ).toMatchObject({ link: "kept", once: false });
+  });
+
+  it("not read yet, or not readable, is never 'not kept'", () => {
+    expect(live({ linkRead: { state: "loading" } })).toMatchObject({
+      link: null,
+      linkState: "loading",
+      once: false,
+    });
+    expect(live({ linkRead: { state: "failed" } })).toMatchObject({
+      link: null,
+      linkState: "failed",
+    });
+    // One just handed out is there whatever the read says.
+    expect(
+      live({ linkRead: { state: "failed" }, heldLink: "handed" })
+    ).toMatchObject({ link: "handed", linkState: "read", once: false });
+  });
+
+  it("an older pod says nothing of an older version: not marked", () => {
+    expect(live({})).toMatchObject({ behind: false });
+    expect(
+      publicSectionView(withStatus({ publication: { ...LIVE, behind: true } }))
+    ).toMatchObject({ behind: true });
   });
 });
 

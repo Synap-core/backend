@@ -64,6 +64,7 @@ import {
   type ComputerBelongsTo,
 } from "@synap-core/types/computers";
 import { queryAgentUsers } from "../../routers/agent-users.js";
+import { agentPrivacyFor } from "./agent-privacy.js";
 import { loadAgentPresence, nobodyRunsOf } from "../agent-presence.js";
 import { machineName } from "../machine-roster.js";
 import { actorComputer } from "../actor-computer.js";
@@ -229,14 +230,18 @@ export interface HandoffRoster {
 /**
  * The roster's first reads: the agents `userId` can see (`queryAgentUsers`,
  * THE floor) and the computers they run on. `onlyIds` narrows to those
- * agents and their host computers (the same floor, fewer rows).
+ * agents and their host computers (the same floor, fewer rows). `mine`
+ * narrows to the agents `userId` made.
  */
-async function readVisibleAgents(userId: string, onlyIds?: readonly string[]) {
-  const visible = await queryAgentUsers(
-    { userId },
-    undefined,
-    onlyIds ? { ids: onlyIds } : {}
-  );
+async function readVisibleAgents(
+  userId: string,
+  onlyIds?: readonly string[],
+  mine?: boolean
+) {
+  const visible = await queryAgentUsers({ userId }, undefined, {
+    ids: onlyIds,
+    mine,
+  });
   const ids = visible.map((r) => r.id);
   const identity = ids.length
     ? await db
@@ -472,8 +477,11 @@ export async function readAgentWakes(
   ]);
   if (v.agentRows.length === 0) return new Map();
   const f = await readWakeFacts(userId, v, installedRead, now);
+  const project = await agentPrivacyFor(userId, v.agentRows);
   return new Map(
-    v.agentRows.map((r) => [r.id, deriveAgentRow(r, v, f, now)] as const)
+    v.agentRows.map(
+      (r) => [r.id, project(r.id, deriveAgentRow(r, v, f, now))] as const
+    )
   );
 }
 
@@ -485,11 +493,13 @@ export async function readAgentsForHandoff(
     now?: Date;
     /** The installed templates, when the caller already read them (one read per request). */
     installedTemplates?: readonly InstalledAgentTemplate[];
+    /** Only the agents `userId` made. */
+    mine?: boolean;
   } = {}
 ): Promise<HandoffRoster> {
   const now = opts.now ?? new Date();
   const caller = opts.callerAgentUserId ?? null;
-  const v = await readVisibleAgents(userId);
+  const v = await readVisibleAgents(userId, undefined, opts.mine);
 
   // The installed templates, read ONCE: the wake rule and the work fit below
   // both read them.
@@ -616,10 +626,14 @@ export async function readAgentsForHandoff(
     };
   });
 
+  // Another person's agent is served without its private fields.
+  const project = await agentPrivacyFor(userId, v.agentRows);
+  const served = agents.map((a) => project(a.agentUserId, a));
+
   // Ready first (can take it AND live), then can take it, then the rest;
   // most recently seen first inside each.
   const rank = (a: HandoffAgent) => (a.canTakeYourWork ? (a.live ? 0 : 1) : 2);
-  agents.sort(
+  served.sort(
     (a, b) =>
       rank(a) - rank(b) ||
       (b.lastSeenAt ?? "").localeCompare(a.lastSeenAt ?? "")
@@ -648,7 +662,7 @@ export async function readAgentsForHandoff(
   }
 
   return {
-    agents,
+    agents: served,
     computers: [...computers.values()],
     orchestrator: { agentUserId: orchestratorId, synapAi: named === null },
   };

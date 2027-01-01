@@ -16,6 +16,7 @@ import {
   ChannelMemberRole,
 } from "@synap/database/schema";
 import { channelsRouter } from "../../channels.js";
+import { seatableInSpace } from "../../channels/seatable-in-space.js";
 import type { Context } from "../../../context.js";
 import { registerProposalExecutor } from "../execution-registry.js";
 import { reportApproved, storedProposalFields } from "./shared.js";
@@ -116,6 +117,8 @@ export function registerChannelExecutors(): void {
             message: "No workspace access",
           });
         }
+        // The agent belongs to that space too, asked now.
+        await seatableInSpace(channel.workspaceId, [joiningAgentUserId]);
       }
 
       await db

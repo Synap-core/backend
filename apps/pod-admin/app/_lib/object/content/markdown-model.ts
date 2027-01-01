@@ -8,7 +8,8 @@
  * is none to fall back on here, and safety comes
  * from construction: content is drawn as React elements only (React escapes
  * every text node), a link is followed only when this file says so, and a
- * remote image is never loaded.
+ * remote image is never loaded by the page (the pod reads it, on a press:
+ * `document-image.tsx`).
  */
 
 // Subpaths, not the package root: the root also loads the parser, which only

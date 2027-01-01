@@ -155,7 +155,7 @@ function Body({ view }: { view: View }) {
             <AlertCircle aria-hidden className="h-10 w-10 text-foreground/30" />
           }
           title={`${CLOUD} is not linked`}
-          text="Nothing changed. You can link it later from Settings › Security."
+          text="Nothing changed. You can link it later from Settings › Profile and security."
         />
         <Exits />
       </>
@@ -181,7 +181,7 @@ function Body({ view }: { view: View }) {
         <Outcome
           icon={<AlertCircle aria-hidden className="h-10 w-10 text-warning" />}
           title="This link is broken"
-          text="Start again from Settings › Security."
+          text="Start again from Settings › Profile and security."
         />
         <Exits />
       </>
@@ -266,7 +266,7 @@ function Exits() {
         href="/settings/security"
         className="inline-flex min-h-10 items-center type-caption text-foreground/70 underline-offset-2 hover:text-foreground hover:underline"
       >
-        Settings › Security
+        Settings › Profile and security
       </a>
       <a
         href="/"

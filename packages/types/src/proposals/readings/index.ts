@@ -205,8 +205,10 @@ export {
   type StageLayerView,
 } from "./object-stages.js";
 export {
+  notAppliedReport,
   stoppedGraphReport,
   type FailedItem,
+  type NotAppliedItem,
   type KindMissingView,
   type StoppedGraphReport,
   type StoppedItem,
