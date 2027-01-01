@@ -1418,7 +1418,6 @@
     "widgetDefinitions.upsertWidgetDef"
   ],
   "hub route": [
-    "DELETE /agent-skills/delete",
     "DELETE /agent-skills/{id}",
     "DELETE /agent-users/{agentUserId}/presets/{presetKey}",
     "DELETE /ai-providers/credentials/{providerId}",
@@ -1480,7 +1479,6 @@
     "GET /briefs",
     "GET /calendar/feed",
     "GET /calendar/feed/{token}",
-    "GET /calendar/feed/{token}.ics",
     "GET /capabilities",
     "GET /capabilities/actions",
     "GET /capabilities/catalog",
@@ -1681,7 +1679,6 @@
     "GET /workflows/{kind}/{id}/feed",
     "GET /workflows/{kind}/{id}/place",
     "GET /workspaces",
-    "PATCH /agent-skills/update",
     "PATCH /agent-skills/{slug}",
     "PATCH /agent-users/{agentUserId}/governance",
     "PATCH /ai-providers/credentials",
@@ -1713,7 +1710,6 @@
     "PATCH /workspaces/{workspaceId}/source-edges",
     "POST /agent-runs",
     "POST /agent-skills",
-    "POST /agent-skills/create",
     "POST /agent-skills/executable",
     "POST /agent-skills/import",
     "POST /agent-users",

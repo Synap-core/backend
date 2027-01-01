@@ -61,7 +61,7 @@ const LIST = JSON.parse(
 const CAPS: Record<DoorKind, number> = {
   "app action": 1310,
   "hub action": 103,
-  "hub route": 590,
+  "hub route": 586,
   "ai tool": 146,
   "automation step": 38,
   "reaction effect": 33,
@@ -206,6 +206,13 @@ describe("the defaults: a rule only when the whole of it is known", () => {
       key: "owner_wide",
       base: "apiKeyProcedure",
     });
+  });
+
+  it("the calendar feed: its token read takes no sign-in, its rotation does", () => {
+    expect(find(doors, "GET /calendar/feed/{token}").key).toBe("none");
+    expect(find(doors, "POST /calendar/feed/rotate").key).toBe(
+      find(doors, "POST /calendar/feed").key
+    );
   });
 
   it("Hub routes: an address that names one space; never one with no sign-in", () => {

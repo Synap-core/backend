@@ -210,8 +210,10 @@ export function hubRouteDoors(app: {
     const params = path.match(/\{[^}]+\}/g) ?? [];
     const concrete = path.replace(/\{[^}]+\}/g, "x");
     // No credential is read there: `open` needs its reason, which is written.
-    // The calendar feed's token read is skipped by its `.ics` ending.
-    const signedIn = !["", ".ics"].some((end) =>
+    // The calendar feed's token read is skipped by its `.ics` ending, which
+    // only an address that ends in a parameter can take.
+    const ends = path.endsWith("}") ? ["", ".ics"] : [""];
+    const signedIn = !ends.some((end) =>
       hubAuthSkipped(`/api/hub${concrete}${end}`)
     );
     const cls = hubRouteClass(method, concrete);
