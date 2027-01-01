@@ -8,7 +8,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { act, useEffect, type ReactElement, type ReactNode } from "react";
+import type { ReactElement } from "react";
 import { beforeAll, describe, it, vi } from "vitest";
 
 vi.mock("next/navigation", () => ({
@@ -20,50 +20,16 @@ vi.mock("../../../lib/trpc", async () => {
   const mock = await import("../__shots__/mock-trpc");
   return { trpc: mock.trpc };
 });
-// Beside its button the panel is drawn in place (its portal, and its measured
-// position, leave the harness' host); the phone's sheet is HeroUI's own.
-vi.mock("@heroui/react", async (importOriginal) => {
-  const real = await importOriginal<typeof import("@heroui/react")>();
-  const { cloneElement, createContext, useContext } = await import("react");
-  const Panel = createContext({ isOpen: false, open: () => {} });
-  return {
-    ...real,
-    Popover: (p: {
-      isOpen: boolean;
-      onOpenChange: (open: boolean) => void;
-      children: ReactNode;
-    }) => (
-      <Panel value={{ isOpen: p.isOpen, open: () => p.onOpenChange(true) }}>
-        <div className="flex flex-col items-end gap-2">{p.children}</div>
-      </Panel>
-    ),
-    PopoverTrigger: (p: { children: ReactElement }) =>
-      cloneElement(p.children as ReactElement<{ onPress: () => void }>, {
-        onPress: useContext(Panel).open,
-      }),
-    PopoverContent: (p: { children: ReactNode; className?: string }) =>
-      useContext(Panel).isOpen ? (
-        <div
-          className={`flex rounded-2xl bg-content1 shadow-medium ${p.className}`}
-        >
-          {p.children}
-        </div>
-      ) : null,
-    Modal: (p: Parameters<typeof real.Modal>[0]) => (
-      <real.Modal
-        {...p}
-        disableAnimation
-        portalContainer={
-          document.querySelector<HTMLElement>("[data-shot-window]") ?? undefined
-        }
-      />
-    ),
-  };
-});
+vi.mock("@heroui/react", async (importOriginal) =>
+  (await import("../__shots__/panel-in-place")).panelInPlace(
+    await importOriginal()
+  )
+);
 
 import { ConsoleLocaleProvider } from "../../../lib/i18n/locale-provider";
 import { writtenPage } from "../../open/_views/__tests__/written-page";
 import { reads, type FixtureData, type Reads } from "../__shots__/mock-trpc";
+import { Pressed } from "../__shots__/panel-in-place";
 import { renderShot } from "../__shots__/shot-harness";
 import { exportT } from "../object/export/copy";
 import { WithShare, type ShareState } from "../object/share/share-menu";
@@ -134,30 +100,6 @@ const pod = (
       ...over.publicCopy,
     });
 };
-
-/** Presses each in turn, a row by its name (`data-share-row`) or by selector. */
-function Pressed({ at }: { at: readonly string[] }) {
-  useEffect(() => {
-    let stopped = false;
-    void (async () => {
-      for (const what of at) {
-        const found = () =>
-          document.querySelector<HTMLElement>(
-            /^[a-z0-9-]+$/i.test(what) ? `[data-share-row="${what}"]` : what
-          );
-        for (let i = 0; i < 30 && !found() && !stopped; i++)
-          await new Promise((r) => setTimeout(r, 2));
-        if (stopped) return;
-        await act(async () => found()?.click());
-      }
-    })();
-    return () => {
-      stopped = true;
-    };
-    // Once, when it is drawn.
-  }, []);
-  return null;
-}
 
 /** The page's bar, its Share pressed, then each of `at`. */
 const Panel = ({
@@ -289,12 +231,8 @@ const STATES: {
       .failed("shares.listPageShares")
       .failed("shares.publicCopy")
       .failed("shares.sharedNow"),
-    shows: [
-      "Couldn’t check who this page is shared with.",
-      "Couldn’t check whether this page has a public link.",
-      "Try again",
-    ],
-    fr: ["Impossible de vérifier si cette page a un lien public."],
+    shows: ["Couldn’t check what is shared here.", "Try again"],
+    fr: ["Impossible de vérifier ce qui est partagé ici."],
   },
   {
     state: "10-links-off-member",
