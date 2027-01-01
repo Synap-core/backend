@@ -223,38 +223,49 @@ export async function podAppMayConnect(
   });
 }
 
-/** Merge a patch into the stored blob. The caller has checked the pod admin. */
-async function writePodApps(next: PodAppsPolicySetting): Promise<void> {
-  // The writers above rebuild the blob from the fields they own: trust is
-  // carried over from what is stored unless THIS write sets it, so a mode
-  // change or an approval can never silently drop (or add) a trust.
-  if (next.trusted === undefined) {
-    const stored = trustedOf(await readStored());
-    if (stored.length > 0) next = { ...next, trusted: stored };
-  }
-  // The owner's renewal choice is carried the same way.
-  if (next.managerMayRenew === undefined) {
-    const stored = (await readStored())?.managerMayRenew;
-    if (stored !== undefined) next = { ...next, managerMayRenew: stored };
-  }
-  const [existing] = await db
-    .select({ id: podSettings.id })
-    .from(podSettings)
-    .orderBy(podSettings.createdAt)
-    .limit(1);
-  if (existing) {
-    await db
-      .update(podSettings)
-      .set({
-        settings: drizzleSql`coalesce(${podSettings.settings}, '{}'::jsonb) || ${JSON.stringify(
-          { podApps: next }
-        )}::jsonb`,
-        updatedAt: new Date(),
-      })
-      .where(eq(podSettings.id, existing.id));
-  } else {
-    await db.insert(podSettings).values({ settings: { podApps: next } });
-  }
+/**
+ * The ONE writer of this blob. It reads what is stored with the row locked, in
+ * the transaction that writes it, so two changes made at once follow each
+ * other and neither puts back what the other took away. `change` gets the
+ * stored blob and answers only the fields it owns; every other field stays as
+ * stored. It answers null to write nothing. Returns whether it wrote. The
+ * caller has checked the pod admin.
+ */
+async function changePodApps(
+  change: (
+    stored: PodAppsPolicySetting | undefined
+  ) => (Partial<PodAppsPolicySetting> & { changedBy: string }) | null
+): Promise<boolean> {
+  return db.transaction(async (tx) => {
+    const [row] = await tx
+      .select({ id: podSettings.id, settings: podSettings.settings })
+      .from(podSettings)
+      .orderBy(podSettings.createdAt)
+      .limit(1)
+      .for("update");
+    const stored = row?.settings?.podApps;
+    const own = change(stored);
+    if (!own) return false;
+    const podApps: PodAppsPolicySetting = {
+      ...stored,
+      ...own,
+      changedAt: new Date().toISOString(),
+    };
+    if (row) {
+      await tx
+        .update(podSettings)
+        .set({
+          settings: drizzleSql`coalesce(${podSettings.settings}, '{}'::jsonb) || ${JSON.stringify(
+            { podApps }
+          )}::jsonb`,
+          updatedAt: new Date(),
+        })
+        .where(eq(podSettings.id, row.id));
+    } else {
+      await tx.insert(podSettings).values({ settings: { podApps } });
+    }
+    return true;
+  });
 }
 
 /**
@@ -268,15 +279,12 @@ export async function setPodAppPolicy(input: {
 }): Promise<PodAppPolicy> {
   const mode: PodAppsMode =
     input.mode ?? (input.allowUnverified === false ? "synap_only" : "all");
-  const stored = await readStored();
-  await writePodApps({
+  await changePodApps(() => ({
     // The old switch follows the mode, so a reader that knows only it agrees.
     allowUnverified: mode === "all",
     mode,
-    approved: approvalsOf(stored),
     changedBy: input.changedBy,
-    changedAt: new Date().toISOString(),
-  });
+  }));
   return readPodAppPolicy();
 }
 
@@ -285,17 +293,10 @@ export async function setPodAppManagerMayRenew(input: {
   allowed: boolean;
   changedBy: string;
 }): Promise<PodAppPolicy> {
-  const stored = await readStored();
-  await writePodApps({
-    ...(stored?.allowUnverified !== undefined
-      ? { allowUnverified: stored.allowUnverified }
-      : {}),
-    ...(isMode(stored?.mode) ? { mode: stored!.mode } : {}),
-    approved: approvalsOf(stored),
+  await changePodApps(() => ({
     managerMayRenew: input.allowed,
     changedBy: input.changedBy,
-    changedAt: new Date().toISOString(),
-  });
+  }));
   return readPodAppPolicy();
 }
 
@@ -308,23 +309,18 @@ export async function setPodAppManagerMayRenew(input: {
 export async function approvePodApp(input: {
   approval: Omit<PodAppApproval, "approvedAt">;
 }): Promise<PodAppPolicy> {
-  const stored = await readStored();
-  const policy = await readPodAppPolicy();
   const a = input.approval;
-  const others = policy.approved.filter((x) =>
-    a.clientId
-      ? x.clientId !== a.clientId
-      : !(!x.clientId && x.redirectHost === a.redirectHost)
-  );
-  await writePodApps({
-    ...(stored?.allowUnverified !== undefined
-      ? { allowUnverified: stored.allowUnverified }
-      : {}),
-    ...(isMode(stored?.mode) ? { mode: stored!.mode } : {}),
-    approved: [...others, { ...a, approvedAt: new Date().toISOString() }],
+  await changePodApps((stored) => ({
+    approved: [
+      ...approvalsOf(stored).filter((x) =>
+        a.clientId
+          ? x.clientId !== a.clientId
+          : !(!x.clientId && x.redirectHost === a.redirectHost)
+      ),
+      { ...a, approvedAt: new Date().toISOString() },
+    ],
     changedBy: a.approvedBy,
-    changedAt: new Date().toISOString(),
-  });
+  }));
   return readPodAppPolicy();
 }
 
@@ -350,22 +346,14 @@ export function trustHolds(
 export async function trustPodApp(input: {
   trust: Omit<PodAppTrust, "trustedAt">;
 }): Promise<PodAppPolicy> {
-  const stored = await readStored();
-  const policy = await readPodAppPolicy();
   const t = input.trust;
-  await writePodApps({
-    ...(stored?.allowUnverified !== undefined
-      ? { allowUnverified: stored.allowUnverified }
-      : {}),
-    ...(isMode(stored?.mode) ? { mode: stored!.mode } : {}),
-    approved: policy.approved,
+  await changePodApps((stored) => ({
     trusted: [
-      ...policy.trusted.filter((x) => x.clientId !== t.clientId),
+      ...trustedOf(stored).filter((x) => x.clientId !== t.clientId),
       { ...t, trustedAt: new Date().toISOString() },
     ],
     changedBy: t.trustedBy,
-    changedAt: new Date().toISOString(),
-  });
+  }));
   return readPodAppPolicy();
 }
 
@@ -374,21 +362,14 @@ export async function untrustPodApp(input: {
   clientId: string;
   changedBy: string;
 }): Promise<{ removed: boolean; policy: PodAppPolicy }> {
-  const stored = await readStored();
-  const policy = await readPodAppPolicy();
-  const kept = policy.trusted.filter((x) => x.clientId !== input.clientId);
-  if (kept.length === policy.trusted.length) return { removed: false, policy };
-  await writePodApps({
-    ...(stored?.allowUnverified !== undefined
-      ? { allowUnverified: stored.allowUnverified }
-      : {}),
-    ...(isMode(stored?.mode) ? { mode: stored!.mode } : {}),
-    approved: policy.approved,
-    trusted: kept,
-    changedBy: input.changedBy,
-    changedAt: new Date().toISOString(),
+  const removed = await changePodApps((stored) => {
+    const trusted = trustedOf(stored);
+    const kept = trusted.filter((x) => x.clientId !== input.clientId);
+    return kept.length === trusted.length
+      ? null
+      : { trusted: kept, changedBy: input.changedBy };
   });
-  return { removed: true, policy: await readPodAppPolicy() };
+  return { removed, policy: await readPodAppPolicy() };
 }
 
 /**
@@ -401,25 +382,19 @@ export async function revokePodApproval(input: {
   redirectHost?: string | null;
   changedBy: string;
 }): Promise<{ removed: boolean; policy: PodAppPolicy }> {
-  const stored = await readStored();
-  const policy = await readPodAppPolicy();
   const host = input.redirectHost?.toLowerCase() ?? null;
-  const kept = policy.approved.filter((x) =>
-    input.clientId
-      ? x.clientId !== input.clientId
-      : !(!x.clientId && x.redirectHost?.toLowerCase() === host)
-  );
-  if (kept.length === policy.approved.length) return { removed: false, policy };
-  await writePodApps({
-    ...(stored?.allowUnverified !== undefined
-      ? { allowUnverified: stored.allowUnverified }
-      : {}),
-    ...(isMode(stored?.mode) ? { mode: stored!.mode } : {}),
-    approved: kept,
-    changedBy: input.changedBy,
-    changedAt: new Date().toISOString(),
+  const removed = await changePodApps((stored) => {
+    const approved = approvalsOf(stored);
+    const kept = approved.filter((x) =>
+      input.clientId
+        ? x.clientId !== input.clientId
+        : !(!x.clientId && x.redirectHost?.toLowerCase() === host)
+    );
+    return kept.length === approved.length
+      ? null
+      : { approved: kept, changedBy: input.changedBy };
   });
-  return { removed: true, policy: await readPodAppPolicy() };
+  return { removed, policy: await readPodAppPolicy() };
 }
 
 /**
