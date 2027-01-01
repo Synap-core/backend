@@ -658,5 +658,24 @@
  *      with why (`document-image.ts`), read only by Synap's own cells. A
  *      bundle that reads it needs 75; a pod before it refuses it, so it holds
  *      the bundle.
+ *
+ *  76  the command bar makes something new. The writes `create_document`
+ *      (`title`, absent = the create door's own "Untitled") and `create_view`
+ *      (`type` one of `CREATE_VIEW_FRAME_TYPES`, the views a person can
+ *      create, a whiteboard included; `name`, absent = the type's own name;
+ *      `profileSlug`, the kind a structured view shows). Each goes to the ONE
+ *      door a person's own session calls (`documents.create`,
+ *      `views.create`), in the page's space, stamped with the view
+ *      (`viewContext`): the pod resolves its trust, and an untrusted view is
+ *      refused before anything is stored. Neither is a person-gesture op.
+ *      `create_document` answers `approved` `{ documentId }`
+ *      (`CreateDocumentAnswerData`); `create_view` answers `approved`
+ *      `{ viewId, documentId? }` (`CreateViewAnswerData`; `documentId` for a
+ *      whiteboard) or `proposed` when the pod holds it for review; a type or
+ *      kind that cannot be made is `denied` with `BAD_REQUEST` before
+ *      anything is sent.
+ *
+ *      A bundle that declares either write needs 76: a pod on 75 refuses the
+ *      op, so it holds the bundle.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 75;
+export const CELL_BRIDGE_CONTRACT_VERSION = 76;
