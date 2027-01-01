@@ -438,7 +438,7 @@ export async function visibleProposalIds(
      * Read a never-read request first (`settledRunRequest`): only for a
      * decision on ONE request, as opening or deciding one does. A read of
      * several never reads: a request nobody read is its person's alone there,
-     * as in the list, until it is opened, decided or swept.
+     * as in the list, as long as nobody opens, decides or sweeps it.
      */
     readFirst?: true;
   }

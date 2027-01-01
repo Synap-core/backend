@@ -133,7 +133,7 @@ export interface SettlePersonalResult {
   handedToPerson: number;
   /**
    * This run stopped at its bound with rows still to go: run it again (the
-   * boot runs it until it is false or reads nothing more).
+   * boot runs it again as long as it is true and reads something).
    */
   more: boolean;
 }
