@@ -30,6 +30,7 @@ import {
   liveRelationWhere,
   membershipHolderIds,
   or,
+  ownedByPerson,
   personOfOwner,
   podSharedFacetForSpacesWhere,
   profiles,
@@ -38,6 +39,7 @@ import {
   relations,
   users,
   workspaceMembers,
+  ownsSpace,
   workspaces,
   type SpaceIds,
 } from "@synap/database";
@@ -63,10 +65,7 @@ export async function isOwnRecord(
   record: Pick<RecordOwnership, "userId">,
   userId: string
 ): Promise<boolean> {
-  return (
-    record.userId === userId ||
-    (await personOfOwner(db, record.userId)) === userId
-  );
+  return ownedByPerson(db, record.userId, userId);
 }
 
 /** Somebody else's record, kept in no space: its owner's to decide about. */
@@ -249,17 +248,10 @@ export async function mayWorkOnRecord(
     const seat = await getWorkspaceMembership(db, record.workspaceId, userId);
     if (seat) return roleMay(seat.role, action, "space");
     // Whoever owns the space may hold no seat row in it.
-    const [owned] = await db
-      .select({ id: workspaces.id })
-      .from(workspaces)
-      .where(
-        and(
-          eq(workspaces.id, record.workspaceId),
-          eq(workspaces.ownerId, userId)
-        )
-      )
-      .limit(1);
-    return Boolean(owned) && roleMay("owner", action, "space");
+    return (
+      roleMay("owner", action, "space") &&
+      (await ownsSpace(db, record.workspaceId, userId))
+    );
   }
   if (await isOwnRecord(record, userId)) return true;
   const [member] = await db

@@ -21,6 +21,15 @@ import { pgTable, uuid, jsonb, timestamp } from "drizzle-orm/pg-core";
 import type { AiBillingInput } from "@synap-core/types/ai-availability";
 import type { PodPurpose } from "@synap-core/types/pod-purpose";
 import type { TranscriptionSetting } from "@synap-core/types/dictation";
+import type { Locale } from "@synap-core/types/i18n";
+
+/** `pod_settings.settings.teamTools`: see {@link PodSettingsBlob.teamTools}. */
+export interface TeamToolsSetting {
+  /** Provider (integration) keys, as `GET /connectors/providers` names them. */
+  offered: string[];
+  changedBy: string;
+  changedAt: string;
+}
 
 export interface PodIntelligenceDefaults {
   /**
@@ -452,6 +461,12 @@ export interface PodManagedMark {
 }
 
 export interface PodSettingsBlob {
+  /**
+   * What each declared door WOULD decide, counted beside what it did (api
+   * `access/door-report.ts`). It refuses nothing. Absent = on; `enabled:
+   * false` turns the counting off, on every process within a minute.
+   */
+  doorReport?: { enabled: boolean };
   managedBy?: PodManagedMark;
   /**
    * What the pod is for (R4): personal, or a team pod for one company or
@@ -466,10 +481,10 @@ export interface PodSettingsBlob {
    */
   needsYouProjection?: boolean;
   /**
-   * The projector's last backfill, sweep and comparison with today's needs-you
-   * read (api `attention-projection/shadow.ts`). Counts, user and session ids
-   * only. An operator reads it here; clearing `backfilledAt` re-runs the
-   * backfill at the next tick.
+   * The projector's last comparison with today's needs-you read, made before
+   * its repair (api `attention-projection/shadow.ts`). Counts, user and
+   * session ids only. An operator reads it here; clearing `filledAt` fills the
+   * table again from the next tick.
    */
   needsYouShadow?: Record<string, unknown>;
   presence?: PresenceModeSetting;
@@ -503,6 +518,15 @@ export interface PodSettingsBlob {
    * kept as written. pod-admin validates and re-serialises it on every read.
    */
   consoleTheme?: { css: string; updatedAt: string; updatedBy: string | null };
+  /**
+   * The ONE language the pod's names are written in, for everyone and every
+   * AI (`utils/pod-content-language.ts`; language packs). Absent = English.
+   * Written by a pod admin signed in in person (`podContentLanguage.set`), or
+   * once from the owner's language when a fresh pod is made.
+   */
+  contentLanguage?: Locale;
+  /** The last change through `podContentLanguage.set`, written with the value. */
+  contentLanguageChange?: { by: string; at: string; from: Locale; to: Locale };
   catalogSyncStamps?: Record<string, CatalogSyncStamp>;
   /**
    * Search collection → the index version this pod last fully reindexed at
@@ -550,6 +574,15 @@ export interface PodSettingsBlob {
    * order, cloud allowed.
    */
   transcription?: TranscriptionSetting;
+  /**
+   * The tools the pod's owner or admin offers the team ("outils proposés à
+   * l'équipe"): the broker's integration keys a member may connect their own
+   * account to. Written only by a pod admin signed in in person
+   * (`connectors.setTeamTools`, under a row lock; api
+   * `connectors/team-tools.ts`). ABSENT = never set = every tool is offered,
+   * exactly as before the setting existed; an empty list = none is.
+   */
+  teamTools?: TeamToolsSetting;
   /**
    * The reactions compile pass's memory (api
    * `services/reactions/reaction-rules-compile.ts`): which rule row each

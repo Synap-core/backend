@@ -6,10 +6,11 @@
  * `governanceRules.matrix({ lens: "pod" })` (pod admins only — the `(admin)`
  * proxy gate and the procedure's own `assertPodAdmin`):
  *
- *   ?view=work             the pod default, the agents (how each one's writes
- *                          land, its page, "Why, per space") and every agent ×
- *                          each space's processes, its Other work and the
- *                          locked platform floors (type → computer → agent);
+ *   ?view=work             the pod default, then every agent × each space's
+ *                          processes, its Other work and the locked platform
+ *                          floors (type → computer → agent), then the agents
+ *                          (how each one's writes land, its page, "Why, per
+ *                          space");
  *   ?view=work&agent=<id>  that agent's row of the grid alone, each cell
  *                          opening WHY (Widen / Revoke).
  *
@@ -52,6 +53,8 @@ import { VerdictMark } from "../../../components/verdict-mark";
 import { MatrixGrid } from "./matrix-grid";
 import { PartialBanner } from "./partial-banner";
 import { WhyDrawer, type WhyTarget } from "./why-drawer";
+import { OpensMarketplace } from "../../../marketplace/_lib/marketplace-link";
+import { getQueryKey } from "@trpc/react-query";
 
 const CATALOGS = { en, fr };
 const LEGEND: MatrixMark[] = ["auto", "ask", "off", "mixed"];
@@ -99,14 +102,15 @@ export function ApprovalsGrid({
             />
           ) : (
             <>
+              {/* The grid comes first: the default it follows, then it. */}
               <PodDefaultLine />
-              <AgentList
-                agents={matrixAgents(matrix)}
-                whyHref={(id) => agentsAndWorkHref(base, { agentUserId: id })}
-              />
               <WholeGrid
                 matrix={matrix}
                 onRefetch={() => void query.refetch()}
+              />
+              <AgentList
+                agents={matrixAgents(matrix)}
+                whyHref={(id) => agentsAndWorkHref(base, { agentUserId: id })}
               />
             </>
           )}
@@ -218,8 +222,6 @@ function WholeGrid({
 
   return (
     <>
-      {hasNoProcesses(matrix) && <NoProcesses />}
-
       <Legend />
 
       <MatrixGrid
@@ -247,6 +249,8 @@ function WholeGrid({
           </Button>
         </div>
       )}
+
+      {hasNoProcesses(matrix) && <NoProcesses />}
 
       <WhyDrawer
         target={whyTarget}
@@ -320,15 +324,22 @@ function NoProcesses() {
         </p>
         <p className="type-meta text-foreground/65">{t("noProcesses.body")}</p>
       </div>
-      <Button
-        as={Link}
-        href="/marketplace"
-        size="sm"
-        variant="flat"
-        radius="md"
+      <OpensMarketplace
+        request={() => ({
+          filter: { kind: "template" },
+          invalidate: [getQueryKey(trpc.governanceRules.matrix)],
+        })}
       >
-        {t("noProcesses.browse")}
-      </Button>
+        <Button
+          as={Link}
+          href="/marketplace"
+          size="sm"
+          variant="flat"
+          radius="md"
+        >
+          {t("noProcesses.browse")}
+        </Button>
+      </OpensMarketplace>
     </div>
   );
 }

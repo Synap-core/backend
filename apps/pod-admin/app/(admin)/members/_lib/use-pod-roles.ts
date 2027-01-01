@@ -13,8 +13,7 @@ import { useEffect, useMemo } from "react";
 import { trpc } from "../../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { useConsoleRole } from "../../components/side-nav-role";
-
-export type PodRole = "owner" | "admin" | "member";
+import type { PodRole } from "../../../_lib/access/roles";
 
 export function usePodRoles() {
   // A pod admin's read: it stays off for anyone else (Lane M).

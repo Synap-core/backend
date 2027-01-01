@@ -130,8 +130,12 @@ export interface ReactionEffect {
  */
 export type EffectTarget =
   | MovableTarget
+  /** An automation: it can be told about, no status door moves it. */
+  | { subjectType: "automation"; subjectId: string }
   /** An automation's run: it can be told about, no status door moves it. */
-  | { subjectType: "automation_run"; subjectId: string };
+  | { subjectType: "automation_run"; subjectId: string }
+  /** An API key: it can be told about, no status door moves it. */
+  | { subjectType: "apiKey"; subjectId: string };
 
 /** A target a status door moves. */
 export interface MovableTarget {
@@ -150,9 +154,14 @@ export function targetsOfVia(
   t: { subjectType: string; subjectId: string },
   via: ReactionDeclaration["via"]
 ): EffectTarget[] {
-  if (via.link === "subject" && t.subjectType === "automation_run")
+  if (
+    via.link === "subject" &&
+    (t.subjectType === "automation" ||
+      t.subjectType === "automation_run" ||
+      t.subjectType === "apiKey")
+  )
     return t.subjectId
-      ? [{ subjectType: "automation_run", subjectId: t.subjectId }]
+      ? [{ subjectType: t.subjectType, subjectId: t.subjectId }]
       : [];
   // A fact's subject may be something no door moves (a message): no target.
   const subjectType = (TRANSITION_SUBJECT_TYPES as readonly string[]).includes(

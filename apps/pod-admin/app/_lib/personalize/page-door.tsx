@@ -9,7 +9,7 @@
  * What is set up lives HERE, outside the popover: closing it loses no choice.
  * The document's own Share state comes from whoever draws the header, with its
  * one live region. A page made from it is shared on that page
- * (`made-page-share.tsx`), which Save opens.
+ * (`page-share.tsx`), which Save opens.
  *
  * The panel has a wider host, the full page (`page-studio.tsx`): the same
  * state, at the document's own address with `?make=` (`page-address.ts`).
@@ -61,6 +61,8 @@ export interface PageDoorProps {
   workspaceId: string | null;
   /** The space's name, once read; null for a document in no space. */
   spaceName: string | null;
+  /** Each new number opens the panel (the document switch, with no page yet). */
+  asked?: number;
 }
 
 /**
@@ -150,6 +152,7 @@ function useFullPage(state: PanelState) {
 
 export function PageDoor({
   share,
+  asked = 0,
   ...document
 }: PageDoorProps & { share: ShareState }) {
   const t = useT(PERSONALIZE_CATALOGS);
@@ -227,9 +230,19 @@ export function PageDoor({
     );
   };
   const onOpenChange = (next: boolean) => {
-    if (next) move({ do: "reopen", pages: (made.pages?.length ?? 0) > 0 });
+    if (next)
+      move({
+        do: "reopen",
+        pages: made.pages?.some((p) => p.mine) ?? false,
+      });
     setOpen(next);
   };
+  const answered = useRef(asked);
+  useEffect(() => {
+    if (answered.current === asked) return;
+    answered.current = asked;
+    setOpen(true);
+  }, [asked]);
   // A PDF of the document being made outlives the panel: the button says so.
   const running = share.download?.state.running ?? false;
   return (

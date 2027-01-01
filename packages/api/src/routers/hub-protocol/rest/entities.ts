@@ -12,6 +12,8 @@
  * on the parent `OpenAPIHono` (see hub-protocol-rest.ts).
  */
 
+import { hubDoor } from "../../../access/door-rule.js";
+import { sessionOfWrite } from "../_middleware/session.js";
 import { TIME_READ_CAPS } from "@synap-core/types/cell-bridge";
 import { DELETE_PACK_MAX_ITEMS } from "@synap-core/types/proposals/item-pack";
 import { createRoute, z } from "@hono/zod-openapi";
@@ -2434,7 +2436,7 @@ export function registerEntitiesRoutes(app: HubHono): void {
       // resolveActorId is kept for its validation side-effect above; the entity
       // is attributed via resolvedAgentUserId below, so its return is unused.
 
-      const sessionId = body.sessionId ?? c.get("sessionId") ?? null;
+      const sessionId = (await sessionOfWrite(c, body.sessionId)) ?? null;
       const caller = await getCaller(c, {
         workspaceId: effectiveWorkspaceId,
         userId,
@@ -3611,7 +3613,7 @@ export function registerEntitiesRoutes(app: HubHono): void {
       const caller = await getCaller(c, {
         workspaceId: getConfinedWorkspace(c, body.workspaceId ?? null) ?? null,
         userId,
-        sessionId: body.sessionId ?? c.get("sessionId") ?? null,
+        sessionId: (await sessionOfWrite(c, body.sessionId)) ?? null,
       });
       // body.agentUserId wins; fall back to the auto-injected context value so
       // agents using their own API key get proposal attribution without passing it.
@@ -3643,6 +3645,18 @@ export function registerEntitiesRoutes(app: HubHono): void {
   const batchDeleteEntitiesRoute = createRoute({
     method: "post",
     path: "/entities/batch-delete",
+    middleware: [
+      hubDoor({
+        class: "governed",
+        act: "record.delete",
+        target: {
+          on: "row",
+          table: "entities",
+          field: "entityIds",
+          list: true,
+        },
+      }),
+    ],
     tags: ["Entities"],
     summary: "Ask to delete many entities with one approval",
     description:
@@ -3699,7 +3713,7 @@ export function registerEntitiesRoutes(app: HubHono): void {
       const caller = await getCaller(c, {
         workspaceId: getConfinedWorkspace(c, body.workspaceId ?? null) ?? null,
         userId,
-        sessionId: body.sessionId ?? c.get("sessionId") ?? null,
+        sessionId: (await sessionOfWrite(c, body.sessionId)) ?? null,
       });
       const resolvedAgentUserId =
         body.agentUserId ?? (c.get("agentUserId") as string | undefined);
@@ -3848,7 +3862,7 @@ export function registerEntitiesRoutes(app: HubHono): void {
         return c.json({ error: actorResolution.error }, 400);
       // resolveActorId is kept for its validation side-effect above; the entity
       // is attributed via resolvedAgentUserId below, so its return is unused.
-      const sessionId = body.sessionId ?? c.get("sessionId") ?? null;
+      const sessionId = (await sessionOfWrite(c, body.sessionId)) ?? null;
       const caller = await getCaller(c, {
         workspaceId: effectiveWorkspaceId,
         userId,
@@ -3913,6 +3927,13 @@ export function registerEntitiesRoutes(app: HubHono): void {
   const deleteEntityRoute = createRoute({
     method: "delete",
     path: "/entities/{entityId}",
+    middleware: [
+      hubDoor({
+        class: "governed",
+        act: "record.delete",
+        target: { on: "row", table: "entities", field: "entityId" },
+      }),
+    ],
     tags: ["Entities"],
     summary: "Delete an entity",
     description:
@@ -4040,6 +4061,13 @@ export function registerEntitiesRoutes(app: HubHono): void {
   const purgeRequestRoute = createRoute({
     method: "post",
     path: "/entities/{entityId}/purge-request",
+    middleware: [
+      hubDoor({
+        class: "governed",
+        act: "record.delete",
+        target: { on: "row", table: "entities", field: "entityId" },
+      }),
+    ],
     tags: ["Entities"],
     summary: "Ask to delete an entity for good",
     description:
@@ -4539,6 +4567,13 @@ export function registerEntitiesRoutes(app: HubHono): void {
   const detachFacetRoute = createRoute({
     method: "delete",
     path: "/facets/{facetId}",
+    middleware: [
+      hubDoor({
+        class: "governed",
+        act: "record.change",
+        target: { on: "row", table: "entity_facets", field: "facetId" },
+      }),
+    ],
     tags: ["Entities"],
     summary: "Detach a facet (soft-delete)",
     description:

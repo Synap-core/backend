@@ -58,6 +58,11 @@ import {
   classifyThrownFailure,
   safeFailureSentence,
 } from "../routers/proposals/failure-classification.js";
+import {
+  heldRecordOf,
+  type EntityMatchGuard,
+  withEntityMatchGuard,
+} from "./entity-match-guard.js";
 import { readWeakDedupWire, rethrowIfWeakDedup } from "./weak-dedup-wire.js";
 import { isImportSourceProvider } from "../import/import-stable-identity.js";
 import type { DocumentEditRecord } from "../services/document-patch/document-edit-undo.js";
@@ -121,16 +126,26 @@ export async function createRelationsFromRefs(
      * `onError`), `skipped` (a self-relation, dropped). What a background
      * approval counts its progress from.
      */
-    onSettled?: (outcome: MaterializeOpOutcome) => void | Promise<void>;
+    onSettled?: (
+      outcome: MaterializeOpOutcome,
+      why?: "held"
+    ) => void | Promise<void>;
+    /** True for an edge that must not be written (an end a rule holds): it settles `skipped`. */
+    skipEdge?: (sourceEntityId: string, targetEntityId: string) => boolean;
   }
 ): Promise<MaterializeRelationResult[]> {
   const relations: MaterializeRelationResult[] = [];
   for (const op of relationOps) {
     let outcome: MaterializeOpOutcome = "skipped";
+    let why: "held" | undefined;
     try {
       const sourceEntityId = resolveCompositeRef(refToRealId, op.sourceRef);
       const targetEntityId = resolveCompositeRef(refToRealId, op.targetRef);
       if (sourceEntityId === targetEntityId) continue; // no self-relations
+      if (opts?.skipEdge?.(sourceEntityId, targetEntityId)) {
+        why = "held";
+        continue;
+      }
       const type = opts?.resolveRelationType
         ? opts.resolveRelationType(op.type)
         : op.type;
@@ -213,7 +228,7 @@ export async function createRelationsFromRefs(
         targetRef: op.targetRef,
       });
     } finally {
-      await opts?.onSettled?.(outcome);
+      await opts?.onSettled?.(outcome, why);
     }
   }
   return relations;
@@ -1184,6 +1199,28 @@ export interface MaterializeOptions {
    */
   askReviewerOnDuplicate?: boolean;
   /**
+   * A personal connection's approval (`private-landing.ts`): the guard each
+   * op's matched record is asked about, right where it is written, and what
+   * to keep when a record is held (the item <-> record association). Absent
+   * for every other caller.
+   */
+  matchRule?: {
+    guardFor(
+      op: CompositeProposalOperation,
+      ref: string
+    ): EntityMatchGuard | undefined;
+    held(
+      op: CompositeProposalOperation,
+      ref: string,
+      entityId: string
+    ): Promise<void>;
+    /**
+     * Asked once for the edges' ends, right before the edges are written: the
+     * ids among them the rule no longer lets an edge touch (read by others).
+     */
+    edgeEnds(ends: { ref: string; id: string }[]): Promise<Set<string>>;
+  };
+  /**
    * With `askReviewerOnDuplicate`: per create-entity ref, the twin records
    * the review card SHOWED (`twinsShownOnCard`). A ref with no resolution
    * then keeps both for those twins (the reviewer saw them and approved as
@@ -1461,6 +1498,8 @@ export async function materializeCompositeGraph(
   const memberFailures: PartialMaterialization["memberFailures"] =
     options?.applyWhatItCan === true && !planMode ? [] : undefined;
   const failedMemberRefs = new Map<string, number>();
+  /** Refs a personal connection's rule left out at approval: their edges are skipped, not failed. */
+  const heldRefs = new Set<string>();
   const waitingOps: NonNullable<PartialMaterialization["waiting"]> = [];
   const opNotes: MaterializeOpNote[] = [];
   const leaveOut = (opIndex: number, reason: string): void => {
@@ -1645,6 +1684,19 @@ export async function materializeCompositeGraph(
     op: CompositeUpdateOperation
   ): Promise<void> => {
     currentOpIndex = i;
+    // A personal connection's change to a record: asked again right here.
+    if (op.op === "update_entity" && options?.matchRule) {
+      const guard = options.matchRule.guardFor(op, op.ref);
+      if (guard && (await guard(op.entityId)) !== "own") {
+        await options.matchRule.held(op, op.ref, op.entityId);
+        heldRefs.add(op.ref);
+        leaveOut(
+          i,
+          "This record isn't yours to change, so nothing was written on it."
+        );
+        return;
+      }
+    }
     if (!options?.updateCaller) {
       // Unreachable — the fail-closed preflight above already refused this
       // batch. Kept as a narrowing guard that THROWS (never skips).
@@ -1999,6 +2051,35 @@ export async function materializeCompositeGraph(
       );
 
     for (let i = 0; i < operations.length; i++) {
+      const asFiled = operations[i];
+      // A personal connection's item pinned to a record at filing: asked
+      // again right here (a colleague may have shared it since).
+      if (
+        asFiled.op === "create_entity" &&
+        asFiled.existingEntityId &&
+        options?.matchRule
+      ) {
+        const filedRef =
+          options.entityRef?.(asFiled, i) ?? asFiled.ref ?? opRef(i);
+        const guard = options.matchRule.guardFor(asFiled, filedRef);
+        const pinned =
+          refToRealId[asFiled.existingEntityId] ?? asFiled.existingEntityId;
+        const verdict = guard ? await guard(pinned) : "own";
+        if (verdict === "held") {
+          await options.matchRule.held(asFiled, filedRef, pinned);
+          heldRefs.add(filedRef);
+          if (asFiled.ref) heldRefs.add(asFiled.ref);
+          leaveOut(
+            i,
+            "This record isn't yours to change, so nothing was written on it."
+          );
+          await settle("entities", "skipped");
+          continue;
+        }
+        if (verdict === "none") {
+          operations[i] = { ...asFiled, existingEntityId: undefined };
+        }
+      }
       const op = operations[i];
       if (op.op !== "create_entity") continue;
       currentOpIndex = i;
@@ -2093,6 +2174,21 @@ export async function materializeCompositeGraph(
             idemProvider,
             idemExternalId
           );
+          // A record the first attempt made, read by others since: asked again.
+          if (idemHitId && options.matchRule) {
+            const guard = options.matchRule.guardFor(op, resolvedRef);
+            if (guard && (await guard(idemHitId)) !== "own") {
+              await options.matchRule.held(op, resolvedRef, idemHitId);
+              heldRefs.add(resolvedRef);
+              if (op.ref) heldRefs.add(op.ref);
+              leaveOut(
+                i,
+                "This record isn't yours to change, so nothing was written on it."
+              );
+              await settle("entities", "skipped");
+              continue;
+            }
+          }
         }
 
         // Resolve BEFORE the create/link branch so separate and the update verbs
@@ -2187,9 +2283,26 @@ export async function materializeCompositeGraph(
           };
           // Set when the reviewer's answer for every twin made this op keep both.
           let keptBothForTwins = false;
+          const matchGuard = options?.matchRule?.guardFor(op, resolvedRef);
+          const createGuarded = (input: typeof createInput) =>
+            withEntityMatchGuard(matchGuard, () => entityCaller.create(input));
           try {
-            result = await entityCaller.create(createInput);
+            result = await createGuarded(createInput);
           } catch (err) {
+            // The create door matched a record others read: nothing was
+            // written on it, and no second record is made.
+            const heldId = matchGuard ? heldRecordOf(err) : null;
+            if (heldId) {
+              await options?.matchRule?.held(op, resolvedRef, heldId);
+              heldRefs.add(resolvedRef);
+              if (op.ref) heldRefs.add(op.ref);
+              leaveOut(
+                i,
+                "This record isn't yours to change, so nothing was written on it."
+              );
+              await settle("entities", "skipped");
+              continue;
+            }
             // The same-name gate refused. Its candidates, less the records this
             // approval made itself (siblings, `madeByThisApproval`): those are
             // never twins, so a refusal naming only siblings keeps both.
@@ -2213,7 +2326,7 @@ export async function materializeCompositeGraph(
               conflictIds.length > 0 &&
               outsideIds.length === 0
             ) {
-              result = await entityCaller.create({
+              result = await createGuarded({
                 ...createInput,
                 approvalDuplicate: "keep_both" as const,
               });
@@ -2221,7 +2334,7 @@ export async function materializeCompositeGraph(
               rethrowIfWeakDedup(err, resolvedRef);
               throw err;
             } else if (options?.identityResolutionForTwins === "separate") {
-              result = await entityCaller.create({
+              result = await createGuarded({
                 ...createInput,
                 approvalDuplicate: "keep_both" as const,
               });
@@ -2511,8 +2624,11 @@ export async function materializeCompositeGraph(
                 facetRow &&
                 typeof facetRow === "object"
               ) {
+                // What did not apply is said on the receipt, never only
+                // logged: the person approved this move and is told if it
+                // did not happen (`notApplied` on the op's receipt entry).
                 try {
-                  await advanceExistingFacet(
+                  const advanced = await advanceExistingFacet(
                     { updateFacet: options.facetCaller.updateFacet },
                     facetRow as AdvanceableFacet,
                     {
@@ -2523,10 +2639,25 @@ export async function materializeCompositeGraph(
                     },
                     materializeSource
                   );
+                  if (advanced === "proposed") {
+                    leaveOut(
+                      opIndex,
+                      `Its ${facetOp.profileSlug} stage did not move to ${facetOp.status}: the move waits for review.`
+                    );
+                  } else if (advanced === "unjudged") {
+                    leaveOut(
+                      opIndex,
+                      `Its ${facetOp.profileSlug} stage did not move to ${facetOp.status}: its stages have no order to move forward in.`
+                    );
+                  }
                 } catch (err) {
                   logger.warn(
                     { err, facetId, profileSlug: facetOp.profileSlug },
                     "Composite facet advance failed (role kept at its stage)"
+                  );
+                  leaveOut(
+                    opIndex,
+                    `Its ${facetOp.profileSlug} stage did not move to ${facetOp.status}: ${shownReason(err)}`
                   );
                 }
               }
@@ -2601,6 +2732,7 @@ export async function materializeCompositeGraph(
     // per-relation; a malformed/failed relation is reported and skipped, never
     // discarding the entities already created).
     const relationOpIndexes: number[] = [];
+    const heldEdgeOps: number[] = [];
     const relationOps = operations
       .map((op, index) => ({ op, index }))
       .filter(({ op }) => op.op === "create_relation")
@@ -2612,6 +2744,11 @@ export async function materializeCompositeGraph(
           CompositeProposalOperation,
           { op: "create_relation" }
         >;
+        // An edge to a record the rule left out is skipped, never failed.
+        if (heldRefs.has(r.sourceRef) || heldRefs.has(r.targetRef)) {
+          heldEdgeOps.push(index);
+          return false;
+        }
         const on = [r.sourceRef, r.targetRef]
           .map((ref) => failedMemberRefs.get(ref))
           .filter((at): at is number => at !== undefined);
@@ -2627,9 +2764,34 @@ export async function materializeCompositeGraph(
         >;
         return { sourceRef: r.sourceRef, targetRef: r.targetRef, type: r.type };
       });
+    for (const index of heldEdgeOps) {
+      opNotes.push({
+        opIndex: index,
+        outcome: "skipped",
+        reason:
+          "This record isn't yours to change, so no connection was added to it.",
+      });
+      await settle("relations", "skipped");
+    }
     // Ops settle one by one, in `relationOps` order.
     let settledRelations = 0;
     let relationError: string | undefined;
+    // A personal connection's edges: every end asked again, in one batch,
+    // right before the edges are written.
+    let heldEnds = new Set<string>();
+    if (options?.matchRule && relationOps.length > 0) {
+      const ends: { ref: string; id: string }[] = [];
+      for (const r of relationOps) {
+        for (const ref of [r.sourceRef, r.targetRef]) {
+          try {
+            ends.push({ ref, id: resolveCompositeRef(refToRealId, ref) });
+          } catch {
+            // an unresolvable ref fails in the loop below, as before
+          }
+        }
+      }
+      heldEnds = await options.matchRule.edgeEnds(ends);
+    }
     relations = await createRelationsFromRefs(
       relationOps,
       refToRealId,
@@ -2643,13 +2805,16 @@ export async function materializeCompositeGraph(
         },
         relationExists: options?.idempotency?.relationExists,
         ownedRelationId: options?.idempotency?.ownedRelationId,
-        onSettled: (outcome: MaterializeOpOutcome) => {
+        skipEdge: (from, to) => heldEnds.has(from) || heldEnds.has(to),
+        onSettled: (outcome: MaterializeOpOutcome, why?: "held") => {
           const reason =
             outcome === "failed"
               ? relationError
-              : outcome === "skipped"
-                ? "It would connect a record to itself."
-                : undefined;
+              : why === "held"
+                ? "This record isn't yours to change, so no connection was added to it."
+                : outcome === "skipped"
+                  ? "It would connect a record to itself."
+                  : undefined;
           opNotes.push({
             opIndex: relationOpIndexes[settledRelations++]!,
             outcome,
@@ -2943,6 +3108,24 @@ export async function materializeCompositeGraph(
         const op = operations[i];
         if (op.op !== "create_document") continue;
         currentOpIndex = i;
+        // A document on a record a personal connection's rule leaves alone.
+        if (options?.matchRule) {
+          const onHeld = !!op.entityRef && heldRefs.has(op.entityRef);
+          const guard = op.entityId
+            ? options.matchRule.guardFor(op, op.ref)
+            : undefined;
+          if (
+            onHeld ||
+            (guard && op.entityId && (await guard(op.entityId)) !== "own")
+          ) {
+            heldRefs.add(op.ref);
+            leaveOut(
+              i,
+              "This record isn't yours to change, so nothing was written on it."
+            );
+            continue;
+          }
+        }
         const entityId =
           op.entityId ??
           (op.entityRef

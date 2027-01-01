@@ -17,8 +17,9 @@
  * `installed` lists the frame and iframe cells the caller may read, without
  * their source (a cell's source stays on `widgetDefinitions.get`), with the
  * same filter as `GET /api/hub/cells` (`rest/cells.ts`): active rows, the
- * calling key's `widget` grant clause, pod-wide cells plus those of the
- * caller's space when one is in the lens.
+ * calling key's `widget` grant clause, pod-wide cells plus those of ONE space
+ * when the caller names one it may see (its lens, or the space of the object
+ * being drawn: a template's own cell lives in its space).
  */
 
 import { TRPCError } from "@trpc/server";
@@ -31,6 +32,7 @@ import {
   not,
   or,
   like,
+  userVisibleWhere,
 } from "@synap/database";
 import {
   rendererBundles,
@@ -44,6 +46,7 @@ import {
   type RendererPackChoices,
 } from "@synap-core/types/renderables";
 import { grantReadPredicate } from "../../access/grant-read.js";
+import { RENDERER_BUNDLE_PUBLIC_PART } from "./renderer-bundle-part.js";
 import {
   readRendererPackChoices,
   readRendererPacks,
@@ -78,6 +81,11 @@ export interface RendererStatus {
     version: string;
     setSha256: string;
     reactVersion: string;
+    /**
+     * `public`: the pod holds only the pack's public part (no Synap plan), so
+     * a cell it lacks needs a plan, not an update. `full`: the whole bundle.
+     */
+    part: "full" | "public";
   } | null;
   /** The default pack's, by its cell KEY; the cell is `cell:<bundle.slug>:<key>`. `{}` with no pack. */
   defaults: RendererBundleDefaultsRow;
@@ -122,9 +130,9 @@ function noPack(bundleSlug?: string): TRPCError {
   });
 }
 
-export async function readRendererStatus(input: {
-  workspaceId: string | null;
-}): Promise<RendererStatus> {
+export async function readRendererStatus(
+  input: { workspaceId: null } | { workspaceId: string | null; userId: string }
+): Promise<RendererStatus> {
   const db = await getDb();
   const cellsRead = db
     .select({
@@ -142,7 +150,10 @@ export async function readRendererStatus(input: {
         input.workspaceId
           ? or(
               isNull(widgetDefinitions.workspaceId),
-              eq(widgetDefinitions.workspaceId, input.workspaceId)
+              and(
+                eq(widgetDefinitions.workspaceId, input.workspaceId),
+                userVisibleWhere(widgetDefinitions.workspaceId, input.userId)
+              )
             )
           : isNull(widgetDefinitions.workspaceId)
       )
@@ -162,6 +173,7 @@ export async function readRendererStatus(input: {
           version: bundle.version,
           setSha256: bundle.setSha256,
           reactVersion: bundle.reactVersion,
+          part: bundle.part === RENDERER_BUNDLE_PUBLIC_PART ? "public" : "full",
         }
       : null,
     defaults: bundle?.defaults ?? {},

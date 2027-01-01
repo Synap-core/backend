@@ -93,6 +93,20 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
     },
   },
   {
+    key: "identity-lock",
+    runsIn: ALL_ROLES,
+    phase: "boot",
+    why: "records are created by requests (capture, create) and by jobs (imports, feeds)",
+    // One creation at a time per person and contact value, across processes
+    // (`withIdentityLock`, identity-lock.ts). A registration: it starts
+    // nothing, and the next starter does not wait on any work.
+    async start() {
+      const { postgresIdentityLock, registerIdentityLock } =
+        await import("@synap/database");
+      registerIdentityLock(postgresIdentityLock);
+    },
+  },
+  {
     key: "event-loop-watch",
     runsIn: ALL_ROLES,
     phase: "boot",
@@ -325,6 +339,34 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           log.warn(
             { err },
             "Retiring unasked decision asks failed (non-fatal; resumes next boot)"
+          )
+        );
+    },
+  },
+  {
+    key: "older-pages-base-text",
+    runsIn: API_SIDE,
+    phase: "boot",
+    detached: true,
+    why: "waits on the startup hooks, which run on the API side; once (marker)",
+    async start({ log }) {
+      const { startupHooksSettled } = await import("../startup-hooks.js");
+      // The base text of pages and slides made before `madeFrom.bases` existed:
+      // the document's text kept and named on the page, where it can be proved
+      // (never guessed). The page itself is not changed. Small batches with a
+      // pause, resumable; runs ONCE (a pod_settings marker, written as it goes
+      // and completed only when nothing is left to retry). Off the boot path.
+      await startupHooksSettled
+        .then(async () => {
+          const { recordOlderPagesBaseText } = await import("@synap/api");
+          const r = await recordOlderPagesBaseText();
+          if (r.status !== "already-complete")
+            log.info(r, "Older pages base text ran");
+        })
+        .catch((err) =>
+          log.warn(
+            { err },
+            "Older pages base text failed (non-fatal; resumes next boot)"
           )
         );
     },
@@ -714,6 +756,17 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         log.info("Registered library keep-alive handler (IoC)");
       }
 
+      // IoC: the purge of documents deleted over 30 days ago (daily). jobs
+      // owns the queue and its cron; the pass removes stored files through
+      // the api's one delete door.
+      {
+        const { registerDocumentPurgeHandler } =
+          await import("@synap/jobs/workers/document-purge-worker.js");
+        const { purgeDeletedDocuments } = await import("@synap/api");
+        registerDocumentPurgeHandler(() => purgeDeletedDocuments());
+        log.info("Registered document purge handler (IoC)");
+      }
+
       // IoC: the morning brief pass (every 15 min). jobs owns the queue
       // and its cron; the pass reads the needs-you rule and writes through
       // NotificationService, both in api, so the handler is filled here.
@@ -847,6 +900,8 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           await import("@synap/jobs/utils/applied-approval-failure.js");
         const { registerSessionOutcomeDoor } =
           await import("@synap/jobs/utils/session-outcome-door.js");
+        const { registerDoorReporter } =
+          await import("@synap/jobs/utils/door-reporter.js");
         const { registerServiceHealthNotifier } =
           await import("@synap/jobs/workers/intelligence-health-check.js");
         const api = await import("@synap/api");
@@ -952,6 +1007,25 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         registerWaitCoveragePass("event_end", (now) =>
           api.coverEventEndWaits(now)
         );
+        // A record clause (a trigger's, a playbook start's, a find step's) is
+        // compiled by the entity list's own door. Unfilled, whatever asks one
+        // fails with its reason, never read as "no match".
+        const { registerRecordClauseCompiler } =
+          await import("@synap/jobs/utils/record-clause.js");
+        registerRecordClauseCompiler(api.recordClauseWhere);
+        // An unverified fact no verified copy settled in time: the person is
+        // asked once. Unfilled, the Wait stays waiting (never an act).
+        registerWaitEffect("ask_about_fact", api.askAboutFactWaitEffect);
+        // ... and the requests filed before the pod could ask GitHub itself.
+        registerWaitCoveragePass("unverified_fact", (now) =>
+          api.coverPendingAsks(now)
+        );
+        // A record's declared date owes `entity.date_reached`; the
+        // `date_reached` pass gives each date within a day its Wait.
+        registerWaitEffect("record_date", api.dateReachedWaitEffect);
+        registerWaitCoveragePass("date_reached", (now) =>
+          api.coverDateReachedWaits(now)
+        );
         // A question's Wait (A7) closes it through THE slot door, in the
         // Wait's own transaction: its `resolvesWhen` happened (retired
         // `resolved`, never an answer written), or it lapsed back to the
@@ -1011,6 +1085,9 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         // reaches the same api functions the approval executor applies.
         // Fail-closed: unregistered, the step throws.
         registerSessionOutcomeDoor(api.sessionOutcomeDoor);
+        // The door report counts an automation's ruled output steps.
+        // Unfilled, the step just runs.
+        registerDoorReporter(api.reportStepDoor);
         // ONE agent-wake spine: an automation's `channel_message` with
         // `wakeAgent: true` reaches `triggerAutoRespond` — the SAME door
         // every IS auto-respond uses (`a2ai-one-door` tripwire forbids a
@@ -1135,7 +1212,7 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           api.NotificationService.create(input)
         );
         registerSessionRecapRunner((input) => api.runSessionRecap(input));
-        registerNeedsYouProjector((fact) => api.projectNeedsYouFact(fact));
+        registerNeedsYouProjector((job) => api.projectNeedsYouTarget(job));
         registerNeedsYouShadowTick(() => api.runNeedsYouShadowTick());
         // The 2-minute IS health cron used to only log a degraded verdict.
         // It now nudges the operator through the SAME connector-health door

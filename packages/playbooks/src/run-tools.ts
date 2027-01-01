@@ -164,6 +164,17 @@ export const RUN_TOOL_NAMES = [
   "list_views",
   "inbox_list_threads",
   "inbox_get_thread",
+  // Making a surface (a page, a view, a cell, a kind's or a playbook's look):
+  // the reads around it, then the writes ({@link RUN_TOOLS_MAKING_UI}).
+  "find_surfaces",
+  "list_cells",
+  "inspect_surface",
+  "create_surface",
+  "create_view",
+  "update_view",
+  "create_cell",
+  "promote_cell_to_renderer",
+  "place_on_whiteboard",
 ] as const;
 
 const RUN_TOOL_NAME_SET: ReadonlySet<string> = new Set(RUN_TOOL_NAMES);
@@ -180,18 +191,35 @@ export const RUN_TOOLS_OUTSIDE_POD = [
   "batch_web_fetch",
 ] as const;
 
-const RUN_TOOLS_OUTSIDE_POD_SET: ReadonlySet<string> = new Set(
-  RUN_TOOLS_OUTSIDE_POD
-);
+/**
+ * The run tools that make or change UI: the screens people read, and the code a
+ * page, a cell or a board's html runs. A run that declares one never starts on
+ * an agent's word alone: a person starts it, or accepts its draft
+ * ({@link isPodDataRunTool}).
+ */
+export const RUN_TOOLS_MAKING_UI = [
+  "create_surface",
+  "create_view",
+  "update_view",
+  "create_cell",
+  "promote_cell_to_renderer",
+  "place_on_whiteboard",
+] as const;
+
+const RUN_TOOLS_A_PERSON_STARTS: ReadonlySet<string> = new Set([
+  ...RUN_TOOLS_OUTSIDE_POD,
+  ...RUN_TOOLS_MAKING_UI,
+]);
 
 /**
  * Is this `tools` entry a run tool that works on the pod's own data? Not an
- * intent or a capability (either can reach outside), not a web read. A run
+ * intent or a capability (either can reach outside), not a web read, not one
+ * that makes UI. A run
  * whose tools are all such entries is what a person may pre-approve for
  * agents (plan fbfadf54 §6.4b). PURE.
  */
 export function isPodDataRunTool(entry: string): boolean {
-  return isRunToolName(entry) && !RUN_TOOLS_OUTSIDE_POD_SET.has(entry);
+  return isRunToolName(entry) && !RUN_TOOLS_A_PERSON_STARTS.has(entry);
 }
 
 /** The MCP prefix of a pod tool (`synap_list_playbooks`). */

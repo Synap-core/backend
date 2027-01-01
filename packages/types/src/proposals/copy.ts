@@ -87,6 +87,8 @@ export const en = {
   // A document release an agent asks for (`document/release`): the version
   // becomes the document's next release once a person approves.
   "proposals.reading.release.heading": 'Release a version of "{name}"',
+  // A copy of a view for one person (`share/create`, `op: "share_view"`).
+  "proposals.reading.viewCopy.heading": 'Send a copy of "{name}" to {email}',
   // An agent's ask to add or change a capability's credential.
   "proposals.reading.credential.add": 'Add the connection "{name}"',
   "proposals.reading.credential.replaceKey": 'Replace the key of "{name}"',
@@ -143,6 +145,31 @@ export const en = {
     "Events from {service} arrive in “{source}”",
   "proposals.reading.outbound.deploy.sends": "The code it ships",
   "proposals.reading.outbound.deploy.sentence": "{what}.",
+  // A send an automation that asks first planned (`automation.send`).
+  "proposals.reading.automationSend.requestHeading":
+    "Send a {method} request to {host}",
+  "proposals.reading.automationSend.postHeading": "Post a message in {where}",
+  "proposals.reading.outbound.automationSend.request.sends": "The request",
+  "proposals.reading.outbound.automationSend.request.sentence":
+    "Sends a {method} request to {host}, once.",
+  "proposals.reading.outbound.automationSend.request.returns":
+    "Returns what {host} answers",
+  "proposals.reading.outbound.automationSend.headers": "Headers: {names}",
+  "proposals.reading.outbound.automationSend.usesSecret":
+    "Uses one of your saved secrets (not shown here)",
+  "proposals.reading.outbound.automationSend.post.sentence":
+    "Posts this message in {where}, once.",
+  "proposals.reading.outbound.automationSend.post.returns":
+    "Returns the posted message",
+  "proposals.reading.outbound.automationSend.where.channel":
+    "the channel it names",
+  "proposals.reading.outbound.automationSend.where.entityRoom":
+    "the record’s own room",
+  "proposals.reading.outbound.automationSend.where.personal":
+    "your personal thread",
+  "proposals.reading.outbound.automationSend.where.feed": "your feed",
+  "proposals.reading.outbound.automationSend.where.run":
+    "this automation’s channel",
   // A FAILED REQUEST'S HANDLING (`./readings/failure.ts`, decision A1): who
   // fixes it now. `{agent}` is the name of the AI that asked (content).
   "proposals.failure.sentBack":
@@ -184,6 +211,10 @@ export const en = {
   "proposals.always.stillAsks": "Sending, publishing and deleting still ask.",
   "proposals.always.yourAIs": "Your AIs",
   "proposals.always.thisAI": "this AI",
+  // Why an agent's share waits (the ADMIN floor, `governanceReasonMark`).
+  "proposals.reason.share.label": "Sends it outside",
+  "proposals.reason.share.sentence":
+    "This sends something outside, so it waits for you.",
   "proposals.rule.auto.agent": "{agent} may {verb} {things}",
   "proposals.rule.auto.pod": "Your AIs may {verb} {things}",
   "proposals.rule.deny.agent": "{agent} may not {verb} {things}",
@@ -264,6 +295,8 @@ export const fr: Catalog<typeof en> = {
   // "release" is "version validée" in French (founder decision).
   "proposals.reading.release.heading":
     "Valider une version de «\u00a0{name}\u00a0»",
+  "proposals.reading.viewCopy.heading":
+    "Envoyer une copie de «\u00a0{name}\u00a0» à {email}",
   "proposals.reading.credential.add":
     "Ajouter la connexion «\u00a0{name}\u00a0»",
   "proposals.reading.credential.replaceKey":
@@ -310,6 +343,32 @@ export const fr: Catalog<typeof en> = {
     "Les événements de {service} arrivent dans «\u00a0{source}\u00a0»",
   "proposals.reading.outbound.deploy.sends": "Le code livré",
   "proposals.reading.outbound.deploy.sentence": "{what}.",
+  "proposals.reading.automationSend.requestHeading":
+    "Envoyer une requête {method} à {host}",
+  "proposals.reading.automationSend.postHeading":
+    "Publier un message dans {where}",
+  "proposals.reading.outbound.automationSend.request.sends": "La requête",
+  "proposals.reading.outbound.automationSend.request.sentence":
+    "Envoie une requête {method} à {host}, une seule fois.",
+  "proposals.reading.outbound.automationSend.request.returns":
+    "Renvoie la réponse de {host}",
+  "proposals.reading.outbound.automationSend.headers":
+    "En-têtes\u00a0: {names}",
+  "proposals.reading.outbound.automationSend.usesSecret":
+    "Utilise l’un de vos secrets enregistrés (non affiché ici)",
+  "proposals.reading.outbound.automationSend.post.sentence":
+    "Publie ce message dans {where}, une seule fois.",
+  "proposals.reading.outbound.automationSend.post.returns":
+    "Renvoie le message publié",
+  "proposals.reading.outbound.automationSend.where.channel": "le canal indiqué",
+  "proposals.reading.outbound.automationSend.where.entityRoom":
+    "l’espace de discussion de la fiche",
+  "proposals.reading.outbound.automationSend.where.personal":
+    "votre fil personnel",
+  "proposals.reading.outbound.automationSend.where.feed":
+    "votre fil d’actualité",
+  "proposals.reading.outbound.automationSend.where.run":
+    "le canal de cette automatisation",
   "proposals.failure.sentBack":
     "Un problème est survenu\u00a0: renvoyé à {agent} pour correction",
   "proposals.failure.sentBackUnnamed":
@@ -354,6 +413,9 @@ export const fr: Catalog<typeof en> = {
     "Envoyer, publier et supprimer vous sont toujours demandés.",
   "proposals.always.yourAIs": "Vos IA",
   "proposals.always.thisAI": "cette IA",
+  "proposals.reason.share.label": "Envoi à l’extérieur",
+  "proposals.reason.share.sentence":
+    "Ceci envoie quelque chose à l’extérieur : votre accord est nécessaire.",
   "proposals.rule.auto.agent": "{agent} peut {verb} les {things}",
   "proposals.rule.auto.pod": "Vos IA peuvent {verb} les {things}",
   "proposals.rule.deny.agent": "{agent} ne peut pas {verb} les {things}",

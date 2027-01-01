@@ -152,7 +152,7 @@ const READERS: Record<string, Reader> = {
     why: "the space a view an update names already lives in, by id (a permission check: a hidden view is still checked where it lives)",
   },
   "packages/api/src/services/cells/place-cell-on-view.ts": {
-    reads: 2,
+    reads: 4,
     why: "the view a cell is placed on",
   },
   "packages/api/src/services/reversibility/safe-revert.ts": {
@@ -229,8 +229,8 @@ const READERS: Record<string, Reader> = {
     why: "which view another template takes over, and which one a template dropped: a hidden one is still that template's",
   },
   "packages/database/src/utils/template-names.ts": {
-    reads: 5,
-    why: "which view is which template item, the lock on the one renamed and on its space, whether another view has its old name, and which bento is the Home bento's (read with all the space's views, so a name a view holds is never taken): a hidden one is still the template's",
+    reads: 6,
+    why: "which view is which template item, the Home view row read by id to retitle its block, the lock on the one renamed and on its space, whether another view has its old name, and which bento is the Home bento's (read with all the space's views, so a name a view holds is never taken): a hidden one is still the template's",
   },
   "packages/database/src/utils/create-workspace-from-definition.ts": {
     reads: 3,

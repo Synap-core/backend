@@ -174,7 +174,7 @@ describe("revert of a document edit", () => {
         targetId: "d1",
         proposalType: "delete",
         data: {},
-      }).kind
-    ).toBe("unsupported");
+      })
+    ).toEqual({ kind: "restore-document", documentId: "d1" });
   });
 });

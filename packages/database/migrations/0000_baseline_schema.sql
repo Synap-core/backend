@@ -177,6 +177,9 @@ ALTER TABLE "invites" ADD COLUMN IF NOT EXISTS "created_at" timestamp with time 
 -- the end of this file (the migrations-0339/0340 tests slice on it).
 ALTER TABLE "invites" ADD COLUMN IF NOT EXISTS "token_digest" text;
 CREATE UNIQUE INDEX IF NOT EXISTS "invites_token_digest_key" ON "invites" ("token_digest");
+-- earlier_token_digests (migration 0612): the earlier links that still open a
+-- pending pod or space invite. Not written "-- 0612:" (see token_digest).
+ALTER TABLE "invites" ADD COLUMN IF NOT EXISTS "earlier_token_digests" text[];
 -- project_id / resource_type / resource_id (migration 0529): a 'project'
 -- invite seats a guest on one project and names the shared record. Its FK to
 -- `projects` is added by 0529 itself (`projects` is created later, by 0151).
@@ -380,6 +383,8 @@ ALTER TABLE "oauth_clients" ADD COLUMN IF NOT EXISTS "requested_pod_wide" text[]
 ALTER TABLE "oauth_clients" ADD COLUMN IF NOT EXISTS "requested_kind_groups" jsonb NOT NULL DEFAULT '[]'::jsonb;
 -- 0582: the writes it asks for at the pod place (`synap_requests[].podPlace`).
 ALTER TABLE "oauth_clients" ADD COLUMN IF NOT EXISTS "requested_pod_place" text[] NOT NULL DEFAULT '{}';
+-- 0614: the picture it declares (`logo_uri`), read by the pod, inline.
+ALTER TABLE "oauth_clients" ADD COLUMN IF NOT EXISTS "logo" text;
 
 CREATE TABLE IF NOT EXISTS "oauth_authorization_codes" (
   "code_hash"      text PRIMARY KEY,
@@ -740,6 +745,7 @@ CREATE TABLE IF NOT EXISTS "property_defs" (
   "ui_hints"          jsonb NOT NULL DEFAULT '{}',
   "relation_def_id"   uuid  REFERENCES "relation_defs"("id") ON DELETE SET NULL,
   "target_profile_id" uuid  REFERENCES "profiles"("id") ON DELETE SET NULL,
+  "target_profile_ids" uuid[],
   "created_at"        timestamp with time zone NOT NULL DEFAULT now(),
   "updated_at"        timestamp with time zone NOT NULL DEFAULT now()
 );
@@ -752,6 +758,7 @@ ALTER TABLE "property_defs" ADD COLUMN IF NOT EXISTS "constraints" jsonb DEFAULT
 ALTER TABLE "property_defs" ADD COLUMN IF NOT EXISTS "ui_hints" jsonb DEFAULT '{}';
 ALTER TABLE "property_defs" ADD COLUMN IF NOT EXISTS "relation_def_id" uuid REFERENCES "relation_defs"("id") ON DELETE SET NULL;
 ALTER TABLE "property_defs" ADD COLUMN IF NOT EXISTS "target_profile_id" uuid REFERENCES "profiles"("id") ON DELETE SET NULL;
+ALTER TABLE "property_defs" ADD COLUMN IF NOT EXISTS "target_profile_ids" uuid[];
 ALTER TABLE "property_defs" ADD COLUMN IF NOT EXISTS "created_at" timestamp with time zone DEFAULT now();
 ALTER TABLE "property_defs" ADD COLUMN IF NOT EXISTS "updated_at" timestamp with time zone DEFAULT now();
 
@@ -849,6 +856,7 @@ CREATE TABLE IF NOT EXISTS "documents" (
   "content_revision"         integer NOT NULL DEFAULT 1,
   "working_state_revision"   integer,
   "metadata"                 jsonb,
+  "structure"                jsonb,
   "scope"                    jsonb,
   "refresh_automation_id"    uuid,
   "released_version_id"      uuid,
@@ -873,6 +881,8 @@ ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "working_state_updated_at" time
 ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "content_revision" integer NOT NULL DEFAULT 1;
 ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "working_state_revision" integer;
 ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "metadata" jsonb;
+-- 0600: what a person edits when the body is its printed result (a deck).
+ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "structure" jsonb;
 -- 0387: the living document's LensScope and its bound refresher (D4).
 ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "scope" jsonb;
 ALTER TABLE "documents" ADD COLUMN IF NOT EXISTS "refresh_automation_id" uuid;
@@ -905,6 +915,7 @@ CREATE TABLE IF NOT EXISTS "document_versions" (
   "author"      text    NOT NULL,
   "author_id"   text    NOT NULL,
   "message"     text,
+  "structure"   jsonb,
   "kind"           text,
   "release_number" integer,
   "label"          text,
@@ -919,6 +930,8 @@ ALTER TABLE "document_versions" ADD COLUMN IF NOT EXISTS "content" text;
 ALTER TABLE "document_versions" ADD COLUMN IF NOT EXISTS "author" text;
 ALTER TABLE "document_versions" ADD COLUMN IF NOT EXISTS "author_id" text;
 ALTER TABLE "document_versions" ADD COLUMN IF NOT EXISTS "message" text;
+-- 0600: the deck that stood with this body.
+ALTER TABLE "document_versions" ADD COLUMN IF NOT EXISTS "structure" jsonb;
 -- 0533: the release fields (NULL kind = a draft; guards live in 0533).
 ALTER TABLE "document_versions" ADD COLUMN IF NOT EXISTS "kind" text;
 ALTER TABLE "document_versions" ADD COLUMN IF NOT EXISTS "release_number" integer;
@@ -1163,8 +1176,8 @@ ALTER TABLE "entity_identity_signals" ADD COLUMN IF NOT EXISTS "signal_value" te
 ALTER TABLE "entity_identity_signals" ADD COLUMN IF NOT EXISTS "source" text;
 ALTER TABLE "entity_identity_signals" ADD COLUMN IF NOT EXISTS "created_at" timestamp with time zone DEFAULT now();
 
-CREATE UNIQUE INDEX IF NOT EXISTS "entity_identity_signals_type_value_idx"
-  ON "entity_identity_signals" ("signal_type", "signal_value");
+CREATE UNIQUE INDEX IF NOT EXISTS "entity_identity_signals_type_value_entity_idx"
+  ON "entity_identity_signals" ("signal_type", "signal_value", "entity_id");
 
 CREATE INDEX IF NOT EXISTS "entity_identity_signals_entity_id_idx"
   ON "entity_identity_signals" ("entity_id");
@@ -1638,7 +1651,12 @@ CREATE UNIQUE INDEX IF NOT EXISTS "channels_object_room_lens_uniq"
   )
   WHERE "channel_type" = 'group'
     AND "status" = 'active'
-    AND "context_object_type" IN ('document', 'entity');
+    AND "context_object_type" IN ('document', 'entity', 'track');
+
+-- 0602: which object rooms a session holds (metadata.holder).
+CREATE INDEX IF NOT EXISTS "channels_room_holder_idx"
+  ON "channels" (("metadata" -> 'holder' ->> 'sessionId'))
+  WHERE ("metadata" -> 'holder') IS NOT NULL;
 
 -- 0393: ONE pending external channel (no provider chat id yet) per person,
 -- tool and account — a channel with a person exists from the first draft.
@@ -2490,6 +2508,9 @@ ALTER TABLE "skills" ADD COLUMN IF NOT EXISTS "intent" text;
 -- 0368: how this verb's parameters are read from its intent's input (NULL =
 -- not offered to apps for the intent). A RE_APPROVAL field.
 ALTER TABLE "skills" ADD COLUMN IF NOT EXISTS "input_map" jsonb;
+-- 0610: what this verb offers for something typed (NULL = nothing). Not a
+-- RE_APPROVAL field.
+ALTER TABLE "skills" ADD COLUMN IF NOT EXISTS "offer" jsonb;
 -- 0330: the URL patterns a READER verb declares (`urls` in the catalog; grammar
 -- in `@synap-core/types/url-read`). NULL = not a reader. A RE_APPROVAL field.
 ALTER TABLE "skills" ADD COLUMN IF NOT EXISTS "url_patterns" text[];
@@ -2677,6 +2698,7 @@ CREATE TABLE IF NOT EXISTS "agent_templates" (
   "doors"        jsonb,
   "home"         jsonb,
   "mark"         text,
+  "install_package" text,
   "connect"      jsonb,
   "tried_hash"   text,
   "tried_at"     timestamp with time zone,
@@ -3896,6 +3918,8 @@ ALTER TABLE "resource_shares" ADD COLUMN IF NOT EXISTS "published_collection" te
 -- fresh databases too, since it runs after this file.
 ALTER TABLE "resource_shares" ADD COLUMN IF NOT EXISTS "grantee_user_id" text;
 ALTER TABLE "resource_shares" ADD COLUMN IF NOT EXISTS "grantee_email" text;
+-- 0613 a public link kept, encrypted (its trigger is in 0613).
+ALTER TABLE "resource_shares" ADD COLUMN IF NOT EXISTS "token_encrypted" text;
 
 -- ─── 48. sync tables (sync_peers, sync_state, sync_conflicts) ────────────────
 
@@ -6623,6 +6647,17 @@ CREATE TABLE IF NOT EXISTS "document_passage_state" (
   "failure"         text,
   "failed_at"       timestamptz,
   "updated_at"      timestamptz NOT NULL DEFAULT now()
+);
+
+-- 0617: document_block_names — the lasting names of a markdown document's
+-- paragraphs. Mirrors 0617_document_block_names.sql.
+CREATE TABLE IF NOT EXISTS "document_block_names" (
+  "document_id"      uuid        PRIMARY KEY REFERENCES "documents"("id") ON DELETE CASCADE,
+  "content_revision" integer     NOT NULL,
+  "content_checksum" text        NOT NULL,
+  "blocks"           jsonb       NOT NULL,
+  "retired"          jsonb       NOT NULL DEFAULT '[]'::jsonb,
+  "updated_at"       timestamptz NOT NULL DEFAULT now()
 );
 
 -- 0359: when we last spoke to someone (mirrors

@@ -35,6 +35,7 @@
 import { flattenInlineMarkers } from "../markers.js";
 import { parseMarkdown } from "../processor.js";
 import { titleFromSectionAttributes } from "../section-title.js";
+import { esc, safeHref } from "./escape.js";
 import type {
   PageRecipe,
   PageSettings,
@@ -115,39 +116,7 @@ export function pageDate(
 // Escaping and addresses
 // ---------------------------------------------------------------------------
 
-const ESCAPES: Record<string, string> = {
-  "&": "&amp;",
-  "<": "&lt;",
-  ">": "&gt;",
-  '"': "&quot;",
-  "'": "&#39;",
-};
-
-/** Escape text for an element body or a quoted attribute. */
-export function esc(text: string): string {
-  return text.replace(/[&<>"']/g, (c) => ESCAPES[c]!);
-}
-
-/** An address a page may link to; `null` = keep the words, drop the link. */
-export function safeHref(raw: string): string | null {
-  // Controls and whitespace inside a scheme are ignored by browsers
-  // ("java\nscript:"), so judge the address with them removed.
-  const url = [...raw]
-    .filter((c) => {
-      const code = c.codePointAt(0)!;
-      return code > 0x20 && (code < 0x7f || code > 0x9f);
-    })
-    .join("");
-  if (url === "") return null;
-  if (/^https?:\/\/[^/]/i.test(url)) return url;
-  if (/^mailto:[^/]/i.test(url)) return url;
-  if (url.startsWith("#")) return url;
-  // A pod path ("/open/<id>"), never a protocol-relative "//host".
-  if (url.startsWith("/") && !url.startsWith("//") && !url.includes("\\")) {
-    return url;
-  }
-  return null;
-}
+export { esc, safeHref };
 
 // ---------------------------------------------------------------------------
 // mdast, as much of it as the template reads
@@ -568,16 +537,17 @@ export function sheetSize(paper: PageSettings): {
   return { width: px(sheet.width), height: px(sheet.height) };
 }
 
-const MARGIN: Record<string, string> = {
+/** The margin around a sheet's text. */
+export const MARGIN: Record<string, string> = {
   narrow: "12mm",
   normal: "20mm",
   wide: "32mm",
 };
 
 /** What the paper's `header` puts at the top of every page. */
-const hasTitle = ({ header }: PageSettings) =>
+export const hasTitle = ({ header }: PageSettings) =>
   header === "title" || header === "both";
-const hasNumbers = ({ header }: PageSettings) =>
+export const hasNumbers = ({ header }: PageSettings) =>
   header === "numbers" || header === "both";
 
 /** Text as a CSS string: every character that is not plain is an escape. */
@@ -685,24 +655,38 @@ function bodyPage(o: Outline, facts: Facts): string {
   return `<main>${head}${settings.contents ? contents(o, facts) : ""}${template === "brief" ? `<div class="columns">${sections}</div>` : sections}</main>`;
 }
 
+/**
+ * A page on paper: Synap's light values on white, whoever prints and whatever
+ * their console wears. The preview and the PDF both draw with these, so they
+ * are the same sheet. The fonts are ones a computer and the pod's browser both
+ * have, or have of the same widths. Every value a page draws with is here
+ * (`print.test.ts`).
+ */
+const PRINT_CSS = `
+:root{--synap-text:#1f1b17;--synap-muted:#685f54;--synap-background:#fff;--synap-background-surface:#f7f3ea;--synap-border-color:rgba(50,38,22,.18);--synap-primary:#a86e2e;--synap-primary-light:rgba(168,110,46,.14);--synap-font-body:Helvetica,Arial,"Liberation Sans",sans-serif;--synap-font-heading:Georgia,"Times New Roman",serif;--synap-font-mono:Menlo,"Liberation Mono",monospace;--synap-weight-semibold:600;--synap-leading-tight:1.2;--synap-radius-card:8px;--synap-radius-xs:4px;--synap-space-050:4px;--synap-space-075:6px;--synap-space-100:8px;--synap-space-150:12px;--synap-space-200:16px;--synap-space-300:24px;--synap-space-400:32px;--synap-space-600:48px;--synap-space-800:64px;--synap-text-sm:13px;--synap-text-md:15px;--synap-text-lg:17px;--synap-text-xl:20px;--synap-text-2xl:24px;--synap-text-3xl:28px;--synap-text-4xl:34px;--synap-text-5xl:48px}
+:where(html){background:#fff;color:var(--synap-text);font-family:var(--synap-font-body)}
+:where(body){margin:0}
+`;
+
 const RUNNING = '<div class="running">';
 
 /**
  * A page as its PDF is made from: the page AS IT IS STORED, so what somebody
  * changed by hand is in it, laid out for `paper` (`PAGE_PAPER`). On screen it
- * is one sheet; where it breaks is the engine's to say.
+ * is one sheet; where it breaks is the browser's to say (`print.ts`). `paper`
+ * null: slides, each its own sheet, only in the colours of print.
  *
  * Its style comes after the page's own, so it decides. A page already on
  * paper (one of the PDFs of Dec 2026) takes the new paper instead of its own.
  */
 export function forPaper(
   html: string,
-  paper: PageSettings,
+  paper: PageSettings | null,
   title: string
 ): string {
-  const style = `<style>${paperCss(paper, title)}</style>`;
+  const style = `<style>${PRINT_CSS}${paper ? paperCss(paper, title) : ""}</style>`;
   const running =
-    paper.header === "none"
+    !paper || paper.header === "none"
       ? ""
       : `${RUNNING}<span>${hasTitle(paper) ? esc(title) : ""}</span><span>${hasNumbers(paper) ? "1" : ""}</span></div>`;
   // A stored page is anybody's HTML, up to 2 MB: found by plain searches, each

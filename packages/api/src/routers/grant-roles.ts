@@ -35,6 +35,7 @@ import {
   credentialProcedure,
   assertPodAdmin,
 } from "../trpc.js";
+import { doorMeta } from "../access/door-rule.js";
 import { presenceInput } from "../utils/presence-input.js";
 import { assertSignedIn } from "./access-shared.js";
 import {
@@ -158,6 +159,7 @@ export const grantRolesRouter = router({
   ),
 
   create: protectedProcedure
+    .meta(doorMeta({ class: "admin", target: { on: "pod" } }))
     .input(RoleInputSchema)
     .mutation(async ({ ctx, input }) => {
       await assertManager(ctx);
@@ -181,6 +183,13 @@ export const grantRolesRouter = router({
    * `reapply` can give the `holds` ones the new content.
    */
   update: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "admin",
+        act: "record.change",
+        target: { on: "row", table: "grant_roles", field: "id" },
+      })
+    )
     .input(RoleInputSchema.extend({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
       await assertManager(ctx);
@@ -243,6 +252,13 @@ export const grantRolesRouter = router({
 
   /** Delete (archive) a role. Keys made from it keep what they were given. */
   archive: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "admin",
+        act: "record.delete",
+        target: { on: "row", table: "grant_roles", field: "id" },
+      })
+    )
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
       await assertManager(ctx);

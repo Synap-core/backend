@@ -84,8 +84,14 @@ import {
   PACKAGE_CELL_RENDERER_TYPES,
 } from "@synap/database/schema";
 import { auditLog } from "../../../utils/audit-log.js";
+import { CELL_PRESENTATIONS } from "@synap-core/types/cell-bridge";
 import { workspacePrimarySurfaceSchema } from "../../../schemas/workspace-primary-surface.js";
+import {
+  kindPagesProblem,
+  workspaceKindPagesSchema,
+} from "../../../schemas/workspace-kind-pages.js";
 import { packagePlaybookDefinitionSchema } from "../../../schemas/playbook-definition.js";
+import { playbookPageProblems } from "../../../services/playbooks/playbook-page.js";
 import { templateDocumentsSchema } from "../../../schemas/template-document.js";
 import { appliedPackageVersion } from "../../../services/applied-package-version.js";
 import { layerTwoFailedSentence } from "../../../services/template-health.js";
@@ -199,7 +205,7 @@ const ActionPlacementSchema = z.object({
  * same package installed through this Hub door goes live. That is the
  * door-parity severance class, one door over.
  */
-export const PackageApplySchema = z.object({
+const PackageApplyShape = z.object({
   /**
    * Unified pod configuration (Phase 3): install this template ONTO an
    * existing workspace instead of creating a new one. Additive reconcile
@@ -263,6 +269,35 @@ export const PackageApplySchema = z.object({
   overrides: z
     .array(z.object({ key: z.string().min(1).max(200), reason: z.string() }))
     .max(200)
+    .optional(),
+  // The template's items in other languages (contract "labels:",
+  // `template-labels.ts`), within the contract's bounds: at most 10
+  // languages, 2000 keys each, a key at most 300 characters, a label 1..200.
+  labels: z
+    .record(
+      z.string().min(1).max(20),
+      z
+        .record(
+          z.string().min(1).max(300),
+          z.union([
+            z.string().trim().min(1).max(200),
+            z
+              .object({
+                one: z.string().trim().min(1).max(200),
+                other: z.string().trim().min(1).max(200).optional(),
+                gender: z.enum(["m", "f"]).optional(),
+                elides: z.boolean().optional(),
+              })
+              .strict(),
+          ])
+        )
+        .refine((keys) => Object.keys(keys).length <= 2000, {
+          message: "at most 2000 label keys per language",
+        })
+    )
+    .refine((languages) => Object.keys(languages).length <= 10, {
+      message: "at most 10 label languages",
+    })
     .optional(),
   // What this template no longer ships (`template-apply/template-items.ts`).
   removedItems: z
@@ -348,6 +383,7 @@ export const PackageApplySchema = z.object({
   layoutConfig: z
     .object({
       primarySurface: workspacePrimarySurfaceSchema.nullish(),
+      kindPages: workspaceKindPagesSchema.optional(),
     })
     .catchall(z.unknown())
     .optional(),
@@ -454,6 +490,13 @@ export const PackageApplySchema = z.object({
          * Enum from the `CONTENT_KINDS` runtime SSOT.
          */
         contentKind: z.enum(CONTENT_KINDS).optional(),
+        /**
+         * How a host presents the cell (`cell-presentation.ts`): a template
+         * cell that is a kind's whole page declares `page`. Same nested-strip
+         * class as `contentKind`: undeclared, zod drops it and the cell draws
+         * as content, inside the host's chrome.
+         */
+        presentation: z.enum(CELL_PRESENTATIONS).optional(),
       })
     )
     .optional(),
@@ -555,6 +598,20 @@ export const PackageApplySchema = z.object({
       })
     )
     .optional(),
+});
+
+export const PackageApplySchema = PackageApplyShape.superRefine((body, ctx) => {
+  // A declared kind page points at a kind and a cell this package brings.
+  const problem = kindPagesProblem(body);
+  if (problem)
+    ctx.addIssue({
+      code: "custom",
+      path: ["layoutConfig", "kindPages"],
+      message: problem,
+    });
+  // So does a playbook's own page.
+  for (const { at, message } of playbookPageProblems(body))
+    ctx.addIssue({ code: "custom", path: ["playbooks", at, "page"], message });
 });
 
 // ─── Template data changes (TEMPLATE-LIFECYCLE Contract C) ──────────────────

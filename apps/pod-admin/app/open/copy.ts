@@ -16,7 +16,8 @@ export const en = {
   "failure.retry": "Try again",
   "document.modes.aria": "How to show this document",
   "document.mode.read": "Read",
-  "document.mode.source": "Source",
+  "document.mode.edit": "Edit",
+  "document.mode.source": "View source",
   "document.untitled": "Untitled document",
   "document.notCreated.mark": "Not created yet",
   "document.notCreated.markDecided": "Not created",
@@ -123,6 +124,8 @@ export const en = {
   "surfaces.detach.failed": "Couldn’t detach {title}.",
   "reader.more.aria": "More about {title}",
   "reader.trail.aria": "Breadcrumb",
+  "reader.edit.done": "Done",
+  "reader.look.back": "Back to reading",
   "reader.signedInAs": "Signed in as {who}",
 } as const;
 
@@ -133,7 +136,8 @@ export const fr: Catalog<typeof en> = {
   "failure.retry": "Réessayer",
   "document.modes.aria": "Comment afficher ce document",
   "document.mode.read": "Lire",
-  "document.mode.source": "Source",
+  "document.mode.edit": "Modifier",
+  "document.mode.source": "Voir la source",
   "document.untitled": "Document sans titre",
   "document.notCreated.mark": "Pas encore créé",
   "document.notCreated.markDecided": "Non créé",
@@ -239,6 +243,8 @@ export const fr: Catalog<typeof en> = {
   "surfaces.detach.failed": "Impossible de détacher {title}.",
   "reader.more.aria": "Plus sur {title}",
   "reader.trail.aria": "Fil d’Ariane",
+  "reader.edit.done": "Terminé",
+  "reader.look.back": "Retour à la lecture",
   "reader.signedInAs": "Connecté en tant que {who}",
 };
 

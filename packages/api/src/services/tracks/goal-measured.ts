@@ -79,6 +79,8 @@ export interface MeasuredGrade {
   asked: unknown;
   /** When the goal began, in ms. */
   goalBegan: number | string;
+  /** When the latest grade was made, in ms; absent on an {@link UNGRADED} one. */
+  gradedAt?: number | string;
 }
 
 export type Counted =
@@ -181,7 +183,8 @@ export async function measuredGrades(p: {
              e.evidence#>>'{result,scope}' AS "scope",
              t.user_id AS "goalUserId",
              t.criteria AS "asked",
-             extract(epoch FROM t.created_at) * 1000 AS "goalBegan"
+             extract(epoch FROM t.created_at) * 1000 AS "goalBegan",
+             extract(epoch FROM e.created_at) * 1000 AS "gradedAt"
       FROM ${sessionEvaluations} e
       JOIN ${focusSessions} s ON s.id = e.session_id
       JOIN ${projectTracks} t ON t.id = s.track_id
@@ -259,8 +262,10 @@ async function count(
  * that window, or since the goal began if that is earlier (the pod's first
  * count looks back so far), and STILL stands there, with no end. So a deal
  * moved back or deleted is missed, and one from before both never fills its
- * place. A check that names its own `windowDays` asks about a period, and falls
- * with it. One that was refused is not counted twice.
+ * place. A check that names its own `windowDays` or `period` asks about a
+ * period, and falls with it. One that was refused is not counted twice.
+ * A number field (`entities.aggregate`) is read since the goal began by the
+ * verb itself (`runMeasureCheck`), here as on its first count.
  */
 export async function countNow(g: MeasuredGrade): Promise<Counted> {
   const now = await count(g);
@@ -309,15 +314,17 @@ export async function countSinceGoalBegan(
 
 /** "At least N" of a board column, with no period of its own. */
 function leavesByTime(g: MeasuredGrade): boolean {
-  const { op, params, comparator } = g.params as {
+  const { op, params, comparator, period } = g.params as {
     op?: unknown;
     params?: Record<string, unknown>;
     comparator?: unknown;
+    period?: unknown;
   };
   return (
     op === "lifecycle.board" &&
     typeof params?.column === "string" &&
     params.windowDays === undefined &&
+    period === undefined &&
     [undefined, "gte", "gt"].includes(comparator as string | undefined)
   );
 }

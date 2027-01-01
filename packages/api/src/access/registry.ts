@@ -30,6 +30,7 @@ import {
   intelligenceCommands,
   entities,
   documents,
+  documentBlockNames,
   relations,
   entityFacets,
   proposals,
@@ -69,6 +70,7 @@ import {
   eventOutbox,
 } from "@synap/database/schema";
 import { and, eq, inArray, isNotNull, isNull, or } from "drizzle-orm";
+import type { AccessContext } from "./context.js";
 import { registerVisibility } from "./visibility.js";
 import { projectVisibleWhere } from "./project-visibility.js";
 import { channelVisibilityWhere } from "../utils/channel-visibility.js";
@@ -382,36 +384,55 @@ registerVisibility({
     nullWorkspaceMeans: "ownerPrivate",
   },
 });
+// A DELETED document (`deleted_at`, the governed `document/delete` and the
+// Library's trash) is on no scoped read: the ONE floor every `scopedDb`
+// documents read, `loadReadableDocument` first, inherits. A restore reads
+// it straight from the database, not through this floor.
+const documentVisibleWhere = (access: AccessContext) =>
+  and(
+    isNull(documents.deletedAt),
+    accessScopeWhere({
+      workspaceIdColumn: documents.workspaceId,
+      entityIdColumn: documents.id,
+      ownerColumn: documents.userId,
+      userId: access.userId,
+      workspaceLens: access.workspaceLens,
+      projectLens: access.projectLens,
+      exposureRelationTypes: access.exposureRelationTypes,
+      // A document follows its entity: the body of a pod-shared entity is
+      // pod-shared too (`podSharedDocumentWhere`), and the body of an EXPOSED
+      // entity is exposed too (`exposureDocumentWhere`, Sites W2). The
+      // exposure branch used to test `documents.id` against exposure edges,
+      // which only ever carry ENTITY ids — it matched nothing.
+      documentFollowsEntity: true,
+      // A session's document follows its session (decision D1) — the same
+      // door rule as the `focusSessions` rule below.
+      sessionRoster: access.actor === "operator",
+    })
+  );
 registerVisibility({
   table: documents,
   query: () => db.query.documents,
   rule: {
     kind: "custom",
-    // A DELETED document (`deleted_at`, the governed `document/delete` and the
-    // Library's trash) is on no scoped read: the ONE floor every `scopedDb`
-    // documents read, `loadReadableDocument` first, inherits. A restore reads
-    // it straight from the database, not through this floor.
+    predicate: documentVisibleWhere,
+    nullWorkspaceMeans: "ownerPrivate",
+  },
+});
+// The names of a document's paragraphs (0617) are as visible as the document.
+// Its grant spec names the document id alone: a space or project grant reads none.
+registerVisibility({
+  table: documentBlockNames,
+  query: () => db.query.documentBlockNames,
+  rule: {
+    kind: "custom",
     predicate: (access) =>
-      and(
-        isNull(documents.deletedAt),
-        accessScopeWhere({
-          workspaceIdColumn: documents.workspaceId,
-          entityIdColumn: documents.id,
-          ownerColumn: documents.userId,
-          userId: access.userId,
-          workspaceLens: access.workspaceLens,
-          projectLens: access.projectLens,
-          exposureRelationTypes: access.exposureRelationTypes,
-          // A document follows its entity: the body of a pod-shared entity is
-          // pod-shared too (`podSharedDocumentWhere`), and the body of an EXPOSED
-          // entity is exposed too (`exposureDocumentWhere`, Sites W2). The
-          // exposure branch used to test `documents.id` against exposure edges,
-          // which only ever carry ENTITY ids — it matched nothing.
-          documentFollowsEntity: true,
-          // A session's document follows its session (decision D1) — the same
-          // door rule as the `focusSessions` rule below.
-          sessionRoster: access.actor === "operator",
-        })
+      inArray(
+        documentBlockNames.documentId,
+        db
+          .select({ id: documents.id })
+          .from(documents)
+          .where(documentVisibleWhere(access))
       ),
     nullWorkspaceMeans: "ownerPrivate",
   },
@@ -457,8 +478,8 @@ registerVisibility({
   // `workspaceOwned` (owner-only on ALL rows) — that would hide a member's
   // facets from teammates on shared entities.
   //
-  // Decision B (2026-09-27): the pod-wide branch ALSO admits a pod member in a
-  // SPACE THE FACET'S ROLE IS GRANTED TO (`podSharedFacetGrantWhere`, the ONE
+  // Decision B (2026-09-27): the pod-wide branch ALSO admits someone SEATED in
+  // a SPACE THE FACET'S ROLE IS GRANTED TO (`podSharedFacetGrantWhere`, the ONE
   // predicate shared with facetVisibilityConditions + podSharedFacetWhere) —
   // never every pod member. Widening-only, pod-wide rows only; fail closed.
   rule: {

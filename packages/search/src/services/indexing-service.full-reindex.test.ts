@@ -11,6 +11,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const h = vi.hoisted(() => ({
   entityRows: [] as Array<Record<string, unknown>>,
+  read: 0,
   bodies: {
     texts: new Map<string, string>(),
     failed: new Map<string, string>(),
@@ -29,7 +30,14 @@ vi.mock("@synap/database", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@synap/database")>()),
   getDb: async () => ({
     query: {
-      entities: { findMany: async () => h.entityRows },
+      entities: {
+        // A page after a page, as the real read by id answers.
+        findMany: async ({ limit }: { limit?: number }) => {
+          const page = h.entityRows.slice(h.read, h.read + (limit ?? Infinity));
+          h.read += page.length;
+          return page;
+        },
+      },
       documents: {
         findMany: async (opts: { where: unknown }) => {
           h.documentWheres.push(opts.where);
@@ -90,6 +98,7 @@ const row = (id: string, extra: Record<string, unknown> = {}) => ({
 
 beforeEach(() => {
   h.entityRows = [];
+  h.read = 0;
   h.bodies = { texts: new Map(), failed: new Map() };
   h.bodyCalls = [];
   h.imported = [];
@@ -181,8 +190,14 @@ describe("what the `documents` index reads", () => {
   // BOTH index paths reach it, so a body can never be indexed as a document.
   const text = (x: unknown): string => {
     if (Array.isArray(x)) return x.map(text).join("");
-    const o = x as { queryChunks?: unknown; value?: unknown } | null;
+    const o = x as {
+      queryChunks?: unknown;
+      value?: unknown;
+      columnType?: unknown;
+      name?: string;
+    } | null;
     if (o?.queryChunks) return text(o.queryChunks);
+    if (o?.columnType) return o.name ?? "";
     if (Array.isArray(o?.value)) return (o.value as string[]).join("");
     return "";
   };
@@ -216,5 +231,7 @@ describe("what the `documents` index reads", () => {
     });
     const sql = await render(h.documentWheres[0]);
     expect(sql).toContain("entities.document_id");
+    // A late upsert never brings a deleted document back.
+    expect(sql).toMatch(/deleted_at.*is null/i);
   });
 });

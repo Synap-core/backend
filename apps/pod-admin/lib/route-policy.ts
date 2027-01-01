@@ -16,6 +16,14 @@
  * admin page sits under a prefix that would silently strip its gate.
  */
 
+import {
+  clampViewAs,
+  consoleViewFor,
+  CONSOLE_VIEW_AS,
+  type ConsoleViewAs,
+  type PodAdminRoleName,
+} from "@synap-core/types/console";
+import { isSettingsPath } from "./console-nav";
 import { isPublicCopyPath } from "./public-copy";
 
 /**
@@ -149,9 +157,8 @@ export function isSelfService(path: string): boolean {
 }
 
 /**
- * The console pages a non-admin member may open: Home, Requests (Review),
- * History, Settings › Review, Tools, Know-how's Skills and Rules, plus
- * `/`, which only redirects to Home. Their data is user-floored server-side
+ * The console pages a non-admin member may open, plus `/`, which only
+ * redirects to Home. Their data is user-floored server-side
  * (`diagnose.global`, `signals`, each line below says how), so opening them
  * grants no reach — the role only decides which nav the viewer is shown.
  * Opening a page is a decision about the reads behind it, read by read, never
@@ -249,6 +256,34 @@ const MEMBER_CONSOLE_PATHS: ReadonlySet<string> = new Set([
   // (`documents.list` with `type: "html"`, the caller's floor); a row opens
   // `/open/document/<id>`, which re-checks. No reach.
   "/pages",
+  // Interfaces and its Apps (decision 7020a986): the apps the caller can
+  // open (`apps.list`, the caller's own; `apps.podApproved`, what every
+  // member reads) and the newest pages and views, through the floors of the
+  // two lists below. No reach.
+  "/interfaces",
+  "/interfaces/apps",
+  // Interfaces › Views: the views the caller may read, never the pod
+  // admin's whole-pod list, which the page asks for an admin only. A row
+  // opens `/open/view/<id>`, which re-checks. No reach.
+  "/views",
+  // Interfaces › Building blocks, read-only: the cells, where each is in use
+  // and the renderers. Its pod admin reads and acts (approve a cell, choose
+  // a renderer) are asked and drawn for an admin only, and the pod refuses
+  // anyone else. One cell's page is a child, below. No reach.
+  "/building-blocks",
+  "/building-blocks/cells",
+  "/building-blocks/in-use",
+  "/building-blocks/renderers",
+  // Data and its Entities: the records the caller may read
+  // (`accessScopeWhere`), never the pod admin's whole-pod list or counts,
+  // which the pages ask for an admin only. A row opens `/open/entity/<id>`,
+  // which re-checks. Kinds stays an admin page. No reach.
+  "/data",
+  "/entities",
+  // Team › Agents: the caller's OWN agents, never the pod-wide roster, which
+  // the page asks for an admin only. One agent's console page
+  // (`/agents/<id>`) stays admin; theirs is `/open/agent/<id>`. No reach.
+  "/agents",
   // Sources: the caller's OWN list. `connectors.sources` with `whose: "mine"`
   // is floored on the caller (`everyone` is refused to a non-admin inside the
   // service), the same floor `connectors.syncStatus` has. No reach.
@@ -259,6 +294,10 @@ const MEMBER_CONSOLE_PATHS: ReadonlySet<string> = new Set([
   // (`podAdminProcedure`): its row and its step are absent for a member
   // (`showWebhookRow`, `readFlow`), and the procedure refuses one anyway.
   "/sources/add",
+  // The desktop app's palette: the command bar alone, the one every signed-in
+  // page already carries, so it reads nothing new. The proxy asks the role
+  // here, or an admin would be offered the member's bar. No reach.
+  "/desktop/palette",
   // Welcome: the invited member's setup (connect your accounts, the apps your
   // admin trusts, keep your access). Reads: `tools.list` (`userVisibleWhere`),
   // `connectors.providers` (the caller's own connections), `apps.podApproved`
@@ -281,6 +320,8 @@ const MEMBER_CONSOLE_CHILDREN: ReadonlyArray<{
   except: readonly string[];
 }> = [
   { parent: "/marketplace", except: ["updates"] },
+  // The page of ONE cell: read-only for a member, as its list is.
+  { parent: "/building-blocks/cells", except: [] },
   // The page of ONE source (`/sources/<id>`): its reads re-check the owner.
   // The add flow (`/sources/add`) is a sibling page, listed above.
   { parent: "/sources", except: ["add"] },
@@ -320,17 +361,13 @@ export function isMemberConsolePath(path: string): boolean {
 
 /**
  * Whether a receiver page may offer this reader a door to Home: only when the
- * pod ANSWERED the role probe (`podAdminRole`), with the two answers `proxy.ts`
- * lets through to `/home` (a member console path). An unanswered probe offers
- * nothing: a door the reader is bounced from is worse than none
+ * pod ANSWERED the role probe (`stampedConsoleRole`), with the two answers
+ * `proxy.ts` lets through to `/home` (a member console path). An unanswered
+ * probe offers nothing: a door the reader is bounced from is worse than none
  * (`receiver-shell.tsx`). Decided on the server, never guessed on the client.
  */
-export function opensHome(
-  role: "admin" | "member" | "unavailable" | null
-): boolean {
-  return (
-    (role === "admin" || role === "member") && isMemberConsolePath("/home")
-  );
+export function opensHome(role: ConsoleRole | null): boolean {
+  return role !== null && isMemberConsolePath("/home");
 }
 
 export type RouteAccess = "public" | "signed-in" | "admin";
@@ -387,30 +424,61 @@ export const CONSOLE_ROLE_HEADER = "x-pod-console-role";
 
 export type ConsoleRole = "admin" | "member";
 
+/** The role the proxy stamped, or null when it did not (the pod gave none). */
+export function stampedConsoleRole(
+  value: string | null | undefined
+): ConsoleRole | null {
+  return value === "admin" || value === "member" ? value : null;
+}
+
 export function parseConsoleRole(
   value: string | null | undefined
 ): ConsoleRole {
   // Fail toward the smaller nav: a missing header must never show admin pages.
-  return value === "admin" ? "admin" : "member";
+  return stampedConsoleRole(value) ?? "member";
 }
 
-// ─── The console a person is shown (founder, 15 Dec 2026, managed pods U1) ──
+/**
+ * Self-service pages that show something by the viewer's console role: the
+ * receivers (`/open`, `/proposal`: which doors they offer) and the person's
+ * own Settings pages (the menu beside them). The proxy asks the role for them
+ * too, so they follow "View as" like every console page; it decides nothing
+ * there, and a pod that cannot answer leaves the page open without a role.
+ */
+export function showsConsoleRole(path: string): boolean {
+  return (
+    path.startsWith("/open/") ||
+    path.startsWith("/proposal/") ||
+    isSettingsPath(path)
+  );
+}
+
+// ─── View as (decision 7020a986, 29 Dec 2026) ───────────────────────────────
 
 /**
- * The request header the proxy stamps for the pod OWNER only: their own
- * "Show pod operations" choice, `on` or `off`. Absent for everyone else (an
- * admin always runs operations, a member never does), so the account menu
- * offers the switch only to an owner. Like the role header, it shapes what
- * the console offers, is never forwarded from the client, and grants nothing.
+ * The two headers behind "View as": the viewer's pod role (`owner` or
+ * `admin`, absent for a member) and the level they view the console as. Like
+ * the role header they shape what the console offers, are always overwritten
+ * by the proxy, never forwarded from the client, and grant nothing.
  */
-export const CONSOLE_OPERATIONS_HEADER = "x-pod-console-operations";
+export const CONSOLE_POD_ROLE_HEADER = "x-pod-console-pod-role";
+export const CONSOLE_VIEW_AS_HEADER = "x-pod-console-view-as";
 
-export type OperationsChoice = "on" | "off";
+/** Who the viewer is on the pod, and the level they view the console as. */
+export interface ViewAs {
+  podRole: PodAdminRoleName | null;
+  viewAs: ConsoleViewAs;
+}
 
-export function parseOperationsChoice(
-  value: string | null | undefined
-): OperationsChoice | null {
-  return value === "on" || value === "off" ? value : null;
+/** The two headers, read back: anything malformed is the smaller console. */
+export function parseViewAs(
+  podRole: string | null | undefined,
+  viewAs: string | null | undefined
+): ViewAs {
+  return {
+    podRole: podRole === "owner" || podRole === "admin" ? podRole : null,
+    viewAs: CONSOLE_VIEW_AS.find((level) => level === viewAs) ?? "member",
+  };
 }
 
 /**
@@ -423,17 +491,13 @@ export function parseOperationsChoice(
 export const CONSOLE_VIEW_COOKIE = "pod_console_view";
 
 /** The pod's answer to "which console?" (`preferences.consoleView`). */
-export interface PodConsoleView {
-  podRole: "owner" | "admin" | null;
-  showOperations: boolean;
+export interface PodConsoleView extends ViewAs {
   view: ConsoleRole;
 }
 
-export interface ConsoleShown {
+export interface ConsoleShown extends ViewAs {
   /** The console the nav, Home and the palette offer. */
   role: ConsoleRole;
-  /** The owner's switch, for the account menu; null for anyone else. */
-  operations: OperationsChoice | null;
   /** The pod answered: the proxy may remember it. */
   settled: boolean;
 }
@@ -441,46 +505,27 @@ export interface ConsoleShown {
 /**
  * What the console shows, from the role probe (the gate: may they open admin
  * pages?) and the pod's view answer. It can only SHRINK the probe's answer:
- * a member is a member whatever the view says, and an owner with operations
- * off keeps the admin gate (they keep their powers and their deep links) but
- * is shown the member console. When the view could not be read, an admin is
- * shown what the probe said, unsettled, so the next page asks again.
+ * a member is a member whatever the view says, and an owner or admin who
+ * views as a member keeps the admin gate (their powers and their deep links)
+ * but is shown the member console. When the view could not be read, an admin
+ * is shown what the probe said, unsettled, so the next page asks again.
  */
 export function consoleShown(
   gateRole: ConsoleRole,
   answer: PodConsoleView | "unavailable" | null
 ): ConsoleShown {
   if (gateRole === "member") {
-    return { role: "member", operations: null, settled: true };
+    return { role: "member", podRole: null, viewAs: "member", settled: true };
   }
   if (answer === null || answer === "unavailable") {
-    return { role: "admin", operations: null, settled: false };
+    return { role: "admin", podRole: null, viewAs: "admin", settled: false };
   }
+  const { podRole } = answer;
+  const viewAs = clampViewAs(podRole, answer.viewAs);
   return {
-    role: answer.view,
-    operations:
-      answer.podRole === "owner"
-        ? answer.showOperations
-          ? "on"
-          : "off"
-        : null,
+    role: consoleViewFor(podRole, viewAs),
+    podRole,
+    viewAs,
     settled: true,
   };
-}
-
-/**
- * What the viewer may OPEN, from what the proxy stamped: the console shown
- * and the owner's operations choice. Only the pod owner is ever stamped a
- * choice, and only after the admin gate let them through (`consoleShown`: a
- * gate member gets none), so "shown the member console with operations
- * `off`" is exactly the owner who keeps operations off and keeps every
- * admin power. Everyone else opens what they are shown. An admin's member
- * preview (`effectiveConsoleRole`) shrinks the shown role while the choice
- * is `on` or absent, so a preview opens what a member opens.
- */
-export function consoleGate(
-  shown: ConsoleRole,
-  operations: OperationsChoice | null
-): ConsoleRole {
-  return shown === "admin" || operations === "off" ? "admin" : "member";
 }

@@ -18,7 +18,7 @@
  *  - list / get: the versions and where each stands. "In review" is derived
  *    from the pending proposals that name a draft; no status is stored.
  *
- * Who: a draft is a PERSON's (an agent proposes with `synap_create_cell`). A
+ * Who: a draft is a PERSON's (an agent uses `synap_create_cell`). A
  * person who may write in the cell's space keeps drafts and sends them for
  * review; a pod-wide cell's drafts are a pod admin's (as defining one is).
  * Only `cellLiveRefusal` decides who makes one live.
@@ -58,6 +58,7 @@ import {
   type CellVersionField,
 } from "./cell-versions.js";
 import { cellLiveRefusal } from "./cell-live-authority.js";
+import type { DefineCellInput } from "./define-cell.js";
 import { confineCellScope } from "../../routers/hub-protocol/confine-workspace.js";
 
 /** A refusal the tRPC door turns into its error code. */
@@ -94,8 +95,8 @@ type CellRow = WidgetDefinition;
 type Definition = Record<CellVersionField, unknown>;
 
 const AGENT_DRAFT_REFUSAL =
-  "A cell draft is a person's. An agent proposes a cell with synap_create_cell " +
-  "(REST: POST /api/hub/cells/define); a person approves it.";
+  "A cell draft is a person's. An agent defines a cell with synap_create_cell " +
+  "(REST: POST /api/hub/cells/define).";
 
 async function loadCell(cellId: string): Promise<CellRow> {
   const [row] = await defaultDb
@@ -657,6 +658,12 @@ export async function approveCellDraft(input: {
   /** The calling key's space (a tRPC door); an approval passes none. */
   keyWorkspaceId?: string | null;
   proposalId?: string;
+  /**
+   * The websites the review listed and the person allowed for this draft. With
+   * none, the draft follows the writer's rule: other code or more reads start
+   * without the ones the cell had.
+   */
+  allowed?: Pick<DefineCellInput, "externalHosts" | "sitesAllowedBy">;
 }) {
   if (input.agentUserId || getActingAgentUserId()) {
     throw new CellVersionError("FORBIDDEN", AGENT_DRAFT_REFUSAL);
@@ -724,6 +731,7 @@ export async function approveCellDraft(input: {
     writes: (d.writes as CellBridgeDeclaredWrites | null) ?? null,
     approvedFromVersion: input.version,
     ...(input.proposalId ? { proposalId: input.proposalId } : {}),
+    ...input.allowed,
     userId: input.userId,
   });
   // The pointer as the write left it (a draft equal to the live version

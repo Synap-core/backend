@@ -6,7 +6,7 @@
 import { describe, expect, it } from "vitest";
 import { createT } from "@synap-core/types/i18n";
 import { en, fr } from "./copy";
-import { actionChangeWords } from "./update-words";
+import { actionChangeWords, spaceChangeSections } from "./update-words";
 
 const t = createT("en", { en, fr });
 
@@ -63,5 +63,105 @@ describe("actionChangeWords", () => {
       "Couldn’t compare its actions with the catalog: the catalog did not answer"
     );
     expect(w.lines).toEqual([]);
+  });
+});
+
+describe("spaceChangeSections", () => {
+  const row = (path: string, label: string, after: string[]) => ({
+    path,
+    label,
+    operation: "update" as const,
+    after,
+    valueType: "array" as const,
+  });
+  const changes = [
+    row("updatePreview.fieldsAdded", "Fields added", ["Due (Invoice)"]),
+    row("updatePreview.requirementsAdded", "Pod words", ["pod line"]),
+    row("updatePreview.labelsChanged", "Pod words", ["pod line"]),
+    row("updatePreview.labelsKept", "Pod words", ["pod line"]),
+  ];
+  const space = {
+    changes,
+    waits: [
+      {
+        kind: "Invoice",
+        state: "Draft",
+        requirement: "Who it bills",
+        waiting: 12,
+      },
+      { kind: "Invoice", state: "Sent", requirement: "A due date", waiting: 0 },
+      {
+        kind: "Deal",
+        state: "Won",
+        requirement: "A signed contract",
+        waiting: 500,
+        atLeast: true as const,
+      },
+      {
+        kind: "Deal",
+        state: "Lost",
+        requirement: "A reason",
+        unread: "counting them took too long",
+      },
+    ],
+    labels: [
+      {
+        kind: "Company",
+        from: "ICP score",
+        to: "Fit (1–5)",
+        outcome: "follows" as const,
+      },
+      {
+        kind: "Company",
+        from: "My score",
+        to: "Fit (1–5)",
+        outcome: "kept" as const,
+      },
+    ],
+  };
+
+  it("says the waits and the field names in the page's words, where the pod put them", () => {
+    expect(spaceChangeSections(t, space)).toEqual([
+      {
+        key: "updatePreview.fieldsAdded",
+        label: "Fields added",
+        lines: ["Due (Invoice)"],
+      },
+      {
+        key: "waits",
+        label: "Steps that now require something (no record is edited)",
+        lines: [
+          "“Draft” (Invoice) now requires “Who it bills”: 12 records will wait on it",
+          "“Sent” (Invoice) now requires “A due date”: no record waits on it",
+          "“Won” (Deal) now requires “A signed contract”: more than 500 records will wait on it",
+          "“Lost” (Deal) now requires “A reason”: couldn’t count the records that would wait (counting them took too long)",
+        ],
+      },
+      {
+        key: "labels",
+        label: "Field names updated from the template",
+        lines: ["“ICP score” (Company) becomes “Fit (1–5)”"],
+      },
+      {
+        key: "labelsKept",
+        label: "Field names you chose, kept",
+        lines: ["“My score” (Company): the template now says “Fit (1–5)”"],
+      },
+    ]);
+  });
+
+  it("speaks French from the French catalog", () => {
+    const fr_ = createT("fr", { en, fr });
+    const lines = spaceChangeSections(fr_, space).flatMap((s) => s.lines);
+    expect(lines).toContain(
+      "« Draft » (Invoice) exige désormais « Who it bills » : 12 fiches attendront"
+    );
+    expect(lines).toContain("« ICP score » (Company) devient « Fit (1–5) »");
+  });
+
+  it("keeps the pod's own lines when it sends no data (an older pod)", () => {
+    expect(
+      spaceChangeSections(t, { changes }).map((s) => [s.key, s.lines])
+    ).toEqual(changes.map((c) => [c.path, c.after]));
   });
 });

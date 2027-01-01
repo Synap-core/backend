@@ -29,6 +29,7 @@ import {
   vi,
 } from "vitest";
 import { randomUUID } from "node:crypto";
+import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
 
 const h = vi.hoisted(() => ({
   client: null as null | {
@@ -153,7 +154,7 @@ vi.mock("../../../utils/trigger-auto-respond.js", () => ({
 }));
 
 import { OpenAPIHono } from "@hono/zod-openapi";
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import type { PgTable } from "drizzle-orm/pg-core";
 import {
   entities,
   relations,
@@ -181,17 +182,6 @@ import { TurnContextSchema } from "../../../routers/channels/helpers.js";
 const OWNER = "11111111-1111-4111-8111-111111111111";
 const IS_AGENT = "22222222-2222-4222-8222-222222222222";
 
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t : "text";
-    return `"${c.name}" ${type}${c.primary ? " primary key default gen_random_uuid()" : ""}${c.name === "created_at" || c.name === "timestamp" ? " default now()" : ""}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
@@ -372,7 +362,7 @@ describe("the pod raises a stage's ask at the stage's end; runs never ask", () =
       // a completed turn with stages left.
       proposals,
     ]) {
-      await h.client!.exec(ddlFor(t as unknown as PgTable));
+      await h.client!.exec(pgliteTableDdl(t as unknown as PgTable));
     }
     // A question's slot write binds its Wait (A6): `waits` and `events`.
     await h.client!.exec(pgliteWaitsDdl());
@@ -624,5 +614,48 @@ describe("the pod raises a stage's ask at the stage's end; runs never ask", () =
     const again = await completeRun(sessionId, COMPLETED("f-2"));
     expect(again.json).toEqual({ status: "waiting_on_you" });
     expect(await owed(sessionId)).toHaveLength(1);
+  });
+
+  it.each([
+    {
+      said: "the go value",
+      advanceOn: "recommended",
+      pick: "recommended",
+      stage: "plan",
+    },
+    {
+      said: "another value",
+      advanceOn: "recommended",
+      pick: "none",
+      stage: "collect",
+    },
+    {
+      said: "an ask with no advanceOn",
+      advanceOn: undefined,
+      pick: "recommended",
+      stage: "collect",
+    },
+  ])("$said: the run stands on $stage", async ({ advanceOn, pick, stage }) => {
+    const { sessionId } = await seedRun(
+      WEEKLY_STAGES.map((s) =>
+        s.endAsk
+          ? {
+              ...s,
+              endAsk: { ...s.endAsk, ...(advanceOn ? { advanceOn } : {}) },
+            }
+          : s
+      )
+    );
+    await completeRun(sessionId, COMPLETED(`adv-${sessionId}`));
+
+    const answered = await answerSessionSlot({
+      sessionId,
+      userId: OWNER,
+      expectedLabel: LABEL,
+      value: { type: "chip", chip: { label: pick, value: pick } },
+    });
+
+    expect(answered.status).toBe("answered");
+    expect((await sessionRow(sessionId)).current_stage).toBe(stage);
   });
 });

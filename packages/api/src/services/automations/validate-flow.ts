@@ -44,6 +44,7 @@
 // time (the drift guard after the constants).
 import type { AutomationNodeBase, OutputNodeDef } from "@synap/database";
 import {
+  LOOP_BODY_NODE_TYPES,
   PLAYBOOK_RUN_MODES,
   readMoveNamedConfig,
 } from "@synap-core/types/automations";
@@ -117,31 +118,13 @@ export const CHANNEL_MESSAGE_CHANNEL_TYPES = [
 ] as const;
 
 /**
- * Node types a `loop` may dispatch PER ITEM. Mirrors `LOOP_BODY_NODE_TYPES` in
- * `packages/jobs/src/workers/automation-executor.ts` (the runtime SSOT — the
- * `switch (childNode.type)` inside the loop body). A loop OWNS the contiguous
- * chain of these reachable from it; traversal STOPS at any other type
- * (switch / delay / nested loop / sub_automation / entity_read / …), which runs
- * ONCE in the main topological pass instead.
- *
- * Hand-mirrored: `@synap/api` does not depend on `@synap/jobs`, so there is no
- * compile-time drift guard here — keep this array in sync with the executor by
- * hand (same convention as CHANNEL_MESSAGE_CHANNEL_TYPES above).
+ * Node types a `loop` may dispatch PER ITEM: the ONE list the executor reads
+ * too (`@synap-core/types/automations`), never a copy. A loop OWNS the
+ * contiguous chain of these reachable from it; traversal STOPS at any other
+ * type (switch / delay / nested loop / sub_automation / entity_read / …),
+ * which runs ONCE in the main topological pass instead.
  */
-export const LOOP_BODY_NODE_TYPES = [
-  "command",
-  "output",
-  "playbook_run",
-  "messages_query",
-  "runs_query",
-  "proposals_query",
-  "query",
-  "fetch",
-  "transform",
-  "condition",
-  "skill",
-  "capability",
-] as const;
+export { LOOP_BODY_NODE_TYPES };
 
 /**
  * What a loop actually PUTS in scope for its body: `context.loop = { item, index }`
@@ -176,6 +159,28 @@ const _outputTypesInSync: AssertExact<
   (typeof FLOW_OUTPUT_TYPES)[number],
   OutputNodeDef["data"]["outputType"]
 > = true;
+
+/**
+ * The rule of an output step (`access/door-rule.ts`), by output type: counted
+ * by `access/step-door-report.ts`, listed by `access/door-inventory.ts`. A type
+ * with none stays in `doors-without-rule.json`.
+ *
+ * Only here, not beside {@link FLOW_OUTPUT_TYPES}, and with its type inline:
+ * the copy in synap-app has neither, and its drift test leaves out this block.
+ */
+export const OUTPUT_STEP_DOORS: Partial<
+  Record<
+    (typeof FLOW_OUTPUT_TYPES)[number],
+    import("../../access/door-rule.js").DoorRule
+  >
+> = {
+  entity_update: {
+    class: "governed",
+    act: "record.change",
+    target: { on: "row", table: "entities", field: "entityId" },
+  },
+};
+
 void _nodeTypesInSync;
 void _outputTypesInSync;
 

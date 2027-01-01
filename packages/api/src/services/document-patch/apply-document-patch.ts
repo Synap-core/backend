@@ -54,6 +54,7 @@ import {
   emitDocumentContentReplaced,
   DocumentRevisionConflictError,
   htmlPageSizeRefusal,
+  STRUCTURE_WRITES_BODY,
   assertNoUnfiledAskDefinition,
 } from "@synap/database";
 import { storage } from "@synap/storage";
@@ -105,7 +106,7 @@ import {
   opsHoldAskDefinition,
 } from "./materialize-asks.js";
 import { stampDocumentAskAnchors } from "../focus-sessions/slot-anchor.js";
-import { askNudgeFor, patchOpTexts } from "./ask-nudge.js";
+import { assertNoBuriedAsk, patchOpTexts } from "./ask-nudge.js";
 import {
   DRAFT_BASE_FIELD,
   checkpointDraftBase,
@@ -147,7 +148,26 @@ export type PatchDocumentRow = {
   contentRevision: number;
   /** The automation bound to refresh it (0387, D4), or null. */
   refreshAutomationId: string | null;
+  /** Its body is written from a structure (slides edited by hand, 0600). */
+  structured: boolean;
 };
+
+/**
+ * Slides edited by hand take no words on their own: the claim refuses them
+ * (`claimDocumentRevision`). Said before anything is filed, so nobody is
+ * asked to approve an edit that can only fail.
+ */
+function assertBodyMayChange(
+  doc: Pick<PatchDocumentRow, "structured">,
+  before: string,
+  after: string
+) {
+  if (doc.structured && before !== after)
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: STRUCTURE_WRITES_BODY,
+    });
+}
 
 export async function loadPatchDocument(
   documentId: string
@@ -164,6 +184,7 @@ export async function loadPatchDocument(
       currentVersion: documents.currentVersion,
       contentRevision: documents.contentRevision,
       refreshAutomationId: documents.refreshAutomationId,
+      structured: drizzleSql<boolean>`${documents.structure} is not null`,
     })
     .from(documents)
     // A deleted document takes no edit (its undo window keeps the row).
@@ -961,6 +982,7 @@ export async function applyDocumentPatch(
     allowRemovingEmbeds: input.allowRemovingEmbeds === true,
   };
   let rendered = renderDocumentPatch(baseContent, ops, renderOptions);
+  assertBodyMayChange(doc, baseContent, rendered.markdown);
   // An HTML page is at most 2 MB after an edit, as at create (review S4):
   // refused BEFORE governance, so an oversized patch is never filed.
   if (doc.type === "html") {
@@ -1097,6 +1119,16 @@ export async function applyDocumentPatch(
   const askOptions = {
     unchanged: unchangedAskBlocks(baseContent, rendered.markdown),
   };
+  // A question buried in prose, or a pointer elsewhere for the questions, in
+  // an agent's write is REFUSED before anything is filed or written
+  // (`ask-nudge.ts`). A person's write, the pod's own and an HTML page never.
+  if (!systemAuthor && doc.type !== "html") {
+    assertNoBuriedAsk(
+      Boolean(agentUserId),
+      patchOpTexts(ops),
+      rendered.markdown
+    );
+  }
   if (agentUserId && !systemAuthor && opsHoldAskDefinition(ops, askOptions)) {
     await assertQuestionMayBeFiled(
       {
@@ -1153,12 +1185,6 @@ export async function applyDocumentPatch(
       { unchanged: unchangedAskBlocks(baseContent, rendered.markdown) }
     );
   }
-  // A prose question for the person, with no ask block anywhere in the
-  // result: one advisory line on the receipt (`ask-nudge.ts`), agents only.
-  const nudge = agentUserId
-    ? askNudgeFor(patchOpTexts(ops), rendered.markdown)
-    : null;
-  const nudgeField = nudge ? { nudge } : {};
   const perm = await checkPermissionOrPropose({
     ...gateBase(),
     subjectType: "document",
@@ -1182,7 +1208,6 @@ export async function applyDocumentPatch(
       ...(rename ? { rename } : {}),
       preview: rendered.previews,
       ...diagnosticsFields(diagnostics),
-      ...nudgeField,
       ...(rewritesWholeBody() ? { hint: WHOLE_REWRITE_HINT } : {}),
     };
   }
@@ -1249,7 +1274,6 @@ export async function applyDocumentPatch(
     ...(rename ? { rename } : {}),
     preview: rendered.previews,
     ...diagnosticsFields(diagnostics),
-    ...nudgeField,
     ...("autoApprovedProposalId" in perm && perm.autoApprovedProposalId
       ? { autoApprovedProposalId: perm.autoApprovedProposalId }
       : {}),
@@ -1286,11 +1310,9 @@ export async function suggestDocumentPatch(input: {
     agentUserId: null,
     systemAuthor: null,
   });
-  const rendered = renderDocumentPatch(
-    await readPatchDocumentContent(doc),
-    ops,
-    { writer }
-  );
+  const content = await readPatchDocumentContent(doc);
+  const rendered = renderDocumentPatch(content, ops, { writer });
+  assertBodyMayChange(doc, content, rendered.markdown);
   const diagnostics = await diagnoseForDocument(
     rendered.markdown,
     doc,

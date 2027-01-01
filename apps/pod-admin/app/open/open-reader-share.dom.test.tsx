@@ -8,8 +8,7 @@
  *     the mark is still there, in both copies (ONE state, held outside the
  *     popovers), and the outcome was a toast (seen with the popover closed);
  *   - ONE live region for the page, outside every popover;
- *   - Copy link: what the clipboard did is said in that live region, and a
- *     refusal is also a line in the popover (never only a text change).
+ * What Copy link says is `_lib/object/share/share-document.dom.test.tsx`.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, createElement, useEffect, type ReactNode } from "react";
@@ -18,8 +17,6 @@ import { setAmbientCatalogLocale } from "@synap-core/types/i18n";
 
 const h = vi.hoisted(() => ({
   open: false,
-  /** Each Listbox's onAction, in render order (the ⋯ copy renders last). */
-  actions: [] as ((key: string) => void)[],
   runs: [] as unknown[],
   toasts: [] as { title: string; color?: string }[],
   type: "markdown",
@@ -60,6 +57,7 @@ vi.mock("../../lib/trpc", async () => ({
           error: null,
         }),
       },
+      saveVersion: { useMutation: () => ({}) },
       exportPdf: {
         useMutation: () => ({
           isPending: false,
@@ -114,18 +112,9 @@ vi.mock("@heroui/react", async (importOriginal) => {
       {
         type: "button",
         "aria-label": props["aria-label"],
+        "data-share-row": props["data-share-row"],
         onClick: props.onPress as () => void,
       },
-      props.children as ReactNode
-    );
-  const Listbox = (props: Record<string, unknown>) => {
-    h.actions.push(props.onAction as (key: string) => void);
-    return createElement("ul", null, props.children as ReactNode);
-  };
-  const ListboxItem = (props: Record<string, unknown>) =>
-    createElement(
-      "li",
-      { "data-item": props["data-download-item"] },
       props.children as ReactNode
     );
   return {
@@ -134,8 +123,6 @@ vi.mock("@heroui/react", async (importOriginal) => {
     Popover,
     PopoverTrigger: Pass,
     PopoverContent,
-    Listbox,
-    ListboxItem,
     Spinner: () => null,
     addToast: (t: { title: string; color?: string }) => {
       h.toasts.push(t);
@@ -145,7 +132,6 @@ vi.mock("@heroui/react", async (importOriginal) => {
 });
 
 import { OpenReader } from "./open-reader";
-import { ShareMenu } from "../_lib/object/share/share-menu";
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -154,9 +140,14 @@ import { ShareMenu } from "../_lib/object/share/share-menu";
 let root: Root;
 let host: HTMLDivElement;
 beforeEach(() => {
+  vi.stubGlobal("matchMedia", (media: string) => ({
+    matches: true,
+    media,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
   setAmbientCatalogLocale("en");
   h.open = false;
-  h.actions.length = 0;
   h.runs.length = 0;
   h.toasts.length = 0;
   h.type = "markdown";
@@ -187,25 +178,23 @@ const draw = (open: boolean) => {
 
 describe("Share in the reader: one state, held outside the popovers", () => {
   it("a PDF run from the ⋯ copy survives closing and reopening every popover", async () => {
+    const all = (what: string) => [...host.querySelectorAll<HTMLElement>(what)];
     draw(true);
     // Both copies are drawn: the bar's and the ⋯ menu's.
-    expect(host.querySelectorAll("[data-download-section]")).toHaveLength(2);
-    const fromMore = h.actions.at(-1)!;
-    await act(async () => {
-      fromMore("pdf");
-    });
+    expect(all("[data-share-row=download]")).toHaveLength(2);
+    act(() => all("[data-share-row=download]").at(-1)!.click());
+    await act(async () => all("[data-share-row=pdf]").at(-1)!.click());
     expect(h.runs).toEqual([{ documentId: "d1" }]);
     // Said where the person is, popover open or not.
     expect(h.toasts).toEqual([{ title: "PDF ready: Q", color: "success" }]);
     draw(false);
-    expect(host.querySelectorAll("[data-download-section]")).toHaveLength(0);
+    expect(all("[data-share-step]")).toHaveLength(0);
     draw(true);
-    // The mark is back in BOTH copies: the run's state never lived in one.
-    expect(
-      host.querySelectorAll(
-        '[data-download-section] a[aria-label^="PDF ready"]'
-      )
-    ).toHaveLength(2);
+    // It is back in BOTH copies: the run's state never lived in one.
+    expect(all("[data-share-row=download]").map((r) => r.textContent)).toEqual([
+      expect.stringContaining("PDF ready"),
+      expect.stringContaining("PDF ready"),
+    ]);
     expect(h.runs).toHaveLength(1);
   });
 
@@ -217,20 +206,9 @@ describe("Share in the reader: one state, held outside the popovers", () => {
   });
 });
 
-describe("a page made from a document, on its own page", () => {
-  const openShareOf = async (madePage: boolean) => {
+describe("a web page that is the body of something else", () => {
+  it("has no public link of its own to offer, and no row that says so", async () => {
     h.type = "html";
-    h.copy = {
-      availability: "allowed",
-      workspaceId: "w1",
-      canAllowInSpace: false,
-      publicPagesOn: true,
-      publication: {
-        live: true,
-        publishedAt: "2026-12-26T10:00:00Z",
-        hasToken: true,
-      },
-    };
     h.open = true;
     await act(async () =>
       root.render(
@@ -238,73 +216,14 @@ describe("a page made from a document, on its own page", () => {
           layout="fill"
           header={{ kind: "document", title: "Q3 page" }}
           shareDocumentId="p1"
-          shareMadePage={madePage}
         >
           <p>body</p>
         </OpenReader>
       )
     );
-    return host.textContent ?? "";
-  };
-
-  it("a live copy can be stopped there, whoever made it", async () => {
-    expect(await openShareOf(true)).toContain("Stop sharing");
-  });
-
-  it("any other stored page still says it cannot be published", async () => {
-    const text = await openShareOf(false);
-    expect(text).toContain("Only a text document");
-    expect(text).not.toContain("Stop sharing");
-  });
-});
-
-describe("Copy link says what the clipboard did", () => {
-  const pressCopy = async () => {
-    const button = Array.from(host.querySelectorAll("button")).find(
-      (b) => b.textContent === "Copy link"
-    )!;
-    expect(button).toBeTruthy();
-    await act(async () => {
-      button.click();
-    });
-  };
-  const live = () =>
-    host.querySelector('[aria-live="polite"][data-share-live]')!.textContent;
-
-  it("copied: 'Link copied' in the live region, the address of this page", async () => {
-    const writes: string[] = [];
-    vi.stubGlobal("navigator", {
-      clipboard: {
-        writeText: async (t: string) => {
-          writes.push(t);
-        },
-      },
-    });
-    h.open = true;
-    act(() => root.render(<ShareMenu path="/open/view/v1" />));
-    await pressCopy();
-    expect(writes).toEqual([`${window.location.origin}/open/view/v1`]);
-    expect(live()).toBe("Link copied");
-    expect(host.querySelector("[data-share-copy-failed]")).toBeNull();
-  });
-
-  it("refused: said in the live region AND as a line in the popover; never 'Link copied'", async () => {
-    vi.stubGlobal("navigator", {
-      clipboard: {
-        writeText: async () => {
-          throw new Error("denied");
-        },
-      },
-    });
-    h.open = true;
-    act(() => root.render(<ShareMenu path="/open/view/v1" />));
-    await pressCopy();
-    expect(live()).toBe(
-      "Couldn’t copy the link. Copy it from your browser’s address bar."
-    );
-    expect(
-      host.querySelector("[data-share-copy-failed]")?.textContent
-    ).toContain("Couldn’t copy the link");
-    expect(host.textContent).not.toContain("Link copied");
+    expect(host.textContent).toContain("Copy link for your team");
+    expect(host.querySelector("[data-share-row=public]")).toBeNull();
+    expect(host.querySelector("[data-share-still]")).toBeNull();
+    expect(host.textContent).not.toContain("Stop sharing");
   });
 });

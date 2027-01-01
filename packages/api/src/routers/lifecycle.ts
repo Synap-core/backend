@@ -50,25 +50,24 @@ import {
 import { WAIT_KINDS } from "@synap-core/types/units";
 import { TERMINAL_SESSION_STATUSES } from "@synap-core/types/focus-sessions";
 import {
-  resolveBoardLens,
   resolveProfileLifecycle,
   toLifecycleWire,
 } from "../services/lifecycle/board-lens.js";
 import { readHome, readMoving } from "../services/lifecycle/homes.js";
 import { countNeedsYouByScope } from "./signals.js";
 import { rosterReadFor } from "../access/session-visibility.js";
-import {
-  boardInput,
-  boardLensInput,
-  readBoard,
-} from "../services/lifecycle/board.js";
+import { boardInput, readBoard } from "../services/lifecycle/board.js";
 import {
   readStatusOf,
   statusOfIncludeInput,
   statusOfInput,
 } from "../services/status/status-read.js";
 import {
-  countTerminalEntriesByBucket,
+  THROUGHPUT_BUCKETS,
+  readThroughput,
+  throughputInput,
+} from "../services/lifecycle/throughput.js";
+import {
   countThingsByProfileAndStatus,
   kindVisibilityConditions,
   roleVisibilityConditions,
@@ -99,7 +98,8 @@ const lifecycleRequirementWire = z.discriminatedUnion("kind", [
   }),
   z.object({
     kind: z.literal("property"),
-    property: z.string(),
+    // One property, or a list of which any one is enough.
+    property: z.union([z.string(), z.array(z.string())]),
     in: z.array(z.string()).optional(),
     ...requirementBaseWire,
   }),
@@ -117,6 +117,8 @@ const lifecycleOptionWire = z.object({
    * `LifecycleOption` — surfaces assign one to the other.
    */
   stuckAfterDays: z.number().optional(),
+  /** Days with no exchange before a thing here is quiet; absent = no rule. */
+  quietAfterDays: z.number().optional(),
   /** The date property the option is bound to (late / approaching); absent = none. */
   dateBinding: z.string().optional(),
   /** The wait the step declares (`LifecycleOptionWaits`); absent = none. */
@@ -461,8 +463,6 @@ export const _wireOptionIsLifecycleOption = (
 export type LifecycleBoardWire = z.infer<typeof boardWire>;
 export type LifecycleSummaryWire = z.infer<typeof lifecycleSummaryWire>;
 
-const THROUGHPUT_BUCKETS = ["day", "week", "month"] as const;
-
 /** The UTC start of the bucket holding `at` (`date_trunc` semantics: weeks start Monday). */
 export function throughputBucketStart(
   at: Date,
@@ -474,19 +474,6 @@ export function throughputBucketStart(
   if (bucket === "week")
     d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
   if (bucket === "month") d.setUTCDate(1);
-  return d;
-}
-
-/** The start of the bucket `n` buckets before `start` (n ≥ 0). */
-function bucketsBefore(
-  start: Date,
-  bucket: (typeof THROUGHPUT_BUCKETS)[number],
-  n: number
-): Date {
-  const d = new Date(start);
-  if (bucket === "day") d.setUTCDate(d.getUTCDate() - n);
-  if (bucket === "week") d.setUTCDate(d.getUTCDate() - 7 * n);
-  if (bucket === "month") d.setUTCMonth(d.getUTCMonth() - n);
   return d;
 }
 
@@ -567,38 +554,9 @@ export const lifecycleRouter = router({
    * `period.count` buckets ending with the current one, zeros included.
    */
   throughput: podProcedure
-    .input(
-      z.object({
-        ...boardLensInput,
-        period: z
-          .object({
-            bucket: z.enum(THROUGHPUT_BUCKETS),
-            count: z.number().int().min(1).max(366),
-          })
-          .default({ bucket: "week", count: 12 }),
-      })
-    )
+    .input(throughputInput)
     .output(throughputWire)
-    .query(async ({ input, ctx }) => {
-      const { conditions, subject } = await resolveBoardLens(input, ctx);
-      const { bucket, count } = input.period;
-      const current = throughputBucketStart(new Date(), bucket);
-      const since = bucketsBefore(current, bucket, count - 1);
-      const rows = await countTerminalEntriesByBucket({
-        subject,
-        conditions,
-        since,
-        bucket,
-      });
-      const byStart = new Map(rows.map((r) => [r.bucketStart, r]));
-      const buckets = Array.from({ length: count }, (_, i) => {
-        const start = bucketsBefore(current, bucket, count - 1 - i);
-        const key = start.toISOString();
-        const r = byStart.get(key);
-        return { bucketStart: key, done: r?.done ?? 0, lost: r?.lost ?? 0 };
-      });
-      return { bucket, since: since.toISOString(), buckets };
-    }),
+    .query(({ input, ctx }) => readThroughput(input, ctx)),
 
   /**
    * HOME (object-first homes): every space the caller sees, with what it

@@ -11,6 +11,7 @@
  */
 
 import type { CellBridgeDeclaredReads } from "../cell-bridge/declared-reads.js";
+import type { TemplateLabels } from "./labels.js";
 import type {
   SpaceKindAs,
   WorkspaceDefaultSource,
@@ -164,6 +165,16 @@ export interface WorkspaceDefinitionInput {
    * packs").
    */
   overrides?: Array<{ key: string; reason: string }>;
+  /**
+   * The template's items in other languages, names only (language packs,
+   * contract "labels:"): language → key → label. A key says WHICH item
+   * (`workspace.name`, `home`, `home.views.<view>`, `menu.<view>`,
+   * `views.<view>`, `profiles.<slug>[.properties.<field>[.options.<option>]]`,
+   * `playbooks.<key or name>[.criteria.<criterion>]`); view and playbook names
+   * are the template's own words. The pod shows the label of its content
+   * language; a name the person gave stays theirs. Never a slug.
+   */
+  labels?: TemplateLabels;
   description?: string;
   /** Free-form subtype, e.g. "brand-library", "research-library". No fixed enum. */
   workspaceSubtype?: string;
@@ -279,6 +290,11 @@ export interface WorkspaceDefinitionInput {
     properties?: Array<{
       slug: string;
       label?: string;
+      /**
+       * Labels this template gave the field before: an update renames a field
+       * that still holds one of them; any other name is the person's and stays.
+       */
+      formerNames?: string[];
       valueType: string;
       inputType?: string;
       placeholder?: string;
@@ -288,6 +304,12 @@ export interface WorkspaceDefinitionInput {
       constraints?: Record<string, unknown>;
       /** entity_id properties: which profile slug this field links to */
       targetProfileSlug?: string;
+      /**
+       * entity_id properties that link to SEVERAL kinds (an invoice billed to
+       * a company or a person): every kind, first = `targetProfileSlug` when
+       * both are given. An update adds kinds to a field's list, never removes.
+       */
+      targetProfileSlugs?: string[];
       /**
        * entity_id properties: the relation (a relation_def slug) a value of
        * this field creates, e.g. `part_of_campaign`. Written to

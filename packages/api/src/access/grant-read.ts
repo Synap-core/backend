@@ -107,6 +107,7 @@ import {
   sourceConfigs,
   sourceSubscriptions,
   codeHostLandings,
+  documentBlockNames,
   handsOffWindows,
   tools,
   userPreferences,
@@ -241,6 +242,11 @@ export const GRANT_READ_SPECS = new Map<object, GrantReadSpec>([
         ),
     }),
   ],
+  // The names of a document's paragraphs (0617): a grant on the DOCUMENT.
+  [
+    documentBlockNames,
+    spec("document", {}, { idColumn: documentBlockNames.documentId }),
+  ],
   // An edge between a space entity and a pod-wide one is stamped with that
   // space (lib/relation-workspace-inherit.ts). Beyond it, a pod-wide edge
   // (no space to stamp) of ANY type whose BOTH ends the same scope reads in
@@ -345,7 +351,10 @@ export const GRANT_READ_SPECS = new Map<object, GrantReadSpec>([
   [
     channels,
     spec("channel", channels, {
-      // A channel bound to a person FOLLOWS the person (channels wave,
+      // Which of its PERSON'S channels a key reads. The person's own floor
+      // (`channelVisibilityWhere`: an outside conversation is private to
+      // whoever has it) is ANDed with this, which only ever narrows it.
+      // A channel bound to a person FOLLOWS the person here (channels wave,
       // founder decision 3, 2026-11-02): a key granted `channel.read` in a
       // space reads the channel of every record that SAME scope reads there,
       // as a document follows its entity. The channel's own stamp is not

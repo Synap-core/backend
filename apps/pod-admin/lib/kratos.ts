@@ -10,6 +10,7 @@
  */
 
 import { podCallerHeaders } from "./pod-caller-headers";
+import { CONSOLE_VIEW_AS } from "@synap-core/types/console";
 import type { PodConsoleView } from "./route-policy";
 
 // Server-side URL: this Next.js process to the backend. Reads POD_URL first
@@ -109,16 +110,27 @@ export async function apiSessionDenial(req: Request): Promise<Response | null> {
 }
 
 /**
+ * How long a page waits for a read that only shapes what it shows. A pod that
+ * hangs must not keep the page blank, the account recovery page least of all:
+ * past this the read is `unavailable` and the page draws without it. Never
+ * for the session, nor for a role that decides whether the page opens: there
+ * a slow answer is still the answer.
+ */
+export const SHOWN_READ_TIMEOUT_MS = 2_000;
+
+/**
  * Whether the inbound session belongs to a pod admin.
  *
  * The cleanest available signal today is `trpc.sync.getStatus` (uses
  * `podAdminProcedure`) — it 200s for admins and 403s for everyone else.
  * No state-changing side effects on a GET. Any other answer (429, 5xx,
  * unreachable) is `unavailable`, not "member": a rate-limited probe must not
- * send an admin to /forbidden or shrink their nav.
+ * send an admin to /forbidden or shrink their nav. `timeoutMs` bounds the
+ * wait where the role gates nothing.
  */
 export async function podAdminRole(
-  incoming: Headers
+  incoming: Headers,
+  timeoutMs?: number
 ): Promise<"admin" | "member" | "unavailable"> {
   // Use the non-batched single-call form for simplicity. The tRPC HTTP
   // contract supports both — see https://trpc.io/docs/client/links/httpLink.
@@ -130,6 +142,7 @@ export async function podAdminRole(
       method: "GET",
       headers: { Accept: "application/json", ...podCallerHeaders(incoming) },
       cache: "no-store",
+      ...(timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
     });
   } catch {
     return "unavailable";
@@ -142,11 +155,12 @@ export async function podAdminRole(
 
 /**
  * Which console the inbound session's person is shown
- * (`preferences.consoleView`, founder 15 Dec 2026): their pod role and their
- * own "Show pod operations" choice. Raw HTTP like the probe above (a new
- * procedure is not in the generated client yet, `lib/pod-trpc.ts`). Any
- * answer that is not a well-formed 200 is `unavailable`: the proxy then shows
- * what the probe said and asks again on the next page.
+ * (`preferences.consoleView`): their pod role and the level they view as.
+ * Raw HTTP like the probe above (`lib/pod-trpc.ts`). A pod older than
+ * `viewAs` says only which console: a member's is read as viewing as a
+ * member, any other as their own role. Any answer that is not a well-formed
+ * 200, or that takes longer than `SHOWN_READ_TIMEOUT_MS`, is `unavailable`:
+ * the proxy then shows what the probe said and asks again on the next page.
  */
 export async function podConsoleView(
   incoming: Headers
@@ -158,6 +172,7 @@ export async function podConsoleView(
       method: "GET",
       headers: { Accept: "application/json", ...podCallerHeaders(incoming) },
       cache: "no-store",
+      signal: AbortSignal.timeout(SHOWN_READ_TIMEOUT_MS),
     });
   } catch {
     return "unavailable";
@@ -173,14 +188,14 @@ export async function podConsoleView(
       (view.view !== "admin" && view.view !== "member") ||
       (view.podRole !== "owner" &&
         view.podRole !== "admin" &&
-        view.podRole !== null) ||
-      typeof view.showOperations !== "boolean"
+        view.podRole !== null)
     ) {
       return "unavailable";
     }
+    const shown = view.view === "admin" ? (view.podRole ?? "member") : "member";
     return {
       podRole: view.podRole,
-      showOperations: view.showOperations,
+      viewAs: CONSOLE_VIEW_AS.find((level) => level === view.viewAs) ?? shown,
       view: view.view,
     };
   } catch {

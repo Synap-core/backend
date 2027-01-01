@@ -66,7 +66,7 @@ interface PlaybookNode {
 }
 
 /** The key a playbook has in its template, in SQL. */
-const playbookKey = drizzleSql<
+export const playbookKey = drizzleSql<
   string | null
 >`${playbooks.metadata} #>> '{marketSource,key}'`;
 

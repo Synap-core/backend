@@ -44,6 +44,7 @@
 
 import Link from "next/link";
 import {
+  useCallback,
   Fragment,
   useEffect,
   useState,
@@ -55,6 +56,7 @@ import {
   deriveDuplicateReview,
   isItemPackProposal,
   needsIdentityChoice,
+  proposalOpenTarget,
   proposalRequesterParts,
   readPlaceDoubles,
   type ProposalPrincipalView,
@@ -76,7 +78,7 @@ import { ExitLink } from "../../../lib/exit-link";
 import { isUuid } from "../../../lib/format";
 import { trpc } from "../../../lib/trpc";
 import { useViewerId } from "../../../lib/viewer-id";
-import { computerHref, navHref } from "../../../lib/console-nav";
+import { computerHref, navHref, settingsHref } from "../../../lib/console-nav";
 import { proposalExpiresAt, proposalLapsed } from "../../_lib/proposal-expiry";
 import { mediaAlt } from "../../_lib/media/stored-media-model";
 import { useConsoleRole } from "../../(admin)/components/side-nav-role";
@@ -119,6 +121,7 @@ import { deriveCleanupPackReview, isCleanupPack } from "./cleanup-pack-model";
 import { deriveDeletePackReview, isDeletePack } from "./delete-pack-model";
 import { deriveUpdatePackReview } from "./update-pack-model";
 import { FailedApproval, failureOwnsVerbs } from "./FailedApproval";
+import { NotApplied } from "./NotApplied";
 import { SetupHandOver } from "./SetupHandOver";
 import {
   DuplicateUnchecked,
@@ -187,6 +190,7 @@ import {
 } from "./vault-steps-model";
 import { VaultNext, VaultStepBody, VaultStepIndicator } from "./VaultSteps";
 import {
+  importAdditions,
   importApproveCount,
   importChangesOf,
   readImportLeftOut,
@@ -195,10 +199,11 @@ import {
 import {
   ChangedByNote,
   ImportLeftOut,
-  ImportQualityLine,
+  ImportReviewHeader,
 } from "./ImportReviewNotes";
 import { dutyRequestRecord } from "./duty-request-model";
 import { PersonalityRequest } from "./PersonalityRequest";
+import { KnowledgeKeyRequest } from "./KnowledgeKeyRequest";
 import { RequestedGoalMove } from "../../_lib/object/goal-move/requested-goal-move";
 import { personalityRequestRecord } from "./personality-request-model";
 import {
@@ -211,6 +216,7 @@ import {
   proposalProfileSlug,
   proposalSubjectKind,
   failureHandlingView,
+  fieldsView,
   readProposal,
 } from "@synap-core/types/proposals/readings";
 import {
@@ -236,6 +242,7 @@ import {
 import { MadeSection } from "./MadeSection";
 import { StatusMoveRow } from "./StatusMoveRow";
 import { EmptyChange } from "./EmptyChange";
+import { RequestChange } from "./RequestChange";
 import { namedRemoval, RemovalView } from "./RemovalView";
 import { installRequestRecord } from "./install-request-model";
 import { requestEndsLine } from "@synap-core/types/ask";
@@ -246,7 +253,7 @@ import {
 import { SessionUpdateView } from "./SessionUpdateView";
 import { ProposedSession } from "./ProposedSession";
 import { ProposedStages } from "./ProposedStages";
-import { askingComputer, proposalWhy } from "./proposal-why";
+import { captureNote, askingComputer, proposalWhy } from "./proposal-why";
 import {
   ApprovalProgressLines,
   showApprovalProgressToast,
@@ -370,8 +377,8 @@ export type ProposalSourceExit = ReturnType<
 /**
  * The door behind a request's reason mark (design c38564eb §4): the `propose`
  * rule that made it ask, opened in Approvals (a pod admin's page), else, for
- * a floor, the approval settings that list the floors. Null when nothing
- * behind it can be opened.
+ * a floor, the pod's defaults, which list the floors (an admin's page too).
+ * Null when nothing behind it can be opened.
  */
 function reasonDoor(
   code: string | null | undefined,
@@ -384,8 +391,11 @@ function reasonDoor(
       label: pt("reason.openRule"),
       href: navHref("approvals", { focus: ruleId }),
     };
-  if (code && !ruleCanReachReason(code))
-    return { label: pt("reason.openDefaults"), href: navHref("settings") };
+  if (code && admin && !ruleCanReachReason(code))
+    return {
+      label: pt("reason.openDefaults"),
+      href: settingsHref("podDefaults"),
+    };
   return null;
 }
 
@@ -442,7 +452,14 @@ const NOTE_CLAMP_LINES = 3;
  * The requester's own words — theirs, not the system's: labelled with who
  * wrote them, quiet, clamped to three lines.
  */
-function RequesterNote({ text }: { text: string }) {
+function RequesterNote({
+  text,
+  from = null,
+}: {
+  text: string;
+  /** Who wrote it, named when its words could be taken for what changes. */
+  from?: string | null;
+}) {
   const [open, setOpen] = useState(false);
   const t = proposalPageT();
   const long =
@@ -452,7 +469,7 @@ function RequesterNote({ text }: { text: string }) {
     <figure data-review-note="" className="flex flex-col gap-1">
       <figcaption className="type-meta font-medium text-foreground/70">
         {/* The head names who wrote it, once. */}
-        {t("review.note")}
+        {from ? t("review.noteFrom", { who: from }) : t("review.note")}
       </figcaption>
       <blockquote
         className={`whitespace-pre-line border-l-2 border-foreground/10 pl-3 type-meta leading-relaxed text-foreground/80 ${
@@ -845,6 +862,7 @@ export function ProposalReviewBody({
      title, and its body when the pod projected what it reads. */
   const reading = readProposal(p);
   const { appConnect, heading } = reading.heading;
+  const fields = reading.body.kind === "fields" ? reading.body.fields : null;
   /* An agent's ask to release a document version: one line, "Release this
      version?", and the bar's verbs named for it ("Release" / "Not now"). */
   const releaseAsk =
@@ -918,9 +936,28 @@ export function ProposalReviewBody({
   const reviewGraph = graph
     ? (p.review as { graph?: ProposalReviewGraph }).graph
     : undefined;
+  /* The items an import filed for its left-out passages. One still dropped
+     lives in the left-out list, never among the records; its link to its
+     note is not drawn either. */
+  const passageRefs = new Set(
+    readImportLeftOut(p.data)?.items.flatMap((i) => (i.ref ? [i.ref] : []))
+  );
+  const stillOut = leftOutRefs(p.data);
+  const hiddenRefs = new Set([...passageRefs].filter((r) => stillOut.has(r)));
   const graphItems =
     reviewGraph && !appConnect && !docChanges && !itemList
-      ? compositeItems(reviewGraph, payload, defs.definitionsFor)
+      ? compositeItems(
+          hiddenRefs.size === 0
+            ? reviewGraph
+            : {
+                ...reviewGraph,
+                relations: reviewGraph.relations.filter(
+                  (r) => !(r.sourceRef && hiddenRefs.has(r.sourceRef))
+                ),
+              },
+          payload,
+          defs.definitionsFor
+        )
       : [];
   /* A request to turn skills on: each skill drawn whole (its code or
      instructions, what it can reach), never only the names the payload
@@ -998,6 +1035,9 @@ export function ProposalReviewBody({
   // An agent's ask to make, edit or archive a personality, from the reading.
   const personality =
     reading.body.kind === "personality" ? reading.body.personality : null;
+  // An ask about a runbook kept by name: its key, space and words.
+  const knowledgeKey =
+    reading.body.kind === "knowledgeKey" ? reading.body.knowledgeKey : null;
   // An action on the outside world: drawn as a flow, from the reading.
   const outbound = reading.body.kind === "outbound" ? reading.body.flow : null;
   // An agent's ask to move a goal: the preview its mover would read.
@@ -1013,7 +1053,8 @@ export function ProposalReviewBody({
     move ||
     outbound ||
     releaseAsk ||
-    personality
+    personality ||
+    knowledgeKey
       ? []
       : dutyAsk
         ? [dutyRequestRecord(dutyAsk)]
@@ -1121,6 +1162,10 @@ export function ProposalReviewBody({
   >({});
   // The step a vault import's review stands on, once the person moved.
   const [vaultChosen, setVaultChosen] = useState<VaultStepKey | null>(null);
+  // An import's left-out list: open or not, and whether its door was pressed.
+  const [leftOutOpen, setLeftOutOpen] = useState(false);
+  const [leftOutAsked, setLeftOutAsked] = useState(false);
+  const leftOutShown = useCallback(() => setLeftOutAsked(false), []);
   const actionable = isActionable(status);
   // A large approval applies in the background: while it runs, the bar shows
   // its progress instead of the verbs, for anyone who opens the proposal.
@@ -1279,7 +1324,10 @@ export function ProposalReviewBody({
     governanceReason: p.governanceReason,
     reasoning: p.review.reasoning,
   });
-  const governanceReason = reasonMark(p.governanceReason);
+  // A capture's summary: what its author says, under their name.
+  const captureSays =
+    reading.body.kind === "capture" ? captureNote(p.data, why.proposer) : null;
+  const governanceReason = reasonMark(p.governanceReason, p.targetType);
   /* A move's pills already say what "Closes it" / "Reopens it" said: the
      reason's sentence sits behind the pill, never a second mark. */
   const moveSays =
@@ -1397,7 +1445,7 @@ export function ProposalReviewBody({
     ...(turnsOn ? records.map((r) => r.ref) : []),
   ]);
   // The items a person left out of a capture (`rejectItem`).
-  const leftOut = leftOutRefs(p.data);
+  const leftOut = stillOut;
   // An update card's door to the row it rewrites, on its frame.
   const doors = updateDoorsOf(reviewGraph);
   const updateDoor = (ref: string) => {
@@ -1417,7 +1465,7 @@ export function ProposalReviewBody({
     )
   );
   const groups = recordGroups(
-    vaultHeld ? records.filter((r) => !vaultHeld.has(r.ref)) : records,
+    records.filter((r) => !vaultHeld?.has(r.ref) && !hiddenRefs.has(r.ref)),
     (record) =>
       actingRefs.has(record.ref) ||
       itemByRef.has(record.ref) ||
@@ -1470,6 +1518,12 @@ export function ProposalReviewBody({
     <UpdatedDoor
       updated={objectDoor}
       kind={objectDoor.kind === "entity" ? defs.targetKind : null}
+      // A waiting document edit: the page opens in review, on this change.
+      changeId={
+        status === "pending" && docChanges
+          ? (proposalOpenTarget({ ...boardRequest, status })?.change ?? null)
+          : null
+      }
     />
   ) : undefined;
   /* An entity's change on its frame, or bare in its own view. */
@@ -1590,6 +1644,7 @@ export function ProposalReviewBody({
     !!outbound ||
     !!releaseAsk ||
     !!personality ||
+    !!knowledgeKey ||
     !!goalMove ||
     !!removal ||
     records.length > 0;
@@ -1607,6 +1662,7 @@ export function ProposalReviewBody({
         inFrame(
           <PersonalityRequest request={personality} framed={!!docLayer} />
         )}
+      {knowledgeKey && <KnowledgeKeyRequest request={knowledgeKey} />}
       {sessionUpdate &&
         (sessionLayerId ? (
           <ProposedSession
@@ -1818,7 +1874,12 @@ export function ProposalReviewBody({
                         itemRefs={updateRefs.get(record.ref)}
                         door={updateDoor(record.ref)}
                         frame={frame}
-                        removable={removable.has(record.ref)}
+                        // A passage made a record is left out again in
+                        // the left-out list: its one door.
+                        removable={
+                          removable.has(record.ref) &&
+                          !passageRefs.has(record.ref)
+                        }
                         leftOut={leftOut.has(record.ref)}
                       >
                         {object}
@@ -1886,10 +1947,14 @@ export function ProposalReviewBody({
      words, as theirs. */
   const whyView = ((reason && !toolRun) ||
     why.proposer ||
+    captureSays ||
     duplicate?.check.status === "unchecked") && (
     <section aria-label={pt("review.why")} className="flex flex-col gap-3">
       {reasonMarks && (
         <div className="flex flex-wrap items-center gap-2">{reasonMarks}</div>
+      )}
+      {captureSays && (
+        <RequesterNote text={captureSays} from={parts.actor?.name ?? null} />
       )}
       {why.proposer && <RequesterNote text={why.proposer} />}
     </section>
@@ -1934,6 +1999,14 @@ export function ProposalReviewBody({
           structure: vault?.structure ?? null,
         })
       : null;
+  const importAdds = importCount
+    ? importAdditions({
+        records,
+        dispositions: (p.data as { dispositions?: unknown } | null)
+          ?.dispositions,
+        structure: vault?.structure ?? null,
+      })
+    : [];
   const importVerbs = importCount
     ? {
         approve: pt("import.approveCount", {
@@ -2039,6 +2112,9 @@ export function ProposalReviewBody({
   const doubles = actionable ? readPlaceDoubles(p) : [];
   const nowChange = (
     <>
+      {fields && status === "pending" && (
+        <RequestChange row={p} fields={fields} />
+      )}
       {doubles.map((d) => (
         <p
           key={`${d.newName ?? ""}:${d.id}`}
@@ -2140,13 +2216,7 @@ export function ProposalReviewBody({
           ) : hasChange ? (
             nowChange
           ) : (
-            <EmptyChange
-              proposalId={p.id}
-              changes={
-                (p.review as { changes?: readonly ProposalChangeInput[] })
-                  .changes
-              }
-            />
+            <EmptyChange proposalId={p.id} fields={fieldsView(p, payload)} />
           )}
         </div>
         {setupHandOver}
@@ -2275,7 +2345,19 @@ export function ProposalReviewBody({
           )
         }
       >
-        {importQuality && <ImportQualityLine quality={importQuality} />}
+        {importQuality && (
+          <ImportReviewHeader
+            quality={importQuality}
+            additions={importAdds}
+            leftOutCount={importLeftOut?.count ?? 0}
+            onShowLeftOut={() => {
+              // The list stands with the records: a vault step moves there.
+              if (vault) setVaultChosen("records");
+              setLeftOutOpen(true);
+              setLeftOutAsked(true);
+            }}
+          />
+        )}
         {vaultIndicator}
         {vault && vaultBefore ? (
           <VaultStepBody
@@ -2328,16 +2410,26 @@ export function ProposalReviewBody({
             {blindChange ? (
               <EmptyChange
                 proposalId={p.id}
-                changes={
-                  (p.review as { changes?: readonly ProposalChangeInput[] })
-                    .changes
-                }
+                fields={fieldsView(p, payload)}
                 onItsPage
               />
             ) : (
               nowChange
             )}
-            {importLeftOut && <ImportLeftOut leftOut={importLeftOut} />}
+            {importLeftOut && (
+              <ImportLeftOut
+                leftOut={importLeftOut}
+                open={leftOutOpen}
+                onOpenChange={setLeftOutOpen}
+                reveal={leftOutAsked}
+                onRevealed={leftOutShown}
+                decide={
+                  status === "pending" && actionable && decidesHere && graph
+                    ? { proposalId: p.id, dropped: stillOut }
+                    : null
+                }
+              />
+            )}
             {/* No bar stands over a change nothing draws, so the reason has
                 no bar to stand in: said here. */}
             {blindChange && notTheirs && <CannotDecide request={p} />}
@@ -2361,6 +2453,12 @@ export function ProposalReviewBody({
             {/* What it needs from you (B5): the hand-over, before the verbs that
               wait on it. A failed approval hands over in its own card below. */}
             {setupHandOver}
+
+            {/* An approved request says what of it did not apply, and why
+              (the pod's receipt), never a silent skip. */}
+            {(status === "approved" || status === "auto_approved") && (
+              <NotApplied data={p.data} graph={reviewGraph} />
+            )}
 
             {/* A failed approval says why, and offers the fix the pod found
               (decision fa6c8833), before the verbs. */}

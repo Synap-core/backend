@@ -47,9 +47,15 @@ import {
 import { followRendererSet } from "../lib/renderer-set-follow";
 import { PresenceProvider } from "./_lib/presence/presence-provider";
 import { CommandBarProvider } from "./_lib/command-bar/command-bar";
+import { RecordOpens } from "./_lib/record-open/record-opens";
 import { MarketplaceModalProvider } from "./(admin)/marketplace/_lib/marketplace-modal";
 import { LocalPackProvider } from "./_lib/object/content/local-pack/local-pack-provider";
 import { LocalPackBanner } from "./_lib/object/content/local-pack/local-pack-banner";
+import {
+  ArrivingComment,
+  PreviewBar,
+} from "./_lib/object/content/local-pack/preview-comment";
+import type { PreviewBuild } from "./_lib/object/content/local-pack/preview-comment-model";
 import type { ConsoleRole } from "../lib/route-policy";
 
 type ProvidersProps = {
@@ -65,6 +71,11 @@ type ProvidersProps = {
    * cache kept in this browser; with none, nothing is kept.
    */
   identityId: string | null;
+  /**
+   * What a PR's lab preview says it is (`readPreviewBuild`); null in every
+   * release. It shows the preview's bar, with its Comment.
+   */
+  preview?: PreviewBuild | null;
 };
 
 /**
@@ -151,7 +162,12 @@ function PublicProvidersReady({
   );
 }
 
-function ProvidersReady({ children, identityId, consoleRole }: ProvidersProps) {
+function ProvidersReady({
+  children,
+  identityId,
+  consoleRole,
+  preview = null,
+}: ProvidersProps) {
   // QueryClient + tRPC client created once per mount — `useState` keeps
   // them stable across re-renders without using a ref.
   const [queryClient] = useState(() => {
@@ -272,6 +288,8 @@ function ProvidersReady({ children, identityId, consoleRole }: ProvidersProps) {
               {/* The person's zone filled in from the device, once, while it
                   is still the default (lib/time-zone). */}
               <DeviceTimeZoneSync />
+              {/* What this person opens, remembered (`_lib/record-open`). */}
+              {identityId !== null && <RecordOpens />}
               {/* The person's language, once (rule i18n §4). */}
               <ConsoleLocaleProvider>
                 {/* A local pack drawing in this tab (pod admins only): its
@@ -295,6 +313,8 @@ function ProvidersReady({ children, identityId, consoleRole }: ProvidersProps) {
                       role={consoleRole}
                     >
                       <LocalPackBanner />
+                      <PreviewBar preview={preview} />
+                      {identityId !== null ? <ArrivingComment /> : null}
                       <ViewerIdProvider value={identityId}>
                         {children}
                       </ViewerIdProvider>

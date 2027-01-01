@@ -56,7 +56,7 @@ function doc(overrides: Record<string, unknown> = {}) {
 interface Reply {
   status?: number;
   headers?: Record<string, string>;
-  body?: string;
+  body?: string | Buffer;
   /** Never answer (a slow server). */
   hang?: boolean;
 }
@@ -586,13 +586,92 @@ describe("CIMD — document validation", () => {
     ).toEqual([]);
   });
 
-  it("defaults the display name to the client_id host and ignores logo_uri", () => {
+  it("defaults the display name to the client_id host", () => {
     const v = validateClientMetadataDocument(
-      doc({ client_name: undefined, logo_uri: "https://cdn.evil/logo.png" }),
+      doc({ client_name: undefined }),
       CLIENT_ID
     );
     expect(v.clientName).toBe("studio.example.com");
-    expect(JSON.stringify(v)).not.toContain("logo");
+  });
+
+  it("keeps a logo_uri on the app's own origin; any other is left out, never a refusal", () => {
+    const logoOf = (logo_uri: unknown) =>
+      validateClientMetadataDocument(doc({ logo_uri }), CLIENT_ID).logoUri;
+    const own = new URL("/icon.png", CLIENT_ID).href;
+    expect(logoOf(own)).toBe(own);
+    for (const other of [
+      undefined,
+      42,
+      "/icon.png",
+      "https://cdn.evil/logo.png",
+      own.replace("https:", "http:"),
+      "data:image/png;base64,AAAA",
+      "javascript:alert(1)",
+      `${own}?${"a".repeat(2000)}`,
+    ]) {
+      expect(logoOf(other)).toBeNull();
+    }
+  });
+
+  describe("the app's picture, read by the pod", () => {
+    const LOGO = new URL("/icon.png", CLIENT_ID).href;
+    const PNG = Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      Buffer.alloc(32),
+    ]);
+    const withLogo = { body: JSON.stringify(doc({ logo_uri: LOGO })) };
+    const logoAfter = async (...replies: Reply[]) => {
+      serve(...replies);
+      const client = await resolveCimdClient(CLIENT_ID, ISSUER, memoryStore(), {
+        lookup: publicDns,
+      });
+      return client.logo;
+    };
+
+    it("is kept inline, read from the checked address", async () => {
+      expect(await logoAfter(withLogo, { body: PNG })).toBe(
+        `data:image/png;base64,${PNG.toString("base64")}`
+      );
+      expect(m.httpsRequest).toHaveBeenCalledTimes(2);
+      expect(m.httpsRequest.mock.calls[1]![0]).toMatchObject({
+        hostname: PUBLIC_IP,
+        path: "/icon.png",
+      });
+    });
+
+    it("is asked with the query its address carries", async () => {
+      const body = JSON.stringify(doc({ logo_uri: `${LOGO}?v=3&size=64` }));
+      await logoAfter({ body }, { body: PNG });
+      expect(m.httpsRequest.mock.calls[1]![0]).toMatchObject({
+        hostname: PUBLIC_IP,
+        path: "/icon.png?v=3&size=64",
+      });
+    });
+
+    it("is typed by its bytes: an SVG or a page is no picture", async () => {
+      const svg = {
+        headers: { "content-type": "image/png" },
+        body: '<svg xmlns="http://www.w3.org/2000/svg"/>',
+      };
+      expect(await logoAfter(withLogo, svg)).toBeNull();
+    });
+
+    it("missing, redirected or too heavy: the app still connects without it", async () => {
+      for (const reply of [
+        { status: 404 },
+        { status: 302, headers: { location: "https://evil.example/x.png" } },
+        { body: Buffer.concat([PNG, Buffer.alloc(12 * 1024)]) },
+      ]) {
+        m.httpsRequest.mockReset();
+        expect(await logoAfter(withLogo, reply)).toBeUndefined();
+        expect(m.httpsRequest).toHaveBeenCalledTimes(2);
+      }
+    });
+
+    it("a document that names none makes no second request", async () => {
+      expect(await logoAfter({})).toBeNull();
+      expect(m.httpsRequest).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("an invalid fetched document is refused and never cached", async () => {

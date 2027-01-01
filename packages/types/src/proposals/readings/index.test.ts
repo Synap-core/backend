@@ -55,6 +55,23 @@ const PERSONALITY = {
 
 /** One real-shaped row per reading kind: a new kind must bring its own. */
 const FIXTURES: Record<ReadingKind, ProposalReadingRow> = {
+  fields: {
+    targetType: "entity",
+    targetName: "Acme",
+    proposalType: "update",
+    request: { data: { properties: { city: "Bordeaux" } } },
+    review: {
+      changes: [
+        {
+          path: "properties.city",
+          label: "City",
+          operation: "update",
+          before: "Lyon",
+          after: "Bordeaux",
+        },
+      ],
+    },
+  },
   statusMove: {
     targetType: "entity",
     targetName: "lab/dev-flow-lab#7",
@@ -140,6 +157,15 @@ const FIXTURES: Record<ReadingKind, ProposalReadingRow> = {
       },
     },
   },
+  // A runbook kept by name, as the pod's one write of a key files it.
+  knowledgeKey: {
+    targetType: "knowledgeKey",
+    proposalType: "create",
+    data: {
+      changeType: "create",
+      data: { key: "deploy:backend", value: "Run the release script." },
+    },
+  },
   credentialUpdate: {
     targetType: "capability",
     targetId: "00000000-0000-4000-8000-0000000000c1",
@@ -173,6 +199,26 @@ const FIXTURES: Record<ReadingKind, ProposalReadingRow> = {
 
 /** A kind read under several keys: one real-shaped row per extra key. */
 const KEYED: Record<string, ProposalReadingRow> = {
+  "knowledgeKey/update": {
+    targetType: "knowledgeKey",
+    proposalType: "update",
+    data: {
+      changeType: "update",
+      data: {
+        key: "deploy:backend",
+        value: "Run the release script, then the smoke test.",
+        before: "Run the release script.",
+      },
+    },
+  },
+  "knowledgeKey/archive": {
+    targetType: "knowledgeKey",
+    proposalType: "archive",
+    data: {
+      changeType: "archive",
+      data: { key: "deploy:backend", before: "Run the release script." },
+    },
+  },
   // An edit carries what it held when filed; an archive what it takes away.
   "personality/update": {
     ...FIXTURES.personality,
@@ -224,6 +270,28 @@ const KEYED: Record<string, ProposalReadingRow> = {
       },
     },
   },
+  "secret/delete": {
+    targetType: "secret",
+    targetId: "00000000-0000-4000-8000-0000000000d2",
+    targetName: "Stripe key",
+    proposalType: "delete",
+    data: {
+      targetType: "secret",
+      changeType: "delete",
+      data: { id: "00000000-0000-4000-8000-0000000000d2", name: "Stripe key" },
+    },
+  },
+  "connection/delete_account": {
+    targetType: "connection",
+    targetId: "conn-1",
+    targetName: "Gmail",
+    proposalType: "delete_account",
+    data: {
+      targetType: "connection",
+      changeType: "delete_account",
+      data: { id: "conn-1", name: "Gmail", provider: "google-mail" },
+    },
+  },
   "capability/add_credential": {
     targetType: "capability",
     proposalType: "add_credential",
@@ -240,6 +308,38 @@ const KEYED: Record<string, ProposalReadingRow> = {
   "messaging.external.send": {
     ...FIXTURES.outbound,
     targetType: "channel",
+  },
+  // A send an automation that asks first planned: read from the stored plan.
+  "automation.send": {
+    targetType: "webhook",
+    targetId: "00000000-0000-4000-8000-0000000000b7",
+    proposalType: "automation.send",
+    data: {
+      targetType: "webhook",
+      changeType: "automation.send",
+      data: {
+        kind: "http",
+        step: "webhook",
+        method: "POST",
+        url: "https://hooks.example.com/in",
+        authoredUrl: "https://hooks.example.com/in",
+        headers: { Authorization: "vault://secret-1" },
+        authoredHeaders: { Authorization: "vault://secret-1" },
+        body: "{}",
+        automationId: "00000000-0000-4000-8000-0000000000a7",
+        runWorkspaceId: null,
+      },
+    },
+    request: {
+      data: {
+        kind: "http",
+        step: "webhook",
+        method: "POST",
+        url: "https://hooks.example.com/in",
+        headers: { Authorization: "vault://secret-1" },
+        body: "{}",
+      },
+    },
   },
   "capability/capability.run": {
     targetType: "capability",
@@ -318,11 +418,21 @@ const KEYED: Record<string, ProposalReadingRow> = {
   },
 };
 
+/** The same row filed under another of the types read field by field. */
+function filedAs(key: string, row: ProposalReadingRow): ProposalReadingRow {
+  const [targetType, proposalType] = key.split("/");
+  return proposalType === undefined
+    ? { ...row, targetType: null, proposalType: key }
+    : { ...row, targetType, proposalType };
+}
+
 describe("the registry and the readers agree", () => {
   it("every registered key reads its kind on a real-shaped row", () => {
     expect(Object.keys(PROPOSAL_READINGS).length).toBeGreaterThan(0);
     for (const [key, kind] of Object.entries(PROPOSAL_READINGS)) {
-      const fixture = KEYED[key] ?? FIXTURES[kind];
+      const fixture =
+        KEYED[key] ??
+        (kind === "fields" ? filedAs(key, FIXTURES.fields) : FIXTURES[kind]);
       expect(readingKeyOf(fixture), kind).toBe(key);
       expect(readProposal(fixture).body.kind, key).toBe(kind);
     }
@@ -338,6 +448,22 @@ describe("readProposal", () => {
   it("a credential add names the connection", () => {
     const r = readProposal(KEYED["capability/add_credential"]!);
     expect(r.heading.title).toBe('Add the connection "Work key"');
+  });
+
+  it("a secret's removal names the secret", () => {
+    const r = readProposal(KEYED["secret/delete"]!);
+    expect(r.body).toEqual({
+      kind: "removal",
+      total: 1,
+      kinds: [{ kind: "secret", count: 1 }],
+    });
+    expect(r.heading.title).toBe('Delete "Stripe key"');
+  });
+
+  it("an account's removal says it is disconnected, never deleted", () => {
+    const r = readProposal(KEYED["connection/delete_account"]!);
+    expect(r.body).toMatchObject({ kind: "removal", total: 1 });
+    expect(r.heading.title).toBe('Disconnect "Gmail"');
   });
 
   it("a credential change names the credential and says the key is replaced", () => {

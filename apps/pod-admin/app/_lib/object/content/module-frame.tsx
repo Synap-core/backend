@@ -46,6 +46,7 @@ import {
   type CellBridgeEventLike,
   type CellBridgeMutateResult,
   type CellBridgeTarget,
+  type CellBridgeWriteOp,
   type CellFrameHostInset,
   type CellFrameHostModules,
   type CellFrameViewNarrow,
@@ -106,6 +107,7 @@ import type { PageStarts } from "./page-starts";
 import { useFrameBesideKinds, useFrameLinkDoor } from "./frame-link-door";
 import { useFrameHotkeyDoor, useFrameHotkeys } from "./frame-hotkey-door";
 import { useFrameModuleDoor } from "./frame-module-door";
+import { FrameUnsavedGuard } from "./frame-unsaved";
 import { NotRun, useFullSize } from "./html-frame";
 import {
   FillGrowsContext,
@@ -210,6 +212,14 @@ export function moduleFrameHostIdentity(
   };
 }
 
+/** A save of what a person edits by hand: its editor says what became of it. */
+const savesByHand = (
+  request: CellFrameWriteRequest
+): request is Extract<
+  CellFrameWriteRequest,
+  { op: "save_slides" | "save_page" }
+> => request.op === "save_slides" || request.op === "save_page";
+
 /**
  * The message handler of one running module frame, wired to pod admin's
  * doors. Pure of React: the component below runs it, tests drive it with a
@@ -234,6 +244,18 @@ export function createModuleFrameHost(options: {
   identity: ModuleFrameIdentity;
   /** The host's project filter (`ModuleFrameIdentity.projectFilter`). */
   projectFilter?: string;
+  /**
+   * The document the page draws this cell for: the one whose room it relays
+   * (`room.documentId`). A read about it (`comments.threads`, frame contract
+   * 68) names it to the door; the frame never does.
+   */
+  documentId?: string;
+  /**
+   * The document the frame DRAWS (`ModuleFrameIdentity.documentId`), as the
+   * page says it: the only one it may save (`save_slides`, `save_page`). Not the room's
+   * above, and never the frame's word. Absent: every such save is refused.
+   */
+  drawnDocumentId?: string;
   /** See `ModuleFrameIdentity.onProjectFilterRefused`. */
   onProjectFilterRefused?: () => void;
   theme: () => "light" | "dark";
@@ -252,12 +274,13 @@ export function createModuleFrameHost(options: {
    * The frame may send a block's action (`act`, frame contract 23): only
    * for a cell whose INSTALLED row declares it (`cellMayAct`), which
    * only a renderer bundle from Synap may. Absent: every `act` is denied.
+   * A LIST allows those person-gesture ops alone (the bar's `send_line`).
    */
-  acts?: boolean;
+  acts?: boolean | readonly CellBridgeWriteOp[];
   /**
-   * The command bar slot's host (frame contract 39): the frame's
-   * `lens: "pod"` on a search reaches the door as `podWide`. Absent: the ask
-   * is dropped (`createCellFrameHost`).
+   * The command bar slot's host (frame contract 39), or a page or slides
+   * editor's (78): the frame's `lens: "pod"` on a search reaches the door as
+   * `podWide`. Absent: the ask is dropped (`createCellFrameHost`).
    */
   podLens?: boolean;
   /**
@@ -331,7 +354,7 @@ export function createModuleFrameHost(options: {
   return createCellFrameHost({
     frameWindow: options.frameWindow,
     mechanism: options.mechanism ?? "module",
-    ...(options.acts === true ? { acts: true } : {}),
+    ...(options.acts ? { acts: options.acts } : {}),
     ...(options.podLens === true ? { podLens: true } : {}),
     lens,
     // Named in the leaf's read-budget warning (observe only).
@@ -381,6 +404,7 @@ export function createModuleFrameHost(options: {
           ...(options.projectFilter
             ? { projectFilter: options.projectFilter }
             : {}),
+          ...(options.documentId ? { documentId: options.documentId } : {}),
           // The person's opt-in rides the read only when they gave it.
           ...reviewLens(options.review),
         },
@@ -398,11 +422,10 @@ export function createModuleFrameHost(options: {
           write: async (request: CellFrameWriteRequest) => {
             let result: CellBridgeMutateResult;
             try {
-              result = await writeForFrame(
-                client,
-                request,
-                options.prove ? { prove: options.prove } : {}
-              );
+              result = await writeForFrame(client, request, {
+                ...(options.prove ? { prove: options.prove } : {}),
+                documentId: options.drawnDocumentId ?? null,
+              });
             } catch (err) {
               options.onWriteError?.(err, request);
               throw err;
@@ -1118,6 +1141,7 @@ export function ModuleFrame({
   turn,
   dictate = false,
   acts = false,
+  podLens = false,
   proposed,
   review,
   readSurface,
@@ -1194,6 +1218,8 @@ export function ModuleFrame({
    * it (`cellMayAct`). Default false: every `act` is denied.
    */
   acts?: boolean;
+  /** The frame may search the whole pod: it edits by hand (`cellEditsByHand`). */
+  podLens?: boolean;
   /**
    * The object as a pending request would leave it (frame contract v9): only
    * for a cell that declared the `proposed` input. Its frame writes nothing.
@@ -1327,6 +1353,8 @@ export function ModuleFrame({
               // The person's theme, before the brand (`frameTokensWithBrand`).
               themeCss: personThemeFrameCss(),
               hotkeys,
+              // A clicked link comes to `useFrameLinkDoor`, below.
+              links: true,
               // A cell in review reaches no host, whatever it is granted.
               ...(reviewKey ? { review: true } : {}),
             }),
@@ -1355,6 +1383,10 @@ export function ModuleFrame({
   const lensKey = lens.workspaceId ?? "";
   const projectKey = lens.projectId ?? "";
   const filterKey = lens.projectFilter ?? "";
+  // The document the page draws this cell for: the one whose room it relays.
+  const documentKey = room?.documentId ?? "";
+  // The document it draws: the only one it may save.
+  const drawnDocumentKey = identity.documentId ?? "";
   // What the host is told the frame draws, its filters included, by value.
   const hostIdentityKey = JSON.stringify(moduleFrameHostIdentity(identity));
   const live = near && !left && !refusal && !contextWaits && !contextFailed;
@@ -1403,9 +1435,12 @@ export function ModuleFrame({
       readCache: queryClient,
       lens: { workspaceId: lensKey || null, projectId: projectKey || null },
       ...(filterKey ? { projectFilter: filterKey } : {}),
+      ...(documentKey ? { documentId: documentKey } : {}),
+      ...(drawnDocumentKey ? { drawnDocumentId: drawnDocumentKey } : {}),
       onProjectFilterRefused: () => filterRefusedRef.current?.(),
       identity: frameIdentity,
       ...(acts ? { acts: true } : {}),
+      ...(podLens ? { podLens: true } : {}),
       ...(proposedKey
         ? { proposed: JSON.parse(proposedKey) as CellFrameProposed }
         : {}),
@@ -1434,7 +1469,11 @@ export function ModuleFrame({
       onWriteAnswer: (result, request) => {
         // A block's action draws its own result in the frame (an error with
         // a retry, a stale card redrawn): no second word from the host.
-        const receipt = request.op === "act" ? null : writeReceipt(result);
+        // So do slides: their editor says what was saved, and what was not.
+        const receipt =
+          request.op === "act" || savesByHand(request)
+            ? null
+            : writeReceipt(result);
         if (receipt) showReceipt(receipt);
         const stale = readsToRefresh(request, result, frameIdentity);
         for (const id of stale.entityIds) {
@@ -1453,13 +1492,23 @@ export function ModuleFrame({
           void utils.projects.get.invalidate({ id: icon.id });
           void utils.projects.list.invalidate();
         }
+        // Saved by hand: the page written from it is read again.
+        if (savesByHand(request) && result.status === "approved") {
+          void utils.documents.get.invalidate({
+            documentId: request.payload.documentId,
+          });
+        }
         // A request a card decided: the Review list and needs-you read again.
         if (proposalDecidedBy(request, result)) {
           void utils.proposals.invalidate();
           void utils.signals.invalidate();
         }
       },
-      onWriteError: (err) => showReceipt(writeErrorReceipt(err)),
+      onWriteError: (err, request) => {
+        // The editor keeps trying, and says so itself.
+        if (savesByHand(request)) return;
+        showReceipt(writeErrorReceipt(err));
+      },
     });
     const onMessage = (event: MessageEvent) => {
       // A room message from THIS frame's window (opaque origin) goes to its
@@ -1484,11 +1533,14 @@ export function ModuleFrame({
     lensKey,
     projectKey,
     filterKey,
+    documentKey,
+    drawnDocumentKey,
     hostIdentityKey,
     live,
     run,
     frameContext,
     acts,
+    podLens,
     proposedKey,
     reviewKey,
     readSurfaceKey,
@@ -1666,6 +1718,13 @@ export function ModuleFrame({
         frame={() => frameRef.current?.contentWindow ?? null}
         active={live && status === "ready"}
       />
+      {/* Only a cell that writes can hold what is not saved. */}
+      {acts && live && !readOnly && !review && (
+        <FrameUnsavedGuard
+          key={run}
+          frame={() => frameRef.current?.contentWindow ?? null}
+        />
+      )}
       {look.sizeRow && (
         <div className="flex justify-end">
           <Button

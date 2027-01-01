@@ -25,6 +25,10 @@ const { insertedValues, mockInsertReturning } = vi.hoisted(() => ({
 vi.mock("../../utils/chat-realtime-broadcast.js", () => ({
   emitChatEvent: vi.fn(),
 }));
+vi.mock("../subject-access.js", () => ({
+  // Who may open what it is about: `notices-follow-their-reader`.
+  noticeReach: async () => ({ opens: true, names: true }),
+}));
 vi.mock("../expo-push.js", () => ({
   sendExpoPush: vi.fn().mockResolvedValue({ sent: 0, revoked: 0, failed: 0 }),
 }));

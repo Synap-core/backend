@@ -124,6 +124,27 @@ describe("the state sentence", () => {
 });
 
 describe("the readings", () => {
+  it("files that search still shows say how many, and that nobody can open them", () => {
+    const readings = [
+      {
+        key: "closedFiles:search",
+        kind: "closedFiles",
+        value: null,
+        unit: "none",
+        mark: "warning",
+        since: at(21, 5),
+        alerting: true,
+        detail: { files: 2 },
+      },
+    ];
+    const [row] = readingRows(t, view({ readings }), "en", NOW);
+    expect(row).toMatchObject({
+      name: "Closed files in search",
+      detail:
+        "People of a space may still find the titles of 2 files that left it. They cannot open them. The pod tries again every few minutes",
+    });
+  });
+
   it("each reading carries its mark, its value and one line of detail", () => {
     const rows = readingRows(t, view(), "en", NOW);
     const memory = rows.find((r) => r.key === "memory");

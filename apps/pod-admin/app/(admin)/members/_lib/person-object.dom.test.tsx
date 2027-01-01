@@ -81,7 +81,7 @@ vi.mock("@heroui/react", async (importOriginal) => {
   };
 });
 
-import { personHref } from "../../../../lib/console-nav";
+import { personAccessHref, personHref } from "../../../../lib/console-nav";
 import { HolderStack } from "../../../_lib/access/holder-stack";
 import { consoleFrame } from "../../../_lib/object/views/object-frame";
 import { ConsoleRoleProvider } from "../../components/side-nav-role";
@@ -193,6 +193,13 @@ describe("a person's page", () => {
     for (const act of MENU) expect(body()).toContain(act);
     expect(body()).toContain("Add to spaces");
     expect(labelled("Remove from Brand")).not.toBeNull();
+  });
+
+  it("opens May do from the pod-role chip, where the role is changed", () => {
+    open(true);
+    expect(labelled("Member: what they can do")?.getAttribute("href")).toBe(
+      personAccessHref(ID)
+    );
   });
 
   it("changes the pod role from May do, for the owner only an admin sees", () => {

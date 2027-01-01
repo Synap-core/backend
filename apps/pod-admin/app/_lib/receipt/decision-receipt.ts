@@ -13,8 +13,9 @@
  *   - "Approved" is said only when the answer says it applied: a no-op
  *     (`effect.applied: "none"`) or an approve of an already-approved request
  *     says nothing changed, a partial application (`refusals`,
- *     `relationsFailed`) says not all of it landed, and `success: false` is a
- *     failure.
+ *     `relationsFailed`) says not all of it landed, an approved share whose
+ *     invitation email is not known to have gone says so (`invitation`), and
+ *     `success: false` is a failure.
  *   - Undo is offered only for an applied decision the pod can take back: an
  *     approve whose request the pod marked `revertable`, or any reject
  *     (`proposals.reopen` puts it back). An Undo with nothing behind it would
@@ -23,6 +24,8 @@
 
 import { resolveServiceName } from "@synap-core/types/service-marks";
 import { readableError } from "../../../lib/format";
+import type { InviteMailIssue } from "../object/share/page-people-model";
+import { PresenceDeclined } from "../presence/presence-model";
 import { receiptT } from "./copy";
 
 /** The Undo window (feedback-and-forms §3, `UNDO_WINDOW_MS` in synap-app). */
@@ -43,6 +46,13 @@ export interface PartialApplyFix {
 
 export type DecisionOutcome =
   | { state: "applied"; verb: DecisionVerb }
+  /** An applied share whose invitation is not known to have been emailed. */
+  | {
+      state: "unmailed";
+      verb: "approve";
+      issue: InviteMailIssue;
+      on?: "page" | "project";
+    }
   | {
       state: "partial_apply";
       verb: "approve";
@@ -51,9 +61,38 @@ export type DecisionOutcome =
       needsYou: number;
       fix?: PartialApplyFix;
     }
-  | { state: "partial"; verb: "approve"; left: number; detail?: string }
+  | {
+      state: "partial";
+      verb: "approve";
+      left: number;
+      detail?: string;
+      /** No part of it was applied: there is nothing to undo. */
+      none?: true;
+    }
   | { state: "no_effect"; verb: DecisionVerb; already: boolean }
-  | { state: "failed"; verb: DecisionVerb; detail?: string };
+  /** The request ended without being applied: nothing was needed any more. */
+  | { state: "not_needed"; verb: "approve"; detail?: string }
+  | {
+      state: "failed";
+      verb: DecisionVerb;
+      detail?: string;
+      /** The person did not confirm: `detail` says so, and nothing went wrong. */
+      declined?: true;
+    };
+
+export interface InvitationAnswer {
+  /** What it invites to: only a page's share can be stopped and made again. */
+  on?: "page" | "project";
+  emailSent: boolean;
+  emailIssue: InviteMailIssue | null;
+}
+
+/** How many approved shares made an invitation not known to be emailed. */
+export function unmailedIn(
+  results: ReadonlyArray<{ invitation?: InvitationAnswer | null }>
+): number {
+  return results.filter((r) => r.invitation && !r.invitation.emailSent).length;
+}
 
 /**
  * The part of `proposals.approve`'s answer a receipt reads
@@ -63,9 +102,11 @@ export type DecisionOutcome =
 export interface ApproveAnswer {
   success?: boolean;
   alreadyApproved?: boolean;
-  effect?: { applied: string } | null;
+  effect?: { applied: string; reason?: string } | null;
   /** Parts the pod declined to apply, each a sentence for the reviewer. */
   refusals?: readonly string[];
+  /** A share that made a new invitation: did its email go. */
+  invitation?: InvitationAnswer | null;
   /** Links of a composite that did not land. */
   relationsFailed?: readonly unknown[];
   /**
@@ -95,20 +136,44 @@ export function readApproveAnswer(answer: ApproveAnswer): DecisionOutcome {
       ...(fix ? { fix } : {}),
     };
   }
-  if (answer.success !== true) return { state: "failed", verb: "approve" };
+  if (answer.success !== true) {
+    // Nothing was done on purpose, and the pod says why (the record moved on).
+    if (answer.effect?.applied === "none") {
+      const detail = readableError(answer.effect.reason);
+      return {
+        state: "not_needed",
+        verb: "approve",
+        ...(detail ? { detail } : {}),
+      };
+    }
+    return { state: "failed", verb: "approve" };
+  }
   if (answer.alreadyApproved) {
     return { state: "no_effect", verb: "approve", already: true };
   }
-  if (answer.effect?.applied === "none") {
+  const refusals = answer.refusals ?? [];
+  const none = answer.effect?.applied === "none";
+  if (none && refusals.length === 0) {
     return { state: "no_effect", verb: "approve", already: false };
   }
-  const refusals = answer.refusals ?? [];
   const left = refusals.length + (answer.relationsFailed?.length ?? 0);
   if (left > 0) {
     const detail = refusals.length > 0 ? readableError(refusals[0]) : undefined;
-    return detail
-      ? { state: "partial", verb: "approve", left, detail }
-      : { state: "partial", verb: "approve", left };
+    return {
+      state: "partial",
+      verb: "approve",
+      left,
+      ...(detail ? { detail } : {}),
+      ...(none ? { none } : {}),
+    };
+  }
+  if (answer.invitation && !answer.invitation.emailSent) {
+    return {
+      state: "unmailed",
+      verb: "approve",
+      issue: answer.invitation.emailIssue ?? "not_sent",
+      ...(answer.invitation.on ? { on: answer.invitation.on } : {}),
+    };
   }
   return { state: "applied", verb: "approve" };
 }
@@ -144,6 +209,9 @@ export function decisionFailure(
   verb: DecisionVerb,
   err: DecisionError
 ): DecisionOutcome {
+  if (err instanceof PresenceDeclined) {
+    return { state: "failed", verb, detail: err.message, declined: true };
+  }
   const detail = typedDetail(err);
   return detail ? { state: "failed", verb, detail } : { state: "failed", verb };
 }
@@ -187,13 +255,23 @@ export function decisionReceipt(
             undo,
           };
     }
+    case "unmailed":
+      return {
+        title: t("approve.applied"),
+        description: [
+          t(`approve.mail.${outcome.issue}`),
+          ...(outcome.on ? [t(`approve.link.${outcome.on}`)] : []),
+        ].join(" "),
+        tone: "default",
+        undo: revertable === true,
+      };
     case "partial":
       return {
-        title: t("approve.partial"),
+        title: t(outcome.none ? "approve.noneApplied" : "approve.partial"),
         description:
           outcome.detail ?? t("approve.partialHint", { n: outcome.left }),
         tone: "default",
-        undo: revertable === true,
+        undo: !outcome.none && revertable === true,
       };
     case "partial_apply": {
       const fix = fixWords(outcome.fix);
@@ -215,7 +293,17 @@ export function decisionReceipt(
         tone: "default",
         undo: false,
       };
+    case "not_needed":
+      return {
+        title: t("approve.notNeeded"),
+        ...(outcome.detail ? { description: outcome.detail } : {}),
+        tone: "default",
+        undo: false,
+      };
     case "failed":
+      if (outcome.declined && outcome.detail) {
+        return { title: outcome.detail, tone: "default", undo: false };
+      }
       return {
         title:
           outcome.verb === "approve" ? t("approve.failed") : t("reject.failed"),
@@ -307,28 +395,38 @@ export function undoFailureReceipt(err: DecisionError): Receipt {
  * rows that did not are listed on the page with the pod's reason; so are the
  * ones Approve all left out because each needs the person's input
  * (`needsInput`, decision d3bf0b7b). One line: N applied, M refused, K need
- * your input.
+ * your input. A request that was no longer needed is said apart.
  */
 export function batchApproveReceipt(outcome: {
   approved: number;
   failed: number;
+  /** Ended with nothing applied: no longer needed. Neither other count. */
+  notNeeded?: number;
   needsInput?: number;
+  unmailed?: number;
 }): Receipt {
   const t = receiptT();
   const { approved, failed } = outcome;
+  const notNeeded = outcome.notNeeded ?? 0;
   const needsInput = outcome.needsInput ?? 0;
+  const unmailed = outcome.unmailed ?? 0;
   const hints = [
     ...(failed > 0 ? [t("batchApprove.failedHint", { n: failed })] : []),
+    ...(notNeeded > 0
+      ? [t("batchApprove.notNeededHint", { n: notNeeded })]
+      : []),
     ...(needsInput > 0
       ? [t("batchApprove.needsInputHint", { n: needsInput })]
       : []),
+    ...(unmailed > 0 ? [t("batchApprove.unmailedHint", { n: unmailed })] : []),
   ];
   const description = hints.length > 0 ? hints.join(" ") : undefined;
   if (approved === 0) {
+    const nothingFailed = failed === 0 && notNeeded > 0;
     return {
-      title: t("batchApprove.none"),
+      title: nothingFailed ? t("approve.notNeeded") : t("batchApprove.none"),
       ...(description ? { description } : {}),
-      tone: "danger",
+      tone: nothingFailed ? "default" : "danger",
       undo: false,
     };
   }

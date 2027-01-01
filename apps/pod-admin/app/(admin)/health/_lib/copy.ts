@@ -90,6 +90,7 @@ export const en = {
   "reading.eventLoop": "Request delay",
   "reading.backup": "Last backup",
   "reading.vaultKey": "Vault key",
+  "reading.closedFiles": "Closed files in search",
   "reading.eventLog": "Event history",
   "reading.search": "Search",
   "reading.console": "Console",
@@ -124,6 +125,8 @@ export const en = {
   "detail.backup.stale": "Last backup {when}, older than a day",
   "detail.backup.failed": "The last backup, or a check of the data, failed",
   "detail.backup.never": "No backup yet",
+  "detail.closedFiles":
+    "{files, plural, one {People of a space may still find the title of # file that left it. They cannot open it.} other {People of a space may still find the titles of # files that left it. They cannot open them.}} The pod tries again every few minutes",
   "detail.eventLog":
     "{rows} events, {pct}% of the size at which to decide how long events are kept. Time to decide how long to keep them",
   "detail.vaultKey": "Missing: webhook signing secrets are kept in plain text",
@@ -309,10 +312,10 @@ export const fr: Catalog<typeof en> = {
   "sections.label": "Travail et réactions",
   "sections.frame": "Sections de santé du pod",
   "sections.noBundle":
-    "Ce pod n’a pas encore d’affichages : ses marques de santé ne peuvent pas être dessinées.",
+    "Ce pod n’a pas encore de moteurs de rendu : ses marques de santé ne peuvent pas être dessinées.",
   "sections.noCell":
-    "Les affichages de ce pod ne dessinent pas encore la santé. Ils se mettent à jour d’eux-mêmes.",
-  "sections.renderers": "Ouvrir les affichages",
+    "Les moteurs de rendu de ce pod ne dessinent pas encore la santé. Ils se mettent à jour d’eux-mêmes.",
+  "sections.renderers": "Ouvrir les moteurs de rendu",
 
   "machine.title": "Machine",
   "machine.details.show": "Mesures et ce qui libère de la place",
@@ -370,6 +373,7 @@ export const fr: Catalog<typeof en> = {
   "reading.eventLoop": "Délai des requêtes",
   "reading.backup": "Dernière sauvegarde",
   "reading.vaultKey": "Clé du coffre",
+  "reading.closedFiles": "Fichiers fermés dans la recherche",
   "reading.eventLog": "Historique des événements",
   "reading.search": "Recherche",
   "reading.console": "Console",
@@ -406,6 +410,8 @@ export const fr: Catalog<typeof en> = {
   "detail.backup.failed":
     "La dernière sauvegarde, ou une vérification des données, a échoué",
   "detail.backup.never": "Aucune sauvegarde pour l’instant",
+  "detail.closedFiles":
+    "{files, plural, one {Les personnes d’un espace peuvent encore trouver le titre de # fichier qui en est sorti. Elles ne peuvent pas l’ouvrir.} other {Les personnes d’un espace peuvent encore trouver les titres de # fichiers qui en sont sortis. Elles ne peuvent pas les ouvrir.}} Le pod réessaie toutes les quelques minutes",
   "detail.eventLog":
     "{rows} événements, {pct} % de la taille à laquelle décider combien de temps les garder. Il est temps de décider",
   "detail.vaultKey":

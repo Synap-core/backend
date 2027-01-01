@@ -64,6 +64,10 @@ describe("ScreenLocatorSchema", () => {
     }
     expect(
       ScreenLocatorSchema.safeParse({ ...screen, screenshot: SESSION }).success
+    ).toBe(true);
+    expect(
+      ScreenLocatorSchema.safeParse({ ...screen, screenshot: "crop.png" })
+        .success
     ).toBe(false);
   });
 });

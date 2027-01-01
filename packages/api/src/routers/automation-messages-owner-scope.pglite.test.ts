@@ -7,6 +7,11 @@
  * floor and the registered entity/document floors (as the API process loads
  * them), compiled and run as SQL on PGlite. Two members, one shared space.
  *
+ * And what the run reads goes where others read it (founder decision
+ * eff3f76e): a conversation not shared with everybody who reads what the run
+ * writes is left out, and counted (`leftOut`). In no space that is everybody
+ * on the pod. A conversation from outside is its owner's alone.
+ *
  * Lives in @synap/api because @synap/jobs cannot register those floors.
  */
 import { randomUUID } from "node:crypto";
@@ -40,6 +45,7 @@ import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 
 const ANA = randomUUID(); // pod owner, owner of TEAM
 const BEN = randomUUID(); // pod member, editor of TEAM
+const ANA_AGENT = randomUUID(); // an agent Ana made: it acts for her
 const TEAM = randomUUID();
 const KIND = randomUUID();
 const ROLE_LEAD = randomUUID();
@@ -104,6 +110,10 @@ beforeAll(async () => {
       [randomUUID(), id, role]
     );
   }
+  await q(
+    `insert into users (id, email, user_type, created_by_user_id) values ($1,$2,'agent',$3)`,
+    [ANA_AGENT, `${ANA_AGENT}@agent.example.test`, ANA]
+  );
   await q(
     `insert into workspaces (id, name, owner_id, settings) values ($1,'Team',$2,'{}'::jsonb)`,
     [TEAM, ANA]
@@ -192,46 +202,55 @@ describe("by id", () => {
     }
   });
 
+  it("an agent's automation never reads its person's own conversation in no space", async () => {
+    // Both floors hold: the agent's own and its person's. Ana reads CH_ANA;
+    // the agent she made does not.
+    for (const space of [TEAM, null]) {
+      await expect(
+        read(ANA_AGENT, space, { channelId: CH_ANA })
+      ).rejects.toThrow(/not visible/);
+    }
+  });
+
   it("nor their private channel in a space both are in", async () => {
     await expect(read(ANA, TEAM, { channelId: CH_BEN_TEAM })).rejects.toThrow(
       /not visible/
     );
   });
 
-  it("the owner reads their own", async () => {
-    expect(said(await read(ANA, null, { channelId: CH_ANA }))).toEqual([
-      "ana-own",
-    ]);
-    expect(said(await read(BEN, TEAM, { channelId: CH_BEN }))).toEqual([
-      "ben-own",
-    ]);
+  it("the owner's own is read, then left out: somebody else reads the run", async () => {
+    for (const [owner, space, channelId] of [
+      [ANA, null, CH_ANA],
+      [BEN, TEAM, CH_BEN],
+    ] as const) {
+      const out = await read(owner, space, { channelId });
+      expect(said(out)).toEqual([]);
+      expect(
+        (out as { leftOut?: { conversations: number } }).leftOut?.conversations
+      ).toBe(1);
+    }
   });
 });
 
 describe("through a record", () => {
-  it("gathers own and shared channels, never the other member's", async () => {
-    expect(said(await read(ANA, TEAM, ALL))).toEqual([
-      "ana-own",
-      "team-shared",
-    ]);
-    expect(said(await read(BEN, TEAM, ALL))).toEqual([
-      "ben-own",
-      "ben-team-private",
-      "team-shared",
-    ]);
-    expect(said(await read(ANA, null, ALL))).toEqual(["ana-own"]);
+  it("gathers the channels everybody there reads, never the other member's", async () => {
+    // Each one's own is left out: the other one reads what the run writes.
+    expect(said(await read(ANA, TEAM, ALL))).toEqual(["team-shared"]);
+    expect(said(await read(BEN, TEAM, ALL))).toEqual(["team-shared"]);
+    expect(said(await read(ANA, null, ALL))).toEqual([]);
   });
 
   it("another member's inbound conversation with their own contact is not read", async () => {
     const data = { subjectEntityId: BEN_PERSON };
     expect(await read(ANA, TEAM, data)).toMatchObject({ channelId: null });
-    expect(said(await read(BEN, TEAM, data))).toEqual(["ben-dm"]);
+    // Their own, left out: Ana reads what the run writes in TEAM.
+    expect(said(await read(BEN, TEAM, data))).toEqual([]);
   });
 
-  it("an inbound conversation with a person the owner reads still reads", async () => {
+  it("an inbound conversation stays its owner's, even on a record the other reads", async () => {
     const out = await read(ANA, TEAM, { subjectEntityId: LEAD });
-    expect(out.channelId).toBe(CH_LEAD);
-    expect(said(out)).toEqual(["lead-inbound"]);
+    expect(out.channelId).toBe(null);
+    expect(said(out)).toEqual([]);
   });
 });
 
@@ -240,13 +259,10 @@ describe("linked documents", () => {
   const docs = (out: Out) =>
     (out.documents ?? []).map((d) => d.documentId).sort();
 
-  it("follow the owner's own read rule, subject and linked records alike", async () => {
-    expect(docs(await read(ANA, TEAM, data))).toEqual(
-      [DOC_ANA, DOC_DEAL].sort()
-    );
-    expect(docs(await read(BEN, TEAM, data))).toEqual(
-      [DOC_BEN, DOC_DEAL].sort()
-    );
+  it("follow the owner's own read rule and everybody's in the space, subject and linked records alike", async () => {
+    // Each one's note is kept in no space: theirs, not the space's.
+    expect(docs(await read(ANA, TEAM, data))).toEqual([DOC_DEAL]);
+    expect(docs(await read(BEN, TEAM, data))).toEqual([DOC_DEAL]);
   });
 });
 

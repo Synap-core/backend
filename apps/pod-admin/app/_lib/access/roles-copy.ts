@@ -129,11 +129,12 @@ export const fr: Catalog<typeof en> = {
   "role.holders.kind.agent": "{n, plural, one {# agent} other {# agents}}",
   "role.holders.kind.computer":
     "{n, plural, one {# ordinateur} other {# ordinateurs}}",
-  "role.holders.kind.app": "{n, plural, one {# app} other {# apps}}",
+  "role.holders.kind.app":
+    "{n, plural, one {# application} other {# applications}}",
   "role.holders.kind.key": "{n, plural, one {# clé} other {# clés}}",
   "role.holders.join": "{head} · {tail}",
   "role.holderKind.computer": "Ordinateur",
-  "role.holderKind.app": "App",
+  "role.holderKind.app": "Application",
   "role.holderKind.key": "Clé",
   "role.holders.people": "{n, plural, one {# personne} other {# personnes}}",
   "role.holders.none": "Personne pour l’instant",

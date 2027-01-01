@@ -54,6 +54,7 @@ import {
   relations,
   linkEntityToProject,
   unlinkEntitiesFromProject,
+  liveRelationWhere,
 } from "@synap/database";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
 import {
@@ -254,7 +255,8 @@ export async function applyProjectFiling(params: {
         and(
           eq(relations.type, BELONGS_TO_PROJECT),
           eq(relations.targetEntityId, plan.project.id),
-          inArray(relations.sourceEntityId, ids)
+          inArray(relations.sourceEntityId, ids),
+          liveRelationWhere()
         )
       );
     const already = new Set(existing.map((r) => r.id));

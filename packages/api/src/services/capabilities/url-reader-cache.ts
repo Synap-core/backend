@@ -3,6 +3,9 @@
  * every door that changes which readers can run drops it without pulling the
  * reader machinery in.
  *
+ * `palette-acts` keeps its offer rows here too, under its own key: the same
+ * doors change which verbs it may offer.
+ *
  * Dropped by the doors that turn a reader on/off or add/remove one:
  *   - `setSkillApproved` (a verb on/off — `skills.setApproved`,
  *     `capabilities.setToolEnabled`, the `capability.enable` executor),

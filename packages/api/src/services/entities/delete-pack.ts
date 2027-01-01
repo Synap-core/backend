@@ -70,6 +70,7 @@ import {
   isNull,
   ne,
   personChangedRecordsSince,
+  profiles,
   proposals,
   ProposalStatus,
   verifyPermission,
@@ -94,6 +95,7 @@ import {
   recordItemOutcomes,
   withProposalApplyLock,
 } from "../proposals/item-pack.js";
+import { readableLinks } from "../places/own-links.js";
 import { DIRECT_IMPORT_CONNECTION_ID } from "../../utils/entity-link-idempotency.js";
 import type { UpdateEntitiesSource } from "./update-entities.js";
 
@@ -214,8 +216,10 @@ export async function proposeEntityDeletions(
         workspaceId: entities.workspaceId,
         title: entities.title,
         preview: entities.preview,
+        slug: profiles.slug,
       })
       .from(entities)
+      .leftJoin(profiles, eq(entities.profileId, profiles.id))
       .where(
         and(
           inArray(entities.id, chunk),
@@ -223,7 +227,9 @@ export async function proposeEntityDeletions(
           entityWriteVisibleWhere(userId)
         )
       );
-    for (const row of found) rows.set(row.id, row);
+    // The kind as every limit reads it: the profile's slug, else the type.
+    for (const { slug, ...row } of found)
+      rows.set(row.id, { ...row, type: slug ?? row.type });
   }
 
   const outside = await outsideTheGrant([...rows.values()]);
@@ -303,17 +309,24 @@ export async function proposeEntityDeletions(
   if (items.length === 0) return { status: "nothing_to_remove", ...answer };
 
   const batchId = randomUUID();
-  const synced = await syncedOf(items.map((item) => item.ref));
+  const names = await kindNames(items);
+  const synced = await syncedOf(
+    items.map((item) => item.ref),
+    userId
+  );
   const onlyKind = kinds.length === 1 ? kinds[0]!.kind : null;
   const data: DeletePackData & { id: string; type?: string } = {
     id: batchId,
-    // One kind names the pack, so a kind-limited grant matches it.
+    // One kind names the pack.
     ...(onlyKind ? { type: onlyKind } : {}),
     schema: DELETE_PACK_SCHEMA,
     batchId,
     filedAt,
     total: items.length,
-    kinds,
+    kinds: kinds.map((k) => {
+      const name = k.kind ? names.get(k.kind) : undefined;
+      return name ? { ...k, name } : k;
+    }),
     ...(homes.size > 1
       ? {
           spaces: [...homes]
@@ -359,12 +372,40 @@ export async function proposeEntityDeletions(
 }
 
 /**
+ * Each kind's own display name, read off one of its records: what the review
+ * calls them. A kind may share its slug with one of the pod's own objects
+ * (`track` is also a goal's token), so the slug alone does not say.
+ */
+async function kindNames(
+  items: readonly DeletePackItem[]
+): Promise<ReadonlyMap<string, string>> {
+  const sample = new Map<string, string>();
+  for (const { kind, ref } of items)
+    if (kind && !sample.has(kind)) sample.set(kind, ref);
+  const rows = await db
+    .select({ id: entities.id, name: profiles.displayName })
+    .from(entities)
+    .innerJoin(profiles, eq(entities.profileId, profiles.id))
+    .where(inArray(entities.id, [...sample.values()]));
+  const nameOf = new Map(rows.map((row) => [row.id, row.name]));
+  return new Map(
+    [...sample].flatMap(([kind, ref]) => {
+      const name = nameOf.get(ref)?.trim();
+      return name ? [[kind, name] as const] : [];
+    })
+  );
+}
+
+/**
  * The records a connected source brought and still syncs. The review says what
  * its next sync does with them: nothing, a removed record is not brought back
  * (`removedExternalIds`). A file import is no such source: it has no next sync.
+ * Providers are named only for connections that are not personal: a record
+ * whose only link is a personal connection still counts, with no name.
  */
 async function syncedOf(
-  ids: readonly string[]
+  ids: readonly string[],
+  reader: string
 ): Promise<DeletePackSynced | null> {
   const records = new Set<string>();
   const providers = new Set<string>();
@@ -373,8 +414,12 @@ async function syncedOf(
       .selectDistinct({
         entityId: entityExternalLinks.entityId,
         provider: entityExternalLinks.provider,
+        nangoConnectionId: entityExternalLinks.nangoConnectionId,
+        userId: entities.userId,
+        workspaceId: entities.workspaceId,
       })
       .from(entityExternalLinks)
+      .innerJoin(entities, eq(entities.id, entityExternalLinks.entityId))
       .where(
         and(
           inArray(entityExternalLinks.entityId, chunk),
@@ -382,10 +427,24 @@ async function syncedOf(
           ne(entityExternalLinks.nangoConnectionId, DIRECT_IMPORT_CONNECTION_ID)
         )
       );
-    for (const row of rows) {
-      records.add(row.entityId);
-      providers.add(row.provider);
-    }
+    for (const row of rows) records.add(row.entityId);
+    // Every record still warns; a provider is named only for a connection that
+    // is not personal (a personal one is "a connection", whoever files).
+    const shown = await readableLinks(
+      rows.map((row) => ({
+        link: row,
+        record: {
+          id: row.entityId,
+          userId: row.userId,
+          workspaceId: row.workspaceId,
+        },
+      })),
+      reader,
+      // The request is stored and read by whoever decides it: it names only
+      // the sources that are not personal.
+      { sharedOnly: true }
+    );
+    for (const row of shown) providers.add(row.provider);
   }
   return records.size > 0
     ? { count: records.size, providers: [...providers].sort() }

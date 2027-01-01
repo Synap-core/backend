@@ -101,6 +101,7 @@ import {
   effectiveSlotUnblocks,
   type AskCause,
   type AskCardSlot,
+  type SlotAnchor,
 } from "@synap-core/types/ask";
 import type {
   ExpectedOutput,
@@ -242,6 +243,11 @@ export interface OwedSlot {
   projectId: string | null;
   /** The DECLARED label — the key every slot door matches on. */
   label: string;
+  /**
+   * What identifies the ask in its session: the slot's stored key, else the one
+   * derived for it (`deriveSlotKeys`), unique even where two share a label.
+   */
+  slotKey?: string;
   kind: string;
   icon?: string;
   blockedReason?: ExpectedOutput["blockedReason"];
@@ -265,6 +271,15 @@ export interface OwedSlot {
    * behind the same owner floor.
    */
   ref?: OutputRef;
+  /**
+   * WHERE on an object the question was asked (`ExpectedOutput.anchor`,
+   * server-stamped). Set ONLY when THIS reader can read the anchored document
+   * or entity (`withReadableAnchors`): an unreadable one is dropped, never
+   * shown unnamed. {@link anchorTitle} is its live title.
+   */
+  anchor?: SlotAnchor;
+  /** The anchored object's live title, read under the reader's floor. */
+  anchorTitle?: string;
   /**
    * HOW the person can answer (`ExpectedOutput.ask`) — carried so a tray can
    * quick-answer a confirm / choose in place. Its `lookedAt` ("what I looked
@@ -529,7 +544,8 @@ export function projectOwedSlots(
         }
       : null;
   const owed: OwedSlot[] = [];
-  for (const slot of outputs) {
+  const keys = deriveSlotKeys(outputs);
+  for (const [i, slot] of outputs.entries()) {
     if (!slot || typeof slot !== "object") continue;
     if (!isOwedSlot(slot, outputs)) continue;
     // THE rule's class, on the needs-you read. A slot it puts in NO list
@@ -559,6 +575,7 @@ export function projectOwedSlots(
       workspaceId: row.workspaceId,
       projectId: row.projectId,
       label: slot.label,
+      ...(keys[i] ? { slotKey: keys[i] } : {}),
       kind: slot.kind,
       ...(slot.icon !== undefined ? { icon: slot.icon } : {}),
       ...(slot.blockedReason !== undefined
@@ -578,6 +595,8 @@ export function projectOwedSlots(
       // (the merge deletes it), and a legacy row that somehow does must read
       // as "no pointer", not leak the wire's CLEAR into a read model.
       ...(slot.ref ? { ref: slot.ref } : {}),
+      // Raw here (the projection is pure); `stampOwedSlots` floors it on the reader.
+      ...(slot.anchor ? { anchor: slot.anchor } : {}),
       ...(ask ? { ask } : {}),
       ...(slot.pendingRelay ? { pendingRelay: slot.pendingRelay } : {}),
       ...(slot.askedBy ? { askedBy: slot.askedBy } : {}),
@@ -1090,7 +1109,9 @@ async function stampOwedSlots(
         await import("./blocked-things.js")
       ).withBlockedThings(userId, slots)
     : slots;
-  const named = await withAskerNames(placed);
+  const named = await (
+    await import("./looked-at.js")
+  ).withReadableAnchors(userId, await withAskerNames(placed));
   // The hand-back's `show` is named by the same read (`looked-at.ts`).
   if (!named.some((s) => s.ask?.lookedAt?.length || s.ask?.show?.length)) {
     return named;

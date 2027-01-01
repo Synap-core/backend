@@ -19,6 +19,10 @@
  * way a builtin verb becomes runnable, so the surface is explicit + auditable.
  */
 
+import {
+  readStoredFilter,
+  storedFiltersWhere,
+} from "@synap/jobs/utils/stored-filter-words.js";
 import { z } from "zod";
 import {
   CLEANUP_PACK_ACTIONS,
@@ -75,6 +79,8 @@ import {
   messagingAccounts,
   profiles,
   users,
+  liveRelationWhere,
+  personOfOwner,
 } from "@synap/database";
 import type { SQL } from "drizzle-orm";
 import type { Context } from "../../context.js";
@@ -109,6 +115,10 @@ import {
 } from "../webhooks/hosts/index.js";
 import type { FailureErrorClass } from "@synap-core/types/failures";
 import { podAdminUrl } from "../../utils/pod-admin-origin.js";
+import {
+  NOT_YOUR_ACCOUNT_MESSAGE,
+  callerOwnsMessagingAccount,
+} from "../../connectors/messaging-account-scope.js";
 import type { QueueRecipeRunInput } from "../host-jobs/hosted-verbs.js";
 import { triageEmails } from "../mail-feed/triage.js";
 import { freezeChartEmbeds } from "../document-charts/freeze-chart-embeds.js";
@@ -324,7 +334,10 @@ const feedPostHandler: BuiltinVerbHandler = async (params, ctx) => {
     .from(channels)
     .where(eq(channels.id, input.channelId))
     .limit(1);
-  if (!channel) {
+  // A line is posted where its author takes part.
+  const { canUserSeeChannel } =
+    await import("../../utils/channel-visibility.js");
+  if (!channel || !(await canUserSeeChannel(db, channel.id, ctx.userId))) {
     throw new TRPCError({ code: "NOT_FOUND", message: "Channel not found." });
   }
   if (
@@ -994,7 +1007,7 @@ const entityQueryParams = z
      * set, not an error. Mutually exclusive with `profileSlug`.
      */
     roleCategory: z.string().min(1).max(200).optional(),
-    /** Optional JSONB property equality filter: { key: value } pairs. */
+    /** Optional: `{ field: value }` or `{ field: { "$gte": value } }`, all must hold. */
     filter: z.record(z.string(), z.unknown()).optional(),
     /** Optional workspace lens; omit for the full user floor (pod-wide). */
     workspaceId: z.string().uuid().optional(),
@@ -1069,13 +1082,13 @@ const entityQueryHandler: BuiltinVerbHandler = async (params, ctx) => {
     );
   }
   const conditions: SQL[] = [scopeCondition];
-  // JSONB property equality — mirror executeQueryStep's filter semantics.
-  for (const [key, value] of Object.entries(input.filter ?? {})) {
-    if (value !== undefined && value !== null) {
-      conditions.push(
-        drizzleSql`${entities.properties}->>${key} = ${String(value)}`
-      );
-    }
+  // The find step's older words, through its own reader: the two list tools
+  // cannot disagree on what a filter means.
+  const stored = readStoredFilter(input.filter);
+  if (stored.length > 0) {
+    conditions.push(
+      await storedFiltersWhere({ stored, kind: input.profileSlug })
+    );
   }
 
   const rows = await scoped.findMany<{
@@ -1393,7 +1406,7 @@ const graphRelationsHandler: BuiltinVerbHandler = async (params, ctx) => {
     metadata: unknown;
     createdAt: Date;
   }>(relations, {
-    where: and(...conditions),
+    where: and(...conditions, liveRelationWhere()),
     columns: {
       id: true,
       sourceEntityId: true,
@@ -2668,6 +2681,7 @@ const RECIPE_REFUSAL_CLASS: Record<string, FailureErrorClass> = {
   BAD_PARAMS: "validation",
   NO_SPACE: "validation",
   RECIPE_CHANGED: "conflict",
+  ACCOUNT_OF_ANOTHER: "permission",
 };
 
 /**
@@ -3759,6 +3773,7 @@ const messagingSendHandler: BuiltinVerbHandler = async (params, ctx) => {
         workspaceId: channels.workspaceId,
         channelType: channels.channelType,
         contextObjectType: channels.contextObjectType,
+        contextObjectId: channels.contextObjectId,
         externalSource: channels.externalSource,
         metadata: channels.metadata,
       })
@@ -3795,6 +3810,29 @@ const messagingSendHandler: BuiltinVerbHandler = async (params, ctx) => {
         message:
           "messaging.send sends on an EXTERNAL channel (a conversation with someone outside the pod).",
       });
+    }
+    // A named account is one of the caller's own. The key's grant is judged
+    // FIRST (the same verdict the send door gives): a key that may not send
+    // here learns nothing about which accounts exist or are held.
+    if (input.accountId) {
+      const { messagingSendGrantVerdict } =
+        await import("../../connectors/channel-send.js");
+      const verdict = await messagingSendGrantVerdict({
+        channel: {
+          workspaceId: channel.workspaceId,
+          contextObjectType: channel.contextObjectType,
+          contextObjectId: channel.contextObjectId,
+        },
+        userId: ctx.userId,
+        agentUserId,
+        actingWorkspaceId: ctx.workspaceId,
+      });
+      if (verdict && !verdict.proposeOnly) {
+        return { success: false, error: verdict.denial };
+      }
+      if (!(await callerOwnsMessagingAccount(ctx.userId, input.accountId))) {
+        return { success: false, error: NOT_YOUR_ACCOUNT_MESSAGE };
+      }
     }
     // The account: the channel's own, unless the caller names one; with
     // neither, the person's only account on the tool. Two accounts and none
@@ -3953,6 +3991,29 @@ const channelHistoryHandler: BuiltinVerbHandler = async (params, ctx) => {
     channelIds = row ? [row] : [];
   }
 
+  // In an automation's run, what it reads goes where others read it: only the
+  // conversations everybody in the run's space reads (the `messages_query`
+  // step's rule).
+  let left: { leftOut?: unknown } = {};
+  if (ctx.automationRun) {
+    const { channelsEverybodyReads } =
+      await import("@synap/database/channel-visibility");
+    const { leftOut } =
+      await import("@synap/jobs/utils/left-out-conversations.js");
+    const where = ctx.workspaceId ?? null;
+    const everybody = await channelsEverybodyReads(
+      db,
+      channelIds.map((c) => c.id),
+      {
+        workspaceId: where,
+        knownReader: (await personOfOwner(db, ctx.userId)) ?? ctx.userId,
+      }
+    );
+    const kept = channelIds.filter((c) => everybody.has(c.id));
+    left = leftOut(channelIds.length - kept.length, where);
+    channelIds = kept;
+  }
+
   const out = [];
   for (const ch of channelIds) {
     // Admitted by the floor above (the person's channels / the channel read).
@@ -3995,7 +4056,7 @@ const channelHistoryHandler: BuiltinVerbHandler = async (params, ctx) => {
       proposed: proposed.status === "ok" ? proposed.proposed : [],
     });
   }
-  return { channels: out };
+  return { channels: out, ...left };
 };
 
 /**

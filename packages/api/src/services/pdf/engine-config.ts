@@ -14,6 +14,18 @@
  * verb parameter or stored row can supply or alter it.
  */
 
+/**
+ * The pod's own headless browser (`PAGE_RENDER_URL`, Compose service
+ * `page-render`, on by default), which prints web pages. The same kind of
+ * operator-trusted internal address. Null when it is off.
+ */
+export function pageRenderBaseUrl(
+  env: NodeJS.ProcessEnv = process.env
+): string | null {
+  const raw = env.PAGE_RENDER_URL?.trim();
+  return raw ? raw.replace(/(?<!\/)\/+$/, "") : null;
+}
+
 /** The engine's base URL without a trailing slash, or null when it is off. */
 export function stirlingBaseUrl(
   env: NodeJS.ProcessEnv = process.env

@@ -3,12 +3,7 @@
  */
 
 import { HUB_WRITE_SOURCES } from "@synap-core/types/proposals";
-import {
-  deriveWorkspacePlacementView,
-  type CapturePlacement,
-  type IsFailureAction,
-} from "@synap-core/types";
-import { pendingSwitchFromPlacement } from "../../../lib/workspace-decision.js";
+import { type IsFailureAction } from "@synap-core/types";
 import { z } from "zod";
 
 import {
@@ -20,11 +15,19 @@ import { getDefaultActiveService } from "../../../utils/intelligence-routing.js"
 import { SOURCE_BLOB_MAX_BYTES } from "../../../utils/store-entity-source-blob.js";
 import { storeImportUnit } from "../../../services/import/store-unit.js";
 import { db, getRequestApiKeyId, getRequestGrant } from "@synap/database";
-import { isFencedGrant } from "../../../access/grant-door-fence.js";
+import {
+  APP_PERSON_WRITE_UNSUPPORTED,
+  isFencedGrant,
+} from "../../../access/grant-door-fence.js";
+import { APP_PERSON_KEY_TYPE } from "@synap/database/schema";
 import { grantWriteDenial } from "../../../utils/grant-write-check.js";
 import { createHubProtocolCallerContext } from "../utils.js";
 import { resolveCaptureActorUserId } from "../../../services/capture-agent/resolve-capture-actor.js";
 import { buildCaptureNarrativeSummary } from "../../../services/capture-agent/capture-narrative.js";
+import {
+  assertCaptureMayBeFiled,
+  readCaptureSessionRule,
+} from "../../../services/capture-agent/capture-graph-governance.js";
 import { loadRouteSuggestions } from "../../../services/routing/load-route-suggestions.js";
 import { captureStatusForReceiptState } from "../../../services/capture-agent/capture-receipt-state.js";
 import {
@@ -53,10 +56,9 @@ import {
 } from "../../../services/capture-agent/fenced-capture-graph.js";
 import { validateCaptureGraphRefs } from "./_capture-graph-dedup.js";
 import {
-  shouldPersistCapturePlan,
-  captureStructureToGraph,
-  type CaptureStructureLike,
-} from "../../../services/capture-agent/capture-structure-to-graph.js";
+  submitPersonCapture,
+  type PersonCaptureOutcome,
+} from "../../../services/capture-agent/submit-person-capture.js";
 import { ErrorSchema } from "./_codecs/_openapi.js";
 import {
   CaptureGraphRawSourceSchema,
@@ -101,7 +103,7 @@ import {
 } from "./_shared.js";
 import { jsonGoverned } from "../proposal-response.js";
 import { getConfinedWorkspace } from "../confine-workspace.js";
-import { resolveVerifiedSessionId } from "../_middleware/session.js";
+import { requireOwnedSessionHandle } from "../_middleware/session.js";
 import { stageCaptureSources } from "../../../services/intake/record-structure-intake.js";
 import {
   FORMAT_SNIFF_HEAD_BYTES,
@@ -455,6 +457,21 @@ export function registerCaptureRoutes(app: HubHono): void {
     if ("error" in corpusActor)
       return c.json({ error: corpusActor.error }, 400);
 
+    // A session named in the body must be the caller's own: refused before
+    // anything is written. No id stays a top-level run; the header is never
+    // read here.
+    let corpusSessionId: string | undefined;
+    try {
+      corpusSessionId =
+        (await requireOwnedSessionHandle(userId, null, body.sessionId)) ??
+        undefined;
+    } catch (err) {
+      return c.json(
+        { error: err instanceof Error ? err.message : "Session refused" },
+        httpStatusForTrpcError(err)
+      ) as never;
+    }
+
     try {
       // Refused now (403), not in the worker where no caller hears it.
       // The run's session lands in a space of a fenced key's grant, never none.
@@ -489,7 +506,7 @@ export function registerCaptureRoutes(app: HubHono): void {
           // that session's project (finding c56ef9c7). No explicit session:
           // a top-level run (founder, plan e4d69d6b decision 2). The body
           // handle is still verified (owner floor) in `resolveImportSession`.
-          sessionId: body.sessionId ?? null,
+          sessionId: corpusSessionId ?? null,
         }
       );
       // The worker's ImportCorpusPayload, with the queue's send options:
@@ -759,6 +776,19 @@ export function registerCaptureRoutes(app: HubHono): void {
    * POST /capture/structure
    */
   app.post("/capture/structure", async (c) => {
+    // A connected app does not capture for the person yet: this door stores
+    // words, spends AI and files a plan of ANY kind, where the AI places it.
+    // The grant checked below bounds the first of those only, so the app is
+    // refused here as it was by the write baseline (29 Dec 2026).
+    if (c.get("keyType") === APP_PERSON_KEY_TYPE) {
+      return c.json(
+        {
+          error: APP_PERSON_WRITE_UNSUPPORTED,
+          code: "GRANT_DOOR_UNSUPPORTED",
+        },
+        403
+      );
+    }
     if (
       !hasScope(c.get("scopes") as string[], "hub-protocol.read") &&
       !hasScope(c.get("scopes") as string[], "mcp.read")
@@ -810,7 +840,7 @@ export function registerCaptureRoutes(app: HubHono): void {
       const caller = captureRouter.createCaller(
         ctx as Parameters<typeof captureRouter.createCaller>[0]
       );
-      const result = await caller.structure({
+      const structureCall = {
         text: body.text,
         file: body.file,
         url: body.url,
@@ -818,7 +848,42 @@ export function registerCaptureRoutes(app: HubHono): void {
         context: body.context,
         instructions: body.instructions,
         previousEntities: body.previousEntities,
-      });
+      };
+      // A PERSON's capture goes through the ONE person door: the words are
+      // stored first, then structured, then the plan is filed as a proposal
+      // that waits (`submitPersonCapture`; tRPC `capture.submit` is the same
+      // door). An AGENT's call is unchanged: it structures and drives its own
+      // /capture/graph write.
+      const structureAgentUserId = c.get("agentUserId") as string | undefined;
+      let personOutcome: PersonCaptureOutcome | null = null;
+      let result: Awaited<ReturnType<typeof caller.structure>>;
+      if (structureAgentUserId) {
+        result = await caller.structure(structureCall);
+      } else {
+        // Before anything is stored: the words are a document of the person's.
+        const denial = await grantWriteDenial({
+          subjectType: "document",
+          action: "create",
+          workspaceId: workspaceId ?? null,
+        });
+        if (denial) return c.json({ error: denial }, 403);
+        personOutcome = await submitPersonCapture({
+          userId,
+          workspaceId: workspaceId ?? null,
+          input: structureCall,
+          structure: (i) =>
+            caller.structure(i as Parameters<typeof caller.structure>[0]),
+        });
+        // Refused, rate-limited, timed out, threw: the words are stored and
+        // marked; THIS door's answer is the failure it always gave.
+        if (
+          personOutcome.kind === "structure_failed" ||
+          personOutcome.kind === "filing_failed"
+        ) {
+          throw personOutcome.error;
+        }
+        result = personOutcome.structure as typeof result;
+      }
 
       // ── CONFIRM MODE (the server holds the plan) ──────────────────────────
       // A HUMAN interactive caller (no agentUserId) gets the produced plan
@@ -829,80 +894,10 @@ export function registerCaptureRoutes(app: HubHono): void {
       // caller (agentUserId set) still gets the ephemeral plan to drive its own
       // /capture/graph write. Degraded / clarifying-followUp / empty plans are
       // returned unchanged — we only change what happens AFTER a plan exists.
-      const structureAgentUserId = c.get("agentUserId") as string | undefined;
-      const structurePlan = result as CaptureStructureLike;
-      if (!structureAgentUserId && shouldPersistCapturePlan(structurePlan)) {
-        const { entities, relations } = captureStructureToGraph(structurePlan);
-        // Placement is the structure procedure's `placement` block, through
-        // THE destination rule as a HEADLESS door: a deterministic placement
-        // is honoured; an AI suggestion is NEVER applied here — the plan files
-        // where it would have landed without the AI, and the suggestion is
-        // returned (`pendingWorkspaceSwitch`) for the caller to confirm.
-        // (`targetWorkspaceId` mixes the AI's pick with a deterministic
-        // placement, so filing into it silently applied the AI's guess.)
-        const structurePlacement = (result as { placement?: CapturePlacement })
-          .placement;
-        const targetWorkspaceId = deriveWorkspacePlacementView(
-          structurePlacement,
-          { kind: "default" },
-          { interactive: false }
-        ).destination.workspaceId;
-        const structurePendingSwitch = pendingSwitchFromPlacement(
-          structurePlacement,
-          (result as { targetWorkspaceConfidence?: number | null })
-            .targetWorkspaceConfidence
-        );
-        // Retain what the human actually typed/linked on the proposal.
-        //
-        // Structuring is lossy: `captureStructureToGraph` keeps the extracted
-        // entities, not the sentence they came from. Rejected proposals are
-        // never deleted, so carrying rawSource means a rejected capture still
-        // leaves a durable record of the original input — otherwise rejecting
-        // discards the only copy.
-        //
-        // The MCP capture handler already passes rawSource; this path was the
-        // outlier. The three per-call-site caps (100_000 / 8_000 / none) are
-        // now ONE — `submitCaptureGraph` enforces RAW_SOURCE_MAX_CHARS itself,
-        // so this door no longer slices.
-        const structureRawSource =
-          body.text || body.url
-            ? {
-                ...(body.text ? { rawText: body.text } : {}),
-                ...(body.url ? { sourceUrl: body.url } : {}),
-              }
-            : undefined;
-
-        // WHAT was captured and FROM WHERE. This door filed EVERY structured
-        // capture with no summary at all, so the proposal inbox showed the
-        // core's count fallback ("Proposed graph: 4 entities, 2 links") for the
-        // single highest-volume capture lane — while the user's own sentence,
-        // the thing they actually typed, sat right here in `body.text`.
-        const structureSummary = buildCaptureNarrativeSummary({
-          sourceLabel: body.url ? "Web capture" : "Capture",
-          instruction: body.text,
-          sourceUrl: body.url,
-        });
-
-        // The run room structure ensured — the pending proposal files into it,
-        // so the session IS the review pack (intake decision 1).
-        const runSessionId = (result as { sessionId?: string | null })
-          .sessionId;
-        // The raw `structure` already staged for this capture (its intake echo).
-        const structureSourceIds =
-          (result as { intake?: { sourceDocumentIds?: string[] } }).intake
-            ?.sourceDocumentIds ?? [];
-        const graph = await submitCaptureGraph({
-          ...(structureSourceIds.length
-            ? { sourceDocumentIds: structureSourceIds }
-            : {}),
-          userId,
-          workspaceId: targetWorkspaceId,
-          ...(runSessionId ? { sessionId: runSessionId } : {}),
-          entities,
-          relations,
-          ...(structureRawSource ? { rawSource: structureRawSource } : {}),
-          ...(structureSummary ? { summary: structureSummary } : {}),
-        });
+      if (personOutcome?.kind === "filed") {
+        const { entities, graph } = personOutcome;
+        const targetWorkspaceId = personOutcome.targetWorkspaceId;
+        const structurePendingSwitch = personOutcome.pendingSwitch;
         // Forward the WHOLE submit result, not a hand-picked subset. This door
         // previously re-typed the response by hand and dropped six fields the
         // service computes — including `duplicateCheck` (the
@@ -1208,29 +1203,31 @@ export function registerCaptureRoutes(app: HubHono): void {
       const captureActorUserId = await resolveCaptureActorUserId(c, undefined, {
         always: true,
       });
+      // Event-mode scoping: forward the active focus session so captured
+      // entities link to it via `session --produced--> entity`. The verified
+      // X-Session-Id header is the session; a body handle (what
+      // /capture/structure returned) is the more exact of the two when the
+      // caller OWNS it, and is REFUSED when not, so a session that asks first
+      // always holds the write that names it.
+      const sessionId = await requireOwnedSessionHandle(
+        userId,
+        c.get("sessionId"),
+        body.sessionId
+      );
       const ctx = await createHubProtocolCallerContext(
         userId,
         scopes,
         workspaceId,
         null,
-        null,
+        // The verified session rides the context: `capture.execute` judges the
+        // session it is given again, and a room member's session (accepted
+        // here) must not be lost there.
+        sessionId ?? null,
         captureActorUserId
       );
       const caller = captureRouter.createCaller(
         ctx as Parameters<typeof captureRouter.createCaller>[0]
       );
-      // Event-mode scoping: forward the active focus session so captured
-      // entities link to it via `session --produced--> entity`. The verified
-      // X-Session-Id header wins; otherwise the body's handle (what
-      // /capture/structure returned) — honoured only when the caller OWNS that
-      // session. A body-only caller used to lose the session, so a degraded
-      // salvage landed outside the run the rerun door replaces.
-      const sessionId = await resolveVerifiedSessionId(
-        userId,
-        c.get("sessionId"),
-        body.sessionId
-      );
-
       const result = await caller.execute({
         entities: body.entities,
         relations: body.relations ?? [],
@@ -1335,7 +1332,9 @@ export function registerCaptureRoutes(app: HubHono): void {
         workspaceId: workspaceId ?? null,
         userId,
         trpcCtx: trpcCtx as unknown as Record<string, unknown>,
-        sessionId: body.sessionId ?? null,
+        sessionId:
+          (await requireOwnedSessionHandle(userId, null, body.sessionId)) ??
+          null,
         projectId: body.projectId ?? null,
       });
       const result = await orchestrator.analyze({
@@ -1453,7 +1452,9 @@ export function registerCaptureRoutes(app: HubHono): void {
         workspaceId: workspaceId ?? null,
         userId,
         trpcCtx: trpcCtx as unknown as Record<string, unknown>,
-        sessionId: body.sessionId ?? null,
+        sessionId:
+          (await requireOwnedSessionHandle(userId, null, body.sessionId)) ??
+          null,
         projectId: body.projectId ?? null,
       });
       const result = await orchestrator.apply({
@@ -1478,17 +1479,11 @@ export function registerCaptureRoutes(app: HubHono): void {
       return c.json(result);
     } catch (err) {
       logger.error({ err, userId }, "POST /import/apply failed");
-      // Surface BAD_REQUEST (missing/non-pending proposal, empty ops) as 400.
-      const code =
-        err &&
-        typeof err === "object" &&
-        "code" in err &&
-        (err as { code?: string }).code === "BAD_REQUEST"
-          ? 400
-          : 500;
+      // BAD_REQUEST (missing/non-pending proposal, empty ops) is 400; a
+      // session the caller may not name is 403.
       return c.json(
         { error: err instanceof Error ? err.message : "Unknown error" },
-        code
+        httpStatusForTrpcError(err)
       );
     }
   });
@@ -1801,12 +1796,28 @@ export function registerCaptureRoutes(app: HubHono): void {
     const acting = await resolveActingContext(c, body);
     if (!acting.ok) return c.json({ error: acting.error }, acting.status);
     const { userId, workspaceId } = acting;
+    // The session the graph is written in: the verified header, else a body
+    // handle that is the caller's own (refused otherwise). Its rule (a session
+    // whose writes are proposals) decides the graph, so it is never a guess.
+    let graphSessionId: string | undefined;
+    try {
+      graphSessionId = await requireOwnedSessionHandle(
+        userId,
+        c.get("sessionId") as string | undefined,
+        body.sessionId
+      );
+    } catch (err) {
+      return c.json(
+        { error: err instanceof Error ? err.message : "Session refused" },
+        httpStatusForTrpcError(err)
+      );
+    }
     const entities = body.entities;
     const relations = Array.isArray(body.relations) ? body.relations : [];
     const dryRunScope = {
       workspaceId: workspaceId ?? null,
       projectId: body.projectId ?? null,
-      sessionId: body.sessionId ?? null,
+      sessionId: graphSessionId ?? null,
     };
     // A problem with the call itself: a 400 on a real send, the dry run's own
     // `invalid` answer when the caller asked for one.
@@ -1935,6 +1946,18 @@ export function registerCaptureRoutes(app: HubHono): void {
         workspaceId: workspaceId ?? null,
       });
       if (denial) return c.json({ error: denial }, 403);
+      // A TRIAL run stages nothing either: refused here, before the source
+      // is written, as the capture core refuses the graph.
+      if (graphAgentUserId) {
+        try {
+          assertCaptureMayBeFiled(await readCaptureSessionRule(graphSessionId));
+        } catch (err) {
+          return c.json(
+            { error: err instanceof Error ? err.message : "Refused" },
+            httpStatusForTrpcError(err)
+          );
+        }
+      }
     }
     const graphSources =
       graphRawText || graphRawUrl
@@ -1942,12 +1965,7 @@ export function registerCaptureRoutes(app: HubHono): void {
             database: db,
             userId,
             workspaceId: workspaceId ?? null,
-            sessionId:
-              (await resolveVerifiedSessionId(
-                userId,
-                c.get("sessionId"),
-                body.sessionId
-              )) ?? null,
+            sessionId: graphSessionId ?? null,
             door: "capture.graph",
             source: {
               ...(graphRawText ? { text: graphRawText } : {}),
@@ -1972,7 +1990,7 @@ export function registerCaptureRoutes(app: HubHono): void {
         ...(body.sourceMessageId
           ? { sourceMessageId: body.sourceMessageId }
           : {}),
-        ...(body.sessionId ? { sessionId: body.sessionId } : {}),
+        ...(graphSessionId ? { sessionId: graphSessionId } : {}),
         ...(rawSource?.success ? { rawSource: rawSource.data } : {}),
         entities: body.entities,
         relations,

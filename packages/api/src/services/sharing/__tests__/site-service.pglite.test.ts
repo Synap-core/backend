@@ -636,6 +636,68 @@ describe("an agent's site is ONE proposal; approval writes it WITHOUT a token", 
     expect((await manifest(live.token!)).status).toBe(200);
   });
 
+  it.each([
+    ["its name", `update projects set name = name || ' 2' where id=$1`],
+    [
+      "its description",
+      `update projects set description = 'Other words' where id=$1`,
+    ],
+  ])(
+    "approval refuses when what the public would see of the project changed since: %s",
+    async (_what, change) => {
+      await human(A).setPolicy({
+        workspaceId: W,
+        policy: {
+          ...SITE_POLICY,
+          kinds: {
+            ...SITE_POLICY.kinds,
+            project: {
+              ...SITE_POLICY.kinds.project,
+              public: {
+                ...SITE_POLICY.kinds.project.public,
+                fields: ["title", "description"],
+              },
+            },
+          },
+        },
+      });
+      await agent.configureSite({ projectId: P_OTHER, config: CONFIG });
+      const payload = h.gateCalls.at(-1)!.data as Record<string, unknown>;
+      await q(change, [P_OTHER]);
+      const run = (data: Record<string, unknown>) =>
+        errOf(
+          proposalExecRegistry.resolve("share/create", "create")!.execute({
+            proposal: {
+              id: randomUUID(),
+              targetType: "share",
+              proposalType: "create",
+              data: { data },
+              subjectUserId: A,
+              agentUserId: AG,
+              workspaceId: W,
+            },
+            userId: A,
+            input: { proposalId: randomUUID() },
+            deps: {
+              emitProposalReviewed: vi.fn(),
+              reportProposalOutcome: vi.fn(),
+            },
+          } as never)
+        );
+      expect(await run(payload)).toMatchObject({
+        code: "CONFLICT",
+        message: expect.stringMatching(/changed since.*ask for the site again/),
+      });
+      const { metadataFingerprint: _gone, ...rest } = payload;
+      expect(await run(rest)).toMatchObject({
+        code: "PRECONDITION_FAILED",
+        message: expect.stringMatching(/ask for the site again/),
+      });
+      expect(await siteRows(P_OTHER)).toHaveLength(0);
+      await human(A).setPolicy({ workspaceId: W, policy: SITE_POLICY });
+    }
+  );
+
   it("approval re-checks NOW: a policy tightened while it waited refuses it", async () => {
     await agent.configureSite({ projectId: P_OTHER, config: CONFIG });
     const payload = h.gateCalls.at(-1)!.data as Record<string, unknown>;

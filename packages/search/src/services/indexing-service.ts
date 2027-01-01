@@ -7,6 +7,8 @@ import { getTypesenseAdminClient } from "../client.js";
 import {
   getDb,
   inArray,
+  asc,
+  gt,
   loadAllFacetSlugsBatchForTrustedIndexing,
   and,
   eq,
@@ -28,11 +30,28 @@ import {
 import type { AgentIndexRow } from "../indexers/agent-indexer.js";
 
 /**
- * Rows per Typesense import in a full reindex. Each entity/document row carries
- * its body (up to 64k), read from storage in parallel, so a pod-wide pass is
- * cut into batches rather than held whole in memory.
+ * Rows per read and per Typesense import in a full reindex: a page is read by
+ * id, written, then let go, so memory does not grow with the pod (each
+ * entity/document row carries its body, up to 64k).
  */
 const REINDEX_BATCH_SIZE = 200;
+
+/** Some ids, or the `limit` rows after `after`. */
+interface Page {
+  ids?: string[];
+  after?: string;
+  limit?: number;
+}
+type PageColumn = Parameters<typeof asc>[0];
+
+function inPage(column: PageColumn, page: Page) {
+  return and(
+    page.after ? gt(column, page.after) : undefined,
+    page.ids
+      ? inArray(column as typeof schema.entities.id, page.ids)
+      : undefined
+  );
+}
 
 /**
  * A Typesense 404 (`ObjectNotFound`): the document is not in the index. Any
@@ -225,8 +244,11 @@ export class IndexingService {
           // is (title-only until its light read; see fullReindex below). An
           // entity's, view's or skill's body is not indexed as a document: its
           // owner is (`indexableDocumentWhere`).
+          // A deleted document never comes back in through a late upsert: its
+          // delete took it out, and a restore puts it back.
           where: and(
             inArray(schema.documents.id, ids),
+            isNull(schema.documents.deletedAt),
             indexableDocumentWhere(schema.documents)
           ),
         });
@@ -244,10 +266,10 @@ export class IndexingService {
         });
 
       case "agents":
-        return this.fetchAgentRows(db, ids);
+        return this.fetchAgentRows(db, { ids });
 
       case "messages":
-        return this.fetchMessageRows(db, ids);
+        return this.fetchMessageRows(db, { ids });
 
       default:
         throw new Error(`Unknown collection: ${collection}`);
@@ -262,23 +284,14 @@ export class IndexingService {
    *   - ephemeral recap messages (`ephemeral = true`) — live-only, must NEVER be
    *     indexed or searchable.
    *
-   * When `ids` is omitted, ALL live/non-ephemeral messages are returned (full
-   * reindex). The `channels` INNER JOIN supplies `workspaceId` (absent from the
+   * `page` narrows to some ids, or to the next page after one. The `channels` INNER JOIN supplies `workspaceId` (absent from the
    * `messages` table).
    */
   private async fetchMessageRows(
     db: Awaited<ReturnType<typeof getDb>>,
-    ids?: string[]
+    page: Page
   ): Promise<any[]> {
-    const conditions = [
-      isNull(schema.messages.deletedAt),
-      eq(schema.messages.ephemeral, false),
-    ];
-    if (ids) {
-      conditions.push(inArray(schema.messages.id, ids));
-    }
-
-    return db
+    const query = db
       .select({
         id: schema.messages.id,
         channelId: schema.messages.channelId,
@@ -294,19 +307,26 @@ export class IndexingService {
         schema.channels,
         eq(schema.channels.id, schema.messages.channelId)
       )
-      .where(and(...conditions));
+      .where(
+        and(
+          isNull(schema.messages.deletedAt),
+          eq(schema.messages.ephemeral, false),
+          inPage(schema.messages.id, page)
+        )
+      )
+      .orderBy(asc(schema.messages.id));
+    return page.limit ? query.limit(page.limit) : query;
   }
 
   /**
    * Fetch agent rows for indexing, with their actor user's `userType` and
    * `createdByUserId` (the owner of a person's adjunct, see AgentIndexer).
    * Agents are pod-wide: no workspace column, and a built-in may have no
-   * user at all (LEFT JOIN). When `ids` is omitted, every agent (full
-   * reindex).
+   * user at all (LEFT JOIN). `page` as in `fetchMessageRows`.
    */
   private async fetchAgentRows(
     db: Awaited<ReturnType<typeof getDb>>,
-    ids?: string[]
+    page: Page
   ): Promise<AgentIndexRow[]> {
     const query = db
       .select({
@@ -323,8 +343,10 @@ export class IndexingService {
         actorCreatedByUserId: schema.users.createdByUserId,
       })
       .from(schema.agents)
-      .leftJoin(schema.users, eq(schema.users.id, schema.agents.userId));
-    return ids ? query.where(inArray(schema.agents.id, ids)) : query;
+      .leftJoin(schema.users, eq(schema.users.id, schema.agents.userId))
+      .where(inPage(schema.agents.id, page))
+      .orderBy(asc(schema.agents.id));
+    return page.limit ? query.limit(page.limit) : query;
   }
 
   /**
@@ -393,6 +415,60 @@ export class IndexingService {
   }
 
   /**
+   * The live rows of one collection, ordered by id: one page of them, or those
+   * of `page.ids` that are still live.
+   */
+  private async liveRows(
+    db: Awaited<ReturnType<typeof getDb>>,
+    collection: string,
+    page: Page
+  ): Promise<any[]> {
+    const paged = (column: PageColumn) => ({
+      orderBy: asc(column),
+      ...(page.limit ? { limit: page.limit } : {}),
+    });
+    switch (collection) {
+      case "entities":
+        return db.query.entities.findMany({
+          where: and(
+            isNull(schema.entities.deletedAt),
+            inPage(schema.entities.id, page)
+          ),
+          ...paged(schema.entities.id),
+        });
+      case "documents":
+        return db.query.documents.findMany({
+          columns: { workingState: false },
+          // A STAGED import item is not indexed until its group is built —
+          // except a Library item (`importItem`): kept means findable, by
+          // its title before the light read and its read text after.
+          where: and(
+            isNull(schema.documents.deletedAt),
+            indexableDocumentWhere(schema.documents),
+            inPage(schema.documents.id, page)
+          ),
+          ...paged(schema.documents.id),
+        });
+      case "views":
+        return db.query.views.findMany({
+          where: inPage(schema.views.id, page),
+          ...paged(schema.views.id),
+        });
+      case "channels":
+        return db.query.channels.findMany({
+          where: inPage(schema.channels.id, page),
+          ...paged(schema.channels.id),
+        });
+      case "agents":
+        return this.fetchAgentRows(db, page);
+      case "messages":
+        return this.fetchMessageRows(db, page);
+      default:
+        throw new Error(`Unknown collection: ${collection}`);
+    }
+  }
+
+  /**
    * Full reindex: fetch all live records from DB, upsert into Typesense,
    * then delete Typesense docs that no longer exist in DB.
    *
@@ -412,66 +488,42 @@ export class IndexingService {
       if (!indexer) continue;
 
       try {
-        // 1. Fetch all live records from DB
-        let dbRecords: any[] = [];
-        switch (collection) {
-          case "entities":
-            dbRecords = await this.attachFacetSlugs(
-              db,
-              await db.query.entities.findMany({
-                where: (e, { isNull }) => isNull(e.deletedAt),
-              })
-            );
-            break;
-          case "documents":
-            dbRecords = await db.query.documents.findMany({
-              columns: { workingState: false },
-              // A STAGED import item is not indexed until its group is built —
-              // except a Library item (`importItem`): kept means findable, by
-              // its title before the light read and its read text after.
-              where: (d, { isNull, and }) =>
-                and(isNull(d.deletedAt), indexableDocumentWhere(d)),
-            });
-            break;
-          case "views":
-            dbRecords = await db.query.views.findMany();
-            break;
-          case "channels":
-            dbRecords = await db.query.channels.findMany();
-            break;
-          case "agents":
-            dbRecords = await this.fetchAgentRows(db);
-            break;
-          case "messages":
-            dbRecords = await this.fetchMessageRows(db);
-            break;
-          default:
-            continue;
-        }
-
-        // 2. Convert and upsert into Typesense, a batch at a time: entities and
-        // documents carry their stored body (up to 64k each), read here as
-        // `fetchDocuments` reads it, so a full reindex never writes a row
-        // WITHOUT the text an incremental index gave it.
+        // 1. Read the live records a page at a time, by id (stable while rows
+        // change), and upsert each page. Entities and documents carry their
+        // stored body, read here as `fetchDocuments` reads it, so a full
+        // reindex never writes a row WITHOUT the text an incremental index
+        // gave it.
         let upserted = 0;
         let failed = 0;
         let firstRejection: string | undefined;
-        for (let i = 0; i < dbRecords.length; i += REINDEX_BATCH_SIZE) {
+        const liveIds = new Set<string>();
+        let after: string | undefined;
+        for (;;) {
+          const rows = await this.liveRows(db, collection, {
+            after,
+            limit: REINDEX_BATCH_SIZE,
+          });
+          for (const r of rows) liveIds.add(r.id);
           const batch = await this.withStoredBodies(
             collection,
             db,
-            dbRecords.slice(i, i + REINDEX_BATCH_SIZE)
+            collection === "entities"
+              ? await this.attachFacetSlugs(db, rows)
+              : rows
           );
           const searchDocs = await indexer.toSearchDocuments(batch);
-          if (searchDocs.length === 0) continue;
-          const importResult = await client
-            .collections(collection)
-            .documents()
-            .import(searchDocs, { action: "upsert" });
-          upserted += importResult.filter((r: any) => r.success).length;
-          const rejectedHere = importResult.filter((r: any) => !r.success);
-          failed += rejectedHere.length;
-          firstRejection ??= rejectionMessage(rejectedHere[0]);
+          if (searchDocs.length > 0) {
+            const importResult = await client
+              .collections(collection)
+              .documents()
+              .import(searchDocs, { action: "upsert" });
+            upserted += importResult.filter((r: any) => r.success).length;
+            const rejectedHere = importResult.filter((r: any) => !r.success);
+            failed += rejectedHere.length;
+            firstRejection ??= rejectionMessage(rejectedHere[0]);
+          }
+          if (rows.length < REINDEX_BATCH_SIZE) break;
+          after = rows[rows.length - 1].id;
         }
         if (failed > 0) {
           console.error(
@@ -479,12 +531,11 @@ export class IndexingService {
           );
         }
 
-        // 3. Delete Typesense docs that no longer exist in DB
+        // 2. Delete Typesense docs that no longer exist in DB
         // Use the export endpoint to stream all document IDs from Typesense.
         // A row whose body could not be read is still LIVE (its previous
         // entry is kept), so liveIds counts every DB row, not the batches.
-        const liveIds = new Set(dbRecords.map((r: any) => r.id));
-        let deleted = 0;
+        const unseen: string[] = [];
         try {
           const exported = await client
             .collections(collection)
@@ -494,23 +545,33 @@ export class IndexingService {
           for (const line of lines) {
             try {
               const doc = JSON.parse(line);
-              if (doc.id && !liveIds.has(doc.id)) {
-                try {
-                  await client
-                    .collections(collection)
-                    .documents(doc.id)
-                    .delete();
-                  deleted++;
-                } catch {
-                  // already gone
-                }
-              }
+              if (doc.id && !liveIds.has(doc.id)) unseen.push(doc.id);
             } catch {
               // malformed line — skip
             }
           }
         } catch {
           // export may fail for empty collections — fine
+        }
+
+        // A record created while the pages were read can sit behind the
+        // cursor, already indexed by its own write: ask again before deleting.
+        // Outside the catch above, so a failed read deletes nothing and says so.
+        let deleted = 0;
+        for (let i = 0; i < unseen.length; i += REINDEX_BATCH_SIZE) {
+          const ids = unseen.slice(i, i + REINDEX_BATCH_SIZE);
+          const alive = new Set(
+            (await this.liveRows(db, collection, { ids })).map((r) => r.id)
+          );
+          for (const id of ids) {
+            if (alive.has(id)) continue;
+            try {
+              await client.collections(collection).documents(id).delete();
+              deleted++;
+            } catch {
+              // already gone
+            }
+          }
         }
 
         results[collection] = {

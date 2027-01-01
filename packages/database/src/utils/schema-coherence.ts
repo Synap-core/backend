@@ -25,6 +25,7 @@
  * to run (or was reverted).
  */
 
+import { entityIdentitySignals } from "../schema/entity-identity-signals.js";
 import { getTableConfig } from "drizzle-orm/pg-core";
 import { sql } from "../client-pg.js";
 import {
@@ -425,6 +426,11 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "property_defs",
     column: "target_profile_id",
     addedBy: "0057_unified_relations.sql",
+  },
+  {
+    table: "property_defs",
+    column: "target_profile_ids",
+    addedBy: "0598_property_defs_target_profile_ids.sql",
   },
 
   // channels — V2 columns (0066 drizzle + 0099 custom catch-up)
@@ -1322,6 +1328,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "grantee_email",
     addedBy: "0588_person_page_shares.sql",
   },
+  // A public link kept, encrypted (0613). Every publish that makes a link
+  // writes it, so without it publishing 500s.
+  {
+    table: "resource_shares",
+    column: "token_encrypted",
+    addedBy: "0613_share_link_kept.sql",
+  },
 
   // A session's OWN phases (0270). Every session read selects `stages`, so a
   // missing column 500s every session door exactly as `criteria` would.
@@ -1758,6 +1771,20 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "oauth_clients",
     column: "requested_pod_place",
     addedBy: "0582_app_pod_place.sql",
+  },
+  // The picture a pod app declares (0614): every client read selects it, as
+  // above.
+  {
+    table: "oauth_clients",
+    column: "logo",
+    addedBy: "0614_oauth_client_logo.sql",
+  },
+  // The lasting names of a document's paragraphs (0617). Every markdown save
+  // writes them; without the table the save goes on and logs an error.
+  {
+    table: "document_block_names",
+    column: "retired",
+    addedBy: "0617_document_block_names.sql",
   },
   // Pod app refresh tokens (0339). /token's refresh grant and /revoke read
   // and write them, and revoking an app revokes them: without the table the
@@ -3465,6 +3492,11 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
   },
   {
     table: "agent_templates",
+    column: "install_package",
+    addedBy: "0609_agent_template_install_package.sql",
+  },
+  {
+    table: "agent_templates",
     column: "tool_groups",
     addedBy: "0407_agent_template_tool_surface.sql",
   },
@@ -3671,6 +3703,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "invites",
     column: "token_digest",
     addedBy: "0353_invites_token_digest.sql",
+  },
+  // An invite's earlier links (0612): the token lookup names the column, so a
+  // missing one fails every invite preview, accept and create.
+  {
+    table: "invites",
+    column: "earlier_token_digests",
+    addedBy: "0612_invites_earlier_links.sql",
   },
   // A project invite (0529) names its project and the shared record: a
   // missing column fails every invite read (the drizzle select names them).
@@ -3885,6 +3924,17 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "working_state_revision",
     addedBy: "0275_document_content_revision.sql",
   },
+  // 0600 — a deck's structure, written and kept with every body.
+  {
+    table: "documents",
+    column: "structure",
+    addedBy: "0600_document_structure.sql",
+  },
+  {
+    table: "document_versions",
+    column: "structure",
+    addedBy: "0600_document_structure.sql",
+  },
   // 0276 — exposure substrate. Every share read and write names the audience,
   // state, anchor and workspace of a `resource_shares` row, so without them
   // every sharing door 500s.
@@ -4038,6 +4088,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "skills",
     column: "input_map",
     addedBy: "0368_intent_input_schema.sql",
+  },
+  // What a verb offers for something typed (0610): every read of a skill row
+  // selects it, so a missing column fails the whole registry.
+  {
+    table: "skills",
+    column: "offer",
+    addedBy: "0610_skill_offer.sql",
   }, // "Later" on a request (0381): the needs-you read joins it on every
   // Review page and count, so a missing table fails every needs-you read.
   {
@@ -4220,6 +4277,9 @@ const REQUIRED_INDEX_TABLES = [
   // Hands-off windows (0595): `uq_hands_off_windows_open` IS "one open window
   // per person".
   handsOffWindows,
+  // Identity signals (0611): the unique index over (type, value, record) IS
+  // "one row per record and signal"; every registration conflicts on it.
+  entityIdentitySignals,
 ] as const;
 
 /** Every index declared in the drizzle schema but absent from the live DB. */

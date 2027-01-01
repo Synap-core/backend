@@ -125,9 +125,12 @@ describe("waits: one write door (Waits plan W1)", () => {
 
   it("only waits-service writes the waits table", () => {
     const writers = files
-      .map((f) => ({
-        file: relative(ROOT, f),
-        writes: writesIn(stripComments(readFileSync(f, "utf8"), "ts")),
+      .map((f) => ({ file: relative(ROOT, f), src: readFileSync(f, "utf8") }))
+      // Every write form names the table: only those files are worth stripping.
+      .filter(({ src }) => /waits/i.test(src))
+      .map(({ file, src }) => ({
+        file,
+        writes: writesIn(stripComments(src, "ts")),
       }))
       .filter((w) => w.writes.length > 0)
       .map((w) => `${w.file}: ${w.writes.join(" | ")}`);

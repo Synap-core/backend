@@ -79,7 +79,11 @@ const PERSONALITY_LEFT_OUT_HOW =
 const PERSONALITY_TOO_LONG_HOW =
   "Follow these on every turn unless the person says otherwise. Your personality's words are too long to send; the person can shorten them.";
 
-export type StandingBlock =
+/**
+ * `author: "me"` on a block says it holds only the rules the person wrote
+ * (`./own-rules.ts`), as the caller asked. Absent: everyone's that apply.
+ */
+export type StandingBlock = { author?: "me" } & (
   | {
       status: "served";
       /** Absent when something did not fit: passed back, it would never be sent. */
@@ -118,7 +122,8 @@ export type StandingBlock =
       how: string;
     }
   | { status: "unchanged"; version: string }
-  | { status: "unavailable"; why: StandingUnavailable; message: string };
+  | { status: "unavailable"; why: StandingUnavailable; message: string }
+);
 
 /**
  * THE "too long to send" answer, read by the delivery and by Know-how
@@ -213,15 +218,27 @@ export type StandingSpace = string | null | (() => Promise<string | null>);
  * @param agentUserId the calling agent; absent (a person's own key): `null`.
  * @param personUserId the person the calling key acts for.
  * @param knownVersion the version the caller already holds (`standingVersion`).
+ * @param author `me`: only the rules the person wrote. The block repeats it,
+ *   whatever its status, so a caller knows whose rules it holds.
  * @returns `null` when there is nothing to say: no agent is calling, or the
  *   pod runs it (its turn carries the rules).
  */
-export async function standingBlockFor(input: {
+export async function standingBlockFor(
+  input: StandingAsk
+): Promise<StandingBlock | null> {
+  const block = await blockOf(input);
+  return block && input.author ? { author: input.author, ...block } : block;
+}
+
+interface StandingAsk {
   agentUserId: string | undefined;
   personUserId: string;
   workspaceId: StandingSpace;
   knownVersion?: string | undefined;
-}): Promise<StandingBlock | null> {
+  author?: "me" | undefined;
+}
+
+async function blockOf(input: StandingAsk): Promise<StandingBlock | null> {
   if (!input.agentUserId) return null;
   const unavailable = (why: StandingUnavailable): StandingBlock => ({
     status: "unavailable",
@@ -240,6 +257,7 @@ export async function standingBlockFor(input: {
           : input.workspaceId,
       grant: getRequestGrant() ?? null,
       keyPersonUserId: input.personUserId,
+      ...(input.author ? { author: input.author } : {}),
     });
   } catch (err) {
     logger.warn(

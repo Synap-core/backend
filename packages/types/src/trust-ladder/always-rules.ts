@@ -151,7 +151,12 @@ export function deriveAlwaysRuleOptions(
   const reach = ctx.capabilityTarget
     ? !isNonWidenableGovernanceReason(ctx.governanceReason)
     : ruleCanReachReason(ctx.governanceReason);
-  const mark = reach ? null : governanceReasonMark(ctx.governanceReason);
+  const mark = reach
+    ? null
+    : governanceReasonMark(ctx.governanceReason, {
+        targetType: ctx.eventKey?.split(".")[0],
+        locale: opts.locale,
+      });
   const refused = reach
     ? null
     : {

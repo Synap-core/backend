@@ -115,17 +115,22 @@ export function buildFallbackTitle(params: {
 }): string {
   const { changeType, profileSlug, targetType, targetName, proposalType } =
     params;
+  const ofRecord = !!profileSlug && targetType === "entity";
 
   if (!changeType && !proposalType) {
     // With no action at all the title names the request itself ("Request",
     // "Request: Task"), never a bare noun: the door's no-verb sentence.
-    return buildObjectActionTitle({ objectKind: profileSlug ?? targetType });
+    return buildObjectActionTitle({
+      objectKind: profileSlug ?? targetType,
+      ofRecord,
+    });
   }
 
   return buildObjectActionTitle({
     action: proposalType,
     fallbackAction: changeType,
     objectKind: profileSlug ?? targetType,
+    ofRecord,
     objectName: targetName,
   });
 }

@@ -228,23 +228,28 @@ describe("PRINCIPAL is a LABEL, never a FILTER", () => {
 
   /**
    * The first exception (bfff06584, 2026-10-18): a LIBRARY proposal
-   * (`targetType === "library"`) belongs to its subject alone, so
-   * `isForeignLibraryProposal` reads `subjectUserId` — for that target type
-   * only, never as a general floor. Every line of a filter module that names
+   * (`targetType === "library"`) belongs to its subject alone, and so does
+   * a message waiting to go out (`"messaging"`):
+   * `isForeignLibraryProposal` reads `subjectUserId` — for those target types
+   * only (`PERSONAL_TARGET_TYPES`), never as a general floor. Every line of a
+   * filter module that names
    * `subjectUserId` must be one of these exact forms; anything else (a general
    * `subjectUserId === viewer` floor) fails here.
    */
   const LIBRARY_SUBJECT_FORMS = [
     /^\s*proposal: \{ targetType: string \| null; subjectUserId: string \| null \},$/,
-    /^\s*return proposal\.targetType === "library" && proposal\.subjectUserId !== userId;$/,
+    /^\s*isPersonalTarget\(proposal\.targetType\) && proposal\.subjectUserId !== userId$/,
     /^\s*subjectUserId: true,$/,
     /^\s*subjectUserId: proposals\.subjectUserId,$/,
+    // The review ladder's personal rung (`personalOwnerOf`): it only admits.
+    /^\s*subjectUserId\?: string \| null;$/,
+    /^\s*\? \(row\.subjectUserId \?\? null\)$/,
   ];
 
   it("the Library exception forms still recognise their own lines", () => {
     expect(
       LIBRARY_SUBJECT_FORMS[1].test(
-        '  return proposal.targetType === "library" && proposal.subjectUserId !== userId;'
+        "    isPersonalTarget(proposal.targetType) && proposal.subjectUserId !== userId"
       )
     ).toBe(true);
     expect(

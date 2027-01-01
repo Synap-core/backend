@@ -41,6 +41,7 @@ import {
   readReversibleDefault,
   ProposalStatus,
   type AppWithGrants,
+  ownsSpaceWhere,
 } from "@synap/database";
 import {
   APP_PERSON_KEY_TYPE,
@@ -484,10 +485,7 @@ async function spacesOwnerMayWriteIn(
       .select({ id: workspaces.id })
       .from(workspaces)
       .where(
-        and(
-          inArray(workspaces.id, [...ids]),
-          eq(workspaces.ownerId, ownerUserId)
-        )
+        and(inArray(workspaces.id, [...ids]), ownsSpaceWhere(ownerUserId))
       ),
     db
       .select({ id: workspaceMembers.workspaceId })

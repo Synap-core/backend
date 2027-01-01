@@ -5,7 +5,7 @@
     "packages/types/src/fact-catalog (payload schemas)",
     "packages/types/src/events/unified.ts (naming grammar)"
   ],
-  "eventCount": 207,
+  "eventCount": 212,
   "events": [
     {
       "key": "ENTITY_CREATED",
@@ -251,7 +251,7 @@
       "type": "entity.signal.completed",
       "label": "Needs a look",
       "domain": "Entity",
-      "description": "Runs once when something passes its due date or is about to, stays too long in one status, or a pause is ready for review.",
+      "description": "Runs once when something is late or nearly due, stuck in one status, gone quiet (no contact), or its pause is due a review.",
       "subject": { "type": "entity", "id": "the entity" },
       "source": "pod",
       "class": "fact",
@@ -289,6 +289,31 @@
           "detail": { "type": "string" }
         },
         "required": ["signal", "subjectType", "subjectId"],
+        "additionalProperties": {}
+      }
+    },
+    {
+      "key": "ENTITY_DATE_REACHED",
+      "type": "entity.date_reached.completed",
+      "label": "Date arrived",
+      "domain": "Entity",
+      "description": "Runs once when a record's own date arrives, such as an event's start or end.",
+      "subject": { "type": "entity", "id": "the entity" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "fan-out",
+      "reachesMatcher": true,
+      "waitable": true,
+      "filterKeys": ["profileSlug", "field", "role", "date"],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "profileSlug": { "type": "string" },
+          "field": { "type": "string" },
+          "role": { "type": "string" },
+          "date": { "type": "string" }
+        },
+        "required": ["profileSlug", "field", "role", "date"],
         "additionalProperties": {}
       }
     },
@@ -2876,6 +2901,32 @@
       }
     },
     {
+      "key": "AUTOMATION_CONVERSATION_LEFT_OUT",
+      "type": "automation.conversation_left_out.completed",
+      "label": "Conversation left out",
+      "domain": "Automations",
+      "description": "An automation left out a conversation of its person that not everybody who reads its work may read.",
+      "subject": { "type": "automation", "id": "the automation" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "fan-out",
+      "reachesMatcher": false,
+      "waitable": false,
+      "filterKeys": ["inSpace", "what"],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "what": {
+            "type": "string",
+            "enum": ["read", "start", "unnamed", "records", "record_start"]
+          },
+          "inSpace": { "type": "boolean" }
+        },
+        "required": ["what", "inSpace"],
+        "additionalProperties": {}
+      }
+    },
+    {
       "key": "AUTOMATION_TURNED_OFF",
       "type": "automation.turned_off.completed",
       "label": "Automation turned off by the pod",
@@ -3033,6 +3084,28 @@
       "label": "Document deleted",
       "domain": "Documents",
       "description": "Fires after a document is deleted.",
+      "subject": { "type": "document", "id": "the document" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "fan-out",
+      "reachesMatcher": true,
+      "waitable": true,
+      "filterKeys": ["id", "title"],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "title": { "type": "string" }
+        },
+        "additionalProperties": {}
+      }
+    },
+    {
+      "key": "DOCUMENT_RESTORED",
+      "type": "document.restore.completed",
+      "label": "Document restored",
+      "domain": "Documents",
+      "description": "Fires when a deleted document comes back.",
       "subject": { "type": "document", "id": "the document" },
       "source": "pod",
       "class": "fact",
@@ -3957,6 +4030,25 @@
         "type": "connector",
         "id": "the tool row that holds the connection"
       },
+      "source": "pod",
+      "class": "fact",
+      "reach": "log",
+      "reachesMatcher": false,
+      "waitable": false,
+      "filterKeys": [],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": {}
+      }
+    },
+    {
+      "key": "CONNECTOR_OFFER_UPDATED",
+      "type": "connector.offer_update.completed",
+      "label": "Tools offered to the team changed",
+      "domain": "Connectors",
+      "description": "A pod admin changed which tools the team may connect their own accounts to (`data.offered`: the provider keys, or null when every tool is offered again).",
+      "subject": { "type": "connector", "id": "team-tools" },
       "source": "pod",
       "class": "fact",
       "reach": "log",
@@ -5253,6 +5345,30 @@
       }
     },
     {
+      "key": "SHARING_LINK_COPIED",
+      "type": "sharing.copy_link.completed",
+      "label": "Public link shown again",
+      "domain": "Sharing",
+      "description": "A live public link was handed back to a person who may stop it. The link itself is never in it.",
+      "subject": { "type": "sharing", "id": "the share" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "log",
+      "reachesMatcher": false,
+      "waitable": false,
+      "filterKeys": ["resourceId", "resourceType", "shareId"],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "shareId": { "type": "string" },
+          "resourceType": { "type": "string" },
+          "resourceId": { "type": "string" }
+        },
+        "required": ["shareId", "resourceType", "resourceId"],
+        "additionalProperties": {}
+      }
+    },
+    {
       "key": "SHARING_DELETED",
       "type": "sharing.delete.completed",
       "label": "Share removed",
@@ -6168,6 +6284,7 @@
     "actions": ["create", "update", "delete", "archive", "restore"],
     "phases": ["requested", "validated", "completed", "denied"],
     "domainVerbSubjectTypes": [
+      "automation",
       "access_request",
       "automation_run",
       "automation",

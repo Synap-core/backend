@@ -81,6 +81,14 @@
       "types": "./dist/made-page/index.d.ts",
       "import": "./dist/made-page/index.js"
     },
+    "./slides": {
+      "types": "./dist/slides/index.d.ts",
+      "import": "./dist/slides/index.js"
+    },
+    "./page-layout": {
+      "types": "./dist/page-layout/index.d.ts",
+      "import": "./dist/page-layout/index.js"
+    },
     "./object-ids": {
       "types": "./dist/object-ids.d.ts",
       "import": "./dist/object-ids.js"

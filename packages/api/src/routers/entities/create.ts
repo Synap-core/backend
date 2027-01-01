@@ -10,6 +10,10 @@
  */
 
 import {
+  currentEntityMatchGuard,
+  EntityMatchHeld,
+} from "../../utils/entity-match-guard.js";
+import {
   PROPOSAL_SOURCES,
   type DuplicateCheck,
 } from "@synap-core/types/proposals";
@@ -43,6 +47,7 @@ import {
   getActingAgentUserId,
   extractIdentitySignals,
   registerIdentitySignals,
+  withIdentityLock,
   resolveWorkspacePlacement,
   acceptEntityCreatePlacement,
   getWorkspaceMembership,
@@ -263,6 +268,16 @@ export const createProcs = {
          */
         heldMediaLinks: heldMediaLinksSchema.optional(),
       })
+    )
+    // Resolve-then-insert, one at a time per person and contact value.
+    .use(({ input, ctx, next }) =>
+      withIdentityLock(
+        ctx.userId ?? "",
+        extractIdentitySignals(input.properties ?? {}, {
+          kind: input.profileSlug,
+        }),
+        () => next()
+      )
     )
     .mutation(async ({ input, ctx }) => {
       // Some LLM agents XML-escape their own MCP/Hub-REST tool-call arguments,
@@ -723,6 +738,16 @@ export const createProcs = {
                   ),
                 })
               : undefined;
+          // A personal connection's approval asks the ONE question of the
+          // record it matched (`utils/entity-match-guard.ts`): held writes
+          // nothing, none is no match (the create goes on).
+          const matchGuard = currentEntityMatchGuard();
+          if (matchGuard && identity.entity && visibleMatch) {
+            const verdict = await matchGuard(identity.entity.id);
+            if (verdict === "held")
+              throw new EntityMatchHeld(identity.entity.id);
+            if (verdict === "none") visibleMatch = undefined;
+          }
           if (identity.match === "strong" && identity.entity && !visibleMatch) {
             logger.info(
               {
@@ -1008,6 +1033,8 @@ export const createProcs = {
           // Intentional refusals (key grant, a governed enrich) surface; only an
           // unexpected failure of the merge itself falls through to a create.
           if (mergeErr instanceof TRPCError) throw mergeErr;
+          // A held record: nothing was written on it, and nothing is created.
+          if (mergeErr instanceof EntityMatchHeld) throw mergeErr;
           logger.warn(
             { mergeErr },
             "[entities.create] strong identity merge failed — proceeding to create"

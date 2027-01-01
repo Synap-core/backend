@@ -6,10 +6,13 @@
  *   status       every installed pack (`packs`: version, set, source,
  *                defaults, its cells), the pod's choices (`choices`: the
  *                default pack and a pack per content type), the frame /
- *                iframe cells the caller may read, without their source; and,
+ *                iframe cells the caller may read, without their source
+ *                (pod-wide, plus those of `workspaceId`, a space the caller
+ *                may see); and,
  *                for a reader that predates packs, the DEFAULT pack as
- *                `bundle` (or null) with its `defaults` (by cell key; the
- *                cell is `cell:<slug>:<key>`)
+ *                `bundle` (or null; `part` says `public` or `full`) with
+ *                its `defaults` (by cell key; the cell is
+ *                `cell:<slug>:<key>`)
  *   hostModules  a pack's host-module set (`bundleSlug`; absent = the
  *                default pack): the base set (`modules` names exactly the
  *                ones to read, e.g. a kit layer), or `notModified` when the
@@ -36,6 +39,9 @@
  *                the newest version, why it waits, a hold, a refusal, a
  *                pause; null = never read (`renderer-bundle-updates.ts`).
  *                Applying, Undo and Pause are `packageUpdates.*`.
+ *   coverage     (pod admins) may this pod have Synap's full renderers now?
+ *                Asked of the control plane each time (`updates` can be ten
+ *                minutes old); `covered: null` = it gave no answer.
  *
  * A cell's source stays on `widgetDefinitions.get`. The Hub REST mirror of
  * `hostModules` is `GET /api/hub/renderers/host-modules` (ETag / 304).
@@ -45,6 +51,10 @@
 import { z } from "zod";
 import { RENDERER_HOST_MODULES_READ_MAX } from "@synap-core/types/renderables";
 import { router, podProcedure, podAdminProcedure } from "../trpc.js";
+import {
+  SYNAP_RENDERERS_SLUG,
+  officialRendererBundleCoverage,
+} from "../services/renderers/official-renderer-bundle.js";
 import { readRendererBundleUpdateState } from "../services/renderers/renderer-bundle-updates.js";
 import {
   readRendererHostModuleManifest,
@@ -64,9 +74,14 @@ import {
 } from "../schemas/renderer-pack-choices.js";
 
 export const renderersRouter = router({
-  status: podProcedure.query(({ ctx }) =>
-    readRendererStatus({ workspaceId: ctx.workspaceId ?? null })
-  ),
+  status: podProcedure
+    .input(z.object({ workspaceId: z.string().uuid().nullish() }).optional())
+    .query(({ ctx, input }) =>
+      readRendererStatus({
+        workspaceId: input?.workspaceId ?? ctx.workspaceId ?? null,
+        userId: ctx.userId,
+      })
+    ),
 
   hostModules: podProcedure
     .input(
@@ -113,7 +128,7 @@ export const renderersRouter = router({
     .mutation(async ({ ctx, input }) => {
       refuseAgentCaller(
         ctx as { agentUserId?: string | null },
-        "An agent cannot choose the pod's renderer packs: a person does it on pod admin (Building blocks › Renderers)."
+        "An agent cannot choose the pod's renderer packs: a person does it on pod admin (Settings › Renderers)."
       );
       const choices = await updateRendererPackChoices({
         ...(input.default !== undefined ? { default: input.default } : {}),
@@ -137,7 +152,7 @@ export const renderersRouter = router({
     .mutation(async ({ ctx, input }) => {
       refuseAgentCaller(
         ctx as { agentUserId?: string | null },
-        "An agent cannot remove a renderer pack: a person does it on pod admin (Building blocks › Renderers)."
+        "An agent cannot remove a renderer pack: a person does it on pod admin (Settings › Renderers)."
       );
       const removed = await removeRendererPack(input.slug);
       // `renderer_pack.delete.completed` (the fact catalog).
@@ -155,4 +170,8 @@ export const renderersRouter = router({
   updates: podAdminProcedure
     .input(z.object({ bundleSlug: bundleSlugSchema.optional() }).optional())
     .query(({ input }) => readRendererBundleUpdateState(input?.bundleSlug)),
+
+  coverage: podAdminProcedure.query(() =>
+    officialRendererBundleCoverage(SYNAP_RENDERERS_SLUG)
+  ),
 });

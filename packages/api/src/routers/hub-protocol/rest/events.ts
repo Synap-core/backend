@@ -23,10 +23,15 @@ import {
 
 import { eventStreamManager } from "../../../event-stream-manager.js";
 import { NotificationService } from "../../../notifications/NotificationService.js";
+import { RUN_FAILED } from "../../../notifications/notice-subject.js";
 import { emitChatEvent } from "../../../utils/chat-realtime-broadcast.js";
 import { ErrorSchema, uuidQueryParam } from "./_codecs/_openapi.js";
 import { ListEventsQuerySchema, WireEventSchema } from "./_codecs/misc.js";
 import { registerOpenApi } from "./_codecs/_register.js";
+import {
+  actingPerson,
+  mayWriteStoredRow,
+} from "../../../utils/stored-row-write.js";
 import {
   getUserAccessibleWorkspaceIds,
   hasScope,
@@ -560,6 +565,27 @@ export function registerEventsRoutes(app: HubHono): void {
     }
     const b = parsed.data;
 
+    // A run stamped with a space lands in that space's log and alerts its
+    // members on failure: the acting person (an agent's own person) must be
+    // able to write there.
+    if (
+      b.workspaceId &&
+      !(await mayWriteStoredRow(userId, {
+        ownerId: null,
+        workspaceId: b.workspaceId,
+      }))
+    ) {
+      return c.json(
+        {
+          error:
+            "Recording an agent run in a space needs write access in that space. Nothing was recorded.",
+          // Named for the AI service's log (its run recorder never throws).
+          code: "SPACE_WRITE_REQUIRED",
+        },
+        403
+      );
+    }
+
     // THE SENDER'S KEY (E-δ1): a satellite that retries a run report (a
     // timeout, a restart) sends the same key, and the run is owed ONCE: the
     // retry answers the first run's ids and notifies nobody again. Body
@@ -649,9 +675,9 @@ export function registerEventsRoutes(app: HubHono): void {
       const runId = owed.id;
 
       // Producer (B2): a FAILED agent run pushes agent.task_failed to every
-      // workspace member (fan-out) — previously the type was declared but never
-      // fired, so a failed automation reached the user only if they pulled
-      // diagnose. Best-effort, non-fatal (never break the telemetry append).
+      // workspace member (fan-out): each hears that it failed, the run's own
+      // person also hears why (`dataFor`). Best-effort, non-fatal (never break
+      // the telemetry append).
       //
       // STORM GUARD (alert-fatigue): a flaky/retrying automation fails every tick
       // with a NEW runId, so keying dedup on the runId would never collapse. The
@@ -664,9 +690,9 @@ export function registerEventsRoutes(app: HubHono): void {
       // there is no workspace membership to fan out to, so `createForWorkspace`
       // is structurally wrong (it would query `workspaceMembers` for "null" and
       // find nobody — a notification that is never created). The correct
-      // recipient is the run's OWNER: `userId` is already pinned to the
-      // authenticated bearer-key user above, and a pod-scoped Companion run is
-      // that person's own agent failing.
+      // recipient is the run's PERSON (`actingPerson` of the authenticated
+      // bearer-key user above): a pod-scoped Companion run is their own agent
+      // failing.
       //
       // We deliberately do NOT reuse `notifyPodWideProposal` /
       // `resolvePodAdminUserIds` — that door exists for pod-wide PROPOSALS,
@@ -682,14 +708,16 @@ export function registerEventsRoutes(app: HubHono): void {
       //
       // Collapse scope: the workspace path keys the groupKey on the workspace;
       // the pod path has none, so the natural collapse scope is the RECIPIENT
-      // (`pod:${userId}:…`). Keying it on `pod:` alone would let one user's
+      // (`pod:${person}:…`). Keying it on `pod:` alone would let one user's
       // failure cooldown suppress another user's alert for the same agent id,
       // since the cooldown probe below matches on groupKey only.
       if (b.runStatus === "failed") {
+        // The run's person: an agent reports its own run as itself.
+        const person = await actingPerson(userId);
         const agentKey = b.agentUserId ?? b.agentType ?? runId;
         const groupKey = b.workspaceId
           ? `${b.workspaceId}:agent.task_failed:${agentKey}`
-          : `pod:${userId}:agent.task_failed:${agentKey}`;
+          : `pod:${person}:agent.task_failed:${agentKey}`;
         const cooldownFloor = new Date(
           Date.now() - AGENT_FAILURE_RENOTIFY_COOLDOWN_MS
         );
@@ -721,20 +749,24 @@ export function registerEventsRoutes(app: HubHono): void {
             sourceType: "agent" as const,
             sourceId: runId,
             groupKey,
-            data: {
-              agentName,
-              errorMessage: b.errorMessage ?? "The agent run failed.",
-            },
           };
+          const dataFor = (reader: string) => ({
+            agentName,
+            errorMessage:
+              (reader === person ? b.errorMessage : null) ?? RUN_FAILED,
+          });
           const notify = b.workspaceId
             ? NotificationService.createForWorkspace({
                 ...notifyBase,
+                data: {},
+                dataFor,
                 workspaceId: b.workspaceId,
               })
             : NotificationService.create({
                 ...notifyBase,
+                data: dataFor(person),
                 workspaceId: null,
-                userId,
+                userId: person,
               });
           await notify.catch((err) =>
             logger.warn({ err, runId }, "agent.task_failed notify failed")

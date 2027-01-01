@@ -97,7 +97,7 @@ beforeAll(async () => {
       schema.workspaces,
       schema.profiles,
       schema.links,
-      // A source binds its creator's automations (`ownedBySql` reads users).
+      // A source binds its creator's automations (`ownedByPersonSql` reads users).
       schema.users,
     ])
   );

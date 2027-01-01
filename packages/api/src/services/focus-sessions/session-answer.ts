@@ -131,6 +131,7 @@ import {
   type RoomPostMeta,
 } from "../messaging/room-post-kind.js";
 import { resolveRoomSession } from "../messaging/room-session.js";
+import { holderSessionOf } from "./conversation-holder.js";
 import {
   postChannelMessage,
   postedMessageIdFor,
@@ -990,6 +991,7 @@ async function takeMessageWakeWindow(
  * empty roster), at most once per window (`takeMessageWakeWindow`). An agent
  * on a computer (`pull`) is not woken here: it reads the message as the
  * `owner_message` change. Never throws: the message stands whatever happens.
+ * `held`: an agent could be woken, but this window's wake is already taken.
  */
 async function wakeOnFreeMessage(p: {
   channelId: string;
@@ -997,7 +999,7 @@ async function wakeOnFreeMessage(p: {
   content: string;
   ownerId: string;
   sessionId: string;
-}): Promise<boolean> {
+}): Promise<"woke" | "held" | "no"> {
   try {
     const [row] = await db
       .select({
@@ -1008,19 +1010,19 @@ async function wakeOnFreeMessage(p: {
       .from(focusSessions)
       .where(eq(focusSessions.id, p.sessionId))
       .limit(1);
-    if (row?.status !== "active") return false;
+    if (row?.status !== "active") return "no";
     const target =
       (await resolveWakeTarget({ agentIds: row.agentIds ?? [] })) ??
       sendableWakeTarget(await liveRunWakeTarget(p.sessionId, row.metadata));
-    if (!target) return false;
-    if (!(await takeMessageWakeWindow(p.sessionId, new Date()))) return false;
-    return await wake({ ...p, target, freeMessage: true });
+    if (!target) return "no";
+    if (!(await takeMessageWakeWindow(p.sessionId, new Date()))) return "held";
+    return (await wake({ ...p, target, freeMessage: true })) ? "woke" : "no";
   } catch (err) {
     logger.warn(
       { err, sessionId: p.sessionId, messageId: p.messageId },
       "owner room message: waking the session's agent failed — the message stands"
     );
-    return false;
+    return "no";
   }
 }
 
@@ -1158,6 +1160,8 @@ export type OwnerRoomReplyResult =
       status: "no_open_question";
       /** A free message that woke the session's agent (`wakeOnFreeMessage`); absent otherwise. */
       woke?: true;
+      /** An agent could be woken, but was woken moments ago: it is not woken again yet. */
+      held?: true;
     }
   | {
       status: "answered";
@@ -1205,7 +1209,8 @@ async function wasRefusedAsRevised(
  *     "the EU one" and having it handed to the agent as if it were the pick.
  *     A choose with `allowOther` accepts it, as the typed text answer. ONE
  *     exception (founder, 28 Dec 2026): a confirm takes a reply that is only
- *     a yes or a no ({@link typedYesNo}) as that tap.
+ *     a yes or a no ({@link typedYesNo}) as that tap. A confirm's own words
+ *     ("Something else") come from its card, never from a room reply.
  *   - "ASK ABOUT IT" THREAD: the person opened a thread about this step
  *     (`askAboutSlot`) during the slot's current owed episode, before this
  *     question — the question is the agent's reply in that conversation, and
@@ -1274,6 +1279,9 @@ async function readRoomReplyAsAnswer(p: {
     return { keepOwed: false, text: p.text };
   }
   const yesNo = ask?.mode === "confirm" ? typedYesNo(p.text) : null;
+  // A confirm may take the person's own words from its card, but a plain room
+  // reply that is not a yes or a no stays conversation: the slot stays owed.
+  if (ask?.mode === "confirm" && yesNo === null) return { keepOwed: true };
   const resolved =
     yesNo === null
       ? resolveAnswer(ask, { type: "text" }, p.text)
@@ -1305,15 +1313,35 @@ export async function recordOwnerRoomReply(p: {
   /** The human who sent it. */
   userId: string;
   wake: boolean;
+  /**
+   * WHICH question these words may answer. Absent: the newest open one, as
+   * ever (every existing caller). `null`: none; the words are sent BESIDE an
+   * open question and neither answer, close nor change it. An id: only that
+   * question, and when it is no longer the open one the words answer nothing.
+   */
+  answering?: string | null;
 }): Promise<OwnerRoomReplyResult> {
   try {
-    const roomSession = await resolveRoomSession(p.channelId);
+    // An object's room (a goal's, a record's) is no session's room: there the
+    // person's words are for the session in charge of the object.
+    const roomSession =
+      (await resolveRoomSession(p.channelId)) ??
+      (await holderSessionOf(p.channelId));
     // A bare yes or no answers the newest open CONFIRM card (founder, 28 Dec
     // 2026), even when a newer question in words is open beside it.
-    const question =
-      (typedYesNo(p.content) !== null
-        ? await findOpenConfirmQuestion(p.channelId, roomSession?.id ?? null)
-        : null) ?? (await findOpenQuestion(p.channelId));
+    let question =
+      p.answering === null
+        ? null
+        : ((typedYesNo(p.content) !== null
+            ? await findOpenConfirmQuestion(
+                p.channelId,
+                roomSession?.id ?? null
+              )
+            : null) ?? (await findOpenQuestion(p.channelId)));
+    if (typeof p.answering === "string" && question?.id !== p.answering) {
+      const newest = await findOpenQuestion(p.channelId);
+      question = newest?.id === p.answering ? newest : null;
+    }
     // A question asked outside its session's room is answered on THAT session,
     // by a key that may answer its asks.
     let session: { id: string; userId: string } | null = roomSession;
@@ -1345,7 +1373,7 @@ export async function recordOwnerRoomReply(p: {
     // session 4e027878): it answers nothing, and wakes the session's agent,
     // once per window (`wakeOnFreeMessage`), for both send doors.
     if (!question) {
-      const woke = p.wake
+      const free = p.wake
         ? await wakeOnFreeMessage({
             channelId: p.channelId,
             messageId: p.messageId,
@@ -1353,10 +1381,12 @@ export async function recordOwnerRoomReply(p: {
             ownerId: p.userId,
             sessionId: session.id,
           })
-        : false;
-      return woke
-        ? { status: "no_open_question", woke: true }
-        : { status: "no_open_question" };
+        : "no";
+      return {
+        status: "no_open_question",
+        ...(free === "woke" ? { woke: true as const } : {}),
+        ...(free === "held" ? { held: true as const } : {}),
+      };
     }
 
     if (question.confirmationId) {
@@ -1728,6 +1758,13 @@ export async function answerSessionSlot(p: {
    */
   requireOpenAsk?: boolean;
   /**
+   * A REPLY in a document's comment thread (`answerFromThread`): read as a
+   * room reply is. Under a yes / no, a typed yes or no stands for that tap,
+   * and other words stay conversation (`other_not_allowed`): the person's own
+   * words ("Other…") come from the card.
+   */
+  fromReply?: boolean;
+  /**
    * The `askVersion` of the card the person answered (the card's or slot's;
    * absent there = 1). A revised question refuses (`ask_revised`), here
    * before anything is granted or posted, and again under the lock.
@@ -1808,9 +1845,24 @@ export async function answerSessionSlot(p: {
         }
       : undefined;
 
+  const replyYesNo =
+    p.fromReply && !pending && ask?.mode === "confirm" && p.value === undefined
+      ? typedYesNo(p.text ?? "")
+      : undefined;
+  if (replyYesNo === null) {
+    return {
+      status: "ask_invalid",
+      code: "other_not_allowed",
+      message:
+        "A reply in words under a yes / no stays conversation: answer yes or no, or use the card's Other….",
+    };
+  }
   const resolved = pending
     ? resolveAnswer(ask, pending.value, pending.text)
-    : resolveAnswer(ask, p.value, p.text);
+    : replyYesNo !== undefined
+      ? // The tap it stands for: its summary, never "Yes — yes".
+        resolveAnswer(ask, { type: "confirm", confirmed: replyYesNo }, "")
+      : resolveAnswer(ask, p.value, p.text);
   if ("refused" in resolved) return resolved.refused;
   let summary = pending ? pending.text : resolved.text;
   const value = resolved.value;
@@ -2706,6 +2758,39 @@ export async function slotKeepsPersonsStep(p: {
   return withdrawKeepsPersonsStep({ slot: p.slot, question, facts });
 }
 
+/**
+ * What kind of step an open room question is, for a door that may carry the
+ * person's WORDS but never a step only they may take: an approval card, a
+ * commitment / grade / hand-over ({@link slotKeepsPersonsStep}), or a plain
+ * question. A failed read THROWS: "plain" is never the answer to "could not
+ * tell".
+ */
+export async function openQuestionStep(p: {
+  channelId: string;
+  question: OpenQuestion;
+  /** The session the room belongs to (or holds it), when there is one. */
+  roomSessionId: string | null;
+}): Promise<"approval_card" | "commitment" | "question"> {
+  if (p.question.confirmationId) return "approval_card";
+  const sessionId = p.question.askSessionId ?? p.roomSessionId;
+  if (!sessionId || !p.question.slotLabel) return "question";
+  const row = await db.query.focusSessions.findFirst({
+    where: eq(focusSessions.id, sessionId),
+    columns: { expectedOutputs: true },
+  });
+  const outputs: ExpectedOutput[] = Array.isArray(row?.expectedOutputs)
+    ? (row.expectedOutputs as ExpectedOutput[])
+    : [];
+  const chosen = selectSlotToAnswer(outputs, p.question.slotLabel);
+  if ("refused" in chosen) return "question";
+  const keeps = await slotKeepsPersonsStep({
+    sessionId,
+    channelId: p.channelId,
+    slot: outputs[chosen.index]!,
+  });
+  return keeps ? "commitment" : "question";
+}
+
 /** The stakes a relay to this slot / question is held to. Pure. */
 function relayStakes(p: {
   slot: ExpectedOutput | null;
@@ -3232,7 +3317,8 @@ async function pendingRelayQuestionId(
 
 /**
  * The ask a relayed answer was given to, rebuilt from its snapshot, to pose
- * it again. A confirm and a choose come back whole (minus `allowOther`); a
+ * it again. A confirm comes back closed (`allowOther: false`), a choose whole (minus
+ * `allowOther`); a
  * form / provide / act snapshot does not keep its fields, so the slot is
  * re-asked in words. Pure.
  */
@@ -3244,8 +3330,12 @@ function askFromSnapshot(
     ? { lookedAt: snapshot.lookedAt.map((r) => ({ ...r })) }
     : {};
   if (snapshot.mode === "confirm") {
+    // The snapshot does not keep `allowOther`: a rebuilt yes/no stays CLOSED,
+    // so a closed one (a decision's Accept/Reject, a plan approval) never
+    // comes back taking words that its reader would take for a yes.
     return {
       mode: "confirm",
+      allowOther: false,
       ...(snapshot.prompt ? { prompt: snapshot.prompt } : {}),
       ...lookedAt,
     };

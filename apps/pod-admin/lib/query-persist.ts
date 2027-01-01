@@ -93,14 +93,20 @@ const NEVER_PERSIST_PATH_WORDS = [
  * `connectors.liveRecords`: a live source's list, which its service lets the
  * pod show and forbids it to keep.
  *
+ * `documents.image`: an image's bytes, up to megabytes each.
+ *
  * `shares.openPage` and `shares.listPageShares`: a page somebody stops sharing
  * must not stay readable from this browser's disk, nor the addresses it was
- * shared with.
+ * shared with. `shares.viewPerson` and `shares.listViewCopies`: the same for
+ * a view, and who is on this pod. `shares.publicLink` is the link itself, a
+ * secret; `shares.sharedNow`: a Share button never shows what was shared
+ * yesterday as shared now.
  */
 const NEVER_PERSIST_PATHS = [
   "renderers.hostModules",
   "renderers.hostModuleManifest",
   "connectors.liveRecords",
+  "documents.image",
   "shares.openPage",
   "shares.listPageShares",
   // A script an agent filed, to be read and approved at once: a copy from
@@ -108,6 +114,10 @@ const NEVER_PERSIST_PATHS = [
   // is what an approval carries.
   "scriptOnce.awaiting",
   "scriptOnce.status",
+  "shares.viewPerson",
+  "shares.listViewCopies",
+  "shares.publicLink",
+  "shares.sharedNow",
 ] as const;
 
 /**
@@ -120,6 +130,10 @@ const NEVER_PERSIST_PATHS = [
  */
 const NEVER_PERSIST_FRAME_OPS: ReadonlySet<string> = new Set([
   "graph.skeleton",
+  // A deck holds its speaker's notes, and is read anew each time it opens.
+  "slides.get",
+  // A page as it is edited: read anew each time it opens, its pictures with it.
+  "pageLayout.get",
   ...CELL_BRIDGE_PERSON_ONLY_READ_OPS,
 ]);
 

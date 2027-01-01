@@ -32,10 +32,17 @@ function stubRouter(router: string) {
   };
 }
 
-// Partial: only `db` is faked (the stubbed routers never touch it).
+// Partial: `db` is faked (the stubbed routers never touch it; a goal's row
+// reads as none), and every person's zone is UTC.
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@synap/database")>();
-  return { ...actual, db: { stub: true } };
+  const none = {
+    select: () => none,
+    from: () => none,
+    where: () => none,
+    limit: async () => [],
+  };
+  return { ...actual, db: none, personTimeZone: async () => "UTC" };
 });
 // What a goal's job is missing: its own tests, on a real database.
 vi.mock("../tracks/goal-job-records.js", () => ({
@@ -47,11 +54,36 @@ vi.mock("../tracks/goal-job-records.js", () => ({
     unseen: [],
   }),
 }));
+// The kind's field labels: read on a real database in the PGlite suites.
+vi.mock("../../utils/entity-list-filters.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  declaredLabels: async () => ({}),
+}));
 vi.mock("../../routers/entities.js", () => ({
   entitiesRouter: stubRouter("entities"),
 }));
 vi.mock("../../routers/lifecycle.js", () => ({
   lifecycleRouter: stubRouter("lifecycle"),
+}));
+// A check reads throughput through the door's own read, in its owner's zone.
+vi.mock("../lifecycle/throughput.js", () => ({
+  // The door's parse is its own test's: here the input as it is given.
+  throughputInput: {
+    safeParse: (input: unknown) => ({ success: true, data: input }),
+  },
+  readThroughput: async (
+    input: Record<string, unknown>,
+    ctx: Record<string, unknown>,
+    opts: Record<string, unknown>
+  ) => {
+    h.calls.push({
+      router: "lifecycle",
+      proc: "throughput",
+      ctx: { ...ctx, ...opts },
+      input,
+    });
+    return h.answers["lifecycle.throughput"];
+  },
 }));
 vi.mock("../../routers/signals.js", () => ({
   signalsRouter: stubRouter("signals"),
@@ -60,9 +92,11 @@ vi.mock("../../routers/signals.js", () => ({
 import {
   compareMeasure,
   describeMeasure,
+  filterValueParam,
   isMeasureDetail,
   measureSpecSchema,
   measureValue,
+  templateMeasureSpecSchema,
   moreCouldChange,
 } from "./measure-check.js";
 import { runMeasureCheck } from "./measure-check-read.js";
@@ -137,6 +171,101 @@ describe("measure.check — pure half", () => {
   });
 });
 
+describe("measure.check — filters narrow what is counted", () => {
+  const board = {
+    op: "lifecycle.board",
+    params: { profileSlug: "practice-log", column: "done" },
+    threshold: 2,
+  };
+  const run = { field: "title", operator: "equals", value: "Run" };
+  const paths = (spec: object) => {
+    const r = measureSpecSchema.safeParse(spec);
+    return r.success ? [] : r.error.issues.map((i) => i.path.join("."));
+  };
+
+  it("the board, the list, the aggregate and the throughput take the list's filters; the needs-you count takes none", () => {
+    expect(paths({ ...board, filters: [run] })).toEqual([]);
+    expect(
+      paths({
+        op: "entities.aggregate",
+        params: { profileSlug: "invoice", field: "amount", fn: "sum" },
+        filters: [
+          { field: "properties.client", operator: "equals", value: "c1" },
+        ],
+        threshold: 1,
+      })
+    ).toEqual([]);
+    expect(
+      paths({
+        op: "lifecycle.throughput",
+        params: { profileSlug: "practice-log" },
+        filters: [run],
+        threshold: 1,
+      })
+    ).toEqual([]);
+    expect(
+      paths({ op: "attention.count", filters: [run], threshold: 1 })
+    ).toContain("filters");
+  });
+
+  it("refuses a misspelled operator, a board's status filter, and more than 10", () => {
+    expect(
+      paths({ ...board, filters: [{ ...run, operator: "bogus" }] })
+    ).toContain("filters.0.operator");
+    expect(
+      paths({
+        ...board,
+        filters: [{ field: "status", operator: "equals", value: "done" }],
+      })
+    ).toEqual(["filters.0.field"]);
+    expect(paths({ ...board, filters: Array(11).fill(run) })).toContain(
+      "filters"
+    );
+  });
+
+  it("a goal TEMPLATE's one-value filter may name a param; a session's or a goal's own check, and the verb, never take one", async () => {
+    const named = {
+      ...board,
+      filters: [{ ...run, value: { param: "practice" } }],
+    };
+    const template = (spec: object) => {
+      const r = templateMeasureSpecSchema.safeParse(spec);
+      return r.success ? [] : r.error.issues.map((i) => i.path.join("."));
+    };
+    expect(template(named)).toEqual([]);
+    expect(
+      template({
+        ...board,
+        params: { ...board.params, windowDays: { param: "days" } },
+      })
+    ).toEqual([]);
+    // Outside a template nothing fills it: an accepted check never measured.
+    expect(paths(named)).toEqual(["filters.0.value"]);
+    expect(
+      paths({
+        ...board,
+        params: { ...board.params, windowDays: { param: "days" } },
+      })
+    ).toEqual(["params.windowDays"]);
+    expect(
+      template({
+        ...board,
+        filters: [{ ...run, operator: "in", value: { param: "practice" } }],
+      })
+    ).toEqual(["filters.0.value"]);
+    // Only a filter's value and windowDays: a param elsewhere is still refused.
+    expect(
+      template({ ...board, params: { profileSlug: { param: "kind" } } })
+    ).toContain("params.profileSlug");
+    expect(filterValueParam(named.filters[0])).toBe("practice");
+    expect(filterValueParam(run)).toBeNull();
+    // A start writes the answer in its place: unwritten, it is never measured.
+    await expect(
+      runMeasureCheck(named, { userId: OWNER, workspaceId: null })
+    ).rejects.toThrow(/cannot be read: filters\.0\.value/);
+  });
+});
+
 describe("measure.check — one number of a number field (entities.aggregate)", () => {
   const sum = {
     op: "entities.aggregate",
@@ -165,6 +294,13 @@ describe("measure.check — one number of a number field (entities.aggregate)", 
         params: { ...sum.params, fn: "median" },
       }).success
     ).toBe(false);
+    // A count reads no number: it needs no field.
+    expect(
+      measureSpecSchema.safeParse({
+        ...sum,
+        params: { profileSlug: "invoice", fn: "count", statuses: "paid" },
+      }).success
+    ).toBe(true);
     // A list that is not one is refused, never read as "every status".
     expect(
       measureSpecSchema.safeParse({
@@ -208,8 +344,20 @@ describe("measure.check — one number of a number field (entities.aggregate)", 
       )
     ).toEqual({
       reason: expect.stringContaining(
-        'has no number in "amount" (or no date in "issuedOn")'
+        'has no number in "amount" (or no date in "issued on")'
       ),
+    });
+    // The kind's own labels, and a noun for the fn: never a slug or a token.
+    expect(
+      measureValue(
+        "entities.aggregate",
+        { value: 250, counted: 4, skipped: 1 },
+        { field: "amount_eur", fn: "avg" },
+        { field: "Amount (EUR)" }
+      )
+    ).toEqual({
+      reason:
+        '1 of the records it reads has no number in "amount (EUR)", so the average cannot be told.',
     });
     for (const fn of ["avg", "min", "max", "latest"]) {
       expect(
@@ -244,10 +392,20 @@ describe("measure.check — one number of a number field (entities.aggregate)", 
       field: "amount",
     };
     expect(describeMeasure(d)).toBe(
-      "entities.aggregate summed amount: 12000; the bar is at least 10000."
+      "The total of amount is 12000; the bar is at least 10000."
     );
-    expect(describeMeasure({ ...d, fn: "latest" })).toBe(
-      "entities.aggregate read the latest amount: 12000; the bar is at least 10000."
+    expect(
+      describeMeasure({
+        ...d,
+        fn: "latest",
+        field: "amount_eur",
+        fieldLabel: "Amount (EUR)",
+      })
+    ).toBe(
+      "The latest value of amount (EUR) is 12000; the bar is at least 10000."
+    );
+    expect(describeMeasure({ ...d, fn: "avg", field: "amount_eur" })).toBe(
+      "The average of amount eur is 12000; the bar is at least 10000."
     );
     expect(isMeasureDetail(d)).toBe(true);
   });
@@ -285,6 +443,115 @@ describe("measure.check — one number of a number field (entities.aggregate)", 
         windowDays: 30,
         workspaceId: SPACE,
       },
+    });
+  });
+});
+
+describe("measure.check — a calendar period, and the lowest bucket", () => {
+  const paths = (spec: object, schema = measureSpecSchema) => {
+    const r = schema.safeParse(spec);
+    return r.success ? [] : r.error.issues.map((i) => i.path.join("."));
+  };
+  const board = {
+    op: "lifecycle.board",
+    params: { profileSlug: "book", column: "read" },
+    threshold: 12,
+  };
+  const streak = {
+    op: "lifecycle.throughput",
+    params: { profileSlug: "practice-log", bucket: "week", count: 4 },
+    threshold: 3,
+  };
+
+  it("a period goes on a board or a number, never with windowDays; reduce and countCurrent on throughput only", () => {
+    for (const period of ["week", "month", "quarter", "year"])
+      expect(paths({ ...board, period })).toEqual([]);
+    expect(paths({ ...board, period: "fortnight" })).toEqual(["period"]);
+    expect(
+      paths({
+        ...board,
+        period: "year",
+        params: { ...board.params, windowDays: 30 },
+      })
+    ).toEqual(["period"]);
+    expect(paths({ ...streak, period: "month" })).toEqual(["period"]);
+    expect(
+      paths({
+        op: "entities.list",
+        params: { profileSlug: "book" },
+        period: "year",
+        threshold: 1,
+      })
+    ).toEqual(["period"]);
+    expect(paths({ ...streak, reduce: "min" })).toEqual([]);
+    expect(paths({ ...streak, reduce: "min", countCurrent: true })).toEqual([]);
+    expect(paths({ ...streak, countCurrent: true })).toEqual(["countCurrent"]);
+    expect(paths({ ...board, reduce: "min" })).toEqual(["reduce"]);
+  });
+
+  it("a goal TEMPLATE's period and reduce may name a param; a session's or a goal's own check never", () => {
+    const named = { ...board, period: { param: "per" } };
+    expect(paths(named, templateMeasureSpecSchema)).toEqual([]);
+    expect(paths(named)).toContain("period");
+    expect(
+      paths({ ...streak, reduce: { param: "how" } }, templateMeasureSpecSchema)
+    ).toEqual([]);
+    expect(paths({ ...streak, reduce: { param: "how" } })).toContain("reduce");
+  });
+
+  it("min is the lowest bucket; sum adds them; no bucket is no number", () => {
+    const answer = { buckets: [{ done: 3 }, { done: 3 }, { done: 2 }] };
+    expect(measureValue("lifecycle.throughput", answer, {}, {}, "min")).toEqual(
+      { value: 2 }
+    );
+    expect(measureValue("lifecycle.throughput", answer, {}, {}, "sum")).toEqual(
+      { value: 8 }
+    );
+    expect(
+      measureValue("lifecycle.throughput", { buckets: [] }, {}, {}, "min")
+    ).toHaveProperty("reason");
+  });
+
+  it("says the period, and the lowest bucket, in its sentence", () => {
+    expect(
+      describeMeasure({
+        value: 7,
+        threshold: 12,
+        comparator: "gte",
+        op: "lifecycle.board",
+        period: "month",
+        periodStart: "2027-01-01",
+      })
+    ).toBe("lifecycle.board counted 7 this month; the bar is at least 12.");
+    expect(
+      describeMeasure({
+        value: 2,
+        threshold: 3,
+        comparator: "gte",
+        op: "lifecycle.throughput",
+        reduce: "min",
+      })
+    ).toBe(
+      "lifecycle.throughput counted 2 in its lowest period; the bar is at least 3."
+    );
+  });
+
+  it("with a reduce, reads one bucket more and leaves the running one out, in the owner's zone", async () => {
+    h.answers["lifecycle.throughput"] = {
+      buckets: [{ done: 3 }, { done: 3 }, { done: 2 }, { done: 0 }],
+    };
+    const out = await runMeasureCheck(
+      { ...streak, params: { ...streak.params, count: 3 }, reduce: "min" },
+      { userId: OWNER, workspaceId: SPACE }
+    );
+    expect(out).toMatchObject({
+      passed: false,
+      detail: { value: 2, reduce: "min" },
+    });
+    expect(h.calls[0]).toMatchObject({
+      proc: "throughput",
+      ctx: { timeZone: "UTC" },
+      input: { period: { bucket: "week", count: 4 } },
     });
   });
 });

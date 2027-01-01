@@ -123,6 +123,22 @@ export interface Context {
   newThread?: boolean;
   /**
    * INTERNAL CHANNEL — never from a request or a request body. Set ONLY by the
+   * send-a-line service (`services/send-line`) on the person context it passes
+   * to `chat.sendMessage`: the words are stored and delivered, and NO model
+   * turn is started or waited on. `answering` is the open question they may
+   * answer (an id), or null for "beside it". The send path writes `outcome`
+   * (what the owner-reply step did) so the service can say how it was delivered.
+   */
+  sendLine?: {
+    answering: string | null;
+    outcome?: {
+      ownerReply:
+        | import("../services/focus-sessions/session-answer.js").OwnerRoomReplyResult
+        | null;
+    };
+  };
+  /**
+   * INTERNAL CHANNEL — never from a request or a request body. Set ONLY by the
    * Hub chat turn door, beside `appTurn`, when an OUTSIDE AI (an agent key)
    * started this Synap AI turn (founder decision 4, 19 Dec 2026). Its text is
    * persisted and sent fenced as untrusted data, and its grant
@@ -207,6 +223,21 @@ export interface Context {
   projectPlacementExplicitOnly?: true;
   /**
    * INTERNAL CHANNEL — never from a request (`createContext` never sets it).
+   * A server door that composes a run's input itself, from what it already
+   * floored for the caller, sets it before calling `automations.trigger`:
+   * the channel re-run (`signal.ts`: an automation that fires for the
+   * channel, over that channel) and Allow running a blocked run again
+   * (`access-requests.ts`: that run's own subject). The trigger door accepts
+   * exactly these values from a member who is not the automation's owner
+   * (`assertRunInputAllowed`): they gave no input of their own. Anything else
+   * in the input stays the owner's to give.
+   */
+  runInputFromDoor?: {
+    subjectEntityId?: string | null;
+    payload?: Record<string, unknown>;
+  };
+  /**
+   * INTERNAL CHANNEL — never from a request (`createContext` never sets it).
    * A proposal executor calling a router through `createCaller` sets it when
    * `applyProposalApproval` already checked the proof of presence for this
    * approval, so the procedure does not ask again (`proofCheckedByApproval`,
@@ -268,4 +299,12 @@ export interface Context {
    * (`services/signals/attention-share.ts`).
    */
   freshAttention?: true;
+  /**
+   * INTERNAL CHANNEL, never from a request. Set by the reader that fills the
+   * stored needs-you list (`readNeedsYouForStore`): `proposals.groups` and
+   * `notifCenter.list` then answer their whole list, read in bounded pages
+   * (`utils/pages-by-id.ts`), not one page of it. A door never sets it: a
+   * person's or an agent's reply stays a page.
+   */
+  wholeList?: true;
 }

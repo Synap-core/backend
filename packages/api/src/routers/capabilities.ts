@@ -26,6 +26,7 @@ import {
   credentialProcedure,
   podAdminProcedure,
 } from "../trpc.js";
+import { doorMeta } from "../access/door-rule.js";
 import {
   db,
   getDb,
@@ -110,7 +111,10 @@ import { executeCapability } from "../services/capabilities/execute-capability.j
 import { CapabilityExecuteInput } from "../contracts/capability-execute.js";
 import { bindCapabilityRenderer } from "../services/capabilities/bind-capability-renderer.js";
 import { rendererRefScopeViolation } from "../services/profiles/renderer-ref-scope.js";
-import { uninstallCapability } from "../services/capabilities/uninstall-capability.js";
+import {
+  askBeforeUninstall,
+  uninstallCapability,
+} from "../services/capabilities/uninstall-capability.js";
 import {
   findCapabilityShadows,
   retireCapabilityShadows,
@@ -130,6 +134,7 @@ import {
   updateCredential,
   disconnectConnection,
 } from "../services/capabilities/capability-connections.js";
+import { checkCredentialKey } from "../services/capabilities/credential-key-check.js";
 
 const logger = createLogger({ module: "capabilities" });
 
@@ -733,7 +738,31 @@ export const capabilitiesRouter = router({
         );
       }),
 
+    /**
+     * Test a saved key (decision 746c54ba): runs the package's declared cheap
+     * read (`metadata.keyCheck`) with THIS credential. A read: no write, no
+     * proposal. `none` when the package declares no check.
+     */
+    check: protectedProcedure
+      .input(
+        z.object({
+          capabilityId: z.string().uuid(),
+          credentialId: z.string().uuid(),
+        })
+      )
+      .query(async ({ ctx, input }) => {
+        const userId = requireUserId(ctx.userId);
+        return checkCredentialKey({ ...input, actorUserId: userId });
+      }),
+
     update: protectedProcedure
+      .meta(
+        doorMeta({
+          class: "person-only",
+          act: "record.change",
+          target: { on: "row", table: "secrets", field: "credentialId" },
+        })
+      )
       .input(
         z.object({
           capabilityId: z.string().uuid(),
@@ -753,6 +782,13 @@ export const capabilitiesRouter = router({
       }),
 
     remove: protectedProcedure
+      .meta(
+        doorMeta({
+          class: "person-only",
+          act: "record.delete",
+          target: { on: "row", table: "secrets", field: "credentialId" },
+        })
+      )
       .input(
         z.object({
           capabilityId: z.string().uuid(),
@@ -1006,6 +1042,7 @@ export const capabilitiesRouter = router({
       const [container] = await db
         .select({
           id: capabilitiesTable.id,
+          name: capabilitiesTable.name,
           workspaceId: capabilitiesTable.workspaceId,
         })
         .from(capabilitiesTable)
@@ -1031,6 +1068,15 @@ export const capabilitiesRouter = router({
       } else {
         await requirePodAdmin(userId);
       }
+
+      // An AI's uninstall is a request the person approves, after the floor.
+      const asked = await askBeforeUninstall({ userId, container });
+      if (asked)
+        return {
+          success: false as const,
+          status: asked.status,
+          proposalId: asked.proposalId,
+        };
 
       return uninstallCapability(input.capabilityId, ctx);
     }),

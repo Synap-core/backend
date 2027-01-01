@@ -7,7 +7,7 @@
  * must run the same steps so agent package install is never a silent partial.
  *
  * Steps: enroll acting agent → capabilities → playbooks → automations → loops
- * → cells → action placements → template rules → optional project INDEX (`project --uses--> workspace`) + seed entity links.
+ * → cells → playbook pages → action placements → template rules → optional project INDEX (`project --uses--> workspace`) + seed entity links.
  */
 
 import type { DeclaredAutomation } from "./automations/template-automation-row.js";
@@ -520,12 +520,16 @@ export interface PackagePostWorkspaceBody {
      */
     metadata?: Record<string, unknown>;
   }>;
+  /** Its items in other languages (`template-labels.ts`). */
+  labels?: unknown;
   playbooks?: Array<{
     name: string;
     /** What the playbook is known by whatever its name (`marketSource.key`). */
     key?: string;
     formerNames?: string[];
     movedFrom?: string;
+    /** Its own page: `cell:<slug>:<key>` of one in `cells[]` (`playbook-page.ts`). */
+    page?: string;
     description?: string;
     goalTemplate?: string;
     params?: unknown;
@@ -810,6 +814,8 @@ export async function applyPackagePostWorkspace(
       eq,
       drizzleSql,
       playbooks: playbooksTable,
+      playbookInLanguage,
+      readTemplateLabelsHere,
     } = await import("@synap/database");
     const { readMarketSource } =
       await import("./capabilities/market-source.js");
@@ -886,7 +892,16 @@ export async function applyPackagePostWorkspace(
           })
           .where(eq(playbooksTable.id, playbookId));
     };
-    for (const p of body.playbooks) {
+    // Its criteria in the pod's content language (`template-definition-
+    // labels.ts`): the row is made, its baseline stamped and its update
+    // merged with the labelled statements, so an owner's edit stays theirs.
+    const inLanguage = await readTemplateLabelsHere(db, {
+      workspaceId: workspaceId || null,
+      packageSlug,
+      labels: input.body.labels,
+    });
+    for (const declared of body.playbooks) {
+      const p = playbookInLanguage(declared, inLanguage);
       try {
         if (workspaceId) {
           // By the ONE lookup (`template-playbook-names.ts`): what it is
@@ -1483,6 +1498,27 @@ export async function applyPackagePostWorkspace(
       }
     }
     result.cells = cellResults;
+  }
+
+  // ── A playbook's own page ───────────────────────────────────────────────
+  // After the cells it names. On a pass that carries no cells (an unchanged
+  // space), the cell is the one already installed. Asked for a playbook that
+  // declares no page too: an earlier version may have given it one.
+  if (workspaceId && body._meta?.slug && body.playbooks?.length) {
+    const { applyPlaybookPages } = await import("./playbooks/playbook-page.js");
+    const rows = result.playbooks as Array<{ playbookId?: string }>;
+    const pages = await applyPlaybookPages({
+      playbooks: body.playbooks.map((p, i) => ({
+        name: p.name,
+        page: p.page,
+        id: rows[i]?.playbookId,
+      })),
+      packageSlug: body._meta.slug,
+      workspaceId,
+      userId,
+      agentUserId,
+    });
+    if (pages.length > 0) result.playbookPages = pages;
   }
 
   // ── Action placements (→ settings.actionPlacements) ─────────────────────

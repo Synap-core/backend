@@ -25,6 +25,9 @@ import {
 } from "../services/capture-agent/refused-properties.js";
 import { buildRuleLoopCallers } from "../utils/rule-loop-callers.js";
 import { router, mergeRouters, podProcedure } from "../trpc.js";
+import { assertKeyMayWrite } from "../utils/assert-key-may-write.js";
+import { submitPersonCapture } from "../services/capture-agent/submit-person-capture.js";
+import type { PersonCaptureAi } from "../services/capture-agent/submit-person-capture.js";
 import type { Context } from "../context.js";
 import { entitiesRouter } from "./entities.js";
 import { requireUserId } from "../utils/user-scoped.js";
@@ -139,9 +142,7 @@ import {
   desc,
   getDb,
   db,
-  entityVectors,
   entities as entitiesTable,
-  drizzleSql,
   ProfileResolutionService,
   PropertyDefRepository,
   EntityUpsertService,
@@ -174,8 +175,9 @@ import {
 } from "../utils/user-visible-where.js";
 import {
   embedQuery,
-  MAX_VECTOR_DISTANCE,
+  MIN_VECTOR_SIMILARITY,
 } from "../services/retrieval/hybrid-recall.js";
+import { nearestReadableRecords } from "../services/retrieval/nearest-readable-records.js";
 import {
   fetchRoutingMemory,
   fetchWorkspaceRoutingThreshold,
@@ -270,6 +272,7 @@ import {
   isCaptureUpdateOp,
   type CaptureUpdateResult,
 } from "../utils/capture-update-arm.js";
+import { targetsOf } from "@synap-core/types/property-render";
 
 const logger = createLogger({ module: "capture-router" });
 
@@ -648,20 +651,16 @@ export async function buildDegradedCaptureWithIdentity(
 
 /**
  * Semantic dedup — cosine search over the SAME pgvector infra the retrieval
- * engine uses (`embedQuery` + `entity_vectors`, see hybrid-recall.ts), rather
- * than a second copy of it. Embeds the candidate title (+ a short content
- * snippet when available) and finds existing entities whose stored embedding
- * is close, so a paraphrase ("Q3 roadmap review" vs "Quarterly roadmap sync")
+ * engine uses (`embedQuery`), through THE search by meaning
+ * (`nearestReadableRecords`): only records the person may read. Embeds the
+ * candidate title (+ a short content snippet when available) and finds
+ * existing entities whose stored embedding is close, so a paraphrase ("Q3 roadmap review" vs "Quarterly roadmap sync")
  * can be caught even when the titles share no tokens.
  *
- * Workspace scoping mirrors hybridRecall's own limitation: `entity_vectors`
- * carries no `workspaceId` column, so the vector half is joined to `entities`
- * to apply the real workspace lens (hybridRecall's Typesense half is the one
- * that workspace-scopes today; its pgvector half is userId-only). Degrades to
- * an empty list — never throws — so a missing IS/embedding never blocks
- * capture.
+ * Narrowed to the workspace lens when one is given. Degrades to an empty
+ * list — never throws — so a missing IS/embedding never blocks capture.
  */
-async function semanticDedupCandidates(
+export async function semanticDedupCandidates(
   title: string,
   content: string | undefined,
   userId: string,
@@ -672,40 +671,26 @@ async function semanticDedupCandidates(
   const { embedding } = await embedQuery(text);
   if (!embedding) return [];
 
-  const vecLiteral = `[${embedding.join(",")}]`;
   try {
-    const rows = await db
-      .select({
-        entityId: entityVectors.entityId,
-        title: entityVectors.title,
-        entityType: entityVectors.entityType,
-        distance: drizzleSql<number>`${entityVectors.embedding} <=> ${vecLiteral}::vector`,
-      })
-      .from(entityVectors)
-      .innerJoin(entitiesTable, eq(entitiesTable.id, entityVectors.entityId))
-      .where(
-        and(
-          eq(entityVectors.userId, userId),
-          // Soft-deleted entities keep their vector rows (FK cascades only on
-          // hard delete) — never offer a deleted entity as a dedup/merge target.
-          isNull(entitiesTable.deletedAt),
-          drizzleSql`${entityVectors.embedding} <=> ${vecLiteral}::vector <= ${MAX_VECTOR_DISTANCE}`,
-          workspaceLensWhere(
-            entitiesTable.workspaceId,
-            userId,
-            workspaceId ?? undefined
-          )
-        )
-      )
-      .orderBy(drizzleSql`${entityVectors.embedding} <=> ${vecLiteral}::vector`)
-      .limit(limit);
-
-    return rows.map((r) => ({
-      entityId: r.entityId,
-      title: r.title ?? "",
-      profileSlug: r.entityType || FALLBACK_CAPTURE_KIND,
-      score: 1 - Number(r.distance),
-    }));
+    const rows = await nearestReadableRecords({
+      userId,
+      embedding,
+      limit,
+      where: workspaceLensWhere(
+        entitiesTable.workspaceId,
+        userId,
+        workspaceId ?? undefined
+      ),
+    });
+    // Nearest first: what is too far apart is cut from the end.
+    return rows
+      .filter((r) => r.similarity >= MIN_VECTOR_SIMILARITY)
+      .map((r) => ({
+        entityId: r.id,
+        title: r.title ?? "",
+        profileSlug: r.type || FALLBACK_CAPTURE_KIND,
+        score: r.similarity,
+      }));
   } catch (err) {
     logger.warn(
       { err, userId },
@@ -741,6 +726,7 @@ interface RawEffectiveProperty {
   required?: boolean;
   constraints?: { enum?: unknown[]; [k: string]: unknown } | null;
   targetProfileId?: string | null;
+  targetProfileIds?: string[] | null;
 }
 
 export interface AccessibleProfileLike {
@@ -759,9 +745,12 @@ function typedPropertyHint(
   const enumVals = prop.constraints?.enum;
   if (Array.isArray(enumVals) && enumVals.length) {
     type = `enum(${enumVals.join("|")})`;
-  } else if (prop.targetProfileId) {
-    const target = slugByProfileId.get(prop.targetProfileId);
-    type = target ? `link->${target}` : "link";
+  } else if (targetsOf(prop).length > 0) {
+    const targets = targetsOf(prop).flatMap((id) => {
+      const slug = slugByProfileId.get(id);
+      return slug ? [slug] : [];
+    });
+    type = targets.length ? `link->${targets.join("|")}` : "link";
   }
   return `${prop.slug}:${type}${prop.required ? "*" : ""}`;
 }
@@ -5665,7 +5654,8 @@ const captureBaseRouter = router({
             tempId: entity.tempId,
             entityId: result.entity.id,
             profileSlug: entity.profileSlug,
-            action: result.action,
+            // This door passes no match guard: a record is never held here.
+            action: result.action === "held" ? "matched" : result.action,
           });
         } catch (err) {
           logger.warn(
@@ -5917,6 +5907,160 @@ const captureAnswerRouter = router({
           restructureInput(claim.refine, input.answer, input.sessionId)
         );
     }),
+
+  /**
+   * Keep a thought (⌘K, Tab): the person's words are SAVED FIRST, always; AI
+   * then organises them and the organised version WAITS FOR THEIR YES as one
+   * proposal (founder, 29 Dec 2026). The same door as REST `POST
+   * /capture/structure` for a person (`submitPersonCapture`).
+   *
+   * Deliberately NOT behind `aiRateLimitMiddleware`: that throws before
+   * anything is stored. The structurer inside carries its own limit; a refusal
+   * of it keeps the words (marked for the sweep) and says so.
+   *
+   *   structured     — AI organised them: `proposalId` waits for the person's
+   *                    yes (`applied` true only when a rule of theirs already
+   *                    said yes);
+   *   kept_as_typed  — the words are saved as typed. `why`:
+   *                    `ai_unavailable`: `ai` says so in the deck's words
+   *                    ("paused" and "out of credits" stay distinct; `kind`
+   *                    "unknown" when no state is proven);
+   *                    `question`: AI asks something first, in the room
+   *                    `sessionId`; `nothing_found`: nothing to organise;
+   *                    `filing_failed`: tried again later.
+   * If storing the words fails this THROWS: never claims they were kept.
+   */
+  submit: podProcedure
+    .input(
+      z.object({
+        text: z.string().trim().min(1).max(8000),
+        /**
+         * The framed view asking, as pod admin's frame host stamps it (the
+         * pattern of `intelligence.runCommand`): an identity, never a trust
+         * claim. An untrusted view writes nothing.
+         */
+        viewContext: z
+          .object({
+            viewId: z.string().uuid().optional(),
+            typeKey: z.string().max(200).optional(),
+          })
+          .optional(),
+      })
+    )
+    .mutation(
+      async ({
+        ctx,
+        input,
+      }): Promise<
+        | {
+            result: "structured";
+            sessionId: string | null;
+            proposalId: string | null;
+            applied: boolean;
+          }
+        | {
+            result: "kept_as_typed";
+            why:
+              "ai_unavailable" | "question" | "nothing_found" | "filing_failed";
+            sourceDocumentId: string;
+            sessionId: string | null;
+            ai: PersonCaptureAi | null;
+          }
+      > => {
+        const userId = requireUserId(ctx.userId);
+        if (ctx.agentUserId) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message:
+              "capture.submit is the person's door: an agent captures through synap_capture.",
+          });
+        }
+        if (input.viewContext) {
+          const { resolveViewTrust } =
+            await import("../services/view-trust-service.js");
+          const trust = await resolveViewTrust(
+            input.viewContext,
+            userId,
+            ctx.workspaceId ?? null
+          );
+          if (!trust.trusted) {
+            throw new TRPCError({
+              code: "FORBIDDEN",
+              message:
+                "This view is not trusted to keep a thought for you: keep it from the capture bar.",
+            });
+          }
+        }
+        // Before anything is stored: a key bounded by a grant keeps words only
+        // when it may write a document in this space.
+        await assertKeyMayWrite({
+          subjectType: "document",
+          action: "create",
+          workspaceId: ctx.workspaceId ?? null,
+        });
+        const caller = captureBaseRouter.createCaller(ctx);
+        const outcome = await submitPersonCapture({
+          userId,
+          workspaceId: ctx.workspaceId ?? null,
+          input: { text: input.text },
+          structure: (i) =>
+            caller.structure(i as Parameters<typeof caller.structure>[0]),
+        });
+        // `submitPersonCapture` stored the text first (it is always text-only
+        // here), so a source id is always present past this point.
+        const sourceDocumentId = outcome.sourceDocumentId;
+        switch (outcome.kind) {
+          case "filed":
+            return {
+              result: "structured",
+              sessionId:
+                outcome.graph.scope.sessionId ??
+                (outcome.structure.sessionId as string | null | undefined) ??
+                null,
+              proposalId: outcome.graph.proposalId ?? null,
+              applied: outcome.graph.applied,
+            };
+          case "not_filed":
+            if (!sourceDocumentId) break;
+            return {
+              result: "kept_as_typed",
+              why: outcome.ai
+                ? "ai_unavailable"
+                : outcome.structure.followUp != null
+                  ? "question"
+                  : "nothing_found",
+              sourceDocumentId,
+              sessionId:
+                (outcome.structure.sessionId as string | null | undefined) ??
+                null,
+              ai: outcome.ai,
+            };
+          case "structure_failed":
+            if (!sourceDocumentId) break;
+            return {
+              result: "kept_as_typed",
+              why: "ai_unavailable",
+              sourceDocumentId,
+              sessionId: null,
+              ai: outcome.ai,
+            };
+          case "filing_failed":
+            if (!sourceDocumentId) break;
+            return {
+              result: "kept_as_typed",
+              why: "filing_failed",
+              sourceDocumentId,
+              sessionId: null,
+              ai: null,
+            };
+        }
+        // Unreachable for text input; never claim words were kept without a row.
+        throw new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          message: "Your words could not be saved, so nothing was kept.",
+        });
+      }
+    ),
   // ── end answerFollowUp
 });
 

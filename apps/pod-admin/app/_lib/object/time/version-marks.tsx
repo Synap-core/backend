@@ -4,14 +4,14 @@
  * The marks a document's versions are drawn with, and the words that name
  * them: a numbered pill with a flag (a release), a small circle holding who
  * saved it (a draft), a pulsing ring (a change waiting on the person). The
- * version chip on the page header (`version-chip.tsx`) and the line in the
- * panel (`version-circles.tsx`) both draw these, so one mark means one thing.
+ * line in the drawer (`version-circles.tsx`) draws these, so one mark means one thing.
  * The names are the feed's too (`time-feed-row.tsx`).
  */
 
 import type { ReactNode } from "react";
 import { Button } from "@heroui/react";
 import {
+  ArrowRight,
   Flag,
   History,
   RotateCw,
@@ -97,6 +97,17 @@ export function DraftGlyph({
       className={`${dotClass("h-4 w-4", current)} border-foreground/30 text-foreground/65`}
     >
       <Icon aria-hidden className="h-2.5 w-2.5" />
+    </span>
+  );
+}
+
+/** A newer release exists than the version read: a ring pointing on to it. */
+export function NewerGlyph() {
+  return (
+    <span
+      className={`${dotClass("h-4 w-4", false)} border-primary/60 text-primary`}
+    >
+      <ArrowRight aria-hidden className="h-2.5 w-2.5" />
     </span>
   );
 }

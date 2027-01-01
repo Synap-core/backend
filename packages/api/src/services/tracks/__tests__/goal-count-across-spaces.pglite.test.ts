@@ -174,7 +174,11 @@ import {
   criterionAttempts,
   listSessionEvaluations,
 } from "../../focus-sessions/evaluations/record.js";
-import { acceptGoalCriterion, getTrack } from "../tracks-service.js";
+import {
+  acceptGoalCriterion,
+  getTrack,
+  reopenTrack,
+} from "../tracks-service.js";
 import { handleReactions } from "@synap/jobs/workers/reactions.js";
 import {
   GOAL_COUNT_DELAY_SECONDS,
@@ -453,6 +457,40 @@ beforeEach(async () => {
   await q(`update focus_sessions set criteria = '[]'::jsonb`);
   // Nor does it hear what an earlier case owed and did not deliver.
   await q(`delete from event_outbox`);
+});
+
+describe("a goal somebody else reopens", () => {
+  it("tells its person, once, by whom; a goal they reopen themselves tells nobody", async () => {
+    const told = () => h.notices.filter((n) => n.type === "track.recounted");
+    const reopen = async (by: string) => {
+      const w = await work((t) => [noneOverdue(t), atLeastPaid(t, 1)], {
+        status: "archived",
+      });
+      await q(
+        `insert into track_participants (id, track_id, principal_kind, principal_id, role, decided_by) values (gen_random_uuid(), $1, 'person', $2, 'judge', $3)`,
+        [w.trackId, WIDE, OWNER]
+      );
+      const res = await reopenTrack({
+        trackId: w.trackId,
+        actor: { userId: by },
+      });
+      if (res.status !== "started") throw new Error(`got ${res.status}`);
+      expect(res.track.userId).toBe(OWNER);
+      expect(await deliver("track.create.completed")).toHaveLength(1);
+      return res.track.id;
+    };
+    const id = await reopen(WIDE);
+    expect(told()).toEqual([
+      expect.objectContaining({
+        userId: OWNER,
+        sourceId: id,
+        data: expect.objectContaining({ headline: "reopened by Wide" }),
+      }),
+    ]);
+    h.notices = [];
+    await reopen(OWNER);
+    expect(told()).toEqual([]);
+  });
 });
 
 describe("a goal's check counts the project, whatever space the run is in", () => {
@@ -756,6 +794,65 @@ describe("records of the goal's job that are not filed in its project", () => {
     const w = await jobGoal((t) => [atLeastPaid(t, n)]);
     await w.invoice("paid", w.above);
     expect((await only(w)).verdict).toBe(verdict);
+  });
+
+  it("a NUMBER of the job's records: one left outside refuses 'the total is at most'; 'at least' that holds stands", async () => {
+    // The invoice kind declares a number field for this case.
+    await q(
+      `insert into property_defs (id, slug, value_type, constraints)
+       select $1, 'amount', 'number', '{}'::jsonb
+       where not exists (select 1 from property_defs where slug = 'amount')`,
+      [randomUUID()]
+    );
+    await q(
+      `insert into profile_properties (profile_id, property_def_id)
+       select $1, id from property_defs where slug = 'amount'
+       on conflict do nothing`,
+      [INVOICE]
+    );
+    const spent = (trackId: string, n: number, comparator: string) => ({
+      key: "spent",
+      statement: `The job's invoices add up to ${comparator} ${n}`,
+      check: {
+        kind: "capability",
+        capability: "measure.check",
+        params: {
+          op: "entities.aggregate",
+          params: {
+            profileSlug: "invoice",
+            field: "amount",
+            fn: "sum",
+            trackId,
+          },
+          threshold: n,
+          comparator,
+        },
+      },
+    });
+    const amounts = (projectId: string, amount: number) =>
+      q(
+        `update entities set properties = properties || jsonb_build_object('amount', $2::numeric)
+         where id in (select source_entity_id from relations where target_entity_id = $1)`,
+        [projectId, amount]
+      );
+    const atMost = await jobGoal((t) => [spent(t, 500, "lte")]);
+    await amounts(atMost.projectId, 100);
+    // CONTROL: nothing of the job outside, 100 is at most 500.
+    expect((await only(atMost)).verdict).toBe("pass");
+    await q(`delete from session_evaluations`);
+    const left = await atMost.invoice("sent", atMost.above);
+    await q(
+      `update entities set properties = properties || '{"amount": 450}'::jsonb where id = $1`,
+      [left]
+    );
+    const grade = await only(atMost);
+    expect(grade.verdict).toBe("unmeasured");
+    expect(grade.rationale).toMatch(notFiled);
+
+    const atLeast = await jobGoal((t) => [spent(t, 50, "gte")]);
+    await amounts(atLeast.projectId, 100);
+    await atLeast.invoice("sent", atLeast.above);
+    expect((await only(atLeast)).verdict).toBe("pass");
   });
 
   it("one the owner may not read: said without what it is, and only when it could change the answer", async () => {

@@ -159,9 +159,15 @@ export function readMaxAiDispatchesPerDay(
 export const QUERY_SCOPE_ALL = "all" as const;
 
 /**
- * Node types a `loop` dispatches PER ITEM. The executor's loop-ownership rule
- * (`computeLoopBodyNodeIds`, @synap/jobs) reads this list, so the filter rule
- * below and the engine agree on what a loop's body is.
+ * Node types a `loop` dispatches PER ITEM: THE one list. The executor's
+ * loop-ownership rule (`computeLoopBodyNodeIds`, @synap/jobs) and the save
+ * door's validator (`validateFlowDefinition`, @synap/api) both read it, so
+ * the filter rule below, the engine and the validator agree on what a loop's
+ * body is. The executor's per-item `switch` has a case for each one
+ * (`loop-body-one-list.tripwire.test.ts`, @synap/jobs).
+ *
+ * `compute` and `select` (L-loop, plan df4792f8) are pure functions of the
+ * context: a per-record "amount - received", or "field A, else field B".
  */
 export const LOOP_BODY_NODE_TYPES = [
   "command",
@@ -176,6 +182,8 @@ export const LOOP_BODY_NODE_TYPES = [
   "condition",
   "skill",
   "capability",
+  "compute",
+  "select",
 ] as const satisfies ReadonlyArray<FlowNodeType>;
 const LOOP_BODY_TYPES = new Set<string>(LOOP_BODY_NODE_TYPES);
 
@@ -258,8 +266,15 @@ export function findUnfilteredAiFanouts(flow: unknown): string[] {
         iterator.trim() === `steps.${query.id}` ||
         edges.some((e) => e?.source === query.id && e.target === loop.id);
       if (!feeds) continue;
-      const data = (query.data ?? {}) as { filter?: unknown; scope?: unknown };
-      if (hasFilter(data.filter) || data.scope === QUERY_SCOPE_ALL) continue;
+      const data = (query.data ?? {}) as {
+        filters?: unknown;
+        filter?: unknown;
+        scope?: unknown;
+      };
+      const filtered =
+        (Array.isArray(data.filters) && data.filters.length > 0) ||
+        hasFilter(data.filter);
+      if (filtered || data.scope === QUERY_SCOPE_ALL) continue;
       errors.push(
         `[${query.id}] This query feeds loop "${loop.id}", which starts AI work for every row, but it has no filter — so it would run on every record. Add a filter, or set scope: "${QUERY_SCOPE_ALL}" to confirm you mean every record (each run is still capped at ${AI_DISPATCH_GUARDRAILS.maxAiDispatchesPerRun} AI dispatches).`
       );

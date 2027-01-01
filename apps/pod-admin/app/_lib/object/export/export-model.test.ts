@@ -172,7 +172,7 @@ describe("a page made from a document: the pod's PDF, and nothing else", () => {
   const page = (engine: PdfEngineRead, keep?: PdfKeepRead) =>
     downloadState({
       document: { state: "read", type: "html" },
-      madePage: true,
+      webPage: true,
       engine,
       running: false,
       keep,

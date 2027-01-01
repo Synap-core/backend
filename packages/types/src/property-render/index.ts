@@ -27,6 +27,8 @@
  *   headless/src/property-renderer/utils/statusSemantics.ts   → ./enum-tone (pure half)
  */
 
+export { targetsOf, linkedSlugsOf } from "./link-targets.js";
+export type { LinkTargetColumns } from "./link-targets.js";
 export type {
   EffectivePropertyDef,
   PropertyRenderKind,
@@ -68,6 +70,7 @@ export {
   type EntityFieldPlan,
   type EntityFieldPlanInput,
 } from "./entity-field-plan.js";
+export { isSecretPayloadKey } from "./secret-key.js";
 export { resolvePropertyLabel, formatFieldLabel } from "./field-label.js";
 export {
   detectFieldType,

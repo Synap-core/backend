@@ -917,6 +917,38 @@ export function registerWorkspaceExecutors(): void {
         return { success: true, primaryId: targetWorkspaceId };
       }
 
+      // `workspaces.setPodVisibility` — replayed through the procedure as the
+      // APPROVER, so its owner/admin floor and system-space refusal run again.
+      if (inner.operation === "set_pod_visibility") {
+        if (typeof inner.open !== "boolean") {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Open-the-space proposal is missing open or closed",
+          });
+        }
+        const membership = await getWorkspaceMembership(
+          db,
+          targetWorkspaceId,
+          userId
+        );
+        const { workspacesRouter } = await import("../../workspaces.js");
+        const workspaceCaller = workspacesRouter.createCaller({
+          db,
+          authenticated: true as const,
+          userId,
+          workspaceId: targetWorkspaceId,
+          workspaceRole: membership?.role,
+        } as unknown as Context);
+        assertApplied(
+          await workspaceCaller.setPodVisibility({
+            workspaceId: targetWorkspaceId,
+            open: inner.open,
+          })
+        );
+        await approve();
+        return { success: true, primaryId: targetWorkspaceId };
+      }
+
       if (inner.operation === "set_primary_surface") {
         const parsedSurface = workspaceRuntimePrimarySurfaceSchema
           .nullable()

@@ -10,7 +10,11 @@
 
 import { SecurityNudge } from "../components/recovery-codes-nudge";
 import { SectionHub } from "../components/section-hub";
+import { useSettingsTitle } from "../components/use-settings-title";
 
 export default function SafetySectionPage() {
-  return <SectionHub id="safety" before={<SecurityNudge />} />;
+  const heading = useSettingsTitle("safety");
+  return (
+    <SectionHub heading={heading} id="safety" before={<SecurityNudge />} />
+  );
 }

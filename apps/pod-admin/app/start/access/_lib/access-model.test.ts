@@ -42,6 +42,14 @@ describe("accessPageDestination", () => {
       revisit: true,
     });
   });
+  it("an admin who joined a pod already set up: a revisit, never the work question", () => {
+    expect(
+      accessPageDestination({
+        ok: true,
+        data: { due: false, journey: null, next: "start:intent", cloud: null },
+      })
+    ).toEqual({ kind: "render", revisit: true });
+  });
   it("the work question unanswered goes first", () => {
     expect(accessPageDestination(ok("start:intent")).kind).toBe("redirect");
   });

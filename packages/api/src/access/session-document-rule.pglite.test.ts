@@ -95,6 +95,7 @@ import {
   type SessionReader,
 } from "./session-visibility.js";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
+import { documentsRouter } from "../routers/documents.js";
 
 const q = <T = unknown>(text: string, params?: unknown[]) =>
   h.client!.query<T>(text, params);
@@ -806,14 +807,67 @@ describe("3. a read of a few documents probes their own artifacts, not every ses
     // seated session.
     const before = await rowsReadFor(previousSessionDocumentRule(reader), ids);
     expect(
-      rosterSubPlans(before.root).some((plan) =>
-        relationsRead(plan).includes("focus_sessions")
+      Math.max(
+        ...rosterSubPlans(before.root).map((plan) =>
+          rowsReadFrom(plan, "focus_sessions")
+        )
       )
-    ).toBe(true);
+    ).toBeGreaterThanOrEqual(BULK);
     // Not "at most twelve rows": with this fixture's statistics the planner
     // drives the NOT EXISTS from every session-document artifact (it expects
-    // 10, there are 2,000), in both forms. What the probe removes is the
-    // roster's own read of every seated session, on top of that.
-    expect(before.sessions - after.sessions).toBeGreaterThanOrEqual(BULK);
+    // 10, there are 2,000), in both forms. The probe adds no session to that:
+    // at most one per artifact of a session.
+    const { rows: ofSessions } = await q<{ n: number }>(
+      `select count(*)::int as n from artifacts where session_id is not null`
+    );
+    expect(after.sessions).toBeLessThanOrEqual(ofSessions[0]!.n);
+    expect(before.sessions).toBeGreaterThan(after.sessions);
+  });
+});
+
+describe("5. a space's own document doors read by the same rule", () => {
+  const as = (userId: string) =>
+    documentsRouter.createCaller({
+      authenticated: true,
+      userId,
+      workspaceId: WS,
+    } as never);
+  const listed = async (userId: string) =>
+    names((await as(userId).listInWorkspace({})).documents.map((d) => d.id));
+
+  it("the list names what its reader may open", async () => {
+    // Only the named ones are stored files: the list holds the newest 100.
+    await q(
+      `update documents set storage_key = id::text where id = any($1::uuid[])`,
+      [ALL]
+    );
+    try {
+      expect(await listed(COLLEAGUE)).toContain("SHARED");
+      expect(await listed(COLLEAGUE)).not.toContain("SESSION");
+      expect(await listed(COLLEAGUE)).not.toContain("SESSION_SOLO");
+      expect(await listed(MEMBER)).toContain("SESSION");
+      expect(await listed(MEMBER)).not.toContain("SESSION_SOLO");
+      expect(await listed(OWNER)).toEqual(
+        expect.arrayContaining(["SESSION", "SESSION_SOLO", "SHARED"])
+      );
+    } finally {
+      await q(`update documents set storage_key = null`);
+    }
+  });
+
+  it("one document: found by whom may open it, in its own space", async () => {
+    const open = (userId: string, documentId: string) =>
+      as(userId)
+        .getInWorkspace({ documentId })
+        .then(
+          () => "opened",
+          (err: { code?: string }) => err.code
+        );
+    // Found, then refused for having no stored file.
+    expect(await open(COLLEAGUE, D.SHARED)).toBe("BAD_REQUEST");
+    expect(await open(MEMBER, D.SESSION)).toBe("BAD_REQUEST");
+    expect(await open(COLLEAGUE, D.SESSION)).toBe("NOT_FOUND");
+    expect(await open(MEMBER, D.SESSION_SOLO)).toBe("NOT_FOUND");
+    expect(await open(OWNER, D.PRIV)).toBe("NOT_FOUND");
   });
 });

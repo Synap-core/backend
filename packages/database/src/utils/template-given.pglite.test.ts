@@ -252,6 +252,10 @@ describe("what a template gave a space", () => {
         [key.field("alpha", "name")]: "",
         [key.field("alpha", "note")]: "",
         [key.field("alpha", "stage")]: "",
+        // A field's label, as the template gave it (born with it, recorded).
+        [key.fieldLabel("alpha", "name")]: "name",
+        [key.fieldLabel("alpha", "note")]: "note",
+        [key.fieldLabel("alpha", "stage")]: "Stage",
         [key.state("alpha", "stage", "open")]: "Open",
         [key.view("alpha list")]: "",
         [key.home("clock:{}")]: "",
@@ -1494,6 +1498,17 @@ describe("a pod start asks first", () => {
                       relation: `${kind}_${of("r1", "r2")}`,
                     }),
               },
+              {
+                // A field of several kinds: its other kinds are a value too.
+                ...field("both"),
+                valueType: "entity_id",
+                ...(v === 0
+                  ? {}
+                  : {
+                      targetProfileSlug: `${kind}-a`,
+                      targetProfileSlugs: [`${kind}-a`, `${kind}-b`],
+                    }),
+              },
             ],
             ...(v === 0
               ? {}
@@ -1562,6 +1577,15 @@ describe("a pod start asks first", () => {
         key: (kind) => key.points(kind, "other"),
         ...points("target_profile_id", "profiles", 1),
         next: "b",
+      },
+      "the other types a field points to": {
+        key: (kind) => key.alsoPoints(kind, "both"),
+        clear: `update property_defs d set target_profile_ids = null from profiles p
+                where p.id = d.profile_id and p.slug = $1 and d.slug = 'both'`,
+        read: `select right(t.slug, 1) as v from property_defs d join profiles p on p.id = d.profile_id
+               left join profiles t on t.id = d.target_profile_ids[2] where p.slug = $1 and d.slug = 'both'`,
+        next: "b",
+        same: true,
       },
       "the kind of link a field writes": {
         key: (kind) => key.links(kind, "other"),

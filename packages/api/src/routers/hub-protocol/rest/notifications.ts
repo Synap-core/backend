@@ -88,6 +88,16 @@ export function registerNotificationsRoutes(app: HubHono): void {
       ...(clampedWorkspaceId ? { workspaceId: clampedWorkspaceId } : {}),
     });
     if (!acting.ok) return c.json({ error: acting.error }, acting.status);
+    // An AI words this notice itself: it goes to the person the AI works for.
+    // The pod's own AI service, on no person's behalf, names whose turn it runs.
+    const forNobody =
+      c.get("keyType") === "is_internal" && !c.get("linkedUserId");
+    if (acting.userId !== c.get("userId") && !forNobody) {
+      return c.json(
+        { error: "A notification goes to the person you work for" },
+        403
+      );
+    }
     if (!acting.workspaceId) {
       return c.json({ error: "workspaceId is required" }, 400);
     }

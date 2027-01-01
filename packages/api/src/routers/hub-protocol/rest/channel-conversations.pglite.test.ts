@@ -83,30 +83,22 @@ vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   getBoss: () => ({ send: async () => null }),
 }));
-// The proposal ROW is real; only the notification / dedup / session plumbing
-// of the one insert door is left out.
-vi.mock("../../../utils/permission-check.js", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  createPendingProposal: async (input: Record<string, unknown>) => {
-    const id = randomUUID();
-    await h.client!.query(
-      `insert into proposals (id, proposed_by_user_id, created_by, workspace_id, target_type, target_id, proposal_type, status, data, agent_user_id, created_at, updated_at)
-       values ($1,$2,$3,$4,$5,$6,$7,'pending',$8,$9,now(),now())`,
-      [
-        id,
-        input.userId,
-        input.createdBy ?? input.userId,
-        input.workspaceId ?? null,
-        input.targetType,
-        input.targetId,
-        input.proposalType,
-        JSON.stringify(input.data ?? {}),
-        input.agentUserId ?? null,
-      ]
-    );
-    return { id };
-  },
-}));
+// The proposal is filed by the REAL door, on this test's database: passed as
+// its transaction, the door writes the row it writes on a pod and leaves the
+// notifications to its caller (its default handle is the pod's own pool).
+vi.mock("../../../utils/permission-check.js", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../../utils/permission-check.js")>();
+  return {
+    ...actual,
+    createPendingProposal: ((input, tx, opts) =>
+      actual.createPendingProposal(
+        input,
+        tx ?? (h.db as never),
+        opts
+      )) as typeof actual.createPendingProposal,
+  };
+});
 vi.mock(
   "../../../services/capabilities/execute-capability.js",
   async (importOriginal) => ({
@@ -122,8 +114,8 @@ vi.mock("../../proposals/review-authority.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   computeCanReviewApproval: async () => ({ allowed: true }),
 }));
-// The approve procedure: the REAL dispatch tail and executor, and the
-// failure write `apply-approval` makes on a throw.
+// The approve procedure: the REAL request context, dispatch tail and executor,
+// and the failure write `apply-approval` makes on a throw.
 vi.mock("../../proposals.js", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return {
@@ -133,36 +125,42 @@ vi.mock("../../proposals.js", async (importOriginal) => {
         approve: async (input: { proposalId: string }) => {
           const { dispatchProposalApproval } =
             await import("../../proposals/execution-registry.js");
-          const { transitionProposal, eq, proposals } =
+          const { transitionProposal, eq, proposals, runAsApprovedRequest } =
             await import("@synap/database");
           const { ProposalStatus } = await import("@synap/database/schema");
-          const row = (
-            await h.client!.query<Record<string, unknown>>(
-              `select id, workspace_id as "workspaceId", session_id as "sessionId",
-                      target_type as "targetType", target_id as "targetId", proposal_type as "proposalType",
-                      agent_user_id as "agentUserId", data from proposals where id=$1`,
-              [input.proposalId]
-            )
-          ).rows[0]!;
-          return dispatchProposalApproval(
-            {
-              proposal: row as never,
-              payload: row.data as never,
-              userId: ctx.userId,
-              input: { proposalId: input.proposalId } as never,
-              ctx: {} as never,
-              deps: {
-                emitProposalReviewed: () => undefined,
-                reportProposalOutcome: () => undefined,
-              } as never,
-            },
-            async (id, message) => {
-              await transitionProposal(h.db as never, {
-                to: ProposalStatus.APPROVAL_FAILED,
-                set: { rejectionReason: message },
-                where: eq(proposals.id, id),
-              });
-            }
+          const { approvedRequestOf } =
+            await import("../../../services/proposals/approved-request.js");
+          const db = h.db as PgliteDatabase<typeof schema>;
+          // The whole row, and the request's own context around its run, as
+          // the approval enters it (`completeProposalApproval`).
+          const [row] = await db
+            .select()
+            .from(proposals)
+            .where(eq(proposals.id, input.proposalId));
+          const run = () =>
+            dispatchProposalApproval(
+              {
+                proposal: row as never,
+                payload: row!.data as never,
+                userId: ctx.userId,
+                input: { proposalId: input.proposalId } as never,
+                ctx: {} as never,
+                deps: {
+                  emitProposalReviewed: () => undefined,
+                  reportProposalOutcome: () => undefined,
+                } as never,
+              },
+              async (id, message) => {
+                await transitionProposal(h.db as never, {
+                  to: ProposalStatus.APPROVAL_FAILED,
+                  set: { rejectionReason: message },
+                  where: eq(proposals.id, id),
+                });
+              }
+            );
+          return runAsApprovedRequest(
+            await approvedRequestOf(row!, ctx.userId),
+            run
           );
         },
       }),
@@ -171,42 +169,18 @@ vi.mock("../../proposals.js", async (importOriginal) => {
 });
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import type { PgliteDatabase } from "drizzle-orm/pglite";
 import * as schema from "@synap/database/schema";
+import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
 import "../../../access/grant-read.js";
 import { registerMessagingExecutors } from "../../proposals/executors/messaging.js";
+import { createPendingProposal } from "../../../utils/permission-check.js";
 import { hubAuthMiddleware } from "../_middleware/auth.js";
 import { registerChannelConversationsRoutes } from "./channel-conversations.js";
 import { registerChannelsRoutes } from "./channels.js";
 import type { HubHono, HubVariables } from "./_shared.js";
 
 registerMessagingExecutors();
-
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    const pk = c.primary
-      ? ` primary key${type === "uuid" ? " default gen_random_uuid()" : ""}`
-      : "";
-    const def =
-      c.name === "created_at" ||
-      c.name === "updated_at" ||
-      c.name === "timestamp"
-        ? " default now()"
-        : c.name === "is_active"
-          ? " default true"
-          : c.name === "ephemeral"
-            ? " default false"
-            : c.name === "revision_history"
-              ? " default '[]'::jsonb"
-              : "";
-    return `"${c.name}" ${type}${pk}${def}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
 
 const OWNER = randomUUID();
 const AGENT = randomUUID();
@@ -395,7 +369,7 @@ beforeAll(async () => {
       !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
   );
   const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
-  for (const t of byName.values()) await h.client!.exec(ddlFor(t));
+  for (const t of byName.values()) await h.client!.exec(pgliteTableDdl(t));
   await h.client!.exec(
     `create unique index channels_ext_uniq on channels (external_source, external_id) where external_id is not null;
      create unique index messages_channel_ext_msg_uniq on messages (channel_id, external_message_id) where external_message_id is not null;`
@@ -765,7 +739,7 @@ describe("GET /channels/conversations — pod-wide leads", () => {
     );
     // The lead role is granted to CRM; the investor role to OTHER only.
     await q(
-      `insert into space_access (object_type, object_id, workspace_id, granted_at) values ('profile',$1,$2,now()), ('profile',$3,$4,now())`,
+      `insert into space_access (object_type, object_id, workspace_id, granted_at) values ('profile',$1,$2,now()), ('profile',$3,$4,now()) on conflict do nothing`,
       [ROLE_LEAD, CRM, ROLE_INVESTOR, OTHER]
     );
     for (const [id, title, role, channel, chat] of [
@@ -878,7 +852,7 @@ describe("GET /channels/conversations — contacts of company leads", () => {
   beforeAll(async () => {
     // The lead role is granted to CRM (the pod-wide company's role).
     await q(
-      `insert into space_access (object_type, object_id, workspace_id, granted_at) values ('profile',$1,$2,now())`,
+      `insert into space_access (object_type, object_id, workspace_id, granted_at) values ('profile',$1,$2,now()) on conflict do nothing`,
       [ROLE_LEAD, CRM]
     );
     for (const [id, title] of [
@@ -1150,6 +1124,29 @@ describe("POST /channels/:id/send — the person sends what is in the box", () =
     expect(replaced.status).toBe("withdrawn");
     expect(replaced.data.supersededBy).toBe(body.proposalId);
     heldNoconn = body.proposalId;
+  });
+
+  it("the filing door names the person, also when their own agent files", async () => {
+    // The held draft above, filed by the person's own words.
+    const subjectOf = async (id: string) =>
+      (
+        await q<{ subject_user_id: string | null }>(
+          `select subject_user_id from proposals where id=$1`,
+          [id]
+        )
+      ).rows[0]!.subject_user_id;
+    expect(await subjectOf(heldNoconn)).toBe(OWNER);
+    // Their agent files a send through the same door: still theirs.
+    const { id } = await createPendingProposal({
+      userId: OWNER,
+      agentUserId: AGENT,
+      workspaceId: CRM,
+      targetType: "messaging",
+      targetId: CH.LEAD,
+      proposalType: "messaging.external.send",
+      data: { channelId: CH.LEAD, body: "From the agent" },
+    });
+    expect(await subjectOf(id)).toBe(OWNER);
   });
 
   it("sending a held draft while still not connected: it stays held, never failed", async () => {

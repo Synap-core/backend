@@ -20,6 +20,28 @@
  *                     an untrusted cell's rule proposes)
  *   run_command     → intelligence.runCommand (frame contract 39: in the
  *                     page's space; an untrusted cell is refused)
+ *   capture_text    → capture.submit (frame contract 69: the words, kept
+ *                     first as typed; the pod's own wait for them is
+ *                     `CELL_BRIDGE_WRITE_WAIT_MS`; an untrusted cell is
+ *                     refused before anything is stored)
+ *   keep_link       → library.add (frame contract 69: ONE link, in the
+ *                     page's space and project; an untrusted cell is
+ *                     refused before anything is stored)
+ *   create_document → documents.create (frame contract 76: an empty
+ *                     markdown document in the page's space, named by the
+ *                     door when no title is given; an untrusted cell is
+ *                     refused before anything is stored)
+ *   create_view     → views.create (frame contract 76: a view of a type a
+ *                     person can create, in the page's space and project; a
+ *                     structured one shows the kind `profileSlug` names,
+ *                     looked up first with profiles.get; an unknown type or
+ *                     kind is refused before anything is stored, and an
+ *                     untrusted cell is refused by the door)
+ *   send_line       → sendLine.send (frame contract 72: a typed line into a
+ *                     goal's, record's, document's or session's conversation,
+ *                     in the person's name; a person-gesture op, and the
+ *                     view's trust is stamped too: an untrusted view is
+ *                     refused before anything is stored)
  *   act             → the ONE door its action names (`BLOCK_ACTIONS`,
  *                     `@synap-core/types/actions`): `answer-ask` →
  *                     focusSessions.answerOutput, as the person, only while
@@ -69,6 +91,14 @@
  *                     45), answered `{ entityId, fileName, mimeType, size }`.
  *                     A person-gesture op: only a frame its host lets act.
  *
+ *   save_slides     → documents.saveSlides (frame contract 66), as the person,
+ *                     only for the document THIS frame was opened on
+ *                     (`FrameWriteDoors.documentId`), answered `{ revision }`;
+ *                     a deck changed since is denied with
+ *                     `data.result: "conflict"`.
+ *   save_page       → documents.savePageLayout (frame contract 73), as
+ *                     `save_slides`, for a page's sections, columns and blocks.
+ *
  * Every call carries the host's stamp, never the frame's: `viewContext`
  * (the frame's type and view, from which the pod re-resolves its trust),
  * `source: "user"` and the host's lens. The pod decides
@@ -96,6 +126,27 @@
  *                     of the same goal was there and was returned)
  *   create_rule     → `{ ruleId }`
  *   run_command     → `{ threadId, runId }`: the conversation it started
+ *   capture_text    → `approved` `{ result: "structured", sessionId,
+ *                     proposalId, applied: true }` (a rule of the person's
+ *                     said yes) or `{ result: "kept_as_typed", why, ai,
+ *                     sourceDocumentId, sessionId }` (the words are saved as
+ *                     typed: a SUCCESS, never `proposed`, never a failure);
+ *                     `proposed` (with its proposal) when the organised
+ *                     version waits for the person's yes
+ *   keep_link       → `approved` `{ itemId, deduplicated }` (a link already
+ *                     kept is a success too)
+ *   create_document → `approved` `{ documentId }`
+ *   create_view     → `approved` `{ viewId, documentId? }` (`documentId`
+ *                     for a whiteboard), or `proposed` when the pod holds
+ *                     the view for review; a type or kind that cannot be
+ *                     made, or an untrusted cell, is `denied` with its
+ *                     sentence
+ *   send_line       → `approved` `{ conversationId, messageId, delivery }`
+ *                     (the line is stored in every delivery); a refusal the
+ *                     pod typed (FORBIDDEN, BAD_REQUEST, NOT_FOUND, or a
+ *                     CONFLICT read as BAD_REQUEST) is `denied` with its
+ *                     sentence, that `code` and `data.reason`; any other
+ *                     failure is thrown on with no code
  *
  * A run that waits for the person (a proposal, an agent's held draft, a
  * one-shot's draft filed for review) is `proposed`; a run that did not start
@@ -111,9 +162,12 @@ import {
   cellBridgeErrorCode,
   commandArgumentValues,
   createRuleFrameScope,
+  createViewFrameType,
+  SEND_LINE_TARGET_KINDS,
   SESSION_START_PROPOSED,
   type CellBridgeMutateResult,
   type CellFrameWriteRequest,
+  type SendLineTargetKind,
 } from "@synap-core/types/cell-bridge";
 import { proposalRevisionOf } from "@synap-core/types/proposals/card";
 import { approveProposalFromFrame } from "../../presence/frame-approval";
@@ -359,6 +413,155 @@ export function readCommandRunAnswer(answer: unknown): CellBridgeMutateResult {
   };
 }
 
+const CAPTURE_WHY = new Set<unknown>([
+  "ai_unavailable",
+  "question",
+  "nothing_found",
+  "filing_failed",
+]);
+
+/**
+ * `capture.submit`'s answer, as the frame reads it. The words are always
+ * saved FIRST, so no answer here says "not saved":
+ *  - `structured` applied (a rule of the person's said yes): approved;
+ *  - `structured` whose organised version waits: proposed, with its proposal;
+ *  - `kept_as_typed`: approved. The words are kept as typed, and `why`, `ai`
+ *    and `sourceDocumentId` say how (a success, never proposed or denied).
+ * Anything else did not say what was kept.
+ */
+export function readCaptureTextAnswer(answer: unknown): CellBridgeMutateResult {
+  const a = (answer ?? {}) as {
+    result?: unknown;
+    sessionId?: unknown;
+    proposalId?: unknown;
+    applied?: unknown;
+    why?: unknown;
+    ai?: unknown;
+    sourceDocumentId?: unknown;
+  };
+  const sessionId = typeof a.sessionId === "string" ? a.sessionId : null;
+  if (a.result === "structured") {
+    const proposalId = typeof a.proposalId === "string" ? a.proposalId : null;
+    const data = {
+      result: "structured",
+      sessionId,
+      proposalId,
+      applied: a.applied === true,
+    };
+    if (a.applied === true) return { status: "approved", data };
+    return proposalId
+      ? { status: "proposed", proposalId, data }
+      : { status: "proposed", data };
+  }
+  if (
+    a.result === "kept_as_typed" &&
+    CAPTURE_WHY.has(a.why) &&
+    typeof a.sourceDocumentId === "string"
+  ) {
+    return {
+      status: "approved",
+      data: {
+        result: "kept_as_typed",
+        why: a.why,
+        sourceDocumentId: a.sourceDocumentId,
+        sessionId,
+        ai: a.ai ?? null,
+      },
+    };
+  }
+  return { status: "denied", error: UNREAD_WRITE_ANSWER };
+}
+
+/** What a frame reads when the link it sent is not one the Library keeps. */
+export const KEEP_LINK_NOT_WEB =
+  "That is not a web link: only http and https links can be kept.";
+
+/** What a frame reads when the Library refused a link for another reason. */
+export const KEEP_LINK_REFUSED = "This link could not be kept.";
+
+/**
+ * `library.add`'s answer for ONE link, as the frame reads it: kept (or
+ * already kept: `deduplicated`) is approved with its item; a refusal is
+ * denied with its words (`invalid_url`: not http(s), refused at
+ * `stage.ts` before anything is stored). An answer naming neither did not
+ * say.
+ */
+export function readKeepLinkAnswer(answer: unknown): CellBridgeMutateResult {
+  const a = (answer ?? {}) as {
+    staged?: Array<{ itemId?: unknown; deduplicated?: unknown }>;
+    refused?: Array<{ reason?: unknown }>;
+  };
+  const kept = a.staged?.[0];
+  if (kept && typeof kept.itemId === "string") {
+    return {
+      status: "approved",
+      data: { itemId: kept.itemId, deduplicated: kept.deduplicated === true },
+    };
+  }
+  const refused = a.refused?.[0];
+  if (refused) {
+    return {
+      status: "denied",
+      error:
+        refused.reason === "invalid_url"
+          ? KEEP_LINK_NOT_WEB
+          : KEEP_LINK_REFUSED,
+      // The Library refused the link itself: nothing was stored.
+      code: "BAD_REQUEST",
+    };
+  }
+  return { status: "denied", error: UNREAD_WRITE_ANSWER };
+}
+
+/**
+ * `documents.create`'s answer, as the frame reads it: the new document's id.
+ * An answer without one did not say a document was made.
+ */
+export function readCreateDocumentAnswer(
+  answer: unknown
+): CellBridgeMutateResult {
+  const a = (answer ?? {}) as { document?: { id?: unknown } | null };
+  return typeof a.document?.id === "string"
+    ? { status: "approved", data: { documentId: a.document.id } }
+    : { status: "denied", error: UNREAD_WRITE_ANSWER };
+}
+
+/**
+ * `views.create`'s answer, as the frame reads it: the new view (and its
+ * document, for a whiteboard); `proposed` when the pod holds it for review.
+ */
+export function readCreateViewAnswer(answer: unknown): CellBridgeMutateResult {
+  const a = (answer ?? {}) as {
+    status?: unknown;
+    proposalId?: unknown;
+    view?: { id?: unknown } | null;
+    documentId?: unknown;
+  };
+  if (a.status === "proposed")
+    return typeof a.proposalId === "string"
+      ? { status: "proposed", proposalId: a.proposalId }
+      : { status: "proposed" };
+  if (a.status === "created" && typeof a.view?.id === "string")
+    return {
+      status: "approved",
+      data: {
+        viewId: a.view.id,
+        ...(typeof a.documentId === "string"
+          ? { documentId: a.documentId }
+          : {}),
+      },
+    };
+  return { status: "denied", error: UNREAD_WRITE_ANSWER };
+}
+
+/** What a frame reads when the kind it named for a view is not there. */
+export const CREATE_VIEW_NO_KIND =
+  "This view shows one kind of record: name a kind that exists.";
+
+/** What a frame reads when a structured view names no kind. */
+export const CREATE_VIEW_NEEDS_KIND =
+  "This view shows one kind of record: name the kind.";
+
 /**
  * A refusal the pod TYPED as one (FORBIDDEN) is a denial with its sentence;
  * any other failure is thrown on, and the frame host answers it as a denial
@@ -373,6 +576,78 @@ function deniedOrThrow(err: unknown): CellBridgeMutateResult {
       : { status: "denied", error: REFUSED_WRITE_ANSWER };
   }
   throw err;
+}
+
+/**
+ * A keep's thrown refusal (`capture_text`, `keep_link`), WITH its code: the
+ * bar offers "try again" only for a code that proves nothing was stored. Both
+ * doors refuse (FORBIDDEN, BAD_REQUEST) before they store. Anything else is
+ * thrown on and reaches the frame with no such code.
+ */
+function keepRefusal(err: unknown): CellBridgeMutateResult {
+  const denied = deniedOrThrow(err);
+  return { ...denied, code: "FORBIDDEN" };
+}
+
+/** What the frame reads when it names a kind of conversation the pod has none of. */
+export const SEND_LINE_UNKNOWN_KIND =
+  "This line cannot be sent there: it is not a goal, a record, a document or a session.";
+
+/**
+ * `sendLine.send`'s answer, as the frame reads it: the conversation and the
+ * message the line became, and what became of it. An answer without both ids
+ * did not say the line was stored.
+ */
+export function readSendLineAnswer(answer: unknown): CellBridgeMutateResult {
+  const a = (answer ?? {}) as {
+    conversationId?: unknown;
+    messageId?: unknown;
+    delivery?: unknown;
+  };
+  if (typeof a.conversationId !== "string" || typeof a.messageId !== "string")
+    return { status: "denied", error: UNREAD_WRITE_ANSWER };
+  return {
+    status: "approved",
+    data: {
+      conversationId: a.conversationId,
+      messageId: a.messageId,
+      delivery: a.delivery,
+    },
+  };
+}
+
+/** The codes `sendLine.send` refuses with BEFORE it stores anything. */
+const SEND_LINE_REFUSAL_CODES = new Set([
+  "FORBIDDEN",
+  "BAD_REQUEST",
+  "NOT_FOUND",
+]);
+
+/**
+ * A refusal `sendLine.send` TYPED, with its code and the pod's reason. The
+ * pod checks everything before it stores the words, so each of these proves
+ * nothing was stored: FORBIDDEN, BAD_REQUEST and NOT_FOUND carry their own
+ * code, and a CONFLICT (the question is no longer the open one) is not in the
+ * bridge's code set, so it is read as BAD_REQUEST with its reason kept (as is
+ * PRECONDITION_FAILED, a session with no room).
+ * Anything else (a lost connection, a 500, a code this does not know) is
+ * thrown on and reaches the frame with NO code: it is not known whether the
+ * line was stored.
+ */
+function sendLineRefusal(err: unknown): CellBridgeMutateResult {
+  const e = err as WriteError;
+  const raw = e?.data?.code;
+  // No room to speak in (PRECONDITION_FAILED) is decided before the store too.
+  const code =
+    raw === "CONFLICT" || raw === "PRECONDITION_FAILED" ? "BAD_REQUEST" : raw;
+  if (typeof code !== "string" || !SEND_LINE_REFUSAL_CODES.has(code)) throw err;
+  const reason = e?.data?.reasonCode;
+  return {
+    status: "denied",
+    error: readableError(e.message) ?? REFUSED_WRITE_ANSWER,
+    code: code as "FORBIDDEN" | "BAD_REQUEST" | "NOT_FOUND",
+    ...(typeof reason === "string" ? { data: { reason } } : {}),
+  };
 }
 
 /** The header lens for a call the pod reads its space from. */
@@ -784,7 +1059,15 @@ export interface FrameWriteDoors {
     fileName: string;
     workspaceId: string;
   }) => Promise<SentFile>;
+  /** The document the frame was opened on: the only one it may save. */
+  documentId?: string | null;
 }
+
+/** What a frame reads when it saves slides of another document than its own. */
+export const NOT_THIS_DECK = "These are not the slides this page opened.";
+
+/** The same, for a page. */
+export const NOT_THIS_PAGE = "This is not the page this editor opened.";
 
 /** What a frame reads when it attaches a file on a page that is in no space. */
 export const ATTACH_NEEDS_SPACE =
@@ -846,6 +1129,33 @@ async function attachForFrame(
       size: bytes.length,
     },
   };
+}
+
+/**
+ * What a person edited by hand → its document's one save door, and only for
+ * the document this frame was opened on. A document changed since it was read
+ * is an answer the editor acts on, not a failure: `data.result: "conflict"`.
+ */
+async function saveEditedForFrame(
+  documentId: string,
+  doors: FrameWriteDoors,
+  notThisOne: string,
+  save: () => Promise<{ revision: number }>
+): Promise<CellBridgeMutateResult> {
+  if (!doors.documentId || documentId !== doors.documentId)
+    return { status: "denied", error: notThisOne, code: "FORBIDDEN" };
+  try {
+    const { revision } = await save();
+    return { status: "approved", data: { revision } };
+  } catch (err) {
+    const e = err as WriteError;
+    if (e?.data?.code !== "CONFLICT") throw err;
+    return {
+      status: "denied",
+      error: readableError(e.message) ?? REFUSED_WRITE_ANSWER,
+      data: { result: "conflict" },
+    };
+  }
 }
 
 /** One checked, stamped write → the pod's governed door → its answer. */
@@ -1006,8 +1316,157 @@ export async function writeForFrame(
           )
         );
       }
+      case "capture_text": {
+        const p = request.payload;
+        try {
+          return readCaptureTextAnswer(
+            await client.capture.submit.mutate(
+              { text: p.text, viewContext },
+              lensContext(request)
+            )
+          );
+        } catch (err) {
+          return keepRefusal(err);
+        }
+      }
+      case "keep_link": {
+        const p = request.payload;
+        const { projectId } = request.lens;
+        try {
+          return readKeepLinkAnswer(
+            await client.library.add.mutate(
+              {
+                items: [{ kind: "url", url: p.url }],
+                // The page's project, never the frame's; its space rides the
+                // header (`lensContext`).
+                ...(projectId ? { projectId } : {}),
+                viewContext,
+              },
+              lensContext(request)
+            )
+          );
+        } catch (err) {
+          return keepRefusal(err);
+        }
+      }
+      case "create_document": {
+        const p = request.payload;
+        try {
+          return readCreateDocumentAnswer(
+            await client.documents.create.mutate(
+              {
+                // No title: the door names it ("Untitled").
+                ...(p.title !== undefined ? { title: p.title } : {}),
+                type: "markdown",
+                viewContext,
+              },
+              lensContext(request)
+            )
+          );
+        } catch (err) {
+          return keepRefusal(err);
+        }
+      }
+      case "create_view": {
+        const p = request.payload;
+        // A type a person cannot make, or a name too long: refused here,
+        // before anything is asked of the pod.
+        const plan = createViewFrameType(p.type, p.name);
+        if (!plan.ok)
+          return { status: "denied", error: plan.error, code: "BAD_REQUEST" };
+        if (plan.needsKind && !p.profileSlug)
+          return {
+            status: "denied",
+            error: CREATE_VIEW_NEEDS_KIND,
+            code: "BAD_REQUEST",
+          };
+        const { projectId } = request.lens;
+        try {
+          // A structured view shows ONE kind: the pod's own id for it.
+          let kindId: string | undefined;
+          if (plan.needsKind && p.profileSlug) {
+            try {
+              const found = await client.profiles.get.query(
+                { identifier: p.profileSlug },
+                lensContext(request)
+              );
+              kindId = found.profile.id;
+            } catch (err) {
+              if ((err as WriteError)?.data?.code !== "NOT_FOUND") throw err;
+              return {
+                status: "denied",
+                error: CREATE_VIEW_NO_KIND,
+                code: "BAD_REQUEST",
+              };
+            }
+          }
+          return readCreateViewAnswer(
+            await client.views.create.mutate(
+              {
+                name: plan.name,
+                type: plan.type,
+                ...(kindId ? { scopeProfileIds: [kindId] } : {}),
+                // The page's project, never the frame's; its space rides the
+                // header (`lensContext`).
+                ...(projectId ? { projectId } : {}),
+                source,
+                viewContext,
+              },
+              lensContext(request)
+            )
+          );
+        } catch (err) {
+          return keepRefusal(err);
+        }
+      }
+      case "send_line": {
+        const p = request.payload;
+        // A kind the pod has no conversation for: refused here, nothing sent.
+        if (
+          !(SEND_LINE_TARGET_KINDS as readonly string[]).includes(p.targetKind)
+        )
+          return {
+            status: "denied",
+            error: SEND_LINE_UNKNOWN_KIND,
+            code: "BAD_REQUEST",
+          };
+        try {
+          return readSendLineAnswer(
+            await client.sendLine.send.mutate(
+              {
+                target: {
+                  kind: p.targetKind as SendLineTargetKind,
+                  id: p.targetId,
+                },
+                text: p.text,
+                clientRequestId: p.clientRequestId,
+                // Absent is "send it beside any open question".
+                answering: p.answering ?? null,
+                viewContext,
+              },
+              lensContext(request)
+            )
+          );
+        } catch (err) {
+          return sendLineRefusal(err);
+        }
+      }
       case "act":
         return await actForFrame(client, request.payload, doors, request.lens);
+      case "save_slides":
+        return await saveEditedForFrame(
+          request.payload.documentId,
+          doors,
+          NOT_THIS_DECK,
+          () => client.documents.saveSlides.mutate(request.payload)
+        );
+      case "save_page":
+        return await saveEditedForFrame(
+          request.payload.documentId,
+          doors,
+          NOT_THIS_PAGE,
+          () => client.documents.savePageLayout.mutate(request.payload)
+        );
       case "attach_file":
         return await attachForFrame(request.payload, request.lens, doors);
       default: {

@@ -24,8 +24,10 @@
  * the rest are named, quiet. The card disappears when every step is done or
  * skipped (`complete`).
  *
- * `memberSetupSteps` is also what member Home reads for its one quiet
- * "Finish setting up" line (`useMemberSetupFacts` gathers the facts).
+ * `memberSetupSteps` is also what Home's "Get set up" card reads
+ * (`_lib/projects-home/use-setup.ts`; `useMemberSetupFacts` gathers the
+ * facts): all four steps for a member, the last two (`PERSONAL_STEP_IDS`) for
+ * an admin who joined a pod already set up.
  */
 
 import { accountsView, type AccountsRead } from "./accounts-model";
@@ -33,6 +35,9 @@ import { findProviderRow } from "../../_lib/connect/provider-connect-model";
 
 export const WELCOME_STEP_IDS = ["accounts", "apps", "ai", "access"] as const;
 export type WelcomeStepId = (typeof WELCOME_STEP_IDS)[number];
+
+/** The steps about the person alone: an admin's, on a pod already set up. */
+export const PERSONAL_STEP_IDS: readonly WelcomeStepId[] = ["ai", "access"];
 
 /** A read in flight, a failed read, or its answer. */
 export type Read<T> =
@@ -233,7 +238,15 @@ function readState<T>(
   return { state: open ? "open" : "done", nothingToDo };
 }
 
-export function memberSetupSteps(facts: MemberSetupFacts): MemberSetup {
+export function memberSetupSteps(
+  facts: MemberSetupFacts,
+  opts: {
+    /** Which steps are this person's (default: all four). */
+    ids?: readonly WelcomeStepId[];
+    /** The step they asked for: it leads while it is still to do. */
+    first?: WelcomeStepId | null;
+  } = {}
+): MemberSetup {
   const verdicts: Record<WelcomeStepId, Verdict> = {
     accounts: readState(facts.accounts, (a) => {
       if (a.kind === "no_broker") return { open: false, nothingToDo: true };
@@ -259,49 +272,27 @@ export function memberSetupSteps(facts: MemberSetupFacts): MemberSetup {
   };
 
   const skipped = facts.skipped ?? new Set<WelcomeStepId>();
-  const steps: MemberSetupStep[] = WELCOME_STEP_IDS.map((id) => {
+  const steps = (opts.ids ?? WELCOME_STEP_IDS).map((id): MemberSetupStep => {
     const v = verdicts[id];
     const state: StepState =
       v.state === "open" && skipped.has(id) ? "skipped" : v.state;
     return { id, state, live: false, nothingToDo: v.nothingToDo };
   });
 
-  // Live = the first two steps still to do (open, failed or checking). A
-  // skipped or done step is never live.
-  let liveLeft = 2;
-  for (const step of steps) {
-    if (liveLeft === 0) break;
-    if (
-      step.state === "open" ||
-      step.state === "failed" ||
-      step.state === "checking"
-    ) {
-      step.live = true;
-      liveLeft -= 1;
-    }
-  }
+  // Live = the first two steps still to do (open, failed or checking), the
+  // asked one first. A skipped or done step is never live.
+  const todo = steps.filter(
+    (s) => s.state === "open" || s.state === "failed" || s.state === "checking"
+  );
+  const asked = todo.filter((s) => s.id === opts.first);
+  const ordered = [...asked, ...todo.filter((s) => s.id !== opts.first)];
+  for (const step of ordered.slice(0, 2)) step.live = true;
 
-  const current =
-    steps.find(
-      (s) =>
-        s.state === "open" || s.state === "failed" || s.state === "checking"
-    )?.id ?? null;
+  const current = ordered[0]?.id ?? null;
   return {
     steps,
     current,
     complete: steps.every((s) => s.state === "done" || s.state === "skipped"),
     openCount: steps.filter((s) => s.state === "open").length,
   };
-}
-
-/**
- * Member Home's quiet "Finish setting up" line: drawn only while a step is
- * still open. A step being checked or failing to read draws nothing: the line
- * is a nudge, `/welcome` itself says the failure.
- */
-export function finishSetupLineDue(setup: MemberSetup): boolean {
-  return (
-    !setup.complete &&
-    setup.steps.every((s) => s.state !== "checking" && s.state !== "failed")
-  );
 }

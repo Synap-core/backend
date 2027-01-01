@@ -79,6 +79,7 @@ import { proactiveRouter } from "./routers/proactive.js";
 import { consoleThemeRouter } from "./routers/console-theme.js";
 import { podHealthRouter } from "./routers/pod-health.js";
 import { podPurposeRouter } from "./routers/pod-purpose.js";
+import { podContentLanguageRouter } from "./routers/pod-content-language.js";
 import { backupsRouter } from "./routers/backups.js";
 import { syncManagementRouter } from "./routers/sync-management.js";
 import { trustedIssuersRouter } from "./routers/trusted-issuers.js";
@@ -106,6 +107,7 @@ import { artifactsRouter } from "./routers/artifacts.js";
 import { projectsRouter } from "./routers/projects.js";
 import { outputsRouter } from "./routers/outputs.js";
 import { tracksRouter } from "./routers/tracks.js";
+import { sendLineRouter } from "./routers/send-line.js";
 import { lifecycleRouter } from "./routers/lifecycle.js";
 import { flowRouter } from "./routers/flow.js";
 import { workersRouter } from "./routers/workers.js";
@@ -243,6 +245,7 @@ export const coreRouter = router({
   // Pod admin › Pod health: resource readings, alert thresholds, host actions.
   podHealth: podHealthRouter,
   podPurpose: podPurposeRouter,
+  podContentLanguage: podContentLanguageRouter,
   backups: backupsRouter,
   sync: syncManagementRouter,
   trustedIssuers: trustedIssuersRouter,
@@ -270,6 +273,7 @@ export const coreRouter = router({
   projects: projectsRouter,
   outputs: outputsRouter,
   tracks: tracksRouter,
+  sendLine: sendLineRouter,
   lifecycle: lifecycleRouter,
   flow: flowRouter,
   workers: workersRouter,

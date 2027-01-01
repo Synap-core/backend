@@ -55,6 +55,7 @@ import {
   inArray,
   personTimeZone,
 } from "@synap/database";
+import { withholdUnreadable } from "../notifications/subject-access.js";
 import { entityReadVisibleWhere } from "./entities/helpers.js";
 import { channelVisibilityWhere } from "../utils/channel-visibility.js";
 import { resolveCapabilityChannelIds } from "../services/signal/index.js";
@@ -370,10 +371,11 @@ export async function resolveSubjectNames(
             )
           )
       : empty,
-    // notification → notifications.title, scoped by recipient userId.
+    // notification → notifications.title, scoped by recipient userId and by
+    // what they may still open.
     notificationIdList.length
       ? db
-          .select({ id: notifications.id, name: notifications.title })
+          .select(noticeColumns())
           .from(notifications)
           .where(
             and(
@@ -381,6 +383,8 @@ export async function resolveSubjectNames(
               eq(notifications.userId, userId)
             )
           )
+          .then((rows) => withholdUnreadable(userId, rows))
+          .then((rows) => rows.map((n) => ({ id: n.id, name: n.title })))
       : empty,
     // view → views.name, scoped by creator userId.
     viewIdList.length
@@ -646,14 +650,7 @@ async function buildFanout(source: EventRecord): Promise<Reaction[]> {
   const [runs, notifs] = await Promise.all([
     runsPromise,
     db
-      .select({
-        id: notifications.id,
-        type: notifications.type,
-        title: notifications.title,
-        status: notifications.status,
-        createdAt: notifications.createdAt,
-        userId: notifications.userId,
-      })
+      .select(noticeColumns())
       .from(notifications)
       .where(
         and(
@@ -665,7 +662,8 @@ async function buildFanout(source: EventRecord): Promise<Reaction[]> {
           ...(workspaceId ? [eq(notifications.workspaceId, workspaceId)] : [])
         )
       )
-      .limit(20),
+      .limit(20)
+      .then((rows) => withholdUnreadable(source.userId, rows)),
   ]);
 
   for (const run of runs) {
@@ -687,6 +685,20 @@ async function buildFanout(source: EventRecord): Promise<Reaction[]> {
 
   return reactions;
 }
+
+/** What a stored notification shows here, and what says what it is about. */
+const noticeColumns = () => ({
+  id: notifications.id,
+  type: notifications.type,
+  title: notifications.title,
+  status: notifications.status,
+  createdAt: notifications.createdAt,
+  userId: notifications.userId,
+  sourceType: notifications.sourceType,
+  sourceId: notifications.sourceId,
+  groupKey: notifications.groupKey,
+  workspaceId: notifications.workspaceId,
+});
 
 /**
  * Map an event type to a Reaction kind for the fan-out projection.

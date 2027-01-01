@@ -1,3 +1,4 @@
+import { withoutWebhookToken } from "../../../services/tools/webhook-token.js";
 import { TRPCError } from "@trpc/server";
 import {
   db,
@@ -15,6 +16,7 @@ import {
   toolMethodRowSpecSchema,
   writeToolMethodRows,
 } from "../../../services/capabilities/tool-methods.js";
+import { assertMayNameKeys } from "../../../services/vault/may-name-key.js";
 import { dispatchOwed, oweEvent } from "@synap/events";
 import { registerProposalExecutor } from "../execution-registry.js";
 import { assertApplied, reportApproved } from "./shared.js";
@@ -87,6 +89,17 @@ export function registerToolExecutors(): void {
           message: `Tool proposal carries unreadable methods: ${methods.error.message}`,
         });
       }
+      await assertMayNameKeys(
+        [
+          innerData.credentialRef as string | null,
+          ...(methods.data ?? []).map((m) => m.credentialRef),
+        ],
+        {
+          userId: owner.ownerId,
+          workspaceId: wsLens,
+          what: `Tool "${name}"`,
+        }
+      );
       const insertAnchor = async (database: typeof db) =>
         database
           .insert(tools)
@@ -108,8 +121,11 @@ export function registerToolExecutors(): void {
               (innerData.executor as (typeof tools.$inferInsert)["executor"]) ??
               "is-agent",
             config: (innerData.config as Record<string, unknown> | null) ?? {},
+            // A webhook token is its own door's to make.
             metadata:
-              (innerData.metadata as Record<string, unknown> | null) ?? {},
+              withoutWebhookToken({
+                metadata: innerData.metadata as Record<string, unknown> | null,
+              }).metadata ?? {},
           })
           .returning();
       const methodRows = methods.data;

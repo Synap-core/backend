@@ -66,6 +66,7 @@ import {
   ProfileResolutionService,
   columnsForValue,
   setAutomationStatus,
+  liveRelationWhere,
 } from "@synap/database";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { AUTOMATION_STATUSES } from "@synap-core/types/units";
@@ -428,7 +429,7 @@ async function inspectEntity(
     const [linked] = await reader
       .select({ n: count() })
       .from(relations)
-      .where(and(...relationConditions));
+      .where(and(...relationConditions, liveRelationWhere()));
     if ((linked?.n ?? 0) > 0) {
       return skip(
         target,

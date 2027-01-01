@@ -12,6 +12,7 @@ import type PgBoss from "pg-boss";
 import { getBoss } from "@synap/events";
 import { createLogger } from "@synap-core/core";
 import { collectionService } from "@synap/search";
+import { closeFilesInSearch } from "./closed-files-in-search.js";
 import {
   handleSearchIndex,
   handleBulkIndex,
@@ -176,6 +177,10 @@ import {
   handleLibraryKeepAlive,
   LIBRARY_KEEP_ALIVE_QUEUE,
 } from "./library-keep-alive-worker.js";
+import {
+  handleDocumentPurge,
+  DOCUMENT_PURGE_QUEUE,
+} from "./document-purge-worker.js";
 import {
   handleMorningBrief,
   MORNING_BRIEF_QUEUE,
@@ -480,6 +485,8 @@ const ALL_QUEUES = [
   LIBRARY_LIGHT_READ_SWEEP_QUEUE,
   // Library keep-alive (daily: quiet archive, weekly build suggestion, resurfacing).
   LIBRARY_KEEP_ALIVE_QUEUE,
+  // Deleted documents, removed for good after 30 days (daily; handler slot, IoC).
+  DOCUMENT_PURGE_QUEUE,
   // The morning brief (every 15 min; handler slot, IoC).
   MORNING_BRIEF_QUEUE,
   // The pod health check (every 2 min; handler slot, IoC).
@@ -810,6 +817,9 @@ export async function registerAllWorkers(): Promise<void> {
   try {
     await collectionService.initializeCollections();
     logger.info("Typesense collections initialized");
+    // The files 0605 moved are indexed first; the full reindex takes longer.
+    // Not awaited: the workers below do not wait for it. It never throws.
+    void closeFilesInSearch();
     // An indexer change reaches existing rows only through a full reindex:
     // queue it once when this pod's index predates the indexer.
     try {
@@ -1203,6 +1213,10 @@ export async function registerAllWorkers(): Promise<void> {
   );
   logger.info("Registered worker: library-keep-alive");
 
+  // Document purge (daily; handler slot filled by the api layer at boot).
+  await boss.work(DOCUMENT_PURGE_QUEUE, async () => handleDocumentPurge());
+  logger.info("Registered worker: document-purge");
+
   // The morning brief (every 15 min; handler slot filled by the api layer).
   await boss.work(MORNING_BRIEF_QUEUE, async () => handleMorningBrief());
   logger.info("Registered worker: morning-brief");
@@ -1373,7 +1387,7 @@ export async function registerAllWorkers(): Promise<void> {
   );
   logger.info("Registered worker: session-recap");
 
-  // Needs-you projection (on-demand): one job per fact that changes a row.
+  // Needs-you projection (on-demand): one job per session or person to redo.
   // One job at a time, so two facts of one session never recompute at once.
   await boss.work(NEEDS_YOU_PROJECTION_QUEUE, async ([job]: any[]) =>
     handleNeedsYouProjection(job)

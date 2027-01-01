@@ -31,6 +31,7 @@ import {
   ne,
   sql,
   type AnyColumn,
+  type SQL,
 } from "drizzle-orm";
 import { apiKeys, podMembers, users } from "../schema/index.js";
 
@@ -69,6 +70,64 @@ export async function personOfOwner(
     .limit(1)) as OwnerRow[];
   if (!owner) return undefined;
   return personOfRow(owner);
+}
+
+/**
+ * Does `personId` own a row owned by `ownerId`: the owner themselves, or the
+ * person an owning agent works for? The ONE spelling of "the owner, or an
+ * agent working for them", with {@link ownedByPersonSql} its SQL twin. A
+ * FAILED read throws; it never reads as "no".
+ */
+export async function ownedByPerson(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- any drizzle handle (db / tx)
+  database: any,
+  ownerId: string,
+  personId: string | null | undefined
+): Promise<boolean> {
+  if (!personId) return false;
+  if (ownerId === personId) return true;
+  return (await personOfOwner(database, ownerId)) === personId;
+}
+
+/** Why a step cannot start an automation another person owns. */
+export const SUB_AUTOMATION_OTHER_OWNER =
+  "This step starts an automation that belongs to someone else, and it would run as them. Only your own automations can be started from a flow.";
+
+/** Why a step cannot start an automation in a space its owner left. */
+export const SUB_AUTOMATION_SPACE_LEFT =
+  "This step starts an automation in a space its owner is no longer a member of.";
+
+/**
+ * Do two owner ids stand for the same person? The same id always does; else
+ * both must resolve to one person (an agent stands for the human who created
+ * it). An owner with no person (a system owner, an agent nobody owns) matches
+ * only itself. One automation starting another (`sub_automation`) asks this:
+ * the child runs as ITS owner, so only the same person's automations may be
+ * started from a flow.
+ */
+export async function samePersonOwns(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- any drizzle handle (db / tx)
+  database: any,
+  ownerA: string,
+  ownerB: string
+): Promise<boolean> {
+  if (ownerA === ownerB) return true;
+  const [a, b] = await Promise.all([
+    personOfOwner(database, ownerA),
+    personOfOwner(database, ownerB),
+  ]);
+  return !!a && a === b;
+}
+
+/**
+ * {@link ownedByPerson} in SQL, for a read or write over many rows:
+ * `ownerColumn` is `personId` or one of the agents `personId` created.
+ */
+export function ownedByPersonSql(
+  ownerColumn: AnyColumn,
+  personId: string
+): SQL {
+  return sql`(${ownerColumn} = ${personId} or ${ownerColumn} in (select ${users.id} from ${users} where ${users.userType} = 'agent' and ${users.createdByUserId} = ${personId}))`;
 }
 
 /**
@@ -156,6 +215,16 @@ export function membershipHolderIds(userId: string | AnyColumn) {
     learnPerson(userId);
   }
   return sql`(SELECT COALESCE(k.linked_user_id, u.created_by_user_id) FROM users u LEFT JOIN api_keys k ON k.user_id = u.id AND k.linked_user_id IS NOT NULL AND k.is_active AND k.revoked_at IS NULL WHERE u.id = ${userId} AND u.user_type = 'agent' UNION ALL SELECT ${userId} WHERE NOT EXISTS (SELECT 1 FROM users a WHERE a.id = ${userId} AND a.user_type = 'agent'))`;
+}
+
+/**
+ * `userId` is an agent that acts for nobody: it has no live key, or no person
+ * (none linked to its keys, none who installed it). An agent with a live key
+ * acts for its {@link membershipHolderIds}; same aliases, for the same reasons.
+ */
+export function actsForNobody(userId: string | AnyColumn): SQL {
+  if (typeof userId === "string" && knownPersons.has(userId)) return sql`false`;
+  return sql`EXISTS (SELECT 1 FROM users u WHERE u.id = ${userId} AND u.user_type = 'agent' AND NOT EXISTS (SELECT 1 FROM api_keys k WHERE k.user_id = u.id AND k.is_active AND k.revoked_at IS NULL AND COALESCE(k.linked_user_id, u.created_by_user_id) IS NOT NULL))`;
 }
 
 export interface OwnerAndActor {

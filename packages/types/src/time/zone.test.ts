@@ -115,6 +115,72 @@ describe("periods cut in a zone", () => {
     );
   });
 
+  it("a quarter and a year start at local midnight of their first day", () => {
+    // 1 Apr 2027, 00:30 in Paris: after the DST change of 28 Mar (UTC+2).
+    const q2 = new Date("2027-03-31T22:30:00.000Z");
+    expect(periodStartIn(q2, "quarter", tz).toISOString()).toBe(
+      "2027-03-31T22:00:00.000Z"
+    );
+    // Still 31 Mar in Paris (23:30, UTC+2): the first quarter, which began
+    // in winter time.
+    expect(
+      periodStartIn(
+        new Date("2027-03-31T21:30:00.000Z"),
+        "quarter",
+        tz
+      ).toISOString()
+    ).toBe("2026-12-31T23:00:00.000Z");
+    expect(
+      periodStartIn(
+        new Date("2026-11-14T12:00:00.000Z"),
+        "quarter",
+        tz
+      ).toISOString()
+    ).toBe("2026-09-30T22:00:00.000Z");
+    // 31 Dec, 23:30 in Paris is still this year; 1 Jan, 00:30 is the next.
+    expect(
+      periodStartIn(
+        new Date("2026-12-31T22:30:00.000Z"),
+        "year",
+        tz
+      ).toISOString()
+    ).toBe("2025-12-31T23:00:00.000Z");
+    expect(
+      periodStartIn(
+        new Date("2026-12-31T23:30:00.000Z"),
+        "year",
+        tz
+      ).toISOString()
+    ).toBe("2026-12-31T23:00:00.000Z");
+  });
+
+  it("shifts by quarters and years", () => {
+    expect(
+      shiftPeriodIn(
+        new Date("2026-11-14T12:00:00.000Z"),
+        "quarter",
+        1,
+        tz
+      ).toISOString()
+    ).toBe("2026-12-31T23:00:00.000Z");
+    expect(
+      shiftPeriodIn(
+        new Date("2026-02-14T12:00:00.000Z"),
+        "quarter",
+        -1,
+        tz
+      ).toISOString()
+    ).toBe("2025-09-30T22:00:00.000Z");
+    expect(
+      shiftPeriodIn(
+        new Date("2026-06-14T12:00:00.000Z"),
+        "year",
+        -1,
+        tz
+      ).toISOString()
+    ).toBe("2024-12-31T23:00:00.000Z");
+  });
+
   it("shifts across a DST change and a year end", () => {
     // 29 Mar 2026: Paris moves from UTC+1 to UTC+2.
     expect(

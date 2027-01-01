@@ -72,7 +72,10 @@ import {
   type AttachedLook,
   type AttachedLooks,
 } from "@synap-core/types/renderer-resolution";
-import { buildObjectActionTitle } from "@synap-core/types/vocabulary";
+import {
+  buildObjectActionTitle,
+  resolveObjectNoun,
+} from "@synap-core/types/vocabulary";
 import {
   presentationFromUiHints,
   type ProfilePresentation,
@@ -152,6 +155,28 @@ function isSurfaceType(type: unknown): type is SurfaceRef["type"] {
   );
 }
 
+/**
+ * What a KIND anchor takes, said wherever one is refused (session 1109d06b: an
+ * agent anchored a surface to the kind `task` by its slug, then by ids it made
+ * up, and read "Kind not found" each time with nothing naming the value).
+ */
+export const KIND_ANCHOR_ID_WORDS =
+  "anchor.id must be the kind's id (a uuid), as list_profiles (synap_list_profiles) gives it in `id`; never its slug, never an id you made up";
+
+/**
+ * An anchor's refusal (shape, missing or not visible), with what a kind anchor
+ * takes added to it. Depends on the anchor's KIND only, never on whether the
+ * id exists: a missing and an invisible kind still get the same words.
+ */
+export function anchorRefusalWords(
+  anchor: SurfaceAnchor,
+  error: string
+): string {
+  return anchor?.kind === "profile"
+    ? `${error.replace(/\.$/, "")}: ${KIND_ANCHOR_ID_WORDS}.`
+    : error;
+}
+
 /** One sentence naming what is wrong with an anchor or a surface, or null. */
 export function surfaceShapeProblem(
   anchor: SurfaceAnchor,
@@ -161,7 +186,9 @@ export function surfaceShapeProblem(
     return `anchor.kind must be one of: ${ANCHOR_KINDS.join(", ")}.`;
   }
   if (!isLikelyUUID(anchor.id)) {
-    return `anchor.id must be the ${anchor.kind}'s id (a uuid).`;
+    return anchor.kind === "profile"
+      ? `${KIND_ANCHOR_ID_WORDS}.`
+      : `anchor.id must be the ${anchor.kind}'s id (a uuid).`;
   }
   if (surface === undefined) return null;
   if (!isSurfaceType(surface?.type)) {
@@ -328,7 +355,15 @@ export async function validateSurfaceLink(
     userId,
     null
   );
-  if (refusal) return refuse(refusal.status, refusal.error);
+  if (refusal) {
+    // Which end was refused is not said apart (one refusal per type), so the
+    // kind's words ride only on a refusal worded as the anchor's.
+    const anchorEnd = refusal.error.startsWith(resolveObjectNoun(anchor.kind));
+    return refuse(
+      refusal.status,
+      anchorEnd ? anchorRefusalWords(anchor, refusal.error) : refusal.error
+    );
+  }
   return { ok: true, workspaceId: await anchorWorkspaceId(anchor) };
 }
 
@@ -1525,7 +1560,8 @@ export async function replaceSlot(input: {
           and not exists (select 1 from links l
             where l.to_type = 'cell_instance' and l.to_id = c.id::text)
           and not exists (select 1 from relations r
-            where r.source_cell_id = c.id or r.target_cell_id = c.id)`);
+            where (r.source_cell_id = c.id or r.target_cell_id = c.id)
+              and r.state = 'active' and r.replaced_by_link_id is null)`);
     }
     await input.alsoInTx?.(tx);
     return { linkId, removed, writes, inserted, moved };
@@ -1549,6 +1585,9 @@ export async function replaceSlot(input: {
  * (`entities.setEntityRenderer` → `entities.system_data.renderer`; the
  * per-object targets of `synap_promote_cell_to_renderer`). Callers have
  * floored the object and passed their own gate: this does no authorization.
+ * A Home (`setScopeHome`) and a playbook's page given by a template
+ * (`playbooks/playbook-page.ts`) are this same write; a Home takes the
+ * `wholeSlot`, whatever kind of look it held.
  * A cell lives in a space: with no `workspaceId` nothing is attached and the
  * answer says so (`attached: false`).
  */
@@ -1560,6 +1599,10 @@ export async function replaceDetailCellLook(input: {
   ownerUserId: string;
   agentUserId?: string | null;
   proposalId?: string | null;
+  /** Replace every look of the slot (a view, a document), not only a cell. */
+  wholeSlot?: true;
+  /** The caller's own write on the same transaction (`replaceSlot`). */
+  alsoInTx?: (tx: DbOrTx) => Promise<void>;
 }): Promise<{ attached: boolean; surface?: SurfaceRef; removed: number }> {
   const { cellKey, workspaceId } = input;
   const surface: SurfaceRef | null =
@@ -1568,7 +1611,7 @@ export async function replaceDetailCellLook(input: {
     anchor: input.anchor,
     slot: "detail",
     surface,
-    toType: "cell_instance",
+    ...(input.wholeSlot ? {} : { toType: "cell_instance" as const }),
     makeSurface: async (tx) => {
       await tx.insert(cellInstances).values({
         id: surface!.id,
@@ -1586,6 +1629,7 @@ export async function replaceDetailCellLook(input: {
       agentUserId: input.agentUserId ?? null,
       proposalId: input.proposalId ?? null,
     },
+    alsoInTx: input.alsoInTx,
   });
   return surface
     ? { attached: true, surface, removed }

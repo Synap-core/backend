@@ -1,76 +1,54 @@
 "use client";
 
 /**
- * Share: ONE button in an object page's header (a text document's header has
- * the Page button instead, whose panel draws the same `ShareSections`:
- * `_lib/personalize`) (founder, 11 Dec 2026, pod
- * document 1e8a8cf7). It replaces the reader bar's Copy link and the
- * document header's Export button; its popover holds two sections, each in
- * plain words.
+ * Share: ONE button in an object page's header (founder, 11 Dec 2026, pod
+ * document 1e8a8cf7), and what it opens: one list, each form one step further
+ * (`share-steps.tsx`), beside the button or a sheet from the bottom on a
+ * phone. A web page's button is its page's filled one (`personalize/
+ * page-share.tsx`); a text document's header has the Page button instead,
+ * whose panel leads to the same list.
  *
- *   Send a link        who can open it, said honestly (today the link is
- *                      this pod's private address: only people who can
- *                      already open the object can open it), then Copy
- *                      link, the popover's one filled action (`CopyButton`).
- *                      What the clipboard did is said in Share's live region
- *                      ("Link copied"), and a refusal is also a line in the
- *                      popover: a button's text change alone may go unheard.
- *   Public copy        a document only: a frozen copy anyone with the link
- *                      can read, published, updated and stopped here
- *                      (`public-section.tsx`).
- *   Download a copy    a document only: PDF, Markdown (.md), Print
- *                      (`../export/download-section.tsx`).
- *
- * Share with a person (a VIEW with a project, `person-section.tsx`): an email
- * field and the popover's one filled action, Invite; who can already view
- * sits below it. Copy link steps down to a flat button there. What the share is NEVER becomes a second
- * status chip (one chip per header): the button's own text says the one
- * thing it carries, "Making the PDF…" while a PDF is being made.
+ * What the share is NEVER becomes a second status chip (one chip per header):
+ * the button shows whether the document has a public link (`shared-now.tsx`),
+ * and says "Making the PDF…" while one is made. A view's button shows nothing
+ * of its copies: nothing reads them until Share opens.
  *
  * ONE state per page (`WithShare`), held OUTSIDE every popover: a page that
  * draws Share twice (the reader bar, and its ⋯ menu below `sm`) passes the
  * same state to both, and draws ONE live region (`ShareLiveRegion`) outside
  * both, so closing a popover never drops a PDF run, its mark or what is said.
  *
- * Keyboard and screen reader: the trigger's name is its visible text; the
- * popover is a dialog named "Share", it closes on Esc and gives focus back
- * to the trigger (React Aria, through HeroUI).
+ * Keyboard and screen reader: the panel is a dialog named "Share", it closes
+ * on Esc and gives focus back to the button (React Aria, through HeroUI).
  */
 
-import { useId, useState, type ReactNode } from "react";
-import {
-  Button,
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-  Spinner,
-} from "@heroui/react";
+import { useState, type ReactNode } from "react";
 import { Share2 } from "lucide-react";
 import { ambientCatalogLocale } from "@synap-core/types/i18n";
 import { resolveActionLabel } from "@synap-core/types/vocabulary";
-import { CopyButton } from "../../copy-button";
 import { exportT } from "../export/copy";
 import {
-  DownloadSection,
   useDocumentDownload,
   type DocumentDownload,
-} from "../export/download-section";
+} from "../export/use-document-download";
+import type { PdfExportReceipt } from "../export/export-model";
+import type { StoredMediaRef } from "../../media/stored-media-model";
+import { PanelHost } from "../../personalize/panel-host";
 import {
-  PersonSection,
   usePersonShare,
   type PersonShare,
   type PersonSubject,
-} from "./person-section";
+} from "./use-person-share";
+import { usePagePeople, type PagePeople } from "./use-page-people";
+import { usePageSending, type PageSending } from "./page-sending";
+import { ShareSteps } from "./share-steps";
 import {
-  PagePeopleSection,
-  usePagePeople,
-  type PagePeople,
-} from "./page-people-section";
-import {
-  PublicSection,
-  usePublicCopy,
-  type PublicCopy,
-} from "./public-section";
+  SharedMark,
+  sharedWithWords,
+  useSharedNow,
+  type SharedNow,
+} from "./shared-now";
+import { usePublicCopy, type PublicCopy } from "./use-public-copy";
 
 /**
  * The address "Copy link" puts on the clipboard: `path` (an object's own
@@ -101,8 +79,12 @@ export interface ShareState {
   publicCopy: PublicCopy | null;
   /** Share with a person (a view only). */
   person: PersonShare | null;
-  /** A made page shared with people by name (a made page only). */
+  /** People the page is shared with by name (a web page only). */
   people: PagePeople | null;
+  /** What sending the page sends (a web page only). */
+  sending: PageSending | null;
+  /** The document is a stored file: it is downloaded as it is. */
+  file: StoredMediaRef | null;
   /** What Share last did, for its live region. */
   said: string;
   /** The clipboard refused the link: the popover says so. */
@@ -113,9 +95,9 @@ export interface ShareState {
 /** What Copy link did: said once, and a refusal kept as a line. */
 function useLinkShare(): Omit<
   ShareState,
-  "download" | "publicCopy" | "person" | "people"
+  "download" | "publicCopy" | "person" | "people" | "sending" | "file"
 > & {
-  /** Say something in Share's live region (the Public copy section's acts). */
+  /** Say something in Share's live region (what an act came to). */
   say: (words: string) => void;
 } {
   const t = exportT();
@@ -134,7 +116,7 @@ function useLinkShare(): Omit<
 
 type ShareChildren = (share: ShareState) => ReactNode;
 
-/** Holds the person section's state, only for a subject that can have one. */
+/** Holds who a view is shared with, only for a subject that can have one. */
 function WithPerson({
   subject,
   say,
@@ -147,25 +129,53 @@ function WithPerson({
   return children(usePersonShare(subject, say));
 }
 
-function DocumentShare({
+/** Holds what sending the page sends, only for a web page. */
+function WebPageShare({
   documentId,
-  madePage,
   children,
 }: {
   documentId: string;
-  madePage: boolean;
   children: ShareChildren;
 }) {
-  const download = useDocumentDownload(documentId, { madePage });
+  const sending = usePageSending(documentId);
+  return (
+    <DocumentShare documentId={documentId} sending={sending}>
+      {children}
+    </DocumentShare>
+  );
+}
+
+function DocumentShare({
+  documentId,
+  sending = null,
+  file = null,
+  children,
+}: {
+  documentId: string;
+  /** A web page only. */
+  sending?: PageSending | null;
+  file?: StoredMediaRef | null;
+  children: ShareChildren;
+}) {
+  const webPage = sending !== null;
+  const download = useDocumentDownload(documentId, { webPage });
   const link = useLinkShare();
-  const publicCopy = usePublicCopy(documentId, link.say, { madePage });
-  const people = usePagePeople(documentId, link.say, { enabled: madePage });
+  const publicCopy = usePublicCopy(documentId, link.say, {
+    webPage,
+    sending,
+  });
+  const people = usePagePeople(documentId, link.say, {
+    enabled: webPage,
+    sending,
+  });
   return children({
     ...link,
     download,
     publicCopy,
     person: null,
-    people: madePage ? people : null,
+    people: webPage ? people : null,
+    sending,
+    file,
   });
 }
 
@@ -177,7 +187,14 @@ function LinkShare({
   children: ShareChildren;
 }) {
   const link = useLinkShare();
-  const base = { ...link, download: null, publicCopy: null, people: null };
+  const base = {
+    ...link,
+    download: null,
+    publicCopy: null,
+    people: null,
+    sending: null,
+    file: null,
+  };
   return subject ? (
     <WithPerson subject={subject} say={link.say}>
       {(person) => children({ ...base, person })}
@@ -195,26 +212,29 @@ function LinkShare({
 export function WithShare({
   documentId,
   subject = null,
-  madePage = false,
+  webPage = false,
+  file = null,
   children,
 }: {
   documentId: string | null;
   /**
-   * The document is a page made from another one (`_lib/personalize`): drawn
-   * by the pod's own template, with no live read, so it can be published and
-   * printed as it is.
+   * The document is a web page, whoever wrote it: it can be sent to a person,
+   * published and made into a PDF as it is.
    */
-  madePage?: boolean;
-  /** The view a person can be invited to read (a view with a project). */
+  webPage?: boolean;
+  /** The document is a stored file, not a text. */
+  file?: StoredMediaRef | null;
+  /** The view that can be shared with a person. */
   subject?: PersonSubject | null;
   children: ShareChildren;
 }) {
-  return documentId ? (
-    <DocumentShare documentId={documentId} madePage={madePage}>
+  if (!documentId) return <LinkShare subject={subject}>{children}</LinkShare>;
+  return webPage ? (
+    <WebPageShare documentId={documentId}>{children}</WebPageShare>
+  ) : (
+    <DocumentShare documentId={documentId} file={file}>
       {children}
     </DocumentShare>
-  ) : (
-    <LinkShare subject={subject}>{children}</LinkShare>
   );
 }
 
@@ -238,204 +258,112 @@ export function openShare(share: ShareState) {
   share.publicCopy?.onOpen();
   share.person?.onOpen();
   share.people?.onOpen();
+  share.sending?.onOpen();
 }
 
-/** Share's sections, one under the other: the popover's body, and the Page panel's. */
-export function ShareSections({
-  link,
-  audience,
-  share,
-  publicNote,
-  onPdf,
-}: {
+interface ShareMenuViewProps {
+  /** The object's own address. */
   link: string;
-  /** What the link opens, for the audience line. */
-  audience: "document" | "page";
   share: ShareState;
-  /** What a public copy would show that its owner should know, beside Publish. */
-  publicNote?: ReactNode;
-  /** A made page's PDF is looked at first: PDF leads there, not to the run. */
-  onPdf?: () => void;
-}) {
-  const t = exportT();
-  const linkHeadingId = useId();
-  const { download, person } = share;
-  // Invite is the one filled action while the person form shows.
-  const inviteFilled = person?.view.kind === "form";
-  return (
-    <div className="flex w-full flex-col gap-4">
-      <section
-        aria-labelledby={linkHeadingId}
-        className="flex flex-col items-start gap-2"
-      >
-        <h2
-          id={linkHeadingId}
-          className="type-caption font-medium text-foreground"
-        >
-          {t("share.link.title")}
-        </h2>
-        <p className="type-meta leading-relaxed text-foreground/65">
-          {t(
-            audience === "document"
-              ? "share.link.audience.document"
-              : "share.link.audience.page"
-          )}
-        </p>
-        <CopyButton
-          text={link}
-          label={t("share.link.copy")}
-          copiedLabel={t("share.link.copied")}
-          color={inviteFilled ? "default" : "primary"}
-          variant={inviteFilled ? "flat" : "solid"}
-          onResult={share.onCopyResult}
-        />
-        {share.copyFailed && (
-          <p
-            className="type-meta leading-relaxed text-danger"
-            data-share-copy-failed=""
-          >
-            {t("share.link.copyFailed")}
-          </p>
-        )}
-      </section>
-      {person && (
-        <div className="border-t border-foreground/[0.06] pt-4">
-          <PersonSection person={person} />
-        </div>
-      )}
-      {share.people && (
-        <div className="border-t border-foreground/[0.06] pt-4">
-          <PagePeopleSection people={share.people} />
-        </div>
-      )}
-      {share.publicCopy && (
-        <div className="border-t border-foreground/[0.06] pt-4">
-          <PublicSection copy={share.publicCopy} />
-          {publicNote}
-        </div>
-      )}
-      {download && (
-        <div className="border-t border-foreground/[0.06] pt-4">
-          <DownloadSection
-            state={download.state}
-            receipt={download.receipt}
-            onAction={(key) =>
-              key === "pdf" && onPdf ? onPdf() : download.onAction(key)
-            }
-          />
-        </div>
-      )}
-    </div>
-  );
-}
-
-/** The button and its popover, from a page's Share state: no reads. */
-export function ShareMenuView({
-  link,
-  audience,
-  share,
-  iconOnly = false,
-}: {
-  link: string;
-  /** What the link opens, for the audience line. */
-  audience: "document" | "page";
-  share: ShareState;
+  /** The document whose public link the button shows. */
+  documentId?: string | null;
   /**
    * The icon alone, named by its label: a window control over a page cell
    * (`page-window.ts`), whose room on the cell's top row is a fixed size.
    */
   iconOnly?: boolean;
-}) {
+}
+
+/** The button and what it opens, from a page's Share state. */
+export function ShareMenuView({ documentId, ...props }: ShareMenuViewProps) {
+  return documentId ? (
+    <MarkedShare {...props} documentId={documentId} />
+  ) : (
+    <ShareButton {...props} now={null} />
+  );
+}
+
+function MarkedShare({
+  documentId,
+  ...props
+}: ShareMenuViewProps & { documentId: string }) {
+  return <ShareButton {...props} now={useSharedNow(documentId)} />;
+}
+
+function ShareButton({
+  link,
+  share,
+  iconOnly = false,
+  now,
+}: Omit<ShareMenuViewProps, "documentId"> & { now: SharedNow | null }) {
   const t = exportT();
+  const [open, setOpen] = useState(false);
+  const [seenPdf, setSeenPdf] = useState<PdfExportReceipt | null>(null);
   const label = resolveActionLabel(
     "share",
     "imperative",
     ambientCatalogLocale()
   );
   const running = share.download?.state.running ?? false;
+  const who = sharedWithWords(now);
+  const onOpenChange = (next: boolean) => {
+    setOpen(next);
+    if (next) openShare(share);
+    else setSeenPdf(share.download?.receipt ?? null);
+  };
   return (
     <span className="inline-flex shrink-0" data-share-menu="">
-      <Popover
-        placement="bottom-end"
-        onOpenChange={(open) => {
-          if (open) openShare(share);
-        }}
+      <PanelHost
+        isOpen={open}
+        onOpenChange={onOpenChange}
+        label={label}
+        button={running ? t("share.running") : label}
+        look={iconOnly ? "icon" : "quiet"}
+        icon={<Share2 className="h-3.5 w-3.5" aria-hidden />}
+        mark={running ? undefined : <SharedMark now={now} />}
+        name={!running && who ? t("share.now.name", { label, who }) : undefined}
+        tip={who ? t("share.now.tip", { who }) : undefined}
+        running={running}
+        width="w-[360px]"
+        sheet="bottom"
       >
-        <PopoverTrigger>
-          {iconOnly ? (
-            <Button
-              isIconOnly
-              size="sm"
-              variant="light"
-              radius="full"
-              aria-label={running ? t("share.running") : label}
-              title={label}
-              className="bg-background/80 backdrop-blur-sm"
-            >
-              {running ? (
-                <Spinner size="sm" color="current" aria-hidden />
-              ) : (
-                <Share2 className="h-4 w-4" aria-hidden />
-              )}
-            </Button>
-          ) : (
-            <Button
-              size="sm"
-              variant="bordered"
-              radius="md"
-              startContent={
-                running ? (
-                  <Spinner size="sm" color="current" aria-hidden />
-                ) : (
-                  <Share2 className="h-3.5 w-3.5" aria-hidden />
-                )
-              }
-            >
-              {/* While a PDF is being made the button says so; its name is its text. */}
-              {running ? t("share.running") : label}
-            </Button>
-          )}
-        </PopoverTrigger>
-        <PopoverContent
-          aria-label={label}
-          className="min-w-[260px] max-w-[min(92vw,360px)] p-0"
-        >
-          <div className="p-4">
-            <ShareSections link={link} audience={audience} share={share} />
-          </div>
-        </PopoverContent>
-      </Popover>
+        {(inSheet) => (
+          <ShareSteps
+            share={share}
+            link={link}
+            seenPdf={seenPdf}
+            onClose={inSheet ? () => onOpenChange(false) : undefined}
+          />
+        )}
+      </PanelHost>
     </span>
   );
 }
 
 /**
  * The Share button of a page that draws it ONCE. `documentId`: the document
- * a copy is made of (the page's document, or an entity's body); without one,
- * only Send a link. `path`: the object's own page, when the page open now is
- * not it (an entity drawn in the beside panel); else this page's address.
+ * it shares (the page's document, or an entity's body); without one, only the
+ * link for who has access. `path`: the object's own page, when the page open
+ * now is not it (an entity drawn in the beside panel); else this page's address.
  */
 export function ShareMenu({
-  documentId,
-  madePage = false,
+  documentId = null,
+  file,
   path,
-  audience = documentId && !path ? "document" : "page",
 }: {
   documentId?: string | null;
-  /** The document is a page made from another one (`WithShare`). */
-  madePage?: boolean;
+  file?: StoredMediaRef | null;
   path?: string | null;
-  audience?: "document" | "page";
 }) {
   return (
-    <WithShare documentId={documentId ?? null} madePage={madePage}>
+    <WithShare documentId={documentId} file={file}>
       {(share) => (
         <>
           <ShareLiveRegion share={share} />
           <ShareMenuView
             link={currentShareLink(path)}
-            audience={audience}
             share={share}
+            documentId={documentId}
           />
         </>
       )}

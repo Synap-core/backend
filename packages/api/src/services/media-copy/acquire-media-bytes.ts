@@ -185,8 +185,8 @@ interface AcquireStoreDeps {
   /** The ledger: a live file of this person holding these bytes. */
   findHeldFile: (args: {
     userId: string;
-    /** Only a file of THIS space is reused (`findHeldFileBySha256`). */
-    workspaceId: string;
+    /** Only a file of THIS space, or of none (`findHeldFileBySha256`). */
+    workspaceId: string | null;
     fileSha256: string;
     mimeType: string;
   }) => Promise<{ fileEntityId: string; documentId: string } | null>;
@@ -499,7 +499,7 @@ export interface AcquireMediaInput {
   as: AcquireFileAs | AcquireSourceOfAs | AcquireCopyAs;
   /**
    * Whose bytes. `workspaceId` null (pod-personal) is for a copy, or a file
-   * stored owner-only (never reused); a source blob without a space is
+   * stored owner-only; a source blob without a space is
    * refused `no_workspace`.
    */
   owner: { userId: string; agentUserId?: string; workspaceId: string | null };
@@ -829,9 +829,8 @@ export async function acquireMediaBytes(
       });
       return { ok: true, outcome: "staged", staged, ...facts };
     }
-    // An owner-only file (no space) is never reused: the ledger is floored on
-    // a space (`findHeldFileBySha256`).
-    if (input.as.reuse && space !== null) {
+    // The ledger is floored on the space, or on none (`findHeldFileBySha256`).
+    if (input.as.reuse) {
       const held = await store.findHeldFile({
         userId: input.owner.userId,
         workspaceId: space,
@@ -995,7 +994,7 @@ async function acquireStreamedVideo(
         };
       }
     }
-    if (as.kind === "file" && as.reuse && space !== null) {
+    if (as.kind === "file" && as.reuse) {
       const held = await store.findHeldFile({
         userId: input.owner.userId,
         workspaceId: space,

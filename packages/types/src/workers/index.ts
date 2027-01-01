@@ -18,11 +18,12 @@
  *     A target with no `result` is still being worked; every other state is a
  *     mark ({@link WORKER_TARGET_RESULTS}), never an absence.
  *
- * Leaf module: its one import is the session status leaf (itself
+ * Leaf module: its one runtime import is the session status leaf (itself
  * dependency-free), so the browser, relay, CLI and every backend package can
  * read it.
  */
 
+import type { RecordClause } from "../automations/record-clause.js";
 import { SESSION_CLOSE_OUTCOMES } from "../focus-sessions/statuses.js";
 
 // ── Activator ───────────────────────────────────────────────────────────────
@@ -137,16 +138,23 @@ export interface WorkerActivator {
    * A per-thing worker (`created` / `enters_status`) leaves out a thing that
    * carries this property: e.g. Content OS's Repurpose skips a post sent for
    * another one (`post-copy-of`), so a post that went out on three accounts
-   * files one proposal, not three. See {@link skippedByUnless}.
+   * files one proposal, not three. An older word: new starts say it in
+   * `record` (`{ field: "properties.post-copy-of", operator: "is_empty" }`).
    */
   unless?: WorkerUnless;
   /**
    * A per-thing worker (`created` / `enters_status`) keeps only a thing whose
    * property holds one of these values: e.g. Content OS proposes Produce a
    * video only for a post whose `post-format` is a video format, and the text
-   * and image processes theirs. See {@link skippedByOnly}.
+   * and image processes theirs. An older word: new starts say it in `record`.
    */
   only?: WorkerOnly;
+  /**
+   * A per-thing worker keeps only a thing that matches these filters: the
+   * shared clause of lists, views, goal checks and automation triggers, read
+   * off the thing when the worker fires.
+   */
+  record?: RecordClause;
   /**
    * Answers to the playbook's declared params, fixed by this start (an
    * audience, a count, a market) and passed to every run it starts. Strings
@@ -158,8 +166,8 @@ export interface WorkerActivator {
 }
 
 /**
- * "Unless the thing carries `property`": present = a value that is not null,
- * not an empty string and not an empty list. One shape on purpose: the
+ * "Unless the thing carries `property`": it is filled (`is_empty` does not
+ * hold: not absent, null, "" or []). One shape on purpose: the
  * activator's other rules are read off its trigger, and this one is read off
  * the thing itself when the worker fires (the trigger's payload does not carry
  * the thing's properties).
@@ -169,42 +177,14 @@ export interface WorkerUnless {
   present: true;
 }
 
-/** Does `unless` leave this thing out? Pure; `properties` is the thing's own. */
-export function skippedByUnless(
-  unless: WorkerUnless | undefined,
-  properties: Record<string, unknown> | null | undefined
-): boolean {
-  if (!unless) return false;
-  const v = properties?.[unless.property];
-  if (v === null || v === undefined) return false;
-  if (typeof v === "string") return v.trim().length > 0;
-  if (Array.isArray(v)) return v.length > 0;
-  return true;
-}
-
 /**
  * "Only a thing whose `property` is one of `in`": read off the thing when the
- * worker fires, like {@link WorkerUnless}. Values compare trimmed and without
- * case ("Short Video" = "short video"); a list property is kept when any of its
- * items is listed. A thing with no value for it is left out.
+ * worker fires, like {@link WorkerUnless}: the filter operator `in`, so a value
+ * matches as written. A thing with no value for it is left out.
  */
 export interface WorkerOnly {
   property: string;
   in: string[];
-}
-
-/** Does `only` leave this thing out? Pure; `properties` is the thing's own. */
-export function skippedByOnly(
-  only: WorkerOnly | undefined,
-  properties: Record<string, unknown> | null | undefined
-): boolean {
-  if (!only) return false;
-  const wanted = new Set(only.in.map((v) => v.trim().toLowerCase()));
-  const v = properties?.[only.property];
-  const values = Array.isArray(v) ? v : [v];
-  return !values.some(
-    (x) => typeof x === "string" && wanted.has(x.trim().toLowerCase())
-  );
 }
 
 /**
@@ -235,6 +215,13 @@ export function workerStatuses(
  * hash, and the convergence UPDATES the same rule in place. The pod's
  * `activatorKey` (`schemas/playbook-process.ts`) is this function.
  */
+/** Is this activator key a `created` start's (`workerActivatorKey`)? */
+export function isCreatedActivatorKey(key: string | null | undefined): boolean {
+  return (
+    typeof key === "string" && (key === "created" || key.startsWith("created#"))
+  );
+}
+
 /** Is this activator key a `schedule`'s (`workerActivatorKey`)? */
 export function isScheduleActivatorKey(
   key: string | null | undefined
@@ -413,16 +400,20 @@ export const WORKER_SKIP_REASONS = {
   staleTransition: "stale_transition",
   /** The daily irreversible-send ceiling for this worker is used up. */
   volumeCeiling: "volume_ceiling",
-  /** The thing carries the activator's `unless` property (see {@link skippedByUnless}). */
+  /** The thing carries the activator's `unless` property. */
   unlessProperty: "unless_property",
-  /** The thing's property holds none of the activator's `only` values (see {@link skippedByOnly}). */
+  /** The thing's property holds none of the activator's `only` values. */
   onlyValues: "only_values",
+  /** The thing does not match the activator's `record` filters. */
+  recordNotMatched: "record_not_matched",
   /**
    * A `run_ended` link would start a playbook already in the chain of
    * link-started runs that led here (a loop), or the chain is longer than
    * {@link LINK_CHAIN_MAX}.
    */
   linkLoop: "link_loop",
+  /** A `created` start met a record the playbook has no work left on (finished, or past its stages): `workLeft`. */
+  noWorkLeft: "no_work_left_on_it",
   /** The thing it fired for cannot be used in the playbook's space. */
   subjectNotUsable: "subject_not_usable",
 } as const;

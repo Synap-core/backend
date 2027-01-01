@@ -9,6 +9,7 @@
  */
 import {
   and,
+  apiKeys,
   automationRuns,
   automations,
   db,
@@ -165,6 +166,24 @@ export async function readEffectTarget(
           }
         : null;
     }
+    case "automation": {
+      const [row] = await db
+        .select({
+          userId: automations.createdBy,
+          workspaceId: automations.workspaceId,
+          name: automations.name,
+        })
+        .from(automations)
+        .where(eq(automations.id, target.subjectId))
+        .limit(1);
+      return row
+        ? {
+            ownerUserId: row.userId,
+            workspaceId: row.workspaceId,
+            name: row.name?.trim() || null,
+          }
+        : null;
+    }
     case "automation_run": {
       const [row] = await db
         .select({
@@ -175,6 +194,25 @@ export async function readEffectTarget(
         .from(automationRuns)
         .innerJoin(automations, eq(automations.id, automationRuns.automationId))
         .where(eq(automationRuns.id, target.subjectId))
+        .limit(1);
+      return row
+        ? {
+            ownerUserId: row.userId,
+            workspaceId: row.workspaceId,
+            name: row.name?.trim() || null,
+          }
+        : null;
+    }
+    case "apiKey": {
+      // Its name and its person only: no key material is read.
+      const [row] = await db
+        .select({
+          userId: apiKeys.userId,
+          workspaceId: apiKeys.workspaceId,
+          name: apiKeys.keyName,
+        })
+        .from(apiKeys)
+        .where(eq(apiKeys.id, target.subjectId))
         .limit(1);
       return row
         ? {

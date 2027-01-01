@@ -29,6 +29,12 @@ import {
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import { isUuid } from "../../lib/format";
 import { agentHref, navHref } from "../../lib/console-nav";
+import {
+  SUBJECT_PARAM,
+  handedObject,
+  handedValue,
+} from "../_lib/object/views/handed-object";
+import { versionHref } from "../_lib/object/views/versions-address";
 
 export const HOST_TYPES = [
   "entity",
@@ -182,27 +188,45 @@ export function openRedirect(
   parsed: ParsedOpen,
   viewerIsPodAdmin: boolean,
   layer: string | null = null,
-  link: { surface?: string | null; tab?: string | null } = {}
+  link: {
+    surface?: string | null;
+    tab?: string | null;
+    /** The link opens the object's normal version (`opensNormal`). */
+    normal?: boolean;
+    /** The object it is opened for (`?subject=`), as the address has it. */
+    subject?: unknown;
+  } = {}
 ): string | null {
   const focus = layer ? `?layer=${encodeURIComponent(layer)}` : "";
   if (parsed.status === "host") {
     if (!viewerIsPodAdmin) return null;
     if (parsed.type === "agent") return agentHref(parsed.id);
     // An automation and a process (a playbook) have a full console page
-    // (with the sidebar) that neither reads a query param nor draws an
-    // attached surface: a `?surface=` link stays on `/open`.
+    // (with the sidebar) that draws no attached surface: a `?surface=` link
+    // stays on `/open`. A link into the normal version opens it there too.
     if (parsed.type === "automation" || parsed.type === "playbook") {
       if (link.surface) return null;
       const base = navHref(
         parsed.type === "automation" ? "automations" : "processes"
       );
-      return `${base}/${encodeURIComponent(parsed.id)}`;
+      const about = handedObject(link.subject);
+      return versionHref(
+        `${base}/${encodeURIComponent(parsed.id)}`,
+        about && new URLSearchParams({ [SUBJECT_PARAM]: handedValue(about) }),
+        link.normal ? "normal" : "page"
+      );
     }
     if (parsed.type === "project") {
       if (link.surface) return null;
       const query = new URLSearchParams();
       if (layer) query.set("layer", layer);
       if (link.tab === "home" || link.tab === "map") query.set("tab", link.tab);
+      if (link.normal && query.size === 0)
+        return versionHref(
+          `/projects/${encodeURIComponent(parsed.id)}`,
+          null,
+          "normal"
+        );
       const qs = query.toString();
       return `/projects/${encodeURIComponent(parsed.id)}${qs ? `?${qs}` : ""}`;
     }

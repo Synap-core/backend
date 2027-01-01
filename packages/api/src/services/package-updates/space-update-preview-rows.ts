@@ -6,6 +6,10 @@
  */
 
 import type { ProposalReviewChange } from "@synap-core/types";
+import type {
+  UpdateFieldLabel,
+  UpdateRequirementWait,
+} from "@synap-core/types/package-updates";
 import {
   humanizeToken,
   resolvePackageFieldLabel,
@@ -34,6 +38,11 @@ export interface SpaceUpdateChanges {
   viewsAdded: string[];
   linksAdded: string[];
   documentsAdded: string[];
+  /**
+   * Pages the template ships whose body nobody changed here: brought to the
+   * template's, by their titles. Absent on a preview stored before it was read.
+   */
+  documentsUpdated?: string[];
   automationsAdded: string[];
   automationsReplaced: ReplacedAutomation[];
   /** The space has its own of this name: the template's is not added. */
@@ -79,6 +88,13 @@ export interface SpaceUpdateChanges {
   }>;
   /** `kind.field` whose list of choices the update changes. */
   choicesChanged?: string[];
+  /**
+   * Steps that gain a requirement, with the records it makes wait
+   * (`requirement-waits.ts`). Absent on a preview stored before it was read.
+   */
+  requirementsAdded?: UpdateRequirementWait[];
+  /** Field names the template changed. Absent on an older preview. */
+  labelsChanged?: UpdateFieldLabel[];
   /** Kinds that get their path (the field that says where a record stands). */
   pathsAdded?: Array<{ kind: string; field: string }>;
   /** The rest of what the update writes on the space, one line each. */
@@ -87,6 +103,8 @@ export interface SpaceUpdateChanges {
   notAdded?: string[];
   /** What the space opens on after the update: the template's Home, given or offered. */
   home?: string;
+  /** The pages the template gives (or drops) for its kinds, one line each. */
+  kindPages?: string[];
   /** Tools, skills, rules, loops, cells and actions (`layer-two-lines.ts`). */
   layerTwo?: {
     applied: string[];
@@ -173,6 +191,16 @@ export function heldForAdminLines(
 
 const list = (items: string[]): string => items.join(", ");
 
+/** One gained requirement and the records it makes wait, as a card line. */
+export function requirementWaitLine(w: UpdateRequirementWait): string {
+  const step = `"${w.state}" (${w.kind}) now requires "${w.requirement}"`;
+  if (w.unread !== undefined)
+    return `${step}: the records that would wait could not be counted (${w.unread})`;
+  if (!w.waiting) return `${step}: no record waits on it`;
+  const n = w.atLeast ? `more than ${w.waiting}` : String(w.waiting);
+  return `${step}: ${n} ${w.waiting === 1 && !w.atLeast ? "record waits" : "records wait"} on it from then on`;
+}
+
 /** A playbook's fields, as a person reads them. */
 export const fieldList = (fields: string[]): string =>
   list(fields.map(resolvePackageFieldLabel));
@@ -221,6 +249,11 @@ export function spaceUpdatePreviewRows(
     ["viewsAdded", "Views added", c.viewsAdded],
     ["linksAdded", "Links added", c.linksAdded],
     ["documentsAdded", "Documents added", c.documentsAdded],
+    [
+      "documentsUpdated",
+      "Pages updated (nobody changed them here)",
+      c.documentsUpdated ?? [],
+    ],
     ["automationsAdded", "Automations added", c.automationsAdded],
     ["playbooksAdded", "Playbooks added", c.playbooksAdded],
     ["commandsAdded", "Commands added", c.commandsAdded ?? []],
@@ -326,6 +359,28 @@ export function spaceUpdatePreviewRows(
       c.choicesChanged
     );
   }
+  if (c.requirementsAdded?.length) {
+    changed = true;
+    row(
+      "requirementsAdded",
+      "Steps that now require something (no record is edited)",
+      c.requirementsAdded.map(requirementWaitLine)
+    );
+  }
+  some(
+    "labelsChanged",
+    "Field names updated from the template",
+    (c.labelsChanged ?? [])
+      .filter((l) => l.outcome === "follows")
+      .map((l) => `"${l.from}" (${l.kind}) becomes "${l.to}"`)
+  );
+  some(
+    "labelsKept",
+    "Field names kept (you named them)",
+    (c.labelsChanged ?? [])
+      .filter((l) => l.outcome === "kept")
+      .map((l) => `"${l.from}" (${l.kind}): the template now says "${l.to}"`)
+  );
   if (c.alsoChanged?.length) {
     changed = true;
     row("alsoChanged", "Also added or changed", c.alsoChanged);
@@ -333,6 +388,10 @@ export function spaceUpdatePreviewRows(
   if (c.home) {
     changed = true;
     row("home", "Home", c.home);
+  }
+  if (c.kindPages?.length) {
+    changed = true;
+    row("kindPages", "Pages of its kinds", c.kindPages);
   }
   if (c.notAdded?.length) {
     changed = true;
@@ -445,7 +504,9 @@ export function spaceUpdatePreviewRows(
   row(
     "records",
     "Existing records",
-    "None changed: no existing record is edited or deleted"
+    c.requirementsAdded?.length
+      ? "None edited or deleted. Some may wait on what a step now requires (listed above)"
+      : "None changed: no existing record is edited or deleted"
   );
   return rows;
 }

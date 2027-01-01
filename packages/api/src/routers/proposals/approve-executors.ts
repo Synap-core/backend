@@ -54,6 +54,7 @@ import { registerShareExecutors } from "../../services/sharing/share-executors.j
 import { registerCellExecutors } from "./executors/cell.js";
 import { registerWorkspaceExecutors } from "./executors/workspace.js";
 import { registerMessagingExecutors } from "./executors/messaging.js";
+import { registerConnectionExecutors } from "./executors/connection.js";
 import { registerCapabilityCredentialExecutors } from "./executors/capability-credential.js";
 import { registerInstallationExecutors } from "./executors/installations.js";
 import { registerCapabilityExecutors } from "./executors/capability.js";
@@ -67,6 +68,7 @@ import { registerWidgetExecutors } from "./executors/widget.js";
 import { registerPodHygieneExecutors } from "./executors/pod-hygiene.js";
 import { registerVaultExecutors } from "./executors/vault.js";
 import { registerWebhookExecutors } from "./executors/webhook.js";
+import { registerAutomationSendExecutors } from "./executors/automation-send.js";
 import { registerAppExecutors } from "./executors/app.js";
 import { registerAgentExecutors } from "./executors/agent.js";
 import { registerAgentDutyExecutors } from "./executors/agent-duty.js";
@@ -119,6 +121,7 @@ export function registerApproveExecutors(): void {
   registerWorkspaceExecutors();
   registerMessagingExecutors();
   registerCapabilityCredentialExecutors();
+  registerConnectionExecutors();
   registerInstallationExecutors();
   registerCapabilityExecutors();
   registerPackageUpdateExecutors();
@@ -128,6 +131,7 @@ export function registerApproveExecutors(): void {
   registerPodHygieneExecutors();
   registerVaultExecutors();
   registerWebhookExecutors();
+  registerAutomationSendExecutors();
   registerAppExecutors();
   registerAgentExecutors();
   registerAgentDutyExecutors();

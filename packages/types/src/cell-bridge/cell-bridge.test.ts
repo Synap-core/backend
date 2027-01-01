@@ -154,6 +154,10 @@ describe("the module cell's policy: the same policy, plus blob: modules and appr
       frameExternalOrigins([
         "https://*",
         "https://*.cdn.tld",
+        "https://%2a.com",
+        "https://%2A.cdn.tld",
+        "https://\uFF0A.com",
+        "https://a,b.com",
         "https://api.example.com/v1",
         "https://user:pw@api.example.com",
         "javascript:alert(1)",
@@ -164,6 +168,22 @@ describe("the module cell's policy: the same policy, plus blob: modules and appr
         "wss://live.example.com",
       ])
     ).toEqual(["https://api.example.com", "wss://live.example.com"]);
+  });
+
+  it("keeps every plain host: a name, an accented one, a port, an address", () => {
+    expect(
+      frameExternalOrigins([
+        "https://my_files.example.com",
+        "https://caf\u00e9.example",
+        "https://API.example.com:8443",
+        "https://[2001:db8::1]",
+      ])
+    ).toEqual([
+      "https://my_files.example.com",
+      "https://xn--caf-dma.example",
+      "https://api.example.com:8443",
+      "https://[2001:db8::1]",
+    ]);
   });
 });
 
@@ -498,6 +518,8 @@ describe("the read allowlist", () => {
         "lifecycle.moving",
         "lens.page",
         "documents.get",
+        // Frame contract 68.
+        "comments.threads",
         "flow.of",
         "sessions.get",
         "sessions.ask",
@@ -544,6 +566,8 @@ describe("the read allowlist", () => {
         "relations.from",
         // Frame contract 61.
         "relations.types",
+        // Frame contract 71.
+        "relations.members",
         "events.window",
         "entities.window",
         "chat.channel",
@@ -564,12 +588,24 @@ describe("the read allowlist", () => {
         "chat.memberCandidates",
         // Frame contract 51: the palette door.
         "palette.search",
+        // Frame contract 69: where a typed line could be sent.
+        "palette.route",
+        // Frame contract 72: who runs the conversation it would go to.
+        "sendLine.preview",
         // Frame contract 60: what a board places.
         "cellInstances.get",
         "page.read",
         // Frame contract 62: a live source.
         "source.live",
         "source.image",
+        // Frame contract 66: a deck edited by hand.
+        "slides.get",
+        // Frame contract 67: the picture of an HTML page.
+        "documents.picture",
+        // Frame contract 73: a page edited by hand.
+        "pageLayout.get",
+        // Frame contract 75: one image of a markdown document.
+        "documents.image",
       ].sort()
     );
   });

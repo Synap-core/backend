@@ -1,119 +1,113 @@
 "use client";
 
 /**
- * Review — everything waiting on the viewer's decision, in one place.
+ * Requests — everything waiting on the viewer, in one place, BY JOB (founder,
+ * 30 Dec 2026, decision 46d7b423, design C).
  *
- * ONE read: the lens page's Blocking class (`signals.list({ lens: "page" })`,
- * `page.blocking`), the needs-you population and order the browser and relay
- * trays read, so a count here can never disagree with theirs. The page names
- * each half it could not read (`unreadable`) instead of failing whole: what
- * did load is listed, with a note that the list may be missing some and a
- * Retry (FAILED is not EMPTY; the single needs-you lens threw on the first
- * failed half, so one broken read blanked every request, report 1eb818d9). `proposals.list` adds, per pending proposal, the viewer's own
- * verdict (`viewerCanReview`) and the names the pod resolved — what decides
- * whether a row may be approved inline or batched (`review-rows.ts`).
+ *   left    "Answer first": the questions that stop work, answered in place
+ *           (`answer-first.tsx`); what is decided one at a time (access, a
+ *           choice, a notice); and one line for what can wait, with its number.
+ *   right   "Ready for your yes": one line per job (`job-list.tsx`), "Approve
+ *           N" on each and "Approve all N" on the page, both through the ONE
+ *           sweep rule (`proposed-sweep.ts`) and its one confirm.
  *
- * Members reach this page too (D8): the access requests are read for pod
- * admins only, so a member's Access chip simply holds their own proposals.
+ * Two reads. What waits, its order and what needs the person NOW: the lens
+ * page's Blocking class (`signals.list({ lens: "page" })`, `page.blocking`),
+ * the population and the rule the badge, the browser and relay read. The
+ * waiting requests themselves (`proposals.list`), each with the viewer's own
+ * verdict (`viewerCanReview`) and the names the pod resolved: the signals fold
+ * and sample them, so the page lists one row per request from here
+ * (`request-signals.ts`). A half that could not be read is said, with a Retry,
+ * and never drawn as "nothing waits" (report 1eb818d9).
  *
- * Grouped by the decision each item asks (founder B-1, 27 Oct 2026): eight
- * packages in a fixed order, each with its count, oldest age, one action and
- * its own layout (`review-groups.tsx`). "Group by" at the top switches to
- * Work, Agent or Time (`?group=`).
+ * URL: `?type=history` shows decided requests; `access|changes|asks` narrow
+ * the page, for the links that name them; `?group=job|project|kind` picks the
+ * grouping (the older `package|work|agent|time` open the nearest one);
+ * `?project=<id>` and `?session=<id>` narrow to one; `?focus=<id>` opens that
+ * row (a row, its target, or any proposal id); `?ids=<a>,<b>` opens a review
+ * set an agent handed over (`review-set.tsx`), `?decisions=<a>,<b>` a set of
+ * decisions to accept (`decision-set.tsx`), `?guides=` a package's guides.
  *
- * URL: `?type=history` shows decided proposals (the older
- * `access|changes|asks` still narrow the list, for links that name them);
- * `?group=work|agent|time` picks the grouping; `?focus=<id>`
- * opens that row's decision (a row, its target, or any proposal id);
- * `?session=<id>` narrows every view to one session — the door a proposal's
- * review offers to "what else from this session waits for you";
- * `?ids=<a>,<b>` opens a review set an agent handed over (`review-set.tsx`), and
- * `?decisions=<a>,<b>` a set of decisions to accept (`decision-set.tsx`). From
- * `lg` up the decision docks beside the list (the list at most 470 px, the
- * request's story the rest, D7); below, it opens in a drawer.
- * An agent's question is answered in the same place (`ask-answer.tsx`);
- * once it is, the detail closes and focus moves to the next row. What waited
- * more than 7 days stays in the one list, counted and selectable
- * (`review-rows.ts`).
+ * A request opens in the drawer (`review-drawer.tsx`), over the page; it is
+ * the whole screen on a phone.
  */
 
-import { keepPreviousData } from "@tanstack/react-query";
 import { useViewerId } from "../../../../lib/viewer-id";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { TRPCClientError } from "@trpc/client";
-import { Alert, Button, Tab, Tabs, Textarea } from "@heroui/react";
-import { Check, SlidersHorizontal, X } from "lucide-react";
-import { navHref } from "../../../../lib/console-nav";
+import { Alert, Button, Textarea } from "@heroui/react";
+import { Check, ChevronRight, CircleCheck, History, X } from "lucide-react";
 import { trpc } from "../../../../lib/trpc";
 import { useBatchApproveProposals } from "../../../_lib/presence/use-approve";
-import { needsPresence } from "../../../_lib/presence/presence-model";
 import { usePodSensitivity } from "../../../_lib/presence/use-sensitivity";
-import { useCreateGovernanceRule } from "../../../_lib/presence/use-sensitive-actions";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { isUuid } from "../../../../lib/format";
 import { useReplaceParams } from "../../../../lib/use-replace-params";
-import { LG_UP, useMediaQuery } from "../../../../lib/use-media-query";
+import { LG_UP, SM_UP, useMediaQuery } from "../../../../lib/use-media-query";
 import { PageHeader, PageShell } from "../../components/page-header";
 import { ConfirmModal } from "../../components/confirm-modal";
-import { FilterRow } from "../../components/filter-chip";
-import { SegmentedChoice } from "../../components/segmented-choice";
-import { useNeedsYouCount } from "../../components/side-nav-badges";
+import { FilterChip, FilterRow } from "../../components/filter-chip";
 import {
   ResourceRowEmpty,
   ResourceRowError,
   ResourceRowSkeleton,
 } from "../../components/resource-row";
 import {
-  REVIEW_GROUP_BYS,
-  isReviewGroupBy,
-  type ReviewGroupBy,
-} from "@synap-core/types/proposals/review-package";
-import { readPlaceDoubles } from "@synap-core/types/proposals";
-import { resolveReviewGroupByLabel } from "@synap-core/types/vocabulary";
+  PROPOSAL_BATCH_MAX,
+  readPlaceDoubles,
+} from "@synap-core/types/proposals";
 import {
   accessRequestPageOf,
-  bookkeepingSuggestion,
-  reviewRowMembers,
-  type RowGroup,
-  batchOf,
   expectedRevisionsOf,
   focusedRow,
   liveAskSlot,
-  reviewChipCounts,
-  reviewCounts,
+  pickedRows,
   reviewFilterOf,
   reviewRows,
   NEEDS_YOU_PAGE_LIMIT,
-  unreadProposalIds,
   reviewSessionOf,
   rejectedRows,
   rowsInView,
-  summarizeBatch,
   type ProposalFacts,
   type ReviewDetail,
+  type ReviewFilter,
   type ReviewRow,
 } from "./review-rows";
 import {
-  ReviewDock,
   ReviewDrawer,
-  ReviewInline,
   type OpenReview,
   type ReviewViewer,
 } from "./review-drawer";
-import { ReviewGroups, type SweepScope } from "./review-groups";
+import { requestSignals, signalIdOf } from "./request-signals";
+import { sweepScopeOf } from "./sweep-scope";
 import {
-  runConfirmed,
-  runSweepOf,
+  GROUPINGS,
+  groupingOf,
+  jobGroups,
+  jobScope,
+  reviewProjectOf,
+  reviewSections,
+  type JobGroup,
+} from "./review-jobs";
+import { AnswerFirst } from "./answer-first";
+import { JobList, jobGroupTitle } from "./job-list";
+import {
+  SweepResultPanel,
+  SweepRunning,
+  sweepResultOf,
+  type SweepResult,
+} from "./approve-result";
+import {
+  PENDING_READ_MAX,
+  runSweep,
+} from "../../../_lib/object/views/proposed-sweep";
+import { SweepConfirmPanel } from "../../../_lib/object/views/sweep-confirm";
+import {
+  requestLine,
   sweepConfirmOf,
   type SweepConfirm,
-} from "./review-sweep-confirm";
-import { SweepConfirmBody } from "./review-sweep-confirm-body";
+} from "../../../_lib/object/views/sweep-confirm-model";
 import { ReviewListRow } from "./review-list-row";
-import { useReviewPreferences } from "./review-preferences";
-import { handOffRuleFor } from "./hand-off-rule";
-import { ReviewOnboarding } from "./review-onboarding";
-import { showReviewOnboarding } from "./review-onboarding-model";
 import { HistoryList } from "../../history/_lib/history-list";
 import { useRequestContext } from "../../../_lib/request/use-request-context";
 import { reviewRowView, tileNoun } from "./review-row-view";
@@ -122,46 +116,35 @@ import { SessionFilter } from "./review-session-filter";
 import { ReviewSetPage } from "./review-set";
 import { DecisionSetPage } from "./decision-set";
 import { GuideSetPage } from "./guide-set";
-import { nextRowKey } from "./ask-detail";
 import { reviewReadState } from "./review-read-state";
-import { useT } from "../../../../lib/i18n/locale-provider";
+import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import { NEEDS_YOU_POLL_MS } from "../../components/attention-live";
-import { useConsoleRole } from "../../components/side-nav-role";
 import { en, fr } from "./copy";
 import {
   batchApproveReceipt,
   batchFailureReceipt,
   batchRejectReceipt,
-  failureReceipt,
 } from "../../../_lib/receipt/decision-receipt";
 import { showReceipt } from "../../../_lib/receipt/decision-receipt-toast";
 
 const CATALOGS = { en, fr };
 
-/** The most one `proposals.list` read answers, by page or by id. */
-const LIST_READ_MAX = 100;
+/** Rows of a side list before "Show N more" (ui-composition §4). */
+const SIDE_SHOWN = 8;
 
-/**
- * What is waiting, or what was decided. The packages replaced the old
- * Access · Changes · Asks chips (founder B-1); a link naming one of those
- * still narrows the list and keeps "Waiting" selected.
- *
- * TABS, not a filter (page-grammar §9): they switch what the page is for,
- * deciding what waits or reading what was decided; the grouping and the
- * layout offer exist on Waiting only.
- */
-const VIEWS: Array<{ key: "all" | "history"; label: keyof typeof en }> = [
-  { key: "all", label: "view.waiting" },
-  { key: "history", label: "view.history" },
-];
+/** What an "Approve" is open over: one job by its key, or everything. */
+const ALL = "all";
 
-/**
- * The grouping: a link's `?group=` wins (it names a view to land on), else
- * the person's saved choice, else Package (the default, B-4).
- */
-function groupByOf(param: string | null, saved: ReviewGroupBy): ReviewGroupBy {
-  return isReviewGroupBy(param) ? param : saved;
+interface Asking {
+  key: string;
+  /** The job's name; null = everything. */
+  name: string | null;
+  confirm: SweepConfirm;
 }
+
+type Run =
+  | { phase: "running"; at: number; total: number }
+  | { phase: "done"; name: string | null; result: SweepResult };
 
 /**
  * `?ids=` opens a review set an agent handed over, `?decisions=` a set of
@@ -184,17 +167,19 @@ export function ReviewPage({ viewer }: { viewer: ReviewViewer }) {
 
 function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
   const t = useT(CATALOGS);
-  const role = useConsoleRole();
+  const locale = useConsoleLocale();
   const title = t("title");
   const searchParams = useSearchParams();
   const replaceParams = useReplaceParams();
   const filter = reviewFilterOf(searchParams.get("type"));
   const focusId = searchParams.get("focus");
   const sessionId = reviewSessionOf(searchParams.get("session"));
-  const reviewPrefs = useReviewPreferences();
-  const groupBy = groupByOf(searchParams.get("group"), reviewPrefs.groupBy);
+  const projectId = reviewProjectOf(searchParams.get("project"));
+  const by = groupingOf(searchParams.get("group"), projectId);
   const utils = trpc.useUtils();
   const router = useRouter();
+  const wide = useMediaQuery(LG_UP);
+  const phone = !useMediaQuery(SM_UP);
 
   // The pod narrows by session itself (`signals.list`'s session lens, the
   // proposals' `session_id`) — never a client filter over the pod-wide page.
@@ -211,13 +196,37 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
     // Live through `useAttentionLive`; the poll is the fallback.
     { staleTime: 15_000, refetchInterval: NEEDS_YOU_POLL_MS }
   );
-  const count = useNeedsYouCount();
-  // Group by Project names its sections from the viewer's OWN projects read
-  // (their visibility, ONE call, never one per row): a project they cannot
-  // read is never named. Read only when the grouping needs it.
+  // `summary`: the rows draw a heading and a verdict, never a body; the
+  // drawer reads the whole request (`proposals.get`). One pending document
+  // edit carried 1.3 MB of body here (finding 9b2f9d5f). Every one of them,
+  // up to `PENDING_READ_MAX`: what "Approve all" takes is what waits, never
+  // the first page of it.
+  const pending = trpc.proposals.list.useQuery(
+    {
+      status: "pending",
+      limit: PENDING_READ_MAX,
+      detail: "summary",
+      // The badge's own rule: nothing of a session nobody accepted yet.
+      excludeDraftSessions: true,
+      ...scope,
+    },
+    { staleTime: 15_000 }
+  );
+  const pendingItems = useMemo(() => pending.data?.items ?? [], [pending.data]);
+  const requestById = useMemo(
+    () => new Map(pendingItems.map((p) => [p.id, p])),
+    [pendingItems]
+  );
+  // By project names its lines from the viewer's OWN projects read (their
+  // visibility, ONE call, never one per row): a project they cannot read is
+  // never named. Read only when something on the page needs it.
   const projectsRead = trpc.projects.list.useQuery(
     { limit: 200 },
-    { enabled: groupBy === "project", retry: false, staleTime: 60_000 }
+    {
+      enabled: by === "project" || projectId !== null,
+      retry: false,
+      staleTime: 60_000,
+    }
   );
   const projectNames = useMemo(
     () =>
@@ -226,56 +235,11 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
         : null,
     [projectsRead.data]
   );
-  // `summary`: the rows draw a heading and a verdict, never a body; the
-  // drawer reads the whole request (`proposals.get`). One pending document
-  // edit carried 1.3 MB of body here (finding 9b2f9d5f).
-  const pending = trpc.proposals.list.useQuery(
-    { status: "pending", limit: LIST_READ_MAX, detail: "summary", ...scope },
-    { staleTime: 15_000 }
-  );
-  // That read stops at its newest page while a row may be an older request:
-  // the ones on screen it did not carry are read by id, so every listed
-  // request has its verdict and "Approve everything" can take it.
-  const unread = useMemo(
-    () =>
-      pending.data
-        ? unreadProposalIds(
-            signals.data?.page?.blocking.rows ?? [],
-            new Set(pending.data.items.map((p) => p.id)),
-            LIST_READ_MAX
-          )
-        : [],
-    [pending.data, signals.data]
-  );
-  const older = trpc.proposals.list.useQuery(
-    {
-      status: "pending",
-      limit: LIST_READ_MAX,
-      detail: "summary",
-      proposalIds: unread,
-      ...scope,
-    },
-    {
-      enabled: unread.length > 0,
-      staleTime: 15_000,
-      // The set changes as requests are decided: rows keep their verdict and
-      // their project while the next set is read.
-      placeholderData: keepPreviousData,
-    }
-  );
-  const pendingItems = useMemo(() => {
-    const first = pending.data?.items ?? [];
-    if (unread.length === 0) return first;
-    const seen = new Set(first.map((p) => p.id));
-    return [
-      ...first,
-      ...(older.data?.items ?? []).filter((p) => !seen.has(p.id)),
-    ];
-  }, [pending.data, older.data, unread]);
 
   useEffect(() => {
-    if (signals.isError) redirectToLoginIfUnauthorized(signals.error);
-  }, [signals.isError, signals.error]);
+    const err = signals.error ?? pending.error;
+    if (err) redirectToLoginIfUnauthorized(err);
+  }, [signals.error, pending.error]);
 
   const facts = useMemo(() => {
     const map = new Map<string, ProposalFacts>();
@@ -316,6 +280,8 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
         class: p.class,
         revertable: p.revertable,
         createdAt: p.createdAt,
+        lifetimeHours: p.lifetimeHours,
+        cut: p.listOmitted !== undefined,
         // When it ends if nobody decides ("Ends <date>"), told on the row.
         fate: p.fate ?? null,
       });
@@ -323,33 +289,46 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
     return map;
   }, [pendingItems]);
 
+  const blocking = signals.data?.page?.blocking;
   const viewerUserId = useViewerId();
   const rows = useMemo(
     () =>
       reviewRows(
-        signals.data?.page?.blocking.rows ?? [],
+        // One row per request, past the signals' samples and their page.
+        requestSignals(blocking?.rows ?? [], pendingItems),
         facts,
         Date.now(),
         viewerUserId
       ),
-    [signals.data, facts, viewerUserId]
+    [blocking, pendingItems, facts, viewerUserId]
   );
-  // Narrowed to a session, the pod-wide count says nothing about its rows.
-  const counts = reviewChipCounts(
-    rows,
-    sessionId ? null : (count.data ?? null)
+  // A request the list read does not hold has no verdict: it is still being
+  // read, could not be (said on the page), or was decided a moment ago.
+  // Never drawn as something to decide.
+  const visible = (filter === "history" ? [] : rowsInView(rows, filter)).filter(
+    (r) =>
+      (projectId === null || r.projectId === projectId) &&
+      (r.detail?.kind !== "proposal" || requestById.has(r.detail.proposalId))
   );
-  const visible = filter === "history" ? [] : rowsInView(rows, filter);
+  const sections = reviewSections(visible);
+  const groups = jobGroups(sections.ready, {
+    by,
+    requests: requestById,
+    projectNames,
+  });
   // FAILED is not EMPTY: a failed half leaves the rows that loaded, said once.
   const readState = reviewReadState(
     {
-      isLoading: signals.isLoading,
-      isError: signals.isError,
-      unreadable: signals.data?.page?.blocking.unreadable,
+      isLoading: signals.isLoading || pending.isLoading,
+      isError: signals.isError || pending.isError,
+      unreadable: blocking?.unreadable,
     },
     visible.length
   );
-  const [pickerOpen, setPickerOpen] = useState(false);
+  function retry() {
+    void signals.refetch();
+    void pending.refetch();
+  }
 
   // ── The drawer, and the `?focus=` receiver ────────────────────────────────
   const [open, setOpen] = useState<OpenReview | null>(null);
@@ -358,13 +337,19 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
     sessionId,
     enabled: open !== null,
   });
-  const docked = useMediaQuery(LG_UP);
+  const focused = focusedRow(rows, focusId);
+  const focusedQuestion =
+    focused && sections.questions.some((q) => q.key === focused.key)
+      ? focused.key
+      : null;
   const handledFocus = useRef<string | null>(null);
   useEffect(() => {
     if (!focusId || handledFocus.current === focusId || signals.isLoading)
       return;
     handledFocus.current = focusId;
     const row = focusedRow(rows, focusId);
+    // A question that stops work is opened where it stands.
+    if (row && row.detail?.kind === "ask" && !row.reviewLater) return;
     const opened = row ? openOf(row) : null;
     if (opened) {
       setOpen(opened);
@@ -378,43 +363,25 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
     }
   }, [focusId, rows, signals.isLoading, title]);
 
+  /** Open one request whole, by its id, over the page as it stands. */
+  const readRequest = (proposalId: string, title: string) =>
+    setOpen({ detail: { kind: "proposal", proposalId }, title });
+
   function closeDrawer() {
     setOpen(null);
     if (focusId) replaceParams((params) => params.delete("focus"));
   }
+  /** A question in the drawer (one that can wait) as the pod holds it now. */
+  const openAsk = open?.detail.kind === "ask" ? open.detail : null;
+  const liveAsk = openAsk ? liveAskSlot(rows, openAsk) : null;
 
-  // An answered ask leaves the list on the next read: close it, and hand
-  // keyboard focus to the row after it (else the one before).
-  const liveAsk =
-    open?.detail.kind === "ask" ? liveAskSlot(rows, open.detail) : null;
-  function askSettled() {
-    const answered = open ? detailKey(open.detail) : null;
-    const keys = visible.map((r) => r.key);
-    const at = visible.find(
-      (r) =>
-        r.detail && r.detail.kind !== "open" && detailKey(r.detail) === answered
-    );
-    const next = at ? nextRowKey(keys, at.key) : null;
-    closeDrawer();
-    if (next) {
-      window.requestAnimationFrame(() => {
-        document
-          .querySelector<HTMLElement>(
-            `[data-row-id="${CSS.escape(next)}"] button`
-          )
-          ?.focus();
-      });
-    }
-  }
-
-  // ── Selection + batch (Changes rows the viewer may approve whole) ─────────
+  // ── Approve: one rule, one confirm, one run ───────────────────────────────
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const batch = batchOf(rows, selected);
-  const [failures, setFailures] = useState<
-    Array<{ title: string; error: string }>
-  >([]);
+  const [asking, setAsking] = useState<Asking | null>(null);
+  const [run, setRun] = useState<Run | null>(null);
   const [rejectOpen, setRejectOpen] = useState(false);
   const [rejectReason, setRejectReason] = useState("");
+  const picked = pickedRows(visible, selected);
 
   function refresh() {
     void utils.signals.invalidate();
@@ -436,120 +403,77 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
       showReceipt(batchFailureReceipt("reject", err));
     },
   });
+  const busy = run?.phase === "running" || batchReject.isPending;
 
-  async function approveRows(picked: ReviewRow[]) {
-    const proposalIds = picked.flatMap((r) => r.batchIds ?? []);
-    if (proposalIds.length === 0) return;
-    let res: Awaited<ReturnType<typeof batchApprove.mutateAsync>>;
-    try {
-      res = await batchApprove.mutateAsync({
-        proposalIds,
-        // Bound to the revision the list read: an item that acts on its own
-        // passes the pod only so, one changed since is refused alone
-        // (decision d3bf0b7b).
-        expectedRevisions: expectedRevisionsOf(proposalIds, facts),
-        // The sensitive ones are proved up front (proof of presence, W3).
-        upFrontIds: proposalIds.filter((id) => {
-          const f = facts.get(id);
-          return f !== undefined && needsPresence(f, sensitivity);
-        }),
-      });
-    } catch {
-      return; // `onError` said so.
-    }
-    const outcome = summarizeBatch(picked, res.results);
-    setFailures(outcome.failures);
-    showReceipt(
-      batchApproveReceipt({
-        approved: outcome.approved,
-        failed: outcome.failures.length,
-      })
-    );
-    setSelected(new Set());
-    refresh();
+  const confirmOf = (over: readonly ReviewRow[]) =>
+    sweepConfirmOf(sweepScopeOf(over, pendingItems), sensitivity);
+  /**
+   * Counted once, when the button is pressed: the words the person reads are
+   * the ones they confirm, and the plan they were counted from is the one
+   * sent, whatever the poll reads meanwhile.
+   */
+  function ask(key: string, name: string | null, over: readonly ReviewRow[]) {
+    setRun(null);
+    setAsking({ key, name, confirm: confirmOf(over) });
   }
 
   /**
-   * A group's "Approve all": THE plan the session page's Approve all sends
-   * (`sweepPlan` + `runSweep`): only what the sweep rule takes, structure
-   * first, each id bound to the revision this page read.
+   * THE approval of this page, one request or all of them: the plan the
+   * session page's Approve all sends (`sweepPlan` + `runSweep`), in calls of
+   * its own. What was not approved is always listed with the pod's reason;
+   * a single approve that went through is a receipt.
    */
-  async function sweepRows(picked: ReviewRow[], confirmed?: SweepConfirm) {
-    const send = (input: Parameters<typeof batchApprove.mutateAsync>[0]) =>
-      batchApprove.mutateAsync(input);
-    const results = confirmed
-      ? await runConfirmed(confirmed, send)
-      : await runSweepOf(picked, pendingItems, sensitivity, send);
-    if (results.length === 0) return;
-    const outcome = summarizeBatch(picked, results);
-    setFailures(outcome.failures);
-    if (confirmed) {
-      // The receipt of an "Approve everything": counted per item the pod
-      // answered, with what stays said (the refused ones remain listed).
-      const done = results.filter((r) => r.success).length;
+  async function approve(confirm: SweepConfirm, name: string | null) {
+    if (confirm.total === 0 || busy) return;
+    const { plan, total } = confirm;
+    setAsking(null);
+    setRun({ phase: "running", at: 0, total });
+    const results = await runSweep(
+      plan,
+      (input) => batchApprove.mutateAsync(input),
+      (at) => setRun({ phase: "running", at, total })
+    );
+    const result = sweepResultOf(plan.sweep, results);
+    if (total === 1 && result.left.length === 0) {
+      setRun(null);
       showReceipt(
         batchApproveReceipt({
-          approved: done,
-          failed: results.length - done,
-          needsInput: confirmed.stays,
+          approved: result.approved,
+          failed: 0,
+          notNeeded: result.notNeeded.length,
+          unmailed: result.unmailed,
         })
       );
-    } else if (outcome.approved > 0 || outcome.failures.length === 0) {
-      showReceipt(
-        batchApproveReceipt({
-          approved: outcome.approved,
-          failed: outcome.failures.length,
-        })
-      );
-    }
+    } else setRun({ phase: "done", name, result });
     setSelected(new Set());
     refresh();
-  }
-
-  // ── "Approve everything" (the page's, or one project's): ONE confirm ─────
-  // Counted once, when the button is pressed: the words the person reads
-  // are the ones they confirm, and the plan they were counted from is the
-  // one sent, whatever the poll reads meanwhile.
-  const [confirmFor, setConfirmFor] = useState<{
-    confirm: SweepConfirm;
-    scope: SweepScope;
-  } | null>(null);
-  function askToSweep(picked: ReviewRow[], scope: SweepScope) {
-    setConfirmFor({
-      confirm: sweepConfirmOf(picked, pendingItems, sensitivity),
-      scope,
-    });
-  }
-  const confirm = confirmFor?.confirm ?? null;
-  async function confirmSweep() {
-    if (!confirm || confirm.total === 0) return;
-    setConfirmFor(null);
-    await sweepRows(confirm.rows, confirm);
   }
 
   async function rejectRows(picked: ReviewRow[], reason: string) {
     const proposalIds = picked.flatMap((r) => r.batchIds ?? []);
-    let answer: { rejectedIds: string[] };
+    const rejectedIds: string[] = [];
     try {
-      answer = await batchReject.mutateAsync({
-        proposalIds,
-        // As batch approve: a request revised since the list read it is kept.
-        expectedRevisions: expectedRevisionsOf(proposalIds, facts),
-        ...(reason ? { reason } : {}),
-      });
+      for (let i = 0; i < proposalIds.length; i += PROPOSAL_BATCH_MAX) {
+        const chunk = proposalIds.slice(i, i + PROPOSAL_BATCH_MAX);
+        const answer = await batchReject.mutateAsync({
+          proposalIds: chunk,
+          // As approve: a request revised since the list read it is kept.
+          expectedRevisions: expectedRevisionsOf(chunk, facts),
+          ...(reason ? { reason } : {}),
+        });
+        rejectedIds.push(...answer.rejectedIds);
+      }
     } catch {
-      return; // `onError` said so; the modal stays up with the reason intact.
+      // `onError` said so; the modal stays up with the reason intact.
+      if (rejectedIds.length > 0) refresh();
+      return;
     }
-    // Counted per row from the pod's answer, like batch approve: a request
-    // decided meanwhile is skipped.
+    // Counted per row from the pod's answer: a request decided meanwhile is
+    // skipped.
     showReceipt(
-      batchRejectReceipt(
-        picked.length,
-        rejectedRows(picked, answer.rejectedIds)
-      )
+      batchRejectReceipt(picked.length, rejectedRows(picked, rejectedIds))
     );
     setSelected(new Set());
-    setFailures([]);
     setRejectOpen(false);
     setRejectReason("");
     refresh();
@@ -562,39 +486,6 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
       else next.add(key);
       return next;
     });
-  }
-
-  // ── "Always for this agent" (B-3): a governance rule, human door only ─────
-  const [alwaysFor, setAlwaysFor] = useState<RowGroup | null>(null);
-  // With the proof of presence (W3 slice 3): a sensitive action.
-  const createRule = useCreateGovernanceRule();
-  const alwaysRule = alwaysFor ? alwaysRuleOf(alwaysFor) : null;
-  async function confirmAlways() {
-    if (!alwaysRule || !alwaysFor) return;
-    try {
-      await createRule.mutateAsync(
-        // The shared draft IS the door's input (AlwaysApproveMenu casts alike).
-        alwaysRule as Parameters<typeof createRule.mutateAsync>[0]
-      );
-      showReceipt({
-        title: t("always.done", {
-          name: alwaysFor.title ?? t("always.thisAgent"),
-        }),
-        description: t("always.doneHint"),
-        tone: "success",
-        undo: false,
-      });
-      setAlwaysFor(null);
-    } catch (err) {
-      if (err instanceof TRPCClientError && redirectToLoginIfUnauthorized(err))
-        return;
-      showReceipt(
-        failureReceipt(
-          t("always.failed"),
-          err instanceof TRPCClientError ? err : {}
-        )
-      );
-    }
   }
 
   // ── A request to widen a key (Access P3): its own page, or Allow inline ──
@@ -619,446 +510,416 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
     else if (out === "done") refresh();
   }
 
-  const suggestion =
-    groupBy === "package" && filter === "all"
-      ? bookkeepingSuggestion(visible)
-      : null;
-
-  const selectable = visible.some((r) => r.batchIds);
-  const busy = batchApprove.isPending || batchReject.isPending;
-  // The pod-wide count says nothing about one session's rows: narrowed, the
-  // page says only that its read hit the limit.
-  // Every row the read carried, Review later included (the chip's All).
-  const shown = reviewCounts(rows).all;
-  const waiting = count.data ? count.data.needsYou + count.data.reviewLater : 0;
-  const shownOfTotal = sessionId
-    ? rows.length >= NEEDS_YOU_PAGE_LIMIT
-      ? `Showing the newest ${rows.length} from this session.`
-      : null
-    : count.data && waiting > shown
-      ? `Showing the newest ${shown} of ${count.data.truncated ? "more than " : ""}${waiting}.`
-      : null;
-
   const activeKey = open ? detailKey(open.detail) : null;
+  /** `title`: what the row says; it still opens under the request's own. */
+  const drawRow = (
+    row: ReviewRow,
+    selectable: boolean,
+    title = row.title,
+    inJob = false
+  ) => (
+    <ReviewListRow
+      inJob={inJob}
+      key={row.key}
+      row={{ ...row, title }}
+      active={
+        activeKey !== null &&
+        row.detail !== null &&
+        row.detail.kind !== "open" &&
+        detailKey(row.detail) === activeKey
+      }
+      selectable={selectable}
+      selected={selected.has(row.key)}
+      onToggle={() => toggle(row.key)}
+      onOpen={() => openRow(row)}
+      onApprove={() => void approve(confirmOf([row]), null)}
+      approving={busy}
+      onAllow={() => void allowRow(row)}
+      allowing={
+        allowFromRow.busyId !== null &&
+        allowFromRow.busyId === accessRequestIdOf(row)
+      }
+    />
+  );
 
-  // The layout step (B-4) is an OFFER, never a gate (audit abbc7a19 PA-D-11, value before
-  // setup): the requests show at once in the default layout, and a person
-  // who never chose sees one quiet line to choose another, or keep it.
-  const offerLayout = showReviewOnboarding({
-    role,
-    prefsLoaded: !reviewPrefs.isLoading,
-    prefsFailed: reviewPrefs.isError,
-    hasSavedChoice: reviewPrefs.saved !== null,
-    waiting: rows.length,
-    narrowed:
-      !!sessionId ||
-      !!focusId ||
-      filter !== "all" ||
-      searchParams.get("group") !== null,
-  });
-  if (pickerOpen) {
+  const drawer = (
+    <ReviewDrawer
+      open={open}
+      full={phone}
+      storyContext={storyContext}
+      viewer={viewer}
+      onClose={closeDrawer}
+      liveAsk={liveAsk}
+      onAskSettled={closeDrawer}
+    />
+  );
+  const narrowing = (
+    <Narrowing
+      sessionId={sessionId}
+      projectName={
+        projectId === null
+          ? null
+          : (projectNames?.get(projectId) ?? t("project.another"))
+      }
+      filter={filter}
+      onClear={(...keys) =>
+        replaceParams((params) => {
+          for (const key of [...keys, "focus"]) params.delete(key);
+        })
+      }
+    />
+  );
+
+  if (filter === "history") {
     return (
       <PageShell>
-        <ReviewOnboarding
-          rows={rows}
-          saving={reviewPrefs.isSaving}
-          onChoose={(g) => {
-            setPickerOpen(false);
-            // A failed save is said by the hook (`onError`).
-            void reviewPrefs.save({ groupBy: g }).catch(() => {});
-          }}
+        <PageHeader
+          title={t("view.history")}
+          actions={
+            <Button
+              size="sm"
+              variant="flat"
+              radius="md"
+              onPress={() =>
+                replaceParams((params) => {
+                  params.delete("type");
+                  params.delete("focus");
+                })
+              }
+            >
+              {t("view.waiting")}
+            </Button>
+          }
         />
+        {narrowing}
+        <section className="divide-y divide-foreground/[0.05] rounded-xl bg-content1 ring-1 ring-inset ring-foreground/10">
+          <HistoryList sessionId={sessionId} onOpen={readRequest} />
+        </section>
+        {drawer}
       </PageShell>
     );
   }
 
-  return (
-    <PageShell>
+  const n = sections.ready.length;
+  // The page's own button only when it takes more than one line's button does.
+  const approveAll = groups.length > 1 && !run && asking?.key !== ALL && (
+    <Button
+      color="primary"
+      radius="md"
+      data-approve-all=""
+      fullWidth={phone}
+      startContent={<Check className="h-4 w-4" aria-hidden />}
+      isDisabled={busy}
+      onPress={() => ask(ALL, null, visible)}
+    >
+      {t("approveAll", { n })}
+    </Button>
+  );
+  const header = (
+    <>
       <PageHeader
         title={title}
-        description={t("description")}
         actions={
-          filter !== "history" && (
-            <>
-              <span className="type-meta font-medium text-foreground/65">
-                {t("groupBy")}
-              </span>
-              <SegmentedChoice
-                ariaLabel={t("groupBy")}
-                active={groupBy}
-                options={REVIEW_GROUP_BYS.map((g) => ({
-                  key: g,
-                  label: resolveReviewGroupByLabel(g),
-                }))}
-                onSelect={(g) => {
-                  // A choice made here is remembered; the link's view is done.
-                  reviewPrefs.setGroupBy(g);
-                  replaceParams((params) => params.delete("group"));
-                }}
-              />
-              <Button
-                as="a"
-                href={navHref("settings")}
-                size="sm"
-                variant="flat"
-                startContent={
-                  <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden />
-                }
-              >
-                {t("settings")}
-              </Button>
-            </>
-          )
-        }
-      />
-
-      {/* A queue beside its detail (page-grammar, founder default D7): the
-          list at most 470 px, the request's story takes the rest of the width
-          — a timeline needs it. */}
-      <div
-        className={
-          docked && open
-            ? "grid grid-cols-[minmax(0,470px)_minmax(0,1fr)] items-start gap-6"
-            : undefined
-        }
-      >
-        <div className="min-w-0">
-          {sessionId && (
-            <SessionFilter
-              sessionId={sessionId}
-              onClear={() =>
+          // As tall as its tallest button, so the page does not move when
+          // "Approve all" gives way to its confirm.
+          <div className="flex items-center gap-2 sm:min-h-10">
+            <Button
+              size="sm"
+              variant="light"
+              radius="md"
+              startContent={<History className="h-3.5 w-3.5" aria-hidden />}
+              onPress={() =>
                 replaceParams((params) => {
-                  params.delete("session");
+                  params.set("type", "history");
                   params.delete("focus");
                 })
               }
+            >
+              {t("view.history")}
+            </Button>
+            {!phone && approveAll}
+          </div>
+        }
+      />
+      {phone && approveAll && (
+        <div data-approve-row="" className="-mt-3 mb-6">
+          {approveAll}
+        </div>
+      )}
+    </>
+  );
+
+  if (readState === "loading" || readState === "failed") {
+    return (
+      <PageShell>
+        {header}
+        {narrowing}
+        <section className="rounded-xl bg-content1 ring-1 ring-inset ring-foreground/10">
+          {readState === "loading" ? (
+            <ResourceRowSkeleton count={5} />
+          ) : (
+            <ResourceRowError
+              message={t("failed")}
+              onRetry={retry}
+              retrying={signals.isFetching || pending.isFetching}
             />
           )}
-          <FilterRow
-            tabs={
-              <Tabs
-                aria-label={t("title")}
-                variant="underlined"
-                selectedKey={filter === "history" ? "history" : "all"}
-                onSelectionChange={(next) =>
-                  replaceParams((params) => {
-                    if (next === "history") params.set("type", "history");
-                    else params.delete("type");
-                    params.delete("focus");
-                  })
-                }
-                classNames={{
-                  tabList: "gap-4 px-0",
-                  tab: "h-9 px-1",
-                  cursor: "bg-primary",
-                  tabContent:
-                    "type-meta font-medium text-foreground/65 group-data-[selected=true]:text-foreground",
-                }}
-              >
-                {VIEWS.map((v) => (
-                  <Tab
-                    key={v.key}
-                    title={
-                      <span className="inline-flex items-center gap-1.5">
-                        {t(v.label)}
-                        {v.key === "all" && signals.data && (
-                          <span className="tabular type-label text-foreground/65">
-                            {counts.all}
-                          </span>
-                        )}
-                      </span>
-                    }
-                  />
-                ))}
-              </Tabs>
-            }
+        </section>
+        {drawer}
+      </PageShell>
+    );
+  }
+
+  const later = sections.later.length > 0 && (
+    <CanWait
+      key="later"
+      rows={sections.later}
+      // The signals stopped at their page: more may wait than is listed.
+      floor={blocking?.hasMore === true}
+      renderRow={(row) => drawRow(row, false)}
+    />
+  );
+  const nothingNow =
+    !pending.isLoading &&
+    n === 0 &&
+    sections.questions.length === 0 &&
+    sections.alone.length === 0;
+  const narrowed = sessionId
+    ? ("session" as const)
+    : filter !== "all" || projectId
+      ? ("filtered" as const)
+      : null;
+  if (nothingNow && !run && readState === "empty") {
+    return (
+      <PageShell>
+        {header}
+        {narrowing}
+        <AllClear narrowed={narrowed} />
+        {drawer}
+      </PageShell>
+    );
+  }
+
+  const showReady =
+    n > 0 || run !== null || pending.isLoading || pending.isError;
+  // The requests' own card says they could not be read: said once, there.
+  const requestsUnread =
+    pending.isError && n === 0 && !run && asking?.key !== ALL;
+  const saidInPlace =
+    requestsUnread &&
+    !signals.isError &&
+    (blocking?.unreadable?.length ?? 0) === 0;
+  // Two columns only when each has something: questions beside what is ready.
+  // Else one, at the page's usual width.
+  const beside = sections.questions.length > 0 && showReady;
+  // In one column a confirm or a result comes first: it is what was just
+  // asked; and with no question, so does what is ready.
+  const readyFirst =
+    sections.questions.length === 0 ||
+    (!wide && (asking?.key === ALL || run !== null));
+  // Grouping is offered when some grouping makes more than one group.
+  const canGroup = GROUPINGS.some(
+    (g) =>
+      jobGroups(sections.ready, { by: g, requests: requestById }).length > 1
+  );
+  const you = (
+    <div
+      key="you"
+      data-column="you"
+      className="flex min-w-0 flex-col gap-6 empty:hidden"
+    >
+      {sections.questions.length > 0 && (
+        <Part
+          title={t("answer.title")}
+          count={sections.questions.length}
+          hint={t("answer.hint")}
+        >
+          <AnswerFirst
+            questions={sections.questions}
+            openFirst={wide}
+            focusKey={focusedQuestion}
+            onSettled={refresh}
           />
-
-          {offerLayout && (
-            <div className="mb-3 flex flex-wrap items-center gap-2 px-1 type-meta text-foreground/65">
-              <span className="flex-1">{t("layout.note")}</span>
-              <Button
-                size="sm"
-                variant="light"
-                isDisabled={reviewPrefs.isSaving}
-                onPress={() =>
-                  void reviewPrefs.save({ groupBy }).catch(() => {})
-                }
-              >
-                {t("layout.keep")}
-              </Button>
-              <Button
-                size="sm"
-                variant="flat"
-                onPress={() => setPickerOpen(true)}
-              >
-                {t("layout.choose")}
-              </Button>
-            </div>
-          )}
-
-          {/* With no row loaded, the list's own error row says it (once). */}
-          {filter !== "history" && readState === "partial" && (
-            <Alert
-              color="warning"
-              variant="flat"
-              className="mb-3"
-              title={t("partial.title")}
-              description={t("partial.description")}
-              endContent={
-                <Button
-                  size="sm"
-                  color="warning"
-                  variant="flat"
-                  isLoading={signals.isFetching}
-                  onPress={() => void signals.refetch()}
-                >
-                  {t("partial.retry")}
-                </Button>
-              }
+        </Part>
+      )}
+      {sections.alone.length > 0 && (
+        <Part title={t("alone.title")} count={sections.alone.length}>
+          <SideList
+            rows={sections.alone}
+            renderRow={(row) => drawRow(row, false)}
+          />
+        </Part>
+      )}
+      {wide && later}
+    </div>
+  );
+  const ready = showReady && (
+    <div key="ready" data-column="ready" className="min-w-0">
+      <Part
+        title={t("ready.title")}
+        // Of the list below only: not while it is read, could not be, or a
+        // run and its result stand in its place.
+        count={pending.isLoading || requestsUnread || run ? null : n}
+        action={
+          canGroup && !run && asking?.key !== ALL ? (
+            <FilterChip
+              label={t("by.label")}
+              param="group"
+              allLabel={null}
+              clearable={false}
+              value={by}
+              defaultValue={projectId ? "project" : "job"}
+              options={GROUPINGS.map((g) => ({
+                id: g,
+                label: t(`by.${g}`),
+              }))}
             />
-          )}
-
-          {suggestion && (
-            <Alert
-              color="success"
-              variant="flat"
-              className="mb-3"
-              title="Suggestion"
-              description={`${suggestion.count} items are agents keeping notes on their own ${suggestion.sessions === 1 ? "session" : `${suggestion.sessions} sessions`}. Keep them all as one?`}
-              endContent={
-                <Button
-                  size="sm"
-                  color="success"
-                  variant="flat"
-                  isDisabled={busy}
-                  onPress={() => void sweepRows(suggestion.rows)}
-                >
-                  Keep all {suggestion.count}
-                </Button>
-              }
+          ) : undefined
+        }
+      >
+        {run?.phase === "running" ? (
+          <SweepRunning at={run.at} total={run.total} />
+        ) : run?.phase === "done" ? (
+          <SweepResultPanel
+            result={run.result}
+            name={run.name}
+            questions={sections.questions.length}
+            alone={sections.alone.length}
+            onRead={readRequest}
+            onDone={() => setRun(null)}
+          />
+        ) : asking?.key === ALL ? (
+          <section className="rounded-xl bg-content1 p-5 ring-1 ring-inset ring-foreground/10">
+            <SweepConfirmPanel
+              confirm={asking.confirm}
+              onRead={readRequest}
+              onConfirm={() => void approve(asking.confirm, null)}
+              onCancel={() => setAsking(null)}
             />
-          )}
-
-          {batch.rows.length >= 2 && (
-            <div
-              role="toolbar"
-              aria-label="Batch actions"
-              className="mb-3 flex flex-wrap items-center gap-2 rounded-lg bg-foreground/[0.04] px-3 py-2 ring-1 ring-inset ring-foreground/10"
-            >
-              <span className="type-meta text-foreground/85">
-                {batch.rows.length} changes selected
-                <span className="text-foreground/65">
-                  {" "}
-                  · access requests are never batched
-                </span>
-              </span>
-              {batch.tooMany && (
-                <span className="type-meta text-status-down">
-                  At most 50 proposals in one batch.
-                </span>
-              )}
-              <div className="ml-auto flex items-center gap-2">
-                <Button
-                  size="sm"
-                  variant="light"
-                  isDisabled={busy}
-                  onPress={() => setSelected(new Set())}
-                >
-                  Clear
-                </Button>
-                <Button
-                  size="sm"
-                  variant="flat"
-                  color="danger"
-                  startContent={<X className="h-3.5 w-3.5" />}
-                  isDisabled={busy || batch.tooMany}
-                  onPress={() => setRejectOpen(true)}
-                >
-                  Reject
-                </Button>
-                <Button
-                  size="sm"
-                  color="success"
-                  startContent={<Check className="h-3.5 w-3.5" />}
-                  isLoading={batchApprove.isPending}
-                  isDisabled={busy || batch.tooMany}
-                  onPress={() => void approveRows(batch.rows)}
-                >
-                  Approve {batch.rows.length}
-                </Button>
-              </div>
-            </div>
-          )}
-
-          {failures.length > 0 && (
-            <Alert
-              color="warning"
-              variant="flat"
-              className="mb-3"
-              title={`${failures.length} could not be approved`}
-              onClose={() => setFailures([])}
-            >
-              <ul className="flex flex-col gap-0.5">
-                {failures.map((f) => (
-                  <li key={f.title} className="type-meta">
-                    <span className="font-medium">{f.title}</span> — {f.error}
-                  </li>
-                ))}
-              </ul>
-            </Alert>
-          )}
-
-          {filter !== "history" && visible.length > 0 ? (
-            <ReviewGroups
-              rows={visible}
-              groupBy={groupBy}
-              layoutOf={reviewPrefs.layoutOf}
-              onLayout={reviewPrefs.setLayout}
-              projectNames={projectNames}
-              projectNamesFailed={projectsRead.isError}
-              actions={{
-                renderRow: (row, opts) => (
-                  <ReviewListRow
-                    key={row.key}
-                    row={row}
-                    showPackage={opts?.showPackage}
-                    active={
-                      activeKey !== null &&
-                      row.detail !== null &&
-                      row.detail.kind !== "open" &&
-                      detailKey(row.detail) === activeKey
-                    }
-                    selectable={selectable}
-                    selected={selected.has(row.key)}
-                    onToggle={() => toggle(row.key)}
-                    onOpen={() => openRow(row)}
-                    onApprove={() => void approveRows([row])}
-                    approving={busy}
-                    onAllow={() => void allowRow(row)}
-                    allowing={
-                      allowFromRow.busyId !== null &&
-                      allowFromRow.busyId === accessRequestIdOf(row)
-                    }
-                  />
-                ),
-                open: openRow,
-                keep: (picked) => void sweepRows(picked),
-                confirmKeep: askToSweep,
-                busy,
-                renderInline: (row) => {
-                  const opened = openOf(row);
-                  return opened ? (
-                    <ReviewInline
-                      open={opened}
-                      storyContext={storyContext}
-                      viewer={viewer}
-                      onClose={refresh}
-                      liveAsk={null}
-                      onAskSettled={refresh}
-                    />
-                  ) : null;
-                },
-                alwaysForAgent: setAlwaysFor,
+          </section>
+        ) : pending.isLoading ? (
+          <section className="rounded-xl bg-content1 ring-1 ring-inset ring-foreground/10">
+            <ResourceRowSkeleton count={4} />
+          </section>
+        ) : requestsUnread ? (
+          <ResourceRowError
+            message={t("ready.failed")}
+            onRetry={() => void pending.refetch()}
+            retrying={pending.isFetching}
+          />
+        ) : n === 0 ? (
+          <Quiet>{t("ready.none")}</Quiet>
+        ) : (
+          <>
+            {picked.length > 0 && (
+              <PickedBar
+                count={picked.length}
+                busy={busy}
+                onClear={() => setSelected(new Set())}
+                onReject={() => setRejectOpen(true)}
+                onApprove={() => void approve(confirmOf(picked), null)}
+              />
+            )}
+            {projectsRead.isError && by === "project" && (
+              <p role="status" className="type-meta text-foreground/65">
+                {t("project.namesUnread")}
+              </p>
+            )}
+            <JobList
+              groups={groups}
+              requests={requestById}
+              confirming={asking}
+              lead={groups.length === 1}
+              busy={busy}
+              onAsk={(group: JobGroup) =>
+                ask(
+                  group.key,
+                  jobGroupTitle(group, t, locale),
+                  jobScope(group, sections)
+                )
+              }
+              onConfirm={() =>
+                asking && void approve(asking.confirm, asking.name)
+              }
+              onCancel={() => setAsking(null)}
+              onRead={readRequest}
+              renderRow={(row, inJob, name) => {
+                const request = requestById.get(row.batchIds?.[0] ?? "");
+                return drawRow(
+                  row,
+                  true,
+                  name ?? (request && requestLine(request, row.title)),
+                  inJob
+                );
               }}
             />
-          ) : (
-            <section className="divide-y divide-foreground/[0.05] rounded-lg bg-foreground/[0.02] ring-1 ring-inset ring-foreground/10">
-              {filter === "history" ? (
-                <HistoryList
-                  sessionId={sessionId}
-                  onOpen={(proposalId, title) =>
-                    setOpen({ detail: { kind: "proposal", proposalId }, title })
-                  }
-                />
-              ) : readState === "loading" ? (
-                <ResourceRowSkeleton count={5} />
-              ) : readState === "failed" ? (
-                <ResourceRowError
-                  message={t("failed")}
-                  onRetry={() => void signals.refetch()}
-                />
-              ) : (
-                <ResourceRowEmpty
-                  message={
-                    sessionId
-                      ? t("empty.session")
-                      : filter === "all"
-                        ? t("empty.all")
-                        : t("empty.filtered")
-                  }
-                />
-              )}
-            </section>
-          )}
-
-          {filter !== "history" && shownOfTotal && (
-            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 px-1 type-meta text-foreground/65">
-              <span>{shownOfTotal}</span>
-            </div>
-          )}
-        </div>
-        {docked && (
-          <ReviewDock
-            open={open}
-            storyContext={storyContext}
-            viewer={viewer}
-            onClose={closeDrawer}
-            liveAsk={liveAsk}
-            onAskSettled={askSettled}
-          />
+            {pending.data?.pagination.hasMore && (
+              <p className="type-meta text-foreground/65">
+                {t("ready.capped", { n: pendingItems.length })}
+              </p>
+            )}
+          </>
         )}
-      </div>
-
-      {!docked && (
-        <ReviewDrawer
-          open={open}
-          storyContext={storyContext}
-          viewer={viewer}
-          onClose={closeDrawer}
-          liveAsk={liveAsk}
-          onAskSettled={askSettled}
+      </Part>
+    </div>
+  );
+  return (
+    <PageShell width={beside ? "wide" : "console"}>
+      {header}
+      {narrowing}
+      {readState === "partial" && !saidInPlace && (
+        <Alert
+          color="warning"
+          variant="flat"
+          className="mb-4"
+          title={t("partial.title")}
+          description={t("partial.description")}
+          endContent={
+            <Button
+              size="sm"
+              color="warning"
+              variant="flat"
+              isLoading={signals.isFetching || pending.isFetching}
+              onPress={retry}
+            >
+              {t("partial.retry")}
+            </Button>
+          }
         />
       )}
-
-      <ConfirmModal
-        isOpen={confirmFor !== null}
-        onClose={() => setConfirmFor(null)}
-        onConfirm={() => void confirmSweep()}
-        title={t("sweep.confirm.title", { n: confirm?.total ?? 0 })}
-        consequence={
-          confirm && confirmFor ? (
-            <SweepConfirmBody confirm={confirm} scope={confirmFor.scope} />
-          ) : null
-        }
-        confirmLabel={t("sweep.confirm.label", { n: confirm?.total ?? 0 })}
-        confirmColor="primary"
-        isConfirmDisabled={!confirm || confirm.total === 0}
-        isPending={batchApprove.isPending}
-      />
-
-      <ConfirmModal
-        isOpen={alwaysFor !== null}
-        onClose={() => setAlwaysFor(null)}
-        onConfirm={() => void confirmAlways()}
-        title={`Always let ${alwaysFor?.title ?? "this agent"} take hand-offs?`}
-        consequence="From now on, when this agent hands a session to an agent, it applies without asking you. It never covers deletes or access. You can revoke it in Settings › Review."
-        confirmLabel="Always allow"
-        isPending={createRule.isPending}
-      />
+      {/* All clear only when every read answered. */}
+      {nothingNow && !run && readState === "rows" ? (
+        <div className="flex flex-col gap-4">
+          <AllClear narrowed={narrowed} />
+          {later}
+        </div>
+      ) : (
+        <div
+          data-layout={beside ? "beside" : "one"}
+          className={`grid grid-cols-1 items-start gap-6 ${
+            beside ? "lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]" : ""
+          }`}
+        >
+          {/* Keyed, so a half-written answer survives a change of order. */}
+          {readyFirst ? [ready, you] : [you, ready]}
+          {/* On one narrow column, what can wait comes after what is ready. */}
+          {!wide && later}
+        </div>
+      )}
+      {drawer}
 
       <ConfirmModal
         isOpen={rejectOpen}
         onClose={() => setRejectOpen(false)}
-        onConfirm={() => void rejectRows(batch.rows, rejectReason.trim())}
-        title={`Reject ${batch.rows.length} change${batch.rows.length === 1 ? "" : "s"}?`}
-        consequence="Each one is refused and nothing it proposed is applied. Whoever proposed it sees your reason, if you give one."
-        confirmLabel={`Reject ${batch.rows.length}`}
+        onConfirm={() => void rejectRows(picked, rejectReason.trim())}
+        title={t("reject.title", { n: picked.length })}
+        consequence={t("reject.consequence")}
+        confirmLabel={t("picked.reject", { n: picked.length })}
         isPending={batchReject.isPending}
       >
         <Textarea
-          label="Reason"
-          description="Optional. Say what would change your mind."
+          label={t("reject.reason")}
+          description={t("reject.reasonHint")}
           value={rejectReason}
           onValueChange={setRejectReason}
           minRows={3}
@@ -1070,11 +931,247 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
   );
 }
 
-/** "Always for this agent" over a hand-off block: the one rule (B-3). */
-function alwaysRuleOf(group: RowGroup) {
-  return group.id
-    ? handOffRuleFor(group.id, group.rows.flatMap(reviewRowMembers)[0])
-    : null;
+// ── Parts ────────────────────────────────────────────────────────────────────
+
+/** One part of the page: its name, how many it lists, and what it holds. */
+function Part({
+  title,
+  count,
+  hint,
+  action,
+  children,
+}: {
+  title: string;
+  /** null: not known, so not said. */
+  count: number | null;
+  hint?: string;
+  action?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <section aria-label={title} className="flex flex-col gap-3">
+      <div className="flex min-h-8 items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="type-heading font-medium text-foreground">
+            {title}
+            {count !== null && (
+              <span className="tabular type-meta font-normal text-foreground/65">
+                {" "}
+                {count}
+              </span>
+            )}
+          </h2>
+          {hint && <p className="type-meta text-foreground/65">{hint}</p>}
+        </div>
+        {action}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function Quiet({ children }: { children: ReactNode }) {
+  return (
+    <section className="rounded-xl bg-content1 ring-1 ring-inset ring-foreground/10">
+      <ResourceRowEmpty message={children} />
+    </section>
+  );
+}
+
+/** Rows in one card, the first few, then the rest on a press. */
+function SideList({
+  rows,
+  renderRow,
+}: {
+  rows: readonly ReviewRow[];
+  renderRow: (row: ReviewRow) => ReactNode;
+}) {
+  const t = useT(CATALOGS);
+  const [all, setAll] = useState(false);
+  const shown = all ? rows : rows.slice(0, SIDE_SHOWN);
+  return (
+    <div className="divide-y divide-foreground/10 rounded-xl bg-content1 ring-1 ring-inset ring-foreground/10">
+      {shown.map(renderRow)}
+      {shown.length < rows.length && (
+        <div className="px-2 py-1.5">
+          <Button
+            size="sm"
+            variant="light"
+            radius="md"
+            onPress={() => setAll(true)}
+          >
+            {t("list.showMore", { n: rows.length - shown.length })}
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** What the needs-you rule says can wait: one line with its number. */
+function CanWait({
+  rows,
+  floor,
+  renderRow,
+}: {
+  rows: readonly ReviewRow[];
+  floor: boolean;
+  renderRow: (row: ReviewRow) => ReactNode;
+}) {
+  const t = useT(CATALOGS);
+  const [open, setOpen] = useState(false);
+  return (
+    <section data-can-wait="" className="flex flex-col gap-2">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className="flex min-h-11 items-center gap-2 rounded-lg px-2 text-left hover:bg-content2/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+      >
+        <ChevronRight
+          aria-hidden
+          className={`h-3.5 w-3.5 shrink-0 text-foreground/55 transition-transform ${
+            open ? "rotate-90" : ""
+          }`}
+        />
+        <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+          <span className="type-body font-medium text-foreground">
+            {floor
+              ? t("later.titleFloor", { n: rows.length })
+              : t("later.title", { n: rows.length })}
+          </span>
+          <span className="type-meta text-foreground/65">
+            {t("later.hint")}
+          </span>
+        </span>
+      </button>
+      {open && <SideList rows={rows} renderRow={renderRow} />}
+    </section>
+  );
+}
+
+/** Nothing waits, and every read said so. */
+function AllClear({ narrowed }: { narrowed: "session" | "filtered" | null }) {
+  const t = useT(CATALOGS);
+  return (
+    <section
+      data-all-clear=""
+      className="flex flex-col items-center gap-2 rounded-xl bg-content1 px-6 py-12 text-center ring-1 ring-inset ring-foreground/10"
+    >
+      <CircleCheck aria-hidden className="h-6 w-6 text-status-healthy" />
+      <h2 className="type-heading font-medium text-foreground">
+        {narrowed ? t(`empty.${narrowed}`) : t("empty.title")}
+      </h2>
+      {!narrowed && (
+        <p className="max-w-md type-caption text-foreground/75">
+          {t("empty.body")}
+        </p>
+      )}
+    </section>
+  );
+}
+
+/** The ticked requests of an open job: approve or reject them together. */
+function PickedBar({
+  count,
+  busy,
+  onClear,
+  onReject,
+  onApprove,
+}: {
+  count: number;
+  busy: boolean;
+  onClear: () => void;
+  onReject: () => void;
+  onApprove: () => void;
+}) {
+  const t = useT(CATALOGS);
+  return (
+    <div
+      role="toolbar"
+      aria-label={t("picked.label")}
+      className="sticky top-2 z-20 flex flex-wrap items-center gap-2 rounded-lg bg-content2 px-3 py-2 ring-1 ring-inset ring-foreground/10"
+    >
+      <span className="flex-1 type-meta text-foreground/85">
+        {t("picked.count", { n: count })}
+      </span>
+      <Button size="sm" variant="light" isDisabled={busy} onPress={onClear}>
+        {t("picked.clear")}
+      </Button>
+      <Button
+        size="sm"
+        variant="flat"
+        color="danger"
+        startContent={<X className="h-3.5 w-3.5" aria-hidden />}
+        isDisabled={busy}
+        onPress={onReject}
+      >
+        {t("picked.reject", { n: count })}
+      </Button>
+      <Button size="sm" variant="flat" isDisabled={busy} onPress={onApprove}>
+        {t("picked.approve", { n: count })}
+      </Button>
+    </div>
+  );
+}
+
+/**
+ * What the address narrows the page to (a session, a project, a type), each
+ * with its way back to everything. Nothing when it narrows nothing.
+ */
+function Narrowing({
+  sessionId,
+  projectName,
+  filter,
+  onClear,
+}: {
+  sessionId: string | null;
+  projectName: string | null;
+  filter: ReviewFilter;
+  onClear: (...params: string[]) => void;
+}) {
+  const t = useT(CATALOGS);
+  const typed = filter === "all" || filter === "history" ? null : filter;
+  return (
+    <>
+      {sessionId && (
+        <SessionFilter
+          sessionId={sessionId}
+          onClear={() => onClear("session")}
+        />
+      )}
+      {(projectName !== null || typed) && (
+        <FilterRow
+          filters={
+            <>
+              {projectName !== null && (
+                <Button
+                  size="sm"
+                  variant="flat"
+                  radius="md"
+                  endContent={<X className="h-3.5 w-3.5" aria-hidden />}
+                  onPress={() => onClear("project", "group")}
+                >
+                  {t("only.project", { name: projectName })}
+                </Button>
+              )}
+              {typed && (
+                <FilterChip
+                  label={t("only.label")}
+                  param="type"
+                  allLabel={t("only.all")}
+                  value={typed}
+                  options={(["access", "changes", "asks"] as const).map(
+                    (k) => ({ id: k, label: t(`only.${k}`) })
+                  )}
+                />
+              )}
+            </>
+          }
+        />
+      )}
+    </>
+  );
 }
 
 /** The access request a row stands for (Access P3), or null. */
@@ -1082,7 +1179,7 @@ function accessRequestIdOf(row: ReviewRow): string | null {
   return row.detail?.kind === "access-request" ? row.detail.requestId : null;
 }
 
-/** What a row opens beside the list, or null when its door leads elsewhere. */
+/** What a row opens in the drawer, or null when its door leads elsewhere. */
 function openOf(row: ReviewRow): OpenReview | null {
   const detail = row.detail;
   if (!detail || detail.kind === "open" || detail.kind === "access-request")
@@ -1093,7 +1190,8 @@ function openOf(row: ReviewRow): OpenReview | null {
     // An ask's row title is its question (`askCardView`), so the frame
     // names the question once and the detail does not repeat it.
     title: row.title,
-    lens: row.lens,
+    // The page's context read knows the row by its signal.
+    lens: { ...row.lens, key: signalIdOf(row.lens.key) },
     family: view.family,
     noun: tileNoun(view),
     // What it is for, in the agent's words: the ask's why, else what

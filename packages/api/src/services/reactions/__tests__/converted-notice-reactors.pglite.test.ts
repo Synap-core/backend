@@ -23,7 +23,9 @@
  *    which has no log row, is heard too (revert that turns it red: `readFact`
  *    reads the log for every fact);
  *  - decision: one an agent proposes asks its person once, and stops asking
- *    once decided; another kind's write queues no job.
+ *    once decided; another kind's write queues no job;
+ *  - an automation that leaves out its person's conversation tells that person,
+ *    once, and nobody of its space reads that it did.
  *
  * pg-boss is faked (the sends are collected and run here; a second send under
  * one job id answers null, as its own does). NOT covered here:
@@ -131,7 +133,12 @@ import {
   REACTIONS_QUEUE,
   type ReactionsJobData,
 } from "@synap/jobs/workers/reactions.js";
-import { REACTION_AREA_EFFECTS } from "../areas/index.js";
+import {
+  REACTION_AREA_EFFECTS,
+  REACTION_AREA_NOTICES,
+} from "../areas/index.js";
+import { registerReactionNotice } from "../notify-effect.js";
+import { tellLeftOut } from "@synap/jobs/utils/left-out-conversations.js";
 import {
   dispatchNeedsYou,
   oweSessionNeedsYou,
@@ -205,12 +212,18 @@ beforeAll(async () => {
   };
   // As apps/api registers them at boot.
   for (const effect of REACTION_AREA_EFFECTS) registerReactionEffect(effect);
+  for (const notice of REACTION_AREA_NOTICES)
+    registerReactionNotice(notice.type, notice.build);
   registerAccessBlockReactor();
   registerReactionsReactor();
   await q(
     `insert into users (id, email, name, user_type) values
       ($1, 'o@s4.test', 'Owner', 'human'), ($2, 'a@s4.test', 'Agent', 'agent')`,
     [OWNER, AGENT]
+  );
+  await q(
+    `insert into pod_members (id, user_id, pod_role) values ($1, $2, 'owner')`,
+    [randomUUID(), OWNER]
   );
 }, 180_000);
 
@@ -370,6 +383,61 @@ describe("converted reactors: one outcome, however often delivered", () => {
     expect((await handleReactions(job)).applied).toBe(0);
     expect(await readOpenBlocks([sid])).toEqual([]);
     expect(await appliedBy("builtin:decided-access-lifts-block")).toBe(1);
+  });
+
+  it("left out: the person of an agent's automation is told, once, and nobody else", async () => {
+    const [automation, space] = [randomUUID(), randomUUID()];
+    await q(`update users set created_by_user_id = $1 where id = $2`, [
+      OWNER,
+      AGENT,
+    ]);
+    await q(
+      `insert into automations (id, workspace_id, created_by, name, trigger_type, status) values ($1, $2, $3, 'Evening summary', 'cron', 'active')`,
+      [automation, space, AGENT]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'editor')`,
+      [randomUUID(), space, OWNER]
+    );
+    const leave = () =>
+      tellLeftOut({
+        automationId: automation,
+        ownerId: AGENT,
+        workspaceId: space,
+        what: "read",
+      });
+    await leave();
+    const type = "automation.conversation_left_out";
+    const job = await jobOf(`${type}.completed`, `automation:${automation}`);
+    await atTheCap(job);
+    expect((await handleReactions(job)).applied).toBe(1);
+    expect((await handleReactions(job)).applied).toBe(0);
+    const told = await q(
+      `select user_id, title, body from notifications where type = $1`,
+      [type]
+    );
+    expect(told.rows).toEqual([
+      {
+        user_id: OWNER,
+        title: "Evening summary left conversations out",
+        body: expect.stringMatching(/is not shared with this space\. It ran/),
+      },
+    ]);
+    // What the log keeps of it, the rule's outcome too, lies in no space.
+    const logged = await q<{ user_id: string; space: string | null }>(
+      `select user_id, coalesce(workspace_id, data ->> 'workspaceId') as space from events
+        where subject_id = $1 or data ->> 'source' = $2`,
+      [automation, `automation:${automation}`]
+    );
+    expect(logged.rows.length).toBeGreaterThan(1);
+    for (const row of logged.rows)
+      expect(row).toEqual({ user_id: OWNER, space: null });
+
+    // Left out again within the month: not even a fact, also when no notice is
+    // stored, as for a person who muted it.
+    await q(`delete from notifications where type = $1`, [type]);
+    await leave();
+    await jobOf(`${type}.completed`, `automation:${automation}`);
   });
 
   it("answer: what it named is re-checked at the depth cap too", async () => {

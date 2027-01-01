@@ -4,7 +4,7 @@
  * Every kind and every role declares at most ONE lifecycle: one select
  * property (the link row `profile_properties.is_lifecycle`) whose options are
  * objects `{ key, label?, category, tone?, humanOnly?, stuckAfterDays?,
- * dateBinding?, waits?, requires? }` stored at
+ * quietAfterDays?, dateBinding?, waits?, requires? }` stored at
  * `property_defs.constraints.enumOptions` (the bare `constraints.enum` key list
  * is DERIVED from them by the one mapper, `utils/property-enum.ts`).
  *
@@ -141,6 +141,20 @@ export function parseLifecycleOptions(raw: unknown): {
         opt.stuckAfterDays = o.stuckAfterDays;
       }
     }
+    if (o.quietAfterDays !== undefined) {
+      // The same range and the same terminal floor as `stuckAfterDays`.
+      if (!isStuckAfterDays(o.quietAfterDays)) {
+        errors.push(
+          `option "${key}" quietAfterDays must be a whole number of days from 1 to ${STUCK_AFTER_DAYS_MAX}`
+        );
+      } else if (TERMINAL_LIFECYCLE_CATEGORIES.includes(o.category)) {
+        errors.push(
+          `option "${key}" is ${o.category}: a finished thing cannot go quiet (quietAfterDays is for open, active or paused options)`
+        );
+      } else {
+        opt.quietAfterDays = o.quietAfterDays;
+      }
+    }
     if (o.dateBinding !== undefined) {
       // Validated like `stuckAfterDays`: reported, never dropping the option.
       if (
@@ -229,13 +243,17 @@ export function parseOptionWaits(
 /** Most requirements one option may declare. */
 export const REQUIREMENTS_PER_OPTION_MAX = 10;
 
+/** How many properties one `property` requirement may offer as alternatives. */
+export const REQUIREMENT_ANY_OF_MAX = 10;
+
 /** A `blockerKey`: lowercase letters, digits and `_` (`no_contact`). */
 const BLOCKER_KEY = /^[a-z][a-z0-9_]{0,63}$/;
 
 /**
  * What a step may REQUIRE of a thing standing in it (`LifecycleOption.requires`):
  * a closed, typed list — `link` (a relation type, a direction, a minimum
- * count) or `property` (present, or one of `in`), each with its
+ * count) or `property` (present, or one of `in`; a list of properties is met
+ * by any one of them), each with its
  * `blockerKey`, `label?`, `clearedBy?`, `owner?` (`you` | `agent`) and
  * `forKinds?`. No expression language. The one parser, so every door that
  * declares a lifecycle (the def door, the lifecycle door, a catalog install)
@@ -358,8 +376,14 @@ export function parseOptionRequires(
       continue;
     }
     if (r.kind === "property") {
-      if (typeof r.property !== "string" || !DATE_BINDING.test(r.property)) {
-        return `${at(i)}.property must name a property (its slug, e.g. "linkedinUrl")`;
+      // One property, or a list of which any one is enough.
+      const names = Array.isArray(r.property) ? r.property : [r.property];
+      if (
+        names.length === 0 ||
+        names.length > REQUIREMENT_ANY_OF_MAX ||
+        !names.every((n) => typeof n === "string" && DATE_BINDING.test(n))
+      ) {
+        return `${at(i)}.property must name a property (its slug, e.g. "linkedinUrl"), or a list of at most ${REQUIREMENT_ANY_OF_MAX} of which any one is enough (e.g. ["file", "link"])`;
       }
       if (
         r.in !== undefined &&
@@ -377,10 +401,12 @@ export function parseOptionRequires(
       if (unknown.length > 0) {
         return `${at(i)} has unknown field(s): ${unknown.join(", ")}`;
       }
+      const unique = [...new Set(names as string[])];
       out.push({
         ...base,
         kind: "property",
-        property: r.property,
+        // A list keeps its spelling, so a declaration reads back as written.
+        property: Array.isArray(r.property) ? unique : unique[0]!,
         ...(Array.isArray(r.in) ? { in: [...new Set(r.in as string[])] } : {}),
       });
       continue;

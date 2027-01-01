@@ -178,6 +178,20 @@ export const en = {
   "success.accountFailed": "The account’s name couldn’t be read.",
   "success.key.nothingToWait": "Nothing to wait for: it answers when asked.",
   "success.key.saved": "{name}’s key is saved",
+  "success.key.checking": "Checking the key…",
+  "success.key.connected": "{name} is connected",
+  "success.key.notConnected": "{name} isn’t connected",
+  "success.key.failed.refused": "{name} refused this key ({status}).",
+  "success.key.failed.rejected": "{name} didn’t accept the check ({status}).",
+  "success.key.failed.serviceError":
+    "{name} had a problem answering ({status}). The key may be fine: check again in a moment.",
+  "success.key.failed.unreachable":
+    "{name} couldn’t be reached. Check again in a moment.",
+  "success.key.failed.timeout":
+    "{name} didn’t answer in time. Check again in a moment.",
+  "success.key.tryAnother": "Try another key",
+  "success.key.checkAgain": "Check again",
+  "success.key.unchecked": "The key couldn’t be checked.",
   "success.githubFailed": "Its repositories couldn’t be read.",
   "success.github.repos.one": "1 repository",
   "success.github.repos.many": "{n} repositories",
@@ -292,7 +306,7 @@ export const fr: Catalog<typeof en> = {
     "{service} envoie ses événements directement à votre pod ; chacun devient un fait dans un espace.",
   "follow.action": "Suivre les événements",
   "follow.member":
-    "Un admin du pod configure le suivi des événements de {service}.",
+    "Un administrateur du pod configure le suivi des événements de {service}.",
   "follow.page": "Suivre les événements de {service}",
   "follow.nameDefault": "Événements {service}",
   "follow.create": "Créer l’adresse",
@@ -303,7 +317,7 @@ export const fr: Catalog<typeof en> = {
   "minted.github.step4": "Secret : collez le secret ci-dessus.",
   "minted.github.step5":
     "Events : choisissez ceux à envoyer (ou tous), puis Add webhook.",
-  "address.adminOnly": "Un admin du pod ajoute les adresses.",
+  "address.adminOnly": "Un administrateur du pod ajoute les adresses.",
   "grid.tools": "Depuis un outil",
   "grid.address": "Depuis une adresse",
   "grid.search": "Chercher un outil",
@@ -326,7 +340,7 @@ export const fr: Catalog<typeof en> = {
   "chip.notOffered": "Non proposé",
   "tile.setup.admin":
     "Ajoutez {service} aux comptes que ce pod peut connecter, puis revenez.",
-  "tile.setup.member": "Demandez à un admin du pod de l’ajouter.",
+  "tile.setup.member": "Demandez à un administrateur du pod de l’ajouter.",
   "scratch.webhook": "Un service qui envoie à votre pod",
   "scratch.webhookWhy": "Il envoie vers une adresse web que Synap vous donne.",
   "scratch.feed": "Une page web ou un flux",
@@ -344,7 +358,7 @@ export const fr: Catalog<typeof en> = {
   "vault.connected": "{service} est déjà connecté.",
   "vault.gone": "{service} ne demande plus de clé ici.",
   noVault:
-    "Ce pod ne peut pas encore garder de clés. Demandez à un admin du pod de finir sa configuration.",
+    "Ce pod ne peut pas encore garder de clés. Demandez à un administrateur du pod de finir sa configuration.",
 
   "form.url.feed": "Adresse du flux",
   "form.url.api": "Adresse de l’API",
@@ -362,11 +376,11 @@ export const fr: Catalog<typeof en> = {
   "connect.needsApprovalWhy":
     "Approuvez ci-dessous, renseignez ce qui est demandé, et {service} est connecté sur la même carte.",
   "connect.needsApprovalMember":
-    "Un admin du pod doit d’abord accepter l’ajout de {service}. Vous pourrez ensuite le connecter ici.",
+    "Un administrateur du pod doit d’abord accepter l’ajout de {service}. Vous pourrez ensuite le connecter ici.",
   "connect.declined":
     "L’ajout de {service} a été refusé : il n’y a rien à connecter.",
   "connect.declinedNext":
-    "Demandez une autre solution à Synap AI, ou à un admin du pod.",
+    "Demandez une autre solution à Synap AI, ou à un administrateur du pod.",
   "connect.seeRequest": "Voir la demande",
   "connect.codeHost.failed": "{service} n’a pas été connecté.",
   "connect.codeHost.refused.notYours":
@@ -378,7 +392,7 @@ export const fr: Catalog<typeof en> = {
   "connect.codeHost.refused.unreachable":
     "{service} n’a pas répondu. Réessayez dans un instant.",
   "connect.codeHost.refused.notConfigured":
-    "La connexion à {service} n’est pas encore configurée sur ce pod. Un admin du pod la configure.",
+    "La connexion à {service} n’est pas encore configurée sur ce pod. Un administrateur du pod la configure.",
   "connect.codeHost.refused.declined":
     "{service} a refusé la connexion. Rien n’a été connecté.",
   "connect.codeHost.refused.other": "Essayez de reconnecter {service}.",
@@ -396,7 +410,8 @@ export const fr: Catalog<typeof en> = {
   "webhook.missing":
     "Donnez-lui un nom et choisissez un espace pour continuer.",
   "webhook.failed": "La source n’a pas été créée. Réessayez.",
-  "webhook.failed.forbidden": "Seul un admin du pod peut créer une source.",
+  "webhook.failed.forbidden":
+    "Seul un administrateur du pod peut créer une source.",
   "webhook.failed.conflict":
     "Cet espace a déjà une source de ce nom. Choisissez un autre nom.",
 
@@ -426,6 +441,21 @@ export const fr: Catalog<typeof en> = {
   "success.key.nothingToWait":
     "Rien à attendre : il répond quand on le sollicite.",
   "success.key.saved": "La clé de {name} est enregistrée",
+  "success.key.checking": "Vérification de la clé…",
+  "success.key.connected": "{name} est connecté",
+  "success.key.notConnected": "{name} n’est pas connecté",
+  "success.key.failed.refused": "{name} a refusé cette clé ({status}).",
+  "success.key.failed.rejected":
+    "{name} n’a pas accepté la vérification ({status}).",
+  "success.key.failed.serviceError":
+    "{name} a eu un problème pour répondre ({status}). La clé est peut-être bonne : vérifiez à nouveau dans un instant.",
+  "success.key.failed.unreachable":
+    "{name} n’a pas pu être joint. Vérifiez à nouveau dans un instant.",
+  "success.key.failed.timeout":
+    "{name} n’a pas répondu à temps. Vérifiez à nouveau dans un instant.",
+  "success.key.tryAnother": "Essayer une autre clé",
+  "success.key.checkAgain": "Vérifier à nouveau",
+  "success.key.unchecked": "La clé n’a pas pu être vérifiée.",
   "success.githubFailed": "Ses dépôts n’ont pas pu être lus.",
   "success.github.repos.one": "1 dépôt",
   "success.github.repos.many": "{n} dépôts",

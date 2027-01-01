@@ -6,12 +6,13 @@
  * idempotency-id/config/attribution preamble and the governance-gate pattern.
  */
 import {
-  entityInRunSpace,
   inRunSpace,
   noSpaceLinkRefusal,
   noSpaceRecordReach,
   runWriteSpace,
 } from "../../utils/run-space.js";
+import { runReadWhere } from "../entity-query-scope.js";
+import type { AutomationReadScope } from "@synap-core/types/automations";
 import { createHash, randomUUID } from "crypto";
 import { requiredPermissionFor } from "@synap/governance-policy";
 import { automationProposedSentence } from "@synap-core/types/proposals";
@@ -22,7 +23,9 @@ import {
   or,
   isNull,
   desc,
+  inArray,
   automations,
+  automationRuns,
   entities,
   channels,
   focusSessions,
@@ -38,17 +41,17 @@ import {
   materializeEntity,
   eventRepository,
   insertChannelMessage,
-  ChannelRepository,
   canonicalLifecycleOptionKey,
   verifyPermission,
+  CANONICAL_UUID_RE,
 } from "@synap/database";
+import { readableObjectIds } from "@synap/database/channel-visibility";
 import type { SQL } from "@synap/database";
 import {
   ChannelType,
   MessageRole,
   MessageAuthorType,
 } from "@synap/database/schema";
-import { channelVisibilityWhere } from "@synap/database/channel-visibility";
 import type { ExpectedOutput } from "@synap/playbooks";
 import { oweEvent } from "@synap/events";
 import { causeOfAutomationChain } from "@synap-core/types/lifecycle";
@@ -56,14 +59,20 @@ import { resolveAuthoredVaultRefs } from "../../utils/authored-vault-refs.js";
 import {
   AUTOMATION_WRITE_NEEDS_SPACE,
   checkAutomationWriteOrPropose,
+  ASKS_FIRST_WAKE_REFUSAL,
   guardAgentOutwardEffect,
-  guardAsksFirstOutboundSend,
   guardProducerEffect,
   PolicyBlockedError,
+  proposeAsksFirstSend,
 } from "../../utils/automation-governance.js";
+import {
+  openChannelDestination,
+  planChannelDestination,
+} from "../../utils/channel-destination.js";
 import { writeKeepingDeclines } from "../../utils/own-write-on-declined.js";
 import { advanceSessionStageViaSlot } from "../../utils/stage-advance.js";
 import { refuseUndeclaredStage } from "../../utils/stage-declared.js";
+import { throughDoorReporter } from "../../utils/door-reporter.js";
 import { sessionOutcomeDoor } from "../../utils/session-outcome-door.js";
 import { executeMoveNamedStep } from "./move-named.js";
 import {
@@ -76,6 +85,10 @@ import {
   triggerIsUnverifiedSource,
 } from "../../utils/observation-door.js";
 import { deterministicUuidV5 } from "../../utils/deterministic-uuid.js";
+import {
+  fieldIs,
+  storedFiltersWhere,
+} from "../../utils/stored-filter-words.js";
 import { asDb, commitOwedWrite } from "../../utils/owed-write.js";
 import {
   assertAgentWakeBudget,
@@ -148,6 +161,21 @@ export function assertProducerReviewedOutputType(
       `output type "${outputType}" has no confused-deputy classification and cannot auto-execute with an agent in the trigger chain (fail-closed backstop). Classify it in PRODUCER_REVIEWED_OUTPUT_TYPES.`
     );
   }
+}
+
+/** Is `id` a live record that `ownerId` may open? A failed read throws. */
+async function opensAsRecord(
+  id: string | undefined,
+  ownerId: string
+): Promise<boolean> {
+  if (!id || !CANONICAL_UUID_RE.test(id)) return false;
+  const [live] = await db
+    .select({ id: entities.id })
+    .from(entities)
+    .where(and(eq(entities.id, id), isNull(entities.deletedAt)))
+    .limit(1);
+  if (!live) return false;
+  return (await readableObjectIds(db, "entity", ownerId, [id])).has(id);
 }
 
 /**
@@ -341,6 +369,10 @@ export async function entityCreateDedupeSkip(input: {
   ownerId: string;
   /** Where a run in no space saves: its earlier records are there. */
   saveWorkspaceId?: string | null;
+  /** What the run reads (`runReadWhere`): a duplicate it may name. */
+  readScope?: AutomationReadScope;
+  /** The automation whose earlier runs' records count as made before. */
+  automationId?: string;
 }): Promise<Record<string, unknown> | null> {
   const { dedupeBy, properties, profileSlug, workspaceId, ownerId } = input;
   if (!dedupeBy) return null;
@@ -367,34 +399,100 @@ export async function entityCreateDedupeSkip(input: {
     ).allowed
       ? input.saveWorkspaceId
       : null;
-  const [existing] = await db
+  const readable = await runReadWhere({
+    workspaceId,
+    ownerId,
+    readScope: input.readScope,
+  });
+  // Is it made already? What the run reads is named. Besides it, what this
+  // automation made before and what is kept in, or homed in, its space count
+  // as made, as a yes or no: a record is created once, not again at each run.
+  const same = and(
+    eq(entities.type, profileSlug),
+    isNull(entities.deletedAt),
+    await storedFiltersWhere({
+      stored: [fieldIs(dedupeBy, dedupeStr)],
+      kind: profileSlug,
+    })
+  );
+  const [named] = await db
     .select({ id: entities.id })
     .from(entities)
     .where(
       and(
         saveSpace
-          ? or(
-              eq(entities.workspaceId, saveSpace),
-              entityInRunSpace(workspaceId, ownerId)
-            )
-          : entityInRunSpace(workspaceId, ownerId),
-        eq(entities.type, profileSlug),
-        isNull(entities.deletedAt),
-        drizzleSql`${entities.properties}->>${dedupeBy} = ${dedupeStr}`
+          ? or(eq(entities.workspaceId, saveSpace), readable)
+          : readable,
+        same
       )
     )
     .limit(1);
-  if (existing) {
-    return {
-      status: "skipped",
-      reason: "duplicate",
-      entityId: existing.id,
-    };
+  if (named) {
+    return { status: "skipped", reason: "duplicate", entityId: named.id };
+  }
+  const madeHere = or(
+    workspaceId ? eq(entities.workspaceId, workspaceId) : undefined,
+    workspaceId ? eq(entities.homeWorkspaceId, workspaceId) : undefined,
+    input.automationId
+      ? inArray(
+          entities.correlationId,
+          db
+            .select({ id: automationRuns.id })
+            .from(automationRuns)
+            .where(eq(automationRuns.automationId, input.automationId))
+        )
+      : undefined
+  );
+  if (madeHere) {
+    const [made] = await db
+      .select({ id: entities.id })
+      .from(entities)
+      .where(and(madeHere, same))
+      .limit(1);
+    if (made) return { status: "skipped", reason: "duplicate" };
   }
   return null;
 }
 
+/** Header values as they go on the wire (a template may resolve to a number). */
+function stringHeaders(h: Record<string, unknown>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(h)) {
+    if (v !== undefined && v !== null) out[k] = String(v);
+  }
+  return out;
+}
+
+type OutputStepArgs =
+  Parameters<typeof writeOutputStep> extends [unknown, ...infer Rest]
+    ? Rest
+    : never;
+
+/** One output step: its templates resolved, then written, past the door report. */
 export async function executeOutputStep(
+  ...args: OutputStepArgs
+): Promise<Record<string, unknown>> {
+  const [data, context, , run, ownerId] = args;
+  const config = deepResolveTemplates(data.config, context) as Record<
+    string,
+    unknown
+  >;
+  return throughDoorReporter(
+    {
+      outputType: data.outputType,
+      input: config,
+      ownerId,
+      agentUserId: run.actorAgentUserId,
+      sessionId: run.focusSessionId,
+      asksFirst: run.asksFirstWrites === true,
+    },
+    () => writeOutputStep(config, ...args)
+  );
+}
+
+async function writeOutputStep(
+  /** `data.config`, its templates resolved. */
+  config: Record<string, unknown>,
   data: {
     outputType: string;
     config: Record<string, unknown>;
@@ -425,11 +523,6 @@ export async function executeOutputStep(
   // `automationContext.focusSessionId`.
   openRunSession?: () => Promise<string | undefined>
 ): Promise<Record<string, unknown>> {
-  // Deep-resolve all template variables in config
-  const config = deepResolveTemplates(data.config, context) as Record<
-    string,
-    unknown
-  >;
   // The facet/relation verbs' run: an automation that asks first files their
   // write for its owner's yes (`dispatchOutputVerb`), like the entity writes.
   const outputVerbRun = {
@@ -452,6 +545,20 @@ export async function executeOutputStep(
       : deterministicUuidV5(
           `${kind}:${automationContext.automationRunId}:${idemNodeId}:${context.loop?.index ?? "-"}`
         );
+
+  // ASKS FIRST sends (webhook, channel_message): the step's place in its run
+  // (run, node, loop iteration) keys its ONE proposal, so a redelivery files
+  // no second; with no node id, a fresh key (never two places on one).
+  const asksFirstPlaceKey = (kind: string): string =>
+    `${kind}:${automationContext.automationRunId}:${idemNodeId ?? randomUUID()}:${context.loop?.index ?? "-"}`;
+  const asksFirstFiling = {
+    automationRunId: automationContext.automationRunId,
+    correlationId: automationContext.rootRunId,
+    sessionId: automationContext.focusSessionId,
+    openSession: openRunSession,
+    stepRunId: attribution?.stepRunId,
+    nodeId: attribution?.nodeId,
+  };
 
   // A run in no space with a save space: a role or link step may only touch
   // what the run may write. A run in a space is unchanged.
@@ -530,6 +637,8 @@ export async function executeOutputStep(
         workspaceId,
         ownerId,
         saveWorkspaceId: automationContext.saveWorkspaceId,
+        readScope: context.automation?.readScope,
+        automationId: automationContext.automationId,
       });
       if (duplicate) return duplicate;
 
@@ -878,6 +987,7 @@ export async function executeOutputStep(
         ownerId,
         actingUserId,
         workspaceId,
+        readScope: context.automation?.readScope,
         automationContext,
         attribution,
         producerAgentUserId,
@@ -940,19 +1050,6 @@ export async function executeOutputStep(
             : `webhook not sent: this automation runs under its agent's rules, and a webhook reaches outside the pod. A person approves this automation before it sends.`
         );
       }
-      // ASKS FIRST: a POST is never sent without its owner's yes. Before any
-      // URL or vault work.
-      const webhookAsksFirst = guardAsksFirstOutboundSend({
-        asksFirstWrites: automationContext.asksFirstWrites,
-        subjectType: "webhook",
-      });
-      if ("block" in webhookAsksFirst) {
-        throw new PolicyBlockedError(
-          webhookAsksFirst.kind,
-          `webhook not sent: ${webhookAsksFirst.reason}`
-        );
-      }
-
       const url = config.url as string;
       let headers = (config.headers ?? {}) as Record<string, string>;
       const body = config.body ?? config;
@@ -968,6 +1065,37 @@ export async function executeOutputStep(
       });
       if (!webhookUrlCheck.valid) {
         throw new Error(`webhook output blocked: ${webhookUrlCheck.reason}`);
+      }
+
+      // ASKS FIRST: the POST is never sent without its owner's yes. It is
+      // filed as a proposal holding the plan, vault references unresolved;
+      // the approval re-checks the URL, resolves them and sends it once.
+      if (automationContext.asksFirstWrites === true) {
+        const filed = await proposeAsksFirstSend({
+          ownerId,
+          runWorkspaceId: workspaceId,
+          automationId: automationContext.automationId,
+          plan: {
+            kind: "http",
+            step: "webhook",
+            method: "POST",
+            url,
+            authoredUrl:
+              typeof data.config?.url === "string" ? data.config.url : null,
+            headers: stringHeaders({
+              "Content-Type": "application/json",
+              ...headers,
+            }),
+            authoredHeaders: (data.config?.headers ?? {}) as Record<
+              string,
+              unknown
+            >,
+            body: JSON.stringify(body),
+          },
+          placeKey: asksFirstPlaceKey("webhook"),
+          ...asksFirstFiling,
+        });
+        return { status: "proposed", proposalId: filed.proposalId, url };
       }
 
       // Resolve vault references in headers (Authorization: vault://secret-id)
@@ -1066,8 +1194,11 @@ export async function executeOutputStep(
         userId: ownerId,
         workspaceId,
         sourceType: "automation",
-        // entityId takes priority as sourceId so frontend can deep-link to the entity
-        sourceId: entityId ?? automationContext.automationId,
+        // The record it names, so a tap opens it; when there is none its owner
+        // may open (deleted, no record), the automation that speaks.
+        sourceId: (await opensAsRecord(entityId, ownerId))
+          ? entityId
+          : automationContext.automationId,
         data: { title, body },
         ...(groupKey ? { groupKey } : {}),
       });
@@ -1116,16 +1247,14 @@ export async function executeOutputStep(
             : `channel_message cannot auto-execute: an agent produced this trigger, so a human-owned automation may not post to a channel under the owner's identity ungoverned (confused-deputy guard).`
         );
       }
-      // ASKS FIRST: a post is never made without its owner's yes. Before the
-      // destination is resolved or a room is created.
-      const channelAsksFirst = guardAsksFirstOutboundSend({
-        asksFirstWrites: automationContext.asksFirstWrites,
-        subjectType: "channel_message",
-      });
-      if ("block" in channelAsksFirst) {
+      // ASKS FIRST: a post that wakes an agent cannot wait for the owner's
+      // yes (the agent's turn belongs to this run): refused, as before.
+      // Before the destination is resolved or a room is created.
+      const asksFirst = automationContext.asksFirstWrites === true;
+      if (asksFirst && config.wakeAgent === true) {
         throw new PolicyBlockedError(
-          channelAsksFirst.kind,
-          `channel_message not posted: ${channelAsksFirst.reason}`
+          "review",
+          `channel_message not posted: ${ASKS_FIRST_WAKE_REFUSAL}`
         );
       }
 
@@ -1135,7 +1264,7 @@ export async function executeOutputStep(
       // but a PRESENT reference that cannot be read throws rather than casting
       // to "[object Object]", which the scope check below would have reported as
       // an unreachable channel uuid.
-      let channelId = resolveSingleReferenceParam(
+      const explicitChannelId = resolveSingleReferenceParam(
         config.channelId,
         "channel_message.channelId"
       );
@@ -1192,158 +1321,29 @@ export async function executeOutputStep(
         );
       }
 
-      // (a) SCOPE RE-VALIDATION — the security boundary for the ONLY branch that
-      // takes a caller-supplied destination verbatim. Every other branch derives
-      // the channel from run context through a ChannelRepository resolver, and
-      // `channelEntityRef` already proves its entity is in scope before
-      // resolving; an explicit `config.channelId` skipped ALL of that and the
-      // sink (`insertChannelMessage`) is a bare insert with no visibility check,
-      // so a definition naming an arbitrary channel uuid posted into it at run
-      // time under the owner's identity — surviving lens changes, workspace
-      // moves and membership revocation, because nothing re-checked.
-      //
-      // The predicate is the WRITE twin of the `messages_query` READ check
-      // (`executeMessagesQueryStep`): the channel must live in the automation's
-      // own workspace or be pod-wide, and be one the owner may read. A RUN IN NO
-      // SPACE (`workspaceId` null) names no workspace, so NULL must NOT mean
-      // "anything goes": it is restricted to pod-wide channels only. Such a flow
-      // reaches a workspace channel via the
-      // context-derived paths (`channelEntityRef` / `channelType`), which
-      // resolve against the run's own scope.
-      //
-      // FAIL LOUD rather than falling through to the run channel: a destination
-      // the author cannot legitimately reach is a wiring fault, not a transient,
-      // and silently redirecting the content to a different channel would hide
-      // the misconfiguration while still delivering the payload somewhere the
-      // author did not name. This matches the two sibling cross-workspace
-      // guards in this file (`messages_query`, `session_update`), which both
-      // throw. The "targetless channel_message NEVER errors" contract is
-      // untouched — it is about the absence of a target, not an out-of-scope one.
-      if (channelId) {
-        const inScopeChannel = await db.query.channels.findFirst({
-          where: and(
-            eq(channels.id, channelId),
-            workspaceId
-              ? or(
-                  eq(channels.workspaceId, workspaceId),
-                  isNull(channels.workspaceId)
-                )
-              : isNull(channels.workspaceId),
-            // And one the owner may read, as every channel write door asks.
-            channelVisibilityWhere(ownerId)
-          ),
-          columns: { id: true },
-        });
-        if (!inScopeChannel) {
-          throw new Error(
-            `channel_message: channel ${channelId} is not reachable from ${
-              workspaceId
-                ? `workspace ${workspaceId}`
-                : "this pod-wide automation (pod-wide automations may only target pod-wide channels; use channelEntityRef or channelType instead)"
-            } — refusing to post. Re-select the destination channel on this automation.`
-          );
-        }
-      }
-
-      // (b) CONTEXT-DERIVED override: an entity ref (deep-resolved above to a
-      // native id — so an exact `{{...}}` placeholder resolved to an entity id
-      // works) routes into that entity's INTERNAL channel. Same resolver the
-      // 'subjectEntity' channelType uses below — reuse-first, THREAD-on-create,
-      // never client-comms.
-      if (!channelId && config.channelEntityRef != null) {
-        const entityId =
-          typeof config.channelEntityRef === "string"
-            ? config.channelEntityRef.trim()
-            : "";
-        // A channelEntityRef that did NOT resolve to a real entity id — empty, an
-        // unresolved `{{...}}` placeholder, or a stale/wrong id — must not dangle a
-        // channel bound to a nonexistent entity, nor throw the whole run. It falls
-        // through to the DEFAULT run channel (d) below, consistent with the
-        // "targetless channel_message never errors" contract. We route to the
-        // entity's channel ONLY when the entity actually exists in this scope.
-        if (entityId) {
-          const [entityRow] = await db
-            .select({ id: entities.id })
-            .from(entities)
-            .where(
-              and(
-                eq(entities.id, entityId),
-                entityInRunSpace(workspaceId, ownerId),
-                isNull(entities.deletedAt)
-              )
-            )
-            .limit(1);
-          if (entityRow) {
-            // The entity's ONE object room (its read floor decides who sees it).
-            channelId = (
-              await new ChannelRepository(db).ensureObjectChannel({
-                type: "entity",
-                id: entityId,
-                // A workspace run → that workspace's recap room for the
-                // entity; a pod-wide run → the entity's shared room.
-                workspaceId,
-              })
-            )?.channel.id;
-          }
-          // else: unknown/unresolved ref → leave channelId unset so the default
-          // run channel (d) receives the message rather than a dangling void.
-        }
-      }
-
-      // Resolve personal thread / proactive feed via the canonical race-safe
-      // ChannelRepository resolvers (dedup against the 0182 unique indexes) — not
-      // hand-rolled findFirst+insert, which duped and diverged from the api side.
-      if (!channelId && config.channelType === "personal_thread") {
-        channelId = (
-          await new ChannelRepository(db).ensureUserPersonalChannel(ownerId)
-        ).id;
-      }
-
-      if (!channelId && config.channelType === "proactive") {
-        channelId = (
-          await new ChannelRepository(db).ensureProactiveFeedChannel(ownerId)
-        ).id;
-      }
-
-      // Post into THIS run's subject's own channel — the write-twin of the
-      // entity-bound read, via the same ChannelRepository door the executor's
-      // per_entity routing uses (the entity's object room, never client-comms).
-      if (!channelId && config.channelType === "subjectEntity") {
-        if (!runSubjectEntityId) {
-          throw new Error(
-            "channel_message channelType:'subjectEntity' requires the run to have a subjectEntityId"
-          );
-        }
-        channelId = (
-          await new ChannelRepository(db).ensureObjectChannel({
-            type: "entity",
-            id: runSubjectEntityId,
-            workspaceId,
-          })
-        )?.channel.id;
-      }
-
-      // (d) DEFAULT — no explicit target resolved: post to the automation's own
-      // run/session channel (the auto-given per-automation feed — the SAME channel
-      // post-run-summary routes to via ensureAutomationRunChannel). A targetless
-      // channel_message lands here rather than throwing.
-      if (!channelId) {
-        channelId = (
-          await new ChannelRepository(db).ensureAutomationRunChannel(
-            automationContext.automationId,
-            ownerId,
-            workspaceId
-          )
-        ).id;
-      }
-
-      if (!channelId) {
-        // Unreachable for a real run — ensureAutomationRunChannel always resolves
-        // or creates. Keep a clear error rather than posting to nowhere.
-        throw new Error(
-          "channel_message could not resolve a target channel (no channelId/channelEntityRef/channelType, and no automation run channel)"
-        );
-      }
+      // WHERE it posts (`utils/channel-destination.ts`, one derivation with
+      // the approval of an asks-first post):
+      //   (a) SCOPE RE-VALIDATION — the security boundary for the ONLY branch
+      //   that takes a caller-supplied destination verbatim. An explicit
+      //   `config.channelId` must live in the automation's own workspace or be
+      //   pod-wide, and be one the owner may read (the WRITE twin of the
+      //   `messages_query` READ check); a run in no space reaches pod-wide
+      //   channels only. FAIL LOUD rather than falling through to the run
+      //   channel: a destination the author cannot legitimately reach is a
+      //   wiring fault, not a transient.
+      //   (b) `config.channelEntityRef` → that entity's ONE object room, only
+      //   when the entity exists in this scope (else it falls through);
+      //   (c) `config.channelType` (personal_thread | proactive | subjectEntity);
+      //   (d) DEFAULT → the automation's own run channel: a targetless
+      //   channel_message NEVER errors.
+      const destination = await planChannelDestination({
+        channelId: explicitChannelId,
+        channelEntityRef: config.channelEntityRef,
+        channelType: config.channelType,
+        workspaceId,
+        ownerId,
+        runSubjectEntityId,
+      });
 
       // OUTWARD STEP OF AN AGENT'S AUTOMATION (H2): a post into an EXTERNAL
       // channel leaves the pod (the bound platform delivers it), so a run
@@ -1351,7 +1351,8 @@ export async function executeOutputStep(
       // (`channel_message.send` is a send outside, floored at rung 2.52). A
       // post into a pod channel is internal and unchanged. Read only for such
       // a run.
-      if (automationContext.actorAgentUserId) {
+      const assertMayPostOutward = async (channelId: string) => {
+        if (!automationContext.actorAgentUserId) return;
         const dest = await db.query.channels.findFirst({
           where: eq(channels.id, channelId),
           columns: { channelType: true },
@@ -1373,7 +1374,7 @@ export async function executeOutputStep(
             );
           }
         }
-      }
+      };
 
       // Tag proactive channel messages so the feed can identify their type
       // without needing to know which channel they came from.
@@ -1381,6 +1382,45 @@ export async function executeOutputStep(
         config.channelType === "proactive"
           ? (metadata.proactiveType ?? config.proactiveType ?? "insight")
           : undefined;
+      const messageMetadata = {
+        ...(wakeAgent ? { agentHandoff: true } : {}),
+        automationMessage: true,
+        ...(proactiveType ? { proactiveType, proactiveAi: true } : {}),
+        ...metadata,
+        ...automationContext,
+      };
+
+      // ASKS FIRST: the post is never made without its owner's yes. Filed as
+      // a proposal holding the planned room and the message; nothing is
+      // created or posted now. Only an explicit channel can reach outside
+      // (every other room is a pod room), so the outward guard above runs
+      // for it first, exactly as the live post would.
+      if (asksFirst) {
+        if (destination.kind === "channel") {
+          await assertMayPostOutward(destination.channelId);
+        }
+        const filed = await proposeAsksFirstSend({
+          ownerId,
+          runWorkspaceId: workspaceId,
+          automationId: automationContext.automationId,
+          plan: {
+            kind: "channel_post",
+            destination,
+            content,
+            metadata: messageMetadata,
+          },
+          placeKey: asksFirstPlaceKey("channel_message"),
+          ...asksFirstFiling,
+        });
+        return { status: "proposed", proposalId: filed.proposalId };
+      }
+
+      const channelId = await openChannelDestination(destination, {
+        workspaceId,
+        ownerId,
+        automationId: automationContext.automationId,
+      });
+      await assertMayPostOutward(channelId);
 
       // ONE door (Wave 4.R): insertChannelMessage owns the canonical tamper-hash
       // (computeMessageHash(id, content)) AND the Discord mirror + firewall — no
@@ -1411,13 +1451,7 @@ export async function executeOutputStep(
               authorType: MessageAuthorType.BOT,
             }
           : {}),
-        metadata: {
-          ...(wakeAgent ? { agentHandoff: true } : {}),
-          automationMessage: true,
-          ...(proactiveType ? { proactiveType, proactiveAi: true } : {}),
-          ...metadata,
-          ...automationContext,
-        },
+        metadata: messageMetadata,
       });
       if (result.mirrored) {
         logger.info(

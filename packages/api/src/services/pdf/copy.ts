@@ -36,7 +36,7 @@ export const PDF_COPY_EN = {
   "pdf.expected.json": "a JSON report",
 
   "pdf.refusal.engine_off":
-    "The PDF engine is off on this pod, so nothing ran. A pod admin turns it on (the stirling-pdf service, STIRLING_URL).",
+    "The PDF engine is off on this pod, so nothing ran. A pod admin turns it on (the stirling-pdf service, STIRLING_URL; for a web page, page-render, PAGE_RENDER_URL).",
   "pdf.refusal.engine_down":
     "The PDF engine is not answering right now, so nothing was made. Try again in a few minutes.",
   "pdf.refusal.engine_timeout":
@@ -58,6 +58,8 @@ export const PDF_COPY_EN = {
     "“{file}” ({mime}) is not a file pdf.to_pdf can turn into a PDF: it takes an Office document, an image, HTML or Markdown.",
   "pdf.refusal.document_not_readable":
     "The document {documentId} was not found, or it is not one you can read, so nothing was sent.",
+  "pdf.refusal.document_not_released":
+    "“{document}” has no released version yet, and released versions are what you can read, so nothing was sent.",
   "pdf.refusal.not_a_text_document":
     "“{document}” is a {type} document, not text: pdf.from_document prints Markdown, plain text or a web page. A stored file goes through pdf.to_pdf with its file id.",
   "pdf.refusal.home_read_only":

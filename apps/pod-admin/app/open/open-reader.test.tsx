@@ -144,40 +144,61 @@ describe("OpenObject: the card or the reader", () => {
     );
   });
 
-  it("the page's modes sit on the title row as one radio group, after the title, before Share", () => {
-    let chosen = "";
+  it("beside a switch, a phone's title keeps its minimum and the first line; the switch stands on the next", () => {
     const out = renderToStaticMarkup(
       <OpenObject
         reader="fill"
         header={{ ...header, kind: "document" }}
-        modes={{
-          label: "How to show this document",
-          options: [
-            { key: "read", label: "Read" },
-            { key: "source", label: "Source" },
-          ],
-          active: "read",
-          onSelect: (key) => {
-            chosen = key;
-          },
-        }}
+        nounDoor={<i data-switch="" />}
       >
         <p>page</p>
       </OpenObject>
     );
     const bar = out.slice(0, out.indexOf("</header>"));
-    const group = bar.indexOf('role="radiogroup"');
-    expect(group).toBeGreaterThan(bar.indexOf("Roadmap board"));
-    expect(group).toBeLessThan(bar.indexOf(">Share</button>"));
-    expect(bar).toMatch(/role="radio" aria-checked="true"[^>]*>.*?Read</);
-    expect(bar).toMatch(/role="radio" aria-checked="false"[^>]*>Source</);
-    expect(chosen).toBe("");
-    // No modes: no group.
-    const plain = renderToStaticMarkup(
-      <OpenObject reader="fill" header={header}>
-        <p>page</p>
-      </OpenObject>
+    expect(bar).toMatch(/<h1 title="Roadmap board" class="min-w-16 truncate/);
+    // A break that only a phone draws, then the switch after it.
+    expect(bar).toContain('class="order-1 basis-full sm:hidden"');
+    expect(bar).toContain(
+      '<div class="max-sm:order-2 sm:contents"><i data-switch=""></i></div>'
     );
-    expect(plain).not.toContain('role="radiogroup"');
+  });
+
+  it("the page's other looks are no tabs in the bar: at rest it says nothing of them, away from reading it holds one way back", () => {
+    const bar = (active: string) => {
+      const out = renderToStaticMarkup(
+        <OpenObject
+          reader="fill"
+          header={{ ...header, kind: "document" }}
+          modes={{
+            label: "How to show this document",
+            options: [
+              { key: "read", label: "Read" },
+              { key: "edit", label: "Edit" },
+              { key: "source", label: "View source" },
+            ],
+            active,
+            onSelect: () => {},
+          }}
+        >
+          <p>page</p>
+        </OpenObject>
+      );
+      return out.slice(0, out.indexOf("</header>"));
+    };
+    for (const active of ["read", "edit", "source"]) {
+      expect(bar(active), active).not.toContain('role="radio');
+      expect(bar(active), active).not.toContain("View source");
+    }
+    expect(bar("read")).not.toContain("data-reader-back");
+    expect(bar("read")).toMatch(/data-reader-edit[^]*?Edit/);
+    expect(bar("edit")).not.toContain("data-reader-back");
+    // In Edit's place, before Share, named in full at every width.
+    const away = bar("source");
+    expect(away).not.toContain("data-reader-edit");
+    expect(away).toMatch(/aria-label="Back to reading"[^>]*data-reader-back/);
+    expect(away).toContain('<span class="sm:hidden">Read</span>');
+    expect(away).toContain(
+      '<span class="max-sm:hidden">Back to reading</span>'
+    );
   });
 });

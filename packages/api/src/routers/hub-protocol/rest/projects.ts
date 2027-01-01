@@ -5,6 +5,7 @@
  * Auth: Hub Protocol API key (Bearer). All writes go through governance.
  */
 
+import { hubDoor } from "../../../access/door-rule.js";
 import { readProjectPillarFields } from "../../../services/projects/pillar-health.js";
 import { z } from "zod";
 import {
@@ -17,6 +18,7 @@ import {
   projects,
   entities,
   workspaces,
+  liveRelationWhere,
   relations,
   documents,
   documentVersions,
@@ -29,6 +31,9 @@ import {
   desc,
   drizzleSql,
   listableEntityWhere,
+  isNotNull,
+  notInArray,
+  ownedByPersonSql,
 } from "@synap/database";
 import { dispatchOwed, oweEvents, type OwedFact } from "@synap/events";
 import { storage } from "@synap/storage";
@@ -57,8 +62,7 @@ import {
   removeProjectParentLinks,
 } from "../../../services/projects/project-parent.js";
 import { deleteProjectGoverned } from "../../../services/projects/delete-project.js";
-import { getWorkspaceRole } from "../../../utils/workspace-role.js";
-import { isSpaceManageRole } from "@synap-core/types/workspaces";
+import { mayDeleteProject } from "../../../services/projects/may-delete-project.js";
 import {
   listProjectOutputs,
   PROJECT_OUTPUTS_MAX_LIMIT,
@@ -471,10 +475,12 @@ export function registerProjectsRoutes(app: HubHono): void {
   // POST /projects/:id/purge — DESTRUCTIVE owner teardown.
   //
   // Hard-removes a project plus the POD-WIDE entities filed EXCLUSIVELY into it
-  // (those linked to no OTHER project). Workspace-scoped member entities are
-  // intentionally left for the workspace purge. This DELIBERATELY bypasses the
-  // proposal flow — it is an explicit, confirm-gated owner action and does NOT
-  // call checkPermissionOrPropose(), so it never returns { status: "proposed" }.
+  // (those linked to no OTHER project) that the purging person owns, themselves
+  // or through their agent. Every other member is only unfiled. Workspace-scoped
+  // member entities are intentionally left for the workspace purge. This
+  // DELIBERATELY bypasses the proposal flow — it is an explicit, confirm-gated
+  // owner action and does NOT call checkPermissionOrPropose(), so it never
+  // returns { status: "proposed" }.
   //
   // Registered BEFORE /projects/:id (the `/:id/purge` literal suffix is a
   // distinct path so it resolves cleanly ahead of the dynamic catch-all).
@@ -514,41 +520,9 @@ export function registerProjectsRoutes(app: HubHono): void {
     });
     if (!exists) return c.json({ error: "Project not found" }, 404);
 
-    // 403 — ownership. Same visibility predicate as GET /projects/:id:
-    // pod-wide projects → owned by their creator; workspace-scoped → member.
-    const owned = await db.query.projects.findFirst({
-      where: and(
-        eq(projects.id, id),
-        ownerPrivateVisibleWhere(projects.workspaceId, projects.userId, userId)!
-      ),
-      columns: { id: true },
-    });
-    if (!owned) {
-      return c.json(
-        { error: "Access denied: you do not own this project." },
-        403
-      );
-    }
-    // 403 — teardown authority. Visibility above is a READ predicate: it
-    // admits every member of a workspace project (a viewer included), and
-    // this used to be the only check, so any member hard-purged a project
-    // with the pod-wide entities filed into it. The project's creator may
-    // purge it; otherwise a workspace owner/admin — the same rule as
-    // POST /workspaces/:id/purge.
-    if (exists.userId !== userId) {
-      const role = exists.workspaceId
-        ? await getWorkspaceRole(userId, exists.workspaceId)
-        : undefined;
-      if (!isSpaceManageRole(role)) {
-        return c.json(
-          {
-            error:
-              "Access denied: only the project's creator or a workspace owner/admin can purge it.",
-          },
-          403
-        );
-      }
-    }
+    // 403 — who may delete it: one rule, `mayDeleteProject`.
+    const may = await mayDeleteProject(exists, userId);
+    if (!may.allowed) return c.json({ error: may.reason }, 403);
 
     // 400 — confirm must equal the project name exactly.
     if (parsed.data.confirm !== exists.name) {
@@ -572,7 +546,8 @@ export function registerProjectsRoutes(app: HubHono): void {
           .where(
             and(
               eq(relations.type, BELONGS_TO_PROJECT),
-              eq(relations.targetEntityId, id)
+              eq(relations.targetEntityId, id),
+              liveRelationWhere()
             )
           );
         const memberEntityIds = Array.from(
@@ -583,8 +558,31 @@ export function registerProjectsRoutes(app: HubHono): void {
           )
         );
 
+        // The reply and the log count only the links of the person's own
+        // records.
+        const ownIds = new Set(
+          memberEntityIds.length
+            ? (
+                await tx
+                  .select({ id: entities.id })
+                  .from(entities)
+                  .where(
+                    and(
+                      inArray(entities.id, memberEntityIds),
+                      ownedByPersonSql(entities.userId, userId)
+                    )
+                  )
+              ).map((e) => e.id)
+            : []
+        );
+        const ownLinks = memberRows.filter(
+          (r) => r.sourceEntityId && ownIds.has(r.sourceEntityId)
+        ).length;
+
         // 2) Of the members, hard-delete ONLY the pod-wide ones
-        //    (workspaceId IS NULL) that belong to NO OTHER project.
+        //    (workspaceId IS NULL) that are the person's own and belong to NO
+        //    OTHER project. A record with no space belongs to its owner alone;
+        //    documents, blobs, edges and de-index facts follow from this list.
         let podWideExclusive: Array<{ id: string; documentId: string | null }> =
           [];
         if (memberEntityIds.length) {
@@ -594,7 +592,8 @@ export function registerProjectsRoutes(app: HubHono): void {
             .where(
               and(
                 inArray(entities.id, memberEntityIds),
-                isNull(entities.workspaceId)
+                isNull(entities.workspaceId),
+                ownedByPersonSql(entities.userId, userId)
               )
             );
 
@@ -610,7 +609,8 @@ export function registerProjectsRoutes(app: HubHono): void {
                     relations.sourceEntityId,
                     podWide.map((e) => e.id)
                   ),
-                  ne(relations.targetEntityId, id)
+                  ne(relations.targetEntityId, id),
+                  liveRelationWhere()
                 )
               );
             const sharedIds = new Set(sharedRows.map((r) => r.sourceEntityId));
@@ -637,7 +637,24 @@ export function registerProjectsRoutes(app: HubHono): void {
               metadata: documents.metadata,
             })
             .from(documents)
-            .where(inArray(documents.id, linkedDocIds));
+            .where(
+              and(
+                inArray(documents.id, linkedDocIds),
+                // A document another record still uses stays with it.
+                notInArray(
+                  documents.id,
+                  tx
+                    .select({ id: entities.documentId })
+                    .from(entities)
+                    .where(
+                      and(
+                        isNotNull(entities.documentId),
+                        notInArray(entities.id, deleteEntityIds)
+                      )
+                    )
+                )
+              )
+            );
         }
         const documentIds = Array.from(new Set(docRows.map((d) => d.id)));
         const docStorageKeys = docRows
@@ -730,9 +747,8 @@ export function registerProjectsRoutes(app: HubHono): void {
           deleteEntityIds,
           documentIds,
           storageKeys,
-          // Every belongs_to_project edge for this project is removed across
-          // steps 3 + 4 — the membership count is the exact deleted total.
-          relationsDeleted: memberRows.length,
+          // Steps 3 + 4 remove every belongs_to_project edge of this project.
+          relationsDeleted: ownLinks,
         };
       });
 
@@ -1043,32 +1059,40 @@ export function registerProjectsRoutes(app: HubHono): void {
   });
 
   // Delete a project
-  app.delete("/projects/:id", async (c) => {
-    if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
-      return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
-    }
-    const userId = c.get("userId");
-    const id = requireUuidParam(c, "id");
-    if (id instanceof Response) return id;
+  app.delete(
+    "/projects/:id",
+    hubDoor({
+      class: "governed",
+      act: "record.delete",
+      target: { on: "row", table: "projects", field: "id" },
+    }),
+    async (c) => {
+      if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
+        return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
+      }
+      const userId = c.get("userId");
+      const id = requireUuidParam(c, "id");
+      if (id instanceof Response) return id;
 
-    // The ONE governed delete (`services/projects/delete-project.ts`), shared
-    // with tRPC `projects.delete`: visibility floor first (a foreign id is 404
-    // before governance), then the gate on the PROJECT's workspace, then the
-    // write + audit + side effects. This door used to give the gate no
-    // workspace and delete by id alone — any write key deleted any project.
-    try {
-      const outcome = await deleteProjectGoverned({
-        id,
-        userId,
-        agentUserId: c.get("agentUserId") as string | undefined,
-      });
-      if (outcome.status === "proposed") return jsonGoverned(c, outcome);
-      return c.json({ status: "deleted" });
-    } catch (err) {
-      return c.json(
-        { error: err instanceof Error ? err.message : "Unknown error" },
-        httpStatusForTrpcError(err) as never
-      );
+      // The ONE governed delete (`services/projects/delete-project.ts`), shared
+      // with tRPC `projects.delete`: visibility floor first (a foreign id is 404
+      // before governance), then the gate on the PROJECT's workspace, then the
+      // write + audit + side effects. This door used to give the gate no
+      // workspace and delete by id alone — any write key deleted any project.
+      try {
+        const outcome = await deleteProjectGoverned({
+          id,
+          userId,
+          agentUserId: c.get("agentUserId") as string | undefined,
+        });
+        if (outcome.status === "proposed") return jsonGoverned(c, outcome);
+        return c.json({ status: "deleted" });
+      } catch (err) {
+        return c.json(
+          { error: err instanceof Error ? err.message : "Unknown error" },
+          httpStatusForTrpcError(err) as never
+        );
+      }
     }
-  });
+  );
 }

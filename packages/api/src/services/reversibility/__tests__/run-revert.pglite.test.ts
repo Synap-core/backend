@@ -81,6 +81,7 @@ const DDL = `
     id uuid primary key, user_id text not null, workspace_id uuid,
     source_entity_id uuid, target_entity_id uuid, type text not null,
     source_proposal_id uuid,
+    state text not null default 'active', replaced_by_link_id uuid,
     created_at timestamptz not null default now()
   );
   create table entity_facets (

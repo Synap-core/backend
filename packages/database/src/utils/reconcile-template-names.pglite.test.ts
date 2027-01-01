@@ -629,3 +629,34 @@ describe("a template renames its Home bento", () => {
     expect((await bentos()).map((b) => b.name)).toEqual(["My money"]);
   });
 });
+
+describe("a kind its template renamed is still found by the name it had", () => {
+  // Rules out: search, classify and capture losing a kind the moment its
+  // template renames it ("Show my apps" finds nothing once it is "Software").
+  it("the replaced name joins its synonyms, once, and never its own name", async () => {
+    const synonyms = async () =>
+      (
+        await q<{ synonyms: string[] | null }>(
+          `select synonyms from profiles where slug='devplane_app'`
+        )
+      )[0]!.synonyms;
+    expect(await synonyms()).toBeNull();
+    await accept(AFTER);
+    expect(await kindName()).toBe("Software");
+    expect(await synonyms()).toEqual(["App"]);
+    // A second rename keeps both words, each once.
+    const again = {
+      ...AFTER,
+      profiles: [
+        {
+          ...AFTER.profiles[0]!,
+          displayName: "Product",
+          formerNames: ["App", "Software"],
+        },
+      ],
+    };
+    await accept(again);
+    expect(await kindName()).toBe("Product");
+    expect(await synonyms()).toEqual(["App", "Software"]);
+  });
+});

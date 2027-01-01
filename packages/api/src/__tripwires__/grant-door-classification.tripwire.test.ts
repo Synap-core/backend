@@ -374,6 +374,16 @@ const GATED_ELSEWHERE: Readonly<
     load: () => import("../services/whiteboards/scoped-board.js"),
     why: "the board of a place: the place's read floor (space readable, project visible, the key's binding and grant), then the make bounded by grantWriteDenial (view.create in the place); shared with tRPC views.resolveScopedSurface",
   },
+  "POST /knowledge": {
+    via: "createKnowledgeKey",
+    load: () => import("../services/knowledge/write-knowledge-key.js"),
+    why: "the one write of a knowledge key: knowledgeKey/create through checkPermissionOrPropose (an agent's create follows its review rules), shared with PUT /knowledge/:key and MCP synap_capture global",
+  },
+  "POST /agent-runs": {
+    via: "mayWriteStoredRow",
+    load: () => import("../utils/stored-row-write.js"),
+    why: "a run stamped with a space needs write access there: the access door's canWrite on that space, judged for the acting person",
+  },
   "POST /comments": {
     via: "postComment",
     load: () => import("../services/comments/comments.js"),
@@ -809,9 +819,19 @@ const GRANT_CHECKED_DEEPER: Readonly<
     ],
     why: "a move is workspace.update on the destination through checkPermissionOrPropose in the move door's one gate (ADMIN floor: an agent proposes), shared with MCP synap_move_entities automationIds and tRPC automations.move",
   },
+  "DELETE /capabilities/containers/:id": {
+    chain: [
+      { name: "delete", file: "routers/capability-containers.ts" },
+      {
+        name: "askBeforeUninstall",
+        file: "services/capabilities/uninstall-capability.ts",
+      },
+    ],
+    why: "containers.delete runs its owner / pod-admin floor, then askBeforeUninstall files capability.delete through checkPermissionOrPropose (an AI's uninstall is a request; the same gate as tRPC capabilities.uninstall)",
+  },
   "POST /proposals/:id/reject": {
     chain: [{ name: "reject", file: "routers/proposals.ts" }],
-    why: "proposals.reject asks the key's proposal.reject right first (assertMayDecideProposal), then the proposal's own space through assertCanReviewProposal",
+    why: "proposals.reject asks the key's proposal.reject right first (assertMayDecideProposal), then the proposal's own space through assertCanReviewProposal; an app's person token holding only the in-app right goes to proposals.rejectInApp, which asks proposal.approve_ordinary first, then on the proposal's own space (inAppRefusalVerdict)",
   },
   "POST /proposals/:id/revert": {
     chain: [{ name: "revert", file: "routers/proposals.ts" }],

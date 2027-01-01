@@ -190,6 +190,17 @@ export const en = {
   "space.reaches": "Also changes it in the other spaces that use it.",
   "space.moves":
     "Items come over one at a time. If one fails, apply again: it finishes the rest.",
+  "space.waits": "Steps that now require something (no record is edited)",
+  "space.wait":
+    "“{state}” ({kind}) now requires “{requirement}”: {n, plural, =0 {no record waits on it} one {# record will wait on it} other {# records will wait on it}}",
+  "space.waitAtLeast":
+    "“{state}” ({kind}) now requires “{requirement}”: more than {n} records will wait on it",
+  "space.waitUnread":
+    "“{state}” ({kind}) now requires “{requirement}”: couldn’t count the records that would wait ({why})",
+  "space.labels": "Field names updated from the template",
+  "space.label": "“{from}” ({kind}) becomes “{to}”",
+  "space.labelsKept": "Field names you chose, kept",
+  "space.labelKept": "“{from}” ({kind}): the template now says “{to}”",
   "records.title": "Changes to your records",
   "records.meta": "Runs once, when you apply",
   "records.destructive": "An operator step: an update never runs it.",
@@ -514,6 +525,18 @@ export const fr: Catalog<typeof en> = {
   "space.reaches": "Le change aussi dans les autres espaces qui s’en servent.",
   "space.moves":
     "Les éléments arrivent un par un. Si l’un échoue, appliquez de nouveau : le reste se termine.",
+  "space.waits":
+    "Étapes qui exigent désormais quelque chose (aucune fiche n’est modifiée)",
+  "space.wait":
+    "« {state} » ({kind}) exige désormais « {requirement} » : {n, plural, =0 {aucune fiche n’attend} one {# fiche attendra} other {# fiches attendront}}",
+  "space.waitAtLeast":
+    "« {state} » ({kind}) exige désormais « {requirement} » : plus de {n} fiches attendront",
+  "space.waitUnread":
+    "« {state} » ({kind}) exige désormais « {requirement} » : impossible de compter les fiches qui attendraient ({why})",
+  "space.labels": "Noms de champs mis à jour depuis le modèle",
+  "space.label": "« {from} » ({kind}) devient « {to} »",
+  "space.labelsKept": "Noms de champs choisis par vous, conservés",
+  "space.labelKept": "« {from} » ({kind}) : le modèle dit désormais « {to} »",
   "records.title": "Changements sur vos fiches",
   "records.meta": "S’exécute une fois, quand vous appliquez",
   "records.destructive":

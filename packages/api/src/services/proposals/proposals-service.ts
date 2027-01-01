@@ -44,6 +44,10 @@ import type { ProposalStatusFilter } from "../../routers/hub-protocol/rest/_code
 import type { GraphRedecision } from "./redecide-graph-revision.js";
 import { ownAgentUserFilter } from "../agent-identity-service.js";
 import {
+  isSharingRequest,
+  SHARING_REQUEST_PINNED,
+} from "./sharing-requests.js";
+import {
   reviewPackageOfRow,
   type ReviewPackage,
 } from "./review-package-of-row.js";
@@ -450,6 +454,11 @@ export const REVISABLE_FIELDS_BY_TYPE: Readonly<
   // (`reopens`, `refusalReopens`), are what the person answers and what their
   // answer is checked against. Nothing in it is the author's to change.
   "playbook.stage_gate": [],
+  // A send an automation that asks first planned: where it goes, what it
+  // carries and which secret references sign it are the plan the person
+  // approves and the approval sends. Nothing in it is revisable: a revise
+  // that could move the URL would carry the owner's secret elsewhere.
+  "automation.send": [],
 };
 
 /** The first field a patch changes that is not one it may. */
@@ -519,6 +528,8 @@ const PROTECTED_TYPE_REASON: Readonly<Record<string, string>> = {
     "it names what the person approves deleting for good. Withdraw it and ask to delete the other one.",
   "playbook.stage_gate":
     "it is what the person answers: which step, and what their answer changes on the record.",
+  "automation.send":
+    "it is what the person approves: what the automation sends, and where. Run the automation again to plan another send.",
   "personality.create":
     "it names which personality the person approves making. Withdraw it and propose the other one.",
   "personality.update":
@@ -779,6 +790,23 @@ const PROTECTED_FIELD_REASON: Record<
   __editBase:
     "it is the version the edit was proposed on (server-only); its approval writes only if that version still holds, so propose the edit again to base it on the current one",
 };
+
+/** Does this revision change the stored request in any way? */
+function revisesAnything(
+  params: MergeProposalRevisionParams,
+  stored: unknown
+): boolean {
+  const { patch, summary, reasoning, workspaceId, projectId } = params;
+  return (
+    summary !== undefined ||
+    reasoning !== undefined ||
+    workspaceId !== undefined ||
+    projectId !== undefined ||
+    !!patch?.textEdits?.length ||
+    (!!patch &&
+      patchChangesOther(patch, patchedLevel(stored, patch), []) !== null)
+  );
+}
 
 export interface ComputeRevisedEnvelopeParams {
   /**
@@ -1384,6 +1412,16 @@ export async function mergeProposalRevision(
       });
     }
     if (reopening) assertReopenable(existing.data);
+
+    // What shares something is approved as it was filed, whoever asks. Here,
+    // after authority and the status check, so a refusal is no oracle; the
+    // whole payload sent back unchanged ("Save & Approve") changes nothing.
+    if (isSharingRequest(existing) && revisesAnything(params, existing.data)) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: SHARING_REQUEST_PINNED,
+      });
+    }
 
     // Stale-content guard, inside the lock (after authority, so an unauthorized
     // caller still reads NOT_FOUND and learns nothing from the version).

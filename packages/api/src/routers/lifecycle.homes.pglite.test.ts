@@ -186,23 +186,10 @@ import { lifecycleRouter } from "./lifecycle.js";
 import { preferencesRouter } from "./preferences.js";
 import { db as pgDb, runWithGrant, type KeyGrant } from "@synap/database";
 import { installEventProjections } from "@synap/database/testing/event-projections";
+import { pgliteTableDdl } from "../__tests__/pglite-ddl.js";
 
 const USER = "user-1";
 const AGENT = "agent-1";
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    const def =
-      c.primary && type === "uuid" ? " default gen_random_uuid()" : "";
-    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}${def}`;
-  });
-  const schema = cfg.schema ? `"${cfg.schema}".` : "";
-  return `create table if not exists ${schema}"${cfg.name}" (${cols.join(", ")});`;
-}
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 const minsAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
@@ -373,7 +360,12 @@ beforeAll(async () => {
     const cfg = getTableConfig(t as PgTable);
     if (cfg.schema)
       await h.client!.exec(`create schema if not exists "${cfg.schema}";`);
-    await h.client!.exec(ddlFor(t as PgTable));
+    await h.client!.exec(
+      pgliteTableDdl(t as PgTable).replace(
+        "create table",
+        "create table if not exists"
+      )
+    );
   }
   // The events log's projections (0548), as a pod has them: triggers and keys.
   await installEventProjections((s) => h.client!.exec(s));

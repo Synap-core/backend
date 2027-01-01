@@ -7,9 +7,10 @@
  *
  *  1. It is PERSISTED on insert — otherwise the whole publish→install chain
  *     ends in a column nobody wrote and the cell installs contained.
- *  2. OMIT IS SILENCE — a re-push that says nothing about egress must leave a
- *     stored grant untouched, or a source-only republish silently revokes it.
- *     An explicit `[]` is a real revocation and must land.
+ *  2. OMIT IS SILENCE for the SAME cell: a re-push of the same code and reads
+ *     that says nothing about egress leaves a stored grant untouched (other
+ *     code or more reads take it back: `widget-definitions.sites`). An explicit
+ *     `[]` is a real revocation and must land.
  *  3. CHANGING it DEMOTES `trust_level` back to `generated`. That column is
  *     what lets a frame cell's mutations skip the propose gate
  *     (`resolveViewTrust`), so re-pointing an APPROVED cell at a new origin
@@ -19,7 +20,7 @@
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-type Row = { externalHosts: string[] | null };
+type Row = { externalHosts: string[] | null; rendererSource?: string };
 
 /** Row the pre-read returns, or `[]` for "no existing row". */
 let existingRows: Row[] = [];
@@ -27,6 +28,8 @@ let insertedValues: Record<string, unknown> | undefined;
 let updatedSet: Record<string, unknown> | undefined;
 /** Rows the UPDATE branch claims to have touched (drives created vs updated). */
 let updateReturns: unknown[] = [];
+/** How the stored row was locked, each time it was. */
+let locks: string[] = [];
 
 const getDb = vi.fn(async () => ({
   // `defineCell` writes in one transaction: the fake runs it on itself.
@@ -35,7 +38,23 @@ const getDb = vi.fn(async () => ({
   },
   select: () => ({
     from: () => ({
-      where: () => ({ limit: async () => existingRows }),
+      // The stored code is the code pushed: only the list is the subject here
+      // (new code and its sites: `widget-definitions.sites.pglite.test.ts`).
+      where: () => ({
+        limit: () => {
+          const rows = existingRows.map((r) => ({
+            rendererSource: "export default () => null;",
+            deps: {},
+            ...r,
+          }));
+          return Object.assign(Promise.resolve(rows), {
+            for: async (strength: string) => {
+              locks.push(strength);
+              return rows;
+            },
+          });
+        },
+      }),
     }),
   }),
   insert: () => ({
@@ -85,13 +104,17 @@ const BASE = {
   rendererSource: "export default () => null;",
   typeKey: "cell:vendor:panel",
   userId: "u-1",
+  sitesAllowedBy: "package" as const,
 };
 
 beforeEach(() => {
+  vi.stubEnv("PUBLIC_URL", "https://pod.acme.example");
+  vi.stubEnv("POD_ADMIN_URL", "https://pod-admin.acme.example");
   existingRows = [];
   insertedValues = undefined;
   updatedSet = undefined;
   updateReturns = [];
+  locks = [];
 });
 
 describe("defineCell — externalHosts", () => {
@@ -104,6 +127,42 @@ describe("defineCell — externalHosts", () => {
       "https://api.vendor.com",
       "wss://live.vendor.com",
     ]);
+  });
+
+  it("grants nothing when nobody is named as having allowed the list", async () => {
+    await defineCell({
+      ...BASE,
+      sitesAllowedBy: undefined,
+      externalHosts: ["https://api.vendor.com"],
+    });
+    expect(insertedValues?.externalHosts).toBeNull();
+
+    // On a stored cell it can only shorten the list.
+    existingRows = [
+      { externalHosts: ["https://api.vendor.com", "https://b.vendor.com"] },
+    ];
+    updateReturns = [{ id: "w1" }];
+    await defineCell({
+      ...BASE,
+      sitesAllowedBy: undefined,
+      externalHosts: ["https://b.vendor.com", "https://evil.tld"],
+    });
+    expect(updatedSet?.externalHosts).toEqual(["https://b.vendor.com"]);
+  });
+
+  it.each([
+    ["an address with no https", ["http://api.vendor.com"]],
+    ["the pod itself", ["https://pod.acme.example"]],
+    ["a number", ["https://93.184.216.34"]],
+    [
+      "more than ten",
+      Array.from({ length: 11 }, (_, i) => `https://s${i}.vendor.com`),
+    ],
+  ])("a package's list is held to the same rules: %s", async (_w, hosts) => {
+    await expect(defineCell({ ...BASE, externalHosts: hosts })).rejects.toThrow(
+      /Nothing was saved|nothing was saved/
+    );
+    expect(insertedValues).toBeUndefined();
   });
 
   it("writes NULL — a contained frame — when nothing is declared", async () => {
@@ -119,6 +178,24 @@ describe("defineCell — externalHosts", () => {
       updatedSet && "externalHosts" in updatedSet,
       "a source-only re-push must not reach the egress column at all"
     ).toBe(false);
+  });
+
+  // Two writers at once cannot be run here (one connection): what is shown is
+  // that the row is locked, and that new code never leaves the column alone.
+  it.each([["ws-1"], [undefined]])(
+    "new code writes its empty list, on a row that had none too, with the row locked (space %s)",
+    async (workspaceId) => {
+      existingRows = [{ externalHosts: null, rendererSource: "older code" }];
+      updateReturns = [{ id: "w1" }];
+      await defineCell({ ...BASE, workspaceId });
+      expect(locks).toEqual(["update"]);
+      expect(updatedSet).toHaveProperty("externalHosts", null);
+    }
+  );
+
+  it("a cell that is not there yet writes its empty list too", async () => {
+    await defineCell({ ...BASE, workspaceId: "ws-1" });
+    expect(updatedSet).toHaveProperty("externalHosts", null);
   });
 
   it("an EXPLICIT [] revokes — cleared to null, not left alone", async () => {

@@ -526,6 +526,16 @@ export async function answerExpectedOutput(
     // answer: the owed fact's delivery (history row, then every reactor).
     // Never throws; what fails stays owed and the sweeper retries it.
     if (owed) await dispatchOwed(owed);
+    // A stage-end ask's "go" answer moves the run to its next stage — here,
+    // before any caller wakes the run, so the woken turn stands on that stage.
+    const { advanceOnStageAskAnswer } =
+      await import("../runs/stage-end-advance.js");
+    await advanceOnStageAskAnswer({
+      sessionId: result.session.id,
+      userId: params.userId,
+      slotLabel: result.before.label,
+      value: result.answer.value,
+    });
     // Answering an ask on an undecided agent draft takes the draft on — the
     // ONE acceptance door, after commit, idempotent (accept-on-engagement.ts).
     // Never on a refusal: saying no to its ask is not taking the draft on.

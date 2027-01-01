@@ -185,6 +185,10 @@ import {
   LIBRARY_KEEP_ALIVE_CRON,
 } from "./workers/library-keep-alive-worker.js";
 import {
+  DOCUMENT_PURGE_QUEUE,
+  DOCUMENT_PURGE_CRON,
+} from "./workers/document-purge-worker.js";
+import {
   MORNING_BRIEF_QUEUE,
   MORNING_BRIEF_CRON,
 } from "./workers/morning-brief-worker.js";
@@ -320,6 +324,10 @@ export async function registerCronSchedules(): Promise<void> {
   );
   logger.info("Registered cron: library-keep-alive (daily at 4:23 AM UTC)");
 
+  // Document purge (daily at 04:41 UTC: documents deleted over 30 days ago)
+  await scheduleSafe(boss, DOCUMENT_PURGE_QUEUE, DOCUMENT_PURGE_CRON, {});
+  logger.info("Registered cron: document-purge (daily at 4:41 AM UTC)");
+
   // Morning brief (every 15 min — each person is due within the hour after
   // their own brief time, read from their proactive settings)
   await scheduleSafe(boss, MORNING_BRIEF_QUEUE, MORNING_BRIEF_CRON, {});
@@ -436,9 +444,8 @@ export async function registerCronSchedules(): Promise<void> {
   await sendSafe(boss, WAITS_QUEUE, { backfill: true });
 
   // Needs-you shadow (every 5 minutes, one at a time): while the pod setting
-  // `needsYouProjection` is on, backfill once, then sweep the sessions that
-  // move without a fact and compare the table with today's read. Off: one
-  // settings read.
+  // `needsYouProjection` is on, compare the table with today's read, then
+  // repair it. Off: one settings read.
   await scheduleSafe(
     boss,
     NEEDS_YOU_PROJECTION_QUEUE,
@@ -447,8 +454,10 @@ export async function registerCronSchedules(): Promise<void> {
     {
       singletonKey: "needs-you-shadow-tick",
       singletonSeconds: 300,
-      // The one-time backfill walks every session.
-      expireInMinutes: 60,
+      // After every waiting event: a late one is not a missed one.
+      priority: -1,
+      // Bounded by its own time budget (`TICK_BUDGET_MS`).
+      expireInMinutes: 15,
     }
   );
   logger.info("Registered cron: needs-you-shadow (every 5min)");

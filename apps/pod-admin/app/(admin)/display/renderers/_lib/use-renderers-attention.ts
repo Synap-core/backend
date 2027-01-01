@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Renderers' source for the Display page's "Needs attention" strip
+ * Renderers' source for the place frame's "Needs attention" strip
  * (`../../_lib/use-display-attention.ts`). Same queries, and so the same
  * cache, as the Renderers card: the strip costs no extra request.
  */
@@ -22,13 +22,16 @@ import {
 
 const CATALOGS = { en, fr };
 
-export function useRenderersAttention(): AttentionItem[] {
+export function useRenderersAttention(enabled: boolean): AttentionItem[] {
   const t = useT(CATALOGS);
-  const status = trpc.renderers.status.useQuery(undefined, { retry: false });
+  const status = trpc.renderers.status.useQuery(undefined, {
+    retry: false,
+    enabled,
+  });
   // The same read as the card: Synap's own pack's updates.
   const updatesRead = trpc.renderers.updates.useQuery(
     { bundleSlug: SYNAP_RENDERERS_SLUG },
-    { retry: false }
+    { retry: false, enabled }
   );
   const parsed = readRenderersStatus(status.data);
   const statusRead: RenderersStatusRead = status.isLoading
@@ -48,6 +51,7 @@ export function useRenderersAttention(): AttentionItem[] {
       l.key,
       l.params
     );
+  if (!enabled) return [];
   return renderersAttention({ status: statusRead, updates }).map(
     (a): AttentionItem => ({
       key: a.key,

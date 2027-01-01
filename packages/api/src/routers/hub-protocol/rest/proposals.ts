@@ -2,6 +2,7 @@
  * Hub Protocol REST — proposals
  */
 
+import { sessionOfWrite } from "../_middleware/session.js";
 import {
   presenceProofSchema,
   type PresenceProof,
@@ -38,6 +39,7 @@ import {
 } from "./_shared.js";
 import { refusalBody } from "./_presence.js";
 import { createEventBackedProposal } from "../../../utils/event-backed-proposal.js";
+import { refusesWithATap } from "../../../services/proposals/ordinary-approval.js";
 import { filingRefusalOf } from "../../../services/proposals/can-apply.js";
 import { getRequestGrant } from "@synap/database";
 import { isFencedGrant } from "../../../access/grant-door-fence.js";
@@ -64,6 +66,7 @@ import {
   identityResolutionByRefInput,
   identityResolutionInput,
 } from "../../proposals/executors/identity-resolution.js";
+import { isAgentCaller } from "../../../services/library/agent-door.js";
 import { ACCESS_DOORS } from "../../../services/proposals/proposal-class.js";
 
 /** Page size when the caller names none — matches the historical tRPC default,
@@ -166,6 +169,29 @@ export function registerProposalsRoutes(app: HubHono): void {
           ]),
           limit: z.number().describe("Effective page size after clamping."),
           offset: z.number().describe("Effective offset after clamping."),
+          total: z
+            .number()
+            .describe(
+              "How many proposals match, not the size of the page. With " +
+                "`decidable=me`, how many the caller may decide."
+            ),
+          decidable: z
+            .object({
+              applied: z
+                .boolean()
+                .describe(
+                  "False for an agent's key: the list is then unfiltered."
+                ),
+              totalIsExact: z
+                .boolean()
+                .describe(
+                  "False when more proposals match than are judged in one " +
+                    "read (the newest 1000): `total` is then a floor (at " +
+                    "least), and older ones are not in any page."
+                ),
+            })
+            .optional()
+            .describe("Present when `decidable=me` was asked."),
           hasMore: z
             .boolean()
             .describe(
@@ -176,7 +202,7 @@ export function registerProposalsRoutes(app: HubHono): void {
       },
       400: {
         description:
-          "Malformed sessionId/workspaceId/recipient/proposalIds, or unknown status / view",
+          "Malformed sessionId/workspaceId/recipient/proposalIds, or unknown status / view / decidable",
         schema: ErrorSchema,
       },
       403: { description: "Missing scope", schema: ErrorSchema },
@@ -406,7 +432,7 @@ export function registerProposalsRoutes(app: HubHono): void {
     tags: ["Proposals"],
     summary: "Approve an ordinary request with a tap inside a trusted app",
     description:
-      "For a pod app the person signed in to (acting as the person) that a pod admin marked trusted, and whose connection holds `proposal.approve_ordinary` in the proposal's space: approves a request that only creates or updates ordinary records or documents, can be undone and needs no proof. `expectedRevision` (the `revisionHistory.length` the app showed) is REQUIRED and refused when stale (409). Anything else answers 403 with `code: OPEN_THE_SHEET`: open the pod's confirm sheet instead. `GET /proposals/{id}` tells in advance (`decidableHere`).",
+      "For a pod app the person signed in to (acting as the person) that a pod admin marked trusted, and whose connection holds `proposal.approve_ordinary` in the proposal's space: approves a request that only creates or updates ordinary records or documents, can be undone and needs no proof. Also a request to start a playbook, when Synap AI runs it alone and it cannot send, delete, share or act outside the pod; it starts that one run and never renews a rule's right to start the playbook on its own. `expectedRevision` (the `revisionHistory.length` the app showed) is REQUIRED and refused when stale (409). Anything else answers 403 with `code: OPEN_THE_SHEET`: open the pod's confirm sheet instead. `GET /proposals/{id}` tells in advance (`decidableHere`).",
     request: {
       params: z.object({ id: z.string() }),
       body: z.object({
@@ -445,7 +471,7 @@ export function registerProposalsRoutes(app: HubHono): void {
     tags: ["Proposals"],
     summary: "Reject a pending proposal",
     description:
-      "Rejects a pending proposal. Delegates to the canonical `proposals.reject` tRPC mutation.",
+      "Rejects a pending proposal. Delegates to the canonical `proposals.reject` tRPC mutation. A trusted pod app's person connection that holds `proposal.approve_ordinary` (and not `proposal.reject`) may refuse a pending request in that space with the revision it showed: `expectedRevision` is then REQUIRED (400 without it), and a request it may not refuse answers 403 with `code: OPEN_THE_SHEET`.",
     request: {
       params: z.object({ id: z.string() }),
       body: z.object({
@@ -644,6 +670,14 @@ export function registerProposalsRoutes(app: HubHono): void {
         400
       );
     }
+    // Checked like `view`: an unknown value is a 400, never an unfiltered list.
+    const rawDecidable = c.req.query("decidable");
+    if (rawDecidable !== undefined && rawDecidable !== "me") {
+      return c.json(
+        { error: `Invalid decidable: "${rawDecidable}". Expected "me"` },
+        400
+      );
+    }
     // ── Pagination ───────────────────────────────────────────────────────────
     // `limit` and `offset` used to be accepted by the router and then DROPPED
     // on the floor: the call below never forwarded them, so the tRPC default of
@@ -730,12 +764,19 @@ export function registerProposalsRoutes(app: HubHono): void {
         ...(sessionId ? { sessionId } : {}),
         ...(proposalIds ? { proposalIds } : {}),
         ...(recipient ? { recipient } : {}),
+        // An agent's key keeps the list it had: no verdict, no filter.
+        forPerson: !isAgentCaller({
+          agentUserId: c.get("agentUserId"),
+          keyType: c.get("keyType"),
+        }),
+        ...(rawDecidable ? { decidable: rawDecidable } : {}),
         limit,
         offset,
       });
       const page = result.proposals as unknown as Record<string, unknown>[];
       const total = result.total;
       const hasMore = result.hasMore;
+      const decidable = result.decidable ? { decidable: result.decidable } : {};
       // `limit`/`offset`/`hasMore` are ADDITIVE siblings of `proposals`; every
       // existing consumer reads `.proposals` and is unaffected.
       if (rawView === "basic") {
@@ -745,9 +786,17 @@ export function registerProposalsRoutes(app: HubHono): void {
           offset,
           total,
           hasMore,
+          ...decidable,
         });
       }
-      return c.json({ proposals: page, limit, offset, total, hasMore });
+      return c.json({
+        proposals: page,
+        limit,
+        offset,
+        total,
+        hasMore,
+        ...decidable,
+      });
     } catch (err) {
       logger.error({ err }, "listProposals failed");
       return c.json(
@@ -1161,13 +1210,29 @@ export function registerProposalsRoutes(app: HubHono): void {
       );
       // reasonCode validated against PROPOSAL_REJECTION_REASONS by the
       // reject procedure's zod enum; an unknown value is rejected there.
-      await caller.reject({
+      const refusal = {
         proposalId: resolvedId,
         reason,
         reasonCode: reasonCode as
           (typeof PROPOSAL_REJECTION_REASONS)[number] | undefined,
-        ...(expectedRevision !== undefined ? { expectedRevision } : {}),
-      });
+      };
+      // An app's person token that holds only the in-app right refuses in its
+      // lane (`rejectInApp`), bound to what the person saw. Every other caller
+      // needs `proposal.reject`, as before.
+      if (refusesWithATap()) {
+        if (expectedRevision === undefined) {
+          return c.json(
+            { error: "expectedRevision (the revision you showed) is required" },
+            400
+          );
+        }
+        await caller.rejectInApp({ ...refusal, expectedRevision });
+      } else {
+        await caller.reject({
+          ...refusal,
+          ...(expectedRevision !== undefined ? { expectedRevision } : {}),
+        });
+      }
       return c.json({ success: true, proposalId: resolvedId }, 200);
     } catch (err) {
       logger.error({ err, proposalId }, "rejectProposal failed");
@@ -1554,8 +1619,8 @@ export function registerProposalsRoutes(app: HubHono): void {
       // agent doors) rather than moving with the corrected `userId`.
       const actingPrincipalId = resolvedAgentUserId ?? userId;
       const action = inferProposalAction(body.proposalType);
-      // sessionId resolution: explicit body field > X-Session-Id header > null
-      const sessionId = body.sessionId ?? c.get("sessionId") ?? null;
+      // The session the body names, when it is this person's, else the header's.
+      const sessionId = (await sessionOfWrite(c, body.sessionId)) ?? null;
       const isRequestShaped =
         typeof body.data.requestId === "string" &&
         typeof body.data.targetType === "string" &&

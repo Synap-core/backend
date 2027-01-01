@@ -59,6 +59,7 @@ beforeEach(async () => {
 
 const OWNER = randomUUID();
 const ROSTER_OUTSIDER = randomUUID(); // on a room's roster, NOT in its space
+const ROSTER_MEMBER = randomUUID(); // on a room's roster and in its space
 const WS_MEMBER = randomUUID(); // in the space, NOT on the roster
 const VIEWER = randomUUID();
 const AGENT = randomUUID(); // a key's own (agent) user, acting for OWNER
@@ -92,10 +93,12 @@ async function space(
 }
 
 async function world() {
-  for (const u of [OWNER, ROSTER_OUTSIDER, WS_MEMBER, VIEWER]) await user(u);
+  for (const u of [OWNER, ROSTER_OUTSIDER, ROSTER_MEMBER, WS_MEMBER, VIEWER])
+    await user(u);
   await user(AGENT, "agent");
   const a = await space(OWNER, [
     [OWNER, "editor"],
+    [ROSTER_MEMBER, "editor"],
     [WS_MEMBER, "editor"],
     [VIEWER, "viewer"],
   ]);
@@ -163,26 +166,29 @@ async function key(args: {
 }
 
 describe("canJoinRoom — a person: the read of what the room streams", () => {
-  it("session room: a roster outsider joins; a space member off the roster does not", async () => {
+  it("session room: a seat of a space member joins; a seat from outside the space and a space member off the roster do not", async () => {
     const { a } = await world();
     const room = await channel({
       ws: a,
       type: "group",
       session: true,
-      roster: [OWNER, ROSTER_OUTSIDER],
+      roster: [OWNER, ROSTER_MEMBER, ROSTER_OUTSIDER],
     });
     expect(await canJoinRoom(userPrincipal(OWNER), `channel:${room}`)).toBe(
       true
     );
     expect(
-      await canJoinRoom(userPrincipal(ROSTER_OUTSIDER), `channel:${room}`)
+      await canJoinRoom(userPrincipal(ROSTER_MEMBER), `channel:${room}`)
     ).toBe(true);
+    expect(
+      await canJoinRoom(userPrincipal(ROSTER_OUTSIDER), `channel:${room}`)
+    ).toBe(false);
     expect(await canJoinRoom(userPrincipal(WS_MEMBER), `channel:${room}`)).toBe(
       false
     );
   });
 
-  it("workspace room: a member (a viewer too) and a pod reader of a pod-visible space; not an outsider", async () => {
+  it("workspace room: a member (a viewer too) and a member of the pod in a space open to it; not an outsider", async () => {
     const { a, b } = await world();
     const open = await space(ROSTER_OUTSIDER, [], {
       workspaceVisibility: "pod_visible",
@@ -193,9 +199,16 @@ describe("canJoinRoom — a person: the read of what the room streams", () => {
     expect(await canJoinRoom(userPrincipal(WS_MEMBER), `workspace:${b}`)).toBe(
       false
     );
-    expect(
-      await canJoinRoom(userPrincipal(WS_MEMBER), `workspace:${open}`)
-    ).toBe(true);
+    // A seat in another space is not enough: the open space is the pod's.
+    const joinsOpen = () =>
+      canJoinRoom(userPrincipal(WS_MEMBER), `workspace:${open}`);
+    expect(await joinsOpen()).toBe(false);
+    await q(
+      `insert into pod_members (id, user_id, pod_role) values ($1, $2, 'member')`,
+      [randomUUID(), WS_MEMBER]
+    );
+    expect(await joinsOpen()).toBe(true);
+    await q(`delete from pod_members`);
   });
 
   it("workspace room: its owner joins with no member row", async () => {

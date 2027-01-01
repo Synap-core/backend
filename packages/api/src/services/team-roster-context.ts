@@ -17,10 +17,13 @@ import {
   normalizeIdentitySignal,
   userExternalIdSignal,
   users,
+  userVisibleWhere,
   workspaceMembers,
+  workspaces,
 } from "@synap/database";
 import type { getDb } from "@synap/database";
 import { createLogger } from "@synap-core/core";
+import { entityReadVisibleWhere } from "../access/entity-read-floor.js";
 
 const logger = createLogger({ module: "team-roster-context" });
 
@@ -31,7 +34,7 @@ type Db = Awaited<ReturnType<typeof getDb>>;
 export const MAX_TEAM_ROSTER = 40;
 
 export interface TeamRosterMemberLine {
-  /** Display name (user name, else email, else "Member"). */
+  /** The user's name, else "Member": never their address (it reaches a prompt). */
   displayName: string;
   email?: string | null;
   /** Matched person entity id when known. */
@@ -39,7 +42,7 @@ export interface TeamRosterMemberLine {
 }
 
 export interface TeamRosterContext {
-  /** Names/aliases/handles to merge into existingEntityNames (dedup hints). */
+  /** Names/aliases/handles to merge into existingEntityNames (dedup hints): no addresses, they reach a prompt. */
   names: string[];
   /** Free-text block for structure instructions, or null when empty. */
   instructionBlock: string | null;
@@ -54,9 +57,8 @@ export interface TeamRosterContext {
  * PURE: format the OUR TEAM instruction block.
  * Returns null when `members` is empty so callers can skip merging.
  *
- * Privacy: do NOT put raw emails in the LLM prompt (egress). Emails still help
- * backend/Typesense via `names[]` / person properties; the block uses display
- * name + optional person id only.
+ * Privacy: do NOT put raw emails in the LLM prompt (egress): the block uses
+ * display name + optional person id only.
  */
 export function formatTeamRosterBlock(
   members: TeamRosterMemberLine[]
@@ -102,7 +104,13 @@ function propertiesRecord(properties: unknown): Record<string, unknown> {
  *   2. email signal
  *   3. unique person title ilike user name (weak)
  *
+ * Both lookups read only records `userId` may read (the entity read floor):
+ * the roster names a record (its id, title, aliases) only to someone who may
+ * open it.
+ *
  * Agents are skipped. Never throws for missing data; empty roster is valid.
+ * `userId` is who it is told to: somebody who does not read the space is told
+ * nobody.
  */
 export async function loadTeamRosterForCapture(
   db: Db,
@@ -115,6 +123,18 @@ export async function loadTeamRosterForCapture(
   };
 
   if (!opts.workspaceId) return empty;
+
+  const [read] = await db
+    .select({ id: workspaces.id })
+    .from(workspaces)
+    .where(
+      and(
+        eq(workspaces.id, opts.workspaceId),
+        userVisibleWhere(workspaces.id, opts.userId)
+      )
+    )
+    .limit(1);
+  if (!read) return empty;
 
   const memberRows = await db
     .select({
@@ -167,7 +187,8 @@ export async function loadTeamRosterForCapture(
         signalValue: entityIdentitySignals.signalValue,
       })
       .from(entityIdentitySignals)
-      .where(or(...signalClauses));
+      .innerJoin(entities, eq(entities.id, entityIdentitySignals.entityId))
+      .where(and(or(...signalClauses), entityReadVisibleWhere(opts.userId)));
   }
 
   const byExternalId = new Map<string, string>();
@@ -212,7 +233,8 @@ export async function loadTeamRosterForCapture(
         and(
           isNull(entities.deletedAt),
           eq(entities.type, "person"),
-          ilike(entities.title, escaped)
+          ilike(entities.title, escaped),
+          entityReadVisibleWhere(opts.userId)
         )
       )
       .limit(2);
@@ -245,13 +267,12 @@ export async function loadTeamRosterForCapture(
   const lines: TeamRosterMemberLine[] = [];
 
   for (const m of humans) {
-    const displayName = m.name?.trim() || m.email?.trim() || "Member";
+    const displayName = m.name?.trim() || "Member";
     const personId = personIdByUserId.get(m.userId) ?? null;
     const person = personId ? personById.get(personId) : undefined;
     const props = propertiesRecord(person?.properties);
 
-    pushUnique(names, displayName);
-    pushUnique(names, m.email);
+    pushUnique(names, m.name);
     pushUnique(names, person?.title);
     pushUnique(names, props["discord-handle"]);
     pushUnique(names, props.discordHandle);

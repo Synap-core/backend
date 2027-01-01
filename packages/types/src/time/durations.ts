@@ -54,6 +54,17 @@ export const DURATIONS = {
    */
   hotRetention: { days: 90 },
   /**
+   * How long an automation's person is not told again that it leaves out their
+   * conversations: a daily one would be noise.
+   */
+  leftOutConversationTold: { days: 30 },
+  /**
+   * How long the notice that a pod key was made or replaced is kept from being
+   * sent twice for the same fact: the reactions job retries a whole move, and
+   * a retry must not ring again.
+   */
+  podKeyNoticeOnce: { days: 1 },
+  /**
    * How long the pod's record must read no paused thing lacking a Wait
    * before hold-resume's evaluation may switch off (W-off, decision F3).
    */

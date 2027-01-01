@@ -78,7 +78,12 @@ async function resumeCategory(
 export const resumeEffect: TargetedEffect<"resume"> = {
   key: "resume",
   async planFor(target) {
-    if (target.subjectType === "automation_run") return null;
+    if (
+      target.subjectType === "automation" ||
+      target.subjectType === "automation_run" ||
+      target.subjectType === "apiKey"
+    )
+      return null;
     const hold = await holdOfTarget(db, target);
     const to = hold?.hold.resumeTo;
     if (!hold || !to) return null;

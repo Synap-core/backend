@@ -17,6 +17,7 @@ import {
   getWorkspaceMembership,
   inArray,
   isFullAccessGrant,
+  isPersonalTarget,
   runWithoutGrant,
   users,
   type KeyGrant,
@@ -25,12 +26,15 @@ import { patternMatches, permits } from "@synap/governance-policy/grants";
 import { workspaceMembers, workspaces } from "@synap/database/schema";
 import type { WorkspaceSettings } from "@synap/database/schema";
 import { isPodAdmin } from "../../utils/workspace-role.js";
-import { isSpaceManageRole } from "@synap-core/types/workspaces";
 import { isAgentCaller } from "../../services/library/agent-door.js";
+import { makesCellLive } from "../../services/cells/cell-live-rule.js";
 import {
-  makesCellLive,
-  roleMakesCellLive,
-} from "../../services/cells/cell-live-rule.js";
+  approvalPolicyOf,
+  approverSeatRoles,
+  DEFAULT_APPROVAL_POLICY,
+  mayApprove,
+  type ProposalApprovalPolicy,
+} from "../../services/proposals/who-may-approve.js";
 import {
   proposalSessionIds,
   proposalSessionGate,
@@ -46,35 +50,35 @@ import {
 
 export { proposalInstallsPackage };
 
-export type ProposalApprovalPolicy =
-  "admins_only" | "any_editor" | "owner_and_admins";
+export type { ProposalApprovalPolicy };
 
 /**
- * The ROLE/POLICY rung of the ladder — "does this member's role satisfy the
- * workspace's approval policy?". It is only ONE rung: the agent-class floor,
- * the ownership rungs and the pod-wide branch all live in
- * `computeCanReviewApprovalFromFacts`, which is the single ladder body every
- * caller reaches (see its docstring for the call sites and the guarantee).
+ * The ROLE/POLICY rung of the ladder as a boolean — "does this member's seat,
+ * or being the proposal's own person, satisfy the workspace's approval
+ * policy?" — answered by THE rule (`services/proposals/who-may-approve.ts`,
+ * `mayApprove` on its `policy` rung), with no pod-admin seat. The ladder
+ * itself asks `mayApprove` directly (it also needs the pod-admin answer); the
+ * floors and the other rungs live in `computeCanReviewApprovalFromFacts`.
+ *
+ * Workspace `owner` is the TOP role and satisfies every policy. `isOwner`
+ * means "the approver IS the proposal's own person" (sourceId === userId, or
+ * the owner of the proposing agent), NOT "workspace owner".
  */
 export function canReviewProposal(args: {
   policy: ProposalApprovalPolicy;
   memberRole: string | undefined;
   isOwner: boolean;
 }): boolean {
-  // Workspace `owner` is the TOP role — it satisfies every policy (owner ≥ admin
-  // ≥ editor). The previous ladder matched only `=== "admin"`, so an actual
-  // workspace OWNER was locked out of approving agent proposals under the default
-  // `owner_and_admins` policy: `isOwner` here means "approver IS the proposer"
-  // (sourceId === userId), NOT "workspace owner" — and agent proposals carry
-  // sourceId = the agent, so that flag never helps the human owner. Net effect was
-  // the 403 "Not authorized to approve this proposal" for the workspace owner.
-  const isAdmin = args.memberRole === "admin" || args.memberRole === "owner";
-  const isEditor = args.memberRole === "editor" || isAdmin;
-  return args.policy === "admins_only"
-    ? isAdmin
-    : args.policy === "any_editor"
-      ? isEditor
-      : /* owner_and_admins */ args.isOwner || isAdmin;
+  return (
+    mayApprove({
+      rung: "policy",
+      policy: args.policy,
+      inSpace: true,
+      seat: { role: args.memberRole },
+      ownsIt: args.isOwner,
+      viewerIsPodAdmin: false,
+    }) !== null
+  );
 }
 
 /**
@@ -122,8 +126,12 @@ export function formatReviewAuthorityReason(args: {
   if (!args.allowed) return "not-authorized";
   if (args.isAgentOwner) return "agent-owner";
   if (args.isOwner) return "owner";
-  const isAdmin = args.memberRole === "admin" || args.memberRole === "owner";
-  if (isAdmin) return "admin";
+  // Narration only: the seat that admitted them, read from the rule's list.
+  const managing = approverSeatRoles({
+    rung: "space-manage",
+    policy: args.policy,
+  });
+  if (managing.includes(args.memberRole ?? "")) return "admin";
   return "editor";
 }
 
@@ -141,6 +149,7 @@ export function reviewAuthorityRequirement(
     data?: unknown;
   }
 ): string {
+  if (proposal && proposalSendsAsOwner(proposal)) return "owner";
   if (
     proposal &&
     (proposalMakesCellLive(proposal) ||
@@ -149,7 +158,10 @@ export function reviewAuthorityRequirement(
   ) {
     return "admin";
   }
-  return policy === "any_editor" ? "editor" : "admin";
+  // The lowest seat the rule admits under this policy.
+  return approverSeatRoles({ rung: "policy", policy }).includes("editor")
+    ? "editor"
+    : "admin";
 }
 
 /**
@@ -162,6 +174,18 @@ export function proposalPurgesRecord(proposal: {
   proposalType?: string | null;
 }): boolean {
   return proposal.targetType === "entity" && proposal.proposalType === "purge";
+}
+
+/**
+ * Does approving this proposal send outside the pod as an automation's owner
+ * (the send rung)? An asks-first automation's planned request or post
+ * (`automation.send`); its executor (`executors/automation-send.ts`) refuses
+ * anyone but the automation's owner, because the send uses their saved secrets.
+ */
+export function proposalSendsAsOwner(proposal: {
+  proposalType?: string | null;
+}): boolean {
+  return proposal.proposalType === "automation.send";
 }
 
 /**
@@ -269,10 +293,22 @@ export type ReviewAuthorityFacts = {
    * today (`recordOwnerDecidesWhere`).
    */
   recordOwnerDecides: boolean;
+  /**
+   * Whose a request on one person's own account is; `undefined` when it is
+   * no such request, `null` when nobody is recorded.
+   */
+  personalOwner?: string | null;
+};
+
+/** What the personal rung reads of a proposal ({@link personalOwnerOf}). */
+type MaybePersonalRequest = {
+  targetType: string;
+  /** Its own person. Absent: the rung admits nobody. */
+  subjectUserId?: string | null;
 };
 
 /** The proposal fields the ladder and its resolvers read. */
-type ReviewedProposal = {
+type ReviewedProposal = MaybePersonalRequest & {
   /**
    * Its id: the owner rung reads the stored row by it. Absent (a caller that
    * does not pass it) means the owner is not admitted: stricter, never wider.
@@ -298,6 +334,13 @@ type ReviewedProposal = {
   /** Its project, for a key's project fence (D3); absent reads as none. */
   projectId?: string | null;
 };
+
+/** Whose a request on one person's own account is; `undefined` for any other. */
+function personalOwnerOf(row: MaybePersonalRequest): string | null | undefined {
+  return isPersonalTarget(row.targetType)
+    ? (row.subjectUserId ?? null)
+    : undefined;
+}
 
 /** Does `reader` fail to read a session this proposal belongs to? */
 async function subjectSessionUnreadableFor(
@@ -356,6 +399,8 @@ async function sessionRungAsPerson(
  *   1c. record rung — the proposal names a record the viewer may not read.
  *   1d. record-owner rung, the one that ADMITS: the owner of a record this
  *       space does not hold, for a change they could make themselves.
+ *   1e. personal rung, which ADMITS too: the person of a request on their own
+ *       account.
  *   2. ownership — `data.sourceId === viewer`, or the viewer owns the acting
  *      agent (`agentCreatedByUserId`), itself floored by the agent class.
  *   3a. pod-wide (no workspace) — owner, else pod-admin, else refuse.
@@ -385,6 +430,28 @@ export function computeCanReviewApprovalFromFacts(args: {
   facts: ReviewAuthorityFacts;
 }): { allowed: boolean; reason: ReviewAuthorityReason } {
   const { proposal, userId, purpose, facts } = args;
+  // THE RULE (`services/proposals/who-may-approve.ts`) decides every
+  // admission below; the ladder only picks the rung and applies the floors.
+  const inSpace = Boolean(proposal.workspaceId);
+  const rule = (
+    rung: "policy" | "space-manage" | "pod-admin-only",
+    ownsIt: boolean,
+    place: boolean = inSpace
+  ) =>
+    mayApprove({
+      rung,
+      policy: facts.policy,
+      inSpace: place,
+      seat: { role: facts.memberRole },
+      ownsIt,
+      viewerIsPodAdmin: facts.viewerIsPodAdmin,
+    });
+  const decidedBy = (
+    basis: ReturnType<typeof mayApprove>
+  ): { allowed: boolean; reason: ReviewAuthorityReason } =>
+    basis
+      ? { allowed: true, reason: "admin" }
+      : { allowed: false, reason: "not-authorized" };
 
   // CLASS FLOOR — before any ladder, and only for `approve`. This is the rung
   // the owner-only floor below could not reach: it denies an agent principal
@@ -411,6 +478,13 @@ export function computeCanReviewApprovalFromFacts(args: {
     return { allowed: false, reason: "not-shown" };
   }
 
+  // PERSONAL RUNG (`personal-proposal-targets.ts`): the person of a request on
+  // their own account decides it, whatever the space's policy, once they may
+  // read it (the rungs above). An agent never decides one as its person.
+  if (facts.personalOwner === userId && !facts.viewerIsAgent) {
+    return { allowed: true, reason: "owner" };
+  }
+
   // CELL RUNG (founder, 7 Dec 2026, `services/cells/cell-live-rule.ts`):
   // deciding a proposal that makes a cell version live is an OWNER's or
   // ADMIN's act in its space (a pod admin's for a pod-wide cell), whatever the
@@ -420,14 +494,7 @@ export function computeCanReviewApprovalFromFacts(args: {
   // person (`reject-bar-equals-approve-bar-for-humans.test.ts`: one
   // `viewerCanReview` gates both buttons). It only ever NARROWS.
   if (proposalMakesCellLive(proposal)) {
-    if (!proposal.workspaceId) {
-      return facts.viewerIsPodAdmin
-        ? { allowed: true, reason: "admin" }
-        : { allowed: false, reason: "not-authorized" };
-    }
-    return roleMakesCellLive(facts.memberRole) || facts.viewerIsPodAdmin
-      ? { allowed: true, reason: "admin" }
-      : { allowed: false, reason: "not-authorized" };
+    return decidedBy(rule("space-manage", false));
   }
 
   // INSTALL RUNG (decision 8ec6b558: a pod member's install is a request):
@@ -447,14 +514,9 @@ export function computeCanReviewApprovalFromFacts(args: {
   // pod-wide whatever space they name, so only a pod admin decides them.
   if (proposalInstallsPackage(proposal)) {
     const scope = installProposalScope(proposal);
-    if (scope.scope === "pod") {
-      return facts.viewerIsPodAdmin
-        ? { allowed: true, reason: "admin" }
-        : { allowed: false, reason: "not-authorized" };
-    }
-    return isSpaceManageRole(facts.memberRole) || facts.viewerIsPodAdmin
-      ? { allowed: true, reason: "admin" }
-      : { allowed: false, reason: "not-authorized" };
+    return scope.scope === "pod"
+      ? decidedBy(rule("pod-admin-only", false))
+      : decidedBy(rule("space-manage", false, true));
   }
 
   // PURGE RUNG: deleting a record for good is a pod admin's act (the executor
@@ -464,8 +526,19 @@ export function computeCanReviewApprovalFromFacts(args: {
   // Both purposes (one `viewerCanReview` gates both buttons). It only ever
   // NARROWS.
   if (proposalPurgesRecord(proposal)) {
-    return facts.viewerIsPodAdmin
-      ? { allowed: true, reason: "admin" }
+    return decidedBy(rule("pod-admin-only", false));
+  }
+
+  // SEND RUNG: an asks-first automation's planned send goes out with its
+  // owner's saved secrets, so only that owner (`data.sourceId`, who it was
+  // filed for) decides it, never a pod admin: without the rung the pod-wide
+  // rung below showed a pod admin an Approve that the executor refused, and
+  // the refusal marked the request failed. Both purposes (one
+  // `viewerCanReview` gates both buttons). It only ever NARROWS.
+  if (proposalSendsAsOwner(proposal)) {
+    const owner = (proposal.data as { sourceId?: unknown } | null)?.sourceId;
+    return owner === userId
+      ? { allowed: true, reason: "owner" }
       : { allowed: false, reason: "not-authorized" };
   }
 
@@ -514,26 +587,29 @@ export function computeCanReviewApprovalFromFacts(args: {
     // pod-admin — the SAME two authorities `revise`'s pod-wide downgrade path
     // already trusts. Solo-capture UX (approving your own pod-wide proposals)
     // is preserved.
-    if (isOwner) {
+    const podWide = rule("policy", isOwner);
+    if (podWide === "own") {
       return { allowed: true, reason: isAgentOwner ? "agent-owner" : "owner" };
     }
-    if (facts.viewerIsPodAdmin) {
-      return { allowed: true, reason: "admin" };
-    }
-    return { allowed: false, reason: "not-authorized" };
+    return decidedBy(podWide);
   }
 
-  const allowed = canReviewProposal({
+  // The role/policy rung. A pod admin decides a space proposal like the
+  // space's managers do: they can see it (`proposal-visibility.ts`), and a
+  // managed pod's operator is a pod admin who may hold no seat, or only
+  // `admin`, in the space. The rule answers seat, then own, then pod admin.
+  const basis = mayApprove({
+    rung: "policy",
     policy: facts.policy,
-    memberRole: facts.memberRole,
-    isOwner,
+    inSpace: true,
+    seat: { role: facts.memberRole },
+    ownsIt: isOwner,
+    viewerIsPodAdmin: facts.viewerIsPodAdmin,
   });
-  // A pod admin decides a space proposal like the space's managers do: they
-  // can see it (`proposal-visibility.ts`), and a managed pod's operator is a
-  // pod admin who may hold no seat, or only `admin`, in the space.
-  if (!allowed && facts.viewerIsPodAdmin) {
+  if (basis === "pod-admin-role") {
     return { allowed: true, reason: "admin" };
   }
+  const allowed = basis !== null;
   // RECORD-OWNER RUNG: the person whose record it is decides what is asked of
   // it from a space that does not hold it. Last, so a verdict anybody had
   // before keeps its reason; never an agent, for either purpose.
@@ -587,8 +663,12 @@ async function resolveReviewAuthorityFacts(args: {
   // The agent-class lookup is needed when it can flip the verdict: always for
   // `approve` (it is the floor), and for `reject` only when an ownership rung
   // could fire at all.
+  const personalOwner = personalOwnerOf(proposal);
   const ownerRungReachable =
-    sourceIdMatches || Boolean(proposal.agentUserId) || recordOwnerDecidesIt;
+    sourceIdMatches ||
+    Boolean(proposal.agentUserId) ||
+    recordOwnerDecidesIt ||
+    personalOwner === userId;
   const viewerIsAgent =
     (purpose === "approve" && Boolean(actingAgentUserId)) ||
     (purpose === "approve" || ownerRungReachable
@@ -611,7 +691,7 @@ async function resolveReviewAuthorityFacts(args: {
 
   if (!proposal.workspaceId) {
     return {
-      policy: "owner_and_admins",
+      policy: DEFAULT_APPROVAL_POLICY,
       memberRole: undefined,
       viewerIsAgent,
       viewerIsPodAdmin: await isPodAdmin(userId),
@@ -620,6 +700,7 @@ async function resolveReviewAuthorityFacts(args: {
       recordUnreadable: recordUnreadable(proposal),
       partNotShown: partNotShown(proposal),
       recordOwnerDecides: recordOwnerDecidesIt,
+      personalOwner,
     };
   }
 
@@ -629,9 +710,9 @@ async function resolveReviewAuthorityFacts(args: {
     .where(eq(workspaces.id, proposal.workspaceId))
     .limit(1);
 
-  const settings = ws?.settings as WorkspaceSettings | undefined;
-  const policy = (settings?.aiGovernance?.proposalApprovalPolicy ??
-    "owner_and_admins") as ProposalApprovalPolicy;
+  const policy = approvalPolicyOf(
+    ws?.settings as WorkspaceSettings | undefined
+  );
 
   const membership = await getWorkspaceMembership(
     db,
@@ -650,6 +731,7 @@ async function resolveReviewAuthorityFacts(args: {
     recordUnreadable: recordUnreadable(proposal),
     partNotShown: partNotShown(proposal),
     recordOwnerDecides: recordOwnerDecidesIt,
+    personalOwner,
   };
 }
 
@@ -734,16 +816,16 @@ export async function resolveBatchedReviewAuthorityFacts(args: {
   >;
 }): Promise<
   (
-    row: Pick<
-      ReviewedProposal,
-      | "id"
-      | "workspaceId"
-      | "agentUserId"
-      | "targetType"
-      | "targetId"
-      | "sessionId"
-      | "proposalType"
-    >
+    row: MaybePersonalRequest &
+      Pick<
+        ReviewedProposal,
+        | "id"
+        | "workspaceId"
+        | "agentUserId"
+        | "targetId"
+        | "sessionId"
+        | "proposalType"
+      >
   ) => ReviewAuthorityFacts
 > {
   const { userId, rows, roster, actingAgentUserId } = args;
@@ -762,11 +844,9 @@ export async function resolveBatchedReviewAuthorityFacts(args: {
       .from(workspaces)
       .where(inArray(workspaces.id, wsIds));
     for (const w of wsRows) {
-      const s = w.settings as WorkspaceSettings | undefined;
       policyByWs.set(
         w.id,
-        (s?.aiGovernance?.proposalApprovalPolicy ??
-          "owner_and_admins") as ProposalApprovalPolicy
+        approvalPolicyOf(w.settings as WorkspaceSettings | undefined)
       );
     }
     const memberRows = await db.query.workspaceMembers.findMany({
@@ -824,7 +904,7 @@ export async function resolveBatchedReviewAuthorityFacts(args: {
   }
 
   return (row) => ({
-    policy: policyByWs.get(row.workspaceId ?? "") ?? "owner_and_admins",
+    policy: policyByWs.get(row.workspaceId ?? "") ?? DEFAULT_APPROVAL_POLICY,
     memberRole: roleByWs.get(row.workspaceId ?? ""),
     viewerIsAgent,
     viewerIsPodAdmin,
@@ -835,6 +915,7 @@ export async function resolveBatchedReviewAuthorityFacts(args: {
     recordUnreadable: recordFacts.recordUnreadable(row as ReviewedProposal),
     partNotShown: recordFacts.partNotShown(row as ReviewedProposal),
     recordOwnerDecides: recordFacts.ownerDecides(row as ReviewedProposal),
+    personalOwner: personalOwnerOf(row),
   });
 }
 

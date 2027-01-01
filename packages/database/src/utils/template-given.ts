@@ -57,6 +57,11 @@ export const templateItemKey = {
     `${part}:${kind}.${field}.${state}`,
   /** What a type says about itself; its value is a `templateTextPrint`. */
   about: (kind: string) => `about:${kind}`,
+  /**
+   * A field's label: its value is the label the template last gave it, in
+   * the pod's content language (`decideFieldLabel`).
+   */
+  fieldLabel: (kind: string, field: string) => `fieldLabel:${kind}.${field}`,
   /** What a new record says in a field; its value is that value. */
   starts: (kind: string, field: string) => `starts:${kind}.${field}`,
   /** How a type is drawn; its value is a `templateTextPrint`. */
@@ -65,6 +70,11 @@ export const templateItemKey = {
   role: (kind: string, field: string) => `role:${kind}.${field}`,
   /** The type a field points to; its value is that type. */
   points: (kind: string, field: string) => `points:${kind}.${field}`,
+  /**
+   * The other types a field points to, beside the first (`points:`); its value
+   * is those types in the template's order, comma-joined.
+   */
+  alsoPoints: (kind: string, field: string) => `also:${kind}.${field}`,
   /** The kind of link a field writes; its value is that kind of link. */
   links: (kind: string, field: string) => `links:${kind}.${field}`,
   /** Is a link required: "required", or "" when it is not. */
@@ -73,6 +83,11 @@ export const templateItemKey = {
   path: (kind: string) => `path:${kind}`,
   view: (name: string) => `view:${name}`,
   document: (slug: string) => `document:${slug}`,
+  /**
+   * A template document's body, while it is the template's; its value is
+   * `documentBodyPrint` of the body as the installer stores it.
+   */
+  body: (slug: string) => `body:${slug}`,
   link: (link: string) => `link:${link}`,
   relation: (slug: string) => `relation:${slug}`,
   /**
@@ -609,6 +624,16 @@ export async function fillTemplateGiven(
 export const START_HOME_KEY = "starthome:space";
 
 /**
+ * The key under which a template's page for one of its kinds is recorded: the
+ * identity (`cell:<typeKey>`) of the page it last GAVE that kind in a space.
+ * Like the Home's, a key none of `templateItemKey`'s prefixes starts: a record
+ * written before it lists none, which reads as "never gave one".
+ */
+export const KIND_PAGE_PREFIX = "kindpage:";
+export const kindPageKey = (kind: string): string =>
+  `${KIND_PAGE_PREFIX}${kind}`;
+
+/**
  * Record one value under one key, leaving the rest of the record as it is
  * (what the record `knows` included). A cleared Home keeps its old value here,
  * which is what says it was cleared.
@@ -628,6 +653,25 @@ export const setTemplateGivenValue = (
     // No pass has read this space yet: of the rest nothing is known.
     ...(before ? (before.knows ? { knows: before.knows } : {}) : { knows: [] }),
   }));
+
+/** Forget one key of the record (a page the template no longer gives). */
+export const removeTemplateGivenValue = (
+  db: any,
+  input: { workspaceId: string; packageSlug: string; key: string }
+): Promise<void> =>
+  changeRecord(db, input, (before) => {
+    const given = { ...before?.given };
+    delete given[input.key];
+    return {
+      given,
+      unsure: before?.unsure ?? [],
+      ...(before
+        ? before.knows
+          ? { knows: before.knows }
+          : {}
+        : { knows: [] }),
+    };
+  });
 
 /** Add items another layer brought (`listed`: all of its kind are known now). */
 export const addTemplateGiven = (

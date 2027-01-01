@@ -129,7 +129,10 @@
  *      page, a generated cell, a review, a board) is refused 403
  *      `FRAME_READ_SYNAP_ONLY`, logged refused, even when it declares the
  *      read. The install door refuses such a bundle first
- *      (`RENDERER_BUNDLE_ROOM_NOT_SYNAP`).
+ *      (`RENDERER_BUNDLE_ROOM_NOT_SYNAP`). A read any surface may make whose
+ *      procedure also carries a conversation (`FRAME_READS_WITH_WORDS`) is
+ *      answered whole to those three, and without what was said to the rest
+ *      (`frame-said.ts`).
  *  15. A ROOM (`{kind: "room", channelId}`, founder, 20 Dec 2026, the room
  *      package, plan 958051ce): the room a pod app draws on its own site
  *      (the SDK's room handlers) for ONE conversation. The door reads the
@@ -176,6 +179,15 @@
  *      page or a draft that declares nothing, answered for other reads, is
  *      refused here (403 `FRAME_READ_UNDECLARED`). The log keeps the params'
  *      hash, never an answer.
+ *
+ *  19. THE SURFACE'S DOCUMENT (`comments.threads`, frame contract 68): a read
+ *      about the document a frame is drawn for takes that document from the
+ *      SURFACE, never from the frame's params
+ *      (`frameSurfaceDocumentId`): an html page is its own id; a cell or a
+ *      draft takes the host's `documentId` (pod admin's document page: its
+ *      route's document, the one whose room it relays to the frame), as the
+ *      host stamps a project filter. Any other surface has none, and the op
+ *      is refused. The read itself is the viewer's (the document's floor).
  *
  * PREVIEWS. A person's OWN unsaved draft (the desktop's Cell Studio) is
  * `{kind: "draft", draftId}`: nothing of it is stored, so it declares nothing
@@ -229,6 +241,8 @@ import {
   FRAME_READ_UNDECLARED,
   FRAME_ROOM_SOURCE,
   isCellBridgePersonOnlyReadOp,
+  CELL_BRIDGE_EDITOR_POD_LENS_OPS,
+  cellEditsByHand,
   isCellBridgePodLensOp,
   isCellBridgeReadOp,
   isCellBridgeSynapOnlyReadOp,
@@ -237,6 +251,7 @@ import {
   sanitizeFrameReadLoad,
   storedDeclaredReads,
   type CellBridgeDeclaredReads,
+  type CellBridgeReadOp,
   isWholeGraphCellKey,
 } from "@synap-core/types/cell-bridge";
 import type { Context } from "../../types/context.js";
@@ -264,6 +279,7 @@ import {
   readProjectGraphSkeleton,
   readProjectWorkGraph,
   readProjectOpenAsks,
+  frameSurfaceDocumentId,
   readProjectEntitiesCount,
   readProjectEntitiesAggregate,
   readProjectEntitiesWindow,
@@ -271,6 +287,7 @@ import {
   readProjectFindThings,
   readProjectMentionables,
   readProjectPaletteSearch,
+  readProjectPaletteRoute,
   readProjectSearchRecords,
   runEngineAcrossProjectSpaces,
   runFrameReadOp,
@@ -278,11 +295,13 @@ import {
 import { shortMemo } from "./short-memo.js";
 import { judgeRoomRead, type RoomVerdict } from "./frame-room-grant.js";
 import { barMissingIn, barReadsSpace } from "./frame-bar-grant.js";
+import { FRAME_READS_WITH_WORDS } from "./frame-said.js";
 import { TRPCError } from "@trpc/server";
 import {
   assertUserRateLimit,
   type UserRateLimit,
 } from "../../middleware/ai-rate-limit.js";
+import { isLabPreviewSource } from "../renderers/lab-preview-source.js";
 
 /** The surface a frame draws, as its host names it. */
 export type FrameSurface =
@@ -501,6 +520,8 @@ interface LoadedSurface {
     workspaceId: string | null;
     trustLevel: string;
     contentKind?: string | null;
+    /** What it declares it writes, as its install stored it. */
+    writes?: unknown;
   };
 }
 
@@ -515,6 +536,7 @@ export interface ResolvedCellType {
   trustLevel: string;
   /** What the cell renders (`widget_definitions.content_kind`). */
   contentKind?: string | null;
+  writes?: unknown;
 }
 
 /**
@@ -537,6 +559,7 @@ export async function resolveCellType(
       reads: widgetDefinitions.reads,
       trustLevel: widgetDefinitions.trustLevel,
       contentKind: widgetDefinitions.contentKind,
+      writes: widgetDefinitions.writes,
     })
     .from(widgetDefinitions)
     .where(
@@ -575,6 +598,7 @@ async function loadCellSurface(
       workspaceId: chosen.workspaceId,
       trustLevel: chosen.trustLevel,
       contentKind: chosen.contentKind ?? null,
+      writes: chosen.writes,
     },
   };
 }
@@ -600,8 +624,9 @@ export async function isCommandBarCell(
  * Whether a cell is an installed cell of a renderer bundle from Synap (14):
  * its resolved row is pod-wide and `installed` (a later define demotes it to
  * `generated`), its key is `cell:<slug>:<key>`, and that bundle's source is
- * `synap` (`FRAME_ROOM_SOURCE`). One small read of the bundles table, made
- * only for a Synap-only op.
+ * `synap` (`FRAME_ROOM_SOURCE`), or, on a lab pod only, a preview of it
+ * (`isLabPreviewSource`). One small read of the bundles table, made only for a
+ * Synap-only op, or one that also carries words (`FRAME_READS_WITH_WORDS`).
  */
 export async function isSynapBundleCell(
   typeKey: string,
@@ -617,7 +642,30 @@ export async function isSynapBundleCell(
     .from(rendererBundles)
     .where(eq(rendererBundles.slug, match[1]!))
     .limit(1);
-  return bundle?.source === FRAME_ROOM_SOURCE;
+  return (
+    bundle?.source === FRAME_ROOM_SOURCE || isLabPreviewSource(bundle?.source)
+  );
+}
+
+/**
+ * Pod-wide is the command bar slot's, and, for the reads of
+ * `CELL_BRIDGE_EDITOR_POD_LENS_OPS` alone, that of the cells of Synap's own
+ * pack a page or slides are edited in (frame contract 78). Any other cell is
+ * refused, whatever it declares: a declared save counts only on a cell whose
+ * bundle is Synap's.
+ */
+async function mayReadPodWide(
+  op: CellBridgeReadOp,
+  typeKey: string,
+  row: LoadedSurface["cellRow"]
+): Promise<boolean> {
+  if (
+    CELL_BRIDGE_EDITOR_POD_LENS_OPS.has(op) &&
+    cellEditsByHand(row) &&
+    (await isSynapBundleCell(typeKey, row))
+  )
+    return true;
+  return isCommandBarCell(typeKey, row);
 }
 
 /**
@@ -1141,9 +1189,18 @@ export async function frameRead(
      */
     projectFilter?: string | null;
     /**
+     * The host's DOCUMENT (frame contract 68, 19): the document it draws a
+     * cell or a draft for (pod admin's document page: its route's id, whose
+     * room it relays), never the frame's word. Only a read about the
+     * surface's document uses it (`comments.threads`); a page is its own
+     * document, and every other surface ignores it.
+     */
+    documentId?: string | null;
+    /**
      * The host's POD-WIDE lens (frame contract 39): the viewer's whole floor
      * instead of the page's space, stamped by the command bar's host on
-     * `find.things` or `search.records` only (`CELL_BRIDGE_POD_LENS_OPS`).
+     * its searches only (`CELL_BRIDGE_POD_LENS_OPS`), and by the host of a
+     * page or slides editor on one (`mayReadPodWide`).
      * Only `true` counts; refused for any other surface or op, and with a
      * project lens or filter (`FRAME_POD_LENS_REFUSED`).
      */
@@ -1192,6 +1249,12 @@ export async function frameRead(
     );
   }
   const params = pickBridgeParams(op, input.params ?? {});
+  // The document the frame is drawn for (19): the surface's, never a param,
+  // and only for the read about it (no other read's log line carries it).
+  const surfaceDocumentId =
+    op === "comments.threads"
+      ? frameSurfaceDocumentId(input.surface, input.documentId)
+      : null;
   // Admitted through the command bar arm (16): a cell only (the REST door
   // decided it is the bar); every lens below is judged against the grant.
   const barArm = ctx.frameBarArm === true;
@@ -1433,13 +1496,13 @@ export async function frameRead(
         );
       }
       if (surface && podWide) {
-        // Pod-wide is the command bar slot's alone: any other cell is
-        // refused, whatever it declares.
-        if (!(await isCommandBarCell(input.surface.typeKey, surface.cellRow))) {
+        if (
+          !(await mayReadPodWide(op, input.surface.typeKey, surface.cellRow))
+        ) {
           throw new FrameReadError(
             403,
             FRAME_POD_LENS_REFUSED,
-            "Only the command bar reads pod-wide: this cell is not the command bar."
+            "Only the command bar, and the search of Synap's page and slides editors, read pod-wide."
           );
         }
         surface = { ...surface, workspaceId: null };
@@ -1489,14 +1552,16 @@ export async function frameRead(
   // A conversation is read only by Synap's own bundle, the person's own
   // draft (14) or an app's room of that one conversation (15, its reads
   // pinned to its channel), whatever the surface declares.
-  const synapOnlyRefused =
-    isCellBridgeSynapOnlyReadOp(op) &&
-    input.surface.kind !== "draft" &&
-    input.surface.kind !== "room" &&
-    !(
-      input.surface.kind === "cell" &&
-      (await isSynapBundleCell(input.surface.typeKey, surface.cellRow))
-    );
+  // The same three get what was said in a read any surface may make
+  // (`frame-said.ts`); another gets that read without it.
+  const synapOnly = isCellBridgeSynapOnlyReadOp(op);
+  const synapOwn =
+    (synapOnly || FRAME_READS_WITH_WORDS.has(op)) &&
+    (input.surface.kind === "draft" ||
+      input.surface.kind === "room" ||
+      (input.surface.kind === "cell" &&
+        (await isSynapBundleCell(input.surface.typeKey, surface.cellRow))));
+  const synapOnlyRefused = synapOnly && !synapOwn;
   // A room read: the key's permissions for the op and the tie of an object it
   // names to this room, judged only for a declared read (an undeclared one is
   // refused below, reading nothing), and before the log, so a refusal is
@@ -1544,6 +1609,7 @@ export async function frameRead(
       ...params,
       ...(projectFilter ? { "~projectFilter": projectFilter } : {}),
       ...(podWide ? { "~podWide": true } : {}),
+      ...(surfaceDocumentId ? { "~documentId": surfaceDocumentId } : {}),
     }),
     allowed,
     declared,
@@ -1651,6 +1717,16 @@ export async function frameRead(
         params
       );
     }
+    if (op === "palette.route") {
+      return readProjectPaletteRoute(
+        ctx,
+        input.projectId,
+        projectSpaces.ids,
+        limited,
+        surface.workspaceId ?? projectSpaces.ids[0] ?? null,
+        params
+      );
+    }
     if (op === "search.records") {
       return readProjectSearchRecords(
         ctx,
@@ -1730,7 +1806,7 @@ export async function frameRead(
     return runAcrossProjectSpaces(
       input.projectId,
       projectSpaces.ids,
-      (ws) => runFrameReadOp(ctx, op, params, ws),
+      (ws) => runFrameReadOp(ctx, op, params, ws, null, { synapOwn }),
       projectSpaces.names
     );
   }
@@ -1741,7 +1817,9 @@ export async function frameRead(
     narrowSpace ?? surface.workspaceId,
     projectFilter,
     {
+      synapOwn,
       placedWholeGraph: await placedWholeGraphFor(op, input.surface),
+      ...(surfaceDocumentId ? { documentId: surfaceDocumentId } : {}),
       ...(op === "data.spaces" && !surface.workspaceId
         ? await callerSpacesOf(principal)
         : {}),

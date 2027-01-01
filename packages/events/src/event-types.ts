@@ -224,9 +224,9 @@ const EmittedEventTypes = {
     label: "Needs a look",
     domain: "Entity",
     description:
-      "Runs once when something passes its due date or is about to, stays too long in one status, or a pause is ready for review.",
+      "Runs once when something is late or nearly due, stuck in one status, gone quiet (no contact), or its pause is due a review.",
     filterKeys: [
-      // stuck | late | approaching | hold_review_due
+      // stuck | late | approaching | hold_review_due | quiet
       "signal",
       "lifecycleProfile",
       "profileSlug",
@@ -239,6 +239,22 @@ const EmittedEventTypes = {
     ],
     subject: { type: "entity", id: "the entity" },
     payload: P.StatusSignalPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
+  },
+  // A record's declared date (at | start | end) came, ONCE per record, field
+  // and value. A due date is `entity.signal` (late, approaching). A date already more than a day past stays quiet.
+  ENTITY_DATE_REACHED: {
+    type: "entity.date_reached.completed",
+    label: "Date arrived",
+    domain: "Entity",
+    description:
+      "Runs once when a record's own date arrives, such as an event's start or end.",
+    filterKeys: ["profileSlug", "field", "role", "date"],
+    subject: { type: "entity", id: "the entity" },
+    payload: P.DateReachedPayload,
     source: "pod",
     class: "fact",
     reach: "fan-out",
@@ -1270,6 +1286,24 @@ const EmittedEventTypes = {
     waitable: true,
   },
 
+  // Owed at most once in a while per automation, for its person only
+  // (`utils/left-out-conversations.ts`, @synap/jobs); the built-in rule
+  // `builtin:left-out-conversation-told` tells them.
+  AUTOMATION_CONVERSATION_LEFT_OUT: {
+    type: "automation.conversation_left_out.completed",
+    label: "Conversation left out",
+    domain: "Automations",
+    description:
+      "An automation left out a conversation of its person that not everybody who reads its work may read.",
+    subject: { type: "automation", id: "the automation" },
+    payload: P.AutomationConversationLeftOutPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    reachesMatcher: false,
+    waitable: false,
+  },
+
   // Owed in the move to `error` (`turnAutomationOff`, jobs). The built-in rule
   // `builtin:turned-off-automation-told` tells its space, or its owner.
   AUTOMATION_TURNED_OFF: {
@@ -1349,6 +1383,18 @@ const EmittedEventTypes = {
     label: "Document deleted",
     domain: "Documents",
     description: "Fires after a document is deleted.",
+    subject: { type: "document", id: "the document" },
+    payload: P.DocumentChangedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: true,
+  },
+  DOCUMENT_RESTORED: {
+    type: "document.restore.completed",
+    label: "Document restored",
+    domain: "Documents",
+    description: "Fires when a deleted document comes back.",
     subject: { type: "document", id: "the document" },
     payload: P.DocumentChangedPayload,
     source: "pod",

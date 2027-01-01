@@ -73,7 +73,8 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 
-vi.mock("../../../utils/permission-check.js", () => ({
+vi.mock("../../../utils/permission-check.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   checkPermissionOrPropose: vi.fn(async (opts: Record<string, unknown>) => {
     h.gateCalls.push(opts);
     return h.gateVerdict;
@@ -157,6 +158,7 @@ describe("the vault/grant approval half", () => {
         id: PROPOSAL,
         targetId: SECRET,
         workspaceId: null,
+        subjectUserId: approver,
         data: {
           data: {
             secretId: SECRET,

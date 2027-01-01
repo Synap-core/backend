@@ -29,6 +29,9 @@ import {
   stuckForDays,
 } from "./status-groups.js";
 import { escapeLikePattern } from "../../utils/like-pattern.js";
+import { entityListFiltersWhere } from "../../utils/entity-list-filters.js";
+import { resolveFacetVisibilityScope } from "../../utils/workspace-membership.js";
+import type { ViewFilter } from "@synap-core/types";
 import { loadWorkedBy } from "./worked-by.js";
 
 /** W17: below this many LIVE things a pipeline defaults to a list. */
@@ -124,21 +127,62 @@ export async function readBoard(
   /** The lens the caller already resolved for this input (no second read). */
   resolved?: BoardLens,
   /** done/lost columns count nothing that entered them before this moment. */
-  notBefore?: Date
+  notBefore?: Date,
+  /**
+   * The entity list's filters (`entityListFiltersWhere`, the one door: an
+   * unknown or secret field refused), ANDed onto the lens like the search.
+   * Only a goal's counted check passes them (`measure-check-read.ts`), never
+   * a wire input. A status filter is the caller's to refuse: a board's
+   * columns are its statuses.
+   */
+  filters?: readonly ViewFilter[]
 ): Promise<LifecycleBoardWire> {
   const lens = resolved ?? (await resolveBoardLens(input, ctx));
   const { projectId, lifecycle, subject } = lens;
-  // The search joins the lens conditions HERE, once: grouping, counts, stuck
-  // counts, the column page and `total` below all read this one list.
+  // The search and the filters join the lens conditions HERE, once: grouping,
+  // counts, stuck counts, the column page and `total` below all read this one
+  // list.
   const searchLike = input.search
     ? `%${escapeLikePattern(input.search)}%`
     : null;
-  const conditions = searchLike
-    ? [
-        ...lens.conditions,
-        drizzleSql`(${entities.title} ILIKE ${searchLike} OR ${entities.preview} ILIKE ${searchLike})`,
-      ]
-    : lens.conditions;
+  // No space (a goal's project across spaces): every space's declarations,
+  // as the list reads them; `null` would see the kind's base fields only.
+  const filterWorkspaceId =
+    input.workspaceId !== undefined
+      ? input.workspaceId
+      : (ctx.workspaceId ?? undefined);
+  const filtersWhere =
+    filters && filters.length > 0
+      ? await entityListFiltersWhere({
+          filters,
+          profileSlug: input.profileSlug,
+          // A role's properties live on its facet: read there, under the
+          // facet lens the role's conditions use (`roleVisibilityConditions`).
+          kindProfileIds: subject.kind === "kind" ? subject.profileIds : [],
+          workspaceId: filterWorkspaceId,
+          readerUserId: ctx.userId,
+          ...(subject.kind === "role"
+            ? {
+                statusSubject: {
+                  roleProfileIds: subject.profileIds,
+                  facetScope: await resolveFacetVisibilityScope(
+                    ctx.userId,
+                    projectId ? undefined : filterWorkspaceId
+                  ),
+                },
+              }
+            : {}),
+        })
+      : null;
+  const conditions = [
+    ...lens.conditions,
+    ...(searchLike
+      ? [
+          drizzleSql`(${entities.title} ILIKE ${searchLike} OR ${entities.preview} ILIKE ${searchLike})`,
+        ]
+      : []),
+    ...(filtersWhere ? [filtersWhere] : []),
+  ];
 
   const since = new Date(
     Math.max(

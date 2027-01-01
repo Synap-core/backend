@@ -1,13 +1,15 @@
 "use client";
 
 /**
- * Display › Views and boards: every saved view of the pod (`views.adminList`,
+ * Views and boards. A pod admin: every saved view of the pod
+ * (`views.adminList`,
  * pod admin, every space), its layout, its space, whether this console draws
  * it, and three acts: Open (`/open/view/:id`), Rename (`views.update`) and
  * Delete (`views.delete`). Opened inside a space or a project, the list, its
  * counts and the "not drawn here" line are that scope's (`useDisplayWhere`,
  * the rule every Display place reads); the Space chip is the frame's, shared
- * with the other places.
+ * with the other places. A member: the views they can open, read only
+ * (`member-views.tsx`).
  *
  * The writes are the person's own, on the doors the apps use: both keep
  * `assertViewAccess`, so a view in a space where the admin may not write is
@@ -20,39 +22,27 @@
  * reads as "nothing is drawn".
  */
 
-import {
-  Button,
-  Dropdown,
-  DropdownItem,
-  DropdownMenu,
-  DropdownTrigger,
-  Input,
-  addToast,
-} from "@heroui/react";
+import { Button, Input, addToast } from "@heroui/react";
 import { keepPreviousData } from "@tanstack/react-query";
-import { MoreHorizontal, Pencil, Trash2 } from "lucide-react";
-import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { humanizeToken } from "@synap-core/types/vocabulary";
 import { trpc } from "../../../../../lib/trpc";
 import { useT } from "../../../../../lib/i18n/locale-provider";
 import { redirectToLoginIfUnauthorized } from "../../../../../lib/auth-redirect";
-import { formatRelative, readableError } from "../../../../../lib/format";
-import { openIn } from "../../../../../lib/open-in";
+import { readableError } from "../../../../../lib/format";
 import { readRenderersStatus } from "../../../../_lib/object/content/use-object-renderer";
 import { ConfirmModal } from "../../../components/confirm-modal";
 import { FormModal } from "../../../components/form-modal";
 import { FilterChip, ListCard } from "../../../components/list-page";
-import { CardPreview, typeMark } from "../../../components/card-preview";
-import { GALLERY_GRID, GalleryCard } from "../../../components/gallery-card";
-import { ResourceRow } from "../../../components/resource-row";
-import { StatusPill } from "../../../components/status-pill";
+import { GALLERY_GRID } from "../../../components/gallery-card";
+import { useConsoleRole } from "../../../components/side-nav-role";
 import { viewsCensusInput, whereInput } from "../../_lib/console/display-where";
 import { useDisplayWhere } from "../../_lib/console/use-display-where";
 import { DisplayFilters, useDisplaySearch } from "../../_lib/display-shell";
 import { useDisplayLayout } from "../../_lib/use-display-layout";
 import { CATALOGS } from "./copy";
+import { MemberViews } from "./member-views";
 import { useUndrawnViews } from "./use-views-attention";
 import {
   DRAWN_PARAM,
@@ -63,10 +53,16 @@ import {
   type AdminViewRow,
   type DrawnFilter,
 } from "./views-model";
+import { ViewCard, ViewRowView, viewName } from "./view-items";
 
 const LIMIT = 50;
 
 export function ViewsTab() {
+  // The pod-wide list and its writes are a pod admin's; a member reads theirs.
+  return useConsoleRole() === "admin" ? <PodViews /> : <MemberViews />;
+}
+
+function PodViews() {
   const t = useT(CATALOGS);
   const utils = trpc.useUtils();
   const params = useSearchParams();
@@ -165,6 +161,13 @@ export function ViewsTab() {
     },
   });
 
+  const acts = (row: AdminViewRow) => ({
+    onRename: () => {
+      rename.reset();
+      setRenaming(row);
+    },
+    onDelete: () => setDeleting(row),
+  });
   const label = (layout: string) => humanizeToken(layout);
   const undrawnCount = undrawn.state === "ready" ? undrawn.summary.count : 0;
   const hasUndrawn = undrawnCount > 0;
@@ -248,11 +251,7 @@ export function ViewsTab() {
                 key={row.id}
                 row={row}
                 drawn={parsed ? drawsViewHere(parsed, row) : null}
-                onRename={() => {
-                  rename.reset();
-                  setRenaming(row);
-                }}
-                onDelete={() => setDeleting(row)}
+                acts={acts(row)}
               />
             ))}
           </ul>
@@ -266,11 +265,7 @@ export function ViewsTab() {
                 key={row.id}
                 row={row}
                 drawn={parsed ? drawsViewHere(parsed, row) : null}
-                onRename={() => {
-                  rename.reset();
-                  setRenaming(row);
-                }}
-                onDelete={() => setDeleting(row)}
+                acts={acts(row)}
               />
             ))}
           </ul>
@@ -303,163 +298,6 @@ export function ViewsTab() {
         isPending={remove.isPending}
       />
     </>
-  );
-}
-
-function viewName(row: AdminViewRow, untitled: string): string {
-  return row.name?.trim() || untitled;
-}
-
-function viewWhere(row: AdminViewRow, podWide: string): string | null {
-  return row.workspaceName ?? (row.workspaceId ? null : podWide);
-}
-
-/** A state is a mark: only a view this console cannot show carries one. */
-function ViewMark({ drawn }: { drawn: boolean | null }) {
-  const t = useT(CATALOGS);
-  if (drawn !== false) return null;
-  return <StatusPill kind="unknown" label={t("mark.app")} />;
-}
-
-/** A view in the gallery: its identity card, one door to its page. */
-function ViewCard({
-  row,
-  drawn,
-  onRename,
-  onDelete,
-}: {
-  row: AdminViewRow;
-  drawn: boolean | null;
-  onRename: () => void;
-  onDelete: () => void;
-}) {
-  const t = useT(CATALOGS);
-  const name = viewName(row, t("row.untitled"));
-  // The view's lens mark: its own icon and colour (kanban, calendar, …).
-  const mark = typeMark("view", row.type, humanizeToken(row.type));
-  return (
-    <li data-row-id={row.id} className="contents">
-      <GalleryCard
-        href={openIn({ kind: "object", objectKind: "view", id: row.id }).href}
-        Icon={mark.Icon}
-        color={mark.color}
-        title={name}
-        chip={mark.word}
-        preview={<CardPreview mark={mark} />}
-        description={[
-          viewWhere(row, t("row.podWide")),
-          t("row.changed", { when: formatRelative(row.updatedAt) }),
-        ]
-          .filter(Boolean)
-          .join(" · ")}
-        foot={<ViewMark drawn={drawn} />}
-        actions={
-          <ViewMenu name={name} onRename={onRename} onDelete={onDelete} />
-        }
-      />
-    </li>
-  );
-}
-
-/** Rename and Delete, behind the row's or the card's ⋯. */
-function ViewMenu({
-  name,
-  onRename,
-  onDelete,
-}: {
-  name: string;
-  onRename: () => void;
-  onDelete: () => void;
-}) {
-  const t = useT(CATALOGS);
-  return (
-    <Dropdown>
-      <DropdownTrigger>
-        <Button
-          isIconOnly
-          size="sm"
-          variant="light"
-          radius="full"
-          aria-label={t("action.more", { name })}
-          className="text-foreground/55"
-        >
-          <MoreHorizontal className="h-3.5 w-3.5" />
-        </Button>
-      </DropdownTrigger>
-      <DropdownMenu aria-label={t("action.more", { name })}>
-        <DropdownItem
-          key="rename"
-          startContent={<Pencil className="h-3.5 w-3.5" />}
-          onPress={onRename}
-        >
-          {t("action.rename")}
-        </DropdownItem>
-        <DropdownItem
-          key="delete"
-          color="danger"
-          startContent={<Trash2 className="h-3.5 w-3.5" />}
-          onPress={onDelete}
-        >
-          {t("action.delete")}
-        </DropdownItem>
-      </DropdownMenu>
-    </Dropdown>
-  );
-}
-
-function ViewRowView({
-  row,
-  drawn,
-  onRename,
-  onDelete,
-}: {
-  row: AdminViewRow;
-  /** `null` = not known (the renderers' read failed): no mark. */
-  drawn: boolean | null;
-  onRename: () => void;
-  onDelete: () => void;
-}) {
-  const t = useT(CATALOGS);
-  const name = viewName(row, t("row.untitled"));
-  const href = openIn({ kind: "object", objectKind: "view", id: row.id }).href;
-  const mark = typeMark("view", row.type, humanizeToken(row.type));
-  return (
-    <li data-row-id={row.id}>
-      <ResourceRow
-        Icon={mark.Icon}
-        color={mark.color}
-        primary={name}
-        secondary={[
-          humanizeToken(row.type),
-          viewWhere(row, t("row.podWide")),
-          t("row.changed", { when: formatRelative(row.updatedAt) }),
-        ]
-          .filter(Boolean)
-          .join(" · ")}
-        status={
-          drawn === false
-            ? { kind: "unknown", label: t("mark.app") }
-            : undefined
-        }
-        wrap
-        actions={
-          <div className="flex items-center gap-1">
-            <Button
-              as={Link}
-              href={href}
-              size="sm"
-              variant="light"
-              radius="md"
-              className="text-foreground/65"
-              aria-label={`${t("action.open")} ${name}`}
-            >
-              {t("action.open")}
-            </Button>
-            <ViewMenu name={name} onRename={onRename} onDelete={onDelete} />
-          </div>
-        }
-      />
-    </li>
   );
 }
 

@@ -108,6 +108,7 @@ import {
 } from "@synap-core/types/run-activity";
 import { humanizeToken } from "@synap-core/types/vocabulary";
 import { loadSessionActivity } from "./session-activity.js";
+import { messagesForReader } from "../../utils/query-channel-messages.js";
 import { loadRunCostRecord } from "./run-cost-record.js";
 import { withRunWhere } from "./run-where.js";
 import { isQueuedBoxRunResult } from "../box-runs/box-runs.js";
@@ -3039,11 +3040,16 @@ async function getRunDetail(
           .select({
             metadata: messages.metadata,
             timestamp: messages.timestamp,
+            userId: messages.userId,
+            channelId: messages.channelId,
           })
           .from(messages)
           .where(eq(messages.id, turnMeta.assistantMessageId))
           .limit(1);
-        const meta = (msg?.metadata ?? {}) as {
+        const [readable] = msg
+          ? await messagesForReader(db, msg.channelId, [msg], userId)
+          : [];
+        const meta = (readable?.metadata ?? {}) as {
           aiSteps?: Array<Record<string, unknown>>;
         };
         const steps = Array.isArray(meta.aiSteps) ? meta.aiSteps : [];

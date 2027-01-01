@@ -10,8 +10,11 @@ import {
   or,
   gte,
   inArray,
+  notInArray,
   desc,
   asc,
+  personOfOwner,
+  PERSONAL_TARGET_TYPES,
   automations,
   automationRuns,
   automationStepRuns,
@@ -24,7 +27,7 @@ import {
   proposalsQueryVisibilityWhere,
 } from "../ledger-query-scope.js";
 import { resolveTemplate } from "../template-resolve.js";
-import { coerceDateFilterValue } from "../query-dsl.js";
+import { coerceDateFilterValue } from "../../utils/stored-filter-words.js";
 import { logger } from "../automation-executor-logger.js";
 import { runErrorShown } from "../../utils/run-error-shown.js";
 import type { StepContext } from "../automation-executor-types.js";
@@ -329,6 +332,15 @@ export async function executeProposalsQueryStep(
   const conditions: SQL[] = [
     proposalsQueryVisibilityWhere({ workspaceId, ownerId }),
   ];
+  // A message waiting to go out, or a Library's, is one person's whatever its
+  // space (its summary names who the message is for).
+  const personal = notInArray(proposals.targetType, [...PERSONAL_TARGET_TYPES]);
+  const person = ownerId
+    ? ((await personOfOwner(db, ownerId)) ?? ownerId)
+    : undefined;
+  conditions.push(
+    person ? or(personal, eq(proposals.subjectUserId, person))! : personal
+  );
   if (statuses) conditions.push(inArray(proposals.status, statuses));
   if (ids) conditions.push(inArray(proposals.id, ids));
   if (targetType) conditions.push(eq(proposals.targetType, targetType));

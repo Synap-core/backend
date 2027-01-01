@@ -30,7 +30,14 @@ import {
 import { assertProposalVisibleTo } from "../../utils/proposal-visibility.js";
 import { findUserDefaultWorkspaceId } from "../../utils/user-default-workspace.js";
 import { assertChannelWrite } from "../../utils/assert-channel-write.js";
+import { mayWriteStoredRow } from "../../utils/stored-row-write.js";
 import { AccessContext, scopedDb } from "../../access/index.js";
+
+/** A message's `metadata.answers` (`post_message`), absent when it has none. */
+function answersOf(metadata: unknown): { answers?: string[] } {
+  const answers = (metadata as { answers?: unknown } | null)?.answers;
+  return Array.isArray(answers) ? { answers: answers as string[] } : {};
+}
 
 export const contextRouter = router({
   /**
@@ -95,32 +102,21 @@ export const contextRouter = router({
         ((ctx as Record<string, unknown>).workspaceId as string | null) ??
         null;
       const threadUserId = thread?.userId ?? ctx.userId!;
-      // The channel and its messages are read AS THE THREAD'S OWNER: the floor
-      // above already admitted the caller to this channel, and the owner's
-      // context is what the channel reads key on. Nothing else is: the recent
-      // entities and the linked items below are read as the CALLER (audit F6,
-      // 2026-10-28) — read as the owner, they handed any member who could see
-      // a shared channel the owner's 10 newest entity titles, including ones
-      // in spaces that member is not in.
+      // The messages, the recent entities and the linked items below are read
+      // as the CALLER, whom the floor above admitted (audit F6, 2026-10-28):
+      // whoever made the conversation is not asked, and what is theirs is not
+      // the caller's.
       const callerContext = await createHubProtocolCallerContext(
-        threadUserId,
+        ctx.userId!,
         ctx.scopes || [],
         workspaceId
       );
       const chatCaller = channelsRouter.createCaller(callerContext);
-      const entitiesCaller = entitiesRouter.createCaller(
-        await createHubProtocolCallerContext(
-          ctx.userId!,
-          ctx.scopes || [],
-          workspaceId
-        )
-      );
+      const entitiesCaller = entitiesRouter.createCaller(callerContext);
       const asCaller = scopedDb(AccessContext.from(ctx));
 
       // Independent of each other, so they run together: every AI turn waits
-      // for this door before its first word. `getMessages` checks the owner's
-      // own channel floor (`queryChannelMessages`), so no separate channel read
-      // is made for it.
+      // for this door before its first word.
       const [messagesResult, contextItems, recentEntities] = await Promise.all([
         chatCaller.getMessages({
           threadId: input.threadId,
@@ -262,6 +258,8 @@ export const contextRouter = router({
           // is neither, e.g. an in-pod chat turn).
           direction: m.direction ?? null,
           externalMessageId: m.externalMessageId ?? null,
+          // The room messages this reply answers (`post_message` `answers`).
+          ...answersOf(m.metadata),
         })),
         // Older messages exist: read them with `cursor: nextCursor`.
         hasMore: messagesResult.hasMore,
@@ -368,7 +366,11 @@ export const contextRouter = router({
       // a distinguishable 403 — no existence oracle.
       const visible = ctx.userId
         ? await db
-            .select({ id: channels.id, workspaceId: channels.workspaceId })
+            .select({
+              id: channels.id,
+              workspaceId: channels.workspaceId,
+              ownerId: channels.userId,
+            })
             .from(channels)
             .where(
               and(
@@ -380,6 +382,14 @@ export const contextRouter = router({
         : [];
       if (visible.length === 0) {
         throw new TRPCError({ code: "NOT_FOUND", message: "Thread not found" });
+      }
+      // Seeing a thread is not changing it: its owner, or a writer in its space.
+      if (!(await mayWriteStoredRow(ctx.userId!, visible[0]))) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "Changing a conversation's context needs to own it, or write access in its space. Nothing was changed.",
+        });
       }
       // The read floor above is not a write check: the key's grant must allow
       // changing the channel, in the channel's own workspace (S7).

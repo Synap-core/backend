@@ -10,10 +10,10 @@
  * keeps it the only place that draws these verbs.
  *
  * One step at a time: the verbs, the named confirm of an irreversible
- * Approve, or the Reject sheet.
+ * Approve, the Reject sheet, or what should change.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { Button, ButtonGroup, Checkbox } from "@heroui/react";
 import { Check, TriangleAlert } from "lucide-react";
 import {
@@ -55,11 +55,13 @@ import type { DocumentHunkReview } from "../../proposal/[id]/DocumentUpdateChang
 import { revisedDocumentData } from "../../proposal/[id]/document-hunks-model";
 import { REQUEST_CATALOGS } from "./copy";
 import { DisclosedMark } from "./disclosed-mark";
-import { RefuseSheet, RefuseTrigger } from "./refuse-sheet";
+import { SlowAnswer } from "./slow-answer";
+import { OffersAskChange } from "./offers-ask-change";
+import { AskChangeSheet, RefuseSheet, RefuseTrigger } from "./refuse-sheet";
 import { isReleaseAsk } from "../object/time/release-ask";
 
-/** Where the bar stands: its verbs, Approve's named confirm, or the Reject sheet. */
-export type DecisionStep = "verbs" | "confirming" | "rejecting";
+/** Where the bar stands: its verbs, Approve's named confirm, or a sheet. */
+export type DecisionStep = "verbs" | "confirming" | "rejecting" | "changing";
 
 /**
  * What the decision bar offers: the verbs a twin needs, a move of several
@@ -175,10 +177,16 @@ export function DecisionBar({
   // A step closed without deciding (the Reject sheet, Approve's named
   // confirm): the verb that opened it takes the focus back, so the keyboard
   // is where it was (never the page).
-  const [returnTo, setReturnTo] = useState<"approve" | "reject" | null>(null);
+  const [returnTo, setReturnTo] = useState<
+    "approve" | "reject" | "change" | null
+  >(null);
   const approveRef = useRef<HTMLButtonElement>(null);
+  const changeRef = useRef<HTMLButtonElement>(null);
+  const offersChange = useContext(OffersAskChange);
   useEffect(() => {
-    if (step === "verbs" && returnTo === "approve") approveRef.current?.focus();
+    if (step !== "verbs") return;
+    if (returnTo === "approve") approveRef.current?.focus();
+    if (returnTo === "change") changeRef.current?.focus();
   }, [step, returnTo]);
   const decision = useProposalDecision(p.id, onDecided, {
     onRejected: () => setStep("verbs"),
@@ -187,6 +195,9 @@ export function DecisionBar({
     quietApplied: quietReceipt,
   });
   const busy = decision.busy || ruleRunning;
+  const slowAnswer = (
+    <SlowAnswer proposalId={p.id} sending={decision.sending} />
+  );
   const t = proposalPageT();
   const rt = useT(REQUEST_CATALOGS);
   // A rule is a pod admin's to set (`assertCanManageRule`): anyone else would
@@ -204,6 +215,20 @@ export function DecisionBar({
         onRefuse={(why) => decision.reject(why ?? "")}
         onCancel={() => {
           setReturnTo("reject");
+          setStep("verbs");
+        }}
+      />
+    );
+  }
+
+  if (step === "changing") {
+    return (
+      <AskChangeSheet
+        busy={busy}
+        pending={decision.rejecting}
+        onSend={decision.reject}
+        onCancel={() => {
+          setReturnTo("change");
           setStep("verbs");
         }}
       />
@@ -268,6 +293,7 @@ export function DecisionBar({
           {rejectButton}
           {undoChip}
         </div>
+        {slowAnswer}
       </div>
     );
   }
@@ -288,6 +314,7 @@ export function DecisionBar({
           {rejectButton}
           {undoChip}
         </div>
+        {slowAnswer}
       </div>
     );
   }
@@ -345,24 +372,27 @@ export function DecisionBar({
   };
   if (step === "confirming" && undo) {
     return (
-      <ApproveConfirm
-        verb={confirmPart && partVerb ? partVerb : verb}
-        undo={undo}
-        loading={decision.approving}
-        disabled={
-          busy ||
-          waiting ||
-          setupBlock !== null ||
-          (confirmPart && partial === null)
-        }
-        onConfirm={confirmPart ? approvePart : approve}
-        onCancel={() => {
-          setStopAt(null);
-          setConfirmPart(false);
-          setReturnTo("approve");
-          setStep("verbs");
-        }}
-      />
+      <div className="flex flex-col gap-1.5">
+        <ApproveConfirm
+          verb={confirmPart && partVerb ? partVerb : verb}
+          undo={undo}
+          loading={decision.approving}
+          disabled={
+            busy ||
+            waiting ||
+            setupBlock !== null ||
+            (confirmPart && partial === null)
+          }
+          onConfirm={confirmPart ? approvePart : approve}
+          onCancel={() => {
+            setStopAt(null);
+            setConfirmPart(false);
+            setReturnTo("approve");
+            setStep("verbs");
+          }}
+        />
+        {slowAnswer}
+      </div>
     );
   }
   // Offered once the reader approved some changes and not all of them.
@@ -501,6 +531,18 @@ export function DecisionBar({
           </ButtonGroup>
           {partButton}
           {stopVerbs}
+          {offersChange && (
+            <Button
+              ref={changeRef}
+              data-verb="ask-change"
+              variant="bordered"
+              className="min-h-11 px-3 sm:px-4"
+              isDisabled={busy}
+              onPress={() => setStep("changing")}
+            >
+              {rt("change.ask")}
+            </Button>
+          )}
           <ButtonGroup>
             {rejectButton}
             {rowNever ? (
@@ -523,6 +565,7 @@ export function DecisionBar({
           ) : null}
         </div>
       </div>
+      {slowAnswer}
       {menusInDetails && (mayAlways || mayNever) ? (
         <details data-tool-run-policy="" className="type-meta">
           <summary className="min-h-11 cursor-pointer select-none py-2.5 font-medium text-foreground/70">

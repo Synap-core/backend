@@ -21,6 +21,17 @@ export const en = {
   "goal.rail.paused": "Paused: nothing moves until it is resumed.",
   "goal.doneWhen.title": "Done when",
   "goal.act.takeBack": "Take back",
+  // A criterion row's own words are the shared goal catalog's (`goalCopy`,
+  // `goal.view.*`, `@synap-core/types/goal`), which relay reads too.
+  /** A criterion's acceptance and the judge's note, in one line. */
+  "goal.acceptance.withNote": "{label}: {note}",
+  /** How a write answered: held for review (a success), or nothing to do. */
+  "goal.notice.proposed": "Proposed for review — it applies once approved.",
+  "goal.notice.unchanged": "Nothing to change — it already was.",
+  /** The pasteable summary's end state line. */
+  "goal.summary.doneWhen": "{label}: {endState}",
+  "goal.who.title": "Who’s on it",
+  "goal.who.failed": "Who’s on it couldn’t be read.",
   "goal.loading": "Loading goal…",
   "goal.fact.project": "Project",
   "goal.fact.kind": "Kind of work",
@@ -32,10 +43,8 @@ export const en = {
   "goal.done.reopened": "A new version is open.",
   "goal.done.move": "{label}: done.",
   "goal.work.failed": "Its jobs couldn’t be loaded.",
-  "goal.work.retry": "Try again",
   "goal.work.truncated":
     "This goal holds more open jobs than the {n} read here.",
-  "goal.work.group": "{label} ({n})",
   "goal.produced.title": "Produced",
   "goal.produced.group": "{label} ({n})",
   "goal.produced.more": "{n} more",
@@ -59,12 +68,11 @@ export const en = {
   "goal.menu.copy": "Copy goal summary",
   "goal.menu.copied": "Summary copied.",
   "goal.rail.aria": "About this goal",
-  "goal.tabs.aria": "What this goal shows",
-  "goal.tab.progress": "Progress",
   "goal.menu.giveHome": "Give it a Home",
   // The next move of a criterion (concept 3adcbe61, slice 4).
-  "goal.next.see": "Next: {what}",
   "goal.next.how": "How to move it",
+  /** The same, named for one check (a screen reader's label). */
+  "goal.next.howFor": "{how}: {statement}",
   "goal.next.judge":
     "{named, select, yes {Waits on {name} to accept it.} other {Waits on the goal’s judge to accept it.}}",
   /** Followed by the session's title, a link. */
@@ -124,7 +132,15 @@ export const fr: Catalog<typeof en> = {
     "Cet objectif est en pause. Ses travaux ouverts vous attendent, ci-dessus, et attendent une reprise.",
   "goal.rail.paused": "En pause : rien n’avance tant qu’il n’est pas repris.",
   "goal.doneWhen.title": "Terminé quand",
-  "goal.act.takeBack": "Reprendre",
+  // Not "Reprendre": on this page it also means resuming a paused goal.
+  "goal.act.takeBack": "Retirer ma réponse",
+  "goal.acceptance.withNote": "{label} : {note}",
+  "goal.notice.proposed":
+    "Proposé pour relecture : la modification s’applique une fois approuvée.",
+  "goal.notice.unchanged": "Rien à changer : c’était déjà le cas.",
+  "goal.summary.doneWhen": "{label} : {endState}",
+  "goal.who.title": "Qui y travaille",
+  "goal.who.failed": "Impossible de lire qui y travaille.",
   "goal.loading": "Chargement de l’objectif…",
   "goal.fact.project": "Projet",
   "goal.fact.kind": "Type de travail",
@@ -136,10 +152,8 @@ export const fr: Catalog<typeof en> = {
   "goal.done.reopened": "Une nouvelle version est ouverte.",
   "goal.done.move": "{label} : fait.",
   "goal.work.failed": "Ses travaux n’ont pas pu être chargés.",
-  "goal.work.retry": "Réessayer",
   "goal.work.truncated":
     "Cet objectif compte plus de travaux ouverts que les {n} lus ici.",
-  "goal.work.group": "{label} ({n})",
   "goal.produced.title": "Produit",
   "goal.produced.group": "{label} ({n})",
   "goal.produced.more": "{n} de plus",
@@ -163,11 +177,9 @@ export const fr: Catalog<typeof en> = {
   "goal.menu.copy": "Copier le résumé de l’objectif",
   "goal.menu.copied": "Résumé copié.",
   "goal.rail.aria": "À propos de cet objectif",
-  "goal.tabs.aria": "Ce que montre cet objectif",
-  "goal.tab.progress": "Avancement",
   "goal.menu.giveHome": "Lui donner un accueil",
-  "goal.next.see": "Ensuite : {what}",
   "goal.next.how": "Comment le faire avancer",
+  "goal.next.howFor": "{how} : {statement}",
   "goal.next.judge":
     "{named, select, yes {En attente de l’accord de {name}.} other {En attente de l’accord du juge de l’objectif.}}",
   "goal.next.workedIn": "En cours dans",

@@ -100,7 +100,12 @@ import {
 } from "./_shared.js";
 import { jsonGoverned } from "../proposal-response.js";
 import { getConfinedWorkspace } from "../confine-workspace.js";
-import { channelVisibilityWhere } from "../../../utils/channel-visibility.js";
+import { mayWriteStoredRow } from "../../../utils/stored-row-write.js";
+import {
+  canUserSeeChannel,
+  channelVisibilityWhere,
+} from "../../../utils/channel-visibility.js";
+import { CHANNEL_LINK_REFUSED } from "../../../services/channels/may-link-external-channel.js";
 import { queryChannelMessages } from "../../../utils/query-channel-messages.js";
 import { triggerAutoRespond } from "../../../utils/trigger-auto-respond.js";
 import {
@@ -140,10 +145,18 @@ import {
 async function callerMayWriteToChannel(
   channelId: string,
   userId: string
-): Promise<{ id: string; workspaceId: string | null } | null> {
+): Promise<{
+  id: string;
+  workspaceId: string | null;
+  ownerId: string;
+} | null> {
   if (!isUuid(channelId)) return null;
   const row = await db
-    .select({ id: channels.id, workspaceId: channels.workspaceId })
+    .select({
+      id: channels.id,
+      workspaceId: channels.workspaceId,
+      ownerId: channels.userId,
+    })
     .from(channels)
     .where(and(eq(channels.id, channelId), channelVisibilityWhere(userId)))
     .limit(1);
@@ -234,6 +247,24 @@ async function gateMessageAnchor(
 function threadsStatus(err: unknown): 400 | 403 | 404 | 500 {
   const status = httpStatusForTrpcError(err);
   return status === 409 || status === 412 ? 400 : status;
+}
+
+/**
+ * The session a turn this request starts runs in: the request's VERIFIED
+ * session (`sessionMiddleware`, the caller's own or one whose room they take
+ * part in). A parallel sub-agent posts its task into a CHILD channel, and the
+ * turn runs later, outside this request: without this, the pod found its
+ * session only by that child channel (none), and the sub-agent's writes left
+ * the parent run's rule. None named: the trigger looks the channel up, as
+ * before.
+ */
+function requestSessionForTurn(c: { get: (key: string) => unknown }): {
+  focusSessionId?: string;
+} {
+  const sessionId = c.get("sessionId");
+  return typeof sessionId === "string" && sessionId
+    ? { focusSessionId: sessionId }
+    : {};
 }
 
 export function registerThreadsRoutes(app: HubHono): void {
@@ -450,8 +481,21 @@ export function registerThreadsRoutes(app: HubHono): void {
     // channel's next AI turn). Same floor + answer as the message-append
     // doors in this file — see `callerMayWriteToChannel`.
     const authUserId = c.get("userId") as string | undefined;
-    if (!authUserId || !(await callerMayWriteToChannel(threadId, authUserId))) {
+    const thread = authUserId
+      ? await callerMayWriteToChannel(threadId, authUserId)
+      : null;
+    if (!authUserId || !thread) {
       return c.json({ error: "Thread not found or not accessible" }, 403);
+    }
+    // Seeing a thread is not changing it: its owner, or a writer in its space.
+    if (!(await mayWriteStoredRow(authUserId, thread))) {
+      return c.json(
+        {
+          error:
+            "Changing a conversation's context needs to own it, or write access in its space. Nothing was changed.",
+        },
+        403
+      );
     }
     try {
       if (body.contextSummary !== undefined) {
@@ -820,6 +864,12 @@ export function registerThreadsRoutes(app: HubHono): void {
             columns: { id: true, title: true },
           });
           if (existing) {
+            // The outside id may be another person's conversation: it is
+            // answered only to someone who may read it, else refused with the
+            // sentence `POST /channels` uses, naming nothing.
+            if (!(await canUserSeeChannel(db, existing.id, userId))) {
+              return c.json({ error: CHANNEL_LINK_REFUSED }, 403);
+            }
             return c.json(
               {
                 id: existing.id,
@@ -1249,6 +1299,10 @@ export function registerThreadsRoutes(app: HubHono): void {
             // value reaches the IS turn as the requesting operator.
             sourceUserId: actingUserIds[lastUserIdx],
             agentType: dispatchAgentType,
+            // The request's verified session (the parent run's, from
+            // `sessionMiddleware`) rides to the turn this starts: a parallel
+            // sub-agent's later turn runs under the run's rule.
+            ...requestSessionForTurn(c),
           });
         }
       }
@@ -1383,6 +1437,10 @@ export function registerThreadsRoutes(app: HubHono): void {
             sourceUserId: userId,
             agentType:
               typeof meta?.agentType === "string" ? meta.agentType : undefined,
+            // The request's verified session (the parent run's, from
+            // `sessionMiddleware`) rides to the turn this starts: a parallel
+            // sub-agent's later turn runs under the run's rule.
+            ...requestSessionForTurn(c),
           });
         }
         const { slot } = posted;
@@ -1579,6 +1637,10 @@ export function registerThreadsRoutes(app: HubHono): void {
           content: body.content,
           sourceUserId: userId,
           agentType: dispatchAgentType,
+          // The request's verified session (the parent run's, from
+          // `sessionMiddleware`) rides to the turn this starts: a parallel
+          // sub-agent's later turn runs under the run's rule.
+          ...requestSessionForTurn(c),
         });
       }
 

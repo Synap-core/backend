@@ -47,6 +47,7 @@ import * as schema from "@synap/database/schema";
 import type { ProposalReviewModel } from "@synap-core/types";
 import { enrichProposalsForDisplay } from "./display.js";
 import { revertableForRow } from "./revert.js";
+import { pgliteTableDdl } from "../../__tests__/pglite-ddl.js";
 
 const VIEWER = "viewer-1";
 const OTHER = "other-1";
@@ -61,19 +62,6 @@ const PEER_B = id();
 const DOC = id();
 const ROLE_CLIENT = id();
 const ROLE_INVESTOR = id();
-
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
 
 const q = (sql: string, params?: unknown[]) => h.client!.query(sql, params);
 
@@ -120,7 +108,7 @@ beforeAll(async () => {
       !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
   );
   const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
-  for (const t of byName.values()) await h.client!.exec(ddlFor(t));
+  for (const t of byName.values()) await h.client!.exec(pgliteTableDdl(t));
 
   await q(
     `insert into workspaces (id, name, owner_id) values ($1,'Seen WS',$3),($2,'Hidden WS',$4)`,
@@ -534,7 +522,7 @@ describe("delete removal — what disappears", () => {
     for (const c of review.changes) expect(c).not.toHaveProperty("drift");
   });
 
-  it("a document delete is hard: recoverable false (same as the planner), no entity counts", async () => {
+  it("a document delete is soft: recoverable (same as the planner), no entity counts", async () => {
     const { review, row } = await reviewOf({
       proposalType: "delete",
       targetType: "document",
@@ -543,7 +531,7 @@ describe("delete removal — what disappears", () => {
     });
     expect(review.removal).toMatchObject({
       kind: "document",
-      recoverable: false,
+      recoverable: true,
     });
     expect(review.removal!.recoverable).toBe(revertableForRow(row as never));
     expect(review.removal).not.toHaveProperty("propertyCount");

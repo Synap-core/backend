@@ -346,8 +346,8 @@ export function homeViewsInput(workspaceId: string | null, search: string) {
 /**
  * Which tab a project's page opens on when the link names none (`?tab=`): a
  * map link (`?layer=`, plan d6587451) is for the map, so it opens the Map
- * tab with its focus; any other link opens the Home. Both project pages read
- * it (the console's `/projects/<id>` and `/open/project/<id>`).
+ * tab with its focus; any other link opens the Home. A project's and a space's
+ * page on `/open` read it; the console draws the map on a page of its own.
  */
 export function projectLandingTab(layer: string | null): "home" | "map" {
   return layer ? "map" : "home";
@@ -478,7 +478,7 @@ export function preselectedCandidate(input: {
   declared: HomeChoice | null;
   viewIds: readonly string[];
   /** The pages and documents the picker lists (`homePageChoices`), by id. */
-  pageIds?: readonly string[];
+  pageIds: readonly string[];
   /** The map's cell key when the bundle carries it, else null. */
   mapCellKey: string | null;
   /** The current Home's row (`currentHomeKey`), when it has one. */
@@ -502,9 +502,7 @@ export function preselectedCandidate(input: {
   // A page the template ships (founder, 29 Dec 2026): the pod resolved its
   // slug to this space's document; pre-selected when the picker lists it.
   if (d.kind === "document") {
-    return (input.pageIds ?? []).includes(d.documentId)
-      ? pageKey(d.documentId)
-      : null;
+    return input.pageIds.includes(d.documentId) ? pageKey(d.documentId) : null;
   }
   if (input.mapCellKey !== null && d.cellKey === input.mapCellKey)
     return MAP_KEY;

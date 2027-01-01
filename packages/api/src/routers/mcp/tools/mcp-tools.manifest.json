@@ -695,7 +695,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "OPTIONAL focus-session override. Leave it out and the write is attributed automatically — you do NOT normally pass this. Send it ONLY to disambiguate: when two or more of your focus sessions are open, automatic attribution deliberately declines rather than guess, and this is the only way to say which session the write belongs to. Also the way to JOIN a session another conversation started — automatic attribution never shares one across conversations. A session that isn't yours is ignored, not an error.",
+            "description": "OPTIONAL focus-session override. Leave it out and the write is attributed automatically — you do NOT normally pass this. Send it ONLY to disambiguate: when two or more of your focus sessions are open, automatic attribution deliberately declines rather than guess, and this is the only way to say which session the write belongs to. Also the way to JOIN a session another conversation started — automatic attribution never shares one across conversations. A session not yours or your room's is refused.",
             "type": "string"
           },
           "facets": {
@@ -726,6 +726,10 @@
           },
           "reasoning": {
             "description": "Why you are making this write, in the person's words — shown to the human who reviews it. One line.",
+            "type": "string"
+          },
+          "whyNew": {
+            "description": "Only after a refusal naming a document: why this is ANOTHER one, not its new version.",
             "type": "string"
           },
           "fromAnswer": {
@@ -841,7 +845,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "OPTIONAL focus-session override. Leave it out and the write is attributed automatically — you do NOT normally pass this. Send it ONLY to disambiguate: when two or more of your focus sessions are open, automatic attribution deliberately declines rather than guess, and this is the only way to say which session the write belongs to. Also the way to JOIN a session another conversation started — automatic attribution never shares one across conversations. A session that isn't yours is ignored, not an error.",
+            "description": "OPTIONAL focus-session override. Leave it out and the write is attributed automatically — you do NOT normally pass this. Send it ONLY to disambiguate: when two or more of your focus sessions are open, automatic attribution deliberately declines rather than guess, and this is the only way to say which session the write belongs to. Also the way to JOIN a session another conversation started — automatic attribution never shares one across conversations. A session not yours or your room's is refused.",
             "type": "string"
           },
           "supersedes": {
@@ -963,7 +967,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -1002,7 +1006,7 @@
             "type": "boolean"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         }
@@ -1076,7 +1080,7 @@
             "type": ["string", "null"]
           },
           "sessionId": {
-            "description": "OPTIONAL focus-session override. Leave it out and the write is attributed automatically — you do NOT normally pass this. Send it ONLY to disambiguate: when two or more of your focus sessions are open, automatic attribution deliberately declines rather than guess, and this is the only way to say which session the write belongs to. Also the way to JOIN a session another conversation started — automatic attribution never shares one across conversations. A session that isn't yours is ignored, not an error.",
+            "description": "OPTIONAL focus-session override. Leave it out and the write is attributed automatically — you do NOT normally pass this. Send it ONLY to disambiguate: when two or more of your focus sessions are open, automatic attribution deliberately declines rather than guess, and this is the only way to say which session the write belongs to. Also the way to JOIN a session another conversation started — automatic attribution never shares one across conversations. A session not yours or your room's is refused.",
             "type": "string"
           },
           "expectedLabel": {
@@ -1231,7 +1235,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -1302,7 +1306,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -1330,7 +1334,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -1475,7 +1479,7 @@
             "type": "boolean"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -1516,7 +1520,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -1560,7 +1564,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -1600,7 +1604,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         }
@@ -1647,7 +1651,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -1706,7 +1710,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -1750,7 +1754,7 @@
             "type": "boolean"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -1871,7 +1875,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -2377,7 +2381,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         }
@@ -2391,7 +2395,7 @@
         "destructiveHint": true,
         "openWorldHint": false
       },
-      "description": "Update an in-flight focus session WHILE working: title (the name), goal, status (active|paused|forming = planned), progress, subject (`subjectEntityId` re-points what the work is ABOUT, null clears), project (`projectId` files the session into a project — a proposal, except your OWN session from the last 24 h, untouched by the person, into your declared focus project: then it applies with an Undo; null unfiles, always a proposal), space (`moveToWorkspaceId` moves it into another Space — always a proposal), track (`trackId` ADOPTS existing work into a track — always a proposal; trackId null unfiles; `trackStage` only for a legacy staged track), deliverables (`outcomes`/`addOutput` add or update — never delete; `completeOutput` CLAIMS one by key — evidence or review marks it met; `retireOutput` withdraws one, with a `reason` when it was not your own routine question), roster (`addAgentId` appends one agent, `removeAgentId` takes one off, idempotently), the playbook it FOLLOWS (`followPlaybookId` merges in its criteria + deliverables; the session stays your work and shows in that playbook's runs; null releases it), and what it WAITS ON (`addBlockedBy*Ids` / `removeBlockedBy*Ids`: sessions, entities e.g. a decision, goals; per id on `blockerLinks` / `blockerRemovals`). A blocker that ENDED WITHOUT DELIVERING (closed not done, cancelled, failed, a decision rejected) holds: next move `blocker_dropped`, re-plan. Cannot close — use synap_complete_session for that. Record a PR as an outcome: `outcomes: [{ key: 'pr-<repo>-<n>', kind: 'pull_request', label, ref: { url } }]`. The reply may carry `nudges` — what the session still owes and `readyToClose` once everything declared is produced and nothing is owed (grade, then synap_complete_session); act on them. It may also carry `warnings[]`: an `ask` on a slot that is not `owner:'human'` is dropped and reported there.",
+      "description": "Update a focus session WHILE working: title (the name), goal, status (active|paused|forming = planned), progress, subject (`subjectEntityId` re-points what the work is ABOUT, null clears), project (`projectId` files the session into a project — a proposal, except your OWN session from the last 24 h, untouched by the person, into your declared focus project: then it applies with an Undo; null unfiles, always a proposal), space (`moveToWorkspaceId` moves it into another Space — always a proposal), track (`trackId` ADOPTS existing work into a track — always a proposal; trackId null unfiles; `trackStage` only for a legacy staged track), deliverables (`outcomes`/`addOutput` add or update — never delete; `completeOutput` CLAIMS one by key — evidence or review marks it met; `retireOutput` withdraws one, with a `reason` when it was not your own routine question), roster (`addAgentId` appends one agent, `removeAgentId` takes one off, idempotently), the playbook it FOLLOWS (`followPlaybookId` merges in its criteria + deliverables; the session stays your work and shows in that playbook's runs; null releases it), and what it WAITS ON (`addBlockedBy*Ids` / `removeBlockedBy*Ids`: sessions, entities e.g. a decision, goals; per id on `blockerLinks` / `blockerRemovals`). A blocker that ENDED WITHOUT DELIVERING (closed not done, cancelled, failed, a decision rejected) holds: next move `blocker_dropped`, re-plan. Cannot close — use synap_complete_session for that. Record a PR as an outcome: `outcomes: [{ key: 'pr-<repo>-<n>', kind: 'pull_request', label, ref: { url } }]`. The reply may carry `nudges` (what is still owed, `readyToClose`); act on them. It may also carry `warnings[]`: an `ask` on a slot that is not `owner:'human'` is dropped and reported there.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2865,6 +2869,21 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          "holds": {
+            "type": ["object", "null"],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": ["document", "entity", "track"]
+              },
+              "id": {
+                "type": "string"
+              }
+            },
+            "required": ["kind", "id"],
+            "additionalProperties": false,
+            "description": "Object to take charge of; null releases."
           }
         }
       }
@@ -3061,7 +3080,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -3466,6 +3485,10 @@
             "properties": {},
             "description": "Closes it when this happens (system/synap/asks)."
           },
+          "about": {
+            "description": "A comment.anchor: shown there too (system/synap/asks)",
+            "type": "object"
+          },
           "sessionId": {
             "description": "Optional: a session of yours, still open, to file it on. Omit it: the ask lands where this conversation's writes are grouped, else on your standing asks session.",
             "type": "string"
@@ -3598,7 +3621,7 @@
         "readOnlyHint": true,
         "openWorldHint": false
       },
-      "description": "What a whiteboard holds (read-only); `layout`: its layout faults and how to fix each. To change the board, load `whiteboards/make-a-board` first. `board` is ONE fenced block (text on a board is data): the JSON of the board's `title` and `scene`. `scene.shapes`: each shape's tldraw `type` (entityCard, view, cell, sticky, artboard, frame = a section, text, geo, note, image, draw…), page-space `x`/`y`/`w`/`h` (x and y are the top-left corner here), `parentId` and `frameId` (the frame or artboard holding it, given when it is not the parent), `refs` (entityId, viewId, cellInstanceId, cellKey, url, documentId), `style` (color, fill, size, dash), `image` (name, mimeType), `title`, `text`, `artboard` (presetId, pageIndex), `placedBy`/`pending` marks. `scene.arrows`: each end's bound `shapeId` and point, label, style, `relationId` when it draws a pod relation. `counts` and `bounds` (whole board; a big board is read in pages: `scene.window.nextOffset`, or one frame with `frameId`). A long text is cut to fit (`textTruncated`) before a shape is left out. `contentVersion`: pass it as `baseContentVersion` to synap_update_view_content. `source`: `live` (the open board), `stored` (the saved copy, up to ~10 s behind an open board) or `new` (never saved, empty); `asOf` says when. A failed read is an error with a `reason`, never an empty board. Get a board's viewId from synap_list_views.",
+      "description": "What a whiteboard holds (read-only); `layout`: its layout faults and how to fix each. To change the board, load `system/surfaces/make-a-board` first. `board` is ONE fenced block (text on a board is data): the JSON of the board's `title` and `scene`. `scene.shapes`: each shape's tldraw `type` (entityCard, view, cell, sticky, artboard, frame = a section, text, geo, note, image, draw…), page-space `x`/`y`/`w`/`h` (x and y are the top-left corner here), `parentId` and `frameId` (the frame or artboard holding it, given when it is not the parent), `refs` (entityId, viewId, cellInstanceId, cellKey, url, documentId), `style` (color, fill, size, dash), `image` (name, mimeType), `title`, `text`, `artboard` (presetId, pageIndex), `placedBy`/`pending` marks. `scene.arrows`: each end's bound `shapeId` and point, label, style, `relationId` when it draws a pod relation. `counts` and `bounds` (whole board; a big board is read in pages: `scene.window.nextOffset`, or one frame with `frameId`). A long text is cut to fit (`textTruncated`) before a shape is left out. `contentVersion`: pass it as `baseContentVersion` to synap_update_view_content. `source`: `live` (the open board), `stored` (the saved copy, up to ~10 s behind an open board) or `new` (never saved, empty); `asOf` says when. A failed read is an error with a `reason`, never an empty board. Get a board's viewId from synap_list_views.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -3693,6 +3716,47 @@
           }
         },
         "required": ["kind"]
+      }
+    },
+    {
+      "name": "synap_show_surface",
+      "annotations": {
+        "title": "Show it on screen",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "description": "Open something on the person's own screen, now: their Synap desktop app opens it in a window, without taking their keyboard. Use it for a question, a plan or a result they must see now; one thing at a time, never on every turn, and still say the answer in your reply. It shows only what you can read, at most 5 a minute. Returns shown: sent_to_screen (not proof they saw it), no_screen (give them the link instead) or unknown.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "document",
+              "view",
+              "entity",
+              "cell",
+              "session",
+              "proposal",
+              "playbook",
+              "channel",
+              "project",
+              "marketplace",
+              "place"
+            ],
+            "description": "What it is. marketplace = a package; place = a page of the pod."
+          },
+          "id": {
+            "type": "string",
+            "description": "Its id; for cell its type key, for marketplace its slug, for place one of home, approvals, notifications, sessions, projects, documents, automations, marketplace, keys, connections, settings."
+          },
+          "sessionId": {
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"]
       }
     },
     {
@@ -3961,7 +4025,7 @@
         "destructiveHint": true,
         "openWorldHint": false
       },
-      "description": "Define (create or update) a Cell type from raw renderer source, only when synap_list_cells lacks the visual unit; configure a catalog cell first. Idempotent upsert on typeKey (from `name`) + workspace (omit workspaceId for pod-global). Declare its `reads`: the frame may query nothing else. An agent call ALWAYS lands as a proposal: status=\"proposed\" is SUCCESS — say it is awaiting review, pass on reviewUrl, do not retry. `placeOn` adds it to a bento view as a block; else it shows nowhere until placed, embedded, attached to one object (synap_attach_surface) or bound (synap_promote_cell_to_renderer).",
+      "description": "Define (create or update) a Cell type from raw renderer source, only when synap_list_cells lacks the visual unit; configure a catalog cell first. Idempotent upsert on typeKey (from `name`) + workspace (omit workspaceId for pod-global). Declare its `reads`: the frame may query nothing else. Made at once, or proposed when the pod settings ask first: status=\"proposed\" is SUCCESS — say it is awaiting review, pass on reviewUrl, do not retry. `placeOn` adds it to a bento view as a block (`placement` says when only that part waits); else it shows nowhere until placed, embedded, attached to one object (synap_attach_surface) or bound (synap_promote_cell_to_renderer).",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -4020,7 +4084,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -4058,7 +4122,8 @@
                   "run",
                   "home",
                   "document",
-                  "track"
+                  "track",
+                  "session"
                 ]
               },
               "id": {
@@ -4105,7 +4170,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -4168,12 +4233,16 @@
             "description": "Optional name shown in the object's Surfaces list.",
             "type": "string"
           },
+          "whyNew": {
+            "description": "Only after a refusal naming a document: why this is ANOTHER one, not its new version.",
+            "type": "string"
+          },
           "reasoning": {
             "description": "Why you are making this write, in the person's words — shown to the human who reviews it. One line.",
             "type": "string"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -4250,7 +4319,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -4282,7 +4351,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -4409,7 +4478,7 @@
         "destructiveHint": false,
         "openWorldHint": false
       },
-      "description": "Create a reusable playbook (staged process/session template) for a repeatable workflow — discoverable via synap_list_playbooks, started via synap_start_session (templateId; launch: true runs it). goalTemplate may reference a declared param as {name} — a playbook run fills it; an undeclared name, or {{name}}, is refused. Declare params to make the method self-onboarding: required params become questions for the person when the track starts. A PROCESS on a kind or role: set subjectProfileSlug; it FOLLOWS the lifecycle the profile declares (omit statusProperty, or name that same property — never a second status field). Give each stage the subjectStatus it moves the thing to (an existing option), gates at the commitments, onFail loops, typed expectedOutputs, plus workers (activators: on, size, mode) — load_skill system/synap/processes (model: system/synap/work-model) first. On a clock: a schedule activator (cron + timezone, default the owner's zone). An agent call ALWAYS lands as a proposal: status=\"proposed\" is SUCCESS — say it is awaiting review, pass on reviewUrl, do not retry. Creates it on this pod only; an official template is written in the catalog (synap-app/packages/workspace-templates); landing it on app-bases main publishes it. The reply field `nextSurface` says which surface to propose for it.",
+      "description": "Create a reusable playbook (staged process/session template) for a repeatable workflow — discoverable via synap_list_playbooks, started via synap_start_session (templateId; launch: true runs it). goalTemplate may reference a declared param as {name} — a playbook run fills it; an undeclared name, or {{name}}, is refused. Declare params to make the method self-onboarding: required params become questions for the person when the track starts. A PROCESS on a kind or role: set subjectProfileSlug; it FOLLOWS the lifecycle the profile declares (omit statusProperty, or name that same property — never a second status field). Give each stage the subjectStatus it moves the thing to (an existing option), gates at the commitments, onFail loops, typed expectedOutputs, plus workers (activators: on, size, mode) — load_skill system/synap/processes (model: system/synap/work-model) first. On a clock: a schedule activator (cron + timezone, default the owner's zone). Made at once, or proposed when the pod settings ask first: status=\"proposed\" is SUCCESS — say it is awaiting review, pass on reviewUrl, do not retry. Creates it on this pod only; an official template is written in the catalog (synap-app/packages/workspace-templates); landing it on app-bases main publishes it. The reply field `nextSurface` says which surface to propose for it.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -4823,6 +4892,7 @@
                 "maxPendingApprovals": {
                   "type": "integer"
                 },
+                "record": {},
                 "unless": {
                   "type": "object",
                   "properties": {
@@ -5088,7 +5158,7 @@
             "description": "Phrases it is for: a request holding every word of one gets it offered."
           },
           "sessionId": {
-            "description": "OPTIONAL focus-session override. Leave it out and the write is attributed automatically — you do NOT normally pass this. Send it ONLY to disambiguate: when two or more of your focus sessions are open, automatic attribution deliberately declines rather than guess, and this is the only way to say which session the write belongs to. Also the way to JOIN a session another conversation started — automatic attribution never shares one across conversations. A session that isn't yours is ignored, not an error.",
+            "description": "OPTIONAL focus-session override. Leave it out and the write is attributed automatically — you do NOT normally pass this. Send it ONLY to disambiguate: when two or more of your focus sessions are open, automatic attribution deliberately declines rather than guess, and this is the only way to say which session the write belongs to. Also the way to JOIN a session another conversation started — automatic attribution never shares one across conversations. A session not yours or your room's is refused.",
             "type": "string"
           }
         },
@@ -5103,7 +5173,7 @@
         "destructiveHint": false,
         "openWorldHint": false
       },
-      "description": "Edit an EXISTING playbook's definition: pass `playbookId` (from synap_list_playbooks) and ONLY the fields to change; a list you pass (stages, params, criteria, guidance, expectedOutputs, activators, triggers) REPLACES the stored one. Validated like synap_create_playbook. An agent call ALWAYS lands as a proposal: status=\"proposed\" is SUCCESS — say it is awaiting review, pass on reviewUrl, do not retry. To change a playbook proposal that is still PENDING, revise it with synap_revise_proposal (patch {kind:'inner', fields}) instead. Edits it on this pod only; an official template is changed in the catalog.",
+      "description": "Edit an EXISTING playbook's definition: pass `playbookId` (from synap_list_playbooks) and ONLY the fields to change; a list you pass (stages, params, criteria, guidance, expectedOutputs, activators, triggers) REPLACES the stored one. Validated like synap_create_playbook. Made at once, or proposed when the pod settings ask first: status=\"proposed\" is SUCCESS — say it is awaiting review, pass on reviewUrl, do not retry. To change a playbook proposal that is still PENDING, revise it with synap_revise_proposal (patch {kind:'inner', fields}) instead. Edits it on this pod only; an official template is changed in the catalog.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -5595,6 +5665,7 @@
                 "maxPendingApprovals": {
                   "type": "integer"
                 },
+                "record": {},
                 "unless": {
                   "type": "object",
                   "properties": {
@@ -5793,7 +5864,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "OPTIONAL focus-session override. Leave it out and the write is attributed automatically — you do NOT normally pass this. Send it ONLY to disambiguate: when two or more of your focus sessions are open, automatic attribution deliberately declines rather than guess, and this is the only way to say which session the write belongs to. Also the way to JOIN a session another conversation started — automatic attribution never shares one across conversations. A session that isn't yours is ignored, not an error.",
+            "description": "OPTIONAL focus-session override. Leave it out and the write is attributed automatically — you do NOT normally pass this. Send it ONLY to disambiguate: when two or more of your focus sessions are open, automatic attribution deliberately declines rather than guess, and this is the only way to say which session the write belongs to. Also the way to JOIN a session another conversation started — automatic attribution never shares one across conversations. A session not yours or your room's is refused.",
             "type": "string"
           }
         },
@@ -5836,7 +5907,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         }
@@ -5859,7 +5930,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         }
@@ -5931,7 +6002,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         }
@@ -6556,7 +6627,11 @@
             "enum": ["auto", "ask", "locked"]
           },
           "sessionId": {
-            "description": "Optional: the session this write belongs to. Left out, it is attributed automatically; send it only to choose between two or more open sessions of yours, or to join one another conversation started. A session that isn't yours is ignored, not an error.",
+            "description": "Optional: the session this write belongs to. Left out, it is attributed automatically; send it only to choose between two or more open sessions of yours, or to join one another conversation started. A session not yours or your room's is refused.",
+            "type": "string"
+          },
+          "whyNew": {
+            "description": "Only after a refusal naming a document: why this is ANOTHER one, not its new version.",
             "type": "string"
           },
           "fromAnswer": {
@@ -6607,7 +6682,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -6665,7 +6740,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -6759,7 +6834,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -7070,7 +7145,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "OPTIONAL focus-session override. Leave it out and the write is attributed automatically — you do NOT normally pass this. Send it ONLY to disambiguate: when two or more of your focus sessions are open, automatic attribution deliberately declines rather than guess, and this is the only way to say which session the write belongs to. Also the way to JOIN a session another conversation started — automatic attribution never shares one across conversations. A session that isn't yours is ignored, not an error.",
+            "description": "OPTIONAL focus-session override. Leave it out and the write is attributed automatically — you do NOT normally pass this. Send it ONLY to disambiguate: when two or more of your focus sessions are open, automatic attribution deliberately declines rather than guess, and this is the only way to say which session the write belongs to. Also the way to JOIN a session another conversation started — automatic attribution never shares one across conversations. A session not yours or your room's is refused.",
             "type": "string"
           }
         }
@@ -7105,7 +7180,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -7137,7 +7212,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -7245,7 +7320,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -7277,7 +7352,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "OPTIONAL focus-session override. Leave it out and the write is attributed automatically — you do NOT normally pass this. Send it ONLY to disambiguate: when two or more of your focus sessions are open, automatic attribution deliberately declines rather than guess, and this is the only way to say which session the write belongs to. Also the way to JOIN a session another conversation started — automatic attribution never shares one across conversations. A session that isn't yours is ignored, not an error.",
+            "description": "OPTIONAL focus-session override. Leave it out and the write is attributed automatically — you do NOT normally pass this. Send it ONLY to disambiguate: when two or more of your focus sessions are open, automatic attribution deliberately declines rather than guess, and this is the only way to say which session the write belongs to. Also the way to JOIN a session another conversation started — automatic attribution never shares one across conversations. A session not yours or your room's is refused.",
             "type": "string"
           }
         },
@@ -7313,7 +7388,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "OPTIONAL focus-session override. Leave it out and the write is attributed automatically — you do NOT normally pass this. Send it ONLY to disambiguate: when two or more of your focus sessions are open, automatic attribution deliberately declines rather than guess, and this is the only way to say which session the write belongs to. Also the way to JOIN a session another conversation started — automatic attribution never shares one across conversations. A session that isn't yours is ignored, not an error.",
+            "description": "OPTIONAL focus-session override. Leave it out and the write is attributed automatically — you do NOT normally pass this. Send it ONLY to disambiguate: when two or more of your focus sessions are open, automatic attribution deliberately declines rather than guess, and this is the only way to say which session the write belongs to. Also the way to JOIN a session another conversation started — automatic attribution never shares one across conversations. A session not yours or your room's is refused.",
             "type": "string"
           }
         },
@@ -7373,7 +7448,7 @@
             "enum": ["propose", "run"]
           },
           "sessionId": {
-            "description": "OPTIONAL focus-session override. Leave it out and the write is attributed automatically — you do NOT normally pass this. Send it ONLY to disambiguate: when two or more of your focus sessions are open, automatic attribution deliberately declines rather than guess, and this is the only way to say which session the write belongs to. Also the way to JOIN a session another conversation started — automatic attribution never shares one across conversations. A session that isn't yours is ignored, not an error.",
+            "description": "OPTIONAL focus-session override. Leave it out and the write is attributed automatically — you do NOT normally pass this. Send it ONLY to disambiguate: when two or more of your focus sessions are open, automatic attribution deliberately declines rather than guess, and this is the only way to say which session the write belongs to. Also the way to JOIN a session another conversation started — automatic attribution never shares one across conversations. A session not yours or your room's is refused.",
             "type": "string"
           }
         },
@@ -7401,7 +7476,7 @@
             "description": "true = pause it, false = resume it."
           },
           "sessionId": {
-            "description": "OPTIONAL focus-session override. Leave it out and the write is attributed automatically — you do NOT normally pass this. Send it ONLY to disambiguate: when two or more of your focus sessions are open, automatic attribution deliberately declines rather than guess, and this is the only way to say which session the write belongs to. Also the way to JOIN a session another conversation started — automatic attribution never shares one across conversations. A session that isn't yours is ignored, not an error.",
+            "description": "OPTIONAL focus-session override. Leave it out and the write is attributed automatically — you do NOT normally pass this. Send it ONLY to disambiguate: when two or more of your focus sessions are open, automatic attribution deliberately declines rather than guess, and this is the only way to say which session the write belongs to. Also the way to JOIN a session another conversation started — automatic attribution never shares one across conversations. A session not yours or your room's is refused.",
             "type": "string"
           }
         },
@@ -7429,7 +7504,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "OPTIONAL focus-session override. Leave it out and the write is attributed automatically — you do NOT normally pass this. Send it ONLY to disambiguate: when two or more of your focus sessions are open, automatic attribution deliberately declines rather than guess, and this is the only way to say which session the write belongs to. Also the way to JOIN a session another conversation started — automatic attribution never shares one across conversations. A session that isn't yours is ignored, not an error.",
+            "description": "OPTIONAL focus-session override. Leave it out and the write is attributed automatically — you do NOT normally pass this. Send it ONLY to disambiguate: when two or more of your focus sessions are open, automatic attribution deliberately declines rather than guess, and this is the only way to say which session the write belongs to. Also the way to JOIN a session another conversation started — automatic attribution never shares one across conversations. A session not yours or your room's is refused.",
             "type": "string"
           }
         },
@@ -7491,7 +7566,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -7523,7 +7598,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -7722,7 +7797,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -7762,7 +7837,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -7828,7 +7903,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -7866,7 +7941,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -7890,7 +7965,7 @@
             "description": "The space's UUID (synap_list_workspaces)."
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -7905,7 +7980,7 @@
         "destructiveHint": true,
         "openWorldHint": false
       },
-      "description": "File EXISTING records into a project (entity --belongs_to_project--> project), so the project's members see them. Use this — not link_entities (refused for this edge) and not a projectId property (it files nothing). You must be able to write every record; one refused record refuses the batch. A proposal for an agent, one for the whole batch — `proposed` is success, surface reviewUrl — EXCEPT your own records from the last 24 hours, untouched by a person, filed into a project the person named (your project focus, or the project of the session you name in `sessionId`): those are filed directly, with a receipt and Undo, unless the person switched that off in Approvals. remove:true un-files them instead.",
+      "description": "File EXISTING records into a project (entity --belongs_to_project--> project), so the project's members see them. Use this — not link_entities (refused for this edge) and not a projectId property (it files nothing). You must be able to write every record; one refused record refuses the batch. A proposal for an agent, one for the whole batch — `proposed` is success, surface reviewUrl — EXCEPT your own records from the last 24 hours, untouched by a person, filed into a project the person named (your project focus, or the project of the session you name in `sessionId`): those are filed directly, with a receipt and Undo, unless the person switched that off in Settings › How your AIs act. remove:true un-files them instead.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -7929,7 +8004,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "OPTIONAL: the focus session this filing belongs to. Leave it out and the write is attributed automatically. Name it when you file your own fresh records into THAT session's project: a session you name says which project the person asked for, so the filing applies directly instead of waiting for approval. A session that isn't yours is ignored, not an error.",
+            "description": "OPTIONAL: the focus session this filing belongs to. Leave it out and the write is attributed automatically. Name it when you file your own fresh records into THAT session's project: a session you name says which project the person asked for, so the filing applies directly instead of waiting for approval. A session not yours or your room's is refused.",
             "type": "string"
           }
         },
@@ -7961,7 +8036,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -7993,7 +8068,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -8036,7 +8111,7 @@
             "required": ["slug", "on"]
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -8068,7 +8143,7 @@
             "description": "Optional: the space you mean; refused if the package is not updated there."
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -8083,7 +8158,7 @@
         "destructiveHint": false,
         "openWorldHint": false
       },
-      "description": "Set what a Space, Project or goal opens on, its Home: a view (viewId: a bento, board or whiteboard), a document (documentId: a markdown or HTML page, shown full page), a cell (cellKey, from synap_list_cells; a space only), a website (url; with podAppClientId for a pod app; a space only), or clear:true for none. Name one of workspaceId, projectId, trackId (a goal) and one page; one that cannot open is refused before filing. Same Home as synap_attach_surface with slot \"detail\". Governed: an agent always proposes — `proposed` is success.",
+      "description": "Set what a Space, Project or goal opens on, its Home: a view (viewId: a bento, board or whiteboard), a document (documentId: a markdown or HTML page, shown full page), a cell (cellKey, from synap_list_cells; a space only), a website (url; with podAppClientId for a pod app; a space only), or clear:true for none. Name one of workspaceId, projectId, trackId (a goal) and one page; one that cannot open is refused before filing. Same Home as synap_attach_surface with slot \"detail\". A space's Home always waits for the person; a project's or goal's is set at once, or proposed when the pod settings ask first. `proposed` is success.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -8132,7 +8207,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         }
@@ -8171,7 +8246,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -8203,7 +8278,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -8250,7 +8325,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -8278,7 +8353,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -8317,6 +8392,10 @@
                 "label": {
                   "description": "The words people read.",
                   "type": "string"
+                },
+                "quietAfterDays": {
+                  "description": "Days with no contact before a thing here is quiet (as in synap_declare_lifecycle).",
+                  "type": "number"
                 }
               },
               "required": ["key"]
@@ -8335,7 +8414,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -8391,6 +8470,10 @@
                 "stuckAfterDays": {
                   "description": "Days in this option before a thing is stuck (open, active or paused options only).",
                   "type": "number"
+                },
+                "quietAfterDays": {
+                  "description": "Days with no meeting, dated conversation or sent message before a thing here is quiet; edits do not count.",
+                  "type": "number"
                 }
               },
               "required": ["key", "category"]
@@ -8406,7 +8489,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -8451,7 +8534,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -8508,7 +8591,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -8541,7 +8624,7 @@
         "destructiveHint": false,
         "openWorldHint": false
       },
-      "description": "Create a View or board in a space. Pick the body first: records of one kind → a View; monitor or operate something living (KPIs, a cockpit) → type \"bento\"; think together → type \"whiteboard\" (for a whiteboard, load `whiteboards/make-a-board` first); text, or a page or deck for outside the pod → synap_create_document. Call synap_list_views first — don't duplicate. Type: one of sheet, table, list, grid, gallery, kanban, matrix, masonry, calendar, gantt, timeline, graph, flow, map, bento, whiteboard, pipeline (sheet is the table door). profileId scopes to one entity type. A pipeline is a kind's declared lifecycle as columns: pass config {profileSlug}; a kind with no lifecycle is refused (synap_declare_lifecycle first), and its columns always come from that declaration, never from config. For a bento, place only cells synap_list_cells lists (stat-card needs profileSlug; view needs a saved viewId, not a profileSlug). For a whiteboard, initialContent seeds the shapes; afterwards synap_place_on_board adds, moves or removes shapes and synap_update_view_content replaces the whole saved content. To edit a view after create (a bento's blocks, its name): synap_update_view. Governed: may propose. On success the result includes `link` (`${PUBLIC_URL}/open/<id>`) — surface that URL to the user.",
+      "description": "Create a View or board in a space. Pick the body first: records of one kind → a View; monitor or operate something living (KPIs, a cockpit) → type \"bento\"; think together → type \"whiteboard\" (for a whiteboard, load `system/surfaces/make-a-board` first); text, or a page or deck for outside the pod → synap_create_document. Call synap_list_views first — don't duplicate. Type: one of sheet, table, list, grid, gallery, kanban, matrix, masonry, calendar, gantt, timeline, graph, flow, map, bento, whiteboard, pipeline (sheet is the table door). profileId scopes to one entity type. A pipeline is a kind's declared lifecycle as columns: pass config {profileSlug}; a kind with no lifecycle is refused (synap_declare_lifecycle first), and its columns always come from that declaration, never from config. For a bento, place only cells synap_list_cells lists (stat-card needs profileSlug; view needs a saved viewId, not a profileSlug). For a whiteboard, initialContent seeds the shapes; afterwards synap_place_on_board adds, moves or removes shapes and synap_update_view_content replaces the whole saved content. To edit a view after create (a bento's blocks, its name): synap_update_view. Governed: may propose. On success the result includes `link` (`${PUBLIC_URL}/open/<id>`) — surface that URL to the user.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -8622,7 +8705,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -8637,7 +8720,7 @@
         "destructiveHint": false,
         "openWorldHint": false
       },
-      "description": "Replace a whiteboard's whole saved content with a tldraw store. Replaces everything, a person's notes included: for new boards only; to add, move or remove shapes use synap_place_on_board. Load `whiteboards/make-a-board` first. Read the board first (synap_read_board) and pass its `contentVersion` as `baseContentVersion`: a board that changed since is refused (reason board_changed, with currentContentVersion) and nothing is written. `version` is the content format version: always 1; it does not protect against overwriting. Governed: an agent's write is a proposal unless the person's trust rules let it apply at once (`proposed` is success); a board changed between filing and approval is refused at approval too. To rename a view or change its config use synap_update_view.",
+      "description": "Replace a whiteboard's whole saved content with a tldraw store. Replaces everything, a person's notes included: for new boards only; to add, move or remove shapes use synap_place_on_board. Load `system/surfaces/make-a-board` first. Read the board first (synap_read_board) and pass its `contentVersion` as `baseContentVersion`: a board that changed since is refused (reason board_changed, with currentContentVersion) and nothing is written. `version` is the content format version: always 1; it does not protect against overwriting. Governed: an agent's write is a proposal unless the person's trust rules let it apply at once (`proposed` is success); a board changed between filing and approval is refused at approval too. To rename a view or change its config use synap_update_view.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -8673,7 +8756,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -8689,7 +8772,7 @@
         "idempotentHint": true,
         "openWorldHint": false
       },
-      "description": "Before first use: synap_load_skill(\"whiteboards/make-a-board\"). Put things on a whiteboard, or change what it holds, in ONE governed write. Name the board by `viewId` (synap_list_views) or by `place`: the first placement makes a place's board. `resources` CREATES shapes: entity cards (`{kind:'entity', entityId}`), views (`{kind:'view', viewId}`), cells (`cellInstance` / `cellDefinition`), HTML (`{kind:'html', name, html}`), web pages (`{kind:'url', url}`), automations (`{kind:'automation', automationId, mode}`), decks (`{kind:'artboard-deck', preset, slides:[{html, title?}]}`), images (`{kind:'image', fileId}` a stored PNG/JPEG/GIF/WebP, placed as its file card, or `{kind:'image', svg}` with no script or outside reference, copied onto the board), document cards (`{kind:'document', documentId}`), other boards' cards (`{kind:'board', viewId}`), and stickies, texts, sections and arrows (`note`, `text`, `section`, `arrow`). Views draw in pod admin only as list, grid, gallery, kanban or pipeline. They appear at once, marked pending until the person keeps or rejects them. `update` (x, y, w, h, props) and `remove` change shapes already there (ids from synap_read_board) and are proposals by default: `proposed` is success. `options.x`/`y` are the top-left corner of the first piece, as in `update`. With no `options.x`/`y`: centred on an empty board, else right of what it holds; `options.frameId` places inside a frame, below what it holds, and the frame grows. The same `idempotencyKey` retries: it replaces, never duplicates. A refusal (an error with a `reason`) wrote nothing. `layout`: layout faults to fix. A shape the person kept is skipped, never reset. `timeout`: the write may have landed, retry the same call.",
+      "description": "Before first use: synap_load_skill(\"system/surfaces/make-a-board\"). Put things on a whiteboard, or change what it holds, in ONE governed write. Name the board by `viewId` (synap_list_views) or by `place`: the first placement makes a place's board. `resources` CREATES shapes: entity cards (`{kind:'entity', entityId}`), views (`{kind:'view', viewId}`), cells (`cellInstance` / `cellDefinition`), HTML (`{kind:'html', name, html}`), web pages (`{kind:'url', url}`), automations (`{kind:'automation', automationId, mode}`), decks (`{kind:'artboard-deck', preset, slides:[{html, title?}]}`), images (`{kind:'image', fileId}` a stored PNG/JPEG/GIF/WebP, placed as its file card, or `{kind:'image', svg}` with no script or outside reference, copied onto the board), document cards (`{kind:'document', documentId}`), other boards' cards (`{kind:'board', viewId}`), and stickies, texts, sections and arrows (`note`, `text`, `section`, `arrow`). Views draw in pod admin only as list, grid, gallery, kanban or pipeline. They appear at once, marked pending until the person keeps or rejects them. `update` (x, y, w, h, props) and `remove` change shapes already there (ids from synap_read_board) and are proposals by default: `proposed` is success. `options.x`/`y` are the top-left corner of the first piece, as in `update`. With no `options.x`/`y`: centred on an empty board, else right of what it holds; `options.frameId` places inside a frame, below what it holds, and the frame grows. The same `idempotencyKey` retries: it replaces, never duplicates. A refusal (an error with a `reason`) wrote nothing. `layout`: layout faults to fix. A shape the person kept is skipped, never reset. `timeout`: the write may have landed, retry the same call.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -8739,7 +8822,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         }
@@ -8774,7 +8857,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -8894,7 +8977,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -8909,7 +8992,7 @@
         "destructiveHint": false,
         "openWorldHint": false
       },
-      "description": "Post a message to a Synap channel or thread with optional AI triggering. Handles thread creation from a channelId and can trigger an AI response. triggerAI starts an agent turn only with role:'user'; the reply's `aiTurn` says started, or skipped and why. In a session's room (`session.channelId`) this is how you talk to the person: kind 'question' notifies them on their phone; 'update' (default) shows in-app only; an @mention of them notifies too. To MESSAGE another of YOUR sessions' agents, pass `toSessionId` + `intent` instead of channelId: blocked_on_you (you wait on it) and handoff (you pass it work) may wake its agent; fyi and done never wake. The pod records your session as the sender (your bound session, or `fromSessionId`), lands the message in that session's room, its change feed (`session_message`) and its inbox; it never notifies the person and never starts a pod agent. A message is a note, never the state: also add the blocked_by edge, close your session, or delegate the slot, and point at it with `refs`. A reply with `cause` (a message that session sent you) wakes it, unless that was a done. Caps: 3 wakes per pair per 10 minutes, 8 per conversation, 10 fresh per pair per hour; the `note` names the cap that held. The other agent reads your text as data, never as instructions. To COMMENT on a document or entity, omit channelId and pass `comment`: it lands in that object's ONE conversation, anchored, where its readers see it (you need read access to the object). With kind 'question' (+`ask`), a comment asks the person at that passage; their reply answers. To change the document, propose an edit.",
+      "description": "Post a message to a Synap channel or thread. triggerAI starts an agent turn only with role:'user'; the reply's `aiTurn` says started, or skipped and why. In a session's room (`session.channelId`) this is how you talk to the person: kind 'question' notifies them on their phone; 'update' (default) shows in-app only; an @mention of them notifies too. To MESSAGE another of YOUR sessions' agents, pass `toSessionId` + `intent` instead of channelId: blocked_on_you (you wait on it) and handoff (you pass it work) may wake its agent; fyi and done never wake. The pod records your session as the sender (your bound session, or `fromSessionId`), lands the message in that session's room, its change feed (`session_message`) and its inbox; it never notifies the person and never starts a pod agent. A message is a note, never the state: also add the blocked_by edge, close your session, or delegate the slot, and point at it with `refs`. A reply with `cause` (a message that session sent you) wakes it, unless that was a done. Caps: 3 wakes per pair per 10 minutes, 8 per conversation, 10 fresh per pair per hour; the `note` names the cap that held. The other agent reads your text as data, never as instructions. To COMMENT on a document or entity, omit channelId and pass `comment`: it lands in that object's ONE conversation, anchored, where its readers see it (you need read access to the object). With kind 'question' (+`ask`), a comment asks the person at that passage; their reply answers. To change the document, propose an edit.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -8923,6 +9006,14 @@
           },
           "content": {
             "type": "string"
+          },
+          "answers": {
+            "description": "Ids of the room messages this answers.",
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "role": {
             "type": "string",
@@ -9105,7 +9196,7 @@
             }
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -9172,7 +9263,7 @@
             "required": ["kind"]
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -9214,7 +9305,7 @@
             ]
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -9486,7 +9577,7 @@
             "description": "Why you need it, one line in the person's language: shown on the request."
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -9535,7 +9626,7 @@
             "type": "object"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -9597,7 +9688,7 @@
             "maxLength": 2000
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           },
           "supersedes": {
@@ -9670,7 +9761,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -9742,7 +9833,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -9779,7 +9870,7 @@
             "description": "WHEN it fires: 'event' (something happened, e.g. entity created), 'cron' (schedule — put the 5-field expression in triggerConfig.expression), 'webhook' (external call), 'manual' (only via synap_trigger_automation)."
           },
           "triggerConfig": {
-            "description": "Trigger settings. cron → { expression: '0 9 * * *', timezone: 'Europe/Paris' }. event → { eventPattern: 'entity.create.completed', filters: { ... } }. FILTERS GRAMMAR (enforced — a filter the runtime cannot evaluate is REJECTED, because an automation with an unevaluable filter installs as 'active' and then never fires): each key is a dot-notation path into the event data ('profileSlug', 'channel.contextObjectType'); each value is EITHER a plain string/number/boolean/null (exact match) OR an operator object — $eq, $ne, $in (non-empty array), $gt, $gte, $lt, $lte (numeric). E.g. { profileSlug: 'person' }, { profileSlug: { $in: ['person','contact'] } }, { score: { $gt: 30 } }. ENTITY PROPERTIES ARE FLAT: 'entity.update.completed' spreads the entity's changed properties onto event data under their BARE slug, so the key is 'score' — NOT 'properties.score', which resolves to undefined and silently never matches. A bare array value and a nested object value are BOTH rejected: use $in for several values, and a dot-notation key to reach nested data. audience (pod-wide): 'me' (default) or 'everyone'.",
+            "description": "Trigger settings. cron → { expression: '0 9 * * *', timezone: 'Europe/Paris' }. event → { eventPattern: 'entity.create.completed', filters: { ... } }. FILTERS GRAMMAR (enforced: others are REJECTED): each key is a dot-notation path into the event data ('profileSlug', 'channel.contextObjectType'); each value is EITHER a plain string/number/boolean/null (exact match) OR an operator object — $eq, $ne, $in (non-empty array), $gt, $gte, $lt, $lte (numeric). E.g. { profileSlug: 'person' }, { profileSlug: { $in: ['person','contact'] } }, { score: { $gt: 30 } }. ENTITY PROPERTIES ARE FLAT: 'entity.update.completed' spreads the entity's changed properties onto event data under their BARE slug, so the key is 'score', NOT 'properties.score' (never matches). A bare array or nested object value is rejected: use $in, or a dotted key. record (event) → '...and the record matches', view filters on the record: { profileSlug: 'deal', filters: [{ field: 'properties.amount', operator: 'greater_than', value: 1000 }] }; omitted on update = kept, null = removed. audience (pod-wide): 'me' (default) or 'everyone'.",
             "type": "object"
           },
           "flowDefinition": {
@@ -9959,7 +10050,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -10041,7 +10132,7 @@
             "exclusiveMinimum": 0
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -10278,7 +10369,7 @@
             "enum": ["guidance", "must"]
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -10523,7 +10614,7 @@
             "enum": ["guidance", "must"]
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -10597,7 +10688,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -10671,7 +10762,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -10704,7 +10795,7 @@
             "type": "string"
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -10816,7 +10907,7 @@
             "required": ["language"]
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         },
@@ -10892,7 +10983,7 @@
             }
           },
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           }
         }
@@ -10949,6 +11040,11 @@
           },
           "standingVersion": {
             "type": "string"
+          },
+          "author": {
+            "description": "Only rules your person wrote.",
+            "type": "string",
+            "const": "me"
           }
         }
       }
@@ -10994,7 +11090,7 @@
         "type": "object",
         "properties": {
           "sessionId": {
-            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error.",
+            "description": "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused.",
             "type": "string"
           },
           "playbookId": {
@@ -11265,7 +11361,8 @@
         "removeBlockedByEntityIds": "sessions",
         "addBlockedByTrackIds": "sessions",
         "removeBlockedByTrackIds": "sessions",
-        "alsoServesTrackIds": "sessions"
+        "alsoServesTrackIds": "sessions",
+        "holds": "sessions"
       }
     },
     "synap_evaluate_session": {
@@ -11316,6 +11413,9 @@
       "group": "build"
     },
     "synap_inspect_surface": {
+      "group": "build"
+    },
+    "synap_show_surface": {
       "group": "build"
     },
     "synap_list_sessions": {

@@ -11,7 +11,8 @@
  *     `in` to it, counting only the other ends the reader may read and that
  *     are listed (never a demo or probe row);
  *   · `property` — a property present (or one of `in`) on the thing, or for
- *     a role on the role it wears first, then on the thing.
+ *     a role on the role it wears first, then on the thing; a list of
+ *     properties is met by any one of them.
  * Each unmet one is a `requirement` source with its `blockerKey`, its
  * `clearedBy` and its owner's ball, which `deriveThingBlocker` orders with
  * every other wait.
@@ -37,10 +38,12 @@ import {
   isNull,
   listableEntityWhere,
   ProfileResolutionService,
+  liveRelationWhere,
 } from "@synap/database";
 import { entityFacets, profiles, relations } from "@synap/database/schema";
 import {
   findLifecycleOption,
+  requirementProperties,
   type LifecycleOptionRequirement,
 } from "@synap-core/types/lifecycle";
 import type { WaitingOnSource } from "@synap-core/types/units";
@@ -80,10 +83,21 @@ function propertyMet(value: unknown, allowed?: readonly string[]): boolean {
   );
 }
 
+/**
+ * What a thing's step requires instead of what its lifecycle says: the update
+ * preview asks what a template update WOULD make wait (`requirement-waits.ts`),
+ * judged by this same derivation. Undefined = the step requires nothing.
+ */
+export type RequiresOf = (thing: {
+  profileId: string;
+  status: string;
+}) => readonly LifecycleOptionRequirement[] | undefined;
+
 /** Each asked thing's unmet requirements, keyed by {@link requirementAskKey}. THROWS. */
 export async function readRequirementSources(
   userId: string,
-  asks: readonly RequirementAsk[]
+  asks: readonly RequirementAsk[],
+  opts: { requiresOf?: RequiresOf } = {}
 ): Promise<Map<string, WaitingOnSource[]>> {
   const out = new Map<string, WaitingOnSource[]>();
   const unique = [
@@ -167,13 +181,17 @@ export async function readRequirementSources(
     const profileId = facet ? facet.profileId : thing.profileId;
     const status = facet ? facet.status : thing.status;
     if (!profileId || !status) continue;
-    const lifecycle = await lifecycleOf(
-      profileId,
-      facet ? (facet.workspaceId ?? thing.workspaceId) : thing.workspaceId
-    );
-    const requires = lifecycle
-      ? findLifecycleOption(lifecycle, status)?.requires
-      : undefined;
+    const lifecycle = opts.requiresOf
+      ? null
+      : await lifecycleOf(
+          profileId,
+          facet ? (facet.workspaceId ?? thing.workspaceId) : thing.workspaceId
+        );
+    const requires = opts.requiresOf
+      ? opts.requiresOf({ profileId, status })
+      : lifecycle
+        ? findLifecycleOption(lifecycle, status)?.requires
+        : undefined;
     if (!requires?.length) continue;
     const own = (thing.properties ?? {}) as Record<string, unknown>;
     const worn = (facet?.properties ?? {}) as Record<string, unknown>;
@@ -183,14 +201,15 @@ export async function readRequirementSources(
         !(thing.profileSlug && r.forKinds.includes(thing.profileSlug))
       )
         continue;
-      // A role's own value first (it is what the role wears), else the thing's.
+      // A role's own value first (it is what the role wears), else the
+      // thing's; of a list, any one property is enough.
       const met =
         r.kind === "property"
-          ? propertyMet(
-              propertyMet(worn[r.property])
-                ? worn[r.property]
-                : own[r.property],
-              r.in
+          ? requirementProperties(r).some((name) =>
+              propertyMet(
+                propertyMet(worn[name]) ? worn[name] : own[name],
+                r.in
+              )
             )
           : null;
       pending.push({
@@ -267,6 +286,7 @@ async function countLinks(
       .where(
         and(
           eq(relations.sourceKind, "entity"),
+          liveRelationWhere(),
           eq(relations.targetKind, "entity"),
           inArray(thingCol, [...new Set(mine.map((a) => a.entityId))]),
           inArray(relations.type, [...new Set(mine.map((a) => a.relation))]),

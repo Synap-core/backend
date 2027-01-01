@@ -11,7 +11,7 @@
  *   main    What comes in (the intake, how and when, where it lands · Change)
  *           What came in (once a space is chosen: EXPLAIN, see below)
  *   rail    account, verified as, repositories, agents' access (a door to
- *           Settings › Review `#code-host`)
+ *           Settings › How I review `#code-host`)
  *
  * Reads: the row (`connectors.sources`, from the route), the installation
  * (`preferences.codeHostConnections`: who verified it, its repositories),
@@ -492,7 +492,7 @@ export function GithubAccountPage({
   const [choosing, setChoosing] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
 
-  // The same read (and cache) as Settings › Review's code-host card.
+  // The same read (and cache) as Settings › How I review's code-host card.
   const connections = trpc.preferences.codeHostConnections.useQuery(undefined, {
     staleTime: 30_000,
     retry: false,

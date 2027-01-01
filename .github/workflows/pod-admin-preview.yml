@@ -69,6 +69,7 @@ jobs:
       number: ${{ steps.pr.outputs.number }}
       sha: ${{ steps.pr.outputs.sha }}
       sha7: ${{ steps.pr.outputs.sha7 }}
+      preview: ${{ steps.pr.outputs.preview }}
     steps:
       - name: Resolve the pull request (same repository, touches pod admin)
         id: pr
@@ -88,14 +89,21 @@ jobs:
             echo "::error::PR #${N} is from a fork (${HEAD_REPO}); a preview builds only this repository's own branches"
             exit 1
           fi
-          if ! gh api --paginate "repos/${REPO}/pulls/${N}/files" --jq '.[].filename' | grep -q '^apps/pod-admin/'; then
+          # Not `grep -q`: it stops at the first match, the read of page 2 then dies
+          # (pipefail), and a PR of more than 100 files read as "does not touch".
+          if ! gh api --paginate "repos/${REPO}/pulls/${N}/files" --jq '.[].filename' | grep '^apps/pod-admin/' > /dev/null; then
             echo "::error::PR #${N} does not touch apps/pod-admin/**"
             exit 1
           fi
+          # The work session a comment on the preview goes to: the first uuid of
+          # the body's `Pod session:` line, and nothing else of that text. None:
+          # the preview has no Comment button.
+          SESSION="$(jq -r '.body // ""' <<<"$PR_JSON" | grep -i 'pod session' | grep -oiE '[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}' | head -n1 | tr '[:upper:]' '[:lower:]' || true)"
           {
             echo "number=${N}"
             echo "sha=${SHA}"
             echo "sha7=${SHA:0:7}"
+            echo "preview=pr-${N}-${SHA:0:7} ${SHA} ${SESSION}"
           } >> "$GITHUB_OUTPUT"
 
   announce:
@@ -116,7 +124,7 @@ jobs:
           set -euo pipefail
           MARK='<!-- pod-admin-preview -->'
           ID="$(gh api --paginate "repos/${REPO}/issues/${PR}/comments" \
-            --jq "map(select(.user.type==\"Bot\" and (.body|contains(\"${MARK}\")))) | .[0].id // empty" | head -n1)"
+            --jq "map(select(.user.type==\"Bot\" and (.body|contains(\"${MARK}\")))) | .[0].id // empty" | sed -n 1p)"
           LIVE=""
           PREV_URL=""
           if [ -n "$ID" ]; then
@@ -190,6 +198,8 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
           platforms: linux/amd64
+          build-args: |
+            POD_ADMIN_PREVIEW=${{ needs.resolve.outputs.preview }}
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -221,6 +231,8 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
           platforms: linux/amd64
+          build-args: |
+            POD_ADMIN_PREVIEW=${{ needs.resolve.outputs.preview }}
 
       - name: Digest reference
         id: digest
@@ -358,7 +370,7 @@ jobs:
           [[ "$PR" =~ ^[0-9]+$ ]] || exit 1
           MARK='<!-- pod-admin-preview -->'
           ID="$(gh api --paginate "repos/${REPO}/issues/${PR}/comments" \
-            --jq "map(select(.user.type==\"Bot\" and (.body|contains(\"${MARK}\")))) | .[0].id // empty" | head -n1)"
+            --jq "map(select(.user.type==\"Bot\" and (.body|contains(\"${MARK}\")))) | .[0].id // empty" | sed -n 1p)"
           LIVE=""
           PREV_URL=""
           if [ -n "$ID" ]; then

@@ -216,7 +216,7 @@ export const LinkTransitionPayload = z.looseObject({
 
 /** The status watcher's signal (`services/status/watcher.ts` `raise`). */
 export const StatusSignalPayload = z.looseObject({
-  /** stuck | late | approaching | hold_review_due | a dev signal. */
+  /** stuck | late | approaching | hold_review_due | quiet | a dev signal. */
   signal: z.string(),
   subjectType: z.string(),
   subjectId: id,
@@ -232,6 +232,17 @@ export const StatusSignalPayload = z.looseObject({
   beganAt: z.string().optional(),
   headline: z.string().optional(),
   detail: z.string().optional(),
+});
+
+/** A record's declared date came (`services/date-reached/run-date-reached.ts`). */
+export const DateReachedPayload = z.looseObject({
+  profileSlug: z.string(),
+  /** The date property's slug. */
+  field: z.string(),
+  /** Its declared temporal role: at | start | end. */
+  role: z.string(),
+  /** The value as the record holds it (a day, or an instant). */
+  date: z.string(),
 });
 
 // ── Focus sessions and goals ────────────────────────────────────────────────
@@ -455,6 +466,18 @@ export const AccessRequestDecidedPayload = z.looseObject({
   requestId: id,
   status: z.enum(["allowed", "dismissed"]),
   decidedByUserId: id,
+});
+
+/**
+ * `automation.conversation_left_out`: it read less, a message did not start it,
+ * the message named no conversation, it read fewer records because not
+ * everybody who reads the run may read them, or a record did not start it
+ * because it reads the whole pod and not everybody there reads that record. Its person's own event, in no
+ * space.
+ */
+export const AutomationConversationLeftOutPayload = z.looseObject({
+  what: z.enum(["read", "start", "unnamed", "records", "record_start"]),
+  inSpace: z.boolean(),
 });
 
 /** `automation.turned_off`: the pod moved it to `error`; why, as its author reads it. */
@@ -782,6 +805,13 @@ export const StandingSentPayload = z.looseObject({
   rules: z.array(
     z.looseObject({ skillId: id, revision: z.number().nullable() })
   ),
+});
+
+/** A public link was handed back to be copied again (`public-link.ts`). */
+export const SharingLinkCopiedPayload = z.looseObject({
+  shareId: id,
+  resourceType: z.string(),
+  resourceId: id,
 });
 
 /** A stored skill's body was loaded (`delivery-record.ts`). */

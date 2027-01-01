@@ -25,6 +25,7 @@ import type { ReactNode } from "react";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { navHref } from "../../../../lib/console-nav";
 import { bundleCellAbsenceKind } from "../../../_lib/bundle-cell/absence";
+import { NeedsPlan } from "../../../_lib/bundle-cell/needs-plan";
 import type { BundleCellPlacement } from "../../../_lib/bundle-cell/placement";
 import { RendererSkeleton } from "../../../_lib/object/content/module-frame";
 import {
@@ -144,25 +145,32 @@ function HealthDoor() {
 
 function ForecastAbsent({ why }: { why: "plan" | "older" | "unavailable" }) {
   const t = useT(STORAGE_CATALOGS);
-  const titled = why !== "unavailable";
-  const title =
-    why === "older" ? t("forecast.old.title") : t("forecast.plan.title");
-  const body =
-    why === "older"
-      ? t("forecast.old.body")
-      : why === "plan"
-        ? t("forecast.plan.body")
-        : t("forecast.unavailable");
+  if (why === "plan") {
+    return (
+      <section
+        className="flex flex-col items-start gap-1 rounded-lg bg-content2 px-4 py-4"
+        data-testid="forecast-absent"
+      >
+        <NeedsPlan body={t("forecast.plan.body")} />
+        <HealthDoor />
+      </section>
+    );
+  }
+  const older = why === "older";
   return (
     <section
-      aria-label={title}
+      aria-label={older ? t("forecast.old.title") : undefined}
       className="flex flex-col items-start gap-1 rounded-lg bg-content2 px-4 py-4"
       data-testid="forecast-absent"
     >
-      {titled && (
-        <p className="text-small font-medium text-foreground">{title}</p>
+      {older && (
+        <p className="text-small font-medium text-foreground">
+          {t("forecast.old.title")}
+        </p>
       )}
-      <p className="max-w-prose text-small text-foreground/70">{body}</p>
+      <p className="max-w-prose text-small text-foreground/70">
+        {older ? t("forecast.old.body") : t("forecast.unavailable")}
+      </p>
       <HealthDoor />
     </section>
   );

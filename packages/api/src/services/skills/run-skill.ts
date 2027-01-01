@@ -21,8 +21,14 @@
  *
  * Callers keep their own gates. This door decides nothing; it only runs.
  */
-import { db, eq } from "@synap/database";
+import {
+  accountRefusalMessage,
+  db,
+  eq,
+  refusesAccountOf,
+} from "@synap/database";
 import { skills } from "@synap/database/schema";
+import { askersAccountMessage } from "../../connectors/askers-account.js";
 import { enqueueBoxRun } from "../box-runs/box-runs.js";
 import {
   dryRunSkillViaIS,
@@ -82,6 +88,15 @@ export async function runSkill(
     if (args.dryRun) {
       return { success: false, error: BOX_NO_PREVIEW, executionTimeMs: 0 };
     }
+    // Their computer is theirs too: another person's request does not run on it.
+    if (refusesAccountOf(args.userId)) {
+      return {
+        success: false,
+        error: accountRefusalMessage(),
+        errorClass: "permission",
+        executionTimeMs: 0,
+      };
+    }
     const queued = await enqueueBoxRun({
       skillId: args.skillId,
       parameters: args.parameters,
@@ -106,8 +121,25 @@ export async function runSkill(
 
   const { provenance: _provenance, ...runArgs } = args;
   if (skillRuntime() === "pod") return runSkillInSandbox(runArgs);
+  // Another person's request runs on the pod only.
+  if (refusesAccountOf(args.userId)) {
+    return {
+      success: false,
+      error:
+        "This request is another person's. Skills run on a service here that cannot be kept to their own accounts, so nothing ran.",
+      executionTimeMs: 0,
+    };
+  }
   if (args.podFiles) return bytesRefused("the Intelligence Service runtime");
   if (selected) return selectorRefused("the Intelligence Service runtime");
+  // Nor can it hold a call to the asker's account (`askers-account.ts`).
+  if (args.askedAs !== undefined && args.askedAs?.id !== args.userId) {
+    return {
+      success: false,
+      error: await askersAccountMessage(args.askedAs),
+      executionTimeMs: Date.now() - startTime,
+    };
+  }
   // Rollback path. The IS forwards no agent identity, session or verb act:
   // that is the gap R2 closes, kept only for SKILL_RUNTIME=is.
   if (args.dryRun) {

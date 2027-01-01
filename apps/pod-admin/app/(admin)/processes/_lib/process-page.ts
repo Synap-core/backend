@@ -356,6 +356,29 @@ export function providerChoices(
   return out;
 }
 
+/**
+ * What keeps the process from working, in one line: the needs no provider
+ * fills, a connection someone must make. A bare tool or command it lists is
+ * not one (an agent brings its own), nor is a need that could not be checked.
+ * Null when nothing is missing.
+ */
+export function blockedByWords(
+  read: Pick<ProcessRead, "needs">,
+  locale: Locale
+): Words | null {
+  const missing = read.needs.filter(
+    (need) => need.kind !== "capability" && need.state === "empty"
+  );
+  if (missing.length === 0) return null;
+  return {
+    key: "needs.blocked",
+    params: {
+      n: missing.length,
+      need: needRow(missing[0]!, locale).label,
+    },
+  };
+}
+
 /** What a step may use, in words; null when it uses the process's own list. */
 export function stepUses(
   step: Pick<ProcessStep, "tools" | "requires">

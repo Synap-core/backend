@@ -13,7 +13,7 @@
  *     applies (`document-edit-access.ts`), as SQL;
  *   - entity   → the `entities` rule (`scopedDb(entities)`'s floor).
  *
- * Importing this module registers both. It is imported by
+ * Importing this module registers them all. It is imported by
  * `utils/channel-visibility.ts` (every api channel read) and by
  * `document-edit-access.ts`, so the `@synap/api/document-access` entry the
  * realtime server bundles registers them in that process too.
@@ -29,7 +29,13 @@ import {
   sql as drizzleSql,
   type SQL,
 } from "drizzle-orm";
-import { documents, entities, views } from "@synap/database/schema";
+import {
+  documents,
+  entities,
+  focusSessions,
+  projectTracks,
+  views,
+} from "@synap/database/schema";
 import { registerObjectRoomFloor } from "@synap/database/channel-visibility";
 // The access index (not its leaf modules): importing it runs the registry, so
 // the `documents` / `views` / `entities` rules exist whenever a floor runs.
@@ -38,6 +44,7 @@ import {
   getVisibilityEntry,
   visibilityPredicate,
 } from "../access/index.js";
+import { sessionReadableWhere } from "../access/session-visibility.js";
 
 const qb = new QueryBuilder();
 
@@ -99,9 +106,40 @@ export function entityReadableWhere(
   );
 }
 
+/** The goal read floor (the `project_tracks` rule), correlated to `trackId`. */
+export function goalReadableWhere(
+  userId: string,
+  trackId: AnyPgColumn | SQL
+): SQL {
+  return exists(
+    qb
+      .select({ one: drizzleSql`1` })
+      .from(projectTracks)
+      .where(and(eq(projectTracks.id, trackId), ruleFor(projectTracks, userId)))
+  );
+}
+
 registerObjectRoomFloor("document", (userId, objectId) =>
   documentReadableWhere(userId, objectId as AnyPgColumn)
 );
 registerObjectRoomFloor("entity", (userId, objectId) =>
   entityReadableWhere(userId, objectId as AnyPgColumn)
+);
+registerObjectRoomFloor("track", (userId, objectId) =>
+  goalReadableWhere(userId, objectId as AnyPgColumn)
+);
+// A session: a person's rule (its owner, or a seat in its room). It opens no
+// channel, a session's room being its roster's.
+registerObjectRoomFloor("focus_session", (userId, objectId) =>
+  exists(
+    qb
+      .select({ one: drizzleSql`1` })
+      .from(focusSessions)
+      .where(
+        and(
+          eq(focusSessions.id, objectId),
+          sessionReadableWhere({ userId, roster: true })
+        )
+      )
+  )
 );

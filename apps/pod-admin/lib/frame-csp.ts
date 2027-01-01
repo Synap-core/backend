@@ -113,17 +113,22 @@ export const SHEET_FRAME_ANCESTORS = "frame-ancestors 'none'";
 export function frameCspHeaders(
   mode: FrameCspMode,
   sheet: boolean,
-  ancestors: string
+  ancestors: string,
+  /**
+   * The `frame-src` rule of this response. Only the connect page of a person
+   * who came from an app passes another (`lib/connect-frame.ts`: the Connect
+   * UI's origin and no other); every other response keeps `'none'`.
+   */
+  frameSrc: string = FRAME_CSP_POLICY
 ): { name: string; value: string }[] {
   const framedBy = sheet ? SHEET_FRAME_ANCESTORS : ancestors;
-  const enforced =
-    mode === "enforce" ? `${FRAME_CSP_POLICY}; ${framedBy}` : framedBy;
+  const enforced = mode === "enforce" ? `${frameSrc}; ${framedBy}` : framedBy;
   return [
     ...(mode === "report-only"
       ? [
           {
             name: "Content-Security-Policy-Report-Only",
-            value: FRAME_CSP_POLICY,
+            value: frameSrc,
           },
         ]
       : []),

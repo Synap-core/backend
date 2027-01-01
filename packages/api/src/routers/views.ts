@@ -40,6 +40,7 @@ import {
   documentVersions,
   entities,
   profiles,
+  liveRelationWhere,
   relations,
   profileScopeConditions,
   loadFacetSlugsBatch,
@@ -53,6 +54,7 @@ import {
   storedVersionValues,
   uploadDocumentVersionSnapshot,
   projectMembers,
+  resourceShares,
   listableEntityWhere,
   holdEchoes,
   getRequestGrant,
@@ -74,8 +76,15 @@ import { paginatedInput, buildPaginatedResponse } from "../utils/pagination.js";
 import { resolveFacetVisibilityScope } from "../utils/workspace-membership.js";
 import { workspaceLensWhere } from "../utils/user-visible-where.js";
 import { projectLensWhere, accessScopeWhere } from "../utils/project-scope.js";
+import { relationFilterFloor } from "../access/entity-read-floor.js";
+import { withReaderDays } from "../utils/entity-list-filters.js";
 import { membersOfWhere, readMembersOf } from "../utils/members-of-scope.js";
 import { escapeLikePattern } from "../utils/like-pattern.js";
+import {
+  viewPinFor,
+  metadataKeepingSharePin,
+  withoutSharePin,
+} from "../utils/view-share-pin.js";
 import {
   viewReadableWhere,
   exposedViewMemberWhere,
@@ -86,6 +95,7 @@ import {
   isProjectBoardManager,
 } from "../utils/project-board.js";
 import { recordSessionArtifact } from "../services/focus-sessions/record-session-artifact.js";
+import { revokeRows } from "../services/sharing/page-share-rows.js";
 import { loadVisibleProject } from "../services/projects/load-visible-project.js";
 import {
   ScopedBoardError,
@@ -211,7 +221,7 @@ function viewLensWhere(
 // role-as-lens (facetLens) + full exposure (project + visible_to). Previously
 // hand-rolled with owner-only pod-wide + project-only exposure, so a role-shared
 // entity was invisible in a co-member's view while showing in their list.
-function entityLensWhereForViews(
+export function entityLensWhereForViews(
   userId: string,
   lens: string | null | undefined,
   includePodWide: boolean
@@ -571,6 +581,10 @@ export async function assertBoardUnchanged(
   }
 }
 
+/** Why an untrusted framed view's `create_view` is refused (frame contract 76). */
+export const UNTRUSTED_VIEW_CREATE_VIEW =
+  "This view is not trusted to make a view for you: make it from Views.";
+
 export const viewsRouter = router({
   /**
    * Create a new view (Synchronous: Direct DB insert)
@@ -636,9 +650,41 @@ export const viewsRouter = router({
          * caller (`loadVisibleProject`), or the create is NOT_FOUND.
          */
         projectId: z.string().uuid().optional(),
+        /**
+         * The FRAMED VIEW asking (frame contract 76: the command bar makes a
+         * view, `create_view`), as pod admin's frame host stamps it: an
+         * IDENTITY, never a trust claim. Its trust is resolved from the pod's
+         * own rows (`resolveViewTrust`); an untrusted view writes nothing.
+         */
+        viewContext: z
+          .object({
+            viewId: z.string().uuid().optional(),
+            typeKey: z.string().max(200).optional(),
+          })
+          .optional(),
       })
     )
-    .mutation(async ({ input, ctx }) => {
+    .mutation(async ({ input: stamped, ctx }) => {
+      const { viewContext, ...input } = stamped;
+      // An untrusted framed view writes nothing: refused BEFORE a pin, an
+      // audit row or a proposal is made (the same check as `library.add`).
+      // A pod-wide view skips the governance gate below, so this is the one
+      // check that holds there too.
+      if (viewContext) {
+        const { resolveViewTrust } =
+          await import("../services/view-trust-service.js");
+        const trust = await resolveViewTrust(
+          viewContext,
+          ctx.userId,
+          input.workspaceId ?? ctx.workspaceId ?? null
+        );
+        if (!trust.trusted) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: UNTRUSTED_VIEW_CREATE_VIEW,
+          });
+        }
+      }
       // Decode an agent's XML-escaped name once, at the one create door —
       // see `entities/create.ts` for the full rationale.
       if (input.name) input.name = decodeHtmlEntities(input.name);
@@ -907,7 +953,7 @@ export const viewsRouter = router({
       const baseMetadata = {
         entityCount: 0,
         createdBy: ctx.userId,
-        ...input.metadata,
+        ...withoutSharePin(input.metadata ?? {}),
       };
 
       // Canvas views need a yjsRoomId for Yjs collaboration
@@ -1357,8 +1403,9 @@ export const viewsRouter = router({
 
       const lensWorkspaceId = view.workspaceId ?? null;
       // A PROJECT-PINNED view (W2a) narrows to its project whatever the input
-      // says; an input projectId can only narrow further (both are ANDed).
-      const pinnedProjectId = view.projectId ?? null;
+      // says; an input projectId can only narrow further (both are ANDed). A pin
+      // made by SHARING narrows only who the share admits (`viewPinFor`).
+      const pinnedProjectId = await viewPinFor(view, ctx.userId);
       // Pinned + no workspace ⇒ the caller's FULL visible access narrowed to
       // the project (a project spans workspaces) — the same rule as
       // `entities.list` with a project lens (entities/read.ts). Without a pin,
@@ -1497,11 +1544,13 @@ export const viewsRouter = router({
         const filterCompiler = new ViewFilterCompiler(dbInstance);
         try {
           const compiledFilters = await filterCompiler.compileFilters(
-            filters,
+            // A day relative to today is the viewer's day, in their zone.
+            await withReaderDays(filters, ctx.userId),
             view.scopeProfileIds,
             propertyMetaMap,
             ctx.workspaceId,
-            statusSubject
+            statusSubject,
+            relationFilterFloor(ctx.userId)
           );
 
           if (compiledFilters) {
@@ -1627,7 +1676,8 @@ export const viewsRouter = router({
               .where(
                 and(
                   inArray(relations.sourceEntityId, entityIds),
-                  inArray(relations.targetEntityId, entityIds)
+                  inArray(relations.targetEntityId, entityIds),
+                  liveRelationWhere()
                 )
               )
           : [];
@@ -1766,7 +1816,7 @@ export const viewsRouter = router({
         await db
           .update(views)
           .set({
-            metadata: input.metadata,
+            metadata: metadataKeepingSharePin(input.metadata),
             updatedAt: new Date(),
           })
           .where(eq(views.id, input.id));
@@ -1917,7 +1967,10 @@ export const viewsRouter = router({
             snapshotUpdatedAt: input.snapshotUpdatedAt,
             // Merge the metadata patch onto existing metadata (never replace).
             metadata: input.metadata
-              ? { ...metadata, ...input.metadata }
+              ? (metadataKeepingSharePin({
+                  ...metadata,
+                  ...input.metadata,
+                }) as unknown as Record<string, unknown>)
               : undefined,
           },
           ctx.userId,
@@ -2163,6 +2216,12 @@ export const viewsRouter = router({
           ctx.userId,
           fact
         );
+        // Copies of it sent to people stop with it.
+        await revokeRows(
+          tx,
+          eq(resourceShares.resourceId, input.id),
+          ctx.userId
+        );
         return oweEvent(tx, {
           ...owedOf(fact),
           subjectType: "view",
@@ -2248,10 +2307,7 @@ export const viewsRouter = router({
       await db
         .update(views)
         .set({
-          metadata: {
-            ...metadata,
-            entityOrders,
-          },
+          metadata: metadataKeepingSharePin({ ...metadata, entityOrders }),
           updatedAt: new Date(),
         })
         .where(eq(views.id, input.viewId));

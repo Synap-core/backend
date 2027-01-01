@@ -23,6 +23,8 @@ export interface ShotSpec {
   width: number;
   /** Viewport height of the PNG; 1000 when omitted. */
   height?: number;
+  /** The words' language; English when omitted. */
+  locale?: "en" | "fr";
   /** What the fake client answers. */
   reads: Reads;
   /** The page body, as pod admin mounts it. */
@@ -72,7 +74,7 @@ function polyfillBrowser(): void {
 /** Draws one shot. Returns the body HTML; throws when the shot proves nothing. */
 export async function renderShot(spec: ShotSpec): Promise<string> {
   polyfillBrowser();
-  setAmbientCatalogLocale("en");
+  setAmbientCatalogLocale(spec.locale ?? "en");
   (
     globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
   ).IS_REACT_ACT_ENVIRONMENT = true;
@@ -89,8 +91,17 @@ export async function renderShot(spec: ShotSpec): Promise<string> {
     await act(async () => {
       await Promise.resolve();
     });
+    // A state reached by presses comes a few steps later: wait for its words,
+    // a bounded number of times. A word that never comes is still red below.
+    const drawn = () => plain(host.textContent ?? "");
+    for (let i = 0; i < 40; i++) {
+      if (spec.shows.every((word) => drawn().includes(plain(word)))) break;
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      });
+    }
     const html = host.innerHTML;
-    const text = plain(host.textContent ?? "");
+    const text = drawn();
     const label = `${spec.screen}/${spec.state}`;
 
     const missed = unmockedReads();

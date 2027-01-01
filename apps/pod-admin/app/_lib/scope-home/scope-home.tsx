@@ -21,7 +21,7 @@
  * scope's space, so `proposed` is a success the receipt says.
  */
 
-import { useRef, useState, type ReactNode } from "react";
+import { useContext, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { Button } from "@heroui/react";
 import { FileText, LayoutGrid, Plus, Share2, Sparkles } from "lucide-react";
@@ -44,6 +44,10 @@ import { HIDDEN_CODES } from "../object/content/markdown-model";
 import { DocumentContentSection } from "../object/content/content-block";
 import { useDocumentContent } from "../object/content/use-document-content";
 import { useObjectRenderer } from "../object/content/use-object-renderer";
+import {
+  NormalVersionContext,
+  pickKeyOf,
+} from "../object/content/renderer-pick";
 import { spaceMapPlacement } from "../space-map/model";
 import {
   PickerBody,
@@ -242,26 +246,17 @@ function DrawnHome({
   scope,
   control,
   projectFilter = null,
-  holdForFilter = false,
-  onShowAll,
   unbound,
   mapHref = null,
-  quiet = false,
   read,
 }: {
   scope: HomeScope;
   /**
-   * The Home's state, when the page read it already (a goal's page shows its
-   * tabs by it). Such a page MUST hand it over: a second reader mounting on a
+   * The Home's state, when the page read it already. Such a page MUST hand it over: a second reader mounting on a
    * failed read asks again, the page goes back to waiting and takes this
    * away, and the failure is never said (seen in a browser, backend#2477).
    */
   read: HomeState;
-  /**
-   * The page already draws its one filled button (a goal's header): the act
-   * of an undrawable Home is then a quiet one.
-   */
-  quiet?: boolean;
   /** Where "Or open the map" leads, offered by the invitation only (a project's). */
   mapHref?: string | null;
   /** Opens the picker: the ONE act of the invitation and of an undrawable Home. */
@@ -281,15 +276,22 @@ function DrawnHome({
    * page ignores it.
    */
   projectFilter?: string | null;
-  /** The filter is being validated: draw the skeleton, not the unfiltered cell. */
-  holdForFilter?: boolean;
-  /** "Show all": clear the filter. Offered when the pod cannot narrow the cell. */
-  onShowAll?: () => void;
 }) {
   const t = useT(SCOPE_HOME_CATALOGS);
   const home = read;
+  // Its Home is its page and this is its normal version
+  // (`object/views/object-versions.tsx`): never the same Home a second time.
+  const isPage =
+    useContext(NormalVersionContext) ===
+    pickKeyOf(homeSubject(scope.of, scope.id));
   // Which filter the pod refused (one per filter: another project is a new try).
   const [refusedFor, setRefusedFor] = useState<string | null>(null);
+  if (isPage && (home.state === "cell" || home.state === "surface"))
+    return unbound ? (
+      <>{unbound}</>
+    ) : (
+      <p className="text-small text-foreground/70">{t("home.isPage")}</p>
+    );
   switch (home.state) {
     case "loading":
       return <RendererSkeleton fill subject="cell" />;
@@ -297,7 +299,6 @@ function DrawnHome({
       // Plain words, never the renderer's step: the Home could not be read.
       return <HomeReadFailed failure={home.failure} onRetry={home.retry} />;
     case "cell":
-      if (holdForFilter) return <RendererSkeleton fill subject="cell" />;
       if (projectFilter && refusedFor === projectFilter) {
         // The pod will not narrow this cell: say so, never a blank.
         return (
@@ -314,11 +315,6 @@ function DrawnHome({
                 {t("home.filter.refused.body")}
               </p>
             </div>
-            {onShowAll && (
-              <Button size="sm" variant="flat" onPress={onShowAll}>
-                {t("home.filter.showAll")}
-              </Button>
-            )}
           </section>
         );
       }
@@ -340,23 +336,18 @@ function DrawnHome({
           workspaceId={homeReadSpace(scope)}
           title={scope.name}
           fill
-          fallback={
-            <Undrawable scope={scope} control={control} quiet={quiet} />
-          }
+          fallback={<Undrawable scope={scope} control={control} />}
           subject="cell"
         />
       );
     case "hidden":
-      return (
-        <Undrawable scope={scope} control={control} quiet={quiet} hidden />
-      );
+      return <Undrawable scope={scope} control={control} hidden />;
     case "undrawable":
       return (
         <Undrawable
           scope={scope}
           control={control}
           title={home.title ?? null}
-          quiet={quiet}
         />
       );
     case "surface":
@@ -370,7 +361,7 @@ function DrawnHome({
           <HomePage documentId={home.surface.id} title={home.title ?? null} />
         );
       }
-      return <Undrawable scope={scope} control={control} quiet={quiet} />;
+      return <Undrawable scope={scope} control={control} />;
     case "unbound":
       return unbound ? (
         <>{unbound}</>
@@ -452,13 +443,11 @@ function Undrawable({
   scope,
   control,
   title = null,
-  quiet = false,
   hidden = false,
 }: {
   scope: HomeScope;
   control: HomeControl;
   title?: string | null;
-  quiet?: boolean;
   /** A Home is set that this reader cannot open: the same EXPLAIN, its words. */
   hidden?: boolean;
 }) {
@@ -491,13 +480,7 @@ function Undrawable({
         )}
       </div>
       {!waiting && access !== "read-only" && (
-        <Button
-          size="sm"
-          {...(quiet
-            ? { variant: "flat" as const }
-            : { color: "primary" as const })}
-          onPress={control.open}
-        >
+        <Button size="sm" color="primary" onPress={control.open}>
           {t("home.undrawable.choose")}
         </Button>
       )}
@@ -550,14 +533,17 @@ function HomeReadFailed({
  * A view opened as the Home: drawn by the renderer the one resolution picks
  * for it (`RenderedObject`, subject `view`), else a door to its own page.
  */
-function HomeView({
+export function HomeView({
   viewId,
   title,
   scope,
+  failed,
 }: {
   viewId: string;
   title: string | null;
   scope: Pick<HomeScope, "workspaceId" | "readsIn">;
+  /** Drawn when the view cannot be (default: the failure, or its door). */
+  failed?: ReactNode;
 }) {
   const t = useT(SCOPE_HOME_CATALOGS);
   const query = trpc.views.get.useQuery({ id: viewId }, { retry: false });
@@ -577,10 +563,12 @@ function HomeView({
   if (query.isLoading) return <RendererSkeleton fill subject="view" />;
   if (query.error || !view) {
     return (
-      <ResourceRowError
-        message={t("home.failedRead")}
-        onRetry={() => void query.refetch()}
-      />
+      failed ?? (
+        <ResourceRowError
+          message={t("home.failedRead")}
+          onRetry={() => void query.refetch()}
+        />
+      )
     );
   }
   const name = view.name?.trim() || title || t("home.untitled");
@@ -603,21 +591,29 @@ function HomeView({
       workspaceId={homeReadSpace(scope, view.workspaceId)}
       title={name}
       fill
-      fallback={door}
+      fallback={failed ?? door}
     />
   );
 }
 
+/** What a document's read holds when there is something to show. */
+const DRAWN_PAGES: ReadonlySet<string> = new Set(["page", "content"]);
+
 /** A page (a document) opened as the Home, run in the isolated frame. */
-function HomePage({
+export function HomePage({
   documentId,
   title,
+  failed,
 }: {
   documentId: string;
   title: string | null;
+  /** Drawn when the page cannot be (default: its own state, with Retry). */
+  failed?: ReactNode;
 }) {
   const t = useT(SCOPE_HOME_CATALOGS);
   const page = useDocumentContent(documentId);
+  if (failed && page.content && !DRAWN_PAGES.has(page.content.kind))
+    return <>{failed}</>;
   // Bare: a stored page runs full size and fills the Home (no section card);
   // `title` only names its frame.
   return (
@@ -891,18 +887,30 @@ function HomePickerBody({
   );
   // The pages and documents of the scope's space: a page runs in its frame, a
   // document is read. Two reads (one per kind), merged; a failure of either is
-  // said, never an empty list.
+  // said, never an empty list. Each read is narrowed to the space ON THE POD
+  // (`workspaceId`): pod-wide, a busy pod's 20 most recent pages need not
+  // hold this space's, nor the page its template ships.
   const isKind = scope.of === "profile";
   // A kind's Home is a view or a cell in a binding: no page, no whiteboard,
   // no space map to choose from.
   const pagesEnabled = canPickView && Boolean(scope.workspaceId) && !isKind;
   const pageReads = [
     trpc.documents.list.useQuery(
-      { type: "html", limit: HOME_PAGES_LIMIT, offset: 0 },
+      {
+        type: "html",
+        limit: HOME_PAGES_LIMIT,
+        offset: 0,
+        workspaceId: scope.workspaceId ?? undefined,
+      },
       { enabled: pagesEnabled, retry: false, staleTime: 30_000 }
     ),
     trpc.documents.list.useQuery(
-      { type: "markdown", limit: HOME_PAGES_LIMIT, offset: 0 },
+      {
+        type: "markdown",
+        limit: HOME_PAGES_LIMIT,
+        offset: 0,
+        workspaceId: scope.workspaceId ?? undefined,
+      },
       { enabled: pagesEnabled, retry: false, staleTime: 30_000 }
     ),
   ];
@@ -1311,7 +1319,15 @@ function HomePickerBody({
                 pageKey(p.id),
                 <FileText className="h-4 w-4" aria-hidden />,
                 p.title || t("home.untitled"),
-                pageTypeName(p.type)
+                pageTypeName(p.type),
+                // The page the template ships: suggested when the space has
+                // no Home, else tagged as coming with it (as a view is).
+                suggested === pageKey(p.id)
+                  ? t("home.pick.suggested")
+                  : declared?.kind === "document" &&
+                      declared.documentId === p.id
+                    ? t("home.pick.fromTemplate")
+                    : undefined
               )
             )}
             {shownPages.length < pages.length && (

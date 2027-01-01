@@ -33,7 +33,14 @@ vi.mock("@synap/database", async (importOriginal) => {
         return fn(this);
       },
       select: () => ({
-        from: () => ({ where: () => ({ limit: async () => h.storedRows }) }),
+        from: () => ({
+          where: () => ({
+            limit: () =>
+              Object.assign(Promise.resolve(h.storedRows), {
+                for: async () => h.storedRows,
+              }),
+          }),
+        }),
       }),
       insert: () => ({
         values: (v: Record<string, unknown>) => {
@@ -167,14 +174,16 @@ describe("a stored egress grant counts on a source-only re-push", () => {
   const FETCH =
     'export default () => { fetch("https://api.vendor.com/v1"); return null; };';
 
-  it("granted origin: written", async () => {
+  it("new code naming a site the cell had: written, without the site", async () => {
     h.storedRows = [
       { rendererType: "frame", externalHosts: ["https://api.vendor.com"] },
     ];
-    await expect(
-      defineCell(base({ rendererType: "frame", rendererSource: FETCH }))
-    ).resolves.toBeDefined();
+    const cell = await defineCell(
+      base({ rendererType: "frame", rendererSource: FETCH })
+    );
+    expect(cell.lostSites).toEqual(["https://api.vendor.com"]);
     expect(h.inserted).toHaveLength(1);
+    expect(h.inserted[0]).toMatchObject({ externalHosts: null });
   });
 
   it("no grant: refused", async () => {

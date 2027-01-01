@@ -303,8 +303,18 @@ describe("T8: who may publish records into a site", () => {
       projectId: P,
       entityIds: [rec.one, rec.two, rec.three],
     });
-    // Ids only: no snapshot value ever travels in the proposal.
-    expect(JSON.stringify(gate.data)).not.toMatch(/title|secret-value/);
+    // What goes public of each record, by field name: no value ever travels in
+    // the proposal, a record's own name included (its space may be another).
+    expect(JSON.stringify(gate.data)).not.toMatch(
+      /(one|two|three) title|secret-value|2020/
+    );
+    expect(gate.data).toMatchObject({
+      records: [rec.one, rec.two, rec.three].map((entityId) => ({
+        entityId,
+        versionId: null,
+        publicFields: ["title", "year"],
+      })),
+    });
     expect(await world.members(sites.P!.siteId)).toHaveLength(0);
   });
 
@@ -520,5 +530,174 @@ describe("unpublishing records from a site narrows: direct for an agent", () => 
         )
       )?.code
     ).toBe("FORBIDDEN");
+  });
+});
+
+describe("each record approved is the record that was reviewed", () => {
+  let n = 0;
+  /** An agent asks for two records of the site: one will change, one will not. */
+  const asked = async () => {
+    const make = async (name: string) => {
+      const r = await world.record({
+        ownerId: A,
+        workspaceId: W,
+        profileId: paper,
+        title: name,
+        properties: { year: 2020, secretNote: "mine" },
+        body: `${name} body`,
+      });
+      await world.fileInto(r.id, P, A);
+      return { id: r.id, documentId: r.documentId! };
+    };
+    n += 1;
+    const changing = await make(`Changing ${n}`);
+    const steady = await make(`Steady ${n}`);
+    const { rows } = await world.q<{ id: string }>(
+      `select id from document_versions where document_id=$1`,
+      [changing.documentId]
+    );
+    await agent.publishToSite({
+      siteId: sites.P!.siteId,
+      entityIds: [changing.id, steady.id],
+    });
+    const payload = h.gateCalls.at(-1)!.data as Record<string, unknown>;
+    return { changing, steady, version: rows[0]!.id, payload };
+  };
+  const memberOf = async (id: string) =>
+    (await world.members(sites.P!.siteId)).find((r) => r.resource_id === id);
+  /** The one that changed is skipped and named; the other is published. */
+  const skipsOnly = async ({
+    changing,
+    steady,
+    payload,
+  }: Awaited<ReturnType<typeof asked>>) => {
+    const out = await approve(payload);
+    expect(out.refusals).toEqual([
+      expect.stringMatching(
+        new RegExp(`${changing.id}.*changed since.*Ask to publish it again`)
+      ),
+    ]);
+    expect(await memberOf(changing.id)).toBeUndefined();
+    expect(await memberOf(steady.id)).toMatchObject({ state: "published" });
+  };
+
+  it("the request says each record's version and public fields", async () => {
+    const { changing, steady, version, payload } = await asked();
+    expect(payload.records).toEqual([
+      {
+        entityId: changing.id,
+        versionId: version,
+        versionNumber: 1,
+        versionReleased: false,
+        publicFields: ["title", "year"],
+        fingerprint: expect.stringMatching(/^[0-9a-f]{64}$/),
+      },
+      expect.objectContaining({ entityId: steady.id, versionNumber: 1 }),
+    ]);
+  });
+
+  it("text saved since is not published: the version that was asked is", async () => {
+    const { changing, version, payload } = await asked();
+    const later = await world.checkpoint(
+      changing.documentId,
+      2,
+      "never seen",
+      A
+    );
+    expect(await approve(payload)).not.toHaveProperty("refusals");
+    expect(await memberOf(changing.id)).toMatchObject({
+      published_document_version_id: version,
+    });
+    // By hand, the owner publishes what is there now, as before.
+    await human(A).publishToSite({
+      siteId: sites.P!.siteId,
+      entityIds: [changing.id],
+    });
+    expect(await memberOf(changing.id)).toMatchObject({
+      published_document_version_id: later,
+    });
+  });
+
+  it.each([
+    ["its name", `update entities set title='Salaries ' || $1 where id=$1`],
+    [
+      "a public field's value",
+      `update entities set properties = properties || '{"year":1999}'::jsonb where id=$1`,
+    ],
+    [
+      "one more public field",
+      `update entities set properties = properties || '{"venue":"Home"}'::jsonb where id=$1`,
+    ],
+    [
+      "one public field fewer",
+      `update entities set properties = properties - 'year' where id=$1`,
+    ],
+    ["its space", `update entities set workspace_id='${W2}' where id=$1`],
+    ["its document", `update entities set document_id=null where id=$1`],
+    [
+      "the version that was asked is gone",
+      `delete from document_versions where document_id=(select document_id from entities where id=$1)`,
+    ],
+  ])("skips and names a record that changed since: %s", async (_w, change) => {
+    const it = await asked();
+    await world.q(change, [it.changing.id]);
+    await skipsOnly(it);
+  });
+
+  it("skips a record whose space shows another field to the public since", async () => {
+    const { changing, steady, payload } = await asked();
+    await human(A).setPolicy({
+      workspaceId: W,
+      policy: sitePolicy({ entityFields: ["title", "year", "secretNote"] }),
+    });
+    try {
+      const out = await approve(payload);
+      expect(out.effect).toMatchObject({ applied: "none" });
+      expect(out.refusals).toHaveLength(2);
+      expect(await memberOf(changing.id)).toBeUndefined();
+      expect(await memberOf(steady.id)).toBeUndefined();
+    } finally {
+      await human(A).setPolicy({ workspaceId: W, policy: sitePolicy() });
+    }
+  });
+
+  it("skips a record whose address on the site moved since", async () => {
+    const { changing, payload } = await asked();
+    await human(A).configureSite({
+      projectId: P,
+      config: { version: 1, collections: { paper: { sort: ["-year"] } } },
+    });
+    try {
+      expect((await approve(payload)).refusals).toHaveLength(2);
+      expect(await memberOf(changing.id)).toBeUndefined();
+    } finally {
+      await human(A).configureSite({ projectId: P, config: CONFIG });
+    }
+  });
+
+  it("a field nobody outside sees may change", async () => {
+    const { changing, payload } = await asked();
+    await world.q(
+      `update entities set properties = properties || '{"secretNote":"new"}'::jsonb where id=$1`,
+      [changing.id]
+    );
+    expect(await approve(payload)).not.toHaveProperty("refusals");
+    expect(await memberOf(changing.id)).toMatchObject({ state: "published" });
+  });
+
+  it("a request that does not say it of every record is refused, and says to ask again", async () => {
+    const { changing, steady, payload } = await asked();
+    const records = payload.records as Array<Record<string, unknown>>;
+    const { fingerprint: _gone, ...first } = records?.[0] ?? {};
+    for (const said of [undefined, records?.slice(1), [first, records?.[1]]]) {
+      expect(await errOf(approve({ ...payload, records: said }))).toMatchObject(
+        {
+          code: "PRECONDITION_FAILED",
+          message: expect.stringMatching(/ask to publish them again/),
+        }
+      );
+    }
+    expect(await memberOf(changing.id)).toBeUndefined();
+    expect(await memberOf(steady.id)).toBeUndefined();
   });
 });
