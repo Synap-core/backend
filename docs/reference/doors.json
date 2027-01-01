@@ -3177,8 +3177,7 @@
       "class": "read",
       "rule": {
         "class": "read",
-        "target": { "on": "row", "table": "documents", "field": "documentId" },
-        "asksFirst": "go ahead"
+        "target": { "on": "row", "table": "documents", "field": "documentId" }
       },
       "from": "written"
     },
@@ -9341,8 +9340,7 @@
           "on": "row",
           "kindField": "resourceType",
           "field": "resourceId"
-        },
-        "asksFirst": "refuse"
+        }
       },
       "from": "written"
     },
@@ -9482,8 +9480,7 @@
       "class": "read",
       "rule": {
         "class": "read",
-        "target": { "on": "row", "table": "documents", "field": "documentId" },
-        "asksFirst": "go ahead"
+        "target": { "on": "row", "table": "documents", "field": "documentId" }
       },
       "from": "written"
     },
