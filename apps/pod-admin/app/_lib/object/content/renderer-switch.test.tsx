@@ -403,3 +403,32 @@ describe("a failed draw offers the basic look", () => {
     expect(askedCells()).toEqual([]);
   });
 });
+
+describe("the switch behind another button (“Create its page”)", () => {
+  const behind = () =>
+    html(
+      <RendererSwitch
+        subject={kanban}
+        workspaceId="ws-1"
+        viewConfig={{ groupBy: "stage" }}
+        placement="menu"
+        button={<button data-create="">Create its page</button>}
+      />
+    );
+  it("opens the same list, in place of the ⋯ button", () => {
+    reads.status = { data: STATUS };
+    const out = behind();
+    expect(out).toContain("data-create");
+    expect(out).not.toContain('data-renderer-switch="menu"');
+    expect(out).toContain("Sprint board");
+  });
+  it("is absent when what draws it now is all there is to pick", () => {
+    reads.status = {
+      data: {
+        ...STATUS,
+        installed: STATUS.installed.filter((c) => c.key !== SPRINT),
+      },
+    };
+    expect(behind()).toBe("");
+  });
+});

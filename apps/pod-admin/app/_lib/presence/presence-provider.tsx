@@ -105,6 +105,29 @@ type PresenceChallenge = inferRouterOutputs<AppRouter>["presence"]["challenge"];
 /** A challenge this close to its end is read again before the prompt. */
 const CHALLENGE_MARGIN_MS = 15_000;
 
+/** An up-front ask stays hidden this long; a slower read is shown, with its way out. */
+const SLOW_READ_MS = 1_000;
+
+/** A challenge read that has not answered by then has failed: Try again. */
+const READ_TIMEOUT_MS = 15_000;
+
+class ReadTimedOut extends Error {}
+
+/** `work`, or {@link ReadTimedOut} once `ms` have passed. */
+async function within<T>(work: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      work,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new ReadTimedOut()), ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** The ONE recovery door ("I lost my passkey"), a page of pod admin. */
 const RECOVERY_PATH = CONSOLE_PAGES.presenceRecovery.path;
 
@@ -118,9 +141,9 @@ interface Ask {
   refusal: PresenceRefusalCode;
   progress?: PresenceProgress;
   /**
-   * Asked before the first try (a sensitive request). The dialog opens only
-   * once the person can prove: no usable passkey, or an unreadable
-   * challenge, resolves null without showing it, and the pod decides.
+   * Asked before the first try (a sensitive request). The dialog opens once
+   * the person can prove, or once the read is slow (`SLOW_READ_MS`): no
+   * usable passkey, or a refused read, resolves null and the pod decides.
    */
   upFront: boolean;
   resolve: (proof: PresenceProof | null) => void;
@@ -132,7 +155,12 @@ type Outcome = { proof: PresenceProof | null } | { error: Error };
 type Phase =
   | { kind: "reading" }
   /** The pod's own words, shown small under the headline (never the headline). */
-  | { kind: "read-failed"; detail: string | null }
+  | {
+      kind: "read-failed";
+      detail: string | null;
+      /** An up-front ask's first read ran out of time: Try again is still that first read. */
+      mayPass?: boolean;
+    }
   | {
       kind: "ready";
       challenge: PresenceChallenge;
@@ -326,6 +354,8 @@ function PresenceDialog({
   // The last proof this dialog handed over was a typed code: a refusal of it
   // reopens on the code field, saying why.
   const typedLast = useRef(false);
+  // The passkey prompt on screen: "Not now" closes it.
+  const prompt = useRef<AbortController | null>(null);
   // The ask the latest read belongs to: a late answer of a closed ask is dropped.
   const live = useRef<Ask | null>(null);
   const setPhase = (forAsk: Ask, next: Phase) => {
@@ -348,7 +378,10 @@ function PresenceDialog({
   read.current = async (current: Ask, note: string | null, mayPass = false) => {
     setPhase(current, { kind: "reading" });
     try {
-      const challenge = await readChallenge(challengeInput(current.subject));
+      const challenge = await within(
+        readChallenge(challengeInput(current.subject)),
+        READ_TIMEOUT_MS
+      );
       if (
         mayPass &&
         (challenge.passkey === null || !isPasskeyAssertionSupported()) &&
@@ -359,7 +392,8 @@ function PresenceDialog({
       }
       setPhase(current, { kind: "ready", challenge, note });
     } catch (err) {
-      if (mayPass) {
+      const timedOut = err instanceof ReadTimedOut;
+      if (mayPass && !timedOut) {
         if (live.current === current) settle({ proof: null });
         return;
       }
@@ -367,7 +401,10 @@ function PresenceDialog({
       setPhase(current, {
         kind: "read-failed",
         detail:
-          err instanceof Error ? (readableError(err.message) ?? null) : null,
+          err instanceof Error && !timedOut
+            ? (readableError(err.message) ?? null)
+            : null,
+        mayPass,
       });
     }
   };
@@ -393,6 +430,18 @@ function PresenceDialog({
         : againNote(ask.refusal)
       : againNote(ask.refusal);
     void read.current(ask, note, ask.upFront);
+    // Slow: the dialog shows what it waits for, and "Not now".
+    const slow = setTimeout(
+      () =>
+        setState((prev) =>
+          prev.ask === ask ? { ...prev, shown: true } : prev
+        ),
+      SLOW_READ_MS
+    );
+    return () => {
+      clearTimeout(slow);
+      prompt.current?.abort();
+    };
   }, [ask]);
 
   async function submitCode(challenge: PresenceChallenge) {
@@ -417,9 +466,17 @@ function PresenceDialog({
       await read.current(ask, null);
       return;
     }
+    const asking = new AbortController();
+    prompt.current = asking;
     setPhase(ask, { kind: "signing", challenge });
     try {
-      const credential = await getPasskeyAssertion(challenge.passkey, route);
+      const credential = await getPasskeyAssertion(
+        challenge.passkey,
+        route,
+        asking.signal
+      );
+      // Given up on: a late signature never answers this ask or the next one.
+      if (asking.signal.aborted) return;
       // This browser reaches a passkey of this pod: remembered, so it is
       // not offered to set one up here.
       rememberThisDevicePasskey();
@@ -431,6 +488,7 @@ function PresenceDialog({
         },
       });
     } catch (err) {
+      if (asking.signal.aborted) return;
       const cancelled = err instanceof PasskeyCancelled;
       const offer = otherRoute(plan, route);
       const { word, name } = failedPromptWord({
@@ -461,10 +519,12 @@ function PresenceDialog({
   // A change this page makes itself (`doing`), not an approval: its own
   // words, and only this browser can prove it (no Relay).
   const doing = ask?.subject.doing ?? null;
-  const decline = () =>
+  const decline = () => {
+    prompt.current?.abort();
     settle({
       error: new PresenceDeclined(t(doing ? "declined.act" : "declined")),
     });
+  };
   const challenge =
     phase.kind === "ready" || phase.kind === "signing" ? phase.challenge : null;
   const progress = ask?.progress;
@@ -499,7 +559,13 @@ function PresenceDialog({
     toggle("setUp", false);
     if (ask) void read.current(ask, t("setUp.done"));
   };
-  const reread = () => ask && void read.current(ask, null);
+  const reread = () =>
+    ask &&
+    void read.current(
+      ask,
+      null,
+      phase.kind === "read-failed" && phase.mayPass === true
+    );
   const status = !view.status
     ? ""
     : "word" in view.status
@@ -669,11 +735,7 @@ function PresenceDialog({
           )}
         </ModalBody>
         <ModalFooter>
-          <Button
-            variant="light"
-            onPress={decline}
-            isDisabled={phase.kind === "signing"}
-          >
+          <Button variant="light" onPress={decline}>
             {t(view.decline)}
           </Button>
           {/* With the panel open, its own actions lead; the way out stays. */}

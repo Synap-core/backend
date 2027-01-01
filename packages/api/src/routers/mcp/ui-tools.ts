@@ -27,6 +27,7 @@ import {
   type Resource,
   type Tool,
 } from "@modelcontextprotocol/sdk/types.js";
+import { frameExternalOrigins } from "@synap-core/types/cell-bridge";
 import {
   SLOT_TO_CONTENT_KIND,
   type RendererContentKind,
@@ -235,6 +236,8 @@ export async function readUiResource(
       uri,
     });
   }
+  // The client writes these into its own policy: only what ours would carry.
+  const connectDomains = frameExternalOrigins(renderer.externalHosts);
   return {
     contents: [
       {
@@ -243,12 +246,8 @@ export async function readUiResource(
         text: renderer.rendererSource,
         // Spec: `_meta.ui.csp` sits on the CONTENT item. No hosts → no csp,
         // so the host applies its default deny-all egress.
-        ...(renderer.externalHosts.length > 0
-          ? {
-              _meta: {
-                ui: { csp: { connectDomains: renderer.externalHosts } },
-              },
-            }
+        ...(connectDomains.length > 0
+          ? { _meta: { ui: { csp: { connectDomains } } } }
           : {}),
       },
     ],

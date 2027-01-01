@@ -441,6 +441,7 @@ export const en = {
   "import.approveCount": "Approve {ticked} of {total}",
   "vault.showAll": "Show all {n}",
   // The confirm sheet an app opens in a popup (`sheet-model.ts`).
+  "confirmSheet.back": "Back to the app",
   "confirmSheet.close": "You can close this window.",
   "confirmSheet.sending": "Sending your answer to the app…",
   "confirmSheet.approved": "Approved. Your answer was sent back to the app.",
@@ -467,6 +468,7 @@ export const en = {
 
 export const fr: Catalog<typeof en> = {
   "confirmSheet.changed": "Cette demande a changé\u00a0: relisez-la.",
+  "confirmSheet.back": "Revenir à l’appli",
   "confirmSheet.close": "Vous pouvez fermer cette fenêtre.",
   "confirmSheet.sending": "Envoi de votre réponse à l’application…",
   "confirmSheet.approved":
