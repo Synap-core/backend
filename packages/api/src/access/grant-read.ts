@@ -135,6 +135,8 @@ import { grantRequestKey } from "@synap/governance-policy";
 import { parsePlace, placeSpaceIds } from "@synap-core/types/grants";
 import {
   accessScopeWhere,
+  exposureMemberWhere,
+  VISIBLE_TO,
   homeSpaceDocumentInSpacesWhere,
   homeSpaceInSpacesMemberWhere,
   podSharedDocumentInSpacesWhere,
@@ -177,6 +179,11 @@ export interface GrantReadSpec {
    * on each of them (`grantRequestsForWrite`). A person's role on such a project
    * limits the row further than their role in its space.
    */
+  /**
+   * The rows the person owns or was given by name: in no space, a role that
+   * follows their other seats (`PersonGrant.podFollowsSeats`) does not limit them.
+   */
+  mine?: (userId: string) => SQL;
   filed?: {
     /** The space a row in NO space is homed in: a person's role there answers. */
     home?: AnyPgColumn;
@@ -204,6 +211,11 @@ export const GRANT_READ_SPECS = new Map<object, GrantReadSpec>([
       kind: { typeColumn: entities.type, profileIdColumn: entities.profileId },
       // Filed in the project (`belongs_to_project`).
       projectReach: (ids) => projectLensWhere(entities.id, ids),
+      mine: (u) =>
+        or(
+          eq(entities.userId, u),
+          exposureMemberWhere(entities.id, u, [VISIBLE_TO])
+        )!,
       filed: {
         home: entities.homeWorkspaceId,
         in: (ids) => projectLensWhere(entities.id, ids),
@@ -889,7 +901,12 @@ function personKeyReadClause(
         ? []
         : [and(inSpaces(spaces), reads(x.permissions))];
     }),
-    and(unseated, reads(person.podPermissions)),
+    and(
+      unseated,
+      person.podFollowsSeats && userId && s?.mine
+        ? or(s.mine(userId), reads(person.podPermissions))
+        : reads(person.podPermissions)
+    ),
   ];
   const place = or(...byPlace);
   const seats = scopes.filter(

@@ -493,6 +493,12 @@ export interface PersonGrant {
   readonly personId: string;
   readonly grant: KeyGrant;
   readonly podPermissions: readonly string[];
+  /**
+   * True when `podPermissions` is not a role chosen on their pod seat but the
+   * narrowest of the roles chosen on their other seats: what they own or were
+   * given by name in no space stays readable.
+   */
+  readonly podFollowsSeats?: boolean;
   /** The spaces where they hold a seat; the pod's role answers in any other. */
   readonly seatedSpaceIds?: readonly string[];
   /**

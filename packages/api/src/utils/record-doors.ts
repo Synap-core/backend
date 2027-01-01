@@ -451,6 +451,10 @@ export const RECORD_WRITERS: Readonly<Record<string, RecordWriter>> = {
 export const NOT_A_RECORD: Readonly<
   Record<string, { writes: number; why: string }>
 > = {
+  "packages/database/src/utils/seat-role-write.ts": {
+    writes: 1,
+    why: "a seat row of a space or a project, held by a variable: never `entities`",
+  },
   "packages/api/src/access/scoped-db.ts": {
     writes: 3,
     why: "the shared write helper; no caller passes `entities`",

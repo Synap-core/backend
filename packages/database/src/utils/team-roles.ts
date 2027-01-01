@@ -48,6 +48,7 @@ import {
   type GrantRequest,
   type GrantScope,
   HIDDEN_FIELDS,
+  parsePermission,
   UNCHOSEN_VIEWERS,
   unchosenViewerKey,
 } from "@synap-core/types/grants";
@@ -1458,6 +1459,34 @@ function allSeats(p: PlacedSeats): PlacedSeat[] {
   ];
 }
 
+/**
+ * What two permission lists both allow: a pattern of one that the other's
+ * pattern covers is kept as the narrower of the two. A partial overlap
+ * (`entity.*.read` with `entity.deal.*`) is left out: the answer is never
+ * wider than either role.
+ */
+export function narrowestOf(
+  a: readonly string[],
+  b: readonly string[]
+): string[] {
+  const covers = (p: string, q: string) => {
+    const x = parsePermission(p);
+    const y = parsePermission(q);
+    return (
+      x.length <= y.length && x.every((seg, i) => seg === "*" || seg === y[i])
+    );
+  };
+  const out = new Set<string>();
+  for (const p of a)
+    for (const q of b) {
+      if (covers(p, q)) out.add(q);
+      else if (covers(q, p)) out.add(p);
+    }
+  // Nothing in common: keep the first list rather than an empty one, which
+  // names nothing and so limits nothing.
+  return out.size > 0 ? [...out] : [...a];
+}
+
 /** One person's grant from their seats and what each one reads with. */
 function grantFrom(
   personId: string,
@@ -1469,7 +1498,19 @@ function grantFrom(
   const readsWith = (s: PlacedSeat | null): readonly string[] =>
     (s && permissionsAt.get(s)) ?? ["*"];
 
-  const podPermissions = readsWith(podSeat);
+  // A pod seat holding no chosen role (the default Member) leaves a record in
+  // no space to the narrowest of the roles chosen on their other seats.
+  const chosenAt = (s: PlacedSeat) => permissionsAt.get(s) ?? null;
+  const podChosen = podSeat ? chosenAt(podSeat) : null;
+  const elsewhere = podChosen
+    ? []
+    : [...spaceSeats, ...projectSeats]
+        .map(chosenAt)
+        .filter((p): p is string[] => p !== null);
+  const podFollowsSeats = elsewhere.length > 0;
+  const podPermissions = podFollowsSeats
+    ? elsewhere.reduce((a, b) => narrowestOf(a, b))
+    : readsWith(podSeat);
   const seated = new Set(spaceSeats.map((s) => s.placeId!));
   const unseated = spaceIds.filter((id) => !seated.has(id));
 
@@ -1503,6 +1544,7 @@ function grantFrom(
     personId,
     grant: { scopes, clientId: null },
     podPermissions,
+    ...(podFollowsSeats ? { podFollowsSeats } : {}),
     seatedSpaceIds: [...seated],
     guestScopes: guests.map((s) => ({
       permissions: readsWith(s),

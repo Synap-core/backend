@@ -174,21 +174,21 @@ beforeEach(async () => {
   await nobodyChose();
 });
 
-describe("the message to an owner", () => {
-  it("one each, in their language, about their own people; an admin gets none", async () => {
+describe("the message to the pod's admins", () => {
+  it("one each, once, in their language; nothing is said about counts", async () => {
     await syncRolesToAnswerNotices();
     await syncRolesToAnswerNotices();
     expect(await messages()).toEqual([
       {
-        who: "Olive",
-        title: "2 people joined before roles existed",
+        who: "Adam",
+        title: "People joined before roles existed",
         body: "Should they take part, or only read?",
         status: "unread",
       },
       {
-        who: "Sam",
-        title: "1 personne est arrivée avant les rôles",
-        body: "Participer, ou seulement lire ?",
+        who: "Olive",
+        title: "People joined before roles existed",
+        body: "Should they take part, or only read?",
         status: "unread",
       },
     ]);
@@ -202,13 +202,13 @@ describe("the message to an owner", () => {
     expect(await messages()).toEqual([]);
   });
 
-  it("says how many are left, and closes once nobody is", async () => {
+  it("closes once nobody is left to answer for", async () => {
     await syncRolesToAnswerNotices();
     await answerRoles({ personId: OWNER, role: "member", keys: [ANA] });
     await syncRolesToAnswerNotices();
-    expect((await messages()).map((m) => [m.who, m.title, m.status])).toEqual([
-      ["Olive", "1 person joined before roles existed", "unread"],
-      ["Sam", "1 personne est arrivée avant les rôles", "actioned"],
+    expect((await messages()).map((m) => m.status)).toEqual([
+      "unread",
+      "unread",
     ]);
     await answerRoles({ personId: OWNER, role: "viewer" });
     await syncRolesToAnswerNotices();

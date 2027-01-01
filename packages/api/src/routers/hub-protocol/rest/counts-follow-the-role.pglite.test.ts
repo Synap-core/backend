@@ -60,6 +60,8 @@ const DEAL = randomUUID();
 const SECRET = "Big deal secret";
 const NO_SPACE_DEAL_FW = randomUUID();
 const NO_SPACE_DEAL_ED = randomUUID();
+const SHARED_DEAL = randomUUID(); // the owner's, shared with the pod by a role
+const SHARING_ROLE = randomUUID();
 
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -84,12 +86,6 @@ beforeAll(async () => {
      values ($1,'pod','Field worker','',$2::text[],true,'editor','{}'::jsonb,'person',false)`,
     [ROLE, ["entity.engagement.read", "entity.engagement.update"]]
   );
-  // The Field worker holds the role at the pod too: that is what answers for a
-  // record kept in no space.
-  await q(`update pod_members set team_role_id = $1 where user_id = $2`, [
-    ROLE,
-    FW,
-  ]);
   await q(
     `insert into workspace_members (id, workspace_id, user_id, role, team_role_id) values
        ($1,$4,$5,'owner',null), ($2,$4,$6,'editor',$8), ($3,$4,$7,'editor',null)`,
@@ -117,6 +113,22 @@ beforeAll(async () => {
        values ($1,$2,null,$3,'deal',$4,'{}'::jsonb,'{}'::jsonb)`,
       [id, owner, DEAL, SECRET]
     );
+  // A colleague's deal in no space, shared pod-wide through a role the space
+  // grants: every member of the space reads it on the floor.
+  await q(
+    `insert into profiles (id, slug, display_name, profile_kind, scope, entity_scope, is_active, ui_hints, origin, workspace_id)
+     values ($1,'shared-deal','Shared deal','role','system','workspace',true,'{}'::jsonb,'user',$2)`,
+    [SHARING_ROLE, W]
+  );
+  await q(
+    `insert into entities (id, user_id, workspace_id, profile_id, type, title, properties, system_data)
+     values ($1,$2,null,$3,'deal',$4,'{}'::jsonb,'{}'::jsonb)`,
+    [SHARED_DEAL, OWNER, DEAL, SECRET]
+  );
+  await q(
+    `insert into entity_facets (id, entity_id, profile_id, user_id, workspace_id) values ($1,$2,$3,$4,null)`,
+    [randomUUID(), SHARED_DEAL, SHARING_ROLE, OWNER]
+  );
 }, 120_000);
 
 /** The Hub as one person reaches it: the person set, then the role entered. */
@@ -185,9 +197,12 @@ describe("the space list counts the records in no space as the person reads them
   const podCount = async (u: string) =>
     (await get<List>(u, "/workspaces")).podEntityCount;
 
-  it("the Field worker's own deal in no space is not counted; the Editor's own is", async () => {
-    expect(await podCount(FW)).toBe(0);
-    expect(await podCount(ED)).toBe(1);
+  // The role sits on the space seat only: in no space it follows that seat
+  // (the pod seat holds no chosen role), and what a person owns stays theirs.
+  it("a role chosen on a space seat only: the person's own record in no space counts, a colleague's shared one does not; an Editor reads both", async () => {
+    expect(await podCount(FW)).toBe(1);
+    // The Editor reads their own and the colleague's shared deal.
+    expect(await podCount(ED)).toBe(2);
   });
 });
 

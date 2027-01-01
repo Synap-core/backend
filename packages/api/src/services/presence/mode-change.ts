@@ -32,19 +32,28 @@ const logger = createLogger({ module: "presence-mode" });
  * THE door that tells every pod admin: a change to the proof of presence, and
  * by whom (`security.presence_mode_changed`,
  * `security.presence_sensitivity_changed`), or what a start did with the
- * built-in tools (`system.built_in_tools`, nobody's act). A `notify` rule tells
+ * built-in tools (`system.built_in_tools`) or that people wait for a role
+ * (`roles.to_answer`), nobody's act. A `notify` rule tells
  * one owner of one thing, so it cannot. A notice that cannot be written is
  * logged as an error; what it tells of stands.
  */
 export async function notifyPodAdmins(
-  args: { data: Record<string, unknown> } & (
+  args: {
+    data: Record<string, unknown>;
+    /** What opens from the notice, and the words per admin (their language). */
+    workspaceUrl?: string;
+    dataFor?: (userId: string) => Promise<Record<string, unknown>>;
+  } & (
     | {
         type:
           | "security.presence_mode_changed"
           | "security.presence_sensitivity_changed";
         byUserId: string;
       }
-    | { type: "system.built_in_tools"; byUserId?: undefined }
+    | {
+        type: "system.built_in_tools" | "roles.to_answer";
+        byUserId?: undefined;
+      }
   )
 ): Promise<void> {
   const { type, byUserId } = args;
@@ -59,9 +68,12 @@ export async function notifyPodAdmins(
         workspaceId: spaceId,
         userId: admin.userId,
         sourceType: "system",
+        ...(args.workspaceUrl ? { workspaceUrl: args.workspaceUrl } : {}),
         ...(byUserId
           ? { sourceId: byUserId, data: { ...args.data, byUserId } }
-          : { data: args.data }),
+          : {
+              data: args.dataFor ? await args.dataFor(admin.userId) : args.data,
+            }),
       });
     }
   } catch (err) {

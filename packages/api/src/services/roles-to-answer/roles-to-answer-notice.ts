@@ -1,12 +1,14 @@
 /**
- * Each OWNER is told once that people who joined before roles existed wait for
- * their answer (`roles-to-answer.ts`): one message, in their language, that
- * opens People. An owner with nobody to answer for hears nothing.
+ * The pod's admins are told once that people who joined before roles existed
+ * wait for their answer (`roles-to-answer.ts`): one message, in their
+ * language, that opens People, through the shared admin door
+ * (`notifyPodAdmins`). It is a plain notice: it says no count, and is not
+ * brought up to date; it closes (status only) once nobody is left to answer
+ * for.
  *
- * Run at each start and with every catalog sync, and after an answer: the open
- * message says how many are left, and closes once nobody is. WHO WAS TOLD is
- * kept on the pod's settings, not read off the message: a person can delete a
- * message, and must not be told again.
+ * Run at each start and with every catalog sync, and after an answer. That the
+ * pod was told is kept on the pod's settings, not read off the message: a
+ * person can delete a message, and must not be told again.
  */
 import { createLogger } from "@synap-core/core";
 import { UNCHOSEN_VIEWERS } from "@synap-core/types/grants";
@@ -22,7 +24,6 @@ import {
   podSettings,
   writeMemberWhereNobodyChose,
 } from "@synap/database";
-import { NotificationService } from "../../notifications/NotificationService.js";
 import { podPublicOrigin } from "../../utils/deep-links.js";
 import { viewerLocale } from "../access-reading.js";
 import { ownersToAsk } from "./roles-to-answer.js";
@@ -33,15 +34,15 @@ const logger = createLogger({ module: "roles-to-answer-notice" });
 const waiting = { type: "roles.to_answer" } as const;
 export const ROLES_TO_ANSWER_TYPE = waiting.type;
 export const ROLES_TO_ANSWER_TOLD_SETTING = "rolesToAnswerTold";
+/** The one entry kept: the pod was told (the admins are told together). */
+const POD_TOLD = "pod";
 
 const en = {
-  title:
-    "{n, plural, one {# person} other {# people}} joined before roles existed",
+  title: "People joined before roles existed",
   body: "Should they take part, or only read?",
 } as const;
 const fr: Catalog<typeof en> = {
-  title:
-    "{n, plural, one {# personne est arrivée} many {# de personnes sont arrivées} other {# personnes sont arrivées}} avant les rôles",
+  title: "Des personnes sont arrivées avant les rôles",
   body: "Participer, ou seulement lire ?",
 };
 const CATALOGS = { en, fr };
@@ -60,38 +61,26 @@ export async function syncRolesToAnswerNotices(): Promise<void> {
       await writeMemberWhereNobodyChose(db);
     const owners = await ownersToAsk();
     const open = await openNotices();
-    const settled = open.filter((o) => !owners.has(o.userId)).map((o) => o.id);
+    // Closed once nobody is left to answer for.
+    const settled = owners.size === 0 ? open.map((o) => o.id) : [];
     if (settled.length > 0)
       await db
         .update(notifications)
         .set({ status: NotificationStatus.ACTIONED })
         .where(inArray(notifications.id, settled));
-    if (owners.size === 0) return;
-    const told = await alreadyTold();
-    for (const [userId, n] of owners) {
-      const t = createT(await viewerLocale(userId), CATALOGS);
-      const data = { title: t("title", { n }), body: t("body") };
-      const held = open.find((o) => o.userId === userId);
-      if (held) {
-        if (held.title !== data.title)
-          await db
-            .update(notifications)
-            .set(data)
-            .where(eq(notifications.id, held.id));
-        continue;
-      }
-      if (told.has(userId)) continue;
-      const id = await NotificationService.create({
-        type: ROLES_TO_ANSWER_TYPE,
-        userId,
-        workspaceId: null,
-        sourceType: "system",
-        workspaceUrl: peopleLink(),
-        groupKey: "roles-to-answer",
-        data,
-      });
-      if (id) await markTold(userId);
-    }
+    if (owners.size === 0 || (await alreadyTold()).size > 0) return;
+    // Mark first: a second start while this one tells must not tell twice.
+    await markTold(POD_TOLD);
+    const { notifyPodAdmins } = await import("../presence/mode-change.js");
+    await notifyPodAdmins({
+      type: ROLES_TO_ANSWER_TYPE,
+      data: {},
+      workspaceUrl: peopleLink(),
+      dataFor: async (userId) => {
+        const t = createT(await viewerLocale(userId), CATALOGS);
+        return { title: t("title"), body: t("body") };
+      },
+    });
   } catch (err) {
     logger.warn({ err }, "Roles to answer not said (tried again later)");
   }
