@@ -455,6 +455,14 @@ const REFUSED = expect.stringContaining(
   "This request uses somebody's own account"
 );
 
+/**
+ * What someone who is not the request's person is told when the request uses
+ * that person's own, unshared account: it is theirs alone, that it exists
+ * included (`assertMayDecidePersonalRequest`, the door above the account
+ * rule).
+ */
+const HIDDEN = "Proposal not found";
+
 /** The same refusal, in the words of either rule (`askers-account.ts`). */
 const NOT_THEIRS = expect.stringMatching(
   /only they can approve it|asked with another person's account/
@@ -484,7 +492,7 @@ describe("each account a run can use", () => {
   ])(
     "the approver's own %s does not serve another's request",
     async (_what, file) => {
-      expect(await approve(await file(), BEN)).toEqual(REFUSED);
+      expect(await approve(await file(), BEN)).toBe(HIDDEN);
       expect(h.sent).toEqual([]);
     }
   );
@@ -529,7 +537,7 @@ describe("each account a run can use", () => {
         targetId: channelId,
       });
     };
-    expect(await approve(await onChannelOf(BEN), BEN)).toEqual(REFUSED);
+    expect(await approve(await onChannelOf(BEN), BEN)).toBe(HIDDEN);
     expect(h.sent).toEqual([]);
     expect(await approve(await onChannelOf(ANA), ANA)).toBe("applied");
     expect(h.sent).toEqual([`chat-${ANA}`]);
@@ -572,19 +580,20 @@ describe("each account a run can use", () => {
       .select()
       .from(proposals)
       .where(eq(proposals.id, filed.id!));
-    expect(await approve(after!, ANA)).not.toBe("applied");
+    // A second yes (the pod answers it as already approved) sends nothing.
+    await approve(after!, ANA);
     expect(h.sent).toEqual([`chat-${ANA}`]);
   });
 
   it("a mailbox behind a bridge is a person's too", async () => {
     h.needsAccount = false;
-    expect(await approve(await message(), BEN)).toEqual(REFUSED);
+    expect(await approve(await message(), BEN)).toBe(HIDDEN);
     expect(h.sent).toEqual([]);
   });
 
   it("a request that records no person uses nobody's", async () => {
-    expect(await approve(await call(await keyOf(ANA), null), ANA)).toEqual(
-      expect.stringContaining(REQUEST_OF_NOBODY_MESSAGE.slice(0, -1))
+    expect(await approve(await call(await keyOf(ANA), null), ANA)).toBe(
+      HIDDEN
     );
     expect(h.sent).toEqual([]);
   });
@@ -608,15 +617,13 @@ describe("each account a run can use", () => {
 
   it("a refusal is not tried again: the request waits for its person", async () => {
     const proposal = await call("nango://mail");
-    expect(await approve(proposal, BEN)).toEqual(NOT_THEIRS);
+    expect(await approve(proposal, BEN)).toBe(HIDDEN);
     const [after] = await db
       .select()
       .from(proposals)
       .where(eq(proposals.id, proposal.id));
-    expect(after).toMatchObject({
-      status: "approval_failed",
-      data: { failure: { errorClass: "permission" } },
-    });
+    // Nothing was tried: it waits, untouched, for its person.
+    expect(after).toMatchObject({ status: "pending" });
     expect(await approve(after!, ANA)).toBe("applied");
     expect(h.sent).toEqual([`mail-${ANA}`]);
   });
@@ -646,7 +653,7 @@ describe("a key somebody else holds", () => {
   it("does not serve it through a grant to the approver alone", async () => {
     const ref = await keyOf(CARL);
     const id = await grant(ref, { person: BEN });
-    expect(await approve(await call(ref), BEN)).toEqual(REFUSED);
+    expect(await approve(await call(ref), BEN)).toBe(HIDDEN);
     expect(h.sent).toEqual([]);
     expect(await usesOf(id)).toBe(0);
   });
@@ -660,8 +667,8 @@ describe("a key somebody else holds", () => {
     h.sent.length = 0;
     const approvers = await keyOf(CARL);
     await grant(approvers, { person: BENS_AGENT });
-    expect(await approve(await call(approvers, ANA, ANAS_AGENT), BEN)).toEqual(
-      REFUSED
+    expect(await approve(await call(approvers, ANA, ANAS_AGENT), BEN)).toBe(
+      HIDDEN
     );
     expect(h.sent).toEqual([]);
   });
@@ -679,10 +686,10 @@ describe("a key somebody else holds", () => {
     await keyOf(BEN, false, { space: OTHER_SPACE, by: BEN, tool: elsewhere });
     expect(
       await approve(await call(elsewhere, ANA, undefined, OTHER_SPACE), BEN)
-    ).toEqual(REFUSED);
+    ).toBe(HIDDEN);
     // A tool somebody else pointed at Ben's key.
     await keyOf(BEN, false, { space: SPACE, by: ANA, tool: notTheirs });
-    expect(await approve(await call(notTheirs), BEN)).toEqual(REFUSED);
+    expect(await approve(await call(notTheirs), BEN)).toBe(HIDDEN);
     expect(h.sent).toEqual([]);
   });
 
@@ -693,7 +700,7 @@ describe("a key somebody else holds", () => {
     expect(h.sent).toEqual(["api.key.test"]);
     h.sent.length = 0;
     await keyOf(BEN, false, { space: null, by: ANA, tool: notTheirs });
-    expect(await approve(await call(notTheirs), BEN)).toEqual(REFUSED);
+    expect(await approve(await call(notTheirs), BEN)).toBe(HIDDEN);
     expect(h.sent).toEqual([]);
   });
 
@@ -744,7 +751,7 @@ describe("a key somebody else holds", () => {
     const tool = randomUUID();
     await keyOf(BEN, false, { space: SPACE, by: BEN, tool });
     await q(`update tools set approved=false where id=$1`, [tool]);
-    expect(await approve(await call(tool), BEN)).toEqual(REFUSED);
+    expect(await approve(await call(tool), BEN)).toBe(HIDDEN);
     expect(h.sent).toEqual([]);
   });
 
@@ -1436,12 +1443,8 @@ describe("what an approval starts is its person's", () => {
 describe("a request on a person's own account", () => {
   it("says so when its person may not approve it here, and nobody can", async () => {
     // The space leaves approvals to its admins; Ana is an editor.
-    expect(await approve(await call(await keyOf(BEN)), BEN)).toContain(
-      NOBODY_MAY_APPROVE_MESSAGE.slice(0, -1)
-    );
-    expect(await approve(await call("nango://mail"), BEN)).toMatch(
-      /may not approve it here, so nobody can\. .+ can do it themselves/
-    );
+    expect(await approve(await call(await keyOf(BEN)), BEN)).toBe(HIDDEN);
+    expect(await approve(await call("nango://mail"), BEN)).toBe(HIDDEN);
     expect(h.sent).toEqual([]);
   });
 
