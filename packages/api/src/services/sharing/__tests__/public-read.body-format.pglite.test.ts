@@ -79,6 +79,12 @@ const CASES = {
     mime: "text/markdown",
     content: "# Plan\n\nHello",
   },
+  question: {
+    type: "markdown",
+    mime: "text/markdown",
+    content:
+      '# Plan\n\n:::synap-ask{sessionId="382f6eee-503e-4b1d-8d0f-d80357639bfd" slot="home-total"}\nWhich total should Home show?\n:::\n\nAfter.',
+  },
   html: { type: "html", mime: "text/html", content: HTML_BODY },
   legacyHtml: { type: "html", mime: "text/markdown", content: HTML_BODY },
   pdf: { type: "pdf", mime: "application/pdf", content: "%PDF-1.7 not text" },
@@ -240,6 +246,16 @@ describe("GET /public/shares/:token serves a body in its real format", () => {
       format: "markdown",
       content: "# Plan\n\nHello",
     });
+  });
+
+  it("a question in a public copy is its author's words: no session, no slot, nothing to load or answer", async () => {
+    const { status, body } = await readPublic(tokens.question);
+    expect(status).toBe(200);
+    expect(body.body).toEqual({
+      format: "markdown",
+      content: "# Plan\n\nWhich total should Home show?\n\nAfter.",
+    });
+    expect(JSON.stringify(body)).not.toMatch(/synap-ask|382f6eee|home-total/);
   });
 
   it("an html document is served as html, never as markdown", async () => {

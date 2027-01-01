@@ -34,6 +34,7 @@ import {
   updateForm,
   type FormActor,
 } from "../../../services/forms/form-service.js";
+import { hubDoor } from "../../../access/door-rule.js";
 
 const Uuid = z.string().uuid();
 const Config = z.record(z.string(), z.unknown());
@@ -138,18 +139,26 @@ export function registerFormsRoutes(app: HubHono): void {
     }
   });
 
-  app.post("/forms/:id/rotate-token", async (c) => {
-    if (!hasScope(c.get("scopes"), "hub-protocol.write")) {
-      return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
+  app.post(
+    "/forms/:id/rotate-token",
+    hubDoor({
+      class: "person-only",
+      act: "record.change",
+      target: { on: "row", table: "tools", field: "id" },
+    }),
+    async (c) => {
+      if (!hasScope(c.get("scopes"), "hub-protocol.write")) {
+        return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
+      }
+      const id = Uuid.safeParse(c.req.param("id"));
+      if (!id.success) return c.json({ error: "Invalid form id" }, 400);
+      try {
+        return c.json(await rotateFormToken(actorOf(c), id.data));
+      } catch (err) {
+        return fail(c, err, "POST /forms/:id/rotate-token");
+      }
     }
-    const id = Uuid.safeParse(c.req.param("id"));
-    if (!id.success) return c.json({ error: "Invalid form id" }, 400);
-    try {
-      return c.json(await rotateFormToken(actorOf(c), id.data));
-    } catch (err) {
-      return fail(c, err, "POST /forms/:id/rotate-token");
-    }
-  });
+  );
 
   app.post("/forms/:id/enabled", async (c) => {
     if (!hasScope(c.get("scopes"), "hub-protocol.write")) {

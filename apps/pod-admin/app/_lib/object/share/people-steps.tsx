@@ -3,15 +3,14 @@
 /**
  * Share › people, one step past the list: invite somebody, or one person who
  * has the page: send them the new version, copy their link, stop. State and
- * acts are `usePagePeople`; the confirm of Stop is a step of its own.
+ * acts are `usePagePeople`. A view's are `view-people-steps.tsx`.
  */
 
 import { useState } from "react";
 import { Button, Checkbox, Input } from "@heroui/react";
-import { CalendarPlus, CircleSlash } from "lucide-react";
+import { CalendarPlus } from "lucide-react";
 import { ambientCatalogLocale } from "@synap-core/types/i18n";
 import { formatAbsoluteDate } from "@synap-core/types/value-format";
-import { CopyButton } from "../../copy-button";
 import { exportT, type ExportCopyKey } from "../export/copy";
 import {
   heldEndOf,
@@ -22,7 +21,15 @@ import {
 import { SendingNote, WhatGoesOut, type PageSending } from "./page-sending";
 import { personVersion } from "./page-sending-model";
 import { validEmail } from "./person-share-model";
-import { ChangedNote, LINE, StepAction, StepFailure } from "./step-parts";
+import {
+  ChangedNote,
+  LINE,
+  StepAction,
+  StepFailure,
+  StopButton,
+  TheirLink,
+  theirPage,
+} from "./step-parts";
 import { peopleFailedWords, type PagePeople } from "./use-page-people";
 
 const onDay = (date: Date | string) =>
@@ -212,8 +219,6 @@ export function PersonStep({
   const outcome =
     people.outcome?.email === person.email ? people.outcome : null;
   const link = theirLink(person, standing, people);
-  /** The link is what is asked of the sender: no email is known to have gone. */
-  const mustCopy = outcome?.kind === "copyLink" && link !== null;
   const send = (label: ExportCopyKey) => (
     <Button
       size="sm"
@@ -270,47 +275,15 @@ export function PersonStep({
       <StepFailure
         words={people.failure ? peopleFailedWords(people.failure) : null}
       />
-      {link && (
-        <CopyButton
-          text={link}
-          label={t("share.person.copyTheirs")}
-          copiedLabel={t("share.link.copied")}
-          size={mustCopy ? "md" : "sm"}
-          variant={mustCopy ? "solid" : "light"}
-          color={mustCopy ? "primary" : "default"}
-          className={mustCopy ? "w-full" : "-ms-3 self-start"}
-          onResult={onCopyResult}
-        />
-      )}
-      {link && copyFailed && (
-        <>
-          <StepFailure words={t("share.page.link.copyFailed")} />
-          <Input
-            size="sm"
-            isReadOnly
-            aria-label={t("share.page.link.field", { email: person.email })}
-            value={link}
-            onFocus={(event) => (event.target as HTMLInputElement).select()}
-          />
-        </>
-      )}
-      {!link && standing === "invited" && (
-        <p className={LINE} data-share-no-link="">
-          {t("share.person.linkGone")}
-        </p>
-      )}
-      <Button
-        size="sm"
-        color="danger"
-        variant="light"
-        radius="md"
-        className="-ms-3 self-start"
-        startContent={<CircleSlash className="h-4 w-4" aria-hidden />}
-        data-share-stop=""
-        onPress={onAskStop}
-      >
-        {t("share.public.stop")}
-      </Button>
+      <TheirLink
+        link={link}
+        email={person.email}
+        mustCopy={outcome?.kind === "copyLink"}
+        gone={standing === "invited"}
+        copyFailed={copyFailed}
+        onCopyResult={onCopyResult}
+      />
+      <StopButton onPress={onAskStop} />
     </>
   );
 }
@@ -324,44 +297,8 @@ function theirLink(
   standing: PersonStanding,
   people: PagePeople
 ): string | null {
-  if (standing === "joined") {
-    return new URL(
-      `/shared/${encodeURIComponent(person.shareId)}`,
-      window.location.origin
-    ).toString();
-  }
+  if (standing === "joined") return theirPage(person.shareId);
   return standing === "invited"
     ? (people.links.find((l) => l.email === person.email)?.url ?? null)
     : null;
-}
-
-/** For good: said, then the one press. Back is the way out. */
-export function StopPersonStep({
-  person,
-  people,
-  onStop,
-}: {
-  person: PagePerson;
-  people: PagePeople;
-  onStop: () => void;
-}) {
-  const t = exportT();
-  return (
-    <>
-      <p className={LINE}>
-        {t("share.person.stop.consequence", {
-          name: person.name ?? person.email,
-        })}
-      </p>
-      <StepFailure
-        words={people.failure ? peopleFailedWords(people.failure) : null}
-      />
-      <StepAction
-        label={t("share.public.stop.confirm")}
-        ends
-        busy={people.pending?.act === "stop"}
-        onPress={onStop}
-      />
-    </>
-  );
 }

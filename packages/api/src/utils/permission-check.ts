@@ -127,6 +127,7 @@ import {
   resolveObjectNounPlural,
   resolveRecordKind,
   resolvePackageNoun,
+  resolveToolKindLabel,
   humanizeToken,
 } from "@synap-core/types/vocabulary";
 import { buildProjectFilingSummary } from "../services/projects/project-filing-summary.js";
@@ -3971,6 +3972,19 @@ function sessionFilingSummary(data: Record<string, unknown>): string {
   return [first.lead, ...rest.map((p) => p.tail)].join(" and ");
 }
 
+/** ` (also deletes 3 integrations and 2 skills)` for an uninstall; "" when none go with it. */
+function goesWithClause(data: Record<string, unknown>): string {
+  const count = (v: unknown) =>
+    typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0;
+  const parts = [
+    [count(data.toolsRemoved), resolveToolKindLabel("tool").toLowerCase()],
+    [count(data.skillsRemoved), resolveToolKindLabel("skill").toLowerCase()],
+  ]
+    .filter(([n]) => n)
+    .map(([n, noun]) => `${n} ${noun}${n === 1 ? "" : "s"}`);
+  return parts.length ? ` (also deletes ${parts.join(" and ")})` : "";
+}
+
 /**
  * " as <label>" for a proposal whose hand names a role (`handedRole`, the
  * hand-role door's `{slug, label}`); "" when it names none.
@@ -4004,6 +4018,16 @@ export function buildProposalSummary(
   if (subjectType === "entity" && action === "purge") {
     const name = payloadName(data.title);
     return name ? `Delete "${name}" for good` : "Delete a record for good";
+  }
+  // An AI's uninstall of a capability names what goes with it: "Delete Tool
+  // "Foo" (also deletes 3 integrations and 2 skills)".
+  if (subjectType === "capability" && action === "delete") {
+    const head = buildObjectActionTitle({
+      action: "delete",
+      objectKind: "capability",
+      objectName: payloadName(data.name) ?? undefined,
+    });
+    return head + goesWithClause(data);
   }
   // A capability asked for one of the person's computers: "Add ffmpeg and
   // install it on Mac", never the door's "Request Installation". Stored, so

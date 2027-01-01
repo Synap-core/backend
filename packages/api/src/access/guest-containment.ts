@@ -128,7 +128,7 @@ export function markServedRequest(req: object): void {
   servedRequests.add(req);
 }
 
-/** Did `req` arrive over tRPC HTTP (`markServedRequest`)? */
+/** Did `req` arrive over tRPC HTTP ({@link markServedRequest})? */
 export function isServedRequest(req: object | null | undefined): boolean {
   return !!req && servedRequests.has(req);
 }

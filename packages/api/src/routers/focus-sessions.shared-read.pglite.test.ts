@@ -585,6 +585,27 @@ describe("shared sessions — owner + human roster read, owner-only write", () =
     await expectNotFound(caller(OWNER).askSlot({ id: S, slot: "Nope" }));
   });
 
+  it("sessions.ask: a question of ANOTHER space reads the same from a page of this one; the page's space neither opens nor hides it", async () => {
+    const elsewhere = randomUUID();
+    const from = (userId: string, space: string | null) =>
+      runFrameReadOp(
+        { db, authenticated: true, userId } as never,
+        "sessions.ask",
+        { id: S, slot: "Stripe key" },
+        space
+      );
+    for (const reader of [OWNER, MEMBER]) {
+      const home = await from(reader, WS);
+      expect(
+        (home as { expectedOutputs: unknown[] }).expectedOutputs
+      ).toHaveLength(1);
+      expect(await from(reader, elsewhere)).toEqual(home);
+    }
+    // Someone who may not read the session is refused from any page.
+    await expectNotFound(from(COLLEAGUE, WS));
+    await expectNotFound(from(COLLEAGUE, elsewhere));
+  });
+
   it("sessions.ask names what the ask is about (its ref) on the reader's floor, never to someone who cannot open it (finding 38e385c9)", async () => {
     // The owner's pod-personal record: only the owner may open it.
     const E = randomUUID();

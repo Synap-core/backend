@@ -88,6 +88,8 @@ import {
 } from "@synap-core/types/proposals";
 import { ACT_OF_PERMISSION } from "@synap-core/types/grants";
 import { queueReceiptReactions } from "../workers/reactions.js";
+import { deterministicUuidV5 } from "./deterministic-uuid.js";
+import type { ChannelDestination } from "./channel-destination.js";
 
 const logger = createLogger({ module: "automation-governance" });
 
@@ -961,28 +963,132 @@ export async function guardAgentOutwardEffect(opts: {
  * ASKS FIRST, for the sends an automation makes outside the governed write
  * doors: a `webhook`, a `fetch` that writes, a `channel_message` (founder,
  * 27 Dec 2026, session dacc0961: an automation stamped `forceProposeWrites`
- * makes no write without its owner's yes). None has a proposal to file: the
- * outward guard above blocks and files nothing, and no approval replays a
- * send. So under the stamp the step is BLOCKED (never sent), and says why.
- * Read by the live steps (`steps/output.ts`, `steps/fetch.ts`) and the dry
- * run, so all say the same.
- * Unstamped: `{ proceed }`.
+ * makes no write without its owner's yes). Under the stamp the step does not
+ * send: it files ONE proposal holding the PLAN (what would leave, and where),
+ * and the owner's approval sends exactly that plan, once
+ * (`utils/asks-first-send.ts`, run by the api's `automation.send` executor).
+ * The confused-deputy and agent-outward guards run BEFORE this and keep
+ * blocking as they did: asks first only turns what would otherwise be sent
+ * into a proposal.
+ *
+ * THE PLAN HOLDS NO SECRET. Headers keep a `vault://` reference as written;
+ * the secret is resolved at approval, under the automation owner, after the
+ * SSRF check runs again.
+ *
+ * FILED IN NO SPACE, for the owner (`sourceId`, `subjectUserId`): a request in
+ * no space is read by its person and by a pod admin (`unplacedRequestVisibleWhere`,
+ * pod-wide policy), so a pod admin can read the plan (its non-secret headers and
+ * the run data in its body; never a `vault://` secret). Only the owner decides
+ * it (the review ladder's send rung). The run's space travels in the plan, for
+ * the approval.
+ *
+ * IT EXPIRES ({@link ASKS_FIRST_SEND_LIFETIME_HOURS}): a send planned from a
+ * run's data is a moment that passes; approved days later it would send stale
+ * data. Set as the row's `expiresAt`, NOT as the `ephemeral` class: that class
+ * also dies with its session, and the run closes its own session when it
+ * finishes, which would end the request before anyone saw it.
  */
-export function guardAsksFirstOutboundSend(opts: {
-  /** `RunChainContext.asksFirstWrites`. */
-  asksFirstWrites?: boolean;
-  /** `webhook` also stands for a `fetch` that writes (not GET or HEAD). */
-  subjectType: "webhook" | "channel_message";
-}): ProducerEffectGuardResult {
-  if (opts.asksFirstWrites !== true) return { proceed: true };
-  return {
-    block: true,
-    kind: "review",
-    reason:
-      opts.subjectType === "webhook"
-        ? "this automation asks you before it writes, and a request sent outside the pod cannot be proposed for your yes yet. Nothing was sent."
-        : "this automation asks you before it writes, and a channel post cannot be proposed for your yes yet. Nothing was posted.",
+export const ASKS_FIRST_SEND_PROPOSAL_TYPE = "automation.send";
+
+/** How long a planned send stays answerable (the `ephemeral` class's 24 h). */
+export const ASKS_FIRST_SEND_LIFETIME_HOURS = 24;
+
+/**
+ * A post that wakes an agent stays refused under the stamp: the agent's turn
+ * belongs to the run (its chain, its budget, its session), which is over by
+ * the time the owner answers.
+ */
+export const ASKS_FIRST_WAKE_REFUSAL =
+  "this automation asks you before it writes, and a post that wakes an agent cannot wait for your yes. Nothing was posted.";
+
+/** A request a `webhook` or a writing `fetch` would send, before any secret. */
+export interface AsksFirstHttpPlan {
+  kind: "http";
+  /** The step that planned it. */
+  step: "webhook" | "fetch";
+  method: string;
+  /** The URL it requests, templates resolved. */
+  url: string;
+  /** The URL as written in the node: the only origin a vault secret may go to. */
+  authoredUrl: string | null;
+  /**
+   * Headers as they will be sent, templates resolved. A `vault://` reference
+   * is kept as the reference: its secret is never in the plan.
+   */
+  headers: Record<string, string>;
+  /** The node's headers as written: which references the author wrote. */
+  authoredHeaders: Record<string, unknown>;
+  /** The body as it will be sent, or null. */
+  body: string | null;
+}
+
+/** A `channel_message` post, its room planned (`utils/channel-destination.ts`). */
+export interface AsksFirstChannelPlan {
+  kind: "channel_post";
+  destination: ChannelDestination;
+  content: string;
+  /** The message metadata, as the live step composes it. */
+  metadata: Record<string, unknown>;
+}
+
+export type AsksFirstSendPlan = AsksFirstHttpPlan | AsksFirstChannelPlan;
+
+/** What the proposal stores (`proposals.data.data`). */
+export type AsksFirstSendPayload = AsksFirstSendPlan & {
+  automationId: string;
+  /** The run's own space: where the approval re-checks and opens the room. */
+  runWorkspaceId: string | null;
+};
+
+/**
+ * File the proposal an asks-first send owes. One per place in the run (run,
+ * node, loop iteration), in ANY status: a redelivered step returns the one it
+ * filed, and two iterations of a loop never share one.
+ */
+export async function proposeAsksFirstSend(opts: {
+  ownerId: string;
+  runWorkspaceId: string | null;
+  automationId: string;
+  plan: AsksFirstSendPlan;
+  /** The step's place in its run: run, node, loop iteration. */
+  placeKey: string;
+  automationRunId?: string;
+  correlationId?: string;
+  sessionId?: string;
+  openSession?: () => Promise<string | undefined>;
+  stepRunId?: string;
+  nodeId?: string;
+}): Promise<{ proposalId: string; deduped: boolean }> {
+  const { ownerId, plan } = opts;
+  const payload: AsksFirstSendPayload = {
+    ...plan,
+    automationId: opts.automationId,
+    runWorkspaceId: opts.runWorkspaceId,
   };
+  const result = await proposeAutomationWrite({
+    agentUserId: ownerId,
+    subjectUserId: ownerId,
+    sourceId: ownerId,
+    workspaceId: null,
+    subjectType: plan.kind === "http" ? "webhook" : "channel_message",
+    action: ASKS_FIRST_SEND_PROPOSAL_TYPE,
+    data: payload as unknown as Record<string, unknown>,
+    policyReason:
+      plan.kind === "http"
+        ? "This automation asks you before it sends a request outside the pod."
+        : "This automation asks you before it posts a message.",
+    automationRunId: opts.automationRunId,
+    correlationId: opts.correlationId,
+    sessionId: opts.sessionId,
+    openSession: opts.openSession,
+    stepRunId: opts.stepRunId,
+    nodeId: opts.nodeId,
+    placeId: deterministicUuidV5(`asks_first_send:${opts.placeKey}`),
+    expiresAt: new Date(
+      Date.now() + ASKS_FIRST_SEND_LIFETIME_HOURS * 60 * 60 * 1000
+    ),
+  });
+  return { proposalId: result.proposalId, deduped: result.deduped === true };
 }
 
 /**
@@ -1065,6 +1171,16 @@ async function proposeAutomationWrite(opts: {
   subjectUserId?: string | null;
   /** The person a request about their private record is for. */
   sourceId?: string;
+  /**
+   * The write's own place in its run, as a stable id (an asks-first send:
+   * run, node, loop iteration). Given: it is the row's `targetId`, and a
+   * proposal already filed for it, in ANY status, is returned instead of a
+   * second; the (stepRunId, nodeId) check is skipped, because a loop body
+   * shares one step run across its iterations.
+   */
+  placeId?: string;
+  /** The row's expiry (an asks-first send lapses; see its filing door). */
+  expiresAt?: Date;
 }): Promise<{ proposed: true; proposalId: string; deduped?: boolean }> {
   const {
     agentUserId,
@@ -1087,7 +1203,25 @@ async function proposeAutomationWrite(opts: {
   // a proposal already exists for it — in ANY status (a redelivery must not
   // re-propose even when the first attempt was already approved/rejected) —
   // return it instead of creating a second. Runs BEFORE the governance write.
-  if (stepRunId && nodeId) {
+  const singularType = subjectType.endsWith("s")
+    ? subjectType.slice(0, -1)
+    : subjectType;
+  if (opts.placeId) {
+    const [existing] = await db
+      .select({ id: proposals.id })
+      .from(proposals)
+      .where(
+        and(
+          eq(proposals.targetType, singularType),
+          eq(proposals.targetId, opts.placeId),
+          eq(proposals.proposalType, action)
+        )
+      )
+      .limit(1);
+    if (existing) {
+      return { proposed: true, proposalId: existing.id, deduped: true };
+    }
+  } else if (stepRunId && nodeId) {
     const [existing] = await db
       .select({ id: proposals.id })
       .from(proposals)
@@ -1100,11 +1234,8 @@ async function proposeAutomationWrite(opts: {
     }
   }
 
-  const singularType = subjectType.endsWith("s")
-    ? subjectType.slice(0, -1)
-    : subjectType;
   const targetId = String(
-    data.entityId ?? data.documentId ?? data.id ?? randomUUID()
+    opts.placeId ?? data.entityId ?? data.documentId ?? data.id ?? randomUUID()
   );
   const resolvedCorrelationId = correlationId ?? randomUUID();
 
@@ -1230,6 +1361,7 @@ async function proposeAutomationWrite(opts: {
     stepRunId: stepRunId ?? null,
     nodeId: nodeId ?? null,
     governanceReason: governanceReason ?? null,
+    ...(opts.expiresAt ? { expiresAt: opts.expiresAt } : {}),
   });
 
   // Supplementary realtime nudge — the Reactions queue itself is DB-driven, so

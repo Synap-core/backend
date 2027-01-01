@@ -11,6 +11,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { router, podProcedure } from "../trpc.js";
+import { doorMeta } from "../access/door-rule.js";
 import { TRPCError } from "@trpc/server";
 import { db, eq, and, isNull, inArray } from "@synap/database";
 import {
@@ -249,6 +250,13 @@ export const aiProviderCredentialsRouter = router({
     }),
 
   upsertForWorkspace: podProcedure
+    .meta(
+      doorMeta({
+        class: "person-only",
+        act: "space.manage",
+        target: { on: "space", field: "workspaceId" },
+      })
+    )
     .input(SetCredentialSchema.extend({ workspaceId: z.string().uuid() }))
     .mutation(async ({ input, ctx }) => {
       const userId = getUserId(ctx);
@@ -306,6 +314,13 @@ export const aiProviderCredentialsRouter = router({
     }),
 
   removeForWorkspace: podProcedure
+    .meta(
+      doorMeta({
+        class: "person-only",
+        act: "space.manage",
+        target: { on: "space", field: "workspaceId" },
+      })
+    )
     .input(z.object({ workspaceId: z.string().uuid(), providerId: z.string() }))
     .mutation(async ({ input, ctx }) => {
       const userId = getUserId(ctx);
@@ -342,6 +357,13 @@ export const aiProviderCredentialsRouter = router({
   }),
 
   upsertForUser: podProcedure
+    .meta(
+      doorMeta({
+        class: "person-only",
+        act: "record.change",
+        target: { on: "own" },
+      })
+    )
     .input(
       SetCredentialSchema.extend({ workspaceId: z.string().uuid().optional() })
     )
@@ -399,6 +421,13 @@ export const aiProviderCredentialsRouter = router({
     }),
 
   removeForUser: podProcedure
+    .meta(
+      doorMeta({
+        class: "person-only",
+        act: "record.delete",
+        target: { on: "own" },
+      })
+    )
     .input(z.object({ providerId: z.string() }))
     .mutation(async ({ input, ctx }) => {
       const userId = getUserId(ctx);

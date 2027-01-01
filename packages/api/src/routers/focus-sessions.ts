@@ -9,6 +9,7 @@
 import { assertKeyMayWrite } from "../utils/assert-key-may-write.js";
 import { z } from "zod";
 import { router, protectedProcedure, credentialProcedure } from "../trpc.js";
+import { doorMeta } from "../access/door-rule.js";
 import { TRPCError } from "@trpc/server";
 import { SESSION_START_PROPOSED } from "@synap-core/types/cell-bridge";
 import { assertSignedInPerson } from "../utils/signed-in-person.js";
@@ -3349,6 +3350,13 @@ export const focusSessionsRouter = router({
    * reviewable proposal). Idempotent via the links unique-edge index.
    */
   grantCapability: credentialProcedure
+    .meta(
+      doorMeta({
+        class: "governed",
+        act: "record.change",
+        target: { on: "row", table: "focus_sessions", field: "sessionId" },
+      })
+    )
     .input(
       z.object({
         sessionId: z.string().uuid(),

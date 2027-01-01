@@ -5,6 +5,7 @@
  * `setEntityRenderer`.
  */
 
+import { doorMeta } from "../../access/door-rule.js";
 import { z } from "zod";
 import { TITLE_HARD_MAX, titleTooLongReason } from "@synap-core/types/titles";
 import { decodeHtmlEntities } from "@synap-core/types/text";
@@ -1263,6 +1264,13 @@ export const mutateProcs = {
       })
     ),
   delete: podProcedure
+    .meta(
+      doorMeta({
+        class: "governed",
+        act: "record.delete",
+        target: { on: "row", table: "entities", field: "id" },
+      })
+    )
     .input(
       z.object({
         id: z.string().uuid(),

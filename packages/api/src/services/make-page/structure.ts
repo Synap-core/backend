@@ -16,6 +16,7 @@ import {
 import { createLogger } from "@synap-core/core";
 import { dispatchOwed, oweEvent } from "@synap/events";
 import {
+  isPageLanguage,
   recipeKey,
   renderPage,
   type PageLanguage,
@@ -105,6 +106,18 @@ function recipeOfBody(
 }
 
 /**
+ * The language the page itself says (`<html lang>`), when it is one this pod
+ * writes. A page restored to an earlier version says the language of THAT
+ * make, which `madeFrom.lang` (the latest make) no longer does.
+ */
+function languageOf(html: string): PageLanguage | null {
+  const lang = /^\s*<!doctype html>\s*<html lang="([^"]*)"/i.exec(
+    html.slice(0, 200)
+  )?.[1];
+  return isPageLanguage(lang) ? lang : null;
+}
+
+/**
  * The body of a page made from a document, to be read as a structure; null
  * when it cannot be. Written since it was made (an earlier version restored, a
  * word replaced), it still can while its style is that of a recipe it was made
@@ -123,7 +136,14 @@ export async function readMadeBody(
   const recipe = isPageEdited(madeFrom, page.contentRevision)
     ? recipeOfBody(madeFrom, { title, html })
     : madeFrom.recipe;
-  return recipe && { html, title, recipe, lang: madeFrom.lang };
+  return (
+    recipe && {
+      html,
+      title,
+      recipe,
+      lang: languageOf(html) ?? madeFrom.lang,
+    }
+  );
 }
 
 /** At most one step of the history in this time, for one person's edits. */

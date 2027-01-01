@@ -18,6 +18,7 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import { createLogger } from "@synap-core/core";
 
 import { hubAuthMiddleware } from "./hub-protocol/_middleware/auth.js";
+import { doorReportHubMiddleware } from "./hub-protocol/_middleware/door-report.js";
 import { grantDenialCodeMiddleware } from "./hub-protocol/_middleware/grant-denial-code.js";
 import { guardHubWrites } from "./hub-protocol/_middleware/guarded-write.js";
 import { limitEnhanceMiddleware } from "./hub-protocol/_middleware/limit-enhance.js";
@@ -267,6 +268,12 @@ app.use("/*", hubRequestGuardMiddleware);
 // idempotency — a replayed response is served without running the routes, and
 // resolving a session for it would be a wasted round-trip.
 app.use("*", sessionMiddleware);
+
+// ── Door report ────────────────────────────────────────────────────────────
+//
+// A route that declares a rule (`hubDoor`) is judged and counted, never
+// refused (`../access/door-report.ts`). After the session, whose rule counts.
+app.use("*", doorReportHubMiddleware);
 
 // ── Guarded writes: every write route, at registration ───────────────────
 //

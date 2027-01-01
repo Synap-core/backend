@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 /**
- * Share › Person for a view, mounted for real (jsdom): the REAL `WithShare`,
- * `ShareMenuView` and `PersonSection` against a fake pod whose answers a row
- * sets. HeroUI's popover is drawn open and plain, and told it opened.
+ * Share › a view › people, mounted for real (jsdom): the REAL `ShareMenuView`,
+ * its state (`WithShare`), list and steps against a fake pod whose answers a
+ * row sets. HeroUI's popover is drawn in place, and opened as a press does.
  *
  * Rows that rule something out:
  *   - what will happen is on screen BEFORE there is a button that does it, and
@@ -12,11 +12,13 @@
  *     filled act;
  *   - somebody who can't open the view is added to its space only when the pod
  *     says this person may, as a viewer;
- *   - an invite link given once stays reachable, emailed or not;
+ *   - an invite link given once stays reachable on that person's step, and
+ *     nobody else's act takes it away;
+ *   - who has a copy that could not be read is never "nobody";
  *   - the project is never mentioned; nothing is asked until Share opens.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, createElement, useEffect, type ReactNode } from "react";
+import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { setAmbientCatalogLocale } from "@synap-core/types/i18n";
 
@@ -24,6 +26,9 @@ type Answer = { data?: unknown; error?: unknown };
 const h = vi.hoisted(() => ({
   standing: {} as { data?: unknown; error?: unknown },
   copies: {} as { data?: unknown; error?: unknown },
+  listAgain: 0,
+  /** What an act does to the pod, by its door. */
+  then: {} as Record<string, () => void>,
   asked: [] as string[],
   listEnabled: [] as boolean[],
   calls: [] as Array<{ door: string; input: unknown }>,
@@ -37,6 +42,7 @@ vi.mock("../../../../lib/trpc", () => {
     mutateAsync: async (input: unknown) => {
       h.calls.push({ door, input });
       if (h.fail) throw h.fail;
+      h.then[door]?.();
       return h.answers[door];
     },
   });
@@ -52,7 +58,10 @@ vi.mock("../../../../lib/trpc", () => {
         listViewCopies: {
           useQuery: (_i: unknown, o: { enabled?: boolean }) => {
             h.listEnabled.push(Boolean(o.enabled));
-            return query(() => h.copies, o.enabled);
+            return {
+              ...query(() => h.copies, o.enabled),
+              refetch: async () => void (h.listAgain += 1),
+            };
           },
         },
         viewPerson: {
@@ -72,20 +81,40 @@ vi.mock("../../../../lib/trpc", () => {
 vi.mock("../../copy-button", () => ({
   CopyButton: (props: Record<string, unknown>) => {
     h.copyButtons.push(props);
-    return createElement("button", { type: "button" }, props.label as string);
+    return createElement(
+      "button",
+      { type: "button", "data-copy": props.label as string },
+      props.label as string
+    );
   },
 }));
 
 vi.mock("@heroui/react", async (importOriginal) => {
   const real = await importOriginal<typeof import("@heroui/react")>();
+  const { createContext, useContext } = await import("react");
   type P = Record<string, unknown> & { children?: ReactNode };
-  const Popover = (p: P) => {
-    const onOpenChange = p.onOpenChange as (open: boolean) => void;
-    // Once, on mount: the real popover tells the host when it opens.
-    useEffect(() => onOpenChange(true), []);
-    return createElement("div", null, p.children);
-  };
-  const Pass = (p: P) => createElement("div", null, p.children);
+  const Pop = createContext({ open: false, flip: () => {} });
+  const Popover = (p: P) =>
+    createElement(
+      Pop.Provider,
+      {
+        value: {
+          open: p.isOpen as boolean,
+          flip: () => (p.onOpenChange as (v: boolean) => void)(!p.isOpen),
+        },
+      },
+      p.children
+    );
+  const PopoverTrigger = (p: P) =>
+    createElement(
+      "span",
+      { "data-trigger": "", onClick: useContext(Pop).flip },
+      p.children
+    );
+  const PopoverContent = (p: P) =>
+    useContext(Pop).open
+      ? createElement("div", { role: "dialog" }, p.children)
+      : null;
   const Button = (p: P) =>
     createElement(
       "button",
@@ -93,6 +122,8 @@ vi.mock("@heroui/react", async (importOriginal) => {
         type: (p.type as "submit" | undefined) ?? "button",
         "aria-label": p["aria-label"] as string | undefined,
         "data-variant": p.variant as string | undefined,
+        "data-color": p.color as string | undefined,
+        "data-share-row": p["data-share-row"] as string | undefined,
         onClick: p.onPress as (() => void) | undefined,
       },
       p.children
@@ -115,20 +146,16 @@ vi.mock("@heroui/react", async (importOriginal) => {
   return {
     ...real,
     Popover,
-    PopoverTrigger: Pass,
-    PopoverContent: Pass,
+    PopoverTrigger,
+    PopoverContent,
     Button,
     Input,
-    Dropdown: Pass,
-    DropdownTrigger: Pass,
-    DropdownMenu: Pass,
-    DropdownItem: Button,
   };
 });
 
 import { exportT } from "../export/copy";
-import { ASK_AFTER_MS } from "./person-section";
 import { ShareLiveRegion, ShareMenuView, WithShare } from "./share-menu";
+import { ASK_AFTER_MS } from "./use-person-share";
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -143,11 +170,7 @@ function Harness() {
       {(share) => (
         <>
           <ShareLiveRegion share={share} />
-          <ShareMenuView
-            link="https://pod.example/x"
-            audience="page"
-            share={share}
-          />
+          <ShareMenuView link="https://pod.example/x" share={share} />
         </>
       )}
     </WithShare>
@@ -181,6 +204,7 @@ const BLOCKED = {
 };
 const invited = (person: Record<string, unknown>) => ({
   status: "created",
+  shareId: "s-ana",
   email: ANA,
   copy: { ...COPY.copy, rows: 13 },
   person: { status: "invited", expiresAt: null, ...person },
@@ -209,10 +233,18 @@ beforeEach(() => {
     addMember: { status: "added" },
   };
   h.fail = null;
+  h.listAgain = 0;
+  h.then = {};
   h.copyButtons.length = 0;
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
+  vi.stubGlobal("matchMedia", (media: string) => ({
+    matches: true,
+    media,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
   vi.stubGlobal("location", {
     href: "https://pod.example/open/view/v1",
     origin: "https://pod.example",
@@ -225,14 +257,39 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const text = () => host.textContent ?? "";
-const mount = () => act(async () => root.render(<Harness />));
-const button = (name: string) =>
-  [...host.querySelectorAll("button")].find((b) => b.textContent === name);
-const press = (name: string) => {
-  const found = button(name);
+const panel = () => host.querySelector("[role=dialog]");
+const text = () => panel()?.textContent ?? "";
+const click = (found: Element | null | undefined, name: string) => {
   expect(found, name).toBeTruthy();
-  return act(async () => found!.click());
+  return act(async () => (found as HTMLElement).click());
+};
+const drawn = () => act(async () => root.render(<Harness />));
+/** Share, pressed. */
+const share = () => click(host.querySelector("[data-trigger] button"), "Share");
+const opened = async () => {
+  await drawn();
+  await share();
+};
+const button = (name: string) =>
+  [...(panel()?.querySelectorAll("button") ?? [])].find(
+    (b) => (b.getAttribute("aria-label") ?? b.textContent) === name
+  );
+const press = (name: string) => click(button(name), name);
+const row = (shareId: string) =>
+  host.querySelector<HTMLElement>(`[data-share-row="${shareId}"]`);
+const openRow = (shareId: string) => click(row(shareId), shareId);
+const step = () =>
+  host.querySelector("[data-share-step]")!.getAttribute("data-share-step");
+const filled = () =>
+  [...panel()!.querySelectorAll("button")]
+    .filter(
+      (b) => b.dataset.color === "primary" && b.dataset.variant !== "bordered"
+    )
+    .map((b) => b.textContent);
+/** Share open, on the step that asks for an address. */
+const mount = async () => {
+  await opened();
+  await openRow("invite");
 };
 const type = (value: string) =>
   act(async () => {
@@ -254,16 +311,24 @@ const enter = () =>
       .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
   });
 const live = () => host.querySelector("[data-share-live]")?.textContent ?? "";
-const topLink = () =>
-  h.copyButtons.filter((c) => c.label === "Copy link").at(-1);
-const inviteLink = () =>
-  h.copyButtons.filter((c) => c.label === "Copy invite link").at(-1)?.text;
+const copyButton = (label: string) =>
+  panel()?.querySelector(`[data-copy="${label}"]`)
+    ? h.copyButtons.filter((c) => c.label === label).at(-1)
+    : undefined;
+const topLink = () => copyButton("Copy link");
+const theirLink = () => copyButton("Copy their link");
 
 describe("before anything is sent", () => {
   it("asks nothing until Share opens, and about nobody until an address is typed", async () => {
-    await mount();
-    expect(h.listEnabled[0]).toBe(false);
+    await drawn();
+    expect(h.listEnabled).not.toContain(true);
+    await share();
     expect(h.listEnabled.at(-1)).toBe(true);
+    // One thing to do, and the team's link; none filled.
+    expect(step()).toBe("home");
+    expect(row("invite")!.textContent).toBe("Invite someone");
+    expect(filled()).toEqual([]);
+    await openRow("invite");
     await settle();
     expect(h.asked).toEqual([]);
     expect(text()).toContain("Someone on your team here sees the live view.");
@@ -284,8 +349,8 @@ describe("before anything is sent", () => {
     );
     expect(text()).toContain("Rows: 12. Columns: Title, Budget (k€).");
     expect(text()).toContain("Company");
-    expect(button("Send a copy")!.getAttribute("data-variant")).toBe("solid");
-    expect(topLink()).toMatchObject({ variant: "flat" });
+    expect(filled()).toEqual(["Send a copy"]);
+    expect(topLink()).toBeUndefined();
   });
 
   it("a failed check is a failure with Try again, never a button", async () => {
@@ -320,17 +385,30 @@ describe("before anything is sent", () => {
     expect(h.asked).toEqual([]);
   });
 
-  it("somebody who may not share the view gets that line and no form", async () => {
+  it("somebody who may not share the view: who can, and no way in", async () => {
     h.copies = { error: { data: { code: "FORBIDDEN" } } };
-    await mount();
+    await opened();
     expect(text()).toContain("Only the view’s owner");
-    expect(host.querySelector("input")).toBeNull();
-    expect(topLink()).toMatchObject({ variant: "solid" });
+    expect(row("invite")).toBeNull();
+    expect(copyButton("Copy link for your team")).toBeTruthy();
+    expect(button("Try again")).toBeUndefined();
   });
 });
 
 describe("a copy", () => {
+  /** The pod has them from now on. */
+  const listed = (status = "invited") => {
+    h.then.shareViewCopy = () => {
+      h.copies = {
+        data: {
+          people: [{ ...holder(1, status), shareId: "s-ana", email: ANA }],
+          truncated: false,
+        },
+      };
+    };
+  };
   const send = async () => {
+    listed();
     await mount();
     await type(ANA);
     await settle();
@@ -349,12 +427,23 @@ describe("a copy", () => {
     expect(live()).toBe(
       "Invitation sent to ana@x.test. The copy holds 13 rows."
     );
+    // Back on the list, which says it, with who has it now.
+    expect(step()).toBe("home");
     expect(text()).toContain("Invitation sent to ana@x.test.");
-    expect(inviteLink()).toBe("https://pod.example/invite/tok%2F1");
+    expect(row("s-ana")!.textContent).toContain("Invited · Copy of 29 Dec");
+    await openRow("s-ana");
+    expect(theirLink()?.text).toBe("https://pod.example/invite/tok%2F1");
+    // Closed and opened again, it is still there: it was given only once.
+    await share();
+    await share();
+    await openRow("s-ana");
+    expect(theirLink()?.text).toBe("https://pod.example/invite/tok%2F1");
+    await press("Back");
+    await openRow("invite");
     expect(host.querySelector("input")!.value).toBe("");
   });
 
-  it("whose email did not go says so, on screen and announced", async () => {
+  it("whose email did not go: straight to their link, said on screen and announced", async () => {
     h.answers.shareViewCopy = invited({
       emailSent: false,
       emailIssue: "no_mailer",
@@ -364,15 +453,24 @@ describe("a copy", () => {
     expect(live()).toContain("Email can’t be sent from here");
     expect(text()).toContain("Email can’t be sent from here");
     expect(live()).not.toContain("Invitation sent");
-    expect(inviteLink()).toBe("https://pod.example/invite/t");
+    expect(step()).toBe("person");
+    expect(theirLink()).toMatchObject({
+      text: "https://pod.example/invite/t",
+      variant: "solid",
+      color: "primary",
+    });
   });
 
   it("to somebody who has one already: no link, and what they see now", async () => {
     h.copies = {
-      data: { people: [{ ...holder(1), email: ANA }], truncated: false },
+      data: {
+        people: [{ ...holder(1), shareId: "s-ana", email: ANA }],
+        truncated: false,
+      },
     };
     h.answers.shareViewCopy = {
       status: "updated",
+      shareId: "s-ana",
       email: ANA,
       copy: { ...COPY.copy, rows: 1 },
       person: { status: "joined", emailSent: false, expiresAt: null },
@@ -385,7 +483,9 @@ describe("a copy", () => {
     expect(live()).toBe(
       "ana@x.test sees the new copy now. They aren’t notified. The copy holds 1 row."
     );
-    expect(inviteLink()).toBeUndefined();
+    await openRow("s-ana");
+    // Theirs is where they open it, which only they do.
+    expect(theirLink()?.text).toBe("https://pod.example/shared/s-ana");
   });
 
   it("refused because the view changed: nothing was sent; no answer: it may have been", async () => {
@@ -399,6 +499,39 @@ describe("a copy", () => {
     expect(host.querySelector('[role="alert"]')!.textContent).toContain(
       "it may have happened or not"
     );
+    // Said on the step it happened on, and nowhere else; the address is kept.
+    expect(step()).toBe("invite");
+    expect(host.querySelector("input")!.value).toBe(ANA);
+    await press("Back");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("filed for approval: said on the list, and nobody is listed as having it", async () => {
+    h.answers.shareViewCopy = { status: "proposed", proposalId: "p1" };
+    await mount();
+    await type(ANA);
+    await settle();
+    await press("Send a copy");
+    expect(step()).toBe("home");
+    expect(text()).toContain("is waiting for approval");
+    expect(text()).not.toContain("Shared now");
+  });
+
+  it("the list could not be read after: what became of it is said, and the link is there once it can", async () => {
+    h.then.shareViewCopy = () => {
+      h.copies = { error: { data: { code: "INTERNAL_SERVER_ERROR" } } };
+    };
+    await mount();
+    await type(ANA);
+    await settle();
+    await press("Send a copy");
+    expect(text()).toContain("Couldn’t check who has a copy of this view.");
+    expect(text()).toContain("Invitation sent to ana@x.test.");
+    listed();
+    h.then.shareViewCopy!();
+    await drawn();
+    await openRow("s-ana");
+    expect(theirLink()?.text).toBe("https://pod.example/invite/tok%2F1");
   });
 });
 
@@ -414,7 +547,11 @@ describe("somebody on this pod", () => {
     expect(text()).toContain("They see 1 of the 2 rows you see.");
     expect(text()).toContain("They aren’t notified");
     expect(host.querySelector('button[type="submit"]')).toBeNull();
-    expect(topLink()).toMatchObject({ variant: "solid" });
+    expect(topLink()).toMatchObject({
+      text: "https://pod.example/x",
+      variant: "solid",
+      color: "primary",
+    });
     await enter();
     expect(h.calls).toEqual([]);
   });
@@ -429,7 +566,7 @@ describe("somebody on this pod", () => {
     );
     // The copy is the filled one, with what it holds.
     expect(button("Add to Sales as Viewer")!.dataset.variant).toBe("bordered");
-    expect(button("Send a copy")!.dataset.variant).toBe("solid");
+    expect(filled()).toEqual(["Send a copy"]);
     expect(text()).toContain("Or send only a copy of this view");
     expect(text()).toContain("Rows: 12.");
     await enter();
@@ -452,6 +589,7 @@ describe("somebody on this pod", () => {
       },
     ]);
     expect(live()).toBe("fay@x.test is now in Sales, as Viewer.");
+    expect(text()).toContain("fay@x.test is now in Sales, as Viewer.");
   });
 
   it("whom this person may not add: who can, and no button", async () => {
@@ -469,36 +607,85 @@ describe("somebody on this pod", () => {
 });
 
 describe("who has a copy", () => {
-  it("lists two, then all; sending again goes through the field", async () => {
+  it("four, then all of them; how each stands and of which day their copy is", async () => {
     h.copies = {
       data: {
-        people: [holder(1), holder(2, "invited"), holder(3)],
+        people: [
+          holder(1),
+          holder(2, "invited"),
+          holder(3, "invite_expired"),
+          holder(4),
+          holder(5),
+        ],
         truncated: false,
       },
     };
-    await mount();
-    const rows = () => host.querySelectorAll("[data-copy-holder]").length;
-    expect(rows()).toBe(2);
-    await press("Show all 3");
-    expect(rows()).toBe(3);
-    await press("Send it as it is now");
-    expect(h.calls).toEqual([]);
-    expect(host.querySelector("input")!.value).toBe("p1@x.test");
+    await opened();
+    expect(row("s1")!.textContent).toContain("Can open it · Copy of 29 Dec");
+    expect(row("s2")!.textContent).toContain("Invited");
+    expect(row("s3")!.textContent).toContain("Invitation expired");
+    expect(row("s5")).toBeNull();
+    await press("Show all 5");
+    expect(row("s5")).toBeTruthy();
+    expect(row("invite")!.textContent).toBe("Invite someone else");
+    expect(filled()).toEqual([]);
   });
 
-  it("Stop says what it does before it does it", async () => {
+  it.each([
+    ["joined", "Send it as it is now"],
+    ["invite_expired", "Invite again"],
+  ])(
+    "%s: what is new goes through the field, so what it holds is said first",
+    async (status, words) => {
+      h.copies = { data: { people: [holder(1, status)], truncated: false } };
+      await opened();
+      await openRow("s1");
+      await press(words);
+      expect(h.calls).toEqual([]);
+      expect(step()).toBe("invite");
+      expect(host.querySelector("input")!.value).toBe("p1@x.test");
+      await settle();
+      expect(text()).toContain("It replaces the copy they have.");
+    }
+  );
+
+  it("an invitation link that is gone is said to be, never made up", async () => {
+    h.copies = { data: { people: [holder(1, "invited")], truncated: false } };
+    await opened();
+    await openRow("s1");
+    expect(theirLink()).toBeUndefined();
+    expect(text()).toContain("invitation link can’t be shown again");
+  });
+
+  it("could not be read: a failure with Try again, never nobody", async () => {
+    h.copies = { error: { data: { code: "INTERNAL_SERVER_ERROR" } } };
+    await opened();
+    expect(text()).toContain("Couldn’t check who has a copy of this view.");
+    expect(row("invite")).toBeNull();
+    await press("Try again");
+    expect(h.listAgain).toBe(1);
+  });
+
+  it("Stop is a step that says what it does before it does it", async () => {
     h.copies = { data: { people: [holder(1)], truncated: false } };
-    await mount();
+    h.then.unsharePage = () => {
+      h.copies = { data: { people: [], truncated: false } };
+    };
+    await opened();
+    await openRow("s1");
     await press("Stop sharing");
+    expect(step()).toBe("stopPerson");
     expect(h.calls).toEqual([]);
     expect(text()).toContain("They can’t open their copy any more");
-    const confirm = [...host.querySelectorAll("[role=group] button")].at(
-      -1
-    ) as HTMLButtonElement;
-    await act(async () => confirm.click());
+    await press("Back");
+    expect(step()).toBe("person");
+    await press("Stop sharing");
+    await press("Stop sharing");
     expect(h.calls).toEqual([
       { door: "unsharePage", input: { shareId: "s1" } },
     ]);
     expect(live()).toContain("Stopped sharing.");
+    expect(step()).toBe("home");
+    expect(row("s1")).toBeNull();
   });
 });

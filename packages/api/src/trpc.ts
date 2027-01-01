@@ -51,6 +51,7 @@ import {
   runPersonGrantIfServed,
 } from "./access/guest-containment.js";
 import { trpcMaskedExit } from "./access/hidden-fields.js";
+import { doorReportMiddleware } from "./access/door-report.js";
 
 const logger = createLogger({ module: "trpc" });
 
@@ -307,6 +308,7 @@ export const protectedProcedure = publicProcedure
   })
   .use(podAccessReportMiddleware)
   .use(personGrantMiddleware)
+  .use(doorReportMiddleware)
   .use(readOnlyGuardMiddleware)
   .use(needsYouDropMiddleware)
   .use(auditLogMiddleware);

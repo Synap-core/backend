@@ -17,6 +17,7 @@ import {
   podAdminProcedure,
   assertPodAdmin,
 } from "../trpc.js";
+import { doorMeta } from "../access/door-rule.js";
 import {
   changedPodWideProfileFields,
   profileOwnershipRequirement,
@@ -1529,6 +1530,13 @@ export const profilesRouter = router({
    * Idempotent — safe to call multiple times.
    */
   grantAccess: workspaceProcedure
+    .meta(
+      doorMeta({
+        class: "governed",
+        act: "record.change",
+        target: { on: "row", table: "profiles", field: "profileId" },
+      })
+    )
     .input(
       z.object({
         profileId: z.string().uuid(),

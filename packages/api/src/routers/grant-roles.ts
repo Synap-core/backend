@@ -76,6 +76,7 @@ import {
   credentialProcedure,
   assertPodAdmin,
 } from "../trpc.js";
+import { doorMeta } from "../access/door-rule.js";
 import { presenceInput } from "../utils/presence-input.js";
 import { assertSignedIn } from "./access-shared.js";
 import {
@@ -333,6 +334,7 @@ export const grantRolesRouter = router({
   ),
 
   create: protectedProcedure
+    .meta(doorMeta({ class: "admin", target: { on: "pod" } }))
     .input(RoleInputSchema)
     .mutation(async ({ ctx, input }) => {
       await assertManager(ctx);
@@ -377,6 +379,13 @@ export const grantRolesRouter = router({
    * `reapply` can give the `holds` ones the new content.
    */
   update: credentialProcedure
+    .meta(
+      doorMeta({
+        class: "admin",
+        act: "record.change",
+        target: { on: "row", table: "grant_roles", field: "id" },
+      })
+    )
     .input(RoleInputSchema.extend({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
       await assertManager(ctx);
@@ -434,6 +443,13 @@ export const grantRolesRouter = router({
    * themself, never answering more loosely than their own role does.
    */
   setActs: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "admin",
+        act: "record.change",
+        target: { on: "row", table: "grant_roles", field: "id" },
+      })
+    )
     .input(z.object({ id: z.string().uuid(), acts: ActsSchema }))
     .mutation(async ({ ctx, input }) => {
       await assertManager(ctx);
@@ -462,6 +478,13 @@ export const grantRolesRouter = router({
    * (`queueReindexForHiddenFields`): the answer says how many records.
    */
   setHiddenFields: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "admin",
+        act: "record.change",
+        target: { on: "row", table: "grant_roles", field: "id" },
+      })
+    )
     .input(
       z.object({
         id: z.string().uuid(),
@@ -509,6 +532,7 @@ export const grantRolesRouter = router({
   // A credential door: it changes what a person's seat may do (a device
   // token re-authenticates first, `requireFreshAuthentication`).
   give: credentialProcedure
+    .meta(doorMeta({ class: "admin", target: { on: "pod" } }))
     .input(
       z.object({
         roleId: z.string().uuid(),
@@ -546,6 +570,7 @@ export const grantRolesRouter = router({
    * door. A pod admin, signed in, with the proof of presence.
    */
   reapply: credentialProcedure
+    .meta(doorMeta({ class: "admin", target: { on: "pod" } }))
     .input(presenceInput)
     .input(
       z.object({
@@ -573,6 +598,13 @@ export const grantRolesRouter = router({
 
   /** Delete (archive) a role. Keys made from it keep what they were given. */
   archive: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "admin",
+        act: "record.delete",
+        target: { on: "row", table: "grant_roles", field: "id" },
+      })
+    )
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
       await assertManager(ctx);
@@ -619,6 +651,7 @@ export const grantRolesRouter = router({
 
   /** That answer, for some of them (`keys`) or for all: take part, or only read. */
   answer: credentialProcedure
+    .meta(doorMeta({ class: "admin", target: { on: "pod" } }))
     .input(
       z.object({
         role: z.enum(ROLE_ANSWER_KEYS),
@@ -639,6 +672,7 @@ export const grantRolesRouter = router({
    * or (a project) whoever administers it.
    */
   seatTeamRole: protectedProcedure
+    .meta(doorMeta({ class: "admin", target: { on: "pod" } }))
     .input(
       z.object({
         userId: z.string().min(1),

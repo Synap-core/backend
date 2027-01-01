@@ -26,12 +26,18 @@ import {
   ne,
   inArray,
   getWorkspaceMembership,
+  isNamedOwner,
   podAdmins,
   podRoleOf,
   seatNamedOwner,
   newSpaceSeat,
 } from "@synap/database";
-import { users, workspaceMembers, workspaces } from "@synap/database/schema";
+import {
+  podMembers,
+  users,
+  workspaceMembers,
+  workspaces,
+} from "@synap/database/schema";
 
 /** The caller's role in a workspace, or undefined if not a member. */
 export async function getWorkspaceRole(userId: string, workspaceId: string) {
@@ -130,6 +136,38 @@ export async function podAdminRolesOf(): Promise<Map<string, PodAdminRole>> {
 }
 
 /**
+ * Who may act on whom: the pod admins' roles, and the pod's owner as `owner`
+ * also when they hold no seat. A pod whose Pod Admin space seats no owner is
+ * owned by whoever that space names (`isNamedOwner`, the rule every space
+ * follows), until they are removed from the pod. For PROTECTING a person and
+ * their account ({@link podAdminRoleOutranks}), never for what somebody may do:
+ * the pod role comes from a seat ({@link getPodAdminRole}). A FAILED read
+ * throws.
+ */
+export async function podRanks(): Promise<Map<string, PodAdminRole>> {
+  const { spaceId, admins } = await podAdmins(db);
+  const ranks = new Map(admins.map((a) => [a.userId, a.role]));
+  if (!spaceId || admins.some((a) => a.role === "owner")) return ranks;
+  const space = await db.query.workspaces.findFirst({
+    where: eq(workspaces.id, spaceId),
+    columns: { ownerId: true },
+  });
+  const named = space?.ownerId;
+  if (!named || !(await isNamedOwner(db, spaceId, named))) return ranks;
+  const member = await db.query.podMembers.findFirst({
+    where: eq(podMembers.userId, named),
+    columns: { removedAt: true },
+  });
+  if (!member?.removedAt) ranks.set(named, "owner");
+  return ranks;
+}
+
+/** One person's rank in {@link podRanks}, or null. */
+export async function podRankOf(userId: string): Promise<PodAdminRole | null> {
+  return (await podRanks()).get(userId) ?? null;
+}
+
+/**
  * Does `target`'s role outrank `actor`'s? The owner outranks an admin, an
  * admin outranks everyone else. A pod admin may not act on the account of
  * someone above them (e.g. unlink the owner's sign-in), and a space manager
@@ -148,8 +186,9 @@ export function podAdminRoleOutranks(
 
 /**
  * The people among `targetUserIds` whose pod role outranks `actorUserId`'s,
- * read from one map of pod-admin roles. Pure: {@link assertAccountNotAbove}
- * and `resetUserPassword`'s all-humans mode apply it to the live roles.
+ * read from one map of roles ({@link podRanks}). Pure:
+ * {@link assertAccountNotAbove} and `resetUserPassword`'s all-humans mode apply
+ * it to the live roles.
  */
 export function accountsAbove(
   roles: ReadonlyMap<string, string>,
@@ -175,9 +214,7 @@ export async function assertAccountNotAbove(
   actorUserId: string,
   targetUserId: string
 ): Promise<void> {
-  const above = accountsAbove(await podAdminRolesOf(), actorUserId, [
-    targetUserId,
-  ]);
+  const above = accountsAbove(await podRanks(), actorUserId, [targetUserId]);
   if (above.length > 0) {
     throw new TRPCError({
       code: "FORBIDDEN",

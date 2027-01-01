@@ -112,6 +112,7 @@ export const SENSITIVE_APPROVALS: Readonly<Record<string, SensitiveReason>> = {
   "role/delete": "deletion",
   "apiKey/delete": "deletion",
   "workspaceMember/remove": "deletion",
+  "capability/delete": "deletion",
   "tool/delete": "deletion",
   "skill/delete": "deletion",
   "aiProvider/delete": "deletion",

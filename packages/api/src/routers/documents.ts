@@ -41,6 +41,8 @@ import {
   normalizeDocumentType,
   readDocumentVersionContent,
   claimDocumentRevision,
+  readTextBeforeSave,
+  type TextBeforeSave,
   createDocumentWithContent,
   createHtmlPage,
   isHtmlPageBody,
@@ -81,6 +83,7 @@ import {
   loadReadableDocument,
 } from "../utils/document-edit-access.js";
 import { AccessContext, scopedDb } from "../access/index.js";
+import { doorMeta } from "../access/door-rule.js";
 import { rosterReadFor } from "../access/session-visibility.js";
 import {
   readDocumentOwner,
@@ -738,6 +741,12 @@ export const documentsRouter = router({
    * site's named, and fetched by the pod only when a person asks (`load`).
    */
   image: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "read",
+        target: { on: "row", table: "documents", field: "documentId" },
+      })
+    )
     .input(
       z.object({
         src: z.string().min(1).max(DOCUMENT_IMAGE_SRC_MAX_CHARS),
@@ -941,8 +950,12 @@ export const documentsRouter = router({
       //    the content revision, author-switch checkpoint, storage upload.
       let newContent: string | undefined;
       let tookOver: string[] = [];
+      let textBefore: TextBeforeSave | undefined;
       if (input.delta) {
         newContent = input.delta[0]?.content || "";
+        // Read before the transaction, which locks the row: its paragraphs'
+        // names are carried over from it.
+        textBefore = await readTextBeforeSave(document);
         // Editing makes it yours: a person's save takes over the AI sections
         // it changed, in the same write (`take-over-edited-sections.ts`).
         // The text before is read only when the new text holds an AI section.
@@ -950,9 +963,11 @@ export const documentsRouter = router({
           document.storageKey &&
           /synap-section[^\n]*\bowner="ai"/.test(newContent)
         ) {
-          const before = (
-            await storage.downloadBuffer(document.storageKey)
-          ).toString("utf-8");
+          const before =
+            textBefore?.content ??
+            (await storage.downloadBuffer(document.storageKey)).toString(
+              "utf-8"
+            );
           const taken = takeOverEditedSections(before, newContent);
           newContent = taken.content;
           tookOver = taken.takenOver;
@@ -1002,6 +1017,7 @@ export const documentsRouter = router({
           { authorKind: "user", authorId: userId },
           {
             content: newContent,
+            textBefore,
             ...(input.collab ? { source: "collab-writeback" as const } : {}),
           }
         );
@@ -1046,6 +1062,13 @@ export const documentsRouter = router({
    * (`DocumentDeleteRefusalCode`).
    */
   delete: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "governed",
+        act: "record.delete",
+        target: { on: "row", table: "documents", field: "documentId" },
+      })
+    )
     .input(z.object({ documentId: z.string().uuid() }))
     .mutation(async ({ input, ctx }) => {
       try {

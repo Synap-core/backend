@@ -54,6 +54,9 @@ export const PROPOSAL_READINGS: Readonly<Record<string, ReadingKind>> = {
   "capability.run": "outbound",
   "webhook/inbound_source.connect": "outbound",
   "focus_session/dev.deploy_approval": "outbound",
+  // A send an automation that asks first planned (a request, a channel post),
+  // read from the plan the pod stored.
+  "automation.send": "outbound",
   // An agent's ask that a version become the document's next release: the
   // version and the label it suggests, from the stored payload.
   "document/release": "release",

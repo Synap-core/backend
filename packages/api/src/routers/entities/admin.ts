@@ -13,6 +13,7 @@
  * records the admin reads (`entityReadVisibleWhere`, the same floor).
  */
 
+import { doorMeta } from "../../access/door-rule.js";
 import { z } from "zod";
 import { archiveObjectChannels } from "../../services/comments/object-channel.js";
 import { reclaimableDocumentIds } from "../../utils/entity-reclaimable-documents.js";
@@ -209,6 +210,13 @@ export const adminProcs = {
    * Admin: hard-delete a single entity by id (no userId filter).
    */
   adminDelete: podAdminProcedure
+    .meta(
+      doorMeta({
+        class: "admin",
+        act: "record.delete",
+        target: { on: "row", table: "entities", field: "id" },
+      })
+    )
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
       // The one permanent-delete body, shared with the `entity/purge`
@@ -228,6 +236,13 @@ export const adminProcs = {
    * Requires at least one of: ids or profileSlug.
    */
   adminBatchDelete: podAdminProcedure
+    .meta(
+      doorMeta({
+        class: "admin",
+        act: "record.delete",
+        target: { on: "row", table: "entities", field: "ids", list: true },
+      })
+    )
     .input(
       z
         .object({

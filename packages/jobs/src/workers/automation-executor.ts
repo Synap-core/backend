@@ -1835,6 +1835,16 @@ async function executeAutomationFlow(params: {
                             producerAgentUserId,
                             governedAgentUserId: runContext.actorAgentUserId,
                             asksFirstWrites,
+                            asksFirstFiling: {
+                              automationId,
+                              automationRunId: runId,
+                              correlationId: runContext.rootRunId,
+                              sessionId: runContext.focusSessionId,
+                              openSession: ensureRunSession,
+                              stepRunId: stepRun.id,
+                              nodeId: childNode.id,
+                              loopIndex: context.loop?.index,
+                            },
                           }
                         );
                         break;
@@ -1988,6 +1998,16 @@ async function executeAutomationFlow(params: {
                 producerAgentUserId,
                 governedAgentUserId: runContext.actorAgentUserId,
                 asksFirstWrites,
+                asksFirstFiling: {
+                  automationId,
+                  automationRunId: runId,
+                  correlationId: runContext.rootRunId,
+                  sessionId: runContext.focusSessionId,
+                  openSession: ensureRunSession,
+                  stepRunId: stepRun.id,
+                  nodeId: node.id,
+                  loopIndex: context.loop?.index,
+                },
               });
               break;
             }

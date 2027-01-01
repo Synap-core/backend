@@ -93,6 +93,20 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
     },
   },
   {
+    key: "identity-lock",
+    runsIn: ALL_ROLES,
+    phase: "boot",
+    why: "records are created by requests (capture, create) and by jobs (imports, feeds)",
+    // One creation at a time per person and contact value, across processes
+    // (`withIdentityLock`, identity-lock.ts). A registration: it starts
+    // nothing, and the next starter does not wait on any work.
+    async start() {
+      const { postgresIdentityLock, registerIdentityLock } =
+        await import("@synap/database");
+      registerIdentityLock(postgresIdentityLock);
+    },
+  },
+  {
     key: "event-loop-watch",
     runsIn: ALL_ROLES,
     phase: "boot",
@@ -325,6 +339,34 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           log.warn(
             { err },
             "Retiring unasked decision asks failed (non-fatal; resumes next boot)"
+          )
+        );
+    },
+  },
+  {
+    key: "older-pages-base-text",
+    runsIn: API_SIDE,
+    phase: "boot",
+    detached: true,
+    why: "waits on the startup hooks, which run on the API side; once (marker)",
+    async start({ log }) {
+      const { startupHooksSettled } = await import("../startup-hooks.js");
+      // The base text of pages and slides made before `madeFrom.bases` existed:
+      // the document's text kept and named on the page, where it can be proved
+      // (never guessed). The page itself is not changed. Small batches with a
+      // pause, resumable; runs ONCE (a pod_settings marker, written as it goes
+      // and completed only when nothing is left to retry). Off the boot path.
+      await startupHooksSettled
+        .then(async () => {
+          const { recordOlderPagesBaseText } = await import("@synap/api");
+          const r = await recordOlderPagesBaseText();
+          if (r.status !== "already-complete")
+            log.info(r, "Older pages base text ran");
+        })
+        .catch((err) =>
+          log.warn(
+            { err },
+            "Older pages base text failed (non-fatal; resumes next boot)"
           )
         );
     },
@@ -861,6 +903,8 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           await import("@synap/jobs/utils/applied-approval-failure.js");
         const { registerSessionOutcomeDoor } =
           await import("@synap/jobs/utils/session-outcome-door.js");
+        const { registerDoorReporter } =
+          await import("@synap/jobs/utils/door-reporter.js");
         const { registerServiceHealthNotifier } =
           await import("@synap/jobs/workers/intelligence-health-check.js");
         const api = await import("@synap/api");
@@ -1044,6 +1088,9 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         // reaches the same api functions the approval executor applies.
         // Fail-closed: unregistered, the step throws.
         registerSessionOutcomeDoor(api.sessionOutcomeDoor);
+        // The door report counts an automation's ruled output steps.
+        // Unfilled, the step just runs.
+        registerDoorReporter(api.reportStepDoor);
         // ONE agent-wake spine: an automation's `channel_message` with
         // `wakeAgent: true` reaches `triggerAutoRespond` — the SAME door
         // every IS auto-respond uses (`a2ai-one-door` tripwire forbids a
