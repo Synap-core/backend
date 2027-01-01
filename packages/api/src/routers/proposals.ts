@@ -1671,7 +1671,9 @@ export const proposalsRouter = router({
           ...it,
           viewerCanReview,
           viewerCanReviewReason,
-          viewerCanRefuse,
+          // Only when it is on offer: absent means no, so a client that
+          // predates the field still types against this read.
+          ...(viewerCanRefuse ? { viewerCanRefuse: true as const } : {}),
           revertable,
           // Read on the whole row: a package can be decided by its writes.
           package: reviewPackageOfRow(full),
@@ -2291,8 +2293,8 @@ export const proposalsRouter = router({
         viewerCanReview,
         viewerCanReviewReason,
         // Refuse is on offer while Approve is not (a pod admin, a request
-        // nobody is left to decide).
-        viewerCanRefuse,
+        // nobody is left to decide). Only when it is: absent means no.
+        ...(viewerCanRefuse ? { viewerCanRefuse: true as const } : {}),
         // The same verdict `approveInApp` enforces: `true` when a tap in this
         // app may approve it. Absent means no (never set for anything but a
         // trusted app's person token), so a client that predates the field
