@@ -172,6 +172,13 @@ const REFUSED_KEYS: Array<[string, Key]> = [
 describe.each(REFUSED_KEYS)("%s", (_who, key) => {
   it("is refused, whatever the row, and changes nothing", async () => {
     expect(await served(key)).toBe(403);
+    const refusal = await ask(
+      key,
+      "/channel-egress/pending?externalSource=proton"
+    );
+    expect(await refusal.json()).toEqual({
+      error: expect.stringContaining("use the key of a pod admin"),
+    });
     for (const row of ROWS) expect(await ack(key, row)).toBe(403);
     expect(await ackId(key, randomUUID())).toBe(403);
     expect(await delivered()).toEqual([]);

@@ -60,7 +60,8 @@ const MAX_EGRESS_ATTEMPTS = 5;
 type EgressReach = "pod" | string[];
 
 /** One answer to every key that serves nothing. */
-const EGRESS_REFUSED = "This key does not serve the outgoing queue.";
+const EGRESS_REFUSED =
+  "This key does not serve the outgoing queue: use the key of a pod admin, or of who manages the space.";
 
 /**
  * What the key's person serves: a pod admin the whole queue, an owner or admin
