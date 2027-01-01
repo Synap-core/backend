@@ -484,335 +484,322 @@ export function registerProjectsRoutes(app: HubHono): void {
   //
   // Registered BEFORE /projects/:id (the `/:id/purge` literal suffix is a
   // distinct path so it resolves cleanly ahead of the dynamic catch-all).
-  app.post(
-    "/projects/:id/purge",
-    hubDoor({
-      class: "person-only",
-      act: "record.delete",
-      target: { on: "row", table: "projects", field: "id" },
-    }),
-    async (c) => {
-      // write-gate: ungated by design — a person's own name-confirmed teardown, never a proposal: agent credentials are refused (rejectAgentPurger) and only the creator or a workspace owner/admin passes, as POST /workspaces/:id/purge.
-      const agentRefusal = rejectAgentPurger(c, "project");
-      if (agentRefusal) return agentRefusal;
-      if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
-        return c.json(
-          { error: "Insufficient scope: hub-protocol.write required" },
-          403
-        );
-      }
+  app.post("/projects/:id/purge", async (c) => {
+    // write-gate: ungated by design — a person's own name-confirmed teardown, never a proposal: agent credentials are refused (rejectAgentPurger) and only the creator or a workspace owner/admin passes, as POST /workspaces/:id/purge.
+    const agentRefusal = rejectAgentPurger(c, "project");
+    if (agentRefusal) return agentRefusal;
+    if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
+      return c.json(
+        { error: "Insufficient scope: hub-protocol.write required" },
+        403
+      );
+    }
 
-      const userId = c.get("userId") as string;
-      const id = requireUuidParam(c, "id");
-      if (id instanceof Response) return id;
+    const userId = c.get("userId") as string;
+    const id = requireUuidParam(c, "id");
+    if (id instanceof Response) return id;
 
-      let body: unknown;
-      try {
-        body = await c.req.json();
-      } catch {
-        return c.json({ error: "Invalid JSON body" }, 400);
-      }
-      const parsed = z.object({ confirm: z.string() }).safeParse(body);
-      if (!parsed.success) {
-        return c.json(
-          { error: "Invalid body", details: parsed.error.issues },
-          400
-        );
-      }
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: "Invalid JSON body" }, 400);
+    }
+    const parsed = z.object({ confirm: z.string() }).safeParse(body);
+    if (!parsed.success) {
+      return c.json(
+        { error: "Invalid body", details: parsed.error.issues },
+        400
+      );
+    }
 
-      // 404 — project must exist.
-      const exists = await db.query.projects.findFirst({
-        where: eq(projects.id, id),
-        columns: { id: true, name: true, userId: true, workspaceId: true },
-      });
-      if (!exists) return c.json({ error: "Project not found" }, 404);
+    // 404 — project must exist.
+    const exists = await db.query.projects.findFirst({
+      where: eq(projects.id, id),
+      columns: { id: true, name: true, userId: true, workspaceId: true },
+    });
+    if (!exists) return c.json({ error: "Project not found" }, 404);
 
-      // 403 — who may delete it: one rule, `mayDeleteProject`.
-      const may = await mayDeleteProject(exists, userId);
-      if (!may.allowed) return c.json({ error: may.reason }, 403);
+    // 403 — who may delete it: one rule, `mayDeleteProject`.
+    const may = await mayDeleteProject(exists, userId);
+    if (!may.allowed) return c.json({ error: may.reason }, 403);
 
-      // 400 — confirm must equal the project name exactly.
-      if (parsed.data.confirm !== exists.name) {
-        return c.json(
-          {
-            error: "confirm does not match the project name. Purge cancelled.",
-          },
-          400
-        );
-      }
+    // 400 — confirm must equal the project name exactly.
+    if (parsed.data.confirm !== exists.name) {
+      return c.json(
+        {
+          error: "confirm does not match the project name. Purge cancelled.",
+        },
+        400
+      );
+    }
 
-      const BELONGS_TO_PROJECT = "belongs_to_project";
+    const BELONGS_TO_PROJECT = "belongs_to_project";
 
-      try {
-        const result = await db.transaction(async (tx) => {
-          // 0) The project tree, before any row (the order every door takes).
-          await lockProjectTree(tx);
-          // 1) belongs_to_project edges for THIS project → member entity ids.
-          //    target_entity_id holds the PROJECT id; source_entity_id is the member.
-          const memberRows = await tx
-            .select({ sourceEntityId: relations.sourceEntityId })
-            .from(relations)
-            .where(
-              and(
-                eq(relations.type, BELONGS_TO_PROJECT),
-                eq(relations.targetEntityId, id),
-                liveRelationWhere()
-              )
-            );
-          const memberEntityIds = Array.from(
-            new Set(
-              memberRows
-                .map((r) => r.sourceEntityId)
-                .filter((x): x is string => !!x)
+    try {
+      const result = await db.transaction(async (tx) => {
+        // 0) The project tree, before any row (the order every door takes).
+        await lockProjectTree(tx);
+        // 1) belongs_to_project edges for THIS project → member entity ids.
+        //    target_entity_id holds the PROJECT id; source_entity_id is the member.
+        const memberRows = await tx
+          .select({ sourceEntityId: relations.sourceEntityId })
+          .from(relations)
+          .where(
+            and(
+              eq(relations.type, BELONGS_TO_PROJECT),
+              eq(relations.targetEntityId, id),
+              liveRelationWhere()
             )
           );
+        const memberEntityIds = Array.from(
+          new Set(
+            memberRows
+              .map((r) => r.sourceEntityId)
+              .filter((x): x is string => !!x)
+          )
+        );
 
-          // The reply and the log count only the links of the person's own
-          // records.
-          const ownIds = new Set(
-            memberEntityIds.length
-              ? (
-                  await tx
-                    .select({ id: entities.id })
+        // The reply and the log count only the links of the person's own
+        // records.
+        const ownIds = new Set(
+          memberEntityIds.length
+            ? (
+                await tx
+                  .select({ id: entities.id })
+                  .from(entities)
+                  .where(
+                    and(
+                      inArray(entities.id, memberEntityIds),
+                      ownedByPersonSql(entities.userId, userId)
+                    )
+                  )
+              ).map((e) => e.id)
+            : []
+        );
+        const ownLinks = memberRows.filter(
+          (r) => r.sourceEntityId && ownIds.has(r.sourceEntityId)
+        ).length;
+
+        // 2) Of the members, hard-delete ONLY the pod-wide ones
+        //    (workspaceId IS NULL) that are the person's own and belong to NO
+        //    OTHER project. A record with no space belongs to its owner alone;
+        //    documents, blobs, edges and de-index facts follow from this list.
+        let podWideExclusive: Array<{
+          id: string;
+          documentId: string | null;
+        }> = [];
+        if (memberEntityIds.length) {
+          const podWide = await tx
+            .select({ id: entities.id, documentId: entities.documentId })
+            .from(entities)
+            .where(
+              and(
+                inArray(entities.id, memberEntityIds),
+                isNull(entities.workspaceId),
+                ownedByPersonSql(entities.userId, userId)
+              )
+            );
+
+          if (podWide.length) {
+            // Which of these pod-wide members are linked to ANOTHER project?
+            const sharedRows = await tx
+              .select({ sourceEntityId: relations.sourceEntityId })
+              .from(relations)
+              .where(
+                and(
+                  eq(relations.type, BELONGS_TO_PROJECT),
+                  inArray(
+                    relations.sourceEntityId,
+                    podWide.map((e) => e.id)
+                  ),
+                  ne(relations.targetEntityId, id),
+                  liveRelationWhere()
+                )
+              );
+            const sharedIds = new Set(sharedRows.map((r) => r.sourceEntityId));
+            podWideExclusive = podWide.filter((e) => !sharedIds.has(e.id));
+          }
+        }
+        const deleteEntityIds = podWideExclusive.map((e) => e.id);
+
+        // Collect the deleted entities' linked documents + storage keys
+        // (mirror purgeWorkspaceData's blob handling) for post-commit cleanup.
+        const linkedDocIds = podWideExclusive
+          .map((e) => e.documentId)
+          .filter((d): d is string => !!d);
+        let docRows: Array<{
+          id: string;
+          storageKey: string | null;
+          metadata: unknown;
+        }> = [];
+        if (linkedDocIds.length) {
+          docRows = await tx
+            .select({
+              id: documents.id,
+              storageKey: documents.storageKey,
+              metadata: documents.metadata,
+            })
+            .from(documents)
+            .where(
+              and(
+                inArray(documents.id, linkedDocIds),
+                // A document another record still uses stays with it.
+                notInArray(
+                  documents.id,
+                  tx
+                    .select({ id: entities.documentId })
                     .from(entities)
                     .where(
                       and(
-                        inArray(entities.id, memberEntityIds),
-                        ownedByPersonSql(entities.userId, userId)
+                        isNotNull(entities.documentId),
+                        notInArray(entities.id, deleteEntityIds)
                       )
                     )
-                ).map((e) => e.id)
-              : []
-          );
-          const ownLinks = memberRows.filter(
-            (r) => r.sourceEntityId && ownIds.has(r.sourceEntityId)
-          ).length;
-
-          // 2) Of the members, hard-delete ONLY the pod-wide ones
-          //    (workspaceId IS NULL) that are the person's own and belong to NO
-          //    OTHER project. A record with no space belongs to its owner alone;
-          //    documents, blobs, edges and de-index facts follow from this list.
-          let podWideExclusive: Array<{
-            id: string;
-            documentId: string | null;
-          }> = [];
-          if (memberEntityIds.length) {
-            const podWide = await tx
-              .select({ id: entities.id, documentId: entities.documentId })
-              .from(entities)
-              .where(
-                and(
-                  inArray(entities.id, memberEntityIds),
-                  isNull(entities.workspaceId),
-                  ownedByPersonSql(entities.userId, userId)
                 )
-              );
-
-            if (podWide.length) {
-              // Which of these pod-wide members are linked to ANOTHER project?
-              const sharedRows = await tx
-                .select({ sourceEntityId: relations.sourceEntityId })
-                .from(relations)
-                .where(
-                  and(
-                    eq(relations.type, BELONGS_TO_PROJECT),
-                    inArray(
-                      relations.sourceEntityId,
-                      podWide.map((e) => e.id)
-                    ),
-                    ne(relations.targetEntityId, id),
-                    liveRelationWhere()
-                  )
-                );
-              const sharedIds = new Set(
-                sharedRows.map((r) => r.sourceEntityId)
-              );
-              podWideExclusive = podWide.filter((e) => !sharedIds.has(e.id));
-            }
-          }
-          const deleteEntityIds = podWideExclusive.map((e) => e.id);
-
-          // Collect the deleted entities' linked documents + storage keys
-          // (mirror purgeWorkspaceData's blob handling) for post-commit cleanup.
-          const linkedDocIds = podWideExclusive
-            .map((e) => e.documentId)
-            .filter((d): d is string => !!d);
-          let docRows: Array<{
-            id: string;
-            storageKey: string | null;
-            metadata: unknown;
-          }> = [];
-          if (linkedDocIds.length) {
-            docRows = await tx
-              .select({
-                id: documents.id,
-                storageKey: documents.storageKey,
-                metadata: documents.metadata,
-              })
-              .from(documents)
-              .where(
-                and(
-                  inArray(documents.id, linkedDocIds),
-                  // A document another record still uses stays with it.
-                  notInArray(
-                    documents.id,
-                    tx
-                      .select({ id: entities.documentId })
-                      .from(entities)
-                      .where(
-                        and(
-                          isNotNull(entities.documentId),
-                          notInArray(entities.id, deleteEntityIds)
-                        )
-                      )
-                  )
-                )
-              );
-          }
-          const documentIds = Array.from(new Set(docRows.map((d) => d.id)));
-          const docStorageKeys = docRows
-            .map((d) => d.storageKey)
-            .filter((k): k is string => !!k);
-          const versionStorageKeys = documentIds.length
-            ? (
-                await tx
-                  .select({ storageKey: documentVersions.storageKey })
-                  .from(documentVersions)
-                  .where(inArray(documentVersions.documentId, documentIds))
               )
-                .map((d: { storageKey: string | null }) => d.storageKey)
-                .filter((k: string | null): k is string => !!k)
-            : [];
-          const storageKeys = Array.from(
-            new Set([
-              ...docStorageKeys,
-              ...versionStorageKeys,
-              ...docRows.flatMap((d) => pagePreviewKeys(d.metadata)),
-            ])
-          );
-
-          // 3) Delete the pod-wide-exclusive entities + ALL relations touching
-          //    them (as source OR target) so no dangling edges remain, plus their
-          //    now-unreferenced documents.
-          if (deleteEntityIds.length) {
-            await tx
-              .delete(relations)
-              .where(
-                or(
-                  inArray(relations.sourceEntityId, deleteEntityIds),
-                  inArray(relations.targetEntityId, deleteEntityIds)
-                )
-              );
-            await tx
-              .delete(entities)
-              .where(inArray(entities.id, deleteEntityIds));
-            if (documentIds.length) {
+            );
+        }
+        const documentIds = Array.from(new Set(docRows.map((d) => d.id)));
+        const docStorageKeys = docRows
+          .map((d) => d.storageKey)
+          .filter((k): k is string => !!k);
+        const versionStorageKeys = documentIds.length
+          ? (
               await tx
-                .delete(documents)
-                .where(inArray(documents.id, documentIds));
-            }
-          }
+                .select({ storageKey: documentVersions.storageKey })
+                .from(documentVersions)
+                .where(inArray(documentVersions.documentId, documentIds))
+            )
+              .map((d: { storageKey: string | null }) => d.storageKey)
+              .filter((k: string | null): k is string => !!k)
+          : [];
+        const storageKeys = Array.from(
+          new Set([
+            ...docStorageKeys,
+            ...versionStorageKeys,
+            ...docRows.flatMap((d) => pagePreviewKeys(d.metadata)),
+          ])
+        );
 
-          // 4) Delete ALL belongs_to_project edges for this project. (Edges whose
-          //    source was a deleted pod-wide entity are already gone via step 3;
-          //    this sweeps the rest — e.g. workspace-scoped members left behind.)
+        // 3) Delete the pod-wide-exclusive entities + ALL relations touching
+        //    them (as source OR target) so no dangling edges remain, plus their
+        //    now-unreferenced documents.
+        if (deleteEntityIds.length) {
           await tx
             .delete(relations)
             .where(
-              and(
-                eq(relations.type, BELONGS_TO_PROJECT),
-                eq(relations.targetEntityId, id)
+              or(
+                inArray(relations.sourceEntityId, deleteEntityIds),
+                inArray(relations.targetEntityId, deleteEntityIds)
               )
             );
-
-          // 5) Delete the project row, and its links to its parent and its
-          //    sub-projects (which stay, with no parent).
-          const parentLinks = await removeProjectParentLinks(tx, id, {
-            userId,
-          });
-          await tx.delete(projects).where(eq(projects.id, id));
-
-          // 6) The de-index facts of what was removed, owed with the deletes
-          //    (durable events W-d2) in ONE batched outbox insert (each is its
-          //    own subject): pod-wide rows, so no workspace.
-          const owed = await oweEvents(tx, [
-            ...deleteEntityIds.map((eid): OwedFact => ({
-              subjectType: "entity",
-              action: "delete",
-              subjectId: eid,
-              userId,
-              workspaceId: null,
-              data: {},
-              delivery: "full",
-            })),
-            ...documentIds.map((did): OwedFact => ({
-              subjectType: "document",
-              action: "delete",
-              subjectId: did,
-              userId,
-              workspaceId: null,
-              data: {},
-              delivery: "full",
-            })),
-          ]);
-
-          return {
-            owed,
-            parentLinks,
-            deleteEntityIds,
-            documentIds,
-            storageKeys,
-            // Steps 3 + 4 remove every belongs_to_project edge of this project.
-            relationsDeleted: ownLinks,
-          };
-        });
-
-        // Post-commit, best-effort cleanup of out-of-DB state (pod-wide → null ws).
-        let blobsDeleted = 0;
-        for (const key of result.storageKeys) {
-          try {
-            await storage.delete(key);
-            blobsDeleted++;
-          } catch (err) {
-            logger.warn(
-              { err, key },
-              "Project purge: MinIO blob delete failed"
-            );
+          await tx
+            .delete(entities)
+            .where(inArray(entities.id, deleteEntityIds));
+          if (documentIds.length) {
+            await tx
+              .delete(documents)
+              .where(inArray(documents.id, documentIds));
           }
         }
-        // De-index the removed rows: the owed facts' delivery (never throws).
-        await dispatchOwed(result.owed);
-        await result.parentLinks.afterCommit();
 
-        logger.warn(
-          {
-            projectId: id,
-            purgedBy: userId,
-            podWideEntities: result.deleteEntityIds.length,
-            relations: result.relationsDeleted,
-            blobs: blobsDeleted,
-          },
-          "Project HARD-PURGED via Hub Protocol"
-        );
+        // 4) Delete ALL belongs_to_project edges for this project. (Edges whose
+        //    source was a deleted pod-wide entity are already gone via step 3;
+        //    this sweeps the rest — e.g. workspace-scoped members left behind.)
+        await tx
+          .delete(relations)
+          .where(
+            and(
+              eq(relations.type, BELONGS_TO_PROJECT),
+              eq(relations.targetEntityId, id)
+            )
+          );
 
-        return c.json({
-          purged: true,
-          projectId: id,
-          podWideEntitiesDeleted: result.deleteEntityIds.length,
-          relationsDeleted: result.relationsDeleted,
+        // 5) Delete the project row, and its links to its parent and its
+        //    sub-projects (which stay, with no parent).
+        const parentLinks = await removeProjectParentLinks(tx, id, {
+          userId,
         });
-      } catch (err) {
-        logger.error(
-          { err, userId, projectId: id },
-          "POST /projects/:id/purge failed"
-        );
-        return c.json(
-          { error: "Failed to purge project" },
-          httpStatusForTrpcError(err) as never
-        );
+        await tx.delete(projects).where(eq(projects.id, id));
+
+        // 6) The de-index facts of what was removed, owed with the deletes
+        //    (durable events W-d2) in ONE batched outbox insert (each is its
+        //    own subject): pod-wide rows, so no workspace.
+        const owed = await oweEvents(tx, [
+          ...deleteEntityIds.map((eid): OwedFact => ({
+            subjectType: "entity",
+            action: "delete",
+            subjectId: eid,
+            userId,
+            workspaceId: null,
+            data: {},
+            delivery: "full",
+          })),
+          ...documentIds.map((did): OwedFact => ({
+            subjectType: "document",
+            action: "delete",
+            subjectId: did,
+            userId,
+            workspaceId: null,
+            data: {},
+            delivery: "full",
+          })),
+        ]);
+
+        return {
+          owed,
+          parentLinks,
+          deleteEntityIds,
+          documentIds,
+          storageKeys,
+          // Steps 3 + 4 remove every belongs_to_project edge of this project.
+          relationsDeleted: ownLinks,
+        };
+      });
+
+      // Post-commit, best-effort cleanup of out-of-DB state (pod-wide → null ws).
+      let blobsDeleted = 0;
+      for (const key of result.storageKeys) {
+        try {
+          await storage.delete(key);
+          blobsDeleted++;
+        } catch (err) {
+          logger.warn({ err, key }, "Project purge: MinIO blob delete failed");
+        }
       }
+      // De-index the removed rows: the owed facts' delivery (never throws).
+      await dispatchOwed(result.owed);
+      await result.parentLinks.afterCommit();
+
+      logger.warn(
+        {
+          projectId: id,
+          purgedBy: userId,
+          podWideEntities: result.deleteEntityIds.length,
+          relations: result.relationsDeleted,
+          blobs: blobsDeleted,
+        },
+        "Project HARD-PURGED via Hub Protocol"
+      );
+
+      return c.json({
+        purged: true,
+        projectId: id,
+        podWideEntitiesDeleted: result.deleteEntityIds.length,
+        relationsDeleted: result.relationsDeleted,
+      });
+    } catch (err) {
+      logger.error(
+        { err, userId, projectId: id },
+        "POST /projects/:id/purge failed"
+      );
+      return c.json(
+        { error: "Failed to purge project" },
+        httpStatusForTrpcError(err) as never
+      );
     }
-  );
+  });
 
   // Get a single project
   app.get("/projects/:id", async (c) => {

@@ -9,7 +9,7 @@
   "counts": {
     "app action": { "doors": 1360, "withRule": 69, "withoutRule": 1291 },
     "hub action": { "doors": 103, "withRule": 0, "withoutRule": 103 },
-    "hub route": { "doors": 593, "withRule": 19, "withoutRule": 574 },
+    "hub route": { "doors": 593, "withRule": 17, "withoutRule": 576 },
     "ai tool": { "doors": 146, "withRule": 1, "withoutRule": 145 },
     "automation step": { "doors": 38, "withRule": 0, "withoutRule": 38 },
     "reaction effect": { "doors": 33, "withRule": 0, "withoutRule": 33 }
@@ -12826,9 +12826,8 @@
       "kind": "hub route",
       "name": "DELETE /calendar/feed",
       "key": "owner-wide",
-      "class": "person-only",
-      "rule": { "class": "person-only", "target": { "on": "own" } },
-      "from": "written"
+      "rule": null,
+      "from": null
     },
     {
       "kind": "hub route",
@@ -16473,12 +16472,8 @@
       "name": "POST /projects/{id}/purge",
       "key": "destructive",
       "class": "person-only",
-      "rule": {
-        "class": "person-only",
-        "act": "record.delete",
-        "target": { "on": "row", "table": "projects", "field": "id" }
-      },
-      "from": "written"
+      "rule": null,
+      "from": null
     },
     {
       "kind": "hub route",
