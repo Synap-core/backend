@@ -51,7 +51,7 @@ import {
 import { normalizeIssuerUrl } from "../../utils/issuer-url-safety.js";
 import { endIdentitySessions } from "../kratos-sessions.js";
 import {
-  getPodAdminRole,
+  podRankOf,
   podAdminRoleOutranks,
   type PodAdminRole,
 } from "../../utils/workspace-role.js";
@@ -151,7 +151,7 @@ const defaultDeps: UnlinkAccountDeps = {
         columns: { email: true },
       })
     )?.email ?? null,
-  podAdminRole: getPodAdminRole,
+  podAdminRole: (userId) => podRankOf(userId),
 };
 
 /** Is `issuerUrl` this Pod's Synap Cloud sign-in issuer? */

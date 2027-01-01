@@ -61,7 +61,7 @@ import { removeAgentsOfPerson } from "../services/agents-of-person.js";
 import {
   accountsAbove,
   assertAccountNotAbove,
-  podAdminRolesOf,
+  podRanks,
 } from "../utils/workspace-role.js";
 import {
   listServerFaultsForCaller,
@@ -1001,7 +1001,7 @@ export const systemRouter = router({
         input.mode === "all_humans"
           ? new Set(
               accountsAbove(
-                await podAdminRolesOf(),
+                await podRanks(),
                 ctx.userId,
                 found.map((u) => u.id)
               )
