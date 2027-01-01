@@ -311,6 +311,20 @@ describe("a playbook that leaves active stops what started it", () => {
     expect(await automationStatus(mine.automationId)).toBe("active");
   });
 
+  it("a paused playbook whose start's automation is already paused (an extension switched off) is left exactly as it is", async () => {
+    const pb = await playbook("active");
+    const mine = await start(activatorSeedTemplate(pb));
+    // What `switchOff` does in its own write: the automation paused with it.
+    await q(`update automations set status = 'paused' where id = $1`, [
+      mine.automationId,
+    ]);
+    await setStatus(pb, "active", "paused");
+    const [fact] = await factRows(pb);
+    expect((await handleReactions(jobOfFact(fact!.id))).applied).toBe(0);
+    expect(await isDraft(mine.ruleId)).toBe(false);
+    expect(await automationStatus(mine.automationId)).toBe("paused");
+  });
+
   it("the fact is owed once per real change, not on an edit that leaves the status alone", async () => {
     const pb = await playbook("active");
     expect(await setStatus(pb, "active", "active")).toBe(0);

@@ -82,6 +82,7 @@ import {
 import {
   db,
   skills,
+  automations,
   playbooks,
   PAUSED_WITH_PLAYBOOK,
   personTimeZone,
@@ -155,6 +156,33 @@ export function activatorSeedTemplate(playbookId: string): string {
  */
 export function workerSeedTemplate(playbookId: string): string {
   return `playbook-worker:${playbookId}`;
+}
+
+/**
+ * Would anything still START this playbook: does a rule of either of its seed
+ * namespaces have an automation that is ACTIVE? (A switched-off extension
+ * pauses those itself, so there is nothing for the reaction to do.)
+ */
+export async function hasActiveStart(playbookId: string): Promise<boolean> {
+  const byTemplate = await rulesOfSeedTemplates([
+    activatorSeedTemplate(playbookId),
+    workerSeedTemplate(playbookId),
+  ]);
+  for (const rules of byTemplate.values()) {
+    for (const rule of rules) {
+      const ids = await readRuleAutomationIds(rule.id);
+      if (ids.length === 0) continue;
+      const [live] = await db
+        .select({ id: automations.id })
+        .from(automations)
+        .where(
+          and(inArray(automations.id, ids), eq(automations.status, "active"))
+        )
+        .limit(1);
+      if (live) return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -1156,6 +1184,23 @@ async function applyOnce(input: {
     if (entry && !entry.retired && hit) entry.linkedPlaybookId = hit.id;
   }
 
+  // A KEY acting for a person (a connected app with `playbook.update`, no
+  // `rule.update`) is stopped only at rung 0 (the key's grant) when it archives
+  // a playbook or removes one of its starts: the right to change the playbook
+  // is enough there. Only ever with `draft: true`. It does not lift an AGENT's
+  // own limits: an agent's archive is retired by the reaction
+  // (`builtin:left-playbook-retires-its-starts`). A pod-wide playbook names no
+  // space, so no named permission.
+  const asPlaybookChange = pb.workspaceId
+    ? {
+        grantNamedPermission: {
+          subject: "playbook",
+          action: "update",
+          workspaceId: pb.workspaceId,
+        },
+      }
+    : {};
+
   // ── Retire what is no longer declared (and duplicate rows of one key) ─────
   const toRetire = [
     ...[...byKey]
@@ -1175,6 +1220,7 @@ async function applyOnce(input: {
         scope: found.meta.scope,
         draft: true,
         auditSource: "playbook-activator",
+        ...asPlaybookChange,
       });
       outcomes.push(updateOutcome(key, found.id, r, "retired"));
       if (r.status === "updated" && !found.duplicate) {
@@ -1242,6 +1288,7 @@ async function applyOnce(input: {
             scope: row.meta.scope,
             draft: true,
             auditSource: "playbook-activator",
+            ...asPlaybookChange,
           });
           outcomes.push(updateOutcome(key, row.id, r, "retired"));
           if (r.status === "updated")

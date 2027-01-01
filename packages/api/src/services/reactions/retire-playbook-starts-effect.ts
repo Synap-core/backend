@@ -8,12 +8,15 @@
  * same), so it never creates, changes or re-activates a start. The starts it
  * may touch are the playbook's own seed namespaces, and it remembers them as
  * retired, so activating the playbook later brings them back as it does today.
- * It reads the playbook's STORED status at plan time and again in the pass: one
+ * It acts only while some start still has an ACTIVE automation. It reads the playbook's STORED status at plan time and again in the pass: one
  * active again by then keeps its starts. A second run finds nothing to retire.
  */
 import { db, eq, playbooks, workspaces } from "@synap/database";
 import type { ReactionEffect } from "@synap/jobs/utils/reaction-effects.js";
-import { applyPlaybookActivators } from "../playbooks/playbook-activators.js";
+import {
+  applyPlaybookActivators,
+  hasActiveStart,
+} from "../playbooks/playbook-activators.js";
 
 export const retirePlaybookStartsReactionEffect: ReactionEffect = {
   key: "retire_playbook_starts",
@@ -34,6 +37,10 @@ export const retirePlaybookStartsReactionEffect: ReactionEffect = {
       .where(eq(playbooks.id, fact.subjectId))
       .limit(1);
     if (!pb || pb.status === "active") return [];
+    // Nothing would start it (a switched-off extension paused its automations
+    // in its own write): leave every rule exactly as it is, so the switch-on
+    // finds what it paused.
+    if (!(await hasActiveStart(fact.subjectId))) return [];
     return [
       {
         kind: "act",
