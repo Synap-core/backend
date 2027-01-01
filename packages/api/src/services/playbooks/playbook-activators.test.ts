@@ -516,6 +516,28 @@ describe("only a LIVE playbook declares", () => {
     expect(store.rules).toHaveLength(2);
   });
 
+  it("an agent's archive retires under the right to change the playbook; no other write asks for it", async () => {
+    setPlaybook(TWO);
+    await run();
+    setPlaybook(TWO, "archived");
+    vi.mocked(updateRuleGoverned).mockClear();
+    await run();
+    const retires = vi.mocked(updateRuleGoverned).mock.calls.map((c) => c[0]);
+    expect(retires).toHaveLength(2);
+    for (const call of retires)
+      expect(call).toMatchObject({
+        draft: true,
+        grantNamedPermission: { subject: "playbook", action: "update" },
+      });
+
+    setPlaybook(TWO, "active");
+    vi.mocked(updateRuleGoverned).mockClear();
+    await run();
+    const back = vi.mocked(updateRuleGoverned).mock.calls.map((c) => c[0]);
+    expect(back).toHaveLength(2);
+    for (const call of back) expect(call.grantNamedPermission).toBeUndefined();
+  });
+
   it("a duplicate copy carrying its SOURCE's memory still creates its own rules", async () => {
     setPlaybook(TWO);
     store.playbook!.metadata = {

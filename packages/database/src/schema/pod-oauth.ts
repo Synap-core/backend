@@ -87,6 +87,11 @@ export const oauthClients = pgTable("oauth_clients", {
   // Same origin as `client_id`, checked before caching. NULL for DCR rows.
   clientUri: text("client_uri"),
   initiateLoginUri: text("initiate_login_uri"),
+  // The picture the document names (`logo_uri`, 0614), read by the pod from the
+  // origin of `client_id` and kept inline (a small raster `data:` URL). Shown
+  // only for an app the pod or the person approved (oauth/consent.ts
+  // `PodConsentView.icon`). NULL for DCR rows.
+  logo: text("logo"),
   // The grant-grammar permissions the document declares (`synap_requests`).
   requestedPermissions: text("requested_permissions")
     .array()

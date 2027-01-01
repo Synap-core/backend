@@ -32,6 +32,8 @@ export interface PinnedHttpsGetResult {
   statusCode: number;
   headers: IncomingHttpHeaders;
   body: string;
+  /** The same body, undecoded (a picture). */
+  bytes: Buffer;
 }
 
 export function pinnedHttpsGet(
@@ -72,7 +74,12 @@ export function pinnedHttpsGet(
         const headers = response.headers ?? {};
         if (statusCode < 200 || statusCode >= 300) {
           response.resume();
-          finish(null, { statusCode, headers, body: "" });
+          finish(null, {
+            statusCode,
+            headers,
+            body: "",
+            bytes: Buffer.alloc(0),
+          });
           return;
         }
 
@@ -92,10 +99,12 @@ export function pinnedHttpsGet(
         });
         response.once("error", (err: Error) => finish(err));
         response.once("end", () => {
+          const bytes = Buffer.concat(chunks);
           finish(null, {
             statusCode,
             headers,
-            body: Buffer.concat(chunks).toString("utf8"),
+            body: bytes.toString("utf8"),
+            bytes,
           });
         });
       }

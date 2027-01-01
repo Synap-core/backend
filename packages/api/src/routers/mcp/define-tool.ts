@@ -36,6 +36,7 @@ import { toolError } from "./tool-errors.js";
 import { inputGroup, wireInputSchema } from "./tool-input.js";
 import { CALL_TOOL_NAME } from "./call-tool-name.js";
 import type { McpToolDoor } from "../../access/grant-door-fence.js";
+import type { DoorRule } from "../../access/door-rule.js";
 
 /** Where a tool is listed: the entry surface, or the group that unlocks it. */
 export type ToolPlacement = McpToolGroupName | "entry";
@@ -84,6 +85,12 @@ export interface ToolDefinition<
    * what it returns. Required: an unclassified tool cannot be declared.
    */
   access: McpToolDoor;
+  /**
+   * Which record it acts on and what kind of act it is (`access/door-rule.ts`).
+   * Absent: it is on the list of doors with no rule. Read by the door report
+   * (`door-report.ts`), which refuses nothing.
+   */
+  door?: DoorRule;
   /** Callable, never listed: why it is kept (e.g. a frozen connector name). */
   hidden?: string;
   aliases?: ToolAlias[];

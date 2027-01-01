@@ -50,6 +50,7 @@ import {
   workspaces,
 } from "@synap/database/schema";
 import { isUuid } from "@synap-core/types/property-render";
+import type { CompositeProposalOperation } from "@synap-core/types/proposals";
 import { entityReadVisibleWhere } from "../../access/entity-read-floor.js";
 import { chosenSpaceOf } from "./declared-record-kinds.js";
 import { publiclyProjectedAmong } from "../public-projection-reach.js";
@@ -424,6 +425,119 @@ export async function connectionMatchRule(
         { privateMatches: next }
       );
     },
+  };
+}
+
+/** The ref fields of an op that name another op's record (an edge, a document, a link). */
+const REF_FIELDS = [
+  "sourceRef",
+  "targetRef",
+  "entityRef",
+  "fromRef",
+  "toRef",
+  "toEntityRef",
+] as const;
+
+/**
+ * The existing record an op would change or attach to, when it names one by id.
+ * `create_link` is not judged: it joins steps of a plan, and an import never files one.
+ */
+function existingRecordOf(op: CompositeProposalOperation): string | null {
+  const id =
+    op.op === "create_entity"
+      ? op.existingEntityId
+      : op.op === "update_entity"
+        ? op.entityId
+        : op.op === "create_document"
+          ? op.entityId
+          : undefined;
+  return id && isUuid(id) ? id : null;
+}
+
+/**
+ * An import's operations, filed for a personal connection (`connectionSync`
+ * stamp). Every op that would change or attach to an existing record
+ * (`create_entity` pinned to one, `update_entity`, `create_document` on one) is
+ * judged: a record others read leaves the op out, with every op that names its
+ * ref (an edge, a document on it); a pinned record its owner may not read is no
+ * match, so the pin goes and the item is a new record (an update or a document
+ * on such a record is left out). A record the rule gave no answer for is not
+ * the owner's own: it is treated as no match. The approval asks again.
+ */
+export async function holdPersonalMatches(
+  stamp: { connectionId: string; toolId?: string; kinds?: string[] },
+  proposalPerson: string,
+  operations: CompositeProposalOperation[]
+): Promise<{ operations: CompositeProposalOperation[]; held: number }> {
+  const rule = await connectionMatchRule(stamp, proposalPerson);
+  if (!rule) return { operations, held: 0 };
+  const asked = [
+    ...new Set(operations.flatMap((op) => existingRecordOf(op) ?? [])),
+  ];
+  if (asked.length === 0) return { operations, held: 0 };
+  const verdicts = await rule.classifyMany(
+    db,
+    asked.map((id) => ({ id, kind: undefined }))
+  );
+  return applyFilingVerdicts(operations, verdicts);
+}
+
+/**
+ * What the filing does with each verdict (pure): `own` keeps the op; `held`
+ * leaves it out with everything that names its ref; `none`, and a record the
+ * rule gave no answer for, is no match: a pin goes off (a new record), an
+ * update or a document on it is left out.
+ */
+export function applyFilingVerdicts(
+  operations: CompositeProposalOperation[],
+  verdicts: ReadonlyMap<string, MatchVerdict>
+): { operations: CompositeProposalOperation[]; held: number } {
+  const heldRefs = new Set<string>();
+  /** Items left alone: one per item, so a change on the record of an item already left out adds none. */
+  let held = 0;
+  const heldItemRecords = new Set<string>();
+  const next: CompositeProposalOperation[] = [];
+  for (const op of operations) {
+    const id = existingRecordOf(op);
+    if (id) {
+      const verdict = verdicts.get(id) ?? "none";
+      if (verdict !== "own") {
+        if (op.op === "create_entity" && verdict === "none") {
+          next.push({ ...op, existingEntityId: undefined });
+          continue;
+        }
+        if (op.op === "create_entity") {
+          held += 1;
+          heldItemRecords.add(id);
+        }
+        if ("ref" in op && op.ref) heldRefs.add(op.ref);
+        continue;
+      }
+    }
+    next.push(op);
+  }
+  // A change or a document on a record no left-out item names is an item of its own.
+  const lone = new Set<string>();
+  for (const op of operations) {
+    const id = existingRecordOf(op);
+    if (
+      id &&
+      op.op !== "create_entity" &&
+      (verdicts.get(id) ?? "none") !== "own" &&
+      !heldItemRecords.has(id)
+    )
+      lone.add(id);
+  }
+  held += lone.size;
+  return {
+    operations: next.filter(
+      (op) =>
+        !REF_FIELDS.some((f) => {
+          const ref = (op as unknown as Record<string, unknown>)[f];
+          return typeof ref === "string" && heldRefs.has(ref);
+        })
+    ),
+    held,
   };
 }
 

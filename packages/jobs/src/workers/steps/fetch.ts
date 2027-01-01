@@ -1,13 +1,14 @@
 /**
  * `fetch` step executor — makes an HTTP request and returns status + body.
  */
+import { randomUUID } from "crypto";
 import { resolveTemplate } from "../template-resolve.js";
 import { resolveAuthoredVaultRefs } from "../../utils/authored-vault-refs.js";
 import {
   guardAgentOutwardEffect,
-  guardAsksFirstOutboundSend,
   guardProducerEffect,
   PolicyBlockedError,
+  proposeAsksFirstSend,
 } from "../../utils/automation-governance.js";
 import { validateExternalUrl, safePublicFetch } from "@synap/shared-utils";
 import type { StepContext } from "../automation-executor-types.js";
@@ -27,7 +28,29 @@ type FetchStepOpts = {
   governedAgentUserId?: string | null;
   /** The automation asks first (`RunChainContext.asksFirstWrites`). */
   asksFirstWrites?: boolean;
+  /**
+   * Where an asks-first request's proposal is filed: the run and the step's
+   * place in it. A writing fetch under the stamp with none is refused (never
+   * sent unasked).
+   */
+  asksFirstFiling?: {
+    automationId: string;
+    automationRunId: string;
+    correlationId?: string;
+    sessionId?: string;
+    openSession?: () => Promise<string | undefined>;
+    stepRunId?: string;
+    nodeId?: string;
+    /** The loop iteration, when the step runs in a loop body. */
+    loopIndex?: number;
+  };
 };
+
+/** Does this method write (anything but GET or HEAD)? */
+export function fetchMethodWrites(method: unknown): boolean {
+  const m = String(method ?? "GET").toUpperCase();
+  return m !== "GET" && m !== "HEAD";
+}
 
 /** What a fetch step would send, before any secret is resolved. */
 export interface PlannedFetch {
@@ -38,7 +61,8 @@ export interface PlannedFetch {
 
 /**
  * The PLAN half of {@link executeFetchStep}: both governance guards, the
- * template resolution and the SSRF check. Throws exactly what the live step
+ * template resolution and the SSRF check (an asks-first request is filed
+ * from this plan, by the live step). Throws exactly what the live step
  * throws before it sends; resolves NO vault secret and sends nothing. Shared
  * with the automation DRY RUN, which says "would call <url>" from it.
  */
@@ -87,22 +111,6 @@ export async function planFetchStep(
         : `fetch not sent: this automation runs under its agent's rules, and a request reaches outside the pod. A person approves this automation before it sends.`
     );
   }
-  // ASKS FIRST: a request that writes (any method but GET or HEAD) is never
-  // sent without the owner's yes, the webhook node's rule; a read runs.
-  const method = String(data.method ?? "GET").toUpperCase();
-  if (method !== "GET" && method !== "HEAD") {
-    const askedFirst = guardAsksFirstOutboundSend({
-      asksFirstWrites: opts.asksFirstWrites,
-      subjectType: "webhook",
-    });
-    if ("block" in askedFirst) {
-      throw new PolicyBlockedError(
-        askedFirst.kind,
-        `fetch not sent: ${askedFirst.reason}`
-      );
-    }
-  }
-
   // Resolve template variables in url, headers, body
   const resolvedUrl = resolveTemplate(data.url, context);
   const resolvedHeaders: Record<string, string> = {};
@@ -141,6 +149,48 @@ export async function executeFetchStep(
     ownerId,
     opts
   );
+
+  // ASKS FIRST: a request that writes (any method but GET or HEAD) is never
+  // sent without the owner's yes: it is filed as a proposal holding the plan
+  // (vault references unresolved), after both guards and the SSRF check
+  // above. The approval re-checks the URL, resolves the references and sends
+  // it once. A read runs.
+  if (opts.asksFirstWrites === true && fetchMethodWrites(data.method)) {
+    const filing = opts.asksFirstFiling;
+    if (!filing) {
+      throw new PolicyBlockedError(
+        "review",
+        "fetch not sent: this automation asks you before it writes, and this run has nowhere to file the request for your yes. Nothing was sent."
+      );
+    }
+    const filed = await proposeAsksFirstSend({
+      ownerId,
+      runWorkspaceId: opts.workspaceId,
+      automationId: filing.automationId,
+      plan: {
+        kind: "http",
+        step: "fetch",
+        method: String(data.method).toUpperCase(),
+        url: resolvedUrl,
+        authoredUrl: typeof data.url === "string" ? data.url : null,
+        headers: resolvedHeaders,
+        authoredHeaders: (data.headers ?? {}) as Record<string, unknown>,
+        body: resolvedBody ?? null,
+      },
+      placeKey: `fetch:${filing.automationRunId}:${filing.nodeId ?? randomUUID()}:${filing.loopIndex ?? "-"}`,
+      automationRunId: filing.automationRunId,
+      correlationId: filing.correlationId,
+      sessionId: filing.sessionId,
+      openSession: filing.openSession,
+      stepRunId: filing.stepRunId,
+      nodeId: filing.nodeId,
+    });
+    return {
+      status: "proposed",
+      proposalId: filed.proposalId,
+      url: resolvedUrl,
+    };
+  }
 
   // Vault references (`Authorization: vault://secret-id`) are resolved only
   // where the author wrote them, and only toward the origin the author wrote:

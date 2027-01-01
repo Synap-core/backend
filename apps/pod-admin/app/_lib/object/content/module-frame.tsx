@@ -278,9 +278,9 @@ export function createModuleFrameHost(options: {
    */
   acts?: boolean | readonly CellBridgeWriteOp[];
   /**
-   * The command bar slot's host (frame contract 39): the frame's
-   * `lens: "pod"` on a search reaches the door as `podWide`. Absent: the ask
-   * is dropped (`createCellFrameHost`).
+   * The command bar slot's host (frame contract 39), or a page or slides
+   * editor's (78): the frame's `lens: "pod"` on a search reaches the door as
+   * `podWide`. Absent: the ask is dropped (`createCellFrameHost`).
    */
   podLens?: boolean;
   /**
@@ -1136,6 +1136,7 @@ export function ModuleFrame({
   turn,
   dictate = false,
   acts = false,
+  podLens = false,
   proposed,
   review,
   readSurface,
@@ -1212,6 +1213,8 @@ export function ModuleFrame({
    * it (`cellMayAct`). Default false: every `act` is denied.
    */
   acts?: boolean;
+  /** The frame may search the whole pod: it edits by hand (`cellEditsByHand`). */
+  podLens?: boolean;
   /**
    * The object as a pending request would leave it (frame contract v9): only
    * for a cell that declared the `proposed` input. Its frame writes nothing.
@@ -1432,6 +1435,7 @@ export function ModuleFrame({
       onProjectFilterRefused: () => filterRefusedRef.current?.(),
       identity: frameIdentity,
       ...(acts ? { acts: true } : {}),
+      ...(podLens ? { podLens: true } : {}),
       ...(proposedKey
         ? { proposed: JSON.parse(proposedKey) as CellFrameProposed }
         : {}),
@@ -1531,6 +1535,7 @@ export function ModuleFrame({
     run,
     frameContext,
     acts,
+    podLens,
     proposedKey,
     reviewKey,
     readSurfaceKey,

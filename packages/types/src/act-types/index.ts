@@ -114,6 +114,7 @@ export const ACT_TYPE_BY_DOOR = {
   "capability/add_credential": "create_edit",
   "capability/attach": "create_edit",
   "capability/create": "create_edit",
+  "capability/delete": "delete", // a capability uninstalled
   "capability/delete_credential": "delete", // a credential removed
   "capability/renderer.set": "create_edit",
   "capability/update_credential": "create_edit",

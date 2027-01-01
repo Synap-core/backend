@@ -6,7 +6,7 @@
  * for a page somebody or an assistant wrote and for one made from a document
  * (`made`). The button shows what is shared before it is opened
  * (`shared-now.tsx`); it opens one list, each form one step further
- * (`page-share-steps.tsx`): beside the button, or a sheet from the bottom on
+ * (`../object/share/share-steps.tsx`): beside the button, or a sheet from the bottom on
  * a phone.
  *
  * The Share state is the header's (`WithShare`), so a PDF being made and an
@@ -23,7 +23,7 @@ import {
 } from "../object/content/made-page";
 import { exportT } from "../object/export/copy";
 import type { PdfExportReceipt } from "../object/export/export-model";
-import { PageShareSteps } from "../object/share/page-share-steps";
+import { ShareSteps } from "../object/share/share-steps";
 import {
   ShareLiveRegion,
   WithShare,
@@ -67,9 +67,9 @@ export function PageShare({
   const [open, setOpen] = useState(false);
   const [seenPdf, setSeenPdf] = useState<PdfExportReceipt | null>(null);
   const now = useSharedNow(pageId);
-  const { sending, people, publicCopy, download } = share;
-  // The state of a web page's Share holds all four (`WithShare`).
-  if (!sending || !people || !publicCopy || !download) return null;
+  const { download } = share;
+  // A web page's Share always holds it (`WithShare`).
+  if (!download) return null;
 
   const words = exportT();
   const { running } = download.state;
@@ -100,11 +100,8 @@ export function PageShare({
       sheet="bottom"
     >
       {(inSheet) => (
-        <PageShareSteps
-          sending={sending}
-          people={people}
-          publicCopy={publicCopy}
-          download={download}
+        <ShareSteps
+          share={share}
           made={made !== null}
           paper={
             made?.recipe.type === "slides"
@@ -131,8 +128,6 @@ export function PageShare({
             )
           }
           link={currentShareLink(`/open/document/${pageId}`)}
-          linkFailed={share.copyFailed}
-          onLinkCopied={share.onCopyResult}
           seenPdf={seenPdf}
           onClose={inSheet ? () => onOpenChange(false) : undefined}
         />

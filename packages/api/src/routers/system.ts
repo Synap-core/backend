@@ -8,6 +8,7 @@
  * Used by the admin dashboard to visualize and interact with the system.
  */
 
+import { doorMeta } from "../access/door-rule.js";
 import {
   decodeEventsWindowCursor,
   encodeEventsWindowCursor,
@@ -61,7 +62,7 @@ import { removeAgentsOfPerson } from "../services/agents-of-person.js";
 import {
   accountsAbove,
   assertAccountNotAbove,
-  podAdminRolesOf,
+  podRanks,
 } from "../utils/workspace-role.js";
 import {
   listServerFaultsForCaller,
@@ -1001,7 +1002,7 @@ export const systemRouter = router({
         input.mode === "all_humans"
           ? new Set(
               accountsAbove(
-                await podAdminRolesOf(),
+                await podRanks(),
                 ctx.userId,
                 found.map((u) => u.id)
               )
@@ -1539,6 +1540,13 @@ export const systemRouter = router({
    *   - Pod-admin only.
    */
   deleteUser: podAdminProcedure
+    .meta(
+      doorMeta({
+        class: "admin",
+        act: "record.delete",
+        target: { on: "row", table: "users", field: "userId" },
+      })
+    )
     .input(z.object({ userId: z.string().min(1) }))
     .mutation(async ({ input, ctx }) => {
       if (ctx.userId === input.userId) {

@@ -10575,6 +10575,9 @@ declare const CELL_BRIDGE_WRITE_OPS: {
 	readonly capture_text: {
 		readonly text: "text!";
 	};
+	readonly create_document: {
+		readonly title: "string";
+	};
 	readonly create_entity: {
 		readonly profileSlug: "string!";
 		readonly properties: "object";
@@ -10588,6 +10591,11 @@ declare const CELL_BRIDGE_WRITE_OPS: {
 	readonly create_rule: {
 		readonly scope: "string";
 		readonly text: "text!";
+	};
+	readonly create_view: {
+		readonly name: "string";
+		readonly profileSlug: "string";
+		readonly type: "string!";
 	};
 	readonly delete_entity: {
 		readonly id: "uuid!";
@@ -31880,6 +31888,12 @@ export interface PodConsentView {
 	 * device (`rememberedConnection`). Absent on an older pod's answer: `pod`.
 	 */
 	source?: "pod" | "remembered";
+	/**
+	 * The app's own picture, inline (a raster `data:` URL the pod read), for the
+	 * "Opening <app>" screen. Sent ONLY when silent: an app the person still
+	 * has to decide on chose its picture itself, so it is never handed over.
+	 */
+	icon?: string;
 }
 /** Why the person decides on the consent screen (`podConsentDecision`). */
 export type PodConsentReason = 
@@ -39656,6 +39670,18 @@ export type PublishResult = {
 	token?: string;
 	tokenPrefix: string | null;
 };
+/**
+ * The text a live link shows, against what publishing again would show:
+ *   same     the same text;
+ *   changed  another one;
+ *   release  the document's current release, which is what goes out whatever was
+ *            written since;
+ *   held     the text moved on, but this person may not change it, so their
+ *            publish would show the same version again;
+ *   unread   one of the two could not be read. Never "same".
+ * `null`: not a text (a web page, a file), which says it elsewhere or not at all.
+ */
+export type PublishedTextState = "changed" | "held" | "release" | "same" | "unread";
 declare const PUBLIC_COPY_AVAILABILITY: readonly [
 	"allowed",
 	"policy_denies",
@@ -39701,6 +39727,11 @@ export interface PublicCopyStatus {
 		live: boolean;
 		/** When the copy now served was taken. */
 		publishedAt: Date | null;
+		/**
+		 * A live copy of a text: how what it shows stands against what an update
+		 * would show ({@link publishedTextState}). Null for anything else.
+		 */
+		text: PublishedTextState | null;
 	} | null;
 }
 export interface PublicLink {
@@ -53374,11 +53405,18 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				};
 				meta: object;
 				output: {
+					deleted?: undefined;
+					ok: false;
+					proposalId: string;
+					status: "proposed";
+				} | {
 					deleted: {
 						skills: number;
 						tools: number;
 					};
 					ok: true;
+					proposalId?: undefined;
+					status?: undefined;
 				};
 			}>;
 			get: import("@trpc/server").TRPCQueryProcedure<{
@@ -54190,6 +54228,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					tools: number;
 				};
 				success: true;
+			} | {
+				proposalId: string;
+				status: "proposed";
+				success: false;
 			};
 		}>;
 		usedInProcesses: import("@trpc/server").TRPCQueryProcedure<{
@@ -59414,8 +59456,12 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				reads?: unknown;
 				refreshAutomationId?: string | null | undefined;
 				scope?: unknown;
-				title: string;
+				title?: string | undefined;
 				type?: "code" | "docx" | "html" | "markdown" | "pdf" | "text" | undefined;
+				viewContext?: {
+					typeKey?: string | undefined;
+					viewId?: string | undefined;
+				} | undefined;
 				workspaceId?: string | undefined;
 			};
 			meta: object;
@@ -86523,6 +86569,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				scopeProfileIds?: string[] | undefined;
 				source?: "ai" | "intelligence" | "system" | "user" | undefined;
 				type: string;
+				viewContext?: {
+					typeKey?: string | undefined;
+					viewId?: string | undefined;
+				} | undefined;
 				workspaceId?: string | undefined;
 			};
 			meta: object;
