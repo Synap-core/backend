@@ -379,8 +379,9 @@ export async function integrationHoldsPodAccess(
  * has none left. What is tied to the key (its outside users, its child keys)
  * keeps naming it once it is replaced, so its successors count: the keys it was
  * rotated into, and for an agent's key, the one it was given since, for the
- * same person and the same installation. Another key of the same PERSON is
- * another thing, never this integration.
+ * same person and the same installation (the same bridge, put back on purpose:
+ * whoever wants its people out removes them, or the agent). Another key of the
+ * same PERSON is another thing, never this integration.
  */
 async function liveKeyOfIntegration(
   keyId: string,
