@@ -7,9 +7,10 @@
  * for a person: a key where it is looked up (`ApiKeyService.getApiKeyStatus`,
  * {@link keyActsForNobodyHere}), an AI turn where its delegation is checked
  * (`turn-rights.ts`). One answer for all of them:
- * `hasActivePodAccess(readPodUserAccess(userId))` (@synap/database).
+ * `holdsPlaceOnPod(readPodUserAccess(userId))` (@synap/database). The doors that
+ * let something new in (a device, an app, a link) ask for more: active access.
  *
- *   - `member` — holds access: a live space or project membership, a live
+ *   - `member` — holds a place: a space or project membership, a live
  *     `pod_members` row (a pod invite, 0357), or the pod owner/admin role.
  *   - `guest`  — a guest (`podGuestWhere`): contained by
  *     `access/guest-containment.ts`, never judged here.
@@ -33,7 +34,7 @@ import {
   apiKeys,
   db,
   eq,
-  hasActivePodAccess,
+  holdsPlaceOnPod,
   integrationHoldsPodAccess,
   keyActsFor,
   liveKeyWhere,
@@ -91,13 +92,13 @@ export function podAudienceOf(
   );
 }
 
-/** Does `userId` hold access (`hasActivePodAccess`)? Memoized per request; a failed read throws. */
+/** Does `userId` hold a place (`holdsPlaceOnPod`)? Memoized per request; a failed read throws. */
 function holdsPodAccess(
   userId: string,
   requestKey?: object | null
 ): Promise<boolean> {
   return memoized(accessByRequest, requestKey, userId, async () =>
-    hasActivePodAccess(await readPodUserAccess(userId, db))
+    holdsPlaceOnPod(await readPodUserAccess(userId, db))
   );
 }
 

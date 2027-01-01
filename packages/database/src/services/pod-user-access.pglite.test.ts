@@ -7,9 +7,11 @@
  * yet), a REMOVED one (`removed_at`, stamped by `workspaces.removeFromPod`,
  * which keeps the row: it records how they joined) is not, so a rule that
  * reads the bare row says a removed person is still in. A space's OWNER may
- * hold no member row and is in, the one the Pod Admin space names included.
- * Archiving a space, or a project that is not active, takes nobody's access
- * away; it gives no scope and no role either.
+ * hold no member row and is in.
+ *
+ * And "do they, and whoever acts for them, go on?" (`holdsPlaceOnPod`): a place in an
+ * archived space or a project that is not active is enough, and so is being the
+ * owner the Pod Admin space names. None of them lets something new in.
  *
  * NOT COVERED: the doors that call it (`invite-consent.test.ts` and the
  * federation route tests in apps/api).
@@ -32,6 +34,7 @@ import { projects } from "../schema/projects.js";
 import { projectMembers } from "../schema/project-members.js";
 import {
   hasActivePodAccess,
+  holdsPlaceOnPod,
   keyHoldsPodAccess,
   principalHoldsPodAccess,
   readPodOwnerAccess,
@@ -76,6 +79,10 @@ const DONE = "88888888-8888-4888-8888-888888888888";
 
 async function access(userId: string): Promise<boolean> {
   return hasActivePodAccess(await readPodUserAccess(userId, conn));
+}
+/** What keeps them, and whoever acts for them, going. */
+async function place(userId: string): Promise<boolean> {
+  return holdsPlaceOnPod(await readPodUserAccess(userId, conn));
 }
 
 beforeAll(async () => {
@@ -154,16 +161,20 @@ describe("readPodUserAccess + hasActivePodAccess", () => {
     ["a member of a project that is not active", "done-project-only"],
     ["whoever the Pod Admin space names its owner", "pod-space-owner"],
     ["whoever an archived space names its owner", "archived-owner"],
-  ])("%s alone holds access, with no scope and no role", async (_who, id) => {
-    await expect(access(id)).resolves.toBe(true);
-    await expect(readPodUserAccess(id, conn)).resolves.toEqual({
-      podRole: "member",
-      podMember: false,
-      workspaceScopes: [],
-      projectScopes: [],
-      otherPlace: true,
-    });
-  });
+  ])(
+    "%s alone holds a place, which is no active access: no scope, no role",
+    async (_who, id) => {
+      await expect(place(id)).resolves.toBe(true);
+      await expect(access(id)).resolves.toBe(false);
+      await expect(readPodUserAccess(id, conn)).resolves.toEqual({
+        podRole: "member",
+        podMember: false,
+        workspaceScopes: [],
+        projectScopes: [],
+        otherPlace: true,
+      });
+    }
+  );
 
   /** What a removal left: today, the stamped row; an old one, only its fact. */
   const REMOVALS: Array<[string, string, string]> = [
@@ -195,7 +206,7 @@ describe("readPodUserAccess + hasActivePodAccess", () => {
       `);
       const who = async () => {
         const inside: string[] = [];
-        for (const id of people) if (await access(id)) inside.push(id);
+        for (const id of people) if (await place(id)) inside.push(id);
         return inside;
       };
       await seats("now() - interval '1 day'");
@@ -216,7 +227,7 @@ describe("readPodUserAccess + hasActivePodAccess", () => {
         ('workspaceMember', 'pod-space-owner', 'workspaceMembers.remove.completed', now(), 'an-admin', '{}'),
         ('workspaceMember', 'somebody', 'workspaceMember.removeFromPod.completed', now(), 'pod-space-owner', '{}');
     `);
-    await expect(access("pod-space-owner")).resolves.toBe(true);
+    await expect(place("pod-space-owner")).resolves.toBe(true);
     await client.exec(`delete from events`);
   });
 
@@ -234,7 +245,7 @@ describe("readPodUserAccess + hasActivePodAccess", () => {
            values ('workspaceMember', 'pod-space-owner', 'workspaceMember.removeFromPod.completed', now(), 'an-admin', $1)`,
         [JSON.stringify(facts)]
       );
-      const answer = await access("pod-space-owner");
+      const answer = await place("pod-space-owner");
       await client.exec(`delete from events`);
       return answer;
     };
@@ -256,12 +267,12 @@ describe("readPodUserAccess + hasActivePodAccess", () => {
         `update workspaces set archived_at = ${at} where id = '${POD_ADMIN}'`
       );
     await archived("now()");
-    await expect(access("pod-space-owner")).resolves.toBe(false);
+    await expect(place("pod-space-owner")).resolves.toBe(false);
     await archived("null");
   });
 
   it("a guest of a project that is not active holds none", async () => {
-    await expect(access("done-project-guest")).resolves.toBe(false);
+    await expect(place("done-project-guest")).resolves.toBe(false);
   });
 
   it("the owner of a live space holds access with no member row, as its owner", async () => {
@@ -276,12 +287,12 @@ describe("readPodUserAccess + hasActivePodAccess", () => {
   });
 
   it("a person removed from the Pod is not let back in by a space that still names them its owner", async () => {
-    await expect(access("removed-owner")).resolves.toBe(false);
+    await expect(place("removed-owner")).resolves.toBe(false);
     // Clearing the removal (a new pod invite) gives it back.
     await client.exec(
       `update pod_members set removed_at = null where user_id = 'removed-owner'`
     );
-    await expect(access("removed-owner")).resolves.toBe(true);
+    await expect(place("removed-owner")).resolves.toBe(true);
     await client.exec(
       `update pod_members set removed_at = now() where user_id = 'removed-owner'`
     );
@@ -310,7 +321,7 @@ describe("readPodUserAccess + hasActivePodAccess", () => {
   });
 
   it("an unknown person holds none", async () => {
-    await expect(access("nobody")).resolves.toBe(false);
+    await expect(place("nobody")).resolves.toBe(false);
   });
 });
 

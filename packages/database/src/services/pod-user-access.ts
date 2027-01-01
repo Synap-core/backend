@@ -16,13 +16,14 @@
  * a pod with no ordinary space yet; founder Q-B1, 0357). A removed person's row
  * carries `removed_at`.
  *
- * What is asked is whether they hold a PLACE on the pod, not whether they were
- * ever removed: somebody with no place at all holds no access. Archiving a
- * space, or a project that is no longer active, takes nobody's place away: its
- * people still read it, its named owner included. And whoever the Pod Admin
- * space names as its owner is never locked out for want of a seat. Neither gives a scope or a role
- * (`otherPlace`: a scope is a place to work in now), and neither lets back in
- * somebody who was removed from the pod.
+ * A person already here, and whatever acts for them (a key, an agent, an app, an
+ * automation), is asked something wider, `holdsPlaceOnPod`: whether they hold a
+ * PLACE on the pod. Archiving a space, or a project that is no longer active,
+ * takes nobody's place away: its people still read it, its named owner included.
+ * Nor does the want of a seat, for whoever the Pod Admin space names as its
+ * owner. Such a place (`otherPlace`) keeps going what was going; it gives no
+ * scope and no role, lets nothing new in (a device, an app, a linked account),
+ * and never brings back somebody removed from the pod.
  */
 
 import { and, eq, isNotNull, isNull, or, sql } from "drizzle-orm";
@@ -303,8 +304,8 @@ export function removedFromPod(
 
 /**
  * Does `access` hold any access on this Pod: a live space (a seat, or owned) or
- * project membership, a live `pod_members` row, the Pod owner/admin role (who
- * may hold no ordinary space yet), or a place that is no scope (`otherPlace`)?
+ * project membership, a live `pod_members` row, or the Pod owner/admin role (who
+ * may hold no ordinary space yet)?
  */
 export function hasActivePodAccess(access: PodUserAccess): boolean {
   return (
@@ -312,20 +313,28 @@ export function hasActivePodAccess(access: PodUserAccess): boolean {
     access.projectScopes.length > 0 ||
     access.podMember ||
     access.podRole === "owner" ||
-    access.podRole === "admin" ||
-    access.otherPlace === true
+    access.podRole === "admin"
   );
 }
 
 /**
+ * Does `access` hold a place on this Pod: active access, or a place that is no
+ * scope (`otherPlace`)? For a person already here and whoever acts for them
+ * ({@link principalHoldsPodAccess}), never for letting something new in.
+ */
+export function holdsPlaceOnPod(access: PodUserAccess): boolean {
+  return hasActivePodAccess(access) || access.otherPlace === true;
+}
+
+/**
  * Whoever acts for a person (their key's holder, an agent, an app, a sync, an
- * automation) acts only while that person holds access to this pod. Asked when
- * it acts, never remembered, so every way of losing access counts and getting
- * it back is enough. `principalId` is the person or one of their agents; one
- * that stands for no person (a system owner, an agent nobody owns) is the
- * pod's own and passes. An outside user of somebody's integration is in through
- * it ({@link integrationHoldsPodAccess}). A failed read throws: nothing acts on
- * a guess.
+ * automation) acts only while that person holds a place on this pod
+ * ({@link holdsPlaceOnPod}). Asked when it acts, never remembered, so every way
+ * of losing it counts and getting it back is enough. `principalId` is the person
+ * or one of their agents; one that stands for no person (a system owner, an
+ * agent nobody owns) is the pod's own and passes. An outside user of somebody's
+ * integration is in through it ({@link integrationHoldsPodAccess}). A failed
+ * read throws: nothing acts on a guess.
  */
 export async function principalHoldsPodAccess(
   principalId: string,
@@ -334,7 +343,7 @@ export async function principalHoldsPodAccess(
   const person = await personOfOwner(conn, principalId);
   if (!person) return true;
   return (
-    hasActivePodAccess(await readPodUserAccess(person, conn)) ||
+    holdsPlaceOnPod(await readPodUserAccess(person, conn)) ||
     (await integrationHoldsPodAccess(person, conn))
   );
 }
@@ -369,7 +378,7 @@ export async function integrationHoldsPodAccess(
     if (actsFor === "nobody") continue;
     const person = await personOfOwner(conn, actsFor.principalId);
     if (!person) return true;
-    if (hasActivePodAccess(await readPodUserAccess(person, conn))) return true;
+    if (holdsPlaceOnPod(await readPodUserAccess(person, conn))) return true;
   }
   return false;
 }
