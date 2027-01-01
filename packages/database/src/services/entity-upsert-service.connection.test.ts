@@ -88,6 +88,7 @@ const BASE = {
   workspaceId: "ws-1",
   userId: "u1",
   provenance: { createdByKind: "system" as const },
+  matchGuard: async () => "own" as const,
 };
 
 beforeEach(() => {

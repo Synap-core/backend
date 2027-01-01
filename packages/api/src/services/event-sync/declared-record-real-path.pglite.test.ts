@@ -237,7 +237,8 @@ import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { ImportOrchestrator } from "../import-orchestrator.js";
 import { db } from "@synap/database";
 import { runConnectionSync } from "./connection-sync.js";
-import { connectionMatchRule } from "./private-landing.js";
+import { connectionMatchRule, sharedGuardFor } from "./private-landing.js";
+import { EntityUpsertService } from "@synap/database";
 import { recordKindLookup } from "./declared-record-kinds.js";
 
 const PROVIDER = "acme-music";
@@ -1401,23 +1402,78 @@ describe("e) one person's connection matches only records its owner reads", () =
       { entityId: string }
     >;
 
-  it("a chosen space: a colleague's record in no space is left as it is, and the item is a new record", async () => {
-    await withPages();
-    h.intake = { space: WS };
-    const theirs = await colleaguePage(null as never);
-    const before = await stored(theirs);
-    await pageRun("steady");
-    expect(await stored(theirs)).toEqual(before);
-    expect(await pages()).toHaveLength(2);
-  });
+  /**
+   * A declared record is found by its provider id or, on a page kind, by what
+   * a personal connection reads of its url: it never carries an address. So
+   * the rule of a connection that is not personal is driven through the real
+   * upsert, with the guard a run passes it and a record found by an address.
+   */
+  const ADDRESS = "lea@example.test";
+  const colleagueContact = async (workspace: string | null) => {
+    const [row] = await q<{ id: string }>(
+      `insert into entities (id, user_id, type, title, properties, workspace_id)
+       values (gen_random_uuid(), $1, 'track', 'Theirs', '{}'::jsonb, $2) returning id`,
+      [MEMBER, workspace]
+    );
+    await q(
+      `insert into entity_identity_signals (entity_id, signal_type, signal_value, source)
+       values ($1, 'email', $2, 'test')`,
+      [row!.id, ADDRESS]
+    );
+    await new Promise((r) => setTimeout(r, 15));
+    return row!.id;
+  };
+  const bringIn = () =>
+    new EntityUpsertService(
+      db as never,
+      {
+        append: async () => undefined,
+        emitCompleted: async () => undefined,
+      } as never
+    ).upsert({
+      profileSlug: "track",
+      title: "Lea",
+      properties: {},
+      source: PROVIDER,
+      externalId: "contact:lea",
+      connectionId: CONN,
+      signals: [{ type: "email", value: ADDRESS }],
+      matchGuard: sharedGuardFor({ owner: OWNER, connectionId: CONN }, db),
+      workspaceId: WS,
+      userId: OWNER,
+      provenance: { createdByKind: "system", createdByUserId: OWNER },
+    });
+  const seat = (role: string) =>
+    q(
+      `update workspace_members set role = $3 where workspace_id = $1 and user_id = $2`,
+      [WS, OWNER, role]
+    );
 
-  it("a chosen space: a colleague's record in that space is the item's record", async () => {
-    await withPages();
-    h.intake = { space: WS };
-    const theirs = await colleaguePage(WS);
-    await pageRun("steady");
-    expect((await pages()).map((p) => p.id)).toEqual([theirs]);
-    expect((await stored(theirs)).links).toHaveLength(1);
+  it.each([
+    ["in no space", null, "owner"],
+    ["in a space the person only reads", WS, "viewer"],
+  ])(
+    "a shared connection: a colleague's record %s is left as it is, and the item is a new record",
+    async (_where, workspace, role) => {
+      const theirs = await colleagueContact(workspace);
+      const before = await stored(theirs);
+      await seat(role);
+      try {
+        const res = await bringIn();
+        expect(res.action).toBe("created");
+        expect(res.entity.id).not.toBe(theirs);
+        expect(await stored(theirs)).toEqual(before);
+      } finally {
+        await seat("owner");
+      }
+    }
+  );
+
+  it("a shared connection: a colleague's record in a space the person writes in is the item's record", async () => {
+    const theirs = await colleagueContact(WS);
+    const res = await bringIn();
+    expect(res.action).toBe("matched");
+    expect(res.entity.id).toBe(theirs);
   });
 
   it("a connection with only chosen spaces is asked at approval too: a colleague's record in no space is no match", async () => {
