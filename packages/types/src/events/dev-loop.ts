@@ -250,14 +250,15 @@ export function devboxJobWorkflow(name: string): string {
   return `devbox ${name}`;
 }
 
-const DEVBOX_WORKFLOW_PREFIX = devboxJobWorkflow("");
+/** What every job workflow that counts as checks starts with. */
+export const CHECKS_WORKFLOW_PREFIX = devboxJobWorkflow("");
 
 /** The devbox job a `ci.finished` workflow names; null for a CI workflow. */
 export function devboxJobOf(workflow: unknown): string | null {
   return typeof workflow === "string" &&
-    workflow.startsWith(DEVBOX_WORKFLOW_PREFIX) &&
-    workflow.length > DEVBOX_WORKFLOW_PREFIX.length
-    ? workflow.slice(DEVBOX_WORKFLOW_PREFIX.length)
+    workflow.startsWith(CHECKS_WORKFLOW_PREFIX) &&
+    workflow.length > CHECKS_WORKFLOW_PREFIX.length
+    ? workflow.slice(CHECKS_WORKFLOW_PREFIX.length)
     : null;
 }
 
@@ -327,6 +328,9 @@ const failureStepsSchema = z
 export const ciFailureSchema = z.object({ steps: failureStepsSchema });
 export type CiFailure = z.infer<typeof ciFailureSchema>;
 
+/** The one CI workflow whose run counts as checks (`ciRunCountsAsChecks`). */
+export const CI_CHECKS_WORKFLOW = "CI";
+
 /**
  * Does a `ci.finished` of this workflow count as "the PR's checks finished"?
  * Only the CI workflow and a devbox gate job do. Any other workflow
@@ -336,7 +340,7 @@ export type CiFailure = z.infer<typeof ciFailureSchema>;
  */
 export function ciRunCountsAsChecks(workflow: unknown): boolean {
   if (typeof workflow !== "string") return true;
-  return workflow === "CI" || devboxJobOf(workflow) !== null;
+  return workflow === CI_CHECKS_WORKFLOW || devboxJobOf(workflow) !== null;
 }
 
 /** The draft-PR workflow whose Early tripwires job reports a red verdict early. */

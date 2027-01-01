@@ -392,9 +392,10 @@ export async function listSessionSetChanges(p: {
   const events = merged.slice(0, limit);
   const hasMore = sourceHasMore || merged.length > limit;
   const lastAt = events.length ? events[events.length - 1]!.at : null;
+  // An empty page with nothing behind it moves past the facts it read.
   const nextSince =
     lastAt === null
-      ? floor
+      ? (!hasMore && outcomeFacts.readThrough) || floor
       : !since && floor && !hasMore && floor > lastAt
         ? floor
         : lastAt;
