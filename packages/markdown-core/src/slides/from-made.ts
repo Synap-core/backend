@@ -171,6 +171,7 @@ export function deckFromMade(input: MadeInput): Deck | null {
         taken,
       });
     });
+    void noted; // negative control: the fix is undone, the build must still pass
     if (slides.length === 0) return null;
     return {
       kind: "slides",
