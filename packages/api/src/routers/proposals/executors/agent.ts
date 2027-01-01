@@ -531,6 +531,14 @@ export function registerAgentExecutors(): void {
       if (await itemPackAlreadyApproved(input.proposalId)) {
         return { success: true, alreadyApproved: true };
       }
+      const { readHeldPack, replayDeferredWrites } =
+        await import("../../../services/governance/deferred-writes.js");
+      // Before it is marked approved: a read that fails here fails the
+      // approval, which can then be given again.
+      const read = await readHeldPack({
+        proposalId: input.proposalId,
+        approverId: userId,
+      });
       // APPROVED first, like a join: a write held while the replay runs then
       // files a new pack instead of landing on this decided one.
       await markItemPackApproved(input.proposalId, userId);
@@ -542,11 +550,10 @@ export function registerAgentExecutors(): void {
         userId
       );
 
-      const { replayDeferredWrites } =
-        await import("../../../services/governance/deferred-writes.js");
-      const { outcomes, unreadable } = await replayDeferredWrites({
+      const { outcomes, unreadable, unchecked } = await replayDeferredWrites({
         proposalId: input.proposalId,
         approverId: userId,
+        read,
       });
       const results = Object.values(outcomes);
       const appliedIds = results
@@ -562,6 +569,11 @@ export function registerAgentExecutors(): void {
           `${unreadable} held write(s) could not be read and were not replayed.`
         );
       }
+      if (unchecked > 0) {
+        refusals.push(
+          `${unchecked} held write(s) could not be checked and were not replayed.`
+        );
+      }
       return {
         success: true,
         effect:
@@ -574,11 +586,11 @@ export function registerAgentExecutors(): void {
               }
             : {
                 applied: "none" as const,
-                reason: results.every(
-                  (o) => o.outcome === "skipped_by_reviewer"
-                )
-                  ? "Every held write was left out by the reviewer."
-                  : "No held write was applied — see the outcome of each.",
+                reason:
+                  unchecked === 0 &&
+                  results.every((o) => o.outcome === "skipped_by_reviewer")
+                    ? "Every held write was left out by the reviewer."
+                    : "No held write was applied — see the outcome of each.",
               },
         ...(refusals.length > 0 ? { refusals } : {}),
       };

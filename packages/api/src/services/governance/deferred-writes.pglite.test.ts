@@ -115,6 +115,7 @@ import {
   HELD_WRITE_NAMES_SOMEBODY_ELSE,
   HELD_WRITE_SPACE_NOT_APPROVED,
   HELD_WRITES_NOT_HELD_BY_THE_LIMIT,
+  readHeldPack,
   recordRejectedDeferredWrites,
   replayDeferredWrites,
 } from "./deferred-writes.js";
@@ -476,6 +477,27 @@ describe("replaying an approved held-writes pack", () => {
     const id = await pack([there]);
     await replayDeferredWrites({ proposalId: id, approverId: SOMEBODY });
     expect((await outcomesOf(id))[there.ref]!.outcome).toBe("applied");
+  });
+
+  it("a seat that cannot be read is no refusal: the write keeps no outcome, and runs the next time", async () => {
+    const honest = kept("entity", "create", { id: randomUUID(), title: "Ok" });
+    const id = await pack([honest]);
+    const replay = () =>
+      replayDeferredWrites({ proposalId: id, approverId: HUMAN });
+    await q(`alter table workspace_members rename to seats_away`);
+    try {
+      expect(await replay()).toMatchObject({ outcomes: {}, unchecked: 1 });
+      await expect(
+        readHeldPack({ proposalId: id, approverId: HUMAN })
+      ).rejects.toThrow();
+    } finally {
+      await q(`alter table seats_away rename to workspace_members`);
+    }
+    expect(h.doorCalls).toHaveLength(0);
+    expect(await outcomesOf(id)).toEqual({});
+
+    expect(await replay()).toMatchObject({ unchecked: 0 });
+    expect((await outcomesOf(id))[honest.ref]!.outcome).toBe("applied");
   });
 
   it("a pack the daily limit did not file runs none of its writes", async () => {

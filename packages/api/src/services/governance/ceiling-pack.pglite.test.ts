@@ -529,6 +529,28 @@ describe("approving the ceiling pack — each kept write replays past the lifted
     });
   });
 
+  it("approve → when its approver's seats cannot be read it fails, unapproved, and can be approved again", async () => {
+    const held = (await agentWrite("entity", "update", {
+      id: randomUUID(),
+      title: "kept",
+    })) as { deferredRef: string; proposalId: string };
+    await q(`alter table workspace_members rename to seats_away`);
+    try {
+      await expect(approve(held.proposalId)).rejects.toThrow();
+    } finally {
+      await q(`alter table seats_away rename to workspace_members`);
+    }
+    const [failed] = await heldPacks();
+    expect(failed!.status).toBe("pending");
+    expect(failed!.data.deferredOutcomes).toBeUndefined();
+    expect(h.doorCalls).toEqual([]);
+
+    expect(await approve(held.proposalId)).toMatchObject({
+      effect: { applied: "verified", rows: 1 },
+    });
+    expect((await heldPacks())[0]!.status).toBe("approved");
+  });
+
   it("approve → a shared assistant's held document is B's, decided by B", async () => {
     const held = (await sharedDocument(B, "B's plan")) as {
       proposalId: string;

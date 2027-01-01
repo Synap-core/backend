@@ -63,7 +63,9 @@ void _pairsAreGovernedDoors;
 type DoorAnswer =
   | { outcome: "applied"; id?: string }
   | { outcome: "proposed"; proposalId: string }
-  | { outcome: "refused"; reason: string };
+  | { outcome: "refused"; reason: string }
+  /** Whether its approver writes there could not be read: neither yes nor no. */
+  | { outcome: "unchecked" };
 
 type ReplayDoor = (
   w: DeferredWrite,
@@ -313,43 +315,100 @@ function spacesOf(w: DeferredWrite): string[] {
   ];
 }
 
+/** Each space asked about, and whether the approver writes there. */
+type ApproverSeats = Map<string, boolean>;
+
+/** What a replay needs to know before it runs anything. */
+export interface HeldPackRead {
+  /** The person the pack is for; null when it names none. */
+  personId: string | null;
+  seats: ApproverSeats;
+}
+
+/**
+ * The person a pack is for: its subject read as a person (an agent stands for
+ * its own), else its agent's person.
+ */
+async function personOfPack(
+  row: { subjectUserId: string | null; agentUserId: string | null } | undefined
+): Promise<string | null> {
+  const owner = row?.subjectUserId ?? row?.agentUserId;
+  return owner ? ((await personOfOwner(db, owner)) ?? null) : null;
+}
+
 /**
  * May the person who approved the pack write in every space the write lands
- * in? The space write floor (`assertWorkspaceWrite`), asked of the approver.
+ * in? The space write floor (`assertWorkspaceWrite`), asked of the approver,
+ * once per space. A read that failed is thrown: it is not a no.
  */
 async function approverWritesIn(
   approverId: string,
-  spaces: string[]
+  spaces: string[],
+  seats: ApproverSeats
 ): Promise<boolean> {
   for (const workspaceId of spaces) {
-    try {
-      await assertWorkspaceWrite(db, approverId, { workspaceId });
-    } catch (err) {
-      if (err instanceof TRPCError && err.code === "FORBIDDEN") return false;
-      throw err;
+    let writes = seats.get(workspaceId);
+    if (writes === undefined) {
+      try {
+        await assertWorkspaceWrite(db, approverId, { workspaceId });
+        writes = true;
+      } catch (err) {
+        if (!(err instanceof TRPCError && err.code === "FORBIDDEN")) throw err;
+        writes = false;
+      }
+      seats.set(workspaceId, writes);
     }
+    if (!writes) return false;
   }
   return true;
+}
+
+/**
+ * Whose the pack is, and its approver's seats in every space its writes land
+ * in, read BEFORE the pack is marked approved. A read that fails throws, so
+ * the approval fails and can be given again; nothing ran, and no write has an
+ * outcome.
+ */
+export async function readHeldPack(args: {
+  proposalId: string;
+  approverId: string;
+}): Promise<HeldPackRead> {
+  const [row] = await db
+    .select({
+      data: proposals.data,
+      agentUserId: proposals.agentUserId,
+      subjectUserId: proposals.subjectUserId,
+    })
+    .from(proposals)
+    .where(eq(proposals.id, args.proposalId))
+    .limit(1);
+  const seats: ApproverSeats = new Map();
+  for (const w of readDeferredWrites(row?.data).writes)
+    for (const space of spacesOf(w))
+      await approverWritesIn(args.approverId, [space], seats);
+  return { personId: await personOfPack(row), seats };
 }
 
 /** Run one kept write through its door as the agent. Never throws. */
 async function replayOne(
   w: DeferredWrite,
   workspaceId: string | null,
-  pack: { personId: string; agentUserId: string; approverId: string }
+  pack: { personId: string; agentUserId: string; approverId: string },
+  seats: ApproverSeats
 ): Promise<DoorAnswer> {
   if (namesSomebodyElse(w, pack)) {
     return { outcome: "refused", reason: HELD_WRITE_NAMES_SOMEBODY_ELSE };
   }
   try {
-    if (!(await approverWritesIn(pack.approverId, spacesOf(w)))) {
+    if (!(await approverWritesIn(pack.approverId, spacesOf(w), seats))) {
       return { outcome: "refused", reason: HELD_WRITE_SPACE_NOT_APPROVED };
     }
   } catch (err) {
-    return {
-      outcome: "refused",
-      reason: `The replay failed: ${err instanceof Error ? err.message : String(err)}`,
-    };
+    logger.error(
+      { err, ref: w.ref },
+      "deferred write not run: its approver's seat could not be read"
+    );
+    return { outcome: "unchecked" };
   }
   const pair = replayableDeferredPair(w.subjectType, w.action);
   if (!pair) {
@@ -406,16 +465,21 @@ async function recordOutcome(
  * as skipped. Each write runs as the pack's person (`subject_user_id`, else
  * its agent's person) and its agent, in the space it was held in when the
  * approver writes there; one that names anybody else, or a space the approver
- * does not write in, is refused, the others go on.
+ * does not write in, is refused, the others go on. One whose space could not
+ * be checked is not run and keeps no outcome: it is counted in `unchecked`.
  */
 export async function replayDeferredWrites(args: {
   proposalId: string;
   /** The person who approved the pack: each write's space is asked of them. */
   approverId: string;
+  /** What {@link readHeldPack} read; a space not in it is asked now. */
+  read?: HeldPackRead;
 }): Promise<{
   outcomes: Record<string, StoredDeferredOutcome>;
   unreadable: number;
+  unchecked: number;
 }> {
+  const seats: ApproverSeats = args.read?.seats ?? new Map();
   const [row] = await db
     .select({
       data: proposals.data,
@@ -428,10 +492,7 @@ export async function replayDeferredWrites(args: {
     .limit(1);
   const { writes, unreadable } = readDeferredWrites(row?.data);
   const agentUserId = row?.agentUserId ?? null;
-  // The person it is for: its subject read as a person (an agent stands for
-  // its own), else its agent's person.
-  const owner = row?.subjectUserId ?? agentUserId;
-  const personId = owner ? ((await personOfOwner(db, owner)) ?? null) : null;
+  const personId = args.read ? args.read.personId : await personOfPack(row);
   const pack =
     agentUserId && personId && personId !== agentUserId
       ? { personId, agentUserId, approverId: args.approverId }
@@ -450,6 +511,7 @@ export async function replayDeferredWrites(args: {
     );
   }
   const outcomes = readDeferredOutcomes(row?.data);
+  let unchecked = 0;
   for (const w of writes) {
     if (outcomes[w.ref]) continue;
     const at = new Date().toISOString();
@@ -460,12 +522,16 @@ export async function replayDeferredWrites(args: {
       const answer: DoorAnswer =
         pack && !refusedAll
           ? await runWithHeldWritesApproved(args.proposalId, () =>
-              replayOne(w, w.workspaceId ?? null, pack)
+              replayOne(w, w.workspaceId ?? null, pack, seats)
             )
           : {
               outcome: "refused",
               reason: refusedAll ?? HELD_WRITES_FOR_NOBODY,
             };
+      if (answer.outcome === "unchecked") {
+        unchecked++;
+        continue;
+      }
       stored =
         answer.outcome === "proposed"
           ? { outcome: "proposed", proposalId: answer.proposalId, at }
@@ -480,7 +546,7 @@ export async function replayDeferredWrites(args: {
     await recordOutcome(args.proposalId, w.ref, stored);
     outcomes[w.ref] = stored;
   }
-  return { outcomes, unreadable };
+  return { outcomes, unreadable, unchecked };
 }
 
 /**
