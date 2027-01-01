@@ -539,7 +539,7 @@ describe("moving a request on somebody's own account to another space", () => {
       (["message", "record"] as const).map((what) => [how, what, empty])
     ) as Array<[string, keyof typeof filed, (typeof NAMED_BY)[number][1]]>
   )(
-    "named by %s, a %s: she alone moves it, and it is hers alone there",
+    "named by %s, a %s: she alone moves it; a message stays hers alone there, a record's change is the space's record gate's",
     async (_how, what, empty) => {
       const id = await filed[what]();
       await q(
@@ -558,13 +558,23 @@ describe("moving a request on somebody's own account to another space", () => {
         .select()
         .from(proposals)
         .where(eq(proposals.id, id));
-      // As the row says now, before anything reads it again.
-      expect(personalRequestOwner(row!)).toBe(ANA);
       expect(await sees(ANA, id)).toBe(true);
-      expect(await sees(BEN, id)).toBe(false);
-      await expect(as(BEN).reject({ proposalId: id })).rejects.toMatchObject({
-        code: "NOT_FOUND",
-      });
+      if (what === "message") {
+        // As the row says now, before anything reads it again.
+        expect(personalRequestOwner(row!)).toBe(ANA);
+        expect(await sees(BEN, id)).toBe(false);
+        await expect(as(BEN).reject({ proposalId: id })).rejects.toMatchObject({
+          code: "NOT_FOUND",
+        });
+      } else {
+        // In a space, her record is judged by the space's record gate: no
+        // reading; the other member sees that it waits and cannot decide it.
+        expect(personalRequestOwner(row!)).toBeUndefined();
+        expect(await sees(BEN, id)).toBe(true);
+        await expect(as(BEN).reject({ proposalId: id })).rejects.toMatchObject({
+          code: "FORBIDDEN",
+        });
+      }
     }
   );
 
