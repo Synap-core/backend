@@ -29,6 +29,7 @@ import {
   isNotNull,
   gte,
   personalRequestOwner,
+  personalRequestDataSql,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
 import { NotificationService } from "../../notifications/NotificationService.js";
@@ -83,7 +84,8 @@ export async function scanStaleProposals(): Promise<{
       proposalType: proposals.proposalType,
       targetType: proposals.targetType,
       subjectUserId: proposals.subjectUserId,
-      data: proposals.data,
+      // Only what the rule on whose a request is reads.
+      data: personalRequestDataSql(),
     })
     .from(proposals)
     .where(

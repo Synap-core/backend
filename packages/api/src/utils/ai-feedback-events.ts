@@ -39,6 +39,7 @@ import {
   isConnectionSyncProposal,
   proposals,
   personalRequestOwner,
+  personalRequestDataSql,
   inArray,
   or,
 } from "@synap/database";
@@ -128,7 +129,8 @@ async function withoutPersonalWords<D extends { correlationId: string }>(
         subjectUserId: proposals.subjectUserId,
         workspaceId: proposals.workspaceId,
         createdBy: proposals.createdBy,
-        data: proposals.data,
+        // Only what the rule on whose a request is reads.
+        data: personalRequestDataSql(),
       })
       .from(proposals)
       .where(
