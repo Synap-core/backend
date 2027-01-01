@@ -907,9 +907,19 @@ describe("somebody limited in the space, on a project they own", () => {
 
   it("CONTROL: with no limiting role, nothing changes for them", async () => {
     const { me, give, may } = await owns(null);
-    await give(me, "viewer");
+    await give(me, "editor");
     expect(await may()).toEqual({ changes: true, reads: true });
     await give(await person(), "editor");
+  });
+
+  // A Viewer they choose is a chosen Viewer: it views only (it reads every
+  // kind, changes none), and the seat can be chosen back to Editor.
+  it("a Viewer seat they choose for themselves views only, and can be chosen back", async () => {
+    const { me, give, may } = await owns(null);
+    await give(me, "viewer");
+    expect(await may()).toEqual({ changes: false, reads: true });
+    await give(me, "editor");
+    expect(await may()).toEqual({ changes: true, reads: true });
   });
 });
 
