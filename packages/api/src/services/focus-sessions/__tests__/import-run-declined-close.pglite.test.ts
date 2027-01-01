@@ -98,8 +98,10 @@ async function run(opts: {
 
 async function proposal(sessionId: string, status: string): Promise<void> {
   await q(
-    `insert into proposals (id, session_id, status, proposal_type, target_type, target_id, created_at)
-     values ($1, $2, $3, 'import.graph', 'entity', null, now())`,
+    // Filed for the run's person, as every filed request names its person.
+    `insert into proposals (id, session_id, status, proposal_type, target_type, target_id, created_by, subject_user_id, created_at)
+     select $1::uuid, $2::uuid, $3::text, 'import.graph', 'entity', null, s.user_id, s.user_id, now()
+       from focus_sessions s where s.id = $2::uuid`,
     [randomUUID(), sessionId, status]
   );
 }
@@ -107,10 +109,6 @@ async function proposal(sessionId: string, status: string): Promise<void> {
 beforeAll(async () => {
   await import("@synap/database");
   await h.client!.exec(`
-    create table focus_sessions (
-      id uuid primary key, user_id uuid, status text, origin text, playbook_id uuid,
-      current_stage text, metadata jsonb, expected_outputs jsonb, channel_id uuid,
-      updated_at timestamptz);
     create table messages (
       id uuid primary key, channel_id uuid, author_type text, deleted_at timestamptz, metadata jsonb);
   `);
@@ -118,7 +116,12 @@ beforeAll(async () => {
   // request is reads (people, pod admins, who left).
   const { pgliteTableDdl } = await import("../../../__tests__/pglite-ddl.js");
   const schema = await import("@synap/database/schema");
+  // The runs as the schema declares them, and the rooms their seats are read
+  // from (who else may open a run: `othersMayOpenSession`).
   for (const t of [
+    schema.focusSessions,
+    schema.channels,
+    schema.channelMembers,
     schema.proposals,
     schema.users,
     schema.workspaces,
