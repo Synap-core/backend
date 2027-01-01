@@ -352,9 +352,9 @@ const jobs = ci
   .slice(1)
   .map((block) => ({
     key: /^ {2}([A-Za-z0-9_-]+):/m.exec(block)?.[1] ?? "",
-    // A draft-renamed job is found by the name every other run reports.
+    // A job renamed on a draft is found by the name every other run reports.
     name: (/^ {4}name: (.+)$/m.exec(block)?.[1] ?? "").replace(
-      /^\$\{\{ needs\.changes\.outputs\.hold == 'draft' && '[^']*' \|\| '([^']*)' \}\}$/,
+      /^\$\{\{ needs\.changes\.outputs\.(?:hold == 'draft'|held == 'true') && '[^']*' \|\| '([^']*)' \}\}$/,
       "$1"
     ),
     needs: /^ {4}needs: (.+)$/m.exec(block)?.[1] ?? "",
@@ -411,9 +411,11 @@ describe("ci.yml: a red preflight fails every required check, skips none", () =>
       const j = jobs.find((x) => x.name === name)!;
       expect(j.needs, name).toMatch(/\bpreflight\b/);
       // runs on a hold: either the hold is in its `if:`, or nothing but
-      // cancellation can skip it
+      // cancellation can skip it (or a draft that waits for the merge queue)
       expect(
-        j.if.includes(HOLD) || j.if === "${{ !cancelled() }}",
+        j.if.includes(HOLD) ||
+          j.if ===
+            "${{ !cancelled() && needs.changes.outputs.held != 'true' }}",
         `${name} if: ${j.if}`
       ).toBe(true);
       expect(j.if, name).not.toContain(NOT_HOLD);

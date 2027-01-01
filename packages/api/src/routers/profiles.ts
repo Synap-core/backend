@@ -6,6 +6,7 @@
  */
 
 import { z } from "zod";
+import { isCreatableProfile } from "../utils/creatable-profile.js";
 import { PROFILE_CONTENT_KINDS } from "@synap-core/types/renderables";
 import {
   router,
@@ -284,14 +285,7 @@ export const profilesRouter = router({
       );
 
       if (input?.creatableOnly) {
-        profiles = profiles.filter(
-          (p) =>
-            !(p.uiHints as Record<string, unknown> | null)?.hideFromCreate &&
-            // Kind + Facets: an entity is never created AS a role — roles are
-            // attached to an existing entity via attachFacet. Excluding them
-            // here covers every creatable-profile consumer in one place.
-            p.profileKind !== "role"
-        );
+        profiles = profiles.filter(isCreatableProfile);
       }
 
       const labelled = await withKindRelevance(

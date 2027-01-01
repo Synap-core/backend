@@ -24,6 +24,7 @@ import {
   COMMAND_BAR_HOST_REST_MAX,
   type CommandBarHostItem,
 } from "@synap-core/types/cell-bridge";
+import { isBuiltinRenderableKey } from "@synap-core/types/renderables";
 import type { DesktopSubject } from "../../../lib/desktop-app";
 
 export type ThemeMode = "light" | "dark" | "system";
@@ -68,11 +69,23 @@ export interface ExternalRow {
   url: string;
 }
 
-/** A `widgetDefinitions.listMeta` row; no space: Synap's own. */
+/** A `widgetDefinitions.listMeta` row; no space: usable in every space. */
 export interface CellMeta {
   typeKey: string;
   name: string;
   workspaceId: string | null;
+}
+
+/**
+ * A cell nobody here made: a built-in, or a renderer a package put in every
+ * space (`cell:<package>:<key>`). It draws other objects, so it is no place
+ * to go. A cell a person or an agent made for every space is one.
+ */
+function cameWithThePod(cell: CellMeta): boolean {
+  if (cell.workspaceId) return false;
+  return (
+    cell.typeKey.startsWith("cell:") || isBuiltinRenderableKey(cell.typeKey)
+  );
 }
 
 export interface HostItems {
@@ -234,7 +247,7 @@ export function hostItems({
   }
   // Last: what does not fit is the end of this list, never a row above.
   for (const cell of cells) {
-    if (!cell.workspaceId) continue;
+    if (cameWithThePod(cell)) continue;
     add(
       {
         id: `cell:${cell.typeKey}`,

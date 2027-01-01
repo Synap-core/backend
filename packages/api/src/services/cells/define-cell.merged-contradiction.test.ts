@@ -51,7 +51,12 @@ vi.mock("@synap/database", async (importOriginal) => {
       },
       select: () => ({
         from: () => ({
-          where: () => ({ limit: async () => (h.stored ? [h.stored] : []) }),
+          where: () => ({
+            limit: () =>
+              Object.assign(Promise.resolve(h.stored ? [h.stored] : []), {
+                for: async () => (h.stored ? [h.stored] : []),
+              }),
+          }),
         }),
       }),
       insert: () => insertChain,

@@ -50,6 +50,13 @@ const DOOR_FILES = new Set([
   "app/(admin)/components/segmented-choice.tsx",
 ]);
 
+/**
+ * A member's Data page leads with its types as tiles that filter the list
+ * under them (founder-validated design, "one Home" plan 7ffbe542): the
+ * page's content, not a filter row.
+ */
+const TYPE_TILE_FILES = new Set(["app/(admin)/data/_lib/kind-tiles.tsx"]);
+
 function tsxFiles(): string[] {
   const out: string[] = [];
   const walk = (dir: string) => {
@@ -174,7 +181,9 @@ const FILES = tsxFiles().map((path) => ({
   body: readFileSync(path, "utf8"),
 }));
 
-const SCANNED = FILES.filter((f) => !DOOR_FILES.has(f.path)).map((f) => ({
+const SCANNED = FILES.filter(
+  (f) => !DOOR_FILES.has(f.path) && !TYPE_TILE_FILES.has(f.path)
+).map((f) => ({
   path: f.path,
   sites: rowSites(f.body, f.path),
 }));
@@ -182,7 +191,7 @@ const SCANNED = FILES.filter((f) => !DOOR_FILES.has(f.path)).map((f) => ({
 describe("pod admin: one chip per filter", () => {
   it("walks the app (a walker that finds nothing proves nothing)", () => {
     expect(FILES.length).toBeGreaterThan(150);
-    for (const door of DOOR_FILES)
+    for (const door of [...DOOR_FILES, ...TYPE_TILE_FILES])
       expect(FILES.some((f) => f.path === door)).toBe(true);
   });
 
@@ -213,7 +222,7 @@ describe("pod admin: one chip per filter", () => {
 
   it("the scan reaches real rows: the kept segmented choices and the filter chips", () => {
     const all = SCANNED.flatMap((f) => f.sites);
-    // Review's group-by, a package's layout, Settings › Review (3): choices, not filters.
+    // Review's group-by, a package's layout, the language, light or dark: choices, not filters.
     expect(
       all.filter((s) => s.kind === "SegmentedChoice").length
     ).toBeGreaterThanOrEqual(4);

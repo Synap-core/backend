@@ -7070,7 +7070,8 @@
                   "run",
                   "home",
                   "document",
-                  "track"
+                  "track",
+                  "session"
                 ]
               },
               "id": { "type": "string" },

@@ -4122,7 +4122,8 @@
                   "run",
                   "home",
                   "document",
-                  "track"
+                  "track",
+                  "session"
                 ]
               },
               "id": {

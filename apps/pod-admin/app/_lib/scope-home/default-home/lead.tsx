@@ -19,7 +19,7 @@ import {
 import { SectionCard } from "../../../(admin)/components/section-card";
 import { StatusPill } from "../../../(admin)/components/status-pill";
 import { statusPillFor } from "../../../(admin)/components/status-tone";
-import { useMarketplaceModal } from "../../../(admin)/marketplace/_lib/marketplace-modal";
+import { OpensMarketplace } from "../../../(admin)/marketplace/_lib/marketplace-link";
 import { spaceTabHref } from "../../../(admin)/workspaces/[id]/_lib/space-tabs";
 import { openPath } from "../../../open/open-shell";
 import { AddRecordButton } from "./add-record";
@@ -229,7 +229,6 @@ export function OwnLead({
   reload: Reload;
 }) {
   const t = useT(DEFAULT_HOME_CATALOGS);
-  const market = useMarketplaceModal();
   const { firstStep: step, recent } = own;
   const [purpose] = (space.purpose ?? "").split(/(?<=[.!?])\s/);
   return (
@@ -252,15 +251,7 @@ export function OwnLead({
           title={t("own.empty.title", { space: space.name })}
           body={t("own.empty.body")}
         >
-          {market ? (
-            <Button
-              color="primary"
-              radius="md"
-              onPress={() => market.open({ filter: { kind: "template" } })}
-            >
-              {t("own.empty.button")}
-            </Button>
-          ) : (
+          <OpensMarketplace request={() => ({ filter: { kind: "template" } })}>
             <Button
               as={Link}
               href={navHref("marketplace")}
@@ -269,7 +260,7 @@ export function OwnLead({
             >
               {t("own.empty.button")}
             </Button>
-          )}
+          </OpensMarketplace>
         </Move>
       )}
     </SectionCard>

@@ -8063,6 +8063,39 @@ declare const views: import("drizzle-orm/pg-core").PgTableWithColumns<{
 	name: "views";
 	schema: undefined;
 }>;
+/**
+ * Pod Console addresses — the ONE table of console pages a client (the
+ * desktop app, Relay, the app kits) may link to, and the pure builder that
+ * turns a target into a URL.
+ *
+ * Why it lives here: `@synap-core/types` is the only package every client and
+ * pod-admin all import, so a console path is spelled once. pod-admin's own IA
+ * (`apps/pod-admin/lib/console-nav.ts`) stays import-free; the tripwire
+ * `apps/pod-admin/__tripwires__/console-nav.test.ts` proves every path below
+ * is a real console route, that `focus` / `type` are read by the page they are
+ * sent to, and that a page marked `member` never answers a member with
+ * `/forbidden`.
+ *
+ * The console's origin is never guessed: read it from the pod's public
+ * {@link CONSOLE_DOORS_PATH} (`RecoveryDoors.podAdminUrl`) through
+ * {@link publishedConsoleOrigin}. No origin → no console link (hide the verb).
+ *
+ * Pure + dependency-free — safe in browser, React Native, Node and Next.js.
+ */
+/** Who may follow a link: `member` pages open for any signed-in pod user. */
+export type ConsoleAudience = "admin" | "member";
+declare const POD_ADMIN_ROLES: readonly [
+	"owner",
+	"admin"
+];
+/** A pod-admin role (`POD_ADMIN_ROLES`); null for everyone else. */
+export type PodAdminRoleName = (typeof POD_ADMIN_ROLES)[number];
+declare const CONSOLE_VIEW_AS: readonly [
+	"owner",
+	"admin",
+	"member"
+];
+export type ConsoleViewAs = (typeof CONSOLE_VIEW_AS)[number];
 declare const REVIEW_PACKAGES: readonly [
 	"questions",
 	"access",
@@ -8158,9 +8191,9 @@ export interface UIPreferences {
 	 */
 	review?: ReviewPreferences;
 	/**
-	 * The person's own console choice (founder, 15 Dec 2026, managed pods
-	 * U1/U2): `showOperations` on shows the pod owner the admin console. Read
-	 * by `showsOperations` / `consoleViewFor` (`@synap-core/types/console`).
+	 * The level the person views the console as (decision 7020a986, 29 Dec
+	 * 2026): their own or one below. Read by `readViewAs` / `consoleViewFor`
+	 * (`@synap-core/types/console`).
 	 */
 	console?: ConsoleViewPreferences;
 	/**
@@ -8178,8 +8211,10 @@ export interface UIPreferences {
 	 */
 	cloudLinkRecordedAt?: string;
 }
-/** `uiPreferences.console`: the person's own "Show pod operations" choice. */
+/** `uiPreferences.console`: the person's own "View as" choice. */
 export interface ConsoleViewPreferences {
+	viewAs?: ConsoleViewAs;
+	/** The older owner switch; only an explicit `false` still means something. */
 	showOperations?: boolean;
 }
 export interface GraphPreferences {
@@ -10369,6 +10404,7 @@ declare const CELL_BRIDGE_READ_OPS: {
 	];
 	readonly "relations.members": readonly [
 		"id",
+		"type",
 		"limit",
 		"offset"
 	];
@@ -19654,33 +19690,6 @@ export type RecordSessionSpawnResult = {
 	linked: false;
 	reason: "parent_not_found" | "self_parent";
 };
-/**
- * Pod Console addresses — the ONE table of console pages a client (the
- * desktop app, Relay, the app kits) may link to, and the pure builder that
- * turns a target into a URL.
- *
- * Why it lives here: `@synap-core/types` is the only package every client and
- * pod-admin all import, so a console path is spelled once. pod-admin's own IA
- * (`apps/pod-admin/lib/console-nav.ts`) stays import-free; the tripwire
- * `apps/pod-admin/__tripwires__/console-nav.test.ts` proves every path below
- * is a real console route, that `focus` / `type` are read by the page they are
- * sent to, and that a page marked `member` never answers a member with
- * `/forbidden`.
- *
- * The console's origin is never guessed: read it from the pod's public
- * {@link CONSOLE_DOORS_PATH} (`RecoveryDoors.podAdminUrl`) through
- * {@link publishedConsoleOrigin}. No origin → no console link (hide the verb).
- *
- * Pure + dependency-free — safe in browser, React Native, Node and Next.js.
- */
-/** Who may follow a link: `member` pages open for any signed-in pod user. */
-export type ConsoleAudience = "admin" | "member";
-declare const POD_ADMIN_ROLES: readonly [
-	"owner",
-	"admin"
-];
-/** A pod-admin role (`POD_ADMIN_ROLES`); null for everyone else. */
-export type PodAdminRoleName = (typeof POD_ADMIN_ROLES)[number];
 declare const FLOOR_CLASS_PATTERNS: readonly [
 	"@agent-defines-kinds",
 	"@agent-builds-structure"
@@ -22296,6 +22305,7 @@ declare const OperationalEventTypes: {
 			inSpace: import("zod").ZodBoolean;
 			what: import("zod").ZodEnum<{
 				read: "read";
+				records: "records";
 				start: "start";
 				unnamed: "unnamed";
 			}>;
@@ -39549,10 +39559,12 @@ export interface SavedPageTemplate {
 export interface ConsoleView {
 	/** `owner` / `admin` of the pod-admin space, or null. */
 	podRole: PodAdminRoleName | null;
-	/** The person's own choice (meaningful for an owner only). */
-	showOperations: boolean;
+	/** The level they view the console as: their own or one below. */
+	viewAs: ConsoleViewAs;
 	/** The console they are shown. */
 	view: ConsoleAudience;
+	/** `view === "admin"`, for a pod admin image older than `viewAs`. */
+	showOperations: boolean;
 }
 export type PublishResult = {
 	proposalId: string;
@@ -40492,6 +40504,68 @@ export type ProposePropertyDefRetireResult = {
 	reasons: string[];
 	status: "refused";
 };
+declare const FIELDS: {
+	readonly activeKeys: "served";
+	readonly agentMetadata: "narrowed";
+	readonly agentRole: "served";
+	readonly agentType: "served";
+	readonly agentUserId: "served";
+	readonly allowedWork: "served";
+	readonly approveUrl: "withheld";
+	readonly assignments: "emptied";
+	readonly avatarUrl: "served";
+	readonly binding: "withheld";
+	readonly builtIn: "served";
+	readonly canTakeYourWork: "served";
+	readonly computer: "withheld";
+	readonly createdByUserId: "served";
+	readonly createdVia: "served";
+	readonly direction: "served";
+	readonly duty: "served";
+	readonly email: "withheld";
+	readonly handOff: "served";
+	readonly handOffReason: "served";
+	readonly host: "withheld";
+	readonly hostComputer: "withheld";
+	readonly hostLabel: "withheld";
+	readonly hostSeat: "withheld";
+	readonly hostUserId: "withheld";
+	readonly id: "served";
+	readonly isPersonalAgent: "served";
+	readonly joinedAt: "served";
+	readonly lastSeenAt: "served";
+	readonly lastSeenOn: "withheld";
+	readonly live: "served";
+	readonly name: "served";
+	readonly nobodyRuns: "served";
+	readonly open: "withheld";
+	readonly operatedByViewer: "served";
+	readonly orchestrator: "served";
+	readonly origin: "served";
+	readonly paused: "served";
+	readonly pausedAt: "served";
+	readonly pendingKeys: "served";
+	readonly pendingProposalId: "withheld";
+	readonly pushDailyLimit: "withheld";
+	readonly reach: "served";
+	readonly revokedKeys: "served";
+	readonly role: "served";
+	readonly roles: "served";
+	readonly servedAt: "served";
+	readonly template: "served";
+	readonly userType: "served";
+	readonly viewerCanDisconnect: "served";
+	readonly wake: "served";
+	readonly whyNot: "served";
+};
+export type Field = keyof typeof FIELDS;
+export type Nullable = {
+	[K in Field]: (typeof FIELDS)[K] extends "narrowed" | "withheld" ? K : never;
+}[Field];
+/** An agent row as served: what may be withheld may be null. */
+export type ServedAgentRow<T> = {
+	[K in keyof T]: K extends Nullable ? T[K] | null : T[K];
+};
 declare const AgentBindingConfigSchema: z.ZodObject<{
 	protocol: z.ZodString;
 	provider: z.ZodString;
@@ -41426,6 +41500,11 @@ export interface RendererPackStatus {
 export interface RendererStatus {
 	/** The DEFAULT pack (the chosen default, else the only pack); null with none. */
 	bundle: {
+		/**
+		 * `public`: the pod holds only the pack's public part (no Synap plan), so
+		 * a cell it lacks needs a plan, not an update. `full`: the whole bundle.
+		 */
+		part: "full" | "public";
 		reactVersion: string;
 		setSha256: string;
 		slug: string;
@@ -48187,7 +48266,8 @@ export type MarketInstallOutcome = {
 /**
  * Where the install lands:
  *   creates  — it builds (or converges onto) its own space (template).
- *   required — it is added INTO a space the installer names (automation, view).
+ *   required — it is added INTO a space the installer names (automation, view,
+ *              a capability that brings a process).
  *   optional — pod-wide unless a space is named (capability, skill, cell).
  */
 export type MarketWorkspaceNeed = "creates" | "optional" | "required";
@@ -48358,6 +48438,11 @@ export interface MarketplacePreflight extends MarketInstallSummary {
 	connect: MarketConnect | null;
 	/** What only a pod admin can set up before the recommended way connects. */
 	setup: MarketSetupNeed[];
+	/**
+	 * The caller may not install it where it would land: installing files a
+	 * request an admin approves (`runMarketInstall`).
+	 */
+	needsAdmin: boolean;
 }
 export type StandaloneKind = "agent" | "automation" | "skill" | "view";
 export interface DetachResult {
@@ -49129,10 +49214,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		list: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				includeComputers?: boolean | undefined;
+				mine?: boolean | undefined;
 				workspaceId?: string | string[] | null | undefined;
 			};
 			meta: object;
-			output: {
+			output: ServedAgentRow<{
 				activeKeys: number;
 				agentMetadata: AgentMetadata | null;
 				agentRole: string | null;
@@ -49171,7 +49257,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				role: string | null;
 				servedAt: string | null;
 				viewerCanDisconnect: boolean;
-			}[];
+			}>[];
 		}>;
 		move: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
@@ -49220,7 +49306,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 		}>;
 		roster: import("@trpc/server").TRPCQueryProcedure<{
-			input: void;
+			input: {
+				mine?: boolean | undefined;
+			} | undefined;
 			meta: object;
 			output: HandoffRoster;
 		}>;
@@ -60115,6 +60203,18 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				total: number;
+			};
+		}>;
+		countByKind: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				workspaceId?: string | null | undefined;
+			};
+			meta: object;
+			output: {
+				kinds: {
+					count: number;
+					profileSlug: string;
+				}[];
 			};
 		}>;
 		countByProfile: import("@trpc/server").TRPCQueryProcedure<{
@@ -72425,6 +72525,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				facts: {
 					agentsConnected: number | null;
 					projectsCount: number | null;
+					spacesCount: number;
 					toolsInstalled: number | null;
 					waysIn: number | null;
 				};
@@ -74238,6 +74339,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				cursor?: string | undefined;
 				limit?: number | undefined;
+				marketKey?: string | undefined;
 				status?: "active" | "archived" | "draft" | "paused" | undefined;
 				workspaceId?: string | null | undefined;
 			} | undefined;
@@ -76143,9 +76245,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				success: boolean;
 			};
 		}>;
-		setShowOperations: import("@trpc/server").TRPCMutationProcedure<{
+		setViewAs: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
-				showOperations: boolean;
+				viewAs: "admin" | "member" | "owner";
 			};
 			meta: object;
 			output: ConsoleView;
@@ -76215,6 +76317,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					compactMode?: boolean | undefined;
 					console?: {
 						showOperations?: boolean | undefined;
+						viewAs?: "admin" | "member" | "owner" | undefined;
 					} | undefined;
 					declinedSetupOffers?: string[] | undefined;
 					defaultView?: "grid" | "list" | "timeline" | undefined;
@@ -77720,7 +77823,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				subjectId?: string | undefined;
 				target?: {
 					id: string;
-					kind: "document" | "track";
+					kind: "document" | "session" | "track";
 				} | undefined;
 				workspaceId?: string | null | undefined;
 			};
@@ -80552,6 +80655,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				entityId: string;
 				limit?: number | undefined;
 				offset?: number | undefined;
+				type?: string | undefined;
 				workspaceId?: string | null | undefined;
 			};
 			meta: object;
@@ -80613,6 +80717,14 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: void;
 			meta: object;
 			output: RendererPackChoices;
+		}>;
+		coverage: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				covered: boolean | null;
+				reasonCode: string | null;
+			};
 		}>;
 		hostModuleManifest: import("@trpc/server").TRPCQueryProcedure<{
 			input: {

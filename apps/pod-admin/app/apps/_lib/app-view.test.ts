@@ -49,7 +49,10 @@ describe("pod-admin reads an app's standing from the membrane", () => {
 
   it("what ending an app does is the shared membrane sentence on both pages", () => {
     const root = join(__dirname, "..", "..");
-    for (const f of ["apps/[publicId]/page.tsx", "my-connections/page.tsx"]) {
+    for (const f of [
+      "apps/[publicId]/page.tsx",
+      "(admin)/my-connections/page.tsx",
+    ]) {
       const src = readFileSync(join(root, f), "utf8");
       expect(src, f).toMatch(/resolveAppEndConsequence\(/);
       expect(src, f).not.toMatch(/revokeConsequence|Its history stays\./);
@@ -72,7 +75,10 @@ describe("pod-admin reads an app's standing from the membrane", () => {
 
   it("no app page derives standing locally any more", () => {
     const root = join(__dirname, "..", "..");
-    for (const f of ["apps/[publicId]/page.tsx", "my-connections/page.tsx"]) {
+    for (const f of [
+      "apps/[publicId]/page.tsx",
+      "(admin)/my-connections/page.tsx",
+    ]) {
       const src = readFileSync(join(root, f), "utf8");
       expect(src, f).toMatch(/resolveAppConnection\(/);
       expect(src, f).not.toMatch(/appState\(|appStateFacts|"Has access"/);
