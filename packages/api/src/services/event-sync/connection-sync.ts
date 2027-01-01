@@ -1389,6 +1389,8 @@ async function landSyncEntity(
         echoAsRow(eventRepository, "entity.create.completed", () => echo)
       );
       const res = await upserter.upsert({
+        // A run that meets a busy contact fails and reads it again next time.
+        whenIdentityBusy: "fail",
         profileSlug: e.profileSlug,
         title: e.title,
         properties: e.properties,

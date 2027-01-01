@@ -146,6 +146,8 @@ export interface MaterializeEntityOptions {
    * dedup reuses a row.
    */
   echo?: EchoReceipt;
+  /** See `IdentityLockOptions.whenBusy`. A job passes `fail` and retries. */
+  whenIdentityBusy?: "proceed" | "fail";
 }
 
 export interface MaterializeEntityOutcome {
@@ -176,8 +178,11 @@ export async function materializeEntity(
     opts.dedup === "identity-signal"
       ? extractIdentitySignals(input.properties, { kind: input.profileSlug })
       : [];
-  return withIdentityLock(input.userId, signals, () =>
-    materializeUnlocked(input, opts)
+  return withIdentityLock(
+    input.userId,
+    signals,
+    () => materializeUnlocked(input, opts),
+    { db: opts.db, whenBusy: opts.whenIdentityBusy }
   );
 }
 
