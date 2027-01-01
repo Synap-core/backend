@@ -525,6 +525,18 @@ describe("a Field worker writes only what its role allows", () => {
     expect(await filed()).toBe(0);
   });
 
+  it("the real door: a role that limits creates, in its own space, the kind it allows, and the row lands there", async () => {
+    const res = (await doors(OFFICE).create({
+      profileSlug: "engagement",
+      title: "Site visit, made by the office",
+    } as never)) as { id: string };
+    const { rows } = await q<{ workspace_id: string | null }>(
+      `select workspace_id from entities where id = $1`,
+      [res.id]
+    );
+    expect(rows[0]!.workspace_id).toBe(SPACE);
+  });
+
   it("where the role is not given, the same person writes as an editor", async () => {
     expect(
       await gate({
