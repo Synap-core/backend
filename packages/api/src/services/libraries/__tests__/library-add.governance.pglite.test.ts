@@ -229,8 +229,8 @@ describe("an agent's library.add is a governed write", () => {
     const filed = h.proposals[0]!;
     const id = randomUUID();
     await q(
-      `INSERT INTO proposals (id, workspace_id, target_type, target_id, proposal_type, data, status, created_by, agent_user_id)
-       VALUES ($1, $2, 'capability', $3, 'capability.run', $4::jsonb, 'pending', $5, $6)`,
+      `INSERT INTO proposals (id, workspace_id, target_type, target_id, proposal_type, data, status, created_by, agent_user_id, subject_user_id)
+       VALUES ($1, $2, 'capability', $3, 'capability.run', $4::jsonb, 'pending', $5, $6, $5)`,
       [id, SPACE, SKILL, JSON.stringify(filed.data), PERSON, AGENT]
     );
     const { db, proposals, eq } = await import("@synap/database");

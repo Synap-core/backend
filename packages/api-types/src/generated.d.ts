@@ -10219,6 +10219,11 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"documentId",
 		"format"
 	];
+	readonly "documents.image": readonly [
+		"src",
+		"documentId",
+		"load"
+	];
 	readonly "documents.picture": readonly [
 		"documentId",
 		"theme"
@@ -10832,6 +10837,33 @@ export type PagePictureAnswer = {
 } | {
 	reason: PagePictureNoneReason;
 	status: "none";
+};
+declare const DOCUMENT_IMAGE_FAILURES: readonly [
+	"not-readable",
+	"not-an-image",
+	"too-large",
+	"relative",
+	"unsupported",
+	"not-saved",
+	"blocked",
+	"gone",
+	"unreachable"
+];
+export type DocumentImageFailure = (typeof DOCUMENT_IMAGE_FAILURES)[number];
+/** `documents.image`' answer. */
+export type DocumentImageAnswer = {
+	base64: string;
+	mimeType: string;
+	size: number;
+	status: "ready";
+}
+/** Another site's image, not loaded. `site`: its host. */
+ | {
+	site: string;
+	status: "external";
+} | {
+	reason: DocumentImageFailure;
+	status: "failed";
 };
 export type WidgetRendererType = "builtin" | "frame" | "iframe" | "mcp-app" | "native";
 /**
@@ -22305,6 +22337,7 @@ declare const OperationalEventTypes: {
 			inSpace: import("zod").ZodBoolean;
 			what: import("zod").ZodEnum<{
 				read: "read";
+				record_start: "record_start";
 				records: "records";
 				start: "start";
 				unnamed: "unnamed";
@@ -25491,6 +25524,25 @@ declare const OperationalEventTypes: {
 		readonly type: "sharing.delete.completed";
 		readonly waitable: false;
 	};
+	readonly SHARING_LINK_COPIED: {
+		readonly class: "fact";
+		readonly description: "A live public link was handed back to a person who may stop it. The link itself is never in it.";
+		readonly domain: "Sharing";
+		readonly label: "Public link shown again";
+		readonly payload: import("zod").ZodObject<{
+			resourceId: import("zod").ZodString;
+			resourceType: import("zod").ZodString;
+			shareId: import("zod").ZodString;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the share";
+			readonly type: "sharing";
+		};
+		readonly type: "sharing.copy_link.completed";
+		readonly waitable: false;
+	};
 	readonly SHARING_UPDATED: {
 		readonly class: "fact";
 		readonly description: "A share or a published site changed.";
@@ -28327,6 +28379,12 @@ export interface MaterializedReceiptEntry {
 	reason?: string;
 	/** Set on a `not_run` op that was tried and failed itself. */
 	failed?: true;
+	/**
+	 * On a `landed` or `linked` op: the parts of it that did NOT apply, each a
+	 * safe sentence (a role it carried that did not attach, a stage move that
+	 * did not happen). The op landed; these did not, and the person is told.
+	 */
+	notApplied?: string[];
 }
 declare const ROW_PATCH_KINDS: readonly [
 	"skill",
@@ -33080,6 +33138,11 @@ export interface OwedSlot {
 	projectId: string | null;
 	/** The DECLARED label — the key every slot door matches on. */
 	label: string;
+	/**
+	 * What identifies the ask in its session: the slot's stored key, else the one
+	 * derived for it (`deriveSlotKeys`), unique even where two share a label.
+	 */
+	slotKey?: string;
 	kind: string;
 	icon?: string;
 	blockedReason?: ExpectedOutput["blockedReason"];
@@ -39630,6 +39693,8 @@ export interface PublicCopyStatus {
 	publicPagesOn: boolean | null;
 	/** The record's standalone publication, or null (none, or refused). */
 	publication: {
+		/** It shows an older version than an update would publish now. */
+		behind: boolean;
 		/** False after an agent's approved publish, until the owner mints the link. */
 		hasToken: boolean;
 		/** Served on the public web right now (the one derivation). */
@@ -39637,6 +39702,21 @@ export interface PublicCopyStatus {
 		/** When the copy now served was taken. */
 		publishedAt: Date | null;
 	} | null;
+}
+export interface PublicLink {
+	/** The page a person opens, or null. */
+	link: string | null;
+	/**
+	 * Why there is none: no link is live, it was not kept (made before links
+	 * were, or this pod cannot encrypt it), or the pod hands out no page for it.
+	 */
+	missing: "no_address" | "not_kept" | "not_live" | null;
+}
+export interface SharedNow {
+	/** A public link works now. */
+	publicLink: boolean | null;
+	/** How many people have it by name; one whose access ended is not counted. */
+	people: number | null;
 }
 /** What a share did about the person's way in. */
 export interface PagePersonInvite {
@@ -47783,6 +47863,8 @@ export interface OwedSlotSignalInput {
 	blocksOpenPr?: true;
 	/** The DECLARED label. It is the title, verbatim — see below. */
 	label: string;
+	/** `OwedSlot.slotKey`: what the row is identified by. */
+	slotKey?: string;
 	/** ISO-8601, written by the block door. The ordering key. */
 	owedSince: string;
 	/**
@@ -59491,6 +59573,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				storageUrl: string | null;
 				version: number;
 			};
+		}>;
+		image: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				documentId?: string | undefined;
+				load?: boolean | undefined;
+				src: string;
+			};
+			meta: object;
+			output: DocumentImageAnswer;
 		}>;
 		list: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
@@ -81685,6 +81776,14 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: PublicCopyStatus;
 		}>;
+		publicLink: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				resourceId: string;
+				resourceType: "document" | "entity" | "project" | "view";
+			};
+			meta: object;
+			output: PublicLink;
+		}>;
 		publish: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				reasoning?: string | undefined;
@@ -81920,6 +82019,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: ViewCopyResult;
+		}>;
+		sharedNow: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				documentId: string;
+			};
+			meta: object;
+			output: SharedNow;
 		}>;
 		siteStatus: import("@trpc/server").TRPCQueryProcedure<{
 			input: ({

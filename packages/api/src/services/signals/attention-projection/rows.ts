@@ -7,14 +7,15 @@ import {
   db,
   eq,
   focusSessions,
+  drizzleSql,
   inArray,
-  isNotNull,
   needsYouItems,
   proposals,
 } from "@synap/database";
 import { NEEDS_YOU_PRIORITIES } from "@synap-core/types/needs-you";
 import { isUuid } from "@synap-core/types/property-render";
 import { sessionReadableWhere } from "../../../access/session-visibility.js";
+import { targetProjects } from "../../../access/proposal-target-place.js";
 import type { Signal } from "../needs-you-union.js";
 import { sessionIdOfSignal } from "../signal-goals.js";
 import {
@@ -74,10 +75,10 @@ const oneOf = (values: Array<string | undefined>): string | null =>
   new Set(values).size === 1 ? (values[0] ?? null) : null;
 
 /**
- * request id → the project the request itself names (`proposals.project_id`).
- * A request that names none has none here, whatever its session's is: a
- * project's count reads the request's own (`buildProposalScopeConditions`).
- * Read for the requests a card samples (its newest 20).
+ * request id → the project the request truly names, for the requests a card
+ * samples (its newest 20): its own (`proposals.project_id`), else the one its
+ * payload names, else the one project its target is in. Never its session's,
+ * and never one of several: such a request has none here.
  */
 async function requestProjects(
   signals: readonly Signal[]
@@ -87,10 +88,27 @@ async function requestProjects(
   );
   if (ids.length === 0) return new Map();
   const rows = await db
-    .select({ id: proposals.id, projectId: proposals.projectId })
+    .select({
+      id: proposals.id,
+      projectId: proposals.projectId,
+      inPayload: drizzleSql<
+        string | null
+      >`coalesce(${proposals.data}->'data'->>'projectId', ${proposals.data}->>'projectId')`,
+      targetType: proposals.targetType,
+      targetId: proposals.targetId,
+    })
     .from(proposals)
-    .where(and(inArray(proposals.id, ids), isNotNull(proposals.projectId)));
-  return new Map(rows.map((r) => [r.id, r.projectId!]));
+    .where(inArray(proposals.id, ids));
+  const named = (r: (typeof rows)[number]) =>
+    r.projectId ?? (r.inPayload && isUuid(r.inPayload) ? r.inPayload : null);
+  const ofTargets = await targetProjects(rows.filter((r) => !named(r)));
+  return new Map(
+    rows.flatMap((r): Array<[string, string]> => {
+      const inOne = ofTargets.get(`${r.targetType}:${r.targetId}`);
+      const id = named(r) ?? (inOne?.size === 1 ? [...inOne][0]! : null);
+      return id ? [[r.id, id]] : [];
+    })
+  );
 }
 
 /**

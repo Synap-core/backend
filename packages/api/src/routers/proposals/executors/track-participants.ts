@@ -31,6 +31,7 @@ import {
   trackParticipantChangeSchema,
 } from "../../../services/tracks/track-participants.js";
 import { loadVisibleProject } from "../../../services/projects/load-visible-project.js";
+import { personOfApprovedRequest } from "../../../services/proposals/approved-request.js";
 import { assertWorkspaceWrite } from "../../../utils/workspace-write-access.js";
 
 type ProposalRow = {
@@ -72,7 +73,7 @@ export async function applyTrackParticipantProposal(p: {
     personId: p.approverId,
     agentId: p.proposal.agentUserId ?? null,
     // The person the proposing agent acted for — the route's owner.
-    forPersonId: p.proposal.subjectUserId ?? p.approverId,
+    forPersonId: await personOfApprovedRequest(p.proposal, p.approverId),
   });
 }
 
@@ -93,6 +94,7 @@ export function registerTrackParticipantExecutors(): void {
           message: `Goal hand-off proposal ${input.proposalId} names no goal or no agent`,
         });
       }
+      const forPersonId = await personOfApprovedRequest(proposal, userId);
       const track = await getTrack(trackId, { userId });
       if (!track) {
         throw new TRPCError({
@@ -123,7 +125,7 @@ export function registerTrackParticipantExecutors(): void {
         },
         personId: userId,
         agentId: proposal.agentUserId ?? null,
-        forPersonId: proposal.subjectUserId ?? userId,
+        forPersonId,
       });
 
       await markApproved(input.proposalId, userId);

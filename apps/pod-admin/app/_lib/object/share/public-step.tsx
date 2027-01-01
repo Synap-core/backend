@@ -1,0 +1,374 @@
+"use client";
+
+/**
+ * Share › Public link, one step past the list: create it, or copy, update and
+ * stop the one that is there. Its state and acts are `usePublicCopy`
+ * (`public-section.tsx`); the confirm of Stop is a step of its own.
+ *
+ * Public links off in the space: who may turn them on does it with the link,
+ * in one press, told it is for everyone there; anybody else is told who can.
+ */
+
+import { useState, type ReactNode } from "react";
+import { Button, Input } from "@heroui/react";
+import { CircleSlash, ExternalLink } from "lucide-react";
+import { ResourceRowError } from "../../../(admin)/components/resource-row";
+import { CopyButton } from "../../copy-button";
+import { exportT } from "../export/copy";
+import { SendingNote, WhatGoesOut, type PageSending } from "./page-sending";
+import { publicVersion } from "./page-sending-model";
+import { publicFailedWords, type PublicCopy } from "./public-section";
+import type { PublicSectionView } from "./public-section-model";
+import { ChangedNote, LINE, StepAction, StepFailure } from "./step-parts";
+
+type Live = Extract<PublicSectionView, { kind: "live" }>;
+
+/** The link shows an older page: a newer version, or changes in none yet. */
+export function linkIsOld(view: Live, sending: PageSending): boolean {
+  return (
+    view.behind ||
+    (sending.read.state === "read" &&
+      publicVersion(sending.read.data)?.kind === "now")
+  );
+}
+
+/** "Public links are off in Operations. Ines Marin can allow them." */
+export function linksOffWords(
+  spaceName: string | null,
+  askWho: string | null
+): string {
+  const t = exportT();
+  const off = spaceName
+    ? t("share.public.policyOff.named", { space: spaceName })
+    : t("share.public.policyOff");
+  return `${off} ${
+    askWho
+      ? t("share.public.policyOff.ask", { who: askWho })
+      : t("share.public.policyOff.askOwner")
+  }`;
+}
+
+/** It is for everyone in the space, said before the press that does it. */
+function TurnsOn({
+  spaceName,
+  updating = false,
+}: {
+  spaceName: string | null;
+  updating?: boolean;
+}) {
+  const t = exportT();
+  const words = updating ? "share.link.updateTurnsOn" : "share.link.turnsOn";
+  return (
+    <p className={LINE} data-share-turns-on="">
+      {spaceName ? t(words, { space: spaceName }) : t(`${words}.unnamed`)}
+    </p>
+  );
+}
+
+/** What the space's owner turned on, turned off again where it was done. */
+function SpaceRule({
+  copy,
+  spaceName,
+  on,
+}: {
+  copy: PublicCopy;
+  spaceName: string | null;
+  on: boolean;
+}) {
+  const t = exportT();
+  const which = on ? "share.link.rule.off" : "share.link.rule.on";
+  return (
+    <Button
+      size="sm"
+      variant="light"
+      radius="md"
+      className="-ms-3 self-start text-foreground/65"
+      isLoading={copy.pending === (on ? "disallow" : "allow")}
+      onPress={on ? copy.onTurnOff : copy.onAllow}
+    >
+      {spaceName ? t(which, { space: spaceName }) : t(`${which}.unnamed`)}
+    </Button>
+  );
+}
+
+export function PublicStep({
+  copy,
+  sending,
+  maySend,
+  spaceName,
+  note,
+  copyFailed,
+  onCopyResult,
+  onAskStop,
+}: {
+  copy: PublicCopy;
+  sending: PageSending;
+  /** False: the link there is, and Stop, but nothing new goes. */
+  maySend: boolean;
+  spaceName: string | null;
+  /** What whoever opens it sees that its owner should know. */
+  note?: ReactNode;
+  copyFailed: boolean;
+  onCopyResult: (ok: boolean) => void;
+  onAskStop: () => void;
+}) {
+  const t = exportT();
+  const { view } = copy;
+  const failure = (
+    <StepFailure
+      words={
+        copy.failure ? publicFailedWords(copy.failure, copy.turnedOn) : null
+      }
+    />
+  );
+  if (view.kind === "live") {
+    return (
+      <LiveLink
+        copy={copy}
+        view={view}
+        sending={sending}
+        maySend={maySend}
+        spaceName={spaceName}
+        failure={failure}
+        copyFailed={copyFailed}
+        onCopyResult={onCopyResult}
+        onAskStop={onAskStop}
+      />
+    );
+  }
+  if (view.kind !== "off" && view.kind !== "policyOff") return failure;
+  const turnsOn = view.kind === "policyOff";
+  return (
+    <>
+      <p className={LINE}>{t("share.link.explain")}</p>
+      {turnsOn && <TurnsOn spaceName={spaceName} />}
+      <WhatGoesOut sending={sending} />
+      {note}
+      <SendingNote sending={sending} door="public" />
+      {failure}
+      <StepAction
+        label={t(turnsOn ? "share.link.turnOnCreate" : "share.link.create")}
+        busy={copy.pending === "publish"}
+        onPress={() =>
+          void (turnsOn ? copy.onAllowAndPublish() : copy.onPublish())
+        }
+      />
+      {view.kind === "off" && view.canTurnOff && (
+        <SpaceRule copy={copy} spaceName={spaceName} on />
+      )}
+    </>
+  );
+}
+
+function LiveLink({
+  copy,
+  view,
+  sending,
+  maySend,
+  spaceName,
+  failure,
+  copyFailed,
+  onCopyResult,
+  onAskStop,
+}: {
+  copy: PublicCopy;
+  view: Live;
+  sending: PageSending;
+  maySend: boolean;
+  spaceName: string | null;
+  failure: ReactNode;
+  copyFailed: boolean;
+  onCopyResult: (ok: boolean) => void;
+  onAskStop: () => void;
+}) {
+  const t = exportT();
+  const [updated, setUpdated] = useState(false);
+  const old = maySend && linkIsOld(view, sending);
+  const update = async (publish: () => Promise<boolean>) =>
+    setUpdated(await publish());
+  return (
+    <>
+      {old && !view.canUpdate && view.canAllow && (
+        <TurnsOn spaceName={spaceName} updating />
+      )}
+      {old && (
+        <ChangedNote
+          words={t("share.link.changed")}
+          act={
+            (view.canUpdate || view.canAllow) && (
+              <Button
+                size="sm"
+                variant="flat"
+                radius="full"
+                className="shrink-0"
+                isLoading={copy.pending === "publish"}
+                onPress={() =>
+                  void update(
+                    view.canUpdate ? copy.onPublish : copy.onAllowAndPublish
+                  )
+                }
+              >
+                {t(
+                  view.canUpdate
+                    ? "share.link.update"
+                    : "share.link.turnOnUpdate"
+                )}
+              </Button>
+            )
+          }
+        />
+      )}
+      {old && !view.canUpdate && !view.canAllow && (
+        <p className={LINE}>{linksOffWords(spaceName, view.askWho)}</p>
+      )}
+      {old && <WhatGoesOut sending={sending} />}
+      <SendingNote sending={sending} door="public" />
+      {!old && updated && (
+        <p className={LINE} data-share-updated="">
+          {t("share.link.updated")}
+        </p>
+      )}
+      {view.pagesOff && (
+        <p className="type-meta leading-relaxed text-status-stale">
+          {t("share.public.pagesOff")}
+        </p>
+      )}
+      {failure}
+      <TheLink
+        copy={copy}
+        view={view}
+        copyFailed={copyFailed}
+        onCopyResult={onCopyResult}
+      />
+      <Button
+        size="sm"
+        color="danger"
+        variant="light"
+        radius="md"
+        className="-ms-3 self-start"
+        startContent={<CircleSlash className="h-4 w-4" aria-hidden />}
+        data-share-stop=""
+        onPress={onAskStop}
+      >
+        {t("share.public.stop")}
+      </Button>
+      {view.canTurnOff && <SpaceRule copy={copy} spaceName={spaceName} on />}
+      {!view.canUpdate && view.canAllow && !old && (
+        <SpaceRule copy={copy} spaceName={spaceName} on={false} />
+      )}
+    </>
+  );
+}
+
+/** The link to copy, or why it is not here. */
+function TheLink({
+  copy,
+  view,
+  copyFailed,
+  onCopyResult,
+}: {
+  copy: PublicCopy;
+  view: Live;
+  copyFailed: boolean;
+  onCopyResult: (ok: boolean) => void;
+}) {
+  const t = exportT();
+  if (!view.link) {
+    if (view.linkState === "failed") {
+      return (
+        <ResourceRowError
+          compact
+          message={t("share.public.link.unread")}
+          onRetry={copy.onRetry}
+        />
+      );
+    }
+    return (
+      <p
+        className={LINE}
+        role={view.linkState === "loading" ? "status" : undefined}
+        data-share-no-link={view.linkState}
+      >
+        {t(
+          view.linkState === "loading"
+            ? "share.public.link.checking"
+            : view.linkState === "elsewhere"
+              ? "share.public.link.elsewhere"
+              : view.noAddress
+                ? "share.public.link.noAddress"
+                : view.canUpdate
+                  ? "share.link.notKept"
+                  : "share.link.notKept.closed"
+        )}
+      </p>
+    );
+  }
+  return (
+    <>
+      <Input
+        size="sm"
+        isReadOnly
+        aria-label={t("share.public.title")}
+        value={view.link}
+        onFocus={(event) => (event.target as HTMLInputElement).select()}
+        endContent={
+          <Button
+            as="a"
+            href={view.link}
+            target="_blank"
+            rel="noopener"
+            isIconOnly
+            size="sm"
+            variant="light"
+            radius="md"
+            aria-label={t("share.link.open")}
+            title={t("share.link.open")}
+          >
+            <ExternalLink className="h-4 w-4" aria-hidden />
+          </Button>
+        }
+      />
+      <CopyButton
+        text={view.link}
+        label={t("share.link.copy")}
+        copiedLabel={t("share.link.copied")}
+        size="md"
+        variant="solid"
+        color="primary"
+        className="w-full"
+        onResult={onCopyResult}
+      />
+      <StepFailure words={copyFailed ? t("share.link.copyByHand") : null} />
+      {view.once && (
+        <p className={LINE} data-public-link-once="">
+          {t("share.public.link.once")}
+        </p>
+      )}
+    </>
+  );
+}
+
+/** For good: said, then the one press. Back is the way out. */
+export function StopPublicStep({
+  copy,
+  onStop,
+}: {
+  copy: PublicCopy;
+  onStop: () => void;
+}) {
+  const t = exportT();
+  return (
+    <>
+      <p className={LINE}>{t("share.link.stop.consequence")}</p>
+      <StepFailure
+        words={copy.failure ? publicFailedWords(copy.failure, false) : null}
+      />
+      <StepAction
+        label={t("share.public.stop.confirm")}
+        ends
+        busy={copy.pending === "stop"}
+        onPress={onStop}
+      />
+    </>
+  );
+}

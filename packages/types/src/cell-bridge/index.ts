@@ -326,6 +326,7 @@ export {
   CELL_BRIDGE_PERSON_ONLY_READ_OPS,
   isCellBridgePersonOnlyReadOp,
   SOURCE_LIVE_CURSOR_MAX_CHARS,
+  DOCUMENT_IMAGE_SRC_MAX_CHARS,
   PALETTE_ROUTE_QUERY_MAX_CHARS,
   RECENT_OPENED_MAX,
   RECENT_OPENED_DEFAULT,
@@ -1044,3 +1045,11 @@ export {
   type PagePictureAnswer,
   type PagePictureNoneReason,
 } from "./page-picture.js";
+export {
+  DOCUMENT_IMAGE_FAILURES,
+  documentImageT,
+  isDocumentImageRetryable,
+  isInlineDocumentImage,
+  type DocumentImageAnswer,
+  type DocumentImageFailure,
+} from "./document-image.js";

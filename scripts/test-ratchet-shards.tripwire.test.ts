@@ -12,6 +12,7 @@ import {
   COMMITTED_SHARDS,
   MAIN_SHARDS,
   SHARDED_DIRS,
+  SPLIT_DIRS,
   assignApiFiles,
   hashShard,
   loadShardPlan,
@@ -21,8 +22,13 @@ import {
   runsForShard,
   shardPlanPath,
   shardReportId,
+  shardedDirs,
   soloRuns,
 } from "./test-ratchet-shards.mjs";
+// @ts-expect-error — plain ESM script, no declarations
+import { QUEUE_MAX_SHARDS } from "./ci-changes.mjs";
+// @ts-expect-error — plain ESM script, no declarations
+import { buildPlan } from "./ci/shard-plan.mjs";
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -270,6 +276,120 @@ describe("test-ratchet shards: the measured plan", () => {
     expect(placed.map((r: { dir: string }) => r.dir).sort()).toEqual(
       Object.keys(main.packages).sort()
     );
+  });
+});
+
+// The merge queue's committed plan also splits SPLIT_DIRS file by file.
+describe("test-ratchet shards: a plan that splits a package", () => {
+  const plan = {
+    shards: 2,
+    packages: {},
+    api: { "src/a.test.ts": [1, 1], "src/b.test.ts": [2, 1] },
+    split: {
+      "packages/database": {
+        "src/d1.test.ts": [2, 1],
+        "src/d2.test.ts": [1, 1],
+      },
+    },
+  };
+  const apiFiles = ["src/a.test.ts", "src/b.test.ts"];
+  const database = (splitFiles: Record<string, string[]>, p = plan) =>
+    [1, 2].map((k) =>
+      runsForShard(runs, { k, n: 2 }, { plan: p, apiFiles, splitFiles }).find(
+        (r: { dir: string }) => r.dir === "packages/database"
+      )
+    );
+
+  it("runs each listed file in exactly one shard, a new one included", () => {
+    const files = ["src/d1.test.ts", "src/d2.test.ts", "src/new.test.ts"];
+    const shards = database({ "packages/database": files });
+    expect(shards.flatMap((r) => r.args).sort()).toEqual(files);
+    expect(shards.map((r) => r.reportId)).toEqual(
+      [1, 2].map((k) => shardReportId("packages/database", k))
+    );
+    expect(shardedDirs(plan, 2)).toEqual([
+      ...SHARDED_DIRS,
+      "packages/database",
+    ]);
+  });
+
+  it("an unlisted split package falls back to --shard, one report per shard", () => {
+    expect(database({}).map((r) => [r.reportId, r.args.at(-1)])).toEqual(
+      [1, 2].map((k) => [
+        shardReportId("packages/database", k),
+        `--shard=${k}/2`,
+      ])
+    );
+    // A plan that does not fit splits packages/api only, for shards and judge.
+    expect(shardedDirs(plan, 3)).toEqual(SHARDED_DIRS);
+    expect(shardedDirs(null, 2)).toEqual(SHARDED_DIRS);
+  });
+
+  it("the queue's committed plan places every split package in every shard", () => {
+    const queue = loadShardPlan(shardPlanPath(QUEUE_MAX_SHARDS));
+    expect(planFits(queue, QUEUE_MAX_SHARDS)).toBe(true);
+    expect(Object.keys(queue.split).sort()).toEqual([...SPLIT_DIRS].sort());
+    for (const dir of [...SPLIT_DIRS, ...SHARDED_DIRS]) {
+      const files = (dir === "packages/api" ? queue.api : queue.split[dir]) as
+        Record<string, number[]> | undefined;
+      const names = Object.keys(files ?? {});
+      const missing = names.filter((f) => !existsSync(join(REPO, dir, f)));
+      expect(missing.length / names.length, dir).toBeLessThan(0.1);
+      expect(
+        new Set(Object.values(files ?? {}).map((v) => v[0])).size,
+        dir
+      ).toBe(QUEUE_MAX_SHARDS);
+      expect(queue.packages[dir], dir).toBeUndefined();
+    }
+  });
+
+  it("the refresh reads a cost-sized plan's reports: a package's shards add up", () => {
+    const report = (file: string, seconds: number) => ({
+      startTime: 1000,
+      testResults: [
+        {
+          name: `/home/runner/work/x/x/${file}`,
+          startTime: 1000,
+          endTime: 1000 + seconds * 1000,
+        },
+      ],
+    });
+    const built = buildPlan(
+      [
+        {
+          id: "1",
+          reports: new Map([
+            [
+              "select_packages_api_shard1",
+              report("packages/api/src/a.test.ts", 5),
+            ],
+            [
+              "select_packages_database_shard1",
+              report("packages/database/src/d.test.ts", 7),
+            ],
+            [
+              "select_packages_jobs_shard1",
+              report("packages/jobs/src/j.test.ts", 2),
+            ],
+            [
+              "select_packages_jobs_shard2",
+              report("packages/jobs/src/k.test.ts", 3),
+            ],
+          ]),
+        },
+      ],
+      {
+        shards: 1,
+        packageDirs: ["packages/api", "packages/database", "packages/jobs"],
+        apiRoot: join(REPO, "packages/api"),
+        splitDirs: ["packages/database"],
+      }
+    );
+    expect(built.api).toEqual({ "src/a.test.ts": [1, 5] });
+    expect(built.split).toEqual({
+      "packages/database": { "src/d.test.ts": [1, 7] },
+    });
+    expect(built.packageSeconds).toEqual({ "packages/jobs": 5 });
   });
 });
 

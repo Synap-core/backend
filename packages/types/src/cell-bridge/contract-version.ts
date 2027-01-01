@@ -652,13 +652,20 @@
  *      stamped members alone; a bundle that needs a hand-made list to show
  *      needs 74.
  *
- *  76  one way to open an object: `window.synap.open(kind, id)` in a module
+ *  75  one image of a markdown document: the read `documents.image` (`src`:
+ *      the address in the text, `documentId`, `load`: the person asked for
+ *      another site's image), answered with the bytes, `external` or `failed`
+ *      with why (`document-image.ts`), read only by Synap's own cells. A
+ *      bundle that reads it needs 75; a pod before it refuses it, so it holds
+ *      the bundle.
+ *
+ *  77  one way to open an object: `window.synap.open(kind, id)` in a module
  *      cell too, as an HTML page has it. The older `navigate` and `openPanel`
  *      are read as `open` inside the frame (`frame-open-calls.ts`), so a cell
  *      written with them opens on every host that answers
  *      `synap:surface:open`. A host that shows no toast answers
  *      `synap:unanswered`, which the frame says in its console. A cell that
- *      calls `window.synap.open` from a module needs 76. And a `cell` opens
+ *      calls `window.synap.open` from a module needs 77. And a `cell` opens
  *      by its key (`isCellKey`), beside the kinds that open by id.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 76;
+export const CELL_BRIDGE_CONTRACT_VERSION = 77;

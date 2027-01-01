@@ -68,6 +68,11 @@ vi.mock("../../../../utils/domain-event-bridge.js", async (importOriginal) => ({
   emitHubRealtimeEvent: () => undefined,
 }));
 
+// Who may start a session there is the approval's own suite.
+vi.mock("../../../../utils/workspace-write-access.js", () => ({
+  assertWorkspaceWrite: async () => undefined,
+}));
+
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import {
   focusSessions,
@@ -75,6 +80,7 @@ import {
   playbooks,
   spaceAccess,
   entities,
+  links,
   lifecycleTransitionOutbox,
   eventOutbox,
 } from "@synap/database";
@@ -110,7 +116,9 @@ const q = <T>(sql: string, params?: unknown[]) =>
 async function execute(
   key: "focus_session/create" | "focus_session/update",
   data: Record<string, unknown>,
-  targetId = randomUUID()
+  targetId = randomUUID(),
+  /** Who filed it, and in which session (an agent's start). */
+  filed: { agentUserId?: string; sessionId?: string } = {}
 ) {
   const proposalId = randomUUID();
   await q(
@@ -129,6 +137,8 @@ async function execute(
       data: { data },
       targetType: "focus_session",
       proposalType: key.split("/")[1],
+      agentUserId: filed.agentUserId ?? null,
+      sessionId: filed.sessionId ?? null,
     },
     payload: null,
     userId: USER,
@@ -170,6 +180,7 @@ beforeAll(async () => {
     playbooks,
     entities,
     spaceAccess,
+    links,
   ]) {
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   }
@@ -467,5 +478,61 @@ describe("approved START carries criteria (proposer's first, template's join)", 
     expect(row.goal).toBe("Crit start bad");
     // Nothing written ⇒ the column default ([] in the real schema; NULL in this DDL).
     expect(row.criteria ?? []).toEqual([]);
+  });
+});
+
+// Review item 1 (second pass on add1d29c): an approved start is born under
+// the session it was filed in, or its parent. When that session asks first,
+// the new one does too: the approval is the person's yes to the start, never
+// to lifting the rule (`bornAsksFirst`).
+describe("an approved start born under a session that asks first", () => {
+  const AGENT = "agent-1";
+  const seedSession = async (forced: boolean) => {
+    const id = randomUUID();
+    await q(
+      `insert into focus_sessions (id, user_id, goal, status, metadata) values ($1, $2, 'run', 'active', $3::jsonb)`,
+      [
+        id,
+        USER,
+        JSON.stringify(
+          forced ? { governance: { forceProposeWrites: true } } : {}
+        ),
+      ]
+    );
+    return id;
+  };
+
+  it("an agent's start filed in a forced session asks first", async () => {
+    const from = await seedSession(true);
+    const { targetId } = await execute(
+      "focus_session/create",
+      { goal: "Draft the reply" },
+      randomUUID(),
+      { agentUserId: AGENT, sessionId: from }
+    );
+    const row = await sessionRow(targetId);
+    expect(row.metadata.governance).toEqual({ forceProposeWrites: true });
+  });
+
+  it("a start whose parent asks first asks first", async () => {
+    const parent = await seedSession(true);
+    const { targetId } = await execute("focus_session/create", {
+      goal: "A part of it",
+      parentSessionId: parent,
+    });
+    const row = await sessionRow(targetId);
+    expect(row.metadata.governance).toEqual({ forceProposeWrites: true });
+  });
+
+  it("control: filed in an open session, with an open parent, it does not", async () => {
+    const from = await seedSession(false);
+    const { targetId } = await execute(
+      "focus_session/create",
+      { goal: "Draft the reply", parentSessionId: from },
+      randomUUID(),
+      { agentUserId: AGENT, sessionId: from }
+    );
+    const row = await sessionRow(targetId);
+    expect(row.metadata.governance).toBeUndefined();
   });
 });
