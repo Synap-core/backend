@@ -1799,16 +1799,17 @@ process.on("uncaughtException", (error) => {
       apiLogger.error({ err }, "Error flushing MCP tool timings");
     }
     try {
-      doorReport.stop();
-      await doorReport.flushNow();
-    } catch (err) {
-      apiLogger.error({ err }, "Error flushing the door report");
-    }
-    try {
       await stopBoss();
       apiLogger.info("pg-boss stopped");
     } catch (err) {
       apiLogger.error({ err }, "Error stopping pg-boss");
+    }
+    // After the jobs: those that finish while pg-boss stops are counted too.
+    try {
+      doorReport.stop();
+      await doorReport.flushNow();
+    } catch (err) {
+      apiLogger.error({ err }, "Error flushing the door report");
     }
     process.exit(0);
   });
