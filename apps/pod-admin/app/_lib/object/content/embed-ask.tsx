@@ -246,7 +246,7 @@ function AskBody({
         <div role="status" data-ask-state="failed">
           <ResourceRowError
             compact
-            message={t(askFailedLine({}))}
+            message={t(askFailedLine(read))}
             hint={read.retrying ? t("failed.retrying") : null}
             onRetry={read.retrying ? undefined : read.retry}
           />
