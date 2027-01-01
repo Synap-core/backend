@@ -29,10 +29,14 @@
 
 import { createLogger } from "@synap-core/core";
 import {
+  and,
+  apiKeys,
   db,
+  eq,
   hasActivePodAccess,
   integrationHoldsPodAccess,
   keyActsFor,
+  liveKeyWhere,
   personOfOwner,
   readPodUserAccess,
 } from "@synap/database";
@@ -142,6 +146,26 @@ export async function keyActsForNobodyHere(
   if (typeof actsFor === "string") return actsFor === "nobody";
   const person = await personOfOwner(db, actsFor.principalId);
   return !!person && (await actingAccessOf(person, requestKey)) === "none";
+}
+
+/**
+ * Would the door still admit the key `keyId`, already admitted once: live, and
+ * acting for somebody here? For what stays open after the door and holds the
+ * key's id, not its secret. Read by id, outside `scopedDb`: that floor is the
+ * key's own holder, and a request made with an agent's key runs as the agent's
+ * person, so it would not find the key. Only the verdict leaves this function.
+ */
+export async function keyStillAdmitted(keyId: string): Promise<boolean> {
+  const [key] = await db
+    .select({
+      userId: apiKeys.userId,
+      linkedUserId: apiKeys.linkedUserId,
+      parentKeyId: apiKeys.parentKeyId,
+    })
+    .from(apiKeys)
+    .where(and(eq(apiKeys.id, keyId), liveKeyWhere()))
+    .limit(1);
+  return !!key && !(await keyActsForNobodyHere(key));
 }
 
 /**

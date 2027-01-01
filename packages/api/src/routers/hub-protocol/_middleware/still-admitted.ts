@@ -12,10 +12,9 @@
  */
 import type { Context } from "hono";
 import { createLogger } from "@synap-core/core";
-import { and, apiKeys, db, eq, liveKeyWhere } from "@synap/database";
 import {
   actingAccessOf,
-  keyActsForNobodyHere,
+  keyStillAdmitted,
 } from "../../../access/pod-access.js";
 import type { HubVariables } from "../rest/_shared.js";
 
@@ -27,16 +26,7 @@ export async function stillAdmitted(
   try {
     const keyId = c.get("apiKeyId");
     if (keyId) {
-      const [key] = await db
-        .select({
-          userId: apiKeys.userId,
-          linkedUserId: apiKeys.linkedUserId,
-          parentKeyId: apiKeys.parentKeyId,
-        })
-        .from(apiKeys)
-        .where(and(eq(apiKeys.id, keyId), liveKeyWhere()))
-        .limit(1);
-      if (!key || (await keyActsForNobodyHere(key))) return false;
+      if (!(await keyStillAdmitted(keyId))) return false;
       // The AI service's own key reads for the person it names.
       const names =
         c.get("keyType") === "is_internal" &&
