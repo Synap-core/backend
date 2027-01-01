@@ -2962,10 +2962,12 @@ export async function resolveMcpServerAuthHeader(
 async function isOwnCapabilityKey(
   secretRow: { userId: string; capabilityId: string | null },
   toolId: string,
-  userId: string
+  userId: string,
+  /** The caller's open transaction, when it reads inside one. */
+  reader: Pick<typeof db, "select"> = db
 ): Promise<boolean> {
   if (!secretRow.capabilityId || secretRow.userId !== userId) return false;
-  const [capEdge] = await db
+  const [capEdge] = await reader
     .select({ capabilityId: links.toId })
     .from(links)
     .where(
@@ -3005,7 +3007,9 @@ async function isKeyOfPlacedTool(
   vaultId: string,
   tool: ToolRow,
   input: Pick<TriggerProviderActionInput, "connectionSelector">,
-  request: { workspaceId: string | null } | undefined = getApprovedRequest()
+  request: { workspaceId: string | null } | undefined = getApprovedRequest(),
+  /** The caller's open transaction, when it reads inside one. */
+  reader: Pick<typeof db, "select"> = db
 ): Promise<boolean> {
   if (!isPlacedForRequest(tool.workspaceId, request)) return false;
   if (
@@ -3017,10 +3021,13 @@ async function isKeyOfPlacedTool(
     return false;
   // A way to connect is governed by its tool.
   const governing = tool.methodOf
-    ? await db.query.tools.findFirst({
-        where: eq(tools.id, tool.methodOf),
-        columns: { approved: true },
-      })
+    ? (
+        await reader
+          .select({ approved: tools.approved })
+          .from(tools)
+          .where(eq(tools.id, tool.methodOf))
+          .limit(1)
+      )[0]
     : tool;
   if (!governing?.approved) return false;
   return (
@@ -3028,7 +3035,8 @@ async function isKeyOfPlacedTool(
     (await isOwnCapabilityKey(
       secretRow,
       tool.methodOf ?? tool.id,
-      secretRow.userId
+      secretRow.userId,
+      reader
     ))
   );
 }
@@ -3058,9 +3066,8 @@ export async function providerCallUsesSharedKey(
   request: { workspaceId: string | null },
   /**
    * The caller's open transaction, when it reads inside one (the filing door,
-   * a revision): the tool, the key and its grant are read through it. The
-   * placement check (`isKeyOfPlacedTool`) and the ways to connect read on
-   * their own, as the run does.
+   * a revision): the tool, its ways to connect, the key, its placement and
+   * its grant are all read through it.
    */
   reader: Pick<typeof db, "select" | "execute"> = db
 ): Promise<boolean> {
@@ -3070,7 +3077,7 @@ export async function providerCallUsesSharedKey(
   if (!credentialRef.startsWith("vault://")) return false;
   // A way to connect picked for the call is the caller's pick; a way's own
   // row, named by the call, is judged like a tool (governed by its anchor).
-  const ways = await waysToConnectOf(tool, credentialRef);
+  const ways = await waysToConnectOf(tool, credentialRef, reader);
   if (ways && !ways.pinnedByRow) return false;
   const vaultId = credentialRef.slice("vault://".length);
   const toolConfig = (tool.config ?? {}) as Record<string, unknown>;
@@ -3099,7 +3106,9 @@ export async function providerCallUsesSharedKey(
     .limit(1);
   if (!secretRow || secretRow.providerIntegrationId) return false;
   if (secretRow.isPodWide) return true;
-  if (await isKeyOfPlacedTool(secretRow, vaultId, tool, call, request)) {
+  if (
+    await isKeyOfPlacedTool(secretRow, vaultId, tool, call, request, reader)
+  ) {
     return true;
   }
   return (
@@ -4864,14 +4873,16 @@ export async function triggerProviderAction(
 async function waysToConnectOf(
   tool: ToolRow,
   /** The credential the row was resolved with ("" when it holds none). */
-  credentialRef: string
+  credentialRef: string,
+  /** The caller's open transaction, when it reads inside one. */
+  reader: Pick<typeof db, "select"> = db
 ): Promise<{
   anchor: ToolRow;
   rows: ToolRow[];
   pinnedByRow: string | null;
 } | null> {
   if (tool.methodOf) {
-    const [anchor] = await db
+    const [anchor] = await reader
       .select()
       .from(tools)
       .where(eq(tools.id, tool.methodOf))
@@ -4879,14 +4890,17 @@ async function waysToConnectOf(
     // The FK cascades, so a way row always has its anchor; were it gone, the
     // row is called as the plain tool it then is.
     if (!anchor) return null;
-    const rows = await db
+    const rows = await reader
       .select()
       .from(tools)
       .where(eq(tools.methodOf, anchor.id));
     return { anchor, rows, pinnedByRow: tool.authMethod };
   }
   if (credentialRef) return null;
-  const rows = await db.select().from(tools).where(eq(tools.methodOf, tool.id));
+  const rows = await reader
+    .select()
+    .from(tools)
+    .where(eq(tools.methodOf, tool.id));
   return rows.length > 0 ? { anchor: tool, rows, pinnedByRow: null } : null;
 }
 
