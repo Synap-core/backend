@@ -11,6 +11,10 @@ import {
 } from "react";
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "@synap-core/api-types";
+import {
+  AppOpening,
+  GIVE_UP_AFTER_MS,
+} from "../../_lib/app-opening/app-opening";
 import { ReceiverShell } from "../../_lib/receiver-shell";
 import { PresetRadio } from "../../_lib/access/access-preset-radio";
 import { AGENT_ACCESS_CATALOGS } from "../../_lib/access/agent-access-copy";
@@ -52,7 +56,6 @@ import { trpc } from "../../../lib/trpc";
 import { useDecideOAuthAuthorization } from "../../_lib/presence/use-request-doors";
 import {
   clientDomain,
-  consentClientKind,
   consentWidth,
   invalidRequestHint,
   spaceHintFirst,
@@ -325,9 +328,19 @@ export function ConsentForm({
     reconfirming || podCredential
   );
 
+  // The app was not opened though nothing is asked of the person: say so, with
+  // a retry. `decideHere`: the pod took the approval back, the screen decides.
+  const [openFailed, setOpenFailed] = useState<{ line?: string } | null>(null);
+  const [decideHere, setDecideHere] = useState(false);
+  // The pod-approved Allow is out and not answered: never send a second one.
+  const approving = useRef(false);
+  // Nothing answered for `GIVE_UP_AFTER_MS`.
+  const [stalled, setStalled] = useState(false);
+
   const act = useCallback(
     (approve: boolean, opts?: { podApproved?: boolean }) => {
       setStep({ kind: "working", approve });
+      if (opts?.podApproved) approving.current = true;
       decide.mutate(
         opts?.podApproved && podApprovedInput
           ? // The server gives what the approval gives, in the person's own
@@ -348,12 +361,17 @@ export function ConsentForm({
             },
         {
           onSuccess: ({ redirectTo }) => {
+            if (opts?.podApproved) approving.current = false;
             // Built server-side from the client's REGISTERED redirect_uri, so
             // this is never an attacker-chosen destination. Top-level navigate
             // (not router.push) — the target is off-origin.
             window.location.href = redirectTo;
           },
           onError: (err) => {
+            if (opts?.podApproved) {
+              approving.current = false;
+              setStalled(false);
+            }
             if (isLoginRequired(err)) {
               setStep({ kind: "reconfirming" });
               signInAgain();
@@ -364,11 +382,29 @@ export function ConsentForm({
               return;
             }
             if (opts?.podApproved) {
-              // The approval stopped holding since this page was read (its
-              // document changed, an admin ended it): read the request again
-              // and let the person decide on the screen, as for any app.
+              // Read the request again. The approval stopped holding (its
+              // document changed, an admin ended it): the person decides on
+              // the screen, as for any app. It still holds, or the pod does
+              // not answer: there is nothing to decide, the app did not open.
               setStep({ kind: "idle" });
-              void context.refetch();
+              void context.refetch().then((again) => {
+                const holds =
+                  again.data?.podConsent?.decision === "silent" &&
+                  !(again.isError && !isTransient(again.error));
+                if (!holds) {
+                  setDecideHere(true);
+                  return;
+                }
+                setOpenFailed({
+                  line: isTransient(err)
+                    ? undefined
+                    : refusalWords(
+                        err,
+                        clientDomain(params.clientId),
+                        personError(err)
+                      ),
+                });
+              });
               return;
             }
             if (!approve) {
@@ -401,17 +437,11 @@ export function ConsentForm({
   // automatic Allow (`frame-ancestors` already keeps other origins out).
   const podApproved = podApprovedInput !== null && !isFramed();
   const autoAllowed = useRef(false);
-  const [autoAllowing, setAutoAllowing] = useState(false);
   useEffect(() => {
     if (!podApproved || autoAllowed.current) return;
     autoAllowed.current = true;
-    setAutoAllowing(true);
     act(true, { podApproved: true });
   }, [podApproved, act]);
-  useEffect(() => {
-    // Back on the screen: the server refused the approval (it changed).
-    if (autoAllowing && step.kind === "idle") setAutoAllowing(false);
-  }, [autoAllowing, step.kind]);
   const podApprovalLapsed = context.data?.podConsent?.reason === "lapsed";
 
   const busy = step.kind === "working";
@@ -436,6 +466,80 @@ export function ConsentForm({
           reconfirm: context.data.reconfirmDevice,
         }
       : null;
+
+  // Nothing to decide, or not known yet: the quiet screen, one element from
+  // the first read to the app itself, so it never changes shape. The app is
+  // named there only once the SERVER said it is approved or remembered: until
+  // then its name and picture are its own claim.
+  const opening = podApproved && !decideHere;
+  const unread =
+    !context.data &&
+    (context.isLoading || context.isFetching || isTransient(context.error));
+  const quiet =
+    (opening || unread) &&
+    !reconfirming &&
+    !podCredential &&
+    step.kind !== "denied";
+  const readFailed = unread && context.isError && !context.isFetching;
+  const waiting = quiet && !stalled && !readFailed && !(opening && openFailed);
+  // Each wait has its own patience: the read, then the Allow, then a retry.
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(() => setStalled(true), GIVE_UP_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [waiting, opening]);
+
+  // Read where things stand first. An Allow still out is left to answer: it is
+  // never sent twice.
+  const retryOpening = () => {
+    setStalled(false);
+    setOpenFailed(null);
+    void context.refetch().then((again) => {
+      if (approving.current) return;
+      if (again.isError && isTransient(again.error)) {
+        setOpenFailed({});
+        return;
+      }
+      if (again.isError || again.data?.podConsent?.decision !== "silent") {
+        setDecideHere(true);
+        return;
+      }
+      act(true, { podApproved: true });
+    });
+  };
+
+  if (quiet) {
+    return (
+      <AppOpening
+        app={
+          opening
+            ? {
+                id: params.clientId,
+                name: context.data?.clientName ?? appName,
+                icon: context.data?.podConsent?.icon,
+              }
+            : null
+        }
+        failure={
+          opening && (openFailed || stalled)
+            ? { line: openFailed?.line, onRetry: retryOpening }
+            : readFailed || stalled
+              ? {
+                  onRetry: () => {
+                    setStalled(false);
+                    void context.refetch();
+                  },
+                  busy,
+                  other: {
+                    label: t("readFailed.decline"),
+                    onPress: () => act(false),
+                  },
+                }
+              : null
+        }
+      />
+    );
+  }
 
   return (
     <ReceiverShell
@@ -528,25 +632,11 @@ export function ConsentForm({
             name={context.data?.clientName ?? requesterName(params.clientId)}
             onContinue={signInWithPodCredential}
           />
-        ) : autoAllowing && step.kind !== "error" ? (
-          <PodApprovedNotice
-            name={appName || params.clientId}
-            remembered={context.data?.podConsent?.source === "remembered"}
-          />
         ) : (
           <>
             {podApprovalLapsed && step.kind !== "denied" ? (
               <PodApprovalLapsedNotice />
             ) : null}
-            {context.isLoading &&
-              (consentClientKind(params.clientId) === "pod_app" ? (
-                <ConsentSkeleton />
-              ) : (
-                <div className="flex items-center justify-center py-10">
-                  <Spinner size="sm" />
-                </div>
-              ))}
-
             {context.isError &&
               (isTransient(context.error) ? (
                 <OfferUnread
@@ -849,38 +939,6 @@ function isFramed(): boolean {
   } catch {
     return true;
   }
-}
-
-/**
- * An app a pod admin approved for the whole pod, or one this person already
- * allowed: the page allows it at once and sends the person back to the app;
- * nothing is asked of them.
- */
-export function PodApprovedNotice({
-  name,
-  remembered = false,
-}: {
-  name: string;
-  /** The person already accepted this app: signing in is enough. */
-  remembered?: boolean;
-}) {
-  const t = consentT();
-  return (
-    <div
-      role="status"
-      className="flex items-center gap-3 rounded-lg bg-foreground/[0.03] px-4 py-3 ring-1 ring-inset ring-foreground/10"
-    >
-      <Spinner size="sm" />
-      <div className="flex flex-col gap-0.5">
-        <span className="text-sm font-medium text-foreground">
-          {t("podApproved.connecting", { name })}
-        </span>
-        <span className="text-xs text-foreground/65">
-          {t(remembered ? "podApproved.remembered" : "podApproved.why")}
-        </span>
-      </div>
-    </div>
-  );
 }
 
 /**
@@ -1667,34 +1725,6 @@ function isTransient(err: unknown): boolean {
   const status = (err as { data?: { httpStatus?: unknown } } | null)?.data
     ?.httpStatus;
   return typeof status !== "number" || status >= 500;
-}
-
-export function ConsentSkeleton() {
-  const t = consentT();
-  // Opacity only (motion-safe): visible on both grounds (P12), still under
-  // reduced motion.
-  const bar = "rounded-md bg-foreground/15 motion-safe:animate-pulse";
-  return (
-    <div aria-busy="true" className="flex flex-col gap-4">
-      <span className="sr-only" role="status">
-        {t("loading.label")}
-      </span>
-      <div className={`h-4 w-4/5 ${bar}`} />
-      <div className="flex flex-col divide-y divide-foreground/10 rounded-lg ring-1 ring-inset ring-foreground/10">
-        {[0, 1, 2].map((i) => (
-          <div key={i} className="flex items-center gap-3 px-3 py-3">
-            <div className={`h-3 w-20 ${bar}`} />
-            <div className={`h-4 flex-1 ${bar}`} />
-            <div className={`h-8 w-16 !rounded-full ${bar}`} />
-          </div>
-        ))}
-      </div>
-      <div className="flex gap-2.5">
-        <div className={`h-10 flex-1 !rounded-lg ${bar}`} />
-        <div className={`h-10 flex-1 !rounded-lg ${bar}`} />
-      </div>
-    </div>
-  );
 }
 
 /**

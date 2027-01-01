@@ -1772,6 +1772,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "requested_pod_place",
     addedBy: "0582_app_pod_place.sql",
   },
+  // The picture a pod app declares (0614): every client read selects it, as
+  // above.
+  {
+    table: "oauth_clients",
+    column: "logo",
+    addedBy: "0614_oauth_client_logo.sql",
+  },
   // Pod app refresh tokens (0339). /token's refresh grant and /revoke read
   // and write them, and revoking an app revokes them: without the table the
   // pod app refresh grant, a pod app's /token and every app revoke 500.

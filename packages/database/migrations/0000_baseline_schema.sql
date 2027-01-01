@@ -383,6 +383,8 @@ ALTER TABLE "oauth_clients" ADD COLUMN IF NOT EXISTS "requested_pod_wide" text[]
 ALTER TABLE "oauth_clients" ADD COLUMN IF NOT EXISTS "requested_kind_groups" jsonb NOT NULL DEFAULT '[]'::jsonb;
 -- 0582: the writes it asks for at the pod place (`synap_requests[].podPlace`).
 ALTER TABLE "oauth_clients" ADD COLUMN IF NOT EXISTS "requested_pod_place" text[] NOT NULL DEFAULT '{}';
+-- 0614: the picture it declares (`logo_uri`), read by the pod, inline.
+ALTER TABLE "oauth_clients" ADD COLUMN IF NOT EXISTS "logo" text;
 
 CREATE TABLE IF NOT EXISTS "oauth_authorization_codes" (
   "code_hash"      text PRIMARY KEY,

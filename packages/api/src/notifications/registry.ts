@@ -1784,6 +1784,23 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
     needsYou: "informational",
   },
   {
+    // A key for the pod was made or replaced: the owner hears it, whoever made
+    // it (`pod-key-created-notice.ts`, the rule `builtin:pod-key-told`).
+    // Token: `keyName`.
+    type: "security.pod_key_created",
+    category: "system",
+    label: "Pod key created",
+    icon: "shield-alert",
+    priority: "high",
+    titleTemplate: "A key for this pod was created",
+    bodyTemplate:
+      "{{keyName}}. If you did not expect it, revoke it in pod admin, Keys.",
+    defaultChannels: ["in_app", "os"],
+    ttl: 0,
+    dedupeWindowMs: windowMs("podKeyNoticeOnce"),
+    needsYou: "informational",
+  },
+  {
     // W3 slice 3: a pod admin switched the proof of presence OFF (back to
     // report mode, which needed their own proof). Every pod admin hears it.
     type: "security.presence_mode_changed",
