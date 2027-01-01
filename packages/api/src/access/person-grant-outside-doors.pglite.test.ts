@@ -128,7 +128,14 @@ vi.mock("../routers/proposals/apply-approval.js", async (importOriginal) => {
 
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
-import { db, runWithGrant, type EventRecord } from "@synap/database";
+import {
+  and,
+  db,
+  entities,
+  inArray,
+  runWithGrant,
+  type EventRecord,
+} from "@synap/database";
 import { fileUploadApp } from "../routers/file-upload.js";
 import { registerCalendarFeedRoutes } from "../routers/hub-protocol/rest/calendar-feed.js";
 import type {
@@ -144,6 +151,7 @@ import { channels } from "@synap/database/schema";
 import { hashToken } from "../utils/share-token.js";
 import { listChannelAudienceUserIds } from "../utils/channel-visibility.js";
 import { readByAll } from "../utils/read-by-all.js";
+import { everybodyReadsClause } from "@synap/database/channel-visibility";
 import {
   countNotShared,
   executeQueryStep,
@@ -967,6 +975,26 @@ describe("what everybody reads is judged under each reader's own team role", () 
     expect(
       [...(await readByAll("entity", [hidden, shown], [OWNER, ED]))].sort()
     ).toEqual([hidden, shown].sort());
+  });
+
+  it("the run's own audience question asks each colleague's role: a limited one does not read the record", async () => {
+    const asks = async (people: string[]) =>
+      (
+        await db
+          .select({ id: entities.id })
+          .from(entities)
+          .where(
+            and(
+              inArray(entities.id, [DEAL1, more[3]!]),
+              await everybodyReadsClause(db, "entity", entities.id, people)
+            )
+          )
+      )
+        .map((r) => r.id)
+        .sort();
+    expect(await asks([OWNER, FW])).toEqual([more[3]!]);
+    // CONTROL: the colleague whose seat has no role reads both.
+    expect(await asks([OWNER, ED])).toEqual([DEAL1, more[3]!].sort());
   });
 
   it("a run in the space lists nothing of a kind a seated colleague's role hides", async () => {

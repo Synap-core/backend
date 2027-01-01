@@ -43,6 +43,7 @@ import { apiKeys } from "@synap/database/schema";
 // router before `skills`, which was missing without a word (26 Dec 2026).
 import type { hubProtocolRouter } from "../index.js";
 import { createHubProtocolCallerContext } from "../utils.js";
+import { requireOwnedSessionHandle } from "../_middleware/session.js";
 import { userVisibleWhere } from "../../../utils/user-visible-where.js";
 import { authoredByUser } from "../../../services/agent-identity-service.js";
 import { ownLibraryProposalWhere } from "../../proposals/scope-conditions.js";
@@ -1147,6 +1148,13 @@ export async function getCaller(
       "getCaller: ignoring caller-supplied userId; acting as the resolved owner"
     );
   }
+  // A session the route read off the request BODY is held to the header's
+  // rule: the caller's own, or the request is refused (its rule must hold).
+  const verifiedSession = (c.get("sessionId") as string | undefined) ?? null;
+  const sessionId =
+    options?.sessionId && options.sessionId !== verifiedSession
+      ? await requireOwnedSessionHandle(userId, null, options.sessionId)
+      : (options?.sessionId ?? verifiedSession);
   const scopes = c.get("scopes") as string[];
   // SERVICE-KEY CONFINEMENT (Item 3): thread the authenticating key's type +
   // workspace binding so the shared door pins a bound `service` key to its
@@ -1164,7 +1172,7 @@ export async function getCaller(
     // other route now inherits the caller's focus session instead of dropping
     // it. Never read the raw header here: `c.get("sessionId")` is only set
     // after the ownership check.
-    options?.sessionId ?? (c.get("sessionId") as string | undefined) ?? null,
+    sessionId ?? null,
     // The authenticated agent, so a hub router's write is governed as the key's
     // agent even when the body omits `agentUserId` (`actingAgentUserId`). Not for
     // `is_internal`: the IS names the persona it runs in the body (B1), and its

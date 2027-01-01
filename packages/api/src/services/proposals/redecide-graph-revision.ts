@@ -288,6 +288,8 @@ async function redecide(input: {
     userId,
     workspaceId: row.workspaceId,
     operations,
+    // A revision never takes a graph out of its session's proposal rule.
+    sessionId: row.sessionId ?? null,
   });
   if (verdict.proposes) {
     return keepPending(

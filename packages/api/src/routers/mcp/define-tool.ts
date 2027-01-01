@@ -206,7 +206,7 @@ const ATTRIBUTED_SESSION_ID_INPUT = z
   .string()
   .optional()
   .describe(
-    "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed or foreign id is reported in `attribution.ignoredSession`, never an error."
+    "Optional: the session these writes belong to — one you started, or the one a previous write reply named in `attribution.filed` (`handle` when your call named no conversation). Omit it and your writes are grouped for you. A grouped session closes after 2 h idle; a closed one of yours still counts; a stranger's is refused."
   );
 
 /** `supersedes`, declared only where the definition says so (see there). */

@@ -970,6 +970,19 @@ export async function runFrameReadOp(
         str(p.state) === "resolved" ? "resolved" : "open"
       );
     }
+    // One image of a document (frame contract 75): the procedure judges the
+    // image as the viewer, and fetches another site's only for a person.
+    case "documents.image": {
+      const documentId = str(p.documentId);
+      if (documentId && !isUuid(documentId))
+        throw badRequest(`"${op}" documentId is not a document's id.`);
+      const { documentsRouter } = await import("../../routers/documents.js");
+      return documentsRouter.createCaller(ctx).image({
+        src: required(op, "an image address (src)", str(p.src)),
+        ...(documentId ? { documentId } : {}),
+        ...(p.load === true ? { load: true } : {}),
+      });
+    }
     // One object by its id: the procedure its own page reads, unlensed (the
     // pod floors it to the viewer).
     // The lean read, and the process its run follows (frame contract 43,

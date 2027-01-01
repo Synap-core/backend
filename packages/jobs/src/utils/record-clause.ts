@@ -12,8 +12,10 @@
  * import, so apps/api fills the slot at boot (`registerRecordClauseCompiler`,
  * the `registerWaitEffect` pattern); an api caller hands it over itself.
  *
- *   - One read for every record and every ask, each under its owner's floor
- *     (`runEntityVisibilityWhere`). Deleted, absent or not visible: not met.
+ *   - One read for every record and every ask, each under what its run reads
+ *     (`runReadWhere`: where it looks, and in a space what everybody who reads
+ *     the run reads). Deleted, absent or not readable: not met, and nobody is
+ *     told: that it would have matched says something of the record.
  *   - A clause that no longer compiles (its kind or field was retired), or
  *     whose value the database refuses, is not met, and `onRefused` is told
  *     why: it never stops the others, and is never silently "no match".
@@ -30,8 +32,11 @@ import {
   personsOfOwners,
 } from "@synap/database";
 import type { SQL } from "drizzle-orm";
-import type { RecordClause } from "@synap-core/types/automations";
-import { runEntityVisibilityWhere } from "../workers/entity-query-scope.js";
+import type {
+  AutomationReadScope,
+  RecordClause,
+} from "@synap-core/types/automations";
+import { runReadWhere } from "../workers/entity-query-scope.js";
 import {
   RecordClauseRefusedError,
   storedFiltersWhere,
@@ -85,7 +90,13 @@ export interface RecordClauseAsk {
   createdBy: string;
   /** The space it would run in; `null` = none (the owner's own records). */
   workspaceId: string | null;
-  /** The caller's own door already found this record readable for them. */
+  /** What its run reads; absent, its space. */
+  readScope?: AutomationReadScope;
+  /**
+   * The caller already asked EVERYBODY who reads the answer whether they read
+   * this record: the readers of a run, or the one person it is shown to. That
+   * its owner reads it is not enough for a run in a space.
+   */
   readable?: true;
 }
 
@@ -105,15 +116,27 @@ export async function recordClausesMet(input: {
     asks.map((a) => a.createdBy)
   );
   const compiled: RecordCondition[] = [];
+  // One floor per distinct (space, owner, read scope).
+  const floors = new Map<string, SQL>();
+  const floorOf = async (ask: RecordClauseAsk, owner: string) => {
+    const key = `${ask.workspaceId ?? ""}|${owner}|${ask.readScope ?? ""}`;
+    const floor =
+      floors.get(key) ??
+      (await runReadWhere({
+        workspaceId: ask.workspaceId,
+        ownerId: owner,
+        readScope: ask.readScope,
+      }));
+    floors.set(key, floor);
+    return floor;
+  };
   for (const ask of asks) {
     const owner = persons.get(ask.createdBy) ?? ask.createdBy;
     try {
       const clause = await recordClauseSql(ask.clause, owner, {
         compile: input.compile,
       });
-      const floor = ask.readable
-        ? undefined
-        : runEntityVisibilityWhere(ask.workspaceId, owner);
+      const floor = ask.readable ? undefined : await floorOf(ask, owner);
       compiled.push({ id: ask.id, where: and(floor, clause)! });
     } catch (err) {
       if (!(err instanceof RecordClauseRefusedError)) throw err;

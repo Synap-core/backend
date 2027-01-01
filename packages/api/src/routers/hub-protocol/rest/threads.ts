@@ -250,6 +250,24 @@ function threadsStatus(err: unknown): 400 | 403 | 404 | 500 {
   return status === 409 || status === 412 ? 400 : status;
 }
 
+/**
+ * The session a turn this request starts runs in: the request's VERIFIED
+ * session (`sessionMiddleware`, the caller's own or one whose room they take
+ * part in). A parallel sub-agent posts its task into a CHILD channel, and the
+ * turn runs later, outside this request: without this, the pod found its
+ * session only by that child channel (none), and the sub-agent's writes left
+ * the parent run's rule. None named: the trigger looks the channel up, as
+ * before.
+ */
+function requestSessionForTurn(c: { get: (key: string) => unknown }): {
+  focusSessionId?: string;
+} {
+  const sessionId = c.get("sessionId");
+  return typeof sessionId === "string" && sessionId
+    ? { focusSessionId: sessionId }
+    : {};
+}
+
 export function registerThreadsRoutes(app: HubHono): void {
   // ── GET /threads ────────────────────────────────────────────────────────
   // List chat threads for a user (with parentThreadId for tree construction).
@@ -1282,6 +1300,10 @@ export function registerThreadsRoutes(app: HubHono): void {
             // value reaches the IS turn as the requesting operator.
             sourceUserId: actingUserIds[lastUserIdx],
             agentType: dispatchAgentType,
+            // The request's verified session (the parent run's, from
+            // `sessionMiddleware`) rides to the turn this starts: a parallel
+            // sub-agent's later turn runs under the run's rule.
+            ...requestSessionForTurn(c),
           });
         }
       }
@@ -1420,6 +1442,10 @@ export function registerThreadsRoutes(app: HubHono): void {
             sourceUserId: userId,
             agentType:
               typeof meta?.agentType === "string" ? meta.agentType : undefined,
+            // The request's verified session (the parent run's, from
+            // `sessionMiddleware`) rides to the turn this starts: a parallel
+            // sub-agent's later turn runs under the run's rule.
+            ...requestSessionForTurn(c),
           });
         }
         const { slot } = posted;
@@ -1616,6 +1642,10 @@ export function registerThreadsRoutes(app: HubHono): void {
           content: body.content,
           sourceUserId: userId,
           agentType: dispatchAgentType,
+          // The request's verified session (the parent run's, from
+          // `sessionMiddleware`) rides to the turn this starts: a parallel
+          // sub-agent's later turn runs under the run's rule.
+          ...requestSessionForTurn(c),
         });
       }
 

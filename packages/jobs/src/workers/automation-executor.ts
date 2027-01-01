@@ -52,10 +52,10 @@ import {
   isLiveRunStatus,
   automationOwnerHasSpaceAccess,
   AUTOMATION_OWNER_LEFT_SPACE,
+  pauseAutomationOwnerLeftSpace,
   samePersonOwns,
   SUB_AUTOMATION_OTHER_OWNER,
   SUB_AUTOMATION_SPACE_LEFT,
-  setAutomationStatus,
   resolveAutomationPrincipal,
   automationAsksFirst,
   runInsideAutomationRun,
@@ -2281,8 +2281,10 @@ async function executeAutomationFlow(params: {
                   asksFirstWrites,
                 }
               );
-              // The tool that lists records leaves out what the `query` step
-              // does. A space named in its inputs was chosen: nothing to say.
+              // The tool that lists records leaves out what the `query` step of
+              // a run of the space does: it takes no `readScope`, so none is
+              // counted with. A space named in its inputs was chosen: nothing
+              // to say.
               const tool = node.data as {
                 verbId?: string;
                 inputMapping?: Record<string, string>;
@@ -2301,8 +2303,7 @@ async function executeAutomationFlow(params: {
                         workspaceId,
                         ownerId,
                         ruleProjectId,
-                        asked.scope === "pod" ? null : workspaceId,
-                        readScope
+                        asked.scope === "pod" ? null : workspaceId
                       );
                 });
               break;
@@ -3112,12 +3113,7 @@ export async function handleAutomationExecute(job: {
         status: "blocked_by_policy",
       });
     }
-    await setAutomationStatus(db, {
-      id: automationId,
-      from: "active",
-      to: "paused",
-      set: { errorMessage: AUTOMATION_OWNER_LEFT_SPACE },
-    });
+    await pauseAutomationOwnerLeftSpace(db, automationId);
     return;
   }
 

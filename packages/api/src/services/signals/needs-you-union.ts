@@ -1528,6 +1528,8 @@ export interface OwedSlotSignalInput {
   blocksOpenPr?: true;
   /** The DECLARED label. It is the title, verbatim — see below. */
   label: string;
+  /** `OwedSlot.slotKey`: what the row is identified by. */
+  slotKey?: string;
   /** ISO-8601, written by the block door. The ordering key. */
   owedSince: string;
   /**
@@ -1693,6 +1695,7 @@ export interface OwedSlotSignalInput {
 const _PROJECTED_OWED_SLOT_FIELDS = [
   "sessionId",
   "label",
+  "slotKey",
   "owedSince",
   "sessionGoal",
   "sessionTitle",
@@ -1798,6 +1801,7 @@ const _PROJECTED_DRAFT_ASK_FIELDS = [
 ] as const satisfies ReadonlyArray<keyof OwedSlot>;
 
 const _WITHHELD_DRAFT_ASK_FIELDS = [
+  "slotKey",
   "kind",
   "icon",
   "blockedReason",
@@ -1959,7 +1963,8 @@ export function signalFromOwedSlot(
   // `subjectKey`); a row built without it still names a connection's.
   const causeKey = row.causeKey ?? askCauseKeyOf(row);
   const signal: Signal = {
-    id: `slot:${row.sessionId}:${normalizeExpectedLabel(row.label) ?? ""}`,
+    // The key, not the label: two asks may share a label, and are two rows.
+    id: `slot:${row.sessionId}:${row.slotKey ?? normalizeExpectedLabel(row.label) ?? ""}`,
     kind: "owed-slot",
     waitKind: waitKindOf({
       kind: "owed_slot",

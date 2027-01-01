@@ -212,20 +212,24 @@ describe("auto-approved agent write — session provenance", () => {
     // catch. It went stale once for exactly that reason — `threadId` and
     // `focusProjectId` were added for rung-3.5 parity and this assertion, being
     // exact, is what said so.
-    expect(mockDeriveProjectId).toHaveBeenCalledWith({
-      // Nothing explicit was passed on this call…
-      projectId: undefined,
-      // …so the hoisted session is the pin.
-      sessionId: "sess-hoisted",
-      // …but the hoist MINTED/REUSED it — the caller never named it — so it is
-      // DERIVED (A1): it groups the receipt, it places no project.
-      sessionSource: "derived",
-      threadId: undefined,
-      // Rung 3.5 — the agent's declared sticky focus, consulted only because no
-      // explicit projectId was given. `null` here is the agent having declared
-      // none, not the rung being skipped.
-      focusProjectId: null,
-    });
+    expect(mockDeriveProjectId).toHaveBeenCalledWith(
+      {
+        // Nothing explicit was passed on this call…
+        projectId: undefined,
+        // …so the hoisted session is the pin.
+        sessionId: "sess-hoisted",
+        // …but the hoist MINTED/REUSED it — the caller never named it — so it is
+        // DERIVED (A1): it groups the receipt, it places no project.
+        sessionSource: "derived",
+        threadId: undefined,
+        // Rung 3.5 — the agent's declared sticky focus, consulted only because no
+        // explicit projectId was given. `null` here is the agent having declared
+        // none, not the rung being skipped.
+        focusProjectId: null,
+      },
+      // The gate's own database handle: the receipt and its project read one store.
+      expect.anything()
+    );
     expect(receiptRow()).toMatchObject({ projectId: "proj-1" });
   });
 
@@ -256,7 +260,8 @@ describe("auto-approved agent write — session provenance", () => {
       expect.objectContaining({
         sessionId: "sess-explicit",
         sessionSource: undefined,
-      })
+      }),
+      expect.anything()
     );
   });
 
