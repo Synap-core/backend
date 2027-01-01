@@ -337,12 +337,57 @@ export async function personWhoseAccountRunUses(
   if (holder !== undefined && holder !== "runner") return holder;
   if (holder === undefined && !(await runUsesAPersonsAccount(request, reader)))
     return null;
+  return personRunAs(request.asUserId, reader);
+}
+
+/** Whom a run runs as, read as a person: an agent reads as its person. */
+async function personRunAs(asUserId: string, reader: Reader): Promise<string> {
   const [runner] = await reader
     .select({ userType: users.userType, person: users.createdByUserId })
     .from(users)
-    .where(eq(users.id, request.asUserId))
+    .where(eq(users.id, asUserId))
     .limit(1);
   return runner?.userType === "agent" && runner.person
     ? runner.person
-    : request.asUserId;
+    : asUserId;
+}
+
+/**
+ * The person whose account a `provider.action` request's call uses, or
+ * `null` when the key it uses is shared on purpose with the request's space
+ * (`providerCallUsesSharedKey`: the same checks its run asks once approved).
+ * Else the person it runs as: their own account, whatever else it names. A
+ * failed read throws; a call whose key cannot be read is its person's own.
+ */
+export async function personWhoseAccountProviderCallUses(
+  request: {
+    data: Record<string, unknown>;
+    workspaceId: string | null;
+    asUserId: string;
+  },
+  reader: Reader = db
+): Promise<string | null> {
+  const { data } = request;
+  const text = (v: unknown) => (typeof v === "string" && v ? v : undefined);
+  const provider = text(data.provider);
+  if (provider) {
+    const { providerCallUsesSharedKey } =
+      await import("../../connectors/external-dispatch.js");
+    const shared = await providerCallUsesSharedKey(
+      {
+        provider,
+        method: text(data.method),
+        path: text(data.path),
+        body: data.body,
+        connectionSelector:
+          (data.connectionSelector as Parameters<
+            typeof providerCallUsesSharedKey
+          >[0]["connectionSelector"]) ?? null,
+        toolSpaceId: text(data.workspaceId) ?? request.workspaceId,
+      },
+      { workspaceId: request.workspaceId }
+    );
+    if (shared) return null;
+  }
+  return personRunAs(request.asUserId, reader);
 }

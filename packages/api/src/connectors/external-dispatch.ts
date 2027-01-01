@@ -62,6 +62,7 @@ import {
   AccountOfAnotherError,
   getApprovedRequest,
   refusesAccountOf,
+  activeGrantOfSecret,
 } from "@synap/database";
 import { settleSupersededProposals } from "../services/proposals/settle-superseded.js";
 import {
@@ -2980,9 +2981,15 @@ async function isOwnCapabilityKey(
   return capEdge?.capabilityId === secretRow.capabilityId;
 }
 
-/** Is a row placed here (a space, or the whole pod) there for this request? */
-function isPlacedForRequest(placedIn: string | null): boolean {
-  const request = getApprovedRequest();
+/**
+ * Is a row placed here (a space, or pod-wide) there for this request:
+ * the approved request being applied, or the one read before it runs
+ * ({@link providerCallUsesSharedKey})?
+ */
+function isPlacedForRequest(
+  placedIn: string | null,
+  request: { workspaceId: string | null } | undefined = getApprovedRequest()
+): boolean {
   return !!request && (placedIn === null || placedIn === request.workspaceId);
 }
 
@@ -2998,9 +3005,10 @@ async function isKeyOfPlacedTool(
   secretRow: { userId: string; capabilityId: string | null },
   vaultId: string,
   tool: ToolRow,
-  input: TriggerProviderActionInput
+  input: Pick<TriggerProviderActionInput, "connectionSelector">,
+  request: { workspaceId: string | null } | undefined = getApprovedRequest()
 ): Promise<boolean> {
-  if (!isPlacedForRequest(tool.workspaceId)) return false;
+  if (!isPlacedForRequest(tool.workspaceId, request)) return false;
   if (
     !usesToolCredential(tool.authBinding) ||
     tool.credentialRef !== `vault://${vaultId}` ||
@@ -3023,6 +3031,76 @@ async function isKeyOfPlacedTool(
       tool.methodOf ?? tool.id,
       secretRow.userId
     ))
+  );
+}
+
+/**
+ * Does the key a provider call would use serve requests of `request`'s space
+ * by being SHARED ON PURPOSE: a pod-wide key, a key granted to that space, or
+ * the key of a tool its owner placed for that space or pod-wide? The
+ * checks an approved request's run asks (`isKeyOfPlacedTool` here, the grant
+ * and pod-wide arms of `resolveVaultSecret`), asked of a request before it
+ * runs, so whose it is follows the same rule (`run-account.ts`). A grant to a
+ * person is not sharing: the key stays theirs to use. A broker connection, a
+ * code host's token, a way to connect picked per person, a call on a
+ * messaging provider's host (the account is the personal part), a connection
+ * the call picks, and anything that cannot be read: `false`, somebody's own.
+ */
+export async function providerCallUsesSharedKey(
+  call: {
+    provider: string;
+    method?: string;
+    path?: string;
+    body?: unknown;
+    connectionSelector?: ConnectionSelector | null;
+    /** Where the dispatch looks the tool up (the call's own, else the request's). */
+    toolSpaceId: string | null;
+  },
+  request: { workspaceId: string | null }
+): Promise<boolean> {
+  const found = await findProviderTool(call.provider, call.toolSpaceId);
+  if (!found.ok) return false;
+  const { tool, credentialRef } = found;
+  if (!credentialRef.startsWith("vault://")) return false;
+  // A way to connect picked for the call is the caller's pick; a way's own
+  // row, named by the call, is judged like a tool (governed by its anchor).
+  const ways = await waysToConnectOf(tool, credentialRef);
+  if (ways && !ways.pinnedByRow) return false;
+  const vaultId = credentialRef.slice("vault://".length);
+  const toolConfig = (tool.config ?? {}) as Record<string, unknown>;
+  const target = composeVaultUrl(
+    typeof toolConfig.baseUrl === "string" ? toolConfig.baseUrl : undefined,
+    call.path ?? "/"
+  );
+  if (!target.ok) return false;
+  const onProviderHost =
+    deriveMessagingAccountScope({
+      method: call.method ?? "GET",
+      url: target.url,
+      query: target.url.searchParams,
+      body: call.body,
+    }).kind !== "not_provider";
+  if (onProviderHost) return false;
+  const secretRow = await db.query.secrets.findFirst({
+    where: eq(secrets.id, vaultId),
+    columns: {
+      userId: true,
+      providerIntegrationId: true,
+      isPodWide: true,
+      capabilityId: true,
+    },
+  });
+  if (!secretRow || secretRow.providerIntegrationId) return false;
+  if (secretRow.isPodWide) return true;
+  if (await isKeyOfPlacedTool(secretRow, vaultId, tool, call, request)) {
+    return true;
+  }
+  return (
+    (await activeGrantOfSecret(vaultId, {
+      workspaceId: request.workspaceId,
+      personId: null,
+      agentUserId: null,
+    })) !== null
   );
 }
 
@@ -4010,6 +4088,102 @@ export const BROKER_SCHEMES: readonly CredentialRefScheme[] = (
 ).filter((scheme) => SCHEME_HANDLERS[scheme] === brokerHandler);
 
 /**
+ * The tool a provider call names, as the dispatch finds it: `provider` is a
+ * credentialRef (`scheme://rest`) or a tool name or id, looked up pod-wide and
+ * in `workspaceId`, a tool of that space first. One lookup for the call
+ * (`triggerProviderAction`) and for the reading of whose account it uses
+ * before it runs ({@link providerCallUsesSharedKey}).
+ */
+async function findProviderTool(
+  provider: string,
+  workspaceId: string | null | undefined
+): Promise<
+  | { ok: true; tool: ToolRow; credentialRef: string }
+  | { ok: false; result: TriggerProviderActionResult }
+> {
+  let tool: ToolRow | undefined;
+  let credentialRef: string;
+
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(provider)) {
+    // credentialRef path — exactly as before.
+    credentialRef = provider;
+    [tool] = await db
+      .select()
+      .from(tools)
+      .where(and(eq(tools.credentialRef, provider), isNull(tools.workspaceId)))
+      .limit(1);
+
+    if (!tool) {
+      return {
+        ok: false,
+        result: {
+          success: false,
+          status: 404,
+          errorCode: "not_found",
+          error: `Tool not found for provider: ${provider}`,
+        },
+      };
+    }
+  } else {
+    // Tool name/id path — load by `name` (or `id`) scoped pod-wide, plus the
+    // acting workspace when supplied, then continue with the row's credentialRef.
+    const scope = workspaceId
+      ? or(isNull(tools.workspaceId), eq(tools.workspaceId, workspaceId))
+      : isNull(tools.workspaceId);
+    // `tools.id` is a uuid column — comparing it to a non-uuid string throws a
+    // Postgres cast error (22P02), so only match by id when `provider` IS a uuid.
+    const nameOrId = isUuid(provider)
+      ? or(eq(tools.name, provider), eq(tools.id, provider))
+      : eq(tools.name, provider);
+    const matches = await db.select().from(tools).where(and(nameOrId, scope));
+
+    if (matches.length === 0) {
+      return {
+        ok: false,
+        result: {
+          success: false,
+          status: 404,
+          errorCode: "not_found",
+          error: `Tool not found for name: ${provider}`,
+        },
+      };
+    }
+    if (matches.length > 1) {
+      // Scope precedence: a workspace-scoped tool OVERRIDES a pod-wide tool of
+      // the same name (standard overlay semantics — the workspace row is the
+      // deliberate, more-specific binding). Only a set that is still ambiguous
+      // AFTER applying precedence (e.g. two pod-wide rows, or two rows in the
+      // same workspace) is a genuine conflict the caller must disambiguate.
+      const wsScoped = workspaceId
+        ? matches.filter((m) => m.workspaceId === workspaceId)
+        : [];
+      const podWide = matches.filter((m) => m.workspaceId == null);
+      if (wsScoped.length === 1) {
+        tool = wsScoped[0]!;
+      } else if (wsScoped.length === 0 && podWide.length === 1) {
+        tool = podWide[0]!;
+      } else {
+        return {
+          ok: false,
+          result: {
+            success: false,
+            status: 400,
+            errorCode: "bad_request",
+            error: `Tool name "${provider}" is not unique (${matches.length} matches). Use the tool's credentialRef or id.`,
+          },
+        };
+      }
+    } else {
+      tool = matches[0]!;
+    }
+    // An anchor of several ways to connect holds no credential of its own:
+    // the pick below gives it one. Anything else without one is refused there.
+    credentialRef = tool.credentialRef ?? "";
+  }
+  return { ok: true, tool: tool!, credentialRef };
+}
+
+/**
  * Execute an agnostic provider tool, dispatching by the tool's credentialRef
  * SCHEME (`scheme://rest`):
  *   - `vault://` → injects the decrypted API key into a config-driven HTTP call.
@@ -4066,76 +4240,10 @@ export async function triggerProviderAction(
   //   - no scheme            → tool name/id, load the row and use ITS credentialRef
   // Either way we end with a `tool` row whose `credentialRef` drives the existing
   // scheme dispatch unchanged.
-  let tool: ToolRow | undefined;
-  let credentialRef: string;
-
-  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(provider)) {
-    // credentialRef path — exactly as before.
-    credentialRef = provider;
-    [tool] = await db
-      .select()
-      .from(tools)
-      .where(and(eq(tools.credentialRef, provider), isNull(tools.workspaceId)))
-      .limit(1);
-
-    if (!tool) {
-      return {
-        success: false,
-        status: 404,
-        errorCode: "not_found",
-        error: `Tool not found for provider: ${provider}`,
-      };
-    }
-  } else {
-    // Tool name/id path — load by `name` (or `id`) scoped pod-wide, plus the
-    // acting workspace when supplied, then continue with the row's credentialRef.
-    const scope = workspaceId
-      ? or(isNull(tools.workspaceId), eq(tools.workspaceId, workspaceId))
-      : isNull(tools.workspaceId);
-    // `tools.id` is a uuid column — comparing it to a non-uuid string throws a
-    // Postgres cast error (22P02), so only match by id when `provider` IS a uuid.
-    const nameOrId = isUuid(provider)
-      ? or(eq(tools.name, provider), eq(tools.id, provider))
-      : eq(tools.name, provider);
-    const matches = await db.select().from(tools).where(and(nameOrId, scope));
-
-    if (matches.length === 0) {
-      return {
-        success: false,
-        status: 404,
-        errorCode: "not_found",
-        error: `Tool not found for name: ${provider}`,
-      };
-    }
-    if (matches.length > 1) {
-      // Scope precedence: a workspace-scoped tool OVERRIDES a pod-wide tool of
-      // the same name (standard overlay semantics — the workspace row is the
-      // deliberate, more-specific binding). Only a set that is still ambiguous
-      // AFTER applying precedence (e.g. two pod-wide rows, or two rows in the
-      // same workspace) is a genuine conflict the caller must disambiguate.
-      const wsScoped = workspaceId
-        ? matches.filter((m) => m.workspaceId === workspaceId)
-        : [];
-      const podWide = matches.filter((m) => m.workspaceId == null);
-      if (wsScoped.length === 1) {
-        tool = wsScoped[0]!;
-      } else if (wsScoped.length === 0 && podWide.length === 1) {
-        tool = podWide[0]!;
-      } else {
-        return {
-          success: false,
-          status: 400,
-          errorCode: "bad_request",
-          error: `Tool name "${provider}" is not unique (${matches.length} matches). Use the tool's credentialRef or id.`,
-        };
-      }
-    } else {
-      tool = matches[0]!;
-    }
-    // An anchor of several ways to connect holds no credential of its own:
-    // the pick below gives it one. Anything else without one is refused there.
-    credentialRef = tool.credentialRef ?? "";
-  }
+  const found = await findProviderTool(provider, workspaceId);
+  if (!found.ok) return found.result;
+  let tool: ToolRow = found.tool;
+  let credentialRef = found.credentialRef;
 
   // ── Several ways to connect (design 26e884d9, slice M2) ────────────────────
   // From here `tool` is the row the call is MADE with (its credential, config,

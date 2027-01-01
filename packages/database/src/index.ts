@@ -223,6 +223,7 @@ export {
   type ServiceSecretResult,
   upsertServiceSecret,
   findRedeemableGrant,
+  activeGrantOfSecret,
   resolveCapabilityGrant,
   incrementGrant,
   consumeSecretGrantRead,

@@ -7,8 +7,8 @@
  * is one person's own:
  *  - its target is theirs: their Library (`library`), or a message going out
  *    from their messaging account (`messaging`); or its TYPE runs with the
- *    account of the person it runs as (`messaging.external.send`,
- *    `provider.action`), whatever target it names; or it is an agent's
+ *    account of the person it runs as (`messaging.external.send`), whatever
+ *    target it names; or it is an agent's
  *    held writes (`held_writes`), its person's whatever they hold;
  *  - it carries the records a connection of theirs read (a connection's
  *    import, `data.connectionSync`, stamped only by the sync door);
@@ -58,8 +58,16 @@ import { personAndTheirAgentsSql } from "./owner-person.js";
 export const RUN_REQUEST_TYPE = "capability.run";
 
 /**
- * Is this request a capability run, in either form an executor answers:
- * `capability.run`, or `run` on a capability (the `capability/run` key)?
+ * The request type of a provider call (`provider.action`): read like a run,
+ * by the account its call uses (its person's own, or nobody's when the key is
+ * shared on purpose with the request's space), never by its type alone.
+ */
+export const PROVIDER_CALL_REQUEST_TYPE = "provider.action";
+
+/**
+ * Is this request a run that acts with an account: a capability run, in either
+ * form an executor answers (`capability.run`, or `run` on a capability, the
+ * `capability/run` key), or a provider call (`provider.action`)?
  */
 export function isRunRequest(row: {
   targetType: string | null;
@@ -67,6 +75,7 @@ export function isRunRequest(row: {
 }): boolean {
   return (
     row.proposalType === RUN_REQUEST_TYPE ||
+    row.proposalType === PROVIDER_CALL_REQUEST_TYPE ||
     (row.targetType === "capability" && row.proposalType === "run")
   );
 }
@@ -77,11 +86,11 @@ const PERSONAL_TARGET_TYPES = ["library", "messaging"] as const;
 /**
  * Request types whose approval acts with the account of the person it runs
  * as, whatever target the row names: judged by the TYPE, because the type is
- * what picks the executor (`messaging.external.send`, `provider.action`).
+ * what picks the executor (`messaging.external.send`). A provider call is read
+ * by the account it uses ({@link isRunRequest}).
  */
 const PERSONAL_REQUEST_TYPES = [
   "messaging.external.send",
-  "provider.action",
   // An agent's held writes: its person's alone, whatever they hold.
   "held_writes",
 ] as const;
@@ -342,6 +351,7 @@ export function unreadRequestSql(): SQL {
   return sql`(
     (
       ${proposals.proposalType} = ${sql.raw(`'${RUN_REQUEST_TYPE}'`)}
+      OR ${proposals.proposalType} = ${sql.raw(`'${PROVIDER_CALL_REQUEST_TYPE}'`)}
       OR (${proposals.targetType} = 'capability' AND ${proposals.proposalType} = 'run')
       OR ${touchesOwnRecordsInNoSpaceSql()}
       OR coalesce(${proposals.targetType}, '') IN (${sql.join(

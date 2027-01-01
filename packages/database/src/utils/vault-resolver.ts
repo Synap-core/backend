@@ -213,6 +213,29 @@ async function findGrantForRequest(
     (await ownedByPerson(db, request.agentUserId, personId))
       ? request.agentUserId
       : null;
+  return activeGrantOfSecret(secretId, {
+    workspaceId: request.workspaceId,
+    personId,
+    agentUserId: theirAgentId,
+  });
+}
+
+/**
+ * The active grant of a secret to a request of `workspaceId`: one given to
+ * that space (and to nobody in particular there), or to the person or agent
+ * named, when one is. With no person and no agent, only a grant to the space:
+ * what makes a key SHARED ON PURPOSE with the space's requests (read before a
+ * request runs by `providerCallUsesSharedKey`, @synap/api).
+ */
+export async function activeGrantOfSecret(
+  secretId: string,
+  to: {
+    workspaceId: string | null;
+    personId: string | null;
+    agentUserId: string | null;
+  }
+): Promise<string | null> {
+  const db = await getDb();
   const rows = await db.execute(drizzleSql`
     SELECT id FROM vault_grants
     WHERE grantable_type = 'secret'
@@ -220,11 +243,11 @@ async function findGrantForRequest(
       AND revoked_at IS NULL
       AND (expires_at IS NULL OR expires_at > now())
       AND (max_uses IS NULL OR use_count < max_uses)
-      AND (workspace_id IS NULL OR workspace_id = ${request.workspaceId})
+      AND (workspace_id IS NULL OR workspace_id = ${to.workspaceId})
       AND (
-        granted_to = ${personId}
-        OR granted_to = ${theirAgentId}
-        OR (granted_to IS NULL AND workspace_id = ${request.workspaceId})
+        granted_to = ${to.personId}
+        OR granted_to = ${to.agentUserId}
+        OR (granted_to IS NULL AND workspace_id = ${to.workspaceId})
       )
     ORDER BY (max_uses IS NOT NULL) DESC, expires_at ASC NULLS LAST
     LIMIT 1
