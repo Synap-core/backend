@@ -7,6 +7,7 @@
  * Do not reuse resource_shares or Hub API keys as the feed secret.
  */
 
+import { hubDoor } from "../../../access/door-rule.js";
 import { z } from "@hono/zod-openapi";
 import {
   db,
@@ -517,28 +518,33 @@ export function registerCalendarFeedRoutes(app: HubHono): void {
    * Revoking is idempotent: no live token is a 200 with `revoked: false`, not a
    * 404, because "there is nothing to turn off" is the state the caller wanted.
    */
-  app.delete("/calendar/feed", async (c) => {
-    if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
-      return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
+  app.delete(
+    "/calendar/feed",
+    hubDoor({ class: "person-only", target: { on: "own" } }),
+    async (c) => {
+      if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
+        return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
+      }
+      const blocked = rejectAgentCredential(c, "revoke");
+      if (blocked) return blocked;
+      const userId = c.get("userId");
+      if (!requireUser(userId))
+        return c.json({ error: "Unauthenticated" }, 401);
+
+      const existing = await liveTokenFor(userId);
+      if (!existing) return c.json({ revoked: false });
+
+      await db
+        .update(calendarFeedTokens)
+        .set({ revokedAt: new Date() })
+        .where(eq(calendarFeedTokens.id, existing.id));
+      logger.info(
+        { userId, tokenPrefix: existing.tokenPrefix },
+        "calendar feed revoked"
+      );
+      return c.json({ revoked: true });
     }
-    const blocked = rejectAgentCredential(c, "revoke");
-    if (blocked) return blocked;
-    const userId = c.get("userId");
-    if (!requireUser(userId)) return c.json({ error: "Unauthenticated" }, 401);
-
-    const existing = await liveTokenFor(userId);
-    if (!existing) return c.json({ revoked: false });
-
-    await db
-      .update(calendarFeedTokens)
-      .set({ revokedAt: new Date() })
-      .where(eq(calendarFeedTokens.id, existing.id));
-    logger.info(
-      { userId, tokenPrefix: existing.tokenPrefix },
-      "calendar feed revoked"
-    );
-    return c.json({ revoked: true });
-  });
+  );
 
   /**
    * GET /calendar/feed/:token.ics — UNAUTH. Token in the path is the capability.

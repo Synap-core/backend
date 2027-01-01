@@ -5,6 +5,7 @@
  * Synchronous CRUD with ProjectRepository + direct table queries.
  */
 
+import { doorMeta } from "../access/door-rule.js";
 import { z } from "zod";
 import { hostedOnSchema } from "../services/projects/hosted-on.js";
 import { router, podProcedure, podAdminProcedure } from "../trpc.js";
@@ -1008,6 +1009,13 @@ export const projectsRouter = router({
    * Delete a project
    */
   delete: podProcedure
+    .meta(
+      doorMeta({
+        class: "governed",
+        act: "record.delete",
+        target: { on: "row", table: "projects", field: "id" },
+      })
+    )
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ input, ctx }) => {
       // The ONE governed delete, shared with Hub REST `DELETE /projects/:id`
