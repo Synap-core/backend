@@ -350,8 +350,11 @@ async function filed(
   } = {}
 ) {
   const kind: Kind = KINDS[name];
-  const [id, targetId, mark] = [randomUUID(), randomUUID(), randomUUID()];
+  const [id, mark] = [randomUUID(), randomUUID()];
   const byAgent = over.by === "agent";
+  const data = await kind.data(mark, over.writesIn ?? space);
+  // A change is about the thing it changes.
+  const targetId = "id" in data ? String(data.id) : randomUUID();
   await q(
     `insert into proposals (id, workspace_id, project_id, target_type, target_id, proposal_type, data, status, revision_history, created_by, subject_user_id, agent_user_id)
      values ($1,$2,$3,$4,$5,$6,$7::jsonb,'pending','[]'::jsonb,$8,$8,$9)`,
@@ -368,7 +371,7 @@ async function filed(
         targetId,
         changeType: kind.verb,
         sourceId: byAgent ? AGENT : MAKER,
-        data: await kind.data(mark, over.writesIn ?? space),
+        data,
       }),
       MAKER,
       byAgent ? AGENT : null,

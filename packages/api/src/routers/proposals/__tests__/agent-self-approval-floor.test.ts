@@ -104,13 +104,13 @@ beforeEach(() => {
 });
 
 describe("(1) THE HOLE — the ladder grants on isOwner alone", () => {
-  it("owner_and_admins admits a VIEWER purely because isOwner is true", () => {
+  it("owner_and_admins admits an EDITOR purely because isOwner is true", () => {
     // This is precisely what the pre-fix resolver computed for the agent:
     // sourceId === userId ⇒ isOwner true, with a seat that decides nothing.
     expect(
       canReviewProposal({
         policy: "owner_and_admins",
-        memberRole: "viewer",
+        memberRole: "editor",
         isOwner: true,
       })
     ).toBe(true);
@@ -120,7 +120,7 @@ describe("(1) THE HOLE — the ladder grants on isOwner alone", () => {
     expect(
       canReviewProposal({
         policy: "owner_and_admins",
-        memberRole: "viewer",
+        memberRole: "editor",
         isOwner: false,
       })
     ).toBe(false);
@@ -145,7 +145,7 @@ describe("(2) THE FLOOR — same proposal, same id, class decides", () => {
     // change is the class of the calling principal. It flips to allowed,
     // which is exactly the authority the agent held before the floor.
     h.users.set(AGENT, { userType: "human", createdByUserId: HUMAN });
-    h.membership = { role: "viewer" };
+    h.membership = { role: "editor" };
     const res = await computeCanReviewApproval({
       proposal: devApprovalProposal,
       userId: AGENT,
@@ -189,7 +189,7 @@ describe("(3) NO LOCKOUT — the floor never denies a legitimate human", () => {
     // The canonical door writes the HUMAN into data.sourceId
     // (permission-check.ts:2750). This is the solo-capture path
     // review-authority.ts's own comments say was broken once and fixed.
-    h.membership = { role: "viewer" };
+    h.membership = { role: "editor" };
     const res = await computeCanReviewApproval({
       proposal: {
         workspaceId: WS,
@@ -211,7 +211,7 @@ describe("(3) NO LOCKOUT — the floor never denies a legitimate human", () => {
   it("the HUMAN OWNER of the acting agent still approves the agent's proposal", async () => {
     // The `agentUserId` → `createdByUserId` widening must survive the floor:
     // the human is in NEITHER field on the dev-approval path.
-    h.membership = { role: "viewer" };
+    h.membership = { role: "editor" };
     const res = await computeCanReviewApproval({
       proposal: devApprovalProposal,
       userId: HUMAN,

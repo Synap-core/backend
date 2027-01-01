@@ -132,3 +132,41 @@ describe("computeRevisedEnvelope: a removal of many records is pinned whole", ()
     }
   });
 });
+
+describe("computeRevisedEnvelope: a request to turn on is pinned whole", () => {
+  const ENABLE = {
+    targetType: "capability",
+    toolIds: ["tool-a"],
+    digests: { "tool-a": "shown" },
+    summary: "Enable Desk: desk (sends its key to api.example.com)",
+    targetName: "Desk",
+  };
+  const REASON = /what is turned on, and where each tool sends its key/;
+
+  it.each([
+    ["summary", "Enable Desk: desk (sends its key to another.example.com)"],
+    ["_summary", "Another line."],
+    ["targetName", "Another name"],
+    ["toolIds", ["tool-b"]],
+    ["digests", {}],
+    ["reasoning", "Another reason."],
+  ])("refuses a revise that changes %s, with why", (field, value) => {
+    expect(() =>
+      computeRevisedEnvelope({
+        proposalType: "capability.enable",
+        envelope: ENABLE,
+        patch: { kind: "envelope", fields: { [field]: value } },
+      })
+    ).toThrow(REASON);
+  });
+
+  it("refuses the summary the card shows first", () => {
+    expect(() =>
+      computeRevisedEnvelope({
+        proposalType: "capability.enable",
+        envelope: ENABLE,
+        summary: "Another line.",
+      })
+    ).toThrow(REASON);
+  });
+});

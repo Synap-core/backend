@@ -203,7 +203,7 @@ describe("revising a pending playbook proposal runs the playbook write's checks"
     await expect(
       revise({
         proposalId: id,
-        patch: { kind: "envelope", fields: { targetName: "Legacy estimate" } },
+        patch: { kind: "envelope", fields: { _summary: "Legacy estimate" } },
       })
     ).resolves.toBeDefined();
     expect(await innerOf(id)).toMatchObject({ goalTemplate: "Run {{task}}" });

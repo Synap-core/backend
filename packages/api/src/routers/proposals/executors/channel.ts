@@ -18,6 +18,7 @@ import {
 import { channelsRouter } from "../../channels.js";
 import { seatableInSpace } from "../../channels/seatable-in-space.js";
 import type { Context } from "../../../context.js";
+import { assertWorkspaceWrite } from "../../../utils/workspace-write-access.js";
 import { registerProposalExecutor } from "../execution-registry.js";
 import { reportApproved, storedProposalFields } from "./shared.js";
 
@@ -105,18 +106,11 @@ export function registerChannelExecutors(): void {
 
       // Approver floor, on the CHANNEL's real workspace (never the
       // request-shaped proposal.workspaceId).
+      await assertWorkspaceWrite(db, userId, {
+        workspaceId: channel.workspaceId,
+        ownerId: channel.userId,
+      });
       if (channel.workspaceId) {
-        const membership = await getWorkspaceMembership(
-          db,
-          channel.workspaceId,
-          userId
-        );
-        if (!membership) {
-          throw new TRPCError({
-            code: "FORBIDDEN",
-            message: "No workspace access",
-          });
-        }
         // The agent belongs to that space too, asked now.
         await seatableInSpace(channel.workspaceId, [joiningAgentUserId]);
       }

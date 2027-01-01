@@ -103,6 +103,19 @@ describe("lab pod governance relaxation", () => {
     expect((r as { labPod?: true }).labPod).toBeUndefined();
   });
 
+  it("a command on the pod's machine is filed on a lab too", async () => {
+    vi.stubEnv("SYNAP_LAB_POD", "1");
+    const r = await resolveAgentGovernanceDecision({
+      ...input(defaultProposingDb()),
+      subjectType: "command",
+      action: "execute",
+    });
+    expect(r).toMatchObject({
+      decision: "propose",
+      reasonCode: "ARBITRARY_EXECUTION",
+    });
+  });
+
   it("a write that executes anyway is not marked labPod on a lab", async () => {
     vi.stubEnv("SYNAP_LAB_POD", "1");
     const db = makeDb([

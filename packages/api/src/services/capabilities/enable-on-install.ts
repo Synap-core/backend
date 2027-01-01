@@ -146,6 +146,8 @@ export async function enableInstalledActions(input: {
 
   const results: EnableManyItemResult[] = [];
   // Tools first, so a verb that goes on finds its tool already on.
+  // Nobody was shown where they send their key, so nobody stands behind it here:
+  // the installer already does for what their package brought.
   for (const id of toolIds) {
     results.push(
       await one("tool", id, () =>

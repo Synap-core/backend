@@ -3,8 +3,8 @@
  * the three former answers did. Each former body is frozen below, verbatim
  * in logic, as it stood on main before the rule (8021b98a18), and walked
  * against the new door over every input it reads. One `describe` per former
- * path, with one rule on top: a request in a space is decided by people of that
- * space, so asking for it counts with a seat there.
+ * path, with one rule on top (founder): a request in a space is decided by
+ * people who write there, so having asked for it counts with a seat that may.
  */
 
 import { describe, expect, it } from "vitest";
@@ -41,7 +41,9 @@ describe("former path 1: canReviewProposal (the ladder's role rung)", () => {
       ? isAdmin
       : a.policy === "any_editor"
         ? isEditor
-        : (a.isOwner && a.memberRole !== undefined) || isAdmin;
+        : (a.isOwner &&
+            ["owner", "admin", "editor"].includes(a.memberRole ?? "")) ||
+          isAdmin;
   };
 
   it("answers as before for every policy, seat and ownership", () => {
@@ -159,11 +161,15 @@ describe("one's own request in a space", () => {
       viewerIsPodAdmin: false,
     });
 
-  it("counts with a seat there, by a member's row or without one", () => {
+  it("the founder's rule: it counts with a seat that may write there, by a member's row or without one", () => {
+    expect(own({ role: "editor" })).toBe("own");
     expect(own({ role: undefined })).toBeNull();
     expect(own({ role: undefined, held: false })).toBeNull();
     expect(own({ role: undefined, held: true })).toBe("own");
-    expect(own({ role: "viewer" })).toBe("own");
+    // Who only reads asks; who writes decides.
+    expect(own({ role: "viewer" })).toBeNull();
+    expect(own({ role: "viewer", held: false })).toBeNull();
+    expect(own({ role: "viewer", held: true })).toBe("own");
   });
 
   it("a seat adds nothing to somebody else's request", () => {

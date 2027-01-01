@@ -13,8 +13,11 @@
  * ORDER (first that exists wins):
  *   1. the dotted `proposalType`'s tail — `entity.create` → `create`,
  *      `capability.enable` → `enable`, `entity.transition` → `move`;
- *   2. the envelope's stored `changeType`;
- *   3. a bare `proposalType` (the column stores the bare verb: `run`, `create`);
+ *   2. a bare `proposalType` (the column stores the bare verb: `run`, `create`),
+ *      said with the envelope's `changeType` where its own door files it with
+ *      another word ({@link SAID_AS}). Any other word there is not believed:
+ *      what is shown is what an approval runs, and it runs the row's type;
+ *   3. the envelope's `changeType`, when the row has no type;
  *   4. `"update"` — only when the row says nothing at all.
  */
 
@@ -22,6 +25,19 @@
 const ACTION_ALIASES: Readonly<Record<string, string>> = {
   // A lifecycle move is stored as `transition` (the event), said as "move".
   transition: "move",
+};
+
+/**
+ * Types whose own door files its request with another word for the change:
+ * retiring, merging and declaring are said as changes of the thing. A plan's
+ * bare `graph` says what it makes.
+ */
+const SAID_AS: Readonly<Record<string, string>> = {
+  retire: "update",
+  merge: "update",
+  declare_lifecycle: "update",
+  change_lifecycle_options: "update",
+  graph: "create",
 };
 
 function normalize(verb: string): string {
@@ -46,7 +62,15 @@ export function resolveProposalAction(row: {
       ? (row.data as Record<string, unknown>)
       : undefined;
   const stored = envelope?.changeType;
-  if (typeof stored === "string" && stored.trim()) return normalize(stored);
-  if (proposalType) return normalize(proposalType);
+  const said = typeof stored === "string" ? stored.trim() : "";
+  if (proposalType)
+    return normalize(
+      said &&
+        Object.hasOwn(SAID_AS, proposalType) &&
+        SAID_AS[proposalType] === said
+        ? said
+        : proposalType
+    );
+  if (said) return normalize(said);
   return "update";
 }

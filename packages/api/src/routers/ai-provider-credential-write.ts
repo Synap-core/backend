@@ -10,27 +10,33 @@
  * CRUD (`AiProviderProposalPayload`).
  */
 import { randomUUID } from "node:crypto";
-import { z } from "zod";
-import { db, eq, and, isNull, inArray, rebindField } from "@synap/database";
+import {
+  db,
+  eq,
+  and,
+  getWorkspaceMembership,
+  isNull,
+  inArray,
+  rebindField,
+} from "@synap/database";
+import { isSpaceManageRole } from "@synap-core/types/workspaces";
+import { actingPerson } from "../utils/stored-row-write.js";
 import { aiProviderCredentials } from "@synap/database/schema";
+import type { CredentialOverrideProposalPayloadInput } from "./ai-providers.schema.js";
 
-/** What a governed credential-override ask stores in `proposals.data`. */
-export const CredentialOverrideProposalPayload = z.object({
-  /** Marks the payload as a credential override, not a provider config. */
-  credentialOverride: z.enum(["set", "remove"]),
-  providerId: z.string().min(1),
-  /** Set ⇒ the workspace's override (userId NULL); null ⇒ `userId`'s own. */
-  workspaceId: z.string().uuid().nullable(),
-  userId: z.string().min(1),
-  enabled: z.boolean().optional(),
-  priority: z.number().int().min(0).optional(),
-  /** The key, sealed for `keyRowId`. Never the plaintext. */
-  encryptedApiKey: z.string().nullish(),
-  keyRowId: z.string().nullish(),
-});
-export type CredentialOverrideProposalPayloadInput = z.infer<
-  typeof CredentialOverrideProposalPayload
->;
+/**
+ * Who may write this override: a space's, its owner or an admin; a person's
+ * own, that person (an agent's is its person's). Asked by the direct door of
+ * the caller, and by an approval of the approver.
+ */
+export async function mayWriteCredentialOverride(
+  userId: string,
+  scope: { workspaceId: string | null; userId: string }
+): Promise<boolean> {
+  if (!scope.workspaceId) return (await actingPerson(scope.userId)) === userId;
+  const seat = await getWorkspaceMembership(db, scope.workspaceId, userId);
+  return isSpaceManageRole(seat?.role);
+}
 
 /** Which override rows a scope names: the workspace's, or the user's own. */
 function scopeConditions(args: {

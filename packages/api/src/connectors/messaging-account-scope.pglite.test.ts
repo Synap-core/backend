@@ -77,6 +77,7 @@ import { db } from "@synap/database";
 import * as schema from "@synap/database/schema";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import { __vaultHandlerForTests as vaultHandler } from "./external-dispatch.js";
+import { vouchedByWriter } from "../services/capabilities/shared-key-target.js";
 import { NOT_YOUR_ACCOUNT_MESSAGE } from "./messaging-account-scope.js";
 import { signClaimState, verifyClaimState } from "./messaging-claim-state.js";
 
@@ -89,12 +90,24 @@ const SECRET = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const TOOL_DEF = {
   id: "tool-unipile",
   name: "unipile_linkedin",
+  kind: "api",
+  executor: "is-agent",
+  credentialRef: `vault://${SECRET}`,
+  approved: true,
   config: {
     baseUrl: "https://api.unipile.com/v2",
     auth: { in: "header", name: "X-API-KEY", prefix: "" },
   },
 };
 const TOOL = TOOL_DEF as never;
+/** As a pod admin set it: a shared key goes only where one sent it. */
+const setByPodAdmin = (tool: unknown) => ({
+  ...(tool as object),
+  targetVouchedBy: vouchedByWriter(
+    { id: USER_A, podAdmin: true },
+    tool as never
+  ),
+});
 
 function call(
   userId: string,
@@ -105,7 +118,7 @@ function call(
   extra: Record<string, unknown> = {}
 ) {
   return vaultHandler({
-    tool: tool as never,
+    tool: setByPodAdmin(tool) as never,
     input: {
       userId,
       provider: `vault://${SECRET}`,
@@ -291,7 +304,6 @@ describe("the check is made on the URL the request goes to", () => {
 
   it("lets the caller's own account through on each of those forms", async () => {
     for (const [path, tool] of [
-      [`https://api.unipile.com/v2${send(ACCOUNT_B)}`, noBase],
       [send(ACCOUNT_B), upperHost],
       [`/v2${send(ACCOUNT_B)}`, versionInPath],
       [`/accounts/${ACCOUNT_B}`, otherHost],
@@ -301,6 +313,18 @@ describe("the check is made on the URL the request goes to", () => {
       expect(res.success).toBe(true);
       expect(h.outward).toHaveLength(1);
     }
+  });
+
+  it("a shared key does not go to an address only the call names", async () => {
+    const res = await call(
+      USER_B,
+      "POST",
+      `https://api.unipile.com/v2${send(ACCOUNT_B)}`,
+      {},
+      noBase
+    );
+    expect(res).toMatchObject({ success: false, status: 403 });
+    expect(h.outward).toEqual([]);
   });
 });
 

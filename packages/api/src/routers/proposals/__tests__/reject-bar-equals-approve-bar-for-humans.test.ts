@@ -14,12 +14,13 @@
  * every human but one (below), and — the discriminating rows — that they DISAGREE for an
  * agent, so a scan that stopped exercising the one differing rung fails.
  *
- * The one human they differ for: whoever asked for a request in a space where
- * they hold no seat. They may take it back, and people of that space decide it.
- *
  * What it does NOT cover, measured: the RESOLVERS (`resolveReviewAuthorityFacts`
  * vs the list's batched resolver) feeding the ladder; it takes the facts as
  * given. The two resolvers' agreement is `list-viewer-can-review-one-ladder`.
+ *
+ * The one human they differ for: whoever asked, where asking does not decide.
+ * That is a space where no seat of theirs may write, and what an owner or an
+ * admin alone decides (a cell going live). They may take it back.
  */
 
 import { describe, expect, it } from "vitest";
@@ -47,7 +48,7 @@ const PROPOSALS = [
   { workspaceId: null, data: { sourceId: VIEWER }, agentUserId: null },
   { workspaceId: null, data: { sourceId: OTHER }, agentUserId: AGENT },
   // A cell version going live (the cell rung, founder 7 Dec 2026): decided by
-  // an owner or admin for BOTH purposes, so the bars still agree.
+  // an owner or admin; whoever asked may take it back.
   {
     workspaceId: "ws-1",
     data: { sourceId: VIEWER },
@@ -99,7 +100,7 @@ const verdict = (
   }).allowed;
 
 describe("reject authority == approve authority for a human viewer", () => {
-  it("every fact combination agrees but for one's own with no seat, and the walk admits AND refuses someone", () => {
+  it("every fact combination agrees but for one's own no, and the walk admits AND refuses someone", () => {
     let checked = 0;
     let allowed = 0;
     let onlyNo = 0;
@@ -108,14 +109,19 @@ describe("reject authority == approve authority for a human viewer", () => {
         const approve = verdict(proposal, facts, "approve");
         const reject = verdict(proposal, facts, "reject");
         if (reject !== approve) {
-          // Only a no, and only of one's own, with no seat in its space.
+          // Only a no, and only of one's own: with no seat that may write, or
+          // on what an owner or admin alone decides.
           const own =
             (proposal.data as { sourceId?: string }).sourceId === VIEWER ||
             (!!proposal.agentUserId && facts.agentCreatedByUserId === VIEWER);
-          expect(
-            [reject, own, !!proposal.workspaceId, facts.memberRole],
-            JSON.stringify({ proposal, facts })
-          ).toEqual([true, true, true, undefined]);
+          expect([reject, own], JSON.stringify({ proposal, facts })).toEqual([
+            true,
+            true,
+          ]);
+          if (!("targetType" in proposal)) {
+            expect(proposal.workspaceId).not.toBeNull();
+            expect([undefined, "viewer"]).toContain(facts.memberRole);
+          }
           onlyNo++;
         }
         checked++;

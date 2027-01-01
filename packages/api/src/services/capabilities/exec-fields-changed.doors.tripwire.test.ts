@@ -169,7 +169,7 @@ describe.each(DOORS)(
       // while leaving the live defect (a rename un-approving the row) exactly
       // where it was. This is the only assertion that reaches the consequence.
       expect(
-        /execChanged\s*\?\s*\{\s*approved:\s*false\s*\}/.test(src),
+        /execChanged\s*\?\s*\{\s*approved:\s*false\s*[,}]/.test(src),
         `${file} must spread \`...(execChanged ? { approved: false } : {})\` into its ` +
           `update .set(). Computing the demotion and not writing it is the same bug ` +
           `with extra steps.`

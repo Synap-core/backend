@@ -436,6 +436,7 @@ async function reviewableBy(
         workspaceId: proposals.workspaceId,
         data: proposals.data,
         agentUserId: proposals.agentUserId,
+        subjectUserId: proposals.subjectUserId,
         targetType: proposals.targetType,
         targetId: proposals.targetId,
         sessionId: proposals.sessionId,

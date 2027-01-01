@@ -303,6 +303,10 @@ beforeAll(async () => {
       [id, OWNER, ws, kindId, kind]
     );
   }
+  await q(
+    `insert into channels (id, user_id, channel_type, status, external_source, external_id) values ($1,$2,'external','active','linkedin','thread-1')`,
+    [randomUUID(), OWNER]
+  );
   for (const [id, scope, userId, approved] of [
     [SKILL_POD, "pod", OWNER, true],
     [SKILL_FOREIGN, "user", TEAMMATE, true],
@@ -502,12 +506,67 @@ describe("a key limited to CRM files only what its grant permits", () => {
     expect(await proposalCount()).toBe(before);
   });
 
+  it("what stands beside a change is a closed list too: anything else, 403", async () => {
+    const before = await proposalCount();
+    for (const beside of [
+      { materialized: { propertyDiffs: [] } },
+      { previousData: { title: "Other" } },
+      { dispositions: {} },
+      { aKeyOfTomorrow: true },
+      { workspaceId: BRAND },
+    ]) {
+      const res = await file(
+        "crm",
+        update(IN_CRM, { ...beside, data: { title: "x" } })
+      );
+      expect(res.status, JSON.stringify(beside)).toBe(403);
+    }
+    expect(await proposalCount()).toBe(before);
+    const res = await file(
+      "crm",
+      update(IN_CRM, {
+        workspaceId: CRM,
+        reasoning: "A typo",
+        data: { title: "Beside" },
+      })
+    );
+    expect(res.status, JSON.stringify(await json(res))).toBe(200);
+  });
+
   it("naming another agent: 403", async () => {
     const res = await file(
       "crm",
       update(IN_CRM, { title: "x" }, { agentUserId: randomUUID() })
     );
     expect(res.status).toBe(403);
+  });
+
+  it("a payload that names another act, or somebody else as who asks: refused", async () => {
+    const before = await proposalCount();
+    const whole = {
+      requestId: randomUUID(),
+      targetType: "entity",
+      changeType: "update",
+      data: { title: "x" },
+    };
+    for (const [data, status] of [
+      [{ ...whole, targetType: "view" }, 400],
+      [{ ...whole, changeType: "delete" }, 400],
+      [{ ...whole, sourceId: randomUUID() }, 403],
+    ] as const) {
+      const res = await file("crm", update(IN_CRM, data));
+      expect(res.status, JSON.stringify(data)).toBe(status);
+    }
+    expect(await proposalCount()).toBe(before);
+    // Whole, and naming itself: filed as the key's own agent.
+    const res = await file("crm", update(IN_CRM, whole));
+    const body = await json(res);
+    expect(res.status, JSON.stringify(body)).toBe(200);
+    const { rows } = await q<{ author: string; source: string }>(
+      `select created_by as author, data->>'sourceId' as source from proposals where id = $1`,
+      [body.id]
+    );
+    expect(rows[0]!.source).toBe(rows[0]!.author);
   });
 
   it("an entity update of a record in CRM: 200 pending, filed under CRM", async () => {
@@ -529,20 +588,35 @@ describe("a key limited to CRM files only what its grant permits", () => {
   });
 });
 
-// ─── Unchanged: keys not limited to spaces ──────────────────────────────────
+// ─── Keys not limited to spaces ─────────────────────────────────────────────
 
-describe("unchanged for a key that is not limited to spaces", () => {
-  it("the owner's unbounded agent and the person's unbounded token file a capability.run and a Brand edit as before", async () => {
+describe("a key that is not limited to spaces", () => {
+  it("files a message, and asks a run or a change to a record at its own door", async () => {
     for (const key of ["full", "owner"] as const) {
-      for (const body of [
-        runSkill(SKILL_POD),
-        update(IN_BRAND, { title: "x" }, { workspaceId: BRAND }),
-      ]) {
+      const before = await proposalCount();
+      for (const [body, door] of [
+        [runSkill(SKILL_POD), /POST \/capabilities\/execute/],
+        [
+          update(IN_BRAND, { title: "x" }, { workspaceId: BRAND }),
+          /PATCH \/entities/,
+        ],
+      ] as const) {
         const res = await file(key, body);
         const out = await json(res);
-        expect(res.status, `${key}: ${JSON.stringify(out)}`).toBe(200);
-        expect(out.status).toBe("pending");
+        expect(res.status, `${key}: ${JSON.stringify(out)}`).toBe(403);
+        expect(out.error).toMatch(door);
       }
+      expect(await proposalCount()).toBe(before);
+      const res = await file(key, {
+        workspaceId: BRAND,
+        targetType: "messaging_conversation",
+        targetId: "thread-1",
+        proposalType: "messaging.external.send",
+        data: { threadId: "thread-1", body: "Hello" },
+      });
+      const out = await json(res);
+      expect(res.status, `${key}: ${JSON.stringify(out)}`).toBe(200);
+      expect(out.status).toBe("pending");
     }
   });
 });

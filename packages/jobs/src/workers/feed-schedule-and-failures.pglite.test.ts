@@ -56,12 +56,18 @@ vi.mock("@synap/events", () => ({
     },
   }),
 }));
-vi.mock("@synap/feed-service", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  sourceProviderRegistry: {
-    get: () => ({ fetch: (config: unknown) => h.fetch(config) }),
-  },
-}));
+vi.mock("@synap/feed-service", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@synap/feed-service")>();
+  return {
+    ...actual,
+    sourceProviderRegistry: {
+      get: (type: string) => ({
+        meta: actual.sourceProviderRegistry.get(type)!.meta,
+        fetch: (config: unknown) => h.fetch(config),
+      }),
+    },
+  };
+});
 vi.mock("../utils/vault-resolver.js", () => ({
   resolveVaultReferences: async (flat: Record<string, string>) => flat,
 }));

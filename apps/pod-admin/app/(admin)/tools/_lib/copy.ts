@@ -63,6 +63,9 @@ export const en = {
   "access.off": "Off",
   "access.why":
     "Its actions reach {service} only while this is on. It is off, so every run is refused.",
+  "access.whyShared":
+    "It uses a shared key, and its address needs a pod admin’s check. Until then every run is refused.",
+  "access.sendsTo": "Sends its key to {hosts}.",
   "access.turnOn": "Turn on access to {service}",
   "access.notChanged": "The pod didn’t turn it on.",
   "access.who": "A pod admin turns it on.",
@@ -94,7 +97,22 @@ export const en = {
   "skill.turnOnTitle": "Turn on “{name}”?",
   "tool.usedBy": "Used by",
   "tool.unused": "No skill uses it yet.",
+  "tool.noSwitch":
+    "This tool isn’t part of a capability, so it has no switch of its own. Add it to a capability first; then a pod admin checks its address and turns it on from that capability’s page.",
   "fact.space": "Space",
+  "fact.webhook": "Webhook",
+  "webhook.yours": "Connected by you",
+  "webhook.by": "Connected by {name}. Ask them for its address.",
+  "webhook.byUnknown": "Connected by another person. Ask them for its address.",
+  "webhook.itsPerson": "the person who connected it",
+  "webhook.noSecret":
+    "This tool can’t receive yet: its signing secret is missing.",
+  "webhook.held.away":
+    "Deliveries are being kept, not used, because {name} no longer has access. This tool has to be connected again before they can be used.",
+  "webhook.held.person":
+    "Deliveries are being kept, not used, because they are set to arrive as somebody other than {name}. This tool has to be connected again before they can be used.",
+  "webhook.held.space":
+    "Deliveries are being kept, not used, because they are set to arrive in a space {name} did not connect this tool to. This tool has to be connected again before they can be used.",
   "fact.kind": "Kind",
   "fact.loadsBy": "Loads by",
   "fact.added": "Added",
@@ -154,6 +172,9 @@ export const fr: Catalog<typeof en> = {
   "access.off": "Désactivé",
   "access.why":
     "Ses actions n’atteignent {service} que lorsque cet accès est activé. Il est désactivé : toute exécution est refusée.",
+  "access.whyShared":
+    "Il utilise une clé partagée, et un administrateur du pod doit vérifier son adresse. D’ici là, toute exécution est refusée.",
+  "access.sendsTo": "Envoie sa clé à {hosts}.",
   "access.turnOn": "Activer l’accès à {service}",
   "access.notChanged": "Le pod ne l’a pas activé.",
   "access.who": "Un administrateur du pod l’active.",
@@ -187,7 +208,23 @@ export const fr: Catalog<typeof en> = {
   "skill.turnOnTitle": "Activer « {name} » ?",
   "tool.usedBy": "Utilisé par",
   "tool.unused": "Aucune compétence ne l’utilise encore.",
+  "tool.noSwitch":
+    "Cet outil ne fait partie d’aucune capacité : il n’a donc pas d’interrupteur à lui. Ajoutez-le d’abord à une capacité ; un admin du pod vérifie ensuite son adresse et l’active depuis la page de cette capacité.",
   "fact.space": "Espace",
+  "fact.webhook": "Webhook",
+  "webhook.yours": "Connecté par vous",
+  "webhook.by": "Connecté par {name}. Demandez-lui son adresse.",
+  "webhook.byUnknown":
+    "Connecté par une autre personne. Demandez-lui son adresse.",
+  "webhook.itsPerson": "la personne qui l’a connecté",
+  "webhook.noSecret":
+    "Cet outil ne peut pas encore recevoir : son secret de signature manque.",
+  "webhook.held.away":
+    "Les envois reçus sont gardés, sans être utilisés, car {name} n’a plus accès. Il faut reconnecter cet outil pour pouvoir les utiliser.",
+  "webhook.held.person":
+    "Les envois reçus sont gardés, sans être utilisés, car ils sont réglés pour arriver au nom d’une autre personne que {name}. Il faut reconnecter cet outil pour pouvoir les utiliser.",
+  "webhook.held.space":
+    "Les envois reçus sont gardés, sans être utilisés, car ils sont réglés pour arriver dans un espace où {name} n’a pas connecté cet outil. Il faut reconnecter cet outil pour pouvoir les utiliser.",
   "fact.kind": "Type",
   "fact.loadsBy": "Chargée par",
   "fact.added": "Ajoutée",

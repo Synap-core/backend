@@ -12,9 +12,12 @@
  *   `INBOUND_WEBHOOK_PROVIDERS` (the name the route resolves), never passed in,
  *   so the caller cannot mint a token the route will never read.
  * - Authorization: the row must be visible to the caller (else 404, existence
- *   is not leaked), then `assertWorkspaceWrite` on the LOADED row (editor+ of
- *   its workspace, or the owner of a pod-wide row). Same floor as the
- *   config-only `tools.update`; like it, no proposal.
+ *   is not leaked), then the address is shown to, and renewed by, the person
+ *   who connected the tool, or a pod admin for a pod-wide tool. Anybody else is
+ *   told whom to ask.
+ * - Connecting it again: once that person can no longer write where the tool is,
+ *   whoever may write there renews the address (`rotate`) and the tool becomes
+ *   theirs: `created_by`, a new address, no signing secret of the former one.
  * - Idempotent: an existing token is returned unchanged unless `rotate`.
  * - Merge, never clobber: only `metadata[key].webhook.token` changes; every
  *   other metadata key and webhook field (secretVaultRef, seen, …) survives.
@@ -27,25 +30,33 @@
  *   (`INBOUND_WEBHOOK_PROVIDERS[...].signingSecret`), it is encrypted into the
  *   vault and `webhook.secretVaultRef` is MERGED in, under the same row lock
  *   — before this door nothing wrote that key, so a Cal.com or Mailgun webhook
- *   could never be accepted. The route redeems the secret as the webhook's
- *   person (`webhook.ownerUserId`, else the tool's creator), so only that
- *   person may set it, into their own vault. Setting it again rewrites the
+ *   could never be accepted. The route redeems the secret as the person who
+ *   connected the tool, so only they may set it, into their own vault. Setting
+ *   it again rewrites the
  *   same vault row. It is never logged, returned, or put in the audit row.
  */
 import { randomBytes } from "crypto";
 import { TRPCError } from "@trpc/server";
-import { and, db, eq } from "@synap/database";
+import { and, db, eq, ownedByPerson } from "@synap/database";
 import { tools } from "@synap/database/schema";
 import { userVisibleWhere } from "../../utils/user-visible-where.js";
-import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
+import { getWorkspaceRole } from "../../utils/workspace-role.js";
 import { podPublicOrigin } from "../../utils/deep-links.js";
 import { auditLog } from "../../utils/audit-log.js";
 import { isFormToolMetadata } from "../forms/form-definition.js";
+import { standingMark } from "../capabilities/shared-key-target.js";
 import {
   INBOUND_WEBHOOK_PROVIDERS,
   inboundWebhookProviderForTool,
   type InboundWebhookProvider,
 } from "./inbound-webhook-providers.js";
+import {
+  mayConnectAsOwn,
+  namesAnotherPerson,
+  namesAnotherSpace,
+  ownsToolWebhook,
+  refuseNotConnector,
+} from "./webhook-acts-for.js";
 import {
   assertWebhookSecretVault,
   storeWebhookSecret,
@@ -129,10 +140,14 @@ export async function provisionInboundWebhook(
       message: `Tool "${tool.name}" does not receive webhooks.`,
     });
   }
-  await assertWorkspaceWrite(db, input.userId, {
+  const reconnects =
+    input.rotate === true && (await mayConnectAsOwn(input.userId, tool));
+  if (!reconnects && !(await ownsToolWebhook(input.userId, tool)))
+    await refuseNotConnector(input.userId, tool, "for its address");
+  const connected = {
+    createdBy: reconnects ? input.userId : tool.createdBy,
     workspaceId: tool.workspaceId,
-    ownerId: tool.createdBy,
-  });
+  };
 
   const spec = INBOUND_WEBHOOK_PROVIDERS[provider];
   const signingSecret = input.signingSecret?.trim() || undefined;
@@ -150,17 +165,49 @@ export async function provisionInboundWebhook(
   }
   if (signingSecret) assertWebhookSecretVault();
 
+  const notTheirs =
+    input.rotate || signingSecret
+      ? await namedForOthers(
+          asRecord(asRecord(asRecord(tool.metadata)[spec.metadataKey]).webhook),
+          connected,
+          reconnects
+        )
+      : [];
+  // A tool that changes hands stays on only when its new person may turn it on.
+  const mayTurnOn =
+    !tool.workspaceId ||
+    (await getWorkspaceRole(input.userId, tool.workspaceId)) === "owner";
+
   const minted = await db.transaction(async (tx) => {
     const [locked] = await tx
-      .select({ metadata: tools.metadata })
+      .select({
+        metadata: tools.metadata,
+        createdBy: tools.createdBy,
+        workspaceId: tools.workspaceId,
+        approved: tools.approved,
+        methodOf: tools.methodOf,
+        credentialRef: tools.credentialRef,
+        config: tools.config,
+        executor: tools.executor,
+        kind: tools.kind,
+        targetVouchedBy: tools.targetVouchedBy,
+      })
       .from(tools)
       .where(eq(tools.id, tool.id))
       .for("update")
       .limit(1);
     if (!locked) return null;
+    if (locked.createdBy !== tool.createdBy)
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: "Somebody else has just connected this tool.",
+      });
     const metadata = asRecord(locked.metadata);
     const domain = asRecord(metadata[spec.metadataKey]);
-    const webhook = asRecord(domain.webhook);
+    const before = asRecord(domain.webhook);
+    // A new address or a new secret starts from who connected the tool.
+    const webhook =
+      input.rotate || signingSecret ? without(before, notTheirs) : before;
     const current =
       typeof webhook.token === "string" && webhook.token.length > 0
         ? webhook.token
@@ -169,9 +216,9 @@ export async function provisionInboundWebhook(
       ? await storeSigningSecret(tx, {
           userId: input.userId,
           webhookOwnerId:
-            typeof webhook.ownerUserId === "string" && webhook.ownerUserId
+            typeof webhook.ownerUserId === "string"
               ? webhook.ownerUserId
-              : tool.createdBy,
+              : connected.createdBy,
           toolId: tool.id,
           workspaceId: tool.workspaceId,
           provider,
@@ -192,7 +239,11 @@ export async function provisionInboundWebhook(
     const next: Record<string, unknown> = {
       ...webhook,
       token,
+      // Whose vault the route reads it from: an agent's tool is its person's.
       ...(secretVaultRef ? { secretVaultRef } : {}),
+      ...(secretVaultRef && connected.createdBy !== input.userId
+        ? { ownerUserId: input.userId }
+        : {}),
     };
     await tx
       .update(tools)
@@ -201,6 +252,15 @@ export async function provisionInboundWebhook(
           ...metadata,
           [spec.metadataKey]: { ...domain, webhook: next },
         },
+        ...(reconnects
+          ? {
+              createdBy: input.userId,
+              agentUserId: null,
+              // Where it sends a shared key was set under the former creator.
+              targetVouchedBy: await standingMark(tx, locked),
+              approved: locked.approved && mayTurnOn,
+            }
+          : {}),
         updatedAt: new Date(),
       })
       .where(eq(tools.id, tool.id));
@@ -229,6 +289,7 @@ export async function provisionInboundWebhook(
       data: {
         webhook: provider,
         rotated: minted.rotated,
+        ...(reconnects ? { connectedBefore: tool.createdBy } : {}),
         ...(signingSecret ? { signingSecret: "set" } : {}),
       },
     });
@@ -242,6 +303,34 @@ export async function provisionInboundWebhook(
     setupStep: spec.setupStep,
     ...(signingSecret ? { signingSecretSet: true as const } : {}),
   };
+}
+
+/**
+ * What a webhook holds that is not of the person who connected the tool:
+ * another person or space it names, and a signing secret kept in another vault.
+ */
+async function namedForOthers(
+  webhook: Record<string, unknown>,
+  tool: { createdBy: string; workspaceId: string | null },
+  reconnects: boolean
+): Promise<string[]> {
+  return [
+    ...(reconnects || (await namesAnotherPerson(tool, webhook))
+      ? ["ownerUserId", "secretVaultRef"]
+      : []),
+    ...(reconnects || (await namesAnotherSpace(tool, webhook))
+      ? ["workspaceId"]
+      : []),
+  ];
+}
+
+function without(
+  webhook: Record<string, unknown>,
+  keys: readonly string[]
+): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(webhook).filter(([key]) => !keys.includes(key))
+  );
 }
 
 /**
@@ -261,11 +350,11 @@ async function storeSigningSecret(
     currentRef: string | null;
   }
 ): Promise<string> {
-  if (input.userId !== input.webhookOwnerId) {
+  if (!(await ownedByPerson(tx, input.webhookOwnerId, input.userId))) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message:
-        "Only the person this webhook acts for can set its signing secret: it is kept in their vault, where the webhook reads it.",
+        "Only the person who connected this tool can set its signing secret: it is kept in their vault, where the webhook reads it.",
     });
   }
   return storeWebhookSecret(tx, {

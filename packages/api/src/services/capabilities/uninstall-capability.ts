@@ -24,6 +24,7 @@ import {
 import { isNull } from "@synap/database";
 import type { Context } from "../../types/context.js";
 import { requireUserId } from "../../utils/user-scoped.js";
+import { lockTools } from "../tools/lock-tools.js";
 import { assertNoAddOnsOf } from "./addon.js";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
 import { TRPCError } from "@trpc/server";
@@ -191,6 +192,7 @@ function uninstallInTx(
     let deletedTools = 0;
     let deletedSkills = 0;
     if (orphanToolIds.length > 0) {
+      await lockTools(tx, orphanToolIds);
       await tx.delete(toolsTable).where(inArray(toolsTable.id, orphanToolIds));
       deletedTools = orphanToolIds.length;
     }

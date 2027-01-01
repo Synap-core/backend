@@ -26,7 +26,9 @@
  *      a NULL workspace it admits ONLY the proposal's owner, the human who owns
  *      the acting agent, or a pod-admin. Pinned below + in
  *      `review-authority-podwide.test.ts`.
- *   2. The replayed router mutation re-applies its OWN floor as the write
+ *   2. `project/update` asks the approver's own right on the project itself:
+ *      a writing seat in its space or, in none, that it is theirs.
+ *   3. The replayed router mutation re-applies its OWN floor as the write
  *      executes — `entities.update` via `entityWriteVisibleWhere(userId)`,
  *      `projects.update` via `loadVisibleProject` + `ProjectRepository.update`'s
  *      `eq(projects.userId, …)` ownership predicate.
@@ -144,6 +146,8 @@ vi.mock("@synap/database", async (importOriginal) => {
       membershipCalls.push(wsId);
       return membership;
     },
+    // Nobody here owns a space without a seat in it.
+    ownsSpace: async () => false,
     ProjectRepository: class {},
     EventRepository: class {},
     ProfileResolutionService: class {},
@@ -399,8 +403,8 @@ describe("project/update — moving the home OUT of an archived space", () => {
       id: "p-1",
       homeWorkspaceId: "ws-live",
     });
-    // The approver's membership of the SOURCE is still checked.
-    expect(membershipCalls).toEqual(["ws-archived"]);
+    // The approver writes in the space it leaves, and in the one it joins.
+    expect(membershipCalls).toEqual(["ws-archived", "ws-live"]);
   });
 
   it("any OTHER update of a project homed in an archived space is still refused", async () => {
@@ -426,8 +430,8 @@ describe("project/update — moving the home OUT of an archived space", () => {
 });
 
 describe("project/update — pod-personal (NULL workspaceId) approval", () => {
-  it("MATERIALIZES a pod-personal project update instead of throwing BAD_REQUEST", async () => {
-    projectRow = { id: "p-1", workspaceId: null, userId: OTHER_MEMBER };
+  it("MATERIALIZES a pod-personal project update for its own person", async () => {
+    projectRow = { id: "p-1", workspaceId: null, userId: APPROVER };
 
     const result = await executor("project/update").execute(
       runArgs({
@@ -443,11 +447,40 @@ describe("project/update — pod-personal (NULL workspaceId) approval", () => {
     // `projects.userId`) at pod scope — the same identity choice the
     // workspace path and `project/archive` already make.
     expect(projectUpdateCalls[0].ctx).toMatchObject({
-      userId: OTHER_MEMBER,
+      userId: APPROVER,
       workspaceId: undefined,
-      workspaceRole: undefined,
     });
     expect(membershipCalls).toEqual([]);
+  });
+
+  it("a person's own project, in no space, is nobody else's to change", async () => {
+    projectRow = { id: "p-1", workspaceId: null, userId: OTHER_MEMBER };
+    await expect(
+      executor("project/update").execute(
+        runArgs({
+          workspaceId: null,
+          targetId: "p-1",
+          data: { data: { id: "p-1", name: "Renamed" } },
+        })
+      )
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(projectUpdateCalls).toEqual([]);
+    expect(proposalUpdates).toEqual([]);
+  });
+
+  it("a member who only reads its space does not change it", async () => {
+    projectRow = { id: "p-1", workspaceId: "ws-9", userId: OTHER_MEMBER };
+    membership = { role: "viewer" };
+    await expect(
+      executor("project/update").execute(
+        runArgs({
+          workspaceId: "ws-9",
+          targetId: "p-1",
+          data: { data: { id: "p-1", name: "Renamed" } },
+        })
+      )
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(projectUpdateCalls).toEqual([]);
   });
 
   it("workspace-scoped: UNCHANGED — verifies membership on the PROJECT ROW's workspace", async () => {
@@ -467,7 +500,6 @@ describe("project/update — pod-personal (NULL workspaceId) approval", () => {
     expect(projectUpdateCalls[0].ctx).toMatchObject({
       userId: OTHER_MEMBER,
       workspaceId: "ws-9",
-      workspaceRole: "admin",
     });
   });
 

@@ -1,13 +1,16 @@
 /**
  * An undo writes on a record like any other change. The right to decide the
  * request belongs to whoever filed it; a record kept in no space belongs to
- * somebody, and putting it back is theirs to decide, or a pod admin's.
+ * somebody, and putting it back is theirs to decide, or a pod admin's. One
+ * kept in a space is put back by whoever writes in that space.
  * A status goes back through its own door, which asks the same; a role's own
  * fields are asked about before this (`roleUndoRefusal`).
  */
 import { db, inArray } from "@synap/database";
+import { TRPCError } from "@trpc/server";
 import { entities } from "@synap/database/schema";
 import { mayDecideOnRecord } from "../../utils/record-write-rule.js";
+import { canWriteSpace } from "../../utils/workspace-write-access.js";
 import type { ProposalRevertPlan } from "../../routers/proposals/revert.js";
 
 /** The records that were there before the request, which its undo writes on. */
@@ -47,6 +50,13 @@ export async function assertMayPutRecordsBack(
   const places = new Map(
     rows.map((row) => [`${row.userId}|${row.workspaceId ?? ""}`, row])
   );
-  for (const row of places.values())
+  for (const row of places.values()) {
+    if (row.workspaceId && !(await canWriteSpace(db, row.workspaceId, userId)))
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message:
+          "This would change a record in a space where you do not edit. Ask somebody who does. Nothing was undone.",
+      });
     await mayDecideOnRecord(row, userId, "record.undo");
+  }
 }

@@ -10,6 +10,7 @@
  * `every-executor-asks-for-its-space`.
  */
 import { TRPCError } from "@trpc/server";
+import { approvedRequestOf } from "../../services/proposals/approved-request.js";
 import { holdsSeatFor } from "../../services/proposals/space-seat.js";
 import { isPodAdmin } from "../../utils/workspace-role.js";
 import { ownsSession } from "../../services/focus-sessions/may-write-in-session.js";
@@ -28,7 +29,8 @@ export const SEAT_ASKED_HERE: Readonly<Record<string, "row" | "payload">> = {
   "workspace/bind_need": "row",
   "workspace/declare_source": "row",
   "workspace/configure_public_projection": "row",
-  // Written by the worker, in the row's space whatever the payload names.
+  // Written by the worker, in the row's space whatever the payload names
+  // (`handed-over.ts`).
   "cell/create": "row",
   "tool/create": "payload",
   "artifact/create": "payload",
@@ -89,6 +91,27 @@ export async function assertMayWriteInSpace(
     code: "FORBIDDEN",
     message:
       "A request is decided by people of its space, and you hold no seat in the space this one writes in. Nothing was changed.",
+  });
+}
+
+/**
+ * For an executor that asks the request's own PERSON for their right on the
+ * thing: an approver who is somebody else decides where the thing is kept,
+ * whatever space its request names; in no space, a pod admin.
+ */
+export async function assertDecidesWhereKept(
+  proposal: ApprovedRequest,
+  userId: string,
+  kept: string | null
+): Promise<void> {
+  if (kept === proposal.workspaceId) return;
+  if ((await approvedRequestOf(proposal, userId)).personId === userId) return;
+  if (kept) return assertMayWriteInSpace(proposal, userId, kept);
+  if (await isPodAdmin(userId)) return;
+  throw new TRPCError({
+    code: "FORBIDDEN",
+    message:
+      "This is about something in no space, so only the person it was asked for, or a pod admin, can approve it. Nothing was changed.",
   });
 }
 

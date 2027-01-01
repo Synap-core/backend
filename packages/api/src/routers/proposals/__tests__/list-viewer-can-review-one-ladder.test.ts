@@ -445,7 +445,7 @@ describe("PRE-MERGE HOLE 3 — the agent-owner rung was never resolved", () => {
    * mutation (`computeCanReviewApproval`) admits the human who owns the acting
    * agent, but the list resolved no agent creator at all, so `isOwner` was just
    * `data.sourceId === viewer` — false for an agent-authored proposal. Under
-   * the default `owner_and_admins` policy a plain (non-admin) member therefore
+   * the default `owner_and_admins` policy an editor (no admin) therefore
    * got NO Approve button for a proposal their own agent raised and their own
    * approval would materialize: no button, no error, nothing to retry.
    */
@@ -461,19 +461,19 @@ describe("PRE-MERGE HOLE 3 — the agent-owner rung was never resolved", () => {
     sessionId: null,
   };
 
-  it("the human who OWNS the acting agent gets viewerCanReview:true as a plain member", async () => {
-    h.memberships = [{ workspaceId: WS, role: "member" }];
+  it("the human who OWNS the acting agent gets viewerCanReview:true as an editor", async () => {
+    h.memberships = [{ workspaceId: WS, role: "editor" }];
     h.agentCreators.set(AGENT, HUMAN);
 
     // RED pre-merge: `isOwner` was `data.sourceId === HUMAN` = false, and
-    // `canReviewProposal({owner_and_admins, "member", false})` = false.
+    // `canReviewProposal({owner_and_admins, "editor", false})` = false.
     expect(
       (await listVerdicts(HUMAN, [myAgentsProposal])).get("p-my-agent")
     ).toEqual({ allowed: true, reason: "agent-owner" });
   });
 
   it("and the list now agrees with the MUTATION for that human", async () => {
-    h.memberships = [{ workspaceId: WS, role: "member" }];
+    h.memberships = [{ workspaceId: WS, role: "editor" }];
     h.agentCreators.set(AGENT, HUMAN);
 
     const listed = (await listVerdicts(HUMAN, [myAgentsProposal])).get(
@@ -522,7 +522,7 @@ describe("PRE-MERGE HOLE 3 — the agent-owner rung was never resolved", () => {
   it("an agent whose creator is UNKNOWN admits nobody through the rung", async () => {
     // The `users` row is missing (deleted agent): resolved-to-null, not
     // resolved-to-anyone.
-    h.memberships = [{ workspaceId: WS, role: "member" }];
+    h.memberships = [{ workspaceId: WS, role: "editor" }];
     h.agentCreators.delete(AGENT);
 
     expect(

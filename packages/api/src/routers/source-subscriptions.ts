@@ -24,12 +24,23 @@
  */
 
 import { z } from "zod";
-import { db, eq, and, or, isNull, desc, drizzleSql } from "@synap/database";
+import {
+  db,
+  eq,
+  and,
+  or,
+  isNull,
+  desc,
+  drizzleSql,
+  mayFollowSource,
+  SOURCE_KEPT_BY_ITS_OWNER,
+} from "@synap/database";
 import { sourceSubscriptions, sourceConfigs } from "@synap/database/schema";
 import { router, protectedProcedure } from "../trpc.js";
 import { TRPCError } from "@trpc/server";
 import { createLogger } from "@synap-core/core";
 import {
+  assertFollowerParams,
   callerParams,
   followSource,
 } from "../services/sources/follow-source.js";
@@ -81,6 +92,10 @@ async function getSubscriptionWithConfig(subId: string, userId: string) {
         name: sourceConfigs.name,
         enabled: sourceConfigs.enabled,
       },
+      owner: {
+        userId: sourceConfigs.userId,
+        workspaceId: sourceConfigs.workspaceId,
+      },
     })
     .from(sourceSubscriptions)
     .innerJoin(
@@ -94,7 +109,14 @@ async function getSubscriptionWithConfig(subId: string, userId: string) {
       )
     );
 
-  return row ?? null;
+  if (!row) return null;
+  const { owner, sourceConfig, subscription } = row;
+  return {
+    subscription,
+    sourceConfig: mayFollowSource({ ...sourceConfig, ...owner }, userId)
+      ? sourceConfig
+      : { ...sourceConfig, name: SOURCE_KEPT_BY_ITS_OWNER },
+  };
 }
 
 // ── Router ───────────────────────────────────────────────────────────────────
@@ -222,7 +244,21 @@ export const sourceSubscriptionsRouter = router({
         });
       }
 
-      const { params, status, cursor } = input.patch;
+      const { status, cursor } = input.patch;
+      const params = input.patch.params && callerParams(input.patch.params);
+      if (params) {
+        const source = await db.query.sourceConfigs.findFirst({
+          where: eq(sourceConfigs.id, existing.sourceConfigId),
+          columns: { providerType: true, userId: true },
+        });
+        if (!source) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Source config not found",
+          });
+        }
+        assertFollowerParams(source, ctx.userId, params);
+      }
       const resumed = status === "active" && existing.status !== "active";
       const base = resumed ? RESUMED.params : sourceSubscriptions.params;
       const [row] = await db
@@ -231,7 +267,7 @@ export const sourceSubscriptionsRouter = router({
           ...(status && { status }),
           ...(resumed && RESUMED),
           ...(params && {
-            params: drizzleSql`${base} || ${JSON.stringify(callerParams(params))}::jsonb`,
+            params: drizzleSql`${base} || ${JSON.stringify(params)}::jsonb`,
           }),
           ...(cursor !== undefined && { cursor }),
           updatedAt: new Date(),

@@ -126,7 +126,12 @@ import {
   LIST_TOOL,
   type QueryStepData,
 } from "./steps/query.js";
-import { READ_ONLY_NODE_TYPES, unverifiedHoldOutput } from "./node-effects.js";
+import {
+  READ_ONLY_NODE_TYPES,
+  UNVERIFIED_STEP_REASON,
+  unverifiedHoldOutput,
+  wasHeldUnverified,
+} from "./node-effects.js";
 import {
   NOT_LISTED_KEY,
   NOT_SHARED_KEY,
@@ -175,6 +180,7 @@ import {
   type AiCapReason,
 } from "./ai-dispatch-budget.js";
 import { resettleAutomationRunFromChildren } from "../utils/automation-parent-settle.js";
+import { firedByItsOwnWebhook } from "../utils/observation-door.js";
 import {
   capPreviewValue,
   describeReadStep,
@@ -604,6 +610,13 @@ async function executeAutomationFlow(params: {
     ...automationContext,
     focusSessionId: runSessionId,
     focusSessionOwned: sessionOwned,
+  };
+  // Are this run's OWN steps held? Kept apart from `runContext.unverified`,
+  // which the chain hands on whatever this answers (`firedByItsOwnWebhook`).
+  const holdGate = {
+    unverified:
+      runContext.unverified === true &&
+      !firedByItsOwnWebhook(automation, run.triggerPayload, runContext),
   };
   // What a capability step hands a builtin verb about this run (decision D4:
   // a bound refresher's `document.update` is judged as the run's agent, in
@@ -1262,7 +1275,7 @@ async function executeAutomationFlow(params: {
 
           // UNVERIFIED RUN: a step that writes or reaches outside is held, and
           // records why (decision bc17d17f). Read-only steps run below.
-          const held = unverifiedHoldOutput(runContext, node);
+          const held = unverifiedHoldOutput(holdGate, node);
           if (held) {
             output = held;
             succeeded = true;
@@ -1607,10 +1620,7 @@ async function executeAutomationFlow(params: {
 
                     // UNVERIFIED RUN: a body step that writes is held, as in
                     // the main pass.
-                    const childHeld = unverifiedHoldOutput(
-                      runContext,
-                      childNode
-                    );
+                    const childHeld = unverifiedHoldOutput(holdGate, childNode);
                     if (childHeld) {
                       iterationResults.push({
                         iteration: i,
@@ -2700,12 +2710,19 @@ async function executeAutomationFlow(params: {
     // A run whose ONLY failures were governance policy-blocks reads as the calm
     // `blocked_by_policy` outcome; any genuine transport/infra error mixed in
     // keeps it the red `failed` — an actual error still needs the failed lens.
+    // A run with a held step is `blocked_by_policy` too: nothing broke, and it
+    // did not do what its automation says.
+    const heldUnverified =
+      runContext.unverified === true &&
+      Object.values(context.steps).some((s) => wasHeldUnverified(s.output));
     const settledStatus =
       stepsFailed > 0
         ? stepsBlockedByPolicy === stepsFailed
           ? "blocked_by_policy"
           : "failed"
-        : "completed";
+        : heldUnverified
+          ? "blocked_by_policy"
+          : "completed";
     // A run whose LAST act was a dedup skip (a propose-mode THEN found its
     // pending proposal) did nothing — it reads `skipped` with the reason token
     // on the run row, exactly as a daily-cap skip does in the matcher, instead
@@ -2745,7 +2762,10 @@ async function executeAutomationFlow(params: {
             finalStatus,
             stepsCompleted,
             stepsFailed,
-            firstFailureMessage: skipReason ?? firstFailureMessage,
+            firstFailureMessage:
+              skipReason ??
+              firstFailureMessage ??
+              (heldUnverified ? UNVERIFIED_STEP_REASON : null),
             outputSummary,
           })
         )
@@ -2788,8 +2808,9 @@ async function executeAutomationFlow(params: {
     // Claims protect a live run from concurrent writers. Once a run has
     // terminally failed (or been blocked by policy), release only the claims it
     // owns so a new manual run can retry the same idempotent graph instead of
-    // leaving the record stuck.
-    if (finalStatus === "failed" || finalStatus === "blocked_by_policy") {
+    // leaving the record stuck. Not for a run that only held steps: a second
+    // delivery of its event would repeat the steps that did run.
+    if (stepsFailed > 0) {
       await db
         .delete(automationClaims)
         .where(eq(automationClaims.ownerRunId, runId));

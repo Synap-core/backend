@@ -323,6 +323,27 @@ describe("connectors.sources — mine", () => {
     expect(getConnectionSyncStatus).toHaveBeenCalledWith({ userId: MEMBER });
   });
 
+  it("a tool one's own agent connected is one's own, and nobody else's", async () => {
+    const [agent, tool] = [randomUUID(), randomUUID()];
+    await q(
+      `insert into users (id, email, user_type, created_by_user_id) values ($1, $1 || '@x.test', 'agent', $2)`,
+      [agent, MEMBER]
+    );
+    await q(
+      `insert into tools (id, name, created_by, workspace_id, status, metadata) values ($1, 'cal_com', $2, $3, 'active', '{"calcom":{"webhook":{"token":"t"}}}'::jsonb)`,
+      [tool, agent, W1]
+    );
+    const listed = async (person: string) =>
+      (await caller(person).sources({})).sources.map((r) => r.id);
+    try {
+      expect(await listed(MEMBER)).toContain(tool);
+      expect(await listed(OTHER)).not.toContain(tool);
+    } finally {
+      await q(`delete from tools where id = $1`, [tool]);
+      await q(`delete from users where id = $1`, [agent]);
+    }
+  });
+
   it("filters by workspace", async () => {
     h.admins.add(ADMIN);
     const res = await caller(ADMIN).sources({
@@ -708,12 +729,20 @@ describe("connectors.sources: a key with no account hint", () => {
   it("still lists a webhook of an owner who holds no key, and one with no key at all", async () => {
     try {
       await setWebhook(ADMIN);
+      await q(`update tools set created_by = $2 where id = $1`, [
+        SYNC_TOOL,
+        ADMIN,
+      ]);
       h.admins.add(ADMIN);
       const all = (await caller(ADMIN).sources({ whose: "everyone" })).sources;
       expect(all.map((r) => r.id)).toEqual(
         expect.arrayContaining([MINE, SYNC_TOOL])
       );
 
+      await q(`update tools set created_by = $2 where id = $1`, [
+        SYNC_TOOL,
+        MEMBER,
+      ]);
       await setWebhook(MEMBER);
       await q(`update secrets set deleted_at = now() where id in ($1, $2)`, [
         MINE,
@@ -721,7 +750,18 @@ describe("connectors.sources: a key with no account hint", () => {
       ]);
       expect((await listed()).find((r) => r.id === SYNC_TOOL)).toMatchObject({
         store: "tool_webhook",
+        ownerUserId: MEMBER,
+        state: "live",
       });
+      // It names somebody else: its own person sees that it waits for them.
+      await setWebhook(OTHER);
+      expect((await listed()).find((r) => r.id === SYNC_TOOL)).toMatchObject({
+        ownerUserId: MEMBER,
+        state: "needs_you",
+      });
+      expect(
+        (await caller(OTHER).sources({})).sources.map((r) => r.id)
+      ).not.toContain(SYNC_TOOL);
     } finally {
       await q(`update secrets set deleted_at = null where id in ($1, $2)`, [
         MINE,

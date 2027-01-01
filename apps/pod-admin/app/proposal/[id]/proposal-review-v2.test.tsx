@@ -954,6 +954,30 @@ describe("a request to turn an agent's skill on (capability.enable)", () => {
     expect(page).not.toMatch(/cannot read/);
   });
 
+  it("names each tool with the hosts the pod reads now", () => {
+    const request = turnOnRequest(0);
+    state.proposal = {
+      ...request,
+      review: {
+        ...request.review,
+        turnsOn: {
+          ...request.review.turnsOn,
+          tools: [
+            { id: "t1", name: "desk", hosts: ["api.example.com"] },
+            { id: "t2", name: "plain", hosts: [] },
+          ],
+          unreadTools: 1,
+        },
+      },
+    };
+    const page = text(render());
+    expect(page).toContain(
+      "Turns on the tool desk. It sends its key to api.example.com."
+    );
+    expect(page).toContain("Turns on the tool plain. It has no address set.");
+    expect(page).toContain("It also turns on 1 tool you cannot read.");
+  });
+
   it("counts a skill in the request the reader cannot read", () => {
     state.proposal = turnOnRequest(1);
     expect(text(render())).toContain(

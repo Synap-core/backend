@@ -40,9 +40,16 @@ import {
   isNestedEnvelope,
 } from "@synap-core/types/proposals";
 import { findPodRegistrationCode } from "@synap-core/types/proposals/capability-run";
+import { HELD_WRITES_PROPOSAL_TYPE } from "@synap-core/types/proposals/deferred-writes";
 import type { ProposalStatusFilter } from "../../routers/hub-protocol/rest/_codecs/proposal.js";
 import type { GraphRedecision } from "./redecide-graph-revision.js";
 import { ownAgentUserFilter } from "../agent-identity-service.js";
+import { idsNamed } from "./request-door.js";
+import {
+  revisesWhatThePodWrites,
+  stepsGiven,
+  withStepsOnTop,
+} from "./request-content.js";
 import {
   isSharingRequest,
   SHARING_REQUEST_PINNED,
@@ -402,6 +409,18 @@ export const PROTECTED_FIELDS_BY_TYPE: Readonly<
     "definition",
     "catalog",
   ],
+  // Access to a secret (`vault/grant`): which secret, for whom, in which
+  // space and for how long IS the request. `data` stands for a payload sent
+  // back whole, which could leave one out.
+  "vault.grant": [
+    "data",
+    "id",
+    "secretId",
+    "grantedTo",
+    "workspaceId",
+    "scope",
+    "ttlMinutes",
+  ],
   // An agent's personality ask (decision 689e87e9): WHICH personality it
   // writes (its row, slug and scope) and, for an edit or an archive, what it
   // held when filed (`__before`, the side the person compares against) are
@@ -457,6 +476,14 @@ export const REVISABLE_FIELDS_BY_TYPE: Readonly<
   // Which websites a cell may reach: the list, the new ones marked in it and
   // what they could receive are all the person reads.
   allow_sites: [],
+  // What a request turns on, and where each tool sends its key, is what the
+  // person approves: its words name them.
+  "capability.enable": [],
+  // An agent's held writes (`agent/held_writes`): what was held is what runs
+  // once the person approves, under the words and the name the pod filed it
+  // with. Nothing in it is the agent's to change; the person leaves an item
+  // out with `rejectItem`, the agent withdraws the pack.
+  [HELD_WRITES_PROPOSAL_TYPE]: [],
   // A send an automation that asks first planned: where it goes, what it
   // carries and which secret references sign it are the plan the person
   // approves and the approval sends. Nothing in it is revisable: a revise
@@ -523,6 +550,8 @@ const PROTECTED_TYPE_REASON: Readonly<Record<string, string>> = {
     "it is what the person approves: which tool goes on which computer, at which version, with which settings. Withdraw it and ask again.",
   "capability.install":
     "it is what the person approves: which package is installed, from which source, and how far its install reaches. Withdraw it and ask to install the other package.",
+  "capability.enable":
+    "it is what the person approves: what is turned on, and where each tool sends its key. Withdraw it and ask again.",
   delete_pack:
     "it is what the person approves: which records are deleted, how many, and since when their own changes are kept. Withdraw it and ask again with the other records.",
   delete:
@@ -533,6 +562,8 @@ const PROTECTED_TYPE_REASON: Readonly<Record<string, string>> = {
     "it is what the person approves: which websites the cell reaches. Withdraw it, or write the cell again with its `sites`.",
   "playbook.stage_gate":
     "it is what the person answers: which step, and what their answer changes on the record.",
+  "vault.grant":
+    "it is what the person approves: which secret, for whom, where and for how long. Withdraw it and ask again.",
   "automation.send":
     "it is what the person approves: what the automation sends, and where. Run the automation again to plan another send.",
   "personality.create":
@@ -547,6 +578,8 @@ const PROTECTED_TYPE_REASON: Readonly<Record<string, string>> = {
     "it says which change of the space the person approves. Withdraw it and ask for the other one.",
   [DELIVERY_REQUEST]:
     "it names the outside channel the person approves. Withdraw it and ask for the other one.",
+  [HELD_WRITES_PROPOSAL_TYPE]:
+    "they are the writes the agent held, as they were held, and the person approves them. Leave one out on the card, or withdraw the pack.",
 };
 
 /**
@@ -796,6 +829,22 @@ const PROTECTED_FIELD_REASON: Record<
     "it is the version the edit was proposed on (server-only); its approval writes only if that version still holds, so propose the edit again to base it on the current one",
 };
 
+/**
+ * Does this revision make the request name another thing than its row? The
+ * `id` of a payload is what gets written, and a request is about one thing
+ * (`saysAnotherAct`). Sent back as it was stored, it changes nothing.
+ */
+function revisedToNameAnother(
+  targetId: string | null,
+  stored: unknown,
+  merged: unknown
+): boolean {
+  const was = idsNamed(stored);
+  return idsNamed(merged).some(
+    (id, level) => id != null && id !== was[level] && id !== targetId
+  );
+}
+
 /** Does this revision change the stored request in any way? */
 function revisesAnything(
   params: MergeProposalRevisionParams,
@@ -840,6 +889,11 @@ export interface ComputeRevisedEnvelopeParams {
    * revise passes it; a caller without it cannot edit tool-run arguments.
    */
   isSecretName?: (key: string) => boolean;
+  /**
+   * Keys the POD's own revision writes beside the content (a guideline drafted
+   * again on the current text). Set by that service, never by a door.
+   */
+  podFields?: readonly string[];
 }
 
 /**
@@ -914,7 +968,10 @@ export function computeRevisedEnvelope(params: ComputeRevisedEnvelopeParams): {
     ? takeParameterEdits(edited.fields)
     : { rest: undefined, edits: null };
   const patch: ProposalRevisionPatch | undefined = edited
-    ? { ...edited, fields: taken.rest ?? edited.fields }
+    ? withStepsOnTop(envelope, {
+        ...edited,
+        fields: taken.rest ?? edited.fields,
+      })
     : undefined;
 
   // ── System-authored provenance is not reviewer-editable ─────────────────
@@ -993,6 +1050,22 @@ export function computeRevisedEnvelope(params: ComputeRevisedEnvelopeParams): {
         `create it again where it belongs.`,
     });
   }
+  // Everything else at the top level is a closed list: the request's content
+  // and words. A kind with a list of its own was judged by it above.
+  const landsOnTop =
+    patch && !(patch.kind === "inner" && isNestedEnvelope(envelope));
+  const podWritten =
+    landsOnTop && !revisable
+      ? revisesWhatThePodWrites(envelope, patch.fields, params.podFields)
+      : null;
+  if (podWritten) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message:
+        `A revision cannot set \`${podWritten}\`: a revision changes what is asked for and its words, ` +
+        `and the rest of the request stays as it was filed. Nothing was changed.`,
+    });
+  }
   const before: Record<string, unknown> = {};
   const historyPatch: Record<string, unknown> = {};
 
@@ -1016,6 +1089,16 @@ export function computeRevisedEnvelope(params: ComputeRevisedEnvelopeParams): {
       merged = { ...merged, ...patch.fields };
     }
   }
+
+  // A plan filed with a copy of its steps in `data`: the copy follows them.
+  const copied = merged.data as Record<string, unknown> | undefined;
+  if (
+    patch &&
+    Object.hasOwn(patch.fields, "operations") &&
+    isNestedEnvelope(merged) &&
+    copied?.operations !== undefined
+  )
+    merged.data = { ...copied, operations: merged.operations };
 
   if (taken.edits) {
     if (
@@ -1198,6 +1281,8 @@ export interface MergeProposalRevisionParams {
    * says nothing can only ever be narrower, never wider.
    */
   roster?: boolean;
+  /** See {@link ComputeRevisedEnvelopeParams.podFields}. */
+  podFields?: readonly string[];
 }
 
 /**
@@ -1343,6 +1428,7 @@ export async function mergeProposalRevision(
               workspaceId: existing.workspaceId,
               data: existing.data,
               agentUserId: existing.agentUserId,
+              subjectUserId: existing.subjectUserId,
               targetType: existing.targetType,
               targetId: existing.targetId,
               sessionId: existing.sessionId,
@@ -1457,7 +1543,18 @@ export async function mergeProposalRevision(
         params.attributionAgentUserId ?? actingAgentUserId ?? null,
       isSecretName: (await import("../capabilities/capability-catalog.js"))
         .isSecretParamName,
+      podFields: params.podFields,
     });
+    if (
+      patch &&
+      revisedToNameAnother(existing.targetId, existing.data, merged)
+    ) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message:
+          "A revision cannot change what the request is about. Withdraw it and ask again for the other one.",
+      });
+    }
     if (existing.targetType === "track" && patch) {
       const { keepGoalRequest } = await import("../tracks/goal-home-input.js");
       keepGoalRequest(existing.data, merged as Record<string, unknown>);
@@ -1749,6 +1846,7 @@ async function checkRevisedPayload(
       summary: params.summary,
       reasoning: params.reasoning,
       actorId: params.actorId,
+      podFields: params.podFields,
     }));
   } catch {
     // A malformed patch: the locked path throws the same error, after authority.
@@ -1797,8 +1895,10 @@ async function checkRevisedPayload(
 async function validateRevisedOperations(
   params: MergeProposalRevisionParams
 ): Promise<{ problems: string[]; operations: unknown } | null> {
-  const revised = params.patch?.fields?.operations;
-  if (revised === undefined) return null;
+  const { patch } = params;
+  // Where a patch may carry steps: its own, or the change it sends back whole.
+  if (!patch || (patch.fields.operations ?? patch.fields.data) === undefined)
+    return null;
   const [row] = await db
     .select({
       workspaceId: proposals.workspaceId,
@@ -1812,6 +1912,10 @@ async function validateRevisedOperations(
     .limit(1);
   // Absent row: the locked read below answers NOT_FOUND.
   if (!row) return null;
+  const revised =
+    stepsGiven((row.data ?? {}) as Record<string, unknown>, patch) ??
+    patch.fields.operations;
+  if (revised === undefined) return null;
   // Only a composite proposal carries `operations` as its payload.
   if (!isCompositeProposalData(row.data as never)) return null;
   const candidate = { operations: revised };
