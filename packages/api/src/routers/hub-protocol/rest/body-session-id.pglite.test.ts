@@ -150,6 +150,10 @@ beforeAll(async () => {
       `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,$4)`,
       [randomUUID(), SPACE, user, role]
     );
+  await q(
+    `insert into channels (id, user_id, channel_type, status, external_source, external_id) values ($1,$2,'external','active','linkedin','thread-1')`,
+    [randomUUID(), ME]
+  );
   for (const [id, user] of [
     [MINE, ME],
     [HEADER, ME],
@@ -264,10 +268,10 @@ const DOORS: Record<string, Door> = {
     path: "/proposals",
     body: {
       workspaceId: SPACE,
-      targetType: "entity",
-      targetId: RECORD,
-      proposalType: "update",
-      data: { title: "Call" },
+      targetType: "messaging_conversation",
+      targetId: "thread-1",
+      proposalType: "messaging.external.send",
+      data: { threadId: "thread-1", body: "Hello" },
     },
     header: true,
   },

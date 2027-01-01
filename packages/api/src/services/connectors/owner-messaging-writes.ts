@@ -51,9 +51,13 @@ export async function disconnectOwnMessagingAccount(
 export async function findVisibleLinkedExternalChannel(
   userId: string,
   channelId: string
-): Promise<{ id: string; workspaceId: string | null } | null> {
+): Promise<{ id: string; workspaceId: string | null; userId: string } | null> {
   const [row] = await db
-    .select({ id: channels.id, workspaceId: channels.workspaceId })
+    .select({
+      id: channels.id,
+      workspaceId: channels.workspaceId,
+      userId: channels.userId,
+    })
     .from(channels)
     .where(
       and(
