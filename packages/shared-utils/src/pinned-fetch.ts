@@ -18,8 +18,9 @@
  *
  * Built on `node:http(s)` (whose `lookup` option is the pin) rather than a new
  * dependency; the answer is a WHATWG `Response` so callers read it like fetch.
- * No content decoding: no `Accept-Encoding` is sent (a caller's is dropped),
- * so servers answer identity bytes.
+ * It asks for identity bytes (`Accept-Encoding: identity`, a caller's is
+ * dropped). A server that compresses anyway (gzip, deflate, br) is decoded,
+ * as the platform's fetch does, so a caller always reads the content itself.
  *
  * An endpoint the OPERATOR configured (an env var, the intelligence service on
  * the Docker network) is not a URL from content and does not come through here.
@@ -30,6 +31,7 @@ import type { LookupFunction } from "node:net";
 import http from "node:http";
 import https from "node:https";
 import { Readable, pipeline } from "node:stream";
+import { createBrotliDecompress, createUnzip } from "node:zlib";
 import {
   BlockedOutboundError,
   isPublicAddress,
@@ -163,8 +165,7 @@ function requestOnce(
   new Headers(init.headers).forEach((v, k) => {
     headers[k] = v;
   });
-  // Identity bytes only: the answer is handed back undecoded.
-  delete headers["accept-encoding"];
+  headers["accept-encoding"] = "identity";
   // The door sets the length of what it sends; a caller's is never trusted.
   delete headers["content-length"];
   const stream = isStreamedBody(init.body) ? init.body : undefined;
@@ -217,6 +218,20 @@ function isStreamedBody(
   );
 }
 
+/** The body's decoder, or null when it is identity or an encoding unknown here. */
+function decoderOf(encoding: string | undefined) {
+  switch (encoding?.trim().toLowerCase()) {
+    case "gzip":
+    case "x-gzip":
+    case "deflate":
+      return createUnzip();
+    case "br":
+      return createBrotliDecompress();
+    default:
+      return null;
+  }
+}
+
 function toResponse(res: http.IncomingMessage, method: string): Response {
   const status = res.statusCode ?? 502;
   const headers = new Headers();
@@ -227,8 +242,19 @@ function toResponse(res: http.IncomingMessage, method: string): Response {
   const nullBody =
     NULL_BODY_STATUSES.has(status) || method.toUpperCase() === "HEAD";
   if (nullBody) res.resume();
+  const decoder = nullBody
+    ? null
+    : decoderOf(headers.get("content-encoding") ?? undefined);
+  let body: Readable = res;
+  if (decoder) {
+    // These two describe the bytes sent, not the content handed back.
+    headers.delete("content-encoding");
+    headers.delete("content-length");
+    // A failure on either side reaches the reader as the body's own error.
+    body = pipeline(res, decoder, () => {});
+  }
   return new Response(
-    nullBody ? null : (Readable.toWeb(res) as unknown as ReadableStream),
+    nullBody ? null : (Readable.toWeb(body) as unknown as ReadableStream),
     { status, statusText: res.statusMessage ?? "", headers }
   );
 }
