@@ -415,6 +415,8 @@ export const relationsRouter = router({
         entityId: z.string().uuid(),
         /** Explicit read lens; omitted uses the active workspace header. */
         workspaceId: z.string().uuid().nullable().optional(),
+        /** A link type the page means, read beside the types found (a list made by hand). */
+        type: z.string().min(1).max(100).optional(),
         limit: z.number().int().min(1).max(MEMBERS_PAGE_MAX).default(50),
         offset: z.number().int().min(0).default(0),
       })
@@ -422,6 +424,7 @@ export const relationsRouter = router({
     .query(async ({ input, ctx }) => {
       const access = relationReadAccess(ctx, input.workspaceId);
       return readMembers({
+        type: input.type,
         access,
         userId: ctx.userId,
         workspaceId: input.workspaceId,

@@ -1,19 +1,9 @@
 /**
- * The project filter of a space's Home (pure): the menu lists the projects
- * homed in or used by THIS space, the URL names one of them, the filter
- * applies to a cell Home on the Home tab only, and a failed read is an error
- * with Try again, never an empty list.
+ * The projects a space's page offers (pure): those homed in or used by THIS
+ * space; a failed read is an error with Try again, never an empty list.
  */
 import { describe, expect, it, vi } from "vitest";
-import {
-  PROJECT_PARAM,
-  filterApplies,
-  projectsRead,
-  selectedProject,
-  spaceProjects,
-  withProjectParam,
-  type ProjectRow,
-} from "./model";
+import { projectsRead, spaceProjects, type ProjectRow } from "./model";
 
 const SPACE = "22222222-2222-4222-8222-222222222222";
 const OTHER = "99999999-9999-4999-8999-999999999999";
@@ -57,46 +47,6 @@ describe("spaceProjects", () => {
     expect(
       spaceProjects([{ id: "p-1", name: " ", workspaceId: SPACE }], SPACE)
     ).toEqual([{ id: "p-1", name: "p-1" }]);
-  });
-});
-
-describe("the URL state (?project=)", () => {
-  const list = spaceProjects(rows, SPACE);
-
-  it("names a project of the list", () => {
-    expect(selectedProject("p-used", list)?.name).toBe("Brand refresh");
-  });
-
-  it("an id the space does not list is no filter (a stale link)", () => {
-    expect(selectedProject("p-elsewhere", list)).toBeNull();
-    expect(selectedProject("", list)).toBeNull();
-    expect(selectedProject(null, list)).toBeNull();
-  });
-
-  it("sets and clears the param, leaving the others", () => {
-    const params = new URLSearchParams("tab=home&layer=data");
-    withProjectParam(params, "p-used");
-    expect(params.get(PROJECT_PARAM)).toBe("p-used");
-    expect(params.get("layer")).toBe("data");
-    withProjectParam(params, null);
-    expect(params.has(PROJECT_PARAM)).toBe(false);
-    expect(params.toString()).toBe("tab=home&layer=data");
-  });
-});
-
-describe("filterApplies", () => {
-  it("only a cell Home on the Home tab can be narrowed", () => {
-    expect(filterApplies("home", "cell")).toBe(true);
-    for (const state of [
-      "surface",
-      "unbound",
-      "undrawable",
-      "loading",
-      "failed",
-    ]) {
-      expect(filterApplies("home", state)).toBe(false);
-    }
-    expect(filterApplies("members", "cell")).toBe(false);
   });
 });
 

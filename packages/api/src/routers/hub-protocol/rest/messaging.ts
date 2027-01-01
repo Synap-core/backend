@@ -26,6 +26,7 @@ import {
   entities,
   ChannelType,
   ensureExternalChannel,
+  ExternalChannelHeldError,
   getRequestGrant,
 } from "@synap/database";
 import {
@@ -1335,6 +1336,10 @@ export function registerMessagingRoutes(app: HubHono): void {
 
         return c.json({ channelId }, 200);
       } catch (err) {
+        // A conversation is its owner's: this one can't be the caller's yet.
+        if (err instanceof ExternalChannelHeldError) {
+          return c.json({ error: err.message }, 409) as never;
+        }
         logger.error(
           { err, userId, entityId, externalThreadId },
           "POST /messaging/channels/connect failed"

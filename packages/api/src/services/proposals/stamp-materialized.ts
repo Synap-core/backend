@@ -225,6 +225,12 @@ export interface MaterializedReceiptEntry {
   reason?: string;
   /** Set on a `not_run` op that was tried and failed itself. */
   failed?: true;
+  /**
+   * On a `landed` or `linked` op: the parts of it that did NOT apply, each a
+   * safe sentence (a role it carried that did not attach, a stage move that
+   * did not happen). The op landed; these did not, and the person is told.
+   */
+  notApplied?: string[];
 }
 
 /** The fields only a stopped run stamps — owned by the NEWEST stamp. */
@@ -1136,10 +1142,13 @@ function settleOps(
   landed: Set<number>;
   linked: Set<number>;
   skippedAt: Map<number, string>;
+  /** A landed op's parts that did not apply (a role, a stage move). */
+  partsAt: Map<number, string[]>;
 } {
   const landed = new Set<number>();
   const linked = new Set<number>();
   const skippedAt = new Map<number, string>();
+  const partsAt = new Map<number, string[]>();
   const settle = (
     rows: ReadonlyArray<{ opIndex: number }> | undefined,
     matched = false
@@ -1203,8 +1212,20 @@ function settleOps(
   const keys = opKeys(operations);
   for (const note of result.opNotes ?? []) {
     const at = note.opIndex;
-    // The op's own row wins (an entity whose facet did not attach landed).
-    if (landed.has(at) || linked.has(at)) continue;
+    // The op's own row wins (an entity whose facet did not attach landed),
+    // and what of it did not apply is said, never dropped.
+    if (landed.has(at) || linked.has(at)) {
+      if (note.outcome === "skipped" || note.outcome === "failed") {
+        partsAt.set(at, [
+          ...(partsAt.get(at) ?? []),
+          redactForStorage(
+            note.reason ?? "Part of it was left out.",
+            SKIPPED_REASON_MAX
+          ),
+        ]);
+      }
+      continue;
+    }
     if (note.outcome === "created") landed.add(at);
     else if (note.outcome === "linked") {
       (ownEdges.has(keys[at]!) ? landed : linked).add(at);
@@ -1215,7 +1236,7 @@ function settleOps(
       );
     }
   }
-  return { landed, linked, skippedAt };
+  return { landed, linked, skippedAt, partsAt };
 }
 
 /**
@@ -1229,12 +1250,14 @@ function buildReceipt(
   reviewed?: ReviewedPlan,
   unrun?: ReadonlyMap<number, { reason: string; failed?: true }>
 ): MaterializedReceiptEntry[] {
-  const { landed, linked, skippedAt } = settleOps(operations, result);
+  const { landed, linked, skippedAt, partsAt } = settleOps(operations, result);
   const keys = runKeys(operations, reviewed);
   const ran = operations.map((op, opIndex): MaterializedReceiptEntry => {
     const base = { key: keys[opIndex]!, opIndex, op: op.op };
-    if (landed.has(opIndex)) return { ...base, state: "landed" };
-    if (linked.has(opIndex)) return { ...base, state: "linked" };
+    const parts = partsAt.get(opIndex);
+    const notApplied = parts?.length ? { notApplied: parts } : {};
+    if (landed.has(opIndex)) return { ...base, state: "landed", ...notApplied };
+    if (linked.has(opIndex)) return { ...base, state: "linked", ...notApplied };
     const skipped = skippedAt.get(opIndex);
     if (skipped !== undefined) {
       return { ...base, state: "skipped", reason: skipped };

@@ -6,13 +6,15 @@
  *      read), and the rows the table holds open.
  *   2. COMPARE the two BEFORE anything is repaired. What differs is what the
  *      events alone did not keep right: a row they missed, a row they left
- *      open, a row in the wrong fold. A few differences have no event to miss
- *      (an agent goes quiet, seven days pass): they count too, by kind.
+ *      open, a row in the wrong fold. What moves with no event at all (an agent
+ *      goes quiet, a notification is read) is counted apart (`no-event.ts`).
  *      A row whose event is still queued is late, not missed: counted apart.
  *   3. REPAIR the table with that same read.
  *
  * So a missed event is reported although it is repaired in the same tick.
  * The first walk over the people FILLS the table and compares nothing.
+ *
+ * Then it deletes rows settled over {@link SETTLED_KEPT_DAYS} days ago.
  *
  * BOUND: at most {@link PEOPLE_PER_TICK} people, and no new person once
  * {@link TICK_BUDGET_MS} is spent; the next tick goes on after the last one.
@@ -27,15 +29,19 @@
 import { createLogger } from "@synap-core/core";
 import {
   and,
+  asc,
   db,
   drizzleSql,
   eq,
   focusSessions,
+  inArray,
   isNull,
+  lt,
   needsYouItems,
   users,
+  type NeedsYouItemRow,
 } from "@synap/database";
-import { MINUTE_MS } from "@synap-core/types/time";
+import { DAY_MS, MINUTE_MS } from "@synap-core/types/time";
 import { NEEDS_YOU_PROJECTION_QUEUE } from "@synap/jobs/workers/needs-you-projection.js";
 import {
   readPodSettingsKey,
@@ -43,6 +49,7 @@ import {
 } from "../../media-copy/backfill-media-copy.js";
 import { diffReadRows } from "./diff.js";
 import { PERSON_FAMILIES } from "./kinds.js";
+import { movesWithNoEvent } from "./no-event.js";
 import { readPersonRows } from "./person-projector.js";
 import { NEEDS_YOU_PROJECTION_SETTING } from "./reactor.js";
 import { applyAttentionDiff } from "./rows.js";
@@ -58,6 +65,44 @@ export const TICK_BUDGET_MS = MINUTE_MS;
 const KEPT_PEOPLE = 10;
 const KEPT_SESSIONS = 5;
 
+/**
+ * How long a settled row stays. It is a copy: the request, the session or the
+ * notification keeps its own decision, whatever its age.
+ */
+export const SETTLED_KEPT_DAYS = 30;
+/** Settled rows one tick deletes at most. */
+export const CLEAN_PER_TICK = 500;
+
+/** Delete the oldest settled rows past their time; returns how many. */
+export async function cleanSettledRows(
+  now: Date = new Date(),
+  limit: number = CLEAN_PER_TICK
+): Promise<number> {
+  const old = lt(
+    needsYouItems.settledAt,
+    new Date(now.getTime() - SETTLED_KEPT_DAYS * DAY_MS)
+  );
+  const gone = await db
+    .delete(needsYouItems)
+    .where(
+      and(
+        // Read again on the row deleted: one reopened meanwhile stays.
+        old,
+        inArray(
+          needsYouItems.attentionKey,
+          db
+            .select({ key: needsYouItems.attentionKey })
+            .from(needsYouItems)
+            .where(old)
+            .orderBy(asc(needsYouItems.settledAt))
+            .limit(limit)
+        )
+      )
+    )
+    .returning({ key: needsYouItems.attentionKey });
+  return gone.length;
+}
+
 /** What the events alone had kept, against what waits now. */
 export interface ShadowCounts {
   /** Rows waiting now, and rows the table held open. */
@@ -71,6 +116,8 @@ export interface ShadowCounts {
   moved: number;
   /** Would be one of the three, but its event is still queued. */
   late: number;
+  /** Would be one of the three, but it moves with no event (`no-event.ts`). */
+  timed: number;
   /** In both, same fold, other words, place or priority. No difference. */
   changed: number;
 }
@@ -111,6 +158,7 @@ const noCounts = (): ShadowCounts => ({
   extra: 0,
   moved: 0,
   late: 0,
+  timed: 0,
   changed: 0,
 });
 
@@ -156,6 +204,23 @@ async function queuedTargets(): Promise<Set<string>> {
   }
 }
 
+/** Of these rows, the ones the table already holds, settled. */
+async function rowsKept(
+  rows: ReadonlyArray<{ attentionKey: string }>
+): Promise<Set<string>> {
+  if (rows.length === 0) return new Set();
+  const kept = await db
+    .select({ key: needsYouItems.attentionKey })
+    .from(needsYouItems)
+    .where(
+      inArray(
+        needsYouItems.attentionKey,
+        rows.map((r) => r.attentionKey)
+      )
+    );
+  return new Set(kept.map((r) => r.key));
+}
+
 /** One person: read once, compare, then bring the table to what was read. */
 export async function checkPerson(userId: string): Promise<PersonShadow> {
   const read = await readPersonRows(userId);
@@ -179,19 +244,32 @@ export async function checkPerson(userId: string): Promise<PersonShadow> {
     capped: [...read.capped],
     sessionIds: [],
   };
+  const arriving = new Set(diff.insert.map((r) => r.attentionKey));
+  const leaving = new Set(diff.settle);
+  const settledBefore = await rowsKept(
+    diff.insert.filter((r) => r.kind === PERSON_FAMILIES.notification)
+  );
   const sessions = new Set<string>();
   const found = diff.insert.length + diff.update.length + diff.settle.length;
   const queued = found > 0 ? await queuedTargets() : new Set<string>();
   const count = (
     key: keyof ShadowCounts,
-    row: { kind: string; sessionId: string | null }
+    row: Pick<NeedsYouItemRow, "kind" | "sessionId" | "attentionKey">,
+    folds?: readonly [string, string]
   ) => {
     const differs = key === "missing" || key === "extra" || key === "moved";
     const late = differs && queued.has(targetOf(userId, row));
-    const as = late ? "late" : key;
+    const timed =
+      differs &&
+      movesWithNoEvent(row, key, {
+        folds,
+        opposite: key === "missing" ? leaving : arriving,
+        settledBefore: settledBefore.has(row.attentionKey),
+      });
+    const as = late ? "late" : timed ? "timed" : key;
     (out.byKind[row.kind] ??= noCounts())[as]++;
     out[as]++;
-    if (differs && !late && row.sessionId) sessions.add(row.sessionId);
+    if (as === key && differs && row.sessionId) sessions.add(row.sessionId);
   };
   // One row per key, as the table holds it.
   for (const row of new Map(read.rows.map((r) => [r.attentionKey, r])).values())
@@ -201,7 +279,10 @@ export async function checkPerson(userId: string): Promise<PersonShadow> {
   for (const key of diff.settle) count("extra", before.get(key)!);
   for (const row of diff.update) {
     const was = before.get(row.attentionKey)!;
-    count(was.needsYouClass === row.needsYouClass ? "changed" : "moved", row);
+    count(was.needsYouClass === row.needsYouClass ? "changed" : "moved", row, [
+      was.needsYouClass,
+      row.needsYouClass,
+    ]);
   }
   out.sessionIds = [...sessions].slice(0, KEPT_SESSIONS);
 
@@ -317,6 +398,8 @@ async function tick(): Promise<NeedsYouShadowState | null> {
     return null;
   }
   const { result, after } = await walk(state.after ?? null);
+  const cleaned = await cleanSettledRows();
+  if (cleaned > 0) logger.info({ cleaned }, "needs_you.settled_cleaned");
   let next: NeedsYouShadowState;
   if (state.filledAt) {
     const past = state.history;

@@ -198,6 +198,7 @@ export function useProposalDecision(
         reason: reason?.trim() || undefined,
       }),
     approving: approveMutation.isPending || reviseMutation.isPending,
+    sending: approveMutation.isSending,
     rejecting: rejectMutation.isPending,
     busy:
       approveMutation.isPending ||

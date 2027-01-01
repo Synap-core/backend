@@ -8,6 +8,7 @@
  * before the privileged `governance_rules` insert (see the comment inline).
  */
 
+import { connectionMatchRule } from "../../services/event-sync/private-landing.js";
 import { isImportGraphProposalType } from "../../services/import/import-graph-proposal-types.js";
 import { withProposalTargetPlace } from "../../access/proposal-target-place.js";
 import { settleGenerateRunOnDecision } from "../../services/playbooks/generate-run-decision.js";
@@ -1448,6 +1449,30 @@ async function applyProposalApprovalInner(
 
     // Shared materialization: N entities → ref map → M relations.
     // Same logic the user-import (/import/apply) path uses.
+    // A personal connection's import: every record an op would match or link
+    // is asked the ONE question again right at the write
+    // (`services/event-sync/private-landing.ts`), from the connection the
+    // sync door stamped on the proposal.
+    const syncStamp = (
+      payload as unknown as {
+        connectionSync?: {
+          connectionId?: string;
+          toolId?: string;
+          kinds?: string[];
+          kindByRef?: Record<string, string>;
+        };
+      }
+    ).connectionSync;
+    const matchRule = syncStamp?.connectionId
+      ? await connectionMatchRule(
+          {
+            connectionId: syncStamp.connectionId,
+            toolId: syncStamp.toolId,
+            kinds: syncStamp.kinds,
+          },
+          proposal.subjectUserId ?? proposal.createdBy ?? userId
+        )
+      : null;
     let materializeResult: Awaited<
       ReturnType<typeof materializeCompositeGraph>
     >;
@@ -1523,6 +1548,46 @@ async function applyProposalApprovalInner(
           // created instead of duplicating it — and `import.apply`, now routed
           // through this door (intake D7), keeps the retry safety it had.
           idempotency: approvalIdempotency(db, { userId, proposal }),
+          ...(matchRule
+            ? {
+                matchRule: {
+                  guardFor: (_op, ref) => (entityId) =>
+                    matchRule.classify(
+                      db,
+                      entityId,
+                      syncStamp?.kindByRef?.[ref]
+                    ),
+                  edgeEnds: async (ends) => {
+                    const verdicts = await matchRule.classifyMany(
+                      db,
+                      ends.map((e) => ({
+                        id: e.id,
+                        kind: syncStamp?.kindByRef?.[e.ref],
+                      }))
+                    );
+                    return new Set(
+                      [...verdicts]
+                        .filter(([, v]) => v !== "own")
+                        .map(([id]) => id)
+                    );
+                  },
+                  held: async (op, ref, entityId) => {
+                    const link =
+                      op.op === "create_entity"
+                        ? op.externalLinks?.[0]
+                        : undefined;
+                    if (link) {
+                      await matchRule.remember(
+                        syncStamp?.kindByRef?.[ref],
+                        link.provider,
+                        link.externalId,
+                        entityId
+                      );
+                    }
+                  },
+                },
+              }
+            : {}),
           // Graph submitters persist their origin in proposal data. Reuse it
           // on approval so source attribution survives the proposal boundary.
           // `data.source` carries TWO vocabularies under one name: a graph

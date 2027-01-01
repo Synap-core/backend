@@ -1,6 +1,7 @@
 import { execSync } from "child_process";
 import { resolve, join, relative } from "path";
-import { writeFileSync, readFileSync } from "fs";
+import { writeFileSync, readFileSync, existsSync } from "fs";
+import { tmpdir } from "os";
 
 import { sortStringLiteralUnions } from "./sort-literal-unions.mjs";
 import { schemaHashOf } from "./schema-hash.mjs";
@@ -17,6 +18,25 @@ const ENTRY_FILE = join(ROOT_DIR, "src/root.ts");
 // guard that exits 0 when it could not generate proves nothing: the committed
 // file would "match" itself.
 const CHECK = process.argv.includes("--check");
+
+// CI test jobs (the Full suite shards) build the workspace to run tests and
+// have no use for a regenerated contract file: the Release gate's
+// `gen-types:check` (always a full generation, never skipped) is what proves
+// the committed file is what the generator produces, and it fails the run on a
+// difference. dts-bundle-generator is ~2.5 min of every shard's ~4.4 min build
+// (measured 2026-12-31, merge-queue run 52963946723). The monorepo-setup
+// action drops this marker file when its `skip-gen-types` input is "true"; a
+// shard then reads the committed file, which equals the regenerated one
+// whenever the Release gate is green. A marker file, not an env var: turbo
+// strips undeclared env vars from a task, and declaring one would change
+// every task hash.
+const SKIP_MARKER = join(tmpdir(), "synap-ci-skip-gen-types");
+if (!CHECK && existsSync(SKIP_MARKER)) {
+  console.log(
+    "⏭  Skipping API types generation (CI test job; the Release gate's gen-types:check proves the committed file)."
+  );
+  process.exit(0);
+}
 
 console.log("🛠  Generating API types...");
 

@@ -276,6 +276,28 @@ const proposalSetupShape = {
 } as const;
 
 /**
+ * WHO MAY DECIDE: whether the PERSON reading may decide this proposal, and why
+ * or why not. Produced by `resolveViewerReviewVerdicts` at the door that read
+ * the row (the approve door's own ladder), FORWARDED here like `setup`. Absent
+ * = this door did not ask it (an agent's key), never "no".
+ */
+const viewerReviewShape = {
+  viewerCanReview: z
+    .boolean()
+    .optional()
+    .describe(
+      "May the person reading decide this proposal? Absent on an agent's key."
+    ),
+  viewerCanReviewReason: z
+    .string()
+    .optional()
+    .describe(
+      "Why, or why not: e.g. `owner`, `admin`, `session-only`, " +
+        "`not-authorized: requires <role>`."
+    ),
+} as const;
+
+/**
  * Stamp the class fields onto a raw proposal row. THE producer behind
  * `WireProposalSchema`'s `class` — a declared field with no producer is the
  * exact shape of the T4 finding ("a DECLARED zod schema IS the contract"), so
@@ -360,6 +382,7 @@ export const WireProposalSchema = z
     ...proposalClassShape,
     ...proposalSetupShape,
     ...proposalFateShape,
+    ...viewerReviewShape,
   })
   .openapi("Proposal");
 
@@ -451,6 +474,7 @@ export const ProposalBasicSchema = z
     // the MCP list is exactly the door that cannot afford the full payload.
     ...proposalSetupShape,
     ...proposalFateShape,
+    ...viewerReviewShape,
   })
   .openapi("ProposalBasic");
 
@@ -575,6 +599,12 @@ export function toProposalBasic(row: Record<string, unknown>): ProposalBasic {
     // FORWARDED like `setup`: produced by `resolveProposalWaits` at the list
     // door that feeds this projection.
     ...(row.waits ? { waits: row.waits as ProposalBasic["waits"] } : {}),
+    ...(typeof row.viewerCanReview === "boolean"
+      ? {
+          viewerCanReview: row.viewerCanReview,
+          viewerCanReviewReason: row.viewerCanReviewReason as string,
+        }
+      : {}),
   };
 }
 
@@ -606,6 +636,15 @@ export const ListProposalsQuerySchema = z
           "the rest of the list — an id the caller cannot see is omitted. " +
           "Combine with `status=all` to resolve ids whatever their status, and " +
           "a `limit` at least the batch size."
+      ),
+    decidable: z
+      .literal("me")
+      .optional()
+      .describe(
+        "`me`: only the proposals the person reading may decide themselves " +
+          "(the same answer as each row's `viewerCanReview`). `total` counts " +
+          "the same rows, and the reply's `decidable` says whether it is " +
+          "exact. Not applied for an agent's key."
       ),
     recipient: uuidQueryParam
       .optional()

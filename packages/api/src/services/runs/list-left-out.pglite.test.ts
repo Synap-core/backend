@@ -90,7 +90,11 @@ const company = (space: string | null, owner = ME, title = "Dupin") =>
   );
 
 /** The rule: list the companies, and for each one of them do something. */
-async function fire(scope?: "pod", tool?: Record<string, string>) {
+async function fire(
+  scope?: "pod",
+  tool?: Record<string, string>,
+  readScope?: "pod"
+) {
   const [rule, run] = [randomUUID(), randomUUID()];
   const flow = {
     nodes: [
@@ -132,8 +136,14 @@ async function fire(scope?: "pod", tool?: Record<string, string>) {
   };
   await q(
     `insert into automations (id, workspace_id, created_by, name, trigger_type, trigger_config, flow_definition, metadata, status, success_count, failure_count, run_count, version)
-     values ($1,$2,$3,'Daily client briefing','manual','{}'::jsonb,$4::jsonb,'{}'::jsonb,'active',0,0,0,1)`,
-    [rule, WORK, ME, JSON.stringify(flow)]
+     values ($1,$2,$3,'Daily client briefing','manual',$5::jsonb,$4::jsonb,'{}'::jsonb,'active',0,0,0,1)`,
+    [
+      rule,
+      WORK,
+      ME,
+      JSON.stringify(flow),
+      JSON.stringify(readScope ? { readScope } : {}),
+    ]
   );
   await q(
     `insert into automation_runs (id, automation_id, workspace_id, triggered_by, trigger_payload, status, ai_dispatch_count, started_at)
@@ -289,6 +299,15 @@ describe("a list that leaves records out", () => {
     expect((await read(COLLEAGUE, run)).all).not.toMatch(
       /notListed|does not look|Dupin/
     );
+
+    // It looks in its own space whatever the rule reads: the count says so.
+    const here = { profileSlug: "client", limit: "100" };
+    const [ordinary, pod] = [
+      await read(ME, await fire(undefined, here)),
+      await read(ME, await fire(undefined, here, "pod")),
+    ];
+    expect(ordinary.notListed).toBe(notListedWords(2));
+    expect(pod.notListed).toBe(ordinary.notListed);
 
     // A space named in the step was chosen: nothing is said.
     const chosen = await read(

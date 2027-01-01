@@ -71,6 +71,7 @@ import {
 } from "@synap/database";
 import { AUTOMATION_STATUSES } from "@synap-core/types/units";
 import {
+  AUTOMATION_READ_SCOPE_KEY,
   keepRecordClause,
   AUTOMATION_SAVE_SPACE_KEY,
   MAX_AI_DISPATCHES_PER_DAY_KEY,
@@ -132,6 +133,8 @@ export const RULE_RUN_POLICY_TRIGGER_KEYS = [
   MAX_AI_DISPATCHES_PER_DAY_KEY,
   // Where it saves in no space: chosen on the behaviour, not in the sentence.
   AUTOMATION_SAVE_SPACE_KEY,
+  // What its runs read: chosen on the behaviour, not in the sentence.
+  AUTOMATION_READ_SCOPE_KEY,
 ] as const;
 
 export function withRunPolicy(

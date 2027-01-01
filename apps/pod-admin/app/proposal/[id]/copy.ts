@@ -188,6 +188,9 @@ export const en = {
   "stopped.failed": "Could not be filed",
   "stopped.skipped": "Left out",
   "stopped.notRun": "Not tried: filing stopped before these",
+  // An approved request: what of it did not apply, and why.
+  "notApplied.title": "Not applied",
+  "notApplied.item": "{item} — {reason}",
   "stopped.kindMissing": "Kind “{kind}” isn’t available in {space}.",
   "stopped.kindMissingHere": "Kind “{kind}” isn’t available in this space.",
   "stopped.kindElsewhere": "It exists in {spaces}.",
@@ -468,6 +471,7 @@ export const en = {
   "import.approveCount": "Approve {ticked} of {total}",
   "vault.showAll": "Show all {n}",
   // The confirm sheet an app opens in a popup (`sheet-model.ts`).
+  "confirmSheet.back": "Back to the app",
   "confirmSheet.close": "You can close this window.",
   "confirmSheet.sending": "Sending your answer to the app…",
   "confirmSheet.approved": "Approved. Your answer was sent back to the app.",
@@ -494,6 +498,7 @@ export const en = {
 
 export const fr: Catalog<typeof en> = {
   "confirmSheet.changed": "Cette demande a changé\u00a0: relisez-la.",
+  "confirmSheet.back": "Revenir à l’appli",
   "confirmSheet.close": "Vous pouvez fermer cette fenêtre.",
   "confirmSheet.sending": "Envoi de votre réponse à l’application…",
   "confirmSheet.approved":
@@ -679,6 +684,8 @@ export const fr: Catalog<typeof en> = {
   "stopped.failed": "N’a pas pu être classé",
   "stopped.skipped": "Laissés de côté",
   "stopped.notRun": "Non tentés : le classement s’est arrêté avant",
+  "notApplied.title": "Non appliqué",
+  "notApplied.item": "{item} — {reason}",
   "stopped.kindMissing":
     "Le type « {kind} » n’est pas disponible dans {space}.",
   "stopped.kindMissingHere":

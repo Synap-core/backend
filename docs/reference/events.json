@@ -2916,7 +2916,10 @@
       "payloadSchema": {
         "type": "object",
         "properties": {
-          "what": { "type": "string", "enum": ["read", "start", "unnamed"] },
+          "what": {
+            "type": "string",
+            "enum": ["read", "start", "unnamed", "records", "record_start"]
+          },
           "inSpace": { "type": "boolean" }
         },
         "required": ["what", "inSpace"],

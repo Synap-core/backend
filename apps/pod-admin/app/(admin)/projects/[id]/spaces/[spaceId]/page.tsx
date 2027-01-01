@@ -10,8 +10,8 @@
  * 39964291 §4): the top bar's lens says "<Project> › <Space>" (`LensHeader`),
  * the project's sidebar stays (`scopeOf` reads the `/projects/<id>` segment)
  * with this space's row marked, and the body is the space's Home narrowed to
- * the project (`ScopeHome` with `projectFilter`, the same filter the space
- * page's "All projects" menu sets). No header block here: "Whole space" and
+ * the project (`ScopeHome` with `projectFilter`). The space's own page leads
+ * here for each of its projects ("For one project"). No header block here: "Whole space" and
  * the note "This Home shows all of <space>" are the lens menu's. A visually
  * hidden `h1` keeps the page named.
  *
@@ -101,7 +101,6 @@ function ProjectSpaceInner() {
           scope={homeScope}
           control={homeControl}
           projectFilter={project.id}
-          holdForFilter={false}
         />
       </div>
     </PageShell>
