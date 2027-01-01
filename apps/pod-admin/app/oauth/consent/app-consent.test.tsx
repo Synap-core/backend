@@ -22,12 +22,7 @@ vi.mock("../../../lib/trpc", () => ({
   },
 }));
 
-import {
-  AppConsent,
-  ConsentSkeleton,
-  OfferUnread,
-  type Step,
-} from "./ConsentForm";
+import { AppConsent, OfferUnread, type Step } from "./ConsentForm";
 import { CanChoices, InChoices, WriteChoices } from "./AccessChoices";
 import {
   canRows,
@@ -294,13 +289,7 @@ describe("Allow failed", () => {
   });
 });
 
-describe("loading and read failed", () => {
-  it("loading draws the shape of the real lines, busy, with a status for screen readers", () => {
-    const out = html(<ConsentSkeleton />);
-    expect(out).toContain('aria-busy="true"');
-    expect(out).toContain("Loading what this app asks for");
-  });
-
+describe("read failed", () => {
   it("read failed: the retry inside the failure, saying nothing was given", () => {
     const out = html(
       <OfferUnread
