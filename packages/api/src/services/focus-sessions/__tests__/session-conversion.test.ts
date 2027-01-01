@@ -177,7 +177,8 @@ vi.mock("@synap/database", async (importOriginal) => {
 
 /** The archive doors' teardown, as `safeRevert` calls it after the commit. */
 const teardown = vi.hoisted(() => [] as string[]);
-vi.mock("../../playbooks/playbook-activators.js", () => ({
+vi.mock("../../playbooks/playbook-activators.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   convergePlaybookActivatorsSafely: vi.fn(
     async (input: { playbookId: string; userId: string }) => {
       teardown.push(`activators:${input.playbookId}:${store.playbookStatus}`);
@@ -196,7 +197,8 @@ vi.mock("@synap/events", () => ({
   dispatchOwed: vi.fn(async () => 1),
 }));
 
-vi.mock("../../../lib/event-helpers.js", () => ({
+vi.mock("../../../lib/event-helpers.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   logRequested: vi.fn(async () => undefined),
 }));
 

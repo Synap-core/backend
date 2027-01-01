@@ -65,7 +65,8 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 
-vi.mock("../access/session-visibility.js", () => ({
+vi.mock("../access/session-visibility.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   sessionReaderIds: vi.fn(),
 }));
 

@@ -50,7 +50,8 @@ vi.mock("@synap/events", () => ({
     },
   }),
 }));
-vi.mock("../channel-visibility.js", () => ({
+vi.mock("../channel-visibility.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   listChannelAudienceUserIds: async () => h.channelReaders,
 }));
 

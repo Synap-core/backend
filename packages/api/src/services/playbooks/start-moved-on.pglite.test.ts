@@ -60,7 +60,8 @@ vi.mock("../../routers/playbooks.js", () => ({
     }),
   },
 }));
-vi.mock("../../notifications/mark-proposal-notifications-actioned.js", () => ({
+vi.mock("../../notifications/mark-proposal-notifications-actioned.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   markProposalNotificationsActioned: vi.fn(),
 }));
 

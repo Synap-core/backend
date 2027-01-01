@@ -107,7 +107,8 @@ vi.mock("../../utils/split-brain-service.js", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return { ...actual, isPodReadOnly: async () => false };
 });
-vi.mock("../../lib/event-helpers.js", () => ({
+vi.mock("../../lib/event-helpers.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   logRequested: async () => undefined,
 }));
 vi.mock("../../services/proposals/expire-lapsed-proposals.js", () => ({

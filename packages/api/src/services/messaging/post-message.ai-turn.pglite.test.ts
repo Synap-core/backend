@@ -49,7 +49,8 @@ vi.mock("@synap-core/core", async (importOriginal) => ({
     debug: vi.fn(),
   }),
 }));
-vi.mock("../../utils/channel-visibility.js", () => ({
+vi.mock("../../utils/channel-visibility.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   channelVisibilityWhere: () => undefined,
 }));
 vi.mock("./notify-room-post.js", () => ({

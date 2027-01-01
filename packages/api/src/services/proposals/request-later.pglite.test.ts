@@ -31,7 +31,8 @@ vi.mock("@synap/database", async (importOriginal) => {
   return { ...actual, db: drizzle(client) };
 });
 
-vi.mock("../../utils/proposal-visibility.js", () => ({
+vi.mock("../../utils/proposal-visibility.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   assertProposalVisibleTo: async () => undefined,
 }));
 

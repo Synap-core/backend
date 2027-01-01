@@ -88,7 +88,8 @@ vi.mock("./stamp-materialized.js", () => ({
   buildMaterializedRecord: () => ({ entityIds: ["ent-1"] }),
   stampMaterialized: h.stamp,
 }));
-vi.mock("../../notifications/mark-proposal-notifications-actioned.js", () => ({
+vi.mock("../../notifications/mark-proposal-notifications-actioned.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   markProposalNotificationsActioned: () => undefined,
 }));
 

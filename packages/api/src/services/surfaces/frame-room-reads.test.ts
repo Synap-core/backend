@@ -31,7 +31,8 @@ const h = vi.hoisted(() => ({
 vi.mock("@synap/database", (importOriginal) =>
   databaseMock(importOriginal, { db: {} })
 );
-vi.mock("../../utils/channel-visibility.js", () => ({
+vi.mock("../../utils/channel-visibility.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   canUserSeeChannel: async () => h.visible,
 }));
 vi.mock("../../routers/proposals.js", () => ({

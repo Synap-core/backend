@@ -120,7 +120,8 @@ vi.mock(
     expireSessionEphemerals: async () => 0,
   })
 );
-vi.mock("../../../lib/event-helpers.js", () => ({
+vi.mock("../../../lib/event-helpers.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   logRequested: async () => "evt",
 }));
 vi.mock("../../../notifications/expo-push.js", () => ({

@@ -24,7 +24,8 @@ vi.mock("@synap-core/core", async (importOriginal) => ({
 // The channel floor's predicate is the canonical `channelVisibilityWhere`; it is
 // unit-tested at its own door. Stub it here so this file's DB mock does not have
 // to model the whole channels/workspace-membership schema.
-vi.mock("../../utils/channel-visibility.js", () => ({
+vi.mock("../../utils/channel-visibility.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   channelVisibilityWhere: () => undefined,
 }));
 

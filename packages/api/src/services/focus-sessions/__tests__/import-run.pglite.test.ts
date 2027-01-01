@@ -29,10 +29,11 @@ vi.mock("@synap/database", async (importOriginal) => {
   return { ...actual, db: drizzle(client) };
 });
 
-vi.mock("../../../access/session-visibility.js", async () => {
+vi.mock("../../../access/session-visibility.js", async (importOriginal) => {
   const { sql, eq } = await import("drizzle-orm");
   const { focusSessions } = await import("@synap/database");
   return {
+    ...(await importOriginal<Record<string, unknown>>()),
     sessionReadableWhere: (r: { userId: string; roster?: boolean }) =>
       r.roster ? sql`true` : eq(focusSessions.userId, r.userId),
   };

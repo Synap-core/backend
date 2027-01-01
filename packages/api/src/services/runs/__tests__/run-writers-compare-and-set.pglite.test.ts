@@ -72,7 +72,8 @@ vi.mock("../../playbooks/executors/registry.js", () => ({
 vi.mock("../../focus-sessions/notify-needs-you.js", () => ({
   notifySessionNeedsYou: async () => undefined,
 }));
-vi.mock("../../../lib/event-helpers.js", () => ({
+vi.mock("../../../lib/event-helpers.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   logRequested: async () => "evt",
 }));
 

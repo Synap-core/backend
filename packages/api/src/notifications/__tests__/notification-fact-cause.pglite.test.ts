@@ -55,7 +55,8 @@ vi.mock("../expo-push.js", () => ({
 vi.mock("../../utils/chat-realtime-broadcast.js", () => ({
   emitChatEvent: () => undefined,
 }));
-vi.mock("../../lib/event-helpers.js", () => ({
+vi.mock("../../lib/event-helpers.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   logRequested: async () => undefined,
 }));
 

@@ -36,7 +36,8 @@ vi.mock("../../focus-sessions/session-conversion.js", () => ({
     undoUntil: "2099-01-01T00:00:00.000Z",
   })),
 }));
-vi.mock("../../../lib/event-helpers.js", () => ({
+vi.mock("../../../lib/event-helpers.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   logRequested: vi.fn(async () => undefined),
 }));
 vi.mock("@synap/events", async () => {

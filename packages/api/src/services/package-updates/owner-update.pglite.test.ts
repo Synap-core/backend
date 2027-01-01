@@ -161,7 +161,8 @@ vi.mock("../../utils/audit-log.js", () => ({
 vi.mock("../../utils/split-brain-service.js", () => ({
   isPodReadOnly: vi.fn().mockResolvedValue(false),
 }));
-vi.mock("../playbooks/playbook-activators.js", () => ({
+vi.mock("../playbooks/playbook-activators.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   convergePlaybookActivatorsSafely: async () => undefined,
 }));
 

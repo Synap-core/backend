@@ -158,7 +158,8 @@ vi.mock("../../../utils/split-brain-service.js", () => ({
   isPodReadOnly: vi.fn().mockResolvedValue(false),
 }));
 vi.mock("@synap/events", () => ({}));
-vi.mock("../../../services/playbooks/playbook-activators.js", () => ({
+vi.mock("../../../services/playbooks/playbook-activators.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   convergePlaybookActivatorsSafely: async (i: { playbookId: string }) => {
     h.converged.push(i.playbookId);
   },

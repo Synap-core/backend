@@ -69,7 +69,8 @@ vi.mock("@synap/events", async (importOriginal) => ({
   })),
   dispatchOwed: vi.fn(async () => 1),
 }));
-vi.mock("../../../lib/event-helpers.js", () => ({
+vi.mock("../../../lib/event-helpers.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   logRequested: vi.fn(async () => "event-id"),
 }));
 vi.mock("../complete-session.js", () => ({

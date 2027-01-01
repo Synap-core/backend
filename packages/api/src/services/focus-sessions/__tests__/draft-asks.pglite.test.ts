@@ -99,7 +99,8 @@ vi.mock("../../../utils/channel-visibility.js", async () => {
   const { sql } = await import("drizzle-orm");
   return { channelVisibilityWhere: () => sql`true` };
 });
-vi.mock("../../../lib/event-helpers.js", () => ({
+vi.mock("../../../lib/event-helpers.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   logRequested: async (
     _userId: string,
     type: string,

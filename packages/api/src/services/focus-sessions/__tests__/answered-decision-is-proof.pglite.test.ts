@@ -96,7 +96,8 @@ vi.mock("../../../utils/domain-event-bridge.js", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return { ...actual, emitHubRealtimeEvent: () => undefined };
 });
-vi.mock("../../../lib/event-helpers.js", () => ({
+vi.mock("../../../lib/event-helpers.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   logRequested: async () => "evt",
 }));
 vi.mock("../accept-on-engagement.js", () => ({

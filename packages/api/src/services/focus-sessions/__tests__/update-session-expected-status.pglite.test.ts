@@ -125,7 +125,8 @@ vi.mock("../../../utils/permission-check.js", async (importOriginal) => {
         : actual.checkPermissionOrPropose(o),
   };
 });
-vi.mock("../../../lib/event-helpers.js", () => ({
+vi.mock("../../../lib/event-helpers.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   logRequested: async () => undefined,
 }));
 vi.mock("../../proposals/expire-lapsed-proposals.js", () => ({

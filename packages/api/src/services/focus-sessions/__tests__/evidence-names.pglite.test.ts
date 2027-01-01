@@ -58,7 +58,8 @@ vi.mock("@synap/events", async (importOriginal) => ({
   dispatchLifecycleTransition: vi.fn(async () => undefined),
   getBoss: () => ({ send: async () => null }),
 }));
-vi.mock("../../../lib/event-helpers.js", () => ({
+vi.mock("../../../lib/event-helpers.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   logRequested: async () => undefined,
 }));
 vi.mock("../../../utils/domain-event-bridge.js", async (importOriginal) => ({

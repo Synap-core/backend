@@ -96,7 +96,8 @@ vi.mock("../../utils/personal-channel.js", () => ({
   ensureAgentThread: async () => ({ id: "chan-1" }),
   getAgentIdBySlug: async () => "orchestrator-id",
 }));
-vi.mock("../../utils/channel-visibility.js", () => ({
+vi.mock("../../utils/channel-visibility.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   channelVisibilityWhere: () => ({}),
 }));
 vi.mock("../../utils/user-default-workspace.js", () => ({

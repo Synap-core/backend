@@ -26,7 +26,8 @@ vi.mock("@synap/database", async (importOriginal) => ({
 vi.mock("@synap/jobs/workers/proposal-reviewed-notifier.js", () => ({
   PROPOSAL_REVIEWED_NOTIFY_QUEUE: "proposal-reviewed-notify",
 }));
-vi.mock("./mark-proposal-notifications-actioned.js", () => ({
+vi.mock("./mark-proposal-notifications-actioned.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   markProposalNotificationsActioned: marked,
 }));
 

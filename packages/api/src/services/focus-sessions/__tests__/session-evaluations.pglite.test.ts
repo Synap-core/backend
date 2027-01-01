@@ -112,7 +112,8 @@ vi.mock("../participants.js", async (importOriginal) => {
       rows.map((r) => ({ ...r, participants: [] })),
   };
 });
-vi.mock("../../../lib/event-helpers.js", () => ({
+vi.mock("../../../lib/event-helpers.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   logRequested: async () => undefined,
 }));
 vi.mock("../../proposals/expire-lapsed-proposals.js", () => ({

@@ -96,7 +96,8 @@ vi.mock("@synap/database", async (importOriginal) => {
     EventRepository,
   };
 });
-vi.mock("../../../lib/event-helpers.js", () => ({
+vi.mock("../../../lib/event-helpers.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   logRequested: vi.fn(async () => undefined),
 }));
 vi.mock("@synap/events", async (importOriginal) => ({

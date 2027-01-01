@@ -144,7 +144,8 @@ vi.mock("../../utils/chat-realtime-broadcast.js", () => ({
 vi.mock("../../utils/domain-event-bridge.js", () => ({
   emitHubRealtimeEvent: () => undefined,
 }));
-vi.mock("../../lib/event-helpers.js", () => ({
+vi.mock("../../lib/event-helpers.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   logRequested: async () => "evt",
 }));
 

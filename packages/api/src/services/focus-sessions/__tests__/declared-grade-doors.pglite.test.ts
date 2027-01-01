@@ -79,7 +79,8 @@ vi.mock("@synap/events", async (importOriginal) => {
     }),
   };
 });
-vi.mock("../../../lib/event-helpers.js", () => ({
+vi.mock("../../../lib/event-helpers.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   logRequested: async () => undefined,
 }));
 vi.mock("../notify-needs-you.js", async (importOriginal) => {

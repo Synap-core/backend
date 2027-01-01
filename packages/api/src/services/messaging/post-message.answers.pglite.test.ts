@@ -23,7 +23,8 @@ vi.mock("@synap/database", async (importOriginal) => {
   });
   return mocked;
 });
-vi.mock("../../utils/channel-visibility.js", () => ({
+vi.mock("../../utils/channel-visibility.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   channelVisibilityWhere: () => undefined,
 }));
 vi.mock("./notify-room-post.js", () => ({

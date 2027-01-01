@@ -46,7 +46,8 @@ const h = vi.hoisted(() => ({
   insertedKeys: new Set<string>(),
 }));
 
-vi.mock("../../utils/proposal-visibility.js", () => ({
+vi.mock("../../utils/proposal-visibility.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   assertProposalVisibleTo: vi.fn(async () => {
     if (h.visibilityError) throw h.visibilityError;
   }),

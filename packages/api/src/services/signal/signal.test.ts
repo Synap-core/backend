@@ -47,7 +47,8 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 
-vi.mock("../../utils/channel-visibility.js", () => ({
+vi.mock("../../utils/channel-visibility.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   channelVisibilityWhere: mockChannelVisibility,
 }));
 // The OWNERSHIP half of the floor. Mocked to a marker for the same reason

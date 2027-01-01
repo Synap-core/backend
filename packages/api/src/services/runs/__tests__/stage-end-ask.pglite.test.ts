@@ -108,7 +108,8 @@ vi.mock("../../../utils/channel-visibility.js", async (importOriginal) => {
     channelVisibilityWhere: () => sql`true`,
   };
 });
-vi.mock("../../../lib/event-helpers.js", () => ({
+vi.mock("../../../lib/event-helpers.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   logRequested: async () => "evt",
 }));
 // Pass-through: the REAL locked slot write, except when a test makes the ask

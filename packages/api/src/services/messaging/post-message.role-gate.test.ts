@@ -25,7 +25,8 @@ vi.mock("@synap-core/core", async (importOriginal) => ({
 // unit-tested at its own door — stub it so this file's DB mock need not model
 // the channels/workspace-membership schema. The floor itself is covered by
 // `post-message.channel-floor.test.ts`.
-vi.mock("../../utils/channel-visibility.js", () => ({
+vi.mock("../../utils/channel-visibility.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   channelVisibilityWhere: () => undefined,
 }));
 

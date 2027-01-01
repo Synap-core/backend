@@ -41,7 +41,8 @@ vi.mock("../focus-sessions/session-conversion.js", () => ({
   })),
 }));
 
-vi.mock("../../lib/event-helpers.js", () => ({
+vi.mock("../../lib/event-helpers.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   logRequested: vi.fn(async () => undefined),
 }));
 

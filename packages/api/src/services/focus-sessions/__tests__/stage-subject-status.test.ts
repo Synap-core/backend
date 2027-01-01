@@ -55,7 +55,8 @@ const subjectProfile = vi.hoisted(() => ({
     lifecycleProperty: null as string | null,
   })),
 }));
-vi.mock("../../playbooks/playbook-activators.js", () => ({
+vi.mock("../../playbooks/playbook-activators.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   readSubjectProfile: subjectProfile.read,
 }));
 

@@ -96,7 +96,8 @@ vi.mock("@synap/database/schema", () => {
   };
 });
 vi.mock("@synap/shared-utils", () => ({ safePublicFetch: h.fetch }));
-vi.mock("../channel-visibility.js", () => ({
+vi.mock("../channel-visibility.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   listChannelAudienceUserIds: async (_db: unknown, channelId: string) =>
     h.channelReaders.get(channelId) ?? [],
 }));

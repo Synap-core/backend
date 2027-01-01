@@ -21,7 +21,8 @@ vi.mock("../../utils/store-entity-source-blob.js", () => ({
     discardProposalSourceBlobMock(...a),
 }));
 
-vi.mock("../../notifications/mark-proposal-notifications-actioned.js", () => ({
+vi.mock("../../notifications/mark-proposal-notifications-actioned.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   markProposalNotificationsActioned: vi.fn(),
 }));
 

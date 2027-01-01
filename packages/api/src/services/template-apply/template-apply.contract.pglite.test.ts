@@ -299,7 +299,8 @@ vi.mock("@synap/events", async (importOriginal) => ({
   dispatchOwed: async () => 0,
 }));
 vi.mock("@synap/storage", () => ({ storage: {} }));
-vi.mock("../playbooks/playbook-activators.js", () => ({
+vi.mock("../playbooks/playbook-activators.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   convergePlaybookActivatorsSafely: async () => undefined,
 }));
 
