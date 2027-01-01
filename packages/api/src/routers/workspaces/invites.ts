@@ -6,6 +6,7 @@
  * generated `workspaces:` type stays byte-identical.
  */
 
+import { doorMeta } from "../../access/door-rule.js";
 import { z } from "zod";
 import {
   podAdminProcedure,
@@ -465,6 +466,13 @@ export const inviteProcedures = {
    * Remove member from workspace
    */
   removeMember: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "governed",
+        act: "space.manage",
+        target: { on: "space", field: "workspaceId" },
+      })
+    )
     .input(
       z.object({
         workspaceId: z.string().uuid(),

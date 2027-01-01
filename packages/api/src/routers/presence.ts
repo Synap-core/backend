@@ -37,6 +37,7 @@
  * Contract: pod document "W3 pod-first: proof of presence on the pod".
  */
 
+import { doorMeta } from "../access/door-rule.js";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import {
@@ -866,51 +867,53 @@ export const presenceRouter = router({
       }),
 
     /** Remove the person's 2FA app. Under `enforce`, never below two ways in. */
-    remove: protectedProcedure.mutation(async ({ ctx }) => {
-      assertSignedInPerson(ctx, SIGNED_IN);
-      await assertKeepsTwoWaysIn({
-        userId: ctx.userId,
-        after: (c) => ({ ...c, totp: false }),
-      });
-      const ended = await db
-        .update(presenceTotpFactors)
-        .set({ revokedAt: new Date() })
-        .where(
-          and(
-            eq(presenceTotpFactors.userId, ctx.userId),
-            isNull(presenceTotpFactors.revokedAt)
+    remove: protectedProcedure
+      .meta(doorMeta({ class: "person-only", target: { on: "own" } }))
+      .mutation(async ({ ctx }) => {
+        assertSignedInPerson(ctx, SIGNED_IN);
+        await assertKeepsTwoWaysIn({
+          userId: ctx.userId,
+          after: (c) => ({ ...c, totp: false }),
+        });
+        const ended = await db
+          .update(presenceTotpFactors)
+          .set({ revokedAt: new Date() })
+          .where(
+            and(
+              eq(presenceTotpFactors.userId, ctx.userId),
+              isNull(presenceTotpFactors.revokedAt)
+            )
           )
-        )
-        .returning({
-          id: presenceTotpFactors.id,
-          label: presenceTotpFactors.label,
-          confirmedAt: presenceTotpFactors.confirmedAt,
+          .returning({
+            id: presenceTotpFactors.id,
+            label: presenceTotpFactors.label,
+            confirmedAt: presenceTotpFactors.confirmedAt,
+          });
+        const app = ended.find((r) => r.confirmedAt !== null);
+        if (!app) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "You don't use an authenticator app here.",
+          });
+        }
+        void auditLog({
+          subjectType: "presence_totp_factor",
+          action: "revoke",
+          phase: "completed",
+          subjectId: app.id,
+          userId: ctx.userId,
+          workspaceId: null,
+          data: {},
         });
-      const app = ended.find((r) => r.confirmedAt !== null);
-      if (!app) {
-        throw new TRPCError({
-          code: "NOT_FOUND",
-          message: "You don't use an authenticator app here.",
+        await notifyFactorChanged({
+          userId: ctx.userId,
+          change: "removed",
+          factor: "totp",
+          label: app.label,
+          id: app.id,
         });
-      }
-      void auditLog({
-        subjectType: "presence_totp_factor",
-        action: "revoke",
-        phase: "completed",
-        subjectId: app.id,
-        userId: ctx.userId,
-        workspaceId: null,
-        data: {},
-      });
-      await notifyFactorChanged({
-        userId: ctx.userId,
-        change: "removed",
-        factor: "totp",
-        label: app.label,
-        id: app.id,
-      });
-      return { removed: true };
-    }),
+        return { removed: true };
+      }),
   }),
 
   deviceLink: router({

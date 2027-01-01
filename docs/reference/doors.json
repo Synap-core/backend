@@ -7,10 +7,10 @@
     "key": "How a limited key is bounded at this door today (access/grant-door-fence.ts); none: no key reaches it."
   },
   "counts": {
-    "app action": { "doors": 1360, "withRule": 50, "withoutRule": 1310 },
+    "app action": { "doors": 1360, "withRule": 69, "withoutRule": 1291 },
     "hub action": { "doors": 103, "withRule": 0, "withoutRule": 103 },
-    "hub route": { "doors": 593, "withRule": 7, "withoutRule": 586 },
-    "ai tool": { "doors": 146, "withRule": 0, "withoutRule": 146 },
+    "hub route": { "doors": 593, "withRule": 17, "withoutRule": 576 },
+    "ai tool": { "doors": 146, "withRule": 1, "withoutRule": 145 },
     "automation step": { "doors": 38, "withRule": 0, "withoutRule": 38 },
     "reaction effect": { "doors": 33, "withRule": 0, "withoutRule": 33 }
   },
@@ -565,8 +565,12 @@
       "key": "none",
       "base": "podAdminProcedure",
       "class": "admin",
-      "rule": null,
-      "from": null
+      "rule": {
+        "class": "admin",
+        "act": "record.delete",
+        "target": { "on": "row", "table": "api_keys", "field": "keyId" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -1229,8 +1233,13 @@
       "name": "automations.delete",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.delete",
+        "target": { "on": "row", "table": "automations", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -3105,8 +3114,13 @@
       "name": "documents.delete",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.delete",
+        "target": { "on": "row", "table": "documents", "field": "documentId" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -3366,8 +3380,17 @@
       "key": "none",
       "base": "podAdminProcedure",
       "class": "admin",
-      "rule": null,
-      "from": null
+      "rule": {
+        "class": "admin",
+        "act": "record.delete",
+        "target": {
+          "on": "row",
+          "table": "entities",
+          "field": "ids",
+          "list": true
+        }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -3375,8 +3398,12 @@
       "key": "none",
       "base": "podAdminProcedure",
       "class": "admin",
-      "rule": null,
-      "from": null
+      "rule": {
+        "class": "admin",
+        "act": "record.delete",
+        "target": { "on": "row", "table": "entities", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -3488,8 +3515,13 @@
       "name": "entities.delete",
       "key": "none",
       "base": "podProcedure",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.delete",
+        "target": { "on": "row", "table": "entities", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -5133,8 +5165,16 @@
       "key": "none",
       "base": "podAdminProcedure",
       "class": "admin",
-      "rule": null,
-      "from": null
+      "rule": {
+        "class": "admin",
+        "act": "record.delete",
+        "target": {
+          "on": "row",
+          "table": "webhook_subscriptions",
+          "field": "id"
+        }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -7030,8 +7070,13 @@
       "name": "playbooks.automations.removeAutomation",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "playbooks", "field": "playbookId" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -7874,8 +7919,9 @@
       "name": "presence.totp.remove",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": { "class": "person-only", "target": { "on": "own" } },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -8214,8 +8260,13 @@
       "name": "projects.delete",
       "key": "none",
       "base": "podProcedure",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.delete",
+        "target": { "on": "row", "table": "projects", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -8911,8 +8962,13 @@
       "name": "roles.delete",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.delete",
+        "target": { "on": "row", "table": "roles", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -9764,8 +9820,13 @@
       "name": "skills.delete",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.delete",
+        "target": { "on": "row", "table": "skills", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -9960,8 +10021,12 @@
       "key": "none",
       "base": "podAdminProcedure",
       "class": "admin",
-      "rule": null,
-      "from": null
+      "rule": {
+        "class": "admin",
+        "act": "record.delete",
+        "target": { "on": "row", "table": "source_configs", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -10290,8 +10355,12 @@
       "key": "none",
       "base": "podAdminProcedure",
       "class": "admin",
-      "rule": null,
-      "from": null
+      "rule": {
+        "class": "admin",
+        "act": "record.delete",
+        "target": { "on": "row", "table": "sync_peers", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -10317,8 +10386,12 @@
       "key": "none",
       "base": "podAdminProcedure",
       "class": "admin",
-      "rule": null,
-      "from": null
+      "rule": {
+        "class": "admin",
+        "act": "record.delete",
+        "target": { "on": "row", "table": "users", "field": "userId" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -10621,8 +10694,13 @@
       "name": "tools.delete",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.delete",
+        "target": { "on": "row", "table": "tools", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -11377,8 +11455,12 @@
       "key": "none",
       "base": "podAdminProcedure",
       "class": "admin",
-      "rule": null,
-      "from": null
+      "rule": {
+        "class": "admin",
+        "act": "record.delete",
+        "target": { "on": "row", "table": "workspaces", "field": "workspaceId" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -11485,8 +11567,13 @@
       "name": "workspaces.delete",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.delete",
+        "target": { "on": "row", "table": "workspaces", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -11697,8 +11784,13 @@
       "name": "workspaces.removeMember",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "space.manage",
+        "target": { "on": "space", "field": "workspaceId" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -12694,8 +12786,13 @@
       "kind": "hub route",
       "name": "DELETE /agent-skills/{id}",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.delete",
+        "target": { "on": "row", "table": "skills", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "hub route",
@@ -12764,15 +12861,25 @@
       "kind": "hub route",
       "name": "DELETE /entities/{entityId}",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.delete",
+        "target": { "on": "row", "table": "entities", "field": "entityId" }
+      },
+      "from": "written"
     },
     {
       "kind": "hub route",
       "name": "DELETE /facets/{facetId}",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "entity_facets", "field": "facetId" }
+      },
+      "from": "written"
     },
     {
       "kind": "hub route",
@@ -12806,15 +12913,25 @@
       "kind": "hub route",
       "name": "DELETE /messaging/channels/{channelId}",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.delete",
+        "target": { "on": "row", "table": "channels", "field": "channelId" }
+      },
+      "from": "written"
     },
     {
       "kind": "hub route",
       "name": "DELETE /projects/{id}",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.delete",
+        "target": { "on": "row", "table": "projects", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "hub route",
@@ -12827,8 +12944,13 @@
       "kind": "hub route",
       "name": "DELETE /skills/{id}",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.delete",
+        "target": { "on": "row", "table": "skills", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "hub route",
@@ -12841,8 +12963,13 @@
       "kind": "hub route",
       "name": "DELETE /tools/{id}",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.delete",
+        "target": { "on": "row", "table": "tools", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "hub route",
@@ -12862,8 +12989,13 @@
       "kind": "hub route",
       "name": "DELETE /vault/secrets/{id}",
       "key": "owner-wide",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.delete",
+        "target": { "on": "row", "table": "secrets", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "hub route",
@@ -15621,8 +15753,18 @@
       "kind": "hub route",
       "name": "POST /entities/batch-delete",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.delete",
+        "target": {
+          "on": "row",
+          "table": "entities",
+          "field": "entityIds",
+          "list": true
+        }
+      },
+      "from": "written"
     },
     {
       "kind": "hub route",
@@ -15672,8 +15814,13 @@
       "kind": "hub route",
       "name": "POST /entities/{entityId}/purge-request",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.delete",
+        "target": { "on": "row", "table": "entities", "field": "entityId" }
+      },
+      "from": "written"
     },
     {
       "kind": "hub route",
@@ -17376,8 +17523,13 @@
       "kind": "ai tool",
       "name": "synap_delete_document",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.delete",
+        "target": { "on": "row", "table": "documents", "field": "documentId" }
+      },
+      "from": "written"
     },
     {
       "kind": "ai tool",

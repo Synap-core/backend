@@ -1044,6 +1044,13 @@ export const documentsRouter = router({
    * (`DocumentDeleteRefusalCode`).
    */
   delete: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "governed",
+        act: "record.delete",
+        target: { on: "row", table: "documents", field: "documentId" },
+      })
+    )
     .input(z.object({ documentId: z.string().uuid() }))
     .mutation(async ({ input, ctx }) => {
       try {

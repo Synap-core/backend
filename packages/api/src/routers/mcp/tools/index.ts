@@ -2319,6 +2319,11 @@ export function toolDefinitions() {
     defineTool({
       name: "synap_delete_document",
       group: "data",
+      door: {
+        class: "governed",
+        act: "record.delete",
+        target: { on: "row", table: "documents", field: "documentId" },
+      },
       // Files the person's `document/delete` proposal: an agent never deletes
       // (the pod floors every agent delete), it asks.
       access: fence.WRITE,

@@ -12,6 +12,7 @@
  * grantAIAccess flow. No route here returns decrypted data to an agent.
  */
 
+import { hubDoor } from "../../../access/door-rule.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { getConfinedWorkspace } from "../confine-workspace.js";
@@ -860,74 +861,82 @@ export function registerVaultRoutes(app: HubHono): void {
     },
   });
 
-  app.delete("/vault/secrets/:id", async (c) => {
-    if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
-      return c.json(
-        { error: "Insufficient scope: hub-protocol.write required" },
-        403
-      );
-    }
-
-    const id = c.req.param("id");
-    const idCheck = z.string().uuid().safeParse(id);
-    if (!idCheck.success) {
-      return c.json({ error: "id must be a UUID" }, 400);
-    }
-
-    try {
-      const acting = await resolveActingContext(c, {});
-      if (!acting.ok) return c.json({ error: acting.error }, acting.status);
-
-      // Before anything is filed: a secret that is missing, already deleted or
-      // not this person's to delete is refused, never proposed.
-      const secret = await loadDeletableSecret(acting.userId, id);
-      const perm = await checkPermissionOrPropose({
-        userId: acting.userId,
-        agentUserId: c.get("agentUserId") as string | undefined,
-        // A call that names no agent and is not the person's own (Synap AI's
-        // turn, a service key) is AI to the gate, never the person.
-        source: isPersonsOwnCall(c) ? undefined : "intelligence",
-        // The person decides, whatever space the secret is in; the key's grant
-        // is judged in the secret's own space.
-        workspaceId: null,
-        grantWorkspaceId: secret.workspaceId,
-        subjectType: "secret",
-        action: "delete",
-        reasoning:
-          "Delete this secret: everything that uses it stops being able to read it.",
-        data: { id, name: secret.name },
-      });
-      if ("denied" in perm && perm.denied) {
-        return c.json({ error: perm.reason ?? "Not permitted" }, 403);
+  app.delete(
+    "/vault/secrets/:id",
+    hubDoor({
+      class: "governed",
+      act: "record.delete",
+      target: { on: "row", table: "secrets", field: "id" },
+    }),
+    async (c) => {
+      if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
+        return c.json(
+          { error: "Insufficient scope: hub-protocol.write required" },
+          403
+        );
       }
-      if ("proposalId" in perm && perm.proposalId) {
-        return jsonGoverned(c, {
-          status: "proposed" as const,
-          proposalId: perm.proposalId,
-          reviewUrl: perm.reviewUrl,
-          message: proposedMessageFor(
-            perm.proposalType,
-            "Deleting this secret was proposed: it is deleted once the person approves it."
-          ),
+
+      const id = c.req.param("id");
+      const idCheck = z.string().uuid().safeParse(id);
+      if (!idCheck.success) {
+        return c.json({ error: "id must be a UUID" }, 400);
+      }
+
+      try {
+        const acting = await resolveActingContext(c, {});
+        if (!acting.ok) return c.json({ error: acting.error }, acting.status);
+
+        // Before anything is filed: a secret that is missing, already deleted or
+        // not this person's to delete is refused, never proposed.
+        const secret = await loadDeletableSecret(acting.userId, id);
+        const perm = await checkPermissionOrPropose({
+          userId: acting.userId,
+          agentUserId: c.get("agentUserId") as string | undefined,
+          // A call that names no agent and is not the person's own (Synap AI's
+          // turn, a service key) is AI to the gate, never the person.
+          source: isPersonsOwnCall(c) ? undefined : "intelligence",
+          // The person decides, whatever space the secret is in; the key's grant
+          // is judged in the secret's own space.
+          workspaceId: null,
+          grantWorkspaceId: secret.workspaceId,
+          subjectType: "secret",
+          action: "delete",
+          reasoning:
+            "Delete this secret: everything that uses it stops being able to read it.",
+          data: { id, name: secret.name },
         });
-      }
+        if ("denied" in perm && perm.denied) {
+          return c.json({ error: perm.reason ?? "Not permitted" }, 403);
+        }
+        if ("proposalId" in perm && perm.proposalId) {
+          return jsonGoverned(c, {
+            status: "proposed" as const,
+            proposalId: perm.proposalId,
+            reviewUrl: perm.reviewUrl,
+            message: proposedMessageFor(
+              perm.proposalType,
+              "Deleting this secret was proposed: it is deleted once the person approves it."
+            ),
+          });
+        }
 
-      const ctx = await createHubProtocolCallerContext(
-        acting.userId,
-        c.get("scopes") as string[],
-        acting.workspaceId ?? null
-      );
-      // Mounted under its key, as in the app router, so the call runs at its
-      // full path (`secretsVault.deleteSecret`).
-      const caller = router({ secretsVault: secretsVaultRouter }).createCaller(
-        ctx as never
-      );
-      const result = await caller.secretsVault.deleteSecret({ id });
-      return c.json(result, 200);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "Unknown error";
-      logger.error({ err, id }, "vault.secrets delete failed");
-      return c.json({ error: msg }, httpStatusForTrpcError(err));
+        const ctx = await createHubProtocolCallerContext(
+          acting.userId,
+          c.get("scopes") as string[],
+          acting.workspaceId ?? null
+        );
+        // Mounted under its key, as in the app router, so the call runs at its
+        // full path (`secretsVault.deleteSecret`).
+        const caller = router({
+          secretsVault: secretsVaultRouter,
+        }).createCaller(ctx as never);
+        const result = await caller.secretsVault.deleteSecret({ id });
+        return c.json(result, 200);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Unknown error";
+        logger.error({ err, id }, "vault.secrets delete failed");
+        return c.json({ error: msg }, httpStatusForTrpcError(err));
+      }
     }
-  });
+  );
 }

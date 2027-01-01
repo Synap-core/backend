@@ -59,6 +59,7 @@ import {
   podAccessOf,
   appSessionMiddleware,
   mcpToolTimings,
+  doorReport,
 } from "@synap/api";
 import { serve } from "@hono/node-server";
 import { parseProcessRole, stopBoss, stopLocalSyncDriver } from "@synap/jobs";
@@ -1796,6 +1797,12 @@ process.on("uncaughtException", (error) => {
       await mcpToolTimings.flushNow();
     } catch (err) {
       apiLogger.error({ err }, "Error flushing MCP tool timings");
+    }
+    try {
+      doorReport.stop();
+      await doorReport.flushNow();
+    } catch (err) {
+      apiLogger.error({ err }, "Error flushing the door report");
     }
     try {
       await stopBoss();
