@@ -36,6 +36,7 @@
 
 import { z } from "zod";
 import { router, protectedProcedure, credentialProcedure } from "../trpc.js";
+import { doorMeta } from "../access/door-rule.js";
 import {
   db,
   eq,
@@ -757,6 +758,13 @@ export const relationsRouter = router({
    * exposure floor then scopes their reads to that anchor's exposed entities only.
    */
   grantAnchorMembership: credentialProcedure
+    .meta(
+      doorMeta({
+        class: "governed",
+        act: "record.change",
+        target: { on: "row", table: "projects", field: "anchorId" },
+      })
+    )
     .input(
       z.object({
         anchorId: z.string().uuid(),
