@@ -146,6 +146,8 @@ vi.mock("@synap/database", async (importOriginal) => {
       membershipCalls.push(wsId);
       return membership;
     },
+    // Nobody here owns a space without a seat in it.
+    ownsSpace: async () => false,
     ProjectRepository: class {},
     EventRepository: class {},
     ProfileResolutionService: class {},
