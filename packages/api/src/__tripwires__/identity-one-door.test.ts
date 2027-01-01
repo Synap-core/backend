@@ -74,6 +74,8 @@ function deriveKeyDoors(): string[] {
  * every rule below. Each entry must say why; a stale entry fails the test.
  */
 const INTROSPECTION_ONLY: Record<string, string> = {
+  "src/services/api-keys.ts":
+    "the primitive itself: `validateApiKey` is `getApiKeyStatus` plus the use counter; no request runs as the key",
   "src/services/key-holder-state.ts":
     "describes a key's state to its HOLDER (/auth/key-state); no request runs as the key",
   "src/services/external-registration.ts":

@@ -23,9 +23,9 @@
  * somebody who was removed from the pod.
  */
 
-import { and, desc, eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { db } from "../client-pg.js";
-import { events } from "../schema/events.js";
+import { readEvents } from "../events/read-events.js";
 import { projectMembers } from "../schema/project-members.js";
 import { projects } from "../schema/projects.js";
 import {
@@ -147,7 +147,7 @@ export function projectPodUserAccess(
  * name a space still carries must not let them back in. A seat given since
  * does, on its own; a new pod invite clears the removal. In an archived space
  * or a project that is not active, only a seat younger than the removal does,
- * a removal known from the log included ({@link removedFromPodAt}).
+ * a removal known from the log included ({@link removedFromPodSince}).
  *
  * `pod_members` counts only while LIVE (`removed_at` null): the row records
  * how a person joined, and `removeFromPod` stamps `removed_at` instead of
@@ -241,37 +241,50 @@ export async function readPodUserAccess(
     ...projectMemberships,
   ].filter((seat) => workspaceRoles.has(seat.role));
   if (!namesThePod && seats.length === 0) return access;
-  const left = podMember?.removedAt ?? (await removedFromPodAt(userId, conn));
-  const holds =
-    !left || seats.some((seat) => !!seat.since && seat.since > left);
-  return holds ? { ...access, otherPlace: true } : access;
+  const newestSeat = new Date(
+    Math.max(0, ...seats.map((seat) => seat.since?.getTime() ?? 0))
+  );
+  const out = podMember?.removedAt
+    ? podMember.removedAt >= newestSeat
+    : await removedFromPodSince(userId, newestSeat, conn);
+  return out ? access : { ...access, otherPlace: true };
 }
 
+/** Before the removal door existed (5 May 2026): no removal is older. */
+const REMOVALS_LOGGED_SINCE = new Date("2026-05-01T00:00:00Z");
+
 /**
- * When `userId` was last removed from the pod, by the fact the removal door has
- * logged since it exists; null when there is none. Before `removed_at`, and
- * until it was stamped for everybody (28 Dec 2026), it is all a removal left.
- * The fact cannot say whether they kept a place elsewhere, and it may be
- * missing: a log write that failed, or a pod that keeps its events for a time.
- * Asked only for somebody whose one place is no scope.
+ * Was `userId` removed from the pod at `since` or later, by the fact the
+ * removal door has logged since it exists? Before `removed_at`, and until it
+ * was stamped for everybody (28 Dec 2026), it is all a removal left. The fact
+ * cannot say whether they kept a place elsewhere, and it may be missing: a log
+ * write that failed, or a pod that keeps its events for a time. Asked only for
+ * somebody whose one place is no scope.
  */
-async function removedFromPodAt(
+async function removedFromPodSince(
   userId: string,
+  since: Date,
   conn: Pick<typeof db, "select">
-): Promise<Date | null> {
-  const [fact] = await conn
-    .select({ at: events.timestamp })
-    .from(events)
-    .where(
-      and(
-        eq(events.subjectType, "workspaceMember"),
-        eq(events.subjectId, userId),
-        eq(events.type, "workspaceMember.removeFromPod.completed")
-      )
-    )
-    .orderBy(desc(events.timestamp))
-    .limit(1);
-  return fact?.at ?? null;
+): Promise<boolean> {
+  const facts = await readEvents(
+    {
+      types: ["workspaceMember.removeFromPod.completed"],
+      since: since > REMOVALS_LOGGED_SINCE ? since : REMOVALS_LOGGED_SINCE,
+    },
+    (ev) =>
+      conn
+        .select({ id: ev.c.id })
+        .from(ev.from)
+        .where(
+          and(
+            ev.where,
+            eq(ev.c.subjectType, "workspaceMember"),
+            eq(ev.c.subjectId, userId)
+          )
+        )
+        .limit(1)
+  );
+  return facts.length > 0;
 }
 
 /**

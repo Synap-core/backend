@@ -298,9 +298,12 @@ describe("the delivery door — direction at send time (0362)", () => {
 });
 
 describe("a subscription whose person has no access to the pod", () => {
-  const leaves = () => q(`update pod_members set removed_at = now()`);
-  const comesBack = () => q(`update pod_members set removed_at = null`);
-  beforeEach(leaves);
+  const comesBack = async () => {
+    await q(`update pod_members set removed_at = null`);
+  };
+  beforeEach(async () => {
+    await q(`update pod_members set removed_at = now()`);
+  });
   afterEach(comesBack);
 
   it("is in no audience, made with a key or in a session", async () => {

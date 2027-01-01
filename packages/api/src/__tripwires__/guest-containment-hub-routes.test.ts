@@ -22,7 +22,8 @@
  * access to the pod (`reportNoPodAccess`, access/pod-access.ts). Here the
  * report is recorded and then stops the request (a thrown sentinel), so no
  * handler runs: every route that refuses a guest must have reported an
- * outsider. The report's own logic is `access/pod-access.pglite.test.ts`'s.
+ * outsider, but for the doors in KEY_ONLY_DOORS. The report's own logic is
+ * `access/pod-access.pglite.test.ts`'s.
  * The key lookup is stubbed here; that it answers a key whose person is out of
  * the pod with a refusal is `access/acts-for-member.pglite.test.ts`'s.
  */
@@ -135,6 +136,15 @@ beforeAll(() => {
 });
 afterAll(() => audienceSpy.mockRestore());
 
+/**
+ * Outside hub auth, and open to a key alone: no signed-in person reaches them,
+ * and the key lookup itself answers for the pod access of whoever it acts for.
+ */
+const KEY_ONLY_DOORS = [
+  "GET /auth/key-state",
+  "GET /setup/agent/pending/:keyId",
+];
+
 describe("tripwire: guest containment covers every Hub REST route and MCP", () => {
   it("the scan sees the served hub routes (non-vacuity)", () => {
     // Measured 2026-09-27: several hundred method+path pairs.
@@ -205,7 +215,7 @@ describe("tripwire: guest containment covers every Hub REST route and MCP", () =
       floor.stop = false;
       audienceSpy.mockResolvedValue("guest");
     }
-    expect(missed).toEqual([]);
+    expect(missed.sort()).toEqual(KEY_ONLY_DOORS);
     expect(judged).toBeGreaterThan(200);
   });
 

@@ -495,7 +495,7 @@ beforeEach(async () => {
   }
   h.filed = [];
   await h.client!.exec(
-    "delete from automations; delete from automation_runs; delete from automation_step_runs; delete from automation_claims; delete from users; delete from workspace_members; delete from entities;"
+    "delete from automations; delete from automation_runs; delete from automation_step_runs; delete from automation_claims; delete from users; delete from workspace_members; delete from pod_members; delete from entities;"
   );
   await q(
     `insert into users (id, email, user_type) values ($1, 'o@x.test', 'human')`,
@@ -504,6 +504,11 @@ beforeEach(async () => {
   await q(
     `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'editor')`,
     [randomUUID(), WS, OWNER]
+  );
+  // What a run in no space asks of its person.
+  await q(
+    `insert into pod_members (id, user_id, pod_role) values ($1, $2, 'member')`,
+    [randomUUID(), OWNER]
   );
   await q(
     `insert into users (id, email, user_type, created_by_user_id) values ($1, 'a@x.test', 'agent', $2)`,

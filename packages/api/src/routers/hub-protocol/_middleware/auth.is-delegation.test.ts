@@ -54,6 +54,7 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 const resolveCeiling = vi.fn();
+const podAccessOf = vi.fn();
 vi.mock("../../../services/synap-ai-ceiling.js", async (importOriginal) => ({
   ...(await importOriginal<
     typeof import("../../../services/synap-ai-ceiling.js")
@@ -67,6 +68,10 @@ vi.mock("@synap/intelligence-client", () => ({
 vi.mock("../../../access/guest-containment.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   isGuestPrincipal: vi.fn(async () => false),
+}));
+vi.mock("../../../access/pod-access.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  podAccessOf: (...a: unknown[]) => podAccessOf(...a),
 }));
 vi.mock("../../../services/api-keys.js", () => ({
   apiKeyService: {
@@ -175,6 +180,8 @@ async function callDoor(headers: Record<string, string>) {
 beforeEach(() => {
   resolveCeiling.mockReset();
   resolveCeiling.mockResolvedValue({ status: "not-applicable" });
+  podAccessOf.mockReset();
+  podAccessOf.mockResolvedValue("member");
 });
 
 describe("hub auth: IS delegation token", () => {
@@ -309,6 +316,58 @@ describe("hub auth: the legacy is_internal key + header (transition)", () => {
     });
     expect(status).toBe(401);
   });
+});
+
+describe("hub auth: whoever a turn answers for must hold access to the pod", () => {
+  const legacy = () => {
+    getApiKeyStatus.mockResolvedValue({
+      status: "valid",
+      record: {
+        id: "key-legacy",
+        userId: "system",
+        linkedUserId: null,
+        scope: ["hub-protocol.read", "hub-protocol.write"],
+        keyType: "is_internal",
+        workspaceId: null,
+        expiresAt: null,
+      },
+    });
+    return {
+      authorization: "Bearer synap_hub_test_x",
+      "x-delegated-operator-id": OPERATOR,
+    };
+  };
+  const reached = async (headers: Record<string, string>) => {
+    let served = false;
+    const app = new Hono();
+    app.use("/api/hub/*", hubAuthMiddleware as never);
+    app.get("/api/hub/probe", (c) => {
+      served = true;
+      return c.json({});
+    });
+    const res = await app.request("/api/hub/probe", { headers });
+    return { status: res.status, served };
+  };
+
+  it.each([
+    ["a delegation", () => ({ authorization: `Bearer ${delegation()}` })],
+    ["the legacy header", legacy],
+  ])(
+    "%s: refused when they hold none, and when that cannot be read",
+    async (_how, headers) => {
+      podAccessOf.mockImplementation(async (id: string) =>
+        id === OPERATOR ? "none" : "member"
+      );
+      expect(await reached(headers())).toEqual({ status: 401, served: false });
+      podAccessOf.mockImplementation(async (id: string) => {
+        if (id === OPERATOR) throw new Error("database unavailable");
+        return "member";
+      });
+      expect(await reached(headers())).toEqual({ status: 500, served: false });
+      podAccessOf.mockResolvedValue("member");
+      expect(await reached(headers())).toEqual({ status: 200, served: true });
+    }
+  );
 });
 
 // ── The app grant claim (`app_grant`): the turn runs under the app's grant ──
