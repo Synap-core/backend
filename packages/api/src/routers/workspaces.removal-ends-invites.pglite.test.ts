@@ -132,6 +132,16 @@ async function invited(
   return token;
 }
 
+/** A pod invite that names its spaces, each to edit. */
+async function invitedInto(email: string, ...spaces: string[]) {
+  const token = await invited(email, "pod", "editor");
+  await q(`update invites set spaces = $2::jsonb where token = $1`, [
+    token,
+    JSON.stringify(spaces.map((id) => ({ id, role: "editor" }))),
+  ]);
+  return token;
+}
+
 const waits = async (token: string) =>
   (await q(`select 1 from invites where token = $1`, [token])).length === 1;
 const seatsOf = async (id: string) =>
@@ -270,6 +280,46 @@ describe("removed from the pod", () => {
     expect(await waits(toA)).toBe(false);
     expect(await waits(toB)).toBe(true);
     expect(await waits(toPod)).toBe(true);
+  });
+});
+
+describe("a pod invite that names its spaces", () => {
+  it("removed from the pod after accepting one: the other no longer opens", async () => {
+    const { id, email } = await person();
+    const [first, second] = [
+      await invitedInto(email, A),
+      await invitedInto(email, A, B),
+    ];
+    await as(id).acceptInvite({ token: first });
+    expect(await seatsOf(id)).toEqual([A]);
+    expect(await waits(second)).toBe(true);
+    await as(SPACE_ADMIN).removeFromPod({ userId: id });
+    await linkIsDead(second, id);
+    expect(await seatsOf(id)).toEqual([]);
+  });
+
+  it("removed from one of its spaces: it gives the others, never that one again", async () => {
+    const { id, email } = await person(A);
+    const other = await person(A);
+    const [theirs, onlyA, others] = [
+      await invitedInto(email, A, B),
+      await invitedInto(email, A),
+      await invitedInto(other.email, A),
+    ];
+    await as(SPACE_ADMIN).removeMember({ workspaceId: A, userId: id });
+    await as(id).acceptInvite({ token: theirs });
+    expect(await seatsOf(id)).toEqual([B]);
+    // Nothing left to give: accepting it seats them nowhere more.
+    if (await waits(onlyA)) await as(id).acceptInvite({ token: onlyA });
+    expect(await seatsOf(id)).toEqual([B]);
+    const [kept] = await q<{ spaces: unknown; role: string }>(
+      `select spaces, role from invites where token = $1`,
+      [others]
+    );
+    expect(kept).toEqual({
+      spaces: [{ id: A, role: "editor" }],
+      role: "editor",
+    });
   });
 });
 

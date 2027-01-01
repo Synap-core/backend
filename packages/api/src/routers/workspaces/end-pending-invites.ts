@@ -1,7 +1,9 @@
 /**
  * A removal ends the invites still waiting for the person: removed from the
  * pod (or their account deleted), every one; removed from one space, the ones
- * to that space. An invite sent afterwards is a new decision and works.
+ * to that space, and that space leaves the pod invites that name it
+ * (`invites.spaces`): the rest of their list stands. An invite sent afterwards
+ * is a new decision and works.
  *
  * `endPendingInvitesOf` deletes the rows in the removal's own transaction. The
  * pod's row is what an accept reads (`findInviteByToken`), so every link of an
@@ -27,7 +29,7 @@ import {
 } from "@synap/database";
 import { notifyCpInviteLifecycle } from "./helpers.js";
 
-type Conn = Pick<typeof db, "select" | "delete">;
+type Conn = Pick<typeof db, "select" | "delete" | "update">;
 
 export type EndedInvite = Pick<
   typeof invites.$inferSelect,
@@ -87,11 +89,34 @@ export async function endPendingInvitesOf(
   const addresses = await addressesOf(conn, input.userId);
   if (addresses.length === 0) return [];
   const { from } = input;
+  const theirs = inArray(drizzleSql`lower(trim(${invites.email}))`, addresses);
+  if ("workspaceId" in from) {
+    await conn
+      .update(invites)
+      .set({
+        spaces: drizzleSql`(
+          select coalesce(jsonb_agg(seat), '[]'::jsonb)
+          from jsonb_array_elements(${invites.spaces}) as seat
+          where seat->>'id' <> ${from.workspaceId}
+        )`,
+        // What a release that reads no list would give: never more than before.
+        role: "viewer",
+      })
+      .where(
+        and(
+          theirs,
+          eq(invites.type, "pod"),
+          drizzleSql`${invites.spaces} @> ${JSON.stringify([
+            { id: from.workspaceId },
+          ])}::jsonb`
+        )
+      );
+  }
   return conn
     .delete(invites)
     .where(
       and(
-        inArray(drizzleSql`lower(trim(${invites.email}))`, addresses),
+        theirs,
         "workspaceId" in from
           ? and(
               eq(invites.type, "workspace"),
