@@ -584,9 +584,10 @@ describe("a request in no space about records only their owner reads", () => {
           tx as Parameters<typeof createPendingProposal>[1]
         )) as typeof proposals.$inferSelect;
       });
-      expect((row!.data as Record<string, unknown>).actsWithAccountOf).toBe(
-        BEN
-      );
+      expect(
+        (row!.data as Record<string, unknown>).actsWithAccountOf,
+        JSON.stringify({ targetType, proposalType, data: row!.data })
+      ).toBe(BEN);
       for (const other of [ANA, ADMIN]) {
         expect(await sees(other, row!.id), other).toEqual({
           listed: false,
@@ -1574,9 +1575,23 @@ describe("a request in no space about records only their owner reads", () => {
       ]
     );
     expect((await sees(ADMIN, id)).batch).toBe(false);
-    expect(JSON.stringify(await doors["the list"]!(ADMIN))).not.toContain(
-      SECRET
-    );
+    // Which item of the admin's list carries the words, and in which field.
+    const { items } = (await doors["the list"]!(ADMIN)) as {
+      items: Record<string, unknown>[];
+    };
+    const carrying = items
+      .filter((item) => JSON.stringify(item).includes(SECRET))
+      .map((item) => ({
+        id: item.id,
+        own: item.id === id,
+        status: item.status,
+        targetType: item.targetType,
+        proposalType: item.proposalType,
+        fields: Object.keys(item).filter((k) =>
+          JSON.stringify(item[k] ?? null).includes(SECRET)
+        ),
+      }));
+    expect(carrying, JSON.stringify(carrying)).toEqual([]);
     await expect(
       as(ANA).approve({ proposalId: id, expectedRevision: 0 } as never)
     ).rejects.toMatchObject({ code: "FORBIDDEN" });

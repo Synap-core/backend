@@ -775,7 +775,8 @@ describe("a request whose type runs with its person's account", () => {
       .select()
       .from(proposals)
       .where(eq(proposals.id, json.id!));
-    expect(stored!.targetType).toBe("messaging");
+    // The Hub's full answer, when the row is not in this suite's database.
+    expect(stored?.targetType, JSON.stringify(json)).toBe("messaging");
     expect(await whoSees(json.id!)).toEqual({
       ADMIN: [false, false, false, false],
       ANA: [true, true, true, true],
