@@ -3322,9 +3322,9 @@ describe("merge-bot: a fix names its problem (scripts/ci/fix-names.mjs)", () => 
         c.args.join(" ").includes("issues/1/")
     );
 
-  it("warns once, names the problem to add and the two earlier fixes, and still enqueues (a warning, not a gate)", async () => {
+  it("says once the line to add and the two earlier fixes, and does not queue it", async () => {
     const first = await bot(data());
-    expect(first.r.enqueued).toEqual([1]);
+    expect(first.r.enqueued).toEqual([]);
     const said = comments(first.calls);
     expect(said).toHaveLength(1);
     expect(said[0].token).toBe("bot-token");
@@ -3340,6 +3340,58 @@ describe("merge-bot: a fix names its problem (scripts/ci/fix-names.mjs)", () => 
       })
     );
     expect(comments(again.calls)).toHaveLength(0);
+  });
+
+  it.each([
+    "Fixes-finding: 630ff4f7",
+    "Fixes-report: 630ff4f7",
+    "Fixes-finding: none (private)",
+  ])("queued once the body has `%s`", async (line) => {
+    const r = await bot(data({ body: `${line}\nPod session: ${SID}\n` }));
+    expect(r.r.enqueued).toEqual([1]);
+  });
+
+  it.each([
+    ["a bare title", { title: "fix: a thing" }, true],
+    ["an empty reason", { body: "Fixes-finding: none ()" }, true],
+    ["a bare none", { body: "Fixes-finding: none" }, true],
+    ["a main-red fix", { title: "fix: main red, x" }, false],
+    ["a main-red branch", { headRefName: "fix/main-red-abc" }, false],
+    ["a fix: revert", { title: "fix(ci): revert #9" }, false],
+    ["a revert branch", { headRefName: "revert-9-feat/x" }, false],
+    ["a bot", { author: { login: "renovate", __typename: "Bot" } }, false],
+    ["a [bot] login", { author: { login: "x[bot]" } }, false],
+    ["one already queued", { isInMergeQueue: true }, false],
+    ["a feat", { title: "feat: a" }, false],
+  ] as [string, Pr, boolean][])(
+    "%s: held for the line = %s",
+    (_, over, held) => {
+      const reasons = enqueueReasons({ pr: pr({ title: "fix: a", ...over }) });
+      expect(reasons.some((r: string) => r.includes("Fixes-finding"))).toBe(
+        held
+      );
+    }
+  );
+
+  it("a green fix warned before the rule is told why it is not queued; one told by this comment is not told twice", async () => {
+    const old = { body: `${FIX_NAMES_MARKER}\n\nThis PR is titled \`fix\`` };
+    const posted = (calls: Call[]) =>
+      comments(calls).map((c) => JSON.parse(c.input).body as string);
+    const warned = await bot(data({ comments: { nodes: [old] } }));
+    expect(posted(warned.calls)).toHaveLength(1);
+    expect(posted(warned.calls)[0]).toContain("<!-- not-queued: fix-name -->");
+    expect(posted(warned.calls)[0]).toContain("Fixes-finding: none (private)");
+    const fresh = await bot(data());
+    expect(posted(fresh.calls)).toHaveLength(1);
+    const later = await bot(
+      data({ comments: { nodes: [{ body: posted(fresh.calls)[0] }] } })
+    );
+    expect(posted(later.calls)).toHaveLength(0);
+  });
+
+  it("the listing asks who the author is, so a bot is seen", () => {
+    const src = readFileSync(join(REPO, "scripts/ci/merge-bot.mjs"), "utf8");
+    expect(src).toContain("author { login __typename }");
   });
 
   it("says nothing to a fix that names its problem (and has no repeat), a feat, or Dependabot", async () => {

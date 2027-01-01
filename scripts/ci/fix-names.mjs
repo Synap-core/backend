@@ -1,7 +1,10 @@
 /**
  * A fix names the problem it closes (founder, 30 Dec 2026): "every fix names
  * the problem it closes, and the third fix on the same subject becomes a rule
- * in the product". It starts as a WARNING and blocks nothing.
+ * in the product". The name started as a warning (30 Dec) and 62 of the next 78
+ * merged fixes still named nothing, so a PR that names no problem is now not
+ * queued (merge-bot.mjs needsProblemName, which holds the exemptions). The
+ * repeat part below stays a warning.
  *
  * What it reads: a merged PR whose body has a `Fixes-finding: <id>, <id>` line
  * closes those recorded problems on the pod (`Fixes-report:` does the same for
@@ -12,8 +15,8 @@
  * Where it speaks: ONE comment on the PR, written by the merge bot
  * (scripts/ci/merge-bot.mjs, the same app, token and once-only marker as its
  * Companion comment). A PR comment is what an agent reads when it looks at its
- * PR; a check summary or an annotation is not. It never fails a check and
- * holds nothing. Dependabot PRs are left out by the caller; merge-queue runs
+ * PR; a check summary or an annotation is not. It never fails a check.
+ * Dependabot PRs are left out by the caller; merge-queue runs
  * are not open PRs, so the bot never sees them.
  *
  * Cost: see {@link NEW_WINDOW_MS} and {@link CALL_CAP}. The body check is
@@ -46,6 +49,8 @@
 
 /** The once-only marker the comment starts with. */
 export const FIX_NAMES_MARKER = "<!-- fix-names -->";
+/** The start of the comment that says the PR is not queued: the bot says it once, not twice. */
+export const FIX_NAMES_HELD = `${FIX_NAMES_MARKER}\n\nNot queued yet:`;
 /** The window of "already fixed twice". */
 export const SAME_SUBJECT_DAYS = 30;
 /** Earlier fixes of the same subject that make a PR the third. */
@@ -166,9 +171,9 @@ export function fixNamesComment({ needsName, repeats }) {
   const parts = [FIX_NAMES_MARKER];
   if (needsName)
     parts.push(
-      `This PR is titled \`fix\`, but its body names no problem it closes. Add one line to the body:
-- \`Fixes-finding: <id>, <id>\` (a finding's id, or its first 6 or more characters), or \`Fixes-report: <id>\` for a report; when this PR merges, the pod closes those problems;
-- or \`Fixes-finding: none (<why no recorded problem>)\`.
+      `Not queued yet: this PR is titled \`fix\`, but its body names no problem it closes, so the merge bot does not put it in the merge queue. Add one line to the description:
+- \`Fixes-finding: <id>\` (a finding's id, or its first 6 or more characters; several with commas), or \`Fixes-report: <id>\` for a report; when this PR merges, the pod closes those problems;
+- or \`Fixes-finding: none (<reason>)\` when no recorded problem fits. A private problem is never named here: write \`Fixes-finding: none (private)\`.
 
 To find the problem, search the pod before writing a new finding: \`synap ask "<what broke>"\` (or \`synap_ask\`).`
     );
@@ -179,8 +184,13 @@ ${repeats.map((r) => `- #${r.number} ${oneLine(r.title)} (\`${r.shared}\`)`).joi
 
 A third fix on one subject should become a rule in the product. Add the check that makes the fault impossible (a test, a type, a lint rule, a tripwire) and name it in a line \`Guard: <the check>\`, or say why there is none: \`Guard: none (<why not>)\`. When the earlier fixes are about something else in the same file, write \`Guard: none (different fault)\`.`
     );
+  const state = !needsName
+    ? "A warning only: nothing is blocked"
+    : repeats.length
+      ? "The repeated subject is a warning only; the missing line is what holds this PR"
+      : "It is queued once the line is there";
   parts.push(
-    "A warning only: nothing is blocked, and the merge bot says this once. (scripts/ci/fix-names.mjs.)"
+    `${state}. The merge bot says this once. (scripts/ci/fix-names.mjs.)`
   );
   return parts.join("\n\n");
 }
@@ -309,7 +319,8 @@ function toldBy(pr, marker) {
 }
 
 /**
- * Warn a `fix` PR once. `skip(pr)` names the PRs left out (Dependabot);
+ * Tell a `fix` PR once. `needsName(pr)` says which must name a problem;
+ * `skip(pr)` names the PRs left out (Dependabot);
  * `hasMarker(pr, marker)` is the bot's one reader of "already said"
  * (merge-bot.mjs hasMarker; it looks past the comments the listing holds).
  * The body is checked on every pass (free); the repeat part only for a PR
@@ -320,10 +331,20 @@ export function sayFixNames(
   gh,
   repo,
   pr,
-  { dryRun, token, readToken, log, now, cache, skip, hasMarker }
+  {
+    dryRun,
+    token,
+    readToken,
+    log,
+    now,
+    cache,
+    skip,
+    hasMarker,
+    needsName: mustName = (p) => !namesItsProblem(p.body),
+  }
 ) {
   if (!isFixTitle(pr.title) || skip?.(pr) || pr.isInMergeQueue) return false;
-  const needsName = !namesItsProblem(pr.body);
+  const needsName = mustName(pr);
   const fresh = !hasGuardLine(pr.body) && isNewToTheBot(pr, now);
   if (!needsName && !fresh) return false;
   if ((hasMarker ?? toldBy)(pr, FIX_NAMES_MARKER)) return false;
@@ -337,12 +358,15 @@ export function sayFixNames(
     );
     return true;
   }
+  const comment = fixNamesComment({ needsName, repeats });
   try {
     gh.rest(`repos/${repo}/issues/${pr.number}/comments`, {
       token,
       method: "POST",
-      body: { body: fixNamesComment({ needsName, repeats }) },
+      body: { body: comment },
     });
+    // So this pass's "why it is not queued" does not say it again.
+    pr.comments?.nodes?.push({ body: comment });
   } catch (e) {
     log(
       `::warning::#${pr.number} should be told to name its problem, but the comment failed (${e.message})`
