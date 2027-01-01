@@ -183,7 +183,11 @@ vi.mock("@synap/database", async (importOriginal) => ({
       },
       // Handlers now resolve via resolveToolByWebhookToken (findMany + token
       // match), not a raw findFirst-by-name — see resolve-tool-by-webhook-token.ts.
-      tools: { findMany: () => Promise.resolve(toolRow ? [toolRow] : []) },
+      // Read again when a stored delivery acts (webhook-acts-for.ts).
+      tools: {
+        findMany: () => Promise.resolve(toolRow ? [toolRow] : []),
+        findFirst: () => Promise.resolve(toolRow),
+      },
       entities: { findMany: () => Promise.resolve([]) },
       messagingAccounts: { findFirst: () => Promise.resolve(null) },
       workspaces: { findFirst: () => Promise.resolve(null) },
@@ -252,6 +256,12 @@ vi.mock("@synap/jobs/workers/webhook-worker.js", () => ({
   ) => !apiKeyId || live.has(apiKeyId),
 }));
 
+// The tool's person holds a writing seat here; whom a webhook acts for is
+// proven on PGlite by webhook-acts-for.pglite.test.ts.
+vi.mock("../utils/workspace-write-access.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  canWriteSpace: async () => true,
+}));
 vi.mock("../connectors/index.js", () => ({
   getMessagingConnector: () => Promise.resolve(messagingConnector),
 }));

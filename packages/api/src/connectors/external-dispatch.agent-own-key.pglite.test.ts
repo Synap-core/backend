@@ -157,7 +157,8 @@ beforeAll(async () => {
         authBinding: "per_user",
         rank: 1,
       },
-    ]
+    ],
+    { id: ADMIN, podAdmin: true }
   );
   await sql(
     `insert into links (id, from_type, from_id, link_type, to_type, to_id)

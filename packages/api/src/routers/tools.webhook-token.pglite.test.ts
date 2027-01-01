@@ -151,6 +151,32 @@ describe("a tool's incoming webhook token", () => {
     expect(await stored()).toMatchObject({ sync: { enabled: false } });
   });
 
+  it("nobody saves another person's name on it", async () => {
+    const { tool } = await caller().get({ id: TOOL });
+    const { calcom } = tool.metadata as Record<string, any>;
+    const sent = {
+      calcom: {
+        ...calcom,
+        webhook: { ...calcom.webhook, ownerUserId: "somebody" },
+      },
+    };
+    for (const agentUserId of [undefined, randomUUID()]) {
+      gate.mockClear();
+      await expect(
+        toolsRouter
+          .createCaller({
+            authenticated: true,
+            userId: EDITOR,
+            agentUserId,
+            workspaceId: WS,
+          } as never)
+          .update({ id: TOOL, metadata: sent })
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+      expect(gate).not.toHaveBeenCalled();
+    }
+    expect((await stored()).calcom).toEqual(STORED.calcom);
+  });
+
   it("an agent asks before it changes whose signature is trusted", async () => {
     const agent = toolsRouter.createCaller({
       authenticated: true,
@@ -171,7 +197,7 @@ describe("a tool's incoming webhook token", () => {
 
     for (const changed of [
       { ...webhook, secretVaultRef: "vault://other", token: "another-token" },
-      { ...webhook, ownerUserId: "somebody" },
+      { ...webhook, ownerUserId: EDITOR },
       { ownerUserId: "o" }, // no signature named
     ]) {
       const sent = { calcom: { ...metadata.calcom, webhook: changed } };
@@ -244,7 +270,7 @@ describe("a tool's incoming webhook token", () => {
       name: "cal_com",
       kind: "provider",
       workspaceId: WS,
-      metadata: STORED,
+      metadata: { calcom: { webhook: { token: TOKEN }, team: "a" } },
     });
     const asked = gate.mock.lastCall![0];
     expect(asked).toMatchObject({ action: "create" });

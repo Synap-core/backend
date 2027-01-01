@@ -31,6 +31,8 @@ const HOME: Record<string, string> = {
   "packages/database/src/utils/schema-coherence.ts": "the boot check",
   "packages/api/src/access/registry.ts": "who may read them",
   "packages/api/src/access/grant-read.ts": "which grant may read them",
+  "packages/api/src/services/make-page/follows.ts":
+    "keeps a page's paragraph names in its own home-only record (comments only)",
 };
 
 const NAMES_TABLE = /\bdocumentBlockNames\b|\bdocument_block_names\b/;

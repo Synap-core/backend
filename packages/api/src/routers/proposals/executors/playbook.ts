@@ -53,6 +53,7 @@ import {
   dispatchExternalOnce,
   reportApproved,
 } from "./shared.js";
+import { assertMayWriteInSpace } from "../written-space.js";
 import type { PlaybookStageInput } from "../../../schemas/playbook-stage.js";
 import { settleParentAutomationRunFromChild } from "@synap/jobs";
 import { readBatchSubjectIds } from "@synap/jobs/utils/automation-governance.js";
@@ -576,8 +577,8 @@ export function registerPlaybookExecutors(): void {
       const raw = (proposal.data ?? {}) as Record<string, unknown>;
       const inner = (raw.data ?? {}) as Record<string, unknown>;
       const playbookId =
-        (raw.id as string | undefined) ??
         (inner.id as string | undefined) ??
+        (raw.id as string | undefined) ??
         proposal.targetId;
       if (!playbookId) {
         throw new TRPCError({
@@ -1313,6 +1314,7 @@ export function registerPlaybookExecutors(): void {
           message: "Playbook run to update no longer exists",
         });
       }
+      await assertMayWriteInSpace(proposal, userId, run.workspaceId);
 
       const nextStatus =
         (inner.status as typeof run.status | undefined) ?? run.status;

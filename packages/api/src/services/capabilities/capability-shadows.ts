@@ -39,6 +39,7 @@ import {
 } from "@synap/database";
 import { revokeHostSeeds } from "@synap/database/agent-governance";
 import { userVisibleWhere } from "../../utils/user-visible-where.js";
+import { lockTools } from "../tools/lock-tools.js";
 import { visibleSkillsWhere } from "../skills/visibility.js";
 import { holdsSkillAuthority } from "../skills/skill-write-authority.js";
 import {
@@ -392,6 +393,7 @@ export async function retireCapabilityShadows(input: {
       await tx.delete(skills).where(inArray(skills.id, skillIds));
     }
     if (removeToolIds.length > 0) {
+      await lockTools(tx, removeToolIds);
       await tx.delete(tools).where(inArray(tools.id, removeToolIds));
     }
     // Grants are polymorphic (no FK), so a removed part's grants would linger

@@ -68,9 +68,18 @@ vi.mock("@synap-core/core", async (importOriginal) => ({
   createLogger: () => ({ info() {}, warn() {}, error() {}, debug() {} }),
 }));
 
-vi.mock("@synap/feed-service", () => ({
-  sourceProviderRegistry: { get: () => ({ fetch: h.fetch }) },
-}));
+vi.mock("@synap/feed-service", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@synap/feed-service")>();
+  return {
+    ...actual,
+    sourceProviderRegistry: {
+      get: (type: string) => ({
+        meta: actual.sourceProviderRegistry.get(type)!.meta,
+        fetch: h.fetch,
+      }),
+    },
+  };
+});
 
 vi.mock("@synap/events", () => ({
   getBoss: () => ({ send: async () => undefined }),

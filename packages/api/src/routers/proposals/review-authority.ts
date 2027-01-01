@@ -18,6 +18,8 @@ import {
   inArray,
   isFullAccessGrant,
   isPersonalTarget,
+  personOfOwner,
+  personsOfOwners,
   runWithoutGrant,
   users,
   type KeyGrant,
@@ -26,6 +28,9 @@ import { patternMatches, permits } from "@synap/governance-policy/grants";
 import { workspaceMembers, workspaces } from "@synap/database/schema";
 import type { WorkspaceSettings } from "@synap/database/schema";
 import { isPodAdmin } from "../../utils/workspace-role.js";
+import { isSpaceWriteRole } from "@synap-core/types/workspaces";
+import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
+import { seatsWithoutRow } from "../../services/proposals/space-seat.js";
 import { isAgentCaller } from "../../services/library/agent-door.js";
 import { makesCellLive } from "../../services/cells/cell-live-rule.js";
 import {
@@ -43,10 +48,12 @@ import {
   recordGate,
   recordOwnerDecides,
 } from "../../services/proposals/record-gate.js";
+import { doorOfRequest } from "../../services/proposals/request-door.js";
 import {
   installProposalScope,
   proposalInstallsPackage,
 } from "../../services/capabilities/install-scope.js";
+import { changesTheWholePod } from "../../services/proposals/pod-wide-change.js";
 
 export { proposalInstallsPackage };
 
@@ -154,7 +161,8 @@ export function reviewAuthorityRequirement(
     proposal &&
     (proposalMakesCellLive(proposal) ||
       proposalInstallsPackage(proposal) ||
-      proposalPurgesRecord(proposal))
+      proposalPurgesRecord(proposal) ||
+      changesTheWholePod(proposal))
   ) {
     return "admin";
   }
@@ -173,7 +181,7 @@ export function proposalPurgesRecord(proposal: {
   targetType?: string | null;
   proposalType?: string | null;
 }): boolean {
-  return proposal.targetType === "entity" && proposal.proposalType === "purge";
+  return doorOfRequest(proposal) === "entity/purge";
 }
 
 /**
@@ -201,6 +209,20 @@ export function proposalMakesCellLive(proposal: {
     return true;
   }
   return makesCellLive(proposal.targetType, proposal.proposalType);
+}
+
+/**
+ * A person's own, filed in a space and applied outside it: a message from
+ * their account, their Library.
+ */
+function writesNothingInItsSpace(proposal: {
+  targetType?: string | null;
+  proposalType?: string | null;
+}): boolean {
+  return (
+    isPersonalTarget(proposal.targetType ?? null) ||
+    proposal.proposalType === "messaging.external.send"
+  );
 }
 
 /**
@@ -245,6 +267,13 @@ export type ReviewAuthorityFacts = {
   policy: ProposalApprovalPolicy;
   /** The VIEWER's role in that workspace; `undefined` = not a member. */
   memberRole: string | undefined;
+  /**
+   * With no member's row, or one that only reads: may they write what this
+   * asks for all the same (they own the space by name, write in the project it
+   * is filed for, or the session it changes is theirs: `space-seat.ts`)? Read
+   * only when their own request turns on it; absent reads as no.
+   */
+  holdsSeat?: boolean;
   /** `users.user_type === 'agent'` for the VIEWER — the agent-class floor. */
   viewerIsAgent: boolean;
   /**
@@ -270,6 +299,12 @@ export type ReviewAuthorityFacts = {
    * (no button, no error, nothing to retry).
    */
   agentCreatedByUserId: string | null | undefined;
+  /**
+   * The person the request was filed for, as its row says; null when the row
+   * names nobody (an older one). They decide whether it is the viewer's own:
+   * an agent that serves several people is its creator's, its requests are not.
+   */
+  requestPerson?: string | null;
   /**
    * A session this proposal belongs to — its subject (a session target) or the
    * run it was filed in (`session_id`) — exists and the viewer may not read it
@@ -303,7 +338,11 @@ export type ReviewAuthorityFacts = {
 /** What the personal rung reads of a proposal ({@link personalOwnerOf}). */
 type MaybePersonalRequest = {
   targetType: string;
-  /** Its own person. Absent: the rung admits nobody. */
+  /**
+   * The person it was filed for. Absent: the personal rung admits nobody, and
+   * a request asked through an agent reads as an older row, where the agent's
+   * creator answers. Every door passes it.
+   */
   subjectUserId?: string | null;
 };
 
@@ -334,6 +373,34 @@ type ReviewedProposal = MaybePersonalRequest & {
   /** Its project, for a key's project fence (D3); absent reads as none. */
   projectId?: string | null;
 };
+
+/**
+ * Which rows' person has to be read: only where the request could be the
+ * viewer's own (they are its source, or an agent asked), and never the viewer.
+ */
+function personToRead(
+  row: Pick<ReviewedProposal, "subjectUserId" | "agentUserId" | "data">,
+  userId: string
+): string | null {
+  const own =
+    Boolean(row.agentUserId) ||
+    (row.data as Record<string, unknown> | null)?.sourceId === userId;
+  return own && row.subjectUserId && row.subjectUserId !== userId
+    ? row.subjectUserId
+    : null;
+}
+
+/** The person a row names, an agent read as the person it works for. */
+function requestPersonOf(
+  row: Pick<ReviewedProposal, "subjectUserId">,
+  userId: string,
+  persons: ReadonlyMap<string, string | null>
+): string | null {
+  if (!row.subjectUserId) return null;
+  return row.subjectUserId === userId
+    ? userId
+    : (persons.get(row.subjectUserId) ?? null);
+}
 
 /** Whose a request on one person's own account is; `undefined` for any other. */
 function personalOwnerOf(row: MaybePersonalRequest): string | null | undefined {
@@ -401,8 +468,13 @@ async function sessionRungAsPerson(
  *       space does not hold, for a change they could make themselves.
  *   1e. personal rung, which ADMITS too: the person of a request on their own
  *       account.
- *   2. ownership — `data.sourceId === viewer`, or the viewer owns the acting
- *      agent (`agentCreatedByUserId`), itself floored by the agent class.
+ *   2. ownership (in a space, with a seat that may write there) — the person
+ *      its row names (`requestPerson`); on a row that names nobody,
+ *      `data.sourceId === viewer`, or the viewer owns the acting agent
+ *      (`agentCreatedByUserId`). Itself floored by the agent class.
+ *   2b. the rungs that admit nobody for having asked (cell, install, purge,
+ *       pod) and the send rung, where only the person its row names approves:
+ *       whoever asked may still refuse their own.
  *   3a. pod-wide (no workspace) — owner, else pod-admin, else refuse.
  *   3b. workspace — the role/policy rung, `canReviewProposal`, or a pod
  *       admin (who manages every space of the pod; the floors above hold).
@@ -424,6 +496,8 @@ export function computeCanReviewApprovalFromFacts(args: {
     proposalType?: string | null;
     /** The install rung reads a marketplace target (`market:…`) by it. */
     targetId?: string | null;
+    /** Who it was filed for: the send rung reads it; absent admits nobody. */
+    subjectUserId?: string | null;
   };
   userId: string;
   purpose: "approve" | "reject";
@@ -485,63 +559,6 @@ export function computeCanReviewApprovalFromFacts(args: {
     return { allowed: true, reason: "owner" };
   }
 
-  // CELL RUNG (founder, 7 Dec 2026, `services/cells/cell-live-rule.ts`):
-  // deciding a proposal that makes a cell version live is an OWNER's or
-  // ADMIN's act in its space (a pod admin's for a pod-wide cell), whatever the
-  // space's approval policy (`any_editor` included) and whoever proposed it
-  // (the proposer and the owner of the proposing agent are not admitted as
-  // such). Both purposes, so the reject bar stays the approve bar for a
-  // person (`reject-bar-equals-approve-bar-for-humans.test.ts`: one
-  // `viewerCanReview` gates both buttons). It only ever NARROWS.
-  if (proposalMakesCellLive(proposal)) {
-    return decidedBy(rule("space-manage", false));
-  }
-
-  // INSTALL RUNG (decision 8ec6b558: a pod member's install is a request):
-  // installing a package is decided by a pod admin (pod-wide) or an owner or
-  // admin of its space, the same people `mayInstallAt` lets install directly,
-  // whoever proposed it. The scope here is read from the proposal (its kind
-  // and the reach stamped when it was filed); the direct path and the
-  // executor read it from the package itself. Without the rung the owner
-  // rung below admitted the member who asked (or who owns the asking agent),
-  // so the request approved itself. Both purposes, like the cell rung (one
-  // `viewerCanReview` gates both buttons). It only ever NARROWS.
-  //
-  // Decided on where the install LANDS (`installProposalScope`, finding
-  // 15f4851e), never on the space the proposal names: a renderer bundle, an
-  // agent template, a template, a capability or skill with a pod-scoped
-  // skill and an `installation/request` that adds a catalog capability are
-  // pod-wide whatever space they name, so only a pod admin decides them.
-  if (proposalInstallsPackage(proposal)) {
-    const scope = installProposalScope(proposal);
-    return scope.scope === "pod"
-      ? decidedBy(rule("pod-admin-only", false))
-      : decidedBy(rule("space-manage", false, true));
-  }
-
-  // PURGE RUNG: deleting a record for good is a pod admin's act (the executor
-  // and `entities.adminDelete` require it), so a request from a member, or from
-  // their AI, is decided by a pod admin only, never by the member who asked:
-  // without the rung the owner rung below handed them an Approve that failed.
-  // Both purposes (one `viewerCanReview` gates both buttons). It only ever
-  // NARROWS.
-  if (proposalPurgesRecord(proposal)) {
-    return decidedBy(rule("pod-admin-only", false));
-  }
-
-  // SEND RUNG: an asks-first automation's planned send goes out with its
-  // owner's saved secrets, so only that owner (`data.sourceId`, who it was
-  // filed for) decides it, never a pod admin: without the rung the pod-wide
-  // rung below showed a pod admin an Approve that the executor refused, and
-  // the refusal marked the request failed. Both purposes (one
-  // `viewerCanReview` gates both buttons). It only ever NARROWS.
-  if (proposalSendsAsOwner(proposal)) {
-    const owner = (proposal.data as { sourceId?: unknown } | null)?.sourceId;
-    return owner === userId
-      ? { allowed: true, reason: "owner" }
-      : { allowed: false, reason: "not-authorized" };
-  }
-
   const proposalData = proposal.data as Record<string, unknown> | null;
   let isOwner = proposalData?.sourceId === userId;
   let isAgentOwner = false;
@@ -571,12 +588,98 @@ export function computeCanReviewApprovalFromFacts(args: {
     isAgentOwner = true;
   }
 
+  // WHOSE IT IS, when its row says so: that person's, and nobody else's. The
+  // agent is only named as the one that acted, so whoever created an agent
+  // that serves several people does not decide what the others ask through it.
+  if (facts.requestPerson) {
+    if (facts.requestPerson !== userId) {
+      isOwner = false;
+      isAgentOwner = false;
+    } else if (proposal.agentUserId) {
+      isOwner = true;
+      isAgentOwner = true;
+    }
+  }
+
   // AGENT-CLASS FLOOR (B): only ever NARROWS. `isOwner` is true here because
   // the caller matched `data.sourceId` or owns the acting agent — but neither
   // rung asserted the caller is a human.
   if (isOwner && facts.viewerIsAgent) {
     isOwner = false;
     isAgentOwner = false;
+  }
+
+  // ONE'S OWN NO: on the rungs that admit nobody for having asked (a cell going
+  // live, an install, a deletion for good, a change of the whole pod), whoever
+  // asked, or whose agent did, may refuse it all the same: that changes
+  // nothing. `viewerCanReview` reads the approve bar, so no button moves.
+  const orTheirOwnNo = (verdict: {
+    allowed: boolean;
+    reason: ReviewAuthorityReason;
+  }): { allowed: boolean; reason: ReviewAuthorityReason } =>
+    purpose === "reject" && isOwner
+      ? { allowed: true, reason: isAgentOwner ? "agent-owner" : "owner" }
+      : verdict;
+
+  // CELL RUNG (founder, 7 Dec 2026, `services/cells/cell-live-rule.ts`):
+  // deciding a proposal that makes a cell version live is an OWNER's or
+  // ADMIN's act in its space (a pod admin's for a pod-wide cell), whatever the
+  // space's approval policy (`any_editor` included) and whoever proposed it
+  // (the proposer and the owner of the proposing agent are not admitted as
+  // such). They may take their own back (`orTheirOwnNo`). It only ever
+  // NARROWS.
+  if (proposalMakesCellLive(proposal)) {
+    return orTheirOwnNo(decidedBy(rule("space-manage", false)));
+  }
+
+  // INSTALL RUNG (decision 8ec6b558: a pod member's install is a request):
+  // installing a package is decided by a pod admin (pod-wide) or an owner or
+  // admin of its space, the same people `mayInstallAt` lets install directly,
+  // whoever proposed it. The scope here is read from the proposal (its kind
+  // and the reach stamped when it was filed); the direct path and the
+  // executor read it from the package itself. Without the rung the owner
+  // rung below admitted the member who asked (or who owns the asking agent),
+  // so the request approved itself. They may take their own back
+  // (`orTheirOwnNo`). It only ever NARROWS.
+  //
+  // Decided on where the install LANDS (`installProposalScope`, finding
+  // 15f4851e), never on the space the proposal names: a renderer bundle, an
+  // agent template, a template, a capability or skill with a pod-scoped
+  // skill and an `installation/request` that adds a catalog capability are
+  // pod-wide whatever space they name, so only a pod admin decides them.
+  if (proposalInstallsPackage(proposal)) {
+    const scope = installProposalScope(proposal);
+    return orTheirOwnNo(
+      scope.scope === "pod"
+        ? decidedBy(rule("pod-admin-only", false))
+        : decidedBy(rule("space-manage", false, true))
+    );
+  }
+
+  // PURGE RUNG: deleting a record for good is a pod admin's act (the executor
+  // and `entities.adminDelete` require it), so a request from a member, or from
+  // their AI, is decided by a pod admin only, never by the member who asked:
+  // without the rung the owner rung below handed them an Approve that failed.
+  // They may take their own back (`orTheirOwnNo`). It only ever NARROWS.
+  if (proposalPurgesRecord(proposal)) {
+    return orTheirOwnNo(decidedBy(rule("pod-admin-only", false)));
+  }
+
+  // POD RUNG: a change for the whole pod is a pod admin's to approve, whatever
+  // space the request names and whoever made it (`pod-wide-change.ts`).
+  if (changesTheWholePod(proposal)) {
+    return orTheirOwnNo(decidedBy(rule("pod-admin-only", false)));
+  }
+
+  // SEND RUNG: an asks-first automation's planned send goes out with its
+  // owner's saved secrets, so only that owner decides it, never a pod admin.
+  // Who that is comes from the row (`subjectUserId`, written by the pod when
+  // the run filed it), as its executor holds it to the automation's owner. An
+  // agent never decides one. It only ever NARROWS.
+  if (proposalSendsAsOwner(proposal)) {
+    return proposal.subjectUserId === userId && !facts.viewerIsAgent
+      ? { allowed: true, reason: "owner" }
+      : orTheirOwnNo({ allowed: false, reason: "not-authorized" });
   }
 
   if (!proposal.workspaceId) {
@@ -602,7 +705,17 @@ export function computeCanReviewApprovalFromFacts(args: {
     rung: "policy",
     policy: facts.policy,
     inSpace: true,
-    seat: { role: facts.memberRole },
+    // Their own request counts with a seat that may write here. Refusing one's
+    // own needs none (it writes nothing), nor does deciding what is the
+    // person's alone (a message from their account, their Library), which
+    // writes nothing here.
+    seat: {
+      role: facts.memberRole,
+      held:
+        facts.holdsSeat === true ||
+        purpose === "reject" ||
+        writesNothingInItsSpace(proposal),
+    },
     ownsIt: isOwner,
     viewerIsPodAdmin: facts.viewerIsPodAdmin,
   });
@@ -688,6 +801,12 @@ async function resolveReviewAuthorityFacts(args: {
       .limit(1);
     agentCreatedByUserId = agent?.createdByUserId ?? null;
   }
+  const named = personToRead(proposal, userId);
+  const requestPerson = requestPersonOf(
+    proposal,
+    userId,
+    named ? await personsOfOwners(db, [named]) : new Map()
+  );
 
   if (!proposal.workspaceId) {
     return {
@@ -696,6 +815,7 @@ async function resolveReviewAuthorityFacts(args: {
       viewerIsAgent,
       viewerIsPodAdmin: await isPodAdmin(userId),
       agentCreatedByUserId,
+      requestPerson,
       subjectSessionUnreadable,
       recordUnreadable: recordUnreadable(proposal),
       partNotShown: partNotShown(proposal),
@@ -720,13 +840,25 @@ async function resolveReviewAuthorityFacts(args: {
     userId
   );
 
+  // Their own request, and no row that writes: may they write it all the same?
+  const holdsSeat =
+    !isSpaceWriteRole(membership?.role) &&
+    purpose === "approve" &&
+    (sourceIdMatches ||
+      agentCreatedByUserId === userId ||
+      requestPerson === userId)
+      ? (await seatsWithoutRow([proposal], userId))(proposal)
+      : false;
+
   return {
     policy,
     memberRole: membership?.role,
+    holdsSeat,
     viewerIsAgent,
     // Every proposal reads it: a pod admin decides a space proposal too.
     viewerIsPodAdmin: await isPodAdmin(userId),
     agentCreatedByUserId,
+    requestPerson,
     subjectSessionUnreadable,
     recordUnreadable: recordUnreadable(proposal),
     partNotShown: partNotShown(proposal),
@@ -807,10 +939,12 @@ export async function resolveBatchedReviewAuthorityFacts(args: {
       | "id"
       | "workspaceId"
       | "agentUserId"
+      | "subjectUserId"
       | "targetType"
       | "targetId"
       | "sessionId"
       | "proposalType"
+      | "projectId"
       | "data"
     >
   >;
@@ -825,6 +959,7 @@ export async function resolveBatchedReviewAuthorityFacts(args: {
         | "targetId"
         | "sessionId"
         | "proposalType"
+        | "projectId"
       >
   ) => ReviewAuthorityFacts
 > {
@@ -902,15 +1037,35 @@ export async function resolveBatchedReviewAuthorityFacts(args: {
       .where(inArray(users.id, agentIds));
     for (const a of agentRows) creatorByAgentId.set(a.id, a.createdByUserId);
   }
+  // One read for the page, and none where nobody else is named.
+  const named = rows.flatMap((r) => personToRead(r, userId) ?? []);
+  const persons: ReadonlyMap<string, string | null> =
+    named.length > 0 ? await personsOfOwners(db, named) : new Map();
+
+  // As the single resolver: asked only for the viewer's own requests where no
+  // row of theirs writes, once for the page.
+  const seatOf = await seatsWithoutRow(
+    rows.filter(
+      (r) =>
+        r.workspaceId &&
+        !isSpaceWriteRole(roleByWs.get(r.workspaceId)) &&
+        ((r.data as Record<string, unknown> | null)?.sourceId === userId ||
+          requestPersonOf(r, userId, persons) === userId ||
+          (r.agentUserId && creatorByAgentId.get(r.agentUserId) === userId))
+    ),
+    userId
+  );
 
   return (row) => ({
     policy: policyByWs.get(row.workspaceId ?? "") ?? DEFAULT_APPROVAL_POLICY,
     memberRole: roleByWs.get(row.workspaceId ?? ""),
+    holdsSeat: seatOf(row),
     viewerIsAgent,
     viewerIsPodAdmin,
     agentCreatedByUserId: row.agentUserId
       ? (creatorByAgentId.get(row.agentUserId) ?? null)
       : undefined,
+    requestPerson: requestPersonOf(row, userId, persons),
     subjectSessionUnreadable: sessionBlocks(row),
     recordUnreadable: recordFacts.recordUnreadable(row as ReviewedProposal),
     partNotShown: recordFacts.partNotShown(row as ReviewedProposal),
@@ -957,6 +1112,7 @@ export async function resolveViewerReviewVerdicts(args: {
         targetType: r.targetType,
         targetId: r.targetId,
         proposalType: r.proposalType,
+        subjectUserId: r.subjectUserId,
       },
       userId,
       purpose: "approve",
@@ -1053,6 +1209,8 @@ export async function computeCanReviewApproval(args: {
  *   evaluated against the DESTINATION workspace's own policy/membership (a
  *   plain member of the destination is not enough if its policy requires
  *   admin, exactly as if the proposal had originated there).
+ *   Whoever moves it and whoever it is for must also both be able to file
+ *   there, a pod admin included.
  * - destination = `null` (pod-wide downgrade) → require pod-admin
  *   (`isPodAdmin`) — a workspace reviewer must never be able to widen a
  *   proposal's visibility to the whole pod.
@@ -1062,11 +1220,16 @@ export async function assertCanRetargetProposalDestination(args: {
     ReviewedProposal,
     | "data"
     | "agentUserId"
+    | "subjectUserId"
     | "targetType"
     | "targetId"
     | "sessionId"
     | "proposalType"
-  >;
+  > & {
+    /** Whose request it is, and who filed it (its person when no other is named). */
+    subjectUserId: string | null;
+    createdBy: string | null;
+  };
   destWorkspaceId: string | null;
   userId: string;
   roster: boolean;
@@ -1085,16 +1248,15 @@ export async function assertCanRetargetProposalDestination(args: {
   }
 
   const { allowed: canReviewDest } = await computeCanReviewApproval({
-    // Re-target is reached from `revise`, so it keeps revise's bar (today's
-    // behaviour). ⚠️ FOLLOW-UP, deliberately NOT bundled: a re-target is a
-    // scope-escalation primitive, so an agent principal arguably should be
-    // refused here too. That is a NARROWING with its own evidence to gather;
-    // this wave does not change it in either direction.
-    purpose: "reject" as const,
+    // Moving a request is no refusal of it: one's own no (`orTheirOwnNo`)
+    // says nothing here. The same bar as `revise` asks of a move where the
+    // request comes from.
+    purpose: "approve" as const,
     proposal: {
       workspaceId: destWorkspaceId,
       data: proposal.data,
       agentUserId: proposal.agentUserId,
+      subjectUserId: proposal.subjectUserId,
       targetType: proposal.targetType,
       targetId: proposal.targetId,
       sessionId: proposal.sessionId,
@@ -1106,12 +1268,37 @@ export async function assertCanRetargetProposalDestination(args: {
     userId,
     roster,
   });
-  if (!canReviewDest) {
+  // Deciding a request, as its own person or as a pod admin, says nothing of
+  // the destination: whoever moves it and whoever it is for must both be able
+  // to file one there. One refusal for all of it, a space that is not there
+  // included.
+  const named = proposal.subjectUserId ?? proposal.createdBy;
+  const person = named ? await personOfOwner(db, named) : null;
+  if (
+    !canReviewDest ||
+    !person ||
+    !(await mayFileIn(destWorkspaceId, userId)) ||
+    !(await mayFileIn(destWorkspaceId, person))
+  ) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message:
         "Not authorized to move this proposal into the destination workspace",
     });
+  }
+}
+
+/** May `userId` file in this space: the write floor's own answer. */
+async function mayFileIn(
+  workspaceId: string,
+  userId: string
+): Promise<boolean> {
+  try {
+    await assertWorkspaceWrite(db, userId, { workspaceId });
+    return true;
+  } catch (err) {
+    if (err instanceof TRPCError && err.code === "FORBIDDEN") return false;
+    throw err;
   }
 }
 

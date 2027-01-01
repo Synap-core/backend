@@ -78,6 +78,7 @@ import {
   POD_APPS_MODES,
   readPodAppPolicy,
   revokePodApproval,
+  setPodAppManagerMayRenew,
   setPodAppPolicy,
   type PodAppPolicy,
 } from "../services/pod-app-policy.js";
@@ -95,7 +96,9 @@ import { doorMeta } from "../access/door-rule.js";
 import { isAgentCaller } from "../services/library/agent-door.js";
 import { readMadeOnPod } from "../services/made-on-pod.js";
 import { AccessContext } from "../access/index.js";
-import { isPodAdmin } from "../utils/workspace-role.js";
+import { doorMeta } from "../access/door-rule.js";
+import { isPodAdmin, isPodOwner } from "../utils/workspace-role.js";
+import { managedRenewalFor } from "../services/pod-app-renewal.js";
 import type { Context } from "../types/context.js";
 
 const PublicId = z.string().min(1).max(200);
@@ -121,9 +124,14 @@ function refuseAgentCredential(ctx: Context, act: string): void {
 }
 
 /** The pod admin's read of the policy: the mode, the approvals flagged, what stays live. */
-async function adminPolicyView(policy: PodAppPolicy) {
+async function adminPolicyView(policy: PodAppPolicy, viewerUserId: string) {
   return {
     ...policy,
+    /** The owner's renewal switch: null unless the pod is managed and the viewer owns it. */
+    managedRenewal:
+      policy.managed && (await isPodOwner(viewerUserId))
+        ? await managedRenewalFor(policy)
+        : null,
     approved: await podApprovalsForAdmin(policy),
     trusted: await podTrustsForAdmin(policy),
     // The groups this pod can open inside a trusted app.
@@ -563,7 +571,7 @@ export const appsRouter = router({
    */
   adminPolicy: podAdminProcedure.query(async ({ ctx }) => {
     refuseAgentCredential(ctx, "read the pod's app policy");
-    return adminPolicyView(await readPodAppPolicy());
+    return adminPolicyView(await readPodAppPolicy(), ctx.userId);
   }),
 
   /** Set the mode (or, from an older screen, the F4 switch). */
@@ -578,7 +586,8 @@ export const appsRouter = router({
     .mutation(async ({ ctx, input }) => {
       refuseAgentCredential(ctx, "change the pod's app policy");
       return adminPolicyView(
-        await setPodAppPolicy({ ...input, changedBy: ctx.userId })
+        await setPodAppPolicy({ ...input, changedBy: ctx.userId }),
+        ctx.userId
       );
     }),
 
@@ -619,7 +628,8 @@ export const appsRouter = router({
         door: "trpc.apps.adminApprovePodApp",
       });
       return adminPolicyView(
-        await approvePodAppFor({ ...approval, adminUserId: ctx.userId })
+        await approvePodAppFor({ ...approval, adminUserId: ctx.userId }),
+        ctx.userId
       );
     }),
 
@@ -652,7 +662,8 @@ export const appsRouter = router({
         await trustPodAppFor({
           clientId: input.clientId,
           adminUserId: ctx.userId,
-        })
+        }),
+        ctx.userId
       );
     }),
 
@@ -707,7 +718,8 @@ export const appsRouter = router({
         await untrustPodAppFor({
           clientId: input.clientId,
           adminUserId: ctx.userId,
-        })
+        }),
+        ctx.userId
       );
     }),
 
@@ -736,7 +748,32 @@ export const appsRouter = router({
           message: "This app is not approved for the pod.",
         });
       }
-      return adminPolicyView(policy);
+      return adminPolicyView(policy, ctx.userId);
+    }),
+
+  /**
+   * A managed pod's OWNER (not only an admin) decides whether its manager
+   * may renew the apps already approved. A person's act, freshly signed in.
+   */
+  setManagerMayRenew: podAdminProcedure
+    .meta(doorMeta({ class: "person-only", target: { on: "pod" } }))
+    .use(requireFreshAuthentication)
+    .input(z.object({ allowed: z.boolean() }))
+    .mutation(async ({ ctx, input }) => {
+      refuseAgentCredential(ctx, "change who may renew apps");
+      if (!(await isPodOwner(ctx.userId))) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Only the pod's owner can change this.",
+        });
+      }
+      return adminPolicyView(
+        await setPodAppManagerMayRenew({
+          allowed: input.allowed,
+          changedBy: ctx.userId,
+        }),
+        ctx.userId
+      );
     }),
 
   /**

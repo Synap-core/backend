@@ -716,6 +716,7 @@ describe("net 2b — the doors named after the first cut", () => {
         await scanSessionOutputs(
           h.db as never,
           [eq(focusSessions.id, S)],
+          A,
           projectLens ? { projectLens } : {}
         )
       ).items

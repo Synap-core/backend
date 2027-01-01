@@ -871,6 +871,8 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           await import("@synap/jobs/workers/prompt-quality-cron.js");
         const { registerSessionRecapRunner } =
           await import("@synap/jobs/workers/session-recap.js");
+        const { registerTellOtherRoomsRunner } =
+          await import("@synap/jobs/workers/tell-other-rooms.js");
         const { registerNeedsYouProjector, registerNeedsYouShadowTick } =
           await import("@synap/jobs/workers/needs-you-projection.js");
         const { registerSessionCloser, registerStoppedSessionStaler } =
@@ -1208,6 +1210,7 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           api.NotificationService.create(input)
         );
         registerSessionRecapRunner((input) => api.runSessionRecap(input));
+        registerTellOtherRoomsRunner((job) => api.tellOtherRooms(job));
         registerNeedsYouProjector((job) => api.projectNeedsYouTarget(job));
         registerNeedsYouShadowTick(() => api.runNeedsYouShadowTick());
         // The 2-minute IS health cron used to only log a degraded verdict.

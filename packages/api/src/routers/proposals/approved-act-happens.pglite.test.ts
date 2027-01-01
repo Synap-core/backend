@@ -308,6 +308,20 @@ describe.each(Object.keys(ACTS))("%s, asked for by a colleague", (name) => {
 });
 
 describe("a yes to one's own request", () => {
+  it("asked through an agent, it is its person's by the row, whoever its payload names", async () => {
+    const act = ACTS.delete!;
+    const { id, proposalId } = await asked(act, EDITOR, "agent");
+    await q(
+      `update proposals set data = data || jsonb_build_object('sourceId', $2::text) where id = $1`,
+      [proposalId, EDITOR_2]
+    );
+    // Read as their own: what their own yes does not do.
+    await expect(approve(EDITOR, proposalId)).rejects.toThrow(
+      /nobody else can decide it as it stands/
+    );
+    expect(await act.happened(id)).toBe(false);
+  });
+
   it.each([
     ["an admin's deletion", "delete", ADMIN],
     ["an editor's deletion", "delete", EDITOR],
@@ -484,8 +498,8 @@ it("a merge happens on an admin's yes", async () => {
     randomUUID(),
   ];
   await q(
-    `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, status, data)
-     values ($1, $2, 'entity', $3, 'merge', 'pending', $4)`,
+    `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, status, data, subject_user_id)
+     values ($1, $2, 'entity', $3, 'merge', 'pending', $4, $5)`,
     [
       proposalId,
       MONEY,
@@ -497,6 +511,8 @@ it("a merge happens on an admin's yes", async () => {
         method: "manual",
         sourceId: MAKER,
       }),
+      // Whose records they are, as the door that files it says.
+      MAKER,
     ]
   );
   await approve(ADMIN, proposalId);

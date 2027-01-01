@@ -1,8 +1,12 @@
 import { TRPCError } from "@trpc/server";
 import { knowledgeKeysRepository } from "@synap/database";
 import { registerProposalExecutor } from "../execution-registry.js";
-import { applyKnowledgeKeyUpdate } from "../../../services/knowledge/write-knowledge-key.js";
+import {
+  applyKnowledgeKeyUpdate,
+  changeRefusal,
+} from "../../../services/knowledge/write-knowledge-key.js";
 import { reportApproved } from "./shared.js";
+import { assertMayWriteInSpace } from "../written-space.js";
 import {
   isKnowledgeKeyProposalApproved,
   markKnowledgeKeyProposalApproved,
@@ -38,13 +42,14 @@ export function registerKnowledgeKeyExecutors(): void {
         key,
         value: (inner.value as string | undefined) ?? "",
         status: (inner.status as string | undefined) ?? "active",
-        workspaceId: (inner.workspaceId as string | undefined) || undefined,
-        // The direct path records the caller's author; the agent wrote it, the
-        // human only approved it.
-        author:
-          (inner.author as string | undefined) ||
-          proposal.agentUserId ||
-          userId,
+        // Asked in no space, it is the pod's; else it is kept in one.
+        workspaceId:
+          (inner.workspaceId as string | undefined) ||
+          proposal.workspaceId ||
+          undefined,
+        // Its author is the person it was asked for, read from the request's
+        // row as on the direct path; the approver only approved it.
+        author: proposal.subjectUserId ?? proposal.agentUserId ?? userId,
       });
 
       await markKnowledgeKeyProposalApproved(input.proposalId, userId);
@@ -89,6 +94,20 @@ export function registerKnowledgeKeyExecutors(): void {
             code: "NOT_FOUND",
             message: `The knowledge key '${key}' no longer exists.`,
           });
+        }
+        // Where it is kept, the people of that space; in no space, whoever may
+        // change it directly.
+        if (existing.workspaceId) {
+          await assertMayWriteInSpace(proposal, userId, existing.workspaceId);
+        } else {
+          const refused = await changeRefusal(
+            { userId, key },
+            existing,
+            action === "update" ? "Updating" : "Archiving"
+          );
+          if (refused) {
+            throw new TRPCError({ code: "FORBIDDEN", message: refused.reason });
+          }
         }
         if (
           typeof inner.before === "string" &&

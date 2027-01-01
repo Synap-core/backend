@@ -80,6 +80,9 @@ vi.mock("@synap/database", async (importOriginal) => {
     ...actual,
     eq,
     inArray,
+    // The one membership, as the single read asks for it.
+    getWorkspaceMembership: async (_db: unknown, workspaceId: string) =>
+      h.memberships.find((m) => m.workspaceId === workspaceId),
     db: {
       query: {
         // `isPodAdmin` reads both of these.
@@ -337,7 +340,7 @@ describe("PRE-MERGE HOLE 2 — pod-wide rows were an unconditional allow", () =>
 });
 
 describe("the batched resolution is O(1) in page size, not O(rows)", () => {
-  it("a 40-row page across 2 workspaces costs 3 queries, none per row", async () => {
+  it("a 40-row page across 2 workspaces costs 4 queries, none per row", async () => {
     h.memberships = [{ workspaceId: WS, role: "admin" }];
     const rows = Array.from({ length: 40 }, (_, i) => ({
       id: `p-${i}`,
@@ -354,8 +357,10 @@ describe("the batched resolution is O(1) in page size, not O(rows)", () => {
     // 1 workspace-settings select (inArray over the 2 distinct ids)
     // + 1 batched membership read + 1 users select for the viewer's class
     // + `isPodAdmin` once for the page (no pod-admin space here, so its
-    // membership read is skipped).
-    expect(h.selectShapes).toEqual(["id,settings", "userType"]);
+    // membership read is skipped)
+    // + 1 read of the spaces they own by name, for their own rows in the space
+    // where they hold no member's row.
+    expect(h.selectShapes).toEqual(["id,settings", "userType", "id"]);
     expect(h.queryReads).toEqual([
       "workspaceMembers.findMany",
       "workspaces.findFirst",
@@ -440,7 +445,7 @@ describe("PRE-MERGE HOLE 3 — the agent-owner rung was never resolved", () => {
    * mutation (`computeCanReviewApproval`) admits the human who owns the acting
    * agent, but the list resolved no agent creator at all, so `isOwner` was just
    * `data.sourceId === viewer` — false for an agent-authored proposal. Under
-   * the default `owner_and_admins` policy a plain (non-admin) member therefore
+   * the default `owner_and_admins` policy an editor (no admin) therefore
    * got NO Approve button for a proposal their own agent raised and their own
    * approval would materialize: no button, no error, nothing to retry.
    */
@@ -456,19 +461,19 @@ describe("PRE-MERGE HOLE 3 — the agent-owner rung was never resolved", () => {
     sessionId: null,
   };
 
-  it("the human who OWNS the acting agent gets viewerCanReview:true as a plain member", async () => {
-    h.memberships = [{ workspaceId: WS, role: "member" }];
+  it("the human who OWNS the acting agent gets viewerCanReview:true as an editor", async () => {
+    h.memberships = [{ workspaceId: WS, role: "editor" }];
     h.agentCreators.set(AGENT, HUMAN);
 
     // RED pre-merge: `isOwner` was `data.sourceId === HUMAN` = false, and
-    // `canReviewProposal({owner_and_admins, "member", false})` = false.
+    // `canReviewProposal({owner_and_admins, "editor", false})` = false.
     expect(
       (await listVerdicts(HUMAN, [myAgentsProposal])).get("p-my-agent")
     ).toEqual({ allowed: true, reason: "agent-owner" });
   });
 
   it("and the list now agrees with the MUTATION for that human", async () => {
-    h.memberships = [{ workspaceId: WS, role: "member" }];
+    h.memberships = [{ workspaceId: WS, role: "editor" }];
     h.agentCreators.set(AGENT, HUMAN);
 
     const listed = (await listVerdicts(HUMAN, [myAgentsProposal])).get(
@@ -517,7 +522,7 @@ describe("PRE-MERGE HOLE 3 — the agent-owner rung was never resolved", () => {
   it("an agent whose creator is UNKNOWN admits nobody through the rung", async () => {
     // The `users` row is missing (deleted agent): resolved-to-null, not
     // resolved-to-anyone.
-    h.memberships = [{ workspaceId: WS, role: "member" }];
+    h.memberships = [{ workspaceId: WS, role: "editor" }];
     h.agentCreators.delete(AGENT);
 
     expect(

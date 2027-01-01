@@ -182,11 +182,12 @@ function gateOutcome(perm: PermissionResult): KnowledgeKeyWrite | null {
   return null;
 }
 
-async function changeRefusal(
-  input: KnowledgeKeyWriteInput,
+/** Asked by the direct write of the caller, and by an approval of the approver. */
+export async function changeRefusal(
+  input: Pick<KnowledgeKeyWriteInput, "userId" | "key">,
   existing: KnowledgeKeyRow,
-  verb: string
-): Promise<KnowledgeKeyWrite | null> {
+  verb: "Updating" | "Archiving"
+): Promise<Extract<KnowledgeKeyWrite, { status: "refused" }> | null> {
   if (await mayChangeKnowledgeKey(input.userId, existing)) return null;
   return {
     status: "refused",

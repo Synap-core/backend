@@ -47,7 +47,8 @@ vi.mock("@synap/database", async (importOriginal) => {
   return {
     ...actual,
     eq,
-    getWorkspaceMembership: async () => undefined,
+    // The human may write in the space, which decides nothing by itself.
+    getWorkspaceMembership: async () => ({ role: "editor" }),
     db: {
       query: {
         proposals: { findFirst: async () => h.proposal },

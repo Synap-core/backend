@@ -603,6 +603,7 @@ export async function reconcileCapabilitiesToTemplates(
                 // PROJECTED_SKILL_FIELDS.urlPatterns (0330) — omitted, a
                 // reader's changed URLs would diff clean and never land.
                 urlPatterns: skills.urlPatterns,
+                urlPatternsSource: skills.urlPatternsSource,
                 // PROJECTED_SKILL_FIELDS.inputMap (0368) — omitted, a template's
                 // new intent input map would diff clean and never land.
                 inputMap: skills.inputMap,

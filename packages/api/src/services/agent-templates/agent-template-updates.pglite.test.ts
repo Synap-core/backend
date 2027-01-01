@@ -81,6 +81,10 @@ vi.mock(
     admitOfficialDefinition: async () => ({ admitted: true }),
   })
 );
+vi.mock("../../utils/workspace-role.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  isPodAdmin: async (userId: string) => userId === h.owner,
+}));
 vi.mock("../capabilities/pod-owner.js", () => ({
   resolvePodOwnerUserId: async () => h.owner,
   resolvePodAdminUserIds: async () => [h.owner],

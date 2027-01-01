@@ -3,7 +3,7 @@ import { db, proposals, eq, transitionProposal } from "@synap/database";
 import { aiProviders } from "@synap/database/schema";
 import { ProposalStatus } from "@synap/database/schema";
 import { registerProposalExecutor } from "../execution-registry.js";
-import { reportApproved } from "./shared.js";
+import { assertPodAdminApproves, reportApproved } from "./shared.js";
 import {
   AiProviderProposalPayload,
   providerKeyForRow,
@@ -12,10 +12,14 @@ import {
   type AiProviderProposalPayloadInput,
 } from "../../ai-providers.schema.js";
 import {
-  CredentialOverrideProposalPayload,
   applyCredentialOverrideProposal,
+  mayWriteCredentialOverride,
   removeCredentialOverride,
 } from "../../ai-provider-credential-write.js";
+import {
+  credentialOverrideIn,
+  providerRequestFields,
+} from "../../../services/proposals/pod-wide-change.js";
 import { pushProvidersToIS } from "../../../utils/push-providers-to-is.js";
 
 /**
@@ -138,11 +142,11 @@ export function registerAiProviderExecutors(): void {
     proposal: { data: unknown },
     what: string
   ): AiProviderProposalPayloadInput => {
-    const raw = (proposal.data ?? {}) as Record<string, unknown>;
     // Gate payloads are stored either flat or nested under `data` depending on
     // the door; accept both rather than depending on one caller's shape.
-    const inner = (raw.data ?? raw) as Record<string, unknown>;
-    const parsed = AiProviderProposalPayload.safeParse(inner);
+    const parsed = AiProviderProposalPayload.safeParse(
+      providerRequestFields(proposal.data)
+    );
     if (!parsed.success) {
       // Refuse loudly. Seating a partial provider row would leave the pod
       // pointing somewhere nobody chose.
@@ -160,21 +164,37 @@ export function registerAiProviderExecutors(): void {
    * An agent's ask to set or remove a credential OVERRIDE (the key that pays
    * for a scope's prompts) rides the same `aiProvider/update` and
    * `aiProvider/delete` doors, marked `credentialOverride`. Null when the
-   * proposal is a provider config.
+   * proposal is a provider config, which a pod admin decides
+   * (`pod-wide-change.ts`).
    */
-  const credentialOverrideOf = (proposal: { data: unknown }) => {
-    const raw = (proposal.data ?? {}) as Record<string, unknown>;
-    const inner = (raw.data ?? raw) as Record<string, unknown>;
-    if (inner.credentialOverride === undefined) return null;
-    const parsed = CredentialOverrideProposalPayload.safeParse(inner);
-    if (!parsed.success) {
+  const credentialOverrideOf = async (
+    proposal: { data: unknown },
+    approverId: string
+  ) => {
+    const override = credentialOverrideIn(proposal.data);
+    if (!override) {
+      await assertPodAdminApproves(approverId);
+      if (
+        providerRequestFields(proposal.data).credentialOverride !== undefined
+      ) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            "AI provider credential proposal is invalid or incomplete — nothing was applied. Re-file the proposal.",
+        });
+      }
+      return null;
+    }
+    // The direct door's own rule, of whoever approves.
+    if (!(await mayWriteCredentialOverride(approverId, override))) {
       throw new TRPCError({
-        code: "BAD_REQUEST",
-        message:
-          "AI provider credential proposal is invalid or incomplete — nothing was applied. Re-file the proposal.",
+        code: "FORBIDDEN",
+        message: override.workspaceId
+          ? "Workspace owner or admin role required"
+          : "Only the person whose key this is can approve it.",
       });
     }
-    return parsed.data;
+    return override;
   };
 
   for (const key of ["aiProvider/create", "aiProvider/update"] as const) {
@@ -184,7 +204,7 @@ export function registerAiProviderExecutors(): void {
         if (await alreadyApproved(input.proposalId)) {
           return { success: true, alreadyApproved: true };
         }
-        const override = credentialOverrideOf(proposal);
+        const override = await credentialOverrideOf(proposal, userId);
         if (override) {
           // Credentials are read at request time: no IS push needed.
           await applyCredentialOverrideProposal(override);
@@ -214,16 +234,14 @@ export function registerAiProviderExecutors(): void {
       if (await alreadyApproved(input.proposalId)) {
         return { success: true, alreadyApproved: true };
       }
-      const override = credentialOverrideOf(proposal);
+      const override = await credentialOverrideOf(proposal, userId);
       if (override) {
         await removeCredentialOverride(override);
         await markApproved(proposal, input.proposalId, userId, deps);
         reportApproved(deps, proposal, input.proposalId);
         return { success: true };
       }
-      const raw = (proposal.data ?? {}) as Record<string, unknown>;
-      const inner = (raw.data ?? raw) as Record<string, unknown>;
-      const providerId = inner.providerId;
+      const { providerId } = providerRequestFields(proposal.data);
       if (typeof providerId !== "string" || providerId.trim() === "") {
         throw new TRPCError({
           code: "BAD_REQUEST",

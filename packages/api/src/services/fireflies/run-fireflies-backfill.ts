@@ -21,6 +21,7 @@ import { createLogger } from "@synap-core/core";
 import { executeCapability } from "../capabilities/execute-capability.js";
 import { runFirefliesIngest } from "./run-fireflies-ingest.js";
 import { resolveTool } from "../tools/resolve-tool.js";
+import { webhookActsFor, webhookPartOf } from "../webhooks/webhook-acts-for.js";
 
 const logger = createLogger({ module: "fireflies-backfill" });
 
@@ -63,9 +64,16 @@ export async function runFirefliesBackfill(): Promise<RunFirefliesBackfillResult
   if (!metadata.fireflies?.backfill?.enabled)
     return { skipped: true, reason: "backfill_disabled" };
 
-  const owner = ffTool.createdBy;
-  const workspaceId =
-    metadata.fireflies?.webhook?.workspaceId ?? ffTool.workspaceId ?? null;
+  // The webhook's own rule: whom it acts for, and where.
+  const {
+    userId: owner,
+    workspaceId,
+    held,
+  } = await webhookActsFor(ffTool, webhookPartOf("fireflies", metadata));
+  if (held) {
+    logger.warn({ toolId: ffTool.id, held }, "fireflies backfill held");
+    return { skipped: true, reason: `held_${held}` };
+  }
   const seen = metadata.fireflies?.webhook?.seen ?? {};
 
   const cap = await executeCapability({

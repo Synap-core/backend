@@ -146,6 +146,8 @@ vi.mock("@synap/database", async (importOriginal) => {
                       id: PLAYBOOK_ID,
                       status: store.playbookStatus,
                       createdBy: USER_ID,
+                      // The same, as the undo reads whose it is.
+                      owner: USER_ID,
                     },
                   ]
                 : [{ n: 0 }]

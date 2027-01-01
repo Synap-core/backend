@@ -203,12 +203,13 @@ export function useStartSignIn() {
  * when there is none to connect. Its reads run only for a provider.
  * `onChange` runs once the account is connected or disconnected, for the
  * page to re-read what depends on it (a capability card, a proposal's setup).
+ * On a connect it carries the broker connection the wait saw land, when known.
  */
 export function useProviderConnect(
   providerId: string | null,
   options: {
     cardState?: CardConnectionState;
-    onChange?: () => void;
+    onChange?: (connectionId?: string | null) => void;
     /** An owed ask the new connection answers (the Add a source step). */
     answerFor?: ConnectAnswerFor | null;
     /** Add another account: done only when a NEW connection id appears. */
@@ -367,8 +368,13 @@ export function useProviderConnect(
   }, [waiting, providerId]);
 
   const justConnected = wait.phase === "idle" && wait.note === "connected";
+  const landed =
+    wait.phase === "idle" && wait.note === "connected"
+      ? (wait.connectionId ?? null)
+      : null;
   useEffect(() => {
-    if (justConnected) onChange.current?.();
+    if (justConnected) onChange.current?.(landed);
+    // `landed` is read with the move that set `justConnected`.
   }, [justConnected]);
 
   if (!providerId) return null;

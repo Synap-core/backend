@@ -2,17 +2,21 @@
  * ONE body for turning a tool's execution approval on or off, after the door
  * has decided who may ask (`tools.setApproved`: the proof of presence for an
  * ON, the agent refusal; `capabilities.enableMany`: one proof for a set).
- * Owner-gated: a workspace tool needs the workspace OWNER, a pod-wide
- * (null-workspace) tool pod admin. An unapproved tool is refused by the
- * dispatcher (`external-dispatch.ts`).
+ * Owner-gated: a workspace tool needs the workspace OWNER or a pod admin (as
+ * an MCP server does), a pod-wide (null-workspace) tool pod admin. An
+ * unapproved tool is refused by the dispatcher (`external-dispatch.ts`).
  */
 import { TRPCError } from "@trpc/server";
 import { db, eq, tools } from "@synap/database";
 import type { Tool } from "@synap/database/schema";
 import {
   getWorkspaceRole,
+  isPodAdmin,
   requirePodAdmin,
 } from "../../utils/workspace-role.js";
+import { lockTools } from "../tools/lock-tools.js";
+import { fillEmptyMarks } from "./shared-key-marks.js";
+import { marksOfTurningOn } from "./shared-key-target.js";
 import { isFormToolMetadata } from "../forms/form-definition.js";
 
 /**
@@ -37,6 +41,11 @@ export async function setToolApproved(input: {
   userId: string;
   toolId: string;
   approved: boolean;
+  /**
+   * Turning it on: where it sends its key, as the person saw it. They stand
+   * behind that. Without it the tool goes on and nobody new stands behind it.
+   */
+  digest?: string;
 }): Promise<Tool> {
   const existing = await db.query.tools.findFirst({
     where: eq(tools.id, input.toolId),
@@ -59,10 +68,11 @@ export async function setToolApproved(input: {
   }
   if (existing.workspaceId) {
     const role = await getWorkspaceRole(input.userId, existing.workspaceId);
-    if (role !== "owner") {
+    if (role !== "owner" && !(await isPodAdmin(input.userId))) {
       throw new TRPCError({
         code: "FORBIDDEN",
-        message: "Only workspace owners can approve tool execution.",
+        message:
+          "Only workspace owners and pod admins can approve tool execution.",
       });
     }
   } else {
@@ -70,10 +80,24 @@ export async function setToolApproved(input: {
     await requirePodAdmin(input.userId);
   }
 
-  const [tool] = await db
-    .update(tools)
-    .set({ approved: input.approved, updatedAt: new Date() })
-    .where(eq(tools.id, input.toolId))
-    .returning();
-  return tool as Tool;
+  return db.transaction(async (tx) => {
+    // The tool and its ways to connect, as they stand until this commits.
+    const rows = await lockTools(tx, [input.toolId]);
+    const ids = rows.map((r) => r.id);
+    // Whoever saw where it sends its key, ways included, stands behind it.
+    const marks =
+      input.approved && input.digest
+        ? await marksOfTurningOn(tx, input.userId, rows, input.digest)
+        : [];
+    // Read while the tool is still off: an empty mark is written as it goes on.
+    if (input.approved) await fillEmptyMarks(tx, { tools: ids, servers: [] });
+    for (const [id, targetVouchedBy] of marks)
+      await tx.update(tools).set({ targetVouchedBy }).where(eq(tools.id, id));
+    const [tool] = await tx
+      .update(tools)
+      .set({ approved: input.approved, updatedAt: new Date() })
+      .where(eq(tools.id, input.toolId))
+      .returning();
+    return tool as Tool;
+  });
 }

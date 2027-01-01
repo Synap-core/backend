@@ -7,7 +7,7 @@
  */
 
 import { doorMeta } from "../access/door-rule.js";
-import { withoutWebhookToken } from "../services/tools/webhook-token.js";
+import { toolForReader } from "../services/capabilities/shared-key-waits.js";
 import { proofCheckedByApproval } from "../utils/presence-input.js";
 import {
   bornOnUnlessUnproved,
@@ -1519,6 +1519,11 @@ export const skillsRouter = router({
          */
         urlPatterns: z.array(z.string().min(1).max(300)).max(64).optional(),
         /**
+         * The catalog that reader came from (`skills.url_patterns_source`,
+         * 0619). Applier-only, like `intent`.
+         */
+        urlPatternsSource: z.string().min(1).optional(),
+        /**
          * How the verb's parameters are read from its intent's one input
          * (`skills.input_map`, 0368), already validated by the applier
          * (`inputMapProblems`). Applier-only, like `intent`, and not on
@@ -1568,6 +1573,7 @@ export const skillsRouter = router({
       if (
         (input.intent !== undefined ||
           input.urlPatterns !== undefined ||
+          input.urlPatternsSource !== undefined ||
           input.inputMap !== undefined ||
           input.offer !== undefined) &&
         !isDefinitionApplier(ctx)
@@ -1714,6 +1720,9 @@ export const skillsRouter = router({
           ...(input.urlPatterns?.length
             ? { urlPatterns: input.urlPatterns }
             : {}),
+          ...(input.urlPatternsSource
+            ? { urlPatternsSource: input.urlPatternsSource }
+            : {}),
           ...(input.inputMap
             ? { inputMap: input.inputMap as SkillInputMap }
             : {}),
@@ -1812,6 +1821,9 @@ export const skillsRouter = router({
             // The reader's declared URLs (applier-only); omitted → NULL, not a reader.
             ...(input.urlPatterns?.length
               ? { urlPatterns: input.urlPatterns }
+              : {}),
+            ...(input.urlPatternsSource
+              ? { urlPatternsSource: input.urlPatternsSource }
               : {}),
             // The intent input map (applier-only); omitted → NULL, not offered
             // to apps for the intent.
@@ -1957,6 +1969,7 @@ export const skillsRouter = router({
           .max(64)
           .nullable()
           .optional(),
+        urlPatternsSource: z.string().min(1).nullable().optional(),
         inputMap: z.record(z.string(), z.unknown()).nullable().optional(),
         offer: verbOfferSchema.nullable().optional(),
         /** WHY — shown to the reviewer when an agent's edit is proposed. */
@@ -1989,6 +2002,7 @@ export const skillsRouter = router({
       if (
         (input.intent !== undefined ||
           input.urlPatterns !== undefined ||
+          input.urlPatternsSource !== undefined ||
           input.inputMap !== undefined ||
           input.offer !== undefined) &&
         !isDefinitionApplier(ctx) &&
@@ -3007,7 +3021,7 @@ export const skillsRouter = router({
       const requiredTools = toolIds.length
         ? await db.select().from(tools).where(inArray(tools.id, toolIds))
         : [];
-      return { skill, tools: requiredTools.map(withoutWebhookToken) };
+      return { skill, tools: requiredTools.map((t) => toolForReader(t)) };
     }),
 
   /**

@@ -203,6 +203,14 @@ export const tools = pgTable(
      * migration 0143.
      */
     approved: boolean("approved").notNull().default(false),
+    /**
+     * Who stands behind where this tool sends its key (0621), and a digest of
+     * what they stood behind: `<pod | user id | several>:<digest>`. NULL =
+     * written before the column.
+     * Written only through `services/capabilities/shared-key-target.ts`
+     * (packages/api); no door's input carries it.
+     */
+    targetVouchedBy: text("target_vouched_by"),
     metadata: jsonb("metadata").notNull().default({}),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()

@@ -1518,6 +1518,20 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
     ttl: 0,
   },
   {
+    // The tools and MCP servers whose shared key waits for a pod admin, once
+    // (`services/capabilities/shared-key-waits.ts`).
+    type: "system.shared_keys_waiting",
+    category: "system",
+    needsYou: "informational",
+    label: "Shared keys to check",
+    icon: "key",
+    priority: "high",
+    titleTemplate: "Some tools wait for your check",
+    bodyTemplate: "{{summary}}",
+    defaultChannels: ["in_app"],
+    ttl: 0,
+  },
+  {
     // The stored files of private conversations were moved, once, to who keeps
     // them. Written by migration 0605 in the same transaction (title and
     // body already filled in); nothing else sends it.

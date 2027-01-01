@@ -1,4 +1,8 @@
-import { withoutWebhookToken } from "../../../services/tools/webhook-token.js";
+import {
+  changedWebhookTrust,
+  withoutWebhookToken,
+} from "../../../services/tools/webhook-token.js";
+import { assertWebhookNames } from "../../../services/webhooks/webhook-acts-for.js";
 import { TRPCError } from "@trpc/server";
 import {
   db,
@@ -17,6 +21,10 @@ import {
   writeToolMethodRows,
 } from "../../../services/capabilities/tool-methods.js";
 import { assertMayNameKeys } from "../../../services/vault/may-name-key.js";
+import {
+  targetWriter,
+  vouchedByWriter,
+} from "../../../services/capabilities/shared-key-target.js";
 import { dispatchOwed, oweEvent } from "@synap/events";
 import { registerProposalExecutor } from "../execution-registry.js";
 import { assertApplied, reportApproved } from "./shared.js";
@@ -73,6 +81,11 @@ export function registerToolExecutors(): void {
         null;
 
       const owner = await ownerOfProposal(db, proposal, userId);
+      const metadata = innerData.metadata as Record<string, unknown> | null;
+      await assertWebhookNames(
+        { createdBy: owner.ownerId, workspaceId: wsLens },
+        changedWebhookTrust(metadata ?? {}, {})
+      );
       const authBinding = toolAuthBindingSchema.safeParse(
         innerData.authBinding
       );
@@ -100,6 +113,8 @@ export function registerToolExecutors(): void {
           what: `Tool "${name}"`,
         }
       );
+      // The reviewer agreed to the whole tool, where it sends its key included.
+      const by = await targetWriter(userId);
       const insertAnchor = async (database: typeof db) =>
         database
           .insert(tools)
@@ -122,10 +137,13 @@ export function registerToolExecutors(): void {
               "is-agent",
             config: (innerData.config as Record<string, unknown> | null) ?? {},
             // A webhook token is its own door's to make.
-            metadata:
-              withoutWebhookToken({
-                metadata: innerData.metadata as Record<string, unknown> | null,
-              }).metadata ?? {},
+            metadata: withoutWebhookToken({ metadata }).metadata ?? {},
+            targetVouchedBy: vouchedByWriter(by, {
+              credentialRef: (innerData.credentialRef as string | null) ?? null,
+              config: innerData.config,
+              executor: (innerData.executor as string | null) ?? "is-agent",
+              kind,
+            }),
           })
           .returning();
       const methodRows = methods.data;
@@ -133,7 +151,7 @@ export function registerToolExecutors(): void {
       // W-d1); the fact is delivered after the grant seed below, as before.
       const { tool, owed } = await db.transaction(async (tx) => {
         const rows = await insertAnchor(tx as unknown as typeof db);
-        if (methodRows) await writeToolMethodRows(tx, rows[0]!, methodRows);
+        if (methodRows) await writeToolMethodRows(tx, rows[0]!, methodRows, by);
         const row = rows[0]!;
         return {
           tool: row,

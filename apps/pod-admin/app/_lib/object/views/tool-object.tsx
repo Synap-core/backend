@@ -27,6 +27,7 @@ import {
 import { TOOLS_CATALOGS } from "../../../(admin)/tools/_lib/copy";
 import { approvedStatus } from "../../../(admin)/tools/_lib/tool-status";
 import { toolWhere } from "../../../(admin)/tools/_lib/tools-model";
+import { webhookLine } from "../../../(admin)/tools/_lib/webhook-line";
 import { kindIcon } from "../kind-icon";
 import { couldNotLoad, loadFailure } from "../load-failure";
 import { useReauthOnUnauthorized } from "../use-reauth";
@@ -65,6 +66,11 @@ export function ToolObject({ id, frame }: { id: string; frame: ObjectFrame }) {
   }
 
   const usedBy = query.data?.skills ?? [];
+  const webhook = query.data?.webhook ?? null;
+  const attention = [
+    query.data?.waitsWithoutSwitch ? t("tool.noSwitch") : null,
+    webhookLine(webhook),
+  ].filter((line): line is string => line !== null);
   const spaceName = (wsId: string) =>
     (spaces.data ?? []).find((s) => s.id === wsId)?.name;
 
@@ -72,7 +78,24 @@ export function ToolObject({ id, frame }: { id: string; frame: ObjectFrame }) {
     header: {
       kind: "tool",
       title: tool.name,
-      summary: tool.description?.trim() || undefined,
+      // What it is, then what needs a look: its shared key, its webhook.
+      summary:
+        attention.length > 0 ? (
+          <>
+            {tool.description?.trim() && (
+              <span className="block text-foreground/80">
+                {tool.description.trim()}
+              </span>
+            )}
+            {attention.map((line) => (
+              <span key={line} className="mt-1 block">
+                {line}
+              </span>
+            ))}
+          </>
+        ) : (
+          tool.description?.trim() || undefined
+        ),
       status: approvedStatus(tool),
       breadcrumb: frame.breadcrumb?.(tool.name),
     },
@@ -88,6 +111,18 @@ export function ToolObject({ id, frame }: { id: string; frame: ObjectFrame }) {
         ),
       },
       { label: t("fact.kind"), value: humanizeToken(tool.kind) },
+      ...(webhook
+        ? [
+            {
+              label: t("fact.webhook"),
+              value: webhook.yours
+                ? t("webhook.yours")
+                : webhook.connectedBy
+                  ? t("webhook.by", { name: webhook.connectedBy })
+                  : t("webhook.byUnknown"),
+            },
+          ]
+        : []),
     ],
     children: (
       <section className="flex flex-col gap-2">

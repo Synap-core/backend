@@ -52,9 +52,11 @@ import {
 } from "@synap/database";
 import { revokeApiKeys } from "@synap/database/api-key-revocation";
 import {
+  agentsOfPerson,
   keysOfAgentsOf,
   removeAgentsOfPerson,
 } from "../../services/agents-of-person.js";
+import { announceAccessLost } from "../../utils/domain-event-bridge.js";
 import { revokeAllPersonDevices } from "@synap/database/person-devices";
 import { TRPCError } from "@trpc/server";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
@@ -73,6 +75,11 @@ import {
 import { POD_ADMIN_SYSTEM_SLUG } from "@synap-core/types/console";
 import { auditLog } from "../../utils/audit-log.js";
 import { acceptInviteFor, isOwnershipInvite } from "./accept-invite-for.js";
+import {
+  endPendingInvitesOf,
+  tellCpInvitesEnded,
+  type EndedInvite,
+} from "./end-pending-invites.js";
 import { checkHubRateLimit } from "../../utils/hub-protocol-rate-limit.js";
 import { isKnownInviteType } from "./invite-type.js";
 import { assertAnchorAdmin } from "../../services/sharing/anchor-admin.js";
@@ -534,13 +541,22 @@ export const inviteProcedures = {
       const eventRepo = eventRepository;
       const memberRepo = new WorkspaceMemberRepository(dbConn, eventRepo);
 
+      // The invites to this space still waiting for them end with the seat.
+      let endedInvites: EndedInvite[] = [];
       await memberRepo.remove(
         {
           workspaceId: input.workspaceId,
           userId: input.userId,
         },
-        ctx.userId
+        ctx.userId,
+        async (tx) => {
+          endedInvites = await endPendingInvitesOf(tx, {
+            userId: input.userId,
+            from: { workspaceId: input.workspaceId },
+          });
+        }
       );
+      tellCpInvitesEnded(endedInvites, ctx.userId);
 
       // That was their last place on the pod: the pages sent to them end too.
       if (!hasActivePodAccess(await readPodUserAccess(input.userId, db))) {
@@ -574,6 +590,7 @@ export const inviteProcedures = {
         data: {
           workspaceId: input.workspaceId,
           targetUserId: input.userId,
+          endedInviteIds: endedInvites.map((invite) => invite.id),
         },
       });
 
@@ -1310,10 +1327,18 @@ export const inviteProcedures = {
         });
       } else {
         if (current?.role !== "admin") return { status: "unchanged" as const };
+        let endedInvites: EndedInvite[] = [];
         await memberRepo.remove(
           { workspaceId: podAdminWs.id, userId: input.userId },
-          ctx.userId
+          ctx.userId,
+          async (tx) => {
+            endedInvites = await endPendingInvitesOf(tx, {
+              userId: input.userId,
+              from: { workspaceId: podAdminWs.id },
+            });
+          }
         );
+        tellCpInvitesEnded(endedInvites, ctx.userId);
       }
 
       auditLog({
@@ -1641,11 +1666,22 @@ export const inviteProcedures = {
       const memberRepo = new WorkspaceMemberRepository(dbConn, eventRepo);
       const removed: string[] = [];
       const errors: Array<{ workspaceId: string; error: string }> = [];
+      // What still waited for them there ends with each seat; out of the pod,
+      // the rest ends too, below.
+      const endedInvites: EndedInvite[] = [];
       for (const wid of toRemove) {
         try {
           await memberRepo.remove(
             { workspaceId: wid, userId: input.userId },
-            ctx.userId
+            ctx.userId,
+            async (tx) => {
+              endedInvites.push(
+                ...(await endPendingInvitesOf(tx, {
+                  userId: input.userId,
+                  from: { workspaceId: wid },
+                }))
+              );
+            }
           );
           removed.push(wid);
           // Team roster → person bridge: soft-detach team-member facet (best-effort)
@@ -1671,6 +1707,8 @@ export const inviteProcedures = {
         }
       }
 
+      tellCpInvitesEnded(endedInvites, ctx.userId);
+
       // Removal removes MEMBERSHIPS. The identity goes only when a pod owner
       // or admin asked AND nothing still holds it (`readIdentityKeepers`: a
       // pod_members row, a linked account, authored data, access elsewhere).
@@ -1693,6 +1731,7 @@ export const inviteProcedures = {
           // owner without seating them goes to an owner seated there, and
           // their devices end: a device is judged by access on each use, so
           // it must not outlive this removal on a name left behind.
+          let endedWithPod: EndedInvite[] = [];
           const { isOut, stampedNew } = await db.transaction(async (tx) => {
             await tx
               .update(podMembers)
@@ -1710,6 +1749,12 @@ export const inviteProcedures = {
               .onConflictDoNothing()
               .returning({ id: podMembers.id });
             const stampedNew = inserted.length > 0;
+            // An accept clears the stamp, so no invite sent before it may
+            // still be open once it commits.
+            endedWithPod = await endPendingInvitesOf(tx, {
+              userId: input.userId,
+              from: { pod: true, byPodOwner: myPodRole === "owner" },
+            });
             await handOverNamedSpaces(tx, { userId: input.userId });
             // Their last SEAT is gone. A space nobody else owns still names
             // them (the caller cannot take it): with the removal recorded it
@@ -1722,6 +1767,8 @@ export const inviteProcedures = {
             });
             return { isOut: true, stampedNew };
           });
+          tellCpInvitesEnded(endedWithPod, ctx.userId);
+          endedInvites.push(...endedWithPod);
           // The pages sent to them by name end with it.
           await revokePageSharesOf(input.userId, ctx.userId);
           // Nothing else lets them in (a project membership would): their
@@ -1754,7 +1801,13 @@ export const inviteProcedures = {
                 "Removed from the pod, but Kratos did not end the person's sessions"
               );
             }
+            // A key an agent holds in its own name reads for the agent.
+            for (const agent of await agentsOfPerson(input.userId))
+              announceAccessLost({ personId: agent.id });
           }
+          // Each seat was announced as it went; the rest of their access only
+          // ended here.
+          announceAccessLost({ personId: input.userId });
           identityKeptBy = (await isPodAdmin(ctx.userId))
             ? (await readIdentityKeepers(input.userId, db)).filter(
                 // The row just written records the removal, not how they
@@ -1812,6 +1865,7 @@ export const inviteProcedures = {
           identityKeptBy,
           keysRevoked,
           sessionsEnded,
+          endedInviteIds: endedInvites.map((invite) => invite.id),
           errors,
         },
       });

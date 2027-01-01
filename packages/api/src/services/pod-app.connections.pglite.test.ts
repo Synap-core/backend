@@ -41,7 +41,15 @@
  * `isPodAdmin` reads a set (the pod-admin workspace is not what is tested).
  */
 
-import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
+import {
+  describe,
+  it,
+  expect,
+  beforeAll,
+  beforeEach,
+  afterEach,
+  vi,
+} from "vitest";
 import { createHash, randomUUID } from "node:crypto";
 
 const h = vi.hoisted(() => ({
@@ -51,6 +59,7 @@ const h = vi.hoisted(() => ({
   },
   db: null as unknown,
   admins: new Set<string>(),
+  owners: new Set<string>(),
   events: [] as Array<{ type: string; userId?: string }>,
 }));
 
@@ -81,6 +90,7 @@ vi.mock("../utils/audit-log.js", () => ({ auditLog: async () => null }));
 vi.mock("../utils/workspace-role.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   isPodAdmin: async (userId: string) => h.admins.has(userId),
+  isPodOwner: async (userId: string) => h.owners.has(userId),
 }));
 
 vi.mock("../utils/permission-check.js", async (importOriginal) => {
@@ -140,6 +150,16 @@ import type {
 } from "../routers/hub-protocol/rest/_shared.js";
 import { apiKeyService } from "./api-keys.js";
 import { mintAppOAuthAccessKey, podAppViews } from "./app-connect.js";
+import {
+  podAppsStatusForManager,
+  renewPodAppForManager,
+} from "./pod-app-renewal.js";
+import {
+  readPodAppPolicy,
+  setPodAppManagerMayRenew,
+  trustPodApp,
+  untrustPodApp,
+} from "./pod-app-policy.js";
 import { invalidatePresenceMode } from "./presence/mode.js";
 import {
   PRESENCE_REQUIRED,
@@ -1663,6 +1683,160 @@ describe("E — apps approved for the whole pod (decision 15a58e96)", () => {
     });
     expect((await authorizeAt(TEAM, TEAM_CB)).status).toBe(400);
   });
+
+  describe("a managed pod's manager renews an app already approved", () => {
+    const NEXT_SHA = createHash("sha256").update(`${TEAM}#2`).digest("hex");
+    const GONE = "https://gone.invalid/.well-known/synap-client.json";
+
+    const setPod = (patch: unknown) =>
+      q(`update pod_settings set settings = settings || $1::jsonb`, [
+        JSON.stringify(patch),
+      ]);
+    const manage = () =>
+      setPod({
+        managedBy: {
+          userId: ADMIN,
+          since: "2026-12-15T00:00:00.000Z",
+          ownerUserId: OWNER,
+          inviteId: null,
+        },
+      });
+    const serve = (sha: string) =>
+      q(`update oauth_clients set metadata_sha256 = $2 where client_id = $1`, [
+        TEAM,
+        sha,
+      ]);
+    /** Approved (read only) by MEMBER, then the app changed its document. */
+    const approvedThenChanged = async () => {
+      h.admins.add(MEMBER);
+      await caller(MEMBER).adminApprovePodApp({
+        clientId: TEAM,
+        permissions: [READ],
+      });
+      h.admins.delete(MEMBER);
+      await serve(NEXT_SHA);
+    };
+    const renew = (documentSha256 = NEXT_SHA, clientId = TEAM) =>
+      renewPodAppForManager({ clientId, documentSha256 });
+    const approval = async () =>
+      (await caller(ADMIN).adminPolicy()).approved.find(
+        (a) => a.clientId === TEAM
+      );
+
+    afterEach(async () => {
+      h.owners.clear();
+      h.admins.add(ADMIN);
+      await serve(TEAM_SHA);
+    });
+
+    it("renews it on the document named, approved by the manager", async () => {
+      await manage();
+      await approvedThenChanged();
+      expect(await renew()).toEqual({
+        ok: true,
+        managerUserId: ADMIN,
+        fromSha256: TEAM_SHA,
+      });
+      expect(await approval()).toMatchObject({
+        approvedBy: ADMIN,
+        documentSha256: NEXT_SHA,
+        template: { permissions: [READ, CREATE] },
+        lapsed: false,
+      });
+    });
+
+    it("refuses with a stable code, and changes nothing", async () => {
+      await approvedThenChanged();
+      expect(await renew()).toEqual({ ok: false, code: "pod_not_managed" });
+      await manage();
+      h.admins.delete(ADMIN);
+      expect(await renew()).toEqual({ ok: false, code: "manager_not_admin" });
+      h.admins.add(ADMIN);
+      expect(await renew(TEAM_SHA)).toEqual({
+        ok: false,
+        code: "document_changed",
+      });
+      expect(await renew(NEXT_SHA, NOTES)).toEqual({
+        ok: false,
+        code: "app_not_approved",
+      });
+      expect(await approval()).toMatchObject({
+        approvedBy: MEMBER,
+        documentSha256: TEAM_SHA,
+        template: { permissions: [READ] },
+      });
+      // An unchanged document keeps the admin's narrower approval.
+      await serve(TEAM_SHA);
+      expect(await renew(TEAM_SHA)).toEqual({
+        ok: false,
+        code: "nothing_to_renew",
+      });
+    });
+
+    it("the owner alone turns it off, and a later approval keeps it off", async () => {
+      await manage();
+      await approvedThenChanged();
+      await expect(
+        caller(ADMIN).setManagerMayRenew({ allowed: false })
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+      expect((await caller(ADMIN).adminPolicy()).managedRenewal).toBeNull();
+      h.owners.add(ADMIN);
+      const off = await caller(ADMIN).setManagerMayRenew({ allowed: false });
+      expect(off.managedRenewal).toEqual({ managerName: "Cy", allowed: false });
+      await caller(ADMIN).adminApprovePodApp({ redirectHost: "claude.ai" });
+      expect(await renew()).toEqual({ ok: false, code: "renewal_turned_off" });
+    });
+
+    it("lists the approvals named by client id with what each app serves now", async () => {
+      await manage();
+      await approvedThenChanged();
+      await caller(ADMIN).adminApprovePodApp({ redirectHost: "claude.ai" });
+      const policy = await caller(ADMIN).adminPolicy();
+      await setPod({
+        podApps: {
+          mode: "approved_only",
+          changedBy: ADMIN,
+          changedAt: "2026-12-31T00:00:00.000Z",
+          approved: [
+            ...policy.approved,
+            {
+              clientId: GONE,
+              redirectHost: null,
+              name: "Gone",
+              template: { permissions: [READ] },
+              documentSha256: TEAM_SHA,
+              approvedBy: ADMIN,
+              approvedAt: "2026-12-31T00:00:00.000Z",
+            },
+          ],
+        },
+      });
+      expect(await podAppsStatusForManager()).toEqual({
+        managed: true,
+        managerMayRenew: true,
+        apps: [
+          {
+            clientId: TEAM,
+            name: "Team App",
+            approvedSha256: TEAM_SHA,
+            currentSha256: NEXT_SHA,
+            lapsed: true,
+            permissionsApproved: [READ],
+            permissionsNow: [READ, CREATE],
+          },
+          {
+            clientId: GONE,
+            name: "Gone",
+            approvedSha256: TEAM_SHA,
+            currentSha256: null,
+            lapsed: null,
+            permissionsApproved: [READ],
+            permissionsNow: null,
+          },
+        ],
+      });
+    });
+  });
 });
 
 describe("T — a trusted app acts as the person; only a person's tap approves (20 Dec 2026)", () => {
@@ -1723,6 +1897,52 @@ describe("T — a trusted app acts as the person; only a person's tap approves (
     }
     // Back to the same document: it holds again (it was paused, not erased).
     expect(await podAppTrusted(TRUSTED)).toBe(true);
+  });
+
+  it("two changes made at once both hold, whichever comes first", async () => {
+    const other = `${TRUSTED}?other`;
+    const trustOther = () =>
+      trustPodApp({
+        trust: { clientId: other, documentSha256: "o", trustedBy: ADMIN },
+      });
+    const end = () => untrustPodApp({ clientId: TRUSTED, changedBy: ADMIN });
+    for (const order of [
+      [end, trustOther],
+      [trustOther, end],
+    ]) {
+      await caller(ADMIN).adminTrustApp({ clientId: TRUSTED });
+      await untrustPodApp({ clientId: other, changedBy: ADMIN });
+      await Promise.all(order.map((change) => change()));
+      const { trusted } = await readPodAppPolicy();
+      expect(trusted.map((t) => t.clientId)).toEqual([other]);
+    }
+  });
+
+  it("each change writes only what it is about", async () => {
+    await caller(ADMIN).adminSetPolicy({ mode: "approved_only" });
+    await caller(ADMIN).adminTrustApp({ clientId: TRUSTED });
+    await caller(ADMIN).adminApprovePodApp({ clientId: TRUSTED });
+    await setPodAppManagerMayRenew({ allowed: false, changedBy: ADMIN });
+    const before = await readPodAppPolicy();
+    expect(before).toMatchObject({
+      mode: "approved_only",
+      managerMayRenew: false,
+      approved: [{ clientId: TRUSTED }],
+      trusted: [{ clientId: TRUSTED }],
+    });
+    await caller(ADMIN).adminRevokePodApproval({ clientId: TRUSTED });
+    expect(await readPodAppPolicy()).toMatchObject({
+      mode: "approved_only",
+      managerMayRenew: false,
+      approved: [],
+      trusted: before.trusted,
+    });
+    await caller(ADMIN).adminSetPolicy({ mode: "all" });
+    expect(await readPodAppPolicy()).toMatchObject({
+      mode: "all",
+      managerMayRenew: false,
+      trusted: before.trusted,
+    });
   });
 
   it("untrust clears it at once, and says so as an event", async () => {

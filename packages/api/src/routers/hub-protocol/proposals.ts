@@ -94,6 +94,8 @@ async function decidableIds(
         // read-guard: the review ladder reads the whole payload (every record it names decides who may), 200 rows at a time, 1000 at most
         data: proposals.data,
         agentUserId: proposals.agentUserId,
+        // Whose it is: read from the row, never from what it says of itself.
+        subjectUserId: proposals.subjectUserId,
         targetType: proposals.targetType,
         targetId: proposals.targetId,
         sessionId: proposals.sessionId,

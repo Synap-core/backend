@@ -1106,7 +1106,7 @@ export const focusSessionsRouter = router({
         projectSessionRows(rows, ctx.userId).then((r) =>
           attachLastAgentActivity(r, viewer)
         ),
-        listOutputsForSessions(db, rows),
+        listOutputsForSessions(db, rows, [viewer]),
       ]);
       return projected.map((r) => ({
         ...withViewerRole(r, viewer),

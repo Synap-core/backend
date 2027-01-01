@@ -5,7 +5,9 @@
  * Runs one fetch against one `source_subscription`:
  *
  *   1. Load subscription + source_config from DB.
- *   2. Resolve vault:// references in `config` with the owner's userId.
+ *      A source its follower may not follow (`mayFollowSource`) stops here.
+ *   2. Resolve vault:// references in `config` with the owner's userId. The
+ *      follower's `params` only add searches (`readFollowerParams`).
  *   3. Dispatch to the provider registered under `source_config.provider_type`.
  *   4. Queue the returned items on `feed-source-items` (entity-extract-worker).
  *   5. Then persist the returned `nextToken` as the new cursor and update
@@ -28,7 +30,9 @@ import {
   db,
   drizzleSql,
   eq,
+  mayFollowSource,
   podCpAuthHeaders,
+  SOURCE_KEPT_BY_ITS_OWNER,
 } from "@synap/database";
 import {
   sourceSubscriptions,
@@ -38,6 +42,7 @@ import {
 import { createLogger } from "@synap-core/core";
 import {
   isLastingFetchFailure,
+  readFollowerParams,
   sourceProviderRegistry,
   type SourceItem,
 } from "@synap/feed-service";
@@ -162,6 +167,16 @@ function storableItems(items: SourceItem[]): unknown[] {
   );
 }
 
+/** The params without the workers' own progress (`utils/feed-progress.ts`). */
+function withoutProgress(params: unknown): Record<string, unknown> {
+  const own: ReadonlySet<string> = new Set(SUBSCRIPTION_PROGRESS_KEYS);
+  return Object.fromEntries(
+    Object.entries((params ?? {}) as Record<string, unknown>).filter(
+      ([key]) => !own.has(key)
+    )
+  );
+}
+
 // ── Handler ──────────────────────────────────────────────────────────────────
 
 export async function handleFeedSourceExecute(job: {
@@ -194,6 +209,11 @@ export async function handleFeedSourceExecute(job: {
     );
     return { ok: false, itemCount: 0, error: "source_config not found" };
   }
+  // Asked at each fetch: the subscription stays, stopped, and says why.
+  if (!mayFollowSource(sourceConfig, subscription.userId)) {
+    await markSubscriptionError(subscriptionId, SOURCE_KEPT_BY_ITS_OWNER);
+    return { ok: false, itemCount: 0, error: SOURCE_KEPT_BY_ITS_OWNER };
+  }
   if (!sourceConfig.enabled) {
     logger.debug(
       { subscriptionId, sourceConfigId: sourceConfig.id },
@@ -215,22 +235,31 @@ export async function handleFeedSourceExecute(job: {
     };
   }
 
-  // Merge base config + per-subscription params before vault resolution.
-  const merged: Record<string, unknown> = {
+  // The source is sent as its owner set it: the follower's params add searches,
+  // never an address, a header or a credential. Only the owner's own config is
+  // read for vault references.
+  const config = {
     ...(sourceConfig.config as Record<string, unknown>),
-    ...(subscription.params as Record<string, unknown>),
   };
   // A relay row's `relayKey` is a copy from delivery time; the CP rotates by
   // delivering a new row, so the key always comes from the ONE current reader.
   const isCpRelay = sourceConfig.providerType === "cp-relay";
-  if (isCpRelay) delete merged.relayKey;
-  // The workers' own progress: titles and URLs from outside, never source
-  // configuration, so never read for vault references.
-  for (const key of SUBSCRIPTION_PROGRESS_KEYS) delete merged[key];
+  if (isCpRelay) delete config.relayKey;
+  const { searches: derivedQueries, ignored } = readFollowerParams(
+    provider.meta,
+    withoutProgress(subscription.params),
+    subscription.userId === sourceConfig.userId
+  );
+  if (ignored.length > 0) {
+    logger.info(
+      { subscriptionId, ignored },
+      "Settings that are the source owner's were ignored"
+    );
+  }
 
   let resolved: Record<string, unknown>;
   try {
-    resolved = await resolveConfigVault(merged, sourceConfig.userId);
+    resolved = await resolveConfigVault(config, sourceConfig.userId);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     await recordFailedFetch(subscriptionId, `Vault resolve: ${msg}`);
@@ -287,21 +316,10 @@ export async function handleFeedSourceExecute(job: {
   // run one fetch per derived query and merge results. Falls back to single
   // provider.fetch() when no derivedQueries are stored.
 
-  interface DerivedQuery {
-    upstreamType: string;
-    config: Record<string, unknown>;
-    label: string;
-  }
-
-  const derivedQueries = (
-    (subscription.params as Record<string, unknown>)?.derivedQueries as
-      DerivedQuery[] | undefined
-  )?.filter((q) => q && q.upstreamType && q.config);
-
   let items: SourceItem[] = [];
   let nextToken: string | undefined;
 
-  if (derivedQueries && derivedQueries.length > 0) {
+  if (derivedQueries.length > 0) {
     // Fan-out: use the resolved relayUrl + relayKey but override upstreamType/config per query.
     const relayUrl = resolved.relayUrl as string | undefined;
     const relayKey = resolved.relayKey as string | undefined;
@@ -458,7 +476,7 @@ export async function handleFeedSourceExecute(job: {
       subscriptionId,
       providerType: sourceConfig.providerType,
       itemCount: items.length,
-      derivedQueryCount: derivedQueries?.length ?? 0,
+      derivedQueryCount: derivedQueries.length,
       cursorChanged: nextToken !== subscription.cursor,
     },
     "Source fetch complete"

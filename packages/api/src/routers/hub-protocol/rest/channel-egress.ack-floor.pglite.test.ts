@@ -118,6 +118,19 @@ beforeAll(async () => {
   for (const value of Object.values(schema)) {
     if (is(value, PgTable)) await h.client!.exec(ddlFor(value));
   }
+  // The bridge's person is a pod admin: the setup asks for one.
+  const pod = randomUUID();
+  await q(
+    `insert into users (id, email, user_type) values ('bridge-owner', 'bridge@example.test', 'human')`
+  );
+  await q(
+    `insert into workspaces (id, name, owner_id, system_slug) values ($1, 'Pod', 'bridge-owner', 'pod-admin')`,
+    [pod]
+  );
+  await q(
+    `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, 'bridge-owner', 'owner')`,
+    [randomUUID(), pod]
+  );
 });
 
 describe("POST /channel-egress/:id/ack — only a row the caller could pull", () => {

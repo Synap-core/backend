@@ -24,6 +24,7 @@ import {
   type ProposalExecutorResult,
 } from "../execution-registry.js";
 import { reportApproved } from "./shared.js";
+import { assertMayWriteInSpace } from "../written-space.js";
 
 /**
  * Approve executor of `observation/observation.accept`: "an unverified source
@@ -129,6 +130,11 @@ async function applyAcceptList(
           "Another one joined this list since you opened it. Read it again.",
       });
     }
+    // Every space a fact of the list is about, before any is recorded.
+    for (const space of new Set(
+      now.facts.map((f) => f.observation.workspaceId)
+    ))
+      await assertMayWriteInSpace(proposal, owner, space);
     const results = await applyItemPack({
       packId: input.proposalId,
       data: now.data,
@@ -193,6 +199,7 @@ async function applyAcceptFact(
       ? (stored[ACCEPT_FACT_KEY] as string)
       : null;
   const owner = assertOwner(args);
+  await assertMayWriteInSpace(proposal, owner, fact.workspaceId);
   const occurredAt = occurredAtForKey(fact, dedupeKey);
   const recorded = await recordObservation({
     type: fact.type,

@@ -90,6 +90,21 @@ async function storedPages(
   return Array.isArray(overlay?.pages) ? overlay.pages : [];
 }
 
+/**
+ * Editing a capability's own default → must be able to write ITS workspace (or
+ * own it, if pod-wide). Asked by the direct door of the caller, and by an
+ * approval of the approver.
+ */
+export async function assertMayWriteCapabilityDefault(
+  userId: string,
+  cap: { workspaceId: string | null; createdBy: string | null }
+): Promise<void> {
+  await assertWorkspaceWrite(db, userId, {
+    workspaceId: cap.workspaceId,
+    ownerId: cap.createdBy,
+  });
+}
+
 export async function bindCapabilityRenderer(
   input: BindCapabilityRendererInput
 ): Promise<BindCapabilityRendererResult> {
@@ -115,12 +130,7 @@ export async function bindCapabilityRenderer(
   }
 
   if (scope === "capability") {
-    // Editing the capability's own default → must be able to write ITS
-    // workspace (or own it, if pod-wide).
-    await assertWorkspaceWrite(db, userId, {
-      workspaceId: cap.workspaceId,
-      ownerId: cap.createdBy,
-    });
+    await assertMayWriteCapabilityDefault(userId, cap);
   } else {
     if (!workspaceId) {
       throw new TRPCError({

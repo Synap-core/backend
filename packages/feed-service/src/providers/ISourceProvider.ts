@@ -145,6 +145,13 @@ export interface SourceProviderMeta {
    * internally.
    */
   configSchema: z.ZodTypeAny;
+  /**
+   * What someone who follows the source may ask it: the keys a search
+   * (`params.derivedQueries`) may set, by upstream type. `null`: nothing, it is
+   * sent as its owner set it. Never an address, a header, a body or a
+   * credential: those are the owner's (`follower-settings.ts`).
+   */
+  followerSearches: Readonly<Record<string, readonly string[]>> | null;
 }
 
 // ────────────────────────────────────────────────────────────────────────────

@@ -28,6 +28,11 @@ import {
 } from "./presence-auth.js";
 import { startPresenceSweep, type SweptSocket } from "./presence-sweep.js";
 import { startYjsSweep } from "./yjs-sweep.js";
+import {
+  createAccessRecheck,
+  recheckRecovered,
+  type StoredSessions,
+} from "./access-recheck.js";
 import { isAllowedRealtimeOrigin } from "./realtime-origin.js";
 
 const PORT = parseInt(process.env.REALTIME_PORT || "4001", 10);
@@ -69,7 +74,24 @@ const io = new SocketIOServer(httpServer, {
 // Also handles Yjs state management endpoints
 // Use lazy getter because yjsServer is created after bridge setup
 let yjsServerRef: YjsServerInstance | null = null;
-setupBridge(io, httpServer, () => yjsServerRef);
+setupBridge(
+  io,
+  httpServer,
+  () => yjsServerRef,
+  createAccessRecheck({
+    presence: () =>
+      io.of("/presence").sockets.values() as Iterable<SweptSocket>,
+    yjs: () => yjsServerRef?.openSockets() ?? [],
+    stored: () => storedSessionsOf(io),
+  })
+);
+
+/** What each namespace keeps of dropped connections (state recovery is on above). */
+function storedSessionsOf(server: SocketIOServer): StoredSessions[] {
+  return [...server._nsps.values()].flatMap(
+    (nsp) => (nsp.adapter as { sessions?: StoredSessions }).sessions ?? []
+  );
+}
 
 // Log all connection attempts (for debugging WebSocket routing)
 io.engine.on("connection_error", (err) => {
@@ -148,6 +170,10 @@ presenceNamespace.on("connection", (socket) => {
   // The middleware above guarantees one of these two principal shapes.
   const principal = socket.data.principal as
     (RealtimePrincipal & { keyName?: string }) | undefined;
+
+  void recheckRecovered(
+    socket as unknown as SweptSocket & { recovered: boolean }
+  );
 
   if (!principal) {
     // Defense in depth — should never happen given the middleware.

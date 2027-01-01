@@ -26,6 +26,7 @@ import {
   inArray,
   resolveImportEntityPlacement,
   IdentityLockBusyError,
+  writerMatchGuard,
   type EntityCreatePlacement,
 } from "@synap/database";
 import { randomUUID } from "crypto";
@@ -93,6 +94,10 @@ export async function handleLinkedInBulkImport(
     return resolved;
   };
 
+  // A file's link is one row per contact: where another record holds it, their
+  // own record has no link row, and a re-import finds it by its signals.
+  const matchGuard = writerMatchGuard(db, userId);
+
   /** The records this run landed. */
   const imported = new Set<string>();
   let created = 0;
@@ -121,6 +126,7 @@ export async function handleLinkedInBulkImport(
         const placement = await placementFor(profileSlug);
         const result = await upsertSvc.upsert({
           whenIdentityBusy: "fail",
+          matchGuard,
           profileSlug,
           title: contact.name,
           properties,

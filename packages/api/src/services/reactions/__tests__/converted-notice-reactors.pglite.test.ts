@@ -138,6 +138,8 @@ import {
   REACTION_AREA_NOTICES,
 } from "../areas/index.js";
 import { registerReactionNotice } from "../notify-effect.js";
+import { tellOtherRooms } from "../tell-other-rooms.js";
+import type { TellOtherRoomsJob } from "@synap/jobs/workers/tell-other-rooms.js";
 import { tellLeftOut } from "@synap/jobs/utils/left-out-conversations.js";
 import {
   dispatchNeedsYou,
@@ -787,6 +789,18 @@ describe("converted reactors: one outcome, however often delivered", () => {
 
   it("rooms: an edit is noted once in each other room that names it; one no room names, or a sync's, queues no job", async () => {
     const rooms = { here: randomUUID(), a: randomUUID(), b: randomUUID() };
+    for (const room of Object.values(rooms))
+      await q(
+        `insert into channels (id, user_id, channel_type, scope, status, title) values ($1, $2, 'thread', 'pod', 'active', 'room')`,
+        [room, OWNER]
+      );
+    /** Run every telling queued so far, each twice, as pg-boss may. */
+    const tell = async () => {
+      const queued = sent.filter((s) => s.queue === "tell-other-rooms");
+      for (const { data } of [...queued, ...queued])
+        await tellOtherRooms(data as unknown as TellOtherRoomsJob);
+      return queued.length;
+    };
     const work = await session("Plan the launch");
     await q(`update focus_sessions set channel_id = $2 where id = $1`, [
       work,
@@ -853,6 +867,8 @@ describe("converted reactors: one outcome, however often delivered", () => {
     await atTheCap(job);
     expect((await handleReactions(job)).applied).toBe(1);
     expect((await handleReactions(job)).applied).toBe(0);
+    expect(await noted(rooms.a)).toEqual([]);
+    expect(await tell()).toBe(1);
     const line = (what: string) =>
       `[Cross-channel update] The ${what} was updated in another conversation.`;
     expect(await noted(rooms.a)).toEqual([line('task "Launch"')]);
@@ -864,6 +880,7 @@ describe("converted reactors: one outcome, however often delivered", () => {
     const onDoc = (await edit("document", doc))!;
     await handleReactions(onDoc);
     await handleReactions(onDoc);
+    expect(await tell()).toBe(2);
     expect(await noted(rooms.b)).toEqual([line('document "Q3 plan"')]);
 
     // A status change is a move, not an edit: told the same way.
@@ -899,6 +916,7 @@ describe("converted reactors: one outcome, however often delivered", () => {
     );
     await handleReactions({ transitionId });
     await handleReactions({ transitionId });
+    expect(await tell()).toBe(3);
     expect(await noted(rooms.a)).toHaveLength(2);
     expect(await noted(rooms.here)).toEqual([]);
 
@@ -918,6 +936,7 @@ describe("converted reactors: one outcome, however often delivered", () => {
     await pruneOwedEvents(db);
     expect((await handleReactions(refreshed)).applied).toBe(1);
     expect((await handleReactions(refreshed)).applied).toBe(0);
+    expect(await tell()).toBe(4);
     expect(await noted(rooms.a)).toHaveLength(3);
   });
 

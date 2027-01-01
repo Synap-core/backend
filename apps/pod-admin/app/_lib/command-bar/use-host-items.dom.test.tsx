@@ -4,12 +4,22 @@
  * app, only when the app lists the act, only on a session's or a goal's page;
  * a pick asks the app on the person's own key or click, and says so when the
  * app could not. The app is a stand-in of its bridge.
+ *
+ * And its lists: read again when the bar opens on an old one, over the real
+ * React Query, whatever became of the refresh. That the cell draws the rows
+ * of its show is `command-bar-overlay.dom.test.tsx`'s.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 
-const h = vi.hoisted(() => ({ path: "/", receipt: vi.fn() }));
+const h = vi.hoisted(() => ({
+  path: "/",
+  receipt: vi.fn(),
+  /** The pod's cells, by name; null: the read fails. */
+  cells: [] as string[] | null,
+  asked: [] as string[],
+}));
 vi.mock("next/navigation", () => ({
   usePathname: () => h.path,
   useRouter: () => ({ push() {}, replace() {} }),
@@ -17,20 +27,53 @@ vi.mock("next/navigation", () => ({
 vi.mock("next-themes", () => ({
   useTheme: () => ({ theme: "dark", setTheme() {} }),
 }));
-vi.mock("../../../lib/trpc", () => ({
-  trpc: {
-    widgetDefinitions: { listMeta: { useQuery: () => ({ data: [] }) } },
-    preferences: {
-      yourApps: {
-        useQuery: () => ({ data: { apps: [], externalApps: [] } }),
-      },
+vi.mock("../../../lib/trpc", async () => {
+  const { useQuery, useQueryClient } = await import("@tanstack/react-query");
+  const { useMemo } = await import("react");
+  type Options = { staleTime: number };
+  const read = (name: "apps" | "cells") => ({
+    queryKey: [name],
+    retry: false,
+    queryFn: async () => {
+      h.asked.push(name);
+      if (name === "apps") return { apps: [], externalApps: [] };
+      if (!h.cells) throw new Error("sample failure");
+      return h.cells.map((cell) => ({
+        typeKey: `generated:${cell}`,
+        name: cell,
+        workspaceId: "s1",
+      }));
     },
-  },
-}));
+  });
+  const hook = (name: "apps" | "cells") => ({
+    useQuery: (_: undefined, options: Options) =>
+      useQuery<unknown>({ ...read(name), ...options }),
+  });
+  return {
+    trpc: {
+      useUtils: () => {
+        const client = useQueryClient();
+        return useMemo(() => {
+          const door = (name: "apps" | "cells") => ({
+            prefetch: (_: undefined, options: Options) =>
+              client.prefetchQuery<unknown>({ ...read(name), ...options }),
+          });
+          return {
+            preferences: { yourApps: door("apps") },
+            widgetDefinitions: { listMeta: door("cells") },
+          };
+        }, [client]);
+      },
+      preferences: { yourApps: hook("apps") },
+      widgetDefinitions: { listMeta: hook("cells") },
+    },
+  };
+});
 vi.mock("../receipt/decision-receipt-toast", () => ({
   showReceipt: h.receipt,
 }));
 
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useHostItems, type HostItemsDoor } from "./use-host-items";
 
 (
@@ -59,16 +102,33 @@ const activation = (isActive: boolean) =>
   });
 
 let door: HostItemsDoor;
-function Probe() {
-  door = useHostItems();
+function Probe({ isOpen }: { isOpen: boolean }) {
+  door = useHostItems(isOpen);
   return null;
 }
 
 let root: Root;
+let client: QueryClient;
+/** The bar, open or closed; the reads it asked have answered. */
+async function bar(isOpen: boolean) {
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={client}>
+        <Probe isOpen={isOpen} />
+      </QueryClientProvider>
+    )
+  );
+  await act(async () => {
+    await vi.waitFor(() => expect(client.isFetching()).toBe(0));
+    // React Query tells its readers on the next turn.
+    await new Promise((r) => setTimeout(r));
+  });
+}
 async function mount(path: string) {
   h.path = path;
+  client = new QueryClient();
   root = createRoot(document.createElement("div"));
-  await act(async () => root.render(<Probe />));
+  await bar(false);
 }
 const row = () => door.items.find((i) => i.id === "as-desktop");
 const opened = () => calls.filter(([n]) => n === "desktop.open");
@@ -76,6 +136,8 @@ const opened = () => calls.filter(([n]) => n === "desktop.open");
 beforeEach(() => {
   calls.length = 0;
   h.receipt.mockClear();
+  h.cells = [];
+  h.asked = [];
   activation(true);
 });
 afterEach(async () => {
@@ -129,5 +191,45 @@ describe("open as a desktop", () => {
     fakeApp(["desktop.open"]);
     await mount("/open/document/d1");
     expect(row()).toBeUndefined();
+  });
+});
+
+describe("its lists, when the bar opens", () => {
+  const cells = () =>
+    door.items.filter((i) => i.id.startsWith("cell:")).map((i) => i.label);
+  const later = (ms: number) => vi.setSystemTime(Date.now() + ms);
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    h.cells = ["Old"];
+  });
+  afterEach(() => void vi.useRealTimers());
+
+  it("reads an old list again: a cell made meanwhile is in it", async () => {
+    await mount("/desktop/palette");
+    await bar(true);
+    await bar(false);
+    expect(cells()).toEqual(["Old"]);
+    h.cells = ["Old", "New"];
+    later(61_000);
+    await bar(true);
+    expect(cells()).toEqual(["Old", "New"]);
+  });
+
+  it("asks nothing for a list just read", async () => {
+    await mount("/desktop/palette");
+    h.asked = [];
+    later(30_000);
+    await bar(true);
+    expect(h.asked).toEqual([]);
+  });
+
+  it("keeps the list it had when the refresh fails", async () => {
+    await mount("/desktop/palette");
+    h.cells = null;
+    h.asked = [];
+    later(61_000);
+    await bar(true);
+    expect(h.asked.sort()).toEqual(["apps", "cells"]);
+    expect(cells()).toEqual(["Old"]);
   });
 });

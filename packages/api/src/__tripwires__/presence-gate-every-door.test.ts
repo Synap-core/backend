@@ -392,6 +392,8 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
     "apps.adminSetPolicy":
       "FOUNDER: which apps members may connect (decision 15a58e96); each connection is still its member's own act, or an app the admin approved (apps.adminApprovePodApp)",
     "apps.adminRevokePodApproval": "only takes power away",
+    "apps.setManagerMayRenew":
+      "FOUNDER: the owner's switch for a managed pod's manager renewing apps already approved (never adding one)",
     "apps.adminUntrustApp": "only takes power away (ends a trust at once)",
     "machines.rename": "a label",
     "machines.revoke": "only takes power away",
@@ -591,6 +593,8 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
       "a workspace/template proposal's own tools and skills, applied on its (person's) approval",
     "routers/proposals/executors/skill.ts":
       "the skill/create executor: skill/create is a sensitive approval",
+    "routers/proposals/executors/capability.ts":
+      "the capability.enable executor: capability.enable is a sensitive approval, and each tool goes through tools.setApproved",
     "routers/hub-protocol/rest/mcp-servers.ts":
       "selects the column (a read: `columns: { approved: true }`), writes nothing",
     "connectors/materialize-tools.ts":

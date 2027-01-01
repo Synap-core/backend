@@ -133,6 +133,10 @@ export const en = {
   "decides.saveFailed":
     "The change may not have gone through. Here is what the pod holds now.",
   "decides.link": "What can be approved in the app",
+  "podApps.renewal.label": "Let {name} renew the apps you already use",
+  "podApps.renewal.hint":
+    "When an app you use asks for more, {name} can approve the new version for you. They can’t add new apps.",
+  "podApps.renewal.manager": "your manager",
   "via.key": "Key",
   "via.sign-in": "Sign in with your pod",
   "via.mcp": "Claude/MCP",
@@ -265,6 +269,11 @@ export const fr: Catalog<typeof en> = {
   "decides.saveFailed":
     "Le changement n’a peut-être pas été pris en compte. Voici ce que le pod retient maintenant.",
   "decides.link": "Ce qui se valide dans l’appli",
+  "podApps.renewal.label":
+    "Laisser {name} renouveler les apps que vous utilisez déjà",
+  "podApps.renewal.hint":
+    "Quand une app que vous utilisez demande plus, {name} peut approuver la nouvelle version pour vous. {name} ne peut pas en ajouter de nouvelles.",
+  "podApps.renewal.manager": "votre gestionnaire",
   "via.key": "Clé",
   "via.sign-in": "Connexion avec votre pod",
   "via.mcp": "Claude/MCP",

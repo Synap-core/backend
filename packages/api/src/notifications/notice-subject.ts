@@ -232,6 +232,7 @@ export const NOTICE_SUBJECTS: Readonly<Record<string, NoticeRule>> = {
   "pod.resource_warning": none("pod_notice"),
   "application_connection.linked_by_invite": none("pod_notice"),
   "system.built_in_tools": none("pod_notice"),
+  "system.shared_keys_waiting": none("pod_notice"),
   "system.intelligence_degraded": none("pod_notice"),
   "system.events_parked": {
     ...none("pod_notice"),

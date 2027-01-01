@@ -33,12 +33,14 @@ import {
   isUuid,
   logger,
   rejectAgentReviewer,
+  namedAgentRefusal,
   resolveProposalId,
   type HubHono,
   readJsonBody,
 } from "./_shared.js";
 import { refusalBody } from "./_presence.js";
 import { createEventBackedProposal } from "../../../utils/event-backed-proposal.js";
+import { seesConversation } from "../../../services/connectors/sees-conversation.js";
 import { refusesWithATap } from "../../../services/proposals/ordinary-approval.js";
 import { filingRefusalOf } from "../../../services/proposals/can-apply.js";
 import { getRequestGrant } from "@synap/database";
@@ -67,7 +69,11 @@ import {
   identityResolutionInput,
 } from "../../proposals/executors/identity-resolution.js";
 import { isAgentCaller } from "../../../services/library/agent-door.js";
-import { ACCESS_DOORS } from "../../../services/proposals/proposal-class.js";
+import { saysAnotherAct } from "../../../services/proposals/request-door.js";
+import {
+  refusesAccessChange,
+  refusesToFileHere,
+} from "../../../services/proposals/general-filing-door.js";
 
 /** Page size when the caller names none — matches the historical tRPC default,
  *  so an existing caller that sends no `limit` sees byte-identical membership. */
@@ -598,7 +604,7 @@ export function registerProposalsRoutes(app: HubHono): void {
     tags: ["Proposals"],
     summary: "Create a proposal",
     description:
-      "Creates a pending proposal on behalf of an agent. Returns the new proposal id with status `pending`.",
+      "Files a message to send in an external conversation (`messaging_conversation`, `messaging.external.send`), which goes out once the person approves it. A key limited to spaces files a change to a record (`entity`, `update`). Everything else is asked through its own route, which files a proposal when one is needed. Returns the new proposal id with status `pending`.",
     request: {
       body: CreateProposalRequestSchema,
     },
@@ -609,6 +615,10 @@ export function registerProposalsRoutes(app: HubHono): void {
       },
       400: { description: "Missing required fields", schema: ErrorSchema },
       403: { description: "Forbidden", schema: ErrorSchema },
+      404: {
+        description: "No conversation of this thread that the person sees",
+        schema: ErrorSchema,
+      },
       500: { description: "Internal error", schema: ErrorSchema },
     },
   });
@@ -1550,33 +1560,78 @@ export function registerProposalsRoutes(app: HubHono): void {
         400
       );
     }
-    // A proposal whose approval changes WHO MAY ACT (a credential, a
-    // membership, a role, an exposure: `ACCESS_DOORS`) is never filed from
-    // caller data (review of #1197). Its executor applies what the row
-    // carries (`app/connect`'s access, `agent/connect`'s key and requests),
-    // so a row filed here could name one principal on its card and act on
-    // another, or skip the asking door's own rules (frozen ask, no nagging).
-    // Each is filed by its own door (`requestAccess`, the consent, the app's
-    // and the AI's ask, `requestWorkspaceJoin`, the membership and key
-    // routers), none of which comes through here.
-    if (ACCESS_DOORS.has(`${body.targetType}/${body.proposalType}`)) {
+    // What is filed here is a closed list (`general-filing-door.ts`); a key
+    // limited to spaces has its own, asked below of the record itself.
+    const grant = getRequestGrant();
+    const limited = isFencedGrant(grant);
+    const notHere =
+      refusesAccessChange(body) ?? (limited ? null : refusesToFileHere(body));
+    if (notHere) {
+      return c.json(
+        { error: notHere.error, code: notHere.code },
+        notHere.status
+      );
+    }
+    // One request is one act: a payload names no other than its row.
+    if (
+      saysAnotherAct(body, {
+        // What is stored for a payload that names its target only.
+        ...(body.data.targetType !== undefined && {
+          changeType: inferProposalAction(body.proposalType),
+        }),
+        ...body.data,
+      })
+    ) {
       return c.json(
         {
           error:
-            "A change to who may act is asked through its own door, never filed as a proposal here.",
-          code: "CREDENTIAL_PROPOSAL_NOT_FILED_HERE",
+            "A request names one thing to do: targetType, proposalType and targetId, and the same ones in its data when it repeats them.",
+          code: "REQUEST_NAMES_TWO_ACTS",
         },
-        403
+        400
       );
     }
     // Item 3 Part 3: confine a bound service key to its workspace before the write.
     let workspaceId = getConfinedWorkspace(c, body.workspaceId) ?? null;
     const ctxAgentUserId = c.get("agentUserId") as string | undefined;
+    // Who asks is the key's to say, never the body's: the request is the
+    // person's the call is made for, and the agent only the one that acted. An
+    // agent's key files as that agent; a person and the AI service (told by how
+    // it signed in) name one that may act for that person.
+    const askingUserId = c.get("userId") as string;
+    if (body.agentUserId && body.agentUserId !== ctxAgentUserId) {
+      const byService = c.get("keyType") === "is_internal";
+      const refused =
+        ctxAgentUserId && !byService
+          ? "agentUserId must be this key's own agent"
+          : await namedAgentRefusal(body.agentUserId, askingUserId, {
+              podsOwn: byService,
+            });
+      if (refused) return c.json({ error: refused }, 403);
+    }
+    const askedAs = body.data.sourceId;
+    if (
+      askedAs !== undefined &&
+      askedAs !== askingUserId &&
+      askedAs !== (body.agentUserId ?? ctxAgentUserId)
+    ) {
+      return c.json({ error: "sourceId must be who files the request" }, 403);
+    }
+    // A message goes in a conversation its person sees, as at the send door.
+    // One that is not theirs and one the pod does not keep read the same.
+    if (
+      !limited &&
+      !(await seesConversation(askingUserId, String(body.data.threadId)))
+    ) {
+      return c.json(
+        { error: "Conversation not found", code: "CONVERSATION_NOT_FOUND" },
+        404
+      );
+    }
     // A key limited to spaces files only what its governed door would have
     // filed for it: this door never passes the gate, so rung 0 runs here
     // (access/fenced-proposal.ts, issue 314a6554). Every other key: unchanged.
-    const grant = getRequestGrant();
-    if (isFencedGrant(grant)) {
+    if (limited) {
       if (!isUuid(body.targetId)) {
         return c.json({ error: "targetId must be a UUID" }, 400);
       }
@@ -1643,7 +1698,7 @@ export function registerProposalsRoutes(app: HubHono): void {
           ? {
               ...body.data,
               source: body.data.source ?? "agent",
-              sourceId: body.data.sourceId ?? actingPrincipalId,
+              sourceId: actingPrincipalId,
             }
           : {
               ...body.data,

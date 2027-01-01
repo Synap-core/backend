@@ -651,11 +651,14 @@ describe("readers that ask the table themselves", () => {
        values ($1, $2, $3, 'document', $4, 'Page as it was attached')`,
       [randomUUID(), sessionId, OWNER, id]
     );
-    const sessions = [{ id: sessionId, expectedOutputs: [] }];
+    const sessions = [{ id: sessionId, userId: OWNER, expectedOutputs: [] }];
     const output = async () =>
-      (await listOutputsForSessions(db, sessions)).get(sessionId)!.outputs[0]!;
+      (await listOutputsForSessions(db, sessions, [OWNER])).get(sessionId)!
+        .outputs[0]!;
     const designs = async () =>
-      (await readSessionDesigns(db, sessions)).get(sessionId)!.map((d) => d.id);
+      (await readSessionDesigns(db, sessions, OWNER))
+        .get(sessionId)!
+        .map((d) => d.id);
 
     expect(await designs()).toEqual([id]);
     expect(await output()).toMatchObject({
