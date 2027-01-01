@@ -1258,9 +1258,21 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         );
       // Whose each personal request is: read at boot, undecided ones first,
       // so a request is shown to its person without waiting for the 6-hourly
-      // sweep. Needs no pg-boss; a failed sweep runs again with that tick.
+      // sweep. A run is bounded; at boot it runs again while one stops at its
+      // bound and still reads something (a request that cannot be read stays
+      // behind and never holds the others back). Needs no pg-boss; a failed
+      // sweep runs again with that tick.
       void import("@synap/api")
-        .then(({ settlePersonalRequests }) => settlePersonalRequests())
+        .then(async ({ settlePersonalRequests }) => {
+          const total = { read: 0, handedToPerson: 0, runs: 0 };
+          for (;;) {
+            const r = await settlePersonalRequests();
+            total.read += r.read;
+            total.handedToPerson += r.handedToPerson;
+            total.runs++;
+            if (!r.more || r.read + r.handedToPerson === 0) return total;
+          }
+        })
         .then((r) => {
           if (r.read > 0 || r.handedToPerson > 0)
             log.info(r, "Personal requests settled at boot");

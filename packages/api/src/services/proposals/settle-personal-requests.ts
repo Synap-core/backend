@@ -131,6 +131,11 @@ export interface SettlePersonalResult {
   read: number;
   /** Requests of an agent written to its person. */
   handedToPerson: number;
+  /**
+   * This run stopped at its bound with rows still to go: run it again (the
+   * boot runs it until it is false or reads nothing more).
+   */
+  more: boolean;
 }
 
 /**
@@ -144,6 +149,7 @@ export async function settlePersonalRequests(): Promise<SettlePersonalResult> {
   // time stays behind, and never holds the next ones back.
   let read = 0;
   let pages = 0;
+  let more = false;
   // Undecided requests first: they are what the lists show.
   for (const undecided of [true, false]) {
     let after: { at: Date; id: string } | null = null;
@@ -199,6 +205,7 @@ export async function settlePersonalRequests(): Promise<SettlePersonalResult> {
       if (unread.length < PER_SWEEP) break;
       const last: { id: string; createdAt: Date } = unread[unread.length - 1]!;
       after = { at: last.createdAt, id: last.id };
+      if (pages + 1 >= PAGES_PER_SWEEP) more = true;
     }
   }
 
@@ -238,5 +245,9 @@ export async function settlePersonalRequests(): Promise<SettlePersonalResult> {
     await requestChangedPerson(id, agent);
     handedToPerson++;
   }
-  return { read, handedToPerson };
+  return {
+    read,
+    handedToPerson,
+    more: more || agents.length === PER_SWEEP,
+  };
 }
