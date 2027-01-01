@@ -111,7 +111,7 @@ import {
   type ReactionsJobData,
 } from "@synap/jobs/workers/reactions.js";
 import { REACTION_AREA_EFFECTS } from "../areas/index.js";
-import { db } from "@synap/database";
+import { db, drizzleSql } from "@synap/database";
 import { dispatchOwed } from "@synap/events";
 import { buildRuleMetadata } from "../../rules/index.js";
 import { activatorSeedTemplate } from "../../playbooks/playbook-activators.js";
@@ -223,14 +223,22 @@ async function start(template: string | null) {
   return { ruleId, automationId };
 }
 
+type Tx = {
+  execute: (query: ReturnType<typeof drizzleSql>) => Promise<unknown>;
+};
+
 /** What a status writer does: the write and its fact, in one transaction. */
 async function setStatus(playbookId: string, from: string, to: string) {
   const owed = await (
     db as unknown as {
-      transaction: <T>(fn: (tx: unknown) => Promise<T>) => Promise<T>;
+      transaction: <T>(fn: (tx: Tx) => Promise<T>) => Promise<T>;
     }
   ).transaction(async (tx) => {
-    await q(`update playbooks set status = $2 where id = $1`, [playbookId, to]);
+    // On `tx`, never `q`: PGlite has one connection, and a query beside an
+    // open transaction waits for it forever.
+    await tx.execute(
+      drizzleSql`update playbooks set status = ${to} where id = ${playbookId}`
+    );
     return owePlaybookStatusChanges(tx as never, {
       changes: [{ playbookId, from, to }],
       userId: OWNER,

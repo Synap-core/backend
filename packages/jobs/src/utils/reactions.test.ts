@@ -490,6 +490,7 @@ describe("the built-in rules", () => {
       ].join(","),
       "fact:focus_session.stage_changed.completed",
       "fact:hydration.imported.completed",
+      "fact:playbook.status_changed.completed",
       "fact:proposal.approved.completed",
       "fact:proposal.created.completed",
       "fact:relation.create.completed",
