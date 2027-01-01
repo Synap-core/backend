@@ -667,6 +667,20 @@ export function ordinaryKindOf(
     : "records";
 }
 
+/**
+ * The group a pod admin's choice holds this request by: its kind's, and
+ * "imports" for a batch that adds several records, whatever door filed it.
+ */
+function groupOfRequest(
+  kind: OrdinaryKind,
+  p: Pick<OrdinaryProposalRow, "data">
+): AppDecidesGroup {
+  const ops = asBag(p.data)?.operations;
+  return kind === "records" && Array.isArray(ops) && ops.length > 1
+    ? "imports"
+    : APP_DECIDES_GROUP_OF_KIND[kind];
+}
+
 /** Everything a verdict is asked with. */
 interface OrdinaryVerdictArgs {
   proposal: OrdinaryProposalRow;
@@ -847,7 +861,7 @@ export async function ordinaryApprovalVerdict(
   }
   const decides = await mayDecideHere(args, "approve");
   if (!decides.ok) return decides;
-  const group: AppDecidesGroup = APP_DECIDES_GROUP_OF_KIND[kind];
+  const group = groupOfRequest(kind, p);
   if (!decides.caller.decides.includes(group)) return refuse("turned_off_here");
   // These read the pod, so only a caller who may decide gets this far: what the
   // approval would write, what a run could reach, what an import would touch.

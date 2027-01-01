@@ -14,7 +14,7 @@ export const APP_DECIDES_GROUPS = [
   "changes",
   /** Starting a playbook, and letting a run go on to its next step. */
   "followups",
-  /** A simple import of new records. */
+  /** Adding several records at once: a simple import, or a batch of new ones. */
   "imports",
   /** A message that leaves the pod. */
   "sends",
@@ -33,7 +33,8 @@ export const APP_DECIDES_DEFAULT: readonly AppDecidesGroup[] = [
 
 /**
  * The group of each kind of request the pod admits in an app (the pod's
- * `ORDINARY_KINDS`). A kind missing here fails the pod's typecheck.
+ * `ORDINARY_KINDS`); a batch that adds several records is `imports` whatever its
+ * kind. A kind missing here fails the pod's typecheck.
  */
 export const APP_DECIDES_GROUP_OF_KIND = {
   records: "changes",

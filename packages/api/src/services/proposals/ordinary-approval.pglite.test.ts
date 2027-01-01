@@ -1044,6 +1044,30 @@ describe("what a pod admin turned off for this app opens the sheet", () => {
     }
   });
 
+  it("adding several records at once follows the imports choice, one record the changes one", async () => {
+    const adding = (n: number) =>
+      file({
+        data: {
+          operations: Array.from({ length: n }, (_, i) => ({
+            op: "create_entity",
+            ref: `r${i}`,
+            profileSlug: "note",
+            title: `Note ${i}`,
+          })),
+        },
+      });
+    const [one, several] = [await adding(1), await adding(3)];
+    h.decides = ["changes"];
+    expect((await verdict(one)).ok).toBe(true);
+    expect(await verdict(several)).toEqual({
+      ok: false,
+      why: "turned_off_here",
+    });
+    h.decides = ["imports"];
+    expect(await verdict(one)).toEqual({ ok: false, why: "turned_off_here" });
+    expect((await verdict(several)).ok).toBe(true);
+  });
+
   it("everything turned off: nothing is decided here", async () => {
     h.decides = [];
     const id = await aRecord();

@@ -84,9 +84,13 @@ export function AppDecidesSection({
         setFailed(false);
       },
       onError: () => {
-        setWanted(null);
         setAsking(null);
-        setFailed(true);
+        // Said only once the pod was read again: the answer may have been lost
+        // after the change was stored, or somebody else may have changed it.
+        void policy.refetch().finally(() => {
+          setWanted(null);
+          setFailed(true);
+        });
       },
     }
   );
@@ -113,7 +117,7 @@ export function AppDecidesSection({
       return;
     }
     setWanted(next);
-    save.mutate({ clientId, decides: [...next] });
+    save.mutate({ clientId, from: [...held], decides: [...next] });
   };
 
   const body = (() => {
@@ -154,7 +158,7 @@ export function AppDecidesSection({
       );
     }
     const shown = wanted ?? held;
-    const busy = save.isPending;
+    const busy = save.isPending || (wanted !== null && policy.isFetching);
     const level = shownLevel(shown, decidable);
     const levels = drawnLevels(decidable);
     return (
@@ -238,7 +242,11 @@ export function AppDecidesSection({
           if (!asking) return;
           setWanted(asking);
           setAsking(null);
-          save.mutate({ clientId, decides: [...asking] });
+          save.mutate({
+            clientId,
+            from: [...held],
+            decides: [...asking],
+          });
         }}
         title={kind ? t(`decides.ask.${kind}`, { name: appName }) : ""}
         consequence={<p>{t("decides.ask.body", { name: appName })}</p>}

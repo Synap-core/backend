@@ -20,6 +20,7 @@ const FIVE = [...THREE, "sends", "deletions"];
 const h = vi.hoisted(() => ({
   policy: {} as Record<string, unknown>,
   save: vi.fn(),
+  refetch: vi.fn(async () => undefined),
   trust: vi.fn(),
   handlers: {} as { onError?: () => void },
 }));
@@ -33,7 +34,8 @@ vi.mock("../../../../lib/trpc", () => ({
           data: h.policy,
           isLoading: false,
           error: null,
-          refetch: vi.fn(),
+          isFetching: false,
+          refetch: h.refetch,
         }),
       },
     },
@@ -135,6 +137,7 @@ describe("the app setting", () => {
     await act(async () => switchOf("Imports").click());
     expect(h.save).toHaveBeenCalledWith({
       clientId: CLIENT,
+      from: THREE,
       decides: ["changes", "followups"],
     });
   });
@@ -152,17 +155,19 @@ describe("the app setting", () => {
     await act(async () => confirm.click());
     expect(h.save).toHaveBeenCalledWith({
       clientId: CLIENT,
+      from: THREE,
       decides: ["changes", "followups", "imports", "sends"],
     });
   });
 
-  it("a failed save puts the switch back and says so", async () => {
+  it("a failed save reads the pod again, then shows what it holds and says so", async () => {
     await draw(THREE, THREE);
     await act(async () => switchOf("Imports").click());
     expect(switchOf("Imports").checked).toBe(false);
     await act(async () => h.handlers.onError?.());
+    expect(h.refetch).toHaveBeenCalled();
     expect(switchOf("Imports").checked).toBe(true);
-    expect(text()).toContain("Le réglage est revenu à ce que le pod retient.");
+    expect(text()).toContain("Voici ce que le pod retient maintenant.");
   });
 
   it("an app that is not trusted says it must be trusted first, with its switch", async () => {

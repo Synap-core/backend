@@ -193,7 +193,11 @@ export function useSetAppDecides(
 ) {
   return usePresenceDoor(
     trpc.apps.adminSetAppDecides.useMutation(),
-    async (input: { clientId: string; decides: AppDecidesGroup[] }) =>
+    async (input: {
+      clientId: string;
+      from: AppDecidesGroup[];
+      decides: AppDecidesGroup[];
+    }) =>
       trust.documentSha256 && opensMore(trust.current, input.decides)
         ? labelled(
             {

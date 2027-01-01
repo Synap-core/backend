@@ -51,6 +51,20 @@ describe("SegmentedChoice", () => {
     expect(out).toContain("focus-visible:ring-2");
   });
 
+  it("radio: with none chosen, the first one is the tab stop", () => {
+    const out = renderToStaticMarkup(
+      <SegmentedChoice<string>
+        radio
+        options={OPTIONS}
+        active="neither"
+        onSelect={() => {}}
+        ariaLabel="Mode"
+      />
+    );
+    expect(out).toMatch(/aria-checked="false" tabindex="0"[^>]*>Read</);
+    expect(out).toMatch(/aria-checked="false" tabindex="-1"[^>]*>Source</);
+  });
+
   it("radio: the keys are answered ON the segments (arrows choose, other keys pass)", () => {
     const asks: string[] = [];
     const tree = (radio: boolean) => {

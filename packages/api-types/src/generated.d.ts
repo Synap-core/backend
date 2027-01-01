@@ -51604,6 +51604,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				clientId: string;
 				decides: ("changes" | "deletions" | "followups" | "imports" | "sends")[];
+				from: ("changes" | "deletions" | "followups" | "imports" | "sends")[];
 				presence?: {
 					challengeId: string;
 					keyId: string;

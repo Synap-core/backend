@@ -227,6 +227,9 @@ export async function trustPodAppFor(input: {
   await recordTrustEvent("pod_app.trusted", input.adminUserId, {
     clientId,
     documentSha256,
+    decides: resolveAppDecides(
+      policy.trusted.find((t) => t.clientId === clientId)?.decides
+    ),
   });
   return policy;
 }
@@ -267,18 +270,32 @@ const notTrustedNow = () =>
       "This app is not trusted now. Trust it first, then choose what is approved inside it.",
   });
 
+const choiceMoved = () =>
+  new TRPCError({
+    code: "CONFLICT",
+    message:
+      "Somebody changed this meanwhile. Look at what is chosen now, then choose again.",
+  });
+
+const sameChoice = (
+  a: readonly AppDecidesGroup[],
+  b: readonly AppDecidesGroup[]
+): boolean => normalizeAppDecides(a).join() === normalizeAppDecides(b).join();
+
 /**
  * What changing it would do, before any proof is asked: refused when the app
- * is not trusted now (a lapsed trust is none), and for a group this pod cannot
- * open.
+ * is not trusted now (a lapsed trust is none), when the choice shown is no longer
+ * the one held, and for a group this pod cannot open.
  */
 export async function readAppDecidesChange(input: {
   clientId: string;
+  from: readonly AppDecidesGroup[];
   decides: readonly AppDecidesGroup[];
 }): Promise<AppDecidesChange> {
   const clientId = input.clientId.trim();
   const now = await podAppTrustNow(clientId);
   if (!now) throw notTrustedNow();
+  if (!sameChoice(input.from, now.decides)) throw choiceMoved();
   const next = normalizeAppDecides(input.decides);
   const closed = next.filter((group) => !DECIDABLE_GROUPS.includes(group));
   if (closed.length > 0) {
@@ -304,6 +321,7 @@ export async function setAppDecidesFor(input: {
   // Asked again after the proof: the document may have changed meanwhile.
   const now = await podAppTrustNow(clientId);
   if (now?.documentSha256 !== documentSha256) throw notTrustedNow();
+  if (!sameChoice(current, now.decides)) throw choiceMoved();
   const { changed, policy } = await setAppDecides({
     clientId,
     documentSha256,

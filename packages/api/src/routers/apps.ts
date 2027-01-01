@@ -670,6 +670,8 @@ export const appsRouter = router({
     .input(
       z.object({
         clientId: z.string().min(1).max(512),
+        /** The choice the person was shown: refused when it is no longer the one held. */
+        from: z.array(z.enum(APP_DECIDES_GROUPS)).max(20),
         decides: z.array(z.enum(APP_DECIDES_GROUPS)).max(20),
         presence: presenceProofSchema.optional(),
       })

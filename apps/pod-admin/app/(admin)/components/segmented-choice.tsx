@@ -68,6 +68,8 @@ export function SegmentedChoice<K extends string>({
   /** 40 px targets, for a choice people set on a phone. */
   tall?: boolean;
 }) {
+  // With nothing chosen yet, the group is still one tab stop: its first option.
+  const chosen = options.some((o) => o.key === active);
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
   const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>, index: number) => {
     const next = radioKeyTarget(e.key, index, options.length);
@@ -98,7 +100,7 @@ export function SegmentedChoice<K extends string>({
               ? {
                   role: "radio",
                   "aria-checked": pressed,
-                  tabIndex: pressed ? 0 : -1,
+                  tabIndex: pressed || (!chosen && i === 0) ? 0 : -1,
                   onKeyDown: (e: KeyboardEvent<HTMLButtonElement>) =>
                     onKeyDown(e, i),
                 }

@@ -131,7 +131,7 @@ export const en = {
   "decides.saving": "Saving…",
   "decides.saved": "Saved",
   "decides.saveFailed":
-    "That wasn’t saved. The setting is back to what the pod holds.",
+    "The change may not have gone through. Here is what the pod holds now.",
   "decides.link": "What can be approved in the app",
   "via.key": "Key",
   "via.sign-in": "Sign in with your pod",
@@ -263,7 +263,7 @@ export const fr: Catalog<typeof en> = {
   "decides.saving": "Enregistrement…",
   "decides.saved": "Enregistré",
   "decides.saveFailed":
-    "Ce changement n’a pas été enregistré. Le réglage est revenu à ce que le pod retient.",
+    "Le changement n’a peut-être pas été pris en compte. Voici ce que le pod retient maintenant.",
   "decides.link": "Ce qui se valide dans l’appli",
   "via.key": "Clé",
   "via.sign-in": "Connexion avec votre pod",
