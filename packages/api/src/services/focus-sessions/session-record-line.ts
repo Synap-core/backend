@@ -10,7 +10,9 @@
  * ONE RECORD PER THING (founder, 28 Dec 2026): a decision an agent proposes
  * here is asked in this room as its own card (the decision-ask reactor, the
  * room projector), which says the whole decision; it gets no "Created
- * decision" line beside it.
+ * decision" line beside it. Nor does a decision filed FROM the person's answer
+ * to an ask of this session (`file-answer-decision.ts`): the answered card
+ * ("Decided: … → Yes") already says it (`decisionFiledFromAnswerIn`).
  */
 
 import {
@@ -35,6 +37,7 @@ async function roomOfSession(sessionId: string) {
       userId: focusSessions.userId,
       channelId: focusSessions.channelId,
       createdAt: focusSessions.createdAt,
+      expectedOutputs: focusSessions.expectedOutputs,
     })
     .from(focusSessions)
     .where(eq(focusSessions.id, sessionId))
@@ -94,6 +97,18 @@ export async function recordCreatedLine(input: {
       const { decisionAskedInSession } =
         await import("../decisions/decision-ask-reactor.js");
       if (decisionAskedInSession(object, sessionId)) return;
+      const { decisionFiledFromAnswerIn } =
+        await import("../decisions/decision-from-answer.js");
+      if (
+        decisionFiledFromAnswerIn({
+          decisionId: refId,
+          properties: object.properties,
+          sessionId,
+          slots: session.expectedOutputs as ExpectedOutput[] | null,
+        })
+      ) {
+        return;
+      }
     }
     const title = object.title || input.title || "Untitled";
     const noun = resolveObjectNoun(object.noun).toLowerCase();

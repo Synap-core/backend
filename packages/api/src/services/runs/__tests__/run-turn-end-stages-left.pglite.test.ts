@@ -44,6 +44,8 @@ const h = vi.hoisted(() => ({
   failDeclare: false,
   /** Every run-tool-profile resolution (its own suite: run-tool-profile.test.ts). */
   profiles: [] as Array<Record<string, unknown>>,
+  /** What the pod judges the turns did (`judgeTurnEffect`). */
+  effect: "applied" as "applied" | "no_effect",
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -81,9 +83,10 @@ vi.mock("@synap/database", async (importOriginal) => {
 // no_effect). Until A6 the judgement's read failed in this fixture (no
 // `events` table) and a failed read answers "applied"; with `events` stood up
 // for the questions' Waits it is pinned instead of relied on by accident.
+// The 1109d06b tests set it to `no_effect` (turns that did nothing).
 vi.mock("../turn-effect.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  judgeTurnEffect: async () => "applied" as const,
+  judgeTurnEffect: async () => h.effect,
 }));
 vi.mock("@synap/jobs", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -179,6 +182,7 @@ import { accessRefusals } from "@synap/database/schema";
 import { registerFocusSessionsRoutes } from "../../../routers/hub-protocol/rest/focus-sessions.js";
 import { type RunTurnsState } from "../run-turn-end.js";
 import { REFUSED_RUN_LEAD } from "../run-access-refusals.js";
+import { answerSessionSlot } from "../../focus-sessions/session-answer.js";
 
 const OWNER = "11111111-1111-4111-8111-111111111111";
 const IS_AGENT = "22222222-2222-4222-8222-222222222222";
@@ -407,6 +411,7 @@ describe("a completed turn never completes a staged run with stages left", () =>
     h.settled.length = 0;
     h.profiles.length = 0;
     h.failDeclare = false;
+    h.effect = "applied";
   });
 
   it("12dbd086: one completed turn still on Brief is a STOP — the run stays live and goes on by itself, told the stages left", async () => {
@@ -753,5 +758,175 @@ describe("a completed turn never completes a staged run with stages left", () =>
     expect((await runRow(runId)).error).toContain("(document.update)");
     expect(h.triggers).toHaveLength(0);
     expect(await owed(sessionId)).toHaveLength(0);
+  });
+
+  // Session 1109d06b (31 Dec 2026): "Make a surface" stood on `choose` while
+  // its agent retried create_surface with an invented anchor id (404); three
+  // "Keep the run going" cards were answered Yes, each buying one turn and two
+  // continuations into the same error.
+  const KEEP_GOING = "Keep the run going";
+  const yes = (sessionId: string) =>
+    answerSessionSlot({
+      sessionId,
+      userId: OWNER,
+      expectedLabel: KEEP_GOING,
+      value: { type: "confirm", confirmed: true },
+    });
+  /** Spend the continuations and land the first ask: Continue at Script? */
+  async function askedOnce(sessionId: string, prefix: string): Promise<void> {
+    for (const n of [1, 2]) {
+      expect(
+        (await completeRun(sessionId, COMPLETED(`${prefix}-${n}`))).json
+      ).toEqual({ status: "continued" });
+    }
+    expect(
+      (await completeRun(sessionId, COMPLETED(`${prefix}-3`))).json
+    ).toEqual({ status: "waiting_on_you" });
+  }
+
+  it("1109d06b: after a YES, turns that do nothing on the same stage end the run stuck, naming the last tool error: no second card", async () => {
+    const { sessionId, channelId, runId } = await seedRun(PRODUCE, {
+      currentStage: "script",
+    });
+    await askedOnce(sessionId, "k");
+    expect((await yes(sessionId)).status).toBe("answered");
+
+    // The turns after the Yes do nothing; one of them hit a tool error, kept
+    // on its saved reply's steps.
+    h.effect = "no_effect";
+    await q(
+      `insert into messages (id, channel_id, user_id, role, author_type, content, metadata, timestamp)
+       values ($1, $2, $3, 'assistant', 'ai_agent', 'Retrying with the slug.', $4::jsonb, now() + interval '1 second')`,
+      [
+        randomUUID(),
+        channelId,
+        OWNER,
+        JSON.stringify({
+          aiSteps: [
+            {
+              type: "tool_call",
+              toolName: "create_surface",
+              status: "running",
+            },
+            {
+              type: "error",
+              toolName: "create_surface",
+              status: "error",
+              error: "Kind not found",
+            },
+          ],
+        }),
+      ]
+    );
+    expect((await completeRun(sessionId, COMPLETED("k-4"))).json).toEqual({
+      status: "continued",
+    });
+    expect((await completeRun(sessionId, COMPLETED("k-5"))).json).toEqual({
+      status: "continued",
+    });
+    const third = await completeRun(sessionId, COMPLETED("k-6"));
+
+    // Before the fix: { status: "waiting_on_you" } and a second card.
+    expect(third.json).toEqual({ status: "failed" });
+    const run = await runRow(runId);
+    expect(run.status).toBe("failed");
+    expect(run.stop_reason).toBe("no_effect");
+    expect(run.error).toContain("This run is stuck at Script");
+    expect(run.error).toContain(
+      "Its last tool error: create_surface: Kind not found"
+    );
+    // No second "Keep the run going" card: the answered one is the only one.
+    const unanswered = (await sessionRow(sessionId)).expected_outputs.filter(
+      (s) => s.label === KEEP_GOING && !s.answer
+    );
+    expect(unanswered).toHaveLength(0);
+    const posts = await roomPosts(channelId);
+    expect(
+      posts.filter(
+        (m) =>
+          m.role === "assistant" && m.content.includes("Continue at Script?")
+      )
+    ).toHaveLength(1);
+    // The one failure notice the run end posts.
+    const notice = posts.filter(
+      (m) =>
+        m.role === "system" &&
+        m.content.startsWith("This run is stuck at Script")
+    );
+    expect(notice).toHaveLength(1);
+    expect(notice[0]!.content).toContain("The run ends here as failed");
+  });
+
+  it("CONTROL 1109d06b: after a YES, turns that DID something on the same stage are asked again, as before", async () => {
+    const { sessionId, runId } = await seedRun(PRODUCE, {
+      currentStage: "script",
+    });
+    await askedOnce(sessionId, "c");
+    expect((await yes(sessionId)).status).toBe("answered");
+    await completeRun(sessionId, COMPLETED("c-4"));
+    await completeRun(sessionId, COMPLETED("c-5"));
+    expect((await completeRun(sessionId, COMPLETED("c-6"))).json).toEqual({
+      status: "waiting_on_you",
+    });
+    expect((await runRow(runId)).status).toBe("waiting_on_you");
+  });
+
+  it("CONTROL 1109d06b: after a YES, a run that MOVED to its next stage is asked again even when the turns did nothing", async () => {
+    const { sessionId } = await seedRun(PRODUCE, { currentStage: "script" });
+    await askedOnce(sessionId, "m");
+    expect((await yes(sessionId)).status).toBe("answered");
+    await q(
+      `update focus_sessions set current_stage = 'schedule' where id = $1`,
+      [sessionId]
+    );
+    h.effect = "no_effect";
+    await completeRun(sessionId, COMPLETED("m-4"));
+    await completeRun(sessionId, COMPLETED("m-5"));
+    expect((await completeRun(sessionId, COMPLETED("m-6"))).json).toEqual({
+      status: "waiting_on_you",
+    });
+  });
+
+  it("1109d06b: a budget stop's checkpoint is not replayed after a later finished turn: the YES wakes no run.checkpoint context", async () => {
+    const { sessionId } = await seedRun(PRODUCE, { currentStage: "script" });
+    // A stop at its budget, with a checkpoint (an id the agent invented).
+    expect(
+      (
+        await completeRun(sessionId, {
+          outcome: "stopped",
+          reason: "turn_budget",
+          agentType: "researcher",
+          turnKey: "cp-1",
+          checkpoint: {
+            records: [
+              {
+                id: "3f6b2a1e-8c4d-4e9a-9b7f-2d5a1c0e6f48",
+                tool: "create_surface",
+              },
+            ],
+            left: "Left: create the surface.",
+          },
+        })
+      ).json
+    ).toEqual({ status: "continued" });
+    expect((await ledger(sessionId)).lastCheckpoint).toBeDefined();
+    // Later turns FINISH (with stages left): the checkpoint goes.
+    expect((await completeRun(sessionId, COMPLETED("cp-2"))).json).toEqual({
+      status: "continued",
+    });
+    expect((await ledger(sessionId)).lastCheckpoint).toBeUndefined();
+    expect((await completeRun(sessionId, COMPLETED("cp-3"))).json).toEqual({
+      status: "waiting_on_you",
+    });
+    h.triggers.length = 0;
+    expect((await yes(sessionId)).status).toBe("answered");
+    expect(h.triggers).toHaveLength(1);
+    const entries =
+      (h.triggers[0]!.turnContext as { entries?: Array<{ key: string }> })
+        ?.entries ?? [];
+    // Before the fix: run.continue + run.checkpoint.ids.1 (the invented id).
+    expect(entries.filter((e) => e.key.startsWith("run.checkpoint"))).toEqual(
+      []
+    );
   });
 });

@@ -82,7 +82,7 @@ export default async function OpenPage({
 }: OpenPageProps) {
   const { type, id } = await params;
   const query = await searchParams;
-  const { flowType, surface, layer, tab, print, space } = query;
+  const { flowType, surface, layer, tab, print, space, subject } = query;
   // `/open/update/<slug>`: one template update's Review page.
   const update = packageUpdateOpenPath([type, id], space);
   if (update) redirect(update);
@@ -108,7 +108,12 @@ export default async function OpenPage({
   const to = openRedirect(parsed, viewerIsPodAdmin, focus, {
     surface: parseOpenSurfaceParam(surface),
     tab: typeof tab === "string" ? tab : null,
-    normal: opensNormal(Object.keys(query)),
+    subject,
+    normal: opensNormal(
+      Object.entries(query).flatMap(([name, value]) =>
+        typeof value === "string" ? [[name, value] as const] : []
+      )
+    ),
   });
   if (to) redirect(to);
   // Same identity plumbing as /proposal: an object link arriving from an

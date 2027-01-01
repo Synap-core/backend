@@ -45,8 +45,11 @@ import {
   homeSpaceInSpacesWhere,
   podVisibleSettingWhere,
   enqueueChannelEgress,
-  ensureExternalChannel,
   insertChannelMessage,
+  MessageAuthorType,
+  mirrorMessageToBoundExternal,
+  outsideChannelRef,
+  ownExternalChannel,
 } from "@synap/database";
 import { notExists, type SQL } from "drizzle-orm";
 import { recordChannelOrigin } from "../channels/channel-origin.js";
@@ -459,14 +462,28 @@ export async function runEventSync(
 
       // Optional announce card into the bound Synap channel (auto-mirrors).
       if (eventSync.announceChannelId) {
-        const { channelId, created } = await ensureExternalChannel({
+        const announceArgs = {
           provider: "discord",
           externalId: eventSync.announceChannelId,
           userId: owner,
           workspaceId,
           title: "Events",
           branchPurpose: "team",
-        });
+        };
+        const own = await ownExternalChannel(announceArgs);
+        if (!own) {
+          // Another account's row holds this channel: the card goes out,
+          // nothing is kept on the pod.
+          await mirrorMessageToBoundExternal({
+            channel: outsideChannelRef(announceArgs),
+            content: buildEventAnnouncement(evt),
+            authorType: MessageAuthorType.BOT,
+          }).catch((err) =>
+            logger.warn({ err, key }, "event announce post failed")
+          );
+          continue;
+        }
+        const { channelId, created } = own;
         // ORIGIN at birth (see run-mail-feed for why the CALLER stamps it).
         if (created) {
           await recordChannelOrigin({
