@@ -400,8 +400,12 @@ export const messagingProcedures = {
       })
     )
     .mutation(async ({ ctx, input }) => {
+      // A conversation the caller reads.
       const channel = await db.query.channels.findFirst({
-        where: eq(channels.id, input.channelId),
+        where: and(
+          eq(channels.id, input.channelId),
+          channelVisibilityWhere(ctx.userId)
+        ),
       });
 
       // A pod-wide channel (workspaceId = NULL) is a real channel, not a 404 —

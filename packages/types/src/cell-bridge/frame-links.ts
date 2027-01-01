@@ -216,7 +216,7 @@ export const FRAME_OPEN_KINDS = [
   "run",
   "agent",
   // One cell's own page, by its KEY (`isCellKey`), not an id: a cell has no
-  // uuid a page could know (frame contract 74).
+  // uuid a page could know (frame contract 76).
   "cell",
 ] as const;
 export type FrameOpenKind = (typeof FRAME_OPEN_KINDS)[number];

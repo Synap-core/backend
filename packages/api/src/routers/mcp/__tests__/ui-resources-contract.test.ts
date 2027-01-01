@@ -115,8 +115,11 @@ describe("SERVABLE — all three surfaces agree", () => {
     await client.close();
   });
 
-  it("no external hosts → no csp at all", async () => {
-    servable([]);
+  it.each([
+    ["no external hosts", []],
+    ["only hosts our own frame would not name", ["https://*", "https://a.b/c"]],
+  ])("%s → no csp at all", async (_what, hosts) => {
+    servable(hosts);
     const client = await connect();
     const read = await client.readResource({ uri: CARD });
     expect(read.contents[0]).toEqual({
