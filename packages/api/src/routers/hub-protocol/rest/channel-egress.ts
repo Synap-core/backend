@@ -9,6 +9,9 @@
  *   GET  /channel-egress/pending   — read-scope; list pending rows to execute
  *   POST /channel-egress/:id/ack   — write-scope; mark a row delivered / failed
  *
+ * Served to, and acknowledged by, a key whose person is a pod admin, as the
+ * bridges' are. Who manages a space serves that space's rows.
+ *
  * Static routes are registered before the `/:id` route.
  */
 
@@ -21,10 +24,14 @@ import {
   or,
   lt,
   asc,
+  inArray,
   isNull,
   drizzleSql,
   getRequestGrant,
+  ownsSpaceWhere,
 } from "@synap/database";
+import { workspaceMembers, workspaces } from "@synap/database/schema";
+import { SPACE_MANAGE_ROLES } from "@synap-core/types/workspaces";
 import type { SQL } from "drizzle-orm";
 
 import {
@@ -35,6 +42,7 @@ import {
   requireUuidParam,
 } from "./_shared.js";
 import { getConfinedWorkspace } from "../confine-workspace.js";
+import { isPodAdmin } from "../../../utils/workspace-role.js";
 import {
   GRANT_DOOR_UNSUPPORTED,
   isFencedGrant,
@@ -48,15 +56,58 @@ import {
 // `delivered`, so they never retry.
 const MAX_EGRESS_ATTEMPTS = 5;
 
+/** What a person serves of the queue: the pod's, or the rows of these spaces. */
+type EgressReach = "pod" | string[];
+
+/** One answer to every key that serves nothing. */
+const EGRESS_REFUSED = "This key does not serve the outgoing queue.";
+
+/**
+ * What the key's person serves: a pod admin the whole queue, an owner or admin
+ * of a space that space's rows. Null: nothing. A failed read throws.
+ */
+async function egressReach(
+  personId: string | undefined
+): Promise<EgressReach | null> {
+  if (!personId) return null;
+  if (await isPodAdmin(personId)) return "pod";
+  const managed = await db
+    .select({ id: workspaces.id })
+    .from(workspaces)
+    .where(
+      or(
+        inArray(
+          workspaces.id,
+          db
+            .select({ id: workspaceMembers.workspaceId })
+            .from(workspaceMembers)
+            .where(
+              and(
+                eq(workspaceMembers.userId, personId),
+                inArray(workspaceMembers.role, [...SPACE_MANAGE_ROLES])
+              )
+            )
+        ),
+        ownsSpaceWhere(personId)
+      )
+    );
+  return managed.length > 0 ? managed.map((space) => space.id) : null;
+}
+
 /**
  * The rows a consumer may PULL — and so the only rows it may ACK. The outbox
  * has no owner column; its consumer is whoever drains `/pending`, so both
  * routes share this ONE predicate: `pending`, or `failed` still under the retry
- * ceiling; for a workspace-bound key, its own workspace plus pod-wide (NULL)
- * rows, which are genuine globals.
+ * ceiling; within what the key's person serves (`egressReach`); for a
+ * workspace-bound key, its own workspace plus the rows in no space, which only
+ * a pod admin's key serves.
  */
-function servableEgressWhere(confinedWorkspaceId: string | null | undefined) {
+function servableEgressWhere(
+  reach: EgressReach,
+  confinedWorkspaceId: string | null | undefined
+) {
   return and(
+    reach === "pod" ? undefined : inArray(channelEgress.workspaceId, reach),
     or(
       eq(channelEgress.status, "pending"),
       and(
@@ -65,7 +116,7 @@ function servableEgressWhere(confinedWorkspaceId: string | null | undefined) {
       )
     ),
     // Only applied for a bound key (else `confinedWorkspaceId` is undefined →
-    // no filter). Pod-wide (NULL) rows stay visible.
+    // no filter).
     confinedWorkspaceId
       ? or(
           eq(channelEgress.workspaceId, confinedWorkspaceId),
@@ -116,6 +167,8 @@ export function registerChannelEgressRoutes(app: HubHono): void {
     const confinedWorkspaceId = getConfinedWorkspace(c, undefined);
 
     try {
+      const reach = await egressReach(c.get("userId") as string | undefined);
+      if (!reach) return c.json({ error: EGRESS_REFUSED }, 403);
       const rows = await db
         .select({
           id: channelEgress.id,
@@ -129,7 +182,7 @@ export function registerChannelEgressRoutes(app: HubHono): void {
         .where(
           and(
             eq(channelEgress.externalSource, externalSource),
-            servableEgressWhere(confinedWorkspaceId)
+            servableEgressWhere(reach, confinedWorkspaceId)
           )
         )
         .orderBy(asc(channelEgress.createdAt))
@@ -189,9 +242,12 @@ export function registerChannelEgressRoutes(app: HubHono): void {
     }
     let ackable: SQL;
     try {
+      const confinedWorkspaceId = getConfinedWorkspace(c, undefined);
+      const reach = await egressReach(c.get("userId") as string | undefined);
+      if (!reach) return c.json({ error: EGRESS_REFUSED }, 403);
       ackable = and(
         eq(channelEgress.id, id),
-        servableEgressWhere(getConfinedWorkspace(c, undefined))
+        servableEgressWhere(reach, confinedWorkspaceId)
       ) as SQL;
     } catch (err) {
       return c.json(
