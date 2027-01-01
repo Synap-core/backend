@@ -1137,6 +1137,20 @@ async function applyOnce(input: {
     if (entry && !entry.retired && hit) entry.linkedPlaybookId = hit.id;
   }
 
+  // Switching off a start this playbook made is part of changing the
+  // playbook: the right to change it is enough (`setWorkerPaused` does the
+  // same). Without it an agent's archive left the rule firing. Only ever with
+  // `draft: true`. A pod-wide playbook names no space, so no named permission.
+  const asPlaybookChange = pb.workspaceId
+    ? {
+        grantNamedPermission: {
+          subject: "playbook",
+          action: "update",
+          workspaceId: pb.workspaceId,
+        },
+      }
+    : {};
+
   // ── Retire what is no longer declared (and duplicate rows of one key) ─────
   const toRetire = [
     ...[...byKey]
@@ -1156,6 +1170,7 @@ async function applyOnce(input: {
         scope: found.meta.scope,
         draft: true,
         auditSource: "playbook-activator",
+        ...asPlaybookChange,
       });
       outcomes.push(updateOutcome(key, found.id, r, "retired"));
       if (r.status === "updated" && !found.duplicate) {
@@ -1223,6 +1238,7 @@ async function applyOnce(input: {
             scope: row.meta.scope,
             draft: true,
             auditSource: "playbook-activator",
+            ...asPlaybookChange,
           });
           outcomes.push(updateOutcome(key, row.id, r, "retired"));
           if (r.status === "updated")
