@@ -327,6 +327,9 @@ const failureStepsSchema = z
 export const ciFailureSchema = z.object({ steps: failureStepsSchema });
 export type CiFailure = z.infer<typeof ciFailureSchema>;
 
+/** The one CI workflow whose run counts as checks (`ciRunCountsAsChecks`). */
+export const CI_CHECKS_WORKFLOW = "CI";
+
 /**
  * Does a `ci.finished` of this workflow count as "the PR's checks finished"?
  * Only the CI workflow and a devbox gate job do. Any other workflow
@@ -336,7 +339,7 @@ export type CiFailure = z.infer<typeof ciFailureSchema>;
  */
 export function ciRunCountsAsChecks(workflow: unknown): boolean {
   if (typeof workflow !== "string") return true;
-  return workflow === "CI" || devboxJobOf(workflow) !== null;
+  return workflow === CI_CHECKS_WORKFLOW || devboxJobOf(workflow) !== null;
 }
 
 /** The draft-PR workflow whose Early tripwires job reports a red verdict early. */

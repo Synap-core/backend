@@ -172,7 +172,11 @@ import {
   type EventsSource,
 } from "@synap/database/read-events";
 import type { SQLWrapper } from "drizzle-orm";
-import { EARLY_TRIPWIRES_WORKFLOW } from "@synap-core/types";
+import {
+  CI_CHECKS_WORKFLOW,
+  devboxJobWorkflow,
+  EARLY_TRIPWIRES_WORKFLOW,
+} from "@synap-core/types";
 import { checksOf } from "./checks-finished.js";
 import type { ChecksFinished } from "./checks-finished.js";
 import { buildObjectActionTitle } from "@synap-core/types/vocabulary";
@@ -577,10 +581,38 @@ export function sessionFactsFirstReadSince(
 }
 
 /**
+ * From when a run that reports nothing no longer counts as the first settled
+ * run of its key. A result heard before it keeps the old verdict, so results
+ * hidden until then are not all announced, and their agents woken, at once.
+ */
+export const REPORTING_RUNS_ONLY_FROM = "2027-01-02T00:00:00.000Z";
+
+const DEVBOX_PREFIX = devboxJobWorkflow("");
+
+/**
+ * `checksOf` (`checks-finished.ts`) in SQL, for the rows it reports: which
+ * workflows count is `ciRunCountsAsChecks`, and a `Draft tests` run only as a
+ * draft failure with steps (`earlyTripwireFailureOf`).
+ */
+function reportingRunWhere(data: SQLWrapper) {
+  const workflow = drizzleSql`${data}->>'workflow'`;
+  return drizzleSql`(case when ${workflow} = ${EARLY_TRIPWIRES_WORKFLOW}
+    then ${data}->>'status' = 'failure' and ${data}->'draft' = 'true'::jsonb
+      and jsonb_typeof(${data}->'failure'->'steps') = 'array'
+      and ${data}->'failure'->'steps' <> '[]'::jsonb
+    else jsonb_typeof(${data}->'workflow') is distinct from 'string'
+      or ${workflow} = ${CI_CHECKS_WORKFLOW}
+      or (starts_with(${workflow}, ${DEVBOX_PREFIX}) and length(${workflow}) > length(${DEVBOX_PREFIX}))
+    end)`;
+}
+
+/**
  * Keep a `ci.finished` row only when it settled something AND is the FIRST
  * settled run of its key — (repo, sha, PR) for a PR's run, (repo, sha,
  * workflow) for a devbox job or a run tied to no PR — so a re-run on the same
- * sha wakes nobody again. Other types pass.
+ * sha wakes nobody again. Only a run the feed reports can be that earlier run
+ * ({@link reportingRunWhere}, from {@link REPORTING_RUNS_ONLY_FROM}). Other
+ * types pass.
  *
  * The earlier run is looked for on the subject index (`idx_events_subject`:
  * subject_type, subject_id, timestamp) with all three columns: the subject
@@ -612,6 +644,8 @@ function firstSettledRunWhere(ev: EventsSource, ci: string, floor: string) {
          and lower(prior.data->>'sha') = lower(${e.data}->>'sha')
          and prior.data->>'status' in (${drizzleSql.join(settled, drizzleSql`, `)})
          and ${key(drizzleSql.raw("prior.data"))} = ${key(e.data)}
+         and (${reportingRunWhere(drizzleSql.raw("prior.data"))}
+           or ${heard("events")} < ${REPORTING_RUNS_ONLY_FROM}::timestamptz)
          and (${heard("prior")}, prior.id) < (${heard("events")}, ${e.id})
     )))`;
 }
