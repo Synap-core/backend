@@ -23,8 +23,8 @@
  * answers approved, proposed or denied. A proposed write gets a receipt
  * with its Review door, a denied or failed one a failure receipt, and an
  * approved one refreshes the page's own reads of what it touched. A frame
- * that navigates away (a second `load`) is torn down; the reader can run it
- * again.
+ * that navigates away (a second `load`, `useFrameLoad`) is torn down; the
+ * reader can run it again.
  *
  * A frame carries megabytes of srcdoc, so it mounts only when it nears the
  * viewport (`observeNear`), and starts hidden under its cover (a skeleton of
@@ -63,9 +63,11 @@ import {
 import {
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  type ReactEventHandler,
   type ReactNode,
   type Ref,
   type RefObject,
@@ -108,7 +110,7 @@ import { useFrameBesideKinds, useFrameLinkDoor } from "./frame-link-door";
 import { useFrameHotkeyDoor, useFrameHotkeys } from "./frame-hotkey-door";
 import { useFrameModuleDoor } from "./frame-module-door";
 import { FrameUnsavedGuard } from "./frame-unsaved";
-import { NotRun, useFullSize } from "./html-frame";
+import { NotRun, useFrameLoad, useFullSize } from "./html-frame";
 import {
   FillGrowsContext,
   FillRegionContext,
@@ -1075,7 +1077,7 @@ export function ModuleSandbox({
   srcDoc: string;
   title: string;
   frameRef?: Ref<HTMLIFrameElement>;
-  onLoad?: () => void;
+  onLoad?: ReactEventHandler<HTMLIFrameElement>;
   height?: number;
   /**
    * It fills its box: the box the browser made full screen, or a bounded
@@ -1259,7 +1261,6 @@ export function ModuleFrame({
   // a map's read is kept between visits (`frame-read-cache.ts`).
   const queryClient = useContext(QueryClientContext) ?? null;
   const frameRef = useRef<HTMLIFrameElement | null>(null);
-  const loads = useRef(0);
   const [run, setRun] = useState(0);
   const [left, setLeft] = useState(false);
   const [status, setStatus] = useState<
@@ -1374,6 +1375,14 @@ export function ModuleFrame({
     ]
   );
 
+  // Another srcdoc (a new version of the cell, its brand) is another frame
+  // element, started like the first: what follows one frame follows `load`.
+  const { load, onLoad } = useFrameLoad(srcDoc, run, () => setLeft(true));
+  useLayoutEffect(() => {
+    setStatus("starting");
+    setFailure(null);
+  }, [load]);
+
   const lens = frameLensFor(
     anchor,
     workspaceId,
@@ -1395,7 +1404,7 @@ export function ModuleFrame({
     target: room ?? null,
     frame: () => frameRef.current?.contentWindow ?? null,
     active: live,
-    run,
+    run: load,
     client,
   });
   // What it is told opens beside; none in review, where no link leaves it.
@@ -1411,7 +1420,7 @@ export function ModuleFrame({
     target: readOnly || review ? null : (turn ?? null),
     frame: () => frameRef.current?.contentWindow ?? null,
     active: live,
-    run,
+    run: load,
   });
   const turnGateRef = useRef(liveTurn.gate);
   turnGateRef.current = liveTurn.gate;
@@ -1423,7 +1432,7 @@ export function ModuleFrame({
     channelId: review ? null : (turn?.channelId ?? null),
     frame: () => frameRef.current?.contentWindow ?? null,
     active: live,
-    run,
+    run: load,
   });
   useEffect(() => {
     if (!live) return;
@@ -1537,7 +1546,7 @@ export function ModuleFrame({
     drawnDocumentKey,
     hostIdentityKey,
     live,
-    run,
+    load,
     frameContext,
     acts,
     podLens,
@@ -1562,7 +1571,6 @@ export function ModuleFrame({
 
   // A fresh start of the same cell: a new run of the frame.
   const restart = () => {
-    loads.current = 0;
     setStatus("starting");
     setFailure(null);
     setHeight(undefined);
@@ -1585,17 +1593,17 @@ export function ModuleFrame({
       setStatus((s) => (s === "starting" ? "failed" : s));
     }, FRAME_START_TIMEOUT_MS);
     return () => clearTimeout(timer);
-  }, [live, status, run]);
+  }, [live, status, load]);
 
   // The link door and "open this", as for a stored page (`html-frame`). In
   // review no link leaves the frame: the door does not listen.
-  const linkDoor = useFrameLinkDoor(frameRef, live && !reviewKey, run);
+  const linkDoor = useFrameLinkDoor(frameRef, live && !reviewKey, load);
   // A kit layer the frame asks for on demand (the diagram engine): contract v12.
-  useFrameModuleDoor(frameRef, live, run, bundleSlug);
+  useFrameModuleDoor(frameRef, live, load, bundleSlug);
   // ⌘K inside the cell opens the console's command bar (`frame-hotkey-door`;
   // not `on.hotkey` of the bridge host, which a cell in review or a preview
   // might not have running).
-  useFrameHotkeyDoor(frameRef, live, run);
+  useFrameHotkeyDoor(frameRef, live, load);
 
   // The mode or the theme changed: the running frame repaints itself (on its
   // reply port, never on its window: `postToFrame`).
@@ -1721,7 +1729,7 @@ export function ModuleFrame({
       {/* Only a cell that writes can hold what is not saved. */}
       {acts && live && !readOnly && !review && (
         <FrameUnsavedGuard
-          key={run}
+          key={load}
           frame={() => frameRef.current?.contentWindow ?? null}
         />
       )}
@@ -1752,7 +1760,7 @@ export function ModuleFrame({
           <>
             {starting && coverNode}
             <ModuleSandbox
-              key={run}
+              key={load}
               frameRef={frameRef}
               title={title}
               srcDoc={srcDoc}
@@ -1769,12 +1777,7 @@ export function ModuleFrame({
               bare={look.sandboxBare}
               hidden={starting}
               review={reviewKey ? reviewRef.current : null}
-              onLoad={() => {
-                // The srcdoc's own load is the first; a later one is the
-                // frame leaving for another address.
-                loads.current += 1;
-                if (loads.current > 1) setLeft(true);
-              }}
+              onLoad={onLoad}
             />
             {linkDoor}
           </>
