@@ -10,7 +10,7 @@
     "app action": { "doors": 1360, "withRule": 69, "withoutRule": 1291 },
     "hub action": { "doors": 103, "withRule": 0, "withoutRule": 103 },
     "hub route": { "doors": 593, "withRule": 17, "withoutRule": 576 },
-    "ai tool": { "doors": 146, "withRule": 1, "withoutRule": 145 },
+    "ai tool": { "doors": 146, "withRule": 16, "withoutRule": 130 },
     "automation step": { "doors": 38, "withRule": 0, "withoutRule": 38 },
     "reaction effect": { "doors": 33, "withRule": 0, "withoutRule": 33 }
   },
@@ -17286,8 +17286,13 @@
       "kind": "ai tool",
       "name": "synap_archive_workspace",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "space.manage",
+        "target": { "on": "space", "field": "workspaceId" }
+      },
+      "from": "written"
     },
     {
       "kind": "ai tool",
@@ -17338,8 +17343,13 @@
       "kind": "ai tool",
       "name": "synap_change_kind_scope",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "profiles", "field": "profileId" }
+      },
+      "from": "written"
     },
     {
       "kind": "ai tool",
@@ -17754,8 +17764,13 @@
       "kind": "ai tool",
       "name": "synap_ignore_health_finding",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "space.manage",
+        "target": { "on": "space", "field": "workspaceId" }
+      },
+      "from": "written"
     },
     {
       "kind": "ai tool",
@@ -17942,8 +17957,13 @@
       "kind": "ai tool",
       "name": "synap_pause_worker",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "skills", "field": "ruleId" }
+      },
+      "from": "written"
     },
     {
       "kind": "ai tool",
@@ -18095,8 +18115,13 @@
       "kind": "ai tool",
       "name": "synap_retire_workspace",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "space.manage",
+        "target": { "on": "space", "field": "workspaceId" }
+      },
+      "from": "written"
     },
     {
       "kind": "ai tool",
@@ -18250,8 +18275,12 @@
       "key": "write",
       "class": "governed",
       "governs": "automation.update",
-      "rule": null,
-      "from": null
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "automations", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "ai tool",
@@ -18259,8 +18288,12 @@
       "key": "write",
       "class": "governed",
       "governs": "document.update",
-      "rule": null,
-      "from": null
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "documents", "field": "documentId" }
+      },
+      "from": "written"
     },
     {
       "kind": "ai tool",
@@ -18273,8 +18306,13 @@
       "kind": "ai tool",
       "name": "synap_update_entity",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "entities", "field": "entityId" }
+      },
+      "from": "written"
     },
     {
       "kind": "ai tool",
@@ -18296,15 +18334,25 @@
       "kind": "ai tool",
       "name": "synap_update_playbook",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "playbooks", "field": "playbookId" }
+      },
+      "from": "written"
     },
     {
       "kind": "ai tool",
       "name": "synap_update_project",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "projects", "field": "projectId" }
+      },
+      "from": "written"
     },
     {
       "kind": "ai tool",
@@ -18312,8 +18360,12 @@
       "key": "write",
       "class": "governed",
       "governs": "rule.update",
-      "rule": null,
-      "from": null
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "skills", "field": "ruleId" }
+      },
+      "from": "written"
     },
     {
       "kind": "ai tool",
@@ -18335,8 +18387,13 @@
       "kind": "ai tool",
       "name": "synap_update_space_brief",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "space.manage",
+        "target": { "on": "space", "field": "workspaceId" }
+      },
+      "from": "written"
     },
     {
       "kind": "ai tool",
@@ -18349,22 +18406,37 @@
       "kind": "ai tool",
       "name": "synap_update_view",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "views", "field": "viewId" }
+      },
+      "from": "written"
     },
     {
       "kind": "ai tool",
       "name": "synap_update_view_content",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "views", "field": "viewId" }
+      },
+      "from": "written"
     },
     {
       "kind": "ai tool",
       "name": "synap_update_workspace",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "space.manage",
+        "target": { "on": "space", "field": "workspaceId" }
+      },
+      "from": "written"
     },
     {
       "kind": "ai tool",
