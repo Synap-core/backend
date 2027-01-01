@@ -15,6 +15,7 @@ import { createLogger } from "@synap-core/core";
 import { actingAccessOf } from "../../../access/pod-access.js";
 import { apiKeyService } from "../../../services/api-keys.js";
 import type { HubVariables } from "../rest/_shared.js";
+import { extractBearerToken } from "./auth.js";
 
 const logger = createLogger({ module: "hub-still-admitted" });
 
@@ -24,7 +25,7 @@ export async function stillAdmitted(
   try {
     const keyId = c.get("apiKeyId");
     if (keyId) {
-      const token = (c.req.header("authorization") ?? "").slice(7).trim();
+      const token = extractBearerToken(c.req.header("authorization")) ?? "";
       const key = await apiKeyService.getApiKeyStatus(token);
       if (key.status !== "valid" || key.record.id !== keyId) return false;
       // The AI service's own key reads for the person it names.
