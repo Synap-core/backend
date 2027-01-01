@@ -100,6 +100,14 @@ const PEOPLE = { ADMIN, ANA, BEN, GUEST };
 
 const [SHARED, POD_ADMIN] = [randomUUID(), randomUUID()];
 const WORDS = "Raise Ben's rent in March";
+/** One item of an update pack, as the gate stores it (`UpdatePackItem`). */
+const packItem = (id: string, title: string) => ({
+  ref: id,
+  id,
+  subject: { kind: "note", name: null },
+  patch: { title },
+  before: { title: null },
+});
 
 /** Requests in no space, each naming its person in one way only. */
 const UNPLACED = {
@@ -746,8 +754,14 @@ describe("a request in no space about records only their owner reads", () => {
       targetType: "entity",
       proposalType: "update_pack",
       targetId: randomUUID(),
+      // As the gate stores an update pack (`UpdatePackData`).
       data: {
-        items: [{ ref: "gone", id: randomUUID(), patch: { title: WORDS } }],
+        changeType: "update_pack",
+        data: {
+          schema: 1,
+          batchId: randomUUID(),
+          items: [packItem(randomUUID(), WORDS)],
+        },
       },
     });
     expect(stampOf(hisDoc)).toBeUndefined();
@@ -917,11 +931,14 @@ describe("a request in no space about records only their owner reads", () => {
     );
     const row = await fileByBensAgent({
       proposalType: "update_pack",
+      // As the gate stores an update pack (`UpdatePackData`).
       data: {
-        items: [
-          { ref: BENS_RECORD, id: BENS_RECORD, patch: { title: SECRET } },
-          { ref: ANAS_RECORD, id: ANAS_RECORD, patch: { title: SECRET } },
-        ],
+        changeType: "update_pack",
+        data: {
+          schema: 1,
+          batchId: randomUUID(),
+          items: [packItem(BENS_RECORD, SECRET), packItem(ANAS_RECORD, SECRET)],
+        },
       },
     });
     expect((row.data as Record<string, unknown>).actsWithAccountOf).toBe(
