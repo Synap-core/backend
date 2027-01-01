@@ -803,6 +803,8 @@ const WITHHELD_FILES: Record<string, string> = {
   "import/import-deep.ts": "import merge: identity resolution (dedup)",
   "routers/artifacts.ts": "kind label for artifacts already listed",
   "routers/capture.ts": "searchCollection for capture dedup",
+  "services/messaging/room-record.ts":
+    "the record of a room's own message, by id, under the sender's floor: not a listing (a sample record's event still names it, for sample-scoped rules)",
   "routers/connectors-trpc.ts":
     "`entitySources`: one record's sources, by id, not found otherwise; no record is listed",
   "routers/channels/messaging.ts": "messages collection, not entities",

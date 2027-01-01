@@ -583,7 +583,7 @@ describe("the event a line emits names its record", () => {
       `select o.workspace_id, o.payload from event_outbox o
         where o.type = 'channel_message.created.completed'
           and o.payload->'data'->>'channelId' = $1
-        order by o.seq desc limit 1`,
+        order by o.created_at desc limit 1`,
       [channelId]
     );
     return row!;
