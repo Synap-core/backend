@@ -5,14 +5,13 @@
  */
 import { eq, or, personalRequestVisibleWhere, type SQL } from "@synap/database";
 import { ProposalStatus, proposals } from "@synap/database/schema";
+import { isProposalUndecided } from "@synap-core/types/proposals/attention";
 
 export type FilerWord = "waiting" | "accepted" | "refused" | "ended";
 
 export function filerWord(status: string): FilerWord {
+  if (isProposalUndecided(status)) return "waiting";
   switch (status) {
-    case ProposalStatus.PENDING:
-    case ProposalStatus.APPROVAL_FAILED:
-      return "waiting";
     case ProposalStatus.APPROVED:
     case ProposalStatus.AUTO_APPROVED:
       return "accepted";

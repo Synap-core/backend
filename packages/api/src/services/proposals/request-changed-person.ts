@@ -17,7 +17,7 @@ import {
 } from "@synap/database";
 import { isProposalUndecided } from "@synap-core/types/proposals/attention";
 import { clearRequestFromOtherBells } from "../../notifications/mark-proposal-notifications-actioned.js";
-import { notifyPodWideProposal } from "../../notifications/notify-pod-wide-proposal.js";
+import { notifyProposalCreatedOrdered } from "../../notifications/notify-proposal-created-ordered.js";
 import { projectRequestNow } from "../signals/attention-projection/reactor.js";
 
 const logger = createLogger({ module: "request-changed-person" });
@@ -51,13 +51,17 @@ export async function requestChangedPerson(
         : await clearRequestFromOtherBells(proposalId, owner);
     if (owner && owner !== before) {
       // Told once: a person already told of it is not told again.
-      await notifyPodWideProposal({
+      // Through the ordered door, so the request's owed fact follows it.
+      await notifyProposalCreatedOrdered({
+        podWide: {
+          proposalId,
+          proposalType: `${row.targetType}.${row.proposalType}`,
+          description: `${row.proposalType} ${row.targetType}`,
+          agentUserId: row.agentUserId ?? undefined,
+          sessionId: row.sessionId,
+          onlyFor: owner,
+        },
         proposalId,
-        proposalType: `${row.targetType}.${row.proposalType}`,
-        description: `${row.proposalType} ${row.targetType}`,
-        agentUserId: row.agentUserId ?? undefined,
-        sessionId: row.sessionId,
-        onlyFor: owner,
       });
     }
     await projectRequestNow(proposalId, [

@@ -1089,6 +1089,9 @@ async function proposeAutomationWrite(opts: {
     ...(opts.sourceId ? { sourceId: opts.sourceId } : {}),
   };
 
+  // The person it is filed for: the duplicate peek and the insert agree.
+  const subjectUserId = opts.subjectUserId ?? agentUserId;
+
   // Only a NEW pending proposal opens the run's session (decision d475fb8c
   // R9). A change already pending (the same webhook event again: the run id
   // is not in the fingerprint) is returned and opens nothing. Two runs racing
@@ -1102,7 +1105,7 @@ async function proposeAutomationWrite(opts: {
         proposalType: action,
         data: proposalData,
         agentUserId,
-        subjectUserId: opts.subjectUserId ?? agentUserId,
+        subjectUserId,
       },
       db
     );
@@ -1121,7 +1124,8 @@ async function proposeAutomationWrite(opts: {
   // no `ctx.userId` to read. This door's own RBAC ladder already answers it:
   // step 1 above runs `verifyPermission` with "effective user = owning agent's
   // user id". So the fallback is `agentUserId` — the agent IS its own effective
-  // principal here.
+  // principal here. (`subjectUserId` is set before the duplicate peek above,
+  // which asks with the same person.)
   //
   // IT USED TO BE `ownerRow.createdByUserId` AND THAT WAS A DEFECT. That column
   // is the ACCOUNTABILITY anchor (who created the agent), not the LINKAGE, and
@@ -1144,7 +1148,6 @@ async function proposeAutomationWrite(opts: {
   // Without it an automation proposal — which frequently has no session and no
   // channel — could never reach the declared focus, which is precisely the rung
   // the hand-rolled proposal ladder was missing.
-  const subjectUserId = opts.subjectUserId ?? agentUserId;
   let focusProjectId: string | null = null;
   const [ownerRow] = await db
     .select({
