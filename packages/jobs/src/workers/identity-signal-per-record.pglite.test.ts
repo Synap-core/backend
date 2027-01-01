@@ -307,3 +307,137 @@ describe("0611, with the code that runs today", () => {
     expect(await recordsOf(ANA, "bookmark")).toHaveLength(1);
   });
 });
+
+describe("a LinkedIn file writes only on what its person may write", () => {
+  const nora = { email: "nora@example.test" };
+  const importAs = (userId: string, contact: Record<string, unknown>) =>
+    handleLinkedInBulkImport({
+      id: randomUUID(),
+      name: "linkedin-bulk-import",
+      data: { workspaceId: SPACE, userId, contacts: [contact] },
+    } as never);
+  const noraFile = { externalId: nora.email, name: "Nora", ...nora };
+
+  /** All a record carries, its links and signals included. */
+  const carried = async (id: string) => ({
+    record: await q(`select * from entities where id = $1`, [id]),
+    links: await q(
+      `select * from entity_external_links where entity_id = $1 order by id`,
+      [id]
+    ),
+    signals: await q(
+      `select signal_type, signal_value from entity_identity_signals where entity_id = $1 order by 1, 2`,
+      [id]
+    ),
+  });
+
+  /** A record in a space of Ben's, where Ana holds `role`. */
+  async function inBensSpace(role: "editor" | "viewer") {
+    const space = randomUUID();
+    await q(
+      `insert into workspaces (id, name, owner_id) values ($1, 'Partners', $2)`,
+      [space, BEN]
+    );
+    await q(
+      `insert into workspace_members (workspace_id, user_id, role) values ($1, $2, $3)`,
+      [space, ANA, role]
+    );
+    const id = await record(BEN, "person", nora, "2026-01-01T00:00:00Z");
+    await q(`update entities set workspace_id = $2 where id = $1`, [id, space]);
+    return id;
+  }
+
+  it.each([
+    [
+      "in no space",
+      async () => record(BEN, "person", nora, "2026-01-01T00:00:00Z"),
+    ],
+    ["in a space they only view", () => inBensSpace("viewer")],
+  ])(
+    "another person's contact %s is left as it is and not named",
+    async (_where, theirs) => {
+      await migrate();
+      const other = await theirs();
+      const before = await carried(other);
+      await importAs(ANA, noraFile);
+      expect(await carried(other)).toEqual(before);
+      expect(await recordsOf(ANA, "person")).toHaveLength(1);
+      const told = await q(`select * from event_outbox`);
+      expect(JSON.stringify(told)).not.toContain(other);
+    }
+  );
+
+  it.each([
+    [
+      "their own contact",
+      () => record(ANA, "person", nora, "2026-01-01T00:00:00Z"),
+    ],
+    ["a contact of a space they may write in", () => inBensSpace("editor")],
+  ])("%s is matched", async (_which, existing) => {
+    await migrate();
+    const id = await existing();
+    await importAs(ANA, noraFile);
+    expect(await recordsOf(ANA, "person")).toHaveLength(
+      (
+        await q(`select 1 from entities where id = $1 and user_id = $2`, [
+          id,
+          ANA,
+        ])
+      ).length
+    );
+    expect((await carried(id)).links).toHaveLength(1);
+  });
+
+  it.each([
+    ["with an address", noraFile],
+    ["with a name only", { externalId: "nora-nil", name: "Nora Nil" }],
+  ])(
+    "imported twice after someone else, %s: one record",
+    async (_how, file) => {
+      await migrate();
+      await importAs(BEN, file);
+      await importAs(ANA, file);
+      await importAs(ANA, file);
+      expect(await recordsOf(ANA, "person")).toHaveLength(1);
+      expect(await recordsOf(BEN, "person")).toHaveLength(1);
+    }
+  );
+});
+
+describe("a feed item writes only on what its person may write", () => {
+  it("another person's record of the same address is left as it is and not named", async () => {
+    await migrate();
+    const other = await record(
+      BEN,
+      "bookmark",
+      { url: "https://a.test/one" },
+      "2026-01-01T00:00:00Z"
+    );
+    const carried = async () => [
+      await q(`select * from entities where id = $1`, [other]),
+      await q(
+        `select signal_type, signal_value from entity_identity_signals where entity_id = $1 order by 1, 2`,
+        [other]
+      ),
+    ];
+    const before = await carried();
+    await q(
+      `insert into source_subscriptions (id, user_id, feed_id, source_config_id) values ($1, $2, $3, $4)`,
+      [SUB1, ANA, randomUUID(), SOURCE]
+    );
+    await handleEntityExtract({
+      data: {
+        runId: randomUUID(),
+        subscriptionId: SUB1,
+        feedId: randomUUID(),
+        userId: ANA,
+        items: [{ url: "https://a.test/one", title: "One" }] as never,
+      },
+    });
+    expect(await recordsOf(ANA, "bookmark")).toHaveLength(1);
+    expect(await carried()).toEqual(before);
+    const told = await q(`select * from event_outbox`);
+    expect(told.length).toBeGreaterThan(0);
+    expect(JSON.stringify(told)).not.toContain(other);
+  });
+});

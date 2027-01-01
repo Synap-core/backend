@@ -4217,7 +4217,7 @@
               }
             },
             "required": ["kind", "id"],
-            "description": "The object the surface is for: {kind, id}, kind one of entity, profile, workspace, project, track (a goal), playbook, session."
+            "description": "The object the surface is for: {kind, id}, kind one of entity, profile (its id or slug), workspace, project, track (a goal), playbook, session."
           },
           "body": {
             "type": "string",
@@ -4289,7 +4289,7 @@
               }
             },
             "required": ["kind", "id"],
-            "description": "The object: {kind, id}, kind one of entity, profile, workspace, project, track, playbook, session."
+            "description": "The object: {kind, id}, kind one of entity, profile (its id or slug), workspace, project, track, playbook, session."
           },
           "surface": {
             "type": "object",

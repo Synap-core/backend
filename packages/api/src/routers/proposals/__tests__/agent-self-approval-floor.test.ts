@@ -59,16 +59,18 @@ vi.mock("@synap/database", async (importOriginal) => {
       query: { workspaces: { findFirst: async () => undefined } },
       select: (shape: Record<string, unknown>) => ({
         from: () => ({
-          where: () => ({
-            limit: async () => {
-              // The workspace-settings select is the one asking for `settings`.
-              if (Object.hasOwn(shape, "settings")) {
-                return [{ settings: h.workspaceSettings }];
-              }
-              const row = h.users.get(lastEqValue ?? "");
-              return row ? [row] : [];
-            },
-          }),
+          // Read without a limit: the spaces the caller owns by name (none).
+          where: () =>
+            Object.assign(Promise.resolve([]), {
+              limit: async () => {
+                // The workspace-settings select is the one asking for `settings`.
+                if (Object.hasOwn(shape, "settings")) {
+                  return [{ settings: h.workspaceSettings }];
+                }
+                const row = h.users.get(lastEqValue ?? "");
+                return row ? [row] : [];
+              },
+            }),
         }),
       }),
     },
@@ -102,13 +104,13 @@ beforeEach(() => {
 });
 
 describe("(1) THE HOLE — the ladder grants on isOwner alone", () => {
-  it("owner_and_admins admits a NON-MEMBER purely because isOwner is true", () => {
+  it("owner_and_admins admits a VIEWER purely because isOwner is true", () => {
     // This is precisely what the pre-fix resolver computed for the agent:
-    // sourceId === userId ⇒ isOwner true, with no membership whatsoever.
+    // sourceId === userId ⇒ isOwner true, with a seat that decides nothing.
     expect(
       canReviewProposal({
         policy: "owner_and_admins",
-        memberRole: undefined,
+        memberRole: "viewer",
         isOwner: true,
       })
     ).toBe(true);
@@ -118,7 +120,7 @@ describe("(1) THE HOLE — the ladder grants on isOwner alone", () => {
     expect(
       canReviewProposal({
         policy: "owner_and_admins",
-        memberRole: undefined,
+        memberRole: "viewer",
         isOwner: false,
       })
     ).toBe(false);
@@ -139,10 +141,11 @@ describe("(2) THE FLOOR — same proposal, same id, class decides", () => {
 
   it("MUTATION: flipping ONLY the caller's user_type to human re-grants it", async () => {
     // Byte-identical inputs to the test above — the proposal, the id in
-    // data.sourceId, the membership (none), the policy (default). The ONLY
+    // data.sourceId, the policy (default). With a seat in the space, the
     // change is the class of the calling principal. It flips to allowed,
     // which is exactly the authority the agent held before the floor.
     h.users.set(AGENT, { userType: "human", createdByUserId: HUMAN });
+    h.membership = { role: "viewer" };
     const res = await computeCanReviewApproval({
       proposal: devApprovalProposal,
       userId: AGENT,
@@ -186,6 +189,7 @@ describe("(3) NO LOCKOUT — the floor never denies a legitimate human", () => {
     // The canonical door writes the HUMAN into data.sourceId
     // (permission-check.ts:2750). This is the solo-capture path
     // review-authority.ts's own comments say was broken once and fixed.
+    h.membership = { role: "viewer" };
     const res = await computeCanReviewApproval({
       proposal: {
         workspaceId: WS,
@@ -207,6 +211,7 @@ describe("(3) NO LOCKOUT — the floor never denies a legitimate human", () => {
   it("the HUMAN OWNER of the acting agent still approves the agent's proposal", async () => {
     // The `agentUserId` → `createdByUserId` widening must survive the floor:
     // the human is in NEITHER field on the dev-approval path.
+    h.membership = { role: "viewer" };
     const res = await computeCanReviewApproval({
       proposal: devApprovalProposal,
       userId: HUMAN,

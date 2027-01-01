@@ -146,6 +146,7 @@ import {
   ProfileResolutionService,
   PropertyDefRepository,
   EntityUpsertService,
+  writerMatchGuard,
   reservedEntityKindReason,
   type EntityProvenance,
   workspaces,
@@ -5621,6 +5622,8 @@ const captureBaseRouter = router({
                 source,
                 externalId,
                 signals,
+                // The person's own record, or one they may write in a space.
+                matchGuard: writerMatchGuard(tx, userId),
                 workspaceId,
                 userId,
                 provenance,
@@ -5654,7 +5657,7 @@ const captureBaseRouter = router({
             tempId: entity.tempId,
             entityId: result.entity.id,
             profileSlug: entity.profileSlug,
-            // This door passes no match guard: a record is never held here.
+            // This door's guard answers own or none: never held.
             action: result.action === "held" ? "matched" : result.action,
           });
         } catch (err) {

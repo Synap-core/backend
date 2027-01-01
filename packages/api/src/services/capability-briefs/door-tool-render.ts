@@ -9,12 +9,19 @@
  * rewrites every taught tool token to the name the SERVING door exposes, and marks
  * the ones the door lacks with a closing note — the source text is never changed.
  *
+ * A code example is what the reader copies, so it is served as written: a cell
+ * saved with `mutate("pod__update_entity")` can never save anything (31 Dec 2026).
+ * `proseOf` says what of a skill is prose; `keptAsWritten` which names in prose
+ * are not the tool they look like.
+ *
  * ONE name table, the tool definitions (`routers/mcp/define-tool.ts`): token →
  * pod tool through each tool's teaching keys (read in reverse), pod tool →
  * door name through `toolNameOnDoor`.
  * The tripwire `__tripwires__/skill-tool-tokens-resolve.test.ts` proves every
  * token taught by a skill file resolves here or is classified below.
  */
+
+import { isCellBridgeWriteOp } from "@synap-core/types/cell-bridge";
 
 import {
   canonicalToolName,
@@ -135,14 +142,90 @@ const TOKEN_RE = /\b(?:synap_[a-z0-9_]+|[a-z][a-z0-9]*(?:_[a-z0-9]+)+)\b/g;
 const MISSING_MARK = "†";
 
 /**
+ * The fence labels of code the reader copies. A block with no label, or with
+ * another one, is read as prose: that is how skills show a tool call.
+ */
+const CODE_LABELS = new Set(
+  "js jsx mjs ts tsx html css sql bash sh shell zsh http yaml yml toml xml python py graphql".split(
+    " "
+  )
+);
+/** In these only a line's `//` comment is prose ("// then attach_facet {…}"). */
+const JSON_LABELS = new Set(["json", "jsonc", "json5"]);
+
+const FENCE_RE =
+  /^[ \t]*(?:>[ \t]*)*(?:(?:[-*+]|\d+\.)[ \t]+)?(`{3,}|~{3,})(.*)$/;
+
+/** The skill in pieces, in order: prose to render, code to leave. */
+function proseOf(text: string): Array<{ prose: boolean; text: string }> {
+  const parts: Array<{ prose: boolean; text: string }> = [];
+  const push = (prose: boolean, piece: string) => {
+    const last = parts.at(-1);
+    if (last?.prose === prose) last.text += piece;
+    else parts.push({ prose, text: piece });
+  };
+  let open: { fence: string; label: string } | null = null;
+  for (const line of text.split(/(?<=\n)/)) {
+    const [, fence, info = ""] = FENCE_RE.exec(line.trimEnd()) ?? [];
+    if (!open) {
+      push(true, line);
+      if (fence && !info.includes("`")) {
+        const label = info.trim().split(/\s/)[0]!.toLowerCase();
+        open = { fence, label };
+      }
+    } else if (fence?.startsWith(open.fence) && !info.trim()) {
+      open = null;
+      push(true, line);
+    } else if (JSON_LABELS.has(open.label)) {
+      const comment = /(?:^|\s)\/\//.exec(line)?.index ?? line.length;
+      push(false, line.slice(0, comment));
+      push(true, line.slice(comment));
+    } else push(!CODE_LABELS.has(open.label), line);
+  }
+  return parts;
+}
+
+/** Where a sentence ends: its stop, an empty line, or the next list item, heading or row. */
+const SENTENCE_END_RE =
+  /[.!?][)"'*`]*\s|\n[ \t]*\n|\n(?=[ \t]*(?:[-*+#|>]|\d+\.))/g;
+
+/** The words that say a sentence is about what a cell sends its host. */
+const CELL_SPEECH_RE = /SynapWidget|\bmutate\b|\b(?:cell|frame)['’]s\b/;
+
+/**
+ * Whether a name in this sentence is not the tool it looks like:
+ *   - a cell's own write (the frame contract's list), in a sentence about a cell;
+ *   - on the pod's own door, an old name in a sentence that also names the tool
+ *     it stands for: it explains the old name ("`synap_list_widgets` is the old
+ *     name of `synap_list_cells`").
+ */
+function keptAsWritten(
+  token: string,
+  taught: string,
+  sentence: () => string,
+  door: SkillDoor
+): boolean {
+  if (isCellBridgeWriteOp(token) && CELL_SPEECH_RE.test(sentence()))
+    return true;
+  const now = canonicalToolName(taught);
+  if (door !== "pod-mcp" || now === taught) return false;
+  const names: readonly string[] = sentence().match(TOKEN_RE) ?? [];
+  return names.includes(now) || names.includes(now.replace(/^synap_/, ""));
+}
+
+/**
  * Rewrite a skill body (or brief) for the door serving it. A token the door has
  * becomes its door name; a token the door lacks keeps its pod name, gains `†`, and
  * is listed in a closing note that says what to do instead. Unresolvable tokens
- * (relation types, field names) are left exactly as written.
+ * (relation types, field names) and code examples are left exactly as written.
  */
 export function renderSkillForDoor(text: string, door: SkillDoor): string {
   const missing = new Map<string, string>();
-  const out = rewriteTokens(text, door, missing);
+  const out = proseOf(text)
+    .map((part) =>
+      part.prose ? rewriteTokens(part.text, door, missing) : part.text
+    )
+    .join("");
   if (missing.size === 0) return out;
   // Reasons name tools too ("add the field through define_kind"): render them for
   // the same door, so the note never re-teaches a dead name.
@@ -157,14 +240,22 @@ function rewriteTokens(
   door: SkillDoor,
   missing: Map<string, string>
 ): string {
-  return text.replace(TOKEN_RE, (token) => {
+  const ends = [...text.matchAll(SENTENCE_END_RE)].map((m) => m.index);
+  const sentenceAt = (at: number) =>
+    text.slice(
+      ends.filter((e) => e < at).at(-1) ?? 0,
+      ends.find((e) => e >= at)
+    );
+  return text.replace(TOKEN_RE, (token, at: number) => {
     const isOnly = IS_ONLY_TOOL_TOKENS[token];
     if (isOnly) {
       missing.set(token, isOnly);
       return `${token}${MISSING_MARK}`;
     }
     const taught = resolveTaughtToolToken(token);
-    if (!taught) return token;
+    if (!taught || keptAsWritten(token, taught, () => sentenceAt(at), door)) {
+      return token;
+    }
     // An old name (an alias) is unlisted on the pod's own door: taught there
     // as the tool it stands for. The connector keeps its frozen name.
     const podTool = door === "pod-mcp" ? canonicalToolName(taught) : taught;

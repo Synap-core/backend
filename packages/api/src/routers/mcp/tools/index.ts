@@ -4852,7 +4852,7 @@ export function toolDefinitions() {
             id: z.string(),
           })
           .describe(
-            "The object the surface is for: {kind, id}, kind one of entity, profile, workspace, project, track (a goal), playbook, session."
+            "The object the surface is for: {kind, id}, kind one of entity, profile (its id or slug), workspace, project, track (a goal), playbook, session."
           ),
         body: z
           .enum(CREATABLE_SURFACE_BODIES)
@@ -4905,7 +4905,7 @@ export function toolDefinitions() {
             id: z.string(),
           })
           .describe(
-            "The object: {kind, id}, kind one of entity, profile, workspace, project, track, playbook, session."
+            "The object: {kind, id}, kind one of entity, profile (its id or slug), workspace, project, track, playbook, session."
           ),
         surface: z
           .looseObject({
@@ -6238,6 +6238,11 @@ export function toolDefinitions() {
     defineTool({
       name: "synap_advance_track",
       group: "tracks",
+      door: {
+        class: "governed",
+        act: "record.change",
+        target: { on: "row", table: "project_tracks", field: "trackId" },
+      },
       access: fence.WRITE,
       annotations: {
         title: "Advance goal step",
@@ -6561,6 +6566,11 @@ export function toolDefinitions() {
     defineTool({
       name: "synap_set_track_params",
       group: "tracks",
+      door: {
+        class: "governed",
+        act: "record.change",
+        target: { on: "row", table: "project_tracks", field: "trackId" },
+      },
       access: fence.WRITE,
       annotations: {
         title: "Set goal params",
@@ -6586,6 +6596,11 @@ export function toolDefinitions() {
     defineTool({
       name: "synap_update_track",
       group: "tracks",
+      door: {
+        class: "governed",
+        act: "record.change",
+        target: { on: "row", table: "project_tracks", field: "trackId" },
+      },
       access: fence.WRITE,
       annotations: {
         title: "Update goal",
@@ -6630,6 +6645,11 @@ export function toolDefinitions() {
     defineTool({
       name: "synap_add_track_stage",
       group: "tracks",
+      door: {
+        class: "governed",
+        act: "record.change",
+        target: { on: "row", table: "project_tracks", field: "trackId" },
+      },
       access: fence.WRITE,
       annotations: {
         title: "Add goal step",

@@ -25,6 +25,14 @@ export function onApiKeysRevoked(fn: Invalidator): () => void {
   return () => invalidators.delete(fn);
 }
 
+/**
+ * Drop every registered cache. For a revoke made inside a transaction: call it
+ * once that has committed.
+ */
+export function dropKeyCaches(): void {
+  for (const fn of invalidators) fn();
+}
+
 /** Anything that can run the UPDATE — the pool, or a transaction. */
 
 type Executor = { update: (...args: any[]) => any };
@@ -44,7 +52,8 @@ export interface RevokeApiKeysParams {
  *
  * Inside a transaction, the cache is dropped BEFORE commit: a request that
  * validates between the drop and the commit can re-cache the still-valid row
- * for one TTL. Call from outside a transaction when that window matters.
+ * for one TTL. Then call {@link dropKeyCaches} after the commit, or revoke from
+ * outside a transaction.
  */
 export async function revokeApiKeys(
   executor: Executor,
@@ -63,6 +72,6 @@ export async function revokeApiKeys(
     })
     .where(params.where)
     .returning({ id: apiKeys.id });
-  for (const fn of invalidators) fn();
+  dropKeyCaches();
   return rows;
 }

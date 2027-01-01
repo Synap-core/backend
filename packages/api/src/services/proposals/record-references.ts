@@ -18,6 +18,8 @@
  * of it; a part nobody listed counts as applied and unshown.
  * Pure: which ids to leave out is decided by `record-gate.ts`.
  */
+import { isUuid } from "@synap-core/types/property-render";
+import type { CompositeProposalOperation } from "@synap-core/types/proposals";
 
 export const UNOPENABLE_RECORD = "a record you cannot open";
 /** In place of the summary of a request that points at one. */
@@ -350,6 +352,26 @@ export function partsNotShown(
   ids: ReadonlySet<string>
 ): string[] {
   return [...new Set(shownOf(data, ids).notShown)];
+}
+
+/**
+ * The existing record an op would change or attach to, when it names one by id.
+ * `create_link` is not judged: it joins steps of a plan, and an import never files one.
+ * Read by a personal connection's landing (`private-landing.ts`) and by the
+ * record gate (`record-gate.ts`: a record a plan changes that is gone).
+ */
+export function existingRecordOf(
+  op: CompositeProposalOperation
+): string | null {
+  const id =
+    op.op === "create_entity"
+      ? op.existingEntityId
+      : op.op === "update_entity"
+        ? op.entityId
+        : op.op === "create_document"
+          ? op.entityId
+          : undefined;
+  return id && isUuid(id) ? id : null;
 }
 
 /** A hidden record's operation: which one it is, never what it says. */

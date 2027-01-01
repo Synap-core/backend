@@ -34,12 +34,14 @@ import {
   CREATABLE_SURFACE_BODIES,
   SURFACE_BODIES,
   SURFACE_RELATIONS,
+  isAnchorIdShaped,
 } from "@synap-core/types/surfaces";
 import {
   attachSurface,
   detachSurface,
   type SurfaceActor,
 } from "../../../services/surfaces/attach.js";
+import { resolveSurfaceAnchor } from "../../../services/surfaces/anchor.js";
 import { createSurface } from "../../../services/surfaces/create.js";
 import { surfaceKeyRefusal } from "../../../services/surfaces/key-binding.js";
 import { jsonGoverned } from "../proposal-response.js";
@@ -131,10 +133,16 @@ const InspectResponseSchema = z.object({
     .optional(),
 });
 
-const WriteAnchorSchema = z.object({
-  kind: z.enum(ANCHOR_KINDS),
-  id: z.string().uuid(),
-});
+/** By id; a kind also by its slug (`resolveSurfaceAnchor`). */
+const WriteAnchorSchema = z
+  .object({
+    kind: z.enum(ANCHOR_KINDS),
+    id: z.string().min(1).max(200),
+  })
+  .refine((a) => isAnchorIdShaped(a.kind, a.id), {
+    message:
+      "Pass the object's id (a uuid); only a kind also goes by its slug.",
+  });
 const SurfaceRefSchema = z.object({
   type: z.enum(ATTACHABLE_SURFACE_TYPES),
   id: z.string().uuid(),
@@ -447,16 +455,25 @@ export function registerSurfacesRoutes(app: HubHono): void {
     const who = await surfaceActor(c, parsed.data, "POST /surfaces");
     if (!who.ok) return c.json({ error: who.error }, who.status);
     try {
+      const named = await resolveSurfaceAnchor(
+        who.actor.userId,
+        parsed.data.anchor
+      );
+      if (named.status === "refused") return answer(c, named);
+      const { anchor } = named;
       // A key bound to one space makes surfaces in that space only (H3).
       const offKey = await surfaceKeyRefusal({
         keyWorkspaceId: c.get("keyWorkspaceId"),
         userId: who.actor.userId,
-        anchor: parsed.data.anchor,
+        anchor,
         bodyWorkspaceId: parsed.data.spec?.workspaceId,
       });
       if (offKey) return answer(c, offKey);
       const { replaceSlot, ...input } = parsed.data;
-      return answer(c, await createSurface(who.actor, input, { replaceSlot }));
+      return answer(
+        c,
+        await createSurface(who.actor, { ...input, anchor }, { replaceSlot })
+      );
     } catch (err) {
       // A refusal the caller can act on (not found, forbidden, conflict)
       // keeps its status and words; only an unknown error is a 500.
@@ -502,15 +519,24 @@ export function registerSurfacesRoutes(app: HubHono): void {
     const who = await surfaceActor(c, parsed.data, "POST /surfaces/attach");
     if (!who.ok) return c.json({ error: who.error }, who.status);
     try {
+      const named = await resolveSurfaceAnchor(
+        who.actor.userId,
+        parsed.data.anchor
+      );
+      if (named.status === "refused") return answer(c, named);
+      const { anchor } = named;
       // A key bound to one space touches surfaces in that space only (H3).
       const offKey = await surfaceKeyRefusal({
         keyWorkspaceId: c.get("keyWorkspaceId"),
         userId: who.actor.userId,
-        anchor: parsed.data.anchor,
+        anchor,
         surface: parsed.data.surface,
       });
       if (offKey) return answer(c, offKey);
-      return answer(c, await attachSurface(who.actor, parsed.data));
+      return answer(
+        c,
+        await attachSurface(who.actor, { ...parsed.data, anchor })
+      );
     } catch (err) {
       // A refusal the caller can act on (not found, forbidden, conflict)
       // keeps its status and words; only an unknown error is a 500.
@@ -552,15 +578,24 @@ export function registerSurfacesRoutes(app: HubHono): void {
     const who = await surfaceActor(c, parsed.data, "DELETE /surfaces/attach");
     if (!who.ok) return c.json({ error: who.error }, who.status);
     try {
+      const named = await resolveSurfaceAnchor(
+        who.actor.userId,
+        parsed.data.anchor
+      );
+      if (named.status === "refused") return answer(c, named);
+      const { anchor } = named;
       // A key bound to one space touches surfaces in that space only (H3).
       const offKey = await surfaceKeyRefusal({
         keyWorkspaceId: c.get("keyWorkspaceId"),
         userId: who.actor.userId,
-        anchor: parsed.data.anchor,
+        anchor,
         surface: parsed.data.surface,
       });
       if (offKey) return answer(c, offKey);
-      return answer(c, await detachSurface(who.actor, parsed.data));
+      return answer(
+        c,
+        await detachSurface(who.actor, { ...parsed.data, anchor })
+      );
     } catch (err) {
       // A refusal the caller can act on (not found, forbidden, conflict)
       // keeps its status and words; only an unknown error is a 500.

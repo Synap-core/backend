@@ -20,6 +20,7 @@
  */
 
 import { isFullAccessGrant } from "@synap/database";
+import { projects } from "@synap/database/schema";
 import { isUuid } from "@synap-core/types/property-render";
 import { isSpaceManageRole } from "@synap-core/types/workspaces";
 import { getTableName, inArray, type Table } from "drizzle-orm";
@@ -263,6 +264,7 @@ type RowTable = {
   workspaceId?: AnyPgColumn;
   userId?: AnyPgColumn;
   ownerId?: AnyPgColumn;
+  projectId?: AnyPgColumn;
   deletedAt?: AnyPgColumn;
 };
 
@@ -271,6 +273,7 @@ interface StoredRow {
   workspaceId?: string | null;
   userId?: string | null;
   ownerId?: string | null;
+  projectId?: string | null;
   deletedAt?: Date | null;
 }
 
@@ -279,6 +282,7 @@ const ROW_COLUMNS = [
   "workspaceId",
   "userId",
   "ownerId",
+  "projectId",
   "deletedAt",
 ] as const;
 
@@ -305,7 +309,15 @@ async function answerRows(
       ),
     })) as StoredRow[];
   const byId = new Map(stored.map((r) => [r.id, r]));
-  const answer = await rowJudge(caller, rule, table, tableName!, stored);
+  const places = await goalPlaces(tableName, stored);
+  const answer = await rowJudge(
+    caller,
+    rule,
+    table,
+    tableName!,
+    stored,
+    places
+  );
   const rows: RowAnswers["rows"] = [];
   for (const id of valid) {
     const row = byId.get(id);
@@ -314,12 +326,46 @@ async function answerRows(
   return { rows };
 }
 
+type Place = { workspaceId: string | null; ownerId: string | null };
+
+/**
+ * A goal (`project_tracks`) has no space of its own: its writer gates on its
+ * PROJECT's (`assertProjectWrite`, tracks-service.ts): the project's space, or
+ * its owner when it has none. By name, because only this table's real writer
+ * is known to do so. One query for every row; a goal whose project is gone has
+ * no entry (answered `unknown`, never a refusal).
+ */
+async function goalPlaces(
+  tableName: string | undefined,
+  stored: readonly StoredRow[]
+): Promise<Map<string, Place> | null> {
+  if (tableName !== "project_tracks") return null;
+  const projectIds = [
+    ...new Set(stored.map((r) => r.projectId).filter((p): p is string => !!p)),
+  ];
+  const places = new Map<string, Place>();
+  if (projectIds.length === 0) return places;
+  const found = (await getVisibilityEntry(projects)
+    .query()
+    .findMany({
+      where: inArray(projects.id, projectIds),
+      columns: { id: true, workspaceId: true, userId: true },
+    })) as Array<{ id: string; workspaceId: string | null; userId: string }>;
+  for (const p of found)
+    places.set(p.id, {
+      workspaceId: p.workspaceId,
+      ownerId: p.workspaceId ? null : p.userId,
+    });
+  return places;
+}
+
 async function rowJudge(
   caller: DoorCaller,
   rule: DoorRule,
   table: RowTable,
   tableName: string,
-  stored: readonly StoredRow[]
+  stored: readonly StoredRow[],
+  places: Map<string, Place> | null
 ): Promise<(row: StoredRow) => DoorAnswer | Promise<DoorAnswer>> {
   if (rule.class === "bookkeeping") {
     const own = [caller.sessionId, ...requestRuleSessionIds()];
@@ -347,11 +393,14 @@ async function rowJudge(
   // Many rows of one space and one owner are one question.
   const asked = new Map<string, Promise<DoorAnswer>>();
   return (row) => {
-    const place = {
-      workspaceId: row.workspaceId ?? null,
-      // The owner column, as `ScopedMutation` reads it.
-      ownerId: row.userId ?? row.ownerId ?? null,
-    };
+    const place = places
+      ? ((row.projectId && places.get(row.projectId)) ?? null)
+      : {
+          workspaceId: row.workspaceId ?? null,
+          // The owner column, as `ScopedMutation` reads it.
+          ownerId: row.userId ?? row.ownerId ?? null,
+        };
+    if (!place) return unknown("target_missing");
     if (!place.workspaceId && !place.ownerId) return unknown("owner_unknown");
     const key = place.workspaceId ?? `owner:${place.ownerId}`;
     let answer = asked.get(key);

@@ -343,6 +343,8 @@ const INTENTIONALLY_UNROUTABLE: Record<string, string> = {
     "Renders a snippet already in the pod into text and returns it. Considered and rejected: fetch_record (nothing is fetched from an external system; the snippet and its subject are pod rows read through the caller's floor), list_records (it returns one rendered text, not a list of a kind's records) and send_message (it sends nothing; the person sends the text through messaging.send). Pod-local, writes nothing.",
   // ── graph + facet bookkeeping: pod-internal structure ──────────────────
   "graph.relations": "Reads relation edges already in the pod graph.",
+  "graph.neighbours":
+    "Reads the closest stored embeddings to one pod entity as link candidates. Nothing external is involved and no link is written.",
   "graph.link":
     "Links two pod-internal entities. Nothing external is involved.",
   "entity_facet.list": "Reads an entity's local role-facets.",

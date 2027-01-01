@@ -1,6 +1,7 @@
 import { setAmbientCatalogLocale } from "@synap-core/types/i18n";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  isLiveKey,
   categoryLabel,
   categorize,
   holderHref,
@@ -486,5 +487,17 @@ describe("keySpaceOptions", () => {
       "ws1",
       "ws3",
     ]);
+  });
+});
+
+describe("isLiveKey: which keys offer Rotate", () => {
+  const at = (ms: number) => new Date(Date.now() + ms).toISOString();
+  it.each([
+    ["no expiry", { isActive: true, expiresAt: null }, true],
+    ["a later expiry", { isActive: true, expiresAt: at(60_000) }, true],
+    ["expired", { isActive: true, expiresAt: at(-60_000) }, false],
+    ["revoked or switched off", { isActive: false, expiresAt: null }, false],
+  ])("%s", (_state, key, live) => {
+    expect(isLiveKey(key)).toBe(live);
   });
 });

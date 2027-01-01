@@ -52,9 +52,11 @@ import {
 } from "@synap/database";
 import { revokeApiKeys } from "@synap/database/api-key-revocation";
 import {
+  agentsOfPerson,
   keysOfAgentsOf,
   removeAgentsOfPerson,
 } from "../../services/agents-of-person.js";
+import { announceAccessLost } from "../../utils/domain-event-bridge.js";
 import { revokeAllPersonDevices } from "@synap/database/person-devices";
 import { TRPCError } from "@trpc/server";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
@@ -1754,7 +1756,13 @@ export const inviteProcedures = {
                 "Removed from the pod, but Kratos did not end the person's sessions"
               );
             }
+            // A key an agent holds in its own name reads for the agent.
+            for (const agent of await agentsOfPerson(input.userId))
+              announceAccessLost({ personId: agent.id });
           }
+          // Each seat was announced as it went; the rest of their access only
+          // ended here.
+          announceAccessLost({ personId: input.userId });
           identityKeptBy = (await isPodAdmin(ctx.userId))
             ? (await readIdentityKeepers(input.userId, db)).filter(
                 // The row just written records the removal, not how they
