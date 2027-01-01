@@ -19,7 +19,7 @@ import {
   and,
   desc,
   eq,
-  getDb,
+  type getDb,
   readDocumentVersionContent,
 } from "@synap/database";
 import { documents, documentVersions } from "@synap/database/schema";
@@ -220,8 +220,14 @@ export async function publishedTextState(
           )
         )
         .limit(1),
+      // Only what reading its body needs: the row also holds the live room.
       database
-        .select()
+        .select({
+          id: documents.id,
+          type: documents.type,
+          mimeType: documents.mimeType,
+          storageKey: documents.storageKey,
+        })
         .from(documents)
         .where(eq(documents.id, documentId))
         .limit(1),
