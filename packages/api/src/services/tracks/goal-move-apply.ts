@@ -1192,7 +1192,13 @@ export async function previewRequestedMove(input: {
   const { actor, proposalId } = input;
   const notFound = () =>
     new TRPCError({ code: "NOT_FOUND", message: "Request not found" });
-  if (!(await visibleProposalIds([proposalId], actor.userId)).has(proposalId))
+  // A decision on ONE request: a request nobody read is read first, so the
+  // person who decides it is not told it does not exist.
+  if (
+    !(
+      await visibleProposalIds([proposalId], actor.userId, { readFirst: true })
+    ).has(proposalId)
+  )
     throw notFound();
   const [row] = await db
     .select({

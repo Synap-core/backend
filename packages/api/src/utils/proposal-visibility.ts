@@ -432,7 +432,16 @@ export async function assertLoadedProposalVisibleTo(
 export async function visibleProposalIds(
   proposalIds: readonly string[],
   userId: string,
-  opts?: { db?: Database }
+  opts?: {
+    db?: Database;
+    /**
+     * Read a never-read request first (`settledRunRequest`): only for a
+     * decision on ONE request, as opening or deciding one does. A read of
+     * several never reads: a request nobody read is its person's alone there,
+     * as in the list, until it is opened, decided or swept.
+     */
+    readFirst?: true;
+  }
 ): Promise<Set<string>> {
   const database = opts?.db ?? defaultDb;
   const ids = [...new Set(proposalIds)];
@@ -453,7 +462,9 @@ export async function visibleProposalIds(
     })
     .from(proposals)
     .where(inArray(proposals.id, ids))
-    .then((all) => Promise.all(all.map(settledRunRequest)));
+    .then((all) =>
+      opts?.readFirst ? Promise.all(all.map(settledRunRequest)) : all
+    );
   const others = rows.filter((r) => isPersonalRequestOfAnother(r, userId));
   // A pod admin sees that one with nobody to decide it exists (to refuse it).
   const toRefuse =
