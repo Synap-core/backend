@@ -38,6 +38,12 @@ import {
   type CellSourceRefusalCode,
 } from "@synap-core/types/renderables";
 import {
+  checkCellCode,
+  checkPageCode,
+  type CellCodeAdviceCode,
+  type CellCodeRefusalCode,
+} from "@synap-core/types/cell-code";
+import {
   parseDeclaredReads,
   RENDERER_BUNDLE_DECLARED_READS_MAX,
   parseDeclaredWrites,
@@ -113,19 +119,26 @@ export const CELL_SOURCE_CANNOT_MOUNT = "CELL_SOURCE_CANNOT_MOUNT" as const;
 
 /**
  * The source cannot mount in a Synap frame (`checkCellSource`,
- * `@synap-core/types/renderables`). A `CellDefinitionError`, so every door that
+ * `@synap-core/types/renderables`) or cannot draw there (`checkCellCode`,
+ * `@synap-core/types/cell-code`). A `CellDefinitionError`, so every door that
  * already answers that with a 400 / BAD_REQUEST answers this one the same way.
  */
 export class CellSourceRefusedError extends CellDefinitionError {
   readonly code = CELL_SOURCE_CANNOT_MOUNT;
-  constructor(readonly refusals: CellSourceFinding<CellSourceRefusalCode>[]) {
+  constructor(readonly refusals: CellSourceRefusals) {
     super(formatCellSourceRefusal(refusals));
     this.name = "CellSourceRefusedError";
   }
 }
 
+type CellSourceRefusals = CellSourceFinding<
+  CellSourceRefusalCode | CellCodeRefusalCode
+>[];
+
 /** What `assertCellSourceMounts` hands back: advice, never a refusal. */
-export type CellSourceAdvice = CellSourceFinding<CellSourceAdviceCode>[];
+export type CellSourceAdvice = CellSourceFinding<
+  CellSourceAdviceCode | CellCodeAdviceCode
+>[];
 
 /** The typeKey `defineCell` writes for this name, when none is given. */
 export function cellTypeKeyFor(name: string, typeKey?: string): string {
@@ -215,9 +228,15 @@ export async function assertCellSourceMounts(
     deps: input.deps ?? null,
     externalHosts: input.externalHosts ?? null,
   });
-  if (first.refusals.length === 0) return first.advice;
+  // What the source loads, then whether its module can draw at all.
+  const code =
+    mechanism === "frame"
+      ? checkCellCode(input.rendererSource)
+      : checkPageCode(input.rendererSource);
+  if (first.refusals.length === 0 && code.refusals.length === 0)
+    return [...first.advice, ...code.advice];
   if (explicit !== undefined && input.externalHosts !== undefined) {
-    throw new CellSourceRefusedError(first.refusals);
+    throw new CellSourceRefusedError([...first.refusals, ...code.refusals]);
   }
 
   const stored = await readStoredCellContent(input, reader);
@@ -236,9 +255,9 @@ export async function assertCellSourceMounts(
           externalHosts: stored.externalHosts,
         })
       : first;
-  if (again.refusals.length > 0)
-    throw new CellSourceRefusedError(again.refusals);
-  return again.advice;
+  if (again.refusals.length > 0 || code.refusals.length > 0)
+    throw new CellSourceRefusedError([...again.refusals, ...code.refusals]);
+  return [...again.advice, ...code.advice];
 }
 
 type CellRowReader = Pick<Awaited<ReturnType<typeof getDb>>, "select">;

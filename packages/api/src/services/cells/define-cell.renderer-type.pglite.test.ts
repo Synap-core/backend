@@ -116,9 +116,9 @@ describe.each([
   });
 
   it("UPDATE with no mechanism re-derives a frame/iframe row from the new source", async () => {
-    // A row stored the old way: a page under `frame`.
-    await define("generated:x", ws, PAGE, "frame");
+    await define("generated:x", ws, MODULE, "frame");
     expect(await mechanism("generated:x", ws)).toBe("frame");
+    // A page written onto a `frame` row makes it `iframe`…
     await define("generated:x", ws, PAGE);
     expect(await mechanism("generated:x", ws)).toBe("iframe");
     // …and a module written onto an `iframe` row makes it `frame` again.
@@ -136,9 +136,20 @@ describe.each([
   });
 
   it("an explicit mechanism always wins, on insert and on update", async () => {
-    await define("generated:explicit", ws, PAGE, "frame");
+    await define("generated:explicit", ws, MODULE, "iframe");
+    expect(await mechanism("generated:explicit", ws)).toBe("iframe");
+    // Silent, the module re-derives `frame`; said again, `iframe` wins again.
+    await define("generated:explicit", ws, MODULE);
     expect(await mechanism("generated:explicit", ws)).toBe("frame");
     await define("generated:explicit", ws, MODULE, "iframe");
     expect(await mechanism("generated:explicit", ws)).toBe("iframe");
+  });
+
+  it("a page declared as a module is refused, and the row stays: no frame can draw it", async () => {
+    await define("generated:refused", ws, MODULE, "frame");
+    await expect(
+      define("generated:refused", ws, PAGE, "frame")
+    ).rejects.toMatchObject({ code: "CELL_SOURCE_CANNOT_MOUNT" });
+    expect(await mechanism("generated:refused", ws)).toBe("frame");
   });
 });

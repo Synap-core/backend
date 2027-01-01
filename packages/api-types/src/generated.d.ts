@@ -87252,7 +87252,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				externalOrigins: string[];
-				language: "module" | "react";
+				language: "react";
 				source: string;
 			};
 		}>;

@@ -28,6 +28,9 @@
  *     `cell-runtime/srcdoc-csp.ts`, browser `cells/srcdocCsp.ts`). So a page
  *     may run inline script only, and any `import` in it fails.
  *
+ * Whether a `frame` module can draw at all (it is JavaScript, it has a component
+ * to mount, its names exist) is the parser's question: `../cell-code`.
+ *
  * Text checks, not a parser (this subpath stays a leaf: no TypeScript, no
  * acorn), and not a second scanner: every load is read by
  * `@synap-core/types/cell-bridge` `frameMarkupLoads` / `frameModuleLoads`
@@ -484,7 +487,7 @@ const MAX_REASONS_SHOWN = 20;
  * distinct fix once. What `defineCell` and the cell doors answer with.
  */
 export function formatCellSourceRefusal(
-  refusals: readonly CellSourceFinding<CellSourceRefusalCode>[]
+  refusals: readonly CellSourceFinding[]
 ): string {
   // The first reasons only: a source of a million bad imports must not come
   // back as a million-line error.

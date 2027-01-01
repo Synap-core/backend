@@ -431,7 +431,7 @@ describe("POST /cells/define — a source that cannot mount is refused before th
       defineBody({
         agentUserId: AGENT,
         rendererSource:
-          'export default () => <p style={{ color: "#ff0000" }}>hi</p>;',
+          'import { createElement as h } from "react";\nexport default () => h("p", { style: { color: "#ff0000" } }, "hi");',
       })
     );
     expect(res.status).toBe(202);

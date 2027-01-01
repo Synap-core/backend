@@ -119,6 +119,32 @@ describe("defineCell refuses what cannot mount", () => {
       },
       "Line 2 requests",
     ],
+    [
+      "JSX, which nothing compiles",
+      { rendererSource: "export default () => <p>hi</p>;" },
+      "Line 1 is JSX",
+    ],
+    [
+      "a module with nothing to draw",
+      { rendererSource: 'SynapWidget.toast("hi");' },
+      "no default export",
+    ],
+    [
+      "a component nobody defines",
+      {
+        rendererSource:
+          'import { createElement as h } from "react";\nexport default () => h(Card);',
+      },
+      "Line 2 uses `Card`",
+    ],
+    [
+      "an HTML page asking for a change no frame has",
+      {
+        rendererSource:
+          '<p>x</p>\n<script>SynapWidget.mutate("pod__update_entity", {})</script>',
+      },
+      "Line 2 asks for the change `pod__update_entity`",
+    ],
   ])("%s", async (_label, extra, expected) => {
     const err = await defineCell(base(extra)).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(CellSourceRefusedError);
@@ -135,13 +161,26 @@ describe("advice never blocks", () => {
     const res = await defineCell(
       base({
         rendererSource:
-          'export default () => <div style={{ color: "#ff0000" }}><img src="data:,"/></div>;',
+          'import { createElement as h } from "react";\nexport default () => h("p", { style: { color: "#ff0000" } }, \'<img src="data:,"/>\');',
       })
     );
     expect(h.inserted).toHaveLength(1);
     expect(res.advice.map((a) => a.code)).toEqual([
       "raw_colour",
       "image_without_alt",
+    ]);
+  });
+
+  it("a name nobody defines behind a click is said, and the cell is written", async () => {
+    const res = await defineCell(
+      base({
+        rendererSource:
+          'import { createElement as h } from "react";\nexport default () => h("button", { onClick: () => navigate("x") });',
+      })
+    );
+    expect(h.inserted).toHaveLength(1);
+    expect(res.advice).toMatchObject([
+      { code: "undefined_name_later", line: 2 },
     ]);
   });
 

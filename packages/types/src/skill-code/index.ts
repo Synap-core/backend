@@ -149,7 +149,7 @@ export const SKILL_RUNTIME_ALLOWED_GLOBALS: ReadonlySet<string> = new Set(
 );
 
 /** Collect every binding name a pattern node introduces (destructuring-aware). */
-function collectPatternNames(
+export function collectPatternNames(
   node: acorn.Node | null | undefined,
   out: Set<string>
 ): void {

@@ -649,6 +649,7 @@ export {
 export { frameExternalOrigins } from "./external-origins.js";
 export {
   frameEsmShAt,
+  frameInlineScripts,
   frameMarkupLoads,
   frameModuleLoads,
   frameNetworkAssetsNotice,

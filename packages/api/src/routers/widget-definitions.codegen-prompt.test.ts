@@ -17,15 +17,20 @@ import {
 } from "./widget-definitions.js";
 
 describe("buildCellCodegenPrompt — how a generated cell looks", () => {
-  it("every prompt carries the look rules, for both languages and for an edit", () => {
-    for (const language of ["react", "module"] as const) {
-      expect(
-        buildCellCodegenPrompt("a deal board", language, undefined)
-      ).toContain(CELL_CODEGEN_LOOK_RULES);
-      expect(
-        buildCellCodegenPrompt("make it blue", language, "export default 1")
-      ).toContain(CELL_CODEGEN_LOOK_RULES);
-    }
+  it("every prompt carries the look rules, for a new cell and for an edit", () => {
+    expect(buildCellCodegenPrompt("a deal board", undefined)).toContain(
+      CELL_CODEGEN_LOOK_RULES
+    );
+    expect(
+      buildCellCodegenPrompt("make it blue", "export default 1")
+    ).toContain(CELL_CODEGEN_LOOK_RULES);
+  });
+
+  it("asks for the one form the frame draws: a default-exported component in plain JavaScript", () => {
+    const prompt = buildCellCodegenPrompt("a deal board", undefined);
+    expect(prompt).toContain("`export default` a React function component");
+    expect(prompt).toContain("nothing compiles JSX");
+    expect(prompt).not.toContain("onInit");
   });
 
   it("says the host owns the frame, never a hard-coded background, and sets a text colour", () => {
