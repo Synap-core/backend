@@ -286,6 +286,7 @@ import {
   guestContainmentMiddleware,
   podAccessReportMiddleware,
 } from "../access/guest-containment.js";
+import { doorReportMiddleware } from "../access/door-report.js";
 
 // Guest containment again AFTER the key resolves the principal: on a Bearer
 // request the base procedure's check ran before any userId existed. The
@@ -293,7 +294,8 @@ import {
 export const apiKeyProcedure = publicProcedure
   .use(apiKeyMiddleware)
   .use(guestContainmentMiddleware)
-  .use(podAccessReportMiddleware);
+  .use(podAccessReportMiddleware)
+  .use(doorReportMiddleware);
 
 export function scopedProcedure(scopes: string[]) {
   return apiKeyProcedure.use(createScopedProcedure(scopes));
