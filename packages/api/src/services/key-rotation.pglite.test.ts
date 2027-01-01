@@ -5,8 +5,9 @@
  * doors, the key rows and their grants. Stubbed: the governance gate, the audit
  * log, the delivery of facts, and the CLI key's sign-in.
  *
- * NOT covered: that the row is LOCKED. PGlite has one connection, so two
- * rotations never overlap inside the transaction here.
+ * NOT covered: two rotations at the same moment. PGlite has one connection, so
+ * they never overlap here; the real database answers it
+ * (`api-key-repository.same-moment.postgres.test.ts`).
  */
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
