@@ -38,6 +38,7 @@ import { TRPCError } from "@trpc/server";
 import {
   assertMayGiveSeatRole,
   assertNotWider,
+  assertPodGiftNoSpaceWithin,
   seatedByInvite,
   stillWithin,
   widthOf,
@@ -101,6 +102,9 @@ export async function chooseInviteTeamRole(args: {
         "An invite never makes an owner: Change the owner has its own door.",
     });
   await assertNotWider(args.actorId, args.at, widthOf(picked), args.tx);
+  // On the pod seat the role decides alone what they read in no space.
+  if (args.at.kind === "pod")
+    await assertPodGiftNoSpaceWithin(args.actorId, widthOf(picked), args.tx);
   // A role on Admin leaves the pod seat a plain Member's (`giveInviteTeamRole`).
   if (args.at.kind === "pod" && picked.base === "admin")
     await assertMayGiveSeatRole(args.actorId, args.at, "member", args.tx);
@@ -176,6 +180,8 @@ export async function assertMayRenewInvite(
   if ("seatRole" in gift.role)
     await assertMayGiveSeatRole(actorId, gift.at, gift.role.seatRole, tx);
   else await assertNotWider(actorId, gift.at, gift.role, tx);
+  if (gift.at.kind === "pod")
+    await assertPodGiftNoSpaceWithin(actorId, gift.role, tx);
 }
 
 /** The seat role a space seat takes for an invite's role (`invites.role`). */
