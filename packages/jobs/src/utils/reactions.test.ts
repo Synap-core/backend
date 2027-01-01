@@ -188,6 +188,11 @@ describe("the built-in rules", () => {
         58,
       ],
       [
+        "builtin:pod-key-told",
+        "A key for this pod, made or replaced, tells the owner",
+        59,
+      ],
+      [
         REPEAT_NEXT_REACTION_ID,
         "A repeating item that is closed makes its next one",
         60,
@@ -447,7 +452,7 @@ describe("the built-in rules", () => {
     expect(stopped!.terminal).toBeUndefined();
   });
 
-  it("the built-ins listen to proposals, runs, outside facts, decisions, a run that could not start, an automation turned off, slots, sessions and their steps, things, edits, links, a reviewed import, a goal's start and its update only", () => {
+  it("the built-ins listen to proposals, runs, outside facts, decisions, a run that could not start, an automation turned off, a pod key made or replaced, slots, sessions and their steps, things, edits, links, a reviewed import, a goal's start and its update only", () => {
     // A fact rule (R4) has no subjectType: a built-in that became one shows
     // here as `fact:<types>`, never silently drops out of the list.
     const heard = BUILT_IN_REACTIONS.map((r) =>
@@ -456,6 +461,7 @@ describe("the built-in rules", () => {
     expect([...new Set(heard)].sort()).toEqual([
       "entity",
       "fact:access_request.decided.completed",
+      "fact:apiKey.create.completed,apiKey.rotate.completed",
       "fact:automation.conversation_left_out.completed",
       "fact:automation.turned_off.completed",
       "fact:automation_run.subject_refused.completed",
@@ -589,6 +595,7 @@ describe("the one list", () => {
       "builtin:ended-event-gets-its-recap",
       "builtin:left-out-conversation-told",
       "builtin:outside-fact-moves-its-work",
+      "builtin:pod-key-told",
       REPEAT_NEXT_REACTION_ID,
       "builtin:linked-meeting-notes-last-spoke",
       "builtin:sent-outreach-notes-last-spoke",
@@ -671,6 +678,7 @@ describe("the one list", () => {
       "builtin:ended-event-gets-its-recap",
       "builtin:left-out-conversation-told",
       "builtin:outside-fact-moves-its-work",
+      "builtin:pod-key-told",
       "builtin:linked-meeting-notes-last-spoke",
       "builtin:sent-outreach-notes-last-spoke",
       "builtin:edited-thing-told-in-its-rooms",
@@ -1000,6 +1008,7 @@ describe("the guards", () => {
       // Tells one person, once in a while.
       "builtin:left-out-conversation-told",
       "builtin:outside-fact-moves-its-work",
+      "builtin:pod-key-told",
       "builtin:linked-meeting-notes-last-spoke",
       "builtin:sent-outreach-notes-last-spoke",
       "builtin:edited-thing-told-in-its-rooms",

@@ -1174,6 +1174,16 @@ describe("what an approval starts is its person's", () => {
     ).toEqual([]);
   });
 
+  it("no run on the yes of somebody who may only read there", async () => {
+    const run = () => start("playbook", "run", { playbookId: PLAYBOOK });
+    expect(await approve(await run(), await member("viewer"))).toMatch(
+      /not a member of this resource's workspace/
+    );
+    expect(h.started).toEqual([]);
+    await approve(await run(), await member("editor"));
+    expect(h.started).toEqual([ANA]);
+  });
+
   const SENTENCE = {
     trigger: {
       triggerType: "event",
