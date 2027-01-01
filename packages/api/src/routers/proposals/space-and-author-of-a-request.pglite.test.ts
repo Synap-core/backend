@@ -316,15 +316,21 @@ const revise = (id: string, fields: Record<string, unknown>) =>
     actingAgentUserId: AGENT,
     patch: { kind: "inner", fields },
   });
-const approve = async (id: string) =>
-  proposalsRouter
+/** From the request's own page, which says which version it shows. */
+const approve = async (id: string) => {
+  const [row] = await q<{ n: number }>(
+    `select jsonb_array_length(revision_history) as n from proposals where id = $1`,
+    [id]
+  );
+  return proposalsRouter
     .createCaller({
       db: await h.init(),
       authenticated: true,
       userId: APPROVER,
       workspaceId: null,
     } as never)
-    .approve({ proposalId: id });
+    .approve({ proposalId: id, expectedRevision: row!.n });
+};
 
 async function expectRefused(door: string, id: string) {
   await expect(approve(id)).rejects.toMatchObject({ code: "FORBIDDEN" });
