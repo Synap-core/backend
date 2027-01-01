@@ -193,39 +193,35 @@ export function recordIdsListedIn(row: {
 const path = (p: string): SQL =>
   drizzleSql`jsonb_path_query_array(${proposals.data}, ${p}::jsonpath)`;
 
-/** SQL: the payload at `node` (`proposals.data` or its `data`) is `isUpdatePackData` (@synap-core/types). */
-const isUpdatePackAt = (node: SQL): SQL =>
-  drizzleSql`(jsonb_typeof(${node}) = 'object' and ${node} -> 'schema' = '1'::jsonb
-    and jsonb_typeof(${node} -> 'batchId') = 'string' and jsonb_typeof(${node} -> 'items') = 'array')`;
-/** SQL: the payload at `node` is `isDeletePackData` (@synap-core/types). */
-const isDeletePackAt = (node: SQL): SQL =>
-  drizzleSql`(jsonb_typeof(${node}) = 'object' and ${node} -> 'schema' = '"delete_pack/1"'::jsonb
-    and jsonb_typeof(${node} -> 'batchId') = 'string')`;
+/** SQL: `node` is `isUpdatePackData` / `isDeletePackData` (@synap-core/types). */
+const isPackAt = (node: string, schema: SQL): SQL =>
+  drizzleSql`(jsonb_path_exists(${proposals.data}, ${`${node} ? (@.batchId.type() == "string")`}::jsonpath) and ${schema})`;
 
 /**
  * SQL twin of {@link recordIdsListedIn}, as a jsonb array: the ids only, so
  * that a list never loads a pack's items (a removal names up to 10,000 records
- * with their names). A test holds the two to the same ids for every kind.
- *
- * Which list a payload is, is read with the same tests as the page (`->` and
- * `jsonb_typeof`, never a path that unwraps a list). Inside a list the paths
- * read in lax mode, which can only find MORE than the page on a malformed
- * payload (a list where an object belongs), never fewer: a caller's payload
- * (the Hub's filing door keeps it as sent) makes a list withhold more, never
- * show what a page withholds. The same test pins that on malformed payloads.
+ * with their names). A test holds the two to the same ids for every kind. The
+ * paths read in lax mode: on a malformed payload (a list stored where an
+ * object belongs) the two can differ.
  */
 export function listedRecordIdsSql(): SQL<unknown> {
-  const top = drizzleSql`${proposals.data}`;
-  const envelope = drizzleSql`(${proposals.data} -> 'data')`;
+  const updateAt = (node: string) =>
+    isPackAt(
+      node,
+      drizzleSql`jsonb_path_exists(${proposals.data}, ${`${node} ? (@.schema == 1 && @.items.type() == "array")`}::jsonpath)`
+    );
+  const deleteAt = (node: string) =>
+    isPackAt(
+      node,
+      drizzleSql`jsonb_path_exists(${proposals.data}, ${`${node} ? (@.schema == "delete_pack/1")`}::jsonpath)`
+    );
   const updateItems = (node: string) =>
     path(
-      `${node}.items[*] ? (@.type() == "object" && @.ref.type() == "string" && @.id.type() == "string" && @.patch.type() == "object" && @.before.type() == "object").id`
+      `${node}.items[*] ? (@.ref.type() == "string" && @.id.type() == "string" && @.patch.type() == "object" && @.before.type() == "object").id`
     );
   const deleteItems = (node: string) =>
-    path(
-      `${node}.items[*] ? (@.type() == "object" && @.ref.type() == "string").ref`
-    );
-  const held = `$.deferredWrites[*] ? (@.type() == "object" && @.subjectType == "entity" && @.action == "update").data ? (@.type() == "object")`;
+    path(`${node}.items[*] ? (@.ref.type() == "string").ref`);
+  const held = `$.deferredWrites[*] ? (@.subjectType == "entity" && @.action == "update").data ? (@.type() == "object")`;
   const merge = Object.entries(ALSO_CHANGES).map(
     ([
       kind,
@@ -240,20 +236,20 @@ export function listedRecordIdsSql(): SQL<unknown> {
       )}) else '[]'::jsonb end)`
   );
   return drizzleSql<unknown>`((case
-      when ${isUpdatePackAt(top)} then ${updateItems("$")}
-      when ${isUpdatePackAt(envelope)} then ${updateItems("$.data")}
-      when ${isDeletePackAt(top)} then ${deleteItems("$")}
-      when ${isDeletePackAt(envelope)} then ${deleteItems("$.data")}
+      when ${updateAt("$")} then ${updateItems("$")}
+      when ${updateAt("$.data")} then ${updateItems("$.data")}
+      when ${deleteAt("$")} then ${deleteItems("$")}
+      when ${deleteAt("$.data")} then ${deleteItems("$.data")}
       when jsonb_typeof(${proposals.data} -> 'items') = 'array' then
-        ${path('$.items[*] ? (@.type() == "object" && @.subject.type() == "object" && @.subject.kind == "entity").subject.id')}
-        || ${path('$.items[*] ? (@.type() == "object" && @.action == "merge_entities" && @.params.type() == "object").params.winnerId')}
+        ${path('$.items[*] ? (@.subject.kind == "entity").subject.id')}
+        || ${path('$.items[*] ? (@.action == "merge_entities").params.winnerId')}
       when jsonb_typeof(${proposals.data} -> 'deferredWrites') = 'array' then
         ${path(`${held} ? (exists(@.id) && @.id != null).id`)}
         || ${path(`${held} ? (!(exists(@.id)) || @.id == null).data ? (@.type() == "object").id`)}
       else '[]'::jsonb end)
     || (case when jsonb_typeof(${proposals.data} -> 'operations') = 'array' then
-        ${path('$.operations[*] ? (@.type() == "object" && @.op == "create_entity").existingEntityId')}
-        || ${path('$.operations[*] ? (@.type() == "object" && (@.op == "update_entity" || @.op == "create_document")).entityId')}
+        ${path('$.operations[*] ? (@.op == "create_entity").existingEntityId')}
+        || ${path('$.operations[*] ? (@.op == "update_entity" || @.op == "create_document").entityId')}
       else '[]'::jsonb end)
     || ${drizzleSql.join(merge, drizzleSql` || `)})`;
 }
