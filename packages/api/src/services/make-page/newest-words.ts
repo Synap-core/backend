@@ -209,7 +209,13 @@ async function readFor(
   });
   // The names do not describe this text (a copy replaced it, or they fell
   // behind): nothing is drawn from them.
-  if (!named || named.revision !== source.contentRevision) return "unavailable";
+  if (!named || named.revision !== source.contentRevision) {
+    logger.info(
+      { documentId: page.id, why: named ? "names-behind" : "names-unreadable" },
+      "Newest words: the names do not describe the document"
+    );
+    return "unavailable";
+  }
   const current = new Map<string, CurrentParagraph>(
     named.paragraphs.map((p) => [
       p.n,
@@ -242,18 +248,15 @@ async function editedStructure(
 > {
   const slides = isDeckPage(page);
   if (!slides && !isLayoutPage(page)) return null;
-  const saved = await readStructure(
-    page.id,
-    slides ? "slides" : "page",
-    (raw) => {
-      if (slides) {
+  const saved = slides
+    ? await readStructure(page.id, "slides", (raw) => {
         const r = readDeck(raw);
         return r.ok ? { value: r.deck } : r;
-      }
-      const r = readPage(raw);
-      return r.ok ? { value: r.page } : r;
-    }
-  );
+      })
+    : await readStructure(page.id, "page", (raw) => {
+        const r = readPage(raw);
+        return r.ok ? { value: r.page } : r;
+      });
   if (
     !saved ||
     saved.state !== "read" ||
@@ -432,7 +435,14 @@ async function planOf(
   fromIndex: number
 ): Promise<Plan | null> {
   const { record, madeFrom, page } = found;
-  if (!readsAsMarkdown(found.source, found.text)) return null;
+  const fail = (why: string): null => {
+    logger.info(
+      { documentId: page.id, why },
+      "Newest words: nothing can be brought with certainty"
+    );
+    return null;
+  };
+  if (!readsAsMarkdown(found.source, found.text)) return fail("not-markdown");
   const texts = Object.entries(record.places).filter(([, paras]) =>
     paras.some((p) => p.s === "f" && found.changed.has(p.n))
   ).length;
@@ -445,7 +455,7 @@ async function planOf(
   };
   if (found.structure !== null) {
     const edited = await editedStructure(page);
-    if (!edited) return null;
+    if (!edited) return fail("structure-unreadable");
     const list: PageText[] =
       edited.kind === "slides"
         ? textsOfDeck(edited.deck)
@@ -457,7 +467,7 @@ async function planOf(
       draw,
       fromIndex,
     });
-    if (!brought) return null;
+    if (!brought) return fail("words-not-placeable");
     if (edited.kind === "slides") {
       const deck = structuredClone(edited.deck);
       for (const [at, words] of brought.texts) {
@@ -468,10 +478,10 @@ async function planOf(
         if (object?.kind === "text" && words.lines) object.lines = words.lines;
         else if (object?.kind === "table" && words.table)
           Object.assign(object, words.table);
-        else return null;
+        else return fail("object-missing");
       }
       const read = readDeck({ ...deck, title: page.title });
-      if (!read.ok) return null;
+      if (!read.ok) return fail("deck-refused");
       return {
         kind: "edited",
         texts,
@@ -490,7 +500,7 @@ async function planOf(
       });
     }
     const read = readPage({ ...layout, title: page.title });
-    if (!read.ok) return null;
+    if (!read.ok) return fail("page-refused");
     return {
       kind: "edited",
       texts,
@@ -500,11 +510,12 @@ async function planOf(
     };
   }
   // A page never edited: its html is the template's, drawn again.
-  if (isPageEdited(madeFrom, page.contentRevision)) return null;
+  if (isPageEdited(madeFrom, page.contentRevision))
+    return fail("edited-without-structure");
   const segments = await segmentsOf(userId, found, fromIndex);
-  if (!segments) return null;
+  if (!segments) return fail("lost-words-unreadable");
   const raw = textOf(found, segments);
-  if (raw === null) return null;
+  if (raw === null) return fail("text-not-spliced");
   const content = renderPage({
     title: found.source.title,
     markdown: readableMarkdown(raw),
@@ -520,7 +531,7 @@ async function planOf(
   };
   const structure =
     madeFrom.recipe.type === "slides" ? deckFromMade(body) : pageFromMade(body);
-  if (!structure) return null;
+  if (!structure) return fail("page-not-read-back");
   const list =
     "slides" in structure ? textsOfDeck(structure) : textsOfPage(structure);
   const tied = tieParagraphs({
@@ -544,11 +555,24 @@ async function planOf(
     });
   // A paragraph the page can no longer be tied to would stop following.
   if (Object.keys(places).length < Object.keys(record.places).length)
-    return null;
+    return fail("places-lost");
   return { kind: "unedited", texts, content, places, segments };
 }
 
-/** The guard inside the write: the document is the text the words were drawn from. */
+/**
+ * The document is still the text the words were drawn from: its revision is
+ * held inside the write (`unmoved`), and its fingerprint is read again right
+ * before it, because a linked pod's copy replaces a text without a revision.
+ * (The body is read outside the transaction: a single-connection database
+ * would wait on itself, and a stored body is only ever replaced whole.)
+ */
+async function unchanged(found: Read): Promise<void> {
+  const now = await readCurrentDocumentBody(found.source);
+  if (now.omitted || fileChecksum(now.content) !== found.checksum)
+    throw new NewestWordsConflictError();
+}
+
+/** Inside the write: no save of the document can land between this and the claim. */
 function unmoved(found: Read) {
   return async (tx: Parameters<Parameters<typeof db.transaction>[0]>[0]) => {
     const [row] = await tx
@@ -557,9 +581,6 @@ function unmoved(found: Read) {
       .where(eq(documents.id, found.source.id))
       .for("share");
     if (!row || row.revision !== found.revision)
-      throw new NewestWordsConflictError();
-    const now = await readCurrentDocumentBody(found.source);
-    if (now.omitted || fileChecksum(now.content) !== found.checksum)
       throw new NewestWordsConflictError();
   };
 }
@@ -607,6 +628,7 @@ export async function useNewestWords(input: {
     known: found.record.known,
     places,
   };
+  await unchanged(found);
   const guard = unmoved(found);
   if (plan.kind === "edited") {
     const saved = await storeBroughtStructure({
