@@ -63,6 +63,8 @@ import {
   type PaletteRow,
   type PaletteSearchAnswer,
   type PaletteSourceStatus,
+  PALETTE_NAME_MATCH_FLOOR,
+  type PaletteSourceName,
 } from "@synap-core/types/cell-bridge";
 import {
   parseSearchQuery,
@@ -79,6 +81,7 @@ import {
   entitiesCollectionSchema,
   POD_WIDE_WORKSPACE_SCOPE,
   viewsCollectionSchema,
+  typedHost,
 } from "@synap/search";
 import type { SearchResponse } from "@synap/search";
 import type { Principal } from "../../access/door.js";
@@ -158,6 +161,8 @@ export interface PaletteDeps {
    * narrowed to the key's grant and binding, system spaces left out.
    */
   spaces(principal: Principal): Promise<PaletteSpace[]>;
+  /** Where a record the caller already read lives (`record-site.ts`). */
+  site(principal: Principal, entityId: string): Promise<PaletteSite | null>;
   /** The database floor over index hits: what the caller may read, in scope. */
   floor(
     principal: Principal,
@@ -295,7 +300,23 @@ export function cleanSnippet(
   return text.slice(0, 200);
 }
 
-function indexRows(hits: IndexHit[], terms: string[], browse: boolean) {
+/** A record whose own host is exactly what was typed is a name match. */
+const OWN_HOST_SCORE = 0.95;
+/** The link of the pinned record never delays the search past this. */
+export const PALETTE_SITE_BUDGET_MS = 50;
+
+/** Where the pinned record lives: an address the reader may click. */
+export interface PaletteSite {
+  url: string;
+  provider?: string;
+}
+
+function indexRows(
+  hits: IndexHit[],
+  terms: string[],
+  browse: boolean,
+  host: string | null
+) {
   const best = Math.max(0, ...hits.map((h) => h.textMatch || 0));
   return hits.map((hit): PaletteRow => {
     const doc = (hit.document ?? {}) as Record<string, unknown>;
@@ -308,6 +329,19 @@ function indexRows(hits: IndexHit[], terms: string[], browse: boolean) {
     const rawSnippet = snippetOf(hit);
     const snippet = cleanSnippet(rawSnippet, title);
     const ws = hitWorkspaceId(doc);
+    const score = browse
+      ? PALETTE_BROWSE_SCORE
+      : rowScore({
+          terms,
+          title,
+          snippet: rawSnippet,
+          signal: best > 0 ? (hit.textMatch || 0) / best : 0.5,
+        });
+    const isOwnHost =
+      host !== null &&
+      hit.collection === "entities" &&
+      Array.isArray(doc.searchAliases) &&
+      doc.searchAliases.includes(host);
     return {
       id: typeof doc.id === "string" ? doc.id : hit.id,
       kind: COLLECTION_KIND[hit.collection] ?? hit.collection,
@@ -316,14 +350,7 @@ function indexRows(hits: IndexHit[], terms: string[], browse: boolean) {
       viewType: typeof doc.viewType === "string" ? doc.viewType : null,
       workspaceId: ws,
       snippet,
-      score: browse
-        ? PALETTE_BROWSE_SCORE
-        : rowScore({
-            terms,
-            title,
-            snippet: rawSnippet,
-            signal: best > 0 ? (hit.textMatch || 0) / best : 0.5,
-          }),
+      score: isOwnHost ? Math.max(score, OWN_HOST_SCORE) : score,
       from: "index",
     };
   });
@@ -383,6 +410,10 @@ export const defaultPaletteDeps: PaletteDeps = {
         const purpose = brief.spacePurposeLine(w.description, w.settings);
         return { id: w.id, name: w.name, ...(purpose ? { purpose } : {}) };
       });
+  },
+  async site(principal, entityId) {
+    const { readRecordSite } = await import("./record-site.js");
+    return readRecordSite(principal.userId, entityId);
   },
   async floor(principal, hits, scope) {
     const [{ readableIds }, schema, { withoutUnlistableEntityHits }] =
@@ -462,6 +493,19 @@ function scopeParts(scope: PaletteScope): {
   }
 }
 
+/** `work`, or a rejection once `ms` have passed. */
+async function within<T>(ms: number, work: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`Not read in ${ms} ms.`)), ms);
+  });
+  try {
+    return await Promise.race([work, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function paletteSearch(
   principal: Principal,
   input: PaletteSearchInput,
@@ -496,6 +540,7 @@ export async function paletteSearch(
       }
     : read;
   const terms = wantedWords(parsed);
+  const host = typedHost(query);
   const filtered = filteredFields(parsed);
   // What narrows a search without words: a kind, a view type, a filter kept.
   const narrows =
@@ -605,7 +650,8 @@ export async function paletteSearch(
     const rows = indexRows(
       kept.filter((h) => first.has(keyOf(h))),
       terms,
-      browse
+      browse,
+      host
     );
     if (counted.length === 0) return { rows, status };
     const refused = failed.find((f) => f.collection === "entities");
@@ -623,7 +669,8 @@ export async function paletteSearch(
             matches: indexRows(
               kept.filter((h) => h.collection === "entities"),
               terms,
-              browse
+              browse,
+              host
             ).filter((r) => browse || passesFloor(r.score)),
           };
     return { rows, status, counts };
@@ -816,6 +863,24 @@ export async function paletteSearch(
   }
   const rows = [...byId.values()].sort(comparePaletteRows).slice(0, limit);
   const pinned = rows.find((r) => r.score >= PALETTE_TOP_FLOOR);
+  // Its link, for a record matched by its name or its own address only.
+  if (pinned?.kind === "entity" && pinned.score >= PALETTE_NAME_MATCH_FLOOR) {
+    try {
+      const site = await within(
+        PALETTE_SITE_BUDGET_MS,
+        deps.site(principal, pinned.id)
+      );
+      // The same row object as in `rows`: `site` rides on both.
+      if (site) Object.assign(pinned, { site });
+    } catch (err) {
+      sources.push({
+        // Named in the shared contract (`PALETTE_SOURCES`) by the bar's owner.
+        source: "site" as PaletteSourceName,
+        state: "failed",
+        error: errorText(err),
+      });
+    }
+  }
   return {
     kinds: kindRows,
     rows,

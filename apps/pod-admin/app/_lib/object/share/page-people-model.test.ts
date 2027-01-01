@@ -9,10 +9,8 @@ import {
   endDateToSend,
   heldEndOf,
   pageInviteOf,
-  peopleCountOf,
   peopleFailureOf,
   peopleReadOf,
-  type PageShareListing,
   type PagePerson,
 } from "./page-people-model";
 
@@ -29,13 +27,6 @@ const person = (status: PagePerson["status"]): PagePerson => ({
   sharedAt: null,
   expiresAt: null,
 });
-const listing = (people: PagePerson[]): PageShareListing => ({
-  latestVersion: null,
-  allowed: true,
-  people,
-  truncated: false,
-});
-
 describe("the read", () => {
   it("a refusal is an answer with its reason; any other error is a failure", () => {
     const read = (code: string) =>
@@ -52,38 +43,6 @@ describe("the read", () => {
     expect(
       peopleReadOf({ asked: true, data: undefined, error: null }).state
     ).toBe("loading");
-  });
-});
-
-describe("who can open it", () => {
-  const everyone = listing([
-    person("joined"),
-    person("invited"),
-    person("invite_expired"),
-    person("expired"),
-  ]);
-
-  it("those who joined; an open invitation is counted apart, a dead one not at all", () => {
-    expect(peopleCountOf({ state: "read", data: everyone })).toEqual({
-      joined: 1,
-      invited: 1,
-    });
-  });
-
-  it("nobody, once the space shares with nobody outside it: the pod refuses each open", () => {
-    expect(
-      peopleCountOf({ state: "read", data: { ...everyone, allowed: false } })
-    ).toEqual({ joined: 0, invited: 0 });
-  });
-
-  it("is not known, never nobody, until the pod said; a page in no space reaches nobody by name", () => {
-    expect(peopleCountOf({ state: "loading" })).toBeNull();
-    expect(peopleCountOf({ state: "failed" })).toBeNull();
-    expect(peopleCountOf({ state: "refused", why: "notAllowed" })).toBeNull();
-    expect(peopleCountOf({ state: "refused", why: "noSpace" })).toEqual({
-      joined: 0,
-      invited: 0,
-    });
   });
 });
 

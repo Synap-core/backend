@@ -238,7 +238,9 @@ const LOCAL_CELL = {
   viewRendererViewTypes: [],
   workspaceId: null,
   kitImports: [],
-  writes: [{ op: "entities.create" }],
+  // As the real bar declares it: a local pack still never speaks as the person.
+  writes: [{ op: "entities.create" }, { op: "send_line" }],
+  trustLevel: "installed",
   defaultConfig: {},
 };
 const CONTEXT = { workspaceId: null, projectId: null, anchor: null };
@@ -374,6 +376,7 @@ describe("the command bar on a local pack's cell", () => {
     expect(options.identity).toEqual({ typeKey: LOCAL_KEY });
     expect(options.readSurface).toEqual({ kind: "draft", draftId: DRAFT });
     expect(options.readOnly).toBe(true);
+    expect(options.acts).toBeUndefined();
 
     // The cell starts; ⌘K opens it, and pod admin's bar stays closed.
     fromFrame({ type: "synap:mounted" });
@@ -396,6 +399,27 @@ describe("the command bar on a local pack's cell", () => {
     expect(states.at(-1)).toBe("failed");
     expect(document.querySelector("iframe")).toBeNull();
     expect(h.podAsked).not.toContain(LOCAL_KEY);
+  });
+
+  it("the installed bar may send a line and nothing else as the person; one that does not declare it, or was changed since, may not", async () => {
+    vi.stubGlobal("EventSource", NoEvents);
+    const writes = [{ op: "act" }, { op: "send_line" }];
+    for (const [cell, acts] of [
+      [{ writes, trustLevel: "installed" }, ["send_line"]],
+      [{ writes, trustLevel: "generated" }, undefined],
+      [{ writes: [{ op: "act" }], trustLevel: "installed" }, undefined],
+    ] as const) {
+      h.podCell = {
+        rendererType: "frame",
+        rendererSource: POD_CODE,
+        ...cell,
+      };
+      mount(bar(POD_KEY));
+      await settle();
+      expect(h.hosts.at(-1)!.acts).toEqual(acts);
+      act(() => root?.unmount());
+      host?.remove();
+    }
   });
 
   it("a pod cell is read from the pod, on the pod's modules, as its type", async () => {

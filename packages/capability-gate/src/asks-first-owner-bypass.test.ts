@@ -122,3 +122,61 @@ describe("gateCapabilityExecution — an automation that asks first", () => {
     expect(decision.decision).toBe("deny");
   });
 });
+
+/**
+ * A run asked for inside a SESSION that asks first
+ * (`metadata.governance.forceProposeWrites`, the strictest rule of every
+ * session the request belongs to, read by the run door): every write verb,
+ * an outward send included, is held as a proposal whatever an approval row
+ * or the owner bypass says. A declared read runs.
+ */
+describe("gateCapabilityExecution — a session that asks first", () => {
+  beforeEach(() => {
+    grantMock.mockReset();
+    grantMock.mockReturnValue(undefined);
+    resolveGovernanceRuleMock.mockReset();
+    // A person's `auto` row for the verb: only the session can hold it.
+    resolveGovernanceRuleMock.mockResolvedValue({ verdict: "auto" });
+  });
+
+  const agentRun = (over: object = {}) =>
+    viewRun({
+      untrustedView: false,
+      agentUserId: "agent-1",
+      skill: {
+        id: "skill-1",
+        approved: true,
+        userId: "person-1",
+        name: "send_post",
+        intent: "publish_post",
+      },
+      ...over,
+    });
+
+  it("an outward send is held as a proposal, with the session's reason, above an auto row", async () => {
+    expect(
+      await gateCapabilityExecution(agentRun({ sessionAsksFirst: true }))
+    ).toMatchObject({ decision: "propose", reasonCode: "SESSION_ASKS_FIRST" });
+  });
+
+  it("above the owner bypass too", async () => {
+    expect(
+      await gateCapabilityExecution(
+        viewRun({ untrustedView: false, sessionAsksFirst: true })
+      )
+    ).toMatchObject({ decision: "propose", reasonCode: "SESSION_ASKS_FIRST" });
+  });
+
+  it("a declared read in the session still runs", async () => {
+    expect(
+      await gateCapabilityExecution(
+        agentRun({ sessionAsksFirst: true, readOnly: true })
+      )
+    ).toEqual({ decision: "run" });
+  });
+
+  it("control: the same send outside such a session is not held by it", async () => {
+    const decision = await gateCapabilityExecution(agentRun());
+    expect(decision).not.toMatchObject({ reasonCode: "SESSION_ASKS_FIRST" });
+  });
+});

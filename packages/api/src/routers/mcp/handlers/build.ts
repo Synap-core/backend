@@ -174,7 +174,8 @@ async function promoteOntoAttachment(
   ctx: McpToolContext,
   input: {
     anchor: {
-      kind: "playbook" | "workspace" | "project" | "document" | "track";
+      kind:
+        "playbook" | "workspace" | "project" | "document" | "track" | "session";
       id: string;
     };
     target: { kind: string; id: string };
@@ -704,10 +705,15 @@ export const buildHandlers = {
       });
     }
     // ONE document's look (Look picker slice 3, `RENDERER_TARGETS.document`,
-    // store `attaches`), or ONE goal's Home (`RENDERER_TARGETS.track`): the same alias, the cell attached in the document's
+    // store `attaches`), ONE goal's Home (`RENDERER_TARGETS.track`) or ONE
+    // session's page (`RENDERER_TARGETS.session`): the same alias, the cell attached in the object's
     // `detail` slot (made in the object's own space unless `workspaceId` names
     // another), the slot's earlier look taken off.
-    if (target.kind === "document" || target.kind === "track") {
+    if (
+      target.kind === "document" ||
+      target.kind === "track" ||
+      target.kind === "session"
+    ) {
       return promoteOntoAttachment(ctx, {
         anchor: { kind: target.kind, id: target.id },
         target: { kind: target.kind, id: target.id },
@@ -1369,9 +1375,10 @@ export const buildHandlers = {
   },
   /**
    * Edit an EXISTING playbook through the governed `playbooks.update` (via
-   * `updatePlaybookDoor`) — always a proposal for an agent. Every field is
-   * passed through for that procedure's `updateInputSchema` and the shared
-   * definition check to validate: a malformed field is refused, never dropped.
+   * `updatePlaybookDoor`) — an agent's edit is applied or proposed, as the
+   * pod's settings say. Every field is passed through for that procedure's
+   * `updateInputSchema` and the shared definition check to validate: a
+   * malformed field is refused, never dropped.
    */
   synap_update_playbook: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes } = ctx;

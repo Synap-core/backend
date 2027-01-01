@@ -12,12 +12,19 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import { TRPCError } from "@trpc/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { surfacesForObject } = vi.hoisted(() => ({
+const { surfacesForObject, createSurface } = vi.hoisted(() => ({
   surfacesForObject: vi.fn(),
+  createSurface: vi.fn(),
 }));
 
 vi.mock("../../../services/surfaces/for-object.js", () => ({
   surfacesForObject,
+}));
+vi.mock("../../../services/surfaces/create.js", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("../../../services/surfaces/create.js")
+  >()),
+  createSurface,
 }));
 
 import { registerSurfacesRoutes } from "./surfaces.js";
@@ -29,13 +36,17 @@ const WS = "44444444-4444-4444-8444-444444444444";
 const OTHER_WS = "55555555-5555-4555-8555-555555555555";
 
 function buildApp(
-  opts: { scopes?: string[]; keyWorkspaceId?: string | null } = {}
+  opts: {
+    scopes?: string[];
+    keyWorkspaceId?: string | null;
+    asPerson?: boolean;
+  } = {}
 ): HubHono {
   const app: HubHono = new OpenAPIHono<{ Variables: HubVariables }>();
   app.use("*", async (c, next) => {
     c.set("scopes", opts.scopes ?? ["hub-protocol.read"]);
     c.set("userId", USER);
-    c.set("agentUserId" as never, "agent-1" as never);
+    if (!opts.asPerson) c.set("agentUserId" as never, "agent-1" as never);
     if (opts.keyWorkspaceId) {
       c.set("keyType" as never, "service" as never);
       c.set("keyWorkspaceId" as never, opts.keyWorkspaceId as never);
@@ -117,5 +128,33 @@ describe("GET /surfaces", () => {
       `/surfaces?kind=project&id=${PROJECT}`
     );
     expect(missing.status).toBe(404);
+  });
+});
+
+describe("POST /surfaces", () => {
+  it("replaceSlot reaches the writer as its option, and is off unless said", async () => {
+    createSurface.mockResolvedValue({ status: "created", openUrl: "/open/x" });
+    const post = (extra: Record<string, unknown>) =>
+      buildApp({
+        scopes: ["hub-protocol.write"],
+        asPerson: true,
+      }).request("/surfaces", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          anchor: { kind: "playbook", id: PROJECT },
+          body: "cell",
+          title: "Look",
+          slot: "detail",
+          spec: { cellKey: "generated:look" },
+          ...extra,
+        }),
+      });
+    expect((await post({ replaceSlot: true })).status).toBe(200);
+    expect((await post({})).status).toBe(200);
+    const [asked, silent] = createSurface.mock.calls;
+    expect(asked![1]).toMatchObject({ slot: "detail", body: "cell" });
+    expect(asked![2]).toEqual({ replaceSlot: true });
+    expect(silent![2]).toEqual({ replaceSlot: undefined });
   });
 });

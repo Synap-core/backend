@@ -5,6 +5,7 @@
  * Automations are created as drafts (typically by AI), then activated by the user.
  */
 
+import { doorMeta } from "../access/door-rule.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { withoutServerOwnedAutomationMetadata } from "../services/automations/server-metadata.js";
@@ -25,8 +26,10 @@ import { automationGoalsAndHealth } from "../services/playbooks/workers.js";
 import { userVisibleWhere } from "../utils/user-visible-where.js";
 import { assertWorkspaceWrite } from "../utils/workspace-write-access.js";
 import {
+  assertMayStartAutomation,
   assertOwnerChangesAutomation,
   assertRunInputAllowed,
+  assertSubAutomationsSameOwner,
 } from "../services/automations/owner-rule.js";
 import {
   checkPermissionOrPropose,
@@ -74,12 +77,16 @@ import {
   type RunnableCapabilityAction,
 } from "../services/capabilities/action-projection.js";
 import { validateTriggerFilters } from "@synap-core/types/automations/filter-operators";
-import { recordClauseRefusal } from "../utils/record-clause-where.js";
+import {
+  findStepsRefusal,
+  recordClauseRefusal,
+} from "../utils/record-clause-where.js";
 import {
   keepRecordClause,
   actionPhrase,
   eventPatternWhenText,
   readAutomationAudience,
+  readAutomationReadScope,
   readAutomationSaveSpace,
   readMaxAiDispatchesPerDay,
   readMaxRunsPerDay,
@@ -807,6 +814,17 @@ function assertValidAudience(triggerConfig: unknown): void {
 }
 
 /**
+ * CREATE/UPDATE-DOOR GATE for `triggerConfig.readScope`: the SAME reader the
+ * executor reads its runs' records with (`readAutomationReadScope`).
+ */
+function assertValidReadScope(triggerConfig: unknown): void {
+  const result = readAutomationReadScope(triggerConfig);
+  if (!result.ok) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: result.error });
+  }
+}
+
+/**
  * CREATE/UPDATE-DOOR GATE for `triggerConfig.saveWorkspaceId`: only on an
  * automation that covers all spaces, naming a space the caller may write in.
  * The run asks again for the owner (`decideAutomationWrite`): this only keeps
@@ -915,6 +933,14 @@ function assertFilteredAiFanout(flowDefinition: unknown): void {
   if (error) throw new TRPCError({ code: "BAD_REQUEST", message: error });
 }
 
+/** CREATE/UPDATE-DOOR GATE for a find step's filters (`findStepsRefusal`). */
+async function assertFindStepsReadable(
+  ...args: Parameters<typeof findStepsRefusal>
+): Promise<void> {
+  const refusal = await findStepsRefusal(...args);
+  if (refusal) throw new TRPCError({ code: "BAD_REQUEST", message: refusal });
+}
+
 /**
  * What a package brings before its automations are made, so that naming it is
  * not an error yet. `unsure`: it also brings things nobody could list here, so
@@ -984,6 +1010,7 @@ async function checkAutomationDefinition(
   );
   assertValidDailyCap(input.triggerConfig);
   assertValidAudience(input.triggerConfig);
+  assertValidReadScope(input.triggerConfig);
   await assertValidSaveSpace(
     database,
     input.triggerConfig,
@@ -1013,6 +1040,15 @@ async function checkAutomationDefinition(
     throw new TRPCError({ code: "BAD_REQUEST", message: flowError });
   }
   assertFilteredAiFanout(input.flowDefinition);
+  await assertFindStepsReadable(input.flowDefinition, createdBy, {
+    // A package not installed yet may bring the kind a step names.
+    shapeOnly: !!toCome,
+  });
+  await assertSubAutomationsSameOwner(
+    database,
+    createdBy,
+    input.flowDefinition
+  );
   return { playbooksById };
 }
 
@@ -3343,7 +3379,8 @@ export const automationsRouter = router({
         database,
         ctx.userId,
         existing.createdBy,
-        input
+        input,
+        existing
       );
       await assertKeyMayWrite({
         subjectType: "automation",
@@ -3416,6 +3453,7 @@ export const automationsRouter = router({
         );
         assertValidDailyCap(input.triggerConfig);
         assertValidAudience(input.triggerConfig);
+        assertValidReadScope(input.triggerConfig);
         await assertValidSaveSpace(
           database,
           input.triggerConfig,
@@ -3465,6 +3503,16 @@ export const automationsRouter = router({
           });
         }
         assertFilteredAiFanout(input.flowDefinition);
+        await assertFindStepsReadable(
+          input.flowDefinition,
+          existing.createdBy,
+          { stored: existing.flowDefinition }
+        );
+        await assertSubAutomationsSameOwner(
+          database,
+          existing.createdBy,
+          input.flowDefinition
+        );
         await placeFlowByPlaybooks(
           database,
           updateFlow.playbooksById,
@@ -3776,6 +3824,13 @@ export const automationsRouter = router({
   // ── Delete automation ───────────────────────────────────────────────────────
 
   delete: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "governed",
+        act: "record.delete",
+        target: { on: "row", table: "automations", field: "id" },
+      })
+    )
     .input(
       z.object({
         id: z.string().uuid(),
@@ -4440,9 +4495,11 @@ export const automationsRouter = router({
         }
       }
 
-      // A hand-started run reads as the owner: its input is the owner's to
-      // give (`assertRunInputAllowed`), except what a server door composed
-      // itself (`ctx.runInputFromDoor`).
+      // A hand-started run works as the owner: a flow that uses the owner's
+      // accounts is started only by them (`assertMayStartAutomation`), and
+      // its input is the owner's to give (`assertRunInputAllowed`), except
+      // what a server door composed itself (`ctx.runInputFromDoor`).
+      await assertMayStartAutomation(database, ctx.userId, existing);
       await assertRunInputAllowed(
         database,
         ctx.userId,

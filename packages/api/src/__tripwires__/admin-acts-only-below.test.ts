@@ -117,9 +117,7 @@ describe("a pod admin acts only on accounts it outranks", () => {
 
   it("resetting every human's password skips the accounts above the caller", () => {
     const body = procedures.get("system.resetUserPassword")!;
-    expect(body).toMatch(
-      /accountsAbove\(\s*await podAdminRolesOf\(\),\s*ctx\.userId/
-    );
+    expect(body).toMatch(/accountsAbove\(\s*await podRanks\(\),\s*ctx\.userId/);
     expect(body).toContain("found.filter((u) => !above.has(u.id))");
   });
 });

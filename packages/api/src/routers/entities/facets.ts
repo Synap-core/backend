@@ -531,7 +531,6 @@ export const facetProcs = {
                 origin: attachOrigin,
                 automationContext: input.automationContext,
                 entityTitle: parent.title,
-                contextEntityTitle: contextEntityTitle ?? null,
                 fallbackWorkspaceId: governanceWorkspaceId,
               },
             },

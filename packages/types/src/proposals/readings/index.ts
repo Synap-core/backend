@@ -52,7 +52,11 @@ export {
   type ReadingKind,
 } from "./registry.js";
 export { proposalHeading, type ProposalHeading } from "./title.js";
-export { changeSentence, type ChangeSentenceRow } from "./change-sentence.js";
+export {
+  changeSentence,
+  sameChange,
+  type ChangeSentenceRow,
+} from "./change-sentence.js";
 export {
   fieldLine,
   fieldsView,
@@ -201,8 +205,10 @@ export {
   type StageLayerView,
 } from "./object-stages.js";
 export {
+  notAppliedReport,
   stoppedGraphReport,
   type FailedItem,
+  type NotAppliedItem,
   type KindMissingView,
   type StoppedGraphReport,
   type StoppedItem,

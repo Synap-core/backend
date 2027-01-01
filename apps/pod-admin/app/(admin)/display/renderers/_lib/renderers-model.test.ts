@@ -1,5 +1,5 @@
 /**
- * Display › Renderers, through its ONE pure view
+ * Building blocks › Renderers, through its ONE pure view
  * (`renderersCardView`), driven from the pod's wire shapes:
  *   - each state has one mark, one primary and a ⋯ menu (no Reinstall beside
  *     an Update, no Update for a version that needs a newer pod, no Install
@@ -94,6 +94,7 @@ const receipt = (over: Record<string, unknown> = {}): PackageUpdateReceipt =>
 const view = (over: Partial<RenderersCardInput>) =>
   renderersCardView({
     status: status(null),
+    coverage: "yes",
     updates: { read: "ok", state: null },
     receipt: null,
     last: null,
@@ -440,14 +441,14 @@ describe("renderersCardView: refusals, whoever met them", () => {
       updates: updates({
         latestVersion: null,
         refusal: {
-          reasonCode: "renderer_bundle_plan_required",
+          reasonCode: "renderer_bundle_pod_not_live",
           message: "detail",
           at: "2026-11-23T11:50:00.000Z",
         },
       }),
     });
     expect(v.error).toEqual({
-      line: { key: "renderers.refused.plan_required" },
+      line: { key: "renderers.refused.pod_not_live" },
       detail: "detail",
       byPassAt: "2026-11-23T11:50:00.000Z",
       enroll: false,
@@ -468,6 +469,129 @@ describe("renderersCardView: refusals, whoever met them", () => {
     });
     expect(v.error?.line.key).toBe("renderers.refused.pod_not_enrolled");
     expect(v.error?.enroll).toBe(true);
+  });
+
+  const NO_PLAN = {
+    refusal: {
+      reasonCode: "renderer_bundle_plan_required",
+      message: "",
+      at: "2026-11-23T11:50:00.000Z",
+    },
+  };
+  const GIVES = { key: "renderers.plan.gives" };
+  const UNKNOWN = { key: "renderers.plan.unknown" };
+  const SEE_PLANS = { kind: "see-plans" };
+  /** The pod runs the part every pod gets, not the full renderer. */
+  const partOf = (version: string) => {
+    const s = ours(version);
+    return { ...s, bundle: { ...s.bundle!, part: "public" as const } };
+  };
+
+  it("Synap says no: what the full renderer gives and See plans, no alarm; Install waits in the menu", () => {
+    for (const v of [
+      view({ coverage: "no" }),
+      // The pass already knew, before this page's own answer.
+      view({
+        coverage: "loading",
+        updates: updates({ latestVersion: null, ...NO_PLAN }),
+      }),
+    ]) {
+      expect(v.primary).toEqual(SEE_PLANS);
+      expect(v.notes).toEqual([GIVES]);
+      expect(v.overflow).toEqual(["install"]);
+      expect(v.error).toBeNull();
+    }
+  });
+
+  it("Synap gives no answer: it says so, plans first, Install one step away", () => {
+    for (const status_ of [status(null), partOf(V2)]) {
+      const v = view({
+        status: status_,
+        coverage: "unknown",
+        updates: updates(),
+      });
+      expect(v.primary).toEqual(SEE_PLANS);
+      expect(v.notes).toEqual([GIVES, UNKNOWN]);
+      expect(v.overflow).toContain("install");
+    }
+  });
+
+  it("while Synap is asked, no button is filled on a guess", () => {
+    expect(view({ coverage: "loading" }).primary).toBeNull();
+  });
+
+  it("Install refused for want of a plan, just now: See plans, and the refusal said", () => {
+    const v = view({
+      last: { kind: "refused", refusal: "plan_required", detail: "d" },
+    });
+    expect(v.primary).toEqual(SEE_PLANS);
+    expect(v.error?.line.key).toBe("renderers.refused.plan_required");
+  });
+
+  // Catches: back from paying, still sent to the plans by a ten-minute-old refusal.
+  it("bought a second ago: Install, whatever the last pass was refused", () => {
+    for (const status_ of [status(null), partOf(V1), partOf(V2)]) {
+      const v = view({
+        status: status_,
+        coverage: "yes",
+        updates: updates(NO_PLAN),
+      });
+      expect(v.primary).toEqual({ kind: "install" });
+      expect(v.notes).not.toContainEqual(GIVES);
+    }
+    expect(view({ status: partOf(V2), updates: updates() }).notes).toEqual([
+      { key: "renderers.plan.ready" },
+    ]);
+  });
+
+  it("the public part with no plan: See plans, before Undo and Resume", () => {
+    const v = view({
+      status: partOf(V2),
+      coverage: "no",
+      updates: updates({ pausedAt: "2026-11-23T11:00:00.000Z" }),
+      receipt: receipt(),
+    });
+    expect(v.primary).toEqual(SEE_PLANS);
+    expect(v.overflow).toEqual(["install", "resume"]);
+    expect(v.plansDoor).toBeNull();
+  });
+
+  it("the public part with no plan and an update waiting: Update, and the plans stay one click away", () => {
+    const v = view({
+      status: partOf(V1),
+      coverage: "no",
+      updates: updates(),
+    });
+    expect(v.primary).toEqual({ kind: "update", version: V2 });
+    expect(v.notes).toContainEqual(GIVES);
+    expect(v.plansDoor).toBe("see-plans");
+  });
+
+  it("the full renderer, its plan ended: See plans only when nothing else is offered", () => {
+    const upToDate = view({
+      status: ours(V2),
+      coverage: "no",
+      updates: updates(),
+    });
+    expect(upToDate.primary).toEqual(SEE_PLANS);
+    expect(upToDate.notes).toEqual([GIVES]);
+    const behind = view({
+      status: ours(V1),
+      coverage: "no",
+      updates: updates(),
+    });
+    expect(behind.primary).toEqual({ kind: "update", version: V2 });
+  });
+
+  it("the full renderer, no answer from Synap: nothing about plans", () => {
+    const v = view({
+      status: ours(V2),
+      coverage: "unknown",
+      updates: updates(),
+    });
+    expect(v.primary).toBeNull();
+    expect(v.notes).toEqual([]);
+    expect(v.plansDoor).toBe("licence");
   });
 
   it("the pass's held first install reads as the install's refusal", () => {
@@ -634,7 +758,7 @@ describe("the page's words", () => {
   });
 });
 
-describe("what Renderers puts in the Display page's Needs attention strip", () => {
+describe("what Renderers puts in the place frame's Needs attention strip", () => {
   const ok = (v: string | null) =>
     ({ read: "ok", status: v ? ours(v) : status(null) }) as const;
   const keys = (input: Parameters<typeof renderersAttention>[0]) =>

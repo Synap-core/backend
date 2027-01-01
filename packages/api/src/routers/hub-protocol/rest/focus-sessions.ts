@@ -65,6 +65,8 @@ import {
   getRequestApiKeyId,
   getRequestClientKey,
   getRequestRunReport,
+  getTurnChannelId,
+  channels,
   parseProcessIdentity,
   RUNNER_PROGRAM_HEADER,
   users,
@@ -102,6 +104,10 @@ import {
 import { createLinks } from "../../../services/links/links-service.js";
 import { assertWorkspaceWrite } from "../../../utils/workspace-write-access.js";
 import { createFocusSession } from "../../../services/focus-sessions/create-session.js";
+import {
+  objectRoomOf,
+  roomRefusal,
+} from "../../../services/focus-sessions/session-room.js";
 import { loadVisibleProject } from "../../../services/projects/load-visible-project.js";
 import { requestClientKey } from "../../../services/focus-sessions/resolve-work-session.js";
 import type { SessionCriterion } from "@synap/playbooks";
@@ -2872,6 +2878,7 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
           reviewUrl: result.reviewUrl,
           // Join gate that KEPT the start: replayed once the join is approved.
           ...(result.deferred ? { deferred: true, ref: result.ref } : {}),
+          ...(result.roomNote ? { roomNote: result.roomNote } : {}),
           ...(result.goalCriteria ? { goalCriteria: result.goalCriteria } : {}),
           session: null,
         });
@@ -2879,6 +2886,7 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
 
       return c.json({
         ...result.session,
+        ...(result.roomNote ? { roomNote: result.roomNote } : {}),
         ...(result.candidates ? { dedupCandidates: result.candidates } : {}),
         ...(result.blockGuidelines
           ? { blockGuidelines: result.blockGuidelines }
@@ -3131,6 +3139,14 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
           { error: `No channel ${patch.channelId} you can access` },
           404
         );
+      }
+      // A session's room is its own (`session-room.ts`). Only a CHANGE is
+      // judged: a session already there keeps working.
+      if (patch.channelId && patch.channelId !== existing.channelId) {
+        const objectRoom = await objectRoomOf(db, patch.channelId);
+        if (objectRoom) {
+          return c.json({ error: roomRefusal(objectRoom) }, 400);
+        }
       }
 
       // Step 2b': the TARGETS, the ONE floor (`checkSessionTargets`) before the
@@ -6361,6 +6377,31 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       if (!acting.ok) return c.json({ error: acting.error }, acting.status);
       if (!isAiService(c) && !(await takesPart(c, session, acting.userId)))
         return c.json({ error: `Focus session ${sessionId} not found` }, 404);
+
+      // Only the run's OWN turn ends its run. A parallel branch's turn (a
+      // sub-agent's task, posted into a child channel and answered later)
+      // carries the parent's session so its writes keep the run's rule, so it
+      // could report the parent run ended mid-work. The turn's channel is the
+      // one its pod-signed delegation was minted for (never the caller's
+      // word): a child channel that is not the session's own room is a
+      // branch, and is refused. Nothing is settled.
+      const turnChannelId = getTurnChannelId();
+      if (turnChannelId && turnChannelId !== session.channelId) {
+        const turnChannel = await db.query.channels.findFirst({
+          where: eq(channels.id, turnChannelId),
+          columns: { parentChannelId: true },
+        });
+        if (turnChannel?.parentChannelId) {
+          return c.json(
+            {
+              error:
+                "A branch's turn cannot end its parent's run: only the run's own turn ends it. Nothing was settled.",
+              code: "BRANCH_TURN_CANNOT_END_RUN",
+            },
+            409
+          );
+        }
+      }
 
       // Find the running playbook_run for this session.
       const [run] = await db

@@ -24,9 +24,9 @@
  *
  * The body stands bare: no "Content" row, no Full size button, no Page /
  * Source tabs in it, and no sentence about where the document is read or
- * edited (founder, 4 Dec 2026). The bar holds a Read · Source switch where
+ * edited (founder, 4 Dec 2026). The bar's ⋯ holds "View source" where
  * there is a source to show (a stored page's HTML, a text's Markdown); Read
- * is the default, and Source keeps Read mounted, hidden, so the running page
+ * is the default, and the source keeps Read mounted, hidden, so the running page
  * or the editor keeps its state and scroll. A LIVING document
  * (`isLivingDocument`) keeps its Live mark.
  *
@@ -75,6 +75,10 @@
  * Refused here, the line says so and the document stays absent. While the
  * reads that say which are answering, the page waits: no "not found" flashes.
  *
+ * A LOOK CHOSEN for this document ("Change look…") is its page and has the
+ * whole view, joined to the same live room (`ObjectVersions`); all of the
+ * above is its normal version, drawn by the bundle's editor.
+ *
  * BESIDE a page (`frame`, the beside panel): the same body, under the
  * document's name and Share alone. The address is the page's it sits beside,
  * so no `?at=` and no `?change=` of it is read, and what moves an address or
@@ -110,10 +114,11 @@ import {
 } from "../../_lib/object/content/rendered-object";
 import { DocumentLook } from "../../_lib/look-picker/look-picker";
 import { PageDoor, PageMenu } from "../../_lib/personalize/page-door";
-import { MadePageShare } from "../../_lib/personalize/made-page-share";
+import { shownViews } from "../../_lib/object/content/made-page";
+import { PageShare, PageShareMenu } from "../../_lib/personalize/page-share";
 import { DocumentSwitch } from "../../_lib/personalize/document-switch";
 import { SourceChangedNote } from "../../_lib/personalize/source-changed-note";
-import { VersionChip } from "../../_lib/object/time/version-chip";
+import { DocumentColumn } from "../../_lib/object/time/version-column";
 import { useCanRelease } from "../../_lib/object/time/use-document-versions";
 import { useVersionAddress } from "../../_lib/object/time/use-version-address";
 import { isPastAddress } from "../../_lib/object/time/version-address";
@@ -124,8 +129,11 @@ import { EDITABLE_DOCUMENT_TYPES } from "../../_lib/object/content/use-object-re
 import type { ObjectCrumb } from "../../_lib/object/object-header";
 import type { ObjectPageProps } from "../../_lib/object/object-page";
 import type { ObjectFrame } from "../../_lib/object/views/object-frame";
+import { ObjectVersions } from "../../_lib/object/views/object-versions";
+import { versionsT } from "../../_lib/object/views/versions-copy";
 import { useReauthOnUnauthorized } from "../../_lib/object/use-reauth";
 import {
+  OPEN_FRAME,
   OpenFailure,
   OpenLoading,
   OpenObject,
@@ -205,33 +213,32 @@ export function DocumentView({
   });
   // How the body shows: Read by default, Source from the bar's switch.
   const [mode, setMode] = useState<DocumentMode | "edit">("read");
-  // Slides stay mounted once edited, so a save on its way still lands.
+  // The editor stays mounted once opened, so a save on its way still lands.
   const [edited, setEdited] = useState(false);
   // The switch asks the Page button for its panel.
   const [asked, setAsked] = useState(0);
   // Make release on a past version: only who the pod lets release.
   const mayRelease = useCanRelease(past ? id : null);
 
-  // A page made from a document can be published and stopped from its own page,
-  // whoever made it: the same read as the line that names its source.
+  // Which document a page was made from, if any: the same read as the line
+  // that names its source.
   const madeFrom = trpc.documents.pageSource.useQuery(
     { documentId: id },
     { enabled: query.data?.document.type === "html", retry: false }
   );
   const from = madeFrom.data?.madeFrom ?? null;
-  const madePage = from !== null;
-  // Slides are edited by hand in the pack's own cell (frame contract 66), by
-  // who may edit them. Anybody else, and a pod without that cell, reads the
-  // page, which the pod writes from the slides at every save.
-  const deckSubject = {
+  // Slides and pages are edited by hand in the pack's own cell (frame
+  // contracts 66 and 73), by who may edit them. Anybody else, and a pod
+  // without that cell, reads the page, which the pod writes at every save.
+  const editSubject = {
     kind: "document" as const,
     documentId: id,
     documentType: "html",
-    deck: true as const,
+    edits: from?.recipe.type ?? ("page" as const),
   };
-  const deckDraws = useDrawsCell(deckSubject, workspaceId);
-  const editsDeck =
-    deckDraws && from?.recipe.type === "slides" && query.data?.canEdit === true;
+  const editDraws = useDrawsCell(editSubject, workspaceId);
+  const editsByHand =
+    editDraws && from !== null && query.data?.canEdit === true;
 
   if (query.isLoading)
     return frame ? (
@@ -341,13 +348,13 @@ export function DocumentView({
     frame || editorPage || changeShown || past ? null : documentSource(content);
   // The full-window reader when the body draws here; the card otherwise.
   const reader = readerLayout("document", { drawn, page });
-  const showing = !source || (mode === "edit" && !editsDeck) ? "read" : mode;
+  const showing = !source || (mode === "edit" && !editsByHand) ? "read" : mode;
   const modes = source
     ? {
         label: t("document.modes.aria"),
         options: [
           { key: "read", label: t("document.mode.read") },
-          ...(editsDeck
+          ...(editsByHand
             ? [{ key: "edit", label: t("document.mode.edit") }]
             : []),
           { key: "source", label: t("document.mode.source") },
@@ -356,7 +363,7 @@ export function DocumentView({
         onSelect: (key: string) => {
           if (key === "edit") setEdited(true);
           const next = key === "source" || key === "edit" ? key : "read";
-          // Out of the slides: held while they have changes not saved.
+          // Out of the editor: held while they have changes not saved.
           if (showing === "edit" && next !== "edit")
             leaveBy(() => setMode(next));
           else setMode(next);
@@ -377,6 +384,22 @@ export function DocumentView({
           asked,
         }
       : null;
+  // A web page, whoever wrote it, is shared as what it is: with a person, as a
+  // public copy, as a PDF.
+  const sharedPage =
+    !media && doc.type === "html"
+      ? {
+          pageId: id,
+          made: from && {
+            sourceId: from.documentId,
+            recipe: from.recipe,
+            paper: from.paper,
+            views: content.kind === "page" ? shownViews(content.html) : [],
+          },
+          spaceName: spaceName ?? null,
+        }
+      : null;
+  const file = media?.via === "stored" ? media : null;
   // The document and what is made from it, one press apart, from each of them.
   const madeOf = madeFrom.data?.madeFrom ? madeFrom.data.source : null;
   const switcher = pageDoor ? (
@@ -436,10 +459,10 @@ export function DocumentView({
             readBody
           )}
         </div>
-        {edited && editsDeck && (
-          <div hidden={showing !== "edit"} data-slides-edit="">
+        {edited && editsByHand && (
+          <div hidden={showing !== "edit"} data-hand-edit="">
             <RenderedObject
-              subject={deckSubject}
+              subject={editSubject}
               workspaceId={workspaceId}
               title={title}
               anchor={{ kind: "document", id }}
@@ -466,17 +489,21 @@ export function DocumentView({
         secondaryActions: (
           <>
             {switcher}
-            <ShareMenu
-              documentId={id}
-              path={openPath("document", id)}
-              madePage={madePage}
-            />
+            {sharedPage ? (
+              <PageShareMenu key={id} {...sharedPage} />
+            ) : (
+              <ShareMenu
+                documentId={id}
+                file={file}
+                path={openPath("document", id)}
+              />
+            )}
           </>
         ),
       },
       children: body,
     });
-  return (
+  const normal = (
     <OpenObject
       width={openWidth({ header: { kind: "document" } })}
       reader={reader}
@@ -485,23 +512,13 @@ export function DocumentView({
       // Share: the reader's bar draws it (Copy link, Download a copy), or
       // the Page button in its place.
       shareDocumentId={id}
-      shareMadePage={madePage}
+      shareWebPage={sharedPage !== null}
+      shareFile={file}
       shareDoor={
         pageDoor
           ? (share) => <PageDoor key={id} {...pageDoor} share={share} />
-          : from
-            ? (share) => (
-                <MadePageShare
-                  key={id}
-                  share={share}
-                  pageId={id}
-                  sourceId={from.documentId}
-                  recipe={from.recipe}
-                  paper={from.paper}
-                  workspaceId={workspaceId}
-                  spaceName={spaceName ?? null}
-                />
-              )
+          : sharedPage
+            ? (share) => <PageShare key={id} {...sharedPage} share={share} />
             : undefined
       }
       header={{
@@ -515,8 +532,8 @@ export function DocumentView({
         // another or the reader (absent when nothing can draw it here),
         // with "Change look…" (the Look picker: the look saved for
         // everyone), then Page or Share (in the card; the reader's bar draws its own: one
-        // either way), then the version chip: where its versions stand, and
-        // the door to its history.
+        // either way). Its versions stand in the column at the page's right
+        // edge (`DocumentColumn`), not in this bar.
         secondaryActions: (
           <>
             {editable && (
@@ -531,17 +548,11 @@ export function DocumentView({
             {!reader &&
               (pageDoor ? (
                 <PageMenu key={id} {...pageDoor} />
+              ) : sharedPage ? (
+                <PageShareMenu key={id} {...sharedPage} />
               ) : (
-                <ShareMenu documentId={id} madePage={madePage} />
+                <ShareMenu documentId={id} file={file} />
               ))}
-            <VersionChip
-              documentId={id}
-              reading={
-                past && version.address.compare === null
-                  ? version.address.at
-                  : null
-              }
-            />
             {/* ⋯ : Delete, for who may edit it (the pod decides the rest). */}
             {query.data?.canEdit === true && (
               <DocumentMoreMenu documentId={id} />
@@ -571,8 +582,32 @@ export function DocumentView({
         ],
       }}
     >
-      {body}
+      {/* The body, and the version column at its right edge (stacked under
+          it on a narrow window). */}
+      <div className="flex flex-col gap-2 sm:flex-row sm:gap-3">
+        <div className="flex min-w-0 flex-1 flex-col">{body}</div>
+        <DocumentColumn documentId={id} />
+      </div>
     </OpenObject>
+  );
+  return (
+    <ObjectVersions
+      frame={OPEN_FRAME}
+      kind="document"
+      id={id}
+      title={title}
+      subject={editorSubject}
+      workspaceId={workspaceId}
+      loading="Loading document…"
+      roomDocumentId={id}
+      mark={
+        proposed.read.status === "ok" && proposed.read.items.length > 0
+          ? versionsT()("mark.needsYou")
+          : null
+      }
+    >
+      {normal}
+    </ObjectVersions>
   );
 }
 
@@ -673,7 +708,7 @@ function MissingDocument({
  * exist yet. Decided without being applied (refused, undone), the request's
  * decided line and one sentence: the document was not created. The bar's
  * Share holds this page's link only (no Download a copy), and there is no
- * version chip and no renderer switch: there is no document to copy, version or
+ * version column and no renderer switch: there is no document to copy, version or
  * draw yet.
  */
 function UncreatedDocumentPage({

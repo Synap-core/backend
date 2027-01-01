@@ -20,14 +20,14 @@ export const en = {
 
   "step.where": "Where it applies",
   "step.setup": "One thing to set up first",
-  "step.add": "Add to your pod",
+  "step.add": "Add it",
   "step.ready": "Added",
   "step.sent": "Sent for review",
   "step.news": "What's new",
   "step.reviewUpdate": "Review the update",
   "step.updated": "Updated",
 
-  "where.podWide": "The whole pod",
+  "where.podWide": "Everywhere",
   "where.creates": "Creates its own space",
   "where.ask": "Pick the space it goes into.",
   "where.label": "Space",
@@ -36,20 +36,19 @@ export const en = {
   "where.failed": "Couldn't list the spaces.",
   "where.continue": "Continue",
 
-  "what.noPreview":
-    "The pod couldn't check this package against your pod. Nothing was written.",
-  "what.checking": "Checking it against your pod…",
+  "what.noPreview": "This package couldn't be checked. Nothing was written.",
+  "what.checking": "Checking it…",
 
-  "what.outcomes": "What it gives your pod",
+  "what.outcomes": "What it gives you",
 
   "connect.recommended": "Recommended",
   "connect.wayAccount": "Your {service} account",
   "connect.wayKey": "A key",
   "connect.actsBot": "Acts as {service}'s app, not as you.",
   "connect.actsPerson": "Acts as you on {service}.",
-  "connect.givesEvents": "Also tells your pod when something happens there.",
+  "connect.givesEvents": "Also tells Synap when something happens there.",
   "connect.gives": "Also gives: {what}",
-  "connect.podWide": "One connection for the whole pod, made by a pod admin.",
+  "connect.podWide": "One connection for everyone, made by an admin.",
   "connect.others":
     "{n, plural, one {# other way to connect} other {# other ways to connect}}",
   "connect.othersWhen":
@@ -67,7 +66,7 @@ export const en = {
   "ready.tryFound":
     "{n, plural, =0 {It ran: nothing found.} one {It ran and found # item.} other {It ran and found # items.}}",
   "ready.tryRaw": "It ran. What it answered:",
-  "ready.tryProposed": "The pod asked for a review before running it.",
+  "ready.tryProposed": "A review was asked for before running it.",
   "ready.tryRefused": "It didn't run.",
   "ready.tryNoSpace": "Trying it needs a space to run in, and none is listed.",
 
@@ -99,8 +98,9 @@ export const en = {
   "review.before": "Before it installs: from {source}, not Synap",
   "review.provenance.official": "From the {source} catalog.",
   "review.provenance.added":
-    "From the {source} catalog, a source an admin of this pod added.",
-  "review.add": "Add {name} to my pod",
+    "From the {source} catalog, a source an admin added.",
+  "review.add": "Add {name}",
+  "review.askAdmin": "Ask an admin to add it",
   "review.adding": "Adding…",
   "review.blocked": "It can't be added until the problems above are fixed.",
   "review.fill": "Fill in {fields} first.",
@@ -114,13 +114,14 @@ export const en = {
   "setup.connect":
     "It needs your {service} account before it can be added. Connect it here, then add it again.",
   "setup.connectAny":
-    "It needs an account before it can be added. A pod admin can connect it from the tool's page.",
+    "It needs an account before it can be added. An admin can connect it from the tool's page.",
   "setup.kept": "Nothing was written. Your choices are kept.",
   "setup.again": "Add it again",
 
   "ready.guidesOff":
     "{n, plural, one {1 guide came with this and is off: read it and turn it on.} other {# guides came with this and are off: read them and turn them on.}}",
-  "ready.installed": "{name} is on your pod.",
+  "ready.installed": "{name} is added.",
+  "ready.askedAdmin": "Your request is waiting for an admin.",
   "ready.proposed":
     "Sent for review. It is added once someone with access approves it.",
   "ready.open": "Open {name}",
@@ -146,13 +147,13 @@ export const en = {
   "truth.connectFailed": "Connecting {service} didn't go through",
   "truth.unchecked": "Could not check the connection",
   "truth.uncheckedWhy":
-    "It is installed, but the pod couldn't tell whether {service} is connected. Its actions may not run.",
-  "truth.unavailable": "Installed · this pod can't connect {service} yet",
+    "It is installed, but whether {service} is connected couldn't be checked. Its actions may not run.",
+  "truth.unavailable": "Installed · {service} can't be connected here yet",
   "truth.notOffered":
-    "Installed · {service} isn't set up on this pod's connection service yet",
-  "truth.notOfferedMember": "Ask a pod admin to add it.",
+    "Installed · {service} isn't set up on the connection service yet",
+  "truth.notOfferedMember": "Ask an admin to add it.",
   "truth.notOfferedAdmin":
-    "Add the {service} integration to this pod's connection service (Nango), then come back.",
+    "Add the {service} integration to the connection service (Nango), then come back.",
   "truth.retry": "Try again",
 
   "update.version": "{from} → {to}",
@@ -171,14 +172,14 @@ export const fr: Catalog<typeof en> = {
 
   "step.where": "Où il s’applique",
   "step.setup": "Une chose à préparer d’abord",
-  "step.add": "Ajouter à votre pod",
+  "step.add": "L’ajouter",
   "step.ready": "Ajouté",
   "step.sent": "Envoyé pour vérification",
   "step.news": "Les nouveautés",
   "step.reviewUpdate": "Vérifier la mise à jour",
   "step.updated": "Mis à jour",
 
-  "where.podWide": "Tout le pod",
+  "where.podWide": "Partout",
   "where.creates": "Crée son propre espace",
   "where.ask": "Choisissez l’espace où il va.",
   "where.label": "Espace",
@@ -187,22 +188,20 @@ export const fr: Catalog<typeof en> = {
   "where.failed": "Impossible de lister les espaces.",
   "where.continue": "Continuer",
 
-  "what.noPreview":
-    "Le pod n’a pas pu vérifier ce paquet sur votre pod. Rien n’a été écrit.",
-  "what.checking": "Vérification sur votre pod…",
+  "what.noPreview": "Ce paquet n’a pas pu être vérifié. Rien n’a été écrit.",
+  "what.checking": "Vérification…",
 
-  "what.outcomes": "Ce qu’il apporte à votre pod",
+  "what.outcomes": "Ce qu’il vous apporte",
 
   "connect.recommended": "Recommandé",
   "connect.wayAccount": "Votre compte {service}",
   "connect.wayKey": "Une clé",
   "connect.actsBot": "Agit en tant qu’application {service}, pas en votre nom.",
   "connect.actsPerson": "Agit en votre nom sur {service}.",
-  "connect.givesEvents":
-    "Prévient aussi votre pod quand quelque chose s’y passe.",
+  "connect.givesEvents": "Prévient aussi Synap quand quelque chose s’y passe.",
   "connect.gives": "Apporte aussi : {what}",
   "connect.podWide":
-    "Une seule connexion pour tout le pod, faite par un admin du pod.",
+    "Une seule connexion pour tout le monde, faite par un administrateur.",
   "connect.others":
     "{n, plural, one {# autre façon de se connecter} other {# autres façons de se connecter}}",
   "connect.othersWhen":
@@ -220,7 +219,7 @@ export const fr: Catalog<typeof en> = {
   "ready.tryFound":
     "{n, plural, =0 {Exécuté : rien trouvé.} one {Exécuté : # élément trouvé.} other {Exécuté : # éléments trouvés.}}",
   "ready.tryRaw": "Exécuté. Sa réponse :",
-  "ready.tryProposed": "Le pod a demandé une vérification avant de l’exécuter.",
+  "ready.tryProposed": "Une vérification est demandée avant de l’exécuter.",
   "ready.tryRefused": "Il ne s’est pas exécuté.",
   "ready.tryNoSpace":
     "Pour l’essayer, il faut un espace où l’exécuter, et aucun n’est listé.",
@@ -253,8 +252,9 @@ export const fr: Catalog<typeof en> = {
   "review.before": "Avant l’installation : depuis {source}, pas Synap",
   "review.provenance.official": "Depuis le catalogue {source}.",
   "review.provenance.added":
-    "Depuis le catalogue {source}, une source ajoutée par un admin de ce pod.",
-  "review.add": "Ajouter {name} à mon pod",
+    "Depuis le catalogue {source}, une source ajoutée par un administrateur.",
+  "review.add": "Ajouter {name}",
+  "review.askAdmin": "Demander à un administrateur de l’ajouter",
   "review.adding": "Ajout…",
   "review.blocked":
     "Il ne peut pas être ajouté tant que les problèmes ci-dessus ne sont pas réglés.",
@@ -269,13 +269,14 @@ export const fr: Catalog<typeof en> = {
   "setup.connect":
     "Il lui faut votre compte {service} avant d’être ajouté. Connectez-le ici, puis ajoutez-le à nouveau.",
   "setup.connectAny":
-    "Il lui faut un compte avant d’être ajouté. Un admin du pod peut le connecter depuis la page de l’outil.",
+    "Il lui faut un compte avant d’être ajouté. Un administrateur peut le connecter depuis la page de l’outil.",
   "setup.kept": "Rien n’a été écrit. Vos choix sont conservés.",
   "setup.again": "L’ajouter à nouveau",
 
   "ready.guidesOff":
     "{n, plural, one {1 guide est arrivé avec ce paquet et il est désactivé : lisez-le, puis activez-le.} other {# guides sont arrivés avec ce paquet et ils sont désactivés : lisez-les, puis activez-les.}}",
-  "ready.installed": "{name} est sur votre pod.",
+  "ready.installed": "{name} est ajouté.",
+  "ready.askedAdmin": "Votre demande attend un administrateur.",
   "ready.proposed":
     "Envoyé pour vérification. Il est ajouté dès qu’une personne autorisée l’approuve.",
   "ready.open": "Ouvrir {name}",
@@ -301,14 +302,14 @@ export const fr: Catalog<typeof en> = {
   "truth.connectFailed": "La connexion à {service} n’a pas abouti",
   "truth.unchecked": "Impossible de vérifier la connexion",
   "truth.uncheckedWhy":
-    "Il est installé, mais le pod n’a pas pu savoir si {service} est connecté. Ses actions risquent de ne pas s’exécuter.",
+    "Il est installé, mais impossible de savoir si {service} est connecté. Ses actions risquent de ne pas s’exécuter.",
   "truth.unavailable":
-    "Installé · ce pod ne peut pas encore connecter {service}",
+    "Installé · {service} ne peut pas encore être connecté ici",
   "truth.notOffered":
-    "Installé · {service} n’est pas encore configuré sur le service de connexion de ce pod",
-  "truth.notOfferedMember": "Demandez à un admin du pod de l’ajouter.",
+    "Installé · {service} n’est pas encore configuré sur le service de connexion",
+  "truth.notOfferedMember": "Demandez à un administrateur de l’ajouter.",
   "truth.notOfferedAdmin":
-    "Ajoutez l’intégration {service} au service de connexion de ce pod (Nango), puis revenez ici.",
+    "Ajoutez l’intégration {service} au service de connexion (Nango), puis revenez ici.",
   "truth.retry": "Réessayer",
 
   "update.version": "{from} → {to}",

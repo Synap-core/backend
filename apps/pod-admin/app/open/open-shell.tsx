@@ -20,7 +20,8 @@ import { objectReadsWide } from "../_lib/object/object-width";
 import type { ObjectFrame } from "../_lib/object/views/object-frame";
 import { labelForOpenType } from "./open-params";
 import { openT } from "./copy";
-import type { PersonSubject } from "../_lib/object/share/person-section";
+import type { StoredMediaRef } from "../_lib/media/stored-media-model";
+import type { PersonSubject } from "../_lib/object/share/use-person-share";
 import type { ShareState } from "../_lib/object/share/share-menu";
 import { OpenReader, type ReaderModes } from "./open-reader";
 import { PageReader } from "./open-page";
@@ -60,21 +61,24 @@ export function OpenObject({
   modes,
   nounDoor,
   shareDocumentId,
-  shareMadePage,
+  shareWebPage,
+  shareFile,
   shareSubject,
   shareDoor,
   ...props
 }: ObjectPageProps & {
   width?: ReceiverWidth;
   reader?: ReaderLayout | null;
-  /** The reader bar's modes (a document's Read · Source); reader only. */
+  /** The ways to look at the body (a document: read, edit, source); reader only. */
   modes?: ReaderModes | null;
   /** What takes the kind noun's place in the bar (`OpenReader`); reader only. */
   nounDoor?: ReactNode;
-  /** The document Share's Download section copies; reader only. */
+  /** The document Share is of; reader only. */
   shareDocumentId?: string | null;
-  /** That document is a page made from another one; reader only. */
-  shareMadePage?: boolean;
+  /** That document is a web page; reader only. */
+  shareWebPage?: boolean;
+  /** That document is a stored file; reader only. */
+  shareFile?: StoredMediaRef | null;
   /** The view Share can invite a person to read; reader only. */
   shareSubject?: PersonSubject | null;
   /** What takes Share's place in the bar (`OpenReader`); reader only. */
@@ -90,7 +94,8 @@ export function OpenObject({
         modes={modes}
         nounDoor={nounDoor}
         shareDocumentId={shareDocumentId}
-        shareMadePage={shareMadePage}
+        shareWebPage={shareWebPage}
+        shareFile={shareFile}
         shareSubject={shareSubject}
         shareDoor={shareDoor}
       >
@@ -195,12 +200,9 @@ export function OpenFailure({
  */
 export function openWidth(props: {
   rail?: ObjectPageProps["rail"];
-  wide?: boolean;
   header?: { kind: string };
 }): ReceiverWidth | undefined {
-  return props.rail || props.wide || objectReadsWide(props.header?.kind)
-    ? "lg"
-    : undefined;
+  return props.rail || objectReadsWide(props.header?.kind) ? "lg" : undefined;
 }
 
 /** An object's receiver page: `/open/<kind>/<id>`. */

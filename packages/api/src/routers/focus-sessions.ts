@@ -9,6 +9,7 @@
 import { assertKeyMayWrite } from "../utils/assert-key-may-write.js";
 import { z } from "zod";
 import { router, protectedProcedure, credentialProcedure } from "../trpc.js";
+import { doorMeta } from "../access/door-rule.js";
 import { TRPCError } from "@trpc/server";
 import { SESSION_START_PROPOSED } from "@synap-core/types/cell-bridge";
 import { assertSignedInPerson } from "../utils/signed-in-person.js";
@@ -42,6 +43,10 @@ import {
 import { paginatedInput, buildPaginatedResponse } from "../utils/pagination.js";
 
 import { createFocusSession } from "../services/focus-sessions/create-session.js";
+import {
+  objectRoomOf,
+  roomRefusal,
+} from "../services/focus-sessions/session-room.js";
 import {
   startOrchestrator,
   startOrchestratorInputSchema,
@@ -2477,6 +2482,7 @@ export const focusSessionsRouter = router({
       return {
         ...(result.candidates ? { dedupCandidates: result.candidates } : {}),
         ...(result.session as FocusSession),
+        ...(result.roomNote ? { roomNote: result.roomNote } : {}),
         ...(result.parentLink ? { parentLink: result.parentLink } : {}),
         ...(result.blockerLinks ? { blockerLinks: result.blockerLinks } : {}),
         ...(result.playbooks ? { playbooks: result.playbooks } : {}),
@@ -2821,6 +2827,18 @@ export const focusSessionsRouter = router({
           code: "NOT_FOUND",
           message: `Focus session ${input.id} not found`,
         });
+      }
+
+      // A session's room is its own (`session-room.ts`). Only a CHANGE is
+      // judged: a session already there keeps working.
+      if (input.channelId && input.channelId !== existing.channelId) {
+        const objectRoom = await objectRoomOf(db, input.channelId);
+        if (objectRoom) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: roomRefusal(objectRoom),
+          });
+        }
       }
 
       const { id: _id, expectedStatus, targets: rawTargets, ...patch } = input;
@@ -3322,6 +3340,13 @@ export const focusSessionsRouter = router({
    * reviewable proposal). Idempotent via the links unique-edge index.
    */
   grantCapability: credentialProcedure
+    .meta(
+      doorMeta({
+        class: "governed",
+        act: "record.change",
+        target: { on: "row", table: "focus_sessions", field: "sessionId" },
+      })
+    )
     .input(
       z.object({
         sessionId: z.string().uuid(),

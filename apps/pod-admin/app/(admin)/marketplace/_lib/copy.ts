@@ -14,7 +14,7 @@ export const en = {
   "search.placeholder": "Search the catalog…",
   "filter.source": "Catalog",
   "filter.kind": "Kind",
-  failed: "The pod couldn't read its catalog.",
+  failed: "Couldn’t read the catalog.",
   "noSource.body": "No catalog is on, so there is nothing to browse.",
   "noSource.link": "See the catalogs",
   "empty.filtered": "Nothing in the catalog matches this filter.",
@@ -35,7 +35,7 @@ export const fr: Catalog<typeof en> = {
   "search.placeholder": "Rechercher dans le catalogue…",
   "filter.source": "Catalogue",
   "filter.kind": "Type",
-  failed: "Le pod n’a pas pu lire son catalogue.",
+  failed: "Impossible de lire le catalogue.",
   "noSource.body": "Aucun catalogue n’est actif : il n’y a rien à parcourir.",
   "noSource.link": "Voir les catalogues",
   "empty.filtered": "Rien dans le catalogue ne correspond à ce filtre.",
@@ -48,7 +48,7 @@ export const fr: Catalog<typeof en> = {
   "filter.intentAll": "Tous les usages",
   "modal.title": "Marketplace",
   "modal.close": "Fermer la Marketplace",
-  "modal.back": "Catalogue",
+  "modal.back": "Marketplace",
   "modal.asPage": "Ouvrir en page",
 };
 

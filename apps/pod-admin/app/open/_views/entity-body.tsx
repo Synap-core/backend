@@ -122,6 +122,7 @@ export type EntityPayload = {
     provider?: string;
     externalId?: string;
     url?: string | null;
+    host?: string;
   }>;
 };
 

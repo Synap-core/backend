@@ -1,5 +1,5 @@
 /**
- * Display › Renderers › Packs, the pure view (decision d69849d3): which packs
+ * Building blocks › Renderers › Packs, the pure view (decision d69849d3): which packs
  * show and what each offers, which content types offer a choice (only those
  * another pack than the default declares, by group), and the patch Save
  * sends (only what changed; `null` = back to the default pack). Plus Synap's

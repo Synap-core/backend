@@ -1,8 +1,7 @@
 /**
- * Approvals › Grid's words for its list of agents and its doors, as catalogs
- * (`@synap-core/types/i18n`): English is the source and the type. The grid
- * and its why-drawer keep their English words for now. A mode's name comes
- * from THE list (`AGENT_WRITE_MODE_CHOICES`, @synap-core/types/agents), its
+ * Exceptions › By work's words (grid, list of agents, why-drawer), as catalogs
+ * (`@synap-core/types/i18n`): English is the source and the type. A mode's
+ * name comes from THE list (`AGENT_WRITE_MODE_CHOICES`, @synap-core/types/agents), its
  * sentence from the pod (`agentUsers.governance` `line`). DRAFT French ("vous"), awaiting the
  * founder's review.
  */
@@ -33,6 +32,7 @@ export const en = {
   "grid.aria": "Agents and work",
   "grid.agent": "Agent",
   "grid.locked": "Locked",
+  "grid.platform": "Platform",
   // What a `partial` read left out, each line only when it left some out. A
   // column is a space's process or its Other work (`readColumns`, space by
   // space in name order, after the platform limits).
@@ -52,15 +52,19 @@ export const en = {
     "A process is a playbook that works a kind's lifecycle; each gets its own column here. Until then, Other work shows what each agent may do in each space.",
   "noProcesses.browse": "Browse templates",
   "why.paused": "Paused — it takes no work until someone resumes it.",
-  "why.floors": "Platform limits. No rule can widen them.",
+  "why.floors": "Platform limits. No exception can widen them.",
   "why.decidedBy": "Decided by: {rung}",
   "why.computerAsks": "Its computer asks first here too.",
-  "why.openApproval": "Open approval",
-  "why.takeBack": "Take back",
+  "why.openApproval": "Open exception",
+  "why.takeBack": "Remove",
   "why.heldBy":
-    "An agent never does more than the computer it runs on, so a rule for this agent alone would change nothing here.",
+    "An agent never does more than the computer it runs on, so an exception for this agent alone would change nothing here.",
   "why.openComputer": "Open its computer",
-  "why.takeBack.title": "Take back this approval?",
+  "why.takeBack.title": "Remove this exception?",
+  "why.takeBack.body":
+    "The agent asks first again for everything this exception allowed, in every cell it decided. You can widen it again later.",
+  "why.takenBack": "Exception removed",
+  "why.takeBackFailed": "Couldn’t remove the exception",
   "why.showAll": "Show all {n}",
 } as const;
 
@@ -87,6 +91,7 @@ export const fr: Catalog<typeof en> = {
   "grid.aria": "Agents et travail",
   "grid.agent": "Agent",
   "grid.locked": "Verrouillé",
+  "grid.platform": "Plateforme",
   "partial.agents":
     "{n, plural, one {# agent est laissé de côté} other {# agents sont laissés de côté}}\u00a0: la grille affiche les {max} premiers.",
   "partial.columns":
@@ -104,15 +109,20 @@ export const fr: Catalog<typeof en> = {
   "noProcesses.browse": "Parcourir les modèles",
   "why.paused":
     "En pause — il n’accepte aucun travail tant que quelqu’un ne le relance pas.",
-  "why.floors": "Limites de la plateforme. Aucune règle ne peut les élargir.",
+  "why.floors":
+    "Limites de la plateforme. Aucune exception ne peut les élargir.",
   "why.decidedBy": "Décidé par : {rung}",
   "why.computerAsks": "Son ordinateur demande aussi d’abord ici.",
-  "why.openApproval": "Ouvrir l’approbation",
-  "why.takeBack": "Reprendre",
+  "why.openApproval": "Ouvrir l’exception",
+  "why.takeBack": "Retirer",
   "why.heldBy":
-    "Un agent ne fait jamais plus que l’ordinateur sur lequel il tourne : une règle pour cet agent seul ne changerait rien ici.",
+    "Un agent ne fait jamais plus que l’ordinateur sur lequel il tourne : une exception pour cet agent seul ne changerait rien ici.",
   "why.openComputer": "Ouvrir son ordinateur",
-  "why.takeBack.title": "Reprendre cette approbation ?",
+  "why.takeBack.title": "Retirer cette exception ?",
+  "why.takeBack.body":
+    "L’agent demande de nouveau d’abord pour tout ce que cette exception autorisait, dans chaque case qu’elle décidait. Vous pourrez élargir de nouveau plus tard.",
+  "why.takenBack": "Exception retirée",
+  "why.takeBackFailed": "Impossible de retirer l’exception",
   "why.showAll": "Voir les {n}",
 };
 

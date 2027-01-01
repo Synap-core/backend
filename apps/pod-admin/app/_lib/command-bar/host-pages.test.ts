@@ -15,6 +15,7 @@ import { createT } from "@synap-core/types/i18n";
 import {
   NAV_ITEMS,
   navFor,
+  settingsFor,
   type NavAudience,
   type NavGroupView,
   type NavItem,
@@ -34,47 +35,53 @@ const PROJECT = "0b7e8c1a-2222-4a5b-9c3d-000000000002";
 const words: HostPageWords = {
   section: (s) => `S:${s.id}`,
   page: (i) => `P:${i.id}`,
+  settings: "Settings",
+  settingsGroup: (g) => `G:${g.id}`,
+  settingsPage: (p) => `T:${p.id}`,
   scopeRow: (row) => (row === "home" ? "Home" : "Settings"),
   scope: (kind) => (kind === "workspace" ? "Space" : "Project"),
 };
 
+const ADMIN = { role: "admin", viewAs: "owner" } as const;
+const MEMBER = { role: "member", viewAs: "member" } as const;
+
 const pathOnly = (path: string) => path.split("?")[0]!;
 
-/** Every door the sidebar draws for this viewer: each section's row and its pages. */
-function navDoors(role: NavAudience, opens: NavAudience): string[] {
-  return navFor(role, opens).flatMap((g) =>
+/** Every door of the menu for this viewer: each section's row and its pages. */
+function navDoors(role: NavAudience): string[] {
+  return navFor(role).flatMap((g) =>
     g.sections.flatMap((v) => [v.href, ...v.pages.map((p) => p.href)])
   );
 }
 
 describe("the bar's pages come from the nav", () => {
-  // The nav table's pages the sidebar has no row for.
-  const MEMBER_UNLISTED = ["/history", "/settings/review"];
-  const OWNER_UNLISTED = [
-    ...MEMBER_UNLISTED,
-    "/access",
-    "/approvals/limits",
-    "/approvals/calibration",
+  // Pages a member may open that neither their menu nor their Settings lists.
+  const MEMBER_UNLISTED = [
+    "/history",
+    "/automations",
+    "/sources",
+    "/marketplace",
   ];
-  for (const [role, opens, unlisted] of [
-    ["admin", "admin", NAV_ITEMS.map((i) => i.href)],
-    ["member", "member", MEMBER_UNLISTED],
-    // A pod owner who keeps operations off: shown the member console, the
-    // admin gate kept (the sidebar's own case).
-    ["member", "admin", OWNER_UNLISTED],
+  for (const [viewer, unlisted] of [
+    [ADMIN, NAV_ITEMS.map((i) => i.href)],
+    [MEMBER, MEMBER_UNLISTED],
   ] as const) {
-    it(`on a pod-wide page they are the sidebar's doors and the table's unlisted pages, no more, no fewer (${role} shown, opens ${opens})`, () => {
-      const pages = hostPages({ role, opens, scope: null, words });
-      const doors = navDoors(role, opens);
+    it(`on a pod-wide page they are the menu's doors, Settings' pages and the table's unlisted ones, no more, no fewer (${viewer.role})`, () => {
+      const pages = hostPages({ ...viewer, scope: null, words });
+      const doors = navDoors(viewer.role);
       expect(doors.length).toBeGreaterThan(3);
+      const settings = settingsFor(viewer.role, viewer.viewAs).flatMap((g) =>
+        g.pages.map((p) => p.href)
+      );
+      expect(settings.length).toBeGreaterThan(3);
       expect(pages.map((p) => p.path).sort()).toEqual(
-        [...new Set([...doors, ...unlisted])].sort()
+        [...new Set([...doors, ...settings, ...unlisted])].sort()
       );
       // Each with the nav's words: a section by its name, a page by its
-      // name with its section's beside it. Display opens on its first page, so
-      // that page (Views) is the one entry for the path, found by its own
-      // name and by "Display".
-      for (const g of navFor(role, opens))
+      // name with its section's beside it. Team opens on its first page, so
+      // that page (People) is the one entry for the path, found by its own
+      // name and by "Team".
+      for (const g of navFor(viewer.role))
         for (const v of g.sections)
           for (const item of v.pages)
             expect(pages).toContainEqual({
@@ -87,10 +94,49 @@ describe("the bar's pages come from the nav", () => {
     });
   }
 
+  it("says Settings on every page of Settings, and on the parts of one", () => {
+    const pages = hostPages({ ...ADMIN, scope: null, words });
+    expect(pages).toContainEqual({
+      id: "settings:roles",
+      title: "T:roles",
+      path: "/permissions",
+      subtitle: "Settings",
+      keywords: ["Settings", "G:access"],
+    });
+    // Storage is a part of Status: found by its own name, and by "Status".
+    expect(pages).toContainEqual({
+      id: "page:storage",
+      title: "P:storage",
+      path: "/disk",
+      subtitle: "Settings",
+      keywords: ["Settings", "T:status"],
+    });
+    // A page a member keeps outside their Settings does not claim to be in it.
+    const sources = hostPages({ ...MEMBER, scope: null, words }).find(
+      (p) => p.path === "/sources"
+    );
+    expect(sources).toEqual({
+      id: "page:sources",
+      title: "P:sources",
+      path: "/sources",
+    });
+  });
+
+  it("offers Ownership to an owner viewing as themselves, and to nobody else", () => {
+    const has = (
+      viewer: Pick<Parameters<typeof hostPages>[0], "role" | "viewAs">
+    ) =>
+      hostPages({ ...viewer, scope: null, words }).some(
+        (p) => p.path === "/settings/ownership"
+      );
+    expect(has(ADMIN)).toBe(true);
+    expect(has({ role: "admin", viewAs: "admin" })).toBe(false);
+    expect(has(MEMBER)).toBe(false);
+  });
+
   it("every page of the nav table is one the bar finds, the ones with no sidebar row too", () => {
     const paths = hostPages({
-      role: "admin",
-      opens: "admin",
+      ...ADMIN,
       scope: null,
       words,
     }).map((p) => p.path);
@@ -105,8 +151,7 @@ describe("the bar's pages come from the nav", () => {
     };
     expect(
       hostPages({
-        role: "admin",
-        opens: "admin",
+        ...ADMIN,
         scope: null,
         words,
         table: [...NAV_ITEMS, added],
@@ -129,13 +174,12 @@ describe("the bar's pages come from the nav", () => {
           s.kind ? s.label : t(`nav.section.${s.id}` as keyof typeof en),
         page: (i) =>
           i.kind ? i.label : t(`nav.page.${i.id}` as keyof typeof en),
+        settings: t("nav.settings"),
+        settingsGroup: (g) => t(`settings.group.${g.id}` as keyof typeof en),
+        settingsPage: (p) => t(`settings.page.${p.id}` as keyof typeof en),
       };
-      for (const [role, opens] of [
-        ["admin", "admin"],
-        ["member", "member"],
-        ["member", "admin"],
-      ] as const)
-        for (const p of hostPages({ role, opens, scope: null, words: real }))
+      for (const viewer of [ADMIN, MEMBER])
+        for (const p of hostPages({ ...viewer, scope: null, words: real }))
           expect(p.title, p.path).toBeTruthy();
     }
   });
@@ -148,8 +192,8 @@ describe("the bar's pages come from the nav", () => {
       icon: "House",
       audience: "member",
     };
-    const nav = (role: NavAudience, opens: NavAudience): NavGroupView[] => {
-      const groups = navFor(role, opens);
+    const nav = (role: NavAudience): NavGroupView[] => {
+      const groups = navFor(role);
       const [first, ...rest] = groups;
       const [section, ...others] = first!.sections;
       return [
@@ -164,8 +208,7 @@ describe("the bar's pages come from the nav", () => {
       ];
     };
     const pages = hostPages({
-      role: "admin",
-      opens: "admin",
+      ...ADMIN,
       scope: null,
       words,
       nav,
@@ -178,9 +221,7 @@ describe("the bar's pages come from the nav", () => {
       })
     );
     expect(
-      hostPages({ role: "admin", opens: "admin", scope: null, words }).map(
-        (p) => p.path
-      )
+      hostPages({ ...ADMIN, scope: null, words }).map((p) => p.path)
     ).not.toContain("/new-page");
   });
 });
@@ -193,8 +234,7 @@ describe("the bar's pages are the ones the viewer may open", () => {
       { kind: "project" as const, id: PROJECT },
     ]) {
       const pages = hostPages({
-        role: "member",
-        opens: "member",
+        ...MEMBER,
         scope,
         words,
       });
@@ -203,8 +243,7 @@ describe("the bar's pages are the ones the viewer may open", () => {
         expect(routeAccess(pathOnly(p.path)), p.path).not.toBe("admin");
     }
     const paths = hostPages({
-      role: "member",
-      opens: "member",
+      ...MEMBER,
       scope: null,
       words,
     }).map((p) => p.path);
@@ -219,20 +258,18 @@ describe("the bar's pages are the ones the viewer may open", () => {
       expect(paths).not.toContain(admin);
   });
 
-  it("an admin, and an owner who keeps operations off, are handed the admin pages", () => {
-    for (const role of ["admin", "member"] as const) {
-      const paths = hostPages({ role, opens: "admin", scope: null, words }).map(
-        (p) => p.path
-      );
-      expect(paths).toEqual(
-        expect.arrayContaining(["/permissions", "/permissions/roles", "/kinds"])
-      );
-    }
+  it("an admin is handed the admin pages", () => {
+    const paths = hostPages({ ...ADMIN, scope: null, words }).map(
+      (p) => p.path
+    );
+    expect(paths).toEqual(
+      expect.arrayContaining(["/permissions", "/permissions/roles", "/kinds"])
+    );
   });
 
   it("the route policy is asked again: a member page the nav would hand an admin path is dropped", () => {
-    const nav = (role: NavAudience, opens: NavAudience): NavGroupView[] => {
-      const groups = navFor(role, opens);
+    const nav = (role: NavAudience): NavGroupView[] => {
+      const groups = navFor(role);
       const [first, ...rest] = groups;
       const [section, ...others] = first!.sections;
       return [
@@ -260,8 +297,7 @@ describe("the bar's pages are the ones the viewer may open", () => {
     };
     expect(
       hostPages({
-        role: "member",
-        opens: "member",
+        ...MEMBER,
         scope: null,
         words,
         nav,
@@ -276,7 +312,7 @@ describe("the bar's pages are the ones the viewer may open", () => {
 describe("inside a space or a project, its pages first", () => {
   it("a space: its Home, its sections opened inside it, its Settings, then the pod's", () => {
     const scope = { kind: "workspace" as const, id: SPACE };
-    const pages = hostPages({ role: "admin", opens: "admin", scope, words });
+    const pages = hostPages({ ...ADMIN, scope, words });
     expect(pages[0]).toEqual({
       id: "scope:home",
       title: "Home",
@@ -296,22 +332,23 @@ describe("inside a space or a project, its pages first", () => {
         "scope:settings",
       ])
     );
-    // The scope's pages come in the pod sidebar's order: Data, Display, Engine.
+    // The scope's pages come in the pod sidebar's order: Interfaces, Data,
+    // Engine.
     const at = (id: string) => scoped.findIndex((p) => p.id === id);
-    expect(at("scope:section:data")).toBeLessThan(at("scope:page:views"));
     expect(at("scope:page:buildingBlocks")).toBeLessThan(
-      at("scope:section:engine")
+      at("scope:section:data")
     );
-    // Display and its three pages open inside the space too: Building blocks
+    expect(at("scope:section:data")).toBeLessThan(at("scope:section:engine"));
+    // Interfaces and its pages open inside the space too: Building blocks
     // on its first part (its bare address redirects and drops the query).
     const inSpace = `space=${SPACE}&scope=workspace%3A${SPACE}`;
-    // Display has no page of its own: Views stands for it, searchable as
-    // "Views" and as "Display" (its subtitle and keyword).
-    expect(pages.map((p) => p.id)).not.toContain("scope:section:display");
+    // In a space Interfaces opens on Views, which stands for it: searchable
+    // as "Views" and as "Interfaces" (its subtitle and keyword).
+    expect(pages.map((p) => p.id)).not.toContain("scope:section:interfaces");
     expect(pages.find((p) => p.id === "scope:page:views")).toEqual(
       expect.objectContaining({
-        subtitle: "Space · S:display",
-        keywords: ["S:display", "Space"],
+        subtitle: "Space · S:interfaces",
+        keywords: ["S:interfaces", "Space"],
       })
     );
     expect(pages.find((p) => p.id === "scope:page:views")?.path).toBe(
@@ -346,38 +383,27 @@ describe("inside a space or a project, its pages first", () => {
 
   it("a member in a space: its Home is their own page of it, no Settings", () => {
     const scope = { kind: "workspace" as const, id: SPACE };
-    const pages = hostPages({ role: "member", opens: "member", scope, words });
+    const pages = hostPages({ ...MEMBER, scope, words });
     expect(pages[0]?.path).toBe(`/open/workspace/${SPACE}`);
     expect(pages.map((p) => p.id)).not.toContain("scope:settings");
-    // Members see Documents (founder, 17 Dec 2026), so the space's Data row
-    // is theirs, and it opens the one Data page they may open, Documents
-    // in this space (the scope sidebar's own row), never the admin's /data.
-    // That row and its only page share one address, so the bar holds ONE
-    // entry for it: the Documents page, found by its name and by "Data".
-    const documents = pages.find(
-      (p) => p.path === `/documents?space=${SPACE}&scope=workspace%3A${SPACE}`
+    // The space's Data opens on its own page, with the records and documents
+    // they may read; Kinds stays an admin's.
+    const scoped = `scope=workspace%3A${SPACE}`;
+    const byId = (id: string) => pages.find((p) => p.id === id)?.path;
+    expect(byId("scope:section:data")).toBe(`/data?${scoped}`);
+    expect(byId("scope:page:documents")).toBe(
+      `/documents?space=${SPACE}&${scoped}`
     );
-    expect(documents).toEqual(
-      expect.objectContaining({
-        id: "scope:page:documents",
-        subtitle: "Space · S:data",
-        keywords: ["S:data", "Space"],
-      })
-    );
-    expect(pages.map((p) => p.id)).not.toContain("scope:section:data");
-    for (const p of pages) expect(pathOnly(p.path), p.id).not.toBe("/data");
-    // Views and Building blocks are admin pages: never a member's door.
-    // Display opens on the one page of it they may open, Pages.
-    for (const id of ["scope:page:views", "scope:page:buildingBlocks"])
-      expect(pages.map((p) => p.id)).not.toContain(id);
-    expect(pages.find((p) => p.id === "scope:page:pages")?.path).toBe(
-      `/pages?space=${SPACE}&scope=workspace%3A${SPACE}`
-    );
+    expect(byId("scope:page:kinds")).toBeUndefined();
+    expect(byId("scope:page:views")).toBe(`/views?space=${SPACE}&${scoped}`);
+    expect(byId("scope:page:pages")).toBe(`/pages?space=${SPACE}&${scoped}`);
+    // Engine is no section of a member's console.
+    expect(byId("scope:section:engine")).toBeUndefined();
   });
 
   it("a project: its Home, its sections, no Settings (a project has none yet)", () => {
     const scope = { kind: "project" as const, id: PROJECT };
-    const pages = hostPages({ role: "admin", opens: "admin", scope, words });
+    const pages = hostPages({ ...ADMIN, scope, words });
     expect(pages[0]).toEqual(
       expect.objectContaining({
         id: "scope:home",
@@ -408,12 +434,14 @@ describe("the pages fit the contract", () => {
   it("every page passes the frame's parser and the most a viewer gets fits one show", () => {
     const context = { workspaceId: SPACE, projectId: null, anchor: null };
     const pages = hostPages({
-      role: "admin",
-      opens: "admin",
+      ...ADMIN,
       scope: { kind: "workspace", id: SPACE },
       words: {
         section: (s) => s.label,
         page: (i) => i.label,
+        settings: "Settings",
+        settingsGroup: (g) => g.label,
+        settingsPage: (p) => p.label,
         scopeRow: (row) => (row === "home" ? "Home" : "Settings"),
         scope: (kind) => (kind === "workspace" ? "Space" : "Project"),
       },

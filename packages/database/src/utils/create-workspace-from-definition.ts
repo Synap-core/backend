@@ -20,6 +20,10 @@ import { templateStateSettings, writeTemplateState } from "./template-state.js";
 import { VIEW_NAME_STAMP_KEY } from "./template-item-name.js";
 import { kindNameStamps } from "./template-names.js";
 import {
+  definitionInLanguage,
+  readTemplateLabelsHere,
+} from "./template-definition-labels.js";
+import {
   ProfileRepository,
   declaredProfilePresentation,
   setProfilePresentation,
@@ -890,7 +894,16 @@ export async function createWorkspaceFromDefinition(
     workspaceId,
     userId,
   });
-  const { definition } = leftOut;
+  // Born in the pod's content language: its fields' and states' labels are
+  // what the template gives them there (`template-definition-labels.ts`).
+  const { definition } = definitionInLanguage(
+    leftOut.definition,
+    await readTemplateLabelsHere(dbConn, {
+      workspaceId: isResume ? workspaceId : null,
+      packageSlug,
+      labels: leftOut.definition.labels,
+    })
+  );
   // Before the first write: the system kinds linked without being declared.
   const undeclaredSystemProfiles = await resolveUndeclaredSystemProfiles(
     definition,

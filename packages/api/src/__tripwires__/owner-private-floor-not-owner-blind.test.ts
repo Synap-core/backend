@@ -104,6 +104,31 @@ function aliasesFor(source: string, table: string): string[] {
   return names;
 }
 
+/**
+ * Line numbers of every `workspaceLensWhere(<name>.workspaceId, …)` call that
+ * passes `includeGlobals: true`: that option adds every row in no space to the
+ * lens, with no owner term, the same shape as the bare floor.
+ */
+function globalsLensLines(source: string, name: string): number[] {
+  const re = new RegExp(
+    `\\bworkspaceLensWhere\\(\\s*${name}\\.workspaceId\\b`,
+    "g"
+  );
+  const lines: number[] = [];
+  for (const m of source.matchAll(re)) {
+    let depth = 0;
+    let end = source.indexOf("(", m.index);
+    for (; end < source.length; end++) {
+      if (source[end] === "(") depth++;
+      else if (source[end] === ")" && --depth === 0) break;
+    }
+    if (/includeGlobals:\s*true/.test(source.slice(m.index, end))) {
+      lines.push(source.slice(0, m.index).split("\n").length);
+    }
+  }
+  return lines;
+}
+
 describe("TRIPWIRE: ownerPrivate tables are never floored owner-blind", () => {
   const ownerPrivate = deriveOwnerPrivateTables();
   const files = SCAN_ROOTS.flatMap((root) => walk(root));
@@ -192,6 +217,35 @@ describe("TRIPWIRE: ownerPrivate tables are never floored owner-blind", () => {
         "",
         ...violations,
       ].join("\n")
+    ).toEqual([]);
+  });
+
+  it("finds no workspaceLensWhere(<ownerPrivate>, …, includeGlobals)", () => {
+    // NON-VACUITY: the detector sees the wrapped call, and only with the option.
+    const call = (opts: string) =>
+      `x =\n  workspaceLensWhere(\n    entities.workspaceId,\n    f(a),\n    ws${opts}\n  );`;
+    expect(
+      globalsLensLines(call(", { includeGlobals: true }"), "entities")
+    ).toEqual([2]);
+    expect(globalsLensLines(call(""), "entities")).toEqual([]);
+
+    const violations: string[] = [];
+    for (const file of files) {
+      const src = readFileSync(file, "utf8");
+      if (!src.includes("workspaceLensWhere(")) continue;
+      for (const table of ownerPrivate.filter((t) => !(t in EXEMPT))) {
+        for (const name of aliasesFor(src, table)) {
+          for (const line of globalsLensLines(src, name)) {
+            violations.push(
+              `${relative(join(API_SRC, "../.."), file)}:${line} (\`${table}\`)`
+            );
+          }
+        }
+      }
+    }
+    expect(
+      violations,
+      "`includeGlobals: true` admits every person's rows in no space. Use the table's own floor (`entityLensWhere` / `accessScopeWhere` with `includeGlobalsInLens`)."
     ).toEqual([]);
   });
 });

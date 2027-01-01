@@ -9,7 +9,7 @@
  *   2 preview   what it will look like, its settings, Enlarge, and SAVE
  *
  * Saving opens the page itself, and the page is where it is shared
- * (`made-page-share.tsx`): there is no Share before a page exists. Sharing the
+ * (`page-share.tsx`): there is no Share before a page exists. Sharing the
  * document as it is stays one quiet button away, until a page is chosen.
  *
  * It draws a `PanelState`; `page-door.tsx` holds it. ONE filled button a step,
@@ -22,11 +22,11 @@ import { X } from "lucide-react";
 import { resolveActionLabel } from "@synap-core/types/vocabulary";
 import { useConsoleLocale, useT } from "../../../lib/i18n/locale-provider";
 import {
-  ShareSections,
   currentShareLink,
   openShare,
   type ShareState,
 } from "../object/share/share-menu";
+import { ShareSteps } from "../object/share/share-steps";
 import { PERSONALIZE_CATALOGS } from "./copy";
 import { More, NameTemplate } from "./more-menu";
 import { Preview } from "./page-preview";
@@ -41,7 +41,6 @@ import { SettingsFields } from "./settings-fields";
 import { TemplateGallery } from "./template-gallery";
 import { TypeTabs } from "./type-tabs";
 import { useMyTemplates } from "./use-my-templates";
-import { WhoCanSee } from "./who-can-see";
 import { pageName, usePageLine } from "./words";
 
 export interface PagePanelProps {
@@ -373,43 +372,27 @@ function PreviewStep(props: PagePanelProps) {
   );
 }
 
+/** The document itself, shared: the list every Share opens, and its steps. */
 function DocumentAsItIs({
   documentId,
   documentShare,
-  workspaceId,
   spaceName,
   onMove,
   onClose,
 }: PagePanelProps) {
   const t = useT(PERSONALIZE_CATALOGS);
-  // The sections ask the pod only once they show.
+  // It asks the pod only once it shows.
   const latest = useRef(documentShare);
   latest.current = documentShare;
   useEffect(() => openShare(latest.current), []);
   return (
-    <Shell
+    <ShareSteps
+      share={documentShare}
       title={t("asItIs")}
+      spaceName={spaceName}
+      link={currentShareLink(`/open/document/${documentId}`)}
+      onOut={() => onMove({ do: "start" })}
       onClose={onClose}
-      foot={
-        <Button
-          size="sm"
-          variant="light"
-          onPress={() => onMove({ do: "start" })}
-        >
-          {t("back")}
-        </Button>
-      }
-    >
-      <WhoCanSee
-        share={documentShare}
-        workspaceId={workspaceId}
-        spaceName={spaceName}
-      />
-      <ShareSections
-        link={currentShareLink(`/open/document/${documentId}`)}
-        audience="document"
-        share={documentShare}
-      />
-    </Shell>
+    />
   );
 }

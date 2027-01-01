@@ -501,11 +501,12 @@ export function encodeAssertion(
  * pod's challenge. Throws {@link PasskeyCancelled} when the person closes
  * the prompt, or when no passkey of this pod is where the prompt looked
  * (WebAuthn, and an extension, report both as `NotAllowedError`); an Error
- * otherwise.
+ * otherwise. `signal` closes a prompt the person gave up on.
  */
 export async function getPasskeyAssertion(
   request: PresencePasskeyRequest,
-  route: PasskeyRoute = "page"
+  route: PasskeyRoute = "page",
+  signal?: AbortSignal
 ): Promise<PasskeyAssertionJSON> {
   if (!isPasskeyAssertionSupported()) {
     throw new Error("This browser can't use a passkey.");
@@ -514,7 +515,10 @@ export async function getPasskeyAssertion(
   try {
     credential = await callWebAuthn(
       "get",
-      { publicKey: passkeyRequestOptions(request) },
+      {
+        publicKey: passkeyRequestOptions(request),
+        ...(signal ? { signal } : {}),
+      },
       route
     );
   } catch (err) {

@@ -123,7 +123,7 @@ interface PageRow {
  * that says what to do. Who may is asked FIRST: a caller who may not learns
  * nothing of what the document is.
  */
-async function loadSharablePage(
+export async function loadSharablePage(
   database: Db,
   userId: string,
   documentId: string
@@ -183,6 +183,8 @@ export interface PageShareRequest {
   documentId: string;
   /** The version sent: the one the sharer previewed. */
   versionId: string;
+  /** The page as it was shown (`pageSending`): refused when it moved since. */
+  pageFingerprint?: string;
   email: string;
   /** A date sets it, `null` clears it, `undefined` keeps what the row has. */
   expiresAt?: Date | null;
@@ -297,6 +299,14 @@ export type PageShareResult =
       rowsWritten: number;
     };
 
+/** The page is not the one its sender was shown: nothing goes. */
+export const shownPageChanged = () =>
+  new TRPCError({
+    code: "CONFLICT",
+    message:
+      "This page changed since it was shown (its text, its name, its space or what it reads), so nothing was sent. Read it again, then send it.",
+  });
+
 /** THE door: a person is applied directly, an agent gets a proposal. */
 export async function sharePageWithPerson(
   actor: ShareActor,
@@ -308,6 +318,14 @@ export async function sharePageWithPerson(
   );
   const database = await getDb();
   const plan = await planPageShare(database, actor.userId, req);
+
+  const asked = await pageAsAsked(database, plan.page.id);
+  if (
+    req.pageFingerprint !== undefined &&
+    req.pageFingerprint !== asked.pageFingerprint
+  ) {
+    throw shownPageChanged();
+  }
 
   const perm = await checkPermissionOrPropose({
     userId: actor.userId,
@@ -331,7 +349,7 @@ export async function sharePageWithPerson(
       // What the reviewer decides on: the page, the version, the person and
       // the data that will be frozen into their copy. The page's name, its reads
       // and what holds the approval to both come from one read of it.
-      ...(await pageAsAsked(database, plan.page.id)),
+      ...asked,
       versionId: plan.versionId,
       versionNumber: plan.versionNumber,
       inviteEmail: plan.email,
@@ -352,6 +370,7 @@ export async function sharePageWithPerson(
     userId: actor.userId,
     agentUserId,
     agentApiKeyId: agentUserId ? (getRequestApiKeyId() ?? null) : null,
+    askedFingerprint: req.pageFingerprint,
     mintToken: mayReceiveShareSecret(actor, agentUserId),
   });
 }
@@ -366,7 +385,7 @@ export async function applyPageShare(
     /** The key the agent's proposal was filed with: its grant bounds the reads. */
     agentApiKeyId?: string | null;
     sourceProposalId?: string;
-    /** The page as an approved request asked for it (`pageAsAsked`). */
+    /** The page as it was asked for, or shown to who sends it (`pageAsAsked`). */
     askedFingerprint?: string;
     mintToken: boolean;
   }
@@ -399,11 +418,13 @@ export async function applyPageShare(
                   fingerprint: opts.askedFingerprint,
                   title: plan.page.title,
                   changed: () =>
-                    new TRPCError({
-                      code: "CONFLICT",
-                      message:
-                        "This page changed since it was asked to be shared (its name, its space or what it reads), so nothing was sent. Reject this request and ask to share it again to send the page as it is now.",
-                    }),
+                    opts.sourceProposalId
+                      ? new TRPCError({
+                          code: "CONFLICT",
+                          message:
+                            "This page changed since it was asked to be shared (its name, its space or what it reads), so nothing was sent. Reject this request and ask to share it again to send the page as it is now.",
+                        })
+                      : shownPageChanged(),
                 },
               }
             : {}),
@@ -674,7 +695,7 @@ export async function loadLiveShare(
  */
 export async function updatePageShare(
   actor: ShareActor,
-  req: { shareId: string; versionId: string }
+  req: { shareId: string; versionId: string; pageFingerprint?: string }
 ): Promise<PageShareResult> {
   const database = await getDb();
   const share = await loadManagedShare(database, actor.userId, req.shareId);
@@ -684,6 +705,7 @@ export async function updatePageShare(
   return sharePageWithPerson(actor, {
     documentId: share.pageId,
     versionId: req.versionId,
+    pageFingerprint: req.pageFingerprint,
     email: share.email,
     shareId: share.id,
   });

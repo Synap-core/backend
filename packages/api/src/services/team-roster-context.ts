@@ -23,6 +23,7 @@ import {
 } from "@synap/database";
 import type { getDb } from "@synap/database";
 import { createLogger } from "@synap-core/core";
+import { entityReadVisibleWhere } from "../access/entity-read-floor.js";
 
 const logger = createLogger({ module: "team-roster-context" });
 
@@ -103,6 +104,10 @@ function propertiesRecord(properties: unknown): Record<string, unknown> {
  *   2. email signal
  *   3. unique person title ilike user name (weak)
  *
+ * Both lookups read only records `userId` may read (the entity read floor):
+ * the roster names a record (its id, title, aliases) only to someone who may
+ * open it.
+ *
  * Agents are skipped. Never throws for missing data; empty roster is valid.
  * `userId` is who it is told to: somebody who does not read the space is told
  * nobody.
@@ -182,7 +187,8 @@ export async function loadTeamRosterForCapture(
         signalValue: entityIdentitySignals.signalValue,
       })
       .from(entityIdentitySignals)
-      .where(or(...signalClauses));
+      .innerJoin(entities, eq(entities.id, entityIdentitySignals.entityId))
+      .where(and(or(...signalClauses), entityReadVisibleWhere(opts.userId)));
   }
 
   const byExternalId = new Map<string, string>();
@@ -227,7 +233,8 @@ export async function loadTeamRosterForCapture(
         and(
           isNull(entities.deletedAt),
           eq(entities.type, "person"),
-          ilike(entities.title, escaped)
+          ilike(entities.title, escaped),
+          entityReadVisibleWhere(opts.userId)
         )
       )
       .limit(2);

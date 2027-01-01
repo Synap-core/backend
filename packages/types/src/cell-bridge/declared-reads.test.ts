@@ -104,6 +104,29 @@ describe("parseDeclaredWrites", () => {
     });
   });
 
+  it("send_line (a line in the person's name, frame contract 72) is declared only by a renderer bundle from Synap, like act", () => {
+    expect(parseDeclaredWrites([{ op: "send_line" }])).toEqual({
+      ok: false,
+      error:
+        'writes[0].op "send_line" is declared only by a renderer bundle from Synap.',
+    });
+    expect(
+      parseDeclaredWrites([{ op: "capture_text" }, { op: "send_line" }]).ok
+    ).toBe(false);
+    expect(
+      parseDeclaredWrites([{ op: "send_line" }], { liveOps: true })
+    ).toEqual({ ok: true, value: [{ op: "send_line" }] });
+  });
+
+  it("create_document and create_view are declared by any module cell (governed by the view's trust, not person-gesture ops)", () => {
+    expect(
+      parseDeclaredWrites([{ op: "create_document" }, { op: "create_view" }])
+    ).toEqual({
+      ok: true,
+      value: [{ op: "create_document" }, { op: "create_view" }],
+    });
+  });
+
   it("act (a block's action, as the person) is declared only where the install allows it: a bundle from Synap", () => {
     // A cell, a page, a package's cell: refused, so no other frame ever acts.
     expect(parseDeclaredWrites([{ op: "act" }])).toEqual({

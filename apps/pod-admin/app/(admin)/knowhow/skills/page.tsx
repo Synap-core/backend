@@ -60,6 +60,8 @@ import { DoorChip } from "../../../_lib/object/door-chip";
 import { kindIcon } from "../../../_lib/object/kind-icon";
 import { PersonalityChip } from "../../../_lib/object/views/agent-tabs";
 import { KnowhowNewButton } from "../_lib/new-menu";
+import { FindInMarketplace } from "../../marketplace/_lib/marketplace-link";
+import { getQueryKey } from "@trpc/react-query";
 
 const SpaceIcon = kindIcon("workspace");
 
@@ -268,9 +270,14 @@ function SkillsInner() {
         title={t("section.skills")}
         description={t("skills.description")}
         actions={
-          none || role !== "admin" ? undefined : (
-            <KnowhowNewButton only="skill" />
-          )
+          <>
+            <FindInMarketplace
+              kind="skill"
+              label={t("skills.find")}
+              reads={() => [getQueryKey(trpc.skills)]}
+            />
+            {!none && role === "admin" && <KnowhowNewButton only="skill" />}
+          </>
         }
       />
 
@@ -307,7 +314,17 @@ function SkillsInner() {
 
           {body()}
 
-          <ReachGapLine unread={overview.data?.unreadAgents} />
+          <ReachGapLine
+            unread={overview.data?.unreadAgents}
+            capped={
+              overview.data?.capped
+                ? {
+                    read: overview.data.agents.length,
+                    total: overview.data.agentsTotal,
+                  }
+                : null
+            }
+          />
         </>
       )}
     </PageShell>

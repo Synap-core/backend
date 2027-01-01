@@ -26,7 +26,7 @@
  * (`inlinePictureSrc`), anything else draws the caller's `fallback`.
  */
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   Button,
   Modal,
@@ -258,31 +258,36 @@ export function MediaFrame({
 }
 
 /**
- * A `MediaRef` signed for the person reading and drawn. `viaEntityId` names
- * the record the media is drawn FOR, so the pod checks that one record holds
- * it (`?entityId=` on the document door).
+ * One `ImageDraw`, with the full-size viewer an image opens in: what every
+ * caller of the door mounts. `MediaView` feeds it a signing; a document's
+ * image (`content/document-image.tsx`) the bytes the pod read for it.
  */
-export function MediaView({
-  media,
+export function MediaDraw({
+  draw,
   alt,
   size,
-  viaEntityId,
+  onRetry,
+  onMediaError,
+  onViewerChange,
 }: {
-  media: MediaRef;
+  draw: ImageDraw;
   alt: string;
   size: MediaSize;
-  viaEntityId?: string | null;
+  onRetry?: () => void;
+  onMediaError?: (src: string) => void;
+  /**
+   * The full-size viewer opens (told before it does) or is gone: a popover
+   * that holds the picture stays open under it. Pass a stable function.
+   */
+  onViewerChange?: (open: boolean) => void;
 }) {
-  const stored = media.via === "stored" ? media : null;
-  const sign = useStoredMedia(stored, { viaEntityId });
-  const [brokenSrc, setBrokenSrc] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
-  const draw = withLoadFailure(
-    imageDraw(media, stored ? sign : null, {
-      podConfigured: sign.podConfigured,
-    }),
-    brokenSrc
-  );
+  const showViewer = (next: boolean) => {
+    onViewerChange?.(next);
+    setOpen(next);
+  };
+  // Removed while its viewer is open: the viewer is gone too.
+  useEffect(() => () => onViewerChange?.(false), [onViewerChange]);
   // Only the full-size viewer needs a name here; the frame defaults its own by
   // what it draws (an image, a video or a recording).
   const name = alt.trim() || "Image";
@@ -293,25 +298,27 @@ export function MediaView({
         draw={draw}
         alt={alt}
         size={size}
-        onRetry={() => {
-          setBrokenSrc(null);
-          sign.refetch();
-        }}
-        onOpen={() => setOpen(true)}
-        onMediaError={setBrokenSrc}
+        onRetry={onRetry}
+        onOpen={() => showViewer(true)}
+        onMediaError={onMediaError}
       />
       {draw.state === "image" && (
         <Modal
           isOpen={open}
-          onClose={() => setOpen(false)}
+          onClose={() => showViewer(false)}
           size="5xl"
           scrollBehavior="inside"
+          // Above a popover that holds the picture: react-aria puts every
+          // popover at 100000, a modal at 50.
+          classNames={{ wrapper: "z-[100001]", backdrop: "z-[100001]" }}
         >
           <ModalContent>
             <ModalHeader className="flex items-center justify-between gap-3 pr-12 type-row-title font-semibold">
               <span className="truncate">{name}</span>
               <a
                 href={draw.src}
+                // A browser opens no `data:` address: it is saved instead.
+                download={draw.src.startsWith("data:") ? name : undefined}
                 className={`inline-flex shrink-0 items-center gap-1.5 type-meta font-normal text-foreground/75 ${DOOR}`}
               >
                 <Download aria-hidden="true" className="h-3.5 w-3.5" />
@@ -330,6 +337,49 @@ export function MediaView({
         </Modal>
       )}
     </>
+  );
+}
+
+/**
+ * A `MediaRef` signed for the person reading and drawn. `viaEntityId` names
+ * the record the media is drawn FOR, so the pod checks that one record holds
+ * it (`?entityId=` on the document door).
+ */
+export function MediaView({
+  media,
+  alt,
+  size,
+  viaEntityId,
+  onViewerChange,
+}: {
+  media: MediaRef;
+  alt: string;
+  size: MediaSize;
+  viaEntityId?: string | null;
+  /** See `MediaDraw`. */
+  onViewerChange?: (open: boolean) => void;
+}) {
+  const stored = media.via === "stored" ? media : null;
+  const sign = useStoredMedia(stored, { viaEntityId });
+  const [brokenSrc, setBrokenSrc] = useState<string | null>(null);
+  const draw = withLoadFailure(
+    imageDraw(media, stored ? sign : null, {
+      podConfigured: sign.podConfigured,
+    }),
+    brokenSrc
+  );
+  return (
+    <MediaDraw
+      draw={draw}
+      alt={alt}
+      size={size}
+      onRetry={() => {
+        setBrokenSrc(null);
+        sign.refetch();
+      }}
+      onMediaError={setBrokenSrc}
+      onViewerChange={onViewerChange}
+    />
   );
 }
 

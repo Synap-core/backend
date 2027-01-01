@@ -39,6 +39,7 @@ describe("the content types", () => {
     expect([...RENDERER_CONTENT_TYPES]).toEqual([
       "document",
       "slides",
+      "page",
       "entity-card",
       "entity-detail",
       ...ENGINE_PAGE_DEFAULT_SLOTS,
@@ -90,15 +91,24 @@ describe("what a subject is drawn as", () => {
         { kind: "document", documentId: "d", documentType: "markdown" },
         "document",
       ],
-      // Slides are their own content type, whatever their page's type is.
+      // What is edited by hand is its own content type, whatever its page's type is.
       [
         {
           kind: "document",
           documentId: "d",
           documentType: "html",
-          deck: true,
+          edits: "slides",
         },
         "slides",
+      ],
+      [
+        {
+          kind: "document",
+          documentId: "d",
+          documentType: "html",
+          edits: "page",
+        },
+        "page",
       ],
       [
         {

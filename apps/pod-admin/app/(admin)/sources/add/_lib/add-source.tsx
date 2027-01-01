@@ -75,7 +75,6 @@ import {
 } from "../../../../../lib/i18n/locale-provider";
 import { redirectToLoginIfUnauthorized } from "../../../../../lib/auth-redirect";
 import { readableError } from "../../../../../lib/format";
-import { navHref } from "../../../../../lib/console-nav";
 import { PageShell } from "../../../components/page-header";
 import { FilterChip, FilterRow } from "../../../components/filter-chip";
 
@@ -89,7 +88,7 @@ import {
 } from "../../../components/resource-row";
 import type { StatusKind } from "../../../components/status-pill";
 import { useConsoleRole } from "../../../components/side-nav-role";
-import { useMarketplaceModal } from "../../../marketplace/_lib/marketplace-modal";
+import { useGoToMarketplace } from "../../../marketplace/_lib/marketplace-link";
 import { ServiceMark } from "../../../../_lib/object/service-mark";
 import { CopyButton } from "../../../../_lib/copy-button";
 import { NewSecretInput } from "../../../../_lib/secret/new-secret-field";
@@ -354,7 +353,7 @@ function IntakeChips({
 function useFollowDoor() {
   const router = useRouter();
   const { returnTo, appReturn } = readConnectParams(useSearchParams());
-  const market = useMarketplaceModal();
+  const goToMarketplace = useGoToMarketplace();
   const offersKey = getQueryKey(trpc.connectors.intakeOffers, {});
   const follow = (door: OfferDoor): void => {
     if (door.kind !== "market") {
@@ -365,12 +364,7 @@ function useFollowDoor() {
       );
       return;
     }
-    // No modal (signed out): the Marketplace page keeps the way in.
-    if (!market) {
-      router.push(navHref("marketplace"));
-      return;
-    }
-    market.open({
+    goToMarketplace({
       ...(door.entry
         ? { entry: door.entry }
         : { filter: { kind: "capability" } }),
@@ -379,7 +373,7 @@ function useFollowDoor() {
       onInstalled: () => follow(door.then),
     });
   };
-  return { follow, market };
+  return { follow, goToMarketplace };
 }
 
 /** An offer's state as the tile's mark; installed with nothing to connect: none. */
@@ -651,7 +645,7 @@ function GridStep({ flow }: { flow: FlowState }) {
     isError: read.isError,
     data: read.data,
   });
-  const { follow, market } = useFollowDoor();
+  const { follow, goToMarketplace } = useFollowDoor();
   const statusOf = useOfferStatus();
   const [all, setAll] = useState(false);
   const answers = scratchAnswers(isAdmin, flow.intent);
@@ -779,9 +773,7 @@ function GridStep({ flow }: { flow: FlowState }) {
                 variant="flat"
                 radius="md"
                 onPress={() =>
-                  market
-                    ? market.open({ filter: { kind: "capability" } })
-                    : router.push(navHref("marketplace"))
+                  goToMarketplace({ filter: { kind: "capability" } })
                 }
               >
                 {t("grid.browse")}

@@ -670,6 +670,15 @@ describe("many records to delete with one approval", () => {
     expect(text(packSection(render()))).not.toContain("connected source");
   });
 
+  it("still warns, naming no source, when the person may see none of the links", () => {
+    state.proposal = removal(7, {}, { synced: { count: 2, providers: [] } });
+    const said = text(packSection(render()));
+    expect(said).toContain(
+      "2 records came from a connection. Its next sync will not bring them back; Undo does."
+    );
+    expect(said).not.toContain("()");
+  });
+
   it.each(["en", "fr"] as const)(
     "songs are never called goals, though their kind shares a goal's token (%s)",
     (locale) => {

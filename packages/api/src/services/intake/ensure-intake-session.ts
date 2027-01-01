@@ -43,6 +43,7 @@ import {
 } from "@synap/database";
 import type { SessionWorkspaceRung } from "@synap/database";
 import { bornOpenReceipt } from "../focus-sessions/born-open.js";
+import { bornAsksFirst } from "../../utils/session-governance.js";
 import { resolveVerifiedSessionId } from "../../routers/hub-protocol/_middleware/session.js";
 import {
   ensureImportPlaybook,
@@ -313,6 +314,13 @@ export async function ensureIntakeSession(
       subjectEntityId: input.subjectEntityId ?? null,
     });
     const placedWorkspaceId = placement.workspace.workspaceId;
+    // A run born under a session that asks first asks first too (a rerun's
+    // parent, a hand-off's parent, an agent's request): the strictest rule
+    // wins, tighten only. One derivation: `bornAsksFirst`.
+    const asksFirst = await bornAsksFirst({
+      parentSessionId: input.parentSessionId ?? null,
+      agentUserId: input.agentUserId ?? null,
+    });
     const reuseKeys = [
       ...(input.correlationKey
         ? [
@@ -353,6 +361,15 @@ export async function ensureIntakeSession(
         )
         .limit(1);
       if (existing) {
+        if (asksFirst) {
+          // A reused room takes the rule too: tighten only, never loosen.
+          await db
+            .update(focusSessions)
+            .set({
+              metadata: drizzleSql`COALESCE(${focusSessions.metadata}, '{}'::jsonb) || jsonb_build_object('governance', COALESCE(${focusSessions.metadata} -> 'governance', '{}'::jsonb) || '{"forceProposeWrites": true}'::jsonb)`,
+            })
+            .where(eq(focusSessions.id, existing.id));
+        }
         return {
           status: "minted",
           sessionId: existing.id,
@@ -395,6 +412,7 @@ export async function ensureIntakeSession(
         : {}),
       source: `intake:${input.door}`,
       extraMetadata: {
+        ...(asksFirst ? { governance: { forceProposeWrites: true } } : {}),
         // An agent's capture run is born open, like every agent start
         // (`born-open.ts`): the person sees it at once.
         ...bornOpenReceipt({

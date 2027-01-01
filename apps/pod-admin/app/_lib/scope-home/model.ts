@@ -346,8 +346,8 @@ export function homeViewsInput(workspaceId: string | null, search: string) {
 /**
  * Which tab a project's page opens on when the link names none (`?tab=`): a
  * map link (`?layer=`, plan d6587451) is for the map, so it opens the Map
- * tab with its focus; any other link opens the Home. Both project pages read
- * it (the console's `/projects/<id>` and `/open/project/<id>`).
+ * tab with its focus; any other link opens the Home. A project's and a space's
+ * page on `/open` read it; the console draws the map on a page of its own.
  */
 export function projectLandingTab(layer: string | null): "home" | "map" {
   return layer ? "map" : "home";

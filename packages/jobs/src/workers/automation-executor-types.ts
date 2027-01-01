@@ -4,6 +4,7 @@
  * module — and the main worker — can depend on the SAME `StepContext` /
  * `ExecutionPayload` shape without a circular import.
  */
+import type { AutomationReadScope } from "@synap-core/types/automations";
 import type {
   AutomationChainHop,
   TransitionCause,
@@ -170,6 +171,12 @@ export interface StepContext {
   automation: {
     id: string;
     state: Record<string, unknown>;
+    /**
+     * What its record reads return (`triggerConfig.readScope`, read by
+     * `runReadWhere`). Absent: the default, what everybody in the run's
+     * space reads.
+     */
+    readScope?: AutomationReadScope;
   };
 }
 

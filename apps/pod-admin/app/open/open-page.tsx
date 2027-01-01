@@ -152,7 +152,6 @@ export function PageReader({ kind, id, title, cell }: ObjectFramePage) {
                 <ShareMenuView
                   key="share"
                   link={currentShareLink(null)}
-                  audience="page"
                   share={share}
                   iconOnly
                 />
