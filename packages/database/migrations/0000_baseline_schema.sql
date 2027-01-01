@@ -3918,6 +3918,8 @@ ALTER TABLE "resource_shares" ADD COLUMN IF NOT EXISTS "published_collection" te
 -- fresh databases too, since it runs after this file.
 ALTER TABLE "resource_shares" ADD COLUMN IF NOT EXISTS "grantee_user_id" text;
 ALTER TABLE "resource_shares" ADD COLUMN IF NOT EXISTS "grantee_email" text;
+-- 0613 a public link kept, encrypted (its trigger is in 0613).
+ALTER TABLE "resource_shares" ADD COLUMN IF NOT EXISTS "token_encrypted" text;
 
 -- ─── 48. sync tables (sync_peers, sync_state, sync_conflicts) ────────────────
 

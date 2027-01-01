@@ -435,6 +435,8 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
     "shares.shareViewCopy":
       "one frozen copy of a view to one named person, as shares.sharePage; revocable",
     "shares.rotateLink": "replaces a share link (the old one stops)",
+    "shares.publicLink":
+      "hands back the link of a page the person already published and may stop; it makes and widens nothing",
     "shares.publish": "FOUNDER: publishes the person's own content; revocable",
     "shares.configureSite": "FOUNDER: a public site of the person's content",
     "shares.publishSite": "FOUNDER: a public site of the person's content",

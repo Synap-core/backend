@@ -32,6 +32,7 @@ import { TRPCError } from "@trpc/server";
 import { resourceShares, users, workspaces } from "@synap/database/schema";
 import {
   planPublish,
+  publishPinId,
   PublishPolicyDenied,
   PublishRecordRefused,
   type PublishRequest,
@@ -98,6 +99,8 @@ export interface PublicCopyStatus {
     publishedAt: Date | null;
     /** False after an agent's approved publish, until the owner mints the link. */
     hasToken: boolean;
+    /** It shows an older version than an update would publish now. */
+    behind: boolean;
   } | null;
 }
 
@@ -158,6 +161,7 @@ export async function publicCopyStatus(
       resourceType: plan.resourceType,
       resourceId: plan.resourceId,
       workspaceId: plan.workspaceId,
+      documentId: plan.documentId,
     };
   } catch (err) {
     if (!isShareRefusal(err)) throw err;
@@ -176,7 +180,7 @@ export async function publicCopyStatus(
     record = denied.record;
   }
 
-  const [rows, publicPagesOn, owns] = await Promise.all([
+  const [rows, publicPagesOn, owns, pinNow] = await Promise.all([
     database
       .select({
         audience: resourceShares.audience,
@@ -187,6 +191,7 @@ export async function publicCopyStatus(
         publishedAt: resourceShares.publishedAt,
         tokenHash: resourceShares.tokenHash,
         siteShareId: resourceShares.siteShareId,
+        pin: resourceShares.publishedDocumentVersionId,
       })
       .from(resourceShares)
       .where(
@@ -205,6 +210,7 @@ export async function publicCopyStatus(
     isHumanSession(actor)
       ? ownsWorkspace(database, actor.userId, record.workspaceId)
       : Promise.resolve(false),
+    publishPinId(database, record.documentId),
   ]);
 
   const askWho =
@@ -228,6 +234,7 @@ export async function publicCopyStatus(
           }),
           publishedAt: row.publishedAt,
           hasToken: !!row.tokenHash,
+          behind: pinNow !== null && row.pin !== pinNow,
         }
       : null,
   };

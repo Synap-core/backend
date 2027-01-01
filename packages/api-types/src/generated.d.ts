@@ -25616,6 +25616,25 @@ declare const OperationalEventTypes: {
 		readonly type: "sharing.delete.completed";
 		readonly waitable: false;
 	};
+	readonly SHARING_LINK_COPIED: {
+		readonly class: "fact";
+		readonly description: "A live public link was handed back to a person who may stop it. The link itself is never in it.";
+		readonly domain: "Sharing";
+		readonly label: "Public link shown again";
+		readonly payload: import("zod").ZodObject<{
+			resourceId: import("zod").ZodString;
+			resourceType: import("zod").ZodString;
+			shareId: import("zod").ZodString;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the share";
+			readonly type: "sharing";
+		};
+		readonly type: "sharing.copy_link.completed";
+		readonly waitable: false;
+	};
 	readonly SHARING_UPDATED: {
 		readonly class: "fact";
 		readonly description: "A share or a published site changed.";
@@ -39793,6 +39812,8 @@ export interface PublicCopyStatus {
 	publicPagesOn: boolean | null;
 	/** The record's standalone publication, or null (none, or refused). */
 	publication: {
+		/** It shows an older version than an update would publish now. */
+		behind: boolean;
 		/** False after an agent's approved publish, until the owner mints the link. */
 		hasToken: boolean;
 		/** Served on the public web right now (the one derivation). */
@@ -39800,6 +39821,21 @@ export interface PublicCopyStatus {
 		/** When the copy now served was taken. */
 		publishedAt: Date | null;
 	} | null;
+}
+export interface PublicLink {
+	/** The page a person opens, or null. */
+	link: string | null;
+	/**
+	 * Why there is none: no link is live, it was not kept (made before links
+	 * were, or this pod cannot encrypt it), or the pod hands out no page for it.
+	 */
+	missing: "no_address" | "not_kept" | "not_live" | null;
+}
+export interface SharedNow {
+	/** A public link works now. */
+	publicLink: boolean | null;
+	/** How many people have it by name; one whose access ended is not counted. */
+	people: number | null;
 }
 /** What a share did about the person's way in. */
 export interface PagePersonInvite {
@@ -82035,6 +82071,14 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: PublicCopyStatus;
 		}>;
+		publicLink: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				resourceId: string;
+				resourceType: "document" | "entity" | "project" | "view";
+			};
+			meta: object;
+			output: PublicLink;
+		}>;
 		publish: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				reasoning?: string | undefined;
@@ -82270,6 +82314,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: ViewCopyResult;
+		}>;
+		sharedNow: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				documentId: string;
+			};
+			meta: object;
+			output: SharedNow;
 		}>;
 		siteStatus: import("@trpc/server").TRPCQueryProcedure<{
 			input: ({
