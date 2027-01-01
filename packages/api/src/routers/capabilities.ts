@@ -26,6 +26,7 @@ import {
   credentialProcedure,
   podAdminProcedure,
 } from "../trpc.js";
+import { doorMeta } from "../access/door-rule.js";
 import {
   db,
   getDb,
@@ -752,6 +753,13 @@ export const capabilitiesRouter = router({
       }),
 
     update: protectedProcedure
+      .meta(
+        doorMeta({
+          class: "person-only",
+          act: "record.change",
+          target: { on: "row", table: "secrets", field: "credentialId" },
+        })
+      )
       .input(
         z.object({
           capabilityId: z.string().uuid(),
@@ -771,6 +779,13 @@ export const capabilitiesRouter = router({
       }),
 
     remove: protectedProcedure
+      .meta(
+        doorMeta({
+          class: "person-only",
+          act: "record.delete",
+          target: { on: "row", table: "secrets", field: "credentialId" },
+        })
+      )
       .input(
         z.object({
           capabilityId: z.string().uuid(),

@@ -59,9 +59,9 @@ const LIST = JSON.parse(
 
 /** The lists' sizes. Lower one when a row leaves; never raise it. */
 const CAPS: Record<DoorKind, number> = {
-  "app action": 1262,
+  "app action": 1215,
   "hub action": 103,
-  "hub route": 571,
+  "hub route": 556,
   "ai tool": 145,
   "automation step": 38,
   "reaction effect": 33,

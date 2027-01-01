@@ -801,6 +801,7 @@ export const presenceRouter = router({
      * Cloud: that sign-in never counts as fresh, however recent.)
      */
     begin: protectedProcedure
+      .meta(doorMeta({ class: "person-only", target: { on: "own" } }))
       .input(z.object({ label: z.string().trim().min(1).max(LABEL_MAX) }))
       .mutation(async ({ ctx, input }) => {
         assertSignedInPerson(ctx, SIGNED_IN);
@@ -825,6 +826,7 @@ export const presenceRouter = router({
      * approves it with that factor (`totp_enroll:<id>`).
      */
     confirm: protectedProcedure
+      .meta(doorMeta({ class: "person-only", target: { on: "own" } }))
       .input(
         z.object({
           id: z.string().uuid(),

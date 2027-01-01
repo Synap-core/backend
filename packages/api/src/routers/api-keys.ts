@@ -581,6 +581,13 @@ export const apiKeysRouter = router({
    * SECURITY: The key is displayed ONCE and cannot be retrieved later.
    */
   create: credentialProcedure
+    .meta(
+      doorMeta({
+        class: "governed",
+        act: "record.change",
+        target: { on: "own" },
+      })
+    )
     .input(presenceInput)
     .input(
       z
@@ -695,6 +702,13 @@ export const apiKeysRouter = router({
    * Revoke an API key
    */
   revoke: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "governed",
+        act: "record.delete",
+        target: { on: "row", table: "api_keys", field: "keyId" },
+      })
+    )
     .input(
       z.object({
         keyId: z.string().uuid(),
@@ -787,6 +801,13 @@ export const apiKeysRouter = router({
    * Rotate an API key (create new, revoke old)
    */
   rotate: credentialProcedure
+    .meta(
+      doorMeta({
+        class: "governed",
+        act: "record.change",
+        target: { on: "row", table: "api_keys", field: "keyId" },
+      })
+    )
     .input(presenceInput)
     .input(
       z.object({
@@ -909,6 +930,13 @@ export const apiKeysRouter = router({
    * requests live.
    */
   setGrants: credentialProcedure
+    .meta(
+      doorMeta({
+        class: "person-only",
+        act: "record.change",
+        target: { on: "row", table: "api_keys", field: "keyId" },
+      })
+    )
     .input(presenceInput)
     .input(
       z.object({
@@ -958,6 +986,17 @@ export const apiKeysRouter = router({
    * collects its keys once, at `POST /api/hub/setup/device/token`.
    */
   decideDeviceRequest: credentialProcedure
+    .meta(
+      doorMeta({
+        class: "person-only",
+        act: "record.change",
+        target: {
+          on: "row",
+          table: "device_auth_requests",
+          field: "requestId",
+        },
+      })
+    )
     .input(
       z.object({
         requestId: z.string().uuid(),
@@ -1034,6 +1073,13 @@ export const apiKeysRouter = router({
    * same mint as `create`.
    */
   decideKeyRequest: credentialProcedure
+    .meta(
+      doorMeta({
+        class: "person-only",
+        act: "record.change",
+        target: { on: "row", table: "key_requests", field: "requestId" },
+      })
+    )
     .input(
       z.object({
         requestId: z.string().uuid(),
@@ -1086,6 +1132,7 @@ export const apiKeysRouter = router({
   getMachineDefaults: podAdminProcedure.query(() => readMachineDefaults()),
 
   setMachineDefaults: podAdminProcedure
+    .meta(doorMeta({ class: "admin", target: { on: "pod" } }))
     .input(presenceInput)
     .use(requireFreshAuthentication)
     .input(z.object({ keyTtlDays: z.number().int() }))
@@ -1228,6 +1275,7 @@ export const apiKeysRouter = router({
    * Pod-admin only. Tied to the operator's userId for audit purposes.
    */
   createSystemKey: podAdminProcedure
+    .meta(doorMeta({ class: "admin", target: { on: "pod" } }))
     .input(presenceInput)
     .use(requireFreshAuthentication)
     .input(ServiceKeyInputSchema.refine(scopeOrUses, SCOPE_OR_USES))
@@ -1290,6 +1338,12 @@ export const apiKeysRouter = router({
    * Use this when provisioning credentials for external services via the connections UI.
    */
   adminCreateServiceKey: podAdminProcedure
+    .meta(
+      doorMeta({
+        class: "admin",
+        target: { on: "space", field: "workspaceId" },
+      })
+    )
     .input(presenceInput)
     .use(requireFreshAuthentication)
     .input(
@@ -1369,6 +1423,13 @@ export const apiKeysRouter = router({
    * audit 2026-10-28, F3); the server is the check a page edit cannot skip.
    */
   connectIntegration: credentialProcedure
+    .meta(
+      doorMeta({
+        class: "governed",
+        act: "record.change",
+        target: { on: "own" },
+      })
+    )
     .input(presenceInput)
     .input(
       z.object({
@@ -1553,6 +1614,7 @@ export const apiKeysRouter = router({
    * Minting on redeem (not here) means no plaintext key touches the browser.
    */
   beginMcpConnect: credentialProcedure
+    .meta(doorMeta({ class: "person-only", target: { on: "own" } }))
     .input(presenceInput)
     .input(
       z.object({
@@ -1972,6 +2034,13 @@ export const apiKeysRouter = router({
    * happen to know its UUID.
    */
   revokeForWorkspace: workspaceProcedure
+    .meta(
+      doorMeta({
+        class: "governed",
+        act: "record.delete",
+        target: { on: "row", table: "api_keys", field: "keyId" },
+      })
+    )
     .input(z.object({ keyId: z.string().uuid() }))
     .mutation(async ({ input, ctx }) => {
       if (!["owner", "admin"].includes(ctx.workspaceRole)) {
