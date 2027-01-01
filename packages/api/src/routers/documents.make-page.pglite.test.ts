@@ -638,6 +638,51 @@ describe("documents.makePage", () => {
       expect(await bodyOf(own.pageId)).toContain("Later words.");
     });
 
+    describe("a page that follows its document, read by somebody who may not read its newest words", () => {
+      /** The page's owner made it; it is then handed to `who`. */
+      async function handed(src: { id: string }, who: string) {
+        const { pageId } = await caller().makePage({
+          documentId: src.id,
+          ...BLANK,
+        });
+        await q(
+          `update documents set user_id = $2, workspace_id = null where id = $1`,
+          [pageId, who]
+        );
+        return pageId;
+      }
+
+      it("who reads releases only is told nothing of a change in the working text", async () => {
+        const src = await podWide(
+          "# Plan\n\nWorking words.\n",
+          "# Plan\n\nReleased words.\n"
+        );
+        const guest = await readerOf(src.id, "guest");
+        const pageId = await handed(src, guest.id);
+        const before = await guest.call.pageSource({ documentId: pageId });
+        await editSource(src, "# Plan\n\nLater words.\n");
+        const after = await guest.call.pageSource({ documentId: pageId });
+        // Nothing they are told moves, and no count or text is in it.
+        expect(after).toEqual(before);
+        expect(JSON.stringify(after)).not.toMatch(/Later|newer/);
+      });
+
+      it("who edits the page but cannot read the document is told nothing of it", async () => {
+        const src = await podWide("# Plan\n\nWords.\n");
+        const reader = await readerOf(src.id, "viewer");
+        const { pageId } = await reader.call.makePage({
+          documentId: src.id,
+          ...BLANK,
+        });
+        await q(`delete from project_members where user_id = $1`, [reader.id]);
+        const before = await reader.call.pageSource({ documentId: pageId });
+        await editSource(src, "# Plan\n\nLater words.\n");
+        const after = await reader.call.pageSource({ documentId: pageId });
+        expect(after).toEqual(before);
+        expect(after).toMatchObject({ source: null, changed: false });
+      });
+    });
+
     it("makes nothing for them of a document with no release", async () => {
       const src = await podWide("# Plan\n\nWorking words.\n");
       const guest = await readerOf(src.id, "guest");

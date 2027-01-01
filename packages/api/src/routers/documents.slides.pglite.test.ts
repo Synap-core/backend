@@ -1172,6 +1172,7 @@ describe("what a made page remembers it shows (documents.follows)", () => {
     source: string;
     page: number;
     seen: { revision: number; version: string | null };
+    from: Array<{ revision: number; version: string | null }>;
     known: string[];
     places: Record<
       string,
@@ -1394,5 +1395,54 @@ describe("what a made page remembers it shows (documents.follows)", () => {
     );
     expect(created.length).toBeGreaterThan(0);
     expect(JSON.stringify(created)).not.toContain("follows");
+  });
+  it("the document moves while the page is open: the save says what the saver had, and the change stays newer", async () => {
+    const { sourceId, pageId, deck, revision } = await makeSlides();
+    const made = (await follows(pageId))!;
+    // A person edits a paragraph of the document while the page is open.
+    await applyDocumentPatch({
+      userId: USER,
+      documentId: sourceId,
+      ops: [
+        {
+          op: "replace_text" as const,
+          old: "The terrace is ready.",
+          new: "The terrace opens in June.",
+        },
+      ],
+    });
+    expect(
+      (
+        await q<{ content_revision: number }>(
+          `select content_revision from documents where id = $1`,
+          [sourceId]
+        )
+      )[0]!.content_revision
+    ).toBe(2);
+    // The page, which still shows the words it had, is saved.
+    await caller().saveSlides({
+      documentId: pageId,
+      baseRevision: revision,
+      deck: moveSlide(deck, 0, 1),
+    });
+    const saved = (await follows(pageId))!;
+    expect(saved.page).toBe(2);
+    // Its words are still the first revision's, and it says so.
+    expect(saved.from).toEqual(made.from);
+    expect(saved.seen).toEqual(made.seen);
+    // Nothing of it is taken as handled: the same names, the same fingerprints.
+    expect(saved.known).toEqual(made.known);
+    expect(saved.places).toEqual(made.places);
+    // So the changed paragraph is still newer than the page: the fingerprint
+    // the document holds for its name is not the one the page remembers.
+    const [names] = await q<{ blocks: Array<{ n: string; h: string }> }>(
+      `select blocks from document_block_names where document_id = $1`,
+      [sourceId]
+    );
+    const current = new Map(names!.blocks.map((b) => [b.n, b.h]));
+    const newer = Object.values(saved.places)
+      .flat()
+      .filter((p) => p.s === "f" && current.get(p.n) !== p.h);
+    expect(newer).toHaveLength(1);
   });
 });
