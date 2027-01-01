@@ -1,9 +1,9 @@
 import { describe, it, expect } from "vitest";
-import { execFileSync } from "child_process";
 import { existsSync, readFileSync, readdirSync, statSync } from "fs";
 import { join, relative } from "path";
 import { fileURLToPath } from "url";
 import { stripComments } from "../../../../scripts/strip-comments.mjs";
+import { gitIn, resolveBase, whenBaseUnreadable } from "./ratchet-base.js";
 
 /**
  * TRIPWIRE — a fact is OWED in its write's transaction, never after its
@@ -209,61 +209,20 @@ function baseViolations(current: LedgerText, base: BaseLedger): string[] {
   return out;
 }
 
-/** CI must read main's copy; only a local run without origin/main skips. */
-function whenBaseUnreadable(env: NodeJS.ProcessEnv): "fail" | "skip" {
-  return env.CI && env.CI !== "false" ? "fail" : "skip";
-}
-
 const THIS_FILE = fileURLToPath(import.meta.url);
 const LEDGER_PATH = relative(REPO, THIS_FILE).split("\\").join("/");
 
 /**
- * CI's shallow checkout is shared by every test file of a shard, and other
- * tripwires fetch into it too. Git refuses a second shallow fetch while the
- * first holds `.git/shallow.lock`, so wait for it; any other error is thrown.
- */
-function retryOnShallowLock<T>(run: () => T, attempts = 30, waitMs = 1000): T {
-  for (let attempt = 1; ; attempt++) {
-    try {
-      return run();
-    } catch (error) {
-      if (attempt >= attempts || !String(error).includes("shallow.lock")) {
-        throw error;
-      }
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, waitMs);
-    }
-  }
-}
-
-/**
- * This file as main has it: at the merge base, else (CI) main's fetched tip.
- * `ledger: null` when the base has no such file.
+ * This file as main has it at the merge base. `ledger: null` when the base has
+ * no such file.
  */
 function readBaseLedger():
   { ref: string; ledger: BaseLedger | null } | { error: string } {
-  const git = (args: string[]) =>
-    execFileSync("git", args, {
-      cwd: REPO,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-      timeout: 60_000,
-    });
-  let ref: string;
-  try {
-    ref = git(["merge-base", "HEAD", "origin/main"]).trim();
-  } catch (mergeBaseError) {
-    if (whenBaseUnreadable(process.env) === "skip") {
-      return { error: `no merge base with origin/main: ${mergeBaseError}` };
-    }
-    try {
-      retryOnShallowLock(() =>
-        git(["fetch", "-q", "--depth=1", "origin", "main"])
-      );
-      ref = git(["rev-parse", "FETCH_HEAD"]).trim();
-    } catch (fetchError) {
-      return { error: `cannot fetch origin/main: ${fetchError}` };
-    }
-  }
+  const run = gitIn(REPO);
+  const base = resolveBase(run);
+  if ("error" in base) return base;
+  const { ref } = base;
+  const git = (args: string[]) => run(args).toString("utf8");
   const has = (spec: string) => {
     try {
       git(["cat-file", "-e", spec]);
@@ -272,19 +231,6 @@ function readBaseLedger():
       return false;
     }
   };
-  // A shallow clone can name a commit it does not hold: fetch it once.
-  if (!has(`${ref}^{tree}`)) {
-    try {
-      retryOnShallowLock(() =>
-        git(["fetch", "-q", "--no-tags", "--depth=1", "origin", ref])
-      );
-    } catch (fetchError) {
-      return { error: `cannot fetch ${ref}: ${fetchError}` };
-    }
-    if (!has(`${ref}^{tree}`)) {
-      return { error: `${ref} is not in this clone, even after fetching it` };
-    }
-  }
   if (!has(`${ref}:${LEDGER_PATH}`)) return { ref, ledger: null };
   try {
     const parsed = parseBaseSource(git(["show", `${ref}:${LEDGER_PATH}`]));
@@ -576,28 +522,6 @@ describe("a fact is owed in its write's transaction, never after commit", () => 
     expect(parseBaseSource(readFileSync(THIS_FILE, "utf8"))?.allowance).toEqual(
       POST_COMMIT_OWE_LEDGER
     );
-  });
-
-  it("waits out another fetch's shallow lock, and only that", () => {
-    let calls = 0;
-    const locked = () => {
-      if (++calls < 3) throw new Error("Unable to create '.git/shallow.lock'");
-      return "ok";
-    };
-    expect(retryOnShallowLock(locked, 5, 1)).toBe("ok");
-    expect(calls).toBe(3);
-    let others = 0;
-    expect(() =>
-      retryOnShallowLock(
-        () => {
-          others++;
-          throw new Error("could not resolve host");
-        },
-        5,
-        1
-      )
-    ).toThrow("could not resolve host");
-    expect(others).toBe(1);
   });
 
   it("an unreadable main ledger fails in CI and skips only locally", () => {

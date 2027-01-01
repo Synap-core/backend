@@ -469,12 +469,15 @@ function resolveRef(git: Git, o: Resolve): string | { error: string } {
   };
 }
 
-/** Main's tree at the merge base with origin/main (see the header). */
-export function readBase(
+/**
+ * The merge base with origin/main, present in this clone. THE ONE DOOR to
+ * main for a tripwire: it fetches under the shared lock, so a tripwire that
+ * fetched on its own would lose git's `shallow.lock` race against it.
+ */
+export function resolveBase(
   git: Git,
-  m: Matcher,
   opts: BaseOptions = {}
-): Base | { error: string } {
+): { ref: string } | { error: string } {
   const env = opts.env ?? process.env;
   const remote = opts.remote ?? "origin";
   const branch = opts.branch ?? "main";
@@ -567,8 +570,18 @@ export function readBase(
   } catch (e) {
     return { error: `ratchet base: ${errText(e)}` };
   }
-  if (typeof found !== "string") return found;
-  const ref = found;
+  return typeof found === "string" ? { ref: found } : found;
+}
+
+/** Main's tree at the merge base with origin/main (see the header). */
+export function readBase(
+  git: Git,
+  m: Matcher,
+  opts: BaseOptions = {}
+): Base | { error: string } {
+  const base = resolveBase(git, opts);
+  if ("error" in base) return base;
+  const { ref } = base;
 
   try {
     const renames = parseRenames(
