@@ -915,10 +915,19 @@ describe("somebody limited in the space, on a project they own", () => {
   // A Viewer they choose is a chosen Viewer: it views only (it reads every
   // kind, changes none), and the seat can be chosen back to Editor.
   it("a Viewer seat they choose for themselves views only, and can be chosen back", async () => {
-    const { me, give, may } = await owns(null);
+    const { me, project, give, may } = await owns(null);
     await give(me, "viewer");
     expect(await may()).toEqual({ changes: false, reads: true });
-    await give(me, "editor");
+    // Choosing again is the role door's (the seat door answers `exists` for a
+    // seat already held): the maker of the project gives themself Editor back.
+    const editor = (await roles(me).list()).find(
+      (r) => r.systemKey === "editor"
+    )!;
+    await roles(me).give({
+      roleId: editor.id,
+      userId: me,
+      at: { kind: "project", projectId: project },
+    });
     expect(await may()).toEqual({ changes: true, reads: true });
   });
 });
@@ -1059,6 +1068,13 @@ describe("an invite to the pod: a pod owner's or admin's seat decides by itself 
     await expect(podInvite(OLGA)).resolves.toBeDefined();
   });
 
+  /**
+   * A role for a pod ADMIN's seat: it sits on the Admin base (it names the
+   * vault, which only Admin covers), so the seat stays an admin's; the pod's
+   * owner alone makes or unmakes an admin.
+   */
+  const adminRole = (perms: string[]) => role([...perms, "vault.read"]);
+
   /** A pod admin whose role is CHOSEN on their pod seat: the one who is limited. */
   async function adminWithPodRole(perms: string[]) {
     const admin = await person();
@@ -1068,7 +1084,7 @@ describe("an invite to the pod: a pod owner's or admin's seat decides by itself 
       [admin]
     );
     await roles(OLGA).give({
-      roleId: await role(perms),
+      roleId: await adminRole(perms),
       userId: admin,
       at: { kind: "pod" },
     });
@@ -1098,7 +1114,7 @@ describe("an invite to the pod: a pod owner's or admin's seat decides by itself 
       teamRoleId: await role(["entity.*.read", "document.read"]),
     });
     await roles(OLGA).give({
-      roleId: await role(JOBS),
+      roleId: await adminRole(JOBS),
       userId: admin,
       at: { kind: "pod" },
     });
