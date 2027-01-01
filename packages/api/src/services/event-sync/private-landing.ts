@@ -265,15 +265,14 @@ export async function classifyRecords(
  * What a connection that is NOT personal for a kind may match (its owner chose
  * a space, or a pod admin made it pod-wide):
  *  - a record in no space: only the connection person's own;
- *  - a record in a space: any, for a pod-wide connection; one in the chosen
- *    space; elsewhere one the person may write (`writerMatchGuard`).
+ *  - a record in a space: any, for a pod-wide connection; else one the person
+ *    may write today (`writerMatchGuard`), whatever space they once chose.
  * Any other is `none`, or `held` when it carries this connection's own link (a
  * second record would collide with the link).
  */
 export async function sharedVerdicts(
   executor: Reader,
   who: { owner: string; connectionId: string },
-  chosen: readonly string[],
   ids: readonly string[]
 ): Promise<Map<string, MatchVerdict>> {
   const out = new Map<string, MatchVerdict>();
@@ -299,9 +298,7 @@ export async function sharedVerdicts(
     .where(inArray(entities.id, asked));
   for (const row of rows) {
     const own = row.workspaceId
-      ? conn?.podWide === true ||
-        chosen.includes(row.workspaceId) ||
-        (await mayWrite(row.id)) === "own"
+      ? conn?.podWide === true || (await mayWrite(row.id)) === "own"
       : row.userId === person ||
         (await personOfOwner(executor as never, row.userId)) === person;
     if (own) out.set(row.id, "own");
@@ -327,14 +324,11 @@ export async function sharedVerdicts(
 
 /** {@link sharedVerdicts} as the guard a run asks of one matched record. */
 export function sharedGuardFor(
-  ctx: Pick<SyncKindContext, "owner" | "connectionId" | "connectionSync">,
+  ctx: Pick<SyncKindContext, "owner" | "connectionId">,
   executor: Reader
 ): (entityId: string) => Promise<MatchVerdict> {
-  const chosen = chosenSpaceOf(ctx.connectionSync?.intake);
   return async (entityId) =>
-    (
-      await sharedVerdicts(executor, ctx, chosen ? [chosen] : [], [entityId])
-    ).get(entityId) ?? "none";
+    (await sharedVerdicts(executor, ctx, [entityId])).get(entityId) ?? "none";
 }
 
 /** Which of `ids` are live records (not removed). */
@@ -467,30 +461,15 @@ export async function connectionMatchRule(
   const applies = (kind: string | undefined) =>
     !conn ||
     (kind === undefined ? personalKinds.size > 0 : personalKinds.has(kind));
-  /** The spaces chosen for a kind, or for any kind when none is named. */
-  const chosenFor = (kind: string | undefined) =>
-    rows
-      .filter((r) => kind === undefined || r.kind === kind)
-      .flatMap((r) => chosenSpaceOf(r.intake) ?? []);
   const verdictsOf = async (
     executor: Reader,
     records: readonly { id: string; kind: string | undefined }[]
   ) => {
-    const out = await classifyRecords(
-      executor,
-      who,
-      records.filter((r) => applies(r.kind)).map((r) => r.id)
-    );
-    const shared = records.filter((r) => !applies(r.kind));
-    for (const kind of new Set(shared.map((r) => r.kind))) {
-      const answered = await sharedVerdicts(
-        executor,
-        who,
-        chosenFor(kind),
-        shared.filter((r) => r.kind === kind).map((r) => r.id)
-      );
-      for (const [id, v] of answered) out.set(id, v);
-    }
+    const idsOf = (personal: boolean) =>
+      records.filter((r) => applies(r.kind) === personal).map((r) => r.id);
+    const out = await classifyRecords(executor, who, idsOf(true));
+    const shared = await sharedVerdicts(executor, who, idsOf(false));
+    for (const [id, v] of shared) out.set(id, v);
     return out;
   };
   return {

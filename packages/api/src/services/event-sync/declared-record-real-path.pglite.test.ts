@@ -1437,6 +1437,26 @@ describe("e) one person's connection matches only records its owner reads", () =
     await q(`delete from connection_sync_state`);
   });
 
+  it("a chosen space the person now only reads: a colleague's record there is left as it is", async () => {
+    await withPages();
+    h.intake = { space: WS };
+    const theirs = await colleaguePage(WS);
+    const before = await stored(theirs);
+    const seat = (role: string) =>
+      q(
+        `update workspace_members set role = $3 where workspace_id = $1 and user_id = $2`,
+        [WS, OWNER, role]
+      );
+    await seat("viewer");
+    try {
+      await pageRun("steady");
+      expect(await stored(theirs)).toEqual(before);
+      expect(await pages()).toHaveLength(2);
+    } finally {
+      await seat("owner");
+    }
+  });
+
   it("an approval leaves alone a record a colleague made after the import was filed", async () => {
     await withPages();
     await pageRun("first");
