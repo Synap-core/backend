@@ -713,6 +713,79 @@ describe("somebody who may not read the record", () => {
       ASKED
     );
   });
+
+  it("a pack is read by who reads its records, gone ones included, as a request about one record is", async () => {
+    const updatePack = (ids: string[]) =>
+      request("entity/update_pack", randomUUID(), {
+        schema: 1,
+        batchId: randomUUID(),
+        items: ids.map((id) => ({
+          ref: id,
+          id,
+          subject: { kind: "company", name: SECRET },
+          patch: { description: ASKED },
+          before: { description: null },
+        })),
+      });
+    const deletePack = (ids: string[]) =>
+      request("entity/delete_pack", randomUUID(), {
+        schema: "delete_pack/1",
+        batchId: randomUUID(),
+        filedAt: new Date().toISOString(),
+        total: ids.length,
+        kinds: [],
+        items: ids.map((id) => ({ ref: id, name: ASKED, kind: "company" })),
+      });
+    const readable = await record(EDITOR, { space: W });
+    // As for one record: one no longer there at all, and one that was
+    // removed (a delete pack after it ran), whose owner left.
+    for (const recordId of [randomUUID(), await record(LEFT)]) {
+      await q(`update entities set deleted_at = now() where id = $1`, [
+        recordId,
+      ]);
+      for (const id of [
+        await updatePack([recordId]),
+        await updatePack([recordId, readable]),
+        await deletePack([recordId]),
+      ]) {
+        const seenBy = async (viewer: string) =>
+          JSON.stringify((await requestsNotNamedTo([id], viewer)).has(id));
+        expect(await seenBy(EDITOR)).toBe("true");
+        expect(
+          JSON.stringify(await as(EDITOR).get({ proposalId: id }))
+        ).not.toContain(ASKED);
+        // Made for them: their own history.
+        await q(`update proposals set subject_user_id = $2 where id = $1`, [
+          id,
+          KEEPER,
+        ]);
+        expect(await seenBy(KEEPER)).toBe("false");
+        // Decided by them; an agent that did is not a person.
+        for (const [who, hidden] of [
+          [EDITOR, "false"],
+          [AGENT, "true"],
+        ] as const) {
+          await q(`update proposals set reviewed_by = $2 where id = $1`, [
+            id,
+            who,
+          ]);
+          expect(await seenBy(who)).toBe(hidden);
+        }
+      }
+    }
+    // Control: every record it changes is there and readable.
+    const allThere = await updatePack([readable]);
+    expect(await requestsNotNamedTo([allThere], EDITOR)).toEqual(new Set());
+    // A capture names ids it makes: none is there, and it stays readable.
+    const capture = await request("entity/create", randomUUID(), {
+      source: "capture",
+      items: [{ ref: "n", id: randomUUID(), title: ASKED }],
+      operations: [
+        { op: "create_entity", ref: "n", profileSlug: "note", title: ASKED },
+      ],
+    });
+    expect(await requestsNotNamedTo([capture], EDITOR)).toEqual(new Set());
+  });
 });
 
 describe("the record's owner, with no seat in the request's space", () => {

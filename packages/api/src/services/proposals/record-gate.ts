@@ -54,6 +54,7 @@ import {
   type SQL,
 } from "@synap/database";
 import { isUuid } from "@synap-core/types/property-render";
+import { packRecordIds } from "@synap-core/types/proposals/item-pack";
 import {
   isSpaceWriteRole,
   SPACE_MANAGE_ROLES,
@@ -88,6 +89,8 @@ export interface RecordRequestRow {
   isSet?: boolean;
   /** Whether it is a set of operations, for a row whose `data` is only its ids. */
   hasOperations?: boolean;
+  /** A pack's stored payload, for a row whose `data` is only its ids. */
+  packData?: unknown;
 }
 
 const UUID_SQL =
@@ -139,6 +142,21 @@ export function recordIdsNamed(row: RecordRequestRow): Set<string> {
 /** Does the request change a record that must already exist? */
 function changesARecord(row: RecordRequestRow): boolean {
   return CHANGES_A_RECORD[row.targetType]?.has(row.proposalType ?? "") ?? false;
+}
+
+/**
+ * The records a request changes that were there when it was filed, so that
+ * one missing now is gone: its target (above), or each record a pack's items
+ * change (`packRecordIds`, @synap-core/types), never an id a pack makes.
+ */
+function recordsItChanges(row: RecordRequestRow): Set<string> {
+  const ids = new Set<string>();
+  const add = (value: string) => {
+    if (isUuid(value)) ids.add(value.toLowerCase());
+  };
+  if (changesARecord(row) && row.targetId) add(row.targetId);
+  for (const id of packRecordIds(row.packData ?? row.data) ?? []) add(id);
+  return ids;
 }
 
 /**
@@ -274,7 +292,10 @@ async function gateBy<R extends RecordRequestRow>(
   const notShown = new Set<R>();
   const partly = new Map<R, ReadonlySet<string>>();
   const named = new Map(rows.map((row) => [row, recordIdsNamed(row)]));
-  const ids = [...new Set([...named.values()].flatMap((s) => [...s]))];
+  const changed = new Map(rows.map((row) => [row, recordsItChanges(row)]));
+  const ids = [
+    ...new Set([...named.values(), ...changed.values()].flatMap((s) => [...s])),
+  ];
   if (ids.length === 0)
     return { withheld, undecidable, notShown, partly, gone };
   // ONE parameter for them all: a removal names up to 10,000 records, a page
@@ -316,12 +337,9 @@ async function gateBy<R extends RecordRequestRow>(
       undecidable.add(row);
       withheld.add(row);
       if (!unread.some((id) => live.has(id))) gone.add(row);
-    } else if (
-      changesARecord(row) &&
-      row.targetId &&
-      isUuid(row.targetId) &&
-      !exists.has(row.targetId.toLowerCase())
-    ) {
+    } else if ([...changed.get(row)!].some((id) => !exists.has(id))) {
+      // A record it changes is gone: what it copied cannot be shown to be
+      // readable (see the module comment).
       withheld.add(row);
       gone.add(row);
     }
@@ -341,6 +359,12 @@ async function namedIdRows(proposalIds: readonly string[]) {
       // As `operationsOf`: a set has at least one operation.
       hasOperations: drizzleSql<boolean>`coalesce(jsonb_typeof(${proposals.data} -> 'operations') = 'array'
         and jsonb_array_length(case when jsonb_typeof(${proposals.data} -> 'operations') = 'array' then ${proposals.data} -> 'operations' else '[]'::jsonb end) > 0, false)`,
+      // A pack's payload, for its items (`packRecordIds`): the shapes
+      // `readItemPackRefs` reads, items at the top, in the envelope, or held.
+      packData: drizzleSql<unknown>`(case when jsonb_typeof(${proposals.data} -> 'items') = 'array'
+        or jsonb_typeof(${proposals.data} -> 'data' -> 'items') = 'array'
+        or jsonb_typeof(${proposals.data} -> 'deferredWrites') = 'array'
+        then ${proposals.data} end)`,
       isSet: drizzleSql<boolean>`(jsonb_typeof(${proposals.data} -> 'operations') is not distinct from 'array'
         or (${proposals.targetType} in ${drizzleSql.raw(`('${CREATES_ONE.join("', '")}')`)}
           and ${proposals.proposalType} in ('create', ${proposals.targetType} || '.create')))`,

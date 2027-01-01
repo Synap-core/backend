@@ -185,6 +185,51 @@ export function readItemPackRefs(data: unknown): string[] {
     .filter((ref): ref is string => typeof ref === "string");
 }
 
+/**
+ * The records that already EXIST which a pack's items change, each once, in
+ * the pack's order; null when `data` is no pack (the same packs as
+ * {@link readItemPackRefs}). An update pack's `items[].id`, a delete pack's
+ * `items[].ref`, a cleanup item whose subject is a record (and the record a
+ * merge keeps), a held write that updates a record. Never an id an item MAKES:
+ * a new record's id says nothing when it is not there.
+ */
+export function packRecordIds(data: unknown): string[] | null {
+  const top = asRecord(data);
+  const ids: unknown[] = [];
+  const update = readUpdatePackItems(data);
+  const removal = readDeletePack(data);
+  if (update.batchId !== null) {
+    ids.push(...update.items.map((item) => item.id));
+  } else if (removal) {
+    ids.push(...removal.items.map((item) => item.ref));
+  } else if (Array.isArray(top?.items)) {
+    for (const raw of top.items) {
+      const item = asRecord(raw);
+      const subject = asRecord(item?.subject);
+      if (subject?.kind === "entity") ids.push(subject.id);
+      if (item?.action === "merge_entities") {
+        ids.push(asRecord(item.params)?.winnerId);
+      }
+    }
+  } else if (Array.isArray(top?.deferredWrites)) {
+    for (const raw of top.deferredWrites) {
+      const write = asRecord(raw);
+      if (write?.subjectType !== "entity" || write.action !== "update") {
+        continue;
+      }
+      const payload = asRecord(write.data);
+      ids.push(payload?.id ?? asRecord(payload?.data)?.id);
+    }
+  } else {
+    return null;
+  }
+  return [
+    ...new Set(
+      ids.filter((id): id is string => typeof id === "string" && id !== "")
+    ),
+  ];
+}
+
 // ── The update pack (`entity/update_pack`) ───────────────────────────────────
 
 export const UPDATE_PACK_SCHEMA = 1;
