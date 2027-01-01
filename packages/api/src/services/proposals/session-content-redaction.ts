@@ -137,7 +137,7 @@ interface RedactableRow {
  *    one person's, is withheld: the door that read it must project them (the
  *    row type requires them).
  * A request filed IN a space about a record kept elsewhere is the record
- * gate's (`record-gate.ts`): neutral words to whoever may not open it.
+ * gate's (`record-gate.ts`): neutral words to a reader who may not open it.
  */
 function isAnothersPersonal(row: RedactableRow, userId: string): boolean {
   const stamped =

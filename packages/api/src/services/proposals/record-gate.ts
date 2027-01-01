@@ -141,11 +141,11 @@ export function recordIdsNamed(row: RecordRequestRow): Set<string> {
 }
 
 /**
- * A request's event line in a space is read by the space's members, whoever
- * may open the records it names: it holds the request's words only when
- * every record it names lies in that space. Otherwise, and when where they lie
- * cannot be read, it holds the neutral words the request itself shows to a
- * reader who may not open them. A line in no space, or already one person's
+ * A request's event line in a space is read by every member of the space,
+ * whether or not they may open the records it names: it holds the request's
+ * words only when every record it names lies in that space. Otherwise, and
+ * when where they lie cannot be read, it holds the neutral words the request
+ * itself shows to a reader who may not open them. A line in no space, or already one person's
  * (`requestEventData`), is left as it is.
  */
 export async function requestLineInSpace(
