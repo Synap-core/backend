@@ -48,6 +48,7 @@ import {
   grantReadPredicate,
   personGrantReadClause,
 } from "../../../access/grant-read.js";
+import { teamRoleWriteDenial } from "../../../utils/team-role-write-check.js";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import "../../../access/grant-read.js";
 import { personGrantHubMiddleware } from "../../../access/person-grant.js";
@@ -387,5 +388,31 @@ describe("in no space, a pod seat with no chosen role follows the roles chosen o
     expect(await personGrantOf(db as never, removed)).not.toBeNull();
     await q(`delete from workspace_members where user_id = $1`, [removed]);
     expect(await personGrantOf(db as never, removed)).toBeNull();
+  });
+});
+
+describe("a Field worker's honest work in their own space is not refused by the no-space rule", () => {
+  const create = (
+    subjectType: string,
+    workspaceId: string | null,
+    profileSlug?: string
+  ) =>
+    teamRoleWriteDenial(FW, {
+      subjectType,
+      action: "create",
+      workspaceId,
+      data: profileSlug ? { profileSlug } : {},
+    });
+
+  it("a record of a kind their role allows, created in their space", async () => {
+    expect(await create("entity", W, "engagement")).toBeNull();
+  });
+
+  it("a document created in their space", async () => {
+    expect(await create("document", W)).toBeNull();
+  });
+
+  it("the same record made in no space, of a kind the role does not allow, is refused", async () => {
+    expect(await create("entity", null, "deal")).not.toBeNull();
   });
 });
