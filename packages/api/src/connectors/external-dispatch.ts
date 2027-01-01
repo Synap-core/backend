@@ -124,6 +124,7 @@ import type { MessagingConnector } from "./MessagingConnector.js";
 import {
   mailboxRefusalMessage,
   mailboxSendRefusal,
+  POD_MAILBOX,
   type MailboxRefusal,
 } from "../services/connectors/sees-conversation.js";
 import {
@@ -1508,8 +1509,9 @@ export async function sendExternalMessage(
     };
   }
   // The account is the caller's own, whichever door named it: a send by
-  // thread alone has no channel to scope it, so it is checked here.
-  if (requestMayNotUse(userId, input.proposalId)) {
+  // thread alone has no channel to scope it, so it is checked here. The pod's
+  // mailbox is nobody's own account: who sends from it was decided above.
+  if (provider !== POD_MAILBOX && requestMayNotUse(userId, input.proposalId)) {
     return {
       success: false,
       error: accountRefusalMessage(),
