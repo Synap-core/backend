@@ -31,10 +31,10 @@ import {
 
 const EVERYONE: AutomationAudience = "everyone";
 
+/** Both hold while they are away, once they are back, and for a guest. */
 export const AUTOMATION_OWNER_LEFT_SPACE =
-  "Paused: the person it runs for is no longer a member of this space.";
+  "Paused: the person it runs for was no longer a member of this space. Turn it on to start it again.";
 
-/** True while they are away, once they are back, and for a guest. */
 export const AUTOMATION_OWNER_LEFT_POD =
   "Paused: the person it runs for was no longer a member of this pod. Turn it on to start it again.";
 

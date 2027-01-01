@@ -112,7 +112,7 @@ describe("RunsColumn's count line", () => {
     setAmbientCatalogLocale("en");
     for (const why of [
       "Paused: the person it runs for was no longer a member of this pod. Turn it on to start it again.",
-      "Paused: the person it runs for is no longer a member of this space.",
+      "Paused: the person it runs for was no longer a member of this space. Turn it on to start it again.",
     ])
       for (const runs of [[], [run(0, "failed")]]) {
         const host = document.createElement("div");
