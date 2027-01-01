@@ -11,7 +11,7 @@
     "hub action": { "doors": 103, "withRule": 0, "withoutRule": 103 },
     "hub route": { "doors": 593, "withRule": 37, "withoutRule": 556 },
     "ai tool": { "doors": 146, "withRule": 16, "withoutRule": 130 },
-    "automation step": { "doors": 38, "withRule": 0, "withoutRule": 38 },
+    "automation step": { "doors": 38, "withRule": 1, "withoutRule": 37 },
     "reaction effect": { "doors": 33, "withRule": 0, "withoutRule": 33 }
   },
   "doors": [
@@ -19005,8 +19005,13 @@
       "kind": "automation step",
       "name": "output:entity_update",
       "key": null,
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "entities", "field": "entityId" }
+      },
+      "from": "written"
     },
     {
       "kind": "automation step",

@@ -1798,18 +1798,24 @@ process.on("uncaughtException", (error) => {
     } catch (err) {
       apiLogger.error({ err }, "Error flushing MCP tool timings");
     }
-    try {
-      doorReport.stop();
-      await doorReport.flushNow();
-    } catch (err) {
-      apiLogger.error({ err }, "Error flushing the door report");
-    }
+    // Before the jobs stop, which can take as long as Docker waits, and again
+    // after: those that finish meanwhile are counted too.
+    const flushDoorReport = async () => {
+      try {
+        doorReport.stop();
+        await doorReport.flushNow();
+      } catch (err) {
+        apiLogger.error({ err }, "Error flushing the door report");
+      }
+    };
+    await flushDoorReport();
     try {
       await stopBoss();
       apiLogger.info("pg-boss stopped");
     } catch (err) {
       apiLogger.error({ err }, "Error stopping pg-boss");
     }
+    await flushDoorReport();
     process.exit(0);
   });
 });

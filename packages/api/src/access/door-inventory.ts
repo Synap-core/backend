@@ -43,6 +43,7 @@ import {
 import {
   FLOW_NODE_TYPES,
   FLOW_OUTPUT_TYPES,
+  OUTPUT_STEP_DOORS,
 } from "../services/automations/validate-flow.js";
 import {
   credentialProcedure,
@@ -277,10 +278,7 @@ export function toolDoor(
 
 /** Every step kind; an `output` step is one door per thing it writes. */
 function stepDoors(): Door[] {
-  return [
-    ...FLOW_NODE_TYPES.filter((t) => t !== "output"),
-    ...FLOW_OUTPUT_TYPES.map((t) => `output:${t}`),
-  ].map((name) =>
+  const step = (name: string, rule?: DoorRule) =>
     door(
       {
         kind: "automation step",
@@ -288,10 +286,13 @@ function stepDoors(): Door[] {
         key: null,
         ...(READ_ONLY_NODE_TYPES.has(name) ? { class: "read" as const } : {}),
       },
-      undefined,
+      rule,
       null
-    )
-  );
+    );
+  return [
+    ...FLOW_NODE_TYPES.filter((t) => t !== "output").map((t) => step(t)),
+    ...FLOW_OUTPUT_TYPES.map((t) => step(`output:${t}`, OUTPUT_STEP_DOORS[t])),
+  ];
 }
 
 function effectDoors(): Door[] {

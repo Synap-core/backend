@@ -2027,7 +2027,6 @@
     "output:channel_message",
     "output:complete_outcome",
     "output:entity_create",
-    "output:entity_update",
     "output:facet_attach",
     "output:facet_detach",
     "output:facet_update",

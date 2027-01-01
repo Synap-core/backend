@@ -224,6 +224,32 @@ describe("the session's rule binds an AI, not a person", () => {
   });
 });
 
+describe("an automation stamped to ask first", () => {
+  const change = onRecord("record.change");
+  const input = { id: RECORD };
+  const stamped = (c: DoorCaller): DoorCaller => ({ ...c, asksFirst: true });
+
+  it("turns a yes into an ask, its owner's too, and nothing else", async () => {
+    expect(await answer(stamped(person(OWNER)), change, input)).toBe(
+      "ask: automation_asks_first"
+    );
+    expect(await answer(stamped(agent()), change, input)).toBe(
+      "ask: automation_asks_first"
+    );
+    expect(await answer(stamped(person(VIEWER)), change, input)).toBe(
+      "refuse: may_not_act"
+    );
+    expect(await answer(stamped(person(OWNER)), readRecord, input)).toBe(
+      "go ahead: may_read"
+    );
+    // Control: the same callers, not stamped.
+    expect(await answer(person(OWNER), change, input)).toBe(
+      "go ahead: may_act"
+    );
+    expect(await answer(agent(), change, input)).toBe("unknown: gate_decides");
+  });
+});
+
 describe("the other classes", () => {
   it("read: who reads the row, and who does not", async () => {
     expect(await answer(person(VIEWER), readRecord, { id: RECORD })).toBe(

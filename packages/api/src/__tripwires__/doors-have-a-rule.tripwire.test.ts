@@ -20,8 +20,8 @@
  *    the list shows it;
  *  - doors outside these six sets: the other Hono doors (`/api/files`,
  *    `/api/chat`, …) and live rooms;
- *  - a step kind or an effect has no place to write a rule yet: it stays
- *    listed.
+ *  - a step kind other than an output, and an effect, have no place to write
+ *    a rule yet: they stay listed.
  */
 import { readFileSync } from "node:fs";
 import { OpenAPIHono } from "@hono/zod-openapi";
@@ -63,7 +63,7 @@ const CAPS: Record<DoorKind, number> = {
   "hub action": 103,
   "hub route": 556,
   "ai tool": 130,
-  "automation step": 38,
+  "automation step": 37,
   "reaction effect": 33,
 };
 

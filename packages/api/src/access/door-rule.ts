@@ -12,6 +12,7 @@
  *  - an app action:  `podProcedure.meta(doorMeta({ … })).mutation(…)`
  *  - a Hub route:    `app.post("/x/:id", hubDoor({ … }), handler)`
  *  - an AI tool:     `defineTool({ door: { … }, access, … })`
+ *  - an output step: `OUTPUT_STEP_DOORS` (`services/automations/validate-flow.ts`)
  *
  * This file imports types only, so any router can import it.
  */

@@ -42,6 +42,11 @@ export interface DoorCaller extends Principal {
   readonly kind: DoorCallerKind;
   /** The session the request verifiably names. */
   readonly sessionId?: string | null;
+  /**
+   * The call is a run of an automation stamped to ask before it writes
+   * (`automationAsksFirst`): its governed writes ask, its owner's too.
+   */
+  readonly asksFirst?: boolean;
 }
 
 export type DoorVerdict = "go ahead" | "ask" | "refuse" | "unknown";
@@ -56,6 +61,7 @@ export type DoorReason =
   | "may_act"
   // ask, refuse
   | "session_asks_first"
+  | "automation_asks_first"
   | "trial_session"
   | "person_only"
   | "not_pod_admin"
@@ -160,17 +166,25 @@ function summed(
   };
 }
 
-/** What the session does to an answer. The rule binds AI writes, not a person's. */
+/**
+ * What the session does to an answer. The rule binds AI writes, not a
+ * person's; an automation's own stamp binds both, and turns only a yes.
+ */
 async function sessionStep(
   caller: DoorCaller,
   rule: DoorRule
 ): Promise<(a: DoorAnswer) => DoorAnswer> {
   const asks = asksFirstOf(rule);
+  const stamped = caller.asksFirst === true && rule.class === "governed";
+  const ownWord = (a: DoorAnswer): DoorAnswer =>
+    stamped && a.verdict === "go ahead"
+      ? { verdict: "ask", reason: "automation_asks_first" }
+      : a;
   if (
     caller.kind === "person" ||
     (asks === "go ahead" && rule.class !== "governed")
   )
-    return (a) => a;
+    return ownWord;
   const session = await readStrictestSessionRule([caller.sessionId]);
   return (a) => {
     if (a.verdict === "refuse") return a;
@@ -180,6 +194,7 @@ async function sessionStep(
     if (a.verdict === "unknown") return a;
     if (session.forceProposeWrites && asks === "propose")
       return { verdict: "ask", reason: "session_asks_first" };
+    if (stamped) return ownWord(a);
     return rule.class === "governed" ? unknown("gate_decides") : a;
   };
 }
