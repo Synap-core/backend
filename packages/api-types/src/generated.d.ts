@@ -19270,6 +19270,24 @@ export interface CapturePlacement {
 	};
 }
 /**
+ * What ONE key may touch: the UNION of its active grant scopes. A request is
+ * permitted when ANY scope permits it on its own — scopes never combine, so an
+ * app approved for "create People in Sales" and "read Notes in Finance" holds
+ * two scopes and can NOT create People in Finance (one flattened scope would
+ * have been the cross product). Never empty: a revoked/expired grant arrives as
+ * one deny-all scope (`permissions: []`).
+ */
+export interface KeyGrant {
+	readonly scopes: readonly GrantScope[];
+	/**
+	 * The APPLICATION this credential acts as (`grants.client_id` = the app's
+	 * `public_id`), or null for a bare key. Attribution, and never a widening:
+	 * the one place it is enforced TIGHTENS — an app's run of an outward verb
+	 * always proposes (`@synap/capability-gate`, decision 4A).
+	 */
+	readonly clientId: string | null;
+}
+/**
  * EventRecord - Database representation of an event
  *
  * This is the format returned from the database.
@@ -19461,24 +19479,6 @@ declare const OBJECT_ROOM_CONTEXT_TYPES: readonly [
 	"track"
 ];
 export type ObjectRoomType = (typeof OBJECT_ROOM_CONTEXT_TYPES)[number];
-/**
- * What ONE key may touch: the UNION of its active grant scopes. A request is
- * permitted when ANY scope permits it on its own — scopes never combine, so an
- * app approved for "create People in Sales" and "read Notes in Finance" holds
- * two scopes and can NOT create People in Finance (one flattened scope would
- * have been the cross product). Never empty: a revoked/expired grant arrives as
- * one deny-all scope (`permissions: []`).
- */
-export interface KeyGrant {
-	readonly scopes: readonly GrantScope[];
-	/**
-	 * The APPLICATION this credential acts as (`grants.client_id` = the app's
-	 * `public_id`), or null for a bare key. Attribution, and never a widening:
-	 * the one place it is enforced TIGHTENS — an app's run of an outward verb
-	 * always proposes (`@synap/capability-gate`, decision 4A).
-	 */
-	readonly clientId: string | null;
-}
 /**
  * What a key may touch, as a key list shows it:
  *   - `ungranted` — it never had a grant: it may touch NOTHING (P5);
@@ -55221,7 +55221,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				created: {
-					action: "created" | "linked" | "matched" | "updated";
+					action: "created" | "held" | "linked" | "matched" | "updated";
 					entityId: string;
 					profileSlug: string;
 					tempId: string;
