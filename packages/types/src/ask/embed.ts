@@ -19,6 +19,9 @@ import {
 } from "../focus-sessions/criterion-slot.js";
 import { askSlotStanding, type AskCardSlotSource } from "./card.js";
 import type { Ask } from "./index.js";
+// The code's TYPE only: its module carries the bridge's op tables.
+import type { CellBridgeErrorCode } from "../cell-bridge/error-codes.js";
+import { noPodAnswered } from "../cell-bridge/no-answer.js";
 
 /**
  * The read errors that mean "this question is not yours to see": hidden, not
@@ -30,6 +33,37 @@ export const ASK_EMBED_HIDDEN_CODES: ReadonlySet<string> = new Set([
   "FORBIDDEN",
   "BAD_REQUEST",
 ]);
+
+/**
+ * Why a question could not be read, when the failure said so: the sign-in
+ * ended, too much was asked at once, the pod did not answer, or the page
+ * drawing it may not read questions. Absent: any other failure.
+ */
+export type AskReadFailure = "signed-out" | "busy" | "unreachable" | "blocked";
+
+const FAILURE_OF: Partial<Record<CellBridgeErrorCode, AskReadFailure>> = {
+  UNAUTHORIZED: "signed-out",
+  TOO_MANY_REQUESTS: "busy",
+  UNREACHABLE: "unreachable",
+  FRAME_READ_UNDECLARED: "blocked",
+};
+
+/** The code a failed read carries: typed by a frame's host, or the pod's own. */
+function readErrorCode(error: unknown): string | null {
+  const data = (
+    error as { data?: { code?: unknown; reasonCode?: unknown } } | null
+  )?.data;
+  // It rides a FORBIDDEN, and must stay loud (`cellBridgeErrorCode`).
+  if (data?.reasonCode === "FRAME_READ_UNDECLARED")
+    return "FRAME_READ_UNDECLARED";
+  if (typeof data?.code === "string") return data.code;
+  return noPodAnswered(error) ? "UNREACHABLE" : null;
+}
+
+/** The failed line's catalog key (`askEmbedCopy`): the reason, else the plain one. */
+export function askFailedLine(read: { why?: AskReadFailure }) {
+  return read.why ? (`failed.${read.why}` as const) : "failed.line";
+}
 
 /** The embed's reference, or null when it names nothing. */
 export function askEmbedRef(
@@ -86,7 +120,13 @@ export type AskEmbedSource = AskCardSlotSource & {
 export type EmbedAskRead =
   | { state: "unresolved" }
   | { state: "loading" }
-  | { state: "failed"; retry?: () => void; retrying: boolean }
+  | {
+      state: "failed";
+      /** What went wrong, when the failure said so. */
+      why?: AskReadFailure;
+      retry?: () => void;
+      retrying: boolean;
+    }
   | { state: "hidden" }
   | { state: "closed" }
   | { state: "elsewhere" }
@@ -220,13 +260,16 @@ export function askEmbedRead(
   },
   ref: { sessionId: string; slot: string }
 ): EmbedAskRead {
+  const code = readErrorCode(query.error);
+  const why = code ? FAILURE_OF[code as CellBridgeErrorCode] : undefined;
   const failed = (): EmbedAskRead => ({
     state: "failed",
+    ...(why ? { why } : {}),
     ...(query.retry ? { retry: query.retry } : {}),
     retrying: query.isFetching === true,
   });
   if (query.error) {
-    const code = query.error.data?.code;
+    // By the typed reason: an undeclared read rides a FORBIDDEN and stays loud.
     return code && ASK_EMBED_HIDDEN_CODES.has(code)
       ? { state: "hidden" }
       : failed();

@@ -6,6 +6,7 @@
  * generated `workspaces:` type stays byte-identical.
  */
 
+import { doorMeta } from "../../access/door-rule.js";
 import { z } from "zod";
 import {
   podAdminProcedure,
@@ -265,6 +266,13 @@ export const inviteProcedures = {
    * Add member to workspace
    */
   addMember: credentialProcedure
+    .meta(
+      doorMeta({
+        class: "governed",
+        act: "space.manage",
+        target: { on: "space", field: "workspaceId" },
+      })
+    )
     .input(
       z.object({
         workspaceId: z.string().uuid(),
@@ -465,6 +473,13 @@ export const inviteProcedures = {
    * Remove member from workspace
    */
   removeMember: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "governed",
+        act: "space.manage",
+        target: { on: "space", field: "workspaceId" },
+      })
+    )
     .input(
       z.object({
         workspaceId: z.string().uuid(),
@@ -605,6 +620,13 @@ export const inviteProcedures = {
    * Update member role
    */
   updateMemberRole: credentialProcedure
+    .meta(
+      doorMeta({
+        class: "governed",
+        act: "space.manage",
+        target: { on: "space", field: "workspaceId" },
+      })
+    )
     .input(
       z.object({
         workspaceId: z.string().uuid(),
@@ -938,6 +960,12 @@ export const inviteProcedures = {
    * Revoke an invite (workspace or pod).
    */
   revokeInvite: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "person-only",
+        target: { on: "row", table: "invites", field: "id" },
+      })
+    )
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ input, ctx }) => {
       const invite = await db.query.invites.findFirst({
@@ -972,6 +1000,12 @@ export const inviteProcedures = {
    * the old one.
    */
   regenerateInvite: credentialProcedure
+    .meta(
+      doorMeta({
+        class: "person-only",
+        target: { on: "row", table: "invites", field: "id" },
+      })
+    )
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ input, ctx }) => {
       const invite = await db.query.invites.findFirst({
@@ -1919,6 +1953,12 @@ export const inviteProcedures = {
    * Reject an invite addressed to the current user (recipient decline).
    */
   rejectInvite: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "person-only",
+        target: { on: "row", table: "invites", field: "id" },
+      })
+    )
     .input(z.object({ id: z.string().uuid(), reason: z.string().optional() }))
     .mutation(async ({ input, ctx }) => {
       const me = await db.query.users.findFirst({

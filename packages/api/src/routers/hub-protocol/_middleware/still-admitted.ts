@@ -12,10 +12,12 @@
  */
 import type { Context } from "hono";
 import { createLogger } from "@synap-core/core";
-import { actingAccessOf } from "../../../access/pod-access.js";
-import { apiKeyService } from "../../../services/api-keys.js";
+import { and, apiKeys, db, eq, liveKeyWhere } from "@synap/database";
+import {
+  actingAccessOf,
+  keyActsForNobodyHere,
+} from "../../../access/pod-access.js";
 import type { HubVariables } from "../rest/_shared.js";
-import { extractBearerToken } from "./auth.js";
 
 const logger = createLogger({ module: "hub-still-admitted" });
 
@@ -25,9 +27,16 @@ export async function stillAdmitted(
   try {
     const keyId = c.get("apiKeyId");
     if (keyId) {
-      const token = extractBearerToken(c.req.header("authorization")) ?? "";
-      const key = await apiKeyService.getApiKeyStatus(token);
-      if (key.status !== "valid" || key.record.id !== keyId) return false;
+      const [key] = await db
+        .select({
+          userId: apiKeys.userId,
+          linkedUserId: apiKeys.linkedUserId,
+          parentKeyId: apiKeys.parentKeyId,
+        })
+        .from(apiKeys)
+        .where(and(eq(apiKeys.id, keyId), liveKeyWhere()))
+        .limit(1);
+      if (!key || (await keyActsForNobodyHere(key))) return false;
       // The AI service's own key reads for the person it names.
       const names =
         c.get("keyType") === "is_internal" &&

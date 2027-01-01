@@ -244,11 +244,17 @@ beforeAll(async () => {
   for (const [id, email] of [
     [OWNER, "owner@x"],
     [OTHER, "other@x"],
-  ])
+  ]) {
     await q(
       `insert into users (id, email, user_type) values ($1, $2, 'human')`,
       [id, email]
     );
+    // Their agents' keys work while they hold a place on the pod.
+    await q(
+      `insert into pod_members (id, user_id, pod_role) values (gen_random_uuid(), $1, 'member')`,
+      [id]
+    );
+  }
   await q(
     `insert into users (id, email, user_type, created_by_user_id, agent_type, agent_metadata)
      values ($1, 'agent@x', 'agent', $2, 'claude-code', $3::jsonb)`,

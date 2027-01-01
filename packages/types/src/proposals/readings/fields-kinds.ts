@@ -23,6 +23,7 @@ export const FIELD_READ_TYPES = [
   "capability/capability.install",
   "capability/capability.update",
   "capability/create",
+  "capability/delete",
   "capability/renderer.set",
   "capability/run",
   "cell/create",

@@ -84,7 +84,7 @@ beforeAll(async () => {
       cfg.columns as unknown as { name: string; getSQLType(): string }[]
     ).map((c) => {
       const t = c.getSQLType().replace(/\(.*\)/, "");
-      return `"${c.name}" ${/^(text|uuid|boolean|bigint|timestamp)/.test(t) ? t : "text"}`;
+      return `"${c.name}" ${/^(text|uuid|jsonb|boolean|bigint|timestamp)/.test(t) ? t : "text"}`;
     });
     await h.client!.exec(`create table "${cfg.name}" (${cols.join(", ")});`);
   }

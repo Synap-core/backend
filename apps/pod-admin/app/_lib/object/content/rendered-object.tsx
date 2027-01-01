@@ -61,6 +61,7 @@ import {
   CELL_FRAME_MAX_BYTES,
   MAP_HOST_SELECTS,
   cellDeclaresInput,
+  cellEditsByHand,
   cellMayAct,
   cellMayDictate,
   cellPresentation,
@@ -244,6 +245,7 @@ export function ModuleCell({
   turn,
   dictate,
   acts,
+  podLens,
   proposed,
   review,
   readSurface,
@@ -289,6 +291,8 @@ export function ModuleCell({
   dictate?: boolean;
   /** The frame may send a block's action: its installed cell declares `act` (`cellMayAct`). */
   acts?: boolean;
+  /** The frame may search the whole pod: it edits a page or slides by hand (`cellEditsByHand`). */
+  podLens?: boolean;
   /** A proposed state, for a cell that declared it (`CellByKey` checks). */
   proposed?: CellFrameProposed | null;
   /** A cell not approved yet: run in review mode (`ModuleFrame`). */
@@ -378,6 +382,7 @@ export function ModuleCell({
           turn={turn}
           dictate={dictate}
           acts={acts}
+          podLens={podLens}
           proposed={proposed}
           review={review}
           readSurface={readSurface ?? localHost.readSurface}
@@ -675,6 +680,10 @@ export function CellByKey({
         // A local pack's cell never acts: its code is not the pod's verified
         // bundle (`cellMayAct` trusts the INSTALLED row).
         acts={!review && !proposed && !query.local && cellMayAct(query.data)}
+        // The same row, for its search (frame contract 78); the pod checks it.
+        podLens={
+          !review && !proposed && !query.local && cellEditsByHand(query.data)
+        }
         {...(narrow ? { narrow } : {})}
         proposed={proposed ?? null}
         review={review ?? null}

@@ -58,6 +58,8 @@ import { KEYS_CATALOGS } from "./copy";
 import { formatRelative, readableError } from "../../../../lib/format";
 import {
   categoryLabel,
+  isPodKey,
+  podKeyMark,
   KEY_CATEGORIES,
   KEY_SORTS,
   KEY_STATUS_FILTERS,
@@ -470,6 +472,7 @@ export function KeyRow({
   const secondary = [
     // Which app / computer / agent holds it — the badge says what it is.
     holderName(apiKey),
+    isPodKey(apiKey) ? podKeyMark() : null,
     lastUsed,
     created,
   ]

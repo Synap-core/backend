@@ -43,7 +43,10 @@ vi.mock("@synap/events", async (importOriginal) => ({
   }),
 }));
 
-import { handleAutomationTriggerMatch } from "@synap/jobs/workers/automation-trigger-matcher.js";
+import {
+  dropNotReadingTheRecord,
+  handleAutomationTriggerMatch,
+} from "@synap/jobs/workers/automation-trigger-matcher.js";
 import {
   AUTOMATION_OWNER_LEFT_POD,
   AUTOMATION_OWNER_LEFT_SPACE,
@@ -701,18 +704,35 @@ describe("an event about a record kept for its person", () => {
           )
         ).rows.map((r) => [r.id, [r.status, r.error]])
       );
-    const id = await record(null);
+    // An event in no space starts nobody else's automation, so it asks nothing.
+    await announce(CREATE, await record(null), null);
+    expect([fired(gone), fired(between), fired(here)]).toEqual([0, 0, 0]);
+    expect((await states())[gone]).toEqual(["active", null]);
+
+    // Asked of a record everybody in its space reads.
+    const id = await record(WS);
+    const kept = async () =>
+      (
+        await dropNotReadingTheRecord(
+          [
+            { id: gone, createdBy: GONE, workspaceId: null },
+            { id: between, createdBy: BETWEEN, workspaceId: null },
+            { id: here, createdBy: OTHER, workspaceId: null },
+          ],
+          [PERSON],
+          id
+        )
+      ).map((a) => a.id);
     // A failed read stops the event, and pauses nothing.
     await q(`alter table pod_members rename to pod_members_away`);
     try {
-      await expect(announce(CREATE, id, null)).rejects.toThrow();
+      await expect(kept()).rejects.toThrow();
     } finally {
       await q(`alter table pod_members_away rename to pod_members`);
     }
     expect((await states())[gone]).toEqual(["active", null]);
 
-    await announce(CREATE, id, null);
-    expect([fired(gone), fired(between), fired(here)]).toEqual([0, 0, 0]);
+    expect(await kept()).toEqual([here]);
     expect(await states()).toEqual({
       [gone]: ["paused", AUTOMATION_OWNER_LEFT_POD],
       [between]: ["active", null],

@@ -24,6 +24,7 @@
  * the write-shape invariants, not the permission decision.
  */
 
+import { withIdentityLock } from "./identity-lock.js";
 import { and, eq } from "drizzle-orm";
 import { createLogger } from "@synap-core/core";
 import { entities } from "../schema/entities.js";
@@ -145,6 +146,8 @@ export interface MaterializeEntityOptions {
    * dedup reuses a row.
    */
   echo?: EchoReceipt;
+  /** See `IdentityLockOptions.whenBusy`. A job passes `fail` and retries. */
+  whenIdentityBusy?: "proceed" | "fail";
 }
 
 export interface MaterializeEntityOutcome {
@@ -168,6 +171,22 @@ export class RelationSlugEntityError extends Error {
 }
 
 export async function materializeEntity(
+  input: MaterializeEntityInput,
+  opts: MaterializeEntityOptions
+): Promise<MaterializeEntityOutcome> {
+  const signals =
+    opts.dedup === "identity-signal"
+      ? extractIdentitySignals(input.properties, { kind: input.profileSlug })
+      : [];
+  return withIdentityLock(
+    input.userId,
+    signals,
+    () => materializeUnlocked(input, opts),
+    { db: opts.db, whenBusy: opts.whenIdentityBusy }
+  );
+}
+
+async function materializeUnlocked(
   input: MaterializeEntityInput,
   opts: MaterializeEntityOptions
 ): Promise<MaterializeEntityOutcome> {

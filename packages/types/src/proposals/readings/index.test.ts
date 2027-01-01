@@ -309,6 +309,38 @@ const KEYED: Record<string, ProposalReadingRow> = {
     ...FIXTURES.outbound,
     targetType: "channel",
   },
+  // A send an automation that asks first planned: read from the stored plan.
+  "automation.send": {
+    targetType: "webhook",
+    targetId: "00000000-0000-4000-8000-0000000000b7",
+    proposalType: "automation.send",
+    data: {
+      targetType: "webhook",
+      changeType: "automation.send",
+      data: {
+        kind: "http",
+        step: "webhook",
+        method: "POST",
+        url: "https://hooks.example.com/in",
+        authoredUrl: "https://hooks.example.com/in",
+        headers: { Authorization: "vault://secret-1" },
+        authoredHeaders: { Authorization: "vault://secret-1" },
+        body: "{}",
+        automationId: "00000000-0000-4000-8000-0000000000a7",
+        runWorkspaceId: null,
+      },
+    },
+    request: {
+      data: {
+        kind: "http",
+        step: "webhook",
+        method: "POST",
+        url: "https://hooks.example.com/in",
+        headers: { Authorization: "vault://secret-1" },
+        body: "{}",
+      },
+    },
+  },
   "capability/capability.run": {
     targetType: "capability",
     proposalType: "capability.run",

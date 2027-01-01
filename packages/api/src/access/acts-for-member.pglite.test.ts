@@ -327,12 +327,12 @@ describe("a key acts for its person only while they hold access to the pod", () 
        values ($1,$2,'x-1',$3,'{}')`,
       [randomUUID(), held[1]!.id, OUTSIDE]
     );
-    const outside = () =>
-      hub
-        .request("/api/hub/entities", {
+    const outside = async () =>
+      (
+        await hub.request("/api/hub/entities", {
           headers: { ...bearer(secret), "x-delegated-operator-id": OUTSIDE },
         })
-        .then((res) => res.status);
+      ).status;
     expect(await outside()).toBe(200);
     await q(`alter table project_members rename to project_members_away`);
     try {

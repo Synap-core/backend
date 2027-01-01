@@ -1837,6 +1837,16 @@ async function executeAutomationFlow(params: {
                             producerAgentUserId,
                             governedAgentUserId: runContext.actorAgentUserId,
                             asksFirstWrites,
+                            asksFirstFiling: {
+                              automationId,
+                              automationRunId: runId,
+                              correlationId: runContext.rootRunId,
+                              sessionId: runContext.focusSessionId,
+                              openSession: ensureRunSession,
+                              stepRunId: stepRun.id,
+                              nodeId: childNode.id,
+                              loopIndex: context.loop?.index,
+                            },
                           }
                         );
                         break;
@@ -1990,6 +2000,16 @@ async function executeAutomationFlow(params: {
                 producerAgentUserId,
                 governedAgentUserId: runContext.actorAgentUserId,
                 asksFirstWrites,
+                asksFirstFiling: {
+                  automationId,
+                  automationRunId: runId,
+                  correlationId: runContext.rootRunId,
+                  sessionId: runContext.focusSessionId,
+                  openSession: ensureRunSession,
+                  stepRunId: stepRun.id,
+                  nodeId: node.id,
+                  loopIndex: context.loop?.index,
+                },
               });
               break;
             }
@@ -3092,7 +3112,7 @@ export async function handleAutomationExecute(job: {
     { maxRetries: 3, initialBackoffMs: 150 }
   );
   if (standing !== "in") {
-    const status =
+    const refusedAs =
       standing === "left"
         ? ("blocked_by_policy" as const)
         : ("skipped" as const);
@@ -3103,7 +3123,7 @@ export async function handleAutomationExecute(job: {
     const refused = await db
       .update(automationRuns)
       .set({
-        status,
+        status: refusedAs,
         errorMessage:
           standing === "left"
             ? automationOwnerLeftReason(automation.workspaceId)
@@ -3120,7 +3140,7 @@ export async function handleAutomationExecute(job: {
       )
       .returning({ id: automationRuns.id });
     if (refused.length > 0) {
-      await settleAutomationRunCounters({ automationId, status });
+      await settleAutomationRunCounters({ automationId, status: refusedAs });
     }
     if (standing === "left") {
       await pauseAutomationOwnerLeft(db, {
