@@ -52,6 +52,7 @@ import {
 import { isUuid } from "@synap-core/types/property-render";
 import type { CompositeProposalOperation } from "@synap-core/types/proposals";
 import { entityReadVisibleWhere } from "../../access/entity-read-floor.js";
+import { existingRecordOf } from "../proposals/record-references.js";
 import { chosenSpaceOf } from "./declared-record-kinds.js";
 import { publiclyProjectedAmong } from "../public-projection-reach.js";
 import { patchKindState, type KindSyncState } from "./sync-state-store.js";
@@ -437,22 +438,6 @@ const REF_FIELDS = [
   "toRef",
   "toEntityRef",
 ] as const;
-
-/**
- * The existing record an op would change or attach to, when it names one by id.
- * `create_link` is not judged: it joins steps of a plan, and an import never files one.
- */
-function existingRecordOf(op: CompositeProposalOperation): string | null {
-  const id =
-    op.op === "create_entity"
-      ? op.existingEntityId
-      : op.op === "update_entity"
-        ? op.entityId
-        : op.op === "create_document"
-          ? op.entityId
-          : undefined;
-  return id && isUuid(id) ? id : null;
-}
 
 /**
  * An import's operations, filed for a personal connection (`connectionSync`
