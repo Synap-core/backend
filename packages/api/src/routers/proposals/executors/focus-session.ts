@@ -1,3 +1,4 @@
+import { personInRequestSpace } from "../../../services/proposals/approved-request.js";
 import { TRPCError } from "@trpc/server";
 import { bornAsksFirst } from "../../../utils/session-governance.js";
 import {
@@ -88,6 +89,7 @@ import {
 import { objectRoomOf } from "../../../services/focus-sessions/session-room.js";
 import { ORIGIN_CHANNEL_META_KEY } from "../../../services/focus-sessions/session-metadata.js";
 import { loadVisibleProject } from "../../../services/projects/load-visible-project.js";
+import { assertWorkspaceWrite } from "../../../utils/workspace-write-access.js";
 import { grantWriteDenial } from "../../../utils/grant-write-check.js";
 import { approvedSessionGoal } from "../../../services/focus-sessions/session-update-goal.js";
 import { isUndoableSessionPatch } from "../../../services/focus-sessions/session-undo.js";
@@ -242,6 +244,25 @@ export function registerFocusSessionExecutors(): void {
         };
       }
 
+      // The session is its person's, who is in the space and may open the
+      // project; the right to start it is the approver's.
+      const ownerId = await personInRequestSpace(proposal, userId);
+      if (proposal.workspaceId) {
+        await assertWorkspaceWrite(db, userId, {
+          workspaceId: proposal.workspaceId,
+        });
+      }
+      if (
+        proposal.projectId &&
+        !(await loadVisibleProject(db, proposal.projectId, ownerId))
+      ) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "The person this request is for cannot open its project, so nothing was started.",
+        });
+      }
+
       // TRACK — re-checked at approval: the proposal sat in the queue, and the
       // track may since have been archived or deleted. A track that no longer
       // takes work is dropped and REPORTED on `refusals`; the session itself
@@ -394,7 +415,7 @@ export function registerFocusSessionExecutors(): void {
         proposedRoster.length > 0
           ? await (
               await import("../../../services/focus-sessions/hand-role.js")
-            ).roleAtApproval(userId, innerData, criteriaRefusals)
+            ).roleAtApproval(ownerId, innerData, criteriaRefusals)
           : null;
       // The start's room, by the direct door's rule (`session-room.ts`).
       const proposedRoom = await proposedSessionRoom(innerData.channelId);
@@ -462,9 +483,9 @@ export function registerFocusSessionExecutors(): void {
             trackStage: approvedTrackStage,
             subjectEntityId:
               (innerData.subjectEntityId as string | undefined) ?? null,
-            // userId = the operator/approver so update/list/complete (scoped by
-            // operator userId) can resolve this session.
-            userId,
+            // Its person, so their update/list/complete (scoped by user) and
+            // their agent's resolve this session.
+            userId: ownerId,
             title,
             goal,
             templateId: (innerData.templateId as string | undefined) ?? null,
@@ -516,7 +537,7 @@ export function registerFocusSessionExecutors(): void {
         // Each ask born on the row, recorded in the claim's transaction.
         if (row) {
           asked = await oweSlotsAsked(database, {
-            userId,
+            userId: ownerId,
             sessionId: row.id,
             before: [],
             after: (row.expectedOutputs ?? []) as ExpectedOutput[],
@@ -561,7 +582,7 @@ export function registerFocusSessionExecutors(): void {
           await tx.execute(
             drizzleSql`select pg_advisory_xact_lock(hashtext(${sessionTwinLockKey(
               {
-                userId,
+                userId: ownerId,
                 goal,
                 workspaceId: proposal.workspaceId,
                 projectId: proposal.projectId,
@@ -595,7 +616,7 @@ export function registerFocusSessionExecutors(): void {
           : undefined;
         const retryOfThisChain =
           correlationHolder &&
-          correlationHolder.userId === userId &&
+          correlationHolder.userId === ownerId &&
           normalizeGoal(correlationHolder.goal) === normalizeGoal(goal)
             ? correlationHolder
             : undefined;
@@ -604,7 +625,7 @@ export function registerFocusSessionExecutors(): void {
           (
             await findOpenSessionTwin({
               database: t,
-              userId,
+              userId: ownerId,
               goal,
               workspaceId: proposal.workspaceId,
               projectId: proposal.projectId,
@@ -685,7 +706,7 @@ export function registerFocusSessionExecutors(): void {
             projectId: proposal.projectId,
             trackId: approvedTrackId,
             trackStage: approvedTrackStage,
-            userId,
+            userId: ownerId,
             innerData,
             ownCriteria,
             criteriaRefusals,
@@ -715,7 +736,7 @@ export function registerFocusSessionExecutors(): void {
         const { fileDeclaredGradeSlots } =
           await import("../../../services/focus-sessions/evaluations/record.js");
         const grades = await fileDeclaredGradeSlots(created.id, {
-          asked: { userId, agentUserId: null },
+          asked: { userId: ownerId, agentUserId: null },
         });
         asked = [...asked, ...grades.askedOwed];
       }
@@ -912,7 +933,7 @@ export function registerFocusSessionExecutors(): void {
           await import("../../../services/focus-sessions/ensure-session-channel.js");
         await ensureSessionChannel({
           sessionId: created.id,
-          userId,
+          userId: ownerId,
           workspaceId: created.workspaceId,
           goal: created.goal,
         });
