@@ -37,7 +37,7 @@ const U = (n: number) =>
 
 type Fixture = {
   name: string;
-  proposalType: string;
+  proposalType: string | null;
   targetType: string;
   targetId: string | null;
   data: Record<string, unknown>;
@@ -115,7 +115,7 @@ const FIXTURES: Fixture[] = [
   },
   {
     name: "the verb from changeType (a create lands its target)",
-    proposalType: "automation",
+    proposalType: null,
     targetType: "automation",
     targetId: U(60),
     data: { changeType: "create", flowDefinition: { nodes: BIG } },
@@ -123,7 +123,7 @@ const FIXTURES: Fixture[] = [
   },
   {
     name: "the verb from changeType (a removal lands nothing)",
-    proposalType: "automation",
+    proposalType: null,
     targetType: "automation",
     targetId: U(70),
     data: { changeType: "delete", flowDefinition: { nodes: BIG } },
