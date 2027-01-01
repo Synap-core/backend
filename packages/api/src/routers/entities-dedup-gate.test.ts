@@ -45,6 +45,8 @@ import {
 } from "@synap/database";
 import { userVisibleWhere } from "../utils/user-visible-where.js";
 import { accessScopeWhere } from "../utils/project-scope.js";
+// The entity read floor a match is judged by, registered as the server does.
+import "../utils/object-room-floors.js";
 
 // ── Seed identifiers ─────────────────────────────────────────────────────────
 
