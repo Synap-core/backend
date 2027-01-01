@@ -344,6 +344,7 @@ describe("the page bridge host — what it answers", () => {
         type: "synap:query:result",
         id: `q${CELL_BRIDGE_MAX_IN_FLIGHT}`,
         error: "Too many reads at once. Wait for the others to finish.",
+        code: "TOO_MANY_REQUESTS",
       },
     ]);
     waiting.forEach((resolve) => resolve([]));
@@ -399,6 +400,7 @@ describe("the page bridge host — a read the page asks again", () => {
         type: "synap:query:result",
         id: "one-too-many",
         error: "Too many reads at once. Wait for the others to finish.",
+        code: "TOO_MANY_REQUESTS",
       },
     ]);
     slow.waiting.forEach((w) => w.resolve([]));

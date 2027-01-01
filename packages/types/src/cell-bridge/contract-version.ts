@@ -688,5 +688,13 @@
  *      space. An older pod answers for the page's space alone (its host drops
  *      the ask), so a bundle needs no new pod for it: it must not say "the
  *      whole pod" to a host under 78 (`hostContract`).
+ *
+ *  79  a failed READ says why (`error-codes.ts`): `UNAUTHORIZED` (signed
+ *      out), `TOO_MANY_REQUESTS` (the host's cap, the door's rate limit) and
+ *      `UNREACHABLE` (no pod answered) join `CELL_BRIDGE_ERROR_CODES`. A
+ *      write's answer never carries them (`cellBridgeWriteErrorCode`): no
+ *      code there still means it is not known whether the change was made. A
+ *      bundle needs nothing new: a host under 79 sends no code for these, and
+ *      the card then says only that it could not be loaded.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 78;
+export const CELL_BRIDGE_CONTRACT_VERSION = 79;

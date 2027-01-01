@@ -190,6 +190,7 @@ import {
  * 74 adds `type` to `relations.members` (a list made by hand).
  * 75 adds one image of a markdown document (`documents.image`).
  * 76 adds what the bar makes (`create_document`, `create_view`).
+ * 79 adds the error codes `UNAUTHORIZED`, `TOO_MANY_REQUESTS`, `UNREACHABLE`.
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -297,6 +298,9 @@ const RECORDED_SHAPES: Record<number, string> = {
   // 78: this test's own shape code run in Node, on top of 76 (77 is claimed by
   // another open change); without `editorPodLensOps` it gives back 76's hash.
   78: "c7ea9edf1a7026972b7d27d1a625779f3302694507ce590fd0e0bc6da01ea575",
+  // 79: this test's own shape code run in Node (the same script reproduces the
+  // recorded 78 hash without the three codes); CI checks it.
+  79: "6f37a006233f756aec61aede42452f66638b717b5d7aa6baea3e31a2da85138b",
 };
 
 describe("the frame contract's version", () => {
@@ -473,6 +477,10 @@ describe("the frame contract's version", () => {
       "FRAME_READ_UNDECLARED",
       // Frame contract 60.
       "ANSWER_TOO_LARGE",
+      // Frame contract 79.
+      "UNAUTHORIZED",
+      "TOO_MANY_REQUESTS",
+      "UNREACHABLE",
     ]);
   });
 

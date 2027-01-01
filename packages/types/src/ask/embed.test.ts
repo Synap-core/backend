@@ -7,9 +7,11 @@ import {
   askEmbedRead,
   askEmbedRef,
   askEmbedUnfiled,
+  askFailedLine,
   findAskSlot,
   receiptStands,
   type AskCardEvent,
+  type AskReadFailure,
   type AskReceipt,
   type AskSettleKind,
   type EmbedAskRead,
@@ -153,6 +155,38 @@ describe("askEmbedRead — each state is its own fact", () => {
       { sessionId: SESSION, slot: "x" }
     );
     expect(r.state).toBe("failed");
+  });
+
+  it("a failure says WHY when it knows, each with its own sentence; an unknown one says only that it failed", () => {
+    const failed = (error: unknown) =>
+      askEmbedRead(
+        { isLoading: false, error: error as never, data: undefined },
+        { sessionId: SESSION, slot: "x" }
+      ) as { state: string; why?: AskReadFailure };
+    const cases: Array<[unknown, AskReadFailure | undefined]> = [
+      [{ data: { code: "UNAUTHORIZED" } }, "signed-out"],
+      [{ data: { code: "TOO_MANY_REQUESTS" } }, "busy"],
+      [
+        { name: "TRPCClientError", cause: new TypeError("Failed to fetch") },
+        "unreachable",
+      ],
+      [{ data: { code: "FRAME_READ_UNDECLARED" } }, "blocked"],
+      [
+        { data: { code: "FORBIDDEN", reasonCode: "FRAME_READ_UNDECLARED" } },
+        "blocked",
+      ],
+      [{ data: { code: "INTERNAL_SERVER_ERROR" } }, undefined],
+      [{ data: { code: null } }, undefined],
+    ];
+    const lines = new Set<string>();
+    for (const [error, why] of cases) {
+      const r = failed(error);
+      expect(r.state).toBe("failed");
+      expect(r.why).toBe(why);
+      lines.add(askEmbedCopy.en[askFailedLine(r)]);
+    }
+    expect(lines.size).toBe(5);
+    for (const line of lines) expect(line).toContain("couldn’t be loaded");
   });
 
   it("NOT_FOUND / FORBIDDEN, an unknown slot and an ambiguous one are hidden", () => {
