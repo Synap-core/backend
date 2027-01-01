@@ -59871,6 +59871,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				changed?: undefined;
 				madeFrom: null;
 				mine?: undefined;
+				newest?: undefined;
 				source?: undefined;
 			} | {
 				changed: boolean;
@@ -59882,6 +59883,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					revision: number;
 				};
 				mine: boolean;
+				newest: {
+					added: number;
+					page: number;
+					removed: number;
+					state: "ready";
+					texts: number;
+				} | {
+					state: "unavailable";
+				} | null;
 				source: {
 					id: string;
 					revision: number;
@@ -60019,6 +60029,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				documentId: string;
 				message: string;
 				status: string;
+			};
+		}>;
+		useNewestWords: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				baseRevision: number;
+				documentId: string;
+			};
+			meta: object;
+			output: {
+				revision: number;
+				texts: number;
 			};
 		}>;
 		versions: import("@trpc/server").TRPCBuiltRouter<{
