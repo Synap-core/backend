@@ -695,6 +695,12 @@ function unverifiedMark(trust: string | null): { trust?: "asserted" } {
  * clause, as the timeline attributes it): one fact is one event, never two
  * events with one id. Page: the oldest `limit` facts of the whole set, so a
  * merged page keeps the exclusive-cursor contract.
+ *
+ * A row may report nothing (a run that is not a check). A page of only such
+ * rows would leave the cursor where it was and say `hasMore`, which a wait
+ * reads as news: it returned at once, every time, and the rows behind were
+ * never reached. So the read goes on until it has an event or no row is left,
+ * and `readThrough` says how far it read when it has none.
  */
 export async function readSessionOutcomeFacts(p: {
   /** `createdAt` bounds a first read (no `floor`): see `sessionFactsFirstReadSince`. */
@@ -711,11 +717,13 @@ export async function readSessionOutcomeFacts(p: {
 }): Promise<{
   events: Array<{ sessionId: string; event: SessionChangeEventBody }>;
   hasMore: boolean;
+  /** No event, but rows were read: the `at` of the last one. Else null. */
+  readThrough: string | null;
 }> {
   const prKinds = PR_KINDS.filter((k) => p.kinds.has(k));
   const checksKind = p.kinds.has("checks_finished");
   if ((prKinds.length === 0 && !checksKind) || p.sessions.length === 0) {
-    return { events: [], hasMore: false };
+    return { events: [], hasMore: false, readThrough: null };
   }
   const { floor, limit } = p;
   // A cursor's floor, else the sessions' own start (a first read): always a
@@ -783,97 +791,109 @@ export async function readSessionOutcomeFacts(p: {
       : [drizzleSql`${e.timestamp} > ${bound}::timestamptz`]),
   ];
   // The earlier-run probe stays with the checked read: it only drops rows.
-  const rows = !(await anyEvent(factsRead, named))
-    ? []
-    : await readEvents(factsRead, (ev) => {
-        const e = ev.c;
-        return db
-          .select({
-            id: e.id,
-            type: e.type,
-            data: e.data,
-            at: heardAt,
-            sessionId: owner,
-            // The pod's own stamp on how the fact arrived (`data.trust`).
-            trust: drizzleSql<string | null>`${e.data}->>'trust'`,
-          })
-          .from(ev.from)
-          .where(
-            and(
-              ev.where,
-              ...named(ev),
-              eventVisibleWhere({ userId: p.userId, roster: false }),
-              ...(checksKind ? [firstSettledRunWhere(ev, ci, bound)] : [])
-            )
+  const readRows = (offset: number) =>
+    readEvents(factsRead, (ev) => {
+      const e = ev.c;
+      return db
+        .select({
+          id: e.id,
+          type: e.type,
+          data: e.data,
+          at: heardAt,
+          sessionId: owner,
+          // The pod's own stamp on how the fact arrived (`data.trust`).
+          trust: drizzleSql<string | null>`${e.data}->>'trust'`,
+        })
+        .from(ev.from)
+        .where(
+          and(
+            ev.where,
+            ...named(ev),
+            eventVisibleWhere({ userId: p.userId, roster: false }),
+            ...(checksKind ? [firstSettledRunWhere(ev, ci, bound)] : [])
           )
-          .orderBy(asc(heardAt), asc(e.id))
-          .limit(limit + 1);
-      });
+        )
+        .orderBy(asc(heardAt), asc(e.id))
+        .limit(limit + 1)
+        .offset(offset);
+    });
+  let rows = !(await anyEvent(factsRead, named)) ? [] : await readRows(0);
   const events: Array<{ sessionId: string; event: SessionChangeEventBody }> =
     [];
-  for (const r of rows.slice(0, limit)) {
-    const d = (r.data ?? {}) as Record<string, unknown>;
-    if (r.type === ci) {
-      const checks = checksOf(d);
-      if (checks) {
-        events.push({
-          sessionId: r.sessionId,
-          event: {
-            kind: "checks_finished",
-            id: `event:${r.id}`,
-            at: r.at,
-            ...unverifiedMark(r.trust),
-            checks,
-            untrusted: Boolean(checks.early),
-            ...(checks.early
-              ? {
-                  earlyFenced: fenceUntrustedData(
-                    checks.early
-                      .map(
-                        (f) =>
-                          `${f.file ?? "(unknown file)"}${f.hint ? `: ${f.hint}` : ""}`
-                      )
-                      .join("\n"),
-                    "github actions early tripwires failure"
-                  ),
-                }
-              : {}),
-          },
-        });
+  for (let offset = 0; ;) {
+    for (const r of rows.slice(0, limit)) {
+      const d = (r.data ?? {}) as Record<string, unknown>;
+      if (r.type === ci) {
+        const checks = checksOf(d);
+        if (checks) {
+          events.push({
+            sessionId: r.sessionId,
+            event: {
+              kind: "checks_finished",
+              id: `event:${r.id}`,
+              at: r.at,
+              ...unverifiedMark(r.trust),
+              checks,
+              untrusted: Boolean(checks.early),
+              ...(checks.early
+                ? {
+                    earlyFenced: fenceUntrustedData(
+                      checks.early
+                        .map(
+                          (f) =>
+                            `${f.file ?? "(unknown file)"}${f.hint ? `: ${f.hint}` : ""}`
+                        )
+                        .join("\n"),
+                      "github actions early tripwires failure"
+                    ),
+                  }
+                : {}),
+            },
+          });
+        }
+        continue;
       }
-      continue;
-    }
-    const repo = typeof d.repo === "string" ? d.repo : null;
-    const number = typeof d.number === "number" ? d.number : null;
-    const url = typeof d.url === "string" ? d.url : null;
-    if (!repo || number === null || !url) continue;
-    const title =
-      typeof d.title === "string" && d.title.trim() ? d.title : null;
-    events.push({
-      sessionId: r.sessionId,
-      event: {
-        kind:
-          r.type === DEV_LOOP_EVENT_TYPES.prMerged ? "pr_merged" : "pr_closed",
-        id: `event:${r.id}`,
-        at: r.at,
-        ...unverifiedMark(r.trust),
-        untrusted: true,
-        fenced: title
-          ? fenceUntrustedData(title, "github pull request title")
-          : null,
-        pr: {
-          repo,
-          number,
-          url,
-          title,
-          intoDefault:
-            typeof d.intoDefault === "boolean" ? d.intoDefault : null,
-          base: typeof d.base === "string" ? d.base : null,
+      const repo = typeof d.repo === "string" ? d.repo : null;
+      const number = typeof d.number === "number" ? d.number : null;
+      const url = typeof d.url === "string" ? d.url : null;
+      if (!repo || number === null || !url) continue;
+      const title =
+        typeof d.title === "string" && d.title.trim() ? d.title : null;
+      events.push({
+        sessionId: r.sessionId,
+        event: {
+          kind:
+            r.type === DEV_LOOP_EVENT_TYPES.prMerged
+              ? "pr_merged"
+              : "pr_closed",
+          id: `event:${r.id}`,
+          at: r.at,
+          ...unverifiedMark(r.trust),
+          untrusted: true,
+          fenced: title
+            ? fenceUntrustedData(title, "github pull request title")
+            : null,
+          pr: {
+            repo,
+            number,
+            url,
+            title,
+            intoDefault:
+              typeof d.intoDefault === "boolean" ? d.intoDefault : null,
+            base: typeof d.base === "string" ? d.base : null,
+          },
         },
-      },
-    });
+      });
+    }
+    if (events.length > 0 || rows.length <= limit) break;
+    offset += limit;
+    rows = await readRows(offset);
   }
-  return { events, hasMore: rows.length > limit };
+  return {
+    events,
+    hasMore: rows.length > limit,
+    readThrough: events.length === 0 ? (rows.at(-1)?.at ?? null) : null,
+  };
 }
 
 export async function listSessionChanges(p: {
@@ -1212,6 +1232,7 @@ export async function listSessionChanges(p: {
     }
   }
 
+  let factsReadThrough: string | null = null;
   if (OUTCOME_FACT_KINDS.some((k) => p.kinds.has(k))) {
     const facts = await readSessionOutcomeFacts({
       sessions: [session],
@@ -1221,6 +1242,7 @@ export async function listSessionChanges(p: {
       limit,
     });
     sourceHasMore ||= facts.hasMore;
+    factsReadThrough = facts.readThrough;
     for (const f of facts.events) cursored.push(f.event);
   }
 
@@ -1549,9 +1571,10 @@ export async function listSessionChanges(p: {
   // Unread mode: an old unread answer must not pull the cursor back below the
   // floor (that would replay pre-wait history) — unless the page was cut, when
   // the cursor has to resume right after the last event handed out.
+  // An empty page with nothing behind it moves past the facts it read.
   const nextSince =
     lastAt === null
-      ? floor
+      ? (!hasMore && factsReadThrough) || floor
       : !since && floor && !hasMore && floor > lastAt
         ? floor
         : lastAt;

@@ -89,6 +89,7 @@ import {
   listConversationChanges,
   listConversationSessions,
 } from "../conversation-changes.js";
+import { listSessionChanges } from "../session-changes.js";
 
 const MIGRATIONS = resolve(__dirname, "../../../../../database/migrations");
 const M0504 = readFileSync(
@@ -571,6 +572,102 @@ describe("the first read of a session's signals: bounded by the session's start"
     expect(read).toHaveLength(2);
     for (const r of read) {
       expect(r.sql).toMatch(/"events"\."timestamp" > \$\d+::timestamptz/);
+    }
+  });
+});
+
+/**
+ * Rows the feed reads and reports nothing for (a run that is not a check).
+ * A page of only those must still move on: the cursor stood still with
+ * `hasMore`, so every wait returned at once and the fact behind them was never
+ * reached.
+ */
+describe("dev facts that report nothing: the cursor passes them", () => {
+  const BE = "Synap-core/backend";
+  const LIMIT = 2;
+  const KINDS = new Set(["pr_merged", "checks_finished"] as const);
+
+  const fact = (
+    owner: string,
+    type: string,
+    at: Date,
+    data: Record<string, unknown>
+  ) =>
+    q(
+      `insert into events (id, timestamp, type, subject_id, subject_type, data, user_id)
+       values (gen_random_uuid(), $1, $2, gen_random_uuid()::text, 'ci_run', $3::jsonb, $4)`,
+      [
+        at.toISOString(),
+        type,
+        JSON.stringify({
+          repo: BE,
+          sessionId: owner,
+          ingestedAt: at.toISOString(),
+          ...data,
+        }),
+        OWNER,
+      ]
+    );
+
+  /** LIMIT + 1 successful runs of a workflow that is not a check. */
+  const dropped = async (owner: string, from: number) => {
+    let last = new Date(from);
+    for (let i = 0; i <= LIMIT; i++) {
+      last = new Date(from + i * 10);
+      await fact(owner, "ci.finished", last, {
+        sha: randomUUID().replaceAll("-", ""),
+        status: "success",
+        workflow: "GitHub Actions",
+      });
+    }
+    return last.toISOString();
+  };
+
+  const read = async (owner: string, since: Date) => [
+    await listSessionChanges({
+      sessionId: owner,
+      userId: OWNER,
+      kinds: KINDS,
+      since,
+      limit: LIMIT,
+    }),
+    await listConversationChanges({
+      userId: OWNER,
+      conversation: CONVERSATION,
+      kinds: KINDS,
+      since,
+      limit: LIMIT,
+    }),
+  ];
+
+  it("reaches the fact behind limit + 1 of them", async () => {
+    const owner = await session({ clientKey: keyOf(CONVERSATION) });
+    // Past every fact the tests above wrote.
+    const from = Date.now() + 60_000;
+    await dropped(owner, from);
+    const at = new Date(from + 1000);
+    await fact(owner, "dev.pr_merged", at, {
+      number: 7901,
+      url: `https://github.com/${BE}/pull/7901`,
+      title: "t",
+    });
+
+    for (const page of await read(owner, new Date(from - 1))) {
+      expect(page!.events.map((e) => e.kind)).toEqual(["pr_merged"]);
+      expect(page!.nextSince).toBe(at.toISOString());
+      expect(page!.hasMore).toBe(false);
+    }
+  });
+
+  it("with nothing behind them: no hasMore, and the cursor moves past", async () => {
+    const owner = await session({ clientKey: keyOf(CONVERSATION) });
+    const from = Date.now() + 120_000;
+    const last = await dropped(owner, from);
+
+    for (const page of await read(owner, new Date(from - 1))) {
+      expect(page!.events).toEqual([]);
+      expect(page!.hasMore).toBe(false);
+      expect(page!.nextSince).toBe(last);
     }
   });
 });
