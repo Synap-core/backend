@@ -1210,7 +1210,11 @@ async function applyProposalApprovalInner(
       // An import graph's records file only into the projects their ops name
       // (see `Context.projectPlacementExplicitOnly`).
       projectPlacementExplicitOnly?: true;
+      // A session the pod guessed files nothing into its project
+      // (see `Context.sessionSource`).
+      sessionSource?: "derived";
     };
+    const guessedSession = storedSessionSource(proposal.data);
     const explicitOnlyCtx = proposalProjectExplicitOnly(proposal.data)
       ? ({ projectPlacementExplicitOnly: true } as const)
       : {};
@@ -1236,6 +1240,7 @@ async function applyProposalApprovalInner(
         governanceProposalId: proposal.id,
         agentUserId: proposal.agentUserId ?? null,
         ...explicitOnlyCtx,
+        ...(guessedSession ? { sessionSource: guessedSession } : {}),
       };
     } else {
       compositeCtx = {
@@ -1248,6 +1253,7 @@ async function applyProposalApprovalInner(
         governanceProposalId: proposal.id,
         agentUserId: proposal.agentUserId ?? null,
         ...explicitOnlyCtx,
+        ...(guessedSession ? { sessionSource: guessedSession } : {}),
       };
     }
 
