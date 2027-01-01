@@ -289,6 +289,10 @@ describe("PRINCIPAL is a LABEL, never a FILTER", () => {
     // older row falls to who wrote it.
     /^\s*subjectUserId: string \| null;$/,
     /^\s*const named = proposal\.subjectUserId \?\? proposal\.createdBy;$/,
+    // The send an automation planned is its owner's alone. The pod writes who
+    // that is when the run files it, so a row that names nobody is nobody's.
+    /^\s*return proposal\.subjectUserId === userId && !facts\.viewerIsAgent$/,
+    /^\s*subjectUserId: r\.subjectUserId,$/,
   ];
   const NO_SPACE_FIELDS = /^\s*"sourceId" \| "createdBy" \| "subjectUserId"$/;
 
