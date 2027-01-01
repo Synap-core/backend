@@ -122,7 +122,7 @@ import { tellOtherRooms } from "../tell-other-rooms.js";
 
 const q = (sql: string, params?: unknown[]) => h.client!.query(sql, params);
 const id = () => randomUUID();
-const [OLIVE, BEN, HELPER] = [id(), id(), id()];
+const [OLIVE, BEN, HELPER, LIMITED] = [id(), id(), id(), id()];
 const TEAM = id();
 /** Read by both; by Olive and her helper; by both, as the session's own room. */
 const [TEAM_ROOM, OWN_ROOM, SESSION_ROOM] = [id(), id(), id()];
@@ -159,7 +159,7 @@ const artifact = (
 beforeAll(async () => {
   await h.init();
   await h.client!.exec(pgliteAllTablesDdl());
-  for (const person of [OLIVE, BEN])
+  for (const person of [OLIVE, BEN, LIMITED])
     await q(
       `insert into users (id, email, name, user_type) values ($1, $1, 'P', 'human')`,
       [person]
@@ -177,6 +177,23 @@ beforeAll(async () => {
       `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'editor')`,
       [id(), TEAM, person]
     );
+  // A person a role limits, seated in a space of their own: what they hold
+  // is read with the roles, not the short way.
+  const limitedRole = (
+    await q(
+      `insert into grant_roles (name, permissions, for_people, base, came_from)
+       values ('Notes only', '{entity.note.read}'::text[], true, 'editor', 'person') returning id`
+    )
+  ).rows[0] as { id: string };
+  const OTHER = id();
+  await q(
+    `insert into workspaces (id, name, owner_id) values ($1, 'Other', $2)`,
+    [OTHER, LIMITED]
+  );
+  await q(
+    `insert into workspace_members (id, workspace_id, user_id, role, team_role_id) values ($1, $2, $3, 'editor', $4)`,
+    [id(), OTHER, LIMITED, limitedRole.id]
+  );
   for (const [room, type, space, about, aboutId] of [
     [TEAM_ROOM, "group", TEAM, null, null],
     [OWN_ROOM, "thread", null, null, null],
@@ -504,8 +521,10 @@ describe("what everybody may open", () => {
       // limits, then the one statement. One reader no role limits: the probe
       // and the statement; everyone else adds the same few for thirty as for two.
       expect(await asked(kind, [OLIVE])).toBeLessThanOrEqual(2);
-      const two = await asked(kind, [OLIVE, BEN]);
-      expect(await asked(kind, people), said()).toBe(two);
+      // Two readers, one of them limited by a role: the same statements as
+      // thirty (the short way answers only when no role limits anybody).
+      const two = await asked(kind, [OLIVE, LIMITED]);
+      expect(await asked(kind, [...people, LIMITED]), said()).toBe(two);
     }
     spy.mockRestore();
   });
