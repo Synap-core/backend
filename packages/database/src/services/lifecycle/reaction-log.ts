@@ -21,12 +21,15 @@ import {
   and,
   desc,
   eq,
+  exists,
   inArray,
+  not,
   or,
   sql,
   type AnyColumn,
   type SQL,
 } from "drizzle-orm";
+import { QueryBuilder } from "drizzle-orm/pg-core";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { DAY_MS } from "@synap-core/types/time";
 import type * as schema from "../../schema/index.js";
@@ -260,11 +263,19 @@ export function reactionRequestVisibleWhere(
     userId === null
       ? sql`NOT ${personalRequestSql()}`
       : personalRequestReadableWhere(userId);
-  return sql`NOT EXISTS (
-    SELECT 1 FROM ${proposals}
-     WHERE ${proposals.id} IN (${refId("source")}, ${refId("target")}, ${uuidFromTextSql(sql`${data}->>'proposalId'`)})
-       AND NOT (${readable})
-  )`;
+  // Built as its own subquery: a relational read (`findMany`) moves every
+  // column of its WHERE onto its own table, and would read `proposals.id` as
+  // the log row's.
+  return not(
+    exists(
+      new QueryBuilder()
+        .select({ one: sql`1` })
+        .from(proposals)
+        .where(
+          sql`${proposals.id} IN (${refId("source")}, ${refId("target")}, ${uuidFromTextSql(sql`${data}->>'proposalId'`)}) AND NOT (${readable})`
+        )
+    )
+  );
 }
 
 /** One logged outcome, as a reader sees it (newest first). */
