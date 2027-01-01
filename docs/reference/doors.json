@@ -7,9 +7,9 @@
     "key": "How a limited key is bounded at this door today (access/grant-door-fence.ts); none: no key reaches it."
   },
   "counts": {
-    "app action": { "doors": 1360, "withRule": 69, "withoutRule": 1291 },
+    "app action": { "doors": 1360, "withRule": 145, "withoutRule": 1215 },
     "hub action": { "doors": 103, "withRule": 0, "withoutRule": 103 },
-    "hub route": { "doors": 593, "withRule": 17, "withoutRule": 576 },
+    "hub route": { "doors": 593, "withRule": 37, "withoutRule": 556 },
     "ai tool": { "doors": 146, "withRule": 16, "withoutRule": 130 },
     "automation step": { "doors": 38, "withRule": 0, "withoutRule": 38 },
     "reaction effect": { "doors": 33, "withRule": 0, "withoutRule": 33 }
@@ -63,8 +63,13 @@
       "name": "access.requests.dismiss",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "act": "record.change",
+        "target": { "on": "row", "table": "access_requests", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -452,32 +457,52 @@
       "name": "aiProviderCredentials.removeForUser",
       "key": "none",
       "base": "podProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "act": "record.delete",
+        "target": { "on": "own" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "aiProviderCredentials.removeForWorkspace",
       "key": "none",
       "base": "podProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "act": "space.manage",
+        "target": { "on": "space", "field": "workspaceId" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "aiProviderCredentials.upsertForUser",
       "key": "none",
       "base": "podProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "act": "record.change",
+        "target": { "on": "own" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "aiProviderCredentials.upsertForWorkspace",
       "key": "none",
       "base": "podProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "act": "space.manage",
+        "target": { "on": "space", "field": "workspaceId" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -485,8 +510,8 @@
       "key": "none",
       "base": "podAdminProcedure",
       "class": "admin",
-      "rule": null,
-      "from": null
+      "rule": { "class": "admin", "target": { "on": "pod" } },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -494,8 +519,8 @@
       "key": "none",
       "base": "podAdminProcedure",
       "class": "admin",
-      "rule": null,
-      "from": null
+      "rule": { "class": "admin", "target": { "on": "pod" } },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -520,8 +545,8 @@
       "key": "none",
       "base": "podAdminProcedure",
       "class": "admin",
-      "rule": null,
-      "from": null
+      "rule": { "class": "admin", "target": { "on": "pod" } },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -538,8 +563,8 @@
       "key": "none",
       "base": "podAdminProcedure",
       "class": "admin",
-      "rule": null,
-      "from": null
+      "rule": { "class": "admin", "target": { "on": "pod" } },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -547,8 +572,8 @@
       "key": "none",
       "base": "podAdminProcedure",
       "class": "admin",
-      "rule": null,
-      "from": null
+      "rule": { "class": "admin", "target": { "on": "pod" } },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -556,8 +581,11 @@
       "key": "none",
       "base": "podAdminProcedure",
       "class": "admin",
-      "rule": null,
-      "from": null
+      "rule": {
+        "class": "admin",
+        "target": { "on": "space", "field": "workspaceId" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -613,24 +641,35 @@
       "name": "apiKeys.beginMcpConnect",
       "key": "none",
       "base": "credentialProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": { "class": "person-only", "target": { "on": "own" } },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "apiKeys.connectIntegration",
       "key": "none",
       "base": "credentialProcedure",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "own" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "apiKeys.create",
       "key": "none",
       "base": "credentialProcedure",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "own" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -646,24 +685,38 @@
       "key": "none",
       "base": "podAdminProcedure",
       "class": "admin",
-      "rule": null,
-      "from": null
+      "rule": { "class": "admin", "target": { "on": "pod" } },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "apiKeys.decideDeviceRequest",
       "key": "none",
       "base": "credentialProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "act": "record.change",
+        "target": {
+          "on": "row",
+          "table": "device_auth_requests",
+          "field": "requestId"
+        }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "apiKeys.decideKeyRequest",
       "key": "none",
       "base": "credentialProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "act": "record.change",
+        "target": { "on": "row", "table": "key_requests", "field": "requestId" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -758,32 +811,52 @@
       "name": "apiKeys.revoke",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.delete",
+        "target": { "on": "row", "table": "api_keys", "field": "keyId" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "apiKeys.revokeForWorkspace",
       "key": "none",
       "base": "workspaceProcedure",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.delete",
+        "target": { "on": "row", "table": "api_keys", "field": "keyId" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "apiKeys.rotate",
       "key": "none",
       "base": "credentialProcedure",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "api_keys", "field": "keyId" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "apiKeys.setGrants",
       "key": "none",
       "base": "credentialProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "act": "record.change",
+        "target": { "on": "row", "table": "api_keys", "field": "keyId" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -791,8 +864,8 @@
       "key": "none",
       "base": "podAdminProcedure",
       "class": "admin",
-      "rule": null,
-      "from": null
+      "rule": { "class": "admin", "target": { "on": "pod" } },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -1577,16 +1650,26 @@
       "name": "capabilities.credentials.remove",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "act": "record.delete",
+        "target": { "on": "row", "table": "secrets", "field": "credentialId" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "capabilities.credentials.update",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "act": "record.change",
+        "target": { "on": "row", "table": "secrets", "field": "credentialId" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -2737,8 +2820,8 @@
       "key": "none",
       "base": "podAdminProcedure",
       "class": "admin",
-      "rule": null,
-      "from": null
+      "rule": { "class": "admin", "target": { "on": "pod" } },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -2771,8 +2854,8 @@
       "key": "none",
       "base": "podAdminProcedure",
       "class": "admin",
-      "rule": null,
-      "from": null
+      "rule": { "class": "admin", "target": { "on": "pod" } },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -2780,8 +2863,8 @@
       "key": "none",
       "base": "podAdminProcedure",
       "class": "admin",
-      "rule": null,
-      "from": null
+      "rule": { "class": "admin", "target": { "on": "pod" } },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -4116,8 +4199,17 @@
       "name": "focusSessions.grantCapability",
       "key": "none",
       "base": "credentialProcedure",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": {
+          "on": "row",
+          "table": "focus_sessions",
+          "field": "sessionId"
+        }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -4714,16 +4806,22 @@
       "name": "grantRoles.archive",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "admin",
+      "rule": {
+        "class": "admin",
+        "act": "record.delete",
+        "target": { "on": "row", "table": "grant_roles", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "grantRoles.create",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "admin",
+      "rule": { "class": "admin", "target": { "on": "pod" } },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -4756,8 +4854,13 @@
       "name": "grantRoles.update",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "admin",
+      "rule": {
+        "class": "admin",
+        "act": "record.change",
+        "target": { "on": "row", "table": "grant_roles", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -7894,16 +7997,18 @@
       "name": "presence.totp.begin",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": { "class": "person-only", "target": { "on": "own" } },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "presence.totp.confirm",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": { "class": "person-only", "target": { "on": "own" } },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -8130,8 +8235,13 @@
       "name": "profiles.grantAccess",
       "key": "none",
       "base": "workspaceProcedure",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "profiles", "field": "profileId" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -8801,8 +8911,13 @@
       "name": "relations.grantAnchorMembership",
       "key": "none",
       "base": "credentialProcedure",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "projects", "field": "anchorId" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -9045,24 +9160,35 @@
       "name": "secretsVault.create",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": { "class": "person-only", "target": { "on": "own" } },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "secretsVault.delete",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "act": "record.delete",
+        "target": { "on": "row", "table": "secrets", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "secretsVault.deleteSecret",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "act": "record.delete",
+        "target": { "on": "row", "table": "secrets", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -9167,72 +9293,111 @@
       "name": "secretsVault.markCompromised",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "act": "record.change",
+        "target": { "on": "row", "table": "secrets", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "secretsVault.permanentDelete",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "act": "record.delete",
+        "target": { "on": "row", "table": "secrets", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "secretsVault.recordCopy",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "target": { "on": "row", "table": "secrets", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "secretsVault.restore",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "act": "record.change",
+        "target": { "on": "row", "table": "secrets", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "secretsVault.reveal",
       "key": "none",
       "base": "credentialProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "target": { "on": "row", "table": "secrets", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "secretsVault.revokeGrant",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "act": "record.change",
+        "target": { "on": "row", "table": "vault_grants", "field": "grantId" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "secretsVault.revokeShare",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "act": "record.change",
+        "target": { "on": "row", "table": "secret_shares", "field": "shareId" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "secretsVault.setupVault",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": { "class": "person-only", "target": { "on": "own" } },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "secretsVault.share",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "act": "record.change",
+        "target": { "on": "row", "table": "secrets", "field": "secretId" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -9248,8 +9413,13 @@
       "name": "secretsVault.update",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "act": "record.change",
+        "target": { "on": "row", "table": "secrets", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -9291,8 +9461,13 @@
       "name": "shares.configureSite",
       "key": "none",
       "base": "credentialProcedure",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "projects", "field": "projectId" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -9405,32 +9580,56 @@
       "name": "shares.publish",
       "key": "none",
       "base": "credentialProcedure",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": {
+          "on": "row",
+          "kindField": "resourceType",
+          "field": "resourceId"
+        }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "shares.publishChartsToSite",
       "key": "none",
       "base": "credentialProcedure",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "resource_shares", "field": "siteId" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "shares.publishSite",
       "key": "none",
       "base": "credentialProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "act": "record.change",
+        "target": { "on": "row", "table": "resource_shares", "field": "siteId" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "shares.publishToSite",
       "key": "none",
       "base": "credentialProcedure",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "resource_shares", "field": "siteId" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -9445,88 +9644,159 @@
       "name": "shares.removeGuest",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "act": "record.change",
+        "target": { "on": "row", "table": "projects", "field": "projectId" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "shares.revokeLink",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "act": "record.change",
+        "target": {
+          "on": "row",
+          "table": "resource_shares",
+          "field": "shareId"
+        }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "shares.revokePublication",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "act": "record.change",
+        "target": {
+          "on": "row",
+          "kindField": "resourceType",
+          "field": "resourceId"
+        }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "shares.revokeSite",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "act": "record.change",
+        "target": { "on": "row", "table": "resource_shares", "field": "siteId" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "shares.rotateLink",
       "key": "none",
       "base": "credentialProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "act": "record.change",
+        "target": {
+          "on": "row",
+          "table": "resource_shares",
+          "field": "shareId"
+        }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "shares.rotateSiteToken",
       "key": "none",
       "base": "credentialProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "act": "record.change",
+        "target": { "on": "row", "table": "resource_shares", "field": "siteId" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "shares.setPolicy",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "act": "space.manage",
+        "target": { "on": "space", "field": "workspaceId" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "shares.setPublicDoors",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "act": "space.manage",
+        "target": { "on": "space", "field": "workspaceId" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "shares.share",
       "key": "none",
       "base": "credentialProcedure",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": {
+          "on": "row",
+          "kindField": "resourceType",
+          "field": "resourceId"
+        }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "shares.sharePage",
       "key": "none",
       "base": "credentialProcedure",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "documents", "field": "documentId" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "shares.shareViewCopy",
       "key": "none",
       "base": "credentialProcedure",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "views", "field": "viewId" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -9554,56 +9824,107 @@
       "name": "shares.unpublish",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "act": "record.change",
+        "target": {
+          "on": "row",
+          "kindField": "resourceType",
+          "field": "resourceId"
+        }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "shares.unpublishChartsFromSite",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "act": "record.change",
+        "target": { "on": "row", "table": "resource_shares", "field": "siteId" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "shares.unpublishFromSite",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "act": "record.change",
+        "target": { "on": "row", "table": "resource_shares", "field": "siteId" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "shares.unpublishSite",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "act": "record.change",
+        "target": { "on": "row", "table": "resource_shares", "field": "siteId" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "shares.unshare",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "act": "record.change",
+        "target": {
+          "on": "row",
+          "kindField": "resourceType",
+          "field": "resourceId"
+        }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "shares.unsharePage",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "act": "record.change",
+        "target": {
+          "on": "row",
+          "table": "resource_shares",
+          "field": "shareId"
+        }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "shares.updatePage",
       "key": "none",
       "base": "credentialProcedure",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": {
+          "on": "row",
+          "table": "resource_shares",
+          "field": "shareId"
+        }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -11446,8 +11767,13 @@
       "name": "workspaces.addMember",
       "key": "none",
       "base": "credentialProcedure",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "space.manage",
+        "target": { "on": "space", "field": "workspaceId" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -11760,16 +12086,24 @@
       "name": "workspaces.regenerateInvite",
       "key": "none",
       "base": "credentialProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "target": { "on": "row", "table": "invites", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "workspaces.rejectInvite",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "target": { "on": "row", "table": "invites", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -11805,8 +12139,12 @@
       "name": "workspaces.revokeInvite",
       "key": "none",
       "base": "protectedProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "target": { "on": "row", "table": "invites", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -11911,8 +12249,13 @@
       "name": "workspaces.updateMemberRole",
       "key": "none",
       "base": "credentialProcedure",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "space.manage",
+        "target": { "on": "space", "field": "workspaceId" }
+      },
+      "from": "written"
     },
     {
       "kind": "hub action",
@@ -12812,8 +13155,13 @@
       "kind": "hub route",
       "name": "DELETE /ai-providers/{id}",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.delete",
+        "target": { "on": "pod" }
+      },
+      "from": "written"
     },
     {
       "kind": "hub route",
@@ -12840,8 +13188,13 @@
       "kind": "hub route",
       "name": "DELETE /capabilities/{capabilityId}/credentials/{id}",
       "key": "owner-wide",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.delete",
+        "target": { "on": "row", "table": "secrets", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "hub route",
@@ -14969,8 +15322,13 @@
       "kind": "hub route",
       "name": "PATCH /capabilities/{capabilityId}/credentials/{id}",
       "key": "owner-wide",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "secrets", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "hub route",
@@ -15186,29 +15544,45 @@
       "kind": "hub route",
       "name": "POST /ai-providers",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "pod" }
+      },
+      "from": "written"
     },
     {
       "kind": "hub route",
       "name": "POST /ai-providers/sync",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "admin",
+      "rule": { "class": "admin", "target": { "on": "pod" } },
+      "from": "written"
     },
     {
       "kind": "hub route",
       "name": "POST /ai-providers/{id}/disable",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "pod" }
+      },
+      "from": "written"
     },
     {
       "kind": "hub route",
       "name": "POST /ai-providers/{id}/enable",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "pod" }
+      },
+      "from": "written"
     },
     {
       "kind": "hub route",
@@ -16071,8 +16445,13 @@
       "kind": "hub route",
       "name": "POST /forms/{id}/rotate-token",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "act": "record.change",
+        "target": { "on": "row", "table": "tools", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "hub route",
@@ -16450,8 +16829,13 @@
       "kind": "hub route",
       "name": "POST /profiles/grant-access",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "profiles", "field": "profileId" }
+      },
+      "from": "written"
     },
     {
       "kind": "hub route",
@@ -16679,8 +17063,18 @@
       "kind": "hub route",
       "name": "POST /setup/agent/pending/approve-batch",
       "key": "none",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "act": "record.change",
+        "target": {
+          "on": "row",
+          "table": "api_keys",
+          "field": "keyIds",
+          "list": true
+        }
+      },
+      "from": "written"
     },
     {
       "kind": "hub route",
@@ -16693,15 +17087,25 @@
       "kind": "hub route",
       "name": "POST /setup/agent/pending/{keyId}/approve",
       "key": "none",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "act": "record.change",
+        "target": { "on": "row", "table": "api_keys", "field": "keyId" }
+      },
+      "from": "written"
     },
     {
       "kind": "hub route",
       "name": "POST /setup/agent/pending/{keyId}/reject",
       "key": "none",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "act": "record.change",
+        "target": { "on": "row", "table": "api_keys", "field": "keyId" }
+      },
+      "from": "written"
     },
     {
       "kind": "hub route",
@@ -16728,15 +17132,25 @@
       "kind": "hub route",
       "name": "POST /setup/first-admin",
       "key": "none",
-      "rule": null,
-      "from": null
+      "class": "open",
+      "rule": {
+        "class": "open",
+        "reason": "the provisioning token or its magic link, and only until the pod has an owner",
+        "target": { "on": "pod" }
+      },
+      "from": "written"
     },
     {
       "kind": "hub route",
       "name": "POST /setup/magic-link",
       "key": "none",
-      "rule": null,
-      "from": null
+      "class": "open",
+      "rule": {
+        "class": "open",
+        "reason": "the provisioning token, and only until the pod has an owner",
+        "target": { "on": "pod" }
+      },
+      "from": "written"
     },
     {
       "kind": "hub route",
@@ -16749,8 +17163,17 @@
       "kind": "hub route",
       "name": "POST /shares",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": {
+          "on": "row",
+          "kindField": "resourceType",
+          "field": "resourceId"
+        }
+      },
+      "from": "written"
     },
     {
       "kind": "hub route",
@@ -16770,22 +17193,41 @@
       "kind": "hub route",
       "name": "POST /shares/publish",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": {
+          "on": "row",
+          "kindField": "resourceType",
+          "field": "resourceId"
+        }
+      },
+      "from": "written"
     },
     {
       "kind": "hub route",
       "name": "POST /shares/sites",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "projects", "field": "projectId" }
+      },
+      "from": "written"
     },
     {
       "kind": "hub route",
       "name": "POST /shares/sites/{id}/charts/publish",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "resource_shares", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "hub route",
@@ -16798,8 +17240,13 @@
       "kind": "hub route",
       "name": "POST /shares/sites/{id}/publish",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "resource_shares", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "hub route",
@@ -17043,8 +17490,13 @@
       "kind": "hub route",
       "name": "POST /vault/secrets/{id}/grant",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "secrets", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "hub route",

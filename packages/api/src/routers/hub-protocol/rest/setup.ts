@@ -160,6 +160,7 @@ import {
   agentApprovalPageUrl as approvalPageUrl,
   isPodAdminOrigin,
 } from "../../../utils/pod-admin-origin.js";
+import { hubDoor } from "../../../access/door-rule.js";
 
 /**
  * Agent types an AGENT key (`api_key_surface`) may provision without a
@@ -2273,144 +2274,164 @@ export function registerSetupRoutes(app: HubHono): void {
   // Auth: PROVISIONING_TOKEN only.
   // Generates a short-lived JWT the operator pastes into their browser.
   // Guard: bootstrap-only (D9) — once the pod has an owner → typed 403.
-  app.post("/setup/magic-link", async (c) => {
-    // Auth
-    const provisioningToken = process.env.PROVISIONING_TOKEN;
-    const authHeader = c.req.header("authorization") ?? "";
-    const token = authHeader.startsWith("Bearer ")
-      ? authHeader.slice(7).trim()
-      : null;
-    if (
-      !token ||
-      !provisioningToken ||
-      !safeTokenEqual(token, provisioningToken)
-    ) {
-      return c.json(
-        { error: "Unauthorized — PROVISIONING_TOKEN required" },
-        401
+  app.post(
+    "/setup/magic-link",
+    hubDoor({
+      class: "open",
+      reason: "the provisioning token, and only until the pod has an owner",
+      target: { on: "pod" },
+    }),
+    async (c) => {
+      // Auth
+      const provisioningToken = process.env.PROVISIONING_TOKEN;
+      const authHeader = c.req.header("authorization") ?? "";
+      const token = authHeader.startsWith("Bearer ")
+        ? authHeader.slice(7).trim()
+        : null;
+      if (
+        !token ||
+        !provisioningToken ||
+        !safeTokenEqual(token, provisioningToken)
+      ) {
+        return c.json(
+          { error: "Unauthorized — PROVISIONING_TOKEN required" },
+          401
+        );
+      }
+
+      // Guard: bootstrap-only — the one bootstrap reading (D9).
+      const refusal = await refuseProvisioningTokenAfterBootstrap(c);
+      if (refusal) return refusal;
+
+      const magicToken = jwt.sign(
+        { purpose: "first_admin_setup" },
+        provisioningToken,
+        { expiresIn: "1h" }
       );
+
+      const publicUrl = process.env.PUBLIC_URL ?? "";
+      const url = `${publicUrl}/setup?token=${magicToken}`;
+      return c.json({ token: magicToken, url });
     }
-
-    // Guard: bootstrap-only — the one bootstrap reading (D9).
-    const refusal = await refuseProvisioningTokenAfterBootstrap(c);
-    if (refusal) return refusal;
-
-    const magicToken = jwt.sign(
-      { purpose: "first_admin_setup" },
-      provisioningToken,
-      { expiresIn: "1h" }
-    );
-
-    const publicUrl = process.env.PUBLIC_URL ?? "";
-    const url = `${publicUrl}/setup?token=${magicToken}`;
-    return c.json({ token: magicToken, url });
-  });
+  );
 
   // ── POST /setup/first-admin ────────────────────────────────────────────────
   //
   // Auth: PROVISIONING_TOKEN in header OR magicToken in body.
   // Body: { email, password, name?, magicToken? }
   // Guard: bootstrap-only (D9) — once the pod has an owner → typed 403.
-  app.post("/setup/first-admin", async (c) => {
-    const provisioningToken = process.env.PROVISIONING_TOKEN;
+  app.post(
+    "/setup/first-admin",
+    hubDoor({
+      class: "open",
+      reason:
+        "the provisioning token or its magic link, and only until the pod has an owner",
+      target: { on: "pod" },
+    }),
+    async (c) => {
+      const provisioningToken = process.env.PROVISIONING_TOKEN;
 
-    // Parse body first
-    const body = await c.req.json().catch(() => null);
-    if (!body || typeof body !== "object") {
-      return c.json({ error: "Invalid request body" }, 400);
-    }
-
-    const email = typeof body.email === "string" ? body.email.trim() : "";
-    const password = typeof body.password === "string" ? body.password : "";
-    const name =
-      typeof body.name === "string" && body.name.trim()
-        ? body.name.trim()
-        : email.split("@")[0];
-    const magicToken =
-      typeof body.magicToken === "string" ? body.magicToken : null;
-
-    if (!email || !password) {
-      return c.json({ error: "email and password are required" }, 400);
-    }
-
-    // Auth: magic token OR PROVISIONING_TOKEN header
-    let authenticated = false;
-
-    if (magicToken) {
-      if (!provisioningToken) {
-        return c.json(
-          { error: "PROVISIONING_TOKEN not configured on pod" },
-          500
-        );
+      // Parse body first
+      const body = await c.req.json().catch(() => null);
+      if (!body || typeof body !== "object") {
+        return c.json({ error: "Invalid request body" }, 400);
       }
-      try {
-        const decoded = jwt.verify(magicToken, provisioningToken, {
-          algorithms: ["HS256"],
-        }) as Record<string, unknown>;
-        if (decoded.purpose === "first_admin_setup") {
+
+      const email = typeof body.email === "string" ? body.email.trim() : "";
+      const password = typeof body.password === "string" ? body.password : "";
+      const name =
+        typeof body.name === "string" && body.name.trim()
+          ? body.name.trim()
+          : email.split("@")[0];
+      const magicToken =
+        typeof body.magicToken === "string" ? body.magicToken : null;
+
+      if (!email || !password) {
+        return c.json({ error: "email and password are required" }, 400);
+      }
+
+      // Auth: magic token OR PROVISIONING_TOKEN header
+      let authenticated = false;
+
+      if (magicToken) {
+        if (!provisioningToken) {
+          return c.json(
+            { error: "PROVISIONING_TOKEN not configured on pod" },
+            500
+          );
+        }
+        try {
+          const decoded = jwt.verify(magicToken, provisioningToken, {
+            algorithms: ["HS256"],
+          }) as Record<string, unknown>;
+          if (decoded.purpose === "first_admin_setup") {
+            authenticated = true;
+          }
+        } catch {
+          return c.json({ error: "Invalid or expired magic token" }, 401);
+        }
+      } else {
+        const authHeader = c.req.header("authorization") ?? "";
+        const token = authHeader.startsWith("Bearer ")
+          ? authHeader.slice(7).trim()
+          : null;
+        if (
+          token &&
+          provisioningToken &&
+          safeTokenEqual(token, provisioningToken)
+        ) {
           authenticated = true;
         }
-      } catch {
-        return c.json({ error: "Invalid or expired magic token" }, 401);
       }
-    } else {
-      const authHeader = c.req.header("authorization") ?? "";
-      const token = authHeader.startsWith("Bearer ")
-        ? authHeader.slice(7).trim()
-        : null;
-      if (
-        token &&
-        provisioningToken &&
-        safeTokenEqual(token, provisioningToken)
-      ) {
-        authenticated = true;
+
+      if (!authenticated) {
+        return c.json(
+          {
+            error:
+              "Unauthorized — PROVISIONING_TOKEN or valid magic token required",
+          },
+          401
+        );
+      }
+
+      // Guard: bootstrap-only — the one bootstrap reading (D9).
+      const refusal = await refuseProvisioningTokenAfterBootstrap(c);
+      if (refusal) return refusal;
+
+      try {
+        // D7: no auto-created blank workspace — the owner starts with the
+        // pod-admin console and installs domain templates in onboarding.
+        // `workspaceId` in the response is therefore null on a new pod.
+        const result = await createAdminUser(email, password, name, {
+          createWorkspace: false,
+        });
+
+        logger.info(
+          { userId: result.userId, workspaceId: result.workspaceId, email },
+          "setup/first-admin: first human admin created"
+        );
+
+        return c.json({
+          userId: result.userId,
+          workspaceId: result.workspaceId,
+          email,
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        logger.error(
+          { err, email },
+          "setup/first-admin: createAdminUser failed"
+        );
+        if (msg.includes("already exists") || msg.includes("duplicate")) {
+          return c.json({ error: "Admin user already exists" }, 409);
+        }
+        return c.json(
+          { error: "Failed to create admin user", detail: msg.slice(0, 200) },
+          httpStatusForTrpcError(err) as never
+        );
       }
     }
-
-    if (!authenticated) {
-      return c.json(
-        {
-          error:
-            "Unauthorized — PROVISIONING_TOKEN or valid magic token required",
-        },
-        401
-      );
-    }
-
-    // Guard: bootstrap-only — the one bootstrap reading (D9).
-    const refusal = await refuseProvisioningTokenAfterBootstrap(c);
-    if (refusal) return refusal;
-
-    try {
-      // D7: no auto-created blank workspace — the owner starts with the
-      // pod-admin console and installs domain templates in onboarding.
-      // `workspaceId` in the response is therefore null on a new pod.
-      const result = await createAdminUser(email, password, name, {
-        createWorkspace: false,
-      });
-
-      logger.info(
-        { userId: result.userId, workspaceId: result.workspaceId, email },
-        "setup/first-admin: first human admin created"
-      );
-
-      return c.json({
-        userId: result.userId,
-        workspaceId: result.workspaceId,
-        email,
-      });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      logger.error({ err, email }, "setup/first-admin: createAdminUser failed");
-      if (msg.includes("already exists") || msg.includes("duplicate")) {
-        return c.json({ error: "Admin user already exists" }, 409);
-      }
-      return c.json(
-        { error: "Failed to create admin user", detail: msg.slice(0, 200) },
-        httpStatusForTrpcError(err) as never
-      );
-    }
-  });
+  );
 
   // ── POST /setup/accept-invite ──────────────────────────────────────────────
   //
@@ -2735,50 +2756,59 @@ export function registerSetupRoutes(app: HubHono): void {
    * concurrent reject revoked is never resurrected. Partial success is normal
    * and reported per key; the status is 200 whenever the request was valid.
    */
-  app.post("/setup/agent/pending/approve-batch", async (c) => {
-    const refused = refuseCrossSiteCookieRequest(c);
-    if (refused) return refused;
-    const approverId = await resolveKratosPodUserId(c);
-    if (!approverId) return c.json({ error: "Sign in to your pod first" }, 401);
-    const parsed = PendingBatchBodySchema.safeParse(
-      await c.req.json().catch(() => null)
-    );
-    if (!parsed.success) {
-      return c.json(
-        { error: "Invalid body", details: parsed.error.flatten() },
-        400
+  app.post(
+    "/setup/agent/pending/approve-batch",
+    hubDoor({
+      class: "person-only",
+      act: "record.change",
+      target: { on: "row", table: "api_keys", field: "keyIds", list: true },
+    }),
+    async (c) => {
+      const refused = refuseCrossSiteCookieRequest(c);
+      if (refused) return refused;
+      const approverId = await resolveKratosPodUserId(c);
+      if (!approverId)
+        return c.json({ error: "Sign in to your pod first" }, 401);
+      const parsed = PendingBatchBodySchema.safeParse(
+        await c.req.json().catch(() => null)
       );
-    }
-    const results: Array<{
-      keyId: string;
-      outcome: PendingKeyOutcome | "refused";
-      /** Why a key was refused (e.g. PRESENCE_REQUIRED: ask for its proof). */
-      code?: string;
-    }> = [];
-    for (const keyId of [...new Set(parsed.data.keyIds)]) {
-      try {
-        results.push({
-          keyId,
-          outcome: await approvePendingAgentKey({
-            keyId,
-            approverId,
-            presence: parsed.data.presenceByKey?.[keyId] ?? null,
-          }),
-        });
-      } catch (err) {
-        const code = (err as { cause?: { reasonCode?: unknown } }).cause
-          ?.reasonCode;
-        if (typeof code !== "string") throw err;
-        results.push({ keyId, outcome: "refused", code });
+      if (!parsed.success) {
+        return c.json(
+          { error: "Invalid body", details: parsed.error.flatten() },
+          400
+        );
       }
+      const results: Array<{
+        keyId: string;
+        outcome: PendingKeyOutcome | "refused";
+        /** Why a key was refused (e.g. PRESENCE_REQUIRED: ask for its proof). */
+        code?: string;
+      }> = [];
+      for (const keyId of [...new Set(parsed.data.keyIds)]) {
+        try {
+          results.push({
+            keyId,
+            outcome: await approvePendingAgentKey({
+              keyId,
+              approverId,
+              presence: parsed.data.presenceByKey?.[keyId] ?? null,
+            }),
+          });
+        } catch (err) {
+          const code = (err as { cause?: { reasonCode?: unknown } }).cause
+            ?.reasonCode;
+          if (typeof code !== "string") throw err;
+          results.push({ keyId, outcome: "refused", code });
+        }
+      }
+      const approved = results.filter((r) => r.outcome === "approved").length;
+      logger.info(
+        { approverId, approved, requested: results.length },
+        "setup/agent/pending: batch approved"
+      );
+      return c.json({ approved, results });
     }
-    const approved = results.filter((r) => r.outcome === "approved").length;
-    logger.info(
-      { approverId, approved, requested: results.length },
-      "setup/agent/pending: batch approved"
-    );
-    return c.json({ approved, results });
-  });
+  );
 
   /** Poll for approval status — authenticated with the human hub-protocol key. */
   app.get("/setup/agent/pending/:keyId", async (c) => {
@@ -2849,84 +2879,96 @@ export function registerSetupRoutes(app: HubHono): void {
     })
     .strict();
 
-  app.post("/setup/agent/pending/:keyId/approve", async (c) => {
-    const keyId = requireUuidParam(c, "keyId");
-    if (keyId instanceof Response) return keyId;
-    const refused = refuseCrossSiteCookieRequest(c);
-    if (refused) return refused;
-    const approverId = await resolveKratosPodUserId(c);
-    if (!approverId) return c.json({ error: "Sign in to your pod first" }, 401);
-    // An empty body is the old client: approve, disconnect nothing else. A
-    // body that cannot be READ is not an empty one — approving then would
-    // silently drop the person's `alsoDisconnect` choice.
-    let raw: string;
-    try {
-      raw = await c.req.text();
-    } catch {
-      return c.json({ error: "Could not read the request body" }, 400);
-    }
-    let json: unknown = {};
-    if (raw.trim()) {
+  app.post(
+    "/setup/agent/pending/:keyId/approve",
+    hubDoor({
+      class: "person-only",
+      act: "record.change",
+      target: { on: "row", table: "api_keys", field: "keyId" },
+    }),
+    async (c) => {
+      const keyId = requireUuidParam(c, "keyId");
+      if (keyId instanceof Response) return keyId;
+      const refused = refuseCrossSiteCookieRequest(c);
+      if (refused) return refused;
+      const approverId = await resolveKratosPodUserId(c);
+      if (!approverId)
+        return c.json({ error: "Sign in to your pod first" }, 401);
+      // An empty body is the old client: approve, disconnect nothing else. A
+      // body that cannot be READ is not an empty one — approving then would
+      // silently drop the person's `alsoDisconnect` choice.
+      let raw: string;
       try {
-        json = JSON.parse(raw);
+        raw = await c.req.text();
       } catch {
-        return c.json({ error: "Invalid body" }, 400);
+        return c.json({ error: "Could not read the request body" }, 400);
       }
-    }
-    const parsed = ApproveBodySchema.safeParse(json);
-    if (!parsed.success)
-      return c.json(
-        { error: "Invalid body", details: parsed.error.flatten() },
-        400
-      );
+      let json: unknown = {};
+      if (raw.trim()) {
+        try {
+          json = JSON.parse(raw);
+        } catch {
+          return c.json({ error: "Invalid body" }, 400);
+        }
+      }
+      const parsed = ApproveBodySchema.safeParse(json);
+      if (!parsed.success)
+        return c.json(
+          { error: "Invalid body", details: parsed.error.flatten() },
+          400
+        );
 
-    let outcome: PendingKeyOutcome;
-    try {
-      outcome = await approvePendingAgentKey({
-        keyId,
-        approverId,
-        alsoDisconnect: parsed.data.alsoDisconnect ?? [],
-        writeMode: parsed.data.writeMode ?? null,
-        presence: parsed.data.presence ?? null,
-      });
-    } catch (err) {
-      // A typed refusal keeps its own status; anything else is a real fault.
-      const status = httpStatusForTrpcError(err);
-      // Status from the cause walk, never a class-identity check: in the
-      // bundled pod that check was always false and a 400 answered 500
-      // (no-instanceof-trpcerror-in-rest).
-      if (status !== 500) {
-        const code = (err as { cause?: { reasonCode?: unknown } }).cause
-          ?.reasonCode;
+      let outcome: PendingKeyOutcome;
+      try {
+        outcome = await approvePendingAgentKey({
+          keyId,
+          approverId,
+          alsoDisconnect: parsed.data.alsoDisconnect ?? [],
+          writeMode: parsed.data.writeMode ?? null,
+          presence: parsed.data.presence ?? null,
+        });
+      } catch (err) {
+        // A typed refusal keeps its own status; anything else is a real fault.
+        const status = httpStatusForTrpcError(err);
+        // Status from the cause walk, never a class-identity check: in the
+        // bundled pod that check was always false and a 400 answered 500
+        // (no-instanceof-trpcerror-in-rest).
+        if (status !== 500) {
+          const code = (err as { cause?: { reasonCode?: unknown } }).cause
+            ?.reasonCode;
+          return c.json(
+            {
+              error: err instanceof Error ? err.message : String(err),
+              ...(typeof code === "string" ? { code } : {}),
+            },
+            status
+          );
+        }
+        throw err;
+      }
+      if (outcome === "forbidden")
+        return c.json(
+          { error: "Not authorized to decide this connection" },
+          403
+        );
+      if (outcome === "superseded")
         return c.json(
           {
-            error: err instanceof Error ? err.message : String(err),
-            ...(typeof code === "string" ? { code } : {}),
+            error:
+              "A newer request from this computer is waiting — approve that one instead.",
+            code: "SUPERSEDED",
           },
-          status
+          409
         );
-      }
-      throw err;
+      if (outcome !== "approved")
+        return c.json(
+          { error: "Pending key not found or already processed" },
+          404
+        );
+      logger.info({ keyId, approverId }, "setup/agent/pending: approved");
+      return c.json({ ok: true });
     }
-    if (outcome === "forbidden")
-      return c.json({ error: "Not authorized to decide this connection" }, 403);
-    if (outcome === "superseded")
-      return c.json(
-        {
-          error:
-            "A newer request from this computer is waiting — approve that one instead.",
-          code: "SUPERSEDED",
-        },
-        409
-      );
-    if (outcome !== "approved")
-      return c.json(
-        { error: "Pending key not found or already processed" },
-        404
-      );
-    logger.info({ keyId, approverId }, "setup/agent/pending: approved");
-    return c.json({ ok: true });
-  });
+  );
 
   /**
    * What a pending key would be allowed to do — for the approval page, so the
@@ -3035,23 +3077,35 @@ export function registerSetupRoutes(app: HubHono): void {
   });
 
   /** Reject a pending key — only the connection's linked human, or a pod admin. */
-  app.post("/setup/agent/pending/:keyId/reject", async (c) => {
-    const keyId = requireUuidParam(c, "keyId");
-    if (keyId instanceof Response) return keyId;
-    const refused = refuseCrossSiteCookieRequest(c);
-    if (refused) return refused;
-    const approverId = await resolveKratosPodUserId(c);
-    if (!approverId) return c.json({ error: "Sign in to your pod first" }, 401);
+  app.post(
+    "/setup/agent/pending/:keyId/reject",
+    hubDoor({
+      class: "person-only",
+      act: "record.change",
+      target: { on: "row", table: "api_keys", field: "keyId" },
+    }),
+    async (c) => {
+      const keyId = requireUuidParam(c, "keyId");
+      if (keyId instanceof Response) return keyId;
+      const refused = refuseCrossSiteCookieRequest(c);
+      if (refused) return refused;
+      const approverId = await resolveKratosPodUserId(c);
+      if (!approverId)
+        return c.json({ error: "Sign in to your pod first" }, 401);
 
-    const outcome = await rejectPendingAgentKey({ keyId, approverId });
-    if (outcome === "forbidden")
-      return c.json({ error: "Not authorized to decide this connection" }, 403);
-    if (outcome !== "rejected")
-      return c.json(
-        { error: "Pending key not found or already processed" },
-        404
-      );
-    logger.info({ keyId, approverId }, "setup/agent/pending: rejected");
-    return c.json({ ok: true });
-  });
+      const outcome = await rejectPendingAgentKey({ keyId, approverId });
+      if (outcome === "forbidden")
+        return c.json(
+          { error: "Not authorized to decide this connection" },
+          403
+        );
+      if (outcome !== "rejected")
+        return c.json(
+          { error: "Pending key not found or already processed" },
+          404
+        );
+      logger.info({ keyId, approverId }, "setup/agent/pending: rejected");
+      return c.json({ ok: true });
+    }
+  );
 }

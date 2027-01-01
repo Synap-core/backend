@@ -74,6 +74,7 @@ import {
   refuseStaleDeviceSession,
 } from "./_shared.js";
 import { jsonGoverned } from "../proposal-response.js";
+import { hubDoor } from "../../../access/door-rule.js";
 import {
   getExposurePolicy,
   listShares,
@@ -301,65 +302,81 @@ export function registerSharesRoutes(app: HubHono): void {
     }
   });
 
-  app.post("/shares/sites", async (c) => {
-    const stale = refuseStaleDeviceSession(c);
-    if (stale) return stale;
-    if (!hasScope(c.get("scopes"), "hub-protocol.write")) {
-      return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
-    }
-    const body = ConfigureSiteSchema.safeParse(
-      await c.req.json().catch(() => null)
-    );
-    if (!body.success) {
-      return c.json(
-        { error: "Validation failed", details: body.error.issues },
-        400
+  app.post(
+    "/shares/sites",
+    hubDoor({
+      class: "governed",
+      act: "record.change",
+      target: { on: "row", table: "projects", field: "projectId" },
+    }),
+    async (c) => {
+      const stale = refuseStaleDeviceSession(c);
+      if (stale) return stale;
+      if (!hasScope(c.get("scopes"), "hub-protocol.write")) {
+        return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
+      }
+      const body = ConfigureSiteSchema.safeParse(
+        await c.req.json().catch(() => null)
       );
+      if (!body.success) {
+        return c.json(
+          { error: "Validation failed", details: body.error.issues },
+          400
+        );
+      }
+      try {
+        const { reasoning, homeWorkspaceId, ...rest } = body.data;
+        return jsonGoverned(
+          c,
+          await configureSite(actorOf(c, reasoning), {
+            ...rest,
+            homeWorkspaceId: homeWorkspaceId ?? null,
+          })
+        );
+      } catch (err) {
+        return fail(c, err, "POST /shares/sites");
+      }
     }
-    try {
-      const { reasoning, homeWorkspaceId, ...rest } = body.data;
-      return jsonGoverned(
-        c,
-        await configureSite(actorOf(c, reasoning), {
-          ...rest,
-          homeWorkspaceId: homeWorkspaceId ?? null,
-        })
-      );
-    } catch (err) {
-      return fail(c, err, "POST /shares/sites");
-    }
-  });
+  );
 
-  app.post("/shares/sites/:id/publish", async (c) => {
-    const stale = refuseStaleDeviceSession(c);
-    if (stale) return stale;
-    if (!hasScope(c.get("scopes"), "hub-protocol.write")) {
-      return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
-    }
-    const id = Uuid.safeParse(c.req.param("id"));
-    if (!id.success) return c.json({ error: "Invalid site id" }, 400);
-    const body = PublishToSiteSchema.safeParse(
-      await c.req.json().catch(() => null)
-    );
-    if (!body.success) {
-      return c.json(
-        { error: "Validation failed", details: body.error.issues },
-        400
+  app.post(
+    "/shares/sites/:id/publish",
+    hubDoor({
+      class: "governed",
+      act: "record.change",
+      target: { on: "row", table: "resource_shares", field: "id" },
+    }),
+    async (c) => {
+      const stale = refuseStaleDeviceSession(c);
+      if (stale) return stale;
+      if (!hasScope(c.get("scopes"), "hub-protocol.write")) {
+        return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
+      }
+      const id = Uuid.safeParse(c.req.param("id"));
+      if (!id.success) return c.json({ error: "Invalid site id" }, 400);
+      const body = PublishToSiteSchema.safeParse(
+        await c.req.json().catch(() => null)
       );
+      if (!body.success) {
+        return c.json(
+          { error: "Validation failed", details: body.error.issues },
+          400
+        );
+      }
+      try {
+        const { reasoning, entityIds } = body.data;
+        return jsonGoverned(
+          c,
+          await publishToSite(actorOf(c, reasoning), {
+            siteId: id.data,
+            entityIds,
+          })
+        );
+      } catch (err) {
+        return fail(c, err, "POST /shares/sites/:id/publish");
+      }
     }
-    try {
-      const { reasoning, entityIds } = body.data;
-      return jsonGoverned(
-        c,
-        await publishToSite(actorOf(c, reasoning), {
-          siteId: id.data,
-          entityIds,
-        })
-      );
-    } catch (err) {
-      return fail(c, err, "POST /shares/sites/:id/publish");
-    }
-  });
+  );
 
   app.post("/shares/sites/:id/unpublish", async (c) => {
     if (!hasScope(c.get("scopes"), "hub-protocol.write")) {
@@ -435,36 +452,44 @@ export function registerSharesRoutes(app: HubHono): void {
     },
   });
 
-  app.post("/shares/sites/:id/charts/publish", async (c) => {
-    const stale = refuseStaleDeviceSession(c);
-    if (stale) return stale;
-    if (!hasScope(c.get("scopes"), "hub-protocol.write")) {
-      return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
-    }
-    const id = Uuid.safeParse(c.req.param("id"));
-    if (!id.success) return c.json({ error: "Invalid site id" }, 400);
-    const body = PublishChartsBodySchema.safeParse(
-      await c.req.json().catch(() => null)
-    );
-    if (!body.success) {
-      return c.json(
-        { error: "Validation failed", details: body.error.issues },
-        400
+  app.post(
+    "/shares/sites/:id/charts/publish",
+    hubDoor({
+      class: "governed",
+      act: "record.change",
+      target: { on: "row", table: "resource_shares", field: "id" },
+    }),
+    async (c) => {
+      const stale = refuseStaleDeviceSession(c);
+      if (stale) return stale;
+      if (!hasScope(c.get("scopes"), "hub-protocol.write")) {
+        return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
+      }
+      const id = Uuid.safeParse(c.req.param("id"));
+      if (!id.success) return c.json({ error: "Invalid site id" }, 400);
+      const body = PublishChartsBodySchema.safeParse(
+        await c.req.json().catch(() => null)
       );
+      if (!body.success) {
+        return c.json(
+          { error: "Validation failed", details: body.error.issues },
+          400
+        );
+      }
+      try {
+        const { reasoning, charts } = body.data;
+        return jsonGoverned(
+          c,
+          await publishChartsToSite(actorOf(c, reasoning), {
+            siteId: id.data,
+            charts,
+          })
+        );
+      } catch (err) {
+        return fail(c, err, "POST /shares/sites/:id/charts/publish");
+      }
     }
-    try {
-      const { reasoning, charts } = body.data;
-      return jsonGoverned(
-        c,
-        await publishChartsToSite(actorOf(c, reasoning), {
-          siteId: id.data,
-          charts,
-        })
-      );
-    } catch (err) {
-      return fail(c, err, "POST /shares/sites/:id/charts/publish");
-    }
-  });
+  );
 
   app.post("/shares/sites/:id/charts/unpublish", async (c) => {
     if (!hasScope(c.get("scopes"), "hub-protocol.write")) {
@@ -590,29 +615,43 @@ export function registerSharesRoutes(app: HubHono): void {
     }
   });
 
-  app.post("/shares/publish", async (c) => {
-    const stale = refuseStaleDeviceSession(c);
-    if (stale) return stale;
-    if (!hasScope(c.get("scopes"), "hub-protocol.write")) {
-      return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
-    }
-    const body = PublishSchema.safeParse(await c.req.json().catch(() => null));
-    if (!body.success) {
-      return c.json(
-        { error: "Validation failed", details: body.error.issues },
-        400
+  app.post(
+    "/shares/publish",
+    hubDoor({
+      class: "governed",
+      act: "record.change",
+      target: {
+        on: "row",
+        kindField: "resourceType",
+        field: "resourceId",
+      },
+    }),
+    async (c) => {
+      const stale = refuseStaleDeviceSession(c);
+      if (stale) return stale;
+      if (!hasScope(c.get("scopes"), "hub-protocol.write")) {
+        return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
+      }
+      const body = PublishSchema.safeParse(
+        await c.req.json().catch(() => null)
       );
+      if (!body.success) {
+        return c.json(
+          { error: "Validation failed", details: body.error.issues },
+          400
+        );
+      }
+      try {
+        const { reasoning, ...rest } = body.data;
+        return jsonGoverned(
+          c,
+          await publishResource(actorOf(c, reasoning), rest)
+        );
+      } catch (err) {
+        return fail(c, err, "POST /shares/publish");
+      }
     }
-    try {
-      const { reasoning, ...rest } = body.data;
-      return jsonGoverned(
-        c,
-        await publishResource(actorOf(c, reasoning), rest)
-      );
-    } catch (err) {
-      return fail(c, err, "POST /shares/publish");
-    }
-  });
+  );
 
   app.post("/shares/unpublish", async (c) => {
     if (!hasScope(c.get("scopes"), "hub-protocol.write")) {
@@ -654,30 +693,42 @@ export function registerSharesRoutes(app: HubHono): void {
     }
   });
 
-  app.post("/shares", async (c) => {
-    const stale = refuseStaleDeviceSession(c);
-    if (stale) return stale;
-    if (!hasScope(c.get("scopes"), "hub-protocol.write")) {
-      return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
+  app.post(
+    "/shares",
+    hubDoor({
+      class: "governed",
+      act: "record.change",
+      target: {
+        on: "row",
+        kindField: "resourceType",
+        field: "resourceId",
+      },
+    }),
+    async (c) => {
+      const stale = refuseStaleDeviceSession(c);
+      if (stale) return stale;
+      if (!hasScope(c.get("scopes"), "hub-protocol.write")) {
+        return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
+      }
+      const body = ShareSchema.safeParse(await c.req.json().catch(() => null));
+      if (!body.success) {
+        return c.json(
+          { error: "Validation failed", details: body.error.issues },
+          400
+        );
+      }
+      try {
+        const { reasoning, expiresAt, ...rest } = body.data;
+        return jsonGoverned(
+          c,
+          await shareResource(actorOf(c, reasoning), {
+            ...rest,
+            expiresAt: expiresAt ?? null,
+          })
+        );
+      } catch (err) {
+        return fail(c, err, "POST /shares");
+      }
     }
-    const body = ShareSchema.safeParse(await c.req.json().catch(() => null));
-    if (!body.success) {
-      return c.json(
-        { error: "Validation failed", details: body.error.issues },
-        400
-      );
-    }
-    try {
-      const { reasoning, expiresAt, ...rest } = body.data;
-      return jsonGoverned(
-        c,
-        await shareResource(actorOf(c, reasoning), {
-          ...rest,
-          expiresAt: expiresAt ?? null,
-        })
-      );
-    } catch (err) {
-      return fail(c, err, "POST /shares");
-    }
-  });
+  );
 }
