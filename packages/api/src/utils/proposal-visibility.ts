@@ -45,6 +45,7 @@ import {
   isUnreadRequest,
   personalRequestHasNoPersonSql,
   personalRequestOwner,
+  personsOfOwners,
   SEVERAL_PEOPLE,
   type PersonalRequestRow,
 } from "@synap/database";
@@ -465,7 +466,25 @@ export async function visibleProposalIds(
     .then((all) =>
       opts?.readFirst ? Promise.all(all.map(settledRunRequest)) : all
     );
-  const others = rows.filter((r) => isPersonalRequestOfAnother(r, userId));
+  // A request named for an agent is its person's, as the lists read it
+  // (`personalRequestReadableWhere`: the person and their agents), before
+  // anybody hands it over.
+  const namedForAgents = rows.filter((r) =>
+    isPersonalRequestOfAnother(r, userId)
+  );
+  const personOf = await personsOfOwners(
+    database,
+    namedForAgents.flatMap((r) => {
+      const owner = personalRequestOwner(r);
+      return owner ? [owner] : [];
+    })
+  );
+  const isAnothers = (r: (typeof rows)[number]) => {
+    if (!isPersonalRequestOfAnother(r, userId)) return false;
+    const owner = personalRequestOwner(r);
+    return !(owner && personOf.get(owner) === userId);
+  };
+  const others = rows.filter(isAnothers);
   // A pod admin sees that one with nobody to decide it exists (to refuse it).
   const toRefuse =
     others.length > 0 && (await isPodAdmin(userId))
@@ -474,9 +493,7 @@ export async function visibleProposalIds(
           { db: database }
         )
       : new Set<string>();
-  rows = rows.filter(
-    (r) => !isPersonalRequestOfAnother(r, userId) || toRefuse.has(r.id)
-  );
+  rows = rows.filter((r) => !isAnothers(r) || toRefuse.has(r.id));
   if (rows.length === 0) return visible;
   if (await isPodAdmin(userId)) {
     for (const r of rows) visible.add(r.id);
