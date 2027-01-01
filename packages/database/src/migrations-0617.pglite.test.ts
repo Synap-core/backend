@@ -38,7 +38,9 @@ describe("migration 0617: document_block_names", () => {
 
   it("the baseline and the coherence list carry it", () => {
     const migration = read("0617_document_block_names.sql");
-    const ddl = migration.slice(migration.indexOf("CREATE TABLE")).trim();
+    const ddl = migration
+      .slice(migration.indexOf('"document_block_names" ('))
+      .trim();
     expect(read("0000_baseline_schema.sql")).toContain(ddl);
     expect(REQUIRED_COLUMNS).toContainEqual({
       table: "document_block_names",
