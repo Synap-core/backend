@@ -533,8 +533,23 @@ describe("each account a run can use", () => {
 
   it("a mailbox behind a bridge is a person's too", async () => {
     h.needsAccount = false;
-    expect(await approve(await message(), BEN)).toEqual(REFUSED);
-    expect(h.sent).toEqual([]);
+    // Ana's conversation, where she added Ben: both see it.
+    const channelId = randomUUID();
+    await q(
+      `insert into channels (id, user_id, channel_type, status, external_source, external_id) values ($1,$2,'external','active','telegram','t-1')`,
+      [channelId, ANA]
+    );
+    await q(
+      `insert into channel_members (channel_id, member_id, member_kind) values ($1,$2,'human')`,
+      [channelId, BEN]
+    );
+    try {
+      expect(await approve(await message(), BEN)).toEqual(REFUSED);
+      expect(h.sent).toEqual([]);
+    } finally {
+      await q(`delete from channel_members where channel_id = $1`, [channelId]);
+      await q(`delete from channels where id = $1`, [channelId]);
+    }
   });
 
   it("a request that records no person uses nobody's", async () => {
@@ -635,7 +650,7 @@ describe("a key somebody else holds", () => {
     expect(
       await approve(await call(elsewhere, ANA, undefined, OTHER_SPACE), BEN)
     ).toEqual(REFUSED);
-    // A tool somebody else pointed at Ben's key.
+    // Somebody else's tool, which names Ben's key.
     await keyOf(BEN, false, { space: SPACE, by: ANA, tool: notTheirs });
     expect(await approve(await call(notTheirs), BEN)).toEqual(REFUSED);
     expect(h.sent).toEqual([]);
@@ -669,6 +684,14 @@ describe("a key somebody else holds", () => {
           resolveMcpServerAuthHeader(
             { credentialRef: ref, header: "X-Key" },
             { userId: owner },
+            {
+              approved: true,
+              workspaceId: server,
+              targetVouchedBy: null,
+              transport: "http",
+              url: "https://mcp.example.com/mcp",
+              auth: { credentialRef: ref, header: "X-Key" },
+            },
             server
           )
       );
@@ -704,9 +727,13 @@ describe("a key somebody else holds", () => {
   });
 
   it("a pod-wide key serves whoever approves", async () => {
-    expect(await approve(await call(await keyOf(CARL, true)), BEN)).toBe(
-      "applied"
-    );
+    // On the tool its owner made for the whole pod.
+    const ref = await keyOf(CARL, true, {
+      space: null,
+      by: CARL,
+      tool: randomUUID(),
+    });
+    expect(await approve(await call(ref), BEN)).toBe("applied");
     expect(h.sent).toEqual(["api.key.test"]);
   });
 });
@@ -821,7 +848,7 @@ describe("a tool names only a key its maker may use", () => {
     (await q(`select created_by from tools where name=$1`, [name])).length;
   const NOT_THEIRS = /names a saved key you cannot use/;
 
-  it("when it is made: their own, a pod-wide or a granted one", async () => {
+  it("when it is made: their own or a granted one, and a shared one only by its owner", async () => {
     const make = (name: string, credentialRef: string) =>
       toolsOf(ANA).create({
         name,
@@ -833,13 +860,17 @@ describe("a tool names only a key its maker may use", () => {
     await grant(granted, { person: ANA });
     for (const [name, ref] of [
       ["own", await keyOf(ANA)],
-      ["pod-wide", await keyOf(CARL, true)],
+      ["shared", await keyOf(ANA, true)],
       ["granted", granted],
     ] as const) {
       await make(name, ref);
       expect(await named(name)).toBe(1);
     }
     await expect(make("carls", await keyOf(CARL))).rejects.toThrow(NOT_THEIRS);
+    expect(await named("carls")).toBe(0);
+    await expect(make("carls", await keyOf(CARL, true))).rejects.toThrow(
+      /Only its owner or a pod admin can put it on a tool/
+    );
     expect(await named("carls")).toBe(0);
   });
 

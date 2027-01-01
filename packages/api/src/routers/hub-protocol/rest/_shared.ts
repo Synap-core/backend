@@ -8,6 +8,7 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import type { Context } from "hono";
 import { createLogger } from "@synap-core/core";
+import { resolveAgentDirection } from "@synap-core/types/agents";
 import { PG_UUID_RE, uuidParam } from "./_codecs/_openapi.js";
 import {
   APP_PUBLIC_ID_PREFIX,
@@ -1020,6 +1021,32 @@ export async function resolveActorId(
   }
 
   return { actorId: agentUserId };
+}
+
+/**
+ * May a call made for `userId` name this agent as the one that acted? One that
+ * may act as them ({@link resolveActorId}), or one of their own. With
+ * `podsOwn`, for the AI service: also one the pod runs for everybody (a
+ * persona, the capture agent), never another person's personal AI nor an agent
+ * they connected. Null when it may; else why not.
+ */
+export async function namedAgentRefusal(
+  agentUserId: string,
+  userId: string,
+  opts: { podsOwn: boolean }
+): Promise<string | null> {
+  const actor = await resolveActorId(agentUserId, userId);
+  if (!("error" in actor)) return null;
+  const agent = await db.query.users.findFirst({
+    where: and(eq(users.id, agentUserId), eq(users.userType, "agent")),
+    columns: { createdByUserId: true, createdVia: true, isPersonalAgent: true },
+  });
+  if (!agent) return actor.error;
+  if (agent.createdByUserId === userId) return null;
+  const everybodys =
+    !agent.isPersonalAgent &&
+    resolveAgentDirection({ origin: agent.createdVia }) === "house";
+  return opts.podsOwn && everybodys ? null : actor.error;
 }
 
 /**

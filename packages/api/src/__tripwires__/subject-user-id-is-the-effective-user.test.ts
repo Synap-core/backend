@@ -206,9 +206,9 @@ describe("PRINCIPAL is a LABEL, never a FILTER", () => {
    * `users.createdByUserId`. None of them may narrow on `subjectUserId` alone:
    * the column is NULL on rows from before migration 0248, so a floor on it
    * would HIDE rows. Three exceptions, each named below with its exact forms: a
-   * Library proposal; a proposal in no space, where the subject is one MORE
-   * person who may see it, so it can only show; and a request moved to another
-   * space, which asks about its person and hides nothing.
+   * Library proposal, whose own request it is (an empty column falls to the
+   * agent's creator), and a proposal in no space, where the subject is one
+   * MORE person who may see it, so it can only show.
    */
   const FILTERS = [
     join(API_SRC, "utils", "proposal-visibility.ts"),
@@ -271,12 +271,22 @@ describe("PRINCIPAL is a LABEL, never a FILTER", () => {
   const NO_SPACE_ARM =
     /proposal\.createdBy === userId \|\|\s+proposal\.subjectUserId === userId\s+\);\n\}/g;
   /**
-   * The third exception: moving a request to another space
-   * (`assertCanRetargetProposalDestination`) asks whether the person it is for
-   * may file there too. An empty column falls to who wrote the row. It is asked
-   * of a move only, never of who sees a request or who decides it.
+   * The third exception (31 Dec 2026): whose own request it is, in the review
+   * ladder (`requestPersonOf`). A row that names nobody falls to the agent's
+   * creator, as before 0248, so an empty column hides nothing.
    */
-  const MOVED_REQUEST_FORMS = [
+  const WHOSE_REQUEST_FORMS = [
+    /^\s*subjectUserId\?: string \| null;$/,
+    /^\s*\| "subjectUserId"$/,
+    /^\s*row: Pick<ReviewedProposal, "subjectUserId"(?: \| "agentUserId" \| "data")?>,$/,
+    /^\s*return own && row\.subjectUserId && row\.subjectUserId !== userId$/,
+    /^\s*\? row\.subjectUserId$/,
+    /^\s*if \(!row\.subjectUserId\) return null;$/,
+    /^\s*return row\.subjectUserId === userId$/,
+    /^\s*: \(persons\.get\(row\.subjectUserId\) \?\? null\);$/,
+    /^\s*subjectUserId: proposal\.subjectUserId,$/,
+    // A re-target asks whether the person it is for may file there too; an
+    // older row falls to who wrote it.
     /^\s*subjectUserId: string \| null;$/,
     /^\s*const named = proposal\.subjectUserId \?\? proposal\.createdBy;$/,
   ];
@@ -292,8 +302,8 @@ describe("PRINCIPAL is a LABEL, never a FILTER", () => {
         (line) =>
           ![
             ...LIBRARY_SUBJECT_FORMS,
-            ...MOVED_REQUEST_FORMS,
             NO_SPACE_FIELDS,
+            ...WHOSE_REQUEST_FORMS,
           ].some((f) => f.test(line))
       );
 

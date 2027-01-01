@@ -226,6 +226,63 @@ const CreateLinkRequestSchema = z.object({
   reasoning: z.string().optional(),
 });
 
+/**
+ * What this door never writes, by the edge alone: a type or an end that has a
+ * door of its own. Asked again of an approved link (`handed-over.ts`).
+ */
+export function linkDoorRefusal(edge: {
+  fromType: string;
+  toType: string;
+  linkType: string;
+  metadata?: unknown;
+}): { error: string; status: 400 | 403 } | null {
+  const either = (types: ReadonlySet<string>) =>
+    types.has(edge.fromType) || types.has(edge.toType);
+  if (either(SYSTEM_WRITTEN_ENDPOINT_TYPES)) {
+    return {
+      status: 400,
+      error:
+        "document links are written by the pod when a capture is structured; they cannot be created here",
+    };
+  }
+  const humanDoor = HUMAN_DOOR_LINK_TYPES[edge.linkType];
+  if (humanDoor) return { status: 403, error: humanDoor };
+  if (either(SURFACE_ENDPOINT_TYPES)) {
+    return {
+      status: 400,
+      error:
+        "a view or a cell is linked to an object as an attached surface: use POST /surfaces/attach",
+    };
+  }
+  // `spawned_from` metadata is written ONLY by its producer
+  // (`recordSessionSpawn`), after the start door's checks: `forOutput` (W7)
+  // names the parent output a lane fills when it closes done, and `suspended`
+  // makes it a detour.
+  if (edge.linkType === "spawned_from" && edge.metadata !== undefined) {
+    return {
+      status: 400,
+      error:
+        "spawned_from links do not support metadata: start the child with parentSessionId (and forOutput) instead",
+    };
+  }
+  if (
+    edge.linkType === "uses" &&
+    (edge.fromType !== "project" || edge.toType !== "workspace")
+  ) {
+    return {
+      status: 400,
+      error: "uses links must be project --uses--> workspace (the INDEX door)",
+    };
+  }
+  return null;
+}
+
+/** The edge an approved link asks for, or null when this door never files it. */
+export function readLinkOfThisDoor(data: unknown) {
+  const { data: edge } = CreateLinkRequestSchema.safeParse(data);
+  return edge && !linkDoorRefusal(edge) ? edge : null;
+}
+
 export function registerLinksRoutes(app: HubHono): void {
   registerOpenApi(app, {
     method: "post",
@@ -280,33 +337,8 @@ export function registerLinksRoutes(app: HubHono): void {
         400
       );
     }
-    if (
-      SYSTEM_WRITTEN_ENDPOINT_TYPES.has(parsed.data.fromType) ||
-      SYSTEM_WRITTEN_ENDPOINT_TYPES.has(parsed.data.toType)
-    ) {
-      return c.json(
-        {
-          error:
-            "document links are written by the pod when a capture is structured; they cannot be created here",
-        },
-        400
-      );
-    }
-
-    const humanDoor = HUMAN_DOOR_LINK_TYPES[parsed.data.linkType];
-    if (humanDoor) return c.json({ error: humanDoor }, 403);
-    if (
-      SURFACE_ENDPOINT_TYPES.has(parsed.data.fromType) ||
-      SURFACE_ENDPOINT_TYPES.has(parsed.data.toType)
-    ) {
-      return c.json(
-        {
-          error:
-            "a view or a cell is linked to an object as an attached surface: use POST /surfaces/attach",
-        },
-        400
-      );
-    }
+    const notHere = linkDoorRefusal(parsed.data);
+    if (notHere) return c.json({ error: notHere.error }, notHere.status);
 
     // Bind acting identity + workspace to the authenticated principal, and
     // membership-check the workspace (closes the IDOR — same as POST /relations).
@@ -358,40 +390,6 @@ export function registerLinksRoutes(app: HubHono): void {
         if (!releaseOn) return c.json({ error: RELEASE_ON_PROBLEM }, 400);
       }
     }
-    // `spawned_from` metadata is written ONLY by its producer
-    // (`recordSessionSpawn`), after the start door's checks: `forOutput`
-    // (W7) names the parent output a lane fills when it closes done, and is
-    // recorded only once `checkSpawnTarget` passed. A raw edge from this door
-    // (auto-approved for agents) would let a forged child fill another
-    // session's slot through the lane rollup; `suspended` would make it a
-    // detour no start asked for. Refused before governance, like blocked_by;
-    // no caller sends metadata with spawned_from.
-    if (
-      parsed.data.linkType === "spawned_from" &&
-      parsed.data.metadata !== undefined
-    ) {
-      return c.json(
-        {
-          error:
-            "spawned_from links do not support metadata: start the child with parentSessionId (and forOutput) instead",
-        },
-        400
-      );
-    }
-
-    if (
-      parsed.data.linkType === "uses" &&
-      (parsed.data.fromType !== "project" || parsed.data.toType !== "workspace")
-    ) {
-      return c.json(
-        {
-          error:
-            "uses links must be project --uses--> workspace (the INDEX door)",
-        },
-        400
-      );
-    }
-
     // EVERY endpoint must be an object the caller can see, BEFORE governance —
     // otherwise an invisible id becomes a proposal (a name oracle on read-back,
     // and an edge approval would write). One canonical read floor per type;

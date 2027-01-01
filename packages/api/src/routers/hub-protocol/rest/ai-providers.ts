@@ -14,7 +14,7 @@
 
 import { randomUUID } from "node:crypto";
 import { type z } from "zod";
-import { db, eq, getWorkspaceMembership } from "@synap/database";
+import { db, eq } from "@synap/database";
 import { aiProviders } from "@synap/database/schema";
 import { encryptServiceKey, resolveServiceKey } from "@synap/database";
 import { createLogger } from "@synap-core/core";
@@ -30,6 +30,7 @@ import { mayExercisePrivilegedScopes } from "../../../services/privileged-mint.j
 import {
   ProviderUpsertSchema,
   AiProviderProposalPayload,
+  CredentialOverrideProposalPayload,
   providerKeyForRow,
   providerPatch,
   newProviderRow,
@@ -41,7 +42,7 @@ import {
   ISProviderError,
 } from "../../../utils/push-providers-to-is.js";
 import {
-  CredentialOverrideProposalPayload,
+  mayWriteCredentialOverride,
   removeCredentialOverride,
   writeCredentialOverride,
 } from "../../ai-provider-credential-write.js";
@@ -302,8 +303,7 @@ async function credentialWriteGate(
   });
   if (denial) return { ok: false, status: 403, error: denial };
   if (workspaceId) {
-    const membership = await getWorkspaceMembership(db, workspaceId, userId);
-    if (!membership || !["owner", "admin"].includes(String(membership.role))) {
+    if (!(await mayWriteCredentialOverride(userId, { workspaceId, userId }))) {
       return {
         ok: false,
         status: 403,

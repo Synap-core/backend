@@ -45,13 +45,32 @@ describe("resolveProposalAction — the verb a proposal row performs", () => {
     ).toBe("create");
   });
 
-  it("falls back to the stored changeType, then the bare proposalType", () => {
-    expect(
-      resolveProposalAction({
-        proposalType: "create",
-        data: { changeType: "delete" },
-      })
-    ).toBe("delete");
+  it("a bare proposalType is what runs, whatever the payload says", () => {
+    for (const [proposalType, changeType] of [
+      ["create", "delete"],
+      ["delete", "update"],
+      ["purge", "update"],
+      ["retire", "create"],
+    ])
+      expect(
+        resolveProposalAction({ proposalType, data: { changeType } })
+      ).toBe(proposalType);
+  });
+
+  it("a door with a word of its own for the change keeps it", () => {
+    for (const proposalType of ["retire", "merge", "declare_lifecycle"])
+      expect(
+        resolveProposalAction({
+          proposalType,
+          data: { changeType: "update" },
+        })
+      ).toBe("update");
+  });
+
+  it("falls back to the stored changeType when the row has no type", () => {
+    expect(resolveProposalAction({ data: { changeType: "delete" } })).toBe(
+      "delete"
+    );
     expect(resolveProposalAction({ proposalType: "run", data: {} })).toBe(
       "run"
     );
@@ -62,6 +81,21 @@ describe("resolveProposalAction — the verb a proposal row performs", () => {
       "update"
     );
     expect(resolveProposalAction({})).toBe("update");
+  });
+
+  it("the request shown is about the row's target and type", () => {
+    const request = buildRequestFromProposal({
+      id: "p1",
+      workspaceId: null,
+      targetType: "aiProvider",
+      targetId: "main",
+      proposalType: "delete",
+      data: { targetType: "entity", changeType: "update", data: {} },
+    } as unknown as Proposal);
+    expect(request).toMatchObject({
+      targetType: "aiProvider",
+      changeType: "delete",
+    });
   });
 
   it("buildRequestFromProposal stamps it: a flat receipt no longer reads Update", () => {

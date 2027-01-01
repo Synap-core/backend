@@ -2784,7 +2784,8 @@ export async function resolveAgentGovernanceDecision(
  * EXPLICIT `propose` rule (a `governance_rules` row, `governanceRuleId` on the
  * resolution) still files a proposal on a lab. That is how a preview of a
  * review screen gets a real waiting change: add the rule to turn review on for
- * those writes, remove it to turn it off. Only the defaults are relaxed.
+ * those writes, remove it to turn it off. Only the defaults are relaxed, and
+ * never for a command on the pod's machine: a pod admin approves it.
  */
 function applyLabPodRelaxation(
   resolution: AgentGovernanceResolution,
@@ -2794,6 +2795,8 @@ function applyLabPodRelaxation(
     resolution.decision !== "propose" ||
     input.heldAsDraft ||
     resolution.governanceRuleId ||
+    // A command on the pod's machine is no write of the lab's data.
+    resolution.reasonCode === "ARBITRARY_EXECUTION" ||
     !isLabPod()
   ) {
     return resolution;

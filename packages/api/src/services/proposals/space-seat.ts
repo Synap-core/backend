@@ -1,9 +1,9 @@
 /**
  * WHO IS OF A SPACE, for deciding one's own request there. A request in a
  * space is decided by people of that space: having asked for it counts only
- * with a seat (`who-may-approve.ts`, `seat.held`). A seat is any of:
+ * with a seat that may write (`who-may-approve.ts`, `seat.held`). It is any of:
  *
- *  - a member's row, an agent through its person's (`getWorkspaceMembership`,
+ *  - a member's row that writes, an agent through its person's (`getWorkspaceMembership`,
  *    the read every executor that asks for a seat makes);
  *  - owning the space by name, with no row (`ownsSpace`);
  *  - for what is filed INTO a project ({@link FILED_INTO_A_PROJECT}), a
@@ -30,6 +30,7 @@ import {
 } from "@synap/database";
 import { DOCUMENT_PATCH_PROPOSAL_TYPES } from "@synap-core/types/proposals/intent";
 import { isLikelyUUID } from "@synap-core/types/proposals";
+import { isSpaceWriteRole } from "@synap-core/types/workspaces";
 import { ownAgentsOf } from "../../access/session-visibility.js";
 import { PROJECT_WRITE_ROLES } from "../../utils/project-board.js";
 
@@ -100,8 +101,8 @@ async function ownSessionsAmong(
 }
 
 /**
- * Of these requests, whose `userId` holds NO member's row in their space:
- * which spaces do they hold a seat in all the same? At most three reads,
+ * Of these requests, whose `userId` holds no member's row that WRITES in their
+ * space: which spaces do they hold a seat in all the same? At most three reads,
  * whatever the number of rows; none for no row.
  */
 export async function seatsWithoutRow(
@@ -154,6 +155,7 @@ export async function holdsSeatFor(
   userId: string
 ): Promise<boolean> {
   if (!row.workspaceId) return false;
-  if (await getWorkspaceMembership(db, row.workspaceId, userId)) return true;
+  const seat = await getWorkspaceMembership(db, row.workspaceId, userId);
+  if (isSpaceWriteRole(seat?.role)) return true;
   return (await seatsWithoutRow([row], userId))(row);
 }

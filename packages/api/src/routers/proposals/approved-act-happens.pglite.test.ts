@@ -308,6 +308,19 @@ describe.each(Object.keys(ACTS))("%s, asked for by a colleague", (name) => {
 });
 
 describe("a yes to one's own request", () => {
+  it("is one's own by its row, whoever its payload names", async () => {
+    const act = ACTS.delete!;
+    const { id, proposalId } = await asked(act, EDITOR);
+    await q(
+      `update proposals set data = data || jsonb_build_object('sourceId', $2::text) where id = $1`,
+      [proposalId, EDITOR_2]
+    );
+    await expect(approve(EDITOR, proposalId)).rejects.toThrow(
+      /stays open for .*Olive.* to decide/
+    );
+    expect(await act.happened(id)).toBe(false);
+  });
+
   it.each([
     ["an admin's deletion", "delete", ADMIN],
     ["an editor's deletion", "delete", EDITOR],
