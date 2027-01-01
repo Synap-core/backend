@@ -109,6 +109,7 @@ import {
   workspaceMembers,
   focusSessions,
 } from "@synap/database";
+import { apiKeys } from "@synap/database/schema";
 import type { DeferredWrite } from "@synap-core/types/proposals/deferred-writes";
 import {
   HELD_WRITE_NAMES_SOMEBODY_ELSE,
@@ -150,6 +151,8 @@ beforeAll(async () => {
     workspaces,
     workspaceMembers,
     focusSessions,
+    // A seat is read through the keys a person is linked to.
+    apiKeys,
   ])
     await h.client!.exec(ddlFor(t as PgTable));
   await q(
@@ -516,7 +519,7 @@ describe("revising a held-writes pack", () => {
           envelope: filed,
           patch: { kind: "inner", fields },
         })
-      ).toThrow(/A revision cannot change/);
+      ).toThrow(/A revision cannot (?:change|set or alter)/);
     }
     // Nor the words the card shows first.
     expect(() =>
