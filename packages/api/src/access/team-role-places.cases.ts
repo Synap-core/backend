@@ -215,7 +215,14 @@ export const PLACE_CASES: readonly PlaceCase[] = [
   ]).map((c) => ({ ...c, viewer: PLACE_ROLES.tasks })),
   ...when({ A: "default", P: "noSessions" }, [
     ["a session in no project is not P's to answer", session("A"), true],
-    ["nor one in no space and no project", session(null), true],
+    // The rule: no pod role chosen, so a record in no space follows the
+    // narrowest of the roles chosen on their other seats, a project's included
+    // (P: noSessions names sessions and reads none).
+    [
+      "one in no space and no project: P's role limits it too",
+      session(null),
+      false,
+    ],
     ["a session of P", session("A", "P"), false],
     ["a session of Q, no seat there", session("A", "Q"), true],
   ]),

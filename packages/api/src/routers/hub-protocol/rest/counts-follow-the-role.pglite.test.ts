@@ -369,6 +369,37 @@ describe("in no space, a pod seat with no chosen role follows the roles chosen o
     expect(seen).not.toContain(SHARED_DEAL);
   });
 
+  it("a default Member invited only to a project with a limited role: in no space they read what that role reads, plus their own", async () => {
+    const project = randomUUID();
+    await q(
+      `insert into projects (id, user_id, workspace_id, name) values ($1,$2,$3,'Site')`,
+      [project, OWNER, W]
+    );
+    const p = await person();
+    await q(
+      `insert into project_members (id, project_id, user_id, role, team_role_id) values ($1,$2,$3,'editor',$4)`,
+      [randomUUID(), project, p, ROLE]
+    );
+    expect(await reads(p, await ownDeal(p))).toBe(true);
+    expect(await reads(p, SHARED_DEAL)).toBe(false);
+  });
+
+  it("the same project role with a role chosen on the pod seat: the pod's role decides", async () => {
+    const project = randomUUID();
+    await q(
+      `insert into projects (id, user_id, workspace_id, name) values ($1,$2,$3,'Site two')`,
+      [project, OWNER, W]
+    );
+    const p = await person(ROLE_DEALS);
+    await q(
+      `insert into project_members (id, project_id, user_id, role, team_role_id) values ($1,$2,$3,'editor',$4)`,
+      [randomUUID(), project, p, ROLE]
+    );
+    // The pod role reads deals: the colleague's shared one is read, which the
+    // project's role alone would not.
+    expect(await reads(p, SHARED_DEAL)).toBe(true);
+  });
+
   it("nobody limited: no person grant at all, nothing added to any read", async () => {
     expect(await personGrantOf(db as never, ED)).toBeNull();
     expect(await personGrantOf(db as never, OWNER)).toBeNull();

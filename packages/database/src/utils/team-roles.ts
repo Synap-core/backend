@@ -1561,15 +1561,17 @@ function grantFrom(
     (s && permissionsAt.get(s)) ?? ["*"];
 
   // A pod seat holding no chosen role (the default Member) leaves a record in
-  // NO SPACE to the narrowest of the roles chosen on their space seats (a role
-  // on a project limits what is filed there, nothing else). A space where they
-  // hold no seat stays the pod seat's own.
+  // NO SPACE to the narrowest of the roles chosen on their other seats, space
+  // and project seats alike: somebody invited only to a project with a limited
+  // role is limited. A space where they hold no seat stays the pod seat's own.
   const chosenAt = (s: PlacedSeat) => permissionsAt.get(s) ?? null;
   const podChosen = podSeat ? chosenAt(podSeat) : null;
   const elsewhereSeats = podChosen
     ? []
     : // An empty list names nothing and limits nothing: it takes no part.
-      spaceSeats.filter((s) => (chosenAt(s)?.length ?? 0) > 0);
+      [...spaceSeats, ...projectSeats].filter(
+        (s) => (chosenAt(s)?.length ?? 0) > 0
+      );
   const podFollowsSeats = elsewhereSeats.map(roleNameAt);
   const podPermissions: readonly string[] = readsWith(podSeat);
   const noSpacePermissions: readonly string[] =
