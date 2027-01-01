@@ -308,6 +308,9 @@ const OF_A_NEW_THING = new Set([
   "skill/create",
   "track/create",
   "view/create",
+  // Its space is found by the template it is made from. An `id` there names the
+  // update its card shows (`template_update`), to check its version only.
+  "workspace/create",
 ]);
 const READS_AN_ID = /\b(?:inner|innerData|raw|data)\??\.id\b/;
 
