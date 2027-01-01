@@ -109,6 +109,11 @@
     "title": "resumes the paused thing through its own door",
     "delivers": ["handleReactions("]
   },
+  "retire_playbook_starts": {
+    "file": "packages/api/src/services/reactions/__tests__/retire-playbook-starts.pglite.test.ts",
+    "title": "an agent's archive: its unapproved start is retired by the reaction, as the owner, with no request filed",
+    "delivers": ["handleReactions("]
+  },
   "retire_moot": {
     "file": "packages/api/src/services/reactions/__tests__/proposal-rules-delivered-twice.pglite.test.ts",
     "title": "each converted rule acts once when its job is delivered twice",

@@ -35,6 +35,7 @@
  * rolled back would be a lie.
  */
 
+import { owePlaybookStatusChanges } from "../playbooks/playbook-status-fact.js";
 import {
   db,
   and,
@@ -1185,12 +1186,32 @@ async function apply(
         .set({ status: "inactive", updatedAt: now })
         .where(eq(skills.id, target.id));
       return;
-    case "playbook":
+    case "playbook": {
+      const [before] = await tx
+        .select({
+          status: playbooks.status,
+          workspaceId: playbooks.workspaceId,
+          createdBy: playbooks.createdBy,
+        })
+        .from(playbooks)
+        .where(eq(playbooks.id, target.id))
+        .limit(1);
       await tx
         .update(playbooks)
         .set({ status: "archived", updatedAt: now })
         .where(eq(playbooks.id, target.id));
+      // The status moved: its fact is owed in this same transaction (the
+      // sweeper delivers it). Its start rules are retired by it, as the owner.
+      if (before)
+        await owePlaybookStatusChanges(tx, {
+          changes: [
+            { playbookId: target.id, from: before.status, to: "archived" },
+          ],
+          userId: before.createdBy,
+          workspaceId: before.workspaceId,
+        });
       return;
+    }
     case "view":
       await tx.delete(views).where(eq(views.id, target.id));
       return;

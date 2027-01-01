@@ -749,6 +749,14 @@ export async function applyPlaybookActivators(input: {
   atStart?: boolean;
   /** Absent: a person's own save, or a pass with no template. */
   triggers?: TriggersOnUpdate;
+  /**
+   * ONLY retire the starts this playbook made, and only while its STORED
+   * status is not `active` (read here, at run time: one re-activated since
+   * does nothing). A non-active playbook declares no start, so the pass can
+   * create, change or re-activate none. Used by
+   * `builtin:left-playbook-retires-its-starts`, as the owner, no agent.
+   */
+  retireOnly?: boolean;
 }): Promise<ApplyPlaybookActivatorsResult> {
   const prev = inFlight.get(input.playbookId) ?? Promise.resolve();
   const run = prev.catch(() => undefined).then(() => applyOnce(input));
@@ -768,6 +776,7 @@ async function applyOnce(input: {
   ownerUserId?: string;
   atStart?: boolean;
   triggers?: TriggersOnUpdate;
+  retireOnly?: boolean;
 }): Promise<ApplyPlaybookActivatorsResult> {
   const [pb] = await db
     .select({
@@ -790,6 +799,10 @@ async function applyOnce(input: {
       status: "no_playbook",
       outcomes: [],
     };
+  }
+  // Retire only: a playbook live again before this ran keeps its starts.
+  if (input.retireOnly && pb.status === "active") {
+    return { playbookId: pb.id, status: "applied", outcomes: [] };
   }
   const stored = readPlaybookProcess(pb.subjectProfile);
   if (stored.activatorsInvalid) {
@@ -1143,20 +1156,6 @@ async function applyOnce(input: {
     if (entry && !entry.retired && hit) entry.linkedPlaybookId = hit.id;
   }
 
-  // Switching off a start this playbook made is part of changing the
-  // playbook: the right to change it is enough (`setWorkerPaused` does the
-  // same). Without it an agent's archive left the rule firing. Only ever with
-  // `draft: true`. A pod-wide playbook names no space, so no named permission.
-  const asPlaybookChange = pb.workspaceId
-    ? {
-        grantNamedPermission: {
-          subject: "playbook",
-          action: "update",
-          workspaceId: pb.workspaceId,
-        },
-      }
-    : {};
-
   // ── Retire what is no longer declared (and duplicate rows of one key) ─────
   const toRetire = [
     ...[...byKey]
@@ -1176,7 +1175,6 @@ async function applyOnce(input: {
         scope: found.meta.scope,
         draft: true,
         auditSource: "playbook-activator",
-        ...asPlaybookChange,
       });
       outcomes.push(updateOutcome(key, found.id, r, "retired"));
       if (r.status === "updated" && !found.duplicate) {
@@ -1244,7 +1242,6 @@ async function applyOnce(input: {
             scope: row.meta.scope,
             draft: true,
             auditSource: "playbook-activator",
-            ...asPlaybookChange,
           });
           outcomes.push(updateOutcome(key, row.id, r, "retired"));
           if (r.status === "updated")

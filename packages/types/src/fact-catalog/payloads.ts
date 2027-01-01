@@ -575,6 +575,17 @@ export const TrackUpdatedPayload = z.looseObject({
   recounted: z.enum(["open", "reached", "turned"]).optional(),
 });
 
+/**
+ * A playbook's status moved (`playbook.status_changed.completed`): the
+ * playbook and the two statuses, nothing of its title or content. Its reader is
+ * `builtin:left-playbook-retires-its-starts`.
+ */
+export const PlaybookStatusChangedPayload = z.object({
+  playbookId: id,
+  fromStatus: z.string(),
+  toStatus: z.string(),
+});
+
 // ── Proposals ───────────────────────────────────────────────────────────────
 
 export const ProposalCreatedPayload = z.looseObject({

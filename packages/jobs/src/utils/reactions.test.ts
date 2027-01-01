@@ -218,6 +218,11 @@ describe("the built-in rules", () => {
         64,
       ],
       [
+        "builtin:left-playbook-retires-its-starts",
+        "A playbook that is no longer active stops what started it",
+        65,
+      ],
+      [
         LANE_ROLLUP_REACTION_ID,
         "A lane that delivers its output meets its parent's",
         70,
@@ -601,6 +606,7 @@ describe("the one list", () => {
       "builtin:sent-outreach-notes-last-spoke",
       "builtin:edited-thing-told-in-its-rooms",
       "builtin:moved-thing-told-in-its-rooms",
+      "builtin:left-playbook-retires-its-starts",
       LANE_ROLLUP_REACTION_ID,
       ANSWER_ROUTER_REACTION_ID,
       ENDED_ASK_REACTION_ID,
@@ -683,6 +689,7 @@ describe("the one list", () => {
       "builtin:sent-outreach-notes-last-spoke",
       "builtin:edited-thing-told-in-its-rooms",
       "builtin:moved-thing-told-in-its-rooms",
+      "builtin:left-playbook-retires-its-starts",
       ANSWER_ROUTER_REACTION_ID,
       ENDED_ASK_REACTION_ID,
       ENDED_SESSION_MERGED_REACTION_ID,
@@ -952,6 +959,7 @@ describe("the guards", () => {
     "builtin:sent-outreach-notes-last-spoke",
     "builtin:edited-thing-told-in-its-rooms",
     "builtin:moved-thing-told-in-its-rooms",
+    "builtin:left-playbook-retires-its-starts",
     "builtin:proposed-decision-asks-you",
     "builtin:moved-decision-asks-or-closes",
   ])("%s still applies at and past the cap", (id) => {
@@ -1013,6 +1021,7 @@ describe("the guards", () => {
       "builtin:sent-outreach-notes-last-spoke",
       "builtin:edited-thing-told-in-its-rooms",
       "builtin:moved-thing-told-in-its-rooms",
+      "builtin:left-playbook-retires-its-starts",
       LANE_ROLLUP_REACTION_ID,
       "builtin:asks-land-in-room",
       "builtin:room-follows-session",

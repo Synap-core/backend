@@ -16,4 +16,12 @@ export type ReactionEffectName = BuiltInReaction["do"]["effect"];
 
 export const REACTION_EFFECT_DOORS: Partial<
   Record<ReactionEffectName, DoorRule>
-> = {};
+> = {
+  // Switches off the starts of a playbook that left `active`, as its owner
+  // (`applyPlaybookActivators`, `retireOnly`): a change to that playbook.
+  retire_playbook_starts: {
+    class: "governed",
+    act: "record.change",
+    target: { on: "row", table: "playbooks", field: "playbookId" },
+  },
+};
