@@ -289,7 +289,7 @@ describe("an AI's uninstall of a capability is a request", () => {
     it(`${door}: files one request naming what goes with it, and deletes nothing`, async () => {
       const { cap, own, skill, shared } = await install();
 
-      const res = await asAgent(() => call(OWNER, cap));
+      const res = await asAgent<unknown>(() => call(OWNER, cap));
 
       expect(res).toMatchObject({ status: "proposed" });
       expect(await count("capabilities", cap)).toBe(1);
