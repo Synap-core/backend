@@ -11,6 +11,8 @@ export * from "./entities.js";
 export * from "./entity-vectors.js";
 export * from "./entity-facets.js";
 export * from "./documents.js";
+// The lasting names of a document's paragraphs (0617).
+export * from "./document-block-names.js";
 // Recall passages of a document body (0358b).
 export * from "./document-passages.js";
 // The Library's persistent groups (0328).

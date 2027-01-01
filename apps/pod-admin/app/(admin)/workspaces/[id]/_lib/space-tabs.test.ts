@@ -56,7 +56,7 @@ describe("the space page's tabs", () => {
     // The Home is mounted on the page's scope, with its picker control
     // (the invitation's and an undrawable Home's door; lane H3).
     expect(home).toMatch(
-      /<ScopeHome\s+scope=\{homeScope\}\s+control=\{homeControl\}\s+projectFilter=\{projectFilter\}\s+holdForFilter=\{holdForFilter\}\s+onShowAll=\{\(\) => setProject\(null\)\}\s+unbound=\{\s*isDefaultHome && \(\s*<DefaultHome\b/
+      /<ScopeHome\s+scope=\{homeScope\}\s+control=\{homeControl\}[\s\S]*?unbound=\{\s*\(isDefaultHome \|\| homeIsSet\) && \(\s*<DefaultHome\b/
     );
     // The map the Map tab drew before #1755, the same cell, under the Home,
     // focused by the link's ?layer=.
@@ -213,11 +213,11 @@ describe("the space page says every word through its catalog", () => {
     expect(page).not.toContain("workspaceInitial");
   });
 
-  it("the project filter is the page's ?project=, offered on the Home tab only", () => {
+  it("one project's view of the space is its own page, an old ?project= link too", () => {
     const page = source("../page.tsx");
-    expect(page).toContain("PROJECT_PARAM");
-    expect(page).toContain("filterApplies(spaceTabShown(tab), home.state)");
-    expect(page).toContain("projectFilter={projectFilter}");
+    expect(page).toContain("redirect(projectSpaceHref(project, id))");
+    expect(page).toContain("<ByProjectMenu spaceId={ws.id}");
+    expect(page).not.toContain("projectFilter");
   });
 });
 

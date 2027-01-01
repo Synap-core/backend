@@ -96,6 +96,7 @@ function approve(key: string, data: Record<string, unknown>) {
       id: "p-1",
       workspaceId: null,
       agentUserId: "agent-1",
+      subjectUserId: "owner-1",
       data: { data },
     } as never,
     payload: undefined,

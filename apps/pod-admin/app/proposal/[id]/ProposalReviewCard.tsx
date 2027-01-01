@@ -121,6 +121,7 @@ import { deriveCleanupPackReview, isCleanupPack } from "./cleanup-pack-model";
 import { deriveDeletePackReview, isDeletePack } from "./delete-pack-model";
 import { deriveUpdatePackReview } from "./update-pack-model";
 import { FailedApproval, failureOwnsVerbs } from "./FailedApproval";
+import { NotApplied } from "./NotApplied";
 import { SetupHandOver } from "./SetupHandOver";
 import {
   DuplicateUnchecked,
@@ -2452,6 +2453,12 @@ export function ProposalReviewBody({
             {/* What it needs from you (B5): the hand-over, before the verbs that
               wait on it. A failed approval hands over in its own card below. */}
             {setupHandOver}
+
+            {/* An approved request says what of it did not apply, and why
+              (the pod's receipt), never a silent skip. */}
+            {(status === "approved" || status === "auto_approved") && (
+              <NotApplied data={p.data} graph={reviewGraph} />
+            )}
 
             {/* A failed approval says why, and offers the fix the pod found
               (decision fa6c8833), before the verbs. */}

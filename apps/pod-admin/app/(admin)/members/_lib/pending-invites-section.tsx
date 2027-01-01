@@ -4,8 +4,9 @@
  * Pending invites — sent, not yet accepted. Each row copies a NEW link or
  * revokes it. The pod keeps only a digest of a link's token (decision B2), so
  * an old link cannot be shown again: "Copy a new link" mints one
- * (`regenerateInvite`) and the old link stops working. The section hides
- * itself when nothing is pending.
+ * (`regenerateInvite`), and the link already sent keeps working. When the
+ * browser refuses the clipboard, the new link shows under the row. The section
+ * hides itself when nothing is pending.
  */
 
 import { addToast, Button } from "@heroui/react";
@@ -23,6 +24,7 @@ import {
 import { SectionCard } from "../../components/section-card";
 import { en, fr } from "./copy";
 import { inviteExpiry } from "./helpers";
+import { inviteUrl, NewInviteLink } from "./invite-link";
 import { personError } from "../../../_lib/person-error";
 
 const CATALOGS = { en, fr };
@@ -58,6 +60,8 @@ export function PendingInvitesSection() {
   });
 
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  /** A new link the clipboard refused, shown under its row. */
+  const [shown, setShown] = useState<{ id: string; url: string } | null>(null);
   const copyTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(
     new Map()
   );
@@ -75,10 +79,10 @@ export function PendingInvitesSection() {
   const regenerateMutation = trpc.workspaces.regenerateInvite.useMutation({
     onSuccess: async ({ id, token }) => {
       void invitesQuery.refetch();
-      const origin =
-        typeof window !== "undefined" ? window.location.origin : "";
+      const url = inviteUrl(token);
       try {
-        await navigator.clipboard.writeText(`${origin}/invite/${token}`);
+        await navigator.clipboard.writeText(url);
+        setShown(null);
         markCopied(id);
         addToast({
           title: t("invites.copied"),
@@ -86,11 +90,9 @@ export function PendingInvitesSection() {
           color: "default",
         });
       } catch {
-        addToast({
-          title: t("invites.copyFailed"),
-          description: t("invites.copyFailed.hint"),
-          color: "danger",
-        });
+        // Not a failure to report: iOS only copies inside a tap. The link is
+        // under the row, with a Copy button of its own.
+        setShown({ id, url });
       }
     },
     onError: (e) => {
@@ -134,49 +136,53 @@ export function PendingInvitesSection() {
       ) : (
         <div className="-mx-2 divide-y divide-foreground/[0.05]">
           {pending.map((inv) => (
-            <ResourceRow
-              key={inv.id}
-              Icon={Clock}
-              primary={inv.email}
-              secondary={`${resolveMemberRoleLabel(inv.role, locale)} · ${inviteExpiry(inv.expiresAt)}`}
-              status={{ kind: "unknown", label: t("invites.pending") }}
-              actions={
-                <div className="flex items-center gap-1">
-                  <Button
-                    size="sm"
-                    variant="flat"
-                    radius="md"
-                    isLoading={
-                      regenerateMutation.isPending &&
-                      regenerateMutation.variables?.id === inv.id
-                    }
-                    startContent={
-                      copiedId === inv.id ? (
-                        <Check className="h-3.5 w-3.5 text-status-healthy" />
-                      ) : (
-                        <Copy className="h-3.5 w-3.5" />
-                      )
-                    }
-                    onPress={() => regenerateMutation.mutate({ id: inv.id })}
-                  >
-                    {t("invites.copy")}
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="flat"
-                    radius="md"
-                    color="danger"
-                    isLoading={
-                      revokeMutation.isPending &&
-                      revokeMutation.variables?.id === inv.id
-                    }
-                    onPress={() => revokeMutation.mutate({ id: inv.id })}
-                  >
-                    {t("invites.revoke")}
-                  </Button>
-                </div>
-              }
-            />
+            <div key={inv.id}>
+              <ResourceRow
+                Icon={Clock}
+                primary={inv.email}
+                secondary={`${resolveMemberRoleLabel(inv.role, locale)} · ${inviteExpiry(inv.expiresAt)}`}
+                status={{ kind: "unknown", label: t("invites.pending") }}
+                actions={
+                  <div className="flex items-center gap-1">
+                    <Button
+                      size="sm"
+                      variant="flat"
+                      radius="md"
+                      isLoading={
+                        regenerateMutation.isPending &&
+                        regenerateMutation.variables?.id === inv.id
+                      }
+                      startContent={
+                        copiedId === inv.id ? (
+                          <Check className="h-3.5 w-3.5 text-status-healthy" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" />
+                        )
+                      }
+                      onPress={() => regenerateMutation.mutate({ id: inv.id })}
+                    >
+                      {t("invites.copy")}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="flat"
+                      radius="md"
+                      color="danger"
+                      isLoading={
+                        revokeMutation.isPending &&
+                        revokeMutation.variables?.id === inv.id
+                      }
+                      onPress={() => revokeMutation.mutate({ id: inv.id })}
+                    >
+                      {t("invites.revoke")}
+                    </Button>
+                  </div>
+                }
+              />
+              {shown?.id === inv.id ? (
+                <NewInviteLink url={shown.url} note={t("invites.show")} />
+              ) : null}
+            </div>
           ))}
         </div>
       )}

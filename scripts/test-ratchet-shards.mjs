@@ -40,8 +40,23 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-/** Packages split across shards file by file; every other package runs whole. */
+/**
+ * Packages split across shards file by file under every plan; every other
+ * package runs whole, unless the plan itself splits it (`split`, shardedDirs).
+ */
 export const SHARDED_DIRS = ["packages/api"];
+
+/**
+ * What the merge queue's committed plan also splits file by file
+ * (shard-plan.mjs writes `split` for them). Run whole, packages/database alone
+ * took ~25 min of one shard's Test step (queue run 52956386578: 1,485 s), so
+ * more shards could not shorten the run.
+ */
+export const SPLIT_DIRS = [
+  "packages/database",
+  "apps/pod-admin",
+  "packages/jobs",
+];
 
 export const SHARD_PLAN_PATH = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -54,9 +69,10 @@ export const SHARD_PLAN_PATH = join(
  *   COMMITTED_SHARDS (4, shard-plan.json): no CI job runs 4 shards since
  *     2026-12-25 (shard 1, the database suite plus an api slice, outgrew its
  *     45 min step). The plan still prices cost-sized plans.
- *   MAIN_SHARDS (8, shard-plan-8.json): every full-mode run (ci-changes.mjs
+ *   MAIN_SHARDS (8, shard-plan-8.json): every full-mode run outside the merge
+ *     queue (a queue entry takes 12, shard-plan-12.json; ci-changes.mjs
  *     shardMatrix): a push to main, develop or a release branch, a
- *     COMMITTED_PLAN change on a PR or a queue entry, and the fail-safe
+ *     COMMITTED_PLAN change on a PR, and the fail-safe
  *     (`changes` failed: ci.yml `|| 8`). Measured 2026-12-17 on 30
  *     green push runs: the 4 shards' Test steps took a median 35.7 / 29.1 /
  *     27.8 / 28.4 min (shard job 41 min, p90 49), the verdict ~51 min after
@@ -76,6 +92,12 @@ export const shardPlanPath = (n) =>
 
 /** The report file a shard writes with the packages/api files it planned from. */
 export const API_FILES_REPORT = "api-files.json";
+
+/** The same list for any split package (no `testResults`: never a report). */
+export const filesReport = (dir) =>
+  dir === "packages/api"
+    ? API_FILES_REPORT
+    : `${dir.replace(/[^a-z0-9]+/gi, "_")}-files.json`;
 
 /** "2/4" → { k: 2, n: 4 }; undefined → null; anything else throws. */
 export function parseShard(value) {
@@ -152,10 +174,23 @@ export const planFits = (plan, n) =>
   );
 
 /**
+ * The packages an n-shard full-mode run splits across its shards: SHARDED_DIRS
+ * and, when the plan fits, what it lists under `split`. The shards and the
+ * judge read the same committed plan, so both get the same answer.
+ */
+export const shardedDirs = (plan, n) =>
+  planFits(plan, n)
+    ? [...SHARDED_DIRS, ...Object.keys(plan.split ?? {})]
+    : SHARDED_DIRS;
+
+/**
  * The runs one shard executes. `runs` are the ratchet's package runs; `opts`:
  *   plan      the shard plan (loadShardPlan), or null
  *   apiFiles  every packages/api test file (relative to packages/api), or null
  *             when it could not be listed
+ *   splitFiles  the same list per package the plan splits (`plan.split`): it
+ *             runs its assigned files, or `--shard=k/N` when unlisted (the
+ *             judge expects one report per shard for it either way)
  * With a fitting plan and a file list, packages/api runs its assigned files
  * and each other package runs in its planned shard. Otherwise the old split:
  * vitest `--shard=k/N` for packages/api, everything else in shard 1.
@@ -163,18 +198,26 @@ export const planFits = (plan, n) =>
 export function runsForShard(
   runs,
   shard,
-  { plan = null, apiFiles = null } = {}
+  { plan = null, apiFiles = null, splitFiles = {} } = {}
 ) {
   if (!shard) return runs;
-  const byPlan = planFits(plan, shard.n) && Array.isArray(apiFiles);
-  const assigned = byPlan ? assignApiFiles(apiFiles, plan, shard.n) : null;
+  const fits = planFits(plan, shard.n);
+  const byPlan = fits && Array.isArray(apiFiles);
+  const split = shardedDirs(plan, shard.n);
   return runs.flatMap((r) => {
-    if (SHARDED_DIRS.includes(r.dir)) {
+    if (split.includes(r.dir)) {
       const base = { ...r, reportId: shardReportId(r.id, shard.k) };
-      if (!byPlan)
+      const isApi = SHARDED_DIRS.includes(r.dir);
+      const files = isApi ? apiFiles : splitFiles[r.dir];
+      if (!fits || !Array.isArray(files))
         return [
           { ...base, args: [...r.args, `--shard=${shard.k}/${shard.n}`] },
         ];
+      const assigned = assignApiFiles(
+        files,
+        isApi ? plan : { api: plan.split[r.dir] },
+        shard.n
+      );
       const mine = [...assigned]
         .filter(([, k]) => k === shard.k)
         .map(([f]) => f)

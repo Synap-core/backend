@@ -40,7 +40,7 @@ import {
   owedOfReceipt,
 } from "../services/entities/entity-fact.js";
 import { MEDIA_COPY_UPLOAD_KIND } from "../services/media-copy/media-copy-documents.js";
-import { canWrite, userPrincipal } from "../access/door.js";
+import { canRead, canWrite, userPrincipal } from "../access/door.js";
 import {
   loadSignableDocument,
   loadSignableFileEntity,
@@ -723,6 +723,11 @@ async function finishUpload(p: {
   const createdEntityId = p.entityId;
   if (channelId) {
     try {
+      // Linked to a conversation its person reads; the file is kept either way.
+      const readsIt = await canRead(userPrincipal(userId), {
+        room: `channel:${channelId}`,
+      });
+      if (!readsIt) throw new Error("Channel not found");
       await db
         .insert(channelContextItems)
         .values({

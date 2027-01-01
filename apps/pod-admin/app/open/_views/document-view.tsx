@@ -75,6 +75,10 @@
  * Refused here, the line says so and the document stays absent. While the
  * reads that say which are answering, the page waits: no "not found" flashes.
  *
+ * A LOOK CHOSEN for this document ("Change look…") is its page and has the
+ * whole view, joined to the same live room (`ObjectVersions`); all of the
+ * above is its normal version, drawn by the bundle's editor.
+ *
  * BESIDE a page (`frame`, the beside panel): the same body, under the
  * document's name and Share alone. The address is the page's it sits beside,
  * so no `?at=` and no `?change=` of it is read, and what moves an address or
@@ -125,8 +129,11 @@ import { EDITABLE_DOCUMENT_TYPES } from "../../_lib/object/content/use-object-re
 import type { ObjectCrumb } from "../../_lib/object/object-header";
 import type { ObjectPageProps } from "../../_lib/object/object-page";
 import type { ObjectFrame } from "../../_lib/object/views/object-frame";
+import { ObjectVersions } from "../../_lib/object/views/object-versions";
+import { versionsT } from "../../_lib/object/views/versions-copy";
 import { useReauthOnUnauthorized } from "../../_lib/object/use-reauth";
 import {
+  OPEN_FRAME,
   OpenFailure,
   OpenLoading,
   OpenObject,
@@ -389,10 +396,10 @@ export function DocumentView({
             paper: from.paper,
             views: content.kind === "page" ? shownViews(content.html) : [],
           },
-          workspaceId: workspaceId ?? null,
           spaceName: spaceName ?? null,
         }
       : null;
+  const file = media?.via === "stored" ? media : null;
   // The document and what is made from it, one press apart, from each of them.
   const madeOf = madeFrom.data?.madeFrom ? madeFrom.data.source : null;
   const switcher = pageDoor ? (
@@ -485,14 +492,18 @@ export function DocumentView({
             {sharedPage ? (
               <PageShareMenu key={id} {...sharedPage} />
             ) : (
-              <ShareMenu documentId={id} path={openPath("document", id)} />
+              <ShareMenu
+                documentId={id}
+                file={file}
+                path={openPath("document", id)}
+              />
             )}
           </>
         ),
       },
       children: body,
     });
-  return (
+  const normal = (
     <OpenObject
       width={openWidth({ header: { kind: "document" } })}
       reader={reader}
@@ -502,6 +513,7 @@ export function DocumentView({
       // the Page button in its place.
       shareDocumentId={id}
       shareWebPage={sharedPage !== null}
+      shareFile={file}
       shareDoor={
         pageDoor
           ? (share) => <PageDoor key={id} {...pageDoor} share={share} />
@@ -539,7 +551,7 @@ export function DocumentView({
               ) : sharedPage ? (
                 <PageShareMenu key={id} {...sharedPage} />
               ) : (
-                <ShareMenu documentId={id} />
+                <ShareMenu documentId={id} file={file} />
               ))}
             {/* ⋯ : Delete, for who may edit it (the pod decides the rest). */}
             {query.data?.canEdit === true && (
@@ -577,6 +589,25 @@ export function DocumentView({
         <DocumentColumn documentId={id} />
       </div>
     </OpenObject>
+  );
+  return (
+    <ObjectVersions
+      frame={OPEN_FRAME}
+      kind="document"
+      id={id}
+      title={title}
+      subject={editorSubject}
+      workspaceId={workspaceId}
+      loading="Loading document…"
+      roomDocumentId={id}
+      mark={
+        proposed.read.status === "ok" && proposed.read.items.length > 0
+          ? versionsT()("mark.needsYou")
+          : null
+      }
+    >
+      {normal}
+    </ObjectVersions>
   );
 }
 

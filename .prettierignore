@@ -57,6 +57,7 @@ packages/jobs/src/workers/__tests__/fixtures/official-catalog-cp/
 scripts/ci/check-scores.json
 scripts/ci/shard-plan.json
 scripts/ci/shard-plan-8.json
+scripts/ci/shard-plan-12.json
 
 # Taught text: a tripwire (skills-teach-pathway) reads its one-line JSON example
 # verbatim, so prettier must not expand it.

@@ -71,7 +71,9 @@ let db: any;
 beforeAll(async () => {
   pg = new PGlite();
   // The weak (name) path also reads property_defs + entity_property_index.
+  // `users`: the strong match reads who the asker stands for (own first).
   for (const t of [
+    schema.users,
     entities,
     entityIdentitySignals,
     profiles,

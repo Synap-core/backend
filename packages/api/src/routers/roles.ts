@@ -5,6 +5,7 @@
  * Supports workspace-scoped and global roles.
  */
 
+import { doorMeta } from "../access/door-rule.js";
 import { z } from "zod";
 import { router, protectedProcedure } from "../trpc.js";
 import { AccessContext, scopedDb } from "../access/index.js";
@@ -276,6 +277,13 @@ export const rolesRouter = router({
    * Delete a role
    */
   delete: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "governed",
+        act: "record.delete",
+        target: { on: "row", table: "roles", field: "id" },
+      })
+    )
     .input(
       z.object({
         id: z.string().uuid(),
