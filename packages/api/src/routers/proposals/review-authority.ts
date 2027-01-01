@@ -17,12 +17,14 @@ import {
   getWorkspaceMembership,
   inArray,
   isFullAccessGrant,
+  OWN_RECORD_TARGET_TYPES,
   personOfOwner,
   personalRequestOwner,
   runWithoutGrant,
   users,
   type KeyGrant,
 } from "@synap/database";
+import { isSpaceWriteRole } from "@synap-core/types/workspaces";
 import { patternMatches, permits } from "@synap/governance-policy/grants";
 import { workspaceMembers, workspaces } from "@synap/database/schema";
 import type { WorkspaceSettings } from "@synap/database/schema";
@@ -401,6 +403,25 @@ async function sessionRungAsPerson(
 }
 
 /**
+ * Does this request, filed in a space, write one of its person's own things
+ * there? A request about one person's own document, project, view or other
+ * thing is filed where that thing is kept (in no space), so one filed IN a
+ * space puts it there. Records and sessions in a space are the record gate's
+ * and are never one person's request there.
+ */
+function writesOwnThingInSpace(proposal: {
+  workspaceId: string | null;
+  targetType?: string | null;
+}): boolean {
+  return (
+    Boolean(proposal.workspaceId) &&
+    (OWN_RECORD_TARGET_TYPES as readonly string[]).includes(
+      proposal.targetType ?? ""
+    )
+  );
+}
+
+/**
  * THE LADDER — the one and only copy, and the only place a review verdict is
  * decided. Pure: every DB fact arrives in `facts`, so the identical rungs run
  * for a single mutation (`computeCanReviewApproval`, which resolves the facts
@@ -540,6 +561,17 @@ export function computeCanReviewApprovalFromFacts(args: {
   // Deleting for good stays a pod admin's act on one's own record too: its
   // executor refuses anybody else, so only Refuse is theirs.
   if (facts.personalOwner === userId && !facts.viewerIsAgent) {
+    // A thing of theirs that a request filed in a space writes there (a
+    // document, a project, a view filed or moved into it): approving it
+    // brings it into that space, a writer's act there. Without a writer's
+    // seat in it they may only refuse, as a record's owner (`record-gate.ts`).
+    if (
+      purpose === "approve" &&
+      writesOwnThingInSpace(proposal) &&
+      !isSpaceWriteRole(facts.memberRole)
+    ) {
+      return { allowed: false, reason: "not-authorized" };
+    }
     return purpose === "approve" &&
       proposalPurgesRecord(proposal) &&
       !facts.viewerIsPodAdmin

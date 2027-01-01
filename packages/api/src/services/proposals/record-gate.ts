@@ -143,9 +143,10 @@ export function recordIdsNamed(row: RecordRequestRow): Set<string> {
 /**
  * A request's event line in a space is read by every member of the space,
  * whether or not they may open the records it names: it holds the request's
- * words only when every record it names lies in that space. Otherwise, and
- * when where they lie cannot be read, it holds the neutral words the request
- * itself shows to a reader who may not open them. A line in no space, or already one person's
+ * words only when every member may open every record it names (`readByAll`,
+ * the read rule of the record's own door). Otherwise, and when that cannot be
+ * read, it holds the neutral words the request itself shows to a reader who
+ * may not open them. A line in no space, or already one person's
  * (`requestEventData`), is left as it is.
  */
 export async function requestLineInSpace(
@@ -156,14 +157,22 @@ export async function requestLineInSpace(
   const ids = [...recordIdsNamed(request)];
   if (ids.length === 0) return line;
   try {
-    const [outside] = await db
+    const named = await db
       .select({ id: entities.id })
       .from(entities)
-      .where(
-        drizzleSql`${entities.id} = ANY(${`{${ids.join(",")}}`}::uuid[]) AND ${entities.workspaceId} IS DISTINCT FROM ${request.workspaceId}`
-      )
-      .limit(1);
-    if (!outside) return line;
+      .where(drizzleSql`${entities.id} = ANY(${`{${ids.join(",")}}`}::uuid[])`);
+    if (named.length === 0) return line;
+    const members = await db
+      .select({ userId: workspaceMembers.userId })
+      .from(workspaceMembers)
+      .where(eq(workspaceMembers.workspaceId, request.workspaceId));
+    const { readByAll } = await import("../../utils/read-by-all.js");
+    const everybody = await readByAll(
+      "entity",
+      named.map((r) => r.id),
+      [...new Set(members.map((m) => m.userId))]
+    );
+    if (named.every((r) => everybody.has(r.id))) return line;
   } catch {
     // Unread where they lie: the neutral words.
   }
