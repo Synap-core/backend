@@ -803,7 +803,7 @@ describe("an update carrying only an offer", () => {
 });
 
 /**
- * The catalog a link reader came from (`url_patterns_source`, 0612). An
+ * The catalog a link reader came from (`url_patterns_source`, 0619). An
  * official reader installed before the column must not start asking before each
  * link: the pod marks it once, on its own pass, with nothing else changed.
  */

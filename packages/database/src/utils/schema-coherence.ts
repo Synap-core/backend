@@ -4084,11 +4084,11 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "offer",
     addedBy: "0610_skill_offer.sql",
   },
-  // The catalog a link reader came from (0612): read with every skill row.
+  // The catalog a link reader came from (0619): read with every skill row.
   {
     table: "skills",
     column: "url_patterns_source",
-    addedBy: "0612_reader_publisher.sql",
+    addedBy: "0619_reader_publisher.sql",
   }, // "Later" on a request (0381): the needs-you read joins it on every
   // Review page and count, so a missing table fails every needs-you read.
   {

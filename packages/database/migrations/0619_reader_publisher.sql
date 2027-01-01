@@ -1,4 +1,4 @@
--- 0612: which catalog a link reader's package came from (design 0d156604)
+-- 0619: which catalog a link reader's package came from (design 0d156604)
 --
 -- A reader verb declares the links it reads (`skills.url_patterns`). This
 -- records beside them the catalog the package was installed from, written by

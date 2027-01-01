@@ -36362,7 +36362,7 @@ export interface CapabilityVerbStateWithResponseShape extends CapabilityVerbStat
 	urlPatterns?: string[];
 	/**
 	 * The catalog that reader's package came from (`skills.url_patterns_source`,
-	 * 0612). Present with `urlPatterns`; null = applied by hand or not recorded,
+	 * 0619). Present with `urlPatterns`; null = applied by hand or not recorded,
 	 * or copies of this name the person turned on that do not agree.
 	 */
 	urlPublisher?: string | null;

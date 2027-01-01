@@ -334,7 +334,7 @@ export const skills = pgTable(
     urlPatterns: text("url_patterns").array(),
 
     /**
-     * The catalog that reader's package came from (0612), written by the
+     * The catalog that reader's package came from (0619), written by the
      * definition applier whatever the package says: `synap` = official, another
      * id = a catalog added on this pod, NULL = applied by hand, not recorded
      * yet, or not a reader. The palette sends a pasted link from one choice to

@@ -1,5 +1,5 @@
 /**
- * REAL-POSTGRES (PGlite) test for migration 0612: `skills.url_patterns_source` lands on a
+ * REAL-POSTGRES (PGlite) test for migration 0619: `skills.url_patterns_source` lands on a
  * pod that already booted, NULL on every existing skill, twice without a
  * change; and the Drizzle schema, the fresh-install baseline and the boot
  * check name the same column.
@@ -17,9 +17,9 @@ import { REQUIRED_COLUMNS } from "./utils/schema-coherence.js";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const read = (f: string) =>
   readFileSync(resolve(HERE, `../migrations/${f}`), "utf8");
-const FILE = "0612_reader_publisher.sql";
+const FILE = "0619_reader_publisher.sql";
 
-describe("0612 the catalog a reader came from", () => {
+describe("0619 the catalog a reader came from", () => {
   it("adds the column, NULL on what is there, and runs twice", async () => {
     const pg = new PGlite();
     await pg.exec(

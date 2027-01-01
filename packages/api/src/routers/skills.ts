@@ -1520,7 +1520,7 @@ export const skillsRouter = router({
         urlPatterns: z.array(z.string().min(1).max(300)).max(64).optional(),
         /**
          * The catalog that reader came from (`skills.url_patterns_source`,
-         * 0612). Applier-only, like `intent`.
+         * 0619). Applier-only, like `intent`.
          */
         urlPatternsSource: z.string().min(1).optional(),
         /**

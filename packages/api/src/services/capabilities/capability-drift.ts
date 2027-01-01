@@ -95,7 +95,7 @@ export function canonicalJson(value: unknown): string {
  * teaching the comparator a new field invalidates every stamp it ever wrote and
  * every pod re-diffs exactly once. Absent (legacy) = pre-versioned = re-diff.
  *
- * v22 = v21 + the skill-row `url_patterns_source` COLUMN (migration 0612): the
+ * v22 = v21 + the skill-row `url_patterns_source` COLUMN (migration 0619): the
  *      catalog a link reader came from (`projectUrlPatternsSource`). Without
  *      it every official reader installed before the column would read as
  *      nobody's, and the palette would ask before each link; retiring v21
@@ -290,7 +290,7 @@ export interface InstalledSkillRow {
   /** The live row's `skills.url_patterns` column (0330) — see the entry in
    *  `PROJECTED_SKILL_FIELDS`. */
   urlPatterns?: string[] | null;
-  /** The live row's `skills.url_patterns_source` column (0612). */
+  /** The live row's `skills.url_patterns_source` column (0619). */
   urlPatternsSource?: string | null;
   /** The live row's `skills.input_map` column (0368) — see the entry in
    *  `PROJECTED_SKILL_FIELDS`. */
@@ -383,7 +383,7 @@ export function projectUrlPatterns(
 }
 
 /**
- * THE applier's `skills.url_patterns_source` projection (0612): the catalog a
+ * THE applier's `skills.url_patterns_source` projection (0619): the catalog a
  * READER's definition came from, as the applier knows it (null = applied by
  * hand). Null for a verb that stores no patterns. What a package says about
  * itself is never read, and every apply writes it again.
@@ -1016,7 +1016,7 @@ export const PROJECTED_SKILL_FIELDS: Record<
     actual: (i) => i.urlPatterns ?? null,
   },
   /**
-   * The catalog a reader came from (0612). Only a reader with NONE recorded is
+   * The catalog a reader came from (0619). Only a reader with NONE recorded is
    * drift (one installed before the column), so the reconcile marks it once.
    * One that names a catalog is left alone: a template does not say it, and it
    * would read as a change on every package of another catalog.

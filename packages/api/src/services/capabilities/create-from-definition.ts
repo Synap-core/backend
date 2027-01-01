@@ -1722,7 +1722,7 @@ export async function createCapabilityFromDefinition(
       intent: resolveVerbIntent(s, knownIntents) ?? undefined,
       // The URLs a READER verb reads (0330), same projection as the update.
       urlPatterns: projectUrlPatterns(s, readerTrust) ?? undefined,
-      // The catalog that reader came from (0612), same projection.
+      // The catalog that reader came from (0619), same projection.
       urlPatternsSource:
         projectUrlPatternsSource(s, readerTrust, catalogSource) ?? undefined,
       // The intent input map (0368), same projection as the update.

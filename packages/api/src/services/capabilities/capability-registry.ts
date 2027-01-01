@@ -189,7 +189,7 @@ export interface CapabilityVerbStateWithResponseShape extends CapabilityVerbStat
   urlPatterns?: string[];
   /**
    * The catalog that reader's package came from (`skills.url_patterns_source`,
-   * 0612). Present with `urlPatterns`; null = applied by hand or not recorded,
+   * 0619). Present with `urlPatterns`; null = applied by hand or not recorded,
    * or copies of this name the person turned on that do not agree.
    */
   urlPublisher?: string | null;
@@ -1201,7 +1201,7 @@ export async function listCapabilities(
   const skillIntentsByTool = new Map<string, Map<string, string>>();
   // verb id (= skill name) → the skill row's declared reader URLs (0330).
   const urlPatternsByName = new Map<string, string[]>();
-  // …and the catalog it came from (0612), by the same rule as an offer's.
+  // …and the catalog it came from (0619), by the same rule as an offer's.
   const readerPublisherByName = new Map<string, string | null>();
   // verb id (= skill name) → what it offers for something typed (0610). A copy
   // the person turned on wins over one they did not: a name shared by two

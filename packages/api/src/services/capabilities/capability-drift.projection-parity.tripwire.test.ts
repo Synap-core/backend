@@ -223,7 +223,7 @@ describe("drift comparator ↔ applier projection parity (skills row)", () => {
         metadata: { readOnly: true },
       },
     },
-    // The catalog a reader came from (0612): one with none recorded is drift.
+    // The catalog a reader came from (0619): one with none recorded is drift.
     urlPatternsSource: {
       def: {
         urls: ["instagram.com/p/*"],
