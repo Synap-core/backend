@@ -212,6 +212,10 @@ const NAMED: Record<string, { count: number; why: string }> = {
     count: 1,
     why: `${R.SEED} the template version stamp of a space.`,
   },
+  "packages/jobs/src/utils/channel-destination.ts": {
+    count: 3,
+    why: `${R.CHANNEL} the person's own thread, their feed and an automation's run channel (moved out of workers/steps/output.ts, where an owe in the same function excused them).`,
+  },
   "packages/jobs/src/utils/post-run-summary.ts": {
     count: 1,
     why: `${R.CHANNEL} an automation's run channel.`,

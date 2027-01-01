@@ -93,6 +93,20 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
     },
   },
   {
+    key: "identity-lock",
+    runsIn: ALL_ROLES,
+    phase: "boot",
+    why: "records are created by requests (capture, create) and by jobs (imports, feeds)",
+    // One creation at a time per person and contact value, across processes
+    // (`withIdentityLock`, identity-lock.ts). A registration: it starts
+    // nothing, and the next starter does not wait on any work.
+    async start() {
+      const { postgresIdentityLock, registerIdentityLock } =
+        await import("@synap/database");
+      registerIdentityLock(postgresIdentityLock);
+    },
+  },
+  {
     key: "event-loop-watch",
     runsIn: ALL_ROLES,
     phase: "boot",

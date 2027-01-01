@@ -4,6 +4,7 @@
  *   docs/reference/mcp-tools.json + .md   the pod's MCP tools
  *   docs/reference/events.json + .md      the event catalog and naming grammar
  *   docs/reference/hub-openapi.json       the Hub Protocol REST OpenAPI 3.1 spec
+ *   docs/reference/doors.json             every door the pod serves, with its rule
  *
  * and the generated blocks inside skill files (scripts/docs/skill-blocks.mjs):
  *
@@ -26,6 +27,8 @@
  *   - OpenAPI: the document `GET /api/hub/openapi.json` serves, produced by
  *     requesting that route on the imported Hono app (no server, no database:
  *     the pool connects lazily and nothing here queries it).
+ *   - Doors: `servedDoors()` (packages/api/src/access/door-inventory.ts), read
+ *     from the served routers, Hub app, tools, step kinds and reactions.
  *   - Frame read ops: `CELL_BRIDGE_READ_OPS` and `CELL_BRIDGE_CONTRACT_VERSION`
  *     from packages/types/src/cell-bridge/ (source, not dist). Only the block
  *     between the markers is written; the rest of the skill file is kept.
@@ -407,6 +410,39 @@ async function hubOpenApi() {
   };
 }
 
+// ── Doors ───────────────────────────────────────────────────────────────────
+
+async function doorRules() {
+  const { DOOR_KINDS, servedDoors } =
+    await import("../../packages/api/src/access/door-inventory.js");
+  const all = servedDoors();
+  const counts = Object.fromEntries(
+    DOOR_KINDS.map((kind) => {
+      const doors = all.filter((d) => d.kind === kind);
+      const withRule = doors.filter((d) => d.rule).length;
+      return [
+        kind,
+        { doors: doors.length, withRule, withoutRule: doors.length - withRule },
+      ];
+    })
+  );
+  await emit(
+    "doors.json",
+    JSON.stringify({
+      $comment: GENERATED_BY,
+      source: ["packages/api/src/access/door-inventory.ts (servedDoors)"],
+      notes: {
+        rule: "What the door acts on and what kind of act it is. null: no rule yet; the door is on the list packages/api/src/__tripwires__/doors-without-rule.json, which only shrinks. No request reads a rule yet.",
+        from: "written: beside the door. derived: from what the door already declares.",
+        key: "How a limited key is bounded at this door today (access/grant-door-fence.ts); none: no key reaches it.",
+      },
+      counts,
+      doors: all,
+    })
+  );
+  return all.length;
+}
+
 // ── Frame read ops (a generated block inside skill files) ───────────────────
 
 async function frameReadOps() {
@@ -437,8 +473,9 @@ async function frameReadOps() {
 const toolCount = await mcpTools();
 const eventCount = await events();
 const api = await hubOpenApi();
+const doorCount = await doorRules();
 const opCount = await frameReadOps();
-const summary = `${toolCount} MCP tools, ${eventCount} events, ${api.paths} OpenAPI paths (${api.omitted} operations omitted), ${opCount} frame read ops`;
+const summary = `${toolCount} MCP tools, ${eventCount} events, ${api.paths} OpenAPI paths (${api.omitted} operations omitted), ${doorCount} doors, ${opCount} frame read ops`;
 
 if (CHECK) {
   const stale = outputs.filter(
