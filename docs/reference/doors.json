@@ -11702,12 +11702,8 @@
       "class": "person-only",
       "rule": {
         "class": "person-only",
-        "act": "record.change",
-        "target": {
-          "on": "row",
-          "table": "widget_definitions",
-          "field": "typeKey"
-        }
+        "act": "space.manage",
+        "target": { "on": "space", "field": "workspaceId" }
       },
       "from": "written"
     },
@@ -11719,11 +11715,7 @@
       "class": "read",
       "rule": {
         "class": "read",
-        "target": {
-          "on": "row",
-          "table": "widget_definitions",
-          "field": "typeKey"
-        }
+        "target": { "on": "space", "field": "workspaceId" }
       },
       "from": "written"
     },

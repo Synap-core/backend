@@ -671,7 +671,7 @@ export const widgetDefinitionsRouter = router({
     .meta(
       doorMeta({
         class: "read",
-        target: { on: "row", table: "widget_definitions", field: "typeKey" },
+        target: { on: "space", field: "workspaceId" },
       })
     )
     .input(
@@ -706,8 +706,9 @@ export const widgetDefinitionsRouter = router({
     .meta(
       doorMeta({
         class: "person-only",
-        act: "record.change",
-        target: { on: "row", table: "widget_definitions", field: "typeKey" },
+        // An owner or admin of the space (`cellLiveRefusal`).
+        act: "space.manage",
+        target: { on: "space", field: "workspaceId" },
       })
     )
     .input(
