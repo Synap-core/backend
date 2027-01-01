@@ -55,6 +55,7 @@ import type { DocumentHunkReview } from "../../proposal/[id]/DocumentUpdateChang
 import { revisedDocumentData } from "../../proposal/[id]/document-hunks-model";
 import { REQUEST_CATALOGS } from "./copy";
 import { DisclosedMark } from "./disclosed-mark";
+import { SlowAnswer } from "./slow-answer";
 import { OffersAskChange } from "./offers-ask-change";
 import { AskChangeSheet, RefuseSheet, RefuseTrigger } from "./refuse-sheet";
 import { isReleaseAsk } from "../object/time/release-ask";
@@ -194,6 +195,9 @@ export function DecisionBar({
     quietApplied: quietReceipt,
   });
   const busy = decision.busy || ruleRunning;
+  const slowAnswer = (
+    <SlowAnswer proposalId={p.id} sending={decision.sending} />
+  );
   const t = proposalPageT();
   const rt = useT(REQUEST_CATALOGS);
   // A rule is a pod admin's to set (`assertCanManageRule`): anyone else would
@@ -289,6 +293,7 @@ export function DecisionBar({
           {rejectButton}
           {undoChip}
         </div>
+        {slowAnswer}
       </div>
     );
   }
@@ -309,6 +314,7 @@ export function DecisionBar({
           {rejectButton}
           {undoChip}
         </div>
+        {slowAnswer}
       </div>
     );
   }
@@ -366,24 +372,27 @@ export function DecisionBar({
   };
   if (step === "confirming" && undo) {
     return (
-      <ApproveConfirm
-        verb={confirmPart && partVerb ? partVerb : verb}
-        undo={undo}
-        loading={decision.approving}
-        disabled={
-          busy ||
-          waiting ||
-          setupBlock !== null ||
-          (confirmPart && partial === null)
-        }
-        onConfirm={confirmPart ? approvePart : approve}
-        onCancel={() => {
-          setStopAt(null);
-          setConfirmPart(false);
-          setReturnTo("approve");
-          setStep("verbs");
-        }}
-      />
+      <div className="flex flex-col gap-1.5">
+        <ApproveConfirm
+          verb={confirmPart && partVerb ? partVerb : verb}
+          undo={undo}
+          loading={decision.approving}
+          disabled={
+            busy ||
+            waiting ||
+            setupBlock !== null ||
+            (confirmPart && partial === null)
+          }
+          onConfirm={confirmPart ? approvePart : approve}
+          onCancel={() => {
+            setStopAt(null);
+            setConfirmPart(false);
+            setReturnTo("approve");
+            setStep("verbs");
+          }}
+        />
+        {slowAnswer}
+      </div>
     );
   }
   // Offered once the reader approved some changes and not all of them.
@@ -556,6 +565,7 @@ export function DecisionBar({
           ) : null}
         </div>
       </div>
+      {slowAnswer}
       {menusInDetails && (mayAlways || mayNever) ? (
         <details data-tool-run-policy="" className="type-meta">
           <summary className="min-h-11 cursor-pointer select-none py-2.5 font-medium text-foreground/70">

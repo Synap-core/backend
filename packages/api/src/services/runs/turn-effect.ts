@@ -37,6 +37,7 @@ import {
   sessionLastAgentMarkSql,
   sessionLastAgentWriteSql,
 } from "@synap/database";
+import { MessageAuthorType } from "@synap/database/schema";
 import { createLogger } from "@synap-core/core";
 import { isUuid } from "@synap-core/types/property-render";
 import { rowsOf } from "../../utils/execute-rows.js";
@@ -106,5 +107,51 @@ export async function judgeTurnEffect(p: {
       "the turn's effect could not be read; its completion stands"
     );
     return "applied";
+  }
+}
+
+/** A tool call a run's turn made that failed: the tool and what it said. */
+export interface TurnToolError {
+  tool: string;
+  error: string;
+}
+
+/**
+ * The newest failed tool step the agent's replies in the room `channelId`
+ * carry since `since` (the replies' `metadata.aiSteps`, saved with each
+ * reply: an `error` step names its tool and its error). `null` when none, no
+ * room, or the read failed (logged): a stuck run's notice then names none.
+ */
+export async function lastToolErrorSince(
+  channelId: string | null,
+  since: string
+): Promise<TurnToolError | null> {
+  if (!channelId) return null;
+  try {
+    const [row] = rowsOf<{ tool: string | null; error: string | null }>(
+      await db.execute(drizzleSql`
+        SELECT s.step->>'toolName' AS tool,
+               coalesce(nullif(s.step->>'error', ''), s.step->>'content') AS error
+          FROM ${messages} m
+         CROSS JOIN LATERAL jsonb_array_elements(
+                 CASE WHEN jsonb_typeof(m.metadata->'aiSteps') = 'array'
+                      THEN m.metadata->'aiSteps' ELSE '[]'::jsonb END
+               ) WITH ORDINALITY AS s(step, n)
+         WHERE m.channel_id = ${channelId}::uuid
+           AND m."timestamp" >= ${since}::timestamptz
+           AND m.author_type = ${MessageAuthorType.AI_AGENT}
+           AND m.deleted_at IS NULL
+           AND (s.step->>'status' = 'error' OR s.step->>'type' = 'error')
+         ORDER BY m."timestamp" DESC, s.n DESC
+         LIMIT 1`)
+    );
+    if (!row?.tool || !row.error?.trim()) return null;
+    return { tool: row.tool, error: row.error.trim() };
+  } catch (err) {
+    logger.warn(
+      { err, channelId },
+      "the run's last tool error could not be read; its notice names none"
+    );
+    return null;
   }
 }

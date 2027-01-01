@@ -22,7 +22,7 @@ const mark = read("./editable-identity-mark.tsx");
 describe("the editable mark", () => {
   it("the space page and the project's About panel open the picker from their mark", () => {
     expect(space).toMatch(/<EditableIdentityMark\s+kind="workspace"/);
-    // The display-only mark; its loading shape (`<IdentityMarkSkeleton`) is not one.
+    // Never the display-only mark.
     expect(space).not.toMatch(/<IdentityMark[\s/>]/);
     expect(project).toMatch(/<EditableIdentityMark\s+kind="project"/);
   });
