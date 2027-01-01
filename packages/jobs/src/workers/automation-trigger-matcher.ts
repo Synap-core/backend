@@ -1641,7 +1641,14 @@ export async function dropNotReadingTheRecord<
     reads.set(person, readable.has(recordId));
   }
   for (const a of foreign) {
-    if (standingOf(a) !== "left") continue;
+    if (standingOf(a) === "in") continue;
+    if (standingOf(a) === "out") {
+      logger.info(
+        { automationId: a.id, workspaceId: a.workspaceId },
+        "Skipping automation — the person it runs for holds no place on the pod now"
+      );
+      continue;
+    }
     logger.warn(
       { automationId: a.id, workspaceId: a.workspaceId },
       "Automation paused: the person it runs for left its space, or the pod"

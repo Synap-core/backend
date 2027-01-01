@@ -25,7 +25,7 @@
  * somebody who was removed from the pod.
  */
 
-import { and, eq, isNotNull, sql } from "drizzle-orm";
+import { and, eq, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { db } from "../client-pg.js";
 import { readEvents } from "../events/read-events.js";
 import { projectMembers } from "../schema/project-members.js";
@@ -35,6 +35,7 @@ import {
   workspaceMembers,
   workspaces,
 } from "../schema/workspaces.js";
+import { liveKeyWhere } from "../utils/live-key.js";
 import { personOfOwner, podOwner } from "../utils/owner-person.js";
 import { notePodRoleDrift } from "../utils/pod-role.js";
 import { ownsSpaceWhere } from "../utils/space-owner.js";
@@ -341,18 +342,18 @@ export async function principalHoldsPodAccess(
 /**
  * An OUTSIDE user of somebody's integration (`api_key_external_users`) has an
  * account the pod made for them and need hold no seat: they are in as long as
- * the person whose integration it is. Somebody who linked their own account
- * (`linkMode: existing`) is not one, and neither is somebody removed from the
- * pod: their own access answers. Ask it of a person who holds none.
+ * the integration holds a live key ({@link liveKeyOfIntegration}) and the
+ * person whose integration it is holds access. Somebody who linked their own
+ * account (`linkMode: existing`) is not one, and neither is somebody removed
+ * from the pod: their own access answers. Ask it of a person who holds none.
  */
 export async function integrationHoldsPodAccess(
   personId: string,
   conn: Pick<typeof db, "select" | "selectDistinct"> = db
 ): Promise<boolean> {
-  const keys = await conn
-    .select({ userId: apiKeys.userId, linkedUserId: apiKeys.linkedUserId })
+  const mappings = await conn
+    .select({ keyId: apiKeyExternalUsers.parentApiKeyId })
     .from(apiKeyExternalUsers)
-    .innerJoin(apiKeys, eq(apiKeys.id, apiKeyExternalUsers.parentApiKeyId))
     .where(
       and(
         eq(apiKeyExternalUsers.synapUserId, personId),
@@ -360,9 +361,13 @@ export async function integrationHoldsPodAccess(
         sql`NOT EXISTS (SELECT 1 FROM pod_members pm WHERE pm.user_id = ${personId} AND pm.removed_at IS NOT NULL)`
       )
     );
-  for (const key of keys) {
-    const holder = await keyActsFor({ ...key, parentKeyId: null }, conn);
-    const person = holder && (await personOfOwner(conn, holder));
+  for (const { keyId } of mappings) {
+    const key = await liveKeyOfIntegration(keyId, conn);
+    if (!key) continue;
+    const actsFor = await keyActsFor({ ...key, parentKeyId: null }, conn);
+    if (actsFor === "everybody") return true;
+    if (actsFor === "nobody") continue;
+    const person = await personOfOwner(conn, actsFor.principalId);
     if (!person) return true;
     if (hasActivePodAccess(await readPodUserAccess(person, conn))) return true;
   }
@@ -370,11 +375,70 @@ export async function integrationHoldsPodAccess(
 }
 
 /**
- * Whom to ask {@link principalHoldsPodAccess} about for a key: the person it is
- * linked to, else its holder; null when it acts for nobody in particular. A
- * child key acts for an OUTSIDE user of somebody's integration
- * (`parent_key_id`), who need hold no seat here: it lasts as long as the person
- * whose integration it is, so the parent key answers.
+ * A live key of the integration `keyId` is, or was, the key of; null when it
+ * has none left. What is tied to the key (its outside users, its child keys)
+ * keeps naming it once it is replaced, so its successors count: the keys it was
+ * rotated into, and for an agent's key, the one it was given since, for the
+ * same person and the same installation. Another key of the same PERSON is
+ * another thing, never this integration.
+ */
+async function liveKeyOfIntegration(
+  keyId: string,
+  conn: Pick<typeof db, "select">
+): Promise<{ userId: string; linkedUserId: string | null } | null> {
+  const [key] = await conn
+    .select({
+      userId: apiKeys.userId,
+      linkedUserId: apiKeys.linkedUserId,
+      keyType: apiKeys.keyType,
+      instanceId: apiKeys.instanceId,
+      holderType: users.userType,
+    })
+    .from(apiKeys)
+    .leftJoin(users, eq(users.id, apiKeys.userId))
+    .where(eq(apiKeys.id, keyId))
+    .limit(1);
+  if (!key) return null;
+  const rotatedInto = sql`${apiKeys.id} IN (WITH RECURSIVE successors AS (SELECT k.id FROM api_keys k WHERE k.id = ${keyId} UNION SELECT n.id FROM api_keys n JOIN successors s ON n.rotated_from_id = s.id) SELECT id FROM successors)`;
+  const givenSince =
+    key.holderType === "agent"
+      ? and(
+          eq(apiKeys.userId, key.userId),
+          eq(apiKeys.keyType, key.keyType),
+          isNull(apiKeys.parentKeyId),
+          key.linkedUserId
+            ? eq(apiKeys.linkedUserId, key.linkedUserId)
+            : isNull(apiKeys.linkedUserId),
+          // A key with no installation named replaces all of them.
+          key.instanceId
+            ? or(
+                isNull(apiKeys.instanceId),
+                eq(apiKeys.instanceId, key.instanceId)
+              )
+            : isNull(apiKeys.instanceId)
+        )
+      : undefined;
+  const [live] = await conn
+    .select({ userId: apiKeys.userId, linkedUserId: apiKeys.linkedUserId })
+    .from(apiKeys)
+    .where(and(liveKeyWhere(), or(rotatedInto, givenSince)))
+    .limit(1);
+  return live ?? null;
+}
+
+/**
+ * Whom a key acts for:
+ *  - `principalId`: ask {@link principalHoldsPodAccess} about them;
+ *  - `everybody`: a pod-wide key, the pod's own;
+ *  - `nobody`: a child key whose integration has no live key left.
+ */
+export type KeyActsFor = { principalId: string } | "everybody" | "nobody";
+
+/**
+ * Whom a key acts for: the person it is linked to, else its holder. A child key
+ * acts for an OUTSIDE user of somebody's integration (`parent_key_id`), who
+ * need hold no seat here: it lasts as long as the integration, so a live key of
+ * it answers ({@link liveKeyOfIntegration}).
  *
  * A key an agent holds with no person linked is a pod-wide one (a bridge, the
  * Capture agent): who installed it answers for its rows, and it serves
@@ -389,28 +453,27 @@ export async function keyActsFor(
     parentKeyId: string | null;
   },
   conn: Pick<typeof db, "select" | "selectDistinct"> = db
-): Promise<string | null> {
+): Promise<KeyActsFor> {
   if (key.parentKeyId) {
-    const [parent] = await conn
-      .select({ userId: apiKeys.userId, linkedUserId: apiKeys.linkedUserId })
-      .from(apiKeys)
-      .where(eq(apiKeys.id, key.parentKeyId))
-      .limit(1);
-    if (parent) return keyActsFor({ ...parent, parentKeyId: null }, conn);
+    const parent = await liveKeyOfIntegration(key.parentKeyId, conn);
+    return parent
+      ? keyActsFor({ ...parent, parentKeyId: null }, conn)
+      : "nobody";
   }
-  if (key.linkedUserId) return key.linkedUserId;
+  if (key.linkedUserId) return { principalId: key.linkedUserId };
   const [holder] = await conn
     .select({ userType: users.userType, personal: users.isPersonalAgent })
     .from(users)
     .where(eq(users.id, key.userId))
     .limit(1);
-  if (holder?.userType !== "agent" || holder.personal) return key.userId;
+  if (holder?.userType !== "agent" || holder.personal)
+    return { principalId: key.userId };
   const linked = await conn
     .selectDistinct({ id: apiKeys.linkedUserId })
     .from(apiKeys)
     .where(and(eq(apiKeys.userId, key.userId), isNotNull(apiKeys.linkedUserId)))
     .limit(2);
-  return linked.length === 1 ? linked[0]!.id : null;
+  return linked.length === 1 ? { principalId: linked[0]!.id! } : "everybody";
 }
 
 /** Does whoever this key acts for ({@link keyActsFor}) hold access to the pod? */
@@ -419,7 +482,8 @@ export async function keyHoldsPodAccess(
   conn: Pick<typeof db, "select" | "selectDistinct"> = db
 ): Promise<boolean> {
   const actsFor = await keyActsFor(key, conn);
-  return !actsFor || principalHoldsPodAccess(actsFor, conn);
+  if (typeof actsFor === "string") return actsFor === "everybody";
+  return principalHoldsPodAccess(actsFor.principalId, conn);
 }
 
 /**

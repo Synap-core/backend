@@ -175,6 +175,26 @@ describe("setAutomationStatus", () => {
     expect(await reason()).toBe("another");
   });
 
+  it.each(["paused", "error"] as const)(
+    "a person's save or pause keeps why the pod stopped it (%s)",
+    async (stopped) => {
+      const id = await row("active");
+      await setAutomationStatus(db, {
+        id,
+        from: "active",
+        to: stopped,
+        set: { errorMessage: "why" },
+      });
+      await setAutomationStatus(db, { id, from: stopped, to: "paused" });
+      await setAutomationStatus(db, { id, from: "paused", to: "paused" });
+      const r = await pg.query<{ status: string; error_message: string }>(
+        `SELECT status, error_message FROM automations WHERE id = $1`,
+        [id]
+      );
+      expect(r.rows[0]).toEqual({ status: "paused", error_message: "why" });
+    }
+  );
+
   it("leaves a row that moved meanwhile as it is", async () => {
     const id = await row("paused");
     const moved = await setAutomationStatus(db, {

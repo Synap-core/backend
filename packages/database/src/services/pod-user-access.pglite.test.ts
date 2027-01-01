@@ -14,7 +14,7 @@
  * NOT COVERED: the doors that call it (`invite-consent.test.ts` and the
  * federation route tests in apps/api).
  */
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
@@ -329,7 +329,7 @@ describe("whoever acts for somebody", () => {
         ('host', 'host@x', 'human'), ('outside', 'outside@x', 'human'),
         ('linked', 'linked@x', 'human');
       insert into pod_members (user_id, pod_role) values ('host', 'member');
-      insert into api_keys (id, user_id) values ('${parent}', 'host');
+      insert into api_keys (id, user_id, key_type, is_active) values ('${parent}', 'host', 'user_pat', true);
       insert into api_key_external_users (parent_api_key_id, external_user_id, synap_user_id, metadata) values
         ('${parent}', 'x-1', 'outside', '{"source":"chat"}'),
         ('${parent}', 'x-2', 'linked', '{"linkMode":"existing"}');
@@ -357,6 +357,89 @@ describe("whoever acts for somebody", () => {
       `insert into pod_members (user_id, pod_role, removed_at) values ('outside', 'member', now())`
     );
     expect(await holds("outside")).toBe(false);
+  });
+
+  describe("an integration lasts as long as it has a live key", () => {
+    const KEY = randomUUID();
+    const child = { userId: "visitor", linkedUserId: null, parentKeyId: KEY };
+    /** Its outside user, and that user's child key. */
+    const inNow = async () => [
+      await principalHoldsPodAccess("visitor", asked),
+      await keyHoldsPodAccess(child, asked),
+    ];
+    const IN = [true, true];
+    const OUT = [false, false];
+    const keyRow = (columns: string, values: string) =>
+      client.exec(
+        `insert into api_keys (user_id, key_type, is_active, ${columns}) values (${values})`
+      );
+
+    beforeEach(async () => {
+      await client.exec(`
+        delete from api_keys where user_id in ('wide', 'maker');
+        delete from api_key_external_users where synap_user_id = 'visitor';
+        delete from users where id in ('wide', 'maker', 'visitor');
+        delete from pod_members where user_id = 'maker';
+        insert into users (id, email, user_type, is_personal_agent) values
+          ('wide', 'w@x', 'agent', false), ('maker', 'm@x', 'human', false),
+          ('visitor', 'v@x', 'human', false);
+        insert into pod_members (user_id, pod_role) values ('maker', 'member');
+        insert into api_keys (id, user_id, key_type, is_active, instance_id) values ('${KEY}', 'wide', 'hub_inbound', true, 'box');
+        insert into api_key_external_users (parent_api_key_id, external_user_id, synap_user_id, metadata)
+          values ('${KEY}', 'x-9', 'visitor', '{}');
+      `);
+    });
+    const end = (how: string) =>
+      client.exec(`update api_keys set ${how} where id = '${KEY}'`);
+
+    it("live: in", async () => {
+      expect(await inNow()).toEqual(IN);
+      await end(`expires_at = now() + interval '1 day'`);
+      expect(await inNow()).toEqual(IN);
+    });
+
+    it.each([
+      ["revoked", "is_active = false, revoked_at = now()"],
+      ["inactive", "is_active = false"],
+      ["expired", "expires_at = now() - interval '1 minute'"],
+    ])("%s, a pod-wide one too: out", async (_how, how) => {
+      await end(how);
+      expect(await inNow()).toEqual(OUT);
+    });
+
+    it("rotated, twice: in through the last key, until that one ends", async () => {
+      const second = randomUUID();
+      await client.exec(
+        `update api_keys set user_id = 'maker', key_type = 'user_pat' where id = '${KEY}'`
+      );
+      await end("is_active = false, revoked_at = now()");
+      await keyRow(
+        "id, rotated_from_id, revoked_at",
+        `'maker', 'user_pat', false, '${second}', '${KEY}', now()`
+      );
+      expect(await inNow()).toEqual(OUT);
+      await keyRow("rotated_from_id", `'maker', 'user_pat', true, '${second}'`);
+      expect(await inNow()).toEqual(IN);
+      await client.exec(
+        `update api_keys set is_active = false where rotated_from_id = '${second}'`
+      );
+      expect(await inNow()).toEqual(OUT);
+    });
+
+    it("an agent given a new key for the same installation: in; for another one, or a person's other key: out", async () => {
+      await end("is_active = false, revoked_at = now()");
+      await keyRow("instance_id", `'wide', 'hub_inbound', true, 'other-box'`);
+      expect(await inNow()).toEqual(OUT);
+      await keyRow("instance_id", `'wide', 'hub_inbound', true, 'box'`);
+      expect(await inNow()).toEqual(IN);
+
+      await client.exec(
+        `delete from api_keys where user_id = 'wide' and id <> '${KEY}';
+         update api_keys set user_id = 'maker' where id = '${KEY}'`
+      );
+      await keyRow("instance_id", `'maker', 'hub_inbound', true, 'box'`);
+      expect(await inNow()).toEqual(OUT);
+    });
   });
 
   it("a pod-wide agent does not end with who installed it; one person's agent does", async () => {

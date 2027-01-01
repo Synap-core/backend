@@ -26,8 +26,8 @@ import {
   type ApiKeyRecord,
   type ApiKeyScope,
 } from "@synap/database";
-import { eq, and, isNull, keyActsFor } from "@synap/database";
-import { actsForNobodyHere } from "../access/pod-access.js";
+import { eq, and, isNull } from "@synap/database";
+import { keyActsForNobodyHere } from "../access/pod-access.js";
 
 /**
  * Bcrypt cost factor
@@ -401,9 +401,7 @@ export class ApiKeyService {
       .limit(1);
     if (!row) return null;
     if (row.revokedAt) return "revoked";
-    return (await actsForNobodyHere(await keyActsFor(row, db)))
-      ? "no_access"
-      : null;
+    return (await keyActsForNobodyHere(row)) ? "no_access" : null;
   }
 
   /**
@@ -492,7 +490,7 @@ export class ApiKeyService {
     const found = await this.lookUpKey(apiKey);
     if (
       found.status === "valid" &&
-      (await actsForNobodyHere(await keyActsFor(found.record, db), requestKey))
+      (await keyActsForNobodyHere(found.record, requestKey))
     ) {
       return { status: "no_access", record: found.record };
     }

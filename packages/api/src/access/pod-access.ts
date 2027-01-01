@@ -5,7 +5,7 @@
  * Signing in proves WHO a person is, not that they belong here. A device token
  * is re-judged on every use (`personHoldsPodAccess`), and so is whatever acts
  * for a person: a key where it is looked up (`ApiKeyService.getApiKeyStatus`,
- * {@link actsForNobodyHere}), an AI turn where its delegation is checked
+ * {@link keyActsForNobodyHere}), an AI turn where its delegation is checked
  * (`turn-rights.ts`). One answer for all of them:
  * `hasActivePodAccess(readPodUserAccess(userId))` (@synap/database).
  *
@@ -32,6 +32,7 @@ import {
   db,
   hasActivePodAccess,
   integrationHoldsPodAccess,
+  keyActsFor,
   personOfOwner,
   readPodUserAccess,
 } from "@synap/database";
@@ -128,17 +129,18 @@ export async function actingAccessOf(
 }
 
 /**
- * Does whatever acts as `principalId` (a person, or one of their agents) act
- * for somebody who is out of the pod? A guest is not out: the guest
- * containment decides what their keys may do. One that stands for no person (a
- * system owner, an agent nobody owns; null, a key that acts for nobody in
- * particular) is the pod's own. A failed read throws.
+ * Does this key act for somebody who is out of the pod, or for an integration
+ * that ended (`keyActsFor`)? A guest is not out: the guest containment decides
+ * what their keys may do. One that stands for no person (a system owner, an
+ * agent nobody owns, a pod-wide key) is the pod's own. A failed read throws.
  */
-export async function actsForNobodyHere(
-  principalId: string | null,
+export async function keyActsForNobodyHere(
+  key: Parameters<typeof keyActsFor>[0],
   requestKey?: object | null
 ): Promise<boolean> {
-  const person = principalId && (await personOfOwner(db, principalId));
+  const actsFor = await keyActsFor(key, db);
+  if (typeof actsFor === "string") return actsFor === "nobody";
+  const person = await personOfOwner(db, actsFor.principalId);
   return !!person && (await actingAccessOf(person, requestKey)) === "none";
 }
 

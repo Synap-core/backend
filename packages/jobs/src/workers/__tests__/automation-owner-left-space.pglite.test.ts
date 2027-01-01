@@ -373,7 +373,7 @@ describe("a place that is no seat", () => {
   it("an outside user of somebody's integration, in no space, while that person is in", async () => {
     const key = randomUUID();
     await q(
-      `insert into api_keys (id, user_id, key_name) values ($1, $2, 'k')`,
+      `insert into api_keys (id, user_id, key_name, is_active) values ($1, $2, 'k', true)`,
       [key, MEMBER]
     );
     await q(

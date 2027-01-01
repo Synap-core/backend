@@ -69,12 +69,10 @@ import {
   apiKeys,
   eq,
   and,
-  or,
-  gt,
   inArray,
-  isNull,
   drizzleSql,
   keyHoldsPodAccess,
+  liveKeyWhere,
   principalHoldsPodAccess,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
@@ -191,14 +189,7 @@ export async function liveApiKeyIds(
       parentKeyId: apiKeys.parentKeyId,
     })
     .from(apiKeys)
-    .where(
-      and(
-        inArray(apiKeys.id, ids),
-        eq(apiKeys.isActive, true),
-        isNull(apiKeys.revokedAt),
-        or(isNull(apiKeys.expiresAt), gt(apiKeys.expiresAt, new Date()))
-      )
-    );
+    .where(and(inArray(apiKeys.id, ids), liveKeyWhere()));
   const live = new Set<string>();
   for (const key of rows) {
     if (await keyHoldsPodAccess(key, db)) live.add(key.id);

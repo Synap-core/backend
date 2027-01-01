@@ -11,9 +11,10 @@
  * its NEXT slot: one that passed while it was off is dropped, never run late
  * because someone switched it back on.
  *
- * `error_message` says why the pod stopped it. Turning it on, or a pause that
- * gives no reason, clears it: the page shows a paused one's reason, never that
- * of an earlier stop.
+ * `error_message` says why the pod stopped it. Turning it on clears it, and so
+ * does a pause of a live one that gives no reason: the page shows a paused
+ * one's reason, never that of an earlier stop. Saving it again with the status
+ * it has, or pausing one the pod had stopped, keeps the reason.
  */
 import { and, eq, inArray, is, SQL, sql as drizzleSql } from "drizzle-orm";
 import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
@@ -109,8 +110,15 @@ export async function setAutomationStatus(
       .set({
         updatedAt: new Date(),
         ...(input.to === "active" ? { nextRunAt: RESTARTED_SLOT } : {}),
-        ...(input.to === "active" || input.to === "paused"
-          ? { errorMessage: null }
+        ...(input.to === "active"
+          ? {
+              errorMessage: drizzleSql`case when ${automations.status} = 'active' then ${automations.errorMessage} end`,
+            }
+          : {}),
+        ...(input.to === "paused"
+          ? {
+              errorMessage: drizzleSql`case when ${automations.status} <> 'active' then ${automations.errorMessage} end`,
+            }
           : {}),
         ...input.set,
         metadata: movedMetadata(input),

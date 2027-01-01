@@ -362,6 +362,15 @@ describe("a key acts for its person only while they hold access to the pod", () 
     // The outside user holds no seat of their own.
     const secret = await key(OUTSIDE, null, "user_pat", held[0]!.id);
     expect(await answers(secret)).toEqual(IN);
+    const parentIs = (live: boolean) =>
+      q(`update api_keys set is_active = $2 where id = $1`, [
+        held[0]!.id,
+        live,
+      ]);
+    await parentIs(false);
+    expect(await answers(secret)).toEqual(REFUSED);
+    await parentIs(true);
+    expect(await answers(secret)).toEqual(IN);
     await leaves(PERSON);
     expect(await answers(secret)).toEqual(REFUSED);
   });
