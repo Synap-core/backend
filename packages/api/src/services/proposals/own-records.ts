@@ -597,6 +597,9 @@ async function partsOf(
   }
 }
 
+/** What a request filed in a space names that the space's gates judge. */
+const GATED_IN_SPACE: ReadonlySet<NamedKind> = new Set(["entity", "session"]);
+
 export async function personWhoseOwnRecordsRequestTouches(
   request: {
     workspaceId: string | null;
@@ -616,8 +619,20 @@ export async function personWhoseOwnRecordsRequestTouches(
   if (!mayTouchOwnRecords(request)) return undefined;
   const inNoSpace = request.workspaceId === null;
   const parts = await partsOf(request, reader);
+  // In a space, what the space's own gates judge is never one person's
+  // request: a record (`record-gate.ts`: who may open it, its owner's rung,
+  // the space deciding what enters it), a session (the session rung and its
+  // redaction), and a part that cannot be judged (the gate makes it wait).
+  const gated = (part: Part) =>
+    !inNoSpace &&
+    (part === "unread" ||
+      (typeof part === "object" &&
+        "ref" in part &&
+        GATED_IN_SPACE.has(part.ref.kind)));
   const readings = await ownerAloneNow(
-    parts.flatMap((p) => (typeof p === "object" && "ref" in p ? [p.ref] : [])),
+    parts.flatMap((p) =>
+      typeof p === "object" && "ref" in p && !gated(p) ? [p.ref] : []
+    ),
     reader
   );
   const settings = await settingOwners(
@@ -641,7 +656,8 @@ export async function personWhoseOwnRecordsRequestTouches(
       if (owner && owner !== "space") owners.add(owner.own);
       continue;
     }
-    // A thing that cannot be judged is its asker's, in a space too.
+    if (gated(part)) continue;
+    // A thing that cannot be judged is its asker's.
     const reading =
       part === "unread"
         ? "unread"
@@ -661,8 +677,12 @@ export async function personWhoseOwnRecordsRequestTouches(
       asker?.userType === "agent" ? (asker.person ?? null) : request.asUserId;
     if (person) owners.add(person);
   }
-  // Nothing of anybody's own: read, nobody's alone (in a space too, so a
-  // request is never left awaiting its reading).
-  if (owners.size === 0) return null;
+  // Nothing of anybody's own: nobody's alone. In a space, a request with no
+  // setting carries no reading: the space's gates judge it at each read.
+  if (owners.size === 0) {
+    return inNoSpace || Object.hasOwn(SETTINGS, request.targetType ?? "")
+      ? null
+      : undefined;
+  }
   return owners.size === 1 ? [...owners][0]! : SEVERAL_PEOPLE;
 }

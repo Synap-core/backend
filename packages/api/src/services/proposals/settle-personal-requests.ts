@@ -31,12 +31,11 @@ import {
   isNotNull,
   isUnreadRequest,
   isPersonalRequest,
+  not,
   notInArray,
   personalRequestOwner,
   personsOfOwners,
   SEVERAL_PEOPLE,
-  awaitsInSpaceReadingCandidate,
-  awaitsInSpaceReadingSql,
   or,
   personalRequestOwnerSql,
   personalRequestSql,
@@ -95,7 +94,7 @@ export async function settleRunRequest<R extends RunRow>(row: R): Promise<R> {
   const data = (row.data ?? {}) as Record<string, unknown>;
   const named = row.subjectUserId ?? row.createdBy;
   if (!named) return row;
-  if (isUnreadRequest(row) || awaitsInSpaceReadingCandidate(row)) {
+  if (isUnreadRequest(row)) {
     // Read as the person the request is for, and written as theirs.
     const asUserId = await asPerson(named);
     const owner = await personWhoseAccountRequestUses({
@@ -156,7 +155,7 @@ export async function settlePersonalRequests(): Promise<SettlePersonalResult> {
         .from(proposals)
         .where(
           and(
-            or(unreadRequestSql(), awaitsInSpaceReadingSql()),
+            unreadRequestSql(),
             or(
               isNotNull(proposals.subjectUserId),
               isNotNull(proposals.createdBy)
@@ -220,7 +219,7 @@ export async function settlePersonalRequests(): Promise<SettlePersonalResult> {
         inArray(proposals.status, [...UNDECIDED_PROPOSAL_STATUSES]),
         personalRequestSql(),
         // One still to read is read above, as its person.
-        drizzleSql`NOT (${unreadRequestSql()} OR ${awaitsInSpaceReadingSql()})`,
+        not(unreadRequestSql()),
         eq(users.userType, "agent"),
         isNotNull(users.createdByUserId)
       )

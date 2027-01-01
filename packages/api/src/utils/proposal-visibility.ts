@@ -43,7 +43,6 @@ import {
   isAnothersPersonalRequest,
   isPersonalRequest,
   isUnreadRequest,
-  awaitsInSpaceReadingCandidate,
   personalRequestHasNoPersonSql,
   personalRequestOwner,
   SEVERAL_PEOPLE,
@@ -90,11 +89,7 @@ export async function settledRunRequest<
     workspaceId: string | null;
   },
 >(row: R): Promise<R> {
-  if (
-    !isUnreadRequest(row) &&
-    !awaitsInSpaceReadingCandidate(row) &&
-    !isPersonalRequest(row)
-  ) {
+  if (!isUnreadRequest(row) && !isPersonalRequest(row)) {
     return row;
   }
   const { settleRunRequest } =
