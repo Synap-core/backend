@@ -5,6 +5,7 @@
  */
 import { TRPCError } from "@trpc/server";
 import { KeyEndedError } from "@synap/database";
+import { DAY_MS } from "@synap-core/types/time";
 
 /** An ended key is a refusal in the pod's words, not a failure. Rethrows. */
 export function keyEndedAsRefusal(err: unknown): never {
@@ -21,5 +22,5 @@ export function keyEndedAsRefusal(err: unknown): never {
 export function remainingDays(expiresAt: Date | null): number | undefined {
   if (!expiresAt) return undefined;
   // Never 0, which would read as "never expires".
-  return Math.max((expiresAt.getTime() - Date.now()) / 86_400_000, 1 / 1440);
+  return Math.max((expiresAt.getTime() - Date.now()) / DAY_MS, 1 / 1440);
 }
