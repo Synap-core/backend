@@ -1478,7 +1478,9 @@ export interface PermissionCheckBaseOpts {
    * RBAC rungs (a person who may not write at all is still refused). Not a
    * force: the person chose it. Ignored for an agent (it proposes anyway).
    * Set ONLY by `cells.versions.sendForReview` (a draft cell version sent for
-   * review by its author, founder 7 Dec 2026).
+   * review by its author, founder 7 Dec 2026), and by the rule door for an
+   * edit of a pod-wide rule that a pod admin decides
+   * (`services/rules/update.ts`).
    */
   personRequestsReview?: boolean;
   /**
@@ -5603,6 +5605,20 @@ export async function requestWorkspaceJoin(opts: {
   };
 }
 
+/**
+ * The person a held write is for: the gate's `userId`, unless the door gated
+ * as the agent itself (the document door), which records its request's
+ * person as `data.userId`.
+ */
+function heldWritePerson(w: {
+  data: Record<string, unknown>;
+  agentUserId: string;
+  userId: string;
+}): string {
+  if (w.userId !== w.agentUserId) return w.userId;
+  return typeof w.data.userId === "string" ? w.data.userId : w.userId;
+}
+
 /** The deferred-write record for one blocked write (pure but for the grant read). */
 function buildDeferredWrite(w: {
   subjectType: string;
@@ -5628,6 +5644,7 @@ function buildDeferredWrite(w: {
     sessionId: w.sessionId,
     agentUserId: w.agentUserId,
     userId: w.userId,
+    personId: heldWritePerson(w),
     at: new Date().toISOString(),
     // The proposal SSOT's own identity of a change (minted ids stripped), so
     // a resend of the same write matches and is kept once.
@@ -5753,6 +5770,9 @@ async function joinTodaysHeldWrites(
         eq(proposals.targetType, HELD_WRITES_TARGET_TYPE),
         eq(proposals.proposalType, HELD_WRITES_PROPOSAL_TYPE),
         eq(proposals.agentUserId, write.agentUserId),
+        // One pack per person: a shared agent's writes for two people wait
+        // on two packs, each decided by its own person.
+        eq(proposals.subjectUserId, write.personId ?? write.userId),
         eq(proposals.status, ProposalStatus.PENDING),
         drizzleSql`${proposals.data} ->> 'day' = ${utcDay()}`
       )
@@ -5779,7 +5799,8 @@ async function fileHeldWrites(
   const { createEventBackedProposal } =
     await import("./event-backed-proposal.js");
   const { proposal: row } = await createEventBackedProposal({
-    userId: write.userId,
+    // The pack is the person's: its subject is who the writes are for.
+    userId: write.personId ?? write.userId,
     workspaceId: null,
     targetType: HELD_WRITES_TARGET_TYPE,
     targetId: write.agentUserId,

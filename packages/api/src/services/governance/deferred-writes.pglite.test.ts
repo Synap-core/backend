@@ -41,6 +41,7 @@ vi.mock("@synap/database", async (importOriginal) => {
       proposals: actual.proposals as never,
       users: actual.users as never,
       workspaces: actual.workspaces as never,
+      workspaceMembers: actual.workspaceMembers as never,
       focusSessions: actual.focusSessions as never,
     },
   });
@@ -101,17 +102,29 @@ vi.mock("../focus-sessions/create-session.js", () => ({
 }));
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
-import { proposals, users, workspaces, focusSessions } from "@synap/database";
+import {
+  proposals,
+  users,
+  workspaces,
+  workspaceMembers,
+  focusSessions,
+} from "@synap/database";
 import type { DeferredWrite } from "@synap-core/types/proposals/deferred-writes";
 import {
+  HELD_WRITE_NAMES_SOMEBODY_ELSE,
+  HELD_WRITE_SPACE_NOT_APPROVED,
+  HELD_WRITES_NOT_HELD_BY_THE_LIMIT,
   recordRejectedDeferredWrites,
   replayDeferredWrites,
 } from "./deferred-writes.js";
+import { computeRevisedEnvelope } from "../proposals/proposals-service.js";
 
 const HUMAN = randomUUID();
 const AGENT = randomUUID();
+const SOMEBODY = randomUUID(); // another member
 const WS = randomUUID();
 const OTHER_WS = randomUUID();
+const NOT_MINE = randomUUID(); // a space HUMAN is not a member of
 const SESSION = randomUUID();
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
@@ -131,11 +144,25 @@ const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
 beforeAll(async () => {
-  for (const t of [proposals, users, workspaces, focusSessions])
+  for (const t of [
+    proposals,
+    users,
+    workspaces,
+    workspaceMembers,
+    focusSessions,
+  ])
     await h.client!.exec(ddlFor(t as PgTable));
   await q(
-    `insert into users (id, email, name, user_type) values ($1, 'h@x', 'Human', 'human'), ($2, 'a@x', 'Scout', 'agent')`,
-    [HUMAN, AGENT]
+    `insert into users (id, email, name, user_type, created_by_user_id) values ($1, 'h@x', 'Human', 'human', null), ($2, 'a@x', 'Scout', 'agent', $1), ($3, 's@x', 'Somebody', 'human', null)`,
+    [HUMAN, AGENT, SOMEBODY]
+  );
+  await q(
+    `insert into workspaces (id, name) values ($1, 'Sales'), ($2, 'Brand'), ($3, 'Theirs')`,
+    [WS, OTHER_WS, NOT_MINE]
+  );
+  await q(
+    `insert into workspace_members (workspace_id, user_id, role) values ($1, $3, 'editor'), ($2, $3, 'editor'), ($4, $5, 'editor')`,
+    [WS, OTHER_WS, HUMAN, NOT_MINE, SOMEBODY]
   );
 });
 
@@ -169,13 +196,19 @@ function kept(
 /** Today's pack holding `writes`, as the gate files it. */
 async function pack(
   writes: DeferredWrite[],
-  extra: Record<string, unknown> = {}
+  extra: Record<string, unknown> = {},
+  governanceReason: string | null = "DAILY_WRITE_CEILING"
 ): Promise<string> {
   const id = randomUUID();
   await q(
-    `insert into proposals (id, status, proposal_type, target_type, target_id, agent_user_id, data)
-     values ($1, 'approved', 'held_writes', 'agent', $2, $2, $3::jsonb)`,
-    [id, AGENT, JSON.stringify({ deferredWrites: writes, ...extra })]
+    `insert into proposals (id, status, proposal_type, target_type, target_id, agent_user_id, governance_reason, data)
+     values ($1, 'approved', 'held_writes', 'agent', $2, $2, $3, $4::jsonb)`,
+    [
+      id,
+      AGENT,
+      governanceReason,
+      JSON.stringify({ deferredWrites: writes, ...extra }),
+    ]
   );
   return id;
 }
@@ -202,7 +235,7 @@ describe("replaying an approved held-writes pack", () => {
     );
     const id = await pack([note, moved]);
 
-    await replayDeferredWrites({ proposalId: id });
+    await replayDeferredWrites({ proposalId: id, approverId: HUMAN });
 
     expect(h.doorCalls.map((c) => c.door)).toEqual([
       "entity/create",
@@ -236,7 +269,10 @@ describe("replaying an approved held-writes pack", () => {
       },
       { userId: AGENT }
     );
-    await replayDeferredWrites({ proposalId: await pack([doc]) });
+    await replayDeferredWrites({
+      approverId: HUMAN,
+      proposalId: await pack([doc]),
+    });
 
     expect(h.doorCalls.map((c) => c.door)).toEqual(["document/create"]);
     expect(h.doorCalls[0]!.callerUserId).toBe(HUMAN);
@@ -252,6 +288,7 @@ describe("replaying an approved held-writes pack", () => {
     const docId = randomUUID();
     const sessionId = randomUUID();
     await replayDeferredWrites({
+      approverId: HUMAN,
       proposalId: await pack([
         kept("document", "create", {
           id: docId,
@@ -285,7 +322,7 @@ describe("replaying an approved held-writes pack", () => {
     });
     const id = await pack([w]);
 
-    await replayDeferredWrites({ proposalId: id });
+    await replayDeferredWrites({ proposalId: id, approverId: HUMAN });
 
     expect(h.doorCalls.map((c) => c.door)).toEqual(["entity/move"]);
     expect(h.doorCalls[0]!.input).toEqual({
@@ -305,8 +342,8 @@ describe("replaying an approved held-writes pack", () => {
       dispositions: { [drop.ref]: { status: "reject" } },
     });
 
-    await replayDeferredWrites({ proposalId: id });
-    await replayDeferredWrites({ proposalId: id });
+    await replayDeferredWrites({ proposalId: id, approverId: HUMAN });
+    await replayDeferredWrites({ proposalId: id, approverId: HUMAN });
 
     expect(h.doorCalls).toHaveLength(1);
     expect(h.doorCalls[0]!.input).toMatchObject({ title: "keep" });
@@ -329,5 +366,179 @@ describe("replaying an approved held-writes pack", () => {
     expect(outcomes).toHaveLength(2);
     expect(outcomes.every((o) => o.outcome === "rejected")).toBe(true);
     expect(h.doorCalls).toHaveLength(0);
+  });
+
+  it("each write runs as the pack's person: one naming somebody else is refused, the others go on", async () => {
+    const honest = kept("entity", "create", { id: randomUUID(), title: "Ok" });
+    const asSomebody = kept(
+      "entity",
+      "create",
+      { id: randomUUID(), title: "As somebody" },
+      { userId: SOMEBODY }
+    );
+    const docForSomebody = kept(
+      "document",
+      "create",
+      { id: randomUUID(), title: "Theirs", workspaceId: WS, userId: SOMEBODY },
+      { userId: AGENT }
+    );
+    const id = await pack([honest, asSomebody, docForSomebody]);
+
+    await replayDeferredWrites({ proposalId: id, approverId: HUMAN });
+
+    expect(h.doorCalls).toHaveLength(1);
+    expect(h.doorCalls[0]!).toMatchObject({
+      door: "entity/create",
+      callerUserId: HUMAN,
+      actingAgent: AGENT,
+    });
+    const outcomes = await outcomesOf(id);
+    expect(outcomes[honest.ref]!.outcome).toBe("applied");
+    for (const bad of [asSomebody, docForSomebody]) {
+      expect(outcomes[bad.ref]).toMatchObject({
+        outcome: "refused",
+        reason: HELD_WRITE_NAMES_SOMEBODY_ELSE,
+      });
+    }
+  });
+
+  it("a write naming another agent is refused", async () => {
+    const other = kept(
+      "entity",
+      "create",
+      { id: randomUUID(), title: "x" },
+      { agentUserId: randomUUID() }
+    );
+    const id = await pack([other]);
+    await replayDeferredWrites({ proposalId: id, approverId: HUMAN });
+    expect(h.doorCalls).toHaveLength(0);
+    expect((await outcomesOf(id))[other.ref]).toMatchObject({
+      outcome: "refused",
+      reason: HELD_WRITE_NAMES_SOMEBODY_ELSE,
+    });
+  });
+
+  it("a write landing in a space the approver does not write in is refused, the others go on", async () => {
+    const honest = kept("entity", "create", { id: randomUUID(), title: "Ok" });
+    const heldThere = kept(
+      "entity",
+      "create",
+      { id: randomUUID(), title: "There" },
+      { workspaceId: NOT_MINE }
+    );
+    const placedThere = kept("entity", "create", {
+      id: randomUUID(),
+      title: "Placed there",
+      resolvedWorkspaceId: NOT_MINE,
+    });
+    const movedThere = kept("entity", "update", {
+      id: randomUUID(),
+      toWorkspaceId: NOT_MINE,
+    });
+    const docThere = kept(
+      "document",
+      "create",
+      { id: randomUUID(), title: "Doc", workspaceId: NOT_MINE, userId: HUMAN },
+      { userId: AGENT }
+    );
+    const id = await pack([
+      honest,
+      heldThere,
+      placedThere,
+      movedThere,
+      docThere,
+    ]);
+
+    await replayDeferredWrites({ proposalId: id, approverId: HUMAN });
+
+    expect(h.doorCalls).toHaveLength(1);
+    expect(h.doorCalls[0]!.input).toMatchObject({ title: "Ok" });
+    const outcomes = await outcomesOf(id);
+    expect(outcomes[honest.ref]!.outcome).toBe("applied");
+    for (const bad of [heldThere, placedThere, movedThere, docThere]) {
+      expect(outcomes[bad.ref]).toMatchObject({
+        outcome: "refused",
+        reason: HELD_WRITE_SPACE_NOT_APPROVED,
+      });
+    }
+  });
+
+  it("CONTROL: the same write is replayed when its approver writes in that space", async () => {
+    const there = kept(
+      "entity",
+      "create",
+      { id: randomUUID(), title: "There" },
+      { workspaceId: NOT_MINE }
+    );
+    const id = await pack([there]);
+    await replayDeferredWrites({ proposalId: id, approverId: SOMEBODY });
+    expect((await outcomesOf(id))[there.ref]!.outcome).toBe("applied");
+  });
+
+  it("a pack the daily limit did not file runs none of its writes", async () => {
+    const honest = kept("entity", "create", { id: randomUUID(), title: "Ok" });
+    const id = await pack([honest], {}, null);
+    await replayDeferredWrites({ proposalId: id, approverId: HUMAN });
+    expect(h.doorCalls).toHaveLength(0);
+    expect((await outcomesOf(id))[honest.ref]).toMatchObject({
+      outcome: "refused",
+      reason: HELD_WRITES_NOT_HELD_BY_THE_LIMIT,
+    });
+  });
+});
+
+// The revise door's core (`computeRevisedEnvelope`, called by
+// `mergeProposalRevision` with the row's type): what an agent held is what
+// runs, so a revision cannot replace it.
+describe("revising a held-writes pack", () => {
+  const envelope = () => ({
+    day: "2026-12-31",
+    agentUserId: AGENT,
+    deferredWrites: [
+      kept("entity", "create", { id: randomUUID(), title: "a" }),
+    ],
+  });
+
+  it("cannot rewrite the writes it holds, nor whose they are", async () => {
+    const filed = envelope();
+    const rewritten = filed.deferredWrites.map((w) => ({
+      ...w,
+      userId: SOMEBODY,
+    }));
+    for (const fields of [
+      { deferredWrites: rewritten },
+      { agentUserId: randomUUID() },
+      { agentName: "Another agent" },
+    ]) {
+      expect(() =>
+        computeRevisedEnvelope({
+          proposalType: "held_writes",
+          envelope: filed,
+          patch: { kind: "inner", fields },
+        })
+      ).toThrow(/A revision cannot change/);
+    }
+    // Nor the words the card shows first.
+    expect(() =>
+      computeRevisedEnvelope({
+        proposalType: "held_writes",
+        envelope: filed,
+        summary: "Only a few small notes",
+      })
+    ).toThrow(/A revision cannot change/);
+  });
+
+  it("CONTROL: the pack sent back unchanged is still a revision", async () => {
+    const filed = envelope();
+    expect(() =>
+      computeRevisedEnvelope({
+        proposalType: "held_writes",
+        envelope: filed,
+        patch: {
+          kind: "inner",
+          fields: { deferredWrites: filed.deferredWrites },
+        },
+      })
+    ).not.toThrow();
   });
 });
