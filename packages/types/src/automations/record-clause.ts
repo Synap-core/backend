@@ -39,6 +39,7 @@ export type RecordClauseRead =
 export const RECORD_EVENT_FAMILIES = [
   "entity",
   "entity_facet",
+  "channel_message",
   "external_message",
   "focus_session",
   "track",
