@@ -433,6 +433,83 @@ describe("a person without a seat in the document's space", () => {
   });
 });
 
+// An edit of one person's own document, filed in a space: approving it is a
+// writer's act there, so its person decides it only with a writer's seat in
+// the space, and may otherwise refuse it.
+describe("an edit of a person's own document, filed in the team space", () => {
+  const caller = (userId: string) =>
+    proposalsRouter.createCaller({ db, authenticated: true, userId } as never);
+  const fileOwnInTeam = async (
+    owner: string,
+    before: string,
+    after: string
+  ) => {
+    const doc = randomUUID();
+    const blob = `docs/${doc}.md`;
+    h.blobs.set(blob, `# Own\n\n${before}\n`);
+    await q(
+      `insert into documents (id, user_id, workspace_id, title, type, storage_key, size, mime_type, current_version, last_saved_version, content_revision)
+       values ($1, $2, null, 'Own', 'markdown', $3, 30, 'text/markdown', 1, 0, 1)`,
+      [doc, owner, blob]
+    );
+    const filed = await suggestDocumentPatch({
+      userId: owner,
+      documentId: doc,
+      ops: [{ op: "replace_text", old: before, new: after }] as never,
+    });
+    const id = randomUUID();
+    await q(
+      `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, status, data, created_by, subject_user_id, created_at, updated_at)
+       select $1, $2, target_type, target_id, proposal_type, status, data, created_by, subject_user_id, now(), now()
+         from proposals where id = $3`,
+      [id, TEAM, filed.proposalId]
+    );
+    return { id, blob };
+  };
+  const statusOf = async (id: string) =>
+    (
+      await q<{ status: string }>(
+        `select status from proposals where id = $1`,
+        [id]
+      )
+    ).rows[0]!.status;
+
+  it("its owner, a writer in the space, approves it and the edit is applied", async () => {
+    const { id, blob } = await fileOwnInTeam(
+      OWNER,
+      "On the 4th.",
+      "On the 5th."
+    );
+    await expect(
+      caller(OWNER).approve({ proposalId: id })
+    ).resolves.toBeTruthy();
+    expect(await statusOf(id)).toBe("approved");
+    expect(h.blobs.get(blob)).toContain("On the 5th.");
+  });
+
+  it("its owner with no seat in the space may only refuse it", async () => {
+    const NOAH = randomUUID();
+    await q(
+      `insert into users (id, email, user_type) values ($1, $2, 'human')`,
+      [NOAH, `${NOAH}@test`]
+    );
+    const { id, blob } = await fileOwnInTeam(
+      NOAH,
+      "On the 6th.",
+      "On the 7th."
+    );
+    await expect(
+      caller(NOAH).approve({ proposalId: id })
+    ).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+    expect(await statusOf(id)).toBe("pending");
+    expect(h.blobs.get(blob)).toContain("On the 6th.");
+    await expect(caller(NOAH).reject({ proposalId: id })).resolves.toBeTruthy();
+    expect(await statusOf(id)).toBe("rejected");
+  });
+});
+
 // Documents are hard-deleted. The proposal row keeps the text it copied, so a
 // rule that only withheld an EXISTING document's edit would hand it back to
 // every reader of the row the moment the document is gone. This describe runs last:

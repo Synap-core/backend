@@ -273,9 +273,9 @@ describe("a request in no space", () => {
     async (door) => {
       const show = async (userId: string) =>
         JSON.stringify(await doors[door]!(userId));
-      const hers = await show(ANA);
-      expect(unplacedIds.some((id) => hers.includes(id))).toBe(true);
-      expect(hers).not.toContain(FOR_NOBODY);
+      const noahsThing = await show(ANA);
+      expect(unplacedIds.some((id) => noahsThing.includes(id))).toBe(true);
+      expect(noahsThing).not.toContain(FOR_NOBODY);
       for (const other of [BEN, GUEST]) {
         const seen = await show(other);
         for (const id of unplacedIds) expect(seen).not.toContain(id);
@@ -758,78 +758,120 @@ describe("a request in no space about records only their owner reads", () => {
 
   // What enters a space is a writer's act there: the person whose own thing a
   // request brings into a space decides it only with a writer's seat in it.
+  // A project request moves its project (`homeWorkspaceId`); a document's is a
+  // patch and a view's replaces its content, applied where they are kept (the
+  // document's approval: `document-edit-text-floor.pglite.test.ts`).
+  const NOAH = randomUUID();
+  const ownThing = async (
+    kind: "document" | "project" | "view",
+    owner: string
+  ) => {
+    const id = randomUUID();
+    await q(
+      kind === "document"
+        ? `insert into documents (id, user_id, workspace_id, title, type) values ($1,$2,null,'Own','markdown')`
+        : kind === "project"
+          ? `insert into projects (id, user_id, workspace_id, name) values ($1,$2,null,'Own')`
+          : `insert into views (id, user_id, workspace_id, name, type, category) values ($1,$2,null,'Own','table','custom')`,
+      [id, owner]
+    );
+    return id;
+  };
+  const addNoah = async () => {
+    await q(
+      `insert into users (id, email, user_type) values ($1,$2,'human') on conflict do nothing`,
+      [NOAH, `${NOAH}@x.test`]
+    );
+    await q(
+      `insert into pod_members (id, user_id, pod_role) select $1,$2,'member' where not exists (select 1 from pod_members where user_id = $2)`,
+      [randomUUID(), NOAH]
+    );
+  };
+  const approvedBy = (owner: string, id: string) =>
+    as(owner)
+      .approve({ proposalId: id } as never)
+      .then(
+        () => "approved",
+        (err: { code?: string }) => err.code ?? "failed"
+      );
+  const statusOf = async (id: string) =>
+    (
+      await db
+        .select({ status: proposals.status })
+        .from(proposals)
+        .where(eq(proposals.id, id))
+    )[0]!.status;
+
   it.each([
-    ["document", "documents", "title"],
-    ["project", "projects", "name"],
-    ["view", "views", "name"],
+    ["renamed there", (id: string) => ({ id, name: "Renamed" })],
+    ["moved into it", (id: string) => ({ id, homeWorkspaceId: SHARED })],
   ])(
-    "his own %s, filed in a space or moved into it: without a writer's seat there he may only refuse; with one, he approves",
-    async (kind, table, field) => {
-      const NOAH = randomUUID();
-      await q(
-        `insert into users (id, email, user_type) values ($1,$2,'human')`,
-        [NOAH, `${NOAH}@x.test`]
-      );
-      await q(
-        `insert into pod_members (id, user_id, pod_role) values ($1,$2,'member')`,
-        [randomUUID(), NOAH]
-      );
-      const ownThing = async (owner: string) => {
-        const id = randomUUID();
-        await q(
-          table === "documents"
-            ? `insert into documents (id, user_id, workspace_id, title, type) values ($1,$2,null,'Own','markdown')`
-            : table === "projects"
-              ? `insert into projects (id, user_id, workspace_id, name) values ($1,$2,null,'Own')`
-              : `insert into views (id, user_id, workspace_id, name, type, category) values ($1,$2,null,'Own','table','custom')`,
-          [id, owner]
-        );
-        return id;
-      };
-      const asks = (id: string) => [
-        // Filed in the space.
-        { changeType: "update", data: { id, [field]: "Renamed" } },
-        // Moved into it.
-        { changeType: "update", data: { id, workspaceId: SHARED } },
-      ];
+    "his own project %s: without a writer's seat in the space he may only refuse; with one, it is approved and done",
+    async (how, ask) => {
+      await addNoah();
       // NOAH holds no seat in SHARED; BEN writes there (editor).
+      const noahsThing = await ownThing("project", NOAH);
+      const noahs = await fileInShared({
+        targetType: "project",
+        proposalType: "update",
+        targetId: noahsThing,
+        data: { changeType: "update", data: ask(noahsThing) },
+      });
+      expect(stampOf(noahs)).toBe(NOAH);
+      expect(await decides(NOAH, noahs)).toBe(false);
+      expect(await approvedBy(NOAH, noahs.id)).toBe("FORBIDDEN");
+      expect(await statusOf(noahs.id)).toBe("pending");
+      await expect(
+        as(NOAH).reject({ proposalId: noahs.id } as never)
+      ).resolves.toBeTruthy();
+
+      const his = await ownThing("project", BEN);
+      const bens = await fileInShared({
+        targetType: "project",
+        proposalType: "update",
+        targetId: his,
+        data: { changeType: "update", data: ask(his) },
+      });
+      expect(stampOf(bens)).toBe(BEN);
+      expect(await decides(BEN, bens)).toBe(true);
+      expect(await approvedBy(BEN, bens.id), how).toBe("approved");
+      expect(await statusOf(bens.id)).toBe("approved");
+      const [after] = (
+        (await q(`select name, workspace_id from projects where id = $1`, [
+          his,
+        ])) as { rows: Array<{ name: string; workspace_id: string | null }> }
+      ).rows;
+      expect(after).toEqual(
+        how === "moved into it"
+          ? { name: "Own", workspace_id: SHARED }
+          : { name: "Renamed", workspace_id: null }
+      );
+    }
+  );
+
+  it.each([
+    ["document", "update", (id: string) => ({ id, ops: [] })],
+    ["view", "updateContent", (id: string) => ({ id, version: 1 })],
+  ] as const)(
+    "his own %s's request filed in a space: without a writer's seat there he may only refuse; a writer there may decide it",
+    async (kind, proposalType, ask) => {
+      await addNoah();
       for (const [owner, seated] of [
         [NOAH, false],
         [BEN, true],
       ] as const) {
-        const id = await ownThing(owner);
-        for (const data of asks(id)) {
-          const row = await fileInShared({
-            targetType: kind,
-            proposalType: "update",
-            targetId: id,
-            data,
-          });
-          expect(stampOf(row), `${kind} of ${owner}`).toBe(owner);
-          expect(await decides(owner, row), `${kind}, seated ${seated}`).toBe(
-            seated
-          );
-          const answer = await as(owner)
-            .approve({ proposalId: row.id } as never)
-            .then(
-              () => "approved",
-              (err: { code?: string }) => err.code ?? "failed"
-            );
-          if (seated) {
-            // The door may decline what it cannot write; the ladder does not.
-            expect(["FORBIDDEN", "NOT_FOUND"], `${kind}`).not.toContain(answer);
-          } else {
-            expect(answer, `${kind}`).toBe("FORBIDDEN");
-            const [still] = await db
-              .select({ status: proposals.status })
-              .from(proposals)
-              .where(eq(proposals.id, row.id));
-            expect(still!.status).toBe("pending");
-            // Refusing stays his.
-            await expect(
-              as(owner).reject({ proposalId: row.id } as never)
-            ).resolves.toBeTruthy();
-          }
+        const id = await ownThing(kind, owner);
+        const row = await fileInShared({
+          targetType: kind,
+          proposalType,
+          targetId: id,
+          data: { changeType: proposalType, data: ask(id) },
+        });
+        expect(stampOf(row), owner).toBe(owner);
+        expect(await decides(owner, row), owner).toBe(seated);
+        if (!seated) {
+          expect(await approvedBy(owner, row.id)).toBe("FORBIDDEN");
+          expect(await statusOf(row.id)).toBe("pending");
         }
       }
     }
