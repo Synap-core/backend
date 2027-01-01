@@ -1716,6 +1716,9 @@ export function mergeEngineMaps(
 /** The most edges one `relations.from` page carries (`relations.list`'s own cap). */
 export const RELATIONS_FROM_PAGE_MAX = 500;
 
+/** The most members one `relations.members` page carries (frame contract 71). */
+export const RELATIONS_MEMBERS_PAGE_MAX = 100;
+
 /** One link leaving one of the things asked: its id, both ends, its relation type. */
 export interface RelationsFromEdge {
   id: string;

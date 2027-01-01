@@ -43,6 +43,10 @@ import { paginatedInput, buildPaginatedResponse } from "../utils/pagination.js";
 
 import { createFocusSession } from "../services/focus-sessions/create-session.js";
 import {
+  objectRoomOf,
+  roomRefusal,
+} from "../services/focus-sessions/session-room.js";
+import {
   startOrchestrator,
   startOrchestratorInputSchema,
 } from "../services/focus-sessions/start-orchestrator.js";
@@ -1763,6 +1767,32 @@ export const focusSessionsRouter = router({
     }),
 
   /**
+   * WHAT IS RUNNING: every live conversation of the person's agents, across
+   * their sessions, with its computer, state, last seen and, where its program
+   * can, how to reopen it (`loadLiveRunners`, which says what it cannot see);
+   * and `seen`, the agents with no runner that wrote lately
+   * (`loadSeenWriting`): nothing to reopen.
+   * The PERSON's read: an agent key is refused (it reads as its person, and
+   * another agent's folders and conversations are not its to list).
+   */
+  liveRunners: protectedProcedure.query(async ({ ctx }) => {
+    if (ctx.agentUserId) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: "Only the person can list what is running.",
+      });
+    }
+    const { loadLiveRunners, loadSeenWriting } =
+      await import("../services/focus-sessions/session-runners.js");
+    const userId = requireUserId(ctx.userId);
+    const runners = await loadLiveRunners(userId);
+    const seen = await loadSeenWriting(userId, {
+      without: new Set(runners.flatMap((r) => r.agentUserId ?? [])),
+    });
+    return { runners, seen };
+  }),
+
+  /**
    * EVERY pull request and branch a session recorded, each PR with its state:
    * the session page's "Show all" (its packet carries the first few). The same
    * rule and state read as the packet's `workUnits` (`readAllWorkUnits`),
@@ -2451,6 +2481,7 @@ export const focusSessionsRouter = router({
       return {
         ...(result.candidates ? { dedupCandidates: result.candidates } : {}),
         ...(result.session as FocusSession),
+        ...(result.roomNote ? { roomNote: result.roomNote } : {}),
         ...(result.parentLink ? { parentLink: result.parentLink } : {}),
         ...(result.blockerLinks ? { blockerLinks: result.blockerLinks } : {}),
         ...(result.playbooks ? { playbooks: result.playbooks } : {}),
@@ -2795,6 +2826,18 @@ export const focusSessionsRouter = router({
           code: "NOT_FOUND",
           message: `Focus session ${input.id} not found`,
         });
+      }
+
+      // A session's room is its own (`session-room.ts`). Only a CHANGE is
+      // judged: a session already there keeps working.
+      if (input.channelId && input.channelId !== existing.channelId) {
+        const objectRoom = await objectRoomOf(db, input.channelId);
+        if (objectRoom) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: roomRefusal(objectRoom),
+          });
+        }
       }
 
       const { id: _id, expectedStatus, targets: rawTargets, ...patch } = input;

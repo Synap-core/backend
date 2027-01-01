@@ -11,6 +11,7 @@
 
 import type { AiPosture } from "../profiles/ai-posture.js";
 import type { VisualIdentity } from "../projects/identity.js";
+import type { TemplateLabels } from "./labels.js";
 import type {
   SpaceBrief,
   SpaceBriefAnchor,
@@ -95,6 +96,17 @@ export interface TemplatePackEntry {
    * `profiles.<slug>.displayName`): the base's own updates leave them.
    */
   overrides?: string[];
+  /**
+   * Its labels (`WorkspaceDefinitionInput.labels`, every language), so the
+   * base's own updates and the other layers name its items in its words
+   * (`template-labels.ts`).
+   */
+  labels?: TemplateLabels;
+  /**
+   * It adds no kind, view or playbook: it only labels the layers beneath. Its
+   * words fill only a key no other layer labels.
+   */
+  labelsOnly?: true;
 }
 
 export interface TemplatePackNotAdded {
@@ -160,6 +172,12 @@ export interface TemplateState {
    * A space whose name differs from it was renamed by a person.
    */
   nameFromTemplate?: string;
+  /**
+   * The space's own template's labels (`WorkspaceDefinitionInput.labels`),
+   * recorded when it applies, so an extension's pass knows which words the
+   * base gives (`template-labels.ts`).
+   */
+  labels?: TemplateLabels;
   /**
    * The template data changes (conversion opKeys) the last stamp is HELD for
    * (TEMPLATE-LIFECYCLE Contract C): layer 1 and layer 2 converged, but a
@@ -389,6 +407,17 @@ export type WorkspacePrimarySurfaceDefinition =
   | WorkspacePrimarySurfaceViewReference
   | WorkspacePrimarySurfaceDocumentReference;
 
+/**
+ * A page a template declares for one of its kinds: a record of `kind` opens on
+ * the cell `cell` (`cell:<slug>:<key>`, one of the template's own `cells[]`).
+ * Applied as the space's binding of that kind's page, only where the person
+ * has not chosen another (`template-kind-pages.ts`).
+ */
+export interface WorkspaceKindPage {
+  kind: string;
+  cell: string;
+}
+
 export interface WorkspaceLayoutConfig {
   pinnedApps?: string[]; // App IDs pinned to the top of the activity bar
   defaultView?: string; // Default view when entering workspace (web)
@@ -397,6 +426,8 @@ export interface WorkspaceLayoutConfig {
    * to workspace home, descriptor = replace.
    */
   primarySurface?: WorkspacePrimarySurface | null;
+  /** The pages this template declares for its kinds (`WorkspaceKindPage`). */
+  kindPages?: WorkspaceKindPage[];
   /**
    * Legacy compatibility value. Importers normalize it to a native
    * `primarySurface`; new definitions should not author this field.

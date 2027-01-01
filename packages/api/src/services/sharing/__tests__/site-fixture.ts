@@ -14,35 +14,12 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
 import * as schema from "@synap/database/schema";
 
 export interface PgClient {
   exec: (sql: string) => Promise<unknown>;
   query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
-}
-
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    const pk = c.primary
-      ? ` primary key${type === "uuid" ? " default gen_random_uuid()" : ""}`
-      : "";
-    const def =
-      !c.primary && c.hasDefault
-        ? type.startsWith("timestamp")
-          ? " default now()"
-          : type === "uuid"
-            ? " default gen_random_uuid()"
-            : ""
-        : "";
-    return `"${c.name}" ${type}${pk}${def}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
 }
 
 /** Every table of the schema, then the REAL 0276 + 0336 + 0397 migrations. */
@@ -52,7 +29,7 @@ export async function createSiteSchema(client: PgClient): Promise<void> {
       !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
   );
   const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
-  for (const t of byName.values()) await client.exec(ddlFor(t));
+  for (const t of byName.values()) await client.exec(pgliteTableDdl(t));
   const here = path.dirname(fileURLToPath(import.meta.url));
   for (const m of [
     "0276_exposure_substrate.sql",

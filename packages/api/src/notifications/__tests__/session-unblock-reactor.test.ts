@@ -166,6 +166,7 @@ describe("the unblock rules", () => {
     ]);
     openBlockerIdsMock.mockResolvedValueOnce([]);
     queue.push([]);
+    queue.push([{ id: CLOSED }]); // the person waiting may see the blocker
     await hearUnblock(payload());
     expect(createMock.mock.calls[0]![0]).toMatchObject({
       data: {

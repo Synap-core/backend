@@ -51,7 +51,9 @@ import {
 } from "@synap/database";
 import { assertHtmlPage } from "../services/document-patch/html-page-check.js";
 import { isAgentCaller } from "../services/library/agent-door.js";
+import { checkpointDraftBase } from "../services/document-patch/draft-merge.js";
 import {
+  PAGE_BASE_MESSAGE,
   isSourceChanged,
   makePageFromDocument,
   PageEditedError,
@@ -64,6 +66,8 @@ import { isPdfRecipe, parseRecipe } from "@synap-core/markdown-core/made-page";
 import { takeOverEditedSections } from "../services/document-patch/take-over-edited-sections.js";
 
 import { readPagePicture } from "../services/pages/page-preview-read.js";
+import { DOCUMENT_IMAGE_SRC_MAX_CHARS } from "@synap-core/types/cell-bridge";
+import { readDocumentImage } from "../services/surfaces/document-image.js";
 import { requireUserId } from "../utils/user-scoped.js";
 import { documentExportProcedures } from "./document-export.js";
 import { documentSlidesProcedures } from "./document-slides.js";
@@ -77,6 +81,7 @@ import {
   loadReadableDocument,
 } from "../utils/document-edit-access.js";
 import { AccessContext, scopedDb } from "../access/index.js";
+import { doorMeta } from "../access/door-rule.js";
 import { rosterReadFor } from "../access/session-visibility.js";
 import {
   readDocumentOwner,
@@ -198,7 +203,11 @@ const UpdateDocumentSchema = z.object({
 });
 
 const CreateDocumentSchema = z.object({
-  title: z.string().min(1),
+  /**
+   * Absent (the command bar's "new document", frame contract 76): the create
+   * door names it, as it does for an upload (`namedDocumentBody`: "Untitled").
+   */
+  title: z.string().min(1).optional(),
   content: z.string().default(""),
   type: DocumentTypeSchema.default("markdown"),
   /** Optional: when omitted, uses X-Workspace-Id header (workspaceLink). */
@@ -232,7 +241,23 @@ const CreateDocumentSchema = z.object({
    * by the HTML page door, stored on `metadata.reads`; absent = `[]`.
    */
   reads: z.unknown().optional(),
+  /**
+   * The FRAMED VIEW asking (frame contract 76: the command bar makes a
+   * document, `create_document`), as pod admin's frame host stamps it: an
+   * IDENTITY, never a trust claim. Its trust is resolved from the pod's own
+   * rows (`resolveViewTrust`); an untrusted view writes nothing.
+   */
+  viewContext: z
+    .object({
+      viewId: z.string().uuid().optional(),
+      typeKey: z.string().max(200).optional(),
+    })
+    .optional(),
 });
+
+/** Why an untrusted framed view's `create_document` is refused (frame contract 76). */
+export const UNTRUSTED_VIEW_CREATE_DOCUMENT =
+  "This view is not trusted to make a document for you: make it from Documents.";
 
 // ============================================================================
 // ROUTER
@@ -307,8 +332,26 @@ export const documentsRouter = router({
    */
   create: podProcedure
     .input(CreateDocumentSchema)
-    .mutation(async ({ ctx, input }) => {
+    .mutation(async ({ ctx, input: stamped }) => {
       const userId = requireUserId(ctx.userId);
+      const { viewContext, ...input } = stamped;
+      // An untrusted view writes nothing: refused BEFORE anything is stored
+      // (the same check as `library.add` and `capture.submit`).
+      if (viewContext) {
+        const { resolveViewTrust } =
+          await import("../services/view-trust-service.js");
+        const trust = await resolveViewTrust(
+          viewContext,
+          userId,
+          input.workspaceId ?? ctx.workspaceId ?? null
+        );
+        if (!trust.trusted) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: UNTRUSTED_VIEW_CREATE_DOCUMENT,
+          });
+        }
+      }
       // Placement via the ONE door (no 400): an explicit input/header workspace
       // wins (rung 1); with no signal a document lands pod-wide — documents are
       // pod-wide-natured and the MinIO path keys on userId, not workspace.
@@ -344,7 +387,9 @@ export const documentsRouter = router({
       const createInput = {
         ownerUserId: userId,
         workspaceId,
-        title: input.title,
+        // No name: the create door takes a markdown body's leading `# `, else
+        // "Untitled" (as the upload door does).
+        title: input.title ?? "",
         content: input.content || "",
         ...scoped,
         ...(duplicatedFrom ? { metadata: { duplicatedFrom } } : {}),
@@ -509,20 +554,50 @@ export const documentsRouter = router({
       if (!parsed.ok) {
         throw new TRPCError({ code: "BAD_REQUEST", message: parsed.problem });
       }
-      const source = await loadReadableDocument(userId, input.documentId);
-      // The page lands where its document lives; writing there is checked on
-      // that space, never on a request-supplied id.
-      await assertWorkspaceWrite(db, userId, {
-        workspaceId: source.workspaceId,
-        ownerId: userId,
-      });
-      const body = await readCurrentDocumentBody(source);
-      if (body.omitted || !readsAsMarkdown(source, body.content)) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: `A ${source.type} document cannot be made into a page: only a text document can.`,
+      const readSource = async () => {
+        // The version its maker may read, as `get` answers it: the release for
+        // who reads releases only (none yet: NO_RELEASE), else the text as it is.
+        const {
+          document: source,
+          at,
+          ...body
+        } = await readDocumentAt(userId, input.documentId, undefined);
+        // What is written is the PAGE, which is its maker's (`ownerId`) and lands
+        // where its document lives: writing there is checked on that space, never
+        // on a request-supplied id. Who may only read a document in no space
+        // makes a page of their own.
+        await assertWorkspaceWrite(db, userId, {
+          workspaceId: source.workspaceId,
+          ownerId: userId,
         });
-      }
+        if (body.omitted || !readsAsMarkdown(source, body.content)) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: `A ${source.type} document cannot be made into a page: only a text document can.`,
+          });
+        }
+        // The very text the page is drawn from. A release is a version already;
+        // a working text is kept as one only by who may edit the document: a
+        // reader's page has no base, and leaves no trace in its history.
+        const keeps =
+          source.storageKey !== null &&
+          at.versionId === null &&
+          (await canEditDocument(userId, source)).allowed;
+        const base = keeps
+          ? await checkpointDraftBase(
+              source,
+              source.contentRevision,
+              PAGE_BASE_MESSAGE[parsed.recipe.type][input.lang]
+            )
+          : at.versionId;
+        return { source, body, base };
+      };
+      let read = await readSource();
+      // Undefined: it was saved meanwhile. Read again; a document that never
+      // rests still makes its page.
+      for (let i = 0; i < 3 && read.base === undefined; i += 1)
+        read = await readSource();
+      const { source, body, base } = read;
       const result = await makePageFromDocument({
         userId,
         sessionId: ctx.sessionId ?? null,
@@ -533,6 +608,7 @@ export const documentsRouter = router({
           contentRevision: source.contentRevision,
           variables: await pageVariables(source),
         },
+        baseVersionId: base ?? null,
         markdown: readableMarkdown(body.content),
         recipe: parsed.recipe,
         lang: input.lang,
@@ -565,7 +641,13 @@ export const documentsRouter = router({
    * them anyone can open (`services/make-page/made-pages.ts`).
    */
   madePages: protectedProcedure
-    .input(z.object({ documentId: z.string().uuid() }))
+    .input(
+      z.object({
+        documentId: z.string().uuid(),
+        /** Which exist, and nothing of who can open them: one query. */
+        names: z.boolean().optional(),
+      })
+    )
     .query(async ({ ctx, input }) => {
       const userId = requireUserId(ctx.userId);
       await loadReadableDocument(userId, input.documentId);
@@ -576,7 +658,8 @@ export const documentsRouter = router({
           source: ctx.source ?? null,
           keyType: ctx.keyType ?? null,
         },
-        input.documentId
+        input.documentId,
+        { names: input.names }
       );
     }),
 
@@ -640,6 +723,27 @@ export const documentsRouter = router({
     .query(({ ctx, input }) =>
       readPagePicture({ ...input, userId: requireUserId(ctx.userId) })
     ),
+
+  /**
+   * One image of a markdown document, by the address its text holds
+   * (`readDocumentImage`): a stored one on the caller's own rights, another
+   * site's named, and fetched by the pod only when a person asks (`load`).
+   */
+  image: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "read",
+        target: { on: "row", table: "documents", field: "documentId" },
+      })
+    )
+    .input(
+      z.object({
+        src: z.string().min(1).max(DOCUMENT_IMAGE_SRC_MAX_CHARS),
+        documentId: z.string().uuid().optional(),
+        load: z.boolean().optional(),
+      })
+    )
+    .query(({ ctx, input }) => readDocumentImage(ctx, input)),
 
   /**
    * Get document by ID
@@ -1485,7 +1589,7 @@ export const documentsRouter = router({
   // Export (a page's Export menu): the PDF engine's state and "PDF on the pod".
   ...documentExportProcedures,
 
-  /** A deck edited by hand: read it, save it (`document-slides.ts`). */
+  /** Slides and pages edited by hand: read, save (`document-slides.ts`). */
   ...documentSlidesProcedures,
 
   // Versions and releases (versions plan b24e4f1a): list, promote.

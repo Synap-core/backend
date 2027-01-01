@@ -30,15 +30,16 @@ import {
   defineCell,
   readStoredCellContent,
 } from "../services/cells/define-cell.js";
+import { refuseAgentCell } from "../services/cells/refuse-agent-cell.js";
 import {
   CellSitesError,
-  resolveCellSites,
   type CellSitesRefusalCode,
-} from "../services/cells/cell-sites.js";
+} from "../services/cells/cell-site-rules.js";
+import { resolveCellSites } from "../services/cells/cell-sites.js";
 import { cellOutsideOrigins } from "@synap-core/types/renderables";
 import { isSignedInPerson } from "../utils/signed-in-person.js";
 import { isBrowserPersonSession } from "../utils/device-session.js";
-import { isPodAdminOrigin } from "../utils/pod-admin-origin.js";
+import { isPodAdminPerson } from "../services/cells/pod-admin-person.js";
 // The typeKey PROVENANCE FLOOR, shared with the Hub REST cell-define door. It
 // used to live here as a private function while `POST /cells/define` had no
 // guard at all; one implementation is the point.
@@ -260,7 +261,7 @@ const WidgetUpsertSchema = z.object({
    * Only from a person's own browser session, with `approvedContentSha256`:
    * the fingerprint the refusal of the first save named
    * (`error.data.cellSites`), sent back once the person said yes to that list.
-   * Omitted → unchanged; `[]` → none. Rules: `services/cells/cell-sites.ts`.
+   * Omitted → kept for the same code, none for other code; `[]` → none. Rules: `services/cells/cell-sites.ts`.
    */
   externalHosts: z.array(z.string().max(300)).max(100).optional(),
   approvedContentSha256: z.string().max(64).optional(),
@@ -411,10 +412,13 @@ export const widgetDefinitionsRouter = router({
    * Generate (or modify) frame-cell source from a natural-language description.
    *
    * Proxies to the workspace's active Intelligence Service via a one-shot
-   * orchestrator message, then extracts the fenced code block. This is the
-   * canonical in-studio AI codegen path — Cell Studio writes the returned
-   * `source` straight into its editor. It does NOT persist anything; saving is
-   * still the explicit upsert below (and stays governed there).
+   * orchestrator message, then extracts the fenced code block. It does NOT
+   * persist anything; saving is still the explicit upsert below (and stays
+   * governed there).
+   *
+   * Not for new screens: a flow is a playbook (rules/surfaces). Its one caller
+   * is the desktop browser's card loop (`CardDesignLoop`: Cell Studio and a
+   * kind's look), which is maintenance only.
    */
   generateSource: workspaceProcedure
     .input(
@@ -506,6 +510,8 @@ export const widgetDefinitionsRouter = router({
       // space only (founder, 7 Dec 2026, `cell-live-rule.ts`). Anyone else
       // reads who can and the draft route.
       requireAdminRole(ctx.workspaceRole, cellLiveRuleMessage("space"));
+      // This door never asks the permission check: a person's only.
+      refuseAgentCell(input.name);
       // A key bound to one space writes cells in that space only (review H3).
       const workspaceId = resolveConfinedWorkspace(
         ctx.keyType,
@@ -542,9 +548,8 @@ export const widgetDefinitionsRouter = router({
       }
 
       // Another site on the pod's domain shares the person's sign-in.
-      const fromPodAdmin =
-        !!ctx.req &&
-        isPodAdminOrigin(ctx.req.headers.get("origin"), ctx.req.url);
+      const signedIn = isSignedInPerson(ctx) && isBrowserPersonSession();
+      const byPerson = isPodAdminPerson(ctx);
       try {
         const stored = await readStoredCellContent({
           name: input.name,
@@ -563,10 +568,7 @@ export const widgetDefinitionsRouter = router({
           // device token, a session of its own kind, fails the second. A list
           // is taken from pod admin only: from elsewhere on the pod's domain
           // it would be a yes with nothing shown.
-          isPerson:
-            isSignedInPerson(ctx) &&
-            isBrowserPersonSession() &&
-            (input.externalHosts === undefined || fromPodAdmin),
+          isPerson: byPerson || (input.externalHosts === undefined && signedIn),
         });
         await defineCell({
           typeKey: input.typeKey,
@@ -583,10 +585,12 @@ export const widgetDefinitionsRouter = router({
           // Validated inside `defineCell` (`validateDeps`) — the whole point of
           // the consolidation.
           deps: input.deps,
-          // Undefined leaves the stored list as it is; the row returned below
-          // says what the cell may reach now.
-          externalHosts,
-          ...(fromPodAdmin ? {} : { listUnseen: true as const }),
+          // The list the person said yes to. With no word on it, the same code
+          // keeps what it has and other code starts with none (`defineCell`):
+          // the row returned below says what it may reach now.
+          ...(externalHosts !== undefined
+            ? { externalHosts, sitesAllowedBy: "person" as const }
+            : {}),
           // `undefined` here is SILENCE, not "clear": `defineCell` leaves a
           // stored affinity untouched, and normalises `[]` → null, so the two
           // encodings this router used to maintain its own copy of are now

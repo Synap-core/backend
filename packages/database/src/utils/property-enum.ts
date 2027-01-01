@@ -67,6 +67,8 @@ export interface StoredEnumOption {
   humanOnly?: boolean;
   /** Days in this option before a thing is stuck (`utils/lifecycle-model.ts`). */
   stuckAfterDays?: number;
+  /** Days with no exchange before a thing here is quiet (same file). */
+  quietAfterDays?: number;
   /** The date property the option is bound to (`utils/lifecycle-model.ts`). */
   dateBinding?: string;
   /**
@@ -144,6 +146,12 @@ export function normalizeEnumOptions(
       raw.stuckAfterDays > 0
     )
       opt.stuckAfterDays = raw.stuckAfterDays;
+    if (
+      typeof raw.quietAfterDays === "number" &&
+      Number.isInteger(raw.quietAfterDays) &&
+      raw.quietAfterDays > 0
+    )
+      opt.quietAfterDays = raw.quietAfterDays;
     if (typeof raw.dateBinding === "string" && raw.dateBinding.trim())
       opt.dateBinding = raw.dateBinding.trim();
     // Kept when it is an object; its VALIDITY is the lifecycle declaration's.

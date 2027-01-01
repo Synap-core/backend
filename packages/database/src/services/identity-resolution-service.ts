@@ -44,6 +44,7 @@ import {
   propertyDefs,
 } from "../schema/index.js";
 import type * as schema from "../schema/index.js";
+import { personOfOwner } from "../utils/owner-person.js";
 
 type Db = PostgresJsDatabase<typeof schema>;
 
@@ -645,16 +646,32 @@ export async function resolveIdentity(
     if (ownerIds.length > 0) {
       // A signal pointing at a deleted/missing row is ignored (falls through).
       // Earliest-created first → deterministic when several owners qualify.
-      const owners: ResolvedIdentityEntity[] = await db.query.entities.findMany(
-        {
-          where: and(
-            inArray(entities.id, ownerIds),
-            isNull(entities.deletedAt)
-          ),
-          columns: { id: true, title: true, type: true, workspaceId: true },
-          orderBy: (e, { asc }) => [asc(e.createdAt)],
-        }
-      );
+      // The asker's OWN records first (a record of theirs holds its own
+      // signal, 0611), then the oldest; the id settles a tie, so the same
+      // holders always give the same answer.
+      const rows = await db.query.entities.findMany({
+        where: and(inArray(entities.id, ownerIds), isNull(entities.deletedAt)),
+        columns: {
+          id: true,
+          title: true,
+          type: true,
+          workspaceId: true,
+          userId: true,
+        },
+        orderBy: (e, { asc }) => [asc(e.createdAt), asc(e.id)],
+      });
+      const person = (await personOfOwner(db, params.userId)) ?? params.userId;
+      const isOwn = (r: { userId: string | null }) =>
+        r.userId === params.userId || r.userId === person;
+      const owners: ResolvedIdentityEntity[] = [
+        ...rows.filter(isOwn),
+        ...rows.filter((r) => !isOwn(r)),
+      ].map(({ id, title, type, workspaceId }) => ({
+        id,
+        title,
+        type,
+        workspaceId,
+      }));
       const sameKind = new SameKindCheck(db, params.kindSlug, params.alsoKinds);
       const otherKind: ResolvedIdentityEntity[] = [];
       for (const owner of owners) {

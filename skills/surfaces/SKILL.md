@@ -51,7 +51,7 @@ Every UI on a pod is a **Surface**: a body anchored to an object (an entity, a k
 | write or read mostly text: spec, memo, brief, research, notes, a status read-out, a report's source | Document                   | `synap_create_document` (markdown; live embeds `:::synap-view`, `:::synap-entity`, `:::synap-cell`)                                        | HTML                                |
 | monitor or operate something living: health, pipeline numbers, KPIs, a project cockpit, a radar     | Bento                      | `synap_create_view` with `type: "bento"` and catalog cells; for one object, `attachTo` it (or `synap_create_surface` with `body: "bento"`) | a document full of embeds           |
 | present, explain, pitch, announce, or share outside the pod with a custom design                    | HTML artifact              | `synap_create_document` with `type: "html"`                                                                                                | a bento screenshot                  |
-| think, brainstorm, map ideas, work together live                                                    | Whiteboard                 | `synap_create_view` with `type: "whiteboard"`, then `synap_update_view_content`                                                            | a document                          |
+| think, brainstorm, map ideas, work together live                                                    | Whiteboard                 | `synap_create_view` with `type: "whiteboard"`, then `synap_place_on_board`                                                                 | a document                          |
 | make a kind look different everywhere                                                               | renderer binding (renders) | `synap_promote_cell_to_renderer` with `profileSlug` and `slot`                                                                             | a per-object frame                  |
 | give ONE object an extra screen                                                                     | attached surface           | `synap_create_surface` with the object as `anchor`, or `synap_attach_surface` for one that exists                                          | a kind default                      |
 | show a visual unit the catalog does not have                                                        | new Cell type              | `synap_create_cell`, then place, embed or attach it                                                                                        | one-off HTML                        |
@@ -135,7 +135,7 @@ An HTML artifact is a designed page or deck to present, explain, pitch or share 
 - One unit, one name: a **cell type** (the definition) and a **cell instance** (a placement). The same cell works as a bento block and as a document embed (`:::synap-cell`).
 - In a bento's config a cell is placed inline as a block `{kind: "cell", cellKey, props}`; the other block kinds are `view` (`viewId`) and `entity` (`entityId`).
 - **List what exists**: `synap_list_cells` (`placement: "bento"` or `"document"`). Never guess a key.
-- **Configure a catalog cell before you generate one.** Generate a new cell type with `synap_create_cell` only when the catalog lacks the visual unit. It reads only what it declares (`reads`), draws with the host's tokens, and lands as a proposal. The recipe, the frame and its bridge are in "Cell authoring" below.
+- **Configure a catalog cell before you generate one.** Generate a new cell type with `synap_create_cell` only when the catalog lacks the visual unit. It reads only what it declares (`reads`), draws with the host's tokens, and is made at once or proposed, as this pod's settings say (read `status`). The recipe, the frame and its bridge are in "Cell authoring" below.
 - **Show it**: `placeOn: {viewId}` puts it on a bento in the same call; embed it in a document; attach it to ONE object (`synap_attach_surface`, or `synap_create_surface` with `body: "cell"`).
 - **Promote it to a kind's renderer** (`synap_promote_cell_to_renderer`) only once it has proven itself; for one object, attach it instead.
 - **"Make this my Posts dashboard"** = a cell bound to the kind's `dashboard` slot: `synap_create_cell` a frame over the intent reads (`lifecycle.board`, `lifecycle.throughput`, `attention.needsYou`, `attention.count`, `sessions.list`, declared in `reads`), then `synap_promote_cell_to_renderer` with `profileSlug: "post"` and `slot: "dashboard"`. On a kind with a lifecycle the cell fills the Dashboard tab and the Pipeline tab stays the board. A board drawn from a playbook reads `flow.of`.
@@ -177,7 +177,7 @@ A ViewFrame cell is **one self-contained ES module** (inline in `rendererSource`
 - The only bare imports that resolve are the ones the host provides: `react`, `react-dom`, `react-dom/client`, `react/jsx-runtime`, `react/jsx-dev-runtime` and `@synap/kit` (see "What the frame provides" below). Any other bare import (`recharts`, `d3`, `three`, …) fails in the frame.
 - **No `import` of local files and no `import` from a URL.** A third-party library must be bundled into the source before you define the cell (`synap cell build <entry> --bundle-deps`), never fetched at runtime.
 - Leave `deps` out (or `{}`). A cell that declares runtime `deps`, names `esm.sh`, imports anything the host does not provide, or loads code or a stylesheet from the network is **refused when you define it** (`synap_create_cell`, `POST /cells/define`): nothing is saved or proposed, and the error names the line and the fix.
-- A person approves **exactly the content** a cell proposal holds: its source, its mechanism, its `deps` and its egress. Changing any of them is a new approval: define the cell again (a new proposal), or revise the pending one. The stored cell records the fingerprint of the content it holds. When the cell already has websites a person allowed, your new source keeps them and the review says which.
+- When a cell is proposed, a person approves **exactly the content** the proposal holds: its source, its mechanism, its `deps` and its egress. Changing any of them needs a new approval: define the cell again, or revise the pending proposal. The stored cell records the fingerprint of the content it holds. When the cell already has websites a person allowed, a reviewed change keeps them (the review says which); a change made at once loses them.
 - Advice on colour (raw hex instead of `var(--synap-*)` tokens) and accessibility (an image with no `alt`, a clickable `div`) comes back as `advice` with the reply. It never blocks the cell; fix what it names.
 - No `<script src>`, no CDN stylesheet, no web font link: the frame's security policy blocks them. Inline `<style>` tags or CSS-in-JS only. Fonts and colours come from the host's tokens (`@synap/kit`).
 - An **HTML page** (a source that opens with `<`) is drawn as a page, not a module: it gets **no host modules**, so it can run inline script only and cannot `import` anything, not even `react`. To use React or `@synap/kit`, write the cell as an ES module that default-exports a component.
@@ -188,7 +188,7 @@ A ViewFrame cell is **one self-contained ES module** (inline in `rendererSource`
 1. **Check what exists**: `synap_list_cells` (REST `GET /api/hub/widget-definitions`). Define only what is genuinely new; a cell definition is permanent.
 2. **Write the source** as an **ES module** that default-exports a React component (drawn in the frame, with the host's React and `@synap/kit`), or as an **HTML page** (a source that opens with `<`: drawn as a page, inline script only, no `import`). You do not pick the mechanism: the pod reads it from the source.
 3. **Define it with `synap_create_cell`** `{ name, rendererSource, reads?, description?, workspaceId?, contentKind?, viewTypes?, placeOn? }`: the agent door. `reads` declares the ops the frame may query (`[{op, params?}]`); any other read is refused. A client without MCP calls the same door over REST, `POST /api/hub/cells/define` (below); both run one write path.
-4. **Show it**: `placeOn: { viewId }` adds it to a bento in the same call, `synap_attach_surface` puts it on ONE object, or `synap_promote_cell_to_renderer` binds it as a kind's renderer. Until it is placed, attached or bound it shows nowhere. For one object, attach it; the per-object renderer targets below are still accepted:
+4. **Show it**: `placeOn: { viewId }` adds it to a bento in the same call, `synap_attach_surface` puts it on ONE object, or `synap_promote_cell_to_renderer` binds it as a kind's renderer. Until it is placed, attached or bound it shows nowhere. In pod admin, a cell or page put in an object's `detail` slot, or bound as its kind's `detail`, IS that object's page: it gets the whole view, with no header, facts or padding around it, and nothing to declare for that. So write it as a full page (its own title, its own margins, one that scrolls), never as a section between the fields; keep its bottom-right corner free for the host's button to the normal version. A page opened for another object (`/open/<kind>/<id>?subject=<kind>:<id>`) finds that object in `context.filters.subject` (`{ kind, id, title? }`). For one object, attach it; the per-object renderer targets below are still accepted:
 
    | Target                        | Call                                                                              | Slots                                 |
    | ----------------------------- | --------------------------------------------------------------------------------- | ------------------------------------- |
@@ -199,11 +199,11 @@ A ViewFrame cell is **one self-contained ES module** (inline in `rendererSource`
 
    `scope`: `workspace` (default, needs `workspaceId`) = in that space only; `pod` = everywhere (for one object: its own page, the usual choice); `user` = only you (not for a capability). The cell must exist (yours from `synap_create_cell` may still be pending: bind the `typeKey` its reply returns, in the same breath; an accented name is folded, `Page cédant` -> `generated:page-cedant`). `clear: true` (no `cellKey`) unbinds the slot. An applied bind replies `nowBound`, what the page shows now; an agent's bind is a proposal.
 
-5. An agent's define lands as a proposal: `status: "proposed"` is success; pass on `reviewUrl`, never retry.
+5. An agent's define is made at once or proposed, as this pod's settings say: read `status`. `"proposed"` is success too: pass on `reviewUrl`, never retry. With `placeOn`, `placement` says when the cell is made and only its tile waits.
 
 ### The same door over REST: `POST /api/hub/cells/define`
 
-It is idempotent (upserts on typeKey) and pod-global by default (no workspaceId needed). **It IS governed for agent callers** — `POST /cells/define` runs `checkPermissionOrPropose({ resource: "cell", action: "define", trustLevel: "generated" })`; a `status: "proposed"` response is the normal outcome for AI-generated renderer source, not an error — surface `reviewUrl` and keep going. Only an operator-initiated define auto-applies.
+It is idempotent (upserts on typeKey) and pod-global by default (no workspaceId needed). **The permission check (`cell.define`) decides an agent's call**: the cell is made at once (201, `success`) or proposed (202, `status: "proposed"`), as this pod's settings say. Proposed is a normal outcome, not an error: surface `reviewUrl` and keep going. An editor's agent always proposes, as the editor does: only an owner or admin of the space makes a cell live.
 
 ```
 POST /api/hub/cells/define
@@ -319,7 +319,7 @@ All `query()` calls return a Promise. Entity shape: `{ id, title, profileSlug, p
 
 <!-- generated:frame-read-ops:start (scripts/docs/gen-reference.ts, from CELL_BRIDGE_READ_OPS and CELL_BRIDGE_CONTRACT_VERSION; do not edit, run `pnpm docs:reference`) -->
 
-Frame contract 70. Every op a frame may declare in `reads` and ask with `window.synap.query(op, params)`, with the params it may carry. The host drops any other param and stamps the space and project itself.
+Frame contract 79. Every op a frame may declare in `reads` and ask with `window.synap.query(op, params)`, with the params it may carry. The host drops any other param and stamps the space and project itself.
 
 - `entities.list`: `profileSlug`, `facetSlug`, `includeDescendants`, `limit`, `offset`
 - `entities.count`: `profileSlug`, `facetSlug`, `includeDescendants`, `createdAfter`, `statuses`, `statusCategories`
@@ -378,10 +378,12 @@ Frame contract 70. Every op a frame may declare in `reads` and ask with `window.
 - `query.understand`: `query`
 - `palette.search`: `query`, `kinds`, `viewTypes`, `limit`
 - `palette.route`: `query`, `anchorKind`, `anchorId`
+- `sendLine.preview`: `targetKind`, `targetId`
 - `intelligence.commands`: `limit`
 - `ask.answer`: `query`, `limit`
 - `relations.from`: `sourceIds`, `type`, `limit`, `offset`
 - `relations.types`: no params
+- `relations.members`: `id`, `type`, `limit`, `offset`
 - `events.window`: `from`, `to`, `subjectIds`, `sessionId`, `types`, `subjectTypes`, `cursor`, `limit`
 - `entities.window`: `from`, `to`, `statusCategories`, `timeZone`, `limit`
 - `chat.channel`: `channelId`, `includeContext`, `includePlace`, `includeBranches`
@@ -396,7 +398,7 @@ Frame contract 70. Every op a frame may declare in `reads` and ask with `window.
 - `chat.proposals`: `channelId`, `status`, `limit`
 - `chat.slashables`: `limit`
 - `users.me`: no params
-- `files.image`: `id`
+- `files.image`: `id`, `large`
 - `sessions.outputs`: `id`
 - `chat.memberCandidates`: `channelId`
 - `attention.needsYouCount`: no params
@@ -408,6 +410,8 @@ Frame contract 70. Every op a frame may declare in `reads` and ask with `window.
 - `source.image`: `provider`, `kind`, `parentId`, `id`
 - `slides.get`: `documentId`
 - `documents.picture`: `documentId`, `theme`
+- `pageLayout.get`: `documentId`
+- `documents.image`: `src`, `documentId`, `load`
 
 <!-- generated:frame-read-ops:end -->
 
@@ -482,7 +486,7 @@ A board drawn from a playbook, in an HTML page (`window.synap.query`, the same o
 </script>
 ```
 
-A failed read returns `{ error }`. Show it as a failure, never as an empty board. From frame contract 36 a refusal the pod typed also carries its `code` (on the rejected Error as `code` and `data.code`): `NOT_FOUND`, `FORBIDDEN` or `BAD_REQUEST` mean the object is not this viewer's to see (draw the card's hidden state); `FRAME_READ_UNDECLARED` means the cell did not declare the read: a broken cell, shown as a failure, never hidden. From frame contract 70 a failure the person can act on is typed too: `UNAUTHORIZED` (signed out), `TOO_MANY_REQUESTS` (too many reads at once), `UNREACHABLE` (the pod did not answer): say which, with a retry. No code: any other failure, with a retry. Moves still go through `update_entity` (the lifecycle property), so the status door and governance apply.
+A failed read returns `{ error }`. Show it as a failure, never as an empty board. From frame contract 36 a refusal the pod typed also carries its `code` (on the rejected Error as `code` and `data.code`): `NOT_FOUND`, `FORBIDDEN` or `BAD_REQUEST` mean the object is not this viewer's to see (draw the card's hidden state); `FRAME_READ_UNDECLARED` means the cell did not declare the read: a broken cell, shown as a failure, never hidden. From frame contract 79 a failed read the person can act on is typed too: `UNAUTHORIZED` (signed out), `TOO_MANY_REQUESTS` (too many reads at once), `UNREACHABLE` (the pod did not answer): say which, with a retry. A write never carries these three: no code on a write means it is not known whether it was saved. No code on a read: any other failure, with a retry. Moves still go through `update_entity` (the lifecycle property), so the status door and governance apply.
 
 #### Work reads (a view per type of work)
 
@@ -731,12 +735,14 @@ A whiteboard is a desktop to place things: cards, images, pages, short notes. Ma
 
 1. **Say the message.** One sentence a stranger repeats after ten seconds. One piece carries it, the focal point; everything else is smaller, around it.
 2. **Pick a layout.** Explain a system: the figure in the centre, sources around it. A process: 4 to 7 steps, left to right. Brainstorm: the question on top, notes grouped below. Plan: columns now, next, later. Compare: equal columns, the recommended one marked. Boxes all alike are a list: change the layout.
-3. **Read before you write.** `synap_read_board`, following `nextOffset`. On an existing board use only `synap_place_on_board`: `synap_update_view_content` replaces everything, a person's notes included. Never move, recolour or remove what a person made.
-4. **Place what draws.** Entity cards, images, text, notes, arrows and sections do. A view draws in pod admin when it is a list, grid, gallery, kanban or pipeline; a table, calendar, gantt, map, timeline, matrix or masonry view shows only a door that opens it, so place a picture or a card of it with its link instead. A cell, HTML, a deck, a document card or a web page may show an empty panel in pod admin: unless you have seen it draw there, place a picture of it with its link.
-5. **Design for the opening.** Start at the top left, and keep the main figure inside about 1320 x 640 so it is seen whole. Leave 24 to 40 between pieces and 80 between groups. One large title, few sizes, labels of five words at most, text never under 12 px on screen.
-6. **Colour has one meaning,** written on the board: at most three plus neutral. On native shapes `fill: "solid"` is a soft tint; never `"semi"`, which turns near black on a dark ground.
-7. **Arrows:** at most eight, none crossing, each bound at both ends. More: make a figure.
-8. **Look before you hand it over,** dark and light: is the message clear in ten seconds, is anything cut, crossed or covered? If you cannot see it, say "not looked at" and ask the person.
+3. **Read before you write.** `synap_read_board`, following `nextOffset`. On an existing board use only `synap_place_on_board`: `synap_update_view_content` replaces everything, a person's notes included. Never move, recolour or remove what a person made or kept.
+4. **Place the thing itself, never a copy of it.** A record is its live card, a stored page (`document`) is a picture of the page that opens it, an image shows whole, a document shows its text. A view draws when it is a list, grid, gallery, kanban or pipeline; any other type shows a tile that opens it. A page is a door, not a live frame: say so, and never stand in a hand-made picture for it, which goes stale and has one theme.
+5. **Group, and let the pod do the sums.** Put pieces that belong together in a `section` with a real title (`options.frameId` places inside it): a text or an HTML strip used as a title holds nothing. Leave out `options.x`/`y` and every size: the pod spaces the pieces and gives each kind a readable size. A straight row, if you must place by hand: the same `y` for every piece.
+6. **Design for the opening.** The board opens on its first section, else on all it holds. Keep what must be seen whole within about 1320 x 640. One large title, few sizes, labels of five words at most, text never under 12 px on screen.
+7. **Colour has one meaning,** written on the board: at most three plus neutral. On native shapes `fill: "solid"` is a soft tint; never `"semi"`, which turns near black on a dark ground.
+8. **Arrows:** at most eight, none crossing, each bound at both ends. More: make a figure.
+9. **Read the reply's `layout` and fix it.** It names what covers what, what is cut, too small, or a title that holds nothing, and says how. Pieces you placed and the person has not kept yet, you correct at once; anything else is a proposal. Read again until it is clean.
+10. **Look before you hand it over,** dark and light: is the message clear in ten seconds, is anything cut, crossed or covered? If you cannot see it, say "not looked at" and ask the person.
 
 ---
 

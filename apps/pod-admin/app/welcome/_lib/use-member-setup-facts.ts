@@ -2,8 +2,9 @@
 
 /**
  * Gathers the facts `memberSetupSteps` reads, from the pod's own reads, plus
- * the member's skips. Used by `/welcome` and by member Home's quiet "Finish
- * setting up" line. Every read is its own state: a failure is `failed`, never
+ * the member's skips. Used by `/welcome` and by Home's "Get set up" card.
+ * Only what `ids` needs is asked; a step left out stays "loading" and is not
+ * to be read. Every read is its own state: a failure is `failed`, never
  * an empty answer (`welcome-model.ts`).
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -13,6 +14,7 @@ import {
   aiFactOf,
   accountsFact,
   appsFact,
+  WELCOME_STEP_IDS,
   type ApprovedAppLike,
   type MemberSetupFacts,
   type Read,
@@ -49,7 +51,9 @@ function appsFactOf(
   return readOf(approved, (list) => appsFact(list, ownIds));
 }
 
-export function useMemberSetupFacts(): {
+export function useMemberSetupFacts(
+  ids: readonly WelcomeStepId[] = WELCOME_STEP_IDS
+): {
   facts: MemberSetupFacts;
   /** The apps approved for everyone, for the step that lists them. */
   approvedApps: readonly ApprovedAppLike[] | undefined;
@@ -58,22 +62,31 @@ export function useMemberSetupFacts(): {
   skip: (id: WelcomeStepId) => void;
   unskip: (id: WelcomeStepId) => void;
 } {
-  const opts = { retry: false, staleTime: 30_000 } as const;
-  const tools = trpc.tools.list.useQuery(undefined, opts);
-  const providers = trpc.connectors.providers.useQuery(undefined, opts);
-  const approved = trpc.apps.podApproved.useQuery(undefined, opts);
-  const own = trpc.apps.list.useQuery(undefined, opts);
-  const keys = trpc.apiKeys.list.useQuery(undefined, opts);
-  const factors = trpc.presence.factors.useQuery(undefined, opts);
+  const opts = (id: WelcomeStepId) => ({
+    retry: false,
+    staleTime: 30_000,
+    enabled: ids.includes(id),
+  });
+  const tools = trpc.tools.list.useQuery(undefined, opts("accounts"));
+  const providers = trpc.connectors.providers.useQuery(
+    undefined,
+    opts("accounts")
+  );
+  const approved = trpc.apps.podApproved.useQuery(undefined, opts("apps"));
+  const own = trpc.apps.list.useQuery(undefined, opts("apps"));
+  const keys = trpc.apiKeys.list.useQuery(undefined, opts("ai"));
+  const factors = trpc.presence.factors.useQuery(undefined, opts("access"));
 
-  const [skipped, setSkipped] = useState<ReadonlySet<WelcomeStepId>>(
-    () => new Set()
+  // null until this browser's skips are read: before that no step may show as
+  // open, or a card the person closed would come back on every page load.
+  const [skipped, setSkipped] = useState<ReadonlySet<WelcomeStepId> | null>(
+    null
   );
   useEffect(() => {
     try {
       setSkipped(parseSkips(window.localStorage.getItem(WELCOME_SKIPS_KEY)));
     } catch {
-      /* storage blocked: nothing skipped */
+      setSkipped(new Set()); // storage blocked: nothing skipped
     }
   }, []);
   const write = useCallback((next: Set<WelcomeStepId>) => {
@@ -85,12 +98,12 @@ export function useMemberSetupFacts(): {
     }
   }, []);
   const skip = useCallback(
-    (id: WelcomeStepId) => write(new Set([...skipped, id])),
+    (id: WelcomeStepId) => write(new Set([...(skipped ?? []), id])),
     [skipped, write]
   );
   const unskip = useCallback(
     (id: WelcomeStepId) => {
-      const next = new Set(skipped);
+      const next = new Set(skipped ?? []);
       next.delete(id);
       write(next);
     },
@@ -98,6 +111,16 @@ export function useMemberSetupFacts(): {
   );
 
   const facts = useMemo<MemberSetupFacts>(() => {
+    if (skipped === null) {
+      const loading = { state: "loading" } as const;
+      return {
+        accounts: loading,
+        apps: loading,
+        ai: loading,
+        access: loading,
+        skipped: new Set(),
+      };
+    }
     const providersRead: AccountsRead = providers.isError
       ? { state: "failed" }
       : providers.data
@@ -120,13 +143,18 @@ export function useMemberSetupFacts(): {
   return {
     facts,
     approvedApps: approved.data,
+    // `refetch` ignores `enabled`: a step left out is not asked here either.
     refetch: () => {
-      void tools.refetch();
-      void providers.refetch();
-      void approved.refetch();
-      void own.refetch();
-      void keys.refetch();
-      void factors.refetch();
+      if (ids.includes("accounts")) {
+        void tools.refetch();
+        void providers.refetch();
+      }
+      if (ids.includes("apps")) {
+        void approved.refetch();
+        void own.refetch();
+      }
+      if (ids.includes("ai")) void keys.refetch();
+      if (ids.includes("access")) void factors.refetch();
     },
     isFetching:
       tools.isFetching ||

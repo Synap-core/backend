@@ -26,6 +26,7 @@ import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
 
 vi.setConfig({ testTimeout: 120_000 });
 
@@ -111,29 +112,6 @@ const WS = randomUUID();
 const PROJECT = randomUUID();
 const OTHER_PROJECT = randomUUID();
 
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    const pk = c.primary
-      ? ` primary key${type === "uuid" ? " default gen_random_uuid()" : ""}`
-      : "";
-    const def =
-      c.name === "created_at" || c.name === "updated_at"
-        ? " default now()"
-        : c.name === "metadata" ||
-            c.name === "settings" ||
-            c.name === "properties"
-          ? " default '{}'::jsonb"
-          : "";
-    return `"${c.name}" ${type}${pk}${def}`;
-  });
-  return `create table if not exists "${cfg.name}" (${cols.join(", ")});`;
-}
-
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
@@ -218,7 +196,9 @@ beforeAll(async () => {
     const name = getTableConfig(t).name;
     // The REAL shapes for these two come from their migrations below.
     if (name === "project_tracks" || name === "track_participants") continue;
-    await h.client!.exec(ddlFor(t));
+    await h.client!.exec(
+      pgliteTableDdl(t).replace("create table", "create table if not exists")
+    );
   }
   await h.client!.exec(`
     create table project_tracks (
@@ -572,7 +552,7 @@ describe("an agent's conversion — one governed proposal", () => {
         proposalType: "create",
         workspaceId: null,
         agentUserId: AGENT,
-        subjectUserId: null,
+        subjectUserId: USER,
         sourceMessageId: null,
         data: { data: call.data },
       },
@@ -625,7 +605,7 @@ describe("an agent's conversion — one governed proposal", () => {
         proposalType: "create",
         workspaceId: null,
         agentUserId: AGENT,
-        subjectUserId: null,
+        subjectUserId: USER,
         sourceMessageId: null,
         data: { data: filed },
       },

@@ -24,18 +24,18 @@ export const en = {
 } as const;
 
 export const fr: Catalog<typeof en> = {
-  title: "Les apps que vous pouvez utiliser maintenant",
-  lead: "Ces apps sont approuvées sur votre pod. Chaque personne qui le rejoint peut les ouvrir avec son propre compte.",
+  title: "Les applications que vous pouvez utiliser maintenant",
+  lead: "Ces applications sont approuvées sur votre pod. Chaque personne qui le rejoint peut les ouvrir avec son propre compte.",
   open: "Ouvrir",
   openApp: "Ouvrir {name}",
-  synapApp: "App Synap",
+  synapApp: "Application Synap",
   showAll: "Tout voir ({count})",
-  loading: "Chargement des apps approuvées",
-  failed: "Impossible de charger les apps approuvées.",
-  emptyTitle: "Aucune app n’est encore approuvée",
+  loading: "Chargement des applications approuvées",
+  failed: "Impossible de charger les applications approuvées.",
+  emptyTitle: "Aucune application n’est encore approuvée",
   empty:
-    "Une app approuvée est une app à laquelle vous faites confiance pour travailler dans votre pod : elle se connecte avec le compte de chaque personne et ne fait que ce que ses permissions disent. Approuvez-en une et tout votre pod peut l’utiliser.",
-  emptyDoor: "Approuver une app",
+    "Une application approuvée est une application à laquelle vous faites confiance pour travailler dans votre pod : elle se connecte avec le compte de chaque personne et ne fait que ce que ses permissions disent. Approuvez-en une et tout votre pod peut l’utiliser.",
+  emptyDoor: "Approuver une application",
   continue: "Continuer",
   back: "Retour",
   recordFailed: "Impossible d’enregistrer cette étape. Réessayez.",

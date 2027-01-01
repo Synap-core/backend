@@ -61,6 +61,12 @@ export const HELD_RUN_META_KEY = "heldRun";
 export const START_STANDING_META_KEY = "startStanding";
 
 /**
+ * The object conversation a session was started from, which is not its room
+ * (`session-room.ts`). Server-owned: it decides which turns find the session.
+ */
+export const ORIGIN_CHANNEL_META_KEY = "originChannelId";
+
+/**
  * When the owner's message last woke the session's agent (`session-answer.ts`
  * `takeMessageWakeWindow`): `{ at }`. Server-owned: a forged future date would
  * keep the agent from ever being woken by a message.
@@ -123,6 +129,7 @@ export const SERVER_OWNED_SESSION_METADATA_KEYS = [
   RUN_TURNS_META_KEY,
   HELD_RUN_META_KEY,
   START_STANDING_META_KEY,
+  ORIGIN_CHANNEL_META_KEY,
   MESSAGE_WAKE_META_KEY,
   HOLDER_WAKE_META_KEY,
   ANSWER_REACHED_META_KEY,

@@ -13,6 +13,7 @@ import {
   undoReceipt,
 } from "./decision-receipt";
 import { fr } from "./copy";
+import { PresenceDeclined } from "../presence/presence-model";
 
 afterEach(() => setAmbientCatalogLocale("en"));
 
@@ -79,7 +80,7 @@ describe("readApproveAnswer: what the pod answered an approve", () => {
         })
       ).description;
     expect(said("page")).toMatch(/stop sharing the page with them/);
-    // A project share has no stop in the panel (`person-section.tsx`).
+    // A project share has no stop in the panel (`share-steps.tsx`).
     expect(said("project")).toMatch(/no link to copy/);
     expect(said("project")).not.toMatch(/stop sharing/);
     expect(said()).not.toMatch(/link/);
@@ -206,6 +207,27 @@ describe("decisionReceipt: each outcome, its words", () => {
     expect(r).toMatchObject({ title: "Request rejected", undo: true });
   });
 
+  it("every part left out is said, never 'nothing changed'", () => {
+    const answer = {
+      success: true,
+      effect: { applied: "none" },
+      refusals: ["one", "two"].map((n) => `Record ${n} ${"x ".repeat(90)}`),
+    };
+    const all = decisionReceipt(readApproveAnswer(answer), {
+      revertable: true,
+    });
+    expect(all).toMatchObject({
+      title: "Approved, but none of it went through",
+      description: "2 parts weren’t applied.",
+      undo: false,
+    });
+    expect(
+      decisionReceipt(
+        readApproveAnswer({ ...answer, refusals: ["It changed since."] })
+      ).description
+    ).toBe("It changed since.");
+  });
+
   it("nothing changed is said, never 'approved', and has no Undo", () => {
     const none = decisionReceipt(
       readApproveAnswer({ success: true, effect: { applied: "none" } }),
@@ -223,6 +245,25 @@ describe("decisionReceipt: each outcome, its words", () => {
     expect(already.undo).toBe(false);
   });
 
+  it("a request ended as no longer needed says why, never as a failure", () => {
+    const why =
+      '"Acme" has moved to another status since this was asked, so nothing was started.';
+    expect(
+      decisionReceipt(
+        readApproveAnswer({
+          success: false,
+          effect: { applied: "none", reason: why },
+        }),
+        { revertable: true }
+      )
+    ).toEqual({
+      title: "Nothing was done",
+      description: why,
+      tone: "default",
+      undo: false,
+    });
+  });
+
   it("a failure's title is ours; the pod's sentence only when the refusal is typed", () => {
     const typed = decisionReceipt(
       decisionFailure("approve", {
@@ -234,6 +275,20 @@ describe("decisionReceipt: each outcome, its words", () => {
       title: "Couldn’t approve this request",
       description: "This request changed after you opened it.",
       tone: "danger",
+      undo: false,
+    });
+
+    // "Not now" is the person's choice: its own sentence, never a failure.
+    expect(
+      decisionReceipt(
+        decisionFailure(
+          "approve",
+          new PresenceDeclined("Not approved: you didn’t confirm it’s you.")
+        )
+      )
+    ).toEqual({
+      title: "Not approved: you didn’t confirm it’s you.",
+      tone: "default",
       undo: false,
     });
 
@@ -387,6 +442,25 @@ describe("batchApproveReceipt: one line, N applied, M refused, K need your input
       description: "1 needs your input: it is listed on the page.",
       tone: "success",
     });
+  });
+});
+
+describe("batchApproveReceipt: a request no longer needed is not a failure", () => {
+  it("is said apart, and never lowers what was approved", () => {
+    expect(
+      batchApproveReceipt({ approved: 2, failed: 0, notNeeded: 1 })
+    ).toEqual({
+      title: "Approved 2 requests",
+      description: "1 was no longer needed, so nothing was done for it.",
+      tone: "success",
+      undo: false,
+    });
+    expect(
+      batchApproveReceipt({ approved: 0, failed: 0, notNeeded: 2 })
+    ).toMatchObject({ title: "Nothing was done", tone: "default" });
+    expect(
+      batchApproveReceipt({ approved: 0, failed: 1, notNeeded: 1 })
+    ).toMatchObject({ title: "Nothing approved", tone: "danger" });
   });
 });
 

@@ -30,6 +30,30 @@ export const leftOutConversationNotice: ReactionNoticeBuilder = async ({
   if (!fact.success || !to) return null;
   const { what, inSpace } = fact.data;
   const name = facts.name ?? "An automation";
+  if (what === "records") {
+    return {
+      to,
+      sourceType: "automation",
+      sourceId: target.subjectId,
+      groupKey: leftOutGroupKey(target.subjectId, what),
+      data: {
+        title: `${name} left records out`,
+        body: `Other people read what it writes, and some records it found are not readable by everybody ${inSpace ? "in this space" : "on this pod"}. It ran without them: the run says how many, to you only.`,
+      },
+    };
+  }
+  if (what === "record_start") {
+    return {
+      to,
+      sourceType: "automation",
+      sourceId: target.subjectId,
+      groupKey: leftOutGroupKey(target.subjectId, what),
+      data: {
+        title: `${name} did not start on a record`,
+        body: "It is set to read the whole pod, so everybody on this pod can read what it writes, and some of them cannot read that record. It stays off for records like this one. Set it to read its space only to have it start.",
+      },
+    };
+  }
   const why = `Other people read what it writes, and your conversation is not shared ${notSharedWith(inSpace)}.`;
   return {
     to,

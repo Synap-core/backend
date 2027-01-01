@@ -50,6 +50,7 @@ import {
   type DeclaredAutomation,
 } from "../automations/template-automation-row.js";
 import { readMovedSchedules } from "../automations/moved-schedules.js";
+import { planPlaybookPage } from "../playbooks/playbook-page.js";
 import { planInstalledPlaybook } from "../playbooks/template-triggers.js";
 import {
   findArchivedTemplatePlaybookRow,
@@ -67,6 +68,10 @@ import {
   planTemplateHome,
   templateHomeLine,
 } from "../template-apply/template-home.js";
+import {
+  planTemplateKindPages,
+  templateKindPageLines,
+} from "../template-apply/template-kind-pages.js";
 import { readUpdateEnginePass } from "./update-engine-pass.js";
 import { requirementWaits } from "./requirement-waits.js";
 import {
@@ -182,10 +187,18 @@ async function playbookChanges(
       yours.push(p.name);
       continue;
     }
-    if (plan.applied.length > 0)
+    const page = await planPlaybookPage({
+      playbook: row,
+      page: typeof p.page === "string" ? p.page : undefined,
+    });
+    const updated = [
+      ...plan.applied,
+      ...(["set", "replace", "take-back"].includes(page) ? ["page"] : []),
+    ];
+    if (updated.length > 0)
       out.playbooksUpdated.push({
         name: p.name,
-        fields: plan.applied,
+        fields: updated,
         ...(plan.toolsAdded.length > 0 ? { toolsAdded: plan.toolsAdded } : {}),
       });
     if (plan.ownerOwned.length > 0)
@@ -236,6 +249,24 @@ async function homeChange(input: {
   });
   const line = templateHomeLine(plan);
   return line ? { home: line } : {};
+}
+
+/** The lines that name the pages the update gives, or takes back, for kinds. */
+async function kindPageChange(input: {
+  workspaceId: string;
+  slug: string;
+  definition: WorkspaceDefinitionInput;
+}): Promise<{ kindPages?: string[] }> {
+  const lines = templateKindPageLines(
+    await planTemplateKindPages({
+      workspaceId: input.workspaceId,
+      packageSlug: input.slug,
+      definition: input.definition,
+      // A cell the update ships is installed by it: counted as there.
+      shipped: new Set(),
+    })
+  );
+  return lines.length ? { kindPages: lines } : {};
 }
 
 /**
@@ -291,6 +322,7 @@ export async function previewSpaceTemplateUpdate(input: {
         .filter((l) => report.entityLinks.added.includes(templateLinkKey(l)))
         .map((l) => templateLinkWords(layerOne, l)),
       documentsAdded: report.documents.added,
+      documentsUpdated: report.documents.updated ?? [],
       ...(await automationChanges(
         input.workspaceId,
         input.slug,
@@ -348,6 +380,11 @@ export async function previewSpaceTemplateUpdate(input: {
       notAdded: report.notAdded,
       layerTwo: await layerTwoLines(live, input),
       ...(await homeChange({
+        workspaceId: input.workspaceId,
+        slug: input.slug,
+        definition: layerOne,
+      })),
+      ...(await kindPageChange({
         workspaceId: input.workspaceId,
         slug: input.slug,
         definition: layerOne,

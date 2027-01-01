@@ -164,6 +164,22 @@ beforeAll(async () => {
     `insert into users (id, email, name, user_type) values ($1, 'o@x.test', 'Owner', 'human'), ($2, 't@x.test', 'Teammate', 'human')`,
     [OWNER, TEAMMATE]
   );
+  // A teammate is someone who shares a space: an agent of a person in none
+  // is read by a pod admin only.
+  const shared = randomUUID();
+  await q(
+    `insert into workspaces (id, owner_id, name) values ($1, $2, 'Shared')`,
+    [shared, OWNER]
+  );
+  for (const [userId, role] of [
+    [OWNER, "owner"],
+    [TEAMMATE, "editor"],
+  ]) {
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, $4)`,
+      [randomUUID(), shared, userId, role]
+    );
+  }
   const agent = (
     id: string,
     owner: string,
@@ -535,16 +551,15 @@ describe("readAgentsForHandoff — which computer", () => {
         { agentUserId: LAPTOP_2, name: "laptop", belongsTo: null, agents: 0 },
       ])
     );
-    // OWNER's agents are visible pod-wide, but their keys act for OWNER.
+    // Neither OWNER's agents nor their computers are B's.
     expect(b.computers).toHaveLength(2);
   });
 
-  it("a teammate's agent on the teammate's machine still names that machine on its own row", () => {
-    expect(row(THEIRS_ON_DEVBOX).computer).toEqual({
-      agentUserId: THEIR_DEVBOX,
-      name: "devbox",
-      belongsTo: "person",
-    });
+  it("a teammate's agent names neither their computer nor their key's label", () => {
+    expect(row(THEIRS_ON_DEVBOX).computer).toBeNull();
+    expect(row(THEIRS).lastSeenOn).toBeNull();
+    // Still listed, by name: a teammate is mentionable.
+    expect(row(THEIRS).name).toBe("Their Claude");
   });
 });
 
@@ -647,13 +662,13 @@ describe("readAgentsForHandoff — what YOUR hand-off would do", () => {
 
 describe("readAgentsForHandoff — its template and whether it can be woken", () => {
   it("the template is the agent type's, built in (no catalog version yet)", () => {
-    // Built in: the official template's wake, as the catalog publishes it.
+    // Built in: the official template's wake and run, as the catalog publishes them.
     expect(row(ON_DEVBOX).template).toEqual({
       slug: "claude-code",
       label: "Claude Code",
       version: null,
       wake: officialAgentTemplateOf("claude-code")!.spec.wake,
-      run: null,
+      run: officialAgentTemplateOf("claude-code")!.spec.run,
       official: true,
     });
     expect(row(ON_LABEL_DEVBOX).template).toEqual({
@@ -661,7 +676,7 @@ describe("readAgentsForHandoff — its template and whether it can be woken", ()
       label: "Codex",
       version: null,
       wake: officialAgentTemplateOf("codex")!.spec.wake,
-      run: null,
+      run: officialAgentTemplateOf("codex")!.spec.run,
       official: true,
     });
     // A type that names no template: none, never a guess.

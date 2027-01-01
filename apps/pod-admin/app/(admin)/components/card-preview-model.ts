@@ -39,7 +39,7 @@ export function skeletonShapeOf(
 ): SkeletonShape {
   const sub = (subtype ?? "").trim();
   if (kind === "document") {
-    if (sub === "html" || sub === "slides") return "page";
+    if (sub === "html" || sub === "slides" || sub === "page") return "page";
     if (sub === "markdown" || sub === "text" || sub === "document")
       return "lines";
     return "canvas";

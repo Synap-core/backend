@@ -32,6 +32,7 @@ import {
 import { workspaces } from "./workspaces.js";
 import { documents } from "./documents.js";
 import { createInsertSchema, createSelectSchema } from "drizzle-zod";
+import type { StoredVerbOffer } from "@synap-core/types/verb-offer";
 
 export type SkillKind = "instruction" | "code" | "declarative" | "builtin";
 
@@ -309,6 +310,18 @@ export const skills = pgTable(
      * field. NULL = the verb is not offered to pod apps for its intent.
      */
     inputMap: jsonb("input_map").$type<SkillInputMap | null>(),
+
+    /**
+     * What this verb offers for something a person typed (0610; design
+     * 0d156604): the row's words, the parameter that takes the text, the shape
+     * it accepts (`@synap-core/types/verb-offer`). Written by the definition
+     * applier alone, from the catalog skill's `offer`. NOT a RE_APPROVAL
+     * field: it suggests a verb already turned on and widens nothing, and its
+     * words are never shown where the person says yes. `source` is the catalog
+     * its package came from, written by the installer whatever the package
+     * says. NULL = offers nothing.
+     */
+    offer: jsonb("offer").$type<StoredVerbOffer | null>(),
 
     /**
      * The URLs a READER verb reads — the catalog skill's `urls`, projected by

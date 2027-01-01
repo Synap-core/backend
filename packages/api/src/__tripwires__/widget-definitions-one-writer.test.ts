@@ -27,6 +27,8 @@ const here = dirname(fileURLToPath(import.meta.url));
 const REPO = join(here, "..", "..", "..", "..");
 const THE_WRITER = "packages/api/src/services/cells/define-cell.ts";
 const REPLICATION_EXCEPTION = "packages/api/src/routers/sync.ts";
+/** Gives a row that declares no reads the ones its code makes, once. */
+const READS_CONVERSION = "packages/database/src/conversions/engine.ts";
 
 function walk(dir: string, out: string[] = []): string[] {
   for (const name of readdirSync(dir)) {
@@ -35,7 +37,7 @@ function walk(dir: string, out: string[] = []): string[] {
     const full = join(dir, name);
     if (statSync(full).isDirectory()) walk(full, out);
     else if (
-      name.endsWith(".ts") &&
+      /\.tsx?$/.test(name) &&
       !name.endsWith(".d.ts") &&
       !/\.(test|spec)\./.test(name) &&
       !full.includes(`${sep}__tests__${sep}`)
@@ -45,26 +47,31 @@ function walk(dir: string, out: string[] = []): string[] {
   return out;
 }
 
+/** The table as SQL may name it: quoted or not, with its schema or not. */
+const SQL_TABLE = String.raw`(?:"?public"?\.)?"?widget_definitions\b"?`;
+
 /** An INSERT into widget_definitions: drizzle call or raw SQL. */
 export function insertsWidgetDefinitions(source: string): boolean {
   const code = stripComments(source, "ts");
   return (
     /\.insert\(\s*(?:\w+\.)*widgetDefinitions\s*\)/.test(code) ||
-    /insert\s+into\s+"?widget_definitions"?/i.test(code)
+    new RegExp(`insert\\s+into\\s+${SQL_TABLE}`, "i").test(code)
   );
 }
 
 /**
  * An UPDATE of widget_definitions that sets a CONTENT column: what the frame
- * runs or may reach, the fields the content fingerprint covers (decision Q9,
- * `services/cells/cell-content-fingerprint.ts`), or the fingerprint itself.
+ * runs, reads or may reach (decision Q9,
+ * `services/cells/cell-content-fingerprint.ts`), or the fingerprint itself. A
+ * `.set(` that is not a plain object literal (a variable, a spread) cannot be
+ * read here, so it counts as one.
  * An update elsewhere may retire a row (`isActive`); changing what an approved
  * cell runs is a new write through `defineCell`, which stamps its fingerprint.
  */
 export function updatesWidgetDefinitionContent(source: string): boolean {
   const code = stripComments(source, "ts");
   const content =
-    /\b(?:rendererSource|rendererType|deps|externalHosts|contentSha256)\b/;
+    /\b(?:rendererSource|rendererType|deps|reads|externalHosts|contentSha256)\b|\.\.\.|\.set\((?!\s*\{)/;
   const drizzle = /\.update\(\s*(?:\w+\.)*widgetDefinitions\s*\)/g;
   let m: RegExpExecArray | null;
   while ((m = drizzle.exec(code))) {
@@ -72,9 +79,11 @@ export function updatesWidgetDefinitionContent(source: string): boolean {
     const end = rest.search(/\.where\(|\.returning\(|;/);
     if (content.test(end === -1 ? rest : rest.slice(0, end))) return true;
   }
-  return /update\s+"?widget_definitions"?\s+set\s+[^;`]*\b(?:renderer_source|renderer_type|deps|external_hosts|content_sha256)\b/i.test(
-    code
-  );
+  // An alias may sit between the table and SET (`widget_definitions w SET`).
+  return new RegExp(
+    String.raw`update\s+(?:only\s+)?${SQL_TABLE}(?:\s+(?:as\s+)?(?!set\b)\w+)?\s+set\s+[^;\x60]*\b(?:renderer_source|renderer_type|deps|reads|external_hosts|content_sha256)\b`,
+    "i"
+  ).test(code);
 }
 
 const scanned = [
@@ -102,6 +111,7 @@ describe("tripwire: widget_definitions has one authoring writer", () => {
   it("is not vacuous: the scan is wide and sees the real writer", () => {
     expect(scanned.length).toBeGreaterThan(500);
     expect(scanned.map(rel)).toContain(THE_WRITER);
+    expect(scanned.some((f) => f.endsWith(".tsx"))).toBe(true);
     expect(
       insertsWidgetDefinitions(readFileSync(join(REPO, THE_WRITER), "utf8"))
     ).toBe(true);
@@ -118,6 +128,9 @@ describe("tripwire: widget_definitions has one authoring writer", () => {
     ).toBe(true);
     expect(
       insertsWidgetDefinitions("sql`INSERT INTO widget_definitions (x)`")
+    ).toBe(true);
+    expect(
+      insertsWidgetDefinitions("sql`INSERT INTO public.widget_definitions (x)`")
     ).toBe(true);
     expect(
       insertsWidgetDefinitions(
@@ -140,7 +153,41 @@ describe("tripwire: widget_definitions has one authoring writer", () => {
         "egress or its fingerprint) in place. Write it through defineCell " +
         "(services/cells/define-cell.ts), which stamps content_sha256, or file " +
         "a cell/define proposal."
-    ).toEqual([THE_WRITER]);
+    ).toEqual([THE_WRITER, READS_CONVERSION].sort());
+  });
+
+  it("the conversion only gives reads to a row that declares none, and no new site", () => {
+    const code = stripComments(
+      readFileSync(join(REPO, READS_CONVERSION), "utf8"),
+      "ts"
+    );
+    const updates = code.match(/UPDATE widget_definitions[\s\S]*?`/g) ?? [];
+    expect(updates).toHaveLength(1);
+    expect(updates[0]).toMatch(/SET reads = [^,]*\s+WHERE [^`]*reads IS NULL/);
+  });
+
+  it("every writer that can change a stored cell's code or reads asks the one rule for its websites", () => {
+    // Every insert that may land on a stored row, and every content update.
+    const writers = scanned.filter((f) => {
+      const src = readFileSync(f, "utf8");
+      return (
+        insertsWidgetDefinitions(src) || updatesWidgetDefinitionContent(src)
+      );
+    });
+    const without = writers
+      .filter(
+        (f) =>
+          !/\bkeepsItsSites\(/.test(
+            stripComments(readFileSync(f, "utf8"), "ts")
+          )
+      )
+      .map(rel);
+    expect(
+      without,
+      "This file changes what a stored cell runs or reads. A person allowed " +
+        "its websites for the code and reads it had: ask keepsItsSites(...) " +
+        "(services/cells/cell-keeps-sites.ts) and clear externalHosts when it says no."
+    ).toEqual([READS_CONVERSION]);
   });
 
   it("the content-update detector fires on each shape and ignores retire/reads", () => {
@@ -159,6 +206,30 @@ describe("tripwire: widget_definitions has one authoring writer", () => {
         "sql`UPDATE widget_definitions SET renderer_source = ${s}`"
       )
     ).toBe(true);
+    for (const table of [
+      "widget_definitions w",
+      "widget_definitions AS w",
+      "public.widget_definitions",
+      '"public"."widget_definitions" w',
+      "ONLY widget_definitions",
+    ]) {
+      const sql = `sql\`UPDATE ${table} SET external_hosts = null\``;
+      expect(updatesWidgetDefinitionContent(sql), table).toBe(true);
+    }
+    // Another table, and a retire under an alias.
+    for (const sql of [
+      "sql`UPDATE widget_definition_versions SET reads = null`",
+      "sql`UPDATE widget_definitions w SET is_active = false`",
+    ]) {
+      expect(updatesWidgetDefinitionContent(sql), sql).toBe(false);
+    }
+    for (const shape of [
+      "db.update(widgetDefinitions).set(patch).where(x)",
+      "db.update(widgetDefinitions).set({ ...patch }).where(x)",
+      "db.update(widgetDefinitions).set({ reads: r }).where(x)",
+    ]) {
+      expect(updatesWidgetDefinitionContent(shape), shape).toBe(true);
+    }
     expect(
       updatesWidgetDefinitionContent(
         "db.update(widgetDefinitions).set({ isActive: false, updatedAt: d }).where(eq(widgetDefinitions.rendererType, t))"
@@ -204,12 +275,16 @@ describe("tripwire: widget_definitions has one authoring writer", () => {
 // by existing, and must be CLASSIFIED below with the evidence its class
 // requires:
 //   - install  : stamps `trustLevel: "installed"` (a person approved an
-//                install; the install doors keep their own gates);
+//                install; the install doors keep their own gates), and refuses
+//                an acting agent (`refuseAgentCell(`: it never asks the check);
+//   - marketplace: the same stamp, reached only through a door that asks the
+//                gate for `cell` / `install`, or its approval;
 //   - gate     : asks the governance gate for `cell` / `define`, which asks
 //                `manage` of a person and files anyone else's write as a
 //                proposal (`utils/permission-check.ts`);
 //   - approver : asks `cellLiveRefusal(` of the person approving;
-//   - studio   : Cell Studio's upsert, owner or admin of the space only.
+//   - studio   : Cell Studio's upsert, owner or admin of the space only, never
+//                an acting agent (`refuseAgentCell(`).
 //
 // NOT COVERED (stated): granularity is the FILE, not the call site: a file
 // with two `defineCell(` calls, one unguarded, passes if the evidence is
@@ -219,7 +294,7 @@ describe("tripwire: widget_definitions has one authoring writer", () => {
 // `permission-check.cell-live`). Kept in this file, not a tripwire of its
 // own: same subject (the one cell writer), same scan.
 
-type Class = "install" | "gate" | "approver" | "studio";
+type Class = "install" | "marketplace" | "gate" | "approver" | "studio";
 
 const CLASSIFIED: Record<string, { class: Class; why: string }> = {
   "packages/api/src/services/cells/install-cell-from-definition.ts": {
@@ -227,7 +302,7 @@ const CLASSIFIED: Record<string, { class: Class; why: string }> = {
     why: "market.install, /packages/apply, cells.install, renderer bundles",
   },
   "packages/api/src/services/cells/marketplace-cell-lifecycle.ts": {
-    class: "install",
+    class: "marketplace",
     why: "Hub POST /cells/install and its cell/install approval",
   },
   "packages/api/src/routers/mcp/handlers/build.ts": {
@@ -261,7 +336,9 @@ const CLASSIFIED: Record<string, { class: Class; why: string }> = {
 };
 
 const EVIDENCE: Record<Class, (code: string) => boolean> = {
-  install: (c) => /trustLevel:\s*"installed"/.test(c),
+  install: (c) =>
+    /trustLevel:\s*"installed"/.test(c) && /\brefuseAgentCell\(/.test(c),
+  marketplace: (c) => /trustLevel:\s*"installed"/.test(c),
   gate: (c) =>
     /checkPermissionOrPropose\(\{[\s\S]*?subjectType:\s*"cell",\s*action:\s*"define"/.test(
       c
@@ -270,7 +347,7 @@ const EVIDENCE: Record<Class, (code: string) => boolean> = {
   studio: (c) =>
     /requireAdminRole\(\s*ctx\.workspaceRole,\s*cellLiveRuleMessage\("space"\)\s*\)/.test(
       c
-    ),
+    ) && /\brefuseAgentCell\(/.test(c),
 };
 
 /** Does this source call the one writer? */
@@ -306,6 +383,26 @@ describe("tripwire: every defineCell caller says who may make the cell live", ()
       const code = stripComments(readFileSync(join(REPO, file), "utf8"), "ts");
       expect(EVIDENCE[cls](code), `${file} (${cls}) lost its check`).toBe(true);
     }
+  });
+
+  it("the marketplace install is reached only from the gated door and its approval", () => {
+    const from = scanned
+      .filter((f) =>
+        /(?<!function )\binstallMarketplaceCell\(/.test(
+          stripComments(readFileSync(f, "utf8"), "ts")
+        )
+      )
+      .map(rel)
+      .sort();
+    expect(from).toEqual([
+      "packages/api/src/routers/hub-protocol/rest/cells.ts",
+      "packages/api/src/routers/proposals/executors/cell.ts",
+    ]);
+    expect(
+      stripComments(readFileSync(join(REPO, from[0]!), "utf8"), "ts")
+    ).toMatch(
+      /checkPermissionOrPropose\(\{[\s\S]*?subjectType:\s*"cell",\s*action:\s*"install"/
+    );
   });
 
   it("is not vacuous: the scan is wide and the detectors see their shapes", () => {

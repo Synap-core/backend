@@ -66,13 +66,15 @@ export {
  */
 export async function checkpointDraftBase(
   doc: { id: string; type: string },
-  revision: number
+  revision: number,
+  /** What the history says of a row cut here. */
+  message: string = DRAFT_BASE_CHECKPOINT_MESSAGE
 ): Promise<string | undefined> {
   if (!mergesDrafts(doc)) return undefined;
   try {
     const claimed = await db.transaction((tx) =>
       claimDocumentRevision(tx, doc.id, revision, INHERIT_LAST_AUTHOR, {
-        checkpoint: { message: DRAFT_BASE_CHECKPOINT_MESSAGE },
+        checkpoint: { message },
         skipIfUnchanged: true,
       })
     );

@@ -47,6 +47,13 @@
  *                  (`services/sharing/public-copy.ts`): may this person
  *                  publish one, is one live and since when, may they allow
  *                  public copies in the space. Never a token.
+ *   - publicLink   the live public link itself, to copy it again: a signed-in
+ *                  person who may stop it, never a key or an agent; on a
+ *                  Synap app, one who signed in minutes ago
+ *                  (`services/sharing/public-link.ts`). In no other answer.
+ *   - sharedNow    is a document shared by a public link, and with how many
+ *                  people: what its Share button shows
+ *                  (`services/sharing/shared-now.ts`).
  *   - revokePublication  kill a record's public url for good: revoked
  *                  + frozen by the 0276 trigger; publishing again mints a NEW
  *                  url. Direct for everyone, agents included.
@@ -86,6 +93,7 @@
 
 import { z } from "zod";
 import { router, protectedProcedure, credentialProcedure } from "../trpc.js";
+import { doorMeta } from "../access/door-rule.js";
 import {
   getExposurePolicy,
   getPublicDoors,
@@ -108,6 +116,9 @@ import {
 } from "../services/sharing/exposure-policy.js";
 import { registerShareExecutors } from "../services/sharing/share-executors.js";
 import { publicCopyStatus } from "../services/sharing/public-copy.js";
+import { publicLink } from "../services/sharing/public-link.js";
+import { sharedNow } from "../services/sharing/shared-now.js";
+import { pageSending } from "../services/sharing/page-sending.js";
 import {
   configureSite,
   publishSite,
@@ -151,6 +162,7 @@ registerShareExecutors();
 
 const Uuid = z.string().uuid();
 const CopyColumns = z.array(z.string().min(1).max(200)).min(1).max(200);
+const PageFingerprint = z.string().min(1).max(128);
 const Kind = z.enum(SHARE_KINDS);
 const SiteRecordIds = z.array(Uuid).min(1).max(SITE_PUBLISH_MAX_RECORDS);
 // One page of a status read's `members` (the service clamps `limit`).
@@ -263,13 +275,21 @@ export const sharesRouter = router({
       z.object({
         resourceType: Kind,
         resourceId: Uuid,
+        // A web page: what was shown (`pageSending`), refused when it moved.
+        shown: z
+          .object({ versionId: Uuid, pageFingerprint: PageFingerprint })
+          .optional(),
         reasoning: z.string().max(2000).optional(),
       })
     )
     .mutation(({ input, ctx }) =>
       publishResource(
         { ...shareActorFromCtx(ctx), reasoning: input.reasoning },
-        { resourceType: input.resourceType, resourceId: input.resourceId }
+        {
+          resourceType: input.resourceType,
+          resourceId: input.resourceId,
+          shown: input.shown,
+        }
       )
     ),
 
@@ -282,6 +302,30 @@ export const sharesRouter = router({
   publicCopy: protectedProcedure
     .input(z.object({ resourceType: Kind, resourceId: Uuid }))
     .query(({ input, ctx }) => publicCopyStatus(shareActorFromCtx(ctx), input)),
+
+  // The link is a secret: on a Synap app it asks for a recent sign-in, as
+  // publish and rotateLink do. A browser session is asked nothing more.
+  publicLink: credentialProcedure
+    .meta(
+      doorMeta({
+        class: "person-only",
+        target: { on: "row", kindField: "resourceType", field: "resourceId" },
+      })
+    )
+    .input(z.object({ resourceType: Kind, resourceId: Uuid }))
+    .query(({ input, ctx }) => publicLink(shareActorFromCtx(ctx), input)),
+
+  sharedNow: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "read",
+        target: { on: "row", table: "documents", field: "documentId" },
+      })
+    )
+    .input(z.object({ documentId: Uuid }))
+    .query(({ input, ctx }) =>
+      sharedNow(shareActorFromCtx(ctx), input.documentId)
+    ),
 
   revokePublication: protectedProcedure
     .input(z.object({ resourceType: Kind, resourceId: Uuid }))
@@ -296,6 +340,8 @@ export const sharesRouter = router({
         // The version previewed (`listPageShares.latestVersion.id`).
         versionId: Uuid,
         email: z.string().trim().email().max(320),
+        // What was shown (`pageSending`): refused when it moved since.
+        pageFingerprint: PageFingerprint.optional(),
         // Absent = no expiry (it clears one set before).
         expiresAt: z.coerce.date().nullable().optional(),
         reasoning: z.string().max(2000).optional(),
@@ -307,6 +353,7 @@ export const sharesRouter = router({
         {
           documentId: input.documentId,
           versionId: input.versionId,
+          pageFingerprint: input.pageFingerprint,
           email: input.email,
           expiresAt: input.expiresAt ?? null,
         }
@@ -318,13 +365,18 @@ export const sharesRouter = router({
       z.object({
         shareId: Uuid,
         versionId: Uuid,
+        pageFingerprint: PageFingerprint.optional(),
         reasoning: z.string().max(2000).optional(),
       })
     )
     .mutation(({ input, ctx }) =>
       updatePageShare(
         { ...shareActorFromCtx(ctx), reasoning: input.reasoning },
-        { shareId: input.shareId, versionId: input.versionId }
+        {
+          shareId: input.shareId,
+          versionId: input.versionId,
+          pageFingerprint: input.pageFingerprint,
+        }
       )
     ),
 
@@ -379,6 +431,13 @@ export const sharesRouter = router({
     .input(z.object({ documentId: Uuid }))
     .query(({ input, ctx }) =>
       listPageShares(shareActorFromCtx(ctx), input.documentId)
+    ),
+
+  /** What sending or publishing a web page would send, said before it is. */
+  pageSending: protectedProcedure
+    .input(z.object({ documentId: Uuid }))
+    .query(({ input, ctx }) =>
+      pageSending(shareActorFromCtx(ctx), input.documentId)
     ),
 
   listLooseViewCopies: protectedProcedure.query(({ ctx }) =>

@@ -10,6 +10,7 @@
  */
 
 import { z } from "zod";
+import { agentPrivacyFor } from "../../services/agent-dispatch/agent-privacy.js";
 import { protectedProcedure } from "../../trpc.js";
 
 import { TRPCError } from "@trpc/server";
@@ -364,10 +365,21 @@ export const membershipProcedures = {
           avatarUrl: users.avatarUrl,
           userType: users.userType,
           agentType: users.agentType,
+          createdByUserId: users.createdByUserId,
         })
         .from(users)
         .where(inArray(users.id, memberIds));
-      const identityById = new Map(identityRows.map((r) => [r.id, r]));
+      // An agent's row is projected for a reader it does not belong to.
+      const project = await agentPrivacyFor(
+        ctx.userId,
+        identityRows.filter((r) => r.userType === "agent")
+      );
+      const identityById = new Map(
+        identityRows.map((r) => [
+          r.id,
+          r.userType === "agent" ? project(r.id, r) : r,
+        ])
+      );
 
       const members = memberRows.map((m) => {
         const identity = identityById.get(m.memberId);

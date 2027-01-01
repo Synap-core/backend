@@ -48,6 +48,7 @@ import {
   guestContainmentMiddleware,
   podAccessReportMiddleware,
 } from "./access/guest-containment.js";
+import { doorReportMiddleware } from "./access/door-report.js";
 
 const logger = createLogger({ module: "trpc" });
 
@@ -288,6 +289,7 @@ export const protectedProcedure = publicProcedure
     });
   })
   .use(podAccessReportMiddleware)
+  .use(doorReportMiddleware)
   .use(readOnlyGuardMiddleware)
   .use(needsYouDropMiddleware)
   .use(auditLogMiddleware);

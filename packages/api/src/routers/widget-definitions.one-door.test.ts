@@ -97,7 +97,11 @@ vi.mock("@synap/database", async (importOriginal) => {
     const b: Record<string, unknown> = {};
     b.from = () => b;
     b.where = () => b;
-    b.limit = async () => h.existingRows;
+    // Awaited as is, or locked first (`.for("update")`).
+    b.limit = () =>
+      Object.assign(Promise.resolve(h.existingRows), {
+        for: async () => h.existingRows,
+      });
     return b;
   };
   return {

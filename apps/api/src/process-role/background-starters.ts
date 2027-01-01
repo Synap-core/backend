@@ -93,6 +93,20 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
     },
   },
   {
+    key: "identity-lock",
+    runsIn: ALL_ROLES,
+    phase: "boot",
+    why: "records are created by requests (capture, create) and by jobs (imports, feeds)",
+    // One creation at a time per person and contact value, across processes
+    // (`withIdentityLock`, identity-lock.ts). A registration: it starts
+    // nothing, and the next starter does not wait on any work.
+    async start() {
+      const { postgresIdentityLock, registerIdentityLock } =
+        await import("@synap/database");
+      registerIdentityLock(postgresIdentityLock);
+    },
+  },
+  {
     key: "event-loop-watch",
     runsIn: ALL_ROLES,
     phase: "boot",
@@ -961,6 +975,19 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         registerWaitCoveragePass("event_end", (now) =>
           api.coverEventEndWaits(now)
         );
+        // A record clause (a trigger's, a playbook start's, a find step's) is
+        // compiled by the entity list's own door. Unfilled, whatever asks one
+        // fails with its reason, never read as "no match".
+        const { registerRecordClauseCompiler } =
+          await import("@synap/jobs/utils/record-clause.js");
+        registerRecordClauseCompiler(api.recordClauseWhere);
+        // An unverified fact no verified copy settled in time: the person is
+        // asked once. Unfilled, the Wait stays waiting (never an act).
+        registerWaitEffect("ask_about_fact", api.askAboutFactWaitEffect);
+        // ... and the requests filed before the pod could ask GitHub itself.
+        registerWaitCoveragePass("unverified_fact", (now) =>
+          api.coverPendingAsks(now)
+        );
         // A record's declared date owes `entity.date_reached`; the
         // `date_reached` pass gives each date within a day its Wait.
         registerWaitEffect("record_date", api.dateReachedWaitEffect);
@@ -1148,7 +1175,7 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           api.NotificationService.create(input)
         );
         registerSessionRecapRunner((input) => api.runSessionRecap(input));
-        registerNeedsYouProjector((fact) => api.projectNeedsYouFact(fact));
+        registerNeedsYouProjector((job) => api.projectNeedsYouTarget(job));
         registerNeedsYouShadowTick(() => api.runNeedsYouShadowTick());
         // The 2-minute IS health cron used to only log a degraded verdict.
         // It now nudges the operator through the SAME connector-health door

@@ -12,15 +12,15 @@
  * day of the type's newest park, never the caller's clock: a row parked at
  * 23:59:58 and signalled at 00:00:02 lands on its own day's card):
  *   - no card for the type today: `create()` one;
- *   - an OPEN card (unread or snoozed): bump its count, last subject and last
- *     error (`bumpOpenByDedupeKey`), nothing raised or pushed again;
+ *   - an OPEN card (unread or snoozed): bump its count
+ *     (`bumpOpenByDedupeKey`), nothing raised or pushed again;
  *   - a card the person read or dismissed today: left as it is; the next
  *     park on the next UTC day raises a fresh one.
  * The count is READ from the outbox (rows of the type parked on that UTC
  * day), never incremented here, so a repeated or concurrent call says the
- * same number. The card speaks plainly (no type ids, no machinery, the error
- * cut to ~200 characters); the raw type, subject and full error go to the
- * log line each raise or bump writes.
+ * same number. The card speaks plainly (no type ids, no machinery, that
+ * it failed and not the error, which is about somebody's record); the raw
+ * type, subject and error go to the log line each raise or bump writes.
  *
  * FOLLOW-UP (not built): the card should clear itself when the parked rows
  * are delivered or retired (a Wait on the outbox, after plan step A3).
@@ -55,8 +55,6 @@ export function eventsParkedKey(eventType: string, day: string): string {
 
 /** How far back a sweep's parks are looked for: one day covers midnight. */
 const LOOKBACK_MS = 24 * 60 * 60 * 1000;
-/** The card's error is cut here; the log line keeps it whole. */
-export const CARD_ERROR_MAX = 200;
 
 const LABEL_BY_TYPE: ReadonlyMap<string, string> = new Map(
   Object.values(
@@ -77,15 +75,6 @@ export function readableEventType(type: string): string {
     .trim();
 }
 
-/** The error as the card shows it: one line, at most `CARD_ERROR_MAX`. Pure. */
-export function cardError(error: string | null): string {
-  const one = (error ?? "").replace(/\s+/g, " ").trim();
-  if (!one) return "none was recorded";
-  return one.length > CARD_ERROR_MAX
-    ? `${one.slice(0, CARD_ERROR_MAX - 1).trimEnd()}…`
-    : one;
-}
-
 /** The card's words, from what the outbox says on the card's day. Pure. */
 export function eventsParkedData(
   s: ParkedEventTypeSummary,
@@ -99,8 +88,7 @@ export function eventsParkedData(
     summary:
       `Some "${label}" updates could not be delivered after 12 tries (${when}). ` +
       `Nothing is lost: they are kept. Send them again from Pod health ` +
-      `in pod admin, with "Try again". ` +
-      `Last error: ${cardError(s.lastError)}.`,
+      `in pod admin, with "Try again".`,
   };
 }
 

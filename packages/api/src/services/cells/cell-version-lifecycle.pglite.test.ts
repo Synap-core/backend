@@ -87,6 +87,7 @@ import {
   saveCellDraft,
   sendCellDraftForReview,
 } from "./cell-version-lifecycle.js";
+import { runAsBrowserPerson } from "../../utils/device-session.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const migration = (file: string) =>
@@ -219,7 +220,7 @@ describe("a draft is kept beside the live version, never live", () => {
     expect(await versionsOf(cell.id)).toHaveLength(1);
   });
 
-  it("an acting agent keeps no draft (it proposes with synap_create_cell)", async () => {
+  it("an acting agent keeps no draft (it uses synap_create_cell)", async () => {
     const cell = await liveCell(WS);
     await expect(
       runWithActingAgent("agent-1", () =>
@@ -310,6 +311,48 @@ describe("only an owner or admin makes a draft live", () => {
         [2, "approved"],
         [1, "superseded"],
       ]);
+    }
+  );
+
+  const SITE = "https://api.example.org";
+  it.each([
+    ["other code", { rendererSource: MODULE_V2 }, undefined, null],
+    ["more reads", { reads: [{ op: "documents.get" }] }, undefined, null],
+    ["another name only", { name: "Renamed" }, undefined, [SITE]],
+    [
+      "other code, its review listing the site",
+      { rendererSource: MODULE_V2 },
+      { externalHosts: [SITE], sitesAllowedBy: "person" as const },
+      [SITE],
+    ],
+  ])(
+    "made live with %s: the websites the cell had stay only as the rule says",
+    async (_what, changes, allowed, kept) => {
+      vi.stubEnv("PUBLIC_URL", "https://pod.acme.example");
+      const cell = await liveCell(WS);
+      await q(
+        `update widget_definitions set external_hosts = $1 where id = $2`,
+        [JSON.stringify([SITE]), cell.id]
+      );
+      await saveCellDraft({
+        cellId: cell.id,
+        userId: "editor-1",
+        changes: changes as never,
+      });
+      h.role = "owner";
+      await runAsBrowserPerson(() =>
+        approveCellDraft({
+          cellId: cell.id,
+          version: 2,
+          userId: "owner-1",
+          allowed,
+        })
+      );
+      const { rows } = await q<{ external_hosts: string[] | null }>(
+        `select external_hosts from widget_definitions where id = $1`,
+        [cell.id]
+      );
+      expect(rows[0]!.external_hosts).toEqual(kept);
     }
   );
 

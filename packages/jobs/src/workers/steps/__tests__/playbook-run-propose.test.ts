@@ -53,20 +53,28 @@ vi.mock("../../../utils/run-in-flight.js", () => ({
 
 function chain(result: unknown[]) {
   const c: Record<string, unknown> = {};
-  for (const k of ["from", "where", "orderBy", "limit"]) c[k] = () => c;
+  for (const k of ["from", "where", "orderBy", "limit", "for"]) c[k] = () => c;
   (c as { then: unknown }).then = (res: (v: unknown) => unknown) => res(result);
   return c;
 }
 
 // The run floor is SQL; this suite stubs the database.
-vi.mock("../../entity-query-scope.js", () => ({
+vi.mock("../../entity-query-scope.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../entity-query-scope.js")>()),
   runEntityVisibilityWhere: () => undefined,
+  runReadWhere: async () => undefined,
 }));
 vi.mock("@synap/database", (importOriginal) =>
   databaseMock(importOriginal, {
     db: {
       query: { entities: { findFirst: h.entityFindFirstMock } },
       select: () => chain(h.selectResults.shift() ?? []),
+      // Filing about one subject runs under a lock, in a transaction.
+      transaction: (run: (tx: unknown) => unknown) =>
+        run({
+          execute: async () => undefined,
+          select: () => chain(h.selectResults.shift() ?? []),
+        }),
     },
     eq: vi.fn(),
     and: vi.fn(),

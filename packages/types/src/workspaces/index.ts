@@ -19,6 +19,7 @@ export type {
   WorkspaceSidebarItem,
   WorkspaceSidebarSection,
   WorkspaceLayoutConfig,
+  WorkspaceKindPage,
   WorkspaceStartPage,
   McpServerConfig,
 } from "./settings.js";
@@ -31,6 +32,11 @@ export {
 } from "./home-document.js";
 // Workspace definition (used by createFromDefinition — apps, presets, packages)
 export type { WorkspaceDefinitionInput } from "./definition.js";
+export type {
+  TemplateKindLabel,
+  TemplateLabelValue,
+  TemplateLabels,
+} from "./labels.js";
 
 // Derived types for API convenience
 import type { Workspace, WorkspaceMember } from "./rows.js";

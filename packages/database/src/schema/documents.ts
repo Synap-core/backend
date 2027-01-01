@@ -73,8 +73,8 @@ export const documents = pgTable(
     metadata: jsonb("metadata"), // Custom metadata
 
     /**
-     * What a person edits when the body is only its printed result: today a
-     * deck (`@synap-core/markdown-core/slides`). NULL = the body is all there
+     * What a person edits when the body is only its printed result: a deck or
+     * a page (`@synap-core/markdown-core/slides`, `/page-layout`). NULL = the body is all there
      * is. Written with the body, in the same claim, by
      * `claimDocumentRevision` alone. It holds what the page does not print
      * (notes), so no document read answers it: only the deck's own door does.

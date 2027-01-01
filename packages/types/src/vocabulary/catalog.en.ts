@@ -33,6 +33,7 @@ import type {
   StepRunnerKindLabelRows,
   StepFieldLabelRows,
   DeviceStatusLabelRows,
+  CalendarPeriodLabelRows,
   NeedLabelRows,
   IntentLabelRows,
   AgentWakeStateLabelRows,
@@ -75,6 +76,8 @@ type WaitKindKey = `waitKind.${keyof WaitKindLabelRows & string}`;
 type StepRunnerKey = `stepRunner.${keyof StepRunnerKindLabelRows & string}`;
 type StepFieldKey = `stepField.${keyof StepFieldLabelRows & string}`;
 type DeviceStatusKey = `deviceStatus.${keyof DeviceStatusLabelRows & string}`;
+type CalendarPeriodKey =
+  `calendarPeriod.${keyof CalendarPeriodLabelRows & string}`;
 type NeedKey = `need.${keyof NeedLabelRows & string}`;
 type IntentKey = `intent.${keyof IntentLabelRows & string}`;
 type AgentWakeRefusalKey =
@@ -273,6 +276,13 @@ export const vocabularySentencesEn = {
   "vocabulary.processHealth.latest_failed.label": "Latest run failed",
   "vocabulary.processHealth.latest_failed.reason":
     "No newer successful outcome resolves the latest failure.",
+  // A record gone quiet (the status watcher's `quiet` signal).
+  "vocabulary.signal.quiet.headline":
+    "No contact recorded with {name} for {n, plural, one {# day} other {# days}}",
+  "vocabulary.signal.quiet.last":
+    "The last meeting, conversation or message on record is from {date}. Get in touch, or move it on.",
+  "vocabulary.signal.quiet.never":
+    "No meeting, conversation or message is on record, counting from {date}. Get in touch, or move it on.",
   "vocabulary.processHealth.draft.label": "Draft",
   "vocabulary.processHealth.draft.reason":
     "The definition still needs to be completed or activated.",
@@ -401,6 +411,7 @@ export type VocabularyEn = Readonly<
     | StepRunnerKey
     | StepFieldKey
     | DeviceStatusKey
+    | CalendarPeriodKey
     | NeedKey
     | IntentKey
     | AgentWakeRefusalKey
@@ -428,6 +439,7 @@ export interface VocabularyTables {
   readonly stepRunners: Readonly<Record<string, string>>;
   readonly stepFields: Readonly<Record<string, string>>;
   readonly deviceStatuses: Readonly<Record<string, string>>;
+  readonly calendarPeriods: Readonly<Record<string, string>>;
   readonly needs: Readonly<Record<string, string>>;
   readonly intents: Readonly<Record<string, string>>;
   readonly agentWakeStates: Readonly<Record<string, string>>;
@@ -491,6 +503,9 @@ export function buildVocabularyEn(tables: VocabularyTables): VocabularyEn {
   }
   for (const [status, label] of Object.entries(tables.deviceStatuses)) {
     words[`deviceStatus.${status}`] = label;
+  }
+  for (const [period, label] of Object.entries(tables.calendarPeriods)) {
+    words[`calendarPeriod.${period}`] = label;
   }
   for (const [slug, label] of Object.entries(tables.needs)) {
     words[`need.${slug}`] = label;

@@ -18,9 +18,12 @@
  *     the frame read door refuses every read it makes (finding 24f75df1,
  *     founder, 8 Dec 2026). Only pages written before that carry no `reads`
  *     (null), and the read door still answers those as before; nothing here
- *     migrates them. The reads are set once, here: no edit door writes
- *     `metadata.reads` (a content edit keeps them, the diagnostics and block
- *     stamps merge other keys), so an edit cannot widen or drop them;
+ *     migrates them. The reads are set here only: at create, and by
+ *     `setHtmlPageReads`, which only a template's own page takes (the update
+ *     brings the reads the template declares now, checked the same way). No
+ *     edit door writes `metadata.reads` (a content edit keeps them, the
+ *     diagnostics and block stamps merge other keys), so an edit cannot
+ *     widen or drop them;
  *     through the ONE create door (`createDocumentWithContent`: fresh key, row,
  *     v1 checkpoint, `document.create.completed`, which the after-save reactor
  *     hears to stamp the page's diagnostics and block manifest).
@@ -39,7 +42,9 @@ import {
   parseDeclaredReads,
   type CellBridgeDeclaredReads,
 } from "@synap-core/types/cell-bridge";
+import { eq, sql as drizzleSql } from "drizzle-orm";
 import type { EventRepository } from "../repositories/event-repository.js";
+import { documents } from "../schema/documents.js";
 import {
   createDocumentWithContent,
   type CreateDocumentWithContentInput,
@@ -143,4 +148,30 @@ export async function createHtmlPage(
     },
     [HTML_PAGE_DOOR_MARK]: true,
   } as CreateDocumentWithContentInput);
+}
+
+/**
+ * Set a page's declared reads, in the caller's transaction, after the caller
+ * wrote its new body through the content door (`claimDocumentRevision`, whose
+ * caller owes the edit's fact). The reads are checked the same way as a
+ * create's (`checkHtmlPage`, with the body they belong to); `[]` when the page
+ * declares none. Throws `HtmlPageRefusal` (nothing written) when the page
+ * fails a check, so call it BEFORE the body is written.
+ *
+ * Only a template's page takes it (`template-documents.ts`): the template
+ * declares the reads its new page needs. This stays the one writer of
+ * `metadata.reads` besides the create.
+ */
+export async function setHtmlPageReads(
+  tx: { update: (table: typeof documents) => any },
+  input: { documentId: string; content: string; reads?: unknown }
+): Promise<void> {
+  const checked = checkHtmlPage({ content: input.content, reads: input.reads });
+  if (!checked.ok) throw new HtmlPageRefusal(checked.error);
+  await tx
+    .update(documents)
+    .set({
+      metadata: drizzleSql`coalesce(${documents.metadata}, '{}'::jsonb) || ${JSON.stringify({ reads: checked.reads ?? [] })}::jsonb`,
+    })
+    .where(eq(documents.id, input.documentId));
 }

@@ -133,6 +133,8 @@ import {
   completeProposalApproval,
 } from "../../../routers/proposals/apply-approval.js";
 import { registerEntitiesRoutes } from "../../../routers/hub-protocol/rest/entities.js";
+import { grantOfScope, runWithGrant } from "@synap/database";
+import { updateEntities } from "../update-entities.js";
 import { runAutoApplyJob } from "../../proposals/auto-apply-failed.js";
 import { runApprovalJob } from "../../proposals/approval-runs.js";
 import { revertableForRow } from "../../../routers/proposals/revert.js";
@@ -150,14 +152,14 @@ const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
 /** `count` records of one owner, titled in order. */
 async function seed(
   count: number,
-  opts: { owner?: string; space?: string | null } = {}
+  opts: { owner?: string; space?: string | null; kind?: string } = {}
 ): Promise<string[]> {
   const ids = Array.from({ length: count }, () => randomUUID());
   await q(
     `insert into entities (id, user_id, workspace_id, profile_id, type, title, properties)
      select r.id, $2, $3::uuid, $4::uuid, 'note', 'Record ' || r.n, '{}'::jsonb
      from unnest($1::uuid[]) with ordinality as r(id, n)`,
-    [ids, opts.owner ?? OWNER, opts.space ?? null, KIND]
+    [ids, opts.owner ?? OWNER, opts.space ?? null, opts.kind ?? KIND]
   );
   return ids;
 }
@@ -349,7 +351,8 @@ describe("asking: one request, nothing removed", () => {
       readDeletePack((await proposalRow(filed.proposalId)).data)
     ).toMatchObject({
       total: 3,
-      kinds: [{ kind: "note", count: 3 }],
+      // Each kind with its own display name: what the review calls it.
+      kinds: [{ kind: "note", count: 3, name: "Note" }],
       items: mine.map((ref, i) => ({
         ref,
         kind: "note",
@@ -377,11 +380,17 @@ describe("asking: one request, nothing removed", () => {
          values (gen_random_uuid(), $1, 'github', $2, $3, $4)`,
         [id, randomUUID(), connection, status]
       );
-    await link(inSpace[0]!, "connection-a");
+    // The one connection that is not personal: its source may be named.
+    const podWide = randomUUID();
+    await q(
+      `insert into secrets (id, user_id, name, type, is_pod_wide) values ($1, $2, 'k', 'api_key', true)`,
+      [podWide, OWNER]
+    );
+    await link(inSpace[0]!, podWide);
     // The same record through a second person's connection: still one record.
     await link(inSpace[0]!, "connection-b");
     await link(inSpace[1]!, "direct-import");
-    await link(inSpace[2]!, "connection-a", "disconnected");
+    await link(inSpace[2]!, podWide, "disconnected");
 
     const spanning = await ask([...inSpace, ...loose]);
     expect(
@@ -398,6 +407,45 @@ describe("asking: one request, nothing removed", () => {
     expect(
       readDeletePack((await proposalRow(plain.proposalId)).data)
     ).toMatchObject({ spaces: [], synced: null });
+  });
+
+  it("still warns that a source syncs a record, naming no source of a personal connection", async () => {
+    const space = randomUUID();
+    await q(
+      `insert into workspaces (id, name, owner_id) values ($1, 'Team', $2)`,
+      [space, OWNER]
+    );
+    for (const [user, role] of [
+      [OWNER, "owner"],
+      [OTHER, "viewer"],
+    ] as const) {
+      await q(
+        `insert into workspace_members (id, workspace_id, user_id, role) values (gen_random_uuid(), $1, $2, $3)`,
+        [space, user, role]
+      );
+    }
+    const personal = async (owner: string, provider: string) => {
+      const connection = randomUUID();
+      await q(
+        `insert into secrets (id, user_id, name, type) values ($1, $2, 'k', 'api_key')`,
+        [connection, owner]
+      );
+      const [record] = await seed(1, { space });
+      await q(
+        `insert into entity_external_links (id, entity_id, provider, external_id, nango_connection_id, status)
+         values (gen_random_uuid(), $1, $2, 'ext', $3, 'active')`,
+        [record, provider, connection]
+      );
+      return record!;
+    };
+    // Whoever files it, the request is read by whoever decides it: a personal
+    // connection is never named in it.
+    for (const owner of [OTHER, OWNER]) {
+      const filed = await ask([await personal(owner, "notion")]);
+      const pack = readDeletePack((await proposalRow(filed.proposalId)).data);
+      expect(pack).toMatchObject({ synced: { count: 1, providers: [] } });
+      expect(JSON.stringify(pack)).not.toContain("notion");
+    }
   });
 
   it("files nothing when no record can be asked for", async () => {
@@ -488,6 +536,133 @@ describe("the Hub route, POST /entities/batch-delete", () => {
       expect(await removedOf([...mine, theirs!])).toEqual([]);
     }
   );
+});
+
+describe("an agent, or a key, limited to some kinds", () => {
+  let TASK = "";
+  beforeAll(async () => {
+    const { rows } = await q<{ id: string }>(
+      `insert into profiles (id, slug, display_name, profile_kind, scope, entity_scope, workspace_id, is_active, ui_hints)
+       values (gen_random_uuid(),'task','Task','kind','system','pod',null,true,'{}'::jsonb) returning id`
+    );
+    TASK = rows[0]!.id;
+  });
+  const limitAgent = (metadata: Record<string, unknown> | null) =>
+    q(`update users set agent_metadata = $2::jsonb where id = $1`, [
+      AGENT,
+      metadata && JSON.stringify(metadata),
+    ]);
+  afterEach(() => limitAgent(null));
+  // `seed` types every record 'note': the kind is its profile's, as each limit
+  // reads it, never that column.
+  const tasks = () => seed(2, { kind: TASK });
+  /** Through the Hub route, as the agent; `grant`: what its key is limited to. */
+  async function file(entityIds: string[], grant?: string[]) {
+    const app = new OpenAPIHono();
+    app.use("*", async (c, next) => {
+      const set = c.set as unknown as (key: string, value: unknown) => void;
+      set("userId", OWNER);
+      set("scopes", ["hub-protocol.read", "hub-protocol.write"]);
+      set("agentUserId", AGENT);
+      await runWithGrant(
+        grant ? grantOfScope({ permissions: grant }, null) : null,
+        next
+      );
+    });
+    registerEntitiesRoutes(app as never);
+    const res = await app.request("/entities/batch-delete", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ entityIds }),
+    });
+    const body = (await res.json()) as Filed;
+    expect(res.status, JSON.stringify(body)).toBe(200);
+    return body;
+  }
+
+  it("the kind it may delete is filed", async () => {
+    await limitAgent({ capabilities: ["entity.task.delete"] });
+    expect(await file(await tasks())).toMatchObject({
+      status: "proposed",
+      count: 2,
+      kinds: [{ kind: "task", count: 2 }],
+      leftOut: [],
+    });
+  });
+
+  it("another kind is refused, nothing filed", async () => {
+    await limitAgent({ capabilities: ["entity.task.delete"] });
+    const notes = await seed(2);
+    const filed = await file(notes);
+    expect(filed).toMatchObject({
+      status: "nothing_to_remove",
+      count: 0,
+      leftOut: [{ count: 2, ids: notes }],
+    });
+    expect(filed.leftOut[0]!.reason).toMatch(/capability/);
+  });
+
+  it.each(["first", "last"])(
+    "of a mix, the other kind is left out with its count (it comes %s)",
+    async (where) => {
+      await limitAgent({ capabilities: ["entity.task.delete"] });
+      const [mine, notes] = [await tasks(), await seed(3)];
+      expect(
+        await file(
+          where === "first" ? [...notes, ...mine] : [...mine, ...notes]
+        )
+      ).toMatchObject({
+        status: "proposed",
+        count: 2,
+        kinds: [{ kind: "task", count: 2 }],
+        leftOut: [{ count: 3, ids: notes }],
+      });
+    }
+  );
+
+  const BOTH = ["entity.task.delete", "entity.note.delete"];
+  it("a mix of kinds it may each delete is ONE request", async () => {
+    await limitAgent({ capabilities: BOTH });
+    expect(await file([...(await tasks()), ...(await seed(3))])).toMatchObject({
+      status: "proposed",
+      count: 5,
+      leftOut: [],
+    });
+  });
+
+  it("the same for a key limited to both kinds", async () => {
+    const mixed = [...(await tasks()), ...(await seed(3))];
+    // What a key may not read it cannot name: it holds the reads too.
+    expect(await file(mixed, ["entity.read", ...BOTH])).toMatchObject({
+      status: "proposed",
+      count: 5,
+      leftOut: [],
+    });
+  });
+
+  it("many updates in one request: the same rule", async () => {
+    await limitAgent({
+      capabilities: ["entity.task.update"],
+      writesRequireProposal: true,
+    });
+    const ids = await tasks();
+    await q(`update entities set type = 'task' where id = any($1::uuid[])`, [
+      ids,
+    ]);
+    const [note] = await seed(1);
+    const result = await updateEntities({
+      ctx: {
+        db: h.db,
+        authenticated: true,
+        userId: OWNER,
+        workspaceId: null,
+      } as unknown as Context,
+      agentUserId: AGENT,
+      items: [...ids, note!].map((id) => ({ id, patch: { title: "New" } })),
+    });
+    expect(result.denied.map((d) => d.id)).toEqual([note]);
+    expect(result.proposed).toMatchObject({ count: 2, ids });
+  });
 });
 
 describe("the pages that count or list it", () => {

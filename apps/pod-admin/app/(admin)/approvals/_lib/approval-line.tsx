@@ -21,7 +21,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import { humanizePrincipal } from "@synap-core/types/governance-rules";
-import { agentHref, navHref } from "../../../../lib/console-nav";
+import { agentHref, navHref, settingsHref } from "../../../../lib/console-nav";
 import {
   approvalMode,
   approvalOrigin,
@@ -39,7 +39,8 @@ const CATALOGS = { en, fr };
 const BASE = navHref("approvals");
 
 export const APPROVAL_HREFS: ApprovalHrefs = {
-  settings: navHref("settings"),
+  // The pod's own switches.
+  settings: settingsHref("podDefaults"),
   agent: agentHref,
   proposal: (id) => `/proposal/${encodeURIComponent(id)}`,
   playbook: (id) => `${navHref("processes")}/${encodeURIComponent(id)}`,

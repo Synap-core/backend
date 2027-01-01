@@ -286,7 +286,7 @@
     ],
     "skillGroup": "build",
     "alwaysOn": false,
-    "summary": "Document grammar: :::synap-entity/view/cell embeds (settings in a ```json body block, never cellProps; charts are snapshots by default: data + capturedAt) + [[kind:id|label]] inline markers.",
+    "summary": "Document grammar: :::synap-entity/view/cell embeds (settings in a ```json body block, never cellProps; charts are snapshots by default: data + capturedAt) + [[kind:id|label]] inline markers. Also how to show a view, chart or card in a room message.",
     "delivery": {
       "autoSeed": true,
       "cliBundle": true,
@@ -640,7 +640,7 @@
     "skillGroup": "core",
     "agentTypes": ["meta"],
     "alwaysOn": true,
-    "summary": "Respond as a co-founder: direct answer first, proportional depth, one insight only when useful; never render Layer 1/2/3/4 as headers.",
+    "summary": "How the assistant speaks, everywhere: answer first, plain words in the person's language, a view when there is one, nothing invented, at most one next step.",
     "delivery": {
       "autoSeed": true,
       "cliBundle": true,
@@ -1172,7 +1172,12 @@
     }
   },
   "surfaces/make-a-board": {
-    "teachesTools": ["read_board", "place_on_board"],
+    "teachesTools": [
+      "read_board",
+      "place_on_board",
+      "get_whiteboard_state",
+      "place_on_whiteboard"
+    ],
     "skillGroup": "build",
     "alwaysOn": false,
     "summary": "Before you make or change a whiteboard: is a board right, one message, layouts, what draws, spacing, colour, and looking before handing over.",

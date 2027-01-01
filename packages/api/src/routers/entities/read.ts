@@ -26,6 +26,7 @@ import {
   subjectsFromElsewhereWhere,
   getDb,
   ProfileResolutionService,
+  ProfileRepository,
   eventRepository,
   EntityRepository,
   facetRoleExists,
@@ -35,12 +36,13 @@ import {
   type SQL,
   type StatusFilterSubject,
 } from "@synap/database";
-import { entities } from "@synap/database/schema";
+import { entities, profiles } from "@synap/database/schema";
 import { EntitySchema } from "@synap-core/types";
 import { TITLE_HARD_MAX } from "@synap-core/types/titles";
 import { DAY_MS } from "@synap-core/types/time";
 import { TRPCError } from "@trpc/server";
 import { assertKnownProfileSlug } from "../../utils/assert-known-profile-slug.js";
+import { isCreatableProfile } from "../../utils/creatable-profile.js";
 import {
   entityListOrderBySchema,
   entityListOrderBySql,
@@ -254,29 +256,41 @@ export async function countEntities(
  * `entities.aggregate`'s input: the count's filters, one kind, the NUMBER
  * field read, what is made of it (`fn`), and the dates it is read over.
  */
-export const entityAggregateInput = entityListCountInput.extend({
-  /** One kind: its fields are what `field` and `dateField` are checked on. */
-  profileSlug: z.string().min(1),
-  /** A number field of the kind. Only values stored as numbers are counted. */
-  field: z.string().min(1).max(200),
-  fn: z.enum(ENTITY_AGGREGATE_FNS),
-  /** The lifecycle keys it reads, ANDed onto the filters. */
-  statuses: z.array(z.string().min(1).max(200)).min(1).max(50).optional(),
-  /** A date field of the kind; left out: when the record was made. */
-  dateField: z.string().min(1).max(200).optional(),
-  /** Only the records dated within the last N days. */
-  windowDays: z
-    .number()
-    .int()
-    .min(1)
-    .max(TIME_READ_CAPS.dated.narrowedDays)
-    .optional(),
-  /**
-   * A goal: its project across every space the reader may read (as the
-   * board reads it); the space lens is then ignored.
-   */
-  trackId: z.string().uuid().optional(),
-});
+export const entityAggregateInput = entityListCountInput
+  .extend({
+    /** One kind: its fields are what `field` and `dateField` are checked on. */
+    profileSlug: z.string().min(1),
+    /**
+     * A number field of the kind. Only values stored as numbers are counted.
+     * Not with `fn: "count"`, which reads no number.
+     */
+    field: z.string().min(1).max(200).optional(),
+    fn: z.enum(ENTITY_AGGREGATE_FNS),
+    /** The lifecycle keys it reads, ANDed onto the filters. */
+    statuses: z.array(z.string().min(1).max(200)).min(1).max(50).optional(),
+    /** A date field of the kind; left out: when the record was made. */
+    dateField: z.string().min(1).max(200).optional(),
+    /** Only the records dated within the last N days. */
+    windowDays: z
+      .number()
+      .int()
+      .min(1)
+      .max(TIME_READ_CAPS.dated.narrowedDays)
+      .optional(),
+    /**
+     * A goal: its project across every space the reader may read (as the
+     * board reads it); the space lens is then ignored.
+     */
+    trackId: z.string().uuid().optional(),
+  })
+  .superRefine((input, ctx) => {
+    if (input.fn !== "count" && input.field === undefined)
+      ctx.addIssue({
+        code: "custom",
+        path: ["field"],
+        message: `fn "${input.fn}" reads a number field: give field`,
+      });
+  });
 
 export interface AggregateOptions {
   /**
@@ -372,8 +386,12 @@ export async function aggregateEntities(
     dateField,
   });
 
-  const value = drizzleSql`(${entities.properties} -> ${field}::text)`;
-  const isNumber = drizzleSql`coalesce(jsonb_typeof(${value}) = 'number', false)`;
+  const value = drizzleSql`(${entities.properties} -> ${field ?? ""}::text)`;
+  // `count` with no field reads no number: every record it reads is counted.
+  const isNumber =
+    field === undefined
+      ? drizzleSql`true`
+      : drizzleSql`coalesce(jsonb_typeof(${value}) = 'number', false)`;
   const number = drizzleSql`(CASE WHEN ${isNumber} THEN (${entities.properties} ->> ${field}::text)::numeric END)`;
   const dateText = drizzleSql`(${entities.properties} ->> ${dateField ?? ""}::text)`;
   // Nested CASEs: the day is read only once the shape is known, and the cast
@@ -405,6 +423,8 @@ export async function aggregateEntities(
     min: drizzleSql`min(${number}) FILTER (WHERE ${counted})`,
     max: drizzleSql`max(${number}) FILTER (WHERE ${counted})`,
     latest: drizzleSql`(array_agg(${number} ORDER BY ${dated} DESC, ${entities.createdAt} DESC, ${entities.id} DESC) FILTER (WHERE ${counted} AND ${dated} IS NOT NULL))[1]`,
+    // Each record once, whatever moved it since: how many it reads.
+    count: drizzleSql`count(*) FILTER (WHERE ${counted})`,
   }[fn];
   const [row] = await db
     .select({
@@ -417,9 +437,11 @@ export async function aggregateEntities(
   const countedRows = Number(row?.counted ?? 0);
   return {
     value:
-      countedRows > 0 && row?.value !== null && row?.value !== undefined
-        ? Number(row.value)
-        : null,
+      fn === "count"
+        ? countedRows
+        : countedRows > 0 && row?.value !== null && row?.value !== undefined
+          ? Number(row.value)
+          : null,
     counted: countedRows,
     skipped: Number(row?.skipped ?? 0),
   };
@@ -711,6 +733,7 @@ async function entityListConditions(
         .map((p) => p.id),
       workspaceId: lensWorkspaceId,
       statusSubject,
+      readerUserId: ctx.userId,
     });
     if (filtersWhere) conditions.push(filtersWhere);
   }
@@ -722,6 +745,83 @@ async function entityListConditions(
       .map((p) => p.id),
     lensWorkspaceId,
   };
+}
+
+/**
+ * How many records of each kind `list({ profileSlug, workspaceId })` would
+ * page through, in one grouped read under `list`'s own conditions
+ * (`entityListConditions`). Only kinds a person creates records of, and only
+ * those with at least one; largest first.
+ *
+ * As `list` does, a space lens reads a pod-scope kind WITH its pod-wide rows
+ * and any other kind without, so a space is read at both widths. A slug that
+ * also names a role counts its wearers too: it is counted by `countEntities`.
+ */
+async function countEntitiesPerKind(
+  workspaceId: string | null | undefined,
+  ctx: { userId: string; workspaceId?: string | null }
+): Promise<Array<{ profileSlug: string; count: number }>> {
+  const database = await getDb();
+  const offered = new Set(
+    (
+      await new ProfileRepository(database).getAccessibleProfiles(
+        ctx.userId,
+        ctx.workspaceId ?? ""
+      )
+    )
+      .filter(isCreatableProfile)
+      .map((p) => p.slug)
+  );
+  if (offered.size === 0) return [];
+  // Every row carrying the slug, as `list` resolves it (not only visible ones).
+  const rows = await database.query.profiles.findMany({
+    where: inArray(profiles.slug, [...offered]),
+    columns: { slug: true, profileKind: true, entityScope: true },
+  });
+  const worn = new Set(
+    rows.filter((p) => p.profileKind === "role").map((p) => p.slug)
+  );
+  const podScope = new Set(
+    rows.filter((p) => p.entityScope === "pod").map((p) => p.slug)
+  );
+
+  const grouped = async (includePodWide: boolean) => {
+    const { conditions } = await entityListConditions(
+      entityListCountInput.parse({ workspaceId, includePodWide }),
+      ctx
+    );
+    const counted = await db
+      .select({
+        slug: entities.type,
+        count: drizzleSql<number>`count(*)::int`,
+      })
+      .from(entities)
+      .where(and(...conditions, inArray(entities.type, [...offered])))
+      .groupBy(entities.type);
+    return new Map(counted.map((r) => [r.slug, r.count]));
+  };
+  const lensed = typeof (workspaceId ?? ctx.workspaceId) === "string";
+  const narrow = await grouped(false);
+  const wide = lensed && podScope.size > 0 ? await grouped(true) : narrow;
+
+  const kinds = await Promise.all(
+    [...offered].map(async (slug) => ({
+      profileSlug: slug,
+      count: worn.has(slug)
+        ? (
+            await countEntities(
+              entityListCountInput.parse({ profileSlug: slug, workspaceId }),
+              ctx
+            )
+          ).total
+        : ((podScope.has(slug) ? wide : narrow).get(slug) ?? 0),
+    }))
+  );
+  return kinds
+    .filter((k) => k.count > 0)
+    .sort(
+      (a, b) => b.count - a.count || a.profileSlug.localeCompare(b.profileSlug)
+    );
 }
 
 export const readProcs = {
@@ -814,6 +914,20 @@ export const readProcs = {
         byProfile,
       };
     }),
+
+  /** `list`'s totals by kind (`countEntitiesPerKind`). */
+  countByKind: podProcedure
+    .input(z.object({ workspaceId: z.string().uuid().nullable().optional() }))
+    .output(
+      z.object({
+        kinds: z.array(
+          z.object({ profileSlug: z.string(), count: z.number().int() })
+        ),
+      })
+    )
+    .query(async ({ input, ctx }) => ({
+      kinds: await countEntitiesPerKind(input.workspaceId, ctx),
+    })),
 
   /**
    * How many things `list` would page through for the same filters, with no

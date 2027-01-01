@@ -50,6 +50,7 @@
 
 import { Input, Modal, ModalContent, ModalBody } from "@heroui/react";
 import {
+  AppWindow,
   Bot,
   Building2,
   CircleUser,
@@ -73,6 +74,12 @@ import {
 import { useRouter } from "next/navigation";
 import { useOpenHref } from "../../_lib/beside/beside-door";
 import type { DoorClick } from "../../_lib/beside/beside-model";
+import type {
+  CommandBarContext,
+  CommandBarPage,
+} from "@synap-core/types/cell-bridge";
+import { useCommandBarHost } from "../../_lib/command-bar/command-bar-host";
+import { handOver } from "../../_lib/open-door";
 import { MACHINE_AGENT_TYPE } from "@synap-core/types/agents";
 import {
   useEffect,
@@ -95,6 +102,7 @@ import {
   pendingIssuerHref,
   SEARCH_DESTINATION,
   type SearchCategory,
+  navHref,
 } from "../../../lib/console-nav";
 import { navWord } from "./copy";
 import { formatRelative } from "../../../lib/format";
@@ -134,6 +142,7 @@ import {
   startRow,
   type IntentRow,
 } from "../../_lib/command-bar/routes-model";
+import { useHostPages } from "../../_lib/command-bar/use-host-pages";
 import { useDebounced } from "../../_lib/picker/picker";
 import { useConsoleRole } from "./side-nav-role";
 import type { ConsoleRole } from "../../../lib/route-policy";
@@ -146,7 +155,13 @@ interface SearchModalProps {
   initialQuery?: string;
 }
 
-type ResultCategory = SearchCategory | FoundCategory;
+/** The fallback bar searches the whole pod, wherever it is opened. */
+const POD_WIDE_PAGE = {
+  workspaceId: null,
+  projectId: null,
+} as CommandBarContext;
+
+type ResultCategory = SearchCategory | FoundCategory | "page";
 
 export interface SearchResult {
   id: string;
@@ -203,10 +218,14 @@ const CATEGORY_ICON: Record<ResultCategory, LucideIcon> = {
   automation: Zap,
   rule: ScrollText,
   skill: Sparkles,
+  page: AppWindow,
 };
 
 /** Group heading, row chip (the destination page's nav word) and icon. */
 export function categoryMeta(category: ResultCategory) {
+  if (category === "page") {
+    return { label: "Go to", tab: "Go to", Icon: CATEGORY_ICON.page };
+  }
   if (isFoundCategory(category)) {
     const token = foundKindToken(category);
     return {
@@ -242,6 +261,7 @@ const CATEGORY_ORDER: ResultCategory[] = [
   "automation",
   "rule",
   "skill",
+  "page",
   "proposal",
   "person",
   "agent",
@@ -259,9 +279,31 @@ const CATEGORY_ORDER: ResultCategory[] = [
 export function reachableSearchCategories(role: ConsoleRole): SearchCategory[] {
   return CATEGORY_ORDER.filter(
     (c): c is SearchCategory =>
+      c !== "page" &&
       !isFoundCategory(c) &&
+      (role === "admin" || !SEARCH_DESTINATION[c].adminOnly) &&
       navVisibleTo(navItem(SEARCH_DESTINATION[c].nav), role)
   );
+}
+
+/** The pod's pages the words name; none while nothing is typed. */
+export function pageResults(
+  pages: readonly CommandBarPage[],
+  words: string
+): SearchResult[] {
+  const q = words.trim().toLowerCase();
+  if (!q) return [];
+  return pages
+    .filter((page) =>
+      [page.title, ...(page.keywords ?? [])].join(" ").toLowerCase().includes(q)
+    )
+    .map((page) => ({
+      id: page.id,
+      category: "page",
+      primary: page.title,
+      secondary: page.subtitle,
+      href: page.path,
+    }));
 }
 
 // ─── The search itself ─────────────────────────────────────────────
@@ -282,6 +324,9 @@ export function usePodSearch({
   const role = useConsoleRole();
   const reachable = useMemo(() => reachableSearchCategories(role), [role]);
   const can = (c: SearchCategory) => isOpen && reachable.includes(c);
+
+  // The pod's own pages, the ones the bar's cell is told (`host-pages.ts`).
+  const pages = useHostPages(POD_WIDE_PAGE);
 
   // ─── Queries (cached 30s, only loaded while the search is active) ──────
 
@@ -440,7 +485,10 @@ export function usePodSearch({
         category: "person",
         primary: p.name ?? p.email,
         secondary: `${p.email} · ${p.primaryRole} · ${p.workspaceCount} ws`,
-        href: SEARCH_DESTINATION.person.href(p.id),
+        // One person's page is the admin's: a member lands on their row.
+        href: isAdmin
+          ? SEARCH_DESTINATION.person.href(p.id)
+          : navHref("members", { focus: p.id }),
       });
       if (bucket.length >= cap) break;
     }
@@ -596,6 +644,9 @@ export function usePodSearch({
     }
     matches.push(...bucket);
 
+    // Pages — only once words are typed: the menu already lists them.
+    matches.push(...pageResults(pages, q).slice(0, cap));
+
     // Audit events — most recent first; backend already returns newest-first.
     bucket = [];
     const auditItems = auditQuery.data?.events ?? [];
@@ -627,6 +678,8 @@ export function usePodSearch({
     findCurrent,
     proposalsQuery.data,
     auditQuery.data,
+    isAdmin,
+    pages,
   ]);
 
   // A catalog or a list whose read failed is said, never folded into "no
@@ -700,6 +753,8 @@ export function SearchModal({
 }: SearchModalProps) {
   const router = useRouter();
   const role = useConsoleRole();
+  // Alone on its page: no backdrop, no top offset.
+  const bare = useCommandBarHost() !== null;
   const [query, setQuery] = useState("");
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listboxId = useId();
@@ -794,7 +849,8 @@ export function SearchModal({
       openHref(row.result.href, click);
       onClose();
     } else if (row.kind === "process" && row.how.act === "page") {
-      router.push(processHref(role, row.process.id));
+      const href = processHref(role, row.process.id);
+      if (!handOver(href)) router.push(href);
       onClose();
     } else routes.take(row);
   }
@@ -863,8 +919,9 @@ export function SearchModal({
       placement="top"
       size="xl"
       hideCloseButton
+      backdrop={bare ? "transparent" : "opaque"}
       classNames={{
-        base: "mt-[10vh]",
+        base: bare ? "m-0 sm:m-0" : "mt-[10vh]",
         wrapper: "items-start",
       }}
     >

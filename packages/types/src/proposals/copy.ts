@@ -145,6 +145,31 @@ export const en = {
     "Events from {service} arrive in “{source}”",
   "proposals.reading.outbound.deploy.sends": "The code it ships",
   "proposals.reading.outbound.deploy.sentence": "{what}.",
+  // A send an automation that asks first planned (`automation.send`).
+  "proposals.reading.automationSend.requestHeading":
+    "Send a {method} request to {host}",
+  "proposals.reading.automationSend.postHeading": "Post a message in {where}",
+  "proposals.reading.outbound.automationSend.request.sends": "The request",
+  "proposals.reading.outbound.automationSend.request.sentence":
+    "Sends a {method} request to {host}, once.",
+  "proposals.reading.outbound.automationSend.request.returns":
+    "Returns what {host} answers",
+  "proposals.reading.outbound.automationSend.headers": "Headers: {names}",
+  "proposals.reading.outbound.automationSend.usesSecret":
+    "Uses one of your saved secrets (not shown here)",
+  "proposals.reading.outbound.automationSend.post.sentence":
+    "Posts this message in {where}, once.",
+  "proposals.reading.outbound.automationSend.post.returns":
+    "Returns the posted message",
+  "proposals.reading.outbound.automationSend.where.channel":
+    "the channel it names",
+  "proposals.reading.outbound.automationSend.where.entityRoom":
+    "the record’s own room",
+  "proposals.reading.outbound.automationSend.where.personal":
+    "your personal thread",
+  "proposals.reading.outbound.automationSend.where.feed": "your feed",
+  "proposals.reading.outbound.automationSend.where.run":
+    "this automation’s channel",
   // A FAILED REQUEST'S HANDLING (`./readings/failure.ts`, decision A1): who
   // fixes it now. `{agent}` is the name of the AI that asked (content).
   "proposals.failure.sentBack":
@@ -318,6 +343,32 @@ export const fr: Catalog<typeof en> = {
     "Les événements de {service} arrivent dans «\u00a0{source}\u00a0»",
   "proposals.reading.outbound.deploy.sends": "Le code livré",
   "proposals.reading.outbound.deploy.sentence": "{what}.",
+  "proposals.reading.automationSend.requestHeading":
+    "Envoyer une requête {method} à {host}",
+  "proposals.reading.automationSend.postHeading":
+    "Publier un message dans {where}",
+  "proposals.reading.outbound.automationSend.request.sends": "La requête",
+  "proposals.reading.outbound.automationSend.request.sentence":
+    "Envoie une requête {method} à {host}, une seule fois.",
+  "proposals.reading.outbound.automationSend.request.returns":
+    "Renvoie la réponse de {host}",
+  "proposals.reading.outbound.automationSend.headers":
+    "En-têtes\u00a0: {names}",
+  "proposals.reading.outbound.automationSend.usesSecret":
+    "Utilise l’un de vos secrets enregistrés (non affiché ici)",
+  "proposals.reading.outbound.automationSend.post.sentence":
+    "Publie ce message dans {where}, une seule fois.",
+  "proposals.reading.outbound.automationSend.post.returns":
+    "Renvoie le message publié",
+  "proposals.reading.outbound.automationSend.where.channel": "le canal indiqué",
+  "proposals.reading.outbound.automationSend.where.entityRoom":
+    "l’espace de discussion de la fiche",
+  "proposals.reading.outbound.automationSend.where.personal":
+    "votre fil personnel",
+  "proposals.reading.outbound.automationSend.where.feed":
+    "votre fil d’actualité",
+  "proposals.reading.outbound.automationSend.where.run":
+    "le canal de cette automatisation",
   "proposals.failure.sentBack":
     "Un problème est survenu\u00a0: renvoyé à {agent} pour correction",
   "proposals.failure.sentBackUnnamed":

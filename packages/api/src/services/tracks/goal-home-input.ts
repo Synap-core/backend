@@ -78,7 +78,9 @@ export const GOAL_MOVE_WORDS_KEY = "movesTo" as const;
 /**
  * A reviewer reads the home and the move in words, so what they send back no
  * longer holds them. That is not a decision to drop them: put them back as
- * they were stored.
+ * they were stored. The words themselves are never kept, on any goal request:
+ * only the pod writes them, for one reader, and the title is trusted as the
+ * pod's when they are there (`saysMoreThanTheGoal`, readings/title.ts).
  */
 export function keepGoalRequest(
   before: unknown,
@@ -93,8 +95,7 @@ export function keepGoalRequest(
     ["home", GOAL_HOME_WORDS_KEY],
     ["move", GOAL_MOVE_WORDS_KEY],
   ] as const) {
-    if (!stored[key]) continue;
-    next[key] = stored[key];
+    if (stored[key]) next[key] = stored[key];
     delete next[words];
   }
 }

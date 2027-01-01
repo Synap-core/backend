@@ -67,6 +67,9 @@ concurrency:
   # ONE group: two passes never run at once, so a PR is never enqueued twice
   # and a victim never run twice. A newer pending pass replaces an older one;
   # a PR's own pass lost that way is judged by the next sweep (<= 15 min).
+  # The same rule can replace every waiting sweep on a busy day, so a PR's own
+  # pass is a sweep when none has finished in the last 15 min (merge-bot.mjs,
+  # sweepIsDue).
   # A comment's pass (only dequeues, never enqueues) has its own group per
   # PR: every PR comment starts a run, most skipped by the job's `if`, and a
   # skipped run would otherwise take the one pending slot of the enqueue
@@ -95,12 +98,13 @@ jobs:
     # fails if this line goes.
     environment: ci-bots
     permissions:
-      # Reads: PRs, check runs, workflow runs. checks: write = the once-only
+      # Reads: PRs, check runs, workflow runs. actions: write = run a draft's
+      # held run again (scripts/ci/queue-first.mjs). checks: write = the once-only
       # "Re-run after main green" marker. Every write that must START CI goes
       # through the app token below, not this one.
       contents: read
       pull-requests: read
-      actions: read
+      actions: write
       checks: write
     env:
       MERGE_BOT_CONFIGURED: ${{ secrets.SYNAP_MERGE_BOT_APP_ID != '' && secrets.SYNAP_MERGE_BOT_KEY != '' }}
@@ -111,6 +115,8 @@ jobs:
         with:
           sparse-checkout: |
             scripts/ci/merge-bot.mjs
+            scripts/ci/queue-first.mjs
+            scripts/ci/fix-names.mjs
             scripts/ci/queue-verdict.mjs
             scripts/ci/release-gate-wait.mjs
             scripts/layout/hold.mjs

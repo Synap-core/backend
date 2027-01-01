@@ -165,10 +165,13 @@ describe("release-gate-judge: ci.yml wiring", () => {
     .slice(1)
     .map((block) => ({
       id: /^ {2}([A-Za-z0-9_-]+):/.exec(block)?.[1] ?? "",
-      name: (/^ {4}name: (.+)$/m.exec(block)?.[1] ?? "").replace(
-        /^"(.*)"$/,
-        "$1"
-      ),
+      // Renamed only while a draft waits for the merge queue.
+      name: (/^ {4}name: (.+)$/m.exec(block)?.[1] ?? "")
+        .replace(/^"(.*)"$/, "$1")
+        .replace(
+          /^\$\{\{ needs\.changes\.outputs\.held == 'true' && '[^']*' \|\| '([^']*)' \}\}$/,
+          "$1"
+        ),
       if: /^ {4}if: (.+)$/m.exec(block)?.[1] ?? "",
       needs: (/^ {4}needs: \[(.*)\]$/m.exec(block)?.[1] ?? "")
         .split(",")

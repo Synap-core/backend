@@ -13,10 +13,12 @@
  *    FRAME_READ_UNDECLARED and the card FAILS, loudly (rules out "a missing
  *    declaration hides as not yours");
  *  - signed out, too many at once and a pod that never answered are typed
- *    (contract 70) and the card FAILS saying which (rules out one sentence
+ *    (contract 79) and the card FAILS saying which (rules out one sentence
  *    for every failure, and rules out hiding them);
  *  - a failure the door did not type (a 500, a plain Error) carries NO code
  *    (rules out a guessed code);
+ *  - a write whose answer was lost carries NO code, as before 79: a code says
+ *    nothing was stored (rules out a line sent twice);
  *  - a write's typed denial keeps its code; an approved answer never
  *    carries one (rules out a code leaking onto a success);
  *  - a message from an OLDER host (no code) still rejects with its words,
@@ -424,6 +426,35 @@ describe("a write's denial keeps its code; a success never carries one", () => {
       error: "Entity not found",
       code: "NOT_FOUND",
     });
+  });
+
+  it("a write that failed for a read's reason carries no code: it is not known whether it was stored", async () => {
+    const lost: Array<() => Promise<CellBridgeMutateResult>> = [
+      async () => {
+        throw offline();
+      },
+      async () => {
+        throw clientError("x", { code: "UNAUTHORIZED" });
+      },
+      async () => {
+        throw clientError("x", { code: "TOO_MANY_REQUESTS" });
+      },
+      // A write door that typed the failure itself (`act`).
+      async () => ({
+        status: "denied",
+        data: { result: "failed" },
+        error: "x",
+        code: "UNREACHABLE",
+      }),
+    ];
+    for (const write of lost) {
+      const posted = await moduleHostAnswers(new Error("x"), write);
+      expect(posted[1]).toMatchObject({
+        type: "synap:mutate:result",
+        status: "denied",
+      });
+      expect(posted[1]).not.toHaveProperty("code");
+    }
   });
 
   it("a write whose status is unreadable keeps the pod's own words (and a typed code)", async () => {

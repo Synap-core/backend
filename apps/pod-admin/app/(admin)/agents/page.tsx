@@ -1,7 +1,10 @@
 "use client";
 
 /**
- * Agents — every agent that can reach this pod, grouped by HOW IT RUNS
+ * Agents — a member gets their own agents (`_lib/member-agents-page.tsx`).
+ * The rest of this file is the pod admin's page:
+ *
+ * every agent that can reach this pod, grouped by HOW IT RUNS
  * (variant A, founder 10–11 Dec 2026): the person's own AI pinned first
  * ("Your AI"), then Managed by Synap · On a computer · Connects by itself.
  * The grouping teaches the three ways without a sentence; the words
@@ -25,6 +28,7 @@
  */
 
 import { Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Button } from "@heroui/react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { AgentRunsOn } from "@synap-core/types/agents";
@@ -37,6 +41,7 @@ import { agentHref, navHref, personHref } from "../../../lib/console-nav";
 import { trpc } from "../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
 import { formatRelative } from "../../../lib/format";
+import { getQueryKey } from "@trpc/react-query";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { PageFallback, PageHeader, PageShell } from "../components/page-header";
 import {
@@ -75,7 +80,10 @@ import { AgentListRow, type AgentOwnerFace } from "./_lib/agent-list-row";
 import type { PersonalityLike } from "../../_lib/object/views/agent-tabs";
 import { AgentRoleChip, useAgentRoles } from "./_lib/agent-role-chip";
 import { agentRoleFace, type AgentRolesRead } from "./_lib/agent-role";
+import { FindInMarketplace } from "../marketplace/_lib/marketplace-link";
 import { AddAgentButton } from "./_lib/add-agent";
+import { MemberAgentsPage } from "./_lib/member-agents-page";
+import { useConsoleRole } from "../components/side-nav-role";
 import { en, fr } from "./_lib/copy";
 
 const CATALOGS = { en, fr };
@@ -99,9 +107,10 @@ const GROUP_DOOR: Partial<
 };
 
 export default function AgentsPage() {
+  const role = useConsoleRole();
   return (
     <Suspense fallback={<PageFallback />}>
-      <AgentsInner />
+      {role === "admin" ? <AgentsInner /> : <MemberAgentsPage />}
     </Suspense>
   );
 }
@@ -282,7 +291,16 @@ function AgentsInner() {
 
   return (
     <PageShell>
-      <PageHeader title={resolveObjectNounPlural("agent")} />
+      <PageHeader
+        title={resolveObjectNounPlural("agent")}
+        actions={
+          <FindInMarketplace
+            kind="agent"
+            label={t("member.find")}
+            reads={() => [getQueryKey(trpc.agentUsers.roster)]}
+          />
+        }
+      />
 
       <ListToolbar
         search={
@@ -295,18 +313,15 @@ function AgentsInner() {
         }
         filters={
           <>
-            {/* On a phone the row keeps search, Status and the + (as the
-                preview's phone list); Works for joins from `sm` up. */}
+            {/* On a phone the row scrolls sideways (page grammar §9). */}
             {worksForOptions.length > 1 && (
-              <span className="hidden sm:contents">
-                <FilterChip
-                  label={t("filter.worksFor")}
-                  allLabel={t("filter.worksFor.all")}
-                  options={worksForOptions}
-                  value={worksFor}
-                  onChange={setWorksFor}
-                />
-              </span>
+              <FilterChip
+                label={t("filter.worksFor")}
+                allLabel={t("filter.worksFor.all")}
+                options={worksForOptions}
+                value={worksFor}
+                onChange={setWorksFor}
+              />
             )}
             {statusOptions.length > 0 && (
               <FilterChip
@@ -366,7 +381,26 @@ function AgentsInner() {
           </div>
         ) : found.length === 0 && filtered ? (
           <ResourceRowEmpty
-            message={ts("listSearch.none", { query: search.query })}
+            message={
+              search.query ? (
+                ts("listSearch.none", { query: search.query })
+              ) : (
+                <span className="flex flex-col items-center gap-2">
+                  {t("list.noneFiltered")}
+                  <Button
+                    size="sm"
+                    variant="flat"
+                    radius="md"
+                    onPress={() => {
+                      setWorksFor(null);
+                      setStatus(null);
+                    }}
+                  >
+                    {t("list.clearFilters")}
+                  </Button>
+                </span>
+              )
+            }
           />
         ) : (
           // A group with no agent is omitted: the grouping is the lesson,

@@ -22,7 +22,12 @@ import {
 import { readPlaybookParams } from "@synap/playbooks";
 import {
   MEASURE_CHECK_VERB,
+  MEASURE_PARAM_KEYS,
+  MEASURE_PERIODS,
+  MEASURE_REDUCES,
   filterValueParam,
+  measureKeyParam,
+  measureParamPaths,
 } from "../services/capabilities/measure-check.js";
 import { findGoalPlaceholderProblems } from "../services/playbooks/goal-references.js";
 
@@ -251,6 +256,33 @@ export function goalTemplateStartProblems(
         });
     });
   });
+  // `period: { param }` and `reduce: { param }`: a choice the person makes
+  // at the start, among values the check takes.
+  const choices: Record<
+    (typeof MEASURE_PARAM_KEYS)[number],
+    readonly string[]
+  > = { period: MEASURE_PERIODS, reduce: MEASURE_REDUCES };
+  checksOf(pb).forEach((c, i) => {
+    const measure = c.check?.params as Record<string, unknown> | undefined;
+    for (const key of MEASURE_PARAM_KEYS) {
+      const name = measureKeyParam(measure?.[key]);
+      if (name === null) continue;
+      const allowed = choices[key];
+      const param = declaredParams.find((p) => p.name === name);
+      const options = param?.options ?? [];
+      if (
+        param?.type !== "choice" ||
+        options.length === 0 ||
+        options.some((o) => !allowed.includes(o)) ||
+        (param.default !== undefined &&
+          !allowed.includes(String(param.default)))
+      )
+        problems.push({
+          path: ["criteria", i, "check", "params", key],
+          message: `${key} reads "${name}", which must be a choice param the template declares, its options and default among ${allowed.join(", ")}. ${known}`,
+        });
+    }
+  });
   const read = readGoalTemplate(pb.metadata);
   if ("problems" in read) return [...problems, ...read.problems];
   const byKey = new Map(checksOf(pb).map((c) => [c.key, c]));
@@ -287,15 +319,10 @@ export function criteriaParamProblems(
     "names a param, which only a goal template (metadata.goal) fills: write the value itself";
   const problems: GoalTemplateProblem[] = [];
   checksOf(pb).forEach((c, i) => {
-    const at = ["criteria", i, "check", "params"];
-    const measure = c.check?.params as
-      { params?: { windowDays?: unknown }; filters?: unknown } | undefined;
-    if (windowDaysParam(measure?.params?.windowDays) !== null)
-      problems.push({ path: [...at, "params", "windowDays"], message });
-    if (Array.isArray(measure?.filters))
-      measure.filters.forEach((f, j) => {
-        if (filterValueParam(f) !== null)
-          problems.push({ path: [...at, "filters", j, "value"], message });
+    for (const path of measureParamPaths(c.check?.params))
+      problems.push({
+        path: ["criteria", i, "check", "params", ...path],
+        message,
       });
   });
   return problems;

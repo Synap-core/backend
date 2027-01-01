@@ -6,13 +6,14 @@
  * a person family (`person-projector.ts`), recomputed for the people the fact
  * may move. An empty list is a gap written down: never enqueued.
  *
- * No fact exists for a notification read or actioned, a space invite or a
- * convertible goal: those move at the 5-minute sweep (`shadow.ts`).
+ * What moves with no fact at all is brought right by the 5-minute tick, and
+ * named there (`no-event.ts`).
  */
 import { FOCUS_SESSION_CLOSED_EVENT_TYPE } from "../../focus-sessions/close-event.js";
-import type { PersonFamily } from "./person-projector.js";
+import type { PersonFamily } from "./kinds.js";
 
-export type AttentionTarget = "session" | PersonFamily;
+/** `thing` = the rows ABOUT the entity that moved (`targetsAbout`). */
+export type AttentionTarget = "session" | "thing" | PersonFamily;
 
 export const ATTENTION_FACT_TYPES = {
   // A session finishing or closing also settles its unfinished capture.
@@ -35,7 +36,8 @@ export const ATTENTION_FACT_TYPES = {
   // Its session's rows (an agent's proposal is evidence the class reads), and
   // the clusters of the people who review it.
   "proposal.created.completed": ["session", "proposal"],
-  "proposal.transition.completed": ["session", "proposal"],
+  // An approval may land something only the person can turn on.
+  "proposal.transition.completed": ["session", "proposal", "access"],
   "playbook_run.transition.completed": ["session"],
   "capture.complete.completed": ["capture"],
   "notification.created.completed": ["notification"],
@@ -44,9 +46,9 @@ export const ATTENTION_FACT_TYPES = {
   "apiKey.update.completed": ["access"],
   "apiKey.revoke.completed": ["access"],
   "apiKey.rotate.completed": ["access"],
-  // TODO: the thing an ask holds up (`blocks`) moved: no read maps an entity
-  // to the sessions it blocks yet.
-  "entity.transition.completed": [],
+  "access_request.decided.completed": ["access"],
+  // A proposed decision accepted, or the thing an ask holds up moved.
+  "entity.transition.completed": ["thing"],
 } as const satisfies Record<string, readonly AttentionTarget[]>;
 
 /** What a fact of this type recomputes; empty = nothing. */

@@ -26,6 +26,9 @@ import {
   initialCreateStatusFloorOfSlug,
   type InitialStatusFloor,
 } from "../lifecycle/initial-status-floor.js";
+import { readStrictestSessionRule } from "../../utils/session-governance.js";
+import { TRIAL_RUN_WRITE_REFUSED_REASON } from "@synap/capability-gate";
+import { TRPCError } from "@trpc/server";
 import { createLogger } from "@synap-core/core";
 
 const logger = createLogger({ module: "capture-graph-governance" });
@@ -72,7 +75,58 @@ type CaptureGraphGovernanceInput = {
   userId: string;
   workspaceId: string | null;
   operations: CompositeProposalOperation[];
+  /**
+   * The session the graph is written in. A session whose writes are proposals
+   * (`forceProposeWrites`, read by the ONE session reader the single-write
+   * gate uses) makes every member propose, so the whole graph is ONE proposal.
+   * Pass `sessionRule` instead when the caller already read it.
+   */
+  sessionId?: string | null;
+  sessionRule?: CaptureSessionRule;
 };
+
+/** What a capture's session says about the capture (the ONE session read). */
+export interface CaptureSessionRule {
+  /** Every write of the session is a proposal. */
+  forceProposeWrites: boolean;
+  /** A TRIAL run's session (the rule lab): nothing it writes may land. */
+  trial: boolean;
+}
+
+/**
+ * Read the rule a capture is written under, through the same reader the
+ * single-write gate uses: the STRICTEST of the session it names and every
+ * session of the request (the one named at the door, the run it comes from;
+ * `readStrictestSessionRule`). An unread session asks first: the graph is
+ * filed for review, never applied on a guess (the floors below fail the same
+ * way). A trial stamp that cannot be read is not assumed: the graph then
+ * proposes, and a proposal of a trial run is still never applied unseen.
+ */
+export async function readCaptureSessionRule(
+  sessionId: string | null | undefined
+): Promise<CaptureSessionRule> {
+  return readStrictestSessionRule([sessionId]);
+}
+
+/**
+ * A TRIAL run's capture is refused whole, as each single write of the run is
+ * (`checkPermissionOrPropose`): nothing filed, nothing applied.
+ */
+export function assertCaptureMayBeFiled(rule: CaptureSessionRule): void {
+  if (rule.trial) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: TRIAL_RUN_WRITE_REFUSED_REASON,
+    });
+  }
+}
+
+/**
+ * The engine's words for a force that is the session's own (rung 2.1 names
+ * it), so the card says the session asks for approval, never "Changes its
+ * kind". The single-write gate passes the same code.
+ */
+export const SESSION_FORCE_REASON = "SESSION_ASKS_FIRST" as const;
 
 /**
  * Whether ANY member of the graph would propose at its own door, and WHY: the
@@ -103,6 +157,11 @@ export async function captureGraphMemberVerdict(
     );
     return { proposes: true, reasonCode: null };
   }
+  // The session's proposal rule, judged by the engine itself (rung 2.1, as
+  // the single-write gate passes it), so its words are the engine's too.
+  const forcePropose = (
+    input.sessionRule ?? (await readCaptureSessionRule(input.sessionId))
+  ).forceProposeWrites;
   for (const key of keys) {
     const lifecycleMove =
       key.subjectType === "entity" &&
@@ -127,6 +186,9 @@ export async function captureGraphMemberVerdict(
         : {}),
       ...(subjectUoValidated !== undefined ? { subjectUoValidated } : {}),
       ...(lifecycleMove ? { lifecycleMove } : {}),
+      ...(forcePropose
+        ? { forcePropose: true, forcedForMemberReason: SESSION_FORCE_REASON }
+        : {}),
       // MCP is an agent WRITE door — prefer the agent's own metadata
       // autoApproveFor, falling back to the workspace override (chat-door rule).
       preferAgentMetadataAutoApproveFor: true,
@@ -155,6 +217,9 @@ export async function captureGraphMemberVerdict(
       workspaceId,
       subjectType: "document",
       action: "create",
+      ...(forcePropose
+        ? { forcePropose: true, forcedForMemberReason: SESSION_FORCE_REASON }
+        : {}),
       preferAgentMetadataAutoApproveFor: true,
     });
     if (gov.decision !== "execute") {

@@ -81,7 +81,7 @@ const notificationType = "session.unblocked" as const;
 const SESSION_UNBLOCKED_NOTIFICATION_TYPE = notificationType;
 
 /** `(dependent, blocker)` — the natural identity of "this unblocking". */
-function unblockGroupKey(sessionId: string, blockerId: string): string {
+export function unblockGroupKey(sessionId: string, blockerId: string): string {
   return `${SESSION_UNBLOCKED_NOTIFICATION_TYPE}:${sessionId}:${blockerId}`;
 }
 
@@ -100,7 +100,7 @@ const SESSION_BLOCKER_GOAL_ENDED_TYPE =
 const TRACK_BLOCKER_ENDED_TYPE = BLOCKER_ENDED_TYPES.track.notificationType;
 
 /** `(dependent, ended goal)` — the natural identity of this news. */
-function blockerEndedGroupKey(
+export function blockerEndedGroupKey(
   type: string,
   dependentId: string,
   goalId: string
@@ -375,6 +375,20 @@ export async function unblockAfterClose(
       if (already) continue;
       freed++;
 
+      // Named only when the person waiting may see it.
+      const [visible] = await db
+        .select({ id: focusSessions.id })
+        .from(focusSessions)
+        .where(
+          and(
+            eq(focusSessions.id, closedId),
+            scopedDb(
+              AccessContext.operator({ userId: dependent.userId })
+            ).predicate(focusSessions)
+          )
+        )
+        .limit(1);
+
       await NotificationService.create({
         type: SESSION_UNBLOCKED_NOTIFICATION_TYPE,
         userId: dependent.userId,
@@ -388,7 +402,8 @@ export async function unblockAfterClose(
           sessionId: dependent.id,
           sessionTitle: dependent.title,
           blockerSessionId: closedId,
-          blockerTitle: closed?.title ?? "A blocking session",
+          blockerTitle:
+            visible && closed.title ? closed.title : "A blocking session",
         },
         rethrowFailure: true,
       });

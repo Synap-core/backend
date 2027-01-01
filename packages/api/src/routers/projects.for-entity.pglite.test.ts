@@ -53,6 +53,7 @@ vi.mock("../utils/audit-log.js", () => ({ auditLog: vi.fn() }));
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { projectsRouter } from "./projects.js";
+import { pgliteTableDdl } from "../__tests__/pglite-ddl.js";
 
 const U = randomUUID();
 const OTHER = randomUUID();
@@ -68,29 +69,6 @@ const T = randomUUID();
 const LOOSE = randomUUID();
 const PRIV = randomUUID();
 
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    const pk = c.primary
-      ? ` primary key${type === "uuid" ? " default gen_random_uuid()" : ""}`
-      : "";
-    // A boolean flag keeps its real default (`projects.sample` is NOT NULL
-    // DEFAULT false, 0347): without it a seeded row reads NULL, a value the
-    // real column can never hold.
-    const def =
-      c.name === "created_at" || c.name === "updated_at"
-        ? " default now()"
-        : type === "boolean" && typeof c.default === "boolean"
-          ? ` default ${c.default}`
-          : "";
-    return `"${c.name}" ${type}${pk}${def}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
 const q = (sql: string, params?: unknown[]) => h.client!.query(sql, params);
 
 const caller = () =>
@@ -106,7 +84,7 @@ beforeAll(async () => {
       !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
   );
   const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
-  for (const t of byName.values()) await h.client!.exec(ddlFor(t));
+  for (const t of byName.values()) await h.client!.exec(pgliteTableDdl(t));
 
   for (const u of [U, OTHER]) {
     await q(`insert into users (id, email) values ($1, $2)`, [

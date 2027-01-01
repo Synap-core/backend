@@ -1,5 +1,5 @@
 /**
- * The Public copy section's ONE state (`publicSectionView`), and the policy
+ * The public link's ONE state (`publicSectionView`), and the policy
  * edit its Allow button sends (`allowPublicDocumentCopies`).
  *
  * The discriminating rows: a live copy under a policy that now DENIES is
@@ -29,11 +29,9 @@ const base: PublicSectionInput = {
       publication: null,
     },
   },
+  linkRead: { state: "read", link: null, noAddress: false },
   heldLink: null,
   noAddress: false,
-  confirmingStop: false,
-  pending: null,
-  failure: null,
 };
 const withStatus = (
   data: Partial<
@@ -57,22 +55,22 @@ const LIVE = {
   hasToken: true,
 };
 
-describe("a page made from a document", () => {
-  const madePage = (canShare: boolean, type = "html") =>
+describe("a web page, opened as itself", () => {
+  const webPage = (canShare: boolean, type = "html") =>
     publicSectionView({
       ...base,
-      madePage: true,
+      webPage: true,
       document: { state: "read", canShare, type },
     }).kind;
 
   it("is offered; who may is the pod's answer, not `canShare`", () => {
-    expect(madePage(true)).toBe("off");
+    expect(webPage(true)).toBe("off");
     // `canShare` is also false where the space's policy says no, and that
     // state has its own words and next step.
-    expect(madePage(false)).toBe("off");
+    expect(webPage(false)).toBe("off");
   });
 
-  it("any other stored page is still not", () => {
+  it("as the body of something else it is still not", () => {
     expect(
       publicSectionView({
         ...base,
@@ -106,6 +104,13 @@ describe("publicSectionView", () => {
         document: { state: "read", canShare: true, type: "html" },
       })
     ).toEqual({ kind: "notText" });
+    // Nobody can: never blamed on the right of who looks.
+    expect(
+      publicSectionView({
+        ...base,
+        document: { state: "read", canShare: false, type: "html" },
+      })
+    ).toEqual({ kind: "notText" });
   });
 
   it("the status: not asked yet, asking, failed", () => {
@@ -121,11 +126,11 @@ describe("publicSectionView", () => {
   });
 
   it("allowed and nothing live: off (Publish)", () => {
-    expect(publicSectionView(base)).toEqual({ kind: "off" });
+    expect(publicSectionView(base)).toEqual({ kind: "off", canTurnOff: false });
     // A drafted (unpublished) row is not live either.
     expect(
       publicSectionView(withStatus({ publication: { ...LIVE, live: false } }))
-    ).toEqual({ kind: "off" });
+    ).toEqual({ kind: "off", canTurnOff: false });
   });
 
   it("a live copy under a policy that now denies: still live, can't be updated", () => {
@@ -140,7 +145,7 @@ describe("publicSectionView", () => {
       publicSectionView(
         withStatus({ availability: "policy_denies", canAllowInSpace: true })
       )
-    ).toEqual({ kind: "policyOff", canAllow: true });
+    ).toEqual({ kind: "policyOff", canAllow: true, askWho: null });
   });
 
   it("refused: never a publication, whatever the answer carries; it says why", () => {
@@ -167,7 +172,7 @@ describe("publicSectionView", () => {
     });
   });
 
-  it("live: the held link, the day, public pages off; the confirm replaces it", () => {
+  it("live: the held link, the day, public pages off", () => {
     const view = publicSectionView({
       ...withStatus({ publication: LIVE, publicPagesOn: false }),
       heldLink: "https://admin.x/d/t",
@@ -178,13 +183,55 @@ describe("publicSectionView", () => {
       canUpdate: true,
       pagesOff: true,
     });
+    // The pod did not keep this one: it is here only this once.
+    expect(view).toMatchObject({ once: true, linkState: "read" });
     expect((view as { publishedAt: Date }).publishedAt).toBeInstanceOf(Date);
+  });
+});
+
+describe("the live link, as the pod gives it back", () => {
+  const live = (over: Partial<PublicSectionInput>) =>
+    publicSectionView({ ...withStatus({ publication: LIVE }), ...over });
+
+  it("the pod's own comes first, and is not a last chance", () => {
     expect(
-      publicSectionView({
-        ...withStatus({ publication: LIVE }),
-        confirmingStop: true,
+      live({
+        linkRead: { state: "read", link: "kept", noAddress: false },
+        heldLink: "handed",
       })
-    ).toEqual({ kind: "confirmStop" });
+    ).toMatchObject({ link: "kept", once: false });
+  });
+
+  it("not read yet, or not readable, is never 'not kept'", () => {
+    expect(live({ linkRead: { state: "loading" } })).toMatchObject({
+      link: null,
+      linkState: "loading",
+      once: false,
+    });
+    expect(live({ linkRead: { state: "failed" } })).toMatchObject({
+      link: null,
+      linkState: "failed",
+    });
+    // One just handed out is there whatever the read says.
+    expect(
+      live({ linkRead: { state: "failed" }, heldLink: "handed" })
+    ).toMatchObject({ link: "handed", linkState: "read", once: false });
+  });
+
+  it("an older pod says nothing of an older version: not marked", () => {
+    expect(live({})).toMatchObject({ behind: false });
+    expect(
+      publicSectionView(withStatus({ publication: { ...LIVE, behind: true } }))
+    ).toMatchObject({ behind: true });
+  });
+
+  it("how its text stands is the pod's answer; one that does not say is not guessed", () => {
+    expect(live({})).toMatchObject({ text: null });
+    expect(
+      publicSectionView(
+        withStatus({ publication: { ...LIVE, text: "unread" } })
+      )
+    ).toMatchObject({ text: "unread" });
   });
 });
 

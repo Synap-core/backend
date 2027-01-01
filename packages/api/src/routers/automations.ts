@@ -25,8 +25,10 @@ import { automationGoalsAndHealth } from "../services/playbooks/workers.js";
 import { userVisibleWhere } from "../utils/user-visible-where.js";
 import { assertWorkspaceWrite } from "../utils/workspace-write-access.js";
 import {
+  assertMayStartAutomation,
   assertOwnerChangesAutomation,
   assertRunInputAllowed,
+  assertSubAutomationsSameOwner,
 } from "../services/automations/owner-rule.js";
 import {
   checkPermissionOrPropose,
@@ -75,9 +77,15 @@ import {
 } from "../services/capabilities/action-projection.js";
 import { validateTriggerFilters } from "@synap-core/types/automations/filter-operators";
 import {
+  findStepsRefusal,
+  recordClauseRefusal,
+} from "../utils/record-clause-where.js";
+import {
+  keepRecordClause,
   actionPhrase,
   eventPatternWhenText,
   readAutomationAudience,
+  readAutomationReadScope,
   readAutomationSaveSpace,
   readMaxAiDispatchesPerDay,
   readMaxRunsPerDay,
@@ -743,6 +751,33 @@ function assertValidTriggerFilters(filters: unknown): void {
 }
 
 /**
+ * CREATE/UPDATE-DOOR GATE for `triggerConfig.record` ("...and the record
+ * matches"): the matcher's own reader, then the clause compiled as the matcher
+ * compiles it. `toCome`: a package not installed yet may bring the kind the
+ * clause names, so only its shape is judged; the install's create judges it.
+ */
+async function assertValidRecordClause(
+  triggerType: string,
+  triggerConfig: Record<string, unknown>,
+  createdBy: string,
+  toCome?: ToCome
+): Promise<void> {
+  if (triggerConfig.record === undefined || triggerConfig.record === null)
+    return;
+  const refuse = (message: string) =>
+    new TRPCError({ code: "BAD_REQUEST", message });
+  if (triggerType !== "event") {
+    throw refuse(
+      `triggerConfig.record asks about the record an event is about: a ${triggerType} trigger has none.`
+    );
+  }
+  const refusal = await recordClauseRefusal(triggerConfig, createdBy, {
+    shapeOnly: !!toCome,
+  });
+  if (refusal) throw refuse(refusal);
+}
+
+/**
  * CREATE/UPDATE-DOOR GATE for `triggerConfig.maxRunsPerDay` — the SAME reader
  * the trigger matcher enforces it with (`readMaxRunsPerDay`), so the door can
  * never store a cap the runtime would ignore.
@@ -768,10 +803,21 @@ function assertValidDailyCap(triggerConfig: unknown): void {
  * goes through `gateAgentAutomationChange`; nothing here bypasses either.
  */
 const TRIGGER_CONFIG_DESCRIPTION =
-  "Trigger settings. audience: whose events a POD-WIDE automation answers to — 'me' (default; the person's own events and their agents') or 'everyone' (any member's, in a space the person can see). saveWorkspaceId: the space a POD-WIDE automation saves to when its run is in no space; without it such a run changes no record.";
+  "Trigger settings. audience: whose events a POD-WIDE automation answers to — 'me' (default; the person's own events and their agents') or 'everyone' (any member's, in a space the person can see). saveWorkspaceId: the space a POD-WIDE automation saves to when its run is in no space; without it such a run changes no record. record: an event trigger's '...and the record matches', { profileSlug, filters: [{ field, operator, value }] } in the view filter grammar; an update that omits it keeps it, null removes it.";
 
 function assertValidAudience(triggerConfig: unknown): void {
   const result = readAutomationAudience(triggerConfig);
+  if (!result.ok) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: result.error });
+  }
+}
+
+/**
+ * CREATE/UPDATE-DOOR GATE for `triggerConfig.readScope`: the SAME reader the
+ * executor reads its runs' records with (`readAutomationReadScope`).
+ */
+function assertValidReadScope(triggerConfig: unknown): void {
+  const result = readAutomationReadScope(triggerConfig);
   if (!result.ok) {
     throw new TRPCError({ code: "BAD_REQUEST", message: result.error });
   }
@@ -886,6 +932,14 @@ function assertFilteredAiFanout(flowDefinition: unknown): void {
   if (error) throw new TRPCError({ code: "BAD_REQUEST", message: error });
 }
 
+/** CREATE/UPDATE-DOOR GATE for a find step's filters (`findStepsRefusal`). */
+async function assertFindStepsReadable(
+  ...args: Parameters<typeof findStepsRefusal>
+): Promise<void> {
+  const refusal = await findStepsRefusal(...args);
+  if (refusal) throw new TRPCError({ code: "BAD_REQUEST", message: refusal });
+}
+
 /**
  * What a package brings before its automations are made, so that naming it is
  * not an error yet. `unsure`: it also brings things nobody could list here, so
@@ -947,8 +1001,15 @@ async function checkAutomationDefinition(
   if (input.triggerType === "event") {
     assertValidTriggerFilters(input.triggerConfig.filters);
   }
+  await assertValidRecordClause(
+    input.triggerType,
+    input.triggerConfig,
+    createdBy,
+    toCome
+  );
   assertValidDailyCap(input.triggerConfig);
   assertValidAudience(input.triggerConfig);
+  assertValidReadScope(input.triggerConfig);
   await assertValidSaveSpace(
     database,
     input.triggerConfig,
@@ -978,6 +1039,15 @@ async function checkAutomationDefinition(
     throw new TRPCError({ code: "BAD_REQUEST", message: flowError });
   }
   assertFilteredAiFanout(input.flowDefinition);
+  await assertFindStepsReadable(input.flowDefinition, createdBy, {
+    // A package not installed yet may bring the kind a step names.
+    shapeOnly: !!toCome,
+  });
+  await assertSubAutomationsSameOwner(
+    database,
+    createdBy,
+    input.flowDefinition
+  );
   return { playbooksById };
 }
 
@@ -2710,6 +2780,7 @@ export const automationsRouter = router({
         rows,
         ...(input.entityId ? { entityId: input.entityId } : {}),
         profileSlug: input.profileSlug ?? "",
+        workspaceId: input.workspaceId,
       });
 
       const ranked = rankRouteCandidates({
@@ -3307,7 +3378,8 @@ export const automationsRouter = router({
         database,
         ctx.userId,
         existing.createdBy,
-        input
+        input,
+        existing
       );
       await assertKeyMayWrite({
         subjectType: "automation",
@@ -3371,8 +3443,16 @@ export const automationsRouter = router({
             (input.triggerConfig as Record<string, unknown>).filters
           );
         }
+        // A clause the caller did not send was judged when it was stored: it
+        // never blocks an edit on a screen that cannot show it.
+        await assertValidRecordClause(
+          effectiveTriggerType,
+          input.triggerConfig,
+          existing.createdBy
+        );
         assertValidDailyCap(input.triggerConfig);
         assertValidAudience(input.triggerConfig);
+        assertValidReadScope(input.triggerConfig);
         await assertValidSaveSpace(
           database,
           input.triggerConfig,
@@ -3422,6 +3502,16 @@ export const automationsRouter = router({
           });
         }
         assertFilteredAiFanout(input.flowDefinition);
+        await assertFindStepsReadable(
+          input.flowDefinition,
+          existing.createdBy,
+          { stored: existing.flowDefinition }
+        );
+        await assertSubAutomationsSameOwner(
+          database,
+          existing.createdBy,
+          input.flowDefinition
+        );
         await placeFlowByPlaybooks(
           database,
           updateFlow.playbooksById,
@@ -3567,7 +3657,11 @@ export const automationsRouter = router({
         const { triggerConfig } = await bindDeclaredWebhookSource({
           workspaceId: existing.workspaceId,
           triggerType,
-          triggerConfig: input.triggerConfig,
+          triggerConfig: keepRecordClause(
+            triggerType,
+            input.triggerConfig,
+            existing.triggerConfig
+          ),
         });
         updates.triggerConfig = await withCronTimezone(database, {
           triggerType,
@@ -4393,9 +4487,11 @@ export const automationsRouter = router({
         }
       }
 
-      // A hand-started run reads as the owner: its input is the owner's to
-      // give (`assertRunInputAllowed`), except what a server door composed
-      // itself (`ctx.runInputFromDoor`).
+      // A hand-started run works as the owner: a flow that uses the owner's
+      // accounts is started only by them (`assertMayStartAutomation`), and
+      // its input is the owner's to give (`assertRunInputAllowed`), except
+      // what a server door composed itself (`ctx.runInputFromDoor`).
+      await assertMayStartAutomation(database, ctx.userId, existing);
       await assertRunInputAllowed(
         database,
         ctx.userId,

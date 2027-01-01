@@ -29,6 +29,7 @@ import {
   getActingAgentUserId,
   ownerAndActor,
   readPodInternalDefault,
+  setSkillVersionContext,
   userVisibleWhere,
   type OwnerAndActor,
   type SQL,
@@ -36,6 +37,7 @@ import {
 import { skills, tools } from "@synap/database/schema";
 import { liveSourceVerbColumn } from "../services/event-sync/live-verbs.js";
 import type { ProviderVerbSpec, SkillInputMap } from "@synap/database/schema";
+import { OFFER_SHAPES, OFFER_TEXT_MAX } from "@synap-core/types/verb-offer";
 import type { CapabilityEnableOffer } from "../services/capabilities/propose-capability-enable.js";
 import {
   getLinksFor,
@@ -82,7 +84,11 @@ import {
 import { parseBoxDeclaration } from "../services/box-runs/box-spec.js";
 import { noteBuiltInRemoved } from "../services/capabilities/built-in-tools-seeded.js";
 import { declaredReadOnly } from "../services/capabilities/capability-drift.js";
-import { checkPodFilesAtAsk } from "../services/capabilities/file-parameters.js";
+import {
+  checkPodFilesAtAsk,
+  requiredToolIdsOf,
+} from "../services/capabilities/file-parameters.js";
+import { reviewedKeysFor } from "../connectors/external-dispatch.js";
 import { describeParameterRepair } from "../services/capabilities/validate-verb-parameters.js";
 import { isQueuedBoxRunResult } from "../services/box-runs/box-runs.js";
 import { auditLog } from "../utils/audit-log.js";
@@ -567,6 +573,14 @@ export async function insertSkillGoverned(
 export const SKILL_DEFINITION_APPLIER: unique symbol = Symbol(
   "skills.definitionApplier"
 );
+
+/** `skills.offer` as the applier hands it over (`projectVerbOffer`). */
+const verbOfferSchema = z.object({
+  text: z.string().min(1).max(OFFER_TEXT_MAX),
+  input: z.string().min(1),
+  accepts: z.enum(OFFER_SHAPES),
+  source: z.string().nullable(),
+});
 
 /** Did the definition applier build this caller context? */
 function isDefinitionApplier(ctx: unknown): boolean {
@@ -1511,6 +1525,12 @@ export const skillsRouter = router({
          * an app's input becomes (a RE_APPROVAL field).
          */
         inputMap: z.record(z.string(), z.unknown()).optional(),
+        /**
+         * What the verb offers for something typed (`skills.offer`, 0610),
+         * already projected by the applier (`projectVerbOffer`). Applier-only,
+         * like `intent`.
+         */
+        offer: verbOfferSchema.optional(),
         /** The acting AGENT identity, when this create is agent-initiated
          *  (e.g. via an MCP tool) — mirrors entities.ts's createEntity input.
          *  Threaded into checkPermissionOrPropose below so an agent-created
@@ -1547,13 +1567,14 @@ export const skillsRouter = router({
       if (
         (input.intent !== undefined ||
           input.urlPatterns !== undefined ||
-          input.inputMap !== undefined) &&
+          input.inputMap !== undefined ||
+          input.offer !== undefined) &&
         !isDefinitionApplier(ctx)
       ) {
         throw new TRPCError({
           code: "FORBIDDEN",
           message:
-            "intent, urlPatterns and inputMap come only from a capability definition; install or update its package instead.",
+            "intent, urlPatterns, inputMap and offer come only from a capability definition; install or update its package instead.",
         });
       }
 
@@ -1695,6 +1716,7 @@ export const skillsRouter = router({
           ...(input.inputMap
             ? { inputMap: input.inputMap as SkillInputMap }
             : {}),
+          ...(input.offer ? { offer: input.offer } : {}),
           // Replayed by the `skill/create` executor through the same
           // `replaceSkillRequiredTools` once the skill row exists.
           ...(requiredToolIds.length
@@ -1795,6 +1817,8 @@ export const skillsRouter = router({
             ...(input.inputMap
               ? { inputMap: input.inputMap as SkillInputMap }
               : {}),
+            // What the verb offers for something typed (applier-only).
+            ...(input.offer ? { offer: input.offer } : {}),
             // Persist the caller-supplied metadata bag (e.g. the marketplace
             // source-link); omitted → the column default `{}` applies.
             ...(metadata ? { metadata } : {}),
@@ -1933,6 +1957,7 @@ export const skillsRouter = router({
           .nullable()
           .optional(),
         inputMap: z.record(z.string(), z.unknown()).nullable().optional(),
+        offer: verbOfferSchema.nullable().optional(),
         /** WHY — shown to the reviewer when an agent's edit is proposed. */
         reasoning: z.string().max(2000).optional(),
         /**
@@ -1963,14 +1988,15 @@ export const skillsRouter = router({
       if (
         (input.intent !== undefined ||
           input.urlPatterns !== undefined ||
-          input.inputMap !== undefined) &&
+          input.inputMap !== undefined ||
+          input.offer !== undefined) &&
         !isDefinitionApplier(ctx) &&
         !personApprovedEdit
       ) {
         throw new TRPCError({
           code: "BAD_REQUEST",
           message:
-            "intent, urlPatterns and inputMap come only from a capability definition; install or update its package instead.",
+            "intent, urlPatterns, inputMap and offer come only from a capability definition; install or update its package instead.",
         });
       }
       // The delivery lives in the bag, so it is patched (and replayed from an
@@ -2228,6 +2254,8 @@ export const skillsRouter = router({
       // The write and its fact commit together (durable events W-d2), on
       // both paths.
       const { updated: _updated, owed } = await db.transaction(async (tx) => {
+        // Who wrote these words: the row keeps its owner whoever edits it.
+        await setSkillVersionContext(tx, { authorId: userId });
         let rows: Awaited<ReturnType<typeof writeSkillRow>>;
         if (filedBase) {
           const [current] = await tx
@@ -2579,6 +2607,11 @@ export const skillsRouter = router({
             capabilityId: skill.id,
             input: input.input ?? {},
             workspaceId: skill.workspaceId,
+            // The key each of its tools is reviewed with (`reviewed-keys.ts`).
+            reviewedKeys: await reviewedKeysFor(
+              await requiredToolIdsOf(skill.id),
+              { userId, verb: skill.name }
+            ),
             // The pod files it would send, named for the reviewer (ids only).
             ...(podFiles.files.length > 0 ? { files: podFiles.files } : {}),
           },

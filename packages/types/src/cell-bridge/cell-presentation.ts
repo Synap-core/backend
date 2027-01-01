@@ -9,8 +9,10 @@
  *            host places it (position, size) and adds no layout UI of its
  *            own: no ring, no Full size row, no reserved empty height.
  *   page     a cell that IS the page of the object it is placed for (founder,
- *            16 Dec 2026, the channel wave, plan b70cb81c: the room, and an
- *            entity's page drawn by a renderer): the host draws NO object
+ *            16 Dec 2026, the channel wave, plan b70cb81c: the room). A cell
+ *            CHOSEN for an object gets the whole view whatever it declares
+ *            (founder, 30 Dec 2026); it declares `page` only to be told where
+ *            it sits and to keep the window controls. The host draws NO object
  *            page around it (no header, no facts, no Advanced, no linked
  *            object chip, no fixed-height box). The cell gets the whole region
  *            and owns its scroll; the host keeps only its WINDOW controls

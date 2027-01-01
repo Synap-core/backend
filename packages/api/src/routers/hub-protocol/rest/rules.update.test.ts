@@ -64,6 +64,8 @@ vi.mock("@synap/database", async (importOriginal) => {
       ): Promise<unknown> {
         return fn(this);
       },
+      // Who wrote the words, said to the transaction.
+      execute: async () => [],
       // The proposal door's one statement (`WITH … UPDATE`).
       $with: () => ({ as: () => ({}) }),
       with() {
@@ -348,6 +350,7 @@ describe("PATCH /rules/:id — an agent PROPOSES", () => {
         id: "prop-1",
         workspaceId: (filed.workspaceId as string | undefined) ?? null,
         agentUserId: AGENT,
+        subjectUserId: USER,
         data: { data: filed.data },
       },
       payload: undefined,

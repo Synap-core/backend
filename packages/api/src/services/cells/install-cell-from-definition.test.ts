@@ -7,6 +7,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { runWithActingAgent } from "@synap/database";
 
 const defineCell = vi.fn(async (_input: Record<string, unknown>) => ({
   typeKey: "stub",
@@ -189,6 +190,30 @@ describe("installCellFromDefinition", () => {
     expect(callArg().minSize).toEqual({ w: 4, h: 3 });
   });
 
+  it("keeps a declared presentation in the cell's config; a declared content resets it", async () => {
+    await installCellFromDefinition({
+      definition: { ...BASE, presentation: "page" },
+      name: "Todo Table",
+      packageSlug: "crm",
+      userId: "u-1",
+    });
+    await installCellFromDefinition({
+      definition: { ...BASE, presentation: "content" },
+      name: "Todo Table",
+      packageSlug: "crm",
+      userId: "u-1",
+    });
+    await installCellFromDefinition({
+      definition: BASE,
+      name: "Todo Table",
+      packageSlug: "crm",
+      userId: "u-1",
+    });
+    expect(callArg(0).defaultConfig).toEqual({ presentation: "page" });
+    expect(callArg(1).defaultConfig).toEqual({});
+    expect(callArg(2).defaultConfig).toBeUndefined();
+  });
+
   it("forwards an EXPLICIT empty externalHosts — revocation must reach the row", async () => {
     // `[]` is the only way a re-published Card can REMOVE an origin it once
     // declared: `defineCell` maps it to null ("reaches no external origin"),
@@ -300,5 +325,24 @@ describe("installCellFromDefinition", () => {
       })
     ).rejects.toThrow(/no key/);
     expect(defineCell).not.toHaveBeenCalled();
+  });
+
+  it("refuses an acting agent, lab preview or not, on a pod that is not a lab", async () => {
+    vi.stubEnv("SYNAP_LAB_POD", "");
+    for (const labPreview of [undefined, true as const]) {
+      await expect(
+        runWithActingAgent("agent-1", () =>
+          installCellFromDefinition({
+            definition: BASE,
+            name: "Todo Table",
+            packageSlug: "crm",
+            userId: "u-1",
+            labPreview,
+          })
+        )
+      ).rejects.toThrow(/An agent cannot write the cell/);
+    }
+    expect(defineCell).not.toHaveBeenCalled();
+    vi.unstubAllEnvs();
   });
 });

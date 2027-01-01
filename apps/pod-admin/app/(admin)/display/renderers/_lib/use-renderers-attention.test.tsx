@@ -29,10 +29,10 @@ import { en } from "./copy";
 import { SYNAP_RENDERERS_SLUG } from "./renderers-model";
 import { useRenderersAttention } from "./use-renderers-attention";
 
-function items(): AttentionItem[] {
+function items(enabled = true): AttentionItem[] {
   let out: AttentionItem[] = [];
   function Probe() {
-    out = useRenderersAttention();
+    out = useRenderersAttention(enabled);
     return null;
   }
   renderToStaticMarkup(<Probe />);
@@ -93,6 +93,11 @@ describe("useRenderersAttention", () => {
     ]);
     reads.updates = { isError: true, error: { data: { code: "FORBIDDEN" } } };
     expect(items()).toEqual([]);
+  });
+
+  it("says nothing where it is off (a member)", () => {
+    reads.status = { isError: true };
+    expect(items(false)).toEqual([]);
   });
 
   it("says nothing while a read loads", () => {

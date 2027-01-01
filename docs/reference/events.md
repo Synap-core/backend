@@ -2,7 +2,7 @@
 
 # Events
 
-The pod's fact catalog: the 211 event types its doors emit or log. 116 reach reactions and webhooks, 107 of them can start an automation (the others are emitted with no space, so no trigger matches them); the rest are logged only. Each type's payload schema is in `events.json`.
+The pod's fact catalog: the 212 event types its doors emit or log. 116 reach reactions and webhooks, 107 of them can start an automation (the others are emitted with no space, so no trigger matches them); the rest are logged only. Each type's payload schema is in `events.json`.
 
 ## Catalog
 
@@ -13,7 +13,7 @@ The pod's fact catalog: the 211 event types its doors emit or log. 116 reach rea
 | `entity.create.completed`       | Entity created        | Fires after any entity is successfully created.                                                                                | `entity`: the entity                                                 | fan-out | yes      | `profileSlug`                                                                                                           |
 | `entity.update.completed`       | Entity updated        | Fires after any entity field or property is updated.                                                                           | `entity`: the entity                                                 | fan-out | yes      | `profileSlug`, `changedKeys`, `changed.<fieldName>`, `previous.<fieldName>`, `<fieldName>`                              |
 | `entity.transition.completed`   | Status changed        | Fires when a thing's lifecycle status moves (the kind's own, or a role's), through the one moveStatus door.                    | `entity`: the entity (a role's move: the entity that holds the role) | fan-out | yes      | `lifecycleProfile`, `profileSlug`, `role`, `property`, `from`, `to`, `fromCategory`, `category`, `actorKind`            |
-| `entity.signal.completed`       | Needs a look          | Runs once when something passes its due date or is about to, stays too long in one status, or a pause is ready for review.     | `entity`: the entity                                                 | fan-out | yes      | `signal`, `lifecycleProfile`, `profileSlug`, `role`, `status`, `category`, `ownerId`, `projectId`, `trackId`            |
+| `entity.signal.completed`       | Needs a look          | Runs once when something is late or nearly due, stuck in one status, gone quiet (no contact), or its pause is due a review.    | `entity`: the entity                                                 | fan-out | yes      | `signal`, `lifecycleProfile`, `profileSlug`, `role`, `status`, `category`, `ownerId`, `projectId`, `trackId`            |
 | `entity.date_reached.completed` | Date arrived          | Runs once when a record's own date arrives, such as an event's start or end.                                                   | `entity`: the entity                                                 | fan-out | yes      | `profileSlug`, `field`, `role`, `date`                                                                                  |
 | `entity.delete.completed`       | Entity deleted        | Fires after an entity is permanently deleted.                                                                                  | `entity`: the entity                                                 | fan-out | yes      | `profileSlug`                                                                                                           |
 | `entity.restore.completed`      | Entity restored       | Fires when a deleted entity comes back (restored from the bin, or an unmerge).                                                 | `entity`: the entity                                                 | fan-out | yes      | `profileSlug`, `reason`, `winnerId`                                                                                     |
@@ -388,11 +388,12 @@ The pod's fact catalog: the 211 event types its doors emit or log. 116 reach rea
 
 ### Sharing
 
-| Event type                 | Name          | Description                              | Subject                                             | Reach | Waitable | Filter keys |
-| -------------------------- | ------------- | ---------------------------------------- | --------------------------------------------------- | ----- | -------- | ----------- |
-| `sharing.create.completed` | Shared        | Something was shared or published.       | `sharing`: the share (or the shared object)         | log   | no       |             |
-| `sharing.update.completed` | Share updated | A share or a published site changed.     | `sharing`: the share, the site or the space         | log   | no       |             |
-| `sharing.delete.completed` | Share removed | A share or a published site was removed. | `sharing`: the share, the site or the shared object | log   | no       |             |
+| Event type                    | Name                    | Description                                                                                     | Subject                                             | Reach | Waitable | Filter keys                             |
+| ----------------------------- | ----------------------- | ----------------------------------------------------------------------------------------------- | --------------------------------------------------- | ----- | -------- | --------------------------------------- |
+| `sharing.create.completed`    | Shared                  | Something was shared or published.                                                              | `sharing`: the share (or the shared object)         | log   | no       |                                         |
+| `sharing.update.completed`    | Share updated           | A share or a published site changed.                                                            | `sharing`: the share, the site or the space         | log   | no       |                                         |
+| `sharing.copy_link.completed` | Public link shown again | A live public link was handed back to a person who may stop it. The link itself is never in it. | `sharing`: the share                                | log   | no       | `resourceId`, `resourceType`, `shareId` |
+| `sharing.delete.completed`    | Share removed           | A share or a published site was removed.                                                        | `sharing`: the share, the site or the shared object | log   | no       |                                         |
 
 ### Apps
 

@@ -8,6 +8,7 @@ import {
   eq,
   isNull,
   entities,
+  entityFacets,
   events,
   focusSessions,
   countWorkerPendingApprovals,
@@ -21,10 +22,9 @@ import {
   DEFAULT_WORKER_MAX_PENDING_APPROVALS,
   WORKER_MAX_PENDING_APPROVALS_CEILING,
   WORKER_SKIP_REASONS,
+  isCreatedActivatorKey,
   isLinkActivatorKey,
   isScheduleActivatorKey,
-  skippedByOnly,
-  skippedByUnless,
 } from "@synap-core/types/workers";
 import {
   getPlaybookReadinessGate,
@@ -39,15 +39,23 @@ import {
 import {
   AUTOMATION_SKIP_REASONS,
   readPlaybookRunMode,
+  type AutomationReadScope,
   type PlaybookRunMode,
 } from "@synap-core/types/automations";
 import { isTerminalSessionStatus } from "@synap-core/types/focus-sessions";
 import { parseContextPath } from "../context-path.js";
 import { resolveInputMapping, resolveTemplate } from "../template-resolve.js";
 import { findInFlightRunSession } from "../../utils/run-in-flight.js";
+import { readPlaybookWorkLeft } from "../../utils/playbook-work-left.js";
 import { linkWouldLoop } from "../../utils/link-lineage.js";
+import {
+  recordClausesMet,
+  RecordClauseRefusedError,
+} from "../../utils/record-clause.js";
+import { startConditions } from "../../utils/stored-filter-words.js";
 import { logger } from "../automation-executor-logger.js";
-import { runEntityVisibilityWhere } from "../entity-query-scope.js";
+import { runReaders, runReadWhere } from "../entity-query-scope.js";
+import { everybodyReadsClause } from "@synap/database/channel-visibility";
 import { isUuid } from "@synap-core/types/property-render";
 import type {
   StepContext,
@@ -114,15 +122,27 @@ async function backStampEventSession(
 
 /**
  * The subject when the run floor does not admit it: usable all the same
- * (`subjectReachInSpace`), or not, and why. The reason goes on the run, which
- * everybody of the space reads: it never names the record. No such record:
- * null.
+ * (`subjectReachInSpace`, and everybody who reads the run reads it, the one
+ * question its other reads ask: `runReaders`), or not, and why. The reason goes
+ * on the run, which everybody of the space reads: it never names the record.
+ * No such record: null.
  */
 async function subjectOfAnotherSpace(
   id: string,
-  at: { workspaceId: string | null; ownerId: string }
+  at: {
+    workspaceId: string | null;
+    ownerId: string;
+    readScope: AutomationReadScope | undefined;
+  }
 ): Promise<
-  { usable: { id: string; properties: unknown } } | { why: string } | null
+  | {
+      usable: {
+        id: string;
+        status: string | null;
+      };
+    }
+  | { why: string }
+  | null
 > {
   if (!isUuid(id)) return null;
   const [entity] = await db
@@ -131,7 +151,7 @@ async function subjectOfAnotherSpace(
       type: entities.type,
       profileId: entities.profileId,
       workspaceId: entities.workspaceId,
-      properties: entities.properties,
+      status: entities.status,
     })
     .from(entities)
     .where(and(eq(entities.id, id), isNull(entities.deletedAt)))
@@ -147,13 +167,33 @@ async function subjectOfAnotherSpace(
           userId: at.ownerId,
         })
       : "elsewhere";
-  if (reach === "usable") return { usable: entity };
+  const kept = reach === "usable" && !(await readByTheRunsReaders(id, at));
+  if (reach === "usable" && !kept) return { usable: entity };
   return {
     why:
-      reach === "private"
+      reach === "private" || kept
         ? subjectKeptPrivate(null)
         : "The record it is about cannot be used in this space: it is kept in another one, or you cannot read it.",
   };
+}
+
+/** Does everybody who reads what this run writes read the record? */
+async function readByTheRunsReaders(
+  id: string,
+  at: Parameters<typeof runReaders>[0]
+): Promise<boolean> {
+  const people = await runReaders(at);
+  if (!people) return true;
+  const found = await db
+    .select({ id: entities.id })
+    .from(entities)
+    .where(
+      and(
+        eq(entities.id, id),
+        everybodyReadsClause("entity", entities.id, people)
+      )
+    );
+  return found.length > 0;
 }
 
 export async function executePlaybookRun(
@@ -217,7 +257,7 @@ export async function executePlaybookRun(
      *
      * - `"propose"` — a governed `playbook/run` PROPOSAL and NOTHING else: no
      *   session, no channel, no run row, no kickoff. Approval replays
-     *   `playbooks.run` → `runPlaybook`. One pending proposal per (rule,
+     *   `playbooks.run` → `runPlaybook`. One pending proposal per (playbook,
      *   subject): a repeat returns `{ status: "skipped", reason:
      *   "already_proposed" }`.
      *
@@ -371,21 +411,25 @@ export async function executePlaybookRun(
     (context.trigger.payload.subjectId as string | undefined) ??
     null;
 
-  // Bind the subject ONLY if the run's owner can read it in the run's space
-  // (a run's entity floor, `runEntityVisibilityWhere`: this space's records
-  // and the owner's pod-wide ones), or if it is kept in another space and a
+  // Bind the subject ONLY if the run reads it (`runReadWhere`: in a space,
+  // what everybody there reads; in none, the owner's own), or if it is kept
+  // in another space and a
   // run here can be about it (`subjectReachInSpace`, the run door's rule: a
   // client saved in the sales space, onboarded in this one). A crafted paramsMapping or
   // trigger payload must not bind a session to an entity of another space or
   // person (write-side IDOR guard; the column has no FK).
   let resolvedSubjectId: string | undefined;
-  let subjectProperties: Record<string, unknown> | null = null;
+  let subjectStatus: string | null = null;
   if (candidateSubjectId) {
     const here = await db.query.entities.findFirst({
-      columns: { id: true, properties: true },
+      columns: { id: true, status: true },
       where: and(
         eq(entities.id, candidateSubjectId),
-        runEntityVisibilityWhere(workspaceId, ownerId)
+        await runReadWhere({
+          workspaceId,
+          ownerId,
+          readScope: context.automation?.readScope,
+        })
       ),
     });
     const other = here
@@ -393,6 +437,7 @@ export async function executePlaybookRun(
       : await subjectOfAnotherSpace(candidateSubjectId, {
           workspaceId,
           ownerId,
+          readScope: context.automation?.readScope,
         });
     // A worker that runs per thing is about THIS thing: a request or a run
     // without it is one nobody can use. Nothing is filed or started, and the
@@ -415,8 +460,7 @@ export async function executePlaybookRun(
     const subj = here ?? (other && "usable" in other ? other.usable : null);
     if (subj) {
       resolvedSubjectId = subj.id;
-      subjectProperties =
-        (subj.properties as Record<string, unknown> | null) ?? null;
+      subjectStatus = subj.status ?? null;
     } else {
       logger.warn(
         { candidateSubjectId, workspaceId },
@@ -425,38 +469,48 @@ export async function executePlaybookRun(
     }
   }
 
-  // A schedule tick has no thing yet: the spine reads `unless` / `only` off
-  // each thing of its set.
+  // A schedule tick has no thing yet: the spine puts the start's conditions
+  // in the read of its set.
   const tickOverSet =
     !resolvedSubjectId && isScheduleActivatorKey(data.worker?.key);
 
-  // ── UNLESS: the worker leaves this thing out (its activator's `unless`). ────
-  // Before the proposal and before the run, so a left-out thing files nothing
-  // and starts nothing (Content OS's Repurpose: a post sent for another one).
-  if (
-    !tickOverSet &&
-    data.worker?.unless &&
-    skippedByUnless(data.worker.unless, subjectProperties)
-  ) {
-    return {
-      status: "skipped",
-      reason: WORKER_SKIP_REASONS.unlessProperty,
-      property: data.worker.unless.property,
-    };
+  // ── THE RECORD: is this thing one the start is for? ────────────────────────
+  // Its `unless` / `only` / `record`, read by the shared filters. Before the
+  // proposal and before the run, so a left-out thing files nothing and starts
+  // nothing (Content OS's Repurpose: a post sent for another one).
+  if (!tickOverSet && data.worker) {
+    const leftOut = await leftOutBy(data.worker, resolvedSubjectId, {
+      ownerId,
+      workspaceId,
+    });
+    if (leftOut) return { status: "skipped", ...leftOut };
   }
 
-  // ── ONLY: the worker keeps this thing only for one of its values. ──────────
-  // Same place as unless: a thing whose value is not listed files nothing and
-  // starts nothing (Content OS: Produce a video only for a video post).
+  // ── NO WORK LEFT: a `created` start leaves out a record the playbook is past. ─
+  // A paid invoice added to the books files no "Bill a client"; one moved to a
+  // finished status before this check, or an open one past every status the
+  // stages carry, is left out too. The rule is `workLeft` (`@synap/playbooks`),
+  // the one the session binding asks. The STORED `entity.create.completed` event
+  // carries `status` and `statusCategory` (the entity row,
+  // `BaseRepository.emitCompleted`), but the payload DISPATCHED to automations
+  // does not: the create door owes it with `data: { profileSlug, title, source }`
+  // (`routers/entities/create.ts`, `oweEvent`) and `owedSideEffect`
+  // (`events/src/owed-events.ts`) hands the matcher that `data` only. So the
+  // status is read off the record here (a role attach: off the role row, by the
+  // facet id in its fact). No lifecycle, or no status: not judged, it starts as
+  // before. `enters_status` is a different start and is not judged here.
   if (
-    !tickOverSet &&
-    data.worker?.only &&
-    skippedByOnly(data.worker.only, subjectProperties)
+    isCreatedActivatorKey(data.worker?.key) &&
+    !(await createdStartHasWork(
+      data.playbookId,
+      context,
+      subjectStatus,
+      workspaceId
+    ))
   ) {
     return {
       status: "skipped",
-      reason: WORKER_SKIP_REASONS.onlyValues,
-      property: data.worker.only.property,
+      reason: WORKER_SKIP_REASONS.noWorkLeft,
     };
   }
 
@@ -572,6 +626,7 @@ export async function executePlaybookRun(
       subjectId: resolvedSubjectId ?? null,
       pickedByRule: subjectPickedByRule(data.paramsMapping, resolvedParams),
       requestedByAgentUserId: automationContext.requestedByAgentUserId,
+      ...(data.worker ? { worker: data.worker } : {}),
       // The rule's OWN goal and agent ride with the proposal, so the run a
       // person approves is the run the rule described — not the playbook's
       // defaults. The goal's {{mustache}} is resolved NOW, against this
@@ -919,4 +974,92 @@ function batchOf(payload: Record<string, unknown>): {
       ? { batchSubjectKind: data.profileSlug }
       : {}),
   };
+}
+
+/** Why a condition of a start leaves its thing out, as the run row says it. */
+const LEFT_OUT_REASON = {
+  unless: WORKER_SKIP_REASONS.unlessProperty,
+  only: WORKER_SKIP_REASONS.onlyValues,
+  record: WORKER_SKIP_REASONS.recordNotMatched,
+} as const;
+
+/**
+ * The first condition of the start this subject does not meet, or null. A run
+ * with no subject has nothing that could match `only` / `record`, and nothing
+ * `unless` could leave out. A condition that cannot be read fails the step with
+ * its reason: neither "left out" nor "kept".
+ */
+async function leftOutBy(
+  worker: PlaybookRunWorkerSpec,
+  subjectId: string | undefined,
+  run: { ownerId: string; workspaceId: string | null }
+): Promise<{ reason: string; property?: string } | null> {
+  const conditions = startConditions(worker);
+  if (conditions.length === 0) return null;
+  const met = subjectId
+    ? ((
+        await recordClausesMet({
+          recordIds: [subjectId],
+          asks: conditions.map(({ id, clause }) => ({
+            id,
+            clause,
+            createdBy: run.ownerId,
+            workspaceId: run.workspaceId,
+            // Bound above, where the run's readers (`runReaders`) were asked,
+            // whichever space keeps it.
+            readable: true,
+          })),
+          onRefused: (_id, reason) => {
+            throw new RecordClauseRefusedError(
+              `playbook_run: this start's condition on the record cannot be read. ${reason}`
+            );
+          },
+        })
+      ).get(subjectId) ?? new Set<string>())
+    : new Set(["unless"]);
+  const missed = conditions.find((c) => !met.has(c.id));
+  if (!missed) return null;
+  return {
+    reason: LEFT_OUT_REASON[missed.id],
+    ...(missed.property ? { property: missed.property } : {}),
+  };
+}
+
+/**
+ * Does a `created` start have work left on its record? The record's status is
+ * its own column for `entity.create.completed`, the role row's for
+ * `entity_facet.attach.completed` (its fact carries the facet id). Any other
+ * event, a playbook that is not read, a kind with no declared lifecycle or a
+ * record with no status: not judged (true). Reads: what `readPlaybookWorkLeft`
+ * reads, and for a role the facet row.
+ */
+async function createdStartHasWork(
+  playbookId: string | undefined,
+  context: StepContext,
+  recordStatus: string | null,
+  workspaceId: string | null
+): Promise<boolean> {
+  const { eventType, data } = context.trigger.payload as {
+    eventType?: unknown;
+    data?: { facetId?: unknown };
+  };
+  let current: string | null;
+  if (eventType === "entity.create.completed") {
+    current = recordStatus;
+  } else if (
+    eventType === "entity_facet.attach.completed" &&
+    typeof data?.facetId === "string" &&
+    isUuid(data.facetId)
+  ) {
+    const facet = await db.query.entityFacets.findFirst({
+      columns: { status: true },
+      where: eq(entityFacets.id, data.facetId),
+    });
+    current = facet?.status ?? null;
+  } else {
+    return true;
+  }
+  if (current === null) return true;
+  const hasWorkAt = await readPlaybookWorkLeft(playbookId, workspaceId);
+  return hasWorkAt?.(current) ?? true;
 }

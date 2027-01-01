@@ -217,7 +217,8 @@ const cpKeys = cpAvailable
   : [];
 const podKeys = topLevelObjectKeys(
   readFileSync(POD_PACKAGES_TS, "utf8"),
-  "const PackageApplySchema = z.object("
+  // Its shape; `PackageApplySchema` is this shape plus its cross-field checks.
+  "const PackageApplyShape = z.object("
 );
 
 describe.runIf(runParity)(

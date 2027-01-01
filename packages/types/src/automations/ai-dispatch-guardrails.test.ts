@@ -57,6 +57,11 @@ describe("required filter on an AI fan-out", () => {
     expect(
       findUnfilteredAiFanouts(incidentFlow({ filter: "status = 'active'" }))
     ).toEqual([]);
+    const filters = [{ field: "status", operator: "equals", value: "open" }];
+    expect(findUnfilteredAiFanouts(incidentFlow({ filters }))).toEqual([]);
+    expect(findUnfilteredAiFanouts(incidentFlow({ filters: [] }))).toHaveLength(
+      1
+    );
     expect(
       findUnfilteredAiFanouts(incidentFlow({ filter: { status: "active" } }))
     ).toEqual([]);

@@ -401,8 +401,55 @@ describe("signals.list — page lens reports failed halves per class", () => {
     expect(owedSpy).toHaveBeenCalled();
   });
 
+  it("classes without blocking or proposed skip the needs-you read; the banner is read alone", async () => {
+    // Never a shared answer: "not called" must mean not read.
+    const fresh = signalsRouter.createCaller({
+      userId: "user-1",
+      authenticated: true,
+      freshAttention: true,
+    } as never);
+    notifListSpy.mockResolvedValue({
+      notifications: [
+        {
+          id: "h1",
+          type: "pod.resource_warning",
+          category: "system",
+          title: "Storage at 91% capacity",
+          sourceType: "system",
+          sourceId: null,
+          createdAt: new Date(Date.UTC(2026, 9, 4, 10, 1)),
+        },
+      ],
+    });
+    const { page } = await fresh.list({
+      lens: "page",
+      classes: ["happening", "produced", "happened"],
+    });
+    expect(groupsSpy).not.toHaveBeenCalled();
+    expect(owedSpy).not.toHaveBeenCalled();
+    expect(reviewSpy).not.toHaveBeenCalled();
+    expect(notifListSpy).toHaveBeenCalledTimes(1);
+    expect(notifListSpy.mock.calls[0]![0]).toMatchObject({
+      category: "system",
+    });
+    expect(page!.blocking.notAsked).toBe(true);
+    expect(page!.proposed.notAsked).toBe(true);
+    expect(page!.happening.notAsked).toBeUndefined();
+    expect(page!.produced.notAsked).toBeUndefined();
+    expect(page!.happened.notAsked).toBeUndefined();
+    expect(page!.status).toMatchObject({ title: "Storage at 91% capacity" });
+    expect(page!.statusUnreadable).toBe(false);
+
+    notifListSpy.mockRejectedValue(new Error("notif down"));
+    const failed = await fresh.list({ lens: "page", classes: ["produced"] });
+    expect(failed.page!.status).toBeNull();
+    expect(failed.page!.statusUnreadable).toBe(true);
+  });
+
   it("without classes the page reads every class (the default is unchanged)", async () => {
     const { page } = await caller().list({ lens: "page" });
+    expect(page!.blocking.notAsked).toBeUndefined();
+    expect(page!.proposed.notAsked).toBeUndefined();
     expect(activitySpy).toHaveBeenCalled();
     expect(landedSpy).toHaveBeenCalled();
     expect(page!.happened.notAsked).toBeUndefined();

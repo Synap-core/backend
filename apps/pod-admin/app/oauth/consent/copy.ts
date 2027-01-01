@@ -206,11 +206,6 @@ export const en = {
   "page.keepEditing": "Keep editing",
   "page.revokeInstead": "To take everything away, revoke it.",
   "page.confirmLaterTitle": "One thing to confirm",
-  "podApproved.connecting": "Connecting {name}…",
-  "podApproved.why":
-    "Your pod admin approved it for everyone here. It works only in your own spaces.",
-  "podApproved.remembered":
-    "You already allowed it. Signing in is enough, with the same access as before.",
   "podApproved.lapsed":
     "Your pod admin approved this app, but it changed since. Review it yourself, or ask them to look at it again.",
   "firstParty.eyebrow": "Sign-in request",
@@ -555,11 +550,6 @@ export const fr: Catalog<typeof en> = {
   "page.keepEditing": "Continuer",
   "page.revokeInstead": "Pour tout retirer, révoquez-le.",
   "page.confirmLaterTitle": "Un point à confirmer",
-  "podApproved.connecting": "Connexion de {name}…",
-  "podApproved.why":
-    "L’administrateur du compte l’a approuvée pour tout le monde ici. Elle n’agit que dans vos propres espaces.",
-  "podApproved.remembered":
-    "Vous l’avez déjà autorisée. Se connecter suffit, avec le même accès qu’avant.",
   "podApproved.lapsed":
     "L’administrateur du compte a approuvé cette application, mais elle a changé depuis. Vérifiez-la vous-même, ou demandez-lui de la revoir.",
   "firstParty.eyebrow": "Demande de connexion",
@@ -707,7 +697,7 @@ export const fr: Catalog<typeof en> = {
   "signIn.wholeAccount": "Tout le compte",
   "actsAs.deleting": "supprimer, ",
   "actsAs.noteUntrustedAsks":
-    "Si vous activez l’approbation d’un geste, elle ne prend effet que lorsque l’administrateur du compte a approuvé {name}.",
+    "Si vous activez l’approbation des modifications courantes d’un geste, elle ne prend effet que lorsqu’un administrateur du compte fait confiance à {name}.",
   "actsAs.noteTrustedAsks":
     "{name} agit en votre nom. Ce que vous y faites est enregistré à votre nom, tout de suite. Quand elle propose une modification à relire, vous l’approuvez d’un geste depuis Synap. Si vous l’activez, vous pouvez approuver les modifications courantes d’un geste dans {name}. Envoyer, {deleting}partager ou payer passe toujours par la page de Synap. {cannot} Vous pouvez la déconnecter à tout moment dans Apps connectées.",
 };

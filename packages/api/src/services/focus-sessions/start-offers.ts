@@ -58,6 +58,7 @@ import {
   tokenSetOverlap,
   projectNameTokens,
   BELONGS_TO_PROJECT,
+  liveRelationWhere,
 } from "@synap/database";
 import { resolveStatusLabel } from "@synap-core/types/vocabulary";
 import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
@@ -359,7 +360,8 @@ async function readStartHomes(p: {
       .where(
         and(
           eq(relations.type, BELONGS_TO_PROJECT),
-          eq(relations.sourceEntityId, p.subjectEntityId)
+          eq(relations.sourceEntityId, p.subjectEntityId),
+          liveRelationWhere()
         )
       );
     for (const r of new Set(rows.map((x) => x.projectId))) {

@@ -133,7 +133,9 @@ export type EffectTarget =
   /** An automation: it can be told about, no status door moves it. */
   | { subjectType: "automation"; subjectId: string }
   /** An automation's run: it can be told about, no status door moves it. */
-  | { subjectType: "automation_run"; subjectId: string };
+  | { subjectType: "automation_run"; subjectId: string }
+  /** An API key: it can be told about, no status door moves it. */
+  | { subjectType: "apiKey"; subjectId: string };
 
 /** A target a status door moves. */
 export interface MovableTarget {
@@ -154,7 +156,9 @@ export function targetsOfVia(
 ): EffectTarget[] {
   if (
     via.link === "subject" &&
-    (t.subjectType === "automation" || t.subjectType === "automation_run")
+    (t.subjectType === "automation" ||
+      t.subjectType === "automation_run" ||
+      t.subjectType === "apiKey")
   )
     return t.subjectId
       ? [{ subjectType: t.subjectType, subjectId: t.subjectId }]
