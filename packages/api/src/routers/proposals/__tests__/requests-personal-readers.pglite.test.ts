@@ -625,6 +625,9 @@ describe("an earned rule of Ana's agent", () => {
 describe("a cleanup approved by somebody else", () => {
   it("neither ends a personal request nor says anything of it", async () => {
     const [target, packId] = [ids[BEN]!.personalPending!, randomUUID()];
+    // A v1 pack on purpose (`cleanup-pack.ts` schema history): packs filed
+    // before v2 still read, and `expire_proposal` is the one action that ends
+    // another request.
     const packData = {
       changeType: "update",
       items: [
