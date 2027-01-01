@@ -333,6 +333,15 @@ export const skills = pgTable(
      */
     urlPatterns: text("url_patterns").array(),
 
+    /**
+     * The catalog that reader's package came from (0619), written by the
+     * definition applier whatever the package says: `synap` = official, another
+     * id = a catalog added on this pod, NULL = applied by hand, not recorded
+     * yet, or not a reader. The palette sends a pasted link from one choice to
+     * an official reader only. NOT a RE_APPROVAL field.
+     */
+    urlPatternsSource: text("url_patterns_source"),
+
     // ── Discoverability (from agent_skills merge) ─────────────────────────
 
     /** Searchable keywords — "animation", "react", "timeline", etc. */
