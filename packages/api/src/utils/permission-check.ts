@@ -4679,7 +4679,7 @@ async function createPendingProposalRow(
           }),
         })),
         // Inside the caller's transaction, the mint goes through it.
-        ...(tx ? { database: tx as unknown as typeof db } : {}),
+        database: (tx ?? db) as unknown as typeof db,
       });
     } catch {
       sessionId = null;
@@ -4770,7 +4770,7 @@ async function createPendingProposalRow(
       // the proposal reads "via <app>" while still naming the human.
       appId: getRequestGrant()?.clientId ?? null,
     },
-    tx
+    tx ?? db
   );
 
   // Standalone callers get notifications inline; transaction callers run
