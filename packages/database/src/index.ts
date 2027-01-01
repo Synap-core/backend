@@ -6,6 +6,14 @@
 // Export PostgreSQL clients
 export { sql, db, getDb } from "./client-pg.js";
 export { withAdvisoryLock } from "./advisory-lock.js";
+export {
+  registerIdentityLock,
+  withIdentityLock,
+  IdentityLockBusyError,
+  type IdentityLockOptions,
+  type IdentityLockRunner,
+} from "./utils/identity-lock.js";
+export { postgresIdentityLock } from "./utils/postgres-identity-lock.js";
 
 // Export RLS functions
 export {

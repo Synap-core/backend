@@ -1176,8 +1176,8 @@ ALTER TABLE "entity_identity_signals" ADD COLUMN IF NOT EXISTS "signal_value" te
 ALTER TABLE "entity_identity_signals" ADD COLUMN IF NOT EXISTS "source" text;
 ALTER TABLE "entity_identity_signals" ADD COLUMN IF NOT EXISTS "created_at" timestamp with time zone DEFAULT now();
 
-CREATE UNIQUE INDEX IF NOT EXISTS "entity_identity_signals_type_value_idx"
-  ON "entity_identity_signals" ("signal_type", "signal_value");
+CREATE UNIQUE INDEX IF NOT EXISTS "entity_identity_signals_type_value_entity_idx"
+  ON "entity_identity_signals" ("signal_type", "signal_value", "entity_id");
 
 CREATE INDEX IF NOT EXISTS "entity_identity_signals_entity_id_idx"
   ON "entity_identity_signals" ("entity_id");
@@ -6647,6 +6647,17 @@ CREATE TABLE IF NOT EXISTS "document_passage_state" (
   "failure"         text,
   "failed_at"       timestamptz,
   "updated_at"      timestamptz NOT NULL DEFAULT now()
+);
+
+-- 0617: document_block_names — the lasting names of a markdown document's
+-- paragraphs. Mirrors 0617_document_block_names.sql.
+CREATE TABLE IF NOT EXISTS "document_block_names" (
+  "document_id"      uuid        PRIMARY KEY REFERENCES "documents"("id") ON DELETE CASCADE,
+  "content_revision" integer     NOT NULL,
+  "content_checksum" text        NOT NULL,
+  "blocks"           jsonb       NOT NULL,
+  "retired"          jsonb       NOT NULL DEFAULT '[]'::jsonb,
+  "updated_at"       timestamptz NOT NULL DEFAULT now()
 );
 
 -- 0359: when we last spoke to someone (mirrors

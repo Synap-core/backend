@@ -1,40 +1,26 @@
 "use client";
 
 /**
- * "Public link": a section of a document's Share popover (`share-menu.tsx`).
- * A FROZEN copy anyone with the link can read, taken when the person
- * publishes and refreshed only when they publish again; no expiry. Its page is
- * pod admin's own `/d/<token>` (or the pod's showcase site when one is set).
+ * Share › Public link, as state: a FROZEN copy anyone with the link can read,
+ * taken when the person publishes and refreshed only when they publish again;
+ * no expiry. Its page is pod admin's own `/d/<token>` (or the pod's showcase
+ * site when one is set). Drawn by `public-step.tsx` and Share's list.
  *
  * Doors, all the share doors' own (never a second rule):
- *   Create a public link / Update the copy   `shares.publish` (a person's publish
- *                                      is direct; the link comes back ONCE)
- *   Copy public link                   `shares.publicLink`, then `CopyButton`,
- *                                      said in Share's live region
- *   Stop sharing                       `shares.revokePublication`, after a
- *                                      named confirm (the link dies for good;
- *                                      publishing again makes a new one)
- *   Allow public links in this space   the space owner only: `shares.getPolicy`
- *                                      → the document cell opened →
- *                                      `shares.setPolicy` (its lossless round
- *                                      trip)
+ *   create, update   `shares.publish` (a person's publish is direct)
+ *   the link         `shares.publicLink`, or what a publish just handed out
+ *   stop             `shares.revokePublication` (the link dies for good;
+ *                    publishing again makes a new one)
+ *   the space's rule the space owner only: `shares.getPolicy` → the document
+ *                    cell changed → `shares.setPolicy` (its lossless round trip)
  *
- * The section's state lives in `usePublicCopy`, held ONCE per page outside
- * every popover (`WithShare`), so a link the pod could not keep outlives a
- * popover that closes. A web page draws the same state in steps
- * (`public-step.tsx`). Its shaping is `public-section-model.ts`. No filled
- * button at rest: Copy link or Invite is the popover's one filled act
- * (the default-state budget); only the named confirm of Stop sharing fills
- * its destructive verb.
+ * Held ONCE per page outside every popover (`WithShare`), so a link the pod
+ * could not keep outlives a popover that closes. Its shaping is
+ * `public-section-model.ts`.
  */
 
-import { useId, useRef, useState } from "react";
-import { Button } from "@heroui/react";
-import { ambientCatalogLocale } from "@synap-core/types/i18n";
-import { formatAbsoluteDate } from "@synap-core/types/value-format";
+import { useRef, useState } from "react";
 import { trpc } from "../../../../lib/trpc";
-import { StatusPill } from "../../../(admin)/components/status-pill";
-import { CopyButton } from "../../copy-button";
 import { exportT, type ExportCopyKey } from "../export/copy";
 import {
   allowPublicDocumentCopies,
@@ -43,6 +29,7 @@ import {
   offersPublicCopy,
   podRefused,
   publicSectionView,
+  textStillMoving,
   type PublicCopyAction,
   type PublicCopyFailure,
   type PublicCopyRefusal,
@@ -52,7 +39,6 @@ import {
   type PublicLinkRead,
   type PublicSectionView,
 } from "./public-section-model";
-import { ResourceRowError } from "../../../(admin)/components/resource-row";
 import {
   PageChanged,
   PageNotRead,
@@ -77,8 +63,6 @@ export interface PublicCopy {
   onAllowAndPublish: () => Promise<boolean>;
   /** Another step is on screen: what failed on this one is not said there. */
   onLeave: () => void;
-  onAskStop: () => void;
-  onCancelStop: () => void;
   /** Whether it was stopped. */
   onStop: () => Promise<boolean>;
   onAllow: () => void;
@@ -103,6 +87,7 @@ function failureOf(
 ): PublicCopyFailure {
   if (error instanceof PageChanged || isShownChanged(error)) return "changed";
   if (error instanceof PageNotSaved) return "save";
+  if (textStillMoving(error)) return "moving";
   const nothing = (e: unknown) =>
     e instanceof NothingAsked || e instanceof PageNotRead || podRefused(e);
   if (error instanceof NotTurnedOn)
@@ -128,6 +113,7 @@ const FAILED_WORDS = {
   allow: "share.public.failed.allow",
   refresh: "share.public.failed.refresh",
   save: "share.public.failed.save",
+  moving: "share.public.failed.moving",
   changed: "share.public.failed.changed",
   disallow: "share.public.failed.disallow",
   unsure: "share.public.failed.unsure",
@@ -141,281 +127,6 @@ export const REFUSED_WORDS = {
   pod_wide: "share.public.refused.pod_wide",
   not_allowed: "share.public.refused.not_allowed",
 } as const satisfies Record<PublicCopyRefusal, ExportCopyKey>;
-
-/** The section as drawn, from its state: no reads. */
-export function PublicSection({
-  copy,
-  spaceName = null,
-}: {
-  copy: PublicCopy;
-  spaceName?: string | null;
-}) {
-  const t = exportT();
-  const headingId = useId();
-  const { view, failure } = copy;
-  const failed = failure ? publicFailedWords(failure, copy.turnedOn) : null;
-  return (
-    <section
-      aria-labelledby={headingId}
-      className="flex flex-col items-start gap-2"
-      data-public-section={view.kind}
-    >
-      <h2 id={headingId} className="type-caption font-medium text-foreground">
-        {t("share.public.title")}
-      </h2>
-      <PublicBody copy={copy} t={t} spaceName={spaceName} />
-      {failed && (
-        <p
-          className="type-meta leading-relaxed text-danger"
-          role="alert"
-          data-public-failed={failure ?? ""}
-        >
-          {failed}
-        </p>
-      )}
-    </section>
-  );
-}
-
-const LINE = "type-meta leading-relaxed text-foreground/65";
-
-function PublicBody({
-  copy,
-  t,
-  spaceName,
-}: {
-  copy: PublicCopy;
-  t: ReturnType<typeof exportT>;
-  spaceName: string | null;
-}) {
-  const { view, pending } = copy;
-  // What was allowed stays so: said, and undone, where it is done. Links that
-  // are out keep working: only Stop ends one.
-  const turnOff = (
-    <>
-      <p className={LINE} data-public-on="">
-        {spaceName
-          ? t("share.public.on", { space: spaceName })
-          : t("share.public.on.unnamed")}
-      </p>
-      <Button
-        size="sm"
-        variant="light"
-        radius="md"
-        isLoading={pending === "disallow"}
-        onPress={copy.onTurnOff}
-      >
-        {t("share.public.turnOff")}
-      </Button>
-    </>
-  );
-  switch (view.kind) {
-    case "checking":
-      return (
-        <p className={LINE} role="status">
-          {t("share.public.checking")}
-        </p>
-      );
-    case "unread":
-      return (
-        <ResourceRowError
-          compact
-          message={t("share.public.unread")}
-          onRetry={copy.onRetry}
-        />
-      );
-    case "notAllowed":
-      return <p className={LINE}>{t("share.public.notAllowed")}</p>;
-    case "notText":
-      return <p className={LINE}>{t("share.public.notText")}</p>;
-    case "refused":
-      return (
-        <p className={LINE} data-public-refused={view.reason}>
-          {t(REFUSED_WORDS[view.reason])}
-        </p>
-      );
-    case "policyOff": {
-      const off = spaceName
-        ? t("share.public.policyOff.named", { space: spaceName })
-        : t("share.public.policyOff");
-      return view.canAllow ? (
-        <>
-          <p className={LINE}>{off}</p>
-          <p className={LINE}>{t("share.public.allow.desc")}</p>
-          <Button
-            size="sm"
-            variant="bordered"
-            radius="md"
-            isLoading={pending === "allow"}
-            onPress={copy.onAllow}
-          >
-            {t("share.public.allow")}
-          </Button>
-        </>
-      ) : (
-        <p className={LINE}>
-          {spaceName || view.askWho
-            ? `${off} ${
-                view.askWho
-                  ? t("share.public.policyOff.ask", { who: view.askWho })
-                  : t("share.public.policyOff.askOwner")
-              }`
-            : t("share.public.policyOff.member")}
-        </p>
-      );
-    }
-    case "off":
-      return (
-        <>
-          <p className={LINE}>{t("share.public.explain")}</p>
-          <Button
-            size="sm"
-            variant="bordered"
-            radius="md"
-            isLoading={pending === "publish"}
-            onPress={() => void copy.onPublish()}
-          >
-            {t("share.public.publish")}
-          </Button>
-          {view.canTurnOff && turnOff}
-        </>
-      );
-    case "confirmStop":
-      return (
-        <div role="group" className="flex flex-col items-start gap-2">
-          <p className="type-meta font-medium text-foreground">
-            {t("share.public.stop.question")}
-          </p>
-          <p className={LINE}>
-            {t(
-              view.mayPublishAgain
-                ? "share.public.stop.consequence"
-                : "share.public.stop.consequence.closed"
-            )}
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              size="sm"
-              variant="bordered"
-              radius="md"
-              autoFocus
-              onPress={copy.onCancelStop}
-            >
-              {t("share.public.stop.cancel")}
-            </Button>
-            <Button
-              size="sm"
-              color="danger"
-              variant="solid"
-              radius="md"
-              isLoading={pending === "stop"}
-              onPress={() => void copy.onStop()}
-            >
-              {t("share.public.stop.confirm")}
-            </Button>
-          </div>
-        </div>
-      );
-    case "live": {
-      const locale = ambientCatalogLocale();
-      const day = view.publishedAt
-        ? formatAbsoluteDate(view.publishedAt, Date.now(), { locale })
-        : null;
-      return (
-        <>
-          {day && (
-            <StatusPill
-              // Published, but the link shows nothing while the space's
-              // public pages are off: the mark says so too.
-              kind={view.pagesOff ? "stale" : "healthy"}
-              label={t("share.public.published", { date: day })}
-            />
-          )}
-          {/* Publishing again is refused while the rule is closed: no line
-              sends anybody to it. */}
-          <p className={LINE}>
-            {t(
-              view.canUpdate
-                ? "share.public.explain"
-                : "share.public.explain.closed"
-            )}
-          </p>
-          {view.pagesOff && (
-            <p className={LINE} data-public-pages-off="">
-              {t("share.public.pagesOff")}
-            </p>
-          )}
-          {view.link ? (
-            <>
-              <CopyButton
-                text={view.link}
-                label={t("share.public.link.copy")}
-                copiedLabel={t("share.public.link.copied")}
-                variant="flat"
-                onResult={copy.onCopyResult}
-              />
-              {view.once && (
-                <p className={LINE} data-public-link-once="">
-                  {t("share.public.link.once")}
-                </p>
-              )}
-            </>
-          ) : view.linkState === "loading" ? (
-            <p className={LINE} role="status">
-              {t("share.public.link.checking")}
-            </p>
-          ) : view.linkState === "elsewhere" ? (
-            <p className={LINE} data-public-link-elsewhere="">
-              {t("share.public.link.elsewhere")}
-            </p>
-          ) : view.linkState === "failed" ? (
-            <ResourceRowError
-              compact
-              message={t("share.public.link.unread")}
-              onRetry={copy.onRetry}
-            />
-          ) : (
-            <p className={LINE} data-public-link-not-held="">
-              {t(
-                view.noAddress
-                  ? "share.public.link.noAddress"
-                  : view.canUpdate
-                    ? "share.public.link.notHeld"
-                    : "share.public.link.notHeld.closed"
-              )}
-            </p>
-          )}
-          {!view.canUpdate && (
-            <p className={LINE}>{t("share.public.update.off")}</p>
-          )}
-          <div className="flex flex-wrap gap-2">
-            {view.canUpdate && (
-              <Button
-                size="sm"
-                variant="bordered"
-                radius="md"
-                isLoading={pending === "publish"}
-                onPress={() => void copy.onPublish()}
-              >
-                {t("share.public.update")}
-              </Button>
-            )}
-            <Button
-              size="sm"
-              color="danger"
-              variant="light"
-              radius="md"
-              onPress={copy.onAskStop}
-            >
-              {t("share.public.stop")}
-            </Button>
-          </div>
-          {view.canTurnOff && turnOff}
-        </>
-      );
-    }
-  }
-}
 
 /** The document's share facts, from the page's own read (cached). */
 function usePublicCopyDocument(documentId: string): {
@@ -444,7 +155,7 @@ function usePublicCopyDocument(documentId: string): {
 }
 
 /**
- * The Public copy section's reads, its acts and what they came to, for
+ * The public copy's reads, its acts and what they came to, for
  * `documentId`. Hold it ONCE per page, outside every popover (`WithShare`).
  * `say` speaks in Share's one live region.
  */
@@ -491,7 +202,6 @@ export function usePublicCopy(
   const mine = handed?.documentId === documentId ? handed : null;
   const heldLink = mine?.link ?? null;
   const noAddress = mine !== null && mine.link === null;
-  const [confirmingStop, setConfirmingStop] = useState(false);
   const [pending, setPending] = useState<PublicCopyAction | null>(null);
   const [failure, setFailure] = useState<PublicCopyFailure | null>(null);
   const [turnedOn, setTurnedOn] = useState(false);
@@ -527,9 +237,6 @@ export function usePublicCopy(
     linkRead,
     heldLink,
     noAddress,
-    confirmingStop,
-    pending,
-    failure,
   });
 
   /** This press turned public links on, whatever came after. */
@@ -589,13 +296,12 @@ export function usePublicCopy(
     await setPolicy.mutateAsync({ workspaceId, policy: change(policy) });
   };
 
-  // The popover opened: the pod is asked, and a confirm or a failure left
-  // from an earlier opening is not shown again.
+  // The popover opened: the pod is asked, and a failure left from an earlier
+  // opening is not shown again.
   const onOpen = () => {
     // Asked once already: read again, since others share it too.
     if (opened && askable) void statusQuery.refetch();
     setOpened(true);
-    setConfirmingStop(false);
     setFailure(null);
   };
 
@@ -636,7 +342,8 @@ export function usePublicCopy(
     // status, or both.
     onRetry: () => {
       if (document.state === "failed") void refetchDocument();
-      if (statusQuery.error) void statusQuery.refetch();
+      if (statusQuery.error || (view.kind === "live" && view.text === "unread"))
+        void statusQuery.refetch();
       if (linkQuery.error) void linkQuery.refetch();
     },
     onPublish: () => run("publish", () => publishNow()),
@@ -652,18 +359,12 @@ export function usePublicCopy(
         })
       ),
     onLeave: () => setFailure(null),
-    onAskStop: () => {
-      setFailure(null);
-      setConfirmingStop(true);
-    },
-    onCancelStop: () => setConfirmingStop(false),
     onStop: () =>
       run("stop", async () => {
         await revoke.mutateAsync(input);
         setHanded(null);
         // Dead now, and never drawn again.
         await utils.shares.publicLink.reset(input);
-        setConfirmingStop(false);
         say(t("share.public.done.stopped"));
       }),
     onAllow: () =>

@@ -67,7 +67,6 @@ import {
   and,
   eq,
   isNull,
-  desc,
   readDocumentVersionContent,
 } from "@synap/database";
 import {
@@ -102,6 +101,7 @@ import {
   buildPublishedPage,
   pageAsAsked,
 } from "./published-page.js";
+import { publishPinId, saveTextToPublish } from "./published-text.js";
 import {
   agentOf,
   attributedShareCaller,
@@ -389,51 +389,6 @@ export async function buildPublishedSnapshot(
   return projectPublishedProperties(raw);
 }
 
-/**
- * What a publish pins: the document's RELEASE when it has one, else its latest
- * checkpoint. The release pointer has no foreign key (0533 §2), so it is
- * resolved by joining on (id, document_id, kind = 'release'): a dangling
- * pointer, or one naming another document's row, falls back to the latest
- * checkpoint, never to another document's text. ONE pin column
- * (`published_document_version_id`) holds either; a pin to a superseded
- * release stays until the next publish.
- */
-export async function publishPinId(
-  database: Db,
-  documentId: string | null
-): Promise<string | null> {
-  if (!documentId) return null;
-  const [released] = await database
-    .select({ id: documentVersions.id })
-    .from(documents)
-    .innerJoin(
-      documentVersions,
-      and(
-        eq(documentVersions.id, documents.releasedVersionId),
-        eq(documentVersions.documentId, documents.id),
-        eq(documentVersions.kind, "release")
-      )
-    )
-    .where(eq(documents.id, documentId))
-    .limit(1);
-  return released?.id ?? (await latestCheckpointId(database, documentId));
-}
-
-/** The latest checkpoint of a record's document (a publish's fallback pin). */
-export async function latestCheckpointId(
-  database: Db,
-  documentId: string | null
-): Promise<string | null> {
-  if (!documentId) return null;
-  const [v] = await database
-    .select({ id: documentVersions.id })
-    .from(documentVersions)
-    .where(eq(documentVersions.documentId, documentId))
-    .orderBy(desc(documentVersions.version), desc(documentVersions.createdAt))
-    .limit(1);
-  return v?.id ?? null;
-}
-
 /** What an approved request asked to publish. */
 export interface PublicationHeld {
   /** The version it named; null when the record had no text to pin. */
@@ -623,7 +578,14 @@ export async function publishResource(
   if ("proposalId" in perm) {
     return { status: "proposed", proposalId: perm.proposalId };
   }
+  // A person publishes the text on their screen: made a version first, and
+  // that version is what goes out. Never for what was shown and is held.
+  const saved =
+    !agentUserId && !page && !req.shown
+      ? await saveTextToPublish(database, actor.userId, plan.documentId)
+      : null;
   return applyPublish(database, plan, {
+    ...(saved ? { versionId: saved } : {}),
     userId: actor.userId,
     agentUserId,
     agentApiKeyId: agentUserId ? (getRequestApiKeyId() ?? null) : null,
@@ -657,6 +619,8 @@ export async function applyPublish(
     /** The key the agent's publish proposal was filed with (its grant bounds the page's reads). */
     agentApiKeyId?: string | null;
     sourceProposalId?: string;
+    /** The version just saved for this publish: that one, nothing newer. */
+    versionId?: string;
     /** What was asked, or shown to who publishes: no more and no newer. */
     held?: PublicationHeld;
     mintToken: boolean;
@@ -667,7 +631,7 @@ export async function applyPublish(
   const snapshot = await buildPublishedSnapshot(database, plan);
   const pin = opts.held
     ? opts.held.versionId
-    : await publishPinId(database, plan.documentId);
+    : (opts.versionId ?? (await publishPinId(database, plan.documentId)));
   // An HTML page also keeps what its published mode answers from.
   const page = (await isPageDocument(database, plan.documentId))
     ? await buildPublishedPage(database, {

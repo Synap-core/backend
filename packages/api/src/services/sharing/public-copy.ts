@@ -32,7 +32,6 @@ import { TRPCError } from "@trpc/server";
 import { resourceShares, users, workspaces } from "@synap/database/schema";
 import {
   planPublish,
-  publishPinId,
   PublishPolicyDenied,
   PublishRecordRefused,
   type PublishRequest,
@@ -45,6 +44,11 @@ import {
   type ShareActor,
 } from "./share-service.js";
 import { isPublicationLive } from "./publication-live.js";
+import {
+  publishPinId,
+  publishedTextState,
+  type PublishedTextState,
+} from "./published-text.js";
 import { publicDoorsOpenFor } from "./public-doors-switch.js";
 
 export const PUBLIC_COPY_AVAILABILITY = [
@@ -101,6 +105,11 @@ export interface PublicCopyStatus {
     hasToken: boolean;
     /** It shows an older version than an update would publish now. */
     behind: boolean;
+    /**
+     * A live copy of a text: how what it shows stands against what an update
+     * would show ({@link publishedTextState}). Null for anything else.
+     */
+    text: PublishedTextState | null;
   } | null;
 }
 
@@ -218,6 +227,18 @@ export async function publicCopyStatus(
       ? await spaceOwnerName(database, record.workspaceId)
       : null;
   const row = rows[0];
+  const live =
+    !!row && isPublicationLive({ ...row, hasToken: !!row.tokenHash });
+  // A web page published as itself says it before it is sent (`pageSending`).
+  const text =
+    live && record.resourceType === "entity"
+      ? await publishedTextState(
+          database,
+          actor.userId,
+          record.documentId,
+          row.pin
+        )
+      : null;
   return {
     availability,
     refusal: null,
@@ -228,13 +249,16 @@ export async function publicCopyStatus(
     publicPagesOn,
     publication: row
       ? {
-          live: isPublicationLive({
-            ...row,
-            hasToken: !!row.tokenHash,
-          }),
+          live,
           publishedAt: row.publishedAt,
           hasToken: !!row.tokenHash,
-          behind: pinNow !== null && row.pin !== pinNow,
+          // The texts themselves, once both were read: a version may have been
+          // cut with nothing changed, or a change not be in one yet.
+          behind:
+            text !== null && text !== "unread"
+              ? text === "changed"
+              : pinNow !== null && row.pin !== pinNow,
+          text,
         }
       : null,
   };
