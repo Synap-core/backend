@@ -23,6 +23,7 @@ import { statusWriteFrom } from "../../../services/lifecycle/status-write-floor.
 import { REACTION_PROPOSAL_AUTHOR } from "../../../services/reactions/proposal-author.js";
 import { registerProposalExecutor } from "../execution-registry.js";
 import { reportApproved } from "./shared.js";
+import { isPodAdmin } from "../../../utils/workspace-role.js";
 import { APPLIED_MOVE_KEY } from "../applied-move.js";
 
 /**
@@ -99,23 +100,52 @@ export function registerEntityTransitionExecutors(): void {
         });
       }
       // Whoever asked for it, or whose AI did, must still be allowed to move it:
-      // a role taken off since ends that. Never the approver, who may decide a
-      // request about something they do not move themselves (a pod admin). The
-      // gate stamps who asked (`sourceId`); an automation's request has nobody
-      // there, and a reaction's was asked for by nobody.
+      // a role taken off since ends that. Not the approver, who may decide a
+      // request of the thing's own space about something they do not move
+      // themselves; from any other space, they are asked too (below). The
+      // gate stamps that somebody asked (`sourceId`), and the row says for whom
+      // (`subjectUserId`); an automation's request has nobody there, and a
+      // reaction's was asked for by nobody.
       if (
         typeof raw.sourceId === "string" &&
-        proposal.createdBy !== REACTION_PROPOSAL_AUTHOR &&
+        proposal.createdBy !== REACTION_PROPOSAL_AUTHOR
+      ) {
+        if (!proposal.subjectUserId) {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message:
+              "This request does not say who asked for it, so nothing was changed. Refuse it and ask again.",
+          });
+        }
+        if (
+          !(await statusWriteFrom(
+            resolved.target,
+            proposal.subjectUserId,
+            proposal.workspaceId ?? null
+          ))
+        ) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message:
+              "Whoever asked for this may no longer change this status. Nothing was changed.",
+          });
+        }
+      }
+      // Asked from another space than the thing's own: its approver has their
+      // own right on it, or is a pod admin.
+      if (
+        resolved.target.workspaceId !== (proposal.workspaceId ?? null) &&
         !(await statusWriteFrom(
           resolved.target,
-          raw.sourceId,
+          userId,
           proposal.workspaceId ?? null
-        ))
+        )) &&
+        !(await isPodAdmin(userId))
       ) {
         throw new TRPCError({
           code: "FORBIDDEN",
           message:
-            "Whoever asked for this may no longer change this status. Nothing was changed.",
+            "This status is on something kept elsewhere, where you may not change it. Nothing was changed.",
         });
       }
       const standing = resolved.target.current;

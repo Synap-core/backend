@@ -40,6 +40,11 @@ vi.mock("@synap/database", async (importOriginal) => ({
     }),
   },
 }));
+// The tool's person holds a writing seat in its space.
+vi.mock("../../utils/workspace-write-access.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  canWriteSpace: async () => true,
+}));
 vi.mock("../tools/resolve-tool.js", () => ({
   resolveTool: async () => h.tool,
 }));

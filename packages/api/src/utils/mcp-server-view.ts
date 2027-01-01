@@ -6,6 +6,7 @@
  *   may not manage it   its name and state, nothing it is started with;
  *   may manage it       its settings, but the environment's values: no page
  *                       needs them back (`keptEnv` puts them back on a save).
+ *   nobody              who set its address (`shared-key-target.ts`).
  */
 
 /** In place of each environment value. */
@@ -30,7 +31,7 @@ interface Settings {
 /** One `mcp_servers` row as this caller reads it. */
 export function mcpServerFor<T extends Settings>(row: T, manages: boolean): T {
   return manages
-    ? { ...row, env: maskedEnv(row.env) }
+    ? { ...row, env: maskedEnv(row.env), targetVouchedBy: null }
     : {
         ...row,
         command: null,
@@ -41,6 +42,7 @@ export function mcpServerFor<T extends Settings>(row: T, manages: boolean): T {
         toolPolicy: null,
         errorMessage: null,
         metadata: {},
+        targetVouchedBy: null,
       };
 }
 

@@ -300,7 +300,7 @@ describe("the install rung on real facts", () => {
           proposal: untyped,
           userId: MEMBER,
           roster: true,
-          purpose: "reject",
+          purpose: "approve",
         })
       ).allowed
     ).toBe(false);

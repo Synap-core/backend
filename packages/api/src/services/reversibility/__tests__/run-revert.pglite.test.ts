@@ -86,7 +86,7 @@ const DDL = `
   );
   create table entity_facets (
     id uuid primary key, entity_id uuid not null, user_id text not null,
-    source_proposal_id uuid,
+    workspace_id uuid, source_proposal_id uuid,
     created_at timestamptz not null default now(),
     updated_at timestamptz not null default now(),
     deleted_at timestamptz

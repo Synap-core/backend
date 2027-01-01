@@ -174,6 +174,19 @@ async function insertTool(name: string, webhook: Record<string, unknown>) {
 beforeAll(async () => {
   await h.init();
   await h.client!.exec(pgliteAllTablesDdl());
+  // The person who connected the tools, seated in their space.
+  await q(
+    `insert into users (id, email, user_type) values ($1, 'owner@x.test', 'human')`,
+    [OWNER]
+  );
+  await q(
+    `insert into workspaces (id, name, owner_id, settings) values ($1, 'Space', $2, '{}'::jsonb)`,
+    [WS, OWNER]
+  );
+  await q(
+    `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'editor')`,
+    [randomUUID(), WS, OWNER]
+  );
   await h.client!.exec(`DROP TABLE IF EXISTS "event_outbox"`);
   await h.client!.exec(migration("0502_event_outbox.sql"));
   const index = migration("0500_inbound_deliveries_source.sql").match(

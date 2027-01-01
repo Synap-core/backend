@@ -14,7 +14,7 @@
  * automation of its own.
  */
 import { randomUUID } from "node:crypto";
-import { db, eq, and, or, isNull } from "@synap/database";
+import { db, eq, and, followableSourcesWhere } from "@synap/database";
 import {
   sourceConfigs,
   sourceSubscriptions,
@@ -23,6 +23,10 @@ import {
 import { getBoss } from "@synap/events";
 import { TRPCError } from "@trpc/server";
 import { createLogger } from "@synap-core/core";
+import {
+  readFollowerParams,
+  sourceProviderRegistry,
+} from "@synap/feed-service";
 
 const logger = createLogger({ module: "follow-source" });
 
@@ -39,6 +43,29 @@ export function callerParams(
   );
 }
 
+/**
+ * A source is sent as its owner set it: refuse a follower's param that is not
+ * theirs to set (`readFollowerParams`), naming it.
+ */
+export function assertFollowerParams(
+  source: { providerType: string; userId: string },
+  followerId: string,
+  params: Record<string, unknown>
+): void {
+  const { ignored } = readFollowerParams(
+    sourceProviderRegistry.get(source.providerType)?.meta ?? {
+      followerSearches: null,
+    },
+    params,
+    source.userId === followerId
+  );
+  if (ignored.length === 0) return;
+  throw new TRPCError({
+    code: "BAD_REQUEST",
+    message: `A source is sent as its owner set it. Whoever follows it cannot set: ${ignored.slice(0, 5).join(", ")}.`,
+  });
+}
+
 export interface FollowSourceInput {
   userId: string;
   sourceConfigId: string;
@@ -49,17 +76,15 @@ export interface FollowSourceInput {
 }
 
 /**
- * Subscribe `userId` to a source they own (or a pod-wide one). Refuses a
- * source that is missing or disabled.
+ * Subscribe `userId` to a source they may follow (`mayFollowSource`: their
+ * own, or the pod's relay). Refuses a source that is missing or disabled;
+ * somebody else's reads as missing.
  */
 export async function followSource(input: FollowSourceInput) {
   const sourceConfig = await db.query.sourceConfigs.findFirst({
     where: and(
       eq(sourceConfigs.id, input.sourceConfigId),
-      or(
-        eq(sourceConfigs.userId, input.userId),
-        isNull(sourceConfigs.workspaceId) // pod-wide, but still needs an owner
-      )
+      followableSourcesWhere(input.userId)
     ),
   });
   if (!sourceConfig) {
@@ -74,6 +99,8 @@ export async function followSource(input: FollowSourceInput) {
       message: "Source config is disabled — enable it first",
     });
   }
+  const params = callerParams(input.params ?? {});
+  assertFollowerParams(sourceConfig, input.userId, params);
   const [row] = await db
     .insert(sourceSubscriptions)
     .values({
@@ -81,7 +108,7 @@ export async function followSource(input: FollowSourceInput) {
       workspaceId: input.workspaceId ?? null,
       feedId: input.feedId ?? randomUUID(),
       sourceConfigId: input.sourceConfigId,
-      params: callerParams(input.params ?? {}),
+      params,
     })
     .returning();
   logger.info(

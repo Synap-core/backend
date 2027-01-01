@@ -3606,20 +3606,20 @@
           },
           "targetType": {
             "type": "string",
-            "description": "Subject type the proposal mutates (e.g. entity, view)."
+            "description": "What the proposal is about: `messaging_conversation`, or `entity` for a key limited to spaces."
           },
           "targetId": {
             "type": "string",
-            "description": "ID of the target subject (existing record or stable temp id)."
+            "description": "ID of the conversation, or of the record."
           },
           "proposalType": {
             "type": "string",
-            "description": "Sub-action, e.g. entity.create, view.update, vault.request."
+            "description": "`messaging.external.send`, or `update` for a key limited to spaces."
           },
           "data": {
             "type": "object",
             "additionalProperties": {},
-            "description": "Free-form proposal payload — shape is targetType-specific."
+            "description": "A message: `threadId` (the same as targetId), `body`, `platform`. A record: the fields to change."
           },
           "summary": { "type": "string" },
           "sessionId": {
@@ -18383,7 +18383,7 @@
       "post": {
         "tags": ["Proposals"],
         "summary": "Create a proposal",
-        "description": "Creates a pending proposal on behalf of an agent. Returns the new proposal id with status `pending`.",
+        "description": "Files a message to send in an external conversation (`messaging_conversation`, `messaging.external.send`), which goes out once the person approves it. A key limited to spaces files a change to a record (`entity`, `update`). Everything else is asked through its own route, which files a proposal when one is needed. Returns the new proposal id with status `pending`.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "content": {
@@ -18413,6 +18413,14 @@
           },
           "403": {
             "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "404": {
+            "description": "No conversation of this thread that the person sees",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }
@@ -21219,6 +21227,7 @@
                 "type": "object",
                 "properties": {
                   "approved": { "type": "boolean", "default": true },
+                  "digest": { "type": "string", "maxLength": 64 },
                   "presence": {
                     "oneOf": [
                       {
@@ -21353,7 +21362,8 @@
                   "type": "object",
                   "properties": {
                     "id": { "type": "string" },
-                    "approved": { "type": "boolean" }
+                    "approved": { "type": "boolean" },
+                    "waitsForAdmin": { "type": "boolean", "enum": [true] }
                   },
                   "required": ["id", "approved"]
                 }
@@ -27338,9 +27348,18 @@
                               "type": "object",
                               "properties": {
                                 "id": { "type": "string" },
-                                "name": { "type": "string" }
+                                "name": { "type": "string" },
+                                "sharedKey": {
+                                  "type": "boolean",
+                                  "enum": [true]
+                                },
+                                "hosts": {
+                                  "type": "array",
+                                  "items": { "type": "string" }
+                                },
+                                "digest": { "type": "string" }
                               },
-                              "required": ["id", "name"]
+                              "required": ["id", "name", "digest"]
                             }
                           },
                           "builtIn": { "type": "boolean" },

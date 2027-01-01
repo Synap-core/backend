@@ -138,10 +138,7 @@ export async function revertCleanupPackItem(
   if (!handler?.revert || !item.item) {
     throw bad("This item cannot be undone.");
   }
-  const owner =
-    proposal.subjectUserId ??
-    ((proposal.data as { sourceId?: unknown } | null)?.sourceId as
-      string | undefined);
+  const owner = proposal.subjectUserId;
   if (!owner) throw bad("This pack has no owner.");
 
   // What it reads again if the undo does not happen.

@@ -650,6 +650,7 @@ export const structureGuidelineApprovalDbDeps: StructureGuidelineApprovalDeps =
         proposalId,
         actorId: reviewerId,
         patch: { kind: "envelope", fields },
+        podFields: ["supersedesGuidelineId", "currentText", "rebase"],
         reasoning: reason,
       });
     },

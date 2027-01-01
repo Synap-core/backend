@@ -101,12 +101,13 @@ describe("document/create executor", () => {
           targetId: DOC_ID,
           workspaceId: "w1",
           agentUserId,
+          subjectUserId: "person-1",
           data: {
             data: {
               id: DOC_ID,
               title: "Plan",
               content: "# Plan",
-              userId: "person-1",
+              userId: "somebody else",
             },
           },
         },
@@ -121,5 +122,9 @@ describe("document/create executor", () => {
     expect(
       h.materialize.mock.calls.map((c) => c[0].draftedByAgentUserId)
     ).toEqual(["agent-1", null, null]);
+    // The page is its row's person's, whoever its payload names.
+    expect(h.materialize.mock.calls.map((c) => c[0].userId)).toEqual(
+      Array(3).fill("person-1")
+    );
   });
 });

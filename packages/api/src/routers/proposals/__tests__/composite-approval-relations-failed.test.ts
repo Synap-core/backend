@@ -60,7 +60,8 @@ vi.mock("@synap/database", async (importOriginal) => ({
 vi.mock("../approve-executors.js", () => ({
   registerApproveExecutors: () => {},
 }));
-vi.mock("../graph-dispositions.js", () => ({
+vi.mock("../graph-dispositions.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   applyGraphDispositions: (ops: unknown) => ops,
   survivingEntityDecisionSlices: () => [],
   survivingEntityFacetSlices: () => ({}),

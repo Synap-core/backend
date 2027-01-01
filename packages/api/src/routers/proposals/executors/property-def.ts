@@ -21,6 +21,7 @@ import {
   type StoredProposalData,
 } from "../execution-registry.js";
 import { reportApproved } from "./shared.js";
+import { assertWorkspaceWrite } from "../../../utils/workspace-write-access.js";
 
 /**
  * The `temporalRole` patch a `property_def/update` proposal carries, read back
@@ -76,6 +77,9 @@ export function registerPropertyDefExecutors(): void {
           message: "Property def proposal is missing workspaceId",
         });
       }
+      // The space the field is written for, which its data may name: whoever
+      // approves writes there, as the direct door asks.
+      await assertWorkspaceWrite(db, userId, { workspaceId });
 
       // A batch (`kindFields`, hub `createPropertyDefs`, ticket a375443d):
       // N fields of one existing kind, approved once, applied all or none.

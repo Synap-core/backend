@@ -223,6 +223,10 @@ beforeAll(async () => {
   await pg.exec(
     `insert into users (id, email) values ('${OWNER}', 'o@example.test'), ('${OTHER}', 'x@example.test')`
   );
+  // The person who connected the pod-wide tool is in the pod.
+  await pg.exec(
+    `insert into pod_members (id, user_id, pod_role) values (gen_random_uuid(), '${OWNER}', 'member')`
+  );
   db = drizzle(pg, { schema });
   holder.db = db;
 

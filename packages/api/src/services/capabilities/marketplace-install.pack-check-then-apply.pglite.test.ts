@@ -78,6 +78,7 @@ vi.mock("../template-apply/index.js", () => ({
 vi.mock("../template-apply/layer-one.js", () => ({ applyLayerOne: vi.fn() }));
 vi.mock("../compose-overlay.js", () => ({ composeOntoBaseWorkspace: vi.fn() }));
 vi.mock("./create-from-definition.js", () => ({
+  assertPackageKeysAllowed: async () => undefined,
   loadCapabilityTemplate: async () => {
     throw new Error("not in the catalog");
   },

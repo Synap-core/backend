@@ -20,6 +20,7 @@
  * 500 — the catalog always renders.
  */
 
+import { rowsWithWaitingKey, sendsTo } from "./shared-key-waits.js";
 import { db, eq, and, or, isNull, isNotNull, inArray } from "@synap/database";
 import {
   capabilities,
@@ -316,8 +317,19 @@ export interface CapabilityCard {
    * timed out), and the run failed with nothing on any screen to turn on.
    * Turned on by `tools.setApproved` / `POST /tools/:id/approve`, a person's
    * step (an agent is refused).
+   *
+   * `sharedKey`: the row is on, but it uses a shared key and nobody who may
+   * has set where it goes (`shared-key-target.ts`): only a pod admin turns it
+   * on. `hosts`: where it sends its key, read before turning it on; `digest`:
+   * the same, sent back with the switch, so what is turned on is what was read.
    */
-  toolsOff?: Array<{ id: string; name: string }>;
+  toolsOff?: Array<{
+    id: string;
+    name: string;
+    sharedKey?: true;
+    hosts?: string[];
+    digest: string;
+  }>;
   /**
    * The template's INSTALL params — what the caller must supply to apply it (e.g.
    * a vault credential, a baseUrl). Surfaced so the CLI can prompt for them and
@@ -1069,6 +1081,12 @@ export async function buildCapabilityCatalog(
             capabilities: tools.capabilities,
             methodOf: tools.methodOf,
             metadata: tools.metadata,
+            config: tools.config,
+            executor: tools.executor,
+            kind: tools.kind,
+            workspaceId: tools.workspaceId,
+            createdBy: tools.createdBy,
+            targetVouchedBy: tools.targetVouchedBy,
           })
           .from(tools)
           .where(
@@ -1131,6 +1149,13 @@ export async function buildCapabilityCatalog(
     if (m) vaultSecretIds.push(m[1]);
   }
   const conn = await loadConnState(userId, vaultSecretIds);
+  // A tool, or one of its ways to connect, whose shared key does not go out.
+  const stoppedRows = await rowsWithWaitingKey(toolAndMethodRows);
+  const stopped = new Set(
+    toolAndMethodRows
+      .filter((t) => stoppedRows.has(t.id))
+      .map((t) => t.methodOf ?? t.id)
+  );
 
   // 6. What the execute door can actually launch, per container — the SAME
   //    registry read + runnable projection `GET /capabilities/actions` serves.
@@ -1190,8 +1215,17 @@ export async function buildCapabilityCatalog(
     // The gate's own predicate on each tool row: one that is off refuses
     // every run that calls through it (see `toolsOff`).
     const toolsOff = myTools
-      .filter((t) => approvalRefusesRun(t))
-      .map((t) => ({ id: t.id, name: t.name }));
+      .filter((t) => approvalRefusesRun(t) || stopped.has(t.id))
+      .map((t) => {
+        const { hosts, digest } = sendsTo(t.id, toolAndMethodRows);
+        return {
+          id: t.id,
+          name: t.name,
+          ...(stopped.has(t.id) ? { sharedKey: true as const } : {}),
+          ...(hosts.length > 0 ? { hosts } : {}),
+          digest,
+        };
+      });
 
     const connection = deriveConnection(myToolRefs, false, conn);
 

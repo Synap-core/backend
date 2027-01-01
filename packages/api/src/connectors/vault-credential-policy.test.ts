@@ -48,6 +48,15 @@ import {
 
 const OWNER = "owner-1";
 const AGENT = "agent-1";
+/** A pod-wide row: a pod admin's to set and turn on. */
+const POD_WIDE = {
+  approved: true,
+  workspaceId: null,
+  targetVouchedBy: null,
+  transport: "http",
+  url: "https://mcp.example.com/mcp",
+  auth: null,
+};
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -64,6 +73,7 @@ describe("resolveDirectVaultCredential — who must hold a grant", () => {
   it("a human owner with no agent is ungated", async () => {
     const r = await resolveDirectVaultCredential({
       vaultId: "v1",
+      target: POD_WIDE,
       secretRow: { userId: OWNER, isPodWide: false },
       userId: OWNER,
     });
@@ -76,6 +86,7 @@ describe("resolveDirectVaultCredential — who must hold a grant", () => {
     // userId would wave the agent through on the owner's authority.
     await resolveDirectVaultCredential({
       vaultId: "v1",
+      target: POD_WIDE,
       secretRow: { userId: OWNER, isPodWide: false },
       userId: OWNER,
       agentUserId: AGENT,
@@ -90,6 +101,7 @@ describe("resolveDirectVaultCredential — who must hold a grant", () => {
   it("a POD-WIDE shared secret is ungated even for an agent", async () => {
     await resolveDirectVaultCredential({
       vaultId: "v1",
+      target: POD_WIDE,
       secretRow: { userId: OWNER, isPodWide: true },
       userId: OWNER,
       agentUserId: AGENT,
@@ -100,6 +112,7 @@ describe("resolveDirectVaultCredential — who must hold a grant", () => {
   it("a key bound to the calling capability is ungated even for an agent (founder, 2026-10-28)", async () => {
     await resolveDirectVaultCredential({
       vaultId: "v1",
+      target: POD_WIDE,
       secretRow: { userId: OWNER, isPodWide: false },
       userId: OWNER,
       agentUserId: AGENT,
@@ -111,6 +124,7 @@ describe("resolveDirectVaultCredential — who must hold a grant", () => {
   it("a non-owner human is gated, redeemed as themselves", async () => {
     await resolveDirectVaultCredential({
       vaultId: "v1",
+      target: POD_WIDE,
       secretRow: { userId: OWNER, isPodWide: false },
       userId: "someone-else",
     });
@@ -124,6 +138,7 @@ describe("resolveDirectVaultCredential — who must hold a grant", () => {
     mockResolveVaultSecret.mockRejectedValueOnce(new Error("no active grant"));
     const r = await resolveDirectVaultCredential({
       vaultId: "v1",
+      target: POD_WIDE,
       secretRow: { userId: OWNER, isPodWide: false },
       userId: OWNER,
       agentUserId: AGENT,
@@ -136,6 +151,7 @@ describe("resolveDirectVaultCredential — who must hold a grant", () => {
     mockResolveVaultSecret.mockResolvedValueOnce(null);
     const r = await resolveDirectVaultCredential({
       vaultId: "v1",
+      target: POD_WIDE,
       secretRow: { userId: OWNER, isPodWide: false },
       userId: OWNER,
     });
@@ -156,10 +172,11 @@ describe("resolveMcpServerAuthHeader", () => {
       isPodWide: true,
       providerIntegrationId: null,
     });
-    const r = await resolveMcpServerAuthHeader(AUTH, {
-      userId: OWNER,
-      agentUserId: AGENT,
-    });
+    const r = await resolveMcpServerAuthHeader(
+      AUTH,
+      { userId: OWNER, agentUserId: AGENT },
+      POD_WIDE
+    );
     expect(r).toEqual({
       ok: true,
       headers: { Authorization: "Bearer s3cret" },
@@ -172,14 +189,22 @@ describe("resolveMcpServerAuthHeader", () => {
       isPodWide: true,
       providerIntegrationId: "nango-1",
     });
-    const r = await resolveMcpServerAuthHeader(AUTH, { userId: OWNER });
+    const r = await resolveMcpServerAuthHeader(
+      AUTH,
+      { userId: OWNER },
+      POD_WIDE
+    );
     expect(r.ok).toBe(false);
     expect(mockResolveVaultSecret).not.toHaveBeenCalled();
   });
 
   it("reports a missing secret instead of returning no header", async () => {
     mockFindFirst.mockResolvedValueOnce(undefined);
-    const r = await resolveMcpServerAuthHeader(AUTH, { userId: OWNER });
+    const r = await resolveMcpServerAuthHeader(
+      AUTH,
+      { userId: OWNER },
+      POD_WIDE
+    );
     expect(r).toMatchObject({ ok: false });
   });
 });

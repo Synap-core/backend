@@ -9,13 +9,17 @@
  * declares). Lens: the viewer's skill read rule in the proposal's workspace
  * (`visibleSkillsWhere`), the floor every other read of the review applies;
  * a skill the viewer cannot read is counted, never dropped silently.
+ * A tool is read the same way, with the hosts it sends its key to NOW
+ * (`whereToolsSend`): the request's own words are its author's.
  */
 
-import { db, skills, and, or, inArray } from "@synap/database";
+import { db, skills, tools, and, or, inArray } from "@synap/database";
 import type {
   ProposalTurnOnSkill,
   ProposalTurnsOn,
 } from "@synap-core/types/proposals";
+import { userVisibleWhere } from "../../utils/user-visible-where.js";
+import { whereToolsSend } from "../capabilities/shared-key-waits.js";
 import { visibleSkillsWhere } from "../skills/visibility.js";
 import { readRequiredToolNames, skillReach } from "./part-reach.js";
 
@@ -36,14 +40,22 @@ export function enableSkillIds(data: unknown): string[] {
   return typeof bag.skillId === "string" ? [bag.skillId] : [];
 }
 
+/** The tool ids a `capability.enable` turns on. */
+function enableToolIds(data: unknown): string[] {
+  const ids = ((data ?? {}) as { toolIds?: unknown }).toolIds;
+  return Array.isArray(ids)
+    ? ids.filter((id): id is string => typeof id === "string")
+    : [];
+}
+
 function nonBlank(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() !== "" ? value : undefined;
 }
 
 /**
  * Read, for every `capability.enable` among `rows` (pass only pending ones),
- * the skills it would turn on. One query for the skills, one for their
- * declared tools. A failed read throws: never "turns on nothing" for "could
+ * the skills and tools it would turn on. One query for the skills, one for
+ * their declared tools, two for the tools and where they send. A failed read throws: never "turns on nothing" for "could
  * not read".
  */
 export async function readEnableTurnsOn(
@@ -90,6 +102,20 @@ export async function readEnableTurnsOn(
     found.map((s) => s.id)
   );
   const byId = new Map(found.map((s) => [s.id, s]));
+  const toolIds = [...new Set(enables.flatMap((r) => enableToolIds(r.data)))];
+  const foundTools =
+    toolIds.length === 0
+      ? []
+      : await db
+          .select({ id: tools.id, name: tools.name })
+          .from(tools)
+          .where(
+            and(
+              inArray(tools.id, toolIds),
+              userVisibleWhere(tools.workspaceId, userId)
+            )
+          );
+  const sends = await whereToolsSend(foundTools.map((t) => t.id));
   for (const row of enables) {
     const wanted = enableSkillIds(row.data);
     const read: ProposalTurnOnSkill[] = [];
@@ -118,9 +144,19 @@ export async function readEnableTurnsOn(
         ...(reach ? { reach } : {}),
       });
     }
+    const wantedTools = enableToolIds(row.data);
+    const readTools = foundTools
+      .filter((t) => wantedTools.includes(t.id))
+      .map((t) => ({ ...t, hosts: sends.get(t.id)?.hosts ?? [] }));
     out.set(row.id, {
       skills: read,
       unreadSkills: wanted.length - read.length,
+      ...(wantedTools.length > 0
+        ? {
+            tools: readTools,
+            unreadTools: wantedTools.length - readTools.length,
+          }
+        : {}),
     });
   }
   return out;

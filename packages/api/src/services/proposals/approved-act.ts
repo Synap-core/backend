@@ -6,6 +6,7 @@ import {
   inArray,
   ne,
   or,
+  isApprovedAct,
   personOfOwner,
   runWithApprovedAct,
   verifyPermission,
@@ -29,17 +30,30 @@ interface AskedAct {
   workspaceId: string | null;
   agentUserId?: string | null;
   proposedByUserId?: string | null;
+  /** The person it was filed for. */
+  subjectUserId?: string | null;
+  createdBy?: string | null;
   data: unknown;
 }
 
-/** Did `userId` ask for this, themselves or through their own agent? */
+/**
+ * Did `userId` ask for this, themselves or through an agent? The person its row
+ * names answers; on an older row that names nobody, whoever wrote it, or the
+ * person of the agent that did. An automation's own request, which no agent
+ * and nobody asked for (`sourceId` absent), is nobody's.
+ */
 async function askedBy(proposal: AskedAct, userId: string): Promise<boolean> {
-  const data = proposal.data as Record<string, unknown> | null;
-  if (data?.sourceId === userId || proposal.proposedByUserId === userId)
-    return true;
+  if (proposal.proposedByUserId === userId) return true;
+  const { sourceId } = (proposal.data ?? {}) as Record<string, unknown>;
+  if (typeof sourceId !== "string" && !proposal.agentUserId) return false;
+  const person = proposal.subjectUserId
+    ? await personOfOwner(db, proposal.subjectUserId)
+    : null;
+  if (person) return person === userId;
   return (
-    !!proposal.agentUserId &&
-    (await personOfOwner(db, proposal.agentUserId)) === userId
+    proposal.createdBy === userId ||
+    (!!proposal.agentUserId &&
+      (await personOfOwner(db, proposal.agentUserId)) === userId)
   );
 }
 
@@ -183,4 +197,41 @@ export async function runApprovedAct<T>(
     },
     run
   );
+}
+
+/**
+ * DELETING ASKS FOR THE DELETE RIGHT, not the write right, on the thing itself:
+ * the approver's, in the space it is kept in, by the role its own door asks.
+ * Its door is then replayed as the thing's person, whose own role is not asked
+ * for: the approver's yes is the consent, for this one deletion. A thing in no
+ * space has no role to ask about: its executor asks whose it is.
+ */
+export async function runDeletionOf<T>(
+  thing: { subjectType: string; id: string; workspaceId: string | null },
+  approverId: string,
+  run: () => Promise<T>
+): Promise<T> {
+  const { workspaceId } = thing;
+  if (!workspaceId) return run();
+  const act = {
+    subjectType: thing.subjectType,
+    action: "delete",
+    targetId: thing.id,
+    workspaceId,
+  };
+  const own = await verifyPermission({
+    db,
+    userId: approverId,
+    workspace: { id: workspaceId },
+    requiredPermission: requiredPermissionFor("delete"),
+  });
+  // Or the yes just given, by somebody who may decide it, to this very act
+  // (`runApprovedAct`).
+  if (!own.allowed && !isApprovedAct(act))
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message:
+        "Deleting this takes the right to delete in its space, which your role there does not give. Nothing was deleted.",
+    });
+  return runWithApprovedAct(act, run);
 }

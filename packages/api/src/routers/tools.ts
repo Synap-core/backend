@@ -47,7 +47,7 @@ import {
 } from "../services/tools/visibility.js";
 import { toolCapabilityForReader } from "../services/tools/tool-capability.js";
 import {
-  changesWebhookTrust,
+  changedWebhookTrust,
   withoutWebhookToken,
   withStoredWebhookTokens,
 } from "../services/tools/webhook-token.js";
@@ -62,9 +62,26 @@ import {
   refuseFormRow,
   setToolApproved,
 } from "../services/capabilities/set-tool-approved.js";
+import {
+  assertMayPutKeysOnTool,
+  standingMark,
+  targetWriter,
+  vouchedByWriter,
+} from "../services/capabilities/shared-key-target.js";
+import { lockTools } from "../services/tools/lock-tools.js";
+import {
+  toolForReader,
+  waitsForAdmin,
+  waitsWithoutSwitch,
+} from "../services/capabilities/shared-key-waits.js";
 import { dispatchOwed, oweEvent } from "@synap/events";
 import { provisionInboundWebhook } from "../services/webhooks/provision-inbound-webhook.js";
 import { inboundWebhookProviderForTool } from "../services/webhooks/inbound-webhook-providers.js";
+import {
+  assertMayChangeWebhookTrust,
+  assertWebhookNames,
+  webhookStanding,
+} from "../services/webhooks/webhook-acts-for.js";
 
 const TOOL_KINDS = [
   "builtin",
@@ -137,14 +154,16 @@ export const toolsRouter = router({
         )
         .orderBy(desc(tools.createdAt))
         .limit(input?.limit ?? 100);
-      return (rows as Tool[]).map(withoutWebhookToken);
+      return (rows as Tool[]).map((t) => toolForReader(t));
     }),
 
   /**
    * A tool + the skills that `require` it (for the tool detail page), and the
    * capability it belongs to when the reader can see that capability (null
    * otherwise): its own page is where the tool is turned on and seen running
-   * (pod admin's `/open/tool/:id` opens it).
+   * (pod admin's `/open/tool/:id` opens it). `webhook`: who connected its
+   * incoming webhook and whether what it receives is held; never its address.
+   * `waitsWithoutSwitch`: its shared key waits, and it is in no capability.
    */
   get: protectedProcedure
     .input(z.object({ id: z.string().uuid() }))
@@ -172,9 +191,11 @@ export const toolsRouter = router({
         ? await db.select().from(skills).where(inArray(skills.id, skillIds))
         : [];
       return {
-        tool: withoutWebhookToken(tool as Tool),
+        tool: toolForReader(tool as Tool),
         skills: requiredBy,
         capabilityId: await toolCapabilityForReader(userId, input.id),
+        webhook: await webhookStanding(userId, tool),
+        waitsWithoutSwitch: await waitsWithoutSwitch(tool),
       };
     }),
 
@@ -214,6 +235,15 @@ export const toolsRouter = router({
       refuseFormRow(sent.metadata);
       // A webhook address is `provisionWebhook`'s to make, never a new row's.
       const input = withoutWebhookToken(sent);
+      // It brings things in for whoever this tool will belong to.
+      const trust = changedWebhookTrust(input.metadata ?? {}, {});
+      if (trust.length > 0) {
+        const { ownerId } = await ownerAndActor(db, userId, input.agentUserId);
+        await assertWebhookNames(
+          { createdBy: ownerId, workspaceId: input.workspaceId ?? null },
+          trust
+        );
+      }
       if (input.methods && (input.credentialRef || input.authBinding))
         throw new TRPCError({
           code: "BAD_REQUEST",
@@ -231,6 +261,32 @@ export const toolsRouter = router({
           what: `Tool "${input.name}"`,
         }
       );
+      // An agent named by the caller is one they may name, or the call stops.
+      if (
+        input.agentUserId &&
+        input.agentUserId !== (getActingAgentUserId() ?? ctx.agentUserId)
+      ) {
+        const { namedAgentRefusal } =
+          await import("./hub-protocol/rest/_shared.js");
+        const refusal = await namedAgentRefusal(input.agentUserId, userId, {
+          podsOwn: false,
+        });
+        if (refusal)
+          throw new TRPCError({ code: "FORBIDDEN", message: refusal });
+      }
+      const by = await targetWriter(
+        userId,
+        input.agentUserId ?? ctx.agentUserId
+      );
+      await assertMayPutKeysOnTool({
+        userId,
+        by,
+        refs: [
+          input.credentialRef,
+          ...(input.methods ?? []).map((m) => m.credentialRef),
+        ],
+        workspaceId: input.workspaceId ?? null,
+      });
       const perm = await checkPermissionOrPropose({
         userId,
         agentUserId: input.agentUserId,
@@ -288,6 +344,12 @@ export const toolsRouter = router({
             executor: input.executor,
             config: input.config ?? {},
             metadata: input.metadata ?? {},
+            targetVouchedBy: vouchedByWriter(by, {
+              credentialRef: input.credentialRef ?? null,
+              config: input.config,
+              executor: input.executor,
+              kind: input.kind,
+            }),
           })
           .returning();
         return row!;
@@ -296,7 +358,7 @@ export const toolsRouter = router({
       // (durable events W-d2).
       const { tool, owed } = await db.transaction(async (tx) => {
         const row = await insertTool(tx as unknown as typeof db);
-        if (methods) await writeToolMethodRows(tx, row, methods);
+        if (methods) await writeToolMethodRows(tx, row, methods, by);
         const owedFact = await oweEvent(tx, {
           subjectType: "tool",
           action: "create",
@@ -310,7 +372,7 @@ export const toolsRouter = router({
       });
       await dispatchOwed(owed);
       return {
-        tool: withoutWebhookToken(tool as Tool),
+        tool: toolForReader(tool as Tool),
         status: "created" as const,
         proposalId: null as string | null,
       };
@@ -385,6 +447,18 @@ export const toolsRouter = router({
         existing as unknown as Record<string, unknown>
       );
 
+      // A form save re-sends the key the tool already has: only a new one asks.
+      const by = execChanged
+        ? await targetWriter(userId, ctx.agentUserId)
+        : null;
+      if (by && input.credentialRef !== (existing.credentialRef ?? undefined))
+        await assertMayPutKeysOnTool({
+          userId,
+          by,
+          refs: [input.credentialRef],
+          workspaceId: existing.workspaceId,
+        });
+
       // CONFIG-ONLY carve-out: a metadata/status-only update is benign — it does
       // NOT change what the tool runs, so it is not egress-defining and must NOT
       // be proposal-gated. Without this, an agent-driven bridge (Discord `/setup`,
@@ -396,10 +470,13 @@ export const toolsRouter = router({
       // can't silently re-point a tool to run untrusted code.
       // An agent changing which signature a webhook trusts asks first, as for
       // any credential. The token itself no save changes.
+      // Whoever asks, a webhook names only who connected the tool, and its space.
+      const trust = input.metadata
+        ? changedWebhookTrust(input.metadata, existing.metadata)
+        : [];
+      await assertWebhookNames(existing, trust);
       const agentChangesTrust =
-        !!(ctx.agentUserId ?? getActingAgentUserId()) &&
-        input.metadata !== undefined &&
-        changesWebhookTrust(input.metadata, existing.metadata);
+        !!(ctx.agentUserId ?? getActingAgentUserId()) && trust.length > 0;
       if (execChanged || agentChangesTrust) {
         const perm = await checkPermissionOrPropose({
           userId,
@@ -444,34 +521,59 @@ export const toolsRouter = router({
           ownerId: existing.createdBy,
         });
       }
+      await assertMayChangeWebhookTrust(userId, existing, trust);
 
-      const [tool] = await db
-        .update(tools)
-        .set({
-          name: input.name ?? existing.name,
-          description: input.description ?? existing.description,
-          credentialRef: input.credentialRef ?? existing.credentialRef,
-          config: input.config ?? existing.config,
-          metadata: input.metadata
-            ? withStoredWebhookTokens(input.metadata, existing.metadata)
-            : existing.metadata,
-          executor: input.executor ?? existing.executor,
-          kind: input.kind ?? existing.kind,
-          inputSchema: input.inputSchema ?? existing.inputSchema,
-          status: input.status ?? existing.status,
-          ...(execChanged ? { approved: false } : {}),
-          updatedAt: new Date(),
-        })
-        .where(eq(tools.id, input.id))
-        .returning();
-      // A way to connect is governed by its tool: that one is reviewed again.
-      if (execChanged && existing.methodOf)
-        await db
+      // Only what was sent is written, onto the row as it stands now.
+      const tool = await db.transaction(async (tx) => {
+        // A way to connect is locked after its tool, which is written below.
+        const rows = await lockTools(tx, [existing.methodOf ?? existing.id]);
+        const locked = rows.find((r) => r.id === input.id);
+        if (
+          !locked ||
+          execFieldsChanged(
+            RE_APPROVAL_FIELDS,
+            input as Record<string, unknown>,
+            locked as unknown as Record<string, unknown>
+          ) !== execChanged
+        )
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: "This tool changed since you opened it. Look at it again.",
+          });
+        const [row] = await tx
           .update(tools)
-          .set({ approved: false, updatedAt: new Date() })
-          .where(eq(tools.id, existing.methodOf));
+          .set({
+            name: input.name,
+            description: input.description,
+            credentialRef: input.credentialRef,
+            config: input.config,
+            metadata:
+              input.metadata &&
+              withStoredWebhookTokens(input.metadata, locked.metadata),
+            executor: input.executor,
+            kind: input.kind,
+            inputSchema: input.inputSchema,
+            status: input.status,
+            ...(execChanged
+              ? {
+                  approved: false,
+                  targetVouchedBy: await standingMark(tx, locked),
+                }
+              : {}),
+            updatedAt: new Date(),
+          })
+          .where(eq(tools.id, input.id))
+          .returning();
+        // A way to connect is governed by its tool: that one is reviewed again.
+        if (execChanged && locked.methodOf)
+          await tx
+            .update(tools)
+            .set({ approved: false, updatedAt: new Date() })
+            .where(eq(tools.id, locked.methodOf));
+        return row;
+      });
       return {
-        tool: withoutWebhookToken(tool as Tool),
+        tool: toolForReader(tool as Tool),
         status: "updated" as const,
         proposalId: null as string | null,
       };
@@ -488,6 +590,8 @@ export const toolsRouter = router({
       z.object({
         id: z.string().uuid(),
         approved: z.boolean(),
+        /** Turning ON: its `toolsOff[].digest`, as the person saw it. */
+        digest: z.string().max(64).optional(),
         /** Proof of presence (W3): turning a tool ON is setup. */
         presence: presenceProofSchema.optional(),
       })
@@ -511,8 +615,15 @@ export const toolsRouter = router({
         userId,
         toolId: input.id,
         approved: input.approved,
+        digest: input.digest,
       });
-      return { tool: withoutWebhookToken(tool) };
+      return {
+        tool: toolForReader(tool),
+        // It is on, and its shared key does not go out yet.
+        ...(input.approved && (await waitsForAdmin(tool.id))
+          ? { waitsForAdmin: true as const }
+          : {}),
+      };
     }),
 
   /**
@@ -597,7 +708,7 @@ export const toolsRouter = router({
       });
 
       return {
-        tool: tool ? withoutWebhookToken(tool as Tool) : null,
+        tool: tool ? toolForReader(tool as Tool) : null,
         status: "updated" as const,
         proposalId: null as string | null,
       };
@@ -816,7 +927,9 @@ export const toolsRouter = router({
   /**
    * Mint (or return) this tool's inbound webhook token and its full URL — for
    * the token-in-path providers (`/api/webhooks/<provider>/:token`). The one
-   * door is `provisionInboundWebhook`; `rotate` replaces the token.
+   * door is `provisionInboundWebhook`; `rotate` replaces the token. It answers
+   * who connected the tool (a pod admin for a pod-wide one); once they can no
+   * longer write there, `rotate` connects it as the caller's own.
    * `signingSecret` stores the provider's webhook signing secret in the vault
    * and points the tool at it (`webhook.secretVaultRef`); it is never echoed.
    */
@@ -938,6 +1051,7 @@ export const toolsRouter = router({
 
       // The delete and its fact commit together (durable events W-d2).
       const owed = await db.transaction(async (tx) => {
+        await lockTools(tx, [existing.methodOf ?? existing.id]);
         await tx.delete(tools).where(eq(tools.id, input.id));
         return oweEvent(tx, {
           subjectType: "tool",

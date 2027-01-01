@@ -52,6 +52,10 @@ vi.mock("@synap/database", async (importOriginal) => {
 vi.mock("../../../services/surfaces/attach.js", () => ({
   replaceDetailCellLook: vi.fn(async () => ({ attached: false, removed: 0 })),
 }));
+vi.mock("../../../utils/workspace-role.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  isPodAdmin: async () => true,
+}));
 vi.mock("../../../utils/push-providers-to-is.js", () => ({
   pushProvidersToIS: vi.fn(async () => undefined),
 }));

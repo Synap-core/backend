@@ -15,9 +15,10 @@ import { z } from "zod";
 import { router, protectedProcedure } from "../trpc.js";
 import { AccessContext, scopedDb } from "../access/index.js";
 import { TRPCError } from "@trpc/server";
-import { db, eq, or, isNull, asc } from "@synap/database";
+import { db, eq, or, isNull, asc, getActingAgentUserId } from "@synap/database";
 import { mcpServers } from "@synap/database/schema";
 import { requireUserId } from "../utils/user-scoped.js";
+import { auditLog } from "../utils/audit-log.js";
 import { invalidateMcpCache } from "./channels.js";
 import {
   resolveIntelligenceService,
@@ -31,7 +32,18 @@ import {
   canManageMcpServer,
   requireServerManager,
 } from "../utils/workspace-role.js";
+import {
+  marksOfTurningOn,
+  shownDigest,
+  standingMark,
+  targetWriter,
+  vouchedByWriter,
+} from "../services/capabilities/shared-key-target.js";
 import { keptEnv, mcpServerFor } from "../utils/mcp-server-view.js";
+import {
+  hostOf,
+  rowsWithWaitingKey,
+} from "../services/capabilities/shared-key-waits.js";
 
 /**
  * A stdio server runs a COMMAND on the Intelligence Service. Nothing may spawn
@@ -175,10 +187,20 @@ export const mcpServersRouter = router({
           );
         }
       }
+      const waiting = await rowsWithWaitingKey(
+        servers.map((s) => ({
+          ...s,
+          credentialRef: s.auth?.credentialRef ?? null,
+        }))
+      );
       return {
-        servers: servers.map((s) =>
-          mcpServerFor(s, manages.get(s.workspaceId) === true)
-        ),
+        servers: servers.map((s) => ({
+          ...mcpServerFor(s, manages.get(s.workspaceId) === true),
+          // Its shared key does not go out until a pod admin checks its address.
+          waitsForAdmin: waiting.has(s.id),
+          // Where it sends its key, to send back when turning it on.
+          digest: manages.get(s.workspaceId) ? shownDigest([s]) : null,
+        })),
       };
     }),
 
@@ -231,6 +253,10 @@ export const mcpServersRouter = router({
           args: input.args ?? [],
           url: input.url,
           env: input.env ?? {},
+          targetVouchedBy: vouchedByWriter(
+            await targetWriter(userId, ctx.agentUserId),
+            { transport: input.transport, url: input.url ?? null, auth: null }
+          ),
         })
         .returning();
 
@@ -311,16 +337,47 @@ export const mcpServersRouter = router({
         existing as unknown as Record<string, unknown>
       );
 
-      const [updated] = await db
-        .update(mcpServers)
-        .set({
-          ...fields,
-          ...(workspaceId !== undefined ? { workspaceId } : {}),
-          ...(execChanged ? { approved: false } : {}),
-          updatedAt: new Date(),
-        })
-        .where(eq(mcpServers.id, id))
-        .returning();
+      // Who stands behind where it sends its key is read before it changes or
+      // moves.
+      const moves =
+        workspaceId !== undefined && workspaceId !== existing.workspaceId;
+
+      // Onto the row as it stands now.
+      const updated = await db.transaction(async (tx) => {
+        const [locked] = await tx
+          .select()
+          .from(mcpServers)
+          .where(eq(mcpServers.id, id))
+          .for("update");
+        if (
+          !locked ||
+          locked.workspaceId !== existing.workspaceId ||
+          execFieldsChanged(
+            MCP_SERVER_RE_APPROVAL_FIELDS,
+            fields as Record<string, unknown>,
+            locked as unknown as Record<string, unknown>
+          ) !== execChanged
+        )
+          throw new TRPCError({
+            code: "CONFLICT",
+            message:
+              "This server changed since you opened it. Look at it again.",
+          });
+        const [row] = await tx
+          .update(mcpServers)
+          .set({
+            ...fields,
+            ...(workspaceId !== undefined ? { workspaceId } : {}),
+            ...(execChanged ? { approved: false } : {}),
+            ...(execChanged || moves
+              ? { targetVouchedBy: await standingMark(tx, locked) }
+              : {}),
+            updatedAt: new Date(),
+          })
+          .where(eq(mcpServers.id, id))
+          .returning();
+        return row!;
+      });
 
       invalidateMcpCache(existing.workspaceId ?? null);
       invalidateMcpCache(updated.workspaceId ?? null);
@@ -336,6 +393,11 @@ export const mcpServersRouter = router({
       z.object({
         id: z.string().uuid(),
         approved: z.boolean(),
+        /**
+         * Turning ON: its `digest` from the list, as the person saw it. Without
+         * one, a pod admin stands behind the server as it is.
+         */
+        digest: z.string().max(64).optional(),
         /** Proof of presence (W3): giving the AIs a server's tools is setup. */
         presence: presenceProofSchema.optional(),
       })
@@ -364,15 +426,68 @@ export const mcpServersRouter = router({
         });
       }
       await requireServerManager(userId, existing.workspaceId, "owner");
+      const { updated, standsBehind } = await db.transaction(async (tx) => {
+        const [locked] = await tx
+          .select()
+          .from(mcpServers)
+          .where(eq(mcpServers.id, input.id))
+          .for("update");
+        if (!locked) return { updated: undefined, standsBehind: null };
+        // Turning it on stands behind where it sends its key.
+        const marks =
+          input.approved && !(ctx.agentUserId ?? getActingAgentUserId())
+            ? await marksOfTurningOn(
+                tx,
+                userId,
+                [
+                  {
+                    ...locked,
+                    credentialRef: locked.auth?.credentialRef ?? null,
+                  },
+                ],
+                input.digest
+              )
+            : null;
+        const [row] = await tx
+          .update(mcpServers)
+          .set({
+            approved: input.approved,
+            targetVouchedBy:
+              marks?.get(input.id) ??
+              (input.approved
+                ? await standingMark(tx, locked)
+                : locked.targetVouchedBy),
+            updatedAt: new Date(),
+          })
+          .where(eq(mcpServers.id, input.id))
+          .returning();
+        return {
+          updated: row,
+          standsBehind:
+            marks?.has(input.id) && locked.url ? hostOf(locked.url) : null,
+        };
+      });
 
-      const [updated] = await db
-        .update(mcpServers)
-        .set({ approved: input.approved, updatedAt: new Date() })
-        .where(eq(mcpServers.id, input.id))
-        .returning();
-
+      if (updated)
+        void auditLog({
+          subjectType: "mcp_server",
+          action: "update",
+          phase: "completed",
+          subjectId: input.id,
+          userId,
+          workspaceId: updated.workspaceId,
+          agentUserId: ctx.agentUserId ?? getActingAgentUserId(),
+          data: {
+            approved: input.approved,
+            ...(standsBehind ? { standsBehind } : {}),
+          },
+        });
       invalidateMcpCache(existing.workspaceId ?? null);
-      return { server: updated && mcpServerFor(updated, true) };
+      return {
+        server: updated && mcpServerFor(updated, true),
+        // The host this person now stands behind for its key.
+        standsBehind,
+      };
     }),
 
   /**

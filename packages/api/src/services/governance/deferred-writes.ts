@@ -4,7 +4,8 @@
  * The gate keeps an agent's writes past its daily write ceiling on one pack
  * (`agent/held_writes`, `data.deferredWrites`). Once a person approves it,
  * this replays each one through ITS OWN DOOR, AS THE AGENT: acting agent,
- * session and key grant restored, the person it wrote for as the caller,
+ * session and key grant restored, the pack's own person as the caller (the
+ * person it is for, else its agent's person; never a name an item carries),
  * inside `runWithHeldWritesApproved` so rung 2.56 does not hold it again.
  * Every other rung still decides each write: it executes, or files its own
  * proposal. What each replay did lands on `data.deferredOutcomes[ref]` as it
@@ -21,6 +22,7 @@ import {
   eq,
   and,
   drizzleSql,
+  personOfOwner,
   runWithActingAgent,
   runWithGrant,
   runWithHeldWritesApproved,
@@ -28,7 +30,10 @@ import {
 } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
 import { createLogger } from "@synap-core/core";
-import type { GovernedWriteDoor } from "@synap/governance-policy";
+import type {
+  GovernedWriteDoor,
+  PROPOSE_REASON,
+} from "@synap/governance-policy";
 import {
   REPLAYABLE_DEFERRED_PAIRS,
   readDeferredOutcomes,
@@ -44,6 +49,7 @@ import { entitiesRouter } from "../../routers/entities.js";
 import { documentsRouter } from "../../routers/hub-protocol/documents.js";
 import { createHubProtocolCallerContext } from "../../routers/hub-protocol/utils.js";
 import { createFocusSession } from "../focus-sessions/create-session.js";
+import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
 
 const logger = createLogger({ module: "deferred-writes" });
 
@@ -57,11 +63,14 @@ void _pairsAreGovernedDoors;
 type DoorAnswer =
   | { outcome: "applied"; id?: string }
   | { outcome: "proposed"; proposalId: string }
-  | { outcome: "refused"; reason: string };
+  | { outcome: "refused"; reason: string }
+  /** Whether its approver writes there could not be read: neither yes nor no. */
+  | { outcome: "unchecked" };
 
 type ReplayDoor = (
   w: DeferredWrite,
-  workspaceId: string | null
+  workspaceId: string | null,
+  personId: string
 ) => Promise<unknown>;
 
 /** Drop null/undefined so optional zod fields accept the replayed input. */
@@ -76,13 +85,13 @@ const str = (v: unknown): string | undefined =>
 
 /**
  * The hub caller context the agent's own doors run under. `personId` is the
- * person the agent wrote for: a door that owns its row by `ctx.userId` (the
- * document door) must get the person here, never the agent.
+ * pack's person: a door that owns its row by `ctx.userId` (the document door)
+ * gets that person here, never the agent and never a name the item carries.
  */
 function agentCallerContext(
   w: DeferredWrite,
   workspaceId: string | null,
-  personId: string = w.userId
+  personId: string
 ) {
   return createHubProtocolCallerContext(
     personId,
@@ -101,10 +110,10 @@ function agentCallerContext(
  * gate (the same payload the pair's approval executor reads).
  */
 const REPLAY_DOORS: Record<ReplayableDeferredPair, ReplayDoor> = {
-  "entity/create": async (w, workspaceId) => {
+  "entity/create": async (w, workspaceId, personId) => {
     const d = w.data;
     const caller = entitiesRouter.createCaller(
-      (await agentCallerContext(w, workspaceId)) as unknown as Context
+      (await agentCallerContext(w, workspaceId, personId)) as unknown as Context
     );
     return caller.create(
       defined({
@@ -131,10 +140,10 @@ const REPLAY_DOORS: Record<ReplayableDeferredPair, ReplayDoor> = {
       })
     );
   },
-  "entity/update": async (w, workspaceId) => {
+  "entity/update": async (w, workspaceId, personId) => {
     const d = w.data;
     const caller = entitiesRouter.createCaller(
-      (await agentCallerContext(w, workspaceId)) as unknown as Context
+      (await agentCallerContext(w, workspaceId, personId)) as unknown as Context
     );
     // A governed MOVE (`entities.moveToWorkspace`) files under this same key
     // as `{ id, toWorkspaceId }`, with no field patch: replayed as a field
@@ -175,10 +184,10 @@ const REPLAY_DOORS: Record<ReplayableDeferredPair, ReplayDoor> = {
       }),
     });
   },
-  "focus_session/create": async (w, workspaceId) => {
+  "focus_session/create": async (w, workspaceId, personId) => {
     const d = w.data;
     return createFocusSession({
-      userId: w.userId,
+      userId: personId,
       agentUserId: w.agentUserId,
       workspaceId,
       goal: String(d.goal ?? ""),
@@ -208,13 +217,10 @@ const REPLAY_DOORS: Record<ReplayableDeferredPair, ReplayDoor> = {
       }),
     });
   },
-  "document/create": async (w, workspaceId) => {
+  "document/create": async (w, workspaceId, personId) => {
     const d = w.data;
-    // The document door gates as the agent (so `w.userId` is the agent) and
-    // carries its person in data. It owns the row by `ctx.userId`, so the
-    // caller is the person: with the agent there, the replayed document
-    // belonged to the agent and its person could not open it.
-    const personId = str(d.userId) ?? w.userId;
+    // The document door owns the row by `ctx.userId`, so the caller is the
+    // pack's person: the replayed document is theirs.
     const caller = documentsRouter.createCaller(
       (await agentCallerContext(w, workspaceId, personId)) as unknown as Context
     );
@@ -255,11 +261,155 @@ function readDoorAnswer(result: unknown): DoorAnswer {
   return { outcome: "applied", ...(id ? { id } : {}) };
 }
 
+/** Why a kept write that names somebody else is not written. */
+export const HELD_WRITE_NAMES_SOMEBODY_ELSE =
+  "This write names somebody other than the person and the agent it was held for, so it was not written.";
+
+/** Why a kept write in a space its approver does not write in is not written. */
+export const HELD_WRITE_SPACE_NOT_APPROVED =
+  "The person who approved these writes does not write in this write's space, so it was not written.";
+
+/** Why nothing on a pack is written when it names no person. */
+export const HELD_WRITES_FOR_NOBODY =
+  "These writes were held for no person, so none was written.";
+
+/** Why nothing on a pack the daily limit did not hold is written. */
+export const HELD_WRITES_NOT_HELD_BY_THE_LIMIT =
+  "These writes were not held by the daily limit of automatic writes, so none was written.";
+
+/** The reason the pod stamps on every pack it holds (`fileHeldWrites`). */
+const HELD_BY_THE_DAILY_LIMIT =
+  "DAILY_WRITE_CEILING" satisfies keyof typeof PROPOSE_REASON;
+
+/**
+ * Does the kept write name, as its writer or as the one it is for, anybody
+ * but the pack's person and agent? The ids it carries are checked, never
+ * used: the replay runs as the pack's own person and agent.
+ */
+function namesSomebodyElse(
+  w: DeferredWrite,
+  pack: { personId: string; agentUserId: string }
+): boolean {
+  const ours = new Set([pack.personId, pack.agentUserId]);
+  const named = [w.userId, str(w.data.userId), str(w.personId)].filter(
+    (id): id is string => id !== undefined
+  );
+  return (
+    w.agentUserId !== pack.agentUserId || named.some((id) => !ours.has(id))
+  );
+}
+
+/**
+ * Every space a kept write lands in or moves to: the space it was held in,
+ * the placement its first attempt resolved, a move's destination and a
+ * document's own space.
+ */
+function spacesOf(w: DeferredWrite): string[] {
+  const d = w.data;
+  return [
+    ...new Set(
+      [w.workspaceId, d.resolvedWorkspaceId, d.toWorkspaceId, d.workspaceId]
+        .map(str)
+        .filter((s): s is string => !!s)
+    ),
+  ];
+}
+
+/** Each space asked about, and whether the approver writes there. */
+type ApproverSeats = Map<string, boolean>;
+
+/** What a replay needs to know before it runs anything. */
+export interface HeldPackRead {
+  /** The person the pack is for; null when it names none. */
+  personId: string | null;
+  seats: ApproverSeats;
+}
+
+/**
+ * The person a pack is for: its subject read as a person (an agent stands for
+ * its own), else its agent's person.
+ */
+async function personOfPack(
+  row: { subjectUserId: string | null; agentUserId: string | null } | undefined
+): Promise<string | null> {
+  const owner = row?.subjectUserId ?? row?.agentUserId;
+  return owner ? ((await personOfOwner(db, owner)) ?? null) : null;
+}
+
+/**
+ * May the person who approved the pack write in every space the write lands
+ * in? The space write floor (`assertWorkspaceWrite`), asked of the approver,
+ * once per space. A read that failed is thrown: it is not a no.
+ */
+async function approverWritesIn(
+  approverId: string,
+  spaces: string[],
+  seats: ApproverSeats
+): Promise<boolean> {
+  for (const workspaceId of spaces) {
+    let writes = seats.get(workspaceId);
+    if (writes === undefined) {
+      try {
+        await assertWorkspaceWrite(db, approverId, { workspaceId });
+        writes = true;
+      } catch (err) {
+        if (!(err instanceof TRPCError && err.code === "FORBIDDEN")) throw err;
+        writes = false;
+      }
+      seats.set(workspaceId, writes);
+    }
+    if (!writes) return false;
+  }
+  return true;
+}
+
+/**
+ * Whose the pack is, and its approver's seats in every space its writes land
+ * in, read BEFORE the pack is marked approved. A read that fails throws, so
+ * the approval fails and can be given again; nothing ran, and no write has an
+ * outcome.
+ */
+export async function readHeldPack(args: {
+  proposalId: string;
+  approverId: string;
+}): Promise<HeldPackRead> {
+  const [row] = await db
+    .select({
+      data: proposals.data,
+      agentUserId: proposals.agentUserId,
+      subjectUserId: proposals.subjectUserId,
+    })
+    .from(proposals)
+    .where(eq(proposals.id, args.proposalId))
+    .limit(1);
+  const seats: ApproverSeats = new Map();
+  for (const w of readDeferredWrites(row?.data).writes)
+    for (const space of spacesOf(w))
+      await approverWritesIn(args.approverId, [space], seats);
+  return { personId: await personOfPack(row), seats };
+}
+
 /** Run one kept write through its door as the agent. Never throws. */
 async function replayOne(
   w: DeferredWrite,
-  workspaceId: string | null
+  workspaceId: string | null,
+  pack: { personId: string; agentUserId: string; approverId: string },
+  seats: ApproverSeats
 ): Promise<DoorAnswer> {
+  if (namesSomebodyElse(w, pack)) {
+    return { outcome: "refused", reason: HELD_WRITE_NAMES_SOMEBODY_ELSE };
+  }
+  try {
+    if (!(await approverWritesIn(pack.approverId, spacesOf(w), seats))) {
+      return { outcome: "refused", reason: HELD_WRITE_SPACE_NOT_APPROVED };
+    }
+  } catch (err) {
+    logger.error(
+      { err, ref: w.ref },
+      "deferred write not run: its approver's seat could not be read"
+    );
+    return { outcome: "unchecked" };
+  }
   const pair = replayableDeferredPair(w.subjectType, w.action);
   if (!pair) {
     return {
@@ -268,9 +418,9 @@ async function replayOne(
     };
   }
   try {
-    const result = await runWithActingAgent(w.agentUserId, () =>
+    const result = await runWithActingAgent(pack.agentUserId, () =>
       runWithGrant(w.grant as unknown as KeyGrant | undefined, () =>
-        REPLAY_DOORS[pair](w, workspaceId)
+        REPLAY_DOORS[pair](w, workspaceId, pack.personId)
       )
     );
     return readDoorAnswer(result);
@@ -312,20 +462,48 @@ async function recordOutcome(
  * the order the agent made them, each in its own space, past the ceiling the
  * person lifted. Idempotent: a write that already has an outcome is not run again. A write
  * the reviewer dropped (`rejectItem` → `data.dispositions[ref]`) is recorded
- * as skipped.
+ * as skipped. Each write runs as the pack's person (`subject_user_id`, else
+ * its agent's person) and its agent, in the space it was held in when the
+ * approver writes there; one that names anybody else, or a space the approver
+ * does not write in, is refused, the others go on. One whose space could not
+ * be checked is not run and keeps no outcome: it is counted in `unchecked`.
  */
 export async function replayDeferredWrites(args: {
   proposalId: string;
+  /** The person who approved the pack: each write's space is asked of them. */
+  approverId: string;
+  /** What {@link readHeldPack} read; a space not in it is asked now. */
+  read?: HeldPackRead;
 }): Promise<{
   outcomes: Record<string, StoredDeferredOutcome>;
   unreadable: number;
+  unchecked: number;
 }> {
+  const seats: ApproverSeats = args.read?.seats ?? new Map();
   const [row] = await db
-    .select({ data: proposals.data })
+    .select({
+      data: proposals.data,
+      agentUserId: proposals.agentUserId,
+      subjectUserId: proposals.subjectUserId,
+      governanceReason: proposals.governanceReason,
+    })
     .from(proposals)
     .where(eq(proposals.id, args.proposalId))
     .limit(1);
   const { writes, unreadable } = readDeferredWrites(row?.data);
+  const agentUserId = row?.agentUserId ?? null;
+  const personId = args.read ? args.read.personId : await personOfPack(row);
+  const pack =
+    agentUserId && personId && personId !== agentUserId
+      ? { personId, agentUserId, approverId: args.approverId }
+      : null;
+  // Only a pack the daily limit filed holds writes to run.
+  const refusedAll =
+    row?.governanceReason !== HELD_BY_THE_DAILY_LIMIT
+      ? HELD_WRITES_NOT_HELD_BY_THE_LIMIT
+      : pack
+        ? null
+        : HELD_WRITES_FOR_NOBODY;
   if (unreadable > 0) {
     logger.warn(
       { proposalId: args.proposalId, unreadable },
@@ -333,6 +511,7 @@ export async function replayDeferredWrites(args: {
     );
   }
   const outcomes = readDeferredOutcomes(row?.data);
+  let unchecked = 0;
   for (const w of writes) {
     if (outcomes[w.ref]) continue;
     const at = new Date().toISOString();
@@ -340,9 +519,19 @@ export async function replayDeferredWrites(args: {
     if (isItemRejected(row?.data, w.ref)) {
       stored = { outcome: "skipped_by_reviewer", at };
     } else {
-      const answer = await runWithHeldWritesApproved(args.proposalId, () =>
-        replayOne(w, w.workspaceId ?? null)
-      );
+      const answer: DoorAnswer =
+        pack && !refusedAll
+          ? await runWithHeldWritesApproved(args.proposalId, () =>
+              replayOne(w, w.workspaceId ?? null, pack, seats)
+            )
+          : {
+              outcome: "refused",
+              reason: refusedAll ?? HELD_WRITES_FOR_NOBODY,
+            };
+      if (answer.outcome === "unchecked") {
+        unchecked++;
+        continue;
+      }
       stored =
         answer.outcome === "proposed"
           ? { outcome: "proposed", proposalId: answer.proposalId, at }
@@ -357,7 +546,7 @@ export async function replayDeferredWrites(args: {
     await recordOutcome(args.proposalId, w.ref, stored);
     outcomes[w.ref] = stored;
   }
-  return { outcomes, unreadable };
+  return { outcomes, unreadable, unchecked };
 }
 
 /**

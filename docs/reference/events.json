@@ -5,7 +5,7 @@
     "packages/types/src/fact-catalog (payload schemas)",
     "packages/types/src/events/unified.ts (naming grammar)"
   ],
-  "eventCount": 212,
+  "eventCount": 213,
   "events": [
     {
       "key": "ENTITY_CREATED",
@@ -5425,6 +5425,29 @@
       "payloadSchema": {
         "type": "object",
         "properties": {},
+        "additionalProperties": {}
+      }
+    },
+    {
+      "key": "MCP_SERVER_SWITCHED",
+      "type": "mcp_server.update.completed",
+      "label": "MCP server switched",
+      "domain": "Tools",
+      "description": "A server was turned on or off.",
+      "subject": { "type": "mcp_server", "id": "the server" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "log",
+      "reachesMatcher": false,
+      "waitable": false,
+      "filterKeys": ["approved", "standsBehind"],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "approved": { "type": "boolean" },
+          "standsBehind": { "type": "string" }
+        },
+        "required": ["approved"],
         "additionalProperties": {}
       }
     },

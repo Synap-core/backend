@@ -1,7 +1,7 @@
 /**
  * The secret part of a tool's incoming webhook address
  * (`metadata.<provider>.webhook.token`). No read of a tool carries it: only the
- * door that makes the address answers it, to who may edit the tool
+ * door that makes the address answers it, to who connected the tool
  * (`provisionInboundWebhook`).
  *
  * A save never touches it either: whatever it sends, or leaves out, the stored
@@ -50,24 +50,54 @@ export function withStoredWebhookTokens(sent: Json, stored: unknown): Json {
   return saved;
 }
 
-/** Beside the token, what decides whose delivery is believed. */
-const TRUSTED = ["secretVaultRef", "ownerUserId"] as const;
+/**
+ * Beside the token, what decides whose delivery is believed, whom it acts for
+ * and where it lands.
+ */
+const TRUSTED = ["secretVaultRef", "ownerUserId", "workspaceId"] as const;
+
+/** The trusted fields of one webhook; only those a save changes are present. */
+export type ChangedWebhookTrust = {
+  [field in (typeof TRUSTED)[number]]?: unknown;
+};
 
 /**
- * Does saving `sent` change which signature, or whose, a webhook trusts? Also
- * when it leaves the part out: the metadata is replaced whole. Asked for an
- * agent; a person's save applies.
+ * What saving `sent` changes of the trusted fields, one entry per webhook, each
+ * with the value sent. A part left out changes too: the metadata is replaced
+ * whole. Who may make the change, and what it may name:
+ * `services/webhooks/webhook-acts-for.ts`.
  */
-export function changesWebhookTrust(sent: Json, stored: unknown): boolean {
+export function changedWebhookTrust(
+  sent: Json,
+  stored: unknown
+): ChangedWebhookTrust[] {
   const before = isRecord(stored) ? stored : {};
   const webhookOf = (metadata: Json, key: string): Json => {
     const part = metadata[key];
     return isRecord(part) && isRecord(part.webhook) ? part.webhook : {};
   };
-  return [...new Set([...Object.keys(before), ...Object.keys(sent)])].some(
-    (key) =>
-      TRUSTED.some(
-        (field) => webhookOf(sent, key)[field] !== webhookOf(before, key)[field]
-      )
+  return [...new Set([...Object.keys(before), ...Object.keys(sent)])].flatMap(
+    (key) => {
+      const next = webhookOf(sent, key);
+      const was = webhookOf(before, key);
+      const changed = TRUSTED.filter(
+        (field) => (next[field] ?? null) !== (was[field] ?? null)
+      );
+      return changed.length === 0
+        ? []
+        : [Object.fromEntries(changed.map((field) => [field, next[field]]))];
+    }
   );
+}
+
+/** A template's metadata: it knows no person and no space of this pod. */
+export function withoutWebhookTrust(metadata: Json): Json {
+  const out: Json = { ...metadata };
+  for (const [key, part] of Object.entries(out)) {
+    if (!isRecord(part) || !isRecord(part.webhook)) continue;
+    const webhook = { ...part.webhook };
+    for (const field of ["token", ...TRUSTED]) delete webhook[field];
+    out[key] = { ...part, webhook };
+  }
+  return out;
 }

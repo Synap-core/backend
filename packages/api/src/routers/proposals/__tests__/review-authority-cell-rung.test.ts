@@ -69,16 +69,19 @@ describe("the cell rung: only an owner or admin decides a cell version going liv
       agentUserId?: string | null;
     };
     f: ReviewAuthorityFacts;
+    own: boolean;
   }> = [
     {
       name: "an editor under any_editor",
       proposal: { workspaceId: "ws-1", data: {} },
       f: facts({ policy: "any_editor", memberRole: "editor" }),
+      own: false,
     },
     {
       name: "the editor who proposed it, under owner_and_admins",
       proposal: { workspaceId: "ws-1", data: { sourceId: VIEWER } },
       f: facts({ memberRole: "editor" }),
+      own: true,
     },
     {
       name: "the editor who owns the proposing agent",
@@ -88,20 +91,22 @@ describe("the cell rung: only an owner or admin decides a cell version going liv
         agentUserId: AGENT,
       },
       f: facts({ memberRole: "editor", agentCreatedByUserId: VIEWER }),
+      own: true,
     },
     {
       name: "the proposer of a pod-wide proposal who is no pod admin",
       proposal: { workspaceId: null, data: { sourceId: VIEWER } },
       f: facts({}),
+      own: true,
     },
   ];
 
   it.each(cases)(
-    "$name: admitted for another kind, refused for a cell (both purposes)",
-    ({ proposal, f }) => {
+    "$name: admitted for another kind, refused for a cell; their own, they may refuse",
+    ({ proposal, f, own }) => {
       expect(decide(ENTITY, proposal, f)).toBe(true);
       expect(decide(CELL, proposal, f)).toBe(false);
-      expect(decide(CELL, proposal, f, "reject")).toBe(false);
+      expect(decide(CELL, proposal, f, "reject")).toBe(own);
       // The legacy payload the same executor applies.
       expect(
         decide({ targetType: "widget", proposalType: "register" }, proposal, f)

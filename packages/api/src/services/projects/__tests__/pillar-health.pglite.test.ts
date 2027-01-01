@@ -1257,6 +1257,8 @@ describe("a reverted uses link takes its pillar edges with it", () => {
       )
     ).rows[0] as { id: string };
     expect(uses).toBeDefined();
+    // Recorded by the person who takes it back.
+    await q(`update links set created_by = $1 where id = $2`, [ME, uses.id]);
     expect(await linkRow(G_PAUSED, W_BRAND, "advances")).toBeDefined();
     try {
       const out = await safeRevert({
