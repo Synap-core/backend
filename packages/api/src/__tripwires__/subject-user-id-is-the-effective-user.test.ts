@@ -276,7 +276,7 @@ describe("PRINCIPAL is a LABEL, never a FILTER", () => {
   it("the personal exception forms still recognise their own lines", () => {
     expect(
       LIBRARY_SUBJECT_FORMS[1].test(
-        "    stampedAccountOf(row.data) ?? row.subjectUserId ?? row.createdBy ?? null"
+        "  const recorded = row.subjectUserId ?? row.createdBy;"
       )
     ).toBe(true);
     expect(
