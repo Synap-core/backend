@@ -350,9 +350,10 @@ it("a type found by itself runs on its own target only", async () => {
   const answer = await file("note", "capability.enable", { skillIds: [] });
   expect(answer.status).toBe(403);
   const id = await waiting("note", "capability.enable", { skillIds: [] });
-  await expect((await as(ADMIN)).approve({ proposalId: id })).rejects.toThrow(
-    SAYS_ANOTHER_ACT
-  );
+  // From its page, which says which version it shows.
+  await expect(
+    (await as(ADMIN)).approve({ proposalId: id, expectedRevision: 0 })
+  ).rejects.toThrow(SAYS_ANOTHER_ACT);
   expect(ran).not.toHaveBeenCalled();
 });
 

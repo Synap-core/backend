@@ -107,7 +107,10 @@ import {
   CLEANUP_ACTION_SUBJECT_KIND,
   stableItemRef,
 } from "@synap-core/types/pod-hygiene";
-import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
+import {
+  linksUniqueEdgeDdl,
+  pgliteAllTablesDdl,
+} from "../../__tests__/pglite-ddl.js";
 import { SAYS_ANOTHER_ACT } from "../../services/proposals/request-door.js";
 import { buildRuleLoopCallers } from "../../utils/rule-loop-callers.js";
 import { buildRuleMetadata } from "../../services/rules/index.js";
@@ -132,6 +135,8 @@ const q = async <T = Record<string, unknown>>(sql: string, p?: unknown[]) =>
 beforeAll(async () => {
   await h.init();
   await h.client!.exec(pgliteAllTablesDdl());
+  // What a link's ON CONFLICT names.
+  await h.client!.exec(linksUniqueEdgeDdl());
   for (const [id, type, maker] of [
     [ADMIN, "human", null],
     [MATE, "human", null],
@@ -217,15 +222,21 @@ async function asked(
     ]
   );
 }
-const approve = async (userId: string, proposalId: string) =>
-  proposalsRouter
+/** From the request's own page, which says which version it shows. */
+const approve = async (userId: string, proposalId: string) => {
+  const [row] = await q<{ n: number }>(
+    `select jsonb_array_length(revision_history) as n from proposals where id = $1`,
+    [proposalId]
+  );
+  return proposalsRouter
     .createCaller({
       db: await h.init(),
       authenticated: true,
       userId,
       workspaceId: null,
     } as never)
-    .approve({ proposalId });
+    .approve({ proposalId, expectedRevision: row!.n });
+};
 const statusOf = async (id: string) =>
   (
     await q<{ v: string }>(`select status as v from proposals where id = $1`, [
@@ -977,7 +988,10 @@ describe("a rule is changed by whoever writes where it is kept", () => {
         expect(
           await edit(person, id, { intent: words, scope: POD_WIDE, strength })
         ).toMatchObject({ status: "updated" });
-        expect(await now(id)).toMatchObject({ strength });
+        // Guidance is the absence of the word.
+        expect(await now(id)).toMatchObject({
+          strength: strength === "must" ? strength : null,
+        });
       }
     }
   );
