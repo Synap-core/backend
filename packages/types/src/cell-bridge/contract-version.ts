@@ -677,5 +677,16 @@
  *
  *      A bundle that declares either write needs 76: a pod on 75 refuses the
  *      op, so it holds the bundle.
+ *
+ *  78  the page and slides editors search the whole pod. `palette.search` with
+ *      `lens: "pod"` (`CELL_BRIDGE_EDITOR_POD_LENS_OPS`) is answered on the
+ *      viewer's whole floor for a cell that edits by hand (`cellEditsByHand`:
+ *      an installed cell of a renderer bundle from Synap that declares
+ *      `save_page` or `save_slides`), as it is for the command bar; every
+ *      other cell is refused. Each row's `workspaceId` says where it lives,
+ *      so the editor can tell a person that something comes from another
+ *      space. An older pod answers for the page's space alone (its host drops
+ *      the ask), so a bundle needs no new pod for it: it must not say "the
+ *      whole pod" to a host under 78 (`hostContract`).
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 76;
+export const CELL_BRIDGE_CONTRACT_VERSION = 78;
