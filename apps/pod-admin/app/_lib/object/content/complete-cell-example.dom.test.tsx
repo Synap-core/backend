@@ -2,9 +2,10 @@
 /**
  * The one complete example the cell guide gives an author
  * (`skills/surfaces/cell-authoring.md`, "A complete cell") is drawn here, read
- * from the guide itself, by the frame's own boot script: it reads, draws
- * another, and says a failed read failed. What it does NOT see: the host's
- * side. The example calls nothing of the host but `query`.
+ * from the guide itself, by the frame's own boot script: it reads, asks the
+ * host to open the record, draws another, and says a failed read failed. What
+ * it does NOT see: the host's side (`one-way-to-open.dom.test.tsx` holds that
+ * `open` opens the record).
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -63,6 +64,18 @@ describe("the guide's complete cell", () => {
     vi.mocked(Math.random).mockReturnValue(0.9);
     await act(async () => button(root, "Draw another").click());
     expect(root.textContent).toContain("Send the quote");
+  });
+
+  it("asks the host to open the record it shows, only on a click", async () => {
+    const open = vi.fn();
+    vi.stubGlobal("synap", { open });
+    const { root } = await runModuleFrame(EXAMPLE, {
+      query: async () => TASKS,
+    });
+    expect(open).not.toHaveBeenCalled();
+    await act(async () => button(root, "Open").click());
+    expect(open.mock.calls).toEqual([["entity", "t1"]]);
+    vi.unstubAllGlobals();
   });
 
   it("says a failed read failed, and tries again", async () => {

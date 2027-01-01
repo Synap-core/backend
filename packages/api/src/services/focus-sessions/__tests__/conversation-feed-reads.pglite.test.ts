@@ -333,7 +333,11 @@ describe("the dev facts of the whole set", () => {
     const factReads = h.sent.filter(
       (s) => /from "events"/.test(s.sql) && /'sessionId'/.test(s.sql)
     );
-    expect(factReads).toHaveLength(1);
+    // One pre-check and one checked read for the whole set.
+    expect(factReads.map((s) => /"workspaces"/.test(s.sql))).toEqual([
+      false,
+      true,
+    ]);
 
     const got = page.events.map((e) => [
       e.kind,
@@ -563,7 +567,10 @@ describe("the first read of a session's signals: bounded by the session's start"
         s.params.includes("focus_session.signal.completed") &&
         s.params.includes(owner)
     );
-    expect(read).toHaveLength(1);
-    expect(read[0]!.sql).toMatch(/"events"\."timestamp" > \$\d+::timestamptz/);
+    // The pre-check and the checked read, both bounded.
+    expect(read).toHaveLength(2);
+    for (const r of read) {
+      expect(r.sql).toMatch(/"events"\."timestamp" > \$\d+::timestamptz/);
+    }
   });
 });

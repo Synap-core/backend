@@ -44,7 +44,17 @@ vi.mock("../../../lib/trpc", async () => ({
       },
       hostModuleManifest: { useQuery: () => loading() },
     },
-    profiles: { getEffectiveRenderers: { useQuery: () => loading() } },
+    // No look was chosen for the document: the page waits for that answer.
+    profiles: {
+      getEffectiveRenderers: {
+        useQuery: () => ({
+          data: {},
+          error: null,
+          isLoading: false,
+          refetch: () => {},
+        }),
+      },
+    },
     // The editor cell's source: still loading (the frame is not run here).
     widgetDefinitions: {
       get: { useQuery: () => loading() },
@@ -425,7 +435,7 @@ describe("/open/document: a text document and Synap's editor", () => {
 /** What the page hands its bar to look at it by, as [word, on]; none: []. */
 function looks(): [string, boolean][] {
   const { modes } = (
-    documentTree() as ReactElement<{
+    findElement(documentTree(), OpenObject) as ReactElement<{
       modes?: {
         options: { key: string; label: string }[];
         active: string;
@@ -552,7 +562,7 @@ describe("/open/document: full size by default, its source behind the bar's menu
     };
     const modesOf = () =>
       (
-        documentTree() as ReactElement<{
+        findElement(documentTree(), OpenObject) as ReactElement<{
           modes?: { options: { key: string }[] } | null;
         }>
       ).props.modes?.options.map((o) => o.key);
@@ -604,7 +614,7 @@ describe("/open/document: full size by default, its source behind the bar's menu
 
     const press = (key: string) =>
       (
-        documentTree() as ReactElement<{
+        findElement(documentTree(), OpenObject) as ReactElement<{
           modes: { onSelect: (k: string) => void };
         }>
       ).props.modes.onSelect(key);
@@ -659,8 +669,8 @@ describe("/open/document: full size by default, its source behind the bar's menu
 
   it("the bar asks for the mode it names", () => {
     answer = page(PAGE);
-    // The page returns its shell (`OpenObject`) with the bar's modes.
-    const shell = documentTree() as ReactElement<{
+    // Its normal version is its shell (`OpenObject`) with the bar's modes.
+    const shell = findElement(documentTree(), OpenObject) as ReactElement<{
       modes?: { onSelect: (k: string) => void } | null;
     }>;
     expect(shell.props.modes).toBeTruthy();

@@ -643,13 +643,22 @@
  *      default, so it holds the bundle. And `files.image` takes `large`: a
  *      picture up to 10 MB, for a frame that makes it smaller itself.
  *
- *  74  one way to open an object: `window.synap.open(kind, id)` in a module
+ *  74  a list made by hand has members. The read `relations.members` takes
+ *      `type`, the link type the page means (a relation slug), read beside the
+ *      types found from what a service stamped; without it nothing changes.
+ *      Links nobody stamped are listed after the stamped ones, oldest first,
+ *      ties by id. An older pod ignores `type` (it reads only the params it
+ *      knows), so a page that sends it keeps working there and shows the
+ *      stamped members alone; a bundle that needs a hand-made list to show
+ *      needs 74.
+ *
+ *  76  one way to open an object: `window.synap.open(kind, id)` in a module
  *      cell too, as an HTML page has it. The older `navigate` and `openPanel`
  *      are read as `open` inside the frame (`frame-open-calls.ts`), so a cell
  *      written with them opens on every host that answers
  *      `synap:surface:open`. A host that shows no toast answers
  *      `synap:unanswered`, which the frame says in its console. A cell that
- *      calls `window.synap.open` from a module needs 74. And a `cell` opens
+ *      calls `window.synap.open` from a module needs 76. And a `cell` opens
  *      by its key (`isCellKey`), beside the kinds that open by id.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 74;
+export const CELL_BRIDGE_CONTRACT_VERSION = 76;

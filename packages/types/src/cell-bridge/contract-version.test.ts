@@ -186,6 +186,7 @@ import {
  * 72 adds the line the bar sends into a conversation (`sendLine.preview`,
  * `send_line`).
  * 73 adds a page edited by hand (`pageLayout.get`, `save_page`).
+ * 74 adds `type` to `relations.members` (a list made by hand).
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -283,9 +284,11 @@ const RECORDED_SHAPES: Record<number, string> = {
   // 73: this test's own shape code run in Node (the same script reproduces the
   // recorded 72 hash); CI checks it.
   73: "e33e4b2686c08de782e6917ae492508b3c901f1025a6a6f2d4925465f29f5f08",
-  // 74 adds the open kind `cell`: this test's own shape code run in Node (the
-  // same script reproduces the recorded 73 hash); CI checks it.
-  74: "f25d89598e967359945286561c93ac726ce3f54b9b8a240f6a84b459c0cd8388",
+  // 74: printed by this test in CI.
+  74: "7427d8f26274ab8741197508680f2427f70df734de07a4d9c26f79ab351f6a46",
+  // 76 adds the open kind `cell`: this test's own shape code run in Node (the
+  // same script reproduces the recorded 74 hash); CI checks it.
+  76: "17b5ea7ee3d3d3abd1294ad8b098fe83b649f77ab21cd5d096ccae9507b949bd",
 };
 
 describe("the frame contract's version", () => {
@@ -660,6 +663,7 @@ describe("the frame contract at 70 (members)", () => {
     expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(70);
     expect(CELL_BRIDGE_READ_OPS["relations.members"]).toEqual([
       "id",
+      "type",
       "limit",
       "offset",
     ]);
@@ -853,9 +857,9 @@ describe("the frame contract at 73", () => {
   });
 });
 
-describe("the frame contract at 74", () => {
-  it("is at least 74 from the one way to open on (window.synap.open in a module cell)", () => {
-    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(74);
+describe("the frame contract at 76", () => {
+  it("is at least 76 from the one way to open on (window.synap.open in a module cell)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(76);
     expect(FRAME_OPEN_KINDS).toContain("cell");
   });
 });
