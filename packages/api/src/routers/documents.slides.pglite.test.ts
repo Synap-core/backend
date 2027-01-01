@@ -36,6 +36,8 @@ const h = vi.hoisted(() => ({
   /** Make working out what a page remembers fail, to see the save go on. */
   failNames: false,
   failFollowsRead: false,
+  /** Every event appended, to read what the page's create carried. */
+  appended: [] as Array<Record<string, unknown>>,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -73,7 +75,10 @@ vi.mock("@synap/database", async (importOriginal) => {
       );
     },
     eventRepository: {
-      append: async () => ({ id: randomUUID() }),
+      append: async (event: Record<string, unknown>) => {
+        h.appended.push(event);
+        return { id: randomUUID() };
+      },
       emitCompleted: async () => undefined,
     },
     emitDocumentContentReplaced: async () => ({ ok: true }),
@@ -1377,18 +1382,17 @@ describe("what a made page remembers it shows (documents.follows)", () => {
     await caller().savePageLayout({
       documentId: pageId,
       baseRevision: read.revision,
-      layout,
+      page: layout,
     });
     expect(await follows(pageId)).toEqual({ ...made, page: 2 });
   });
 
   it("is in no event the page's create owes", async () => {
     const { pageId } = await makeSlides();
-    const events = await q<{ data: unknown }>(
-      `select data from events where subject_id = $1`,
-      [pageId]
+    const created = h.appended.filter(
+      (e) => e.subjectId === pageId && e.type === "document.create.completed"
     );
-    expect(events.length).toBeGreaterThan(0);
-    expect(JSON.stringify(events)).not.toContain("follows");
+    expect(created.length).toBeGreaterThan(0);
+    expect(JSON.stringify(created)).not.toContain("follows");
   });
 });

@@ -92,9 +92,9 @@ describe("documents.follows stays home", () => {
   it("is in none of the column lists a read answers with", () => {
     expect(documentReadColumns).not.toHaveProperty("follows");
     expect(documentVersionPreReleaseColumns).toMatchObject({ follows: false });
-    expect(withDefaultColumns(documents, {}).columns).toMatchObject({
-      follows: false,
-    });
+    expect(
+      (withDefaultColumns(documents, {}) as { columns?: object }).columns
+    ).toMatchObject({ follows: false });
   });
 
   it("is not in what a linked pod is sent", () => {
