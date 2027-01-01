@@ -69,6 +69,7 @@ import { workClockIn } from "@synap-core/types/work-clock";
 import { IN_FLIGHT_SESSION_STATUSES } from "./session-statuses.js";
 import { ambientWorkWhere } from "./session-kind.js";
 import { parseRunnerClientKey } from "./session-runners.js";
+import { readSessionAccess } from "../../utils/session-governance.js";
 
 const logger = createLogger({ module: "focus-sessions/resolve-work-session" });
 
@@ -132,14 +133,12 @@ async function checkOwnership(
   sessionId: string
 ): Promise<"owned" | "not-owned" | "ownership-check-failed"> {
   try {
-    const [row] = await db
-      .select({ id: focusSessions.id })
-      .from(focusSessions)
-      .where(
-        and(eq(focusSessions.id, sessionId), eq(focusSessions.userId, userId))
-      )
-      .limit(1);
-    return row ? "owned" : "not-owned";
+    // The caller's own session, or one whose ROOM they take part in (a shared
+    // room's member names its session; its rule then holds their writes):
+    // the ONE access read the Hub door uses too (`readSessionAccess`).
+    return (await readSessionAccess(userId, sessionId)) === "none"
+      ? "not-owned"
+      : "owned";
   } catch (err) {
     // "Could not check" is its own outcome, never widened into "owned".
     logger.warn({ err, sessionId }, "session ownership check failed");

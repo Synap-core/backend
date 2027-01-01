@@ -187,6 +187,7 @@ import {
  * `send_line`).
  * 73 adds a page edited by hand (`pageLayout.get`, `save_page`).
  * 74 adds `type` to `relations.members` (a list made by hand).
+ * 75 adds one image of a markdown document (`documents.image`).
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -286,6 +287,9 @@ const RECORDED_SHAPES: Record<number, string> = {
   73: "e33e4b2686c08de782e6917ae492508b3c901f1025a6a6f2d4925465f29f5f08",
   // 74: printed by this test in CI.
   74: "7427d8f26274ab8741197508680f2427f70df734de07a4d9c26f79ab351f6a46",
+  // 75: this test's own shape code run in Node (the same script reproduces the
+  // recorded 74 hash); CI checks it.
+  75: "71021741c14b17a6a2b7d005541b0c32dcaceaabab3a51daa4087ad148d8ee6d",
 };
 
 describe("the frame contract's version", () => {
@@ -851,5 +855,16 @@ describe("the frame contract at 73", () => {
       baseRevision: "posint!",
       page: "structure!",
     });
+  });
+});
+
+describe("the frame contract at 75", () => {
+  it("is at least 75 from a document's images on (documents.image)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(75);
+    expect(CELL_BRIDGE_READ_OPS["documents.image"]).toEqual([
+      "src",
+      "documentId",
+      "load",
+    ]);
   });
 });

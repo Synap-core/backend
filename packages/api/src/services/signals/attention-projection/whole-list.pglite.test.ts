@@ -57,18 +57,27 @@ const openRows = async (kind: string) =>
 
 const request = (
   name: string,
-  at: { project?: string; session?: string } = {}
+  at: {
+    project?: string;
+    session?: string;
+    payload?: string;
+    target?: { type: string; id: string };
+  } = {}
 ) =>
   q(
     `insert into proposals (id, target_type, target_id, proposal_type, data, status, created_by, project_id, session_id)
-     values ($1, 'entity', $2, 'create', $3::jsonb, 'pending', $4, $5, $6)`,
+     values ($1, $7, $2, 'create', $3::jsonb, 'pending', $4, $5, $6)`,
     [
       randomUUID(),
-      randomUUID(),
-      JSON.stringify({ actsWithAccountOf: null, title: name }),
+      at.target?.id ?? randomUUID(),
+      JSON.stringify({
+        actsWithAccountOf: null,
+        data: { title: name, ...(at.payload && { projectId: at.payload }) },
+      }),
       ME,
       at.project ?? null,
       at.session ?? null,
+      at.target?.type ?? "entity",
     ]
   );
 
@@ -147,6 +156,43 @@ describe("the stored needs-you list", { timeout: 120_000 }, () => {
       session_id: FILED_IN,
       track_id: TRACK,
     });
+  });
+
+  it("else the project its payload names, or the ONE its target is in", async () => {
+    const [one, two] = [randomUUID(), randomUUID()];
+    for (const id of [one, two])
+      await q(`insert into projects (id, user_id, name) values ($1, $2, 'P')`, [
+        id,
+        ME,
+      ]);
+    const [inOne, inTwo] = [randomUUID(), randomUUID()];
+    for (const [thing, project] of [
+      [inOne, one],
+      [inTwo, one],
+      [inTwo, two],
+    ])
+      await q(
+        `insert into relations (id, user_id, source_entity_id, target_entity_id, type)
+         values ($1, $2, $3, $4, 'belongs_to_project')`,
+        [randomUUID(), ME, thing, project]
+      );
+    const about = (type: string, id: string) => ({ target: { type, id } });
+    await request("Payload", { payload: two, ...about("entity", inOne) });
+    await request("Alone", about("entity", inOne));
+    await request("Shared", about("entity", inTwo));
+    await request("Zeta", about("focus_session", FILED_IN));
+    await request("Itself", about("project", one));
+    await request("Elsewhere", about("document", randomUUID()));
+    await checkPerson(ME);
+    const rows = await openRows("proposal-cluster");
+    const projectOf = (name: string) =>
+      rows.find((r) => r.title.includes(name))?.project_id;
+    expect(projectOf("Payload")).toBe(two);
+    expect(projectOf("Alone")).toBe(one);
+    expect(projectOf("Shared")).toBeNull();
+    expect(projectOf("Zeta")).toBe(SESSION_PROJECT);
+    expect(projectOf("Itself")).toBe(one);
+    expect(projectOf("Elsewhere")).toBeNull();
   });
 
   it("holds every session to review, and an event writes the same row", async () => {

@@ -954,6 +954,9 @@ export async function executeCapability(input: {
     }
   }
 
+  // An agent's run inside a session that asks first is held by the gate
+  // door itself (`gate-capability-execution.ts`, from `sessionId` and
+  // `readOnly`), as every other caller's is.
   const decision = await gateCapabilityExecution({
     capabilityKind: "skill",
     capabilityId: skillRow.id,

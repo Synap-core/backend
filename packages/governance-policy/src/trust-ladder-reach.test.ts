@@ -93,6 +93,14 @@ const FIXTURES: Record<keyof typeof PROPOSE_REASON, AgentPolicyInput> = {
     forcePropose: true,
     forcedForMemberReason: "WITHDRAWS_PERSONS_ASK",
   },
+  // A write in a session that asks first: the gate's (and the capture
+  // graph's) reason, carried with the session's force.
+  SESSION_ASKS_FIRST: {
+    subjectType: "entity",
+    action: "update",
+    forcePropose: true,
+    forcedForMemberReason: "SESSION_ASKS_FIRST",
+  },
   // An agent releasing a blocker that is not its own: the link door's own
   // reason, carried with its force (the release is judged as the session's
   // update, `releasesSessionBlocker`).

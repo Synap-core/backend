@@ -57,6 +57,13 @@ vi.mock("@synap/events", () => ({
     },
   }),
 }));
+// Who reads the record is asked of the rule the API registers, which has its
+// own suite on records that exist (`creation-field-filters.pglite.test.ts`,
+// @synap/api). Here nobody else is asked: these rows judge WHERE it may run.
+vi.mock("../entity-query-scope.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../entity-query-scope.js")>()),
+  runReaders: async () => null,
+}));
 vi.mock("../../utils/process-sync.js", () => ({
   syncProcessOnEvent: async () => undefined,
 }));

@@ -3,10 +3,10 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 /**
  * EVERY ATTRIBUTED WRITE CARRIES ITS ATTRIBUTION AS DATA.
  *
- * Live, 2026-09-14: a `synap_capture` sent with no `sessionId` while 10+
- * sessions were open was filed under the newest one — and the only disclosure
- * was a trailing "Note: …" text. A dropped explicit `sessionId` (not owned) was
- * disclosed nowhere at all.
+ * A `synap_capture` sent with no `sessionId` while 10+ sessions are open is
+ * filed under the newest one, and the reply says so as data (`attribution`),
+ * not only as a trailing "Note: …" text. An explicit `sessionId` the caller
+ * cannot name is refused, and the reply says nothing was written.
  *
  * Driven through the real `executeMCPToolViaHubProtocol` → real
  * `resolveSessionHandle` (ownership check + open-session read), with the
@@ -51,6 +51,8 @@ vi.mock("@synap/database", async (importOriginal) => {
               })()
             : chain;
         chain.orderBy = () => chain;
+        // The room read (`readSessionAccess`) joins the session's channel.
+        chain.innerJoin = () => chain;
         chain.limit = async () => {
           if (isOpenList) {
             if (h.openThrows) throw new Error("db down");
@@ -99,6 +101,9 @@ const FILED_IN_RECEIPT = {
   status: "ok",
   filedIn: [{ sessionId: "S-RECEIPT", title: "Grouped", kind: "receipt" }],
 };
+
+/** A well-formed session id the caller cannot name. */
+const THEIRS = "5d6c7b8a-9e0f-4a1b-8c2d-3e4f5a6b7c8d";
 
 const { executeMCPToolViaHubProtocol } = await import("../adapter.js");
 const { resolveSessionHandle } = await import("../handlers/shared.js");
@@ -242,23 +247,29 @@ describe("structured session attribution on every attributed write", () => {
     }
   });
 
-  it("(e) an explicit sessionId that is NOT the caller's is reported as dropped", async () => {
+  // A named session carries its rule (a session whose writes are proposals):
+  // one the pod cannot honour is REFUSED, as on the Hub door, never dropped
+  // into a write with no session.
+  it("(e) an explicit sessionId that is NOT the caller's is refused (FORBIDDEN), nothing run", async () => {
     h.owned = false;
-    const { payload } = await run({ sessionId: "S-SOMEONE-ELSE" });
-    expect(payload.attribution).toEqual({
-      session: "none",
-      ambiguous: false,
-      openCount: null,
-      ignoredSession: { sessionId: "S-SOMEONE-ELSE", reason: "not-owned" },
+    await expect(run({ sessionId: THEIRS })).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      message: expect.stringMatching(/not yours/),
     });
   });
 
-  it("a FAILED ownership check is reported as such, not as not-owned", async () => {
+  it("a FAILED ownership check is refused too, never read as no session", async () => {
     h.ownershipThrows = true;
-    const { payload } = await run({ sessionId: "S-EXPLICIT" });
-    expect(payload.attribution.ignoredSession).toEqual({
-      sessionId: "S-EXPLICIT",
-      reason: "ownership-check-failed",
+    await expect(run({ sessionId: THEIRS })).rejects.toMatchObject({
+      code: "INTERNAL_SERVER_ERROR",
+      message: expect.stringMatching(/could not be read/),
+    });
+  });
+
+  it("a named id that is not a session id is refused as such", async () => {
+    h.ownershipThrows = true;
+    await expect(run({ sessionId: "S-SOMEONE-ELSE" })).rejects.toMatchObject({
+      code: "BAD_REQUEST",
     });
   });
 

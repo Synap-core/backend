@@ -188,6 +188,9 @@ export const en = {
   "stopped.failed": "Could not be filed",
   "stopped.skipped": "Left out",
   "stopped.notRun": "Not tried: filing stopped before these",
+  // An approved request: what of it did not apply, and why.
+  "notApplied.title": "Not applied",
+  "notApplied.item": "{item} — {reason}",
   "stopped.kindMissing": "Kind “{kind}” isn’t available in {space}.",
   "stopped.kindMissingHere": "Kind “{kind}” isn’t available in this space.",
   "stopped.kindElsewhere": "It exists in {spaces}.",
@@ -681,6 +684,8 @@ export const fr: Catalog<typeof en> = {
   "stopped.failed": "N’a pas pu être classé",
   "stopped.skipped": "Laissés de côté",
   "stopped.notRun": "Non tentés : le classement s’est arrêté avant",
+  "notApplied.title": "Non appliqué",
+  "notApplied.item": "{item} — {reason}",
   "stopped.kindMissing":
     "Le type « {kind} » n’est pas disponible dans {space}.",
   "stopped.kindMissingHere":

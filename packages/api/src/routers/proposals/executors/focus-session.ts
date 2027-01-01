@@ -1,5 +1,6 @@
 import { personInRequestSpace } from "../../../services/proposals/approved-request.js";
 import { TRPCError } from "@trpc/server";
+import { bornAsksFirst } from "../../../utils/session-governance.js";
 import {
   collectPlaybookCriteria,
   criteriaOverflow,
@@ -374,6 +375,20 @@ export function registerFocusSessionExecutors(): void {
         }
       }
 
+      // Born under a session that asks first, it asks first too: its parent,
+      // or the session the proposing agent filed the start in (one
+      // derivation, `bornAsksFirst`). The approval is the person's yes to
+      // the start, never to lifting the rule.
+      const bornForced = await bornAsksFirst({
+        parentSessionId:
+          typeof innerData.parentSessionId === "string"
+            ? innerData.parentSessionId
+            : null,
+        fromSessionIds: proposal.agentUserId ? [proposal.sessionId] : [],
+      });
+      const bornGovernance = bornForced
+        ? { governance: { forceProposeWrites: true } }
+        : {};
       // Read BEFORE the claim transaction below: every statement inside it
       // runs on the transaction's own connection.
       const plainCriteria =
@@ -431,6 +446,7 @@ export function registerFocusSessionExecutors(): void {
           ...proposedRoom.origin,
           // The proposing agent started it (orient's `handedToYou` leaves it out).
           ...startedByAgentPatch(proposal.agentUserId),
+          ...bornGovernance,
           // The role the agents it is handed to wear (`handedRole`).
           ...handedRolePatch(proposedRoster, approvedRole),
           // The rung that placed it in its space, as the direct insert stamps it.
@@ -696,6 +712,7 @@ export function registerFocusSessionExecutors(): void {
             criteriaRefusals,
             startedByAgentId: proposal.agentUserId ?? null,
             handedRole: handedRolePatch(proposedRoster, approvedRole),
+            bornGovernance,
             holdAsked: (owed) => {
               asked = [...asked, ...owed];
             },
@@ -1920,6 +1937,8 @@ async function instantiateApprovedPlaybook(args: {
   criteriaRefusals: string[];
   /** The proposing agent: it started the session (`startedByAgentPatch`). */
   startedByAgentId: string | null;
+  /** `{governance}` when it is born under a session that asks first. */
+  bornGovernance: Record<string, unknown>;
   /** The role its handed agents wear (`handedRolePatch`), checked at approval. */
   handedRole: Record<string, Record<string, string>>;
   /** The born asks' facts, delivered by the caller once the room exists. */
@@ -1985,6 +2004,7 @@ async function instantiateApprovedPlaybook(args: {
     metadata: {
       ...room.origin,
       ...startedByAgentPatch(args.startedByAgentId),
+      ...args.bornGovernance,
       ...args.handedRole,
       ...workspacePlacementPatchFromProposal(
         innerData.workspacePlacement,
