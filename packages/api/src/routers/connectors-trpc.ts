@@ -118,6 +118,7 @@ import {
   reconcileLiveConnections,
   setConnectionKeepSyncing,
 } from "../services/capabilities/capability-nango-sync.js";
+import { linksVisibleTo } from "../services/places/own-links.js";
 import {
   cancelConnectionReplacements,
   requestConnectionReplacement,
@@ -2275,7 +2276,11 @@ export const connectorsRouter = router({
     .query(async ({ ctx, input }) => {
       // The record first, by the read floor: its sources are part of it.
       const [record] = await db
-        .select({ id: entities.id })
+        .select({
+          id: entities.id,
+          userId: entities.userId,
+          workspaceId: entities.workspaceId,
+        })
         .from(entities)
         .where(
           and(
@@ -2293,11 +2298,19 @@ export const connectorsRouter = router({
           provider: entityExternalLinks.provider,
           status: entityExternalLinks.status,
           lastSyncedAt: entityExternalLinks.lastSyncedAt,
+          nangoConnectionId: entityExternalLinks.nangoConnectionId,
         })
         .from(entityExternalLinks)
         .where(eq(entityExternalLinks.entityId, input.entityId));
 
-      return links;
+      // A reader is shown the sources of their own connections and of a
+      // connection that is not personal; never the connection id itself.
+      const visible = await linksVisibleTo(links, ctx.userId, record);
+      return visible.map(({ provider, status, lastSyncedAt }) => ({
+        provider,
+        status,
+        lastSyncedAt,
+      }));
     }),
 
   /**
