@@ -141,6 +141,13 @@ beforeAll(async () => {
     `insert into api_keys (id, user_id, linked_user_id, is_active) values ($1,$2,null,true)`,
     [KEY, OWNER]
   );
+  // A key on a pod always carries its grant (the key door writes one); the
+  // pod's own service key holds full access. Without a row a key is deny-all.
+  await q(
+    `insert into grants (id, api_key_id, principal_user_id, on_behalf_of, permissions, workspace_ids, created_by)
+     values ($1,$2,$3,$3,'{*}'::text[],null,$3)`,
+    [randomUUID(), KEY, OWNER]
+  );
 }, 120_000);
 
 /** The key's type and scope, as the lookup returns them. */
