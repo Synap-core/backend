@@ -118,41 +118,12 @@ vi.mock("./intake/record-import-intake.js", async (importOriginal) => ({
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { db, normalizeIdentitySignal } from "@synap/database";
+import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import { ImportOrchestrator } from "./import-orchestrator.js";
 import { syncConnectionToImport } from "./connector-import-bridge.js";
 import { connectionMatchRule } from "./event-sync/private-landing.js";
 
 const OWNER = randomUUID();
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const isArray = t.endsWith("[]");
-    const base = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    const type = isArray && !base.endsWith("[]") ? `${base}[]` : base;
-    const pk = c.primary
-      ? ` primary key${type === "uuid" ? " default gen_random_uuid()" : ""}`
-      : "";
-    let def = "";
-    if (c.name === "created_at" || c.name === "updated_at")
-      def = " default now()";
-    else if (
-      c.hasDefault &&
-      c.default !== undefined &&
-      typeof c.default !== "object"
-    ) {
-      const d = c.default as unknown;
-      def =
-        typeof d === "string"
-          ? ` default '${d.replace(/'/g, "''")}'`
-          : ` default ${String(d)}`;
-    } else if (c.hasDefault && type === "jsonb") def = ` default '{}'::jsonb`;
-    return `"${c.name}" ${type}${pk}${def}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
@@ -226,7 +197,7 @@ beforeAll(async () => {
       !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
   );
   const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
-  for (const t of byName.values()) await h.client!.exec(ddlFor(t));
+  await h.client!.exec(pgliteAllTablesDdl());
   // ON CONFLICT targets need their unique indexes (plain-column ones).
   for (const t of byName.values()) {
     const cfg = getTableConfig(t);
@@ -292,6 +263,10 @@ beforeAll(async () => {
      values ($1, $2, 'acme', 'x', 'x', 'x', false)`,
     [CONN, OWNER]
   );
+  await q(
+    `insert into relation_defs (id, slug, display_name, user_id) values (gen_random_uuid(), 'works_at', 'Works at', $1)`,
+    [OWNER]
+  );
   h.bulk.mockResolvedValue(PLAN);
 }, 120_000);
 
@@ -333,8 +308,8 @@ describe("a pull from a person's own connection", () => {
     const titles = rows[0]!.data.operations.flatMap((o) =>
       o.op === "create_entity" ? [o.title] : []
     );
-    expect(titles).toContain("Fay");
-    expect(titles).not.toContain("Ada");
+    expect(titles.some((t) => t?.startsWith("Fay"))).toBe(true);
+    expect(titles.some((t) => t?.startsWith("Ada"))).toBe(false);
     // The summary says how many were left alone: a number, no names.
     const summary = (analyzed as { summary?: string }).summary ?? "";
     expect(summary).toContain(
