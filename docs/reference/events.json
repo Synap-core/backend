@@ -2918,7 +2918,7 @@
         "properties": {
           "what": {
             "type": "string",
-            "enum": ["read", "start", "unnamed", "records"]
+            "enum": ["read", "start", "unnamed", "records", "record_start"]
           },
           "inSpace": { "type": "boolean" }
         },

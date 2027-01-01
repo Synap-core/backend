@@ -128,6 +128,10 @@ export function parsePinnedEntityIds(raw: unknown): PinnedIdsParse {
   return { ok: true, ids };
 }
 
+/** Why a record cannot be pinned when the run's readers do not all read it. */
+export const PIN_NOT_READ_BY_ALL =
+  "That record can’t be pinned: not everyone who reads this playbook’s runs can open it. Make it readable to them, or pin another one.";
+
 export interface VisibleEntityRow {
   id: string;
   type: string;
@@ -136,8 +140,9 @@ export interface VisibleEntityRow {
 /**
  * First id in list order that the caller cannot pin, or null when every id
  * is visible and, when the playbook names a kind, of that kind.
- * `rows` are the visible matches only — an id missing from them is treated
- * as unavailable, so a hidden record is not described.
+ * `rows` are what a run may read (`loadVisibleEntitiesById`): an id missing
+ * from them is one not everybody who reads the run can open, or no record at
+ * all. Both get the same words, which name nothing.
  */
 export function explainPinnedIdRejection(
   ids: readonly string[],
@@ -147,7 +152,7 @@ export function explainPinnedIdRejection(
   const byId = new Map(rows.map((row) => [row.id, row]));
   for (const id of ids) {
     const row = byId.get(id);
-    if (!row) return "That record is not available to pin.";
+    if (!row) return PIN_NOT_READ_BY_ALL;
     if (profileSlug && row.type !== profileSlug) {
       return `This playbook runs on ${resolveRecordKind(profileSlug)} records. That one is a ${resolveRecordKind(row.type)}.`;
     }
