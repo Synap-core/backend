@@ -1145,6 +1145,54 @@ describe("a package with somebody else's key", () => {
     expect(h.required).toEqual([]);
   });
 
+  it.each([
+    {
+      what: "installed in another space",
+      space: TEAM,
+      metadata: {},
+      skills: [{ name: "desk.read", scope: "pod" }],
+      says: /already installed in the space "Space"/,
+    },
+    {
+      what: "here from another catalog",
+      space: OWN,
+      metadata: { catalogSource: "another" },
+      skills: [],
+      says: /another catalog's capability with the same key is installed here/,
+    },
+  ])(
+    "$what: refused before its key or what it requires is written",
+    async ({ space, metadata, skills, says }) => {
+      const id = randomUUID();
+      await q(
+        `insert into capabilities (id, workspace_id, created_by, name, approved, template_key, metadata) values ($1,$2,$3,'Twice',true,'twice',$4::jsonb)`,
+        [id, space, ADMIN, JSON.stringify(metadata)]
+      );
+      h.required.length = 0;
+      const before = await count();
+      await expect(
+        applyCapabilityDefinition(
+          {
+            ...pack,
+            key: "twice",
+            // A key of their own: nothing else refuses it.
+            vault: [
+              pack.vault[0],
+              { ...pack.vault[1], value: `vault://${MEMBERS_OWN}` },
+            ],
+            skills,
+            dependencies: [{ kind: "capability", slug: "base", version: "1" }],
+          },
+          {},
+          { db, authenticated: true, userId: MEMBER, workspaceId: OWN } as never
+        )
+      ).rejects.toThrow(says);
+      expect(await count()).toBe(before);
+      expect(h.required).toEqual([]);
+      await q(`delete from capabilities where id = $1`, [id]);
+    }
+  );
+
   it("a key only a server holds is no way to put it on a tool", async () => {
     await q(
       `insert into mcp_servers (id, workspace_id, slug, name, transport, auth) values ($1,$2,'held','Held','http',$3::jsonb)`,

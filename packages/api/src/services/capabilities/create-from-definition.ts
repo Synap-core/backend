@@ -845,7 +845,11 @@ export async function assertPackageKeysAllowed(
     workspaceId: ctx.workspaceId ?? null,
     source: opts.catalogSource ?? (opts.officialSource ? SYNAP_CATALOG : null),
   });
-  const workspaceId = home.workspaceId ?? null;
+  // It lands nowhere: refused here, in the applier's words, before what it
+  // requires is written.
+  if (home.elsewhere !== undefined || home.otherCatalog)
+    throw await notInstalledTwiceError(db, home, { name: rawDef.name, userId });
+  const { workspaceId } = home;
   // What a tool here already holds a tool may hold, and the same server its own.
   const here =
     toolKeys.length > 0
