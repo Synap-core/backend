@@ -29,7 +29,15 @@ import {
   type CapabilityAuthToolSource,
   type ToolAuthBinding,
 } from "@synap-core/types/capability-manifest";
+import { lockTools } from "../tools/lock-tools.js";
 import { mergePreservingExisting } from "./capability-drift.js";
+import { fillEmptyMarks } from "./shared-key-marks.js";
+import {
+  markAfterTemplate,
+  standingMark,
+  vouchedByWriter,
+  type TargetWriter,
+} from "./shared-key-target.js";
 
 type DbOrTx = typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -121,23 +129,24 @@ function methodMetadata(m: ToolMethodRowSpec): Record<string, unknown> {
  *
  * On a converge the template's config fills only new keys (runtime values
  * win) and the binding is left alone: after install it is the owner's.
+ *
+ * `by` is who writes them (`shared-key-target.ts`), read before a transaction.
+ * `brings`: the kind and executor the definition names, when the anchor was
+ * there before it; `by` stands behind a row only when it has them.
  */
 export async function writeToolMethodRows(
   database: DbOrTx,
   anchor: ToolMethodAnchor,
-  specs: readonly ToolMethodRowSpec[]
+  specs: readonly ToolMethodRowSpec[],
+  by: TargetWriter,
+  brings: Pick<ToolMethodAnchor, "kind" | "executor"> = anchor
 ): Promise<void> {
   const scope = anchor.workspaceId
     ? eq(toolsTable.workspaceId, anchor.workspaceId)
     : isNull(toolsTable.workspaceId);
   for (const m of specs) {
     const [byKey] = await database
-      .select({
-        id: toolsTable.id,
-        methodOf: toolsTable.methodOf,
-        config: toolsTable.config,
-        metadata: toolsTable.metadata,
-      })
+      .select()
       .from(toolsTable)
       .where(
         and(
@@ -149,13 +158,7 @@ export async function writeToolMethodRows(
     const [byRef] = byKey
       ? [undefined]
       : await database
-          .select({
-            id: toolsTable.id,
-            name: toolsTable.name,
-            methodOf: toolsTable.methodOf,
-            config: toolsTable.config,
-            metadata: toolsTable.metadata,
-          })
+          .select()
           .from(toolsTable)
           .where(and(eq(toolsTable.credentialRef, m.credentialRef), scope))
           .limit(1);
@@ -166,27 +169,50 @@ export async function writeToolMethodRows(
     }
     const existing = byKey ?? byRef;
     const name = toolMethodRowName(anchor.name, m.key);
+    const template = {
+      credentialRef: m.credentialRef,
+      config: m.config,
+      executor: brings.executor,
+      kind: brings.kind,
+    };
     if (existing) {
-      await database
-        .update(toolsTable)
-        .set({
-          name,
-          description: m.label ?? anchor.description,
+      await (database as unknown as typeof db).transaction(async (tx) => {
+        const rows = await lockTools(tx, [anchor.id, existing.id]);
+        const locked = rows.find((r) => r.id === existing.id);
+        if (!locked) return;
+        const target = {
           kind: anchor.kind as (typeof toolsTable.$inferInsert)["kind"],
           credentialRef: m.credentialRef,
-          methodOf: anchor.id,
-          authMethod: m.key,
           config: mergePreservingExisting(
             m.config,
-            (existing.config ?? {}) as Record<string, unknown>
+            (locked.config ?? {}) as Record<string, unknown>
           ),
-          metadata: {
-            ...((existing.metadata ?? {}) as Record<string, unknown>),
-            ...methodMetadata(m),
-          },
-          updatedAt: new Date(),
-        })
-        .where(eq(toolsTable.id, existing.id));
+        };
+        const [written] = await tx
+          .update(toolsTable)
+          .set({
+            name,
+            description: m.label ?? anchor.description,
+            methodOf: anchor.id,
+            authMethod: m.key,
+            ...target,
+            targetVouchedBy: await standingMark(tx, locked, {
+              ...locked,
+              ...target,
+            }),
+            metadata: {
+              ...((locked.metadata ?? {}) as Record<string, unknown>),
+              ...methodMetadata(m),
+            },
+            updatedAt: new Date(),
+          })
+          .where(eq(toolsTable.id, locked.id))
+          .returning();
+        await tx
+          .update(toolsTable)
+          .set({ targetVouchedBy: markAfterTemplate(by, written!, template) })
+          .where(eq(toolsTable.id, locked.id));
+      });
       continue;
     }
     await database.insert(toolsTable).values({
@@ -201,6 +227,7 @@ export async function writeToolMethodRows(
       executor: anchor.executor as (typeof toolsTable.$inferInsert)["executor"],
       config: m.config,
       metadata: methodMetadata(m),
+      targetVouchedBy: vouchedByWriter(by, template),
       methodOf: anchor.id,
       authMethod: m.key,
     });
@@ -257,6 +284,8 @@ export async function carryApprovalToAnchor(
   approvedPredecessorIds: readonly string[]
 ): Promise<boolean> {
   if (approvedPredecessorIds.length === 0) return false;
+  // Read while the anchor is still off: nobody stood behind its address.
+  await fillEmptyMarks(database, { tools: [anchorId], servers: [] });
   const updated = await database
     .update(toolsTable)
     .set({ approved: true, updatedAt: new Date() })

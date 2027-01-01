@@ -80,7 +80,7 @@ const DDL = `
   );
   create table entity_facets (
     id uuid primary key, entity_id uuid not null, user_id text not null,
-    source_proposal_id uuid,
+    workspace_id uuid, source_proposal_id uuid,
     created_at timestamptz not null default now(),
     updated_at timestamptz not null default now(),
     deleted_at timestamptz
@@ -98,22 +98,26 @@ const DDL = `
     created_at timestamptz not null default now()
   );
   create table skills (
-    id uuid primary key, name text not null, description text, body text,
+    id uuid primary key, user_id text not null default 'user-1',
+    workspace_id uuid, scope text, category text, name text not null, description text, body text,
     metadata jsonb, status text not null default 'active',
     updated_at timestamptz not null default now()
   );
   create table automations (
-    id uuid primary key, name text not null, description text,
+    id uuid primary key, created_by text not null default 'user-1',
+    workspace_id uuid, name text not null, description text,
     status text not null default 'draft',
     updated_at timestamptz not null default now()
   );
   create table playbooks (
-    id uuid primary key, name text not null, description text,
+    id uuid primary key, created_by text not null default 'user-1',
+    workspace_id uuid, name text not null, description text,
     goal_template text not null, status text not null default 'draft',
     updated_at timestamptz not null default now()
   );
   create table views (
-    id uuid primary key, name text not null, description text,
+    id uuid primary key, user_id text not null default 'user-1',
+    workspace_id uuid, name text not null, description text,
     config jsonb, document_id uuid,
     updated_at timestamptz not null default now()
   );

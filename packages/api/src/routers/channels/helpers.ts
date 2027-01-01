@@ -61,6 +61,7 @@ import { validateExternalUrl, safePublicFetch } from "@synap/shared-utils";
 
 import type { Channel } from "@synap/database/schema";
 import { createLogger } from "@synap-core/core";
+import type { SharedKeyTarget } from "../../services/capabilities/shared-key-target.js";
 
 import { AgentRepository } from "@synap/database";
 import { isUuid } from "@synap-core/types/property-render";
@@ -373,6 +374,8 @@ export interface McpServerEntry {
    * by `getMcpServersForWorkspace` before any entry leaves it — never sent to the IS.
    */
   auth?: { credentialRef: string; header: string; prefix?: string };
+  /** INTERNAL, as `auth`: whether a shared key may go to this server. */
+  target?: SharedKeyTarget;
 }
 
 export const MCP_CACHE_TTL_MS = 30_000;
@@ -474,6 +477,14 @@ export async function getMcpServersForWorkspace(
         enabled: r.enabled,
         toolPolicy: r.toolPolicy ?? undefined,
         auth: r.auth ?? undefined,
+        target: {
+          approved: r.approved,
+          workspaceId: r.workspaceId,
+          targetVouchedBy: r.targetVouchedBy,
+          transport: r.transport,
+          url: r.url,
+          auth: r.auth,
+        },
       }));
     mcpServerCache.set(workspaceId, {
       servers,
@@ -487,12 +498,12 @@ export async function getMcpServersForWorkspace(
   // without the header would only surface as an anonymous 401 in the IS.
   const out: McpServerEntry[] = [];
   for (const server of servers) {
-    const { auth, ...entry } = server;
+    const { auth, target, ...entry } = server;
     if (!auth) {
       out.push(entry);
       continue;
     }
-    if (!actor) {
+    if (!actor || !target) {
       logger.warn(
         `[mcp] skipping server "${server.id}": it requires auth and no actor was supplied`
       );
@@ -500,11 +511,15 @@ export async function getMcpServersForWorkspace(
     }
     const { resolveMcpServerAuthHeader } =
       await import("../../connectors/external-dispatch.js");
-    const resolved = await resolveMcpServerAuthHeader(auth, {
-      userId: actor.userId,
-      agentUserId: actor.agentUserId,
-      workspaceId,
-    });
+    const resolved = await resolveMcpServerAuthHeader(
+      auth,
+      {
+        userId: actor.userId,
+        agentUserId: actor.agentUserId,
+        workspaceId,
+      },
+      target
+    );
     if (!resolved.ok) {
       logger.warn(`[mcp] skipping server "${server.id}": ${resolved.error}`);
       continue;

@@ -27,6 +27,9 @@ import {
   desc,
   count,
   drizzleSql,
+  followableSourcesWhere,
+  mayFollowSource,
+  SOURCE_KEPT_BY_ITS_OWNER,
 } from "@synap/database";
 import { sourceSubscriptions, sourceConfigs } from "@synap/database/schema";
 import { router, protectedProcedure } from "../trpc.js";
@@ -46,7 +49,7 @@ async function listSubscriptionsWithConfig(
   userId: string,
   whereConditions: any[]
 ) {
-  return await db
+  const rows = await db
     .select({
       id: sourceSubscriptions.id,
       feedId: sourceSubscriptions.feedId,
@@ -62,6 +65,10 @@ async function listSubscriptionsWithConfig(
         providerType: sourceConfigs.providerType,
         enabled: sourceConfigs.enabled,
       },
+      owner: {
+        userId: sourceConfigs.userId,
+        workspaceId: sourceConfigs.workspaceId,
+      },
     })
     .from(sourceSubscriptions)
     .innerJoin(
@@ -70,6 +77,12 @@ async function listSubscriptionsWithConfig(
     )
     .where(and(eq(sourceSubscriptions.userId, userId), ...whereConditions))
     .orderBy(desc(sourceSubscriptions.updatedAt));
+  return rows.map(({ owner, sourceConfig, ...row }) => ({
+    ...row,
+    sourceConfig: mayFollowSource({ ...sourceConfig, ...owner }, userId)
+      ? sourceConfig
+      : { ...sourceConfig, name: SOURCE_KEPT_BY_ITS_OWNER },
+  }));
 }
 
 // ── Router ───────────────────────────────────────────────────────────────────
@@ -269,7 +282,10 @@ export const feedsRouter = router({
       .from(sourceSubscriptions)
       .leftJoin(
         sourceConfigs,
-        eq(sourceSubscriptions.sourceConfigId, sourceConfigs.id)
+        and(
+          eq(sourceSubscriptions.sourceConfigId, sourceConfigs.id),
+          followableSourcesWhere(ctx.userId)
+        )
       )
       .where(eq(sourceSubscriptions.userId, ctx.userId))
       .groupBy(

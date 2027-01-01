@@ -273,6 +273,7 @@ export {
 } from "./proposals/revert.js";
 import { claimInPlaceApproval } from "./proposals/in-place-approval.js";
 import { approveOrdinaryInApp } from "./proposals/approve-in-app.js";
+import { assertMayDecideMerge } from "../services/entities/entity-merge.js";
 import { readRefusableInApp } from "./proposals/reject-in-app.js";
 import { ordinaryApprovalVerdict } from "../services/proposals/ordinary-approval.js";
 import {
@@ -4498,7 +4499,6 @@ export const proposalsRouter = router({
                   documentId?: string | null;
                   systemData?: Record<string, unknown>;
                 };
-                sourceId?: string;
                 materialized?: ProposalMaterializedRecord;
               })
             : undefined;
@@ -4511,11 +4511,12 @@ export const proposalsRouter = router({
           });
         }
 
-        // Run as the data owner (same as merge approve), not the reverter.
-        const ownerUserId =
-          (typeof existingData.sourceId === "string" &&
-            existingData.sourceId) ||
-          userId;
+        // Run as the records' owner, as stored (same as merge approve), on
+        // the decision of somebody who may change both.
+        const ownerUserId = await assertMayDecideMerge(userId, {
+          winnerId: plan.winnerId,
+          loserId: plan.loserId,
+        });
 
         try {
           const workspaceId = proposal.workspaceId ?? null;

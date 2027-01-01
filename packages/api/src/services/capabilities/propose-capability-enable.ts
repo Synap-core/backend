@@ -28,7 +28,7 @@
  * The refused capability's container is resolved under the caller's lens
  * (`loadContainerRefs`) and the request covers every draft member of that pack
  * the caller can see. `data` carries ONLY the pack identity and its sorted draft
- * ids — never WHICH member was refused — so refusals on different members of one
+ * ids (with where each tool sends its key) — never WHICH member was refused — so refusals on different members of one
  * pack land on the same pending request.
  *
  * Dedup: an agent row is deduped by the SSOT (`insertPendingProposal`'s
@@ -59,6 +59,7 @@ import { openLink } from "../../utils/deep-links.js";
 import { getCapabilityMemberParts } from "../links/links-service.js";
 import { visibleSkillsWhere } from "../skills/visibility.js";
 import { userVisibleWhere } from "../../utils/user-visible-where.js";
+import { whereToolsSend } from "./shared-key-waits.js";
 
 const logger = createLogger({ module: "propose-capability-enable" });
 
@@ -67,6 +68,10 @@ export interface CapabilityRef {
   kind?: "skill" | "tool";
   id: string;
   name: string;
+  /** A tool: the hosts it sends its key to, for the person who approves. */
+  hosts?: string[];
+  /** The same as one value: the approval turns on only what the request shows. */
+  digest?: string;
 }
 /** Kept for the skill-only callers. */
 export type SkillRef = CapabilityRef;
@@ -181,6 +186,9 @@ export function buildEnableProposalInput(
   const toolIds = group.skills
     .filter((s) => kindOf(s) === "tool")
     .map((s) => s.id);
+  const digests = Object.fromEntries(
+    group.skills.flatMap((s) => (s.digest ? [[s.id, s.digest]] : []))
+  );
   return {
     userId: ctx.userId,
     workspaceId: ctx.workspaceId,
@@ -193,11 +201,17 @@ export function buildEnableProposalInput(
       containerId: group.containerId,
       skillIds,
       // Only when present, so a skill-only pack's payload (and hash) is unchanged.
-      ...(toolIds.length > 0 ? { toolIds } : {}),
+      ...(toolIds.length > 0 ? { toolIds, digests } : {}),
       // Legacy single-skill field the executor still accepts; stable per group.
       ...(skillIds.length > 0 ? { skillId: skillIds[0] } : {}),
       // Volatile (stripped from the dedup hash): prose for the review queue.
-      summary: `${title}: ${group.skills.map((s) => s.name).join(", ")}`,
+      summary: `${title}: ${group.skills
+        .map((s) =>
+          s.hosts?.length
+            ? `${s.name} (sends its key to ${s.hosts.join(", ")})`
+            : s.name
+        )
+        .join(", ")}`,
       targetName: group.containerName ?? group.skills[0]?.name ?? null,
     },
     notificationDescription: title,
@@ -318,6 +332,11 @@ export async function proposeCapabilityEnable(input: {
       containerOf,
       draftMembersOf,
     });
+    const toolRefs = groups
+      .flatMap((g) => g.skills)
+      .filter((c) => kindOf(c) === "tool");
+    const sends = await whereToolsSend(toolRefs.map((c) => c.id));
+    for (const ref of toolRefs) Object.assign(ref, sends.get(ref.id));
     const offers: CapabilityEnableOffer[] = [];
     for (const group of groups) {
       const pending = buildEnableProposalInput(group, input);

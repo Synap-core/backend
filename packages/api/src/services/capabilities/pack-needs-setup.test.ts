@@ -19,6 +19,7 @@ vi.mock("./installed-here.js", () => ({
   },
 }));
 vi.mock("./create-from-definition.js", () => ({
+  assertPackageKeysAllowed: async () => undefined,
   loadCapabilityTemplate: async (key: string) => {
     if (key === "gone") throw new Error("not in the catalog");
     return { key, name: "Apify" };

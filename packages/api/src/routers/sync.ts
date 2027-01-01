@@ -1687,6 +1687,9 @@ app.post("/receive-file", async (c) => {
         ? { releasedVersionId: body.releasedVersionId }
         : {}),
       structure: body.structure ?? null,
+      // A peer's copy never brings the record, and the words it replaces
+      // are not the ones it described.
+      follows: null,
     };
     const docUpdateSet: Partial<typeof documents.$inferInsert> = {
       storageKey: docValues.storageKey,
@@ -1694,6 +1697,7 @@ app.post("/receive-file", async (c) => {
       size: docValues.size,
       currentVersion: docValues.currentVersion,
       structure: docValues.structure,
+      follows: null,
       ...(body.releasedVersionId !== undefined
         ? { releasedVersionId: body.releasedVersionId }
         : {}),

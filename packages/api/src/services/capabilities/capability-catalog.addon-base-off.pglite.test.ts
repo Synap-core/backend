@@ -142,10 +142,14 @@ describe("an add-on whose base's access is OFF", () => {
       "apify_linkedin_profile",
     ]);
     expect(addOn.verbs.every((v) => v.enabled)).toBe(true);
-    expect(addOn.toolsOff).toEqual([{ id: APIFY_TOOL, name: "apify_api" }]);
+    expect(addOn.toolsOff).toEqual([
+      { id: APIFY_TOOL, name: "apify_api", digest: expect.any(String) },
+    ]);
     expect(addOn.verbs.some((v) => v.runnable)).toBe(false);
     // The base says the same about itself.
-    expect(base.toolsOff).toEqual([{ id: APIFY_TOOL, name: "apify_api" }]);
+    expect(base.toolsOff).toEqual([
+      { id: APIFY_TOOL, name: "apify_api", digest: expect.any(String) },
+    ]);
   });
 
   it("does not list the base's own actions on the add-on", async () => {

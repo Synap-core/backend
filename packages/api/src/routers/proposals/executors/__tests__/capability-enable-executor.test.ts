@@ -121,6 +121,25 @@ describe("capability.enable executor", () => {
     expect(proposalUpdates[0].status).toBe("approved");
   });
 
+  it("a tool whose address changed since the request was filed: nothing is turned on", async () => {
+    toolSetApproved.mockClear();
+    toolSetApproved.mockRejectedValueOnce(new Error("Its address changed"));
+    await expect(
+      approve({
+        skillIds: ["skill-a"],
+        toolIds: ["tool-a"],
+        digests: { "tool-a": "shown" },
+      })
+    ).rejects.toThrow("Its address changed");
+    expect(toolSetApproved).toHaveBeenCalledWith({
+      id: "tool-a",
+      approved: true,
+      digest: "shown",
+    });
+    expect(setApproved).not.toHaveBeenCalled();
+    expect(proposalUpdates).toEqual([]);
+  });
+
   it("still accepts the legacy single skillId", async () => {
     await approve({ skillId: "skill-a" });
     expect(setApproved).toHaveBeenCalledTimes(1);

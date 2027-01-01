@@ -64,6 +64,7 @@ vi.mock("@synap/feed-service", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   sourceProviderRegistry: {
     get: () => ({
+      meta: { followerSearches: null },
       fetch: async () => ({ items: h.items, nextToken: "cursor-2" }),
     }),
   },
@@ -144,13 +145,13 @@ describe("a fetched item is queued before the cursor passes it", () => {
     expect(h.sent[0]!.items[0]!.title).toBe("abc \\u0000 \ud83d\ude00 \n");
   });
 
-  it("text the items brought is never read as a vault reference", async () => {
+  it("only the source's own config is read for vault references", async () => {
     h.params = {
-      query: "ai",
+      feedType: "vault://setting",
       seenUrls: ["vault://seen"],
       pendingHighlights: [{ title: "vault://title" }],
     };
     await run();
-    expect(h.resolvedStrings).toEqual(["https://news.test", "ai"]);
+    expect(h.resolvedStrings).toEqual(["https://news.test"]);
   });
 });

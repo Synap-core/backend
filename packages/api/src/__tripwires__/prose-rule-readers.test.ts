@@ -144,6 +144,14 @@ const READERS: Record<string, Handling> = {
     evidence: [/readRuleMetadata\([^)]*\);\s*if \(!meta\) continue/],
   },
 
+  // ── Who may change it: the same for both forms ─────────────────────────
+  "packages/api/src/services/reversibility/theirs-to-undo.ts": {
+    why: "an undo asks who may take a rule back: a space's rule is whoever writes there's, prose or not; it reads the category and the scope, never the loop blob",
+    evidence: [
+      /row\.category === RULE_CATEGORY &&\s*row\.scope === "workspace"/,
+    ],
+  },
+
   // ── Mirrors what the IS pushes: a prose rule is a standing rule ────────
   "packages/api/src/services/knowhow/turn-tiers.ts": {
     why: "the backend mirror of the IS skill block (what reaches an agent): the IS pushes a prose rule as a standing rule, its words from the body, so the mirror places it there too",

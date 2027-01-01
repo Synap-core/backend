@@ -20,11 +20,13 @@ import {
   registerProposalExecutor,
 } from "../execution-registry.js";
 import { reportApproved } from "./shared.js";
+import { assertWorkspaceWrite } from "../../../utils/workspace-write-access.js";
 import {
   applyVaultSecretGrant,
   type VaultSecretGrantScope,
 } from "../../../services/vault-secret-grant.js";
 import { approvedRequestOf } from "../../../services/proposals/approved-request.js";
+import { SAYS_ANOTHER_ACT } from "../../../services/proposals/request-door.js";
 import { softDeleteSecret } from "../../../services/vault-secret-delete.js";
 
 /**
@@ -234,6 +236,9 @@ export function registerVaultExecutors(): void {
       const inner = (raw.data ?? raw) as Record<string, unknown>;
       const secretId =
         (inner.secretId as string | undefined) ?? proposal.targetId;
+      if (proposal.targetId && secretId !== proposal.targetId) {
+        throw new TRPCError({ code: "CONFLICT", message: SAYS_ANOTHER_ACT });
+      }
       const scope = inner.scope as VaultSecretGrantScope | undefined;
       if (!secretId || !scope || !SCOPES.includes(scope)) {
         throw new TRPCError({
@@ -267,10 +272,18 @@ export function registerVaultExecutors(): void {
         });
       }
 
+      // As the direct door asks: a grant names an agent or a space, and the
+      // space is one the secret's owner writes in.
+      const grantedTo = (inner.grantedTo as string | null | undefined) ?? null;
+      const workspaceId =
+        (inner.workspaceId as string | null | undefined) ?? null;
+      assertGrantScoped({ grantedTo, workspaceId });
+      if (workspaceId) await assertWorkspaceWrite(db, userId, { workspaceId });
+
       await applyVaultSecretGrant({
         secretId,
-        grantedTo: (inner.grantedTo as string | null | undefined) ?? null,
-        workspaceId: (inner.workspaceId as string | null | undefined) ?? null,
+        grantedTo,
+        workspaceId,
         scope,
         ttlMinutes: (inner.ttlMinutes as number | null | undefined) ?? null,
         createdBy: userId,

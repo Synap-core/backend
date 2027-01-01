@@ -11,6 +11,11 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { describe, expect, it, vi } from "vitest";
 
+/** What the tool door asked for, and the answer it gets instead of a refusal. */
+const tool = vi.hoisted(() => ({
+  asked: [] as unknown[],
+  answer: null as null | Record<string, unknown>,
+}));
 const refusal = vi.hoisted(
   () => () =>
     Object.assign(
@@ -41,7 +46,9 @@ vi.mock("../../skills.js", () => ({
 vi.mock("../../tools.js", () => ({
   toolsRouter: {
     createCaller: () => ({
-      setApproved: async () => {
+      setApproved: async (input: unknown) => {
+        tool.asked.push(input);
+        if (tool.answer) return tool.answer;
         throw refusal();
       },
     }),
@@ -76,5 +83,46 @@ describe("Hub approve doors carry the presence refusal code", () => {
       code: "PRESENCE_REQUIRED",
       error: expect.stringMatching(/Confirm it is you/),
     });
+  });
+});
+
+describe("Hub tool approve door", () => {
+  it("passes on what the person saw, and says when the key still waits", async () => {
+    const app: HubHono = new OpenAPIHono<{ Variables: HubVariables }>();
+    app.use("/*", async (c, next) => {
+      c.set("userId", "human-1");
+      c.set("scopes", ["hub-protocol.read", "hub-protocol.write"]);
+      await next();
+    });
+    registerToolsRoutes(app);
+    const turnOn = async (body: Record<string, unknown>) => {
+      const res = await app.request(`/tools/${ID}/approve`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ approved: true, ...body }),
+      });
+      expect(res.status).toBe(200);
+      return res.json();
+    };
+    try {
+      tool.asked.length = 0;
+      tool.answer = { tool: {} };
+      expect(await turnOn({ digest: "shown" })).toEqual({
+        id: ID,
+        approved: true,
+      });
+      tool.answer = { tool: {}, waitsForAdmin: true };
+      expect(await turnOn({})).toEqual({
+        id: ID,
+        approved: true,
+        waitsForAdmin: true,
+      });
+      expect(tool.asked).toEqual([
+        { id: ID, approved: true, digest: "shown" },
+        { id: ID, approved: true },
+      ]);
+    } finally {
+      tool.answer = null;
+    }
   });
 });

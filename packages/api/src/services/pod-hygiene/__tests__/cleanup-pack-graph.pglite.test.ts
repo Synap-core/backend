@@ -723,11 +723,45 @@ describe("merge_entities", () => {
     expect(h.merges).toHaveLength(0);
   });
 
+  it("two records of different spaces are not merged, whichever moved since it was asked", async () => {
+    for (const moves of ["winner", "loser"] as const) {
+      const pair = {
+        winner: await entity({ title: "Acme Corp" }),
+        loser: await entity({ title: "Acme Inc" }),
+      };
+      const id = await file("merge_entities", pair.loser, {
+        winnerId: pair.winner,
+      });
+      // A space where they may write: only the difference refuses it.
+      await q(`update entities set workspace_id = $2 where id = $1`, [
+        pair[moves],
+        WS,
+      ]);
+      await approve(id, A);
+      expect(h.merges, moves).toEqual([]);
+      expect((await row(id)).data.outcomes[ref(pair.loser)]).toMatchObject({
+        outcome: "refused",
+        reason: "Not in the same space",
+      });
+    }
+  });
+
+  it("a record in no space is its person's: nobody else's yes merges it", async () => {
+    const winner = await entity({ title: "Acme Corp" });
+    const loser = await entity({ title: "Acme Inc" });
+    const id = await file("merge_entities", loser, { winnerId: winner });
+    await approve(id, B).catch(() => undefined);
+    expect(h.merges).toEqual([]);
+    expect((await row(id)).data.outcomes?.[ref(loser)]?.outcome).not.toBe(
+      "applied"
+    );
+  });
+
   it("approval merges through the door as the owner, and the undo unmerges from what it stored", async () => {
     const winner = await entity({ title: "Acme Corp" });
     const loser = await entity({ title: "Acme Inc" });
     const id = await file("merge_entities", loser, { winnerId: winner });
-    await approve(id, B);
+    await approve(id, A);
     expect(h.merges).toEqual([{ winnerId: winner, loserId: loser, userId: A }]);
     const r = await row(id);
     expect(r.data.outcomes[ref(loser)].outcome).toBe("applied");
@@ -769,7 +803,9 @@ describe("merge_entities", () => {
     );
     expect(deleted.rows[0]!.deleted_at).not.toBeNull();
 
-    await revert(id, ref(loser));
+    await expect(revert(id, ref(loser))).rejects.toThrow();
+    expect(h.unmerges).toEqual([]);
+    await revert(id, ref(loser), A);
     expect(h.unmerges).toEqual([
       expect.objectContaining({
         winnerId: winner,

@@ -348,6 +348,12 @@ import {
   reviewedKeyOf,
   type ReviewedKeys,
 } from "./reviewed-keys.js";
+import {
+  sharedKeyMayGoTo,
+  sharedKeyNeedsAddress,
+  sharedKeyRefusal,
+  type SharedKeyTarget,
+} from "../services/capabilities/shared-key-target.js";
 import { credentialKind } from "../services/capabilities/credential-kind.js";
 import {
   acceptedWays,
@@ -2803,7 +2809,9 @@ function resolveVaultAuthConfig(raw: unknown): VaultAuthConfig {
  *    run (no agentUserId) bypasses the grant.
  *  - POD-WIDE bypass (0211): a pod-wide secret is a SHARED key any member may use
  *    without a per-user vault grant. This removes ONLY the vault-GRANT
- *    requirement; the RUN stays governed by `gateCapabilityExecution`.
+ *    requirement; the RUN stays governed by `gateCapabilityExecution`. Whoever
+ *    calls, it goes only where its owner or a pod admin sent it: `target` is
+ *    the row that says where (`shared-key-target.ts`).
  *  - OWN-CAPABILITY bypass (founder, 2026-10-28): `boundToCallingCapability` =
  *    the caller established that this key is the owner's connection OF the
  *    capability whose tool is being dispatched, and that the dispatch already
@@ -2817,6 +2825,8 @@ function resolveVaultAuthConfig(raw: unknown): VaultAuthConfig {
 export async function resolveDirectVaultCredential(args: {
   vaultId: string;
   secretRow: { userId: string; isPodWide: boolean | null };
+  /** The tool or MCP server the key is sent by. */
+  target: SharedKeyTarget;
   field?: string;
   userId: string;
   agentUserId?: string | null;
@@ -2834,6 +2844,12 @@ export async function resolveDirectVaultCredential(args: {
   const effectiveActor = args.agentUserId ?? userId;
   const callerIsOwner = ownerUserId === effectiveActor && !args.agentUserId;
   const podWideBypass = secretRow.isPodWide === true;
+  if (podWideBypass && !(await sharedKeyMayGoTo(args.target, ownerUserId))) {
+    return {
+      ok: false,
+      result: sharedKeyRefused(await sharedKeyRefusal(args.target)),
+    };
+  }
   const ungated =
     callerIsOwner || podWideBypass || args.boundToCallingCapability === true;
 
@@ -2886,6 +2902,16 @@ export async function resolveDirectVaultCredential(args: {
   return { ok: true, secret };
 }
 
+function sharedKeyRefused(error: string): TriggerProviderActionResult {
+  return {
+    success: false,
+    status: 403,
+    errorCode: "bad_request",
+    errorClass: "permission",
+    error,
+  };
+}
+
 /**
  * Build an MCP server's auth header from its `auth` config (0257), under the
  * same vault policy as a vault:// tool. The secret goes only into the IS
@@ -2902,6 +2928,8 @@ export async function resolveMcpServerAuthHeader(
     agentUserId?: string | null;
     workspaceId?: string | null;
   },
+  /** The server's own row: where the key would go. */
+  target: SharedKeyTarget,
   /**
    * Where the server is placed (a space, or `null` for the pod). Its key was
    * given to that place when the key's owner manages it.
@@ -2927,6 +2955,7 @@ export async function resolveMcpServerAuthHeader(
   const resolved = await resolveDirectVaultCredential({
     vaultId,
     secretRow,
+    target,
     userId: actor.userId,
     agentUserId: actor.agentUserId,
     workspaceId: actor.workspaceId,
@@ -3112,6 +3141,7 @@ const vaultHandler: SchemeHandler = async ({ input, tool }) => {
   const resolved = await resolveDirectVaultCredential({
     vaultId,
     secretRow,
+    target: tool,
     field,
     userId,
     agentUserId: input.agentUserId,
@@ -3135,7 +3165,13 @@ const vaultHandler: SchemeHandler = async ({ input, tool }) => {
   // without that `type` never enters this branch, so every legacy static-key
   // tool below runs byte-identically (pinned by session-auth.vault.test.ts).
   if (isSessionAuth(toolConfig.auth)) {
-    return sessionAuthCall({ vaultId, secret, toolConfig, input });
+    return sessionAuthCall({
+      vaultId,
+      secret,
+      sharedKey: secretRow.isPodWide === true,
+      toolConfig,
+      input,
+    });
   }
 
   // (b) Build the outbound URL. SECURITY: when `config.baseUrl` is configured
@@ -3146,6 +3182,9 @@ const vaultHandler: SchemeHandler = async ({ input, tool }) => {
   //     passes through validateExternalUrl below.
   const baseUrl =
     typeof toolConfig.baseUrl === "string" ? toolConfig.baseUrl : undefined;
+  // A shared key never goes to a host the call names.
+  if (!baseUrl && secretRow.isPodWide)
+    return sharedKeyRefused(sharedKeyNeedsAddress());
   const target = composeVaultUrl(baseUrl, path);
   if (!target.ok) return target.result;
   const url = target.url;
@@ -3481,6 +3520,8 @@ async function sendVaultRequest(
 async function sessionAuthCall(args: {
   vaultId: string;
   secret: string;
+  /** A shared key's session goes to the sign-in's host or the tool's, never the call's. */
+  sharedKey: boolean;
   toolConfig: Record<string, unknown>;
   input: TriggerProviderActionInput;
 }): Promise<TriggerProviderActionResult> {
@@ -3522,6 +3563,11 @@ async function sessionAuthCall(args: {
     const baseUrl =
       session.baseUrl ??
       (typeof toolConfig.baseUrl === "string" ? toolConfig.baseUrl : undefined);
+    if (!baseUrl && args.sharedKey)
+      return {
+        done: true,
+        result: sharedKeyRefused(sharedKeyNeedsAddress()),
+      };
     const target = composeVaultUrl(baseUrl, input.path);
     if (!target.ok) return { done: true, result: target.result };
     // The URL a signed-in call goes to is only known now: the same account
@@ -3811,6 +3857,7 @@ const mcpHandler: SchemeHandler = async ({ input, tool }) => {
         agentUserId: input.agentUserId,
         workspaceId: input.workspaceId,
       },
+      server,
       server.workspaceId
     );
     if (!authRes.ok) {

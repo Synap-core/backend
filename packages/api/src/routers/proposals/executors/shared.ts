@@ -15,6 +15,7 @@ import {
 import { leaveRowToOtherAttempt } from "../failure-classification.js";
 import { ProposalStatus } from "@synap/database/schema";
 import type { FailureErrorClass } from "../../../connectors/external-dispatch.js";
+import { isPodAdmin } from "../../../utils/workspace-role.js";
 import { redactForStorage } from "../../../utils/redact-secrets.js";
 import { CLASS_TRPC_CODE } from "../failure-classification.js";
 import { isNestedEnvelope } from "@synap-core/types/proposals";
@@ -278,4 +279,19 @@ export function storedProposalFields(
     string,
     unknown
   >;
+}
+
+/**
+ * What the whole pod shares changes on a pod admin's approval
+ * (`pod-wide-change.ts`). The review ladder says so first; asked here of
+ * whoever approved, however the executor was reached.
+ */
+export async function assertPodAdminApproves(
+  approverId: string
+): Promise<void> {
+  if (await isPodAdmin(approverId)) return;
+  throw new TRPCError({
+    code: "FORBIDDEN",
+    message: "A change for the whole pod is approved by a pod admin.",
+  });
 }

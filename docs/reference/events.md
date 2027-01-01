@@ -2,7 +2,7 @@
 
 # Events
 
-The pod's fact catalog: the 213 event types its doors emit or log. 117 reach reactions and webhooks, 108 of them can start an automation (the others are emitted with no space, so no trigger matches them); the rest are logged only. Each type's payload schema is in `events.json`.
+The pod's fact catalog: the 214 event types its doors emit or log. 117 reach reactions and webhooks, 108 of them can start an automation (the others are emitted with no space, so no trigger matches them); the rest are logged only. Each type's payload schema is in `events.json`.
 
 ## Catalog
 
@@ -314,12 +314,13 @@ The pod's fact catalog: the 213 event types its doors emit or log. 117 reach rea
 
 ### Tools
 
-| Event type                      | Name                | Description                       | Subject          | Reach   | Waitable | Filter keys |
-| ------------------------------- | ------------------- | --------------------------------- | ---------------- | ------- | -------- | ----------- |
-| `tool.create.completed`         | Tool created        | A tool was created.               | `tool`: the tool | fan-out | no       |             |
-| `tool.delete.completed`         | Tool deleted        | A tool was deleted.               | `tool`: the tool | fan-out | no       |             |
-| `tool.update.completed`         | Tool updated        | A tool changed.                   | `tool`: the tool | log     | no       |             |
-| `tool.setAuthBinding.completed` | Tool connection set | A tool was bound to a connection. | `tool`: the tool | log     | no       |             |
+| Event type                      | Name                | Description                       | Subject                  | Reach   | Waitable | Filter keys                |
+| ------------------------------- | ------------------- | --------------------------------- | ------------------------ | ------- | -------- | -------------------------- |
+| `tool.create.completed`         | Tool created        | A tool was created.               | `tool`: the tool         | fan-out | no       |                            |
+| `tool.delete.completed`         | Tool deleted        | A tool was deleted.               | `tool`: the tool         | fan-out | no       |                            |
+| `tool.update.completed`         | Tool updated        | A tool changed.                   | `tool`: the tool         | log     | no       |                            |
+| `tool.setAuthBinding.completed` | Tool connection set | A tool was bound to a connection. | `tool`: the tool         | log     | no       |                            |
+| `mcp_server.update.completed`   | MCP server switched | A server was turned on or off.    | `mcp_server`: the server | log     | no       | `approved`, `standsBehind` |
 
 ### Keys
 

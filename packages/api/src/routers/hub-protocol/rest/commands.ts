@@ -50,6 +50,8 @@ import {
   requireUuidParam,
 } from "./_shared.js";
 import { jsonGoverned } from "../proposal-response.js";
+import { isAgentCaller } from "../../../services/library/agent-door.js";
+import { isPodAdmin } from "../../../utils/workspace-role.js";
 // THE scrubber for free text about to be stored or shown. Lifted out of this
 // file when a second caller arrived (a failed proposal persisting its redacted
 // executor error), so the two cannot drift. Widened there with the
@@ -451,7 +453,24 @@ export function registerCommandsRoutes(app: HubHono): void {
         });
       }
 
-      // Granted — execute the command
+      // Granted. Run at once only for a pod admin who asks as themselves.
+      // Whoever else the check lets through is answered here: nothing is run,
+      // and nothing is filed. What it files was answered above.
+      if (
+        isAgentCaller({
+          agentUserId,
+          keyType: c.get("keyType") as string | undefined,
+        }) ||
+        !(await isPodAdmin(userId))
+      ) {
+        return c.json({
+          status: "denied",
+          message:
+            "A command runs on the pod once a pod admin approves it. Nothing was run.",
+        });
+      }
+
+      // Execute the command
       const { execFileSync } = await import("child_process");
       let stdout = "";
       let stderr = "";

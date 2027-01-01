@@ -63,6 +63,7 @@ vi.mock("../workspace-creation-service.js", () => ({
   createWorkspaceFromDefinitionIdempotent: vi.fn(),
 }));
 vi.mock("./create-from-definition.js", () => ({
+  assertPackageKeysAllowed: async () => undefined,
   createCapabilityFromDefinition: vi.fn(async () => ({
     capabilityKey: "x",
     created: { tools: [] },

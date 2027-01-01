@@ -49,6 +49,7 @@ vi.mock("./cp-template-client.js", async (importOriginal) => ({
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { buildCapabilityCatalog } from "./capability-catalog.js";
+import { vouchedByWriter } from "./shared-key-target.js";
 
 const VIEWER = "viewer-1";
 const HETZNER = randomUUID();
@@ -122,13 +123,62 @@ async function cards() {
   return { hetzner: byId.get(HETZNER)!, exa: byId.get(EXA)! };
 }
 
+describe("a tool that is on, whose shared key waits for a pod admin", () => {
+  it("reads as off, with the host it sends its key to", async () => {
+    const key = randomUUID();
+    await q(
+      `insert into secrets (id, user_id, name, is_pod_wide) values ($1,'keeper','k',true)`,
+      [key]
+    );
+    const config = { baseUrl: "https://api.example.com/v1" };
+    const mark = (by: string | null) => {
+      const credentialRef = by ? `vault://${key}` : null;
+      const says = {
+        credentialRef,
+        config,
+        executor: "is-agent",
+        kind: "api",
+      };
+      return q(
+        `update tools set credential_ref = $2, target_vouched_by = $3, config = $4::jsonb, executor = 'is-agent' where id = $1`,
+        [
+          EXA_TOOL,
+          credentialRef,
+          by && vouchedByWriter({ id: by, podAdmin: false }, says),
+          JSON.stringify(config),
+        ]
+      );
+    };
+    try {
+      await mark("several");
+      expect((await cards()).exa.toolsOff).toEqual([
+        {
+          id: EXA_TOOL,
+          name: "exa_api",
+          sharedKey: true,
+          hosts: ["api.example.com"],
+          digest: expect.any(String),
+        },
+      ]);
+      await mark("keeper");
+      expect((await cards()).exa.toolsOff).toBeUndefined();
+    } finally {
+      await mark(null);
+    }
+  });
+});
+
 describe("a capability whose tool row is off", () => {
   it("names the tool that is off, though every action is on", async () => {
     const { hetzner } = await cards();
     expect(hetzner.verbs.length).toBe(2);
     expect(hetzner.verbs.every((v) => v.enabled)).toBe(true);
     expect(hetzner.toolsOff).toEqual([
-      { id: HETZNER_TOOL, name: "hetzner_cloud" },
+      {
+        id: HETZNER_TOOL,
+        name: "hetzner_cloud",
+        digest: expect.any(String),
+      },
     ]);
   });
 

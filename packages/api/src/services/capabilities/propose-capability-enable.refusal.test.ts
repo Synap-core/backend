@@ -85,6 +85,10 @@ describe("resolveNotEnabledRefusal — the one refusal", () => {
     });
     expect(inserted).toHaveLength(1);
     expect(inserted[0].data.toolIds).toEqual(["tool-send"]);
+    // What the approval turns on is what the request shows.
+    expect(inserted[0].data.digests).toEqual({
+      "tool-send": expect.any(String),
+    });
     expect(inserted[0].data.skillIds).toEqual([]);
     expect(out.enableProposal?.status).toBe("proposed");
     expect(out.message).toMatch(/^Nothing ran/);

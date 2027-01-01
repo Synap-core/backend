@@ -40,6 +40,8 @@ import {
   convergeReactionRulesSafely,
   reconcileBaseDefaults,
   reconcileCapabilitiesToTemplates,
+  fillEmptyMarks,
+  tellSharedKeysWaiting,
   backfillSpaceNeedBindings,
   reconcileStandaloneConfigsToTemplates,
   installOfficialAgentTemplates,
@@ -1154,6 +1156,16 @@ async function runStartupHooksInner(): Promise<void> {
       "Failed to reconcile capabilities to templates on startup (non-fatal)"
     );
   }
+
+  // Who stands behind where a shared key goes (0621): written down for the rows
+  // from before the mark, then the tools that wait for a pod admin are told
+  // once (never throws).
+  try {
+    await fillEmptyMarks(db);
+  } catch (err) {
+    logger.error({ err }, "the marks of shared keys could not be filled");
+  }
+  await tellSharedKeysWaiting();
 
   // A space's NEEDS (0426): record, as rows, the needs exactly one installed
   // capability fills (its `metadata.fills`, stamped by the reconcile above),

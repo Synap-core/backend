@@ -35,6 +35,7 @@ import { db, eq, type KeyGrant } from "@synap/database";
 import { entities } from "@synap/database/schema";
 import { isCompositeProposalData } from "@synap-core/types/proposals";
 import { grantWriteDenial } from "../utils/grant-write-check.js";
+import { FILED_BESIDE_THE_CHANGE } from "../services/proposals/request-content.js";
 
 export interface FencedProposalInput {
   targetType: string;
@@ -92,11 +93,20 @@ export async function fencedProposalVerdict(
   if (isCompositeProposalData(input.data as never))
     return refuse(FENCED_PROPOSAL_UNSUPPORTED, "GRANT_PROPOSAL_UNSUPPORTED");
   const nested = input.data.data;
-  const patch = (
-    nested && typeof nested === "object" && !Array.isArray(nested)
-      ? nested
-      : input.data
-  ) as Record<string, unknown>;
+  const isNested =
+    !!nested && typeof nested === "object" && !Array.isArray(nested);
+  const patch = (isNested ? nested : input.data) as Record<string, unknown>;
+  // What stands beside the change is stored with it: a closed list too.
+  const beside = isNested
+    ? Object.keys(input.data).filter(
+        (k) => !FILED_BESIDE_THE_CHANGE.includes(k)
+      )
+    : [];
+  if (beside.length > 0)
+    return refuse(
+      `A request carries its change in \`data\`, and beside it only ${FILED_BESIDE_THE_CHANGE.filter((k) => k !== "data").join(", ")}; not ${beside.join(", ")}.`,
+      "GRANT_PROPOSAL_UNSUPPORTED"
+    );
   const extra = Object.keys(patch).filter((k) => !ENTITY_UPDATE_FIELDS.has(k));
   if (extra.length > 0)
     return refuse(
@@ -120,6 +130,13 @@ export async function fencedProposalVerdict(
   );
   if (!row) return outside;
   if (input.workspaceId !== null && input.workspaceId !== row.workspaceId)
+    return outside;
+  // The space the envelope repeats is the record's own too.
+  if (
+    isNested &&
+    input.data.workspaceId != null &&
+    input.data.workspaceId !== row.workspaceId
+  )
     return outside;
   const denial = await grantWriteDenial(
     {

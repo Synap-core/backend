@@ -65,6 +65,10 @@ export * from "./errors/index.js";
 export * from "./utils/preferences.js";
 export * from "./utils/document-version-storage.js";
 export * from "./utils/claim-document-revision.js";
+export {
+  nameTextAsItStands,
+  type NamedText,
+} from "./utils/keep-block-names.js";
 export * from "./utils/html-page.js";
 export * from "./utils/page-preview.js";
 export * from "./utils/skill-version-context.js";
@@ -140,6 +144,7 @@ export * from "./utils/catalog-sync-stamps.js";
 export * from "./utils/marketplace-sources.js";
 export * from "./utils/official-catalog-digests.js";
 export * from "./utils/cp-relay-credential.js";
+export * from "./utils/source-followers.js";
 export * from "./utils/pod-identity.js";
 export { stableStringify } from "./utils/stable-stringify.js";
 export * from "./utils/pod-cp-auth.js";

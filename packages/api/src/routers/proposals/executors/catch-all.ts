@@ -20,7 +20,16 @@ import {
   isWorkLinkType,
   normaliseDependencyRelation,
 } from "@synap-core/types/connections";
+import {
+  assertMayHandOver,
+  handedOverData,
+} from "../../../services/proposals/handed-over.js";
 import { handoffOf } from "../../../services/proposals/materialize-handoff.js";
+import {
+  doorOfRequest,
+  saysAnotherAct,
+  SAYS_ANOTHER_ACT,
+} from "../../../services/proposals/request-door.js";
 import {
   attachFailureMeta,
   registerProposalExecutor,
@@ -71,7 +80,7 @@ import { reportApproved } from "./shared.js";
  * yet supported" and returns, so it is a no-op writer end to end. It reaches
  * the gate as an ACKNOWLEDGED_NOOP_KEY instead.
  */
-const MATERIALIZED_DOORS = new Set([
+export const MATERIALIZED_DOORS = new Set([
   "entity/create",
   "entity/update",
   "entity/delete",
@@ -265,7 +274,7 @@ export function registerCatchAllExecutor(): void {
         p: unknown
       ) => boolean;
 
-      const doorKey = `${proposal.targetType}/${proposal.proposalType}`;
+      const doorKey = doorOfRequest(proposal);
       const acknowledgedNoopReason = ACKNOWLEDGED_NOOP_KEYS[doorKey];
       let effect: ProposalEffect;
 
@@ -297,17 +306,23 @@ export function registerCatchAllExecutor(): void {
       };
 
       if (isRequestShaped(payload)) {
-        const {
-          targetType,
-          changeType,
-          data: requestData,
-          correlationId: proposalCorrelationId,
-        } = payload as StoredProposalData & {
-          targetType: string;
-          changeType: string;
-          data: unknown;
-          correlationId?: string;
-        };
+        // The act is the row's: what was judged is what runs. No door of the
+        // pod files a payload naming another one here (`saysAnotherAct`).
+        if (saysAnotherAct(proposal, payload)) {
+          throw attachFailureMeta(
+            new TRPCError({
+              code: "PRECONDITION_FAILED",
+              message: SAYS_ANOTHER_ACT,
+            }),
+            { errorClass: "validation" }
+          );
+        }
+        const { targetType, proposalType: changeType } = proposal;
+        const { data: requestData, correlationId: proposalCorrelationId } =
+          payload as StoredProposalData & {
+            data: unknown;
+            correlationId?: string;
+          };
 
         const eventPayload: Record<string, unknown> =
           typeof requestData === "object" && requestData !== null
@@ -411,6 +426,25 @@ export function registerCatchAllExecutor(): void {
                 ? (meta[USES_PURPOSE_KEY] as string)
                 : null
               : undefined;
+          // The direct door's floor, today: its person sees both ends.
+          const { checkLinkEndpointsVisible } =
+            await import("../../hub-protocol/rest/link-endpoint-visibility.js");
+          const unseen = await checkLinkEndpointsVisible(
+            {
+              fromType: "project",
+              fromId: eventPayload.fromId,
+              toType: "workspace",
+              toId: eventPayload.toId,
+            },
+            ownerUserId,
+            eventPayload.toId
+          );
+          if (unseen) {
+            throw new TRPCError({
+              code: "PRECONDITION_FAILED",
+              message: `Approval for '${doorKey}' (uses) refused: ${unseen.error}. Nothing was applied.`,
+            });
+          }
           const uses = await linkProjectToWorkspace(await getDb(), {
             projectId: eventPayload.fromId,
             workspaceId: eventPayload.toId,
@@ -518,6 +552,16 @@ export function registerCatchAllExecutor(): void {
           });
         }
 
+        // The worker writes what it is handed: who may approve it is asked
+        // here, of the thing it will write (`handed-over.ts`).
+        if (acknowledgedNoopReason === undefined) {
+          await assertMayHandOver(doorKey, {
+            proposal,
+            data: eventPayload,
+            approverId: userId,
+          });
+        }
+
         const validatedEvent = await auditLog({
           subjectType: targetType,
           action: materializerAction,
@@ -536,12 +580,10 @@ export function registerCatchAllExecutor(): void {
           workspaceId: proposal.workspaceId ?? undefined,
           correlationId: proposalCorrelationId,
           data: {
-            ...eventPayload,
-            workspaceId: proposal.workspaceId,
+            ...handedOverData(proposal, eventPayload),
             approvedBy: userId,
             approvedAt: new Date().toISOString(),
             approvalComment: input.comment,
-            sourceProposalId: input.proposalId,
           },
           source: "api",
         });

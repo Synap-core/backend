@@ -138,6 +138,7 @@ import { isPackDefinition } from "../pack-definition.js";
 import { composeBaseSpace } from "../installed-template-space.js";
 import { isWorkspaceCompose } from "../landing-space.js";
 import {
+  assertPackageKeysAllowed,
   createCapabilityFromDefinition,
   type CreateCapabilityOptions,
   type CreateCapabilityResult,
@@ -698,6 +699,15 @@ async function applyCapabilityOnce(
         "This tool brings a process, and a process lives in a space. Pick the space to add it to. Nothing was installed.",
     });
   }
+  // The same for a key that is not theirs: before what it requires, too.
+  await assertPackageKeysAllowed(
+    capabilityElementOf(definition) as Parameters<
+      typeof assertPackageKeysAllowed
+    >[0],
+    params ?? {},
+    ctx,
+    opts
+  );
   const dependencies = await ensureCapabilityDependencies(
     definition,
     ctx,
