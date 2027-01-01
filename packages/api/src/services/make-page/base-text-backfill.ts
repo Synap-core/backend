@@ -46,6 +46,7 @@ import {
   eq,
   gt,
   isNull,
+  podSettings,
   readDocumentVersionContent,
 } from "@synap/database";
 import { storage } from "@synap/storage";
@@ -89,11 +90,18 @@ export const OLDER_PAGES_BASE_TEXT_MAX_CANDIDATES = 60;
 const MAX_VERSION_ROWS = 5000;
 /** Runs a failing page is retried in before it is given up on. */
 export const OLDER_PAGES_BASE_TEXT_MAX_ATTEMPTS = 3;
-/** Between two batches: the pod is busy with its people first. */
+/** After EACH page: drawing is heavy, and the pod's people come first. */
 const PAUSE_MS = 250;
+/**
+ * One instance works at a time (two starting together, a rolling restart): the
+ * one that holds this lease on `pod_settings.settings`, renewed after every
+ * page. A dead holder's lease runs out.
+ */
+const LEASE_KEY = "olderPagesBaseTextLease";
+const LEASE_MS = 5 * 60_000;
 
 export type BaseTextSkipReason =
-  "unreadable" | "noSource" | "notText" | "changed";
+  "unreadable" | "noSource" | "notText" | "changed" | "manyVersions";
 
 export interface OlderPagesBaseTextMarker {
   version: number;
@@ -113,7 +121,7 @@ export interface OlderPagesBaseTextMarker {
 }
 
 export interface OlderPagesBaseTextResult {
-  status: "already-complete" | "completed" | "pending-retries";
+  status: "already-complete" | "completed" | "pending-retries" | "held";
   scanned: number;
   matched: number;
   unmatched: number;
@@ -167,6 +175,7 @@ const emptySkips = (): Record<BaseTextSkipReason, number> => ({
   noSource: 0,
   notText: 0,
   changed: 0,
+  manyVersions: 0,
 });
 
 // ---------------------------------------------------------------------------
@@ -225,7 +234,6 @@ async function pageAsMade(
 // ---------------------------------------------------------------------------
 
 const TITLE = /<title>([\s\S]*?)<\/title>/;
-const DATE = /\d{1,2}\s+[\p{L}.]{3,10}\s+\d{4}/gu;
 
 /** What `renderPage` escaped in the page's own `<title>`, given back. */
 const unescaped = (text: string): string =>
@@ -237,21 +245,19 @@ const unescaped = (text: string): string =>
     .replace(/&amp;/g, "&");
 
 /**
- * The words a page shows, without its style or its title, its writer's name
- * and any date: the facts about the document that differ from one make to the
- * next, and the template's look. Both sides are `renderPage`'s output, so
- * they are compared as it wrote them.
+ * The words a page shows, without its style and without the writer's name and
+ * date where the recipe prints them (the byline, `<p class="byline">`): facts
+ * about the document that differ from one make to the next. Those words are
+ * left in everywhere else, so they never hide a real difference in the text.
+ * Both sides are `renderPage`'s output, so they are compared as it wrote them.
  */
-function wordsOf(html: string, owner: string | null): string {
-  const text = html
+function wordsOf(html: string): string {
+  return html
     .replace(/<style>[\s\S]*?<\/style>/g, " ")
-    .replace(/<title>[\s\S]*?<\/title>/g, " ")
+    .replace(/<p class="byline">[\s\S]*?<\/p>/g, " ")
     .replace(/<[^>]*>/g, " ")
-    .replace(DATE, " ");
-  const named = new Set(owner ? owner.trim().split(/\s+/) : []);
-  return text
     .split(/\s+/)
-    .filter((w) => w !== "" && !named.has(w))
+    .filter((w) => w !== "")
     .join(" ");
 }
 
@@ -261,14 +267,18 @@ interface Candidate {
   createdAt: Date;
 }
 
-type Tier = "identical" | "words";
+type Matching =
+  | { kind: "found"; versionId: string }
+  | { kind: "none" }
+  /** Too many texts to draw again, for one page: not attempted. */
+  | { kind: "many" };
 
 async function matchingVersion(
   pageHtml: string,
   madeFrom: MadeFrom,
   source: Awaited<ReturnType<typeof loadReadableDocument>>,
   at: Date
-): Promise<string | null> {
+): Promise<Matching> {
   const rows = await db
     .select({
       id: documentVersions.id,
@@ -292,14 +302,20 @@ async function matchingVersion(
     const seen = distinct.get(key);
     if (!seen || near(c) < near(seen)) distinct.set(key, c);
   }
-  const candidates = [...distinct.values()]
-    .sort((a, b) => near(a) - near(b))
-    .slice(0, OLDER_PAGES_BASE_TEXT_MAX_CANDIDATES);
+  if (
+    rows.length >= MAX_VERSION_ROWS ||
+    distinct.size > OLDER_PAGES_BASE_TEXT_MAX_CANDIDATES
+  )
+    return { kind: "many" };
+  const candidates = [...distinct.values()].sort((a, b) => near(a) - near(b));
 
   const title = unescaped(TITLE.exec(pageHtml)?.[1] ?? "");
   const { owner } = await pageVariables(source);
-  const shown = wordsOf(pageHtml, owner);
-  const found: Record<Tier, Candidate[]> = { identical: [], words: [] };
+  const shown = wordsOf(pageHtml);
+  // Every version whose drawing is the page: identical, or the same words.
+  // Nearest the make first, so the first of a text seen twice is the nearest.
+  const texts = new Set<string>();
+  const found: Candidate[] = [];
   for (const c of candidates) {
     const [row] = await db
       .select()
@@ -307,7 +323,8 @@ async function matchingVersion(
       .where(eq(documentVersions.id, c.versionId));
     if (!row) continue;
     const content = await readDocumentVersionContent(row);
-    if (!readsAsMarkdown(source, content)) continue;
+    if (!readsAsMarkdown(source, content) || texts.has(content)) continue;
+    texts.add(content);
     const drawn = renderPage({
       title,
       markdown: readableMarkdown(content),
@@ -315,11 +332,12 @@ async function matchingVersion(
       variables: { owner, date: c.createdAt.toISOString() },
       lang: madeFrom.lang,
     });
-    if (drawn === pageHtml) found.identical.push(c);
-    else if (wordsOf(drawn, owner) === shown) found.words.push(c);
+    if (drawn === pageHtml || wordsOf(drawn) === shown) found.push(c);
   }
-  const best = found.identical.length > 0 ? found.identical : found.words;
-  return best.length === 1 ? best[0]!.versionId : null;
+  // Two DIFFERENT texts that both draw the page: which one is not known.
+  return found.length === 1
+    ? { kind: "found", versionId: found[0]!.versionId }
+    : { kind: "none" };
 }
 
 // ---------------------------------------------------------------------------
@@ -399,8 +417,15 @@ async function recordBaseTextOf(page: PageRow): Promise<Outcome> {
   }
 
   // 2. Moved on, or not the maker's to keep: the versions the history holds.
-  const html = await made.html();
-  return saved(await matchingVersion(html, madeFrom, source, made.at));
+  const matching = await matchingVersion(
+    await made.html(),
+    madeFrom,
+    source,
+    made.at
+  );
+  if (matching.kind === "many")
+    return { kind: "skipped", reason: "manyVersions" };
+  return saved(matching.kind === "found" ? matching.versionId : null);
 }
 
 // ---------------------------------------------------------------------------
@@ -453,7 +478,13 @@ const failure = (err: unknown): Outcome => ({
 
 const judge = async (row: PageRow): Promise<Outcome> => {
   try {
-    return await recordBaseTextOf(row);
+    const outcome = await recordBaseTextOf(row);
+    if (outcome.kind === "skipped" && outcome.reason === "manyVersions")
+      logger.info(
+        { documentId: row.id },
+        "older pages base text: skipped, too many versions to draw again"
+      );
+    return outcome;
   } catch (err) {
     return failure(err);
   }
@@ -468,6 +499,55 @@ function tally(
   else marker.skipped[outcome.reason]++;
 }
 
+const leaseUntil = () =>
+  JSON.stringify(new Date(Date.now() + LEASE_MS).toISOString());
+
+const withLease = (until: string) =>
+  drizzleSql`jsonb_set(coalesce(${podSettings.settings}, '{}'::jsonb), ${`{${LEASE_KEY}}`}::text[], ${until}::jsonb, true)`;
+
+/** The pod_settings row that holds the lease: the earliest, as every reader takes it. */
+async function leaseRow(): Promise<string> {
+  const first = () =>
+    db
+      .select({ id: podSettings.id })
+      .from(podSettings)
+      .orderBy(podSettings.createdAt)
+      .limit(1);
+  const [existing] = await first();
+  if (existing) return existing.id;
+  await db.insert(podSettings).values({ settings: {} });
+  return (await first())[0]!.id;
+}
+
+/** True when this instance now holds the lease (free, or its holder's ran out). */
+async function takeLease(rowId: string): Promise<boolean> {
+  const taken = await db
+    .update(podSettings)
+    .set({ settings: withLease(leaseUntil()) })
+    .where(
+      and(
+        eq(podSettings.id, rowId),
+        drizzleSql`(${podSettings.settings}->>'${drizzleSql.raw(LEASE_KEY)}' is null or (${podSettings.settings}->>'${drizzleSql.raw(LEASE_KEY)}')::timestamptz < now())`
+      )
+    )
+    .returning({ id: podSettings.id });
+  return taken.length === 1;
+}
+
+const renewLease = (rowId: string) =>
+  db
+    .update(podSettings)
+    .set({ settings: withLease(leaseUntil()) })
+    .where(eq(podSettings.id, rowId));
+
+const releaseLease = (rowId: string) =>
+  db
+    .update(podSettings)
+    .set({
+      settings: drizzleSql`coalesce(${podSettings.settings}, '{}'::jsonb) - ${LEASE_KEY}::text`,
+    })
+    .where(eq(podSettings.id, rowId));
+
 const sleep = (ms: number) =>
   ms > 0
     ? new Promise<void>((done) => setTimeout(done, ms))
@@ -480,24 +560,46 @@ const sleep = (ms: number) =>
 export async function recordOlderPagesBaseText(
   deps: OlderPagesBaseTextDeps = {}
 ): Promise<OlderPagesBaseTextResult> {
+  // A finished pod is not even leased.
+  const done = await readMarker();
+  if (done?.completedAt) return resultOf(done, "already-complete");
+  const rowId = await leaseRow();
+  if (!(await takeLease(rowId))) {
+    logger.info("older pages base text: another instance is on it");
+    return resultOf(done ?? newMarker(new Date()), "held");
+  }
+  try {
+    return await runLeased(deps, rowId);
+  } finally {
+    await releaseLease(rowId).catch(() => undefined);
+  }
+}
+
+const newMarker = (at: Date): OlderPagesBaseTextMarker => ({
+  version: OLDER_PAGES_BASE_TEXT_VERSION,
+  cursor: null,
+  scanned: 0,
+  matched: 0,
+  unmatched: 0,
+  skipped: emptySkips(),
+  failed: {},
+  abandoned: [],
+  startedAt: at.toISOString(),
+});
+
+async function runLeased(
+  deps: OlderPagesBaseTextDeps,
+  rowId: string
+): Promise<OlderPagesBaseTextResult> {
   const now = deps.now ?? (() => new Date());
   const batchSize = deps.batchSize ?? OLDER_PAGES_BASE_TEXT_BATCH;
   const pause = deps.pauseMs ?? PAUSE_MS;
   const key = OLDER_PAGES_BASE_TEXT_SETTINGS_KEY;
 
+  // Read once the lease is held: a peer may have written it meanwhile.
   const previous = await readMarker();
   if (previous?.completedAt) return resultOf(previous, "already-complete");
-  const marker: OlderPagesBaseTextMarker = previous ?? {
-    version: OLDER_PAGES_BASE_TEXT_VERSION,
-    cursor: null,
-    scanned: 0,
-    matched: 0,
-    unmatched: 0,
-    skipped: emptySkips(),
-    failed: {},
-    abandoned: [],
-    startedAt: now().toISOString(),
-  };
+  const marker = previous ?? newMarker(now());
 
   // 1. Retry what failed in an EARLIER run (never this run's own failures).
   for (const [id, prior] of Object.entries(marker.failed)) {
@@ -511,6 +613,8 @@ export async function recordOlderPagesBaseText(
       continue;
     }
     const outcome = await judge(row);
+    await renewLease(rowId);
+    await sleep(pause);
     if (outcome.kind === "failed") {
       const attempts = prior.attempts + 1;
       if (attempts >= OLDER_PAGES_BASE_TEXT_MAX_ATTEMPTS) {
@@ -544,6 +648,8 @@ export async function recordOlderPagesBaseText(
       .limit(batchSize);
     for (const row of batch) {
       const outcome = await judge(row);
+      await renewLease(rowId);
+      await sleep(pause);
       if (outcome.kind === "failed") {
         marker.failed[row.id] = { attempts: 1, error: outcome.error };
         logger.warn(
@@ -560,7 +666,6 @@ export async function recordOlderPagesBaseText(
     }
     if (batch.length < batchSize) marker.scanCompletedAt = now().toISOString();
     await writePodSettingsKey(key, marker);
-    if (!marker.scanCompletedAt) await sleep(pause);
   }
 
   if (Object.keys(marker.failed).length > 0) {
