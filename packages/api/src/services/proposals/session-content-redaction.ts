@@ -64,6 +64,7 @@ import {
   ACTS_WITH_ACCOUNT_OF_KEY,
   personalRequestOwner,
   personsOfOwners,
+  AGENT_PROPOSAL_PACKAGE_MARKER,
 } from "@synap/database";
 import { documents, focusSessions } from "@synap/database/schema";
 import { isLikelyUUID } from "@synap-core/types/proposals";
@@ -318,8 +319,17 @@ export async function unreadableTargetSessionIds(
   return unreadableSessionIds(targetSessionIds(rows), reader);
 }
 
-/** Of `ids`, the standing Pod care sessions (`metadata.standing`, server-owned). */
-async function podCareSessionIds(ids: readonly string[]): Promise<Set<string>> {
+/**
+ * Of `ids`, the sessions nobody chose, where a request merely FILED never
+ * takes the right to decide it from anybody its target gives it to: the
+ * standing Pod care sessions (`metadata.standing`) and the receipt sessions
+ * the pod opens for an agent's writes that named no session
+ * (`resolveOrCreateAgentProposalSession`: `kind` the receipt marker,
+ * `autoOpened`). Both are written by the server only.
+ */
+async function sessionsNobodyChose(
+  ids: readonly string[]
+): Promise<Set<string>> {
   if (ids.length === 0) return new Set();
   const rows = await db
     .select({ id: focusSessions.id })
@@ -327,7 +337,9 @@ async function podCareSessionIds(ids: readonly string[]): Promise<Set<string>> {
     .where(
       and(
         inArray(focusSessions.id, [...ids]),
-        drizzleSql`${focusSessions.metadata} ->> 'standing' = 'pod-care'`
+        drizzleSql`(${focusSessions.metadata} ->> 'standing' = 'pod-care'
+          OR (${focusSessions.metadata} ->> 'kind' = ${AGENT_PROPOSAL_PACKAGE_MARKER}
+            AND ${focusSessions.metadata} ->> 'autoOpened' = 'true'))`
       )
     );
   return new Set(rows.map((r) => r.id));
@@ -339,11 +351,16 @@ async function podCareSessionIds(ids: readonly string[]): Promise<Set<string>> {
  * read). Returns the verdict per row: true when some existing session in its
  * `proposalSessionIds` is one `reader` may not read.
  *
- * ONE exception (founder, 24 Dec 2026, "Pod care never blocks deciding"): a
- * proposal merely FILED in a person's standing Pod care session is decidable
- * by any reviewer. That session is where the pod's own proposals wait; it must
- * not narrow who decides them. It grants no read of the session, and a
- * proposal ABOUT that session (a session target) stays gated.
+ * ONE exception, for a session nobody chose (founder, 24 Dec 2026, "Pod care
+ * never blocks deciding"; and 1 Jan 2027 for the receipt sessions the pod
+ * opens for an agent's writes): a proposal merely FILED in a person's standing
+ * Pod care session, or in a receipt session, is decidable by any reviewer its
+ * target gives the right to. Such a session is where those proposals wait; it
+ * must not narrow who decides them (a pod skill edited by a member's agent
+ * would otherwise wait for nobody). It grants no read of the session (its
+ * name, room and other requests stay its person's), and a proposal ABOUT that
+ * session (a session target) stays gated. A session a person chose keeps the
+ * rule in full.
  *
  * Wider than redaction on purpose: redaction withholds only a session TARGET's
  * copied content, because only that row carries session content. A proposal
@@ -363,11 +380,12 @@ export async function proposalSessionGate(
     rows.flatMap(proposalSessionIds),
     reader
   );
-  const podCare = await podCareSessionIds([...unreadable]);
+  const nobodyChose = await sessionsNobodyChose([...unreadable]);
   return (row) => {
     const targets = targetSessionIds([row]);
     return proposalSessionIds(row).some(
-      (id) => unreadable.has(id) && (!podCare.has(id) || targets.includes(id))
+      (id) =>
+        unreadable.has(id) && (!nobodyChose.has(id) || targets.includes(id))
     );
   };
 }
