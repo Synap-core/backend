@@ -19,13 +19,13 @@
  *    missing parent DROPS the edge (and the suspend note) rather than throwing —
  *    a bad parent handle must never fail the child's creation.
  *
- * 2. **Governance is NEVER inherited.** This function reads NOTHING off the
- *    parent's `metadata` and writes nothing onto the child.
- *    `deriveSessionForceProposeGovernance` (api `utils/permission-check.ts`)
- *    force-proposes every AI write in a session carrying
- *    `metadata.governance.forceProposeWrites`; copying that bag down a detour
- *    would silently change policy for unrelated work. The edge is lineage, not
- *    policy.
+ * 2. **This function carries no governance.** It reads NOTHING off the
+ *    parent's `metadata` and writes nothing onto the child: the edge is
+ *    lineage, not policy. The ONE rule a child keeps (a parent that asks
+ *    first makes its child ask first, tighten only) is stamped at birth by
+ *    the create door from the one session read (`createFocusSession` →
+ *    `readStrictestSessionRule`, api `utils/session-governance.ts`); nothing
+ *    else of the parent's metadata ever reaches the child.
  *
  * Lives in `@synap/database` (not `@synap/api`) for the same reason
  * `openRunSession` does: the jobs layer and the database-level run door cannot

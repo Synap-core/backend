@@ -139,6 +139,8 @@ import { useReauthOnUnauthorized } from "../use-reauth";
 import type { ObjectFrame } from "./object-frame";
 import { personError } from "../../person-error";
 import { SectionTitle } from "../../../(admin)/components/section-title";
+import { OpensMarketplace } from "../../../(admin)/marketplace/_lib/marketplace-link";
+import { getQueryKey } from "@trpc/react-query";
 
 const AGENTS_CATALOGS = { en: agentsEn, fr: agentsFr };
 
@@ -417,13 +419,27 @@ function AgentStartFix({
       </Button>
     ) : null;
   } else if (wake.fixHref) {
-    act = (
+    const door = (
       <Button as={Link} href={wake.fixHref} {...style}>
         {wake.fixKind === "marketplace"
           ? t("run.door.marketplace")
           : t("run.door.computer")}
       </Button>
     );
+    // The catalog opens over the page, never a trip to the Marketplace.
+    act =
+      wake.fixKind === "marketplace" ? (
+        <OpensMarketplace
+          request={() => ({
+            filter: { kind: "agent" },
+            invalidate: [getQueryKey(trpc.agentUsers.roster)],
+          })}
+        >
+          {door}
+        </OpensMarketplace>
+      ) : (
+        door
+      );
   }
   return (
     <Section title={t("agent.start.title")}>

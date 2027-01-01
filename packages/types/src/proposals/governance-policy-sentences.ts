@@ -69,6 +69,8 @@ export const GOVERNANCE_POLICY_SENTENCES = {
     "An AI's change set off one of your automations, so what the automation does next waits for you, and no rule can skip that.",
   WITHDRAWS_PERSONS_ASK:
     "An agent wants to withdraw a step that is waiting on you, so you decide.",
+  SESSION_ASKS_FIRST:
+    "The session this change was made in asks for your approval before each change, so it waits for you, and no rule can skip that.",
   RELEASES_BLOCKER_NOT_ITS_OWN:
     "An agent wants to stop a session waiting on something it did not set up itself (a wait you set, one set to end on its own, or one on work it is not on), so you decide.",
   WHOLE_REWRITE:
@@ -141,6 +143,7 @@ export const GOVERNANCE_REASON_SHORT_LABELS: Readonly<
   // An agent withdrawing a slot that waits on the person. It changes nothing
   // about the record's kind, which the fallback said.
   WITHDRAWS_PERSONS_ASK: "Withdraws your step",
+  SESSION_ASKS_FIRST: "The session asks for approval",
   // An agent letting go of a wait it did not set (a person's, a PR-armed one,
   // or on a session it is not on). Nothing about the record's kind changes.
   RELEASES_BLOCKER_NOT_ITS_OWN: "Releases someone else's wait",

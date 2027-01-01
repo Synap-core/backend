@@ -63,11 +63,18 @@ const base: MemberSetupFacts = {
 };
 
 /** The island's job, in a test: skipping is state the view re-reads. */
-function Harness({ facts }: { facts: MemberSetupFacts }) {
+function Harness({
+  facts,
+  asked = null,
+}: {
+  facts: MemberSetupFacts;
+  asked?: WelcomeStepId | null;
+}) {
   const [skipped, setSkipped] = useState<ReadonlySet<WelcomeStepId>>(new Set());
   return (
     <WelcomeView
-      setup={memberSetupSteps({ ...facts, skipped })}
+      setup={memberSetupSteps({ ...facts, skipped }, { first: asked })}
+      asked={asked}
       accounts={facts.accounts}
       apps={[
         {
@@ -90,12 +97,15 @@ function Harness({ facts }: { facts: MemberSetupFacts }) {
 
 let root: Root | undefined;
 let host: HTMLElement | undefined;
-async function mount(facts: MemberSetupFacts) {
+async function mount(
+  facts: MemberSetupFacts,
+  asked: WelcomeStepId | null = null
+) {
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
   await act(async () => {
-    root!.render(<Harness facts={facts} />);
+    root!.render(<Harness facts={facts} asked={asked} />);
   });
 }
 afterEach(async () => {
@@ -132,6 +142,22 @@ describe("focus after Skip", () => {
     // Only the apps step is open: skipping it completes the setup.
     await press(skipButton());
     expect(document.activeElement?.id).toBe("welcome-title");
+  });
+});
+
+describe("opened on one step from Home (?step=)", () => {
+  const facts = { ...base, access: read({ passkeys: 0 }) };
+  it("draws that step open, puts the keyboard on it, and offers the way back", async () => {
+    await mount(facts, "access");
+    expect(document.activeElement?.id).toBe("welcome-access");
+    expect(document.querySelector("[data-keep-access]")).not.toBeNull();
+    expect(document.querySelector('a[href="/home"]')).not.toBeNull();
+  });
+
+  it("without it, access waits its turn and no door back is drawn", async () => {
+    await mount(facts);
+    expect(document.querySelector("[data-keep-access]")).toBeNull();
+    expect(document.querySelector('a[href="/home"]')).toBeNull();
   });
 });
 

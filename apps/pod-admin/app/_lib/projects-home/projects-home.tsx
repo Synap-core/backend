@@ -1,26 +1,30 @@
 "use client";
 
 /**
- * The projects Home: the Home of someone who OPERATES PROJECTS (founder, 9 Dec
- * 2026, decision 22027855, mockup "Home D2"). This screen renders ONE
+ * The projects Home, for every role (founder, 29 Dec 2026: the owner's Home is
+ * the one for all; decision 22027855, mockup "Home D2"). This screen renders ONE
  * person's set of projects so they can open anything, see where each project
  * stands and what needs them. Running the pod itself is the Status and
  * Safety pages'.
  *
  * Top to bottom, in the one main region:
  *   1. the pill          — the pod's search, typed here (`home-pill.tsx`);
+ *      Get set up        — whoever has a setup step left (`setup-card.tsx`);
  *   2. Projects          — ONE row that scrolls sideways, the projects that
- *                          need the person first; `projects.adminList` (a
- *                          member never draws this page: `home/page.tsx`)
- *                          and ONE `signals.countByProject` for the cards
- *                          the row draws (`PROJECT_COUNT_WINDOW`);
+ *                          need the person first; `projects.adminList` for a
+ *                          pod admin, `projects.cards` (the same cards,
+ *                          floored on them) for a member, and ONE
+ *                          `signals.countByProject` for the cards the row
+ *                          draws (`PROJECT_COUNT_WINDOW`);
  *   3. Needs you         — the first requests, Review's own read
  *                          (`signals.list`, lens needs-you) and rows
  *                          (`reviewRows`), each a door into Requests;
  *      Agents at work    — `agentUsers.roster` (duty, where, live) and
  *                          `lifecycle.moving` (what each is on);
- *   4. one stuck line    — the stuck-work health checks (`diagnose.global`),
- *                          a door to the Status page where each is listed.
+ *   4. one stuck line    — a pod admin's only: the stuck-work health checks
+ *                          (`diagnose.global`, which also carries the pod's
+ *                          machine, so a member's page never asks it), a
+ *                          door to the Status page where each is listed.
  *
  * What each section shows is decided in `projects-home-model.ts`. Every
  * section owns its reads and says its own failure with Retry: one failed
@@ -30,9 +34,14 @@
  * `projects.adminList`): a row never asks once per card.
  */
 
-import { Bot, ChevronRight, FolderKanban, TriangleAlert } from "lucide-react";
+import {
+  Bot,
+  ChevronRight,
+  CircleCheck,
+  FolderKanban,
+  TriangleAlert,
+} from "lucide-react";
 import Link from "next/link";
-import type { ReactNode } from "react";
 import { formatRelative } from "@synap-core/types/value-format";
 
 import {
@@ -46,11 +55,13 @@ import { DIAGNOSE_QUERY_OPTIONS } from "../../../lib/diagnose-query";
 import { useConsoleLocale, useT } from "../../../lib/i18n/locale-provider";
 import { trpc } from "../../../lib/trpc";
 import { NEEDS_YOU_POLL_MS } from "../../(admin)/components/attention-live";
+import { PageHeader } from "../../(admin)/components/page-header";
 import { PlaceCard } from "../../(admin)/components/place-card";
 import {
   ResourceRowError,
   ResourceRowSkeleton,
 } from "../../(admin)/components/resource-row";
+import { SectionHead } from "../../(admin)/components/section-head";
 import { useConsoleRole } from "../../(admin)/components/side-nav-role";
 import { StatusDot } from "../../(admin)/components/status-pill";
 import type { DiagnoseSection } from "../../(admin)/home/_lib/needs-you";
@@ -83,6 +94,9 @@ import {
   type AgentRow,
   type ProjectRowCard,
 } from "./projects-home-model";
+import { SetupCard } from "./setup-card";
+import { invitesToASpace } from "./setup-model";
+import { useSetup } from "./use-setup";
 
 const NO_FACTS: ReadonlyMap<string, ProposalFacts> = new Map();
 
@@ -91,58 +105,60 @@ const BOX =
 const DOOR =
   "rounded-md type-meta text-foreground/80 underline underline-offset-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
 
-export function ProjectsHome() {
+export function ProjectsHome({ title }: { title: string }) {
+  const t = useT(PROJECTS_HOME_CATALOGS);
+  const role = useConsoleRole();
+  const setup = useSetup();
+  // The first day (a step still to do) says so under the title.
+  const firstDay = setup.view.kind === "steps";
   return (
-    <div className="flex flex-col gap-8">
-      <HomePill />
-      <ProjectsSection />
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <NeedsYouSection />
-        <AgentsSection />
-      </div>
-      <StuckWorkLine />
-    </div>
-  );
-}
-
-/** A section's heading row: its name, a quiet fact, and its one door. */
-function SectionHead({
-  title,
-  fact,
-  door,
-}: {
-  title: string;
-  fact?: ReactNode;
-  door?: { href: string; label: string };
-}) {
-  return (
-    <div className="flex items-baseline justify-between gap-3">
-      <h2 className="flex min-w-0 items-baseline gap-2 type-row-title font-medium tracking-tight text-foreground">
-        <span className="truncate">{title}</span>
-        {fact !== undefined && fact !== null && (
-          <span className="shrink-0 type-caption font-normal tabular-nums text-foreground/55">
-            {fact}
-          </span>
+    <>
+      <PageHeader
+        title={title}
+        description={t(
+          !firstDay
+            ? "description"
+            : setup.owner
+              ? "description.first.owner"
+              : "description.first.member"
         )}
-      </h2>
-      {door && (
-        <Link href={door.href} prefetch={false} className={`shrink-0 ${DOOR}`}>
-          {door.label}
-        </Link>
-      )}
-    </div>
+      />
+      <div className="flex flex-col gap-8">
+        {/* One filled button: the current step's while there is one. */}
+        <HomePill quiet={setup.view.kind === "steps"} />
+        <SetupCard setup={setup} />
+        <ProjectsSection invited={invitesToASpace(setup.view, role)} />
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          <NeedsYouSection />
+          <AgentsSection />
+        </div>
+        {role === "admin" && <StuckWorkLine />}
+      </div>
+    </>
   );
 }
 
 // ─── 2. Projects ────────────────────────────────────────────────────────────
 
-function ProjectsSection() {
+function ProjectsSection({
+  invited,
+}: {
+  /** The setup card already invites them to start: no second invitation. */
+  invited: boolean;
+}) {
   const t = useT(PROJECTS_HOME_CATALOGS);
   const role: NavAudience = useConsoleRole();
-  // The Projects page's own read (same input, same freshness: one cache).
-  const query = trpc.projects.adminList.useQuery(undefined, {
+  const isAdmin = role === "admin";
+  // The Projects page's own reads (same input, same freshness: one cache).
+  const adminQuery = trpc.projects.adminList.useQuery(undefined, {
     staleTime: 30_000,
+    enabled: isAdmin,
   });
+  const memberQuery = trpc.projects.cards.useQuery(undefined, {
+    staleTime: 30_000,
+    enabled: !isAdmin,
+  });
+  const query = isAdmin ? adminQuery : memberQuery;
   const projects = (query.data ?? []) as readonly ProjectCardLike[];
   // ONE count read for the projects the row chooses among, never one per card.
   const ids = rowCandidates(projects).map((p) => p.id);
@@ -155,6 +171,7 @@ function ProjectsSection() {
     counts.data ?? (counts.isError ? "failed" : undefined)
   );
   const read = sectionRead(query);
+  if (invited && read !== "failed" && row.cards.length === 0) return null;
 
   return (
     <section className="flex flex-col gap-3">
@@ -337,7 +354,7 @@ function NoProjectYet() {
 
 // ─── 3a. Needs you ──────────────────────────────────────────────────────────
 
-/** One thing that waits for the person, as a door: Home's row, an admin's or a member's. */
+/** One thing that waits for the person, as a door. */
 export function NeedsYouRow({ row }: { row: ReviewRow }) {
   const t = useT(PROJECTS_HOME_CATALOGS);
   const locale = useConsoleLocale();
@@ -418,7 +435,11 @@ function NeedsYouSection() {
             onRetry={() => void signals.refetch()}
           />
         ) : rows.length === 0 ? (
-          <p className="px-4 py-6 type-meta text-foreground/65">
+          <p className="flex items-center gap-2 px-4 py-6 type-meta text-foreground/65">
+            <CircleCheck
+              className="h-4 w-4 shrink-0 text-status-healthy"
+              aria-hidden
+            />
             {t("needs.none")}
           </p>
         ) : (
@@ -437,9 +458,13 @@ function NeedsYouSection() {
 
 function AgentsSection() {
   const t = useT(PROJECTS_HOME_CATALOGS);
-  const roster = trpc.agentUsers.roster.useQuery(undefined, {
-    staleTime: 30_000,
-  });
+  const isAdmin = useConsoleRole() === "admin";
+  const agentsPage = navHref("agents");
+  // A member's own agents only: the section is "your agents".
+  const roster = trpc.agentUsers.roster.useQuery(
+    isAdmin ? undefined : { mine: true },
+    { staleTime: 30_000 }
+  );
   // What each is on. A failed read leaves the rows without it, and says so.
   const moving = trpc.lifecycle.moving.useQuery(
     { limit: 50 },
@@ -452,7 +477,7 @@ function AgentsSection() {
   return (
     <section className="flex flex-col gap-3">
       <SectionHead
-        title={t("agents.title")}
+        title={t(isAdmin ? "agents.title" : "agents.title.member")}
         fact={
           read === "ready" && agents.total > 0
             ? t("agents.live", { n: agents.live })
@@ -461,7 +486,7 @@ function AgentsSection() {
         door={
           read === "ready" && agents.total > 0
             ? {
-                href: navHref("agents"),
+                href: agentsPage,
                 label: t("agents.showAll", { n: agents.total }),
               }
             : undefined
@@ -478,7 +503,11 @@ function AgentsSection() {
         ) : agents.rows.length === 0 ? (
           <p className="flex flex-wrap items-center justify-between gap-3 px-4 py-4 type-meta text-foreground/65">
             {t("agents.none")}
-            <Link href={navHref("agents")} prefetch={false} className={DOOR}>
+            <Link
+              href={isAdmin ? agentsPage : "/welcome?step=ai"}
+              prefetch={false}
+              className={DOOR}
+            >
               {t("agents.none.door")}
             </Link>
           </p>
@@ -486,7 +515,15 @@ function AgentsSection() {
           <ul className="divide-y divide-foreground/[0.05]">
             {agents.rows.map((row) => (
               <li key={row.id}>
-                <AgentRowView row={row} />
+                <AgentRowView
+                  row={row}
+                  href={objectHrefFor(
+                    isAdmin ? "admin" : "member",
+                    agentHref(row.id),
+                    "agent",
+                    row.id
+                  )}
+                />
               </li>
             ))}
           </ul>
@@ -505,7 +542,7 @@ function AgentsSection() {
   );
 }
 
-function AgentRowView({ row }: { row: AgentRow }) {
+function AgentRowView({ row, href }: { row: AgentRow; href: string }) {
   const t = useT(PROJECTS_HOME_CATALOGS);
   const where = row.where
     ? row.where.kind === "on"
@@ -518,7 +555,7 @@ function AgentRowView({ row }: { row: AgentRow }) {
   const stateLabel = t(`agents.state.${row.state}`);
   return (
     <Link
-      href={agentHref(row.id)}
+      href={href}
       prefetch={false}
       className="flex min-h-14 items-center gap-3 px-4 py-2.5 transition-colors hover:bg-foreground/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40"
     >
@@ -528,7 +565,8 @@ function AgentRowView({ row }: { row: AgentRow }) {
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="flex min-w-0 items-baseline gap-1.5 type-caption">
           <span className="truncate font-medium text-foreground">
-            {row.name}
+            {/* A person's own assistant is stored with no name. */}
+            {row.name?.trim() || t("agents.synapAi")}
           </span>
           <span className="truncate text-foreground/65">
             {[row.duty ?? t("agents.noDuty"), where]

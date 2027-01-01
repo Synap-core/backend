@@ -43,7 +43,11 @@ import {
 } from "@synap/database";
 import { entities, entityExternalLinks } from "@synap/database/schema";
 import { TRPCError } from "@trpc/server";
-import { doorFields, ownLinkAddresses } from "../services/places/own-links.js";
+import {
+  doorFields,
+  linksVisibleTo,
+  ownLinkAddresses,
+} from "../services/places/own-links.js";
 import { entityReadVisibleWhere, toApiEntity } from "./entities/helpers.js";
 import { readProcs } from "./entities/read.js";
 import { createProcs } from "./entities/create.js";
@@ -70,6 +74,7 @@ export const entitiesRouter = router({
   countByProfile: readProcs.countByProfile,
   countByProfileAll: readProcs.countByProfileAll,
   countWithoutProject: readProcs.countWithoutProject,
+  countByKind: readProcs.countByKind,
   count: readProcs.count,
   aggregate: readProcs.aggregate,
   groupByFacetStatus: readProcs.groupByFacetStatus,
@@ -162,9 +167,13 @@ export const entitiesRouter = router({
 
       // Provenance: always include externalLinks (possibly empty) to keep
       // client types predictable. Single-row entity ⇒ single cheap join.
-      const linkRows = await db.query.entityExternalLinks.findMany({
-        where: eq(entityExternalLinks.entityId, entity.id),
-      });
+      const linkRows = await linksVisibleTo(
+        await db.query.entityExternalLinks.findMany({
+          where: eq(entityExternalLinks.entityId, entity.id),
+        }),
+        ctx.userId,
+        entity
+      );
       const doors = await ownLinkAddresses(linkRows, ctx.userId);
       const externalLinks = linkRows.map((l) => ({
         ...doorFields(doors.get(l.id)),

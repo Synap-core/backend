@@ -199,12 +199,14 @@ describe("A1 — a non-capture MCP hub door never takes a project from a guessed
     expect(out.derivedSessionId).toBeNull();
   });
 
-  it("A2: a DROPPED explicit sessionId (not the caller's) names nothing", async () => {
+  it("A2: an explicit sessionId that is not the caller's is REFUSED, never dropped to none", async () => {
     h.owned = false;
 
-    const out = await createEntity({ sessionId: S_EXPLICIT });
-
-    expect(out.namedSessionId).toBeNull();
+    // A session that asks first holds the writes that name it: dropping the
+    // handle would let the write go through as if it named none.
+    await expect(createEntity({ sessionId: S_EXPLICIT })).rejects.toMatchObject(
+      { message: expect.stringMatching(/Nothing was written/) }
+    );
   });
 
   it("a DIFFERENT explicit owned session still places the write", async () => {

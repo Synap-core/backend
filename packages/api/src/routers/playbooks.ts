@@ -151,6 +151,7 @@ import { resolveStageUses } from "../services/playbooks/stage-uses.js";
 import {
   findPlaybookLinkCycle,
   playbookLinkCycleMessage,
+  playbookKey,
 } from "../services/playbooks/playbook-links.js";
 import type { RunChoice } from "@synap-core/types/agents";
 import {
@@ -259,6 +260,7 @@ import {
 } from "../services/playbooks/goal-references.js";
 import { findUnenabledPlaybookSkills } from "../services/playbooks/playbook-skill-preflight.js";
 import { proposeCapabilityEnable } from "../services/capabilities/propose-capability-enable.js";
+import { requestOfNobody } from "../services/proposals/approved-request.js";
 import { revokeGrantApprovalRows } from "../services/capabilities/grant-approval-rows.js";
 import {
   decodeDefinitionCursor,
@@ -712,8 +714,10 @@ function foldScheduleOrRefuse(
  */
 const startPassOf = (
   ctx: unknown
-): { atStart?: true; triggers?: TriggersOnUpdate } => {
-  const { atStart, templateTriggers } = ctx as {
+): { atStart?: true; triggers?: TriggersOnUpdate; ownerUserId?: string } => {
+  const { atStart, templateTriggers, rulesOwnerUserId } = ctx as {
+    /** An approved request's own person: whose the rules it makes are. */
+    rulesOwnerUserId?: string | null;
     atStart?: boolean;
     /** A template's update of this playbook (`reconcileInstalledPlaybook`). */
     templateTriggers?: TriggersOnUpdate;
@@ -721,6 +725,7 @@ const startPassOf = (
   return {
     ...(atStart === true ? { atStart: true as const } : {}),
     ...(templateTriggers ? { triggers: templateTriggers } : {}),
+    ...(rulesOwnerUserId ? { ownerUserId: rulesOwnerUserId } : {}),
   };
 };
 
@@ -735,11 +740,39 @@ async function convergeActivatorsAfterWrite(
     agentUserId?: string | null;
     atStart?: true;
     triggers?: TriggersOnUpdate;
+    ownerUserId?: string;
   }
-): Promise<void> {
+): Promise<string[]> {
   const { convergePlaybookActivatorsSafely } =
     await import("../services/playbooks/playbook-activators.js");
-  await convergePlaybookActivatorsSafely({ playbookId, ...actor });
+  return convergePlaybookActivatorsSafely({ playbookId, ...actor });
+}
+
+/**
+ * An approved request that records nobody (`rulesOwnerUserId` null) may not
+ * make or change a rule: refused before anything is written. A playbook with
+ * none, and none declared, has nothing to refuse.
+ */
+async function refuseRulesOfNobody(
+  ctx: unknown,
+  playbook: { id: string | null; subjectProfiles: unknown[]; schedule: unknown }
+): Promise<void> {
+  if ((ctx as { rulesOwnerUserId?: string | null }).rulesOwnerUserId !== null)
+    return;
+  let hasRules =
+    !!playbook.schedule ||
+    playbook.subjectProfiles.some(
+      (p) => readPlaybookProcess(p).activators.length > 0
+    );
+  if (!hasRules && playbook.id) {
+    const { activatorSeedTemplate, rulesOfSeedTemplate, workerSeedTemplate } =
+      await import("../services/playbooks/playbook-activators.js");
+    hasRules =
+      (await rulesOfSeedTemplate(activatorSeedTemplate(playbook.id))).length >
+        0 ||
+      (await rulesOfSeedTemplate(workerSeedTemplate(playbook.id))).length > 0;
+  }
+  if (hasRules) throw requestOfNobody();
 }
 
 /** What a refused compare-and-set says (`updateInputSchema.expectedVersion`). */
@@ -2312,6 +2345,8 @@ export const playbooksRouter = router({
         .object({
           workspaceId: z.string().uuid().nullable().optional(),
           status: playbookStatusSchema.optional(),
+          /** Only the playbook with this key in its template (`marketSource.key`). */
+          marketKey: z.string().min(1).max(200).optional(),
           limit: z.number().int().min(1).max(100).default(50),
           cursor: z.string().min(1).optional(),
         })
@@ -2342,6 +2377,7 @@ export const playbooksRouter = router({
             input?.status !== undefined
               ? eq(playbooks.status, input.status)
               : undefined,
+            input?.marketKey ? eq(playbookKey, input.marketKey) : undefined,
             cursor
               ? or(
                   lt(playbooks.createdAt, new Date(cursor.at)),
@@ -2589,6 +2625,11 @@ export const playbooksRouter = router({
         );
       }
       delete input.schedule;
+      await refuseRulesOfNobody(ctx, {
+        id: null,
+        subjectProfiles: [input.subjectProfile],
+        schedule: null,
+      });
       await assertNoPlaybookLinkCycle({
         id: input.proposedPlaybookId ?? null,
         name: input.name,
@@ -3066,6 +3107,17 @@ export const playbooksRouter = router({
         );
       }
       delete input.schedule;
+      // The same edits that converge its rules below.
+      if (
+        input.subjectProfile !== undefined ||
+        input.name !== undefined ||
+        (input.status !== undefined && input.status !== existing.status)
+      )
+        await refuseRulesOfNobody(ctx, {
+          id: existing.id,
+          subjectProfiles: [existing.subjectProfile, input.subjectProfile],
+          schedule: existing.schedule,
+        });
       // 2b'. A loop of links / steps is refused (the create door's rule):
       // on a change of what it follows, its steps or its name, and when it
       // becomes active again (an archived playbook was outside the walk).
@@ -3160,7 +3212,7 @@ export const playbooksRouter = router({
               userId: ctx.userId,
             })
           : [];
-      const warned = toolWarnings.length > 0 ? { warnings: toolWarnings } : {};
+      let warned = toolWarnings.length > 0 ? { warnings: toolWarnings } : {};
 
       // 2d. A pin list is an ordered whitelist on metadata. The request's
       // strategy wins over the stored one: writing ids onto a playbook that
@@ -3396,11 +3448,13 @@ export const playbooksRouter = router({
         input.name !== undefined ||
         (input.status !== undefined && input.status !== existing.status)
       ) {
-        await convergeActivatorsAfterWrite(updated.id, {
+        const notChanged = await convergeActivatorsAfterWrite(updated.id, {
           userId: ctx.userId,
           agentUserId: input.agentUserId,
           ...startPassOf(ctx),
         });
+        if (notChanged?.length)
+          warned = { warnings: [...toolWarnings, ...notChanged] };
       }
 
       return {

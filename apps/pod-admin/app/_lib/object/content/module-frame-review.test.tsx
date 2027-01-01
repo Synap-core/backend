@@ -1,6 +1,6 @@
 /**
  * A cell (module or HTML page) run in REVIEW MODE by pod admin (the cell page's Preview of
- * a kept version, Display › Cells): the leaf's review mode
+ * a kept version, Building blocks › Cells): the leaf's review mode
  * (`@synap-core/types/cell-bridge`, `review-mode.ts`) turned on by this host,
  * with BOTH halves (the host option and the sandbox), and its reads named as
  * the version (`{kind: "cell-version"}`, backend#1676):

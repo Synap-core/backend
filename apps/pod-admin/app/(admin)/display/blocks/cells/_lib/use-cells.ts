@@ -4,7 +4,8 @@
  * The Cells section's reads, ONE hook for the sidebar's tree, the gallery
  * and the open cell (`cells-model.ts` says what each read is):
  * `widgetDefinitions.listMeta` (custom cells), the built-in manifest,
- * `surfaces.usageHealth` (where each is used) and the spaces' names.
+ * `surfaces.usageHealth` (where each is used) and the spaces' names
+ * (`usePlaceSpaces`: a member's own spaces only).
  *
  * Filters, from the address: the search (the frame's box), where the cell
  * lives (the scope Display was opened in and the Space chip,
@@ -18,6 +19,7 @@ import { filterBySearch } from "../../../../components/list-search";
 import { whereMatches, whereState } from "../../../_lib/console/display-where";
 import { useConsoleQuery } from "../../../_lib/console/use-console-query";
 import { useDisplayWhere } from "../../../_lib/console/use-display-where";
+import { usePlaceSpaces } from "../../../_lib/console/use-place-spaces";
 import { useDisplaySearch } from "../../../_lib/display-shell";
 import { CATALOGS } from "./copy";
 import {
@@ -49,10 +51,7 @@ export function useCells({ enabled = true }: { enabled?: boolean } = {}) {
     staleTime: 60_000,
     enabled,
   });
-  const spaces = trpc.workspaces.adminListAll.useQuery(undefined, {
-    staleTime: 60_000,
-    enabled,
-  });
+  const spaces = usePlaceSpaces({ enabled });
   const builtIns = useMemo(() => builtInCells(), []);
   const usage = useMemo<UsageRead>(
     () =>

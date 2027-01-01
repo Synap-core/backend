@@ -209,18 +209,19 @@ export const fr: Catalog<typeof en> = {
   "access.panel.source.key": "clé : {name}",
   "access.panel.source.limits": "ses limites d’agent",
   "access.panel.source.computer": "limite de {computer}",
-  "access.panel.source.app": "la demande de l’app",
+  "access.panel.source.app": "la demande de l’application",
   "access.panel.source.role": "rôle : {role}",
   "access.panel.cappedBy": "Plafonné par {name}",
   "access.panel.ownAllows": "Le sien permet {wanted}",
   "access.panel.cantTouch": "Ne touche pas : {areas}",
   "access.panel.nothing.title": "Ne peut encore rien toucher",
   "access.panel.whoMay":
-    "Seul son propriétaire ou un admin du pod peut modifier cela.",
+    "Seul son propriétaire ou un administrateur du pod peut modifier cela.",
   "access.panel.loadFailed": "Impossible de lire ce qu’il peut faire.",
   "access.panel.loading": "Lecture de ce qu’il peut faire",
   "access.panel.showAll": "Tout afficher ({n})",
-  "access.panel.app.changeOnPage": "L’accès d’une app se modifie sur sa page.",
+  "access.panel.app.changeOnPage":
+    "L’accès d’une application se modifie sur sa page.",
   "access.panel.app.open": "Ouvrir {app}",
 
   "access.device.ceiling.title": "Les agents ici ont au plus cet accès",

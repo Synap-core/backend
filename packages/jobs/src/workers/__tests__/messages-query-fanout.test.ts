@@ -244,6 +244,16 @@ vi.mock("@synap/database/channel-visibility", async (importOriginal) => ({
   ) => new Set(ids),
 }));
 
+// What the run reads (`runReadWhere`, `runReaders`) asks the database who is in
+// the space; this suite's database interprets only the step's own reads. Only
+// those two are faked (the run's people are pinned in
+// automation-record-reads.pglite.test.ts); the rest of the module is real.
+vi.mock("../entity-query-scope.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../entity-query-scope.js")>()),
+  runReadWhere: async () => undefined,
+  runReaders: async () => null,
+}));
+
 const { executeMessagesQueryStep } = await import("../automation-executor.js");
 
 const WS_OWN = "ws-own";

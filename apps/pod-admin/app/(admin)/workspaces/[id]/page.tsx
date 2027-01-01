@@ -3,14 +3,12 @@
 /**
  * Space detail page — /workspaces/[id]
  *
- * Opens on the space's Home (wave eb60e1fd lane H, `ScopeHome`): what the
- * one resolution answers for its `home` subject (a cell, a page or a bento
- * bound as its start page), else an INVITATION to make one (decision
- * 544dfb81: nothing is drawn by default). "Change Home" in the header opens
- * the same choices. With no Home chosen the page draws the space's default
- * Home (`DefaultHome`, founder, 23 Dec 2026): its extensions, its types and a
- * picture of the map in place of the live one, "Choose a Home" in the header.
- * The space map sits under a chosen Home (the
+ * Opens on the Home chosen for the space, in the whole view
+ * (`ObjectVersions`). This page is its normal version, and what a space with
+ * no Home shows: the space's default Home (`DefaultHome`, founder, 23 Dec
+ * 2026), its extensions, its types and, with no Home chosen, a picture of the
+ * map in place of the live one. "Choose a Home" / "Change Home" is in the
+ * header. The space map sits under it (the
  * `space-map` cell of the pod's renderer bundle, `SpaceMap`, as the Map tab
  * drew it before #1755; founder, 9 Dec 2026: "I really wanted to back the
  * map view"); `?layer=` focuses one layer, and an old `?tab=map` link lands
@@ -21,16 +19,16 @@
  * the other tabs at the console's (`spacePageWidth`).
  *
  * The way back is the sidebar's "Your pod" (scope nav), never a button of
- * the page. When the Home is a cell, "All projects" in the header narrows it
- * to one project of this space (`?project=<id>`, `space-project-filter`);
- * the space map under it is not filtered and says so.
+ * the page. When the Home is a cell, "For one project" in the header opens the
+ * space as one of its projects sees it (`/projects/<id>/spaces/<space>`); an
+ * old `?project=` link goes there.
  *
- * States: loading (the header's and tabs' skeletons), not found (no Retry:
+ * States: loading (the page's skeleton), not found (no Retry:
  * the link is stale), failed (Retry), then the space and its tabs. Every
  * word through `SPACE_MAP_CATALOGS`.
  */
 
-import { Suspense, type ReactNode } from "react";
+import { Suspense } from "react";
 import Link from "next/link";
 import { redirect, useParams, useSearchParams } from "next/navigation";
 import { trpc } from "../../../../lib/trpc";
@@ -38,8 +36,10 @@ import { Button } from "@heroui/react";
 import { StatusPill } from "../../components/status-pill";
 import { UrlTabs, type UrlTab } from "../../components/url-tabs";
 import { resolveSpacePurpose } from "@synap-core/types/space-brief";
+import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
 import { formatRelative } from "@synap-core/types/value-format";
-import { useReplaceParams } from "../../../../lib/use-replace-params";
+import { isUuid } from "../../../../lib/format";
+import { navHref } from "../../../../lib/console-nav";
 import { OverviewTab } from "./_lib/overview-tab";
 import { ExtensionsTab } from "./_lib/extensions-tab";
 import { PageFallback, PageShell } from "../../components/page-header";
@@ -66,21 +66,17 @@ import { SCOPE_HOME_CATALOGS } from "../../../_lib/scope-home/copy";
 import { DefaultHome } from "../../../_lib/scope-home/default-home/default-home";
 import { drawsDefaultHome } from "../../../_lib/scope-home/default-home/model";
 import { EditableIdentityMark } from "../../../_lib/identity-mark/editable-identity-mark";
-import { ProjectFilterMenu } from "../../../_lib/space-project-filter/project-filter-menu";
-import { useSpaceProjects } from "../../../_lib/space-project-filter/use-space-projects";
-import {
-  PROJECT_PARAM,
-  filterApplies,
-  selectedProject,
-  withProjectParam,
-} from "../../../_lib/space-project-filter/model";
-import { IdentityMarkSkeleton } from "../../../_lib/identity-mark/identity-mark";
+import { ByProjectMenu } from "../../../_lib/space-by-project/by-project-menu";
+import { useSpaceProjects } from "../../../_lib/space-by-project/use-space-projects";
+import { projectSpaceHref } from "../../../_lib/lens/hrefs";
+import { homeSubject } from "../../../_lib/scope-home/model";
+import { consoleFrame } from "../../../_lib/object/views/object-frame";
+import { ObjectVersions } from "../../../_lib/object/views/object-versions";
 import { settingsIdentity } from "../../../_lib/identity-mark/identity-mark-model";
 import {
   SPACE_TABS,
   spaceHistoryHref,
   spacePageWidth,
-  spaceTabShown,
   spaceReadMissing,
   movedTabRedirect,
   spaceExceptionsHref,
@@ -88,6 +84,14 @@ import {
   spacePeopleHref,
   spaceSourcesHref,
 } from "./_lib/space-tabs";
+
+/** The console's full page of a space; its list is the way back. */
+const FRAME = consoleFrame({
+  get label() {
+    return resolveObjectNounPlural("workspace");
+  },
+  href: navHref("spaces"),
+});
 
 // ─── Types ────────────────────────────────────────────────────────────
 
@@ -152,6 +156,9 @@ function WorkspaceDetailInner() {
   // A tab that moved: its content's home is another page, filtered.
   const moved = movedTabRedirect(tab, id, searchParams.get("focus"));
   if (moved) redirect(moved);
+  // A link that narrowed this page to one project: the space as it sees it.
+  const project = searchParams.get("project");
+  if (project && isUuid(project)) redirect(projectSpaceHref(project, id));
   const width = spacePageWidth(tab);
   const t = useT(SPACE_MAP_CATALOGS);
   const th = useT(SCOPE_HOME_CATALOGS);
@@ -182,118 +189,10 @@ function WorkspaceDetailInner() {
     homeControl.write.state.kind === "proposed"
   );
   const liveMap = home.state !== "loading" && (!isDefaultHome || !!layer);
-  // The project filter (`?project=`): a cell Home on the Home tab only.
-  const replaceParams = useReplaceParams();
   const projects = useSpaceProjects(id);
-  const rawProject = searchParams.get(PROJECT_PARAM);
-  const filterOn = filterApplies(spaceTabShown(tab), home.state);
-  const picked =
-    projects.state === "ready"
-      ? selectedProject(rawProject, projects.projects)
-      : null;
-  // Ready: only a project of this space. Failed: the pod validates what the
-  // link names. Loading: held (the skeleton), never the unfiltered cell.
-  const projectFilter = !filterOn
-    ? null
-    : projects.state === "ready"
-      ? (picked?.id ?? null)
-      : projects.state === "failed"
-        ? rawProject
-        : null;
-  const holdForFilter =
-    filterOn && projects.state === "loading" && Boolean(rawProject);
-  const setProject = (next: string | null) =>
-    replaceParams((params) => withProjectParam(params, next));
-  const status = ws ? deriveStatus(ws) : null;
-  const markLabel = {
-    archived: t("space.mark.archived"),
-    active: t("space.mark.active"),
-    idle: t("space.mark.idle"),
-  };
-  const body = (loaded: ReactNode) =>
-    loaded || (wsQuery.isLoading ? <TabSkeleton /> : null);
-  // Every tab, by key; `SPACE_TABS` orders them (the Home first).
-  const tabsByKey: Record<(typeof SPACE_TABS)[number], UrlTab> = {
-    home: {
-      key: "home",
-      label: th("home.tab"),
-      content: body(
-        ws && (
-          <div className="flex flex-col gap-6">
-            <ScopeHome
-              scope={homeScope}
-              control={homeControl}
-              projectFilter={projectFilter}
-              holdForFilter={holdForFilter}
-              onShowAll={() => setProject(null)}
-              unbound={
-                isDefaultHome && (
-                  <DefaultHome
-                    space={{
-                      id: ws.id,
-                      name: ws.name,
-                      purpose: resolveSpacePurpose(ws),
-                      canWrite:
-                        homeAccessOf(homeScope, homeControl.write) !==
-                        "read-only",
-                    }}
-                    liveMap={liveMap}
-                  />
-                )
-              }
-            />
-            {liveMap && (
-              <section
-                aria-labelledby="scope-home-map"
-                className="flex flex-col gap-2"
-              >
-                <h2
-                  id="scope-home-map"
-                  className="text-small font-medium text-foreground"
-                >
-                  {t("map.tab")}
-                </h2>
-                {picked && (
-                  <p className="text-tiny text-foreground/65">
-                    {th("home.filter.mapNote", { project: picked.name })}
-                  </p>
-                )}
-                <SpaceMap
-                  anchor={{ kind: "workspace", id: ws.id }}
-                  workspaceId={ws.id}
-                  name={ws.name}
-                  layer={layer}
-                />
-              </section>
-            )}
-            <HappenedSection
-              scope={{ workspaceId: ws.id }}
-              showAllHref={(range) =>
-                spaceHistoryHref(ws.id, range, DEFAULT_HAPPENED_RANGE)
-              }
-            />
-          </div>
-        )
-      ),
-    },
-    history: {
-      key: "history",
-      label: t("space.tab.history"),
-      content: body(ws && <HappenedHistory scope={{ workspaceId: ws.id }} />),
-    },
-    overview: {
-      key: "overview",
-      label: t("space.tab.overview"),
-      content: body(ws && <OverviewTab ws={ws} />),
-    },
-    extensions: {
-      key: "extensions",
-      label: t("space.tab.extensions"),
-      content: body(ws && <ExtensionsTab workspaceId={ws.id} />),
-    },
-  };
 
-  if (!ws && !wsQuery.isLoading) {
+  if (wsQuery.isLoading) return <PageFallback />;
+  if (!ws) {
     // A read that answered nothing is not found; a failed read says so with
     // Retry: never one for the other (the project page's states).
     const missing = spaceReadMissing(wsQuery.error);
@@ -314,136 +213,191 @@ function WorkspaceDetailInner() {
     );
   }
 
-  return (
-    <PageShell width={width}>
-      {/* Header */}
-      <header className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div className="flex items-center gap-3">
-          {ws ? (
-            <EditableIdentityMark
-              kind="workspace"
-              workspaceId={ws.id}
-              place={{
-                id: ws.id,
-                name: ws.name,
-                ...settingsIdentity(ws.settings),
-              }}
-            />
-          ) : (
-            <IdentityMarkSkeleton kind="workspace" />
+  const status = deriveStatus(ws);
+  const markLabel = {
+    archived: t("space.mark.archived"),
+    active: t("space.mark.active"),
+    idle: t("space.mark.idle"),
+  };
+  // Every tab, by key; `SPACE_TABS` orders them (the Home first).
+  const tabsByKey: Record<(typeof SPACE_TABS)[number], UrlTab> = {
+    home: {
+      key: "home",
+      label: th("home.tab"),
+      content: (
+        <div className="flex flex-col gap-6">
+          <ScopeHome
+            scope={homeScope}
+            control={homeControl}
+            // With a Home chosen this is the normal version, which never
+            // draws that Home a second time: the default one stands here.
+            unbound={
+              (isDefaultHome || homeIsSet) && (
+                <DefaultHome
+                  space={{
+                    id: ws.id,
+                    name: ws.name,
+                    purpose: resolveSpacePurpose(ws),
+                    canWrite:
+                      homeAccessOf(homeScope, homeControl.write) !==
+                      "read-only",
+                  }}
+                  liveMap={liveMap}
+                />
+              )
+            }
+          />
+          {liveMap && (
+            <section
+              aria-labelledby="scope-home-map"
+              className="flex flex-col gap-2"
+            >
+              <h2
+                id="scope-home-map"
+                className="text-small font-medium text-foreground"
+              >
+                {t("map.tab")}
+              </h2>
+              <SpaceMap
+                anchor={{ kind: "workspace", id: ws.id }}
+                workspaceId={ws.id}
+                name={ws.name}
+                layer={layer}
+              />
+            </section>
           )}
-          <div className="flex flex-col gap-0.5 min-w-0">
-            {ws ? (
-              <>
+          <HappenedSection
+            scope={{ workspaceId: ws.id }}
+            showAllHref={(range) =>
+              spaceHistoryHref(ws.id, range, DEFAULT_HAPPENED_RANGE)
+            }
+          />
+        </div>
+      ),
+    },
+    history: {
+      key: "history",
+      label: t("space.tab.history"),
+      content: <HappenedHistory scope={{ workspaceId: ws.id }} />,
+    },
+    overview: {
+      key: "overview",
+      label: t("space.tab.overview"),
+      content: <OverviewTab ws={ws} />,
+    },
+    extensions: {
+      key: "extensions",
+      label: t("space.tab.extensions"),
+      content: <ExtensionsTab workspaceId={ws.id} />,
+    },
+  };
+
+  return (
+    <>
+      <ObjectVersions
+        frame={FRAME}
+        kind="workspace"
+        id={ws.id}
+        title={ws.name}
+        subject={homeSubject("workspace", ws.id)}
+        workspaceId={ws.id}
+        loading="Loading…"
+      >
+        <PageShell width={width}>
+          {/* Header */}
+          <header className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            <div className="flex items-center gap-3">
+              <EditableIdentityMark
+                kind="workspace"
+                workspaceId={ws.id}
+                place={{
+                  id: ws.id,
+                  name: ws.name,
+                  ...settingsIdentity(ws.settings),
+                }}
+              />
+              <div className="flex flex-col gap-0.5 min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
                   <h1 className="font-heading type-title font-medium tracking-tight text-foreground leading-tight">
                     {ws.name}
                   </h1>
-                  {status ? (
-                    <StatusPill
-                      kind={status.kind}
-                      label={markLabel[status.mark]}
-                      quiet={status.mark === "active"}
-                    />
-                  ) : null}
+                  <StatusPill
+                    kind={status.kind}
+                    label={markLabel[status.mark]}
+                    quiet={status.mark === "active"}
+                  />
                 </div>
-              </>
-            ) : (
-              <>
-                <div className="h-7 w-48 rounded bg-foreground/[0.08] shimmer-pulse" />
-                <div className="h-3.5 w-72 rounded bg-foreground/[0.05] shimmer-pulse mt-1" />
-              </>
-            )}
-          </div>
-        </div>
+              </div>
+            </div>
 
-        {ws ? (
-          <div className="flex flex-wrap items-center gap-2 sm:justify-end">
-            <span className="type-meta text-foreground/65">
-              {t("space.updated", {
-                when: formatRelative(ws.updatedAt, Date.now(), { locale }),
-              })}
-            </span>
-            {filterOn && (
-              <ProjectFilterMenu
-                read={projects}
-                selected={picked}
-                onSelect={setProject}
-              />
-            )}
-            <Button
-              as={Link}
-              href={spaceSourcesHref(id)}
-              size="sm"
-              variant="light"
-              radius="md"
-            >
-              {t("space.door.sources")}
-            </Button>
-            <Button
-              as={Link}
-              href={spacePeopleHref(id)}
-              size="sm"
-              variant="light"
-              radius="md"
-            >
-              {t("space.door.people")}
-            </Button>
-            <Button
-              as={Link}
-              href={spaceKeysHref(id)}
-              size="sm"
-              variant="light"
-              radius="md"
-            >
-              {t("space.door.keys")}
-            </Button>
-            <Button
-              as={Link}
-              href={spaceExceptionsHref(id)}
-              size="sm"
-              variant="light"
-              radius="md"
-            >
-              {t("space.door.exceptions")}
-            </Button>
-            {(homeIsSet || isDefaultHome) && (
-              <ChangeHomeButton
-                scope={homeScope}
-                control={homeControl}
-                first={isDefaultHome}
-              />
-            )}
-          </div>
-        ) : null}
-      </header>
-      {ws && (
-        <HomePicker
-          scope={homeScope}
-          control={homeControl}
-          declaredHome={ws.declaredHome ?? null}
-        />
-      )}
-
-      {/* Tabs. A failed refresh keeps the space already shown. */}
-      <UrlTabs
-        param="tab"
-        ariaLabel={t("space.tabs.label")}
-        tabs={SPACE_TABS.map((key) => tabsByKey[key])}
+            <div className="flex flex-wrap items-center gap-2 sm:justify-end">
+              <span className="type-meta text-foreground/65">
+                {t("space.updated", {
+                  when: formatRelative(ws.updatedAt, Date.now(), { locale }),
+                })}
+              </span>
+              {/* Only a cell can be narrowed to one project. */}
+              {home.state === "cell" && (
+                <ByProjectMenu spaceId={ws.id} read={projects} />
+              )}
+              <Button
+                as={Link}
+                href={spaceSourcesHref(id)}
+                size="sm"
+                variant="light"
+                radius="md"
+              >
+                {t("space.door.sources")}
+              </Button>
+              <Button
+                as={Link}
+                href={spacePeopleHref(id)}
+                size="sm"
+                variant="light"
+                radius="md"
+              >
+                {t("space.door.people")}
+              </Button>
+              <Button
+                as={Link}
+                href={spaceKeysHref(id)}
+                size="sm"
+                variant="light"
+                radius="md"
+              >
+                {t("space.door.keys")}
+              </Button>
+              <Button
+                as={Link}
+                href={spaceExceptionsHref(id)}
+                size="sm"
+                variant="light"
+                radius="md"
+              >
+                {t("space.door.exceptions")}
+              </Button>
+              {(homeIsSet || isDefaultHome) && (
+                <ChangeHomeButton
+                  scope={homeScope}
+                  control={homeControl}
+                  first={isDefaultHome}
+                />
+              )}
+            </div>
+          </header>
+          {/* Tabs. A failed refresh keeps the space already shown. */}
+          <UrlTabs
+            param="tab"
+            ariaLabel={t("space.tabs.label")}
+            tabs={SPACE_TABS.map((key) => tabsByKey[key])}
+          />
+        </PageShell>
+      </ObjectVersions>
+      <HomePicker
+        scope={homeScope}
+        control={homeControl}
+        declaredHome={ws.declaredHome ?? null}
       />
-    </PageShell>
-  );
-}
-
-function TabSkeleton() {
-  return (
-    <div className="flex flex-col gap-3">
-      {[1, 2, 3].map((i) => (
-        <div
-          key={i}
-          className="h-14 rounded-lg bg-foreground/[0.04] ring-1 ring-inset ring-foreground/10 shimmer-pulse"
-        />
-      ))}
-    </div>
+    </>
   );
 }

@@ -8,6 +8,7 @@
  * the Home's invitation.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { setAmbientCatalogLocale } from "@synap-core/types/i18n";
 
@@ -18,6 +19,7 @@ const h = vi.hoisted(() => ({
   project: {} as { isLoading?: boolean; data?: unknown; error?: unknown },
   refetched: 0,
   homes: [] as unknown[],
+  versions: [] as unknown[],
   surfaces: [] as unknown[],
   maps: [] as unknown[],
 }));
@@ -58,6 +60,14 @@ vi.mock("../../_lib/object/surfaces-section", () => ({
     return <div data-surfaces="" />;
   },
 }));
+// Its two versions are the shared rule's (`object-versions.dom.test.tsx`): what
+// the page hands it, its normal version drawn.
+vi.mock("../../_lib/object/views/object-versions", () => ({
+  ObjectVersions: ({ children, ...props }: { children: ReactNode }) => {
+    h.versions.push(props);
+    return children;
+  },
+}));
 vi.mock("../../_lib/space-map/space-map", () => ({
   SpaceMap: (props: unknown) => {
     h.maps.push(props);
@@ -77,6 +87,7 @@ beforeEach(() => {
   h.project = {};
   h.refetched = 0;
   h.homes = [];
+  h.versions = [];
   h.surfaces = [];
   h.maps = [];
 });
@@ -105,6 +116,16 @@ describe("/open/project/<id>", () => {
           workspaceId: SPACE,
         },
         canPickView: false,
+      },
+    ]);
+    // A Home chosen for it takes the whole view: the shared rule's.
+    expect(h.versions).toMatchObject([
+      {
+        kind: "project",
+        id: PROJECT,
+        title: "Launch",
+        subject: { kind: "home", of: "project", id: PROJECT },
+        workspaceId: SPACE,
       },
     ]);
     // Its surfaces read beside the body, each a door.
