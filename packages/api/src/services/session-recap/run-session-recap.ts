@@ -32,11 +32,8 @@ import {
   channels,
   entities,
   focusSessions,
-  users,
-  and,
   eq,
   inArray,
-  ne,
   insertChannelMessage,
   MessageCategory,
 } from "@synap/database";
@@ -49,10 +46,7 @@ import {
 } from "@synap/intelligence-client";
 
 import { getLinksFor } from "../links/links-service.js";
-import {
-  listChannelAudienceUserIds,
-  readableObjectIds,
-} from "../../utils/channel-visibility.js";
+import { peopleReadingChannel, readByAll } from "../../utils/read-by-all.js";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
 import { completeFocusSession } from "../focus-sessions/complete-session.js";
 
@@ -101,16 +95,11 @@ async function recordsTheRoomReads(
   ownerId: string,
   ids: readonly string[]
 ): Promise<Set<string>> {
-  const audience = await listChannelAudienceUserIds(db, channelId);
-  const people = await db
-    .select({ id: users.id })
-    .from(users)
-    .where(and(inArray(users.id, audience), ne(users.userType, "agent")));
-  let named = new Set(ids);
-  for (const id of new Set([ownerId, ...people.map((p) => p.id)])) {
-    named = await readableObjectIds(db, "entity", id, [...named]);
-  }
-  return named;
+  const readers = new Set([
+    ownerId,
+    ...(await peopleReadingChannel(channelId)),
+  ]);
+  return readByAll("entity", ids, [...readers]);
 }
 
 export async function runSessionRecap(
@@ -176,11 +165,12 @@ export async function runSessionRecap(
       })
     : null;
 
-  const named = await recordsTheRoomReads(session.channelId, userId, [
+  const named = await recordsTheRoomReads(session.channelId, session.userId, [
     ...entityIds,
     ...(event ? [event.id] : []),
   ]);
-  const eventTitle = event && named.has(event.id) ? event.title : null;
+  const namedEvent = event && named.has(event.id) ? event : null;
+  const eventTitle = namedEvent?.title ?? null;
 
   // 3. Ask the IS to summarize + propose follow-ups. Credentials from the DB.
   const service = await resolveIntelligenceService({
@@ -262,7 +252,7 @@ export async function runSessionRecap(
       metadata: {
         source: "session-recap",
         sessionId,
-        eventId: event?.id ?? null,
+        eventId: namedEvent?.id ?? null,
       },
     });
     posted = true;
@@ -293,9 +283,9 @@ export async function runSessionRecap(
           "Event-mode recap: review the suggested follow-ups (intros, messages, deals).",
         data: {
           id: sessionId,
-          eventId: event?.id ?? null,
+          eventId: namedEvent?.id ?? null,
           channelId: session.channelId,
-          producedEntityIds: entityIds,
+          producedEntityIds: entityIds.filter((id) => named.has(id)),
           followUps: recapText,
         },
       });

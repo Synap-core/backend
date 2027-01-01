@@ -1816,6 +1816,7 @@ async function readPriorStages(
     database
       .select({
         id: focusSessions.id,
+        userId: focusSessions.userId,
         title: focusSessions.title,
         goal: focusSessions.goal,
         status: focusSessions.status,
@@ -1837,7 +1838,9 @@ async function readPriorStages(
       .limit(PACKET_TOP_N),
   ]);
   // The rows above are floored, so their ids authorize the ledger read.
-  const joined = await listOutputsForSessions(database, rows).catch(
+  const joined = await listOutputsForSessions(database, rows, [
+    reader.userId,
+  ]).catch(
     unavailable(
       row.id,
       "priorStages.outputs",
@@ -1887,6 +1890,7 @@ async function readRecentTrackSessions(
     database
       .select({
         id: focusSessions.id,
+        userId: focusSessions.userId,
         title: focusSessions.title,
         goal: focusSessions.goal,
         status: focusSessions.status,
@@ -1897,7 +1901,9 @@ async function readRecentTrackSessions(
       .orderBy(desc(focusSessions.updatedAt), desc(focusSessions.createdAt))
       .limit(PACKET_TOP_N),
   ]);
-  const joined = await listOutputsForSessions(database, rows).catch(
+  const joined = await listOutputsForSessions(database, rows, [
+    reader.userId,
+  ]).catch(
     unavailable(
       row.id,
       "priorStages.outputs",

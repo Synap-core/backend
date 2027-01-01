@@ -133,6 +133,8 @@ const DOORS = [
   "enqueueGoalCount",
   // A session's recap: a pg-boss job send too.
   "enqueueSessionRecap",
+  // A change told in the other rooms: a pg-boss job send too.
+  "enqueueTellOtherRooms",
   // An outside fact: the sweep, through the outcome doors.
   "runDevLoopObservation",
   // Wake whoever waits on a session's news: the Waits door (`createWait`).
