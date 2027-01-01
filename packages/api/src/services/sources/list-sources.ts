@@ -51,6 +51,7 @@ import {
   cpRelayCredentialRows,
   drizzleSql,
   liveLinkWhere,
+  ownedByPersonSql,
   userVisibleWhere,
 } from "@synap/database";
 import {
@@ -85,6 +86,7 @@ import { getConnectionSyncStatus } from "../event-sync/connection-sync.js";
 import { providerKeyOfMirroredName } from "../capabilities/mirrored-connection-name.js";
 import { INBOUND_WEBHOOK_PROVIDERS } from "../webhooks/inbound-webhook-providers.js";
 import { inboundWebhookAddress } from "../webhooks/inbound-source.js";
+import { webhookActsFor } from "../webhooks/webhook-acts-for.js";
 
 export const SOURCE_STORES = [
   "connection",
@@ -588,10 +590,13 @@ export const readToolWebhooks: SourceReader = async (scope) => {
     ),
     drizzleSql` `
   )} END`;
-  const owner = drizzleSql<string>`coalesce(${webhook} ->> 'ownerUserId', ${tools.createdBy})`;
-  const space = drizzleSql<
-    string | null
-  >`coalesce(${webhook} ->> 'workspaceId', ${tools.workspaceId}::text)`;
+  // Whose it is and where: the person who connected the tool, in its space
+  // (`webhook-acts-for.ts`); only a pod-wide tool's webhook names a space.
+  const space = drizzleSql`coalesce(${tools.workspaceId}::text, ${webhook} ->> 'workspaceId')`;
+  const named = drizzleSql<{
+    ownerUserId: unknown;
+    workspaceId: unknown;
+  }>`jsonb_build_object('ownerUserId', ${webhook} -> 'ownerUserId', 'workspaceId', ${webhook} -> 'workspaceId')`;
   const kinds = drizzleSql<
     string[]
   >`CASE WHEN jsonb_typeof(${tools.metadata} #> '{sync,kinds}') = 'object' THEN (SELECT coalesce(jsonb_agg(k), '[]'::jsonb) FROM jsonb_object_keys(${tools.metadata} #> '{sync,kinds}') AS k) ELSE '[]'::jsonb END`;
@@ -601,8 +606,9 @@ export const readToolWebhooks: SourceReader = async (scope) => {
       id: tools.id,
       name: tools.name,
       status: tools.status,
-      owner,
-      space,
+      createdBy: tools.createdBy,
+      workspaceId: tools.workspaceId,
+      named,
       kinds,
     })
     .from(tools)
@@ -615,20 +621,29 @@ export const readToolWebhooks: SourceReader = async (scope) => {
         // A tool that holds no webhook yet is not a source yet.
         drizzleSql`jsonb_typeof(${webhook}) = 'object'`,
         mine
-          ? and(sdb.predicate(tools), drizzleSql`${owner} = ${scope.userId}`)
+          ? and(
+              sdb.predicate(tools),
+              ownedByPersonSql(tools.createdBy, scope.userId)
+            )
           : undefined,
         scope.workspaceId
           ? drizzleSql`${space} = ${scope.workspaceId}`
           : undefined
       )
     );
-  return rows.map((r): SourceRow => {
+  const actsFor = await Promise.all(
+    rows.map((r) => webhookActsFor(r, r.named))
+  );
+  return rows.map((r, i): SourceRow => {
+    const { userId, workspaceId, held } = actsFor[i]!;
     const state: SourceState =
       r.status === "error"
         ? "failing"
         : r.status === "inactive"
           ? "paused"
-          : "live";
+          : held
+            ? "needs_you"
+            : "live";
     const types = new Set(
       (Array.isArray(r.kinds) ? r.kinds : []).map(
         (k) => resolveIntakeType(k) ?? k
@@ -641,8 +656,8 @@ export const readToolWebhooks: SourceReader = async (scope) => {
       name: sourceDisplayName({ provider: r.name }),
       // The address IS the token: never shown as a binding.
       binding: null,
-      workspaceId: r.space ?? null,
-      ownerUserId: r.owner,
+      workspaceId,
+      ownerUserId: mine ? scope.userId : userId,
       intakes: [...types].map((type) => ({
         type,
         mode: "push" as const,
