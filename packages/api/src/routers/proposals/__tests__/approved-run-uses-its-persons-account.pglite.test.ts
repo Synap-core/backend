@@ -709,6 +709,7 @@ describe("a key somebody else holds", () => {
     ] as const) {
       const proposal = await ask(type, { data }, ANA, {
         target: "vault",
+        targetId: secretId,
         agent: ANAS_AGENT,
       });
       expect(await approve(proposal, BEN)).toBe("Proposal not found");
@@ -948,7 +949,13 @@ describe("what an approval starts is its person's", () => {
     type: string,
     data: Record<string, unknown>,
     person: string | null = ANA
-  ) => ask(type, { data }, person, { target, agent: ANAS_AGENT });
+  ) =>
+    ask(type, { data }, person, {
+      target,
+      agent: ANAS_AGENT,
+      // Its row is about the thing its payload names, as every door files it.
+      ...(typeof data.id === "string" ? { targetId: data.id } : {}),
+    });
 
   it.each([
     [
