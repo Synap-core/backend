@@ -500,3 +500,5 @@ describe("Share › Public copy, from the popover to the stranger's page", () =>
     expect(read.text).not.toMatch(UUID);
   });
 });
+
+// Run beside the rules taken out; not kept.

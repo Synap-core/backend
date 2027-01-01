@@ -256,7 +256,7 @@ export async function publicCopyStatus(
           // cut with nothing changed, or a change not be in one yet.
           behind:
             text !== null && text !== "unread"
-              ? text === "changed"
+              ? row.pin !== pinNow
               : pinNow !== null && row.pin !== pinNow,
           text,
         }

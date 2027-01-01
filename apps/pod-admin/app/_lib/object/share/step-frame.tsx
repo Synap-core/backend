@@ -64,7 +64,7 @@ export function StepFrame({
     const to = !moved
       ? heading.current
       : at === "home"
-        ? (row ?? heading.current)
+        ? heading.current
         : (field ?? heading.current);
     to?.focus({ preventScroll: true });
   }, [at, settled, download?.state.running, download?.receipt]);
@@ -78,7 +78,6 @@ export function StepFrame({
         if (event.key !== "Escape" || home || event.nativeEvent.isComposing)
           return;
         event.preventDefault();
-        event.stopPropagation();
         onBack();
       }}
     >

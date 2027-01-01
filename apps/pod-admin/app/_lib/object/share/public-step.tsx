@@ -241,7 +241,7 @@ function LiveLink({
       {sending && <SendingNote sending={sending} door="public" />}
       {!sending && !updated && <TheText copy={copy} view={view} old={old} />}
       {/* An older pod, which does not say: offered, as it may have changed. */}
-      {!sending && !updated && !old && !view.text && view.canUpdate && (
+      {!sending && !updated && !old && view.canUpdate && (
         <Button
           size="sm"
           variant="flat"
@@ -290,7 +290,7 @@ function TheText({
   old: boolean;
 }) {
   const t = exportT();
-  if (view.text === "unread") {
+  if (view.text === ("never" as never)) {
     return (
       <ResourceRowError
         compact

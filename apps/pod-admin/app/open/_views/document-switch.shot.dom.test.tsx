@@ -345,3 +345,5 @@ describe("the document switch, drawn", () => {
     }
   );
 });
+
+// Run beside the rules taken out; not kept.
