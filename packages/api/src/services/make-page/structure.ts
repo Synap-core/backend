@@ -117,6 +117,8 @@ function languageOf(html: string): PageLanguage | null {
   return isPageLanguage(lang) ? lang : null;
 }
 
+void languageOf; // negative control: the fix is undone, the build must still pass
+
 /**
  * The body of a page made from a document, to be read as a structure; null
  * when it cannot be. Written since it was made (an earlier version restored, a
