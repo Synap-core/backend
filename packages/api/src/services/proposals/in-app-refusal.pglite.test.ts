@@ -217,7 +217,12 @@ describe("a no with a tap", () => {
   ])(
     "also what only the sheet may approve, a no applies nothing: %s",
     async (_what, targetType, proposalType) => {
-      const id = await file({ targetType, proposalType });
+      // Filed for the person (a message goes out from their account).
+      const id = await file({
+        targetType,
+        proposalType,
+        subjectUserId: PERSON,
+      });
       await refuse(id);
       expect((await rowOf(id)).status).toBe("rejected");
     }
@@ -256,7 +261,11 @@ describe("hostile: everything else changes nothing", () => {
   it("a space the connection was not granted, or no space", async () => {
     const elsewhere = await file({ workspaceId: W2 });
     await opensSheet(refuse(elsewhere), elsewhere, "not_granted_here");
-    const podWide = await file({ workspaceId: null });
+    // Read by its filing door as nobody's own: an ordinary pod-wide request.
+    const podWide = await file({
+      workspaceId: null,
+      data: { data: { profileSlug: "note" }, actsWithAccountOf: null },
+    });
     await opensSheet(refuse(podWide), podWide, "not_granted_here");
   });
 

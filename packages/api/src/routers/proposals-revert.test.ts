@@ -457,7 +457,12 @@ describe("proposalsRouter.revert — restoring an approved delete proposal", () 
       // the shared ladder's pod-wide branch (owner or pod-admin). Revert no
       // longer skips the check for pod-wide proposals.
       workspaceId: null,
+      // Who filed it, and whose it is, as the filing door records them: a
+      // change to their own record in no space is theirs.
+      createdBy: "user-1",
+      subjectUserId: null,
       data: {
+        actsWithAccountOf: "user-1",
         sourceId: "user-1",
         requestId: "r-revert-1",
         targetType: "entity",
@@ -591,7 +596,12 @@ describe("proposalsRouter.revert — reopen (re-propose) vs terminal revert", ()
       // authorizes the caller HONESTLY: `sourceId` is the caller, i.e. they own
       // the proposal they are reverting.
       workspaceId: null,
+      // Who filed it, and whose it is, as the filing door records them: a
+      // change to their own record in no space is theirs.
+      createdBy: "user-1",
+      subjectUserId: null,
       data: {
+        actsWithAccountOf: "user-1",
         sourceId: "user-1",
         operations: [{ op: "create_entity", profileSlug: "note", title: "N" }],
         materialized: { entityIds: [entityId] },
@@ -657,7 +667,12 @@ describe("proposalsRouter.revert — reopen (re-propose) vs terminal revert", ()
       // authorizes the caller HONESTLY: `sourceId` is the caller, i.e. they own
       // the proposal they are reverting.
       workspaceId: null,
+      // Who filed it, and whose it is, as the filing door records them: a
+      // change to their own record in no space is theirs.
+      createdBy: "user-1",
+      subjectUserId: null,
       data: {
+        actsWithAccountOf: "user-1",
         sourceId: "user-1",
         operations: [{ op: "create_entity", profileSlug: "note", title: "N" }],
         materialized: { entityIds: [entityId] },
