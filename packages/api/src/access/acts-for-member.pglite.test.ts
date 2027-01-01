@@ -35,12 +35,15 @@ vi.mock("@synap/database", async (importOriginal) => {
   return { ...actual, db, getDb: async () => db };
 });
 
+import { OpenAPIHono } from "@hono/zod-openapi";
 import { Hono } from "hono";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import { router } from "../trpc.js";
 import { apiKeyProcedure } from "../middleware/api-key-auth.js";
 import { externalApiKeyAuth } from "../routers/external/middleware.js";
 import { hubAuthMiddleware } from "../routers/hub-protocol/_middleware/auth.js";
+import { registerAuthRoutes } from "../routers/hub-protocol/rest/auth.js";
+import { registerSetupRoutes } from "../routers/hub-protocol/rest/setup.js";
 import { mcpHttpApp } from "../routers/mcp/http-handler.js";
 import { apiKeyService } from "../services/api-keys.js";
 import { describeKeyForHolder } from "../services/key-holder-state.js";
@@ -109,6 +112,10 @@ const leaves = (person: string) =>
 const hub = new Hono();
 hub.use("/api/hub/*", hubAuthMiddleware as never);
 hub.all("/api/hub/*", (c) => c.json({ ok: true }));
+/** The two doors that read a key themselves, outside hub auth. */
+const keyOnly = new OpenAPIHono();
+registerAuthRoutes(keyOnly as never);
+registerSetupRoutes(keyOnly as never);
 const external = new Hono();
 external.use("*", externalApiKeyAuth("hub-protocol.read") as never);
 external.get("/", (c) => c.json({ ok: true }));
@@ -266,6 +273,36 @@ describe("a key acts for its person only while they hold access to the pod", () 
     expect(await state()).toBe("active");
     await leaves(PERSON);
     expect(await state()).toBe("no_access");
+  });
+
+  it("the two doors open to a key alone: one says why, one refuses", async () => {
+    const secret = await key(AGENT, PERSON);
+    const { id } = held[0]!;
+    const ask = async (path: string) => {
+      const res = await keyOnly.request(path, { headers: bearer(secret) });
+      return [res.status, await res.json()];
+    };
+    const state = "/auth/key-state";
+    const pending = `/setup/agent/pending/${id}`;
+    expect(await ask(state)).toMatchObject([200, { state: "active" }]);
+    expect(await ask(pending)).toEqual([200, { status: "active" }]);
+
+    await leaves(PERSON);
+    // What the key itself is, and nothing of the person or the pod.
+    expect(await ask(state)).toEqual([
+      200,
+      {
+        state: "no_access",
+        keyId: id,
+        keyIdPrefix: id.slice(0, 8),
+        agentType: "claude-code",
+        instanceId: null,
+        instanceLabel: null,
+        createdAt: expect.any(String),
+        expiresAt: null,
+      },
+    ]);
+    expect(await ask(pending)).toEqual([401, { error: "Unauthorized" }]);
   });
 
   it("the AI service's own key, for a person it names", async () => {
