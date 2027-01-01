@@ -289,7 +289,8 @@ swap) on, a stop is a rollback, which the engine does by itself on a failure:
 the lock, the message names the phase and the commands above.
 
 Every update takes a lock, reads the release manifest, runs preflight checks,
-pulls images by digest, smokes the new console, takes a verified backup, runs the migrations, starts a
+pulls images by digest, smokes the new console, takes a verified backup, runs the migrations
+(once a running backup has finished: it waits up to 10 minutes, then goes on with a warning), starts a
 canary, swaps services, and verifies. Any failure rolls back to the previous
 images and deploy files; it never restores data. The database keeps the schema
 the migrations left (migrations are forward-only, see CONTRIBUTING.md), and the
