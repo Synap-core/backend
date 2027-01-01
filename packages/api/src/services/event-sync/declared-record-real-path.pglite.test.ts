@@ -1420,6 +1420,23 @@ describe("e) one person's connection matches only records its owner reads", () =
     expect((await stored(theirs)).links).toHaveLength(1);
   });
 
+  it("a connection with only chosen spaces is asked at approval too: a colleague's record in no space is no match", async () => {
+    await q(
+      `insert into connection_sync_state (tool_id, kind, connection_id, state, intake)
+       values (gen_random_uuid(), $1, $2, '{}'::jsonb, $3::jsonb)`,
+      [BKEY, CONN, JSON.stringify({ space: WS })]
+    );
+    await withPages();
+    const theirs = await colleaguePage(null as never);
+    const rule = await connectionMatchRule(
+      { connectionId: CONN, kinds: [BKEY] },
+      OWNER
+    );
+    expect(rule).not.toBeNull();
+    expect(await rule!.classify(db, theirs, BKEY)).toBe("none");
+    await q(`delete from connection_sync_state`);
+  });
+
   it("an approval leaves alone a record a colleague made after the import was filed", async () => {
     await withPages();
     await pageRun("first");
