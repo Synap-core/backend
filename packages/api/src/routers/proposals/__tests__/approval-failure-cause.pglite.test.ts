@@ -60,7 +60,8 @@ vi.mock("@synap/events", async (importOriginal) => ({
 vi.mock("../approve-executors.js", () => ({
   registerApproveExecutors: () => {},
 }));
-vi.mock("../graph-dispositions.js", () => ({
+vi.mock("../graph-dispositions.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   applyGraphDispositions: (ops: unknown) => ops,
   survivingEntityDecisionSlices: () => [],
   survivingEntityFacetSlices: () => ({}),
@@ -246,7 +247,7 @@ async function insertProposal(opts: {
      values ($1, null, $2, 'x', $3, $4::jsonb, $5, $6, $7, $8)`,
     [
       id,
-      opts.type === "graph" ? "entity" : "message",
+      opts.type === "graph" ? "entity" : "messaging",
       opts.type === "graph" ? "capture.graph" : "messaging.external.send",
       JSON.stringify(data),
       opts.status ?? "pending",
