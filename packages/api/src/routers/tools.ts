@@ -6,6 +6,7 @@
  * `get` also returns the skills that `require` this tool (the links graph),
  * so a tool detail page can show "the skills that use it".
  */
+import { doorMeta } from "../access/door-rule.js";
 import { proofCheckedByApproval } from "../utils/presence-input.js";
 import { presenceProofSchema } from "@synap-core/types/presence";
 import { toolAuthBindingSchema } from "@synap-core/types/capability-manifest";
@@ -1009,6 +1010,13 @@ export const toolsRouter = router({
     }),
 
   delete: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "governed",
+        act: "record.delete",
+        target: { on: "row", table: "tools", field: "id" },
+      })
+    )
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
       const userId = requireUserId(ctx.userId);

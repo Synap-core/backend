@@ -396,10 +396,10 @@ export function DocumentView({
             paper: from.paper,
             views: content.kind === "page" ? shownViews(content.html) : [],
           },
-          workspaceId: workspaceId ?? null,
           spaceName: spaceName ?? null,
         }
       : null;
+  const file = media?.via === "stored" ? media : null;
   // The document and what is made from it, one press apart, from each of them.
   const madeOf = madeFrom.data?.madeFrom ? madeFrom.data.source : null;
   const switcher = pageDoor ? (
@@ -492,7 +492,11 @@ export function DocumentView({
             {sharedPage ? (
               <PageShareMenu key={id} {...sharedPage} />
             ) : (
-              <ShareMenu documentId={id} path={openPath("document", id)} />
+              <ShareMenu
+                documentId={id}
+                file={file}
+                path={openPath("document", id)}
+              />
             )}
           </>
         ),
@@ -509,6 +513,7 @@ export function DocumentView({
       // the Page button in its place.
       shareDocumentId={id}
       shareWebPage={sharedPage !== null}
+      shareFile={file}
       shareDoor={
         pageDoor
           ? (share) => <PageDoor key={id} {...pageDoor} share={share} />
@@ -546,7 +551,7 @@ export function DocumentView({
               ) : sharedPage ? (
                 <PageShareMenu key={id} {...sharedPage} />
               ) : (
-                <ShareMenu documentId={id} />
+                <ShareMenu documentId={id} file={file} />
               ))}
             {/* ⋯ : Delete, for who may edit it (the pod decides the rest). */}
             {query.data?.canEdit === true && (

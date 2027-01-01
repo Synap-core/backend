@@ -14,7 +14,9 @@
  *    draws no stored document yet, or that only has a room's document;
  *  - a page edited by hand: the same, through `documents.savePageLayout`;
  *  - a block's action from the same mount still reaches its own door;
- *  - a person who leaves while the frame holds a change is held.
+ *  - a person who leaves while the frame holds a change is held;
+ *  - its search of the whole pod reaches the door as one, and a cell that
+ *    saves nothing by hand has its ask dropped.
  *
  * Stood in: the pod's answers (`trpc`) and the bundle's host modules. Not
  * covered: the frame's own code (a test posts what it posts) and that
@@ -31,6 +33,8 @@ const { pod, utils } = vi.hoisted(() => {
     savePageLayout: vi.fn(),
     answerOutput: vi.fn(),
     readAgain: vi.fn(),
+    frameRead: vi.fn(),
+    savesNothing: false,
   };
   const nothing = { invalidate: () => {} };
   return {
@@ -43,6 +47,7 @@ const { pod, utils } = vi.hoisted(() => {
           savePageLayout: { mutate: pod.savePageLayout },
         },
         focusSessions: { answerOutput: { mutate: pod.answerOutput } },
+        surfaces: { frameRead: { query: pod.frameRead } },
       },
       documents: { get: { invalidate: pod.readAgain } },
       entities: { get: nothing },
@@ -84,7 +89,12 @@ vi.mock("../../../../lib/trpc", () => {
       writes: [{ op: "act" }, { op: `save_${name}` }],
     });
   // One object for every render, as a query hands it.
-  const cells = { slides: cellOf("slides"), page: cellOf("page") };
+  const cells = {
+    slides: cellOf("slides"),
+    page: cellOf("page"),
+    // The same installed cell, declaring no save of a page or of slides.
+    reader: cellOf("nothing"),
+  };
   const none = answer(undefined);
   return {
     trpc: {
@@ -94,7 +104,11 @@ vi.mock("../../../../lib/trpc", () => {
       widgetDefinitions: {
         get: {
           useQuery: (asked: { typeKey?: string }) =>
-            asked?.typeKey?.endsWith(":page") ? cells.page : cells.slides,
+            pod.savesNothing
+              ? cells.reader
+              : asked?.typeKey?.endsWith(":page")
+                ? cells.page
+                : cells.slides,
         },
       },
       sync: { getStatus: { useQuery: () => none } },
@@ -142,6 +156,8 @@ beforeEach(() => {
   pod.savePageLayout.mockReset().mockResolvedValue({ revision: 8 });
   pod.answerOutput.mockReset().mockResolvedValue({ ok: true });
   pod.readAgain.mockReset();
+  pod.savesNothing = false;
+  pod.frameRead.mockReset().mockResolvedValue({ rows: [] });
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
@@ -303,6 +319,43 @@ describe("a deck saved from its own page", () => {
     await say({ type: "synap:unsaved", state: "saved" });
     expect(followed).toEqual(["goals"]);
     document.removeEventListener("click", follow);
+  });
+});
+
+describe("the whole pod, searched from an editor", () => {
+  const search = {
+    type: "synap:query",
+    id: "q1",
+    operation: "palette.search",
+    params: { query: "acme", lens: "pod" },
+  };
+
+  it.each(["slides", "page"] as const)(
+    "%s: the ask reaches the door as the pod-wide lens, never as a param",
+    async (edits) => {
+      const { say } = await openDeck(DECK, edits);
+      await say(search);
+      expect(pod.frameRead).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          surface: { kind: "cell", typeKey: `cell:synap-renderers:${edits}` },
+          op: "palette.search",
+          params: { query: "acme" },
+          workspaceId: "ws-1",
+          podWide: true,
+        })
+      );
+    }
+  );
+
+  it("a cell that saves nothing by hand reads in the page's space", async () => {
+    pod.savesNothing = true;
+    const { say } = await openDeck(DECK);
+    await say(search);
+    expect(pod.frameRead).toHaveBeenCalledTimes(1);
+    expect(pod.frameRead.mock.calls[0]![0]).toMatchObject({
+      workspaceId: "ws-1",
+    });
+    expect(pod.frameRead.mock.calls[0]![0]).not.toHaveProperty("podWide");
   });
 });
 

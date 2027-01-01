@@ -74,6 +74,7 @@ describe("the general filing door", () => {
     ["capability/create", PAGE],
     ["capability/attach", PAGE],
     ["capability/renderer.set", PAGE],
+    ["capability/delete", "DELETE /capabilities/containers/{id}"],
     ["capability/capability.enable", PAGE],
     [
       "capability/update_credential",
@@ -86,6 +87,11 @@ describe("the general filing door", () => {
     ["automation/activate", "POST /automations/{automationId}/activate"],
     ["automation/execute", "POST /automations/{automationId}/trigger"],
     ["automation/delete", PAGE],
+    ["webhook/automation.send", "POST /automations/{automationId}/trigger"],
+    [
+      "channel_message/automation.send",
+      "POST /automations/{automationId}/trigger",
+    ],
     ["personality/archive", "POST /personalities/{slug}/archive"],
     ["knowledgeKey/archive", "DELETE /knowledge/{key}"],
     ["profile/retire", PAGE],

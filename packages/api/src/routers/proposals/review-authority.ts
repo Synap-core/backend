@@ -156,6 +156,7 @@ export function reviewAuthorityRequirement(
     data?: unknown;
   }
 ): string {
+  if (proposal && proposalSendsAsOwner(proposal)) return "owner";
   if (
     proposal &&
     (proposalMakesCellLive(proposal) ||
@@ -181,6 +182,18 @@ export function proposalPurgesRecord(proposal: {
   proposalType?: string | null;
 }): boolean {
   return doorOfRequest(proposal) === "entity/purge";
+}
+
+/**
+ * Does approving this proposal send outside the pod as an automation's owner
+ * (the send rung)? An asks-first automation's planned request or post
+ * (`automation.send`); its executor (`executors/automation-send.ts`) refuses
+ * anyone but the automation's owner, because the send uses their saved secrets.
+ */
+export function proposalSendsAsOwner(proposal: {
+  proposalType?: string | null;
+}): boolean {
+  return proposal.proposalType === "automation.send";
 }
 
 /**
@@ -459,6 +472,9 @@ async function sessionRungAsPerson(
  *      its row names (`requestPerson`); on a row that names nobody,
  *      `data.sourceId === viewer`, or the viewer owns the acting agent
  *      (`agentCreatedByUserId`). Itself floored by the agent class.
+ *   2b. the rungs that admit nobody for having asked (cell, install, purge,
+ *       pod) and the send rung, where only the person its row names approves:
+ *       whoever asked may still refuse their own.
  *   3a. pod-wide (no workspace) — owner, else pod-admin, else refuse.
  *   3b. workspace — the role/policy rung, `canReviewProposal`, or a pod
  *       admin (who manages every space of the pod; the floors above hold).
@@ -480,6 +496,8 @@ export function computeCanReviewApprovalFromFacts(args: {
     proposalType?: string | null;
     /** The install rung reads a marketplace target (`market:…`) by it. */
     targetId?: string | null;
+    /** Who it was filed for: the send rung reads it; absent admits nobody. */
+    subjectUserId?: string | null;
   };
   userId: string;
   purpose: "approve" | "reject";
@@ -651,6 +669,17 @@ export function computeCanReviewApprovalFromFacts(args: {
   // space the request names and whoever made it (`pod-wide-change.ts`).
   if (changesTheWholePod(proposal)) {
     return orTheirOwnNo(decidedBy(rule("pod-admin-only", false)));
+  }
+
+  // SEND RUNG: an asks-first automation's planned send goes out with its
+  // owner's saved secrets, so only that owner decides it, never a pod admin.
+  // Who that is comes from the row (`subjectUserId`, written by the pod when
+  // the run filed it), as its executor holds it to the automation's owner. An
+  // agent never decides one. It only ever NARROWS.
+  if (proposalSendsAsOwner(proposal)) {
+    return proposal.subjectUserId === userId && !facts.viewerIsAgent
+      ? { allowed: true, reason: "owner" }
+      : orTheirOwnNo({ allowed: false, reason: "not-authorized" });
   }
 
   if (!proposal.workspaceId) {
@@ -1083,6 +1112,7 @@ export async function resolveViewerReviewVerdicts(args: {
         targetType: r.targetType,
         targetId: r.targetId,
         proposalType: r.proposalType,
+        subjectUserId: r.subjectUserId,
       },
       userId,
       purpose: "approve",

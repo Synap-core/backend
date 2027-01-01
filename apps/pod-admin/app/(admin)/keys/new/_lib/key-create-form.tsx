@@ -44,11 +44,15 @@ import {
   keysListHref,
   type KeyHolder,
 } from "../../_lib/key-form-model";
+import { OffBanner } from "../../../../_lib/knowhow/knowhow-parts";
+import { useT } from "../../../../../lib/i18n/locale-provider";
+import { KEYS_CATALOGS } from "../../_lib/copy";
 import { personError } from "../../../../_lib/person-error";
 
 export function KeyCreateForm() {
   const pod = usePodAddress();
   const router = useRouter();
+  const t = useT(KEYS_CATALOGS);
   const search = useSearchParams();
   const params = useMemo(() => keyPageParams((k) => search.get(k)), [search]);
   const [holder, setHolder] = useState<KeyHolder>(params.holder);
@@ -244,6 +248,9 @@ export function KeyCreateForm() {
             </div>
           }
         />
+        {holder === "system" && (
+          <OffBanner lead={t("podKey.lead")} detail={t("podKey.detail")} />
+        )}
         <KeyReviewBar
           draft={draft}
           validation={validation}

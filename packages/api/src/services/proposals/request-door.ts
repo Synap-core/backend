@@ -30,6 +30,8 @@ export const TARGETS_OF_TYPE: Readonly<
   // The send door files `messaging`; the AI service `messaging_conversation`.
   "messaging.external.send": ["messaging", "messaging_conversation"],
   "provider.action": null,
+  // A request an automation that asks first planned, or a post to a room.
+  "automation.send": ["webhook", "channel_message"],
 };
 
 /**
@@ -80,6 +82,7 @@ export function saysAnotherAct(
 export const ABOUT_ITS_TARGET: ReadonlySet<string> = new Set([
   "apiKey/delete",
   "apiKey/update",
+  "capability/delete",
   "cell/update",
   "document/delete",
   "entity/delete",

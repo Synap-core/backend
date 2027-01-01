@@ -68,6 +68,7 @@ import { registerWidgetExecutors } from "./executors/widget.js";
 import { registerPodHygieneExecutors } from "./executors/pod-hygiene.js";
 import { registerVaultExecutors } from "./executors/vault.js";
 import { registerWebhookExecutors } from "./executors/webhook.js";
+import { registerAutomationSendExecutors } from "./executors/automation-send.js";
 import { registerAppExecutors } from "./executors/app.js";
 import { registerAgentExecutors } from "./executors/agent.js";
 import { registerAgentDutyExecutors } from "./executors/agent-duty.js";
@@ -130,6 +131,7 @@ export function registerApproveExecutors(): void {
   registerPodHygieneExecutors();
   registerVaultExecutors();
   registerWebhookExecutors();
+  registerAutomationSendExecutors();
   registerAppExecutors();
   registerAgentExecutors();
   registerAgentDutyExecutors();

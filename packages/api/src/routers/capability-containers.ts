@@ -37,7 +37,10 @@ import { requireUserId } from "../utils/user-scoped.js";
 import { userVisibleWhere } from "../utils/user-visible-where.js";
 import { assertWorkspaceWrite } from "../utils/workspace-write-access.js";
 import { getWorkspaceRole, requirePodAdmin } from "../utils/workspace-role.js";
-import { uninstallCapability } from "../services/capabilities/uninstall-capability.js";
+import {
+  askBeforeUninstall,
+  uninstallCapability,
+} from "../services/capabilities/uninstall-capability.js";
 import {
   loadAddOnParents,
   loadAddOnsOf,
@@ -414,6 +417,19 @@ export const capabilityContainersRouter = router({
       } else {
         await requirePodAdmin(userId);
       }
+      // An AI's uninstall is a request the person approves; a person's own
+      // call goes on at once. After the floor, so nothing is filed for a
+      // caller who could not do it.
+      const asked = await askBeforeUninstall({
+        userId,
+        container: existing,
+      });
+      if (asked)
+        return {
+          ok: false as const,
+          status: asked.status,
+          proposalId: asked.proposalId,
+        };
       // Route through the canonical uninstaller so this path CASCADES: it drops
       // the member links, the container, AND any member tools/skills that are
       // left orphaned (not shared with another capability). Previously this

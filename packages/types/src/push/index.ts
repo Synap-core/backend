@@ -320,6 +320,8 @@ export const PUSH_TYPE_RULES: Readonly<Record<string, PushTypeRule>> = {
   // A provider asked for a one-time password link for you (contract
   // b64cc9f4): if it was not you, it must be seen while the link works.
   "security.provider_link_issued": "work-broke",
+  // A key for the pod was created: if not expected, revoke it at once.
+  "security.pod_key_created": "work-broke",
   // "Add this device" (founder, 9 Nov 2026): a new device waits on an
   // approval that lapses in 5 minutes, or it is someone else's and must be
   // declined: it breaks through Focus like the other security notices.

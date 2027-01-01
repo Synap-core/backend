@@ -25,6 +25,7 @@ import {
   eventRepository,
   inArray,
   resolveImportEntityPlacement,
+  IdentityLockBusyError,
   type EntityCreatePlacement,
 } from "@synap/database";
 import { randomUUID } from "crypto";
@@ -119,6 +120,7 @@ export async function handleLinkedInBulkImport(
 
         const placement = await placementFor(profileSlug);
         const result = await upsertSvc.upsert({
+          whenIdentityBusy: "fail",
           profileSlug,
           title: contact.name,
           properties,
@@ -143,6 +145,8 @@ export async function handleLinkedInBulkImport(
         else if (result.action === "updated") updated++;
         else matched++;
       } catch (err) {
+        // The job fails and is retried; the contacts already in are matched.
+        if (err instanceof IdentityLockBusyError) throw err;
         logger.warn(
           { err, contactName: contact.name, contactId: contact.externalId },
           "Failed to import LinkedIn contact"

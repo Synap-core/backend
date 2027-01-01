@@ -26,6 +26,8 @@ import type { Context } from "../../types/context.js";
 import { requireUserId } from "../../utils/user-scoped.js";
 import { lockTools } from "../tools/lock-tools.js";
 import { assertNoAddOnsOf } from "./addon.js";
+import { checkPermissionOrPropose } from "../../utils/permission-check.js";
+import { TRPCError } from "@trpc/server";
 
 /**
  * Uninstall a capability container by id.
@@ -57,62 +59,117 @@ export async function uninstallCapability(
   }
 }
 
-function uninstallInTx(
+/**
+ * An AI's uninstall is a request the person approves (`capability/delete`),
+ * as `tools.delete` and `skills.delete` are. Called by both entrances AFTER
+ * their owner / pod-admin floor, so nothing is filed for a caller who could
+ * not do it. `null` means go on and uninstall (a person's own call);
+ * otherwise the request that was filed. A base with add-ons installed is
+ * refused here too, before anything is filed.
+ */
+export async function askBeforeUninstall(opts: {
+  userId: string;
+  container: { id: string; name: string; workspaceId: string | null };
+}): Promise<{ status: "proposed"; proposalId: string } | null> {
+  const { userId, container } = opts;
+  await assertNoAddOnsOf(db, userId, container);
+  const going = await membersGoingWith(db, container.id);
+  const perm = await checkPermissionOrPropose({
+    userId,
+    workspaceId: container.workspaceId ?? undefined,
+    subjectType: "capability",
+    action: "delete",
+    reasoning:
+      "Uninstall this capability: the tools and skills that belong only to it are deleted with it.",
+    data: {
+      id: container.id,
+      name: container.name,
+      toolsRemoved: going.orphanToolIds.length,
+      skillsRemoved: going.orphanSkillIds.length,
+    },
+  });
+  if ("denied" in perm && perm.denied)
+    throw new TRPCError({ code: "FORBIDDEN", message: perm.reason });
+  if ("proposalId" in perm)
+    return { status: "proposed", proposalId: perm.proposalId };
+  return null;
+}
+
+/**
+ * The container's member tools and skills, and which of them go with it:
+ * those linked to no OTHER capability. Read before any link is deleted (a
+ * deleted link would make every shared member look like an orphan).
+ */
+async function membersGoingWith(
+  q: Pick<typeof db, "select">,
   containerId: string
-): Promise<{ success: true; deleted: { tools: number; skills: number } }> {
-  return db.transaction(async (tx) => {
-    // ── 1. Collect member ids ─────────────────────────────────────────────────
-    const memberLinks = await tx
-      .select({ fromType: links.fromType, fromId: links.fromId })
+): Promise<{
+  orphanToolIds: string[];
+  orphanSkillIds: string[];
+}> {
+  // ── 1. Collect member ids ─────────────────────────────────────────────────
+  const memberLinks = await q
+    .select({ fromType: links.fromType, fromId: links.fromId })
+    .from(links)
+    .where(
+      and(
+        eq(links.toType, "capability"),
+        eq(links.toId, containerId),
+        eq(links.linkType, "member_of")
+      )
+    );
+
+  const memberToolIds = memberLinks
+    .filter((l) => l.fromType === "tool")
+    .map((l) => l.fromId);
+  const memberSkillIds = memberLinks
+    .filter((l) => l.fromType === "skill")
+    .map((l) => l.fromId);
+  const allMemberIds = memberLinks.map((l) => l.fromId);
+
+  // ── 2. Classify orphan vs SHARED members — BEFORE any delete ──────────────
+  // A member is SHARED when it is `member_of` another capability too; those
+  // must survive (with their other links). We compute this from a snapshot
+  // taken BEFORE deleting any links — deleting first would make the surviving
+  // links invisible to a follow-up query (read-your-writes inside the txn),
+  // which would misclassify every shared member as an orphan and delete it.
+  const sharedToolIds = new Set<string>();
+  const sharedSkillIds = new Set<string>();
+  if (allMemberIds.length > 0) {
+    const otherCapLinks = await q
+      .select({
+        fromType: links.fromType,
+        fromId: links.fromId,
+        toId: links.toId,
+      })
       .from(links)
       .where(
         and(
           eq(links.toType, "capability"),
-          eq(links.toId, containerId),
-          eq(links.linkType, "member_of")
+          eq(links.linkType, "member_of"),
+          inArray(links.fromId, allMemberIds)
         )
       );
-
-    const memberToolIds = memberLinks
-      .filter((l) => l.fromType === "tool")
-      .map((l) => l.fromId);
-    const memberSkillIds = memberLinks
-      .filter((l) => l.fromType === "skill")
-      .map((l) => l.fromId);
-    const allMemberIds = memberLinks.map((l) => l.fromId);
-
-    // ── 2. Classify orphan vs SHARED members — BEFORE any delete ──────────────
-    // A member is SHARED when it is `member_of` another capability too; those
-    // must survive (with their other links). We compute this from a snapshot
-    // taken BEFORE deleting any links — deleting first would make the surviving
-    // links invisible to a follow-up query (read-your-writes inside the txn),
-    // which would misclassify every shared member as an orphan and delete it.
-    const sharedToolIds = new Set<string>();
-    const sharedSkillIds = new Set<string>();
-    if (allMemberIds.length > 0) {
-      const otherCapLinks = await tx
-        .select({
-          fromType: links.fromType,
-          fromId: links.fromId,
-          toId: links.toId,
-        })
-        .from(links)
-        .where(
-          and(
-            eq(links.toType, "capability"),
-            eq(links.linkType, "member_of"),
-            inArray(links.fromId, allMemberIds)
-          )
-        );
-      for (const l of otherCapLinks) {
-        if (l.toId === containerId) continue; // this container's own edge
-        if (l.fromType === "tool") sharedToolIds.add(l.fromId);
-        else if (l.fromType === "skill") sharedSkillIds.add(l.fromId);
-      }
+    for (const l of otherCapLinks) {
+      if (l.toId === containerId) continue; // this container's own edge
+      if (l.fromType === "tool") sharedToolIds.add(l.fromId);
+      else if (l.fromType === "skill") sharedSkillIds.add(l.fromId);
     }
-    const orphanToolIds = memberToolIds.filter((id) => !sharedToolIds.has(id));
-    const orphanSkillIds = memberSkillIds.filter(
-      (id) => !sharedSkillIds.has(id)
+  }
+  return {
+    orphanToolIds: memberToolIds.filter((id) => !sharedToolIds.has(id)),
+    orphanSkillIds: memberSkillIds.filter((id) => !sharedSkillIds.has(id)),
+  };
+}
+
+function uninstallInTx(
+  containerId: string
+): Promise<{ success: true; deleted: { tools: number; skills: number } }> {
+  return db.transaction(async (tx) => {
+    // ── 1-2. Member ids, and which are orphans vs SHARED ──────────────────────
+    const { orphanToolIds, orphanSkillIds } = await membersGoingWith(
+      tx,
+      containerId
     );
     const orphanIds = [...orphanToolIds, ...orphanSkillIds];
 

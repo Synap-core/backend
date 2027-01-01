@@ -159,6 +159,28 @@ const _outputTypesInSync: AssertExact<
   (typeof FLOW_OUTPUT_TYPES)[number],
   OutputNodeDef["data"]["outputType"]
 > = true;
+
+/**
+ * The rule of an output step (`access/door-rule.ts`), by output type: counted
+ * by `access/step-door-report.ts`, listed by `access/door-inventory.ts`. A type
+ * with none stays in `doors-without-rule.json`.
+ *
+ * Only here, not beside {@link FLOW_OUTPUT_TYPES}, and with its type inline:
+ * the copy in synap-app has neither, and its drift test leaves out this block.
+ */
+export const OUTPUT_STEP_DOORS: Partial<
+  Record<
+    (typeof FLOW_OUTPUT_TYPES)[number],
+    import("../../access/door-rule.js").DoorRule
+  >
+> = {
+  entity_update: {
+    class: "governed",
+    act: "record.change",
+    target: { on: "row", table: "entities", field: "entityId" },
+  },
+};
+
 void _nodeTypesInSync;
 void _outputTypesInSync;
 

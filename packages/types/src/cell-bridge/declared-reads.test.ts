@@ -118,6 +118,15 @@ describe("parseDeclaredWrites", () => {
     ).toEqual({ ok: true, value: [{ op: "send_line" }] });
   });
 
+  it("create_document and create_view are declared by any module cell (governed by the view's trust, not person-gesture ops)", () => {
+    expect(
+      parseDeclaredWrites([{ op: "create_document" }, { op: "create_view" }])
+    ).toEqual({
+      ok: true,
+      value: [{ op: "create_document" }, { op: "create_view" }],
+    });
+  });
+
   it("act (a block's action, as the person) is declared only where the install allows it: a bundle from Synap", () => {
     // A cell, a page, a package's cell: refused, so no other frame ever acts.
     expect(parseDeclaredWrites([{ op: "act" }])).toEqual({

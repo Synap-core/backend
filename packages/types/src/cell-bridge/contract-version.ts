@@ -658,5 +658,43 @@
  *      with why (`document-image.ts`), read only by Synap's own cells. A
  *      bundle that reads it needs 75; a pod before it refuses it, so it holds
  *      the bundle.
+ *
+ *  76  the command bar makes something new. The writes `create_document`
+ *      (`title`, absent = the create door's own "Untitled") and `create_view`
+ *      (`type` one of `CREATE_VIEW_FRAME_TYPES`, the views a person can
+ *      create, a whiteboard included; `name`, absent = the type's own name;
+ *      `profileSlug`, the kind a structured view shows). Each goes to the ONE
+ *      door a person's own session calls (`documents.create`,
+ *      `views.create`), in the page's space, stamped with the view
+ *      (`viewContext`): the pod resolves its trust, and an untrusted view is
+ *      refused before anything is stored. Neither is a person-gesture op.
+ *      `create_document` answers `approved` `{ documentId }`
+ *      (`CreateDocumentAnswerData`); `create_view` answers `approved`
+ *      `{ viewId, documentId? }` (`CreateViewAnswerData`; `documentId` for a
+ *      whiteboard) or `proposed` when the pod holds it for review; a type or
+ *      kind that cannot be made is `denied` with `BAD_REQUEST` before
+ *      anything is sent.
+ *
+ *      A bundle that declares either write needs 76: a pod on 75 refuses the
+ *      op, so it holds the bundle.
+ *
+ *  78  the page and slides editors search the whole pod. `palette.search` with
+ *      `lens: "pod"` (`CELL_BRIDGE_EDITOR_POD_LENS_OPS`) is answered on the
+ *      viewer's whole floor for a cell that edits by hand (`cellEditsByHand`:
+ *      an installed cell of a renderer bundle from Synap that declares
+ *      `save_page` or `save_slides`), as it is for the command bar; every
+ *      other cell is refused. Each row's `workspaceId` says where it lives,
+ *      so the editor can tell a person that something comes from another
+ *      space. An older pod answers for the page's space alone (its host drops
+ *      the ask), so a bundle needs no new pod for it: it must not say "the
+ *      whole pod" to a host under 78 (`hostContract`).
+ *
+ *  79  a failed READ says why (`error-codes.ts`): `UNAUTHORIZED` (signed
+ *      out), `TOO_MANY_REQUESTS` (the host's cap, the door's rate limit) and
+ *      `UNREACHABLE` (no pod answered) join `CELL_BRIDGE_ERROR_CODES`. A
+ *      write's answer never carries them (`cellBridgeWriteErrorCode`): no
+ *      code there still means it is not known whether the change was made. A
+ *      bundle needs nothing new: a host under 79 sends no code for these, and
+ *      the card then says only that it could not be loaded.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 75;
+export const CELL_BRIDGE_CONTRACT_VERSION = 79;

@@ -58,6 +58,7 @@ export const ASKED_AT: Readonly<Record<string, string>> = {
   "automation/update": "PATCH /automations/{automationId}",
   "capability/add_credential": "POST /capabilities/{capabilityId}/credentials",
   "capability/capability.update": "POST /package-updates/{slug}/apply",
+  "capability/delete": "DELETE /capabilities/containers/{id}",
   "capability/delete_credential":
     "DELETE /capabilities/{capabilityId}/credentials/{id}",
   "capability/run": "POST /capabilities/execute",
@@ -151,6 +152,8 @@ export const ASKED_AT: Readonly<Record<string, string>> = {
 
 /** The types whose route is the same whatever they are filed on. */
 export const ASKED_AT_BY_TYPE: Readonly<Record<string, string>> = {
+  // The run plans the send, and files it for the automation's owner.
+  "automation.send": "POST /automations/{automationId}/trigger",
   "capability.install": "POST /capabilities/apply",
   "capability.run": "POST /capabilities/execute",
   "dev.deploy_approval": "POST /proposals/dev-approval",

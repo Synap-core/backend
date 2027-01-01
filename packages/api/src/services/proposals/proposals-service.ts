@@ -481,6 +481,11 @@ export const REVISABLE_FIELDS_BY_TYPE: Readonly<
   // with. Nothing in it is the agent's to change; the person leaves an item
   // out with `rejectItem`, the agent withdraws the pack.
   [HELD_WRITES_PROPOSAL_TYPE]: [],
+  // A send an automation that asks first planned: where it goes, what it
+  // carries and which secret references sign it are the plan the person
+  // approves and the approval sends. Nothing in it is revisable: a revise
+  // that could move the URL would carry the owner's secret elsewhere.
+  "automation.send": [],
 };
 
 /** The first field a patch changes that is not one it may. */
@@ -554,6 +559,8 @@ const PROTECTED_TYPE_REASON: Readonly<Record<string, string>> = {
     "it is what the person answers: which step, and what their answer changes on the record.",
   "vault.grant":
     "it is what the person approves: which secret, for whom, where and for how long. Withdraw it and ask again.",
+  "automation.send":
+    "it is what the person approves: what the automation sends, and where. Run the automation again to plan another send.",
   "personality.create":
     "it names which personality the person approves making. Withdraw it and propose the other one.",
   "personality.update":
