@@ -16,6 +16,16 @@ import {
   unverifiedHoldOutput,
   wasHeldUnverified,
 } from "../node-effects.js";
+import { firedByItsOwnWebhook } from "../../utils/observation-door.js";
+import {
+  nestedRunChain,
+  nextRunCause,
+  rootRunCause,
+} from "../../utils/automation-start.js";
+import {
+  automationChainOfCause,
+  type TransitionCause,
+} from "@synap-core/types/lifecycle";
 
 const read = (rel: string) =>
   readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8");
@@ -67,6 +77,75 @@ describe("the unverified-run gate", () => {
     expect(heldOnUnverifiedRun("brand_new_step")).toBe(true);
     expect(heldOnUnverifiedRun("output", "brand_new_output")).toBe(true);
     expect(heldOnUnverifiedRun("output", undefined)).toBe(true);
+  });
+});
+
+describe("a run fired directly by the webhook its automation is bound to", () => {
+  const bound = {
+    triggerType: "webhook",
+    triggerConfig: { webhookSubscriptionId: "sub-1" },
+  };
+  const delivery = { type: "webhook", webhookSubscriptionId: "sub-1" };
+  const chain = (cause: TransitionCause) => automationChainOfCause(cause)!;
+  const direct = chain(nextRunCause(null, "run-1", "auto-1", true));
+
+  it("is that run, and its chain keeps the mark", () => {
+    expect(firedByItsOwnWebhook(bound, delivery, direct)).toBe(true);
+    expect(direct.unverified).toBe(true);
+    // A released worker fire begins its own chain too.
+    expect(
+      firedByItsOwnWebhook(
+        bound,
+        delivery,
+        chain(rootRunCause("run-2", "auto-1"))
+      )
+    ).toBe(true);
+  });
+
+  it("is not a run of another subscription, trigger type or payload", () => {
+    const no = (
+      automation: { triggerType: string; triggerConfig: unknown },
+      payload: Record<string, unknown> | null
+    ) => expect(firedByItsOwnWebhook(automation, payload, direct)).toBe(false);
+    no(bound, { ...delivery, webhookSubscriptionId: "sub-2" });
+    no({ ...bound, triggerType: "event" }, delivery);
+    no({ ...bound, triggerConfig: {} }, delivery);
+    no({ ...bound, triggerConfig: null }, delivery);
+    no(
+      { ...bound, triggerConfig: { webhookSubscriptionId: "" } },
+      { type: "webhook", webhookSubscriptionId: "" }
+    );
+    no(bound, null);
+    no(bound, { eventType: "external_webhook.received.completed" });
+    // Named in the sender's body only.
+    no(bound, { type: "manual", body: delivery, data: delivery });
+  });
+
+  it("is not a run further down a chain, whatever started the chain", () => {
+    const parent = nextRunCause(null, "run-0", "auto-0", true);
+    const reaction: TransitionCause = {
+      transitionId: "t-1",
+      chainId: "t-1",
+      depth: 1,
+      seenAutomationIds: [],
+    };
+    for (const cause of [parent, reaction]) {
+      expect(
+        firedByItsOwnWebhook(
+          bound,
+          delivery,
+          chain(nextRunCause(cause, "run-1", "auto-1", true))
+        )
+      ).toBe(false);
+    }
+    const child = nestedRunChain(direct, {
+      runId: "run-c",
+      automationId: "auto-c",
+    });
+    expect(child.ok).toBe(true);
+    if (!child.ok) return;
+    expect(child.chain.unverified).toBe(true);
+    expect(firedByItsOwnWebhook(bound, delivery, child.chain)).toBe(false);
   });
 });
 
@@ -122,8 +201,8 @@ describe("every step is classified for an unverified run", () => {
 
   it("the executor asks the gate before both of its dispatch switches", () => {
     const src = read("../automation-executor.ts");
-    const main = /unverifiedHoldOutput\(\s*runContext,\s*node\s*\)/g;
-    const child = /unverifiedHoldOutput\(\s*runContext,\s*childNode\s*\)/g;
+    const main = /unverifiedHoldOutput\(\s*holdGate,\s*node\s*\)/g;
+    const child = /unverifiedHoldOutput\(\s*holdGate,\s*childNode\s*\)/g;
     expect(src.match(main)).toHaveLength(1);
     expect(src.match(child)).toHaveLength(1);
     expect(src.search(main)).toBeLessThan(src.indexOf("switch (node.type) {"));

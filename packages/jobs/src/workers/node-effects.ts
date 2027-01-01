@@ -58,6 +58,10 @@ export const READ_ONLY_NODE_TYPES: ReadonlySet<string> = new Set([
  * the fact (`propose-asserted-pr.ts`) and the verified copy runs the
  * automation in full. Read-only steps run.
  *
+ * ONE exception, decided by the executor (`firedByItsOwnWebhook`): a run fired
+ * directly by the webhook its own automation is bound to runs its steps. Its
+ * chain stays unverified, so everything it causes is held.
+ *
  * The step types: every node type is either read-only (above) or held. An
  * `output` step is classified by its output type below.
  */
@@ -114,13 +118,14 @@ export const UNVERIFIED_STEP_REASON =
 
 /**
  * The output a held step records instead of running, or null when the step
- * runs (a verified run, or a step that is not held).
+ * runs (a verified run, or a step that is not held). `gate.unverified`: this
+ * run's own steps are held, which is not always its chain's mark (above).
  */
 export function unverifiedHoldOutput(
-  runContext: { unverified?: boolean },
+  gate: { unverified?: boolean },
   node: { type: string; data?: unknown }
 ): { status: "unverified"; held: true; reason: string } | null {
-  if (!runContext.unverified) return null;
+  if (!gate.unverified) return null;
   const outputType = (node.data as { outputType?: unknown } | undefined)
     ?.outputType;
   if (!heldOnUnverifiedRun(node.type, outputType)) return null;

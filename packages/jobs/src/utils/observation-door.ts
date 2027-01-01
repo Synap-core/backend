@@ -15,7 +15,10 @@
  * FAIL-CLOSED: unfilled, it THROWS — a step that could not reach the writer
  * fails visibly instead of reporting a fact it never recorded.
  */
-import type { AutomationChainCause } from "@synap-core/types/lifecycle";
+import type {
+  AutomationChainCause,
+  AutomationChainHop,
+} from "@synap-core/types/lifecycle";
 import { observationTrustClass } from "@synap/database";
 
 export interface AutomationObservation {
@@ -74,6 +77,42 @@ export function triggerIsUnverifiedSource(
   return (
     typeof payload.trust === "string" &&
     observationTrustClass(payload.trust) === "asserted"
+  );
+}
+
+/**
+ * Was this run fired DIRECTLY by the inbound webhook its own automation is
+ * bound to? The one unverified run whose own steps write: its person chose
+ * that source and what follows from it, and the ingress checked the delivery's
+ * signature. All of it is read from what the pod stamps:
+ *   - the automation is a webhook one, bound to this subscription now;
+ *   - the run's payload is the matcher's webhook form, naming it at the TOP
+ *     LEVEL (never the sender's `body`);
+ *   - the run begins its chain: no event, fact or parent run came before it.
+ *
+ * Answers only "may this run's own steps write". The chain keeps its
+ * unverified mark, so what the run causes, and a fact it records, stay
+ * unverified.
+ * Amends decisions bc17d17f and 351ef851 (founder, 1 Jan 2027).
+ */
+export function firedByItsOwnWebhook(
+  automation: { triggerType: string; triggerConfig: unknown },
+  payload: Record<string, unknown> | null | undefined,
+  chain: AutomationChainHop
+): boolean {
+  const bound = (
+    automation.triggerConfig as { webhookSubscriptionId?: unknown } | null
+  )?.webhookSubscriptionId;
+  return (
+    automation.triggerType === "webhook" &&
+    typeof bound === "string" &&
+    bound !== "" &&
+    payload?.type === "webhook" &&
+    payload.webhookSubscriptionId === bound &&
+    chain.rootRunId === chain.automationRunId &&
+    chain.chainDepth <= 1 &&
+    chain.chainAutomationIds.length === 1 &&
+    chain.chainAutomationIds[0] === chain.automationId
   );
 }
 

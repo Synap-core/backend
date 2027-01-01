@@ -180,6 +180,7 @@ import {
   type AiCapReason,
 } from "./ai-dispatch-budget.js";
 import { resettleAutomationRunFromChildren } from "../utils/automation-parent-settle.js";
+import { firedByItsOwnWebhook } from "../utils/observation-door.js";
 import {
   capPreviewValue,
   describeReadStep,
@@ -609,6 +610,13 @@ async function executeAutomationFlow(params: {
     ...automationContext,
     focusSessionId: runSessionId,
     focusSessionOwned: sessionOwned,
+  };
+  // Are this run's OWN steps held? Kept apart from `runContext.unverified`,
+  // which the chain hands on whatever this answers (`firedByItsOwnWebhook`).
+  const holdGate = {
+    unverified:
+      runContext.unverified === true &&
+      !firedByItsOwnWebhook(automation, run.triggerPayload, runContext),
   };
   // What a capability step hands a builtin verb about this run (decision D4:
   // a bound refresher's `document.update` is judged as the run's agent, in
@@ -1267,7 +1275,7 @@ async function executeAutomationFlow(params: {
 
           // UNVERIFIED RUN: a step that writes or reaches outside is held, and
           // records why (decision bc17d17f). Read-only steps run below.
-          const held = unverifiedHoldOutput(runContext, node);
+          const held = unverifiedHoldOutput(holdGate, node);
           if (held) {
             output = held;
             succeeded = true;
@@ -1612,10 +1620,7 @@ async function executeAutomationFlow(params: {
 
                     // UNVERIFIED RUN: a body step that writes is held, as in
                     // the main pass.
-                    const childHeld = unverifiedHoldOutput(
-                      runContext,
-                      childNode
-                    );
+                    const childHeld = unverifiedHoldOutput(holdGate, childNode);
                     if (childHeld) {
                       iterationResults.push({
                         iteration: i,
