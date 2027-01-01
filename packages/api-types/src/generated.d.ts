@@ -29142,6 +29142,22 @@ export interface TimeWindowResult {
 	temporalFields: number;
 }
 /**
+ * WHO IS SHOWN a request an AI turn filed (`ai:proposal`, the turn's frames).
+ *
+ * An ordinary request is shown to the room the turn runs in. A personal one
+ * (`personal-proposal-targets.ts`, @synap/database) is its person's alone: the
+ * room hears nothing of it, and the sender of the turn reads it only when it
+ * is theirs; else they are told its id and one word (`filer-view.ts`).
+ */
+/** What a turn's stream says of a request it filed. */
+export interface TurnProposal {
+	proposalId: string;
+	toolName: string;
+	description: string;
+	/** The session it belongs to, when its row has one. */
+	sessionId?: string;
+}
+/**
  * Acknowledgment integrity for the write doors: the shared pieces.
  *
  * A retried write is held by the ONE write wrapper (`routers/mcp/write-receipt.ts`,
@@ -32407,6 +32423,8 @@ export type DocumentPdfExportAnswer = {
 	status: "created";
 	title: string;
 } | {
+	/** Set when the request is another person's own: it waits for them. */
+	hint?: string;
 	proposalId: string | null;
 	reviewUrl: string | null;
 	status: "proposed";
@@ -38523,6 +38541,8 @@ export type ExecuteCapabilityResult = {
 	skillId: string;
 } | {
 	ackState: WriteAckState;
+	/** `WAITS_FOR_ACCOUNT_OWNER`: the request is another person's own. */
+	hint?: string;
 	kind: "proposed";
 	proposalId: string;
 	/**
@@ -44268,6 +44288,8 @@ export interface CancelRecordItem {
 	kind: "chat_turn" | "job" | "proposal";
 	id: string;
 	detail: string;
+	/** Told to whoever cancels, never kept on the session others read. */
+	filerOnly?: true;
 }
 export interface SessionCancelOutcome {
 	stopped: CancelRecordItem[];
@@ -57647,12 +57669,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | undefined;
 				channelId: string;
 				content: string;
-				createdProposals: {
-					description: string;
-					proposalId: string;
-					sessionId?: string;
-					toolName: string;
-				}[];
+				createdProposals: TurnProposal[];
 				entities: {
 					status: string;
 					title: string;
@@ -79559,6 +79576,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				threadId: string | null;
 				track?: ProposalTrack;
 				updatedAt: Date;
+				viewerCanRefuse: boolean;
 				viewerCanReview: boolean;
 				viewerCanReviewReason: string;
 				waits: ProposalWaits;
@@ -79729,6 +79747,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					threadId: string | null;
 					track?: ProposalTrack;
 					updatedAt: Date;
+					viewerCanRefuse: boolean;
 					viewerCanReview: boolean;
 					viewerCanReviewReason: string;
 					waits: ProposalWaits;
@@ -79834,6 +79853,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					threadId: string | null;
 					track?: ProposalTrack;
 					updatedAt: Date;
+					viewerCanRefuse: boolean;
 					viewerCanReview: boolean;
 					viewerCanReviewReason: string;
 					waits: ProposalWaits;
@@ -82727,6 +82747,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				success: boolean;
 			} | {
 				executionTimeMs: number;
+				hint?: string | undefined;
 				proposalId: string;
 				proposed: true;
 				success: false;
