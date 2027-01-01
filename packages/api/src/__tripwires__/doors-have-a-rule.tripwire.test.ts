@@ -20,8 +20,9 @@
  *    the list shows it;
  *  - doors outside these six sets: the other Hono doors (`/api/files`,
  *    `/api/chat`, …) and live rooms;
- *  - a step kind other than an output, and an effect, have no place to write
- *    a rule yet: they stay listed.
+ *  - a step kind other than an output has no place to write a rule yet; an
+ *    effect states its rule in `services/reactions/effect-doors.ts` (none of
+ *    the listed ones has): they stay listed.
  */
 import { readFileSync } from "node:fs";
 import { OpenAPIHono } from "@hono/zod-openapi";
@@ -29,6 +30,7 @@ import { describe, expect, it } from "vitest";
 import {
   actionDoors,
   DOOR_KINDS,
+  effectDoors,
   hubRouteDoors,
   servedDoors,
   toolDoor,
@@ -154,6 +156,20 @@ describe("tripwire: every door has a rule or is on the shrinking list", () => {
     );
     expect(unlisted(actionDoors(withAdded, "app action"), LIST)).toEqual([
       "app action: zzDoor.bare",
+    ]);
+  });
+
+  it("control: a reaction effect with a rule is not without one; with neither rule nor row it is red", () => {
+    const got = effectDoors({ zzRuled: RULE }, [
+      "zzRuled",
+      "zzBare",
+      "roll_up",
+    ]);
+    expect(find(got, "zzRuled")).toMatchObject({ from: "written", rule: RULE });
+    expect(unlisted(got, LIST)).toEqual(["reaction effect: zzBare"]);
+    // A listed effect that gains a rule must leave the list.
+    expect(stale(effectDoors({ roll_up: RULE }, ["roll_up"]), LIST)).toEqual([
+      "reaction effect: roll_up",
     ]);
   });
 
