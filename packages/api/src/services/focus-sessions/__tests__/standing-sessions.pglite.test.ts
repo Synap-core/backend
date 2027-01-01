@@ -365,13 +365,18 @@ describe("the backfill of pending proposals filed with no session", () => {
        values ($1, $2, $3, 'update', '{"actsWithAccountOf":null,"title":"v"}'::jsonb, 'pending', $4, $5, $6)`,
       [id, targetType, targetId, USER, agent, sessionId]
     );
-  const read = async (id: string) =>
-    (
+  // What the backfill writes: its session and the stamps of the binding
+  // (whose a request is is another door's, and left out).
+  const read = async (id: string) => {
+    const row = (
       await q<{ session_id: string | null; data: Record<string, unknown> }>(
         `select session_id, data from proposals where id = $1`,
         [id]
       )
     ).rows[0]!;
+    const { actsWithAccountOf: _reading, ...data } = row.data;
+    return { ...row, data };
+  };
 
   it("binds each through the live door, once, and leaves a bound row alone", async () => {
     registerProposalSessionBinder(bindProposalToStandingSession);

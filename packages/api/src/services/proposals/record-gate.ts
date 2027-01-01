@@ -32,6 +32,7 @@
 import { TRPCError } from "@trpc/server";
 import { createLogger } from "@synap-core/core";
 import {
+  ACTS_WITH_ACCOUNT_OF_KEY,
   db,
   and,
   drizzleSql,
@@ -407,6 +408,20 @@ async function namedIdRows(proposalIds: readonly string[]) {
 }
 
 /** The words of a request a row may carry, each emptied when withheld. */
+/** A request's words emptied, its reading (whose it is) kept. */
+function readingOf(data: unknown): Record<string, unknown> {
+  return data &&
+    typeof data === "object" &&
+    !Array.isArray(data) &&
+    Object.hasOwn(data, ACTS_WITH_ACCOUNT_OF_KEY)
+    ? {
+        [ACTS_WITH_ACCOUNT_OF_KEY]: (data as Record<string, unknown>)[
+          ACTS_WITH_ACCOUNT_OF_KEY
+        ],
+      }
+    : {};
+}
+
 const EMPTIED = {
   data: {},
   nameData: {},
@@ -460,6 +475,8 @@ export async function leaveUnreadableRequestsUnnamed<R extends { id: string }>(
     if (!ids && !hidden.has(row.id)) return row;
     const words = row as Partial<Record<keyof typeof EMPTIED, unknown>>;
     const shown = (key: keyof typeof EMPTIED): unknown => {
+      // Whose it is stays with the row: a reader after this one judges it.
+      if (!ids && key === "data") return readingOf(words.data);
       if (!ids) return EMPTIED[key];
       switch (key) {
         case "data":
