@@ -1,40 +1,72 @@
 /**
- * A playbook's `subjectProfile.filter` against ONE entity — evaluated by the
- * pod, so every surface that offers "run this on this record" (the entity
- * action strip, capture's route suggestions) agrees on which records it fits.
+ * Each playbook's stored `subjectProfile.filter` against ONE record, for every
+ * surface that offers "run this on this record" (the entity action strip,
+ * capture's route suggestions) and for binding a session to a process. Read by
+ * the find step's own reader and the one filter compiler, so a playbook is
+ * offered on exactly the records its scheduled runs would take.
  *
- * Readable shape: a flat `{ property: literal }` record — exact equality on the
- * entity's `properties` (the `when.propertyEquals` grammar). Anything else (a
- * query string, operators, nesting) cannot be read safely: `unreadable`, and
- * the caller decides (the entity strip skips it; ranking keeps it).
- *
- * Limit, stated: a role-facet subject's properties live on `entity_facets`, not
- * on the entity — a filter on a facet property reads the entity's own bag.
- * PURE.
+ * `unreadable`: the filter cannot be read, and the caller decides (the strip
+ * and the binding leave the playbook out; ranking keeps it). A failed read
+ * throws. The caller has already found the record readable for `userId`.
  */
+import { recordClausesMet } from "@synap/jobs/utils/record-clause.js";
+import {
+  QueryFilterParseError,
+  readStoredFilter,
+} from "@synap/jobs/utils/stored-filter-words.js";
 
 export type SubjectFilterVerdict = "pass" | "fail" | "unreadable";
 
-function isScalar(v: unknown): boolean {
-  return (
-    v === null ||
-    typeof v === "string" ||
-    typeof v === "number" ||
-    typeof v === "boolean"
-  );
+interface FilteredPlaybook {
+  id: string;
+  subjectProfile: unknown;
 }
 
-export function evaluateSubjectFilter(
-  filter: unknown,
-  properties: Record<string, unknown> | null | undefined
-): SubjectFilterVerdict {
-  if (filter === undefined || filter === null) return "pass";
-  if (typeof filter === "string")
-    return filter.trim() === "" ? "pass" : "unreadable";
-  if (typeof filter !== "object" || Array.isArray(filter)) return "unreadable";
-  const entries = Object.entries(filter as Record<string, unknown>);
-  if (entries.some(([, want]) => !isScalar(want))) return "unreadable";
-  return entries.every(([k, want]) => Object.is(properties?.[k], want))
-    ? "pass"
-    : "fail";
+function filterOf(p: FilteredPlaybook): { filter?: unknown; kind?: string } {
+  const sp = p.subjectProfile as {
+    filter?: unknown;
+    profileSlug?: unknown;
+  } | null;
+  return {
+    filter: sp?.filter,
+    ...(typeof sp?.profileSlug === "string" ? { kind: sp.profileSlug } : {}),
+  };
+}
+
+/** The verdict of every playbook handed over: no filter passes, with no read. */
+export async function subjectFilterVerdicts(input: {
+  recordId: string;
+  userId: string;
+  playbooks: readonly FilteredPlaybook[];
+}): Promise<Map<string, SubjectFilterVerdict>> {
+  const verdicts = new Map<string, SubjectFilterVerdict>();
+  const asks = input.playbooks.flatMap((p) => {
+    const { filter, kind } = filterOf(p);
+    try {
+      const stored = readStoredFilter(filter);
+      verdicts.set(p.id, stored.length > 0 ? "fail" : "pass");
+      if (stored.length === 0) return [];
+      return [
+        {
+          id: p.id,
+          clause: { stored, ...(kind ? { kind } : {}) },
+          createdBy: input.userId,
+          workspaceId: null,
+          // Shown to `userId` alone, who reads it (this file's doc).
+          readable: true as const,
+        },
+      ];
+    } catch (err) {
+      if (!(err instanceof QueryFilterParseError)) throw err;
+      verdicts.set(p.id, "unreadable");
+      return [];
+    }
+  });
+  const met = await recordClausesMet({
+    recordIds: [input.recordId],
+    asks,
+    onRefused: (id) => void verdicts.set(id, "unreadable"),
+  });
+  for (const id of met.get(input.recordId) ?? []) verdicts.set(id, "pass");
+  return verdicts;
 }

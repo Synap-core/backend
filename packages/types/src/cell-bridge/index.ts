@@ -326,6 +326,7 @@ export {
   CELL_BRIDGE_PERSON_ONLY_READ_OPS,
   isCellBridgePersonOnlyReadOp,
   SOURCE_LIVE_CURSOR_MAX_CHARS,
+  DOCUMENT_IMAGE_SRC_MAX_CHARS,
   PALETTE_ROUTE_QUERY_MAX_CHARS,
   RECENT_OPENED_MAX,
   RECENT_OPENED_DEFAULT,
@@ -838,12 +839,14 @@ export {
   cellBridgeWriteRefusal,
   CREATE_RULE_FRAME_SCOPES,
   CREATE_RULE_NEEDS_SPACE,
+  SEND_LINE_TARGET_KINDS,
   createRuleFrameScope,
   commandArgumentValues,
   SESSION_START_PROPOSED,
   RUN_COMMAND_MAX_ARGUMENTS,
   type CreateRuleFrameScopeKind,
   cellMayAct,
+  cellMaySendPersonOp,
   isCellBridgePersonWriteOp,
   isCellBridgeWriteOp,
   pickBridgeFields,
@@ -856,6 +859,8 @@ export {
   type CellBridgeMutateResult,
   type CellBridgeWriteOp,
   type KeepLinkAnswerData,
+  type SendLineAnswerData,
+  type SendLineTargetKind,
   type CellBridgeWritePayload,
 } from "./write-ops.js";
 export {
@@ -1004,6 +1009,7 @@ export {
   CHAT_SLASHABLE_SCHEMA_MAX_CHARS,
   CHAT_SLASHABLE_SOURCES,
   FILE_IMAGE_FRAME_ANSWER_MAX_CHARS,
+  FILE_IMAGE_FRAME_LARGE_MAX_BYTES,
   FILE_IMAGE_FRAME_MAX_BYTES,
   FILE_IMAGE_FRAME_MIME_TYPES,
   chatSlashablesAnswer,
@@ -1038,3 +1044,11 @@ export {
   type PagePictureAnswer,
   type PagePictureNoneReason,
 } from "./page-picture.js";
+export {
+  DOCUMENT_IMAGE_FAILURES,
+  documentImageT,
+  isDocumentImageRetryable,
+  isInlineDocumentImage,
+  type DocumentImageAnswer,
+  type DocumentImageFailure,
+} from "./document-image.js";

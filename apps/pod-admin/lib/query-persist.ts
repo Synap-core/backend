@@ -93,6 +93,8 @@ const NEVER_PERSIST_PATH_WORDS = [
  * `connectors.liveRecords`: a live source's list, which its service lets the
  * pod show and forbids it to keep.
  *
+ * `documents.image`: an image's bytes, up to megabytes each.
+ *
  * `shares.openPage` and `shares.listPageShares`: a page somebody stops sharing
  * must not stay readable from this browser's disk, nor the addresses it was
  * shared with. `shares.viewPerson` and `shares.listViewCopies`: the same for
@@ -102,6 +104,7 @@ const NEVER_PERSIST_PATHS = [
   "renderers.hostModules",
   "renderers.hostModuleManifest",
   "connectors.liveRecords",
+  "documents.image",
   "shares.openPage",
   "shares.listPageShares",
   "shares.viewPerson",
@@ -120,6 +123,8 @@ const NEVER_PERSIST_FRAME_OPS: ReadonlySet<string> = new Set([
   "graph.skeleton",
   // A deck holds its speaker's notes, and is read anew each time it opens.
   "slides.get",
+  // A page as it is edited: read anew each time it opens, its pictures with it.
+  "pageLayout.get",
   ...CELL_BRIDGE_PERSON_ONLY_READ_OPS,
 ]);
 

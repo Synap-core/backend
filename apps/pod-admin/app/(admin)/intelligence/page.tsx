@@ -18,6 +18,7 @@
 
 import { Sparkles } from "lucide-react";
 import { Suspense } from "react";
+import { useT } from "../../../lib/i18n/locale-provider";
 import { navWord } from "../components/copy";
 import { UrlTabs, type UrlTab } from "../components/url-tabs";
 import { PageShell } from "../components/page-header";
@@ -25,9 +26,11 @@ import {
   INTELLIGENCE_TABS,
   INTELLIGENCE_TAB_PARAM,
 } from "./_lib/intelligence-model";
+import { PROVIDER_CATALOGS } from "./_lib/copy";
 import { ModelsTab } from "./_lib/models-tab";
 import { ServiceTab } from "./_lib/service-tab";
 import { YourAiTab } from "./_lib/your-ai-tab";
+import { useSettingsTitle } from "../components/use-settings-title";
 
 const CONTENT: Record<
   (typeof INTELLIGENCE_TABS)[number]["key"],
@@ -38,13 +41,14 @@ const CONTENT: Record<
   service: <ServiceTab />,
 };
 
-const SECTIONS: UrlTab[] = INTELLIGENCE_TABS.map((t) => ({
-  key: t.key,
-  label: t.label,
-  content: CONTENT[t.key],
-}));
-
 export default function IntelligencePage() {
+  const settingsTitle = useSettingsTitle("aiProviders");
+  const t = useT(PROVIDER_CATALOGS);
+  const sections: UrlTab[] = INTELLIGENCE_TABS.map(({ key }) => ({
+    key,
+    label: t(`tab.${key}`),
+    content: CONTENT[key],
+  }));
   return (
     <PageShell>
       <header className="mb-6 flex items-start gap-3">
@@ -60,21 +64,19 @@ export default function IntelligencePage() {
         </span>
         <div className="flex flex-col gap-1">
           <h1 className="font-heading type-title font-medium tracking-tight text-foreground">
-            {navWord("intelligence")}
+            {settingsTitle}
           </h1>
-          <p className="type-caption text-foreground/65">
-            Your AI, the models it may use, and the service that runs it.
-          </p>
+          <p className="type-caption text-foreground/65">{t("page.lead")}</p>
         </div>
       </header>
 
       {/* `UrlTabs` reads `useSearchParams`, which must sit under Suspense;
           the default section is what the reader would see first anyway. */}
-      <Suspense fallback={SECTIONS[0]!.content}>
+      <Suspense fallback={sections[0]!.content}>
         <UrlTabs
           param={INTELLIGENCE_TAB_PARAM}
-          ariaLabel={`${navWord("intelligence")} sections`}
-          tabs={SECTIONS}
+          ariaLabel={t("page.sections", { page: navWord("intelligence") })}
+          tabs={sections}
         />
       </Suspense>
     </PageShell>

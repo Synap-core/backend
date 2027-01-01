@@ -153,6 +153,11 @@ describe("the built-in rules", () => {
         55,
       ],
       [
+        "builtin:reopened-goal-told",
+        "A goal somebody else reopens tells its person",
+        55,
+      ],
+      [
         "builtin:run-without-its-subject-told",
         "A playbook that cannot start for its record tells you",
         55,
@@ -447,7 +452,7 @@ describe("the built-in rules", () => {
     expect(stopped!.terminal).toBeUndefined();
   });
 
-  it("the built-ins listen to proposals, runs, outside facts, decisions, a run that could not start, an automation turned off, a pod key made or replaced, slots, sessions and their steps, things, edits, links, a reviewed import and a goal's update only", () => {
+  it("the built-ins listen to proposals, runs, outside facts, decisions, a run that could not start, an automation turned off, a pod key made or replaced, slots, sessions and their steps, things, edits, links, a reviewed import, a goal's start and its update only", () => {
     // A fact rule (R4) has no subjectType: a built-in that became one shows
     // here as `fact:<types>`, never silently drops out of the list.
     const heard = BUILT_IN_REACTIONS.map((r) =>
@@ -483,6 +488,7 @@ describe("the built-in rules", () => {
       "fact:proposal.approved.completed",
       "fact:proposal.created.completed",
       "fact:relation.create.completed",
+      "fact:track.create.completed",
       "fact:track.update.completed",
       "focus_session",
       "playbook_run",
@@ -582,6 +588,7 @@ describe("the one list", () => {
       "builtin:ended-goal-tells-waiting",
       CRITERIA_UNMET_REACTION_ID,
       "builtin:recounted-goal-told",
+      "builtin:reopened-goal-told",
       "builtin:run-without-its-subject-told",
       "builtin:approved-change-is-counted",
       "builtin:turned-off-automation-told",
@@ -666,6 +673,7 @@ describe("the one list", () => {
       "builtin:delivered-thing-unblocks-waiting",
       "builtin:answer-rechecks-what-it-named",
       "builtin:ended-goal-tells-waiting",
+      "builtin:reopened-goal-told",
       "builtin:turned-off-automation-told",
       "builtin:ended-event-gets-its-recap",
       "builtin:left-out-conversation-told",
@@ -992,6 +1000,8 @@ describe("the guards", () => {
       "builtin:delivered-thing-unblocks-waiting",
       "builtin:answer-rechecks-what-it-named",
       "builtin:ended-goal-tells-waiting",
+      // One notice to one person.
+      "builtin:reopened-goal-told",
       "builtin:run-without-its-subject-told",
       "builtin:turned-off-automation-told",
       "builtin:ended-event-gets-its-recap",

@@ -182,6 +182,10 @@ describe("mayPersistQueryKey: never a secret or a security read", () => {
     expect(mayPersistQueryKey(read("source.live"))).toBe(false);
     expect(mayPersistQueryKey(read("source.image"))).toBe(false);
     expect(mayPersistQueryKey(key("connectors.liveRecords", {}))).toBe(false);
+    // An image of a document: megabytes of bytes, in memory only.
+    expect(mayPersistQueryKey(key("documents.image", { src: "x" }))).toBe(
+      false
+    );
   });
 
   it("refuses every query this app reads once per page life (staleTime: Infinity)", () => {

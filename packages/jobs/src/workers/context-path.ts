@@ -8,6 +8,7 @@ import {
   recordUnresolvedReference,
   type UnresolvedReferenceReason,
 } from "./unresolved-references.js";
+import { refuseWithheldRecord } from "../utils/withheld-record.js";
 import type { StepContext } from "./automation-executor-types.js";
 
 /**
@@ -124,12 +125,14 @@ export function resolveContextPath(
  * `resolveContextPath` + diagnostics. Use at every site that resolves a
  * user-authored `{{...}}` value binding (whole-string reference, pipe argument,
  * loop iterator) — the string-interpolation sites are covered by
- * `resolveTemplate`.
+ * `resolveTemplate`. Throws on the record a run is not handed
+ * (`refuseWithheldRecord`), as `resolveTemplate` does.
  */
 export function resolveReferencePath(
   path: string,
   context: StepContext
 ): unknown {
+  refuseWithheldRecord(parseContextPath(path), context);
   const { value, miss } = lookupContextPath(path, context);
   if (miss) recordUnresolvedReference(path.trim(), miss);
   return value;

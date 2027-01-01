@@ -30,6 +30,7 @@ import {
   ModalHeader,
   Spinner,
 } from "@heroui/react";
+import { resolveActionLabel } from "@synap-core/types/vocabulary";
 import { useEffect, useRef, type ReactNode } from "react";
 
 interface ConfirmModalProps {
@@ -72,8 +73,8 @@ interface ConfirmModalProps {
    */
   children?: ReactNode;
   /**
-   * The Cancel button's words, from the caller's catalog (a page that speaks
-   * French: the document's Make release). English when omitted.
+   * The Cancel button's words, from the caller's catalog. The vocabulary's
+   * "Cancel" (in the reader's language) when omitted.
    */
   cancelLabel?: string;
 }
@@ -89,7 +90,7 @@ export function ConfirmModal({
   confirmColor = "danger",
   isConfirmDisabled = false,
   children,
-  cancelLabel = "Cancel",
+  cancelLabel = resolveActionLabel("cancel", "imperative"),
 }: ConfirmModalProps) {
   // The keyboard keeps its place (dogfood, 18 Dec 2026, Make release): the
   // pressed confirm stays focusable while the request runs (HeroUI's

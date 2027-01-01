@@ -177,6 +177,9 @@ ALTER TABLE "invites" ADD COLUMN IF NOT EXISTS "created_at" timestamp with time 
 -- the end of this file (the migrations-0339/0340 tests slice on it).
 ALTER TABLE "invites" ADD COLUMN IF NOT EXISTS "token_digest" text;
 CREATE UNIQUE INDEX IF NOT EXISTS "invites_token_digest_key" ON "invites" ("token_digest");
+-- earlier_token_digests (migration 0612): the earlier links that still open a
+-- pending pod or space invite. Not written "-- 0612:" (see token_digest).
+ALTER TABLE "invites" ADD COLUMN IF NOT EXISTS "earlier_token_digests" text[];
 -- project_id / resource_type / resource_id (migration 0529): a 'project'
 -- invite seats a guest on one project and names the shared record. Its FK to
 -- `projects` is added by 0529 itself (`projects` is created later, by 0151).
@@ -2503,6 +2506,9 @@ ALTER TABLE "skills" ADD COLUMN IF NOT EXISTS "intent" text;
 -- 0368: how this verb's parameters are read from its intent's input (NULL =
 -- not offered to apps for the intent). A RE_APPROVAL field.
 ALTER TABLE "skills" ADD COLUMN IF NOT EXISTS "input_map" jsonb;
+-- 0610: what this verb offers for something typed (NULL = nothing). Not a
+-- RE_APPROVAL field.
+ALTER TABLE "skills" ADD COLUMN IF NOT EXISTS "offer" jsonb;
 -- 0330: the URL patterns a READER verb declares (`urls` in the catalog; grammar
 -- in `@synap-core/types/url-read`). NULL = not a reader. A RE_APPROVAL field.
 ALTER TABLE "skills" ADD COLUMN IF NOT EXISTS "url_patterns" text[];
@@ -2690,6 +2696,7 @@ CREATE TABLE IF NOT EXISTS "agent_templates" (
   "doors"        jsonb,
   "home"         jsonb,
   "mark"         text,
+  "install_package" text,
   "connect"      jsonb,
   "tried_hash"   text,
   "tried_at"     timestamp with time zone,

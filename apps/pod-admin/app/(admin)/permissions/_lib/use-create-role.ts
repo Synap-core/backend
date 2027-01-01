@@ -70,7 +70,7 @@ export function useCreateRole(roles: readonly GrantRole[]) {
   };
 }
 
-/** "Standard (copy)", else "Standard (copy) 2"… the first name not taken. */
+/** "Normal (copy)", else "Normal (copy) 2"… the first name not taken. */
 function nextCopyName(base: string, roles: readonly GrantRole[]): string {
   const taken = new Set(roles.map((r) => r.name.trim()));
   if (!taken.has(base)) return base;

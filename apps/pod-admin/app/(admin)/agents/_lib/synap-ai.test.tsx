@@ -116,7 +116,8 @@ vi.mock("react", async (importOriginal) => {
 });
 
 import { navHref } from "../../../../lib/console-nav";
-import AgentsPage from "../page";
+import AgentsRoute from "../page";
+import { ConsoleRoleProvider } from "../../components/side-nav-role";
 import AgentPage from "../[id]/page";
 import { SynapAiAccess } from "../../../_lib/access/synap-ai-access";
 import { KeySections } from "../../keys/_lib/key-sections";
@@ -128,6 +129,13 @@ import {
   grantSubjectLabel,
   isKindQualifiedGrantSubject,
 } from "@synap-core/types/grants";
+
+// These are the admin page's rules; a member gets another page.
+const AgentsPage = () => (
+  <ConsoleRoleProvider role="admin">
+    <AgentsRoute />
+  </ConsoleRoleProvider>
+);
 
 const ME = "44444444-4444-4444-8444-444444444444";
 const KEY = "e34d39dc-a912-4fec-86aa-d3b7affd1f7c";

@@ -26,9 +26,15 @@ vi.mock("@synap/database", async (importOriginal) => {
 
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { FOCUS_SESSION_CLOSED_EVENT_TYPE } from "../../focus-sessions/close-event.js";
-import { projectFact } from "./project-subject.js";
+import { writePodSettingsKey } from "../../media-copy/backfill-media-copy.js";
+import {
+  NEEDS_YOU_PROJECTION_SETTING,
+  needsYouProjectionReactor,
+} from "./reactor.js";
+import { projectFact, targetsMovedBy } from "./project-subject.js";
 import { signalIdOfStored } from "./diff.js";
-import { projectPerson, signalIdOfPersonKey } from "./person-projector.js";
+import { signalIdOfPersonKey } from "./kinds.js";
+import { projectPerson } from "./person-projector.js";
 
 const ME = "user-me";
 
@@ -80,7 +86,7 @@ describe("needs-you projector: a person's kinds", { timeout: 60_000 }, () => {
     const id = randomUUID();
     await q(
       `insert into notifications (id, user_id, type, category, priority, title, source_type, source_id, status)
-       values ($1, $2, 'test.unregistered', 'ai', 'normal', 'Look at this', 'entity', $3, 'unread')`,
+       values ($1, $2, 'inbox.priority_item', 'ai', 'normal', 'Look at this', 'entity', $3, 'unread')`,
       [id, ME, randomUUID()]
     );
     const created = fact("notification.created.completed", id);
@@ -117,6 +123,41 @@ describe("needs-you projector: a person's kinds", { timeout: 60_000 }, () => {
     expect(settled!.settled_at).not.toBeNull();
   });
 
+  it("an event queues one job per session and per person it moves", async () => {
+    await writePodSettingsKey(NEEDS_YOU_PROJECTION_SETTING, true);
+    const [id, session] = [randomUUID(), randomUUID()];
+    await q(
+      `insert into proposals (id, target_type, target_id, proposal_type, data, status, created_by, session_id)
+       values ($1, 'entity', $2, 'create', '{"title":"Beta"}'::jsonb, 'pending', $3, $4)`,
+      [id, randomUUID(), ME, session]
+    );
+    const send = vi.fn(async () => null);
+    await needsYouProjectionReactor.handler(
+      {
+        subjectType: "proposal",
+        action: "created",
+        subjectId: id,
+        eventId: "event",
+        userId: ME,
+      } as never,
+      { boss: { send } } as never
+    );
+    const slot = { singletonSeconds: 10, singletonNextSlot: true };
+    expect(send.mock.calls).toEqual([
+      [
+        "needs-you-projection",
+        { sessionId: session, factId: "event" },
+        { singletonKey: `needs-you-projection:session:${session}`, ...slot },
+      ],
+      [
+        "needs-you-projection",
+        { userId: ME, family: "proposal", factId: "event" },
+        { singletonKey: `needs-you-projection:proposal:${ME}`, ...slot },
+      ],
+    ]);
+    await q(`delete from proposals where id = $1`, [id]);
+  });
+
   it("access: a key request is filed, deciding it settles it", async () => {
     const id = randomUUID();
     await q(
@@ -135,6 +176,54 @@ describe("needs-you projector: a person's kinds", { timeout: 60_000 }, () => {
         await projectFact(fact("apiKey.create.completed", randomUUID()));
       }
     );
+  });
+
+  it("a thing that moves brings the rows about it, and nobody else's", async () => {
+    const [thing, other, session] = [randomUUID(), randomUUID(), randomUUID()];
+    const row = (
+      kind: string,
+      key: string,
+      at: { session?: string; subject?: string; blocks?: string }
+    ) =>
+      q(
+        `insert into needs_you_items (attention_key, user_id, kind, session_id, subject_id, title, signal, needs_you_class, occurred_at)
+         values ($1, $2, $3, $4, $5, 't', $6::jsonb, 'needs_you', now())`,
+        [
+          key,
+          ME,
+          kind,
+          at.session ?? null,
+          at.subject ?? null,
+          JSON.stringify(
+            at.blocks ? { blocks: { thing: { id: at.blocks } } } : {}
+          ),
+        ]
+      );
+    await row("owed-slot", "asks", { session, blocks: thing });
+    await row("owed-slot", "asks-other", { session: other, blocks: other });
+    // A set of decisions to review names them all.
+    await row("access-request", "decisions", { subject: `${other},${thing}` });
+    const moved = (subjectId: string) =>
+      targetsMovedBy({ factType: "entity.transition.completed", subjectId });
+    expect(await moved(thing)).toEqual(
+      expect.arrayContaining([
+        { sessionId: session },
+        { userId: ME, family: "access" },
+      ])
+    );
+    expect(await moved(thing)).toHaveLength(2);
+    expect(await moved(randomUUID())).toEqual([]);
+    await q(`delete from needs_you_items where title = 't'`);
+  });
+
+  it("an access decision and an approval both bring the access rows", async () => {
+    for (const factType of [
+      "access_request.decided.completed",
+      "proposal.transition.completed",
+    ])
+      expect(
+        await targetsMovedBy({ factType, subjectId: randomUUID(), userId: ME })
+      ).toContainEqual({ userId: ME, family: "access" });
   });
 
   it("invite: an open one is filed, an expired one settles", async () => {

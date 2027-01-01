@@ -14,7 +14,17 @@ import {
   varchar,
 } from "drizzle-orm/pg-core";
 
-export type UserResourceType = "entity" | "view" | "inbox_item";
+export type UserResourceType =
+  | "entity"
+  | "view"
+  | "inbox_item"
+  // Opens only (`resourceState.open`): no pin, star or size.
+  | "document"
+  | "session"
+  | "track"
+  | "project"
+  | "workspace"
+  | "playbook";
 export type ResourceSemanticSize = "small" | "medium" | "large";
 
 export const userResourceState = pgTable(

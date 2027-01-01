@@ -34,7 +34,7 @@ import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
 
 import {
   navSection,
-  sectionFor,
+  sectionPagesFor,
   type NavItem,
   type NavSectionId,
 } from "../../../lib/console-nav";
@@ -64,7 +64,7 @@ import {
 import type { NeedsYouRow } from "../home/_lib/needs-you";
 import { en, fr } from "./section-hub-copy";
 import { type StatusKind } from "./status-pill";
-import { useConsoleGate, useConsoleRole } from "./side-nav-role";
+import { useConsoleRole } from "./side-nav-role";
 
 const CATALOGS = { en, fr };
 const SHELL_CATALOGS = { en: shellEn, fr: shellFr };
@@ -163,13 +163,10 @@ function useSectionReads(want: ReadonlySet<ReadKey>): {
 /** A section's dashboard as this viewer sees it: its reads, words and model. */
 export function useSectionDashboard(id: HubSectionId) {
   const role = useConsoleRole();
-  // The pages this viewer may open, as the side nav lists them (an owner
-  // who keeps operations off opens them all).
-  const opens = useConsoleGate();
   const locale = useConsoleLocale();
   const t = useT(CATALOGS);
   const ts = useT(SHELL_CATALOGS);
-  const pages = sectionFor(navSection(id), role, opens)?.pages ?? [];
+  const pages = sectionPagesFor(navSection(id), role);
   const title = ts(`nav.section.${id}`);
   const { reads, retry } = useSectionReads(readsFor(pages));
   const dashboard = buildSectionDashboard({
@@ -197,8 +194,11 @@ export function SectionHub({
   id,
   before,
   after,
+  heading,
 }: {
   id: HubSectionId;
+  /** The page's title, where it is not the section's own name. */
+  heading?: string;
   /** Drawn above the dashboard (what cannot wait: a security ask). */
   before?: ReactNode;
   /** Drawn under the dashboard (this section's own longer read-outs). */
@@ -210,10 +210,10 @@ export function SectionHub({
 
   return (
     <PageShell>
-      <PageHeader title={title} description={about} />
+      <PageHeader title={heading ?? title} description={about} />
       {pages.length === 0 ? (
-        // Only reachable in an admin's member preview: the proxy refuses a
-        // member this page. Say so rather than draw an empty dashboard.
+        // Only reachable while an owner or admin views as a member: the proxy
+        // refuses a member this page. Say so rather than draw an empty dashboard.
         <p className="type-caption text-foreground/65">
           {t("empty.member", { section: title })}
         </p>

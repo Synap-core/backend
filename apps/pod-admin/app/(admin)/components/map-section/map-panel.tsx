@@ -579,7 +579,9 @@ function KindPanel({
                   }
                 >
                   <span className="min-w-0 flex-1 truncate">
-                    {item.title?.trim() || t("untitled")}
+                    {item.contentWithheld
+                      ? t("private")
+                      : item.title?.trim() || t("untitled")}
                   </span>
                   <span className="shrink-0 text-foreground/55">
                     {formatRelative(item.updatedAt, Date.now(), { locale })}

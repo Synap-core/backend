@@ -124,13 +124,13 @@ function AgentWhy({
   const widen = useWidenCell();
   const revoke = trpc.governanceRules.revoke.useMutation({
     onSuccess: () => {
-      addToast({ title: "Approval taken back", color: "default" });
+      addToast({ title: t("why.takenBack"), color: "default" });
       setRevokeId(null);
       onChanged();
     },
     onError: (err) =>
       addToast({
-        title: "Couldn’t take it back",
+        title: t("why.takeBackFailed"),
         description: personError(err),
         color: "danger",
       }),
@@ -286,8 +286,8 @@ function AgentWhy({
         onClose={() => setRevokeId(null)}
         onConfirm={() => revokeId && revoke.mutate({ id: revokeId })}
         title={t("why.takeBack.title")}
-        consequence="The agent asks first again for everything this approval allowed, in every cell it decided. You can widen it again later."
-        confirmLabel="Take back"
+        consequence={t("why.takeBack.body")}
+        confirmLabel={t("why.takeBack")}
         isPending={revoke.isPending}
       />
     </div>

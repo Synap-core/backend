@@ -144,7 +144,7 @@ describe("a floored request", () => {
     );
     const seen = text(body(options));
     expect(seen).toContain(
-      `No rule can skip this: ${GOVERNANCE_POLICY_SENTENCES.AGENT_SET_OFF_AUTOMATION}`
+      `No exception can skip this: ${GOVERNANCE_POLICY_SENTENCES.AGENT_SET_OFF_AUTOMATION}`
     );
     expect(seen).not.toMatch(/Always let/);
     expect(text(body(options, { verdict: "deny" }))).toContain(

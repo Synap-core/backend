@@ -66,8 +66,7 @@ import {
 } from "./tools-model";
 import { RemovedTools } from "./removed-tools";
 import { useAllSkills } from "./use-all-skills";
-import { useMarketplaceModal } from "../../marketplace/_lib/marketplace-modal";
-import { opensBesideOnClick } from "../../../_lib/beside/beside-door";
+import { OpensMarketplace } from "../../marketplace/_lib/marketplace-link";
 
 const CapabilityIcon = kindIcon("capability");
 const SkillIcon = kindIcon("skill");
@@ -85,7 +84,6 @@ export function ToolsList() {
   const router = useRouter();
   const params = useSearchParams();
   const replaceParams = useReplaceParams();
-  const marketplace = useMarketplaceModal();
   const filter = toolFilterOf(params.get("type"));
   const [view, setView] = useState<ToolsView>(() =>
     initialToolsView(params.get("view"), browserStorage())
@@ -175,22 +173,21 @@ export function ToolsList() {
     items.length === 0 ? (
       <>
         {t("empty.none")}{" "}
-        <Link
-          href={navHref("marketplace")}
-          onClick={(event) => {
-            if (!marketplace || !opensBesideOnClick(event)) return;
-            event.preventDefault();
-            marketplace.open({
-              filter: { kind: "capability" },
-              // The capabilities are read again by every install; a code
-              // skill added from the catalog lands in this list too.
-              invalidate: [getQueryKey(trpc.skills.list)],
-            });
-          }}
-          className="rounded-sm text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+        <OpensMarketplace
+          request={() => ({
+            filter: { kind: "capability" },
+            // The capabilities are read again by every install; a code
+            // skill added from the catalog lands in this list too.
+            invalidate: [getQueryKey(trpc.skills.list)],
+          })}
         >
-          {t("empty.browse")}
-        </Link>
+          <Link
+            href={navHref("marketplace")}
+            className="rounded-sm text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+          >
+            {t("empty.browse")}
+          </Link>
+        </OpensMarketplace>
       </>
     ) : query ? (
       t("empty.search", { query })

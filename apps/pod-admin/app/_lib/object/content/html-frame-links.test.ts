@@ -548,26 +548,26 @@ describe("a frame's link to a room opens it beside first (founder, 19 Dec 2026)"
   });
 });
 
-describe("a goal's Home that links to its own goal goes to Progress, never to itself again", () => {
+describe("a page that links to its own object goes to the normal version, never to itself again", () => {
   const GOAL = "8ee85334-618c-4b5f-b918-7478337ee227";
   const OTHER_GOAL = "1e03ca98-861c-476c-90fd-a021ee751499";
   const own = () => {
-    const toProgress = vi.fn();
+    const toNormal = vi.fn();
     const beside = vi.fn(() => true);
     const { e, calls } = env({
-      ownGoal: { goalId: GOAL, toProgress },
+      ownObject: { id: GOAL, toNormal },
       beside,
       project: "p1",
     });
-    return { e, calls, toProgress, beside };
+    return { e, calls, toNormal, beside };
   };
   const open = (objectId: string) => ({
     type: "synap:surface:open",
     surface: { kind: "object", objectKind: "track", objectId },
   });
 
-  it("an open intent and a plain link both show Progress in place", () => {
-    const { e, calls, toProgress, beside } = own();
+  it("an open intent and a plain link both show it in place", () => {
+    const { e, calls, toNormal, beside } = own();
     handleFrameOpen({ source: FRAME, data: open(GOAL) }, FRAME, e);
     for (const path of [
       `/open/track/${GOAL}`,
@@ -576,39 +576,42 @@ describe("a goal's Home that links to its own goal goes to Progress, never to it
     ]) {
       handleFrameLink({ source: FRAME, data: link(CONSOLE + path) }, FRAME, e);
     }
-    expect(toProgress).toHaveBeenCalledTimes(4);
+    expect(toNormal).toHaveBeenCalledTimes(4);
     expect(calls).toEqual([]);
     expect(beside).not.toHaveBeenCalled();
   });
 
-  it("a link to another surface of the same goal opens that surface", () => {
-    const { e, calls, toProgress } = own();
-    const href = `${POD}/open/track/${GOAL}?surface=${OTHER_GOAL}`;
-    handleFrameLink({ source: FRAME, data: link(href) }, FRAME, e);
-    expect(toProgress).not.toHaveBeenCalled();
-    expect(calls).toEqual([`here ${href}`]);
+  it("a link to a part or a surface of the same object opens that", () => {
+    const { e, calls, toNormal } = own();
+    const hrefs = [`surface=${OTHER_GOAL}`, "tab=history"].map(
+      (part) => `${POD}/open/track/${GOAL}?${part}`
+    );
+    for (const href of hrefs)
+      handleFrameLink({ source: FRAME, data: link(href) }, FRAME, e);
+    expect(toNormal).not.toHaveBeenCalled();
+    expect(calls).toEqual(hrefs.map((href) => `here ${href}`));
   });
 
-  it("a new tab opens on Progress, on the console's address (the pod's drops the tab)", () => {
-    const { e, calls, toProgress } = own();
+  it("a new tab opens on it, on the console's address (the pod's drops the query)", () => {
+    const { e, calls, toNormal } = own();
     handleFrameLink(
       { source: FRAME, data: link(`${POD}/open/track/${GOAL}`, true) },
       FRAME,
       e
     );
-    expect(calls).toEqual([`tab ${CONSOLE}/open/track/${GOAL}?tab=progress`]);
-    expect(toProgress).not.toHaveBeenCalled();
+    expect(calls).toEqual([`tab ${CONSOLE}/open/track/${GOAL}?version=normal`]);
+    expect(toNormal).not.toHaveBeenCalled();
   });
 
   it("another goal opens as before; nothing runs while the reader did not act", () => {
-    const { e, toProgress, beside } = own();
+    const { e, toNormal, beside } = own();
     handleFrameOpen({ source: FRAME, data: open(OTHER_GOAL) }, FRAME, e);
     expect(beside).toHaveBeenCalledWith("track", OTHER_GOAL, false);
     handleFrameOpen({ source: FRAME, data: open(GOAL) }, FRAME, {
       ...e,
       activated: () => false,
     });
-    expect(toProgress).not.toHaveBeenCalled();
+    expect(toNormal).not.toHaveBeenCalled();
   });
 });
 

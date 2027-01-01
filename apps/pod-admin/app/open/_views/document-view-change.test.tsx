@@ -88,6 +88,7 @@ const loaded = (data: unknown) => ({
 
 vi.mock("../../../lib/trpc", async () => ({
   trpc: {
+    users: { me: { useQuery: () => ({ data: { locale: "en" } }) } },
     shares: (
       await import("../../_lib/object/share/__tests__/shares-trpc-double")
     ).sharesTrpcDouble(),
@@ -198,6 +199,7 @@ vi.mock("../../../lib/trpc", async () => ({
       get: { useQuery: () => loaded(state.document) },
       // The header's Share → Download a copy (not under test here).
       exportStatus: { useQuery: () => loaded({ pdfEngine: "off" }) },
+      saveVersion: { useMutation: () => ({}) },
       exportPdf: {
         useMutation: () => ({
           mutateAsync: async () => ({}),

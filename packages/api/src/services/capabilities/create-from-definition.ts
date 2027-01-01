@@ -33,6 +33,7 @@ import {
   and,
   eq,
   isNull,
+  or,
   drizzleSql,
   vaultGrants,
   assertGrantScoped,
@@ -142,6 +143,7 @@ import {
   projectSkillMetadata,
   projectUrlPatterns,
   projectInputMap,
+  projectVerbOffer,
   mergePreservingExisting,
   skillAgentTypesToApply,
   skillScopeAfterApply,
@@ -153,6 +155,7 @@ import { capabilityContainersRouter } from "../../routers/capability-containers.
 import { CAPABILITY_DEFINITION_APPLIER } from "./definition-applier.js";
 import type { Context } from "../../types/context.js";
 import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
+import { assertMayNameKeys } from "../vault/may-name-key.js";
 import { requireServerManager } from "../../utils/workspace-role.js";
 import {
   interpolateDeep,
@@ -264,6 +267,32 @@ export function sanitizeEmitPatterns(
 // `capability-drift.ts` so the reconcile comparator diffs with the exact same
 // function; re-exported here for existing importers.
 export { mergePreservingExisting };
+
+/** Refuse a saved key that is neither `userId`'s own nor shared pod-wide. */
+async function assertMayNameKey(
+  credentialRef: string,
+  userId: string,
+  slug: string
+): Promise<void> {
+  const id = vaultSecretIdOf(credentialRef);
+  const [key] = id
+    ? await db
+        .select({ id: secrets.id })
+        .from(secrets)
+        .where(
+          and(
+            eq(secrets.id, id),
+            or(eq(secrets.userId, userId), eq(secrets.isPodWide, true)),
+            isNull(secrets.deletedAt)
+          )
+        )
+        .limit(1)
+    : [];
+  if (!key)
+    throw new Error(
+      `MCP server "${slug}" names a saved key you cannot use (or that no longer exists).`
+    );
+}
 
 /**
  * Re-apply a template tool onto its existing row inside ONE row-locked
@@ -1010,6 +1039,16 @@ export async function createCapabilityFromDefinition(
       )
       .limit(1);
 
+    const auth = resolveMcpAuth(m.auth, m.slug);
+    // A key named by its id must be one the installer may use; the one the
+    // server already holds stays.
+    if (
+      auth &&
+      m.auth?.credentialRef === auth.credentialRef &&
+      existingMcp?.auth?.credentialRef !== auth.credentialRef
+    )
+      await assertMayNameKey(auth.credentialRef, userId, m.slug);
+
     // Every execution-defining column, written by both branches below and
     // compared by the re-apply demotion — the field list types the patch, so
     // a field added to the list and not written here fails to compile.
@@ -1019,7 +1058,7 @@ export async function createCapabilityFromDefinition(
       args: m.args ?? [],
       url: m.url ?? null,
       env: m.env ?? {},
-      auth: resolveMcpAuth(m.auth, m.slug),
+      auth,
     } satisfies Record<(typeof MCP_SERVER_RE_APPROVAL_FIELDS)[number], unknown>;
 
     if (existingMcp) {
@@ -1164,6 +1203,20 @@ export async function createCapabilityFromDefinition(
           t,
           null,
           verbs
+        );
+        const held = await db
+          .select({ ref: toolsTable.credentialRef })
+          .from(toolsTable)
+          .where(eq(toolsTable.methodOf, existingAnchor.id));
+        await assertMayNameKeys(
+          methodRows
+            .map((m) => m.credentialRef)
+            .filter((ref) => !held.some((h) => h.ref === ref)),
+          {
+            userId,
+            workspaceId: connWorkspaceId ?? null,
+            what: `Tool "${t.name}"`,
+          }
         );
         await writeToolMethodRows(
           db,
@@ -1382,6 +1435,8 @@ export async function createCapabilityFromDefinition(
         urlPatterns: skillsTable.urlPatterns,
         // Same, for the intent input map (`input_map`, a RE_APPROVAL field).
         inputMap: skillsTable.inputMap,
+        // Read so an agent's held edit names only what differs.
+        offer: skillsTable.offer,
         // Read so the egress projection can MERGE onto the live bag rather than
         // replace it, and so `allowedHostsChanged` can compare by value.
         metadata: skillsTable.metadata,
@@ -1510,6 +1565,7 @@ export async function createCapabilityFromDefinition(
           intent: resolveVerbIntent(s, knownIntents),
           urlPatterns: projectUrlPatterns(s, readerTrust),
           inputMap: projectInputMap(s, readerTrust),
+          offer: projectVerbOffer(s, catalogSource),
         });
         const metadata = projectSkillMetadata(null, s.metadata) as
           Record<string, unknown> | undefined;
@@ -1597,6 +1653,10 @@ export async function createCapabilityFromDefinition(
           // Always written — `null` = not offered to apps — so a template that
           // drops its map stops the verb being offered.
           inputMap: projectInputMap(s, readerTrust),
+          // What the verb offers for something typed (0610). Always written.
+          // Not in `execContentChanged` on purpose: it widens nothing, and its
+          // words are never shown where the person says yes.
+          offer: projectVerbOffer(s, catalogSource),
           // The ONLY definition-owned keys of this DB-owned bag. `undefined`
           // when the definition declares none, which Drizzle SKIPS — the
           // live bag (marketSource, rule, counters) is then untouched.
@@ -1651,6 +1711,8 @@ export async function createCapabilityFromDefinition(
       urlPatterns: projectUrlPatterns(s, readerTrust) ?? undefined,
       // The intent input map (0368), same projection as the update.
       inputMap: projectInputMap(s, readerTrust) ?? undefined,
+      // What the verb offers for something typed (0610), same projection.
+      offer: projectVerbOffer(s, catalogSource) ?? undefined,
       // Persist the definition-owned keys of the `metadata` bag — the declared
       // sandbox egress allowlist. Without it a published package could never
       // grant its own skill egress: the sandbox is default-deny, so the skill

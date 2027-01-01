@@ -23,6 +23,7 @@ import {
   ChannelContextConflictStatus,
 } from "@synap/database/schema";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
+import { channelVisibilityWhere } from "../../utils/channel-visibility.js";
 import { assertMayActAs } from "./guard.js";
 import { actingAgentUserId } from "./utils.js";
 
@@ -60,9 +61,12 @@ export const linkingRouter = router({
       // checkPermissionOrPropose (and stamped as the context-item owner) — a hub
       // PAT may act only as its own owner.
       assertMayActAs(ctx, input.userId);
-      // Verify channel exists and resolve workspaceId
+      // One the acting person reads, and its workspaceId
       const channel = await db.query.channels.findFirst({
-        where: eq(channels.id, input.threadId),
+        where: and(
+          eq(channels.id, input.threadId),
+          channelVisibilityWhere(input.userId)
+        ),
         columns: { id: true, workspaceId: true },
       });
 
@@ -169,9 +173,12 @@ export const linkingRouter = router({
       // Identity floor: see linkEntity — `input.userId` is the acting identity
       // and the context-item owner, so it must equal the key owner.
       assertMayActAs(ctx, input.userId);
-      // Verify channel exists and resolve workspaceId
+      // One the acting person reads, and its workspaceId
       const channel = await db.query.channels.findFirst({
-        where: eq(channels.id, input.threadId),
+        where: and(
+          eq(channels.id, input.threadId),
+          channelVisibilityWhere(input.userId)
+        ),
         columns: { id: true, workspaceId: true },
       });
 

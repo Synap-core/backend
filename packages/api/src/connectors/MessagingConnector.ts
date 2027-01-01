@@ -283,9 +283,14 @@ export interface MessagingConnector {
   /**
    * The event a VERIFIED body carries; null = unreadable, or one the pod does
    * not use. Takes no headers: a stored delivery is parsed again on a retry,
-   * when its signing secret may have rotated.
+   * when its signing secret may have rotated. `receivedAt` is when the
+   * delivery arrived: a time limit inside it is judged at that moment, so a
+   * retry long after does not lose what was valid when it came.
    */
-  parseWebhook(rawBody: string | Buffer): Promise<WebhookEvent | null>;
+  parseWebhook(
+    rawBody: string | Buffer,
+    options?: { receivedAt?: Date }
+  ): Promise<WebhookEvent | null>;
   /**
    * Permanently remove an account from the provider.
    * The externalId is the provider-side account ID (e.g. Unipile account ID).

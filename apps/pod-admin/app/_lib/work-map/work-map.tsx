@@ -36,6 +36,7 @@ import {
   bundleCellPlacement,
   type BundleCellPlacement,
 } from "../bundle-cell/placement";
+import { NeedsPlan } from "../bundle-cell/needs-plan";
 import { RendererSkeleton } from "../object/content/module-frame";
 import { CellByKey, FailedWithDoor } from "../object/content/rendered-object";
 import { WORK_MAP_CATALOGS } from "./copy";
@@ -72,18 +73,16 @@ function WorkMapAbsent({ plan }: { plan: boolean }) {
   const t = useT(WORK_MAP_CATALOGS);
   return (
     <section
-      aria-label={t("plan.title")}
       className="flex flex-col items-start gap-1 rounded-lg bg-content2 px-4 py-4"
       data-testid="work-map-absent"
     >
-      {plan && (
-        <p className="text-small font-medium text-foreground">
-          {t("plan.title")}
+      {plan ? (
+        <NeedsPlan body={t("goals.plan.body")} />
+      ) : (
+        <p className="max-w-prose text-small text-foreground/70">
+          {t("unavailable")}
         </p>
       )}
-      <p className="max-w-prose text-small text-foreground/70">
-        {plan ? t("goals.plan.body") : t("unavailable")}
-      </p>
     </section>
   );
 }

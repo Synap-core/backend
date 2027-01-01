@@ -1,13 +1,12 @@
 /**
- * "Show pod operations" — `POST /api/console-view` `{ showOperations }`.
+ * "View as": `POST /api/console-view` `{ viewAs }`.
  *
- * The pod owner's own switch (founder, 15 Dec 2026, managed pods U1/U2): off,
- * they are shown the member console; on, the admin console; they can change
- * it at any time from their account menu. It saves the choice through the
- * pod's own door (`preferences.setShowOperations`, the caller's own
- * preferences row), as the signed-in person: raw caller, not the typed client,
- * because the procedure is newer than the generated `@synap-core/api-types`
- * (`lib/pod-trpc.ts`).
+ * A pod owner or admin views the console as their own role or one below it
+ * (decision 7020a986, 29 Dec 2026), from their account menu. It saves the
+ * choice through the pod's own door (`preferences.setViewAs`, the caller's own
+ * preferences row, a higher level refused there), as the signed-in person: raw
+ * caller, not the typed client, because the procedure is newer than the
+ * generated `@synap-core/api-types` (`lib/pod-trpc.ts`).
  *
  * Then it sets the console-view cookie to a fresh nonce: the proxy's memory of
  * "which console?" keys on it (`lib/gate-cache.ts`), so the next page asks the
@@ -16,6 +15,7 @@
  */
 
 import { randomUUID } from "node:crypto";
+import { CONSOLE_VIEW_AS } from "@synap-core/types/console";
 import { apiSessionDenial } from "../../../lib/kratos";
 import { callPodMutation } from "../../../lib/pod-trpc";
 import {
@@ -29,18 +29,19 @@ export async function POST(req: Request) {
   const denied = await apiSessionDenial(req);
   if (denied) return denied;
   const body = (await req.json().catch(() => null)) as {
-    showOperations?: unknown;
+    viewAs?: unknown;
   } | null;
-  if (typeof body?.showOperations !== "boolean") {
+  const viewAs = CONSOLE_VIEW_AS.find((level) => level === body?.viewAs);
+  if (!viewAs) {
     return Response.json(
-      { error: "showOperations must be true or false" },
+      { error: `viewAs must be one of: ${CONSOLE_VIEW_AS.join(", ")}` },
       { status: 400 }
     );
   }
 
   const res = await callPodMutation<PodConsoleView>(
-    "preferences.setShowOperations",
-    { showOperations: body.showOperations },
+    "preferences.setViewAs",
+    { viewAs },
     req.headers
   );
   if (!res.ok) {
@@ -49,7 +50,7 @@ export async function POST(req: Request) {
 
   const secure = new URL(req.url).protocol === "https:" ? "; Secure" : "";
   return Response.json(
-    { ok: true, view: res.data.view },
+    { ok: true, viewAs: res.data.viewAs },
     {
       headers: {
         "Set-Cookie": `${CONSOLE_VIEW_COOKIE}=${randomUUID()}; Path=/; HttpOnly; SameSite=Lax${secure}`,

@@ -100,8 +100,10 @@ describe("Computers became Devices", () => {
     const app = join(ROOT, "app");
     expect(existsSync(join(app, "(admin)/devices/page.tsx"))).toBe(true);
     expect(existsSync(join(app, "(admin)/devices/[id]/page.tsx"))).toBe(true);
-    expect(existsSync(join(app, "my-devices/page.tsx"))).toBe(true);
-    expect(existsSync(join(app, "my-devices/[id]/page.tsx"))).toBe(true);
+    expect(existsSync(join(app, "(admin)/my-devices/page.tsx"))).toBe(true);
+    expect(existsSync(join(app, "(admin)/my-devices/[id]/page.tsx"))).toBe(
+      true
+    );
     expect(existsSync(join(app, "(admin)/computers"))).toBe(false);
     expect(existsSync(join(app, "my-computers"))).toBe(false);
     // A member's own list stays open to a member.

@@ -22,9 +22,19 @@ const json = (body: unknown, status = 200) =>
 /** `preferences.consoleView`'s tRPC envelope. */
 const consoleView = (
   podRole: "owner" | "admin" | null,
-  showOperations: boolean,
-  view: "admin" | "member"
-) => json({ result: { data: { json: { podRole, showOperations, view } } } });
+  viewAs: "owner" | "admin" | "member"
+) =>
+  json({
+    result: {
+      data: {
+        json: {
+          podRole,
+          viewAs,
+          view: viewAs === "member" ? "member" : "admin",
+        },
+      },
+    },
+  });
 
 /**
  * The pod: whoami, the role probe and "which console?", each answering what
@@ -33,8 +43,7 @@ const consoleView = (
 function pod(
   whoami: () => Response | Promise<Response>,
   role: () => Response | Promise<Response> = () => json({ ok: true }),
-  view: () => Response | Promise<Response> = () =>
-    consoleView("admin", false, "admin")
+  view: () => Response | Promise<Response> = () => consoleView("admin", "admin")
 ) {
   const fetchMock = vi.fn(async (url: string) =>
     String(url).includes("/sessions/whoami")
@@ -88,7 +97,12 @@ describe("a positive answer is reused within 30 s", () => {
         identity: { id: "u1", email: "a@b.c", name: "Ada" },
       },
       role: "admin",
-      shown: { role: "admin", operations: null, settled: true },
+      shown: {
+        role: "admin",
+        podRole: "admin",
+        viewAs: "admin",
+        settled: true,
+      },
     });
     expect(second).toEqual(first);
     expect(p.fetchMock).toHaveBeenCalledTimes(3); // the first request's three
@@ -261,48 +275,65 @@ describe("the memory is bounded", () => {
   });
 });
 
-describe("which console the person is shown (founder, 15 Dec 2026)", () => {
-  it("keeps the owner's admin gate but shows them the member console with operations off", async () => {
+describe("which console the person is shown (View as, decision 7020a986)", () => {
+  it("keeps the owner's admin gate but shows them the member console when they view as a member", async () => {
     const p = pod(
       () => json(ACTIVE),
       () => json({ ok: true }),
-      () => consoleView("owner", false, "member")
+      () => consoleView("owner", "member")
     );
     const answers = await gate.gateAnswers(caller(SESSION_A), true);
     expect(answers.role).toBe("admin");
     expect(answers.shown).toEqual({
       role: "member",
-      operations: "off",
+      podRole: "owner",
+      viewAs: "member",
       settled: true,
     });
     await gate.gateAnswers(caller(SESSION_A), true);
     expect(p.viewCalls()).toBe(1);
   });
 
-  it("shows the owner the admin console once operations are on", async () => {
-    pod(
-      () => json(ACTIVE),
-      () => json({ ok: true }),
-      () => consoleView("owner", true, "admin")
-    );
-    const answers = await gate.gateAnswers(caller(SESSION_A), true);
-    expect(answers.shown).toEqual({
-      role: "admin",
-      operations: "on",
-      settled: true,
-    });
+  it("reads an older pod's answer, which has no viewAs, by the console it names", async () => {
+    const older = (view: "admin" | "member") =>
+      json({
+        result: {
+          data: {
+            json: { podRole: "owner", showOperations: view === "admin", view },
+          },
+        },
+      });
+    for (const [view, viewAs] of [
+      ["admin", "owner"],
+      ["member", "member"],
+    ] as const) {
+      vi.resetModules();
+      gate = await import("./gate-cache");
+      pod(
+        () => json(ACTIVE),
+        () => json({ ok: true }),
+        () => older(view)
+      );
+      const { shown } = await gate.gateAnswers(caller(SESSION_A), true);
+      expect(shown).toEqual({
+        role: view,
+        podRole: "owner",
+        viewAs,
+        settled: true,
+      });
+    }
   });
 
   it("never shows a member more than the probe allows", async () => {
     pod(
       () => json(ACTIVE),
       () => json({ error: "FORBIDDEN" }, 403),
-      () => consoleView("owner", true, "admin")
+      () => consoleView("owner", "owner")
     );
     const answers = await gate.gateAnswers(caller(SESSION_A), true);
     expect(answers.role).toBe("member");
     expect(answers.shown?.role).toBe("member");
-    expect(answers.shown?.operations).toBeNull();
+    expect(answers.shown?.podRole).toBeNull();
   });
 
   it("an unread view shows what the probe said, and is asked again", async () => {
@@ -314,7 +345,8 @@ describe("which console the person is shown (founder, 15 Dec 2026)", () => {
     const first = await gate.gateAnswers(caller(SESSION_A), true);
     expect(first.shown).toEqual({
       role: "admin",
-      operations: null,
+      podRole: null,
+      viewAs: "admin",
       settled: false,
     });
     await gate.gateAnswers(caller(SESSION_A), true);

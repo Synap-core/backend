@@ -8,14 +8,16 @@
  * The tree is markdown-core's own (`parseMarkdown`, the one Synap dialect), and
  * every node becomes an element React escapes. There is no HTML path at all:
  * raw HTML in the source shows as the text it is, a link is followed only when
- * `contentHref` allows it, and an image is never loaded — the reader sees its
- * description and, for a web address, a link to open it. A ```mermaid fence is
+ * `contentHref` allows it, and the page loads no address an image names: the
+ * pod reads it (`DocumentImage`), another site's only when the reader asks;
+ * with no host to read it, its description and a link stand for it. A ```mermaid fence is
  * drawn by `MermaidFence` as an inert `<img src=blob:>`.
  */
 
 import {
   Fragment,
   useCallback,
+  useContext,
   useMemo,
   useState,
   type ReactNode,
@@ -29,7 +31,12 @@ import {
   type MdastNode,
 } from "@synap-core/markdown-core";
 import { EmbedBlock, entityFrameNodes } from "./embed-view";
-import { EmbedBodyContext, type EmbedBody } from "./embed-context";
+import { DocumentImage } from "./document-image";
+import {
+  EmbedBodyContext,
+  EmbedHostContext,
+  type EmbedBody,
+} from "./embed-context";
 import { frameT } from "./frame-copy";
 import {
   contentHref,
@@ -109,7 +116,7 @@ function ContentLink({
   return <span>{label}</span>;
 }
 
-/** An image is named, never fetched: a remote load leaks who is reading. */
+/** An image, named: a remote load would leak who is reading. */
 function ImageMention({ url, alt }: { url: string; alt: string }) {
   const label = `Image${alt.trim() ? `: ${alt.trim()}` : ""}`;
   const target = contentHref(url);
@@ -126,6 +133,23 @@ function ImageMention({ url, alt }: { url: string; alt: string }) {
     </a>
   ) : (
     <span className={chip}>{label}</span>
+  );
+}
+
+/** An image in the text: read by the pod when the page lends the read. */
+function ContentImage({ url, alt }: { url: string; alt: string }) {
+  const host = useContext(EmbedHostContext);
+  const mention = <ImageMention url={url} alt={alt} />;
+  if (!host?.useImage || !url) return mention;
+  return (
+    <DocumentImage
+      key={url}
+      src={url}
+      alt={alt}
+      documentId={host.documentId ?? null}
+      useImage={host.useImage}
+      mention={mention}
+    />
   );
 }
 
@@ -146,7 +170,12 @@ function renderNode(node: MdastNode): ReactNode {
   }
   switch (node.type) {
     case "paragraph":
-      return <p>{children(node)}</p>;
+      // An image is a block of its own (a frame, a viewer): no `<p>` holds one.
+      return node.children.some((c) => c.type === "image") ? (
+        <div>{children(node)}</div>
+      ) : (
+        <p>{children(node)}</p>
+      );
     case "heading": {
       // The object's own title is the page heading; content headings sit
       // under the section heading, so they start three levels down.
@@ -293,7 +322,7 @@ function renderNode(node: MdastNode): ReactNode {
       return <ContentLink url={node.url}>{children(node)}</ContentLink>;
     }
     case "image":
-      return <ImageMention url={node.url} alt={node.alt ?? ""} />;
+      return <ContentImage url={node.url} alt={node.alt ?? ""} />;
     case "imageReference":
       return <ImageMention url="" alt={node.alt ?? ""} />;
     // A definition is the target of a reference link; the reference already

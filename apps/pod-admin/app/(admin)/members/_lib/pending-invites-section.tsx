@@ -4,13 +4,16 @@
  * Pending invites — sent, not yet accepted. Each row copies a NEW link or
  * revokes it. The pod keeps only a digest of a link's token (decision B2), so
  * an old link cannot be shown again: "Copy a new link" mints one
- * (`regenerateInvite`) and the old link stops working. The section hides
- * itself when nothing is pending.
+ * (`regenerateInvite`), and the link already sent keeps working. When the
+ * browser refuses the clipboard, the new link shows under the row. The section
+ * hides itself when nothing is pending.
  */
 
 import { addToast, Button } from "@heroui/react";
 import { Check, Clock, Copy } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { resolveMemberRoleLabel } from "@synap-core/types/vocabulary";
+import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import { trpc } from "../../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import {
@@ -19,10 +22,16 @@ import {
   ResourceRowSkeleton,
 } from "../../components/resource-row";
 import { SectionCard } from "../../components/section-card";
+import { en, fr } from "./copy";
 import { inviteExpiry } from "./helpers";
+import { inviteUrl, NewInviteLink } from "./invite-link";
 import { personError } from "../../../_lib/person-error";
 
+const CATALOGS = { en, fr };
+
 export function PendingInvitesSection() {
+  const t = useT(CATALOGS);
+  const locale = useConsoleLocale();
   const invitesQuery = trpc.workspaces.listInvites.useQuery(
     { type: "pod" },
     { staleTime: 30_000 }
@@ -38,12 +47,12 @@ export function PendingInvitesSection() {
   const revokeMutation = trpc.workspaces.revokeInvite.useMutation({
     onSuccess: () => {
       void invitesQuery.refetch();
-      addToast({ title: "Invite revoked", color: "default" });
+      addToast({ title: t("invites.revoked"), color: "default" });
     },
     onError: (e) => {
       if (redirectToLoginIfUnauthorized(e)) return;
       addToast({
-        title: "Revoke failed",
+        title: t("invites.revokeFailed"),
         description: personError(e),
         color: "danger",
       });
@@ -51,6 +60,8 @@ export function PendingInvitesSection() {
   });
 
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  /** A new link the clipboard refused, shown under its row. */
+  const [shown, setShown] = useState<{ id: string; url: string } | null>(null);
   const copyTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(
     new Map()
   );
@@ -68,29 +79,26 @@ export function PendingInvitesSection() {
   const regenerateMutation = trpc.workspaces.regenerateInvite.useMutation({
     onSuccess: async ({ id, token }) => {
       void invitesQuery.refetch();
-      const origin =
-        typeof window !== "undefined" ? window.location.origin : "";
+      const url = inviteUrl(token);
       try {
-        await navigator.clipboard.writeText(`${origin}/invite/${token}`);
+        await navigator.clipboard.writeText(url);
+        setShown(null);
         markCopied(id);
         addToast({
-          title: "New link copied",
-          description: "The previous link no longer works.",
+          title: t("invites.copied"),
+          description: t("invites.copied.hint"),
           color: "default",
         });
       } catch {
-        addToast({
-          title: "Couldn't copy the new link",
-          description:
-            "The previous link no longer works. Copy a new link again.",
-          color: "danger",
-        });
+        // Not a failure to report: iOS only copies inside a tap. The link is
+        // under the row, with a Copy button of its own.
+        setShown({ id, url });
       }
     },
     onError: (e) => {
       if (redirectToLoginIfUnauthorized(e)) return;
       addToast({
-        title: "Couldn't make a new link",
+        title: t("invites.linkFailed"),
         description: personError(e),
         color: "danger",
       });
@@ -108,12 +116,12 @@ export function PendingInvitesSection() {
 
   return (
     <SectionCard
-      title="Pending invites"
-      hint="Sent but not yet accepted"
+      title={t("invites.title")}
+      hint={t("invites.hint")}
       actions={
         pending.length > 0 ? (
           <span className="type-label tabular text-foreground/65">
-            {pending.length} pending
+            {t("invites.count", { n: pending.length })}
           </span>
         ) : null
       }
@@ -122,55 +130,59 @@ export function PendingInvitesSection() {
         <ResourceRowSkeleton count={1} />
       ) : invitesQuery.isError ? (
         <ResourceRowError
-          message="Couldn't load pending invites."
+          message={t("invites.loadFailed")}
           onRetry={() => void invitesQuery.refetch()}
         />
       ) : (
         <div className="-mx-2 divide-y divide-foreground/[0.05]">
           {pending.map((inv) => (
-            <ResourceRow
-              key={inv.id}
-              Icon={Clock}
-              primary={inv.email}
-              secondary={`${inv.role} · ${inviteExpiry(inv.expiresAt)}`}
-              status={{ kind: "unknown", label: "pending" }}
-              actions={
-                <div className="flex items-center gap-1">
-                  <Button
-                    size="sm"
-                    variant="flat"
-                    radius="md"
-                    isLoading={
-                      regenerateMutation.isPending &&
-                      regenerateMutation.variables?.id === inv.id
-                    }
-                    startContent={
-                      copiedId === inv.id ? (
-                        <Check className="h-3.5 w-3.5 text-status-healthy" />
-                      ) : (
-                        <Copy className="h-3.5 w-3.5" />
-                      )
-                    }
-                    onPress={() => regenerateMutation.mutate({ id: inv.id })}
-                  >
-                    Copy a new link
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="flat"
-                    radius="md"
-                    color="danger"
-                    isLoading={
-                      revokeMutation.isPending &&
-                      revokeMutation.variables?.id === inv.id
-                    }
-                    onPress={() => revokeMutation.mutate({ id: inv.id })}
-                  >
-                    Revoke
-                  </Button>
-                </div>
-              }
-            />
+            <div key={inv.id}>
+              <ResourceRow
+                Icon={Clock}
+                primary={inv.email}
+                secondary={`${resolveMemberRoleLabel(inv.role, locale)} · ${inviteExpiry(inv.expiresAt)}`}
+                status={{ kind: "unknown", label: t("invites.pending") }}
+                actions={
+                  <div className="flex items-center gap-1">
+                    <Button
+                      size="sm"
+                      variant="flat"
+                      radius="md"
+                      isLoading={
+                        regenerateMutation.isPending &&
+                        regenerateMutation.variables?.id === inv.id
+                      }
+                      startContent={
+                        copiedId === inv.id ? (
+                          <Check className="h-3.5 w-3.5 text-status-healthy" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" />
+                        )
+                      }
+                      onPress={() => regenerateMutation.mutate({ id: inv.id })}
+                    >
+                      {t("invites.copy")}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="flat"
+                      radius="md"
+                      color="danger"
+                      isLoading={
+                        revokeMutation.isPending &&
+                        revokeMutation.variables?.id === inv.id
+                      }
+                      onPress={() => revokeMutation.mutate({ id: inv.id })}
+                    >
+                      {t("invites.revoke")}
+                    </Button>
+                  </div>
+                }
+              />
+              {shown?.id === inv.id ? (
+                <NewInviteLink url={shown.url} note={t("invites.show")} />
+              ) : null}
+            </div>
           ))}
         </div>
       )}

@@ -30,6 +30,7 @@ let activeAutomationsResult: Array<{
   id: string;
   triggerConfig: Record<string, unknown>;
   workspaceId: string;
+  createdBy?: string;
 }> = [];
 
 /** A drizzle-builder-shaped thenable: every chain method returns itself, and
@@ -83,6 +84,12 @@ vi.mock("@synap-core/core", async (importOriginal) => ({
   }),
 }));
 
+// The person is alone in the space: nobody else to ask about the record (the
+// rule itself: `creation-field-filters.pglite.test.ts`, @synap/api).
+vi.mock("./entity-query-scope.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./entity-query-scope.js")>()),
+  runReaders: async () => null,
+}));
 vi.mock("@synap/database", (importOriginal) =>
   databaseMock(importOriginal, {
     // The pod-wide branch answers to the event's PERSON (decision 782c862e):
@@ -365,6 +372,7 @@ describe("R2 P5: caused runs per rule per object", () => {
     activeAutomationsResult = [
       {
         id: "auto-2",
+        createdBy: "user-1",
         triggerConfig: { eventPattern: "entity.update.completed" },
         workspaceId: "ws-1",
       },
@@ -434,6 +442,7 @@ describe("R2: a write in an automation run's own session continues the run's cha
     activeAutomationsResult = [
       {
         id: "auto-2",
+        createdBy: "user-1",
         triggerConfig: { eventPattern: "entity.update.completed" },
         workspaceId: "ws-1",
       },

@@ -116,6 +116,7 @@ import { officialContentHash } from "@synap/jobs/workers/marketplace-source-veri
 import {
   fetchOfficialRendererBundleMeta,
   installOfficialRendererBundle,
+  officialRendererBundleCoverage,
   RENDERER_BUNDLE_INSECURE_CONTROL_PLANE,
   RENDERER_BUNDLE_NO_CONTROL_PLANE,
   RENDERER_BUNDLE_PLAN_REQUIRED,
@@ -821,6 +822,34 @@ describe("the public part: read when there is no plan or no control plane", () =
     ).toEqual({
       code: "PRECONDITION_FAILED",
       reason: RENDERER_BUNDLE_PUBLIC_PART_REFUSED,
+    });
+    expect(h.install).not.toHaveBeenCalled();
+  });
+
+  it("coverage: a plan is yes, its want is no, and anything else is no answer", async () => {
+    const ask = () => officialRendererBundleCoverage(SYNAP_RENDERERS_SLUG);
+    answer(200, { package: {} });
+    expect(await ask()).toEqual({ covered: true, reasonCode: null });
+    expect(fetchMock.mock.calls[0]![0]).toBe(
+      "https://cp.test/internal/renderer-bundles/synap-renderers?meta=1"
+    );
+    answer(403, { error: "no", code: "OFFICIAL_BUNDLE_PLAN_REQUIRED" });
+    // Never the public part, which any pod may read.
+    expect(await ask()).toEqual({
+      covered: false,
+      reasonCode: RENDERER_BUNDLE_PLAN_REQUIRED,
+    });
+    answer(403, { error: "no", code: "OFFICIAL_BUNDLE_POD_NOT_LIVE" });
+    expect(await ask()).toEqual({
+      covered: null,
+      reasonCode: RENDERER_BUNDLE_POD_NOT_LIVE,
+    });
+    answer(500, { error: "down" });
+    expect((await ask()).covered).toBeNull();
+    h.base = null;
+    expect(await ask()).toEqual({
+      covered: null,
+      reasonCode: RENDERER_BUNDLE_NO_CONTROL_PLANE,
     });
     expect(h.install).not.toHaveBeenCalled();
   });

@@ -12,6 +12,7 @@ import { createRoot, type Root } from "react-dom/client";
 const h = vi.hoisted(() => ({
   locale: "en",
   mine: true,
+  nobody: false,
   calls: [] as Array<[string, unknown]>,
 }));
 
@@ -129,23 +130,28 @@ vi.mock("../../../../../lib/trpc", () => {
     archived: false,
   });
   const answers: Record<string, () => unknown> = {
-    "users.me": () => ({ locale: h.locale }),
     "personalities.get": dev,
+    "agentUsers.list": () => [
+      { id: "a1", name: "Claude Code", createdByUserId: "me" },
+    ],
+    "users.me": () => ({ id: "me", locale: h.locale }),
     "personalities.usedBy": () => ({
-      agents: [
-        {
-          agentUserId: "a1",
-          name: "Claude Code",
-          isDefault: true,
-          delivery: "turn",
-        },
-        {
-          agentUserId: "a2",
-          name: "Muse",
-          isDefault: false,
-          delivery: "turn",
-        },
-      ],
+      agents: h.nobody
+        ? []
+        : [
+            {
+              agentUserId: "a1",
+              name: "Claude Code",
+              isDefault: true,
+              delivery: "turn",
+            },
+            {
+              agentUserId: "a2",
+              name: "Muse",
+              isDefault: false,
+              delivery: "turn",
+            },
+          ],
       playbookSteps: [],
     }),
     "workspaces.list": () => [],
@@ -195,6 +201,7 @@ afterEach(() => {
   h.calls.length = 0;
   h.locale = "en";
   h.mine = true;
+  h.nobody = false;
 });
 
 function mount() {
@@ -280,6 +287,15 @@ describe("a personality's page", () => {
         }),
       ],
     ]);
+  });
+
+  it("keeps the agents section, with Add, when nobody wears it", () => {
+    h.nobody = true;
+    mount();
+    expect(host.querySelector("aside")!.textContent).toContain("No agent yet");
+    expect(
+      host.querySelector('button[aria-label="Add an agent to Dev"]')
+    ).not.toBeNull();
   });
 
   it("offers no Add to who cannot edit it", () => {
