@@ -312,7 +312,7 @@ describe("an AI's uninstall of a capability is a request", () => {
       expect(
         buildProposalSummary("capability", "delete", rows[0]!.data.data!)
       ).toBe(
-        'Delete capability "Zed Bookings" (also deletes 1 tool and 1 skill)'
+        'Delete Tool "Zed Bookings" (also deletes 1 integration and 1 skill)'
       );
     });
   }

@@ -123,6 +123,7 @@ import {
   resolveObjectNounPlural,
   resolveRecordKind,
   resolvePackageNoun,
+  resolveToolKindLabel,
   humanizeToken,
 } from "@synap-core/types/vocabulary";
 import { buildProjectFilingSummary } from "../services/projects/project-filing-summary.js";
@@ -3856,13 +3857,13 @@ function sessionFilingSummary(data: Record<string, unknown>): string {
   return [first.lead, ...rest.map((p) => p.tail)].join(" and ");
 }
 
-/** ` (also deletes 3 tools and 2 skills)` for an uninstall; "" when none go with it. */
+/** ` (also deletes 3 integrations and 2 skills)` for an uninstall; "" when none go with it. */
 function goesWithClause(data: Record<string, unknown>): string {
   const count = (v: unknown) =>
     typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0;
   const parts = [
-    [count(data.toolsRemoved), "tool"],
-    [count(data.skillsRemoved), "skill"],
+    [count(data.toolsRemoved), resolveToolKindLabel("tool").toLowerCase()],
+    [count(data.skillsRemoved), resolveToolKindLabel("skill").toLowerCase()],
   ]
     .filter(([n]) => n)
     .map(([n, noun]) => `${n} ${noun}${n === 1 ? "" : "s"}`);
@@ -3903,8 +3904,8 @@ export function buildProposalSummary(
     const name = payloadName(data.title);
     return name ? `Delete "${name}" for good` : "Delete a record for good";
   }
-  // An AI's uninstall of a capability names what goes with it: "Delete
-  // capability "Foo" (also deletes 3 tools and 2 skills)".
+  // An AI's uninstall of a capability names what goes with it: "Delete Tool
+  // "Foo" (also deletes 3 integrations and 2 skills)".
   if (subjectType === "capability" && action === "delete") {
     const head = buildObjectActionTitle({
       action: "delete",
