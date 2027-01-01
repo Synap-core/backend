@@ -35,7 +35,23 @@ vi.mock("@synap/database", async (importOriginal) => {
   })();
   const { db, client } = await holder.opening;
   holder.db = db;
-  return { ...actual, db, getDb: async () => db, pglite: client };
+  return {
+    ...actual,
+    db,
+    getDb: async () => db,
+    pglite: client,
+    // The event log appends through the raw client: this suite's database.
+    sql: {
+      unsafe: async (text: string, params: unknown[] = []) =>
+        (
+          await (
+            client as {
+              query: (t: string, p: unknown[]) => Promise<{ rows: unknown[] }>;
+            }
+          ).query(text, params)
+        ).rows,
+    },
+  };
 });
 
 import * as database from "@synap/database";
@@ -576,7 +592,7 @@ describe("a request in no space about records only their owner reads", () => {
       }),
     ],
   ])(
-    "%s, filed in her space, is still his alone: neither she (its owner) nor the pod admin sees or decides it",
+    "%s, filed in her space, is the space's gates': she sees that it waits, never what his record says, and neither she nor the pod admin decides it",
     async (_name, targetType, proposalType, data) => {
       await q(
         `insert into entities (id, user_id, workspace_id, type, title, properties) values ($1,$2,$3,'note','Ana in Shared','{}'::jsonb) on conflict do nothing`,
@@ -597,18 +613,29 @@ describe("a request in no space about records only their owner reads", () => {
           tx as Parameters<typeof createPendingProposal>[1]
         )) as typeof proposals.$inferSelect;
       });
+      // In a space the record gate judges it: no reading of whose it is.
       expect(
         (row!.data as Record<string, unknown>).actsWithAccountOf,
         JSON.stringify({ targetType, proposalType, data: row!.data })
-      ).toBe(BEN);
+      ).toBeUndefined();
       for (const other of [ANA, ADMIN]) {
-        expect(await sees(other, row!.id), other).toEqual({
-          listed: false,
-          batch: false,
-          page: false,
-        });
         expect(await decides(other, row!), other).toBe(false);
+        const { items } = (await doors["the list"]!(other)) as {
+          items: Array<{ id: string }>;
+        };
+        const listed = items.filter((item) => item.id === row!.id);
+        expect(JSON.stringify(listed), other).not.toContain("Ben alone");
+        if ((await sees(other, row!.id)).page) {
+          expect(
+            JSON.stringify(
+              await as(other).get({ proposalId: row!.id } as never)
+            ),
+            other
+          ).not.toContain("Ben alone");
+        }
       }
+      // Its space's owner sees that it waits.
+      expect((await sees(ANA, row!.id)).page).toBe(true);
       expect((await sees(BEN, row!.id)).page).toBe(true);
       expect(await decides(BEN, row!)).toBe(true);
     }
@@ -1610,7 +1637,10 @@ describe("a request in no space about records only their owner reads", () => {
         ANA,
       ]
     );
-    expect((await sees(ADMIN, id)).batch).toBe(false);
+    // Read as a list and a batch read it, never opened: opening it by itself
+    // reads it (its page), and a pod skill read is nobody's own, so the
+    // admins' from then on.
+    expect((await visibleProposalIds([id], ADMIN)).has(id)).toBe(false);
     // Which item of the admin's list carries the words, and in which field.
     const { items } = (await doors["the list"]!(ADMIN)) as {
       items: Record<string, unknown>[];
@@ -1639,7 +1669,7 @@ describe("a request in no space about records only their owner reads", () => {
     const many = Array.from({ length: 1200 }, () => randomUUID());
     await q(
       `insert into entities (id, user_id, workspace_id, type, title, properties)
-       select x, $2, null, 'note', 'One of many', '{}'::jsonb from unnest($1::text[]) as x`,
+       select x, $2, null, 'note', 'One of many', '{}'::jsonb from unnest($1::uuid[]) as x`,
       [many, BEN]
     );
     let statements = 0;
@@ -1661,7 +1691,7 @@ describe("a request in no space about records only their owner reads", () => {
       counting
     );
     expect(owner).toBe(BEN);
-    expect(statements).toBeLessThan(15);
+    expect(statements, `${statements} statements`).toBeLessThan(15);
   });
 
   it("a revised plan is judged by the operations that will be applied, not the copy it was filed with", async () => {
