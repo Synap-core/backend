@@ -125,9 +125,12 @@ function row(
     id,
     workspaceId: WS,
     status: "pending",
-    // The stored envelope: the request under `data`, the author on top.
-    data: { sourceId: HUMAN, data: request, ...top },
+    // The stored envelope: the request under `data`, the author on top, and
+    // its reading (a new thing in a space is nobody's own).
+    data: { sourceId: HUMAN, actsWithAccountOf: null, data: request, ...top },
     agentUserId: null,
+    createdBy: HUMAN,
+    subjectUserId: null,
     targetType,
     targetId: null,
     sessionId: null,

@@ -784,20 +784,16 @@ describe("approving", () => {
     expect(result.refusals).toEqual(["Already gone: 1."]);
   });
 
-  it("a record out of the approver's reach is refused as such, never called gone", async () => {
+  it("one of its records now somebody else's own: nothing runs, and it is asked again", async () => {
+    // Filed on his own records, it is his; read again at the approval, it
+    // touches two people's own records (`personal-proposal-targets.ts`).
     const ids = await seed(2);
-    const at = { plain: ids[0]!, theirs: ids[1]! };
     const filed = await ask(ids);
-    await q(`update entities set user_id = $1 where id = $2`, [
-      OTHER,
-      at.theirs,
-    ]);
-    await approve(filed.proposalId);
-    expect(await outcomesOf(filed.proposalId, at)).toEqual({
-      plain: "applied",
-      theirs: "refused:not_allowed",
+    await q(`update entities set user_id = $1 where id = $2`, [OTHER, ids[1]]);
+    await expect(approve(filed.proposalId)).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
     });
-    expect(await removedOf(ids)).toEqual([at.plain]);
+    expect(await removedOf(ids)).toEqual([]);
   });
 
   it("is ONE act: no fact and no history line per record; the search index follows", async () => {
@@ -1121,7 +1117,8 @@ describe("an UPDATE pack whose approval fails", () => {
         id,
         batchId,
         JSON.stringify({
-          actsWithAccountOf: null,
+          // As its filing door reads it: his own records.
+          actsWithAccountOf: OWNER,
           changeType: "update_pack",
           targetType: "entity",
           data: {

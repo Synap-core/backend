@@ -273,11 +273,13 @@ describe("unanswered requests end after 14 days (plan W5)", () => {
     expect((await rowOf(decided)).status).toBe("approved");
     expect(result.expired).toBeGreaterThanOrEqual(2);
 
-    // Never silently: ONE line in the room of the job it was filed in.
+    // Never silently: ONE line in the room of the job it was filed in. The
+    // send is its person's own: a room is read by more than them, so it is
+    // not counted there.
     expect(h.roomLines).toEqual([
       {
         sessionId: SESSION,
-        content: unansweredRoomLine(2),
+        content: unansweredRoomLine(1),
         key: `unanswered-requests:${SESSION}:2026-12-07`,
       },
     ]);

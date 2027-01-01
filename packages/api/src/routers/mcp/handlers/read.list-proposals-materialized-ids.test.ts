@@ -84,7 +84,14 @@ describe("synap_list_proposals — plan ids after approval", () => {
         correlationId: null,
         sessionId: "sess-room",
         agentUserId: "agent-1",
-        data: { operations: [], materialized: record },
+        // Filed by its agent for the caller, read as the caller's own.
+        createdBy: "agent-1",
+        subjectUserId: "user-1",
+        data: {
+          actsWithAccountOf: "user-1",
+          operations: [],
+          materialized: record,
+        },
       },
     ];
 
