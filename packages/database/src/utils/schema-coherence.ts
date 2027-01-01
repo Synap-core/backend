@@ -1779,6 +1779,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "logo",
     addedBy: "0614_oauth_client_logo.sql",
   },
+  // The lasting names of a document's paragraphs (0617). Every markdown save
+  // writes them; without the table the save goes on and logs an error.
+  {
+    table: "document_block_names",
+    column: "retired",
+    addedBy: "0617_document_block_names.sql",
+  },
   // Pod app refresh tokens (0339). /token's refresh grant and /revoke read
   // and write them, and revoking an app revokes them: without the table the
   // pod app refresh grant, a pod app's /token and every app revoke 500.

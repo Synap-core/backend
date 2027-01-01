@@ -6653,6 +6653,17 @@ CREATE TABLE IF NOT EXISTS "document_passage_state" (
   "updated_at"      timestamptz NOT NULL DEFAULT now()
 );
 
+-- 0617: document_block_names — the lasting names of a markdown document's
+-- paragraphs. Mirrors 0617_document_block_names.sql.
+CREATE TABLE IF NOT EXISTS "document_block_names" (
+  "document_id"      uuid        PRIMARY KEY REFERENCES "documents"("id") ON DELETE CASCADE,
+  "content_revision" integer     NOT NULL,
+  "content_checksum" text        NOT NULL,
+  "blocks"           jsonb       NOT NULL,
+  "retired"          jsonb       NOT NULL DEFAULT '[]'::jsonb,
+  "updated_at"       timestamptz NOT NULL DEFAULT now()
+);
+
 -- 0359: when we last spoke to someone (mirrors
 -- 0359_entities_last_interaction_at.sql). The truth behind the
 -- `properties.lastInteractionAt` projection; written only by `noteInteraction`.
