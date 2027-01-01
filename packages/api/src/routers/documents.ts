@@ -81,6 +81,7 @@ import {
   loadReadableDocument,
 } from "../utils/document-edit-access.js";
 import { AccessContext, scopedDb } from "../access/index.js";
+import { doorMeta } from "../access/door-rule.js";
 import { rosterReadFor } from "../access/session-visibility.js";
 import {
   readDocumentOwner,
@@ -729,6 +730,12 @@ export const documentsRouter = router({
    * site's named, and fetched by the pod only when a person asks (`load`).
    */
   image: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "read",
+        target: { on: "row", table: "documents", field: "documentId" },
+      })
+    )
     .input(
       z.object({
         src: z.string().min(1).max(DOCUMENT_IMAGE_SRC_MAX_CHARS),
