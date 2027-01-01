@@ -318,6 +318,29 @@ describe("a project", () => {
       await q(`select workspace_id from projects where id = $1`, [id])
     ).toEqual([{ workspace_id: null }]);
   });
+
+  it("nor by who decides where it is, into a space where only its person writes", async () => {
+    const id = await project(MATE, TEAM);
+    const move = () =>
+      asked(
+        "project/update",
+        id,
+        { id, homeWorkspaceId: MATES_OWN },
+        { person: MATE, agent: AGENT, space: TEAM }
+      );
+    const home = () =>
+      q(`select workspace_id as space from projects where id = $1`, [id]);
+    const request = await move();
+    await expect(approve(ADMIN, request)).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+    expect(await home()).toEqual([{ space: TEAM }]);
+    expect(await statusOf(request)).not.toBe("approved");
+
+    // Its person writes in both.
+    await approve(MATE, await move());
+    expect(await home()).toEqual([{ space: MATES_OWN }]);
+  });
 });
 
 it("a project is made out of a session by whoever may change that session", async () => {
