@@ -21227,6 +21227,7 @@
                 "type": "object",
                 "properties": {
                   "approved": { "type": "boolean", "default": true },
+                  "digest": { "type": "string", "maxLength": 64 },
                   "presence": {
                     "oneOf": [
                       {
@@ -21361,7 +21362,8 @@
                   "type": "object",
                   "properties": {
                     "id": { "type": "string" },
-                    "approved": { "type": "boolean" }
+                    "approved": { "type": "boolean" },
+                    "waitsForAdmin": { "type": "boolean", "enum": [true] }
                   },
                   "required": ["id", "approved"]
                 }
@@ -27346,9 +27348,18 @@
                               "type": "object",
                               "properties": {
                                 "id": { "type": "string" },
-                                "name": { "type": "string" }
+                                "name": { "type": "string" },
+                                "sharedKey": {
+                                  "type": "boolean",
+                                  "enum": [true]
+                                },
+                                "hosts": {
+                                  "type": "array",
+                                  "items": { "type": "string" }
+                                },
+                                "digest": { "type": "string" }
                               },
-                              "required": ["id", "name"]
+                              "required": ["id", "name", "digest"]
                             }
                           },
                           "builtIn": { "type": "boolean" },
