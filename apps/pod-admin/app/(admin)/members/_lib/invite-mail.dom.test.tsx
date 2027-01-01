@@ -112,7 +112,10 @@ afterEach(() => {
 });
 
 const add = () =>
-  sent(<AddPeopleModal isOpen onClose={() => undefined} />, "Send invite");
+  sent(
+    <AddPeopleModal isOpen onClose={() => undefined} />,
+    "Send the invitation"
+  );
 const own = () =>
   sent(
     <ChangeOwnerModal isOpen onClose={() => undefined} />,

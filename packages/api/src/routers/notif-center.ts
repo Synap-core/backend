@@ -38,6 +38,7 @@ import {
   OBJECT_NAV_VIEWS,
 } from "@synap-core/types/navigation";
 import { handOff, handoffReach } from "../services/handoff/handoff.js";
+import { withholdUnreadable } from "../notifications/subject-access.js";
 import { staysUntilAnsweredTypes } from "../notifications/registry.js";
 import { buildNotificationCatalogue } from "../notifications/catalogue.js";
 import {
@@ -119,6 +120,9 @@ export const notifCenterRouter = router({
    *   - `workspaceId: null` → pod-wide (workspaceId IS NULL) notifications
    *   - `workspaceId: [a, b]` → those workspaces (union)
    * No project axis (notifications aren't project-scoped). Default: unread only.
+   *
+   * A row about something the person no longer opens stays in the list and says
+   * only that (`withholdUnreadable`).
    */
   list: protectedProcedure
     .input(
@@ -215,7 +219,10 @@ export const notifCenterRouter = router({
             .limit(size)
         );
         all.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
-        return { notifications: all, total: all.length };
+        return {
+          notifications: await withholdUnreadable(userId, all),
+          total: all.length,
+        };
       }
 
       const rows = await db
@@ -226,7 +233,10 @@ export const notifCenterRouter = router({
         .limit(input.limit)
         .offset(input.offset);
 
-      return { notifications: rows, total: rows.length };
+      return {
+        notifications: await withholdUnreadable(userId, rows),
+        total: rows.length,
+      };
     }),
 
   /**

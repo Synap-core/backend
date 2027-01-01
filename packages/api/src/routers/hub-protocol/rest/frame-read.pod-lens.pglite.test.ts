@@ -18,6 +18,11 @@
  *  - any other cell, a page, an op outside the two searches, or `podWide`
  *    with a project filter: refused `FRAME_POD_LENS_REFUSED`, nothing read
  *    (rules out "any frame widens itself to the pod");
+ *  - the cells Synap's pack edits a page and slides in read the palette
+ *    search pod-wide, and nothing else (frame contract 78); the same
+ *    declaration on another pack's cell, on a cell a space made, or on a row
+ *    written over since its install is refused (rules out "whoever says it
+ *    saves pages reads the pod");
  *  - a key bound to one space: refused `FRAME_SPACE_FORBIDDEN`, nothing read
  *    (rules out "a space key reads the whole pod through the bar").
  *
@@ -131,6 +136,13 @@ const PROJECT = randomUUID();
 const BAR = "cell:acme-pack:bar";
 const LEGACY_BAR = "cell:synap-renderers:command-bar";
 const NOT_BAR = "cell:acme-pack:notes";
+/** The editors of Synap's pack, and who only looks like one. */
+const PAGE_EDITOR = "cell:synap-renderers:page";
+const SLIDES_EDITOR = "cell:synap-renderers:slides";
+const NO_EDITOR = "cell:synap-renderers:document";
+const FOREIGN_EDITOR = "cell:acme-pack:page";
+const CHANGED_EDITOR = "cell:synap-renderers:changed";
+const SPACE_EDITOR = "cell:synap-renderers:space-page";
 /** A bar a space binds: that space's own row. */
 const SPACE_BAR = "cell:acme-pack:space-bar";
 
@@ -221,8 +233,77 @@ beforeAll(async () => {
   );
 });
 
+beforeAll(async () => {
+  await q(
+    `insert into renderer_bundles (slug, version, set_sha256, react_version, source, installed_by, defaults)
+     values ('acme-pack','1.0.0','b','19','marketplace',$1,'{}'::jsonb)`,
+    [ME]
+  );
+  const reads = JSON.stringify([
+    { op: "palette.search" },
+    { op: "search.records" },
+  ]);
+  for (const [key, op, trust, space] of [
+    [PAGE_EDITOR, "save_page", "installed", null],
+    [SLIDES_EDITOR, "save_slides", "installed", null],
+    [NO_EDITOR, "act", "installed", null],
+    [FOREIGN_EDITOR, "save_page", "installed", null],
+    [CHANGED_EDITOR, "save_page", "generated", null],
+    [SPACE_EDITOR, "save_page", "installed", WA],
+  ] as const)
+    await q(
+      `insert into widget_definitions (type_key, workspace_id, name, renderer_type, renderer_source, content_kind, is_active, reads, writes, trust_level)
+       values ($1, $2, 'Editor', 'frame', 'export default () => null', 'document', true, $3::jsonb, $4::jsonb, $5)`,
+      [key, space, reads, JSON.stringify([{ op }]), trust]
+    );
+});
+
 beforeEach(() => {
   h.ran.length = 0;
+});
+
+describe("the pod-wide search lent to the page and slides editors", () => {
+  const find = (typeKey: string, extra: Record<string, unknown> = {}) =>
+    search(typeKey, { op: "palette.search", podWide: true, ...extra });
+
+  it.each([PAGE_EDITOR, SLIDES_EDITOR])(
+    "%s searches the viewer's whole floor when its host asks, else the page's space",
+    async (key) => {
+      const wide = await read(find(key));
+      expect(wide.status, JSON.stringify(await wide.clone().json())).toBe(200);
+      expect((await read(find(key, { podWide: false }))).status).toBe(200);
+      expect(h.ran).toEqual([
+        { op: "palette.search", workspaceId: null },
+        { op: "palette.search", workspaceId: WA },
+      ]);
+    }
+  );
+
+  it.each([
+    ["a cell of Synap's pack that edits nothing by hand", NO_EDITOR],
+    ["another pack's cell that says it saves pages", FOREIGN_EDITOR],
+    ["a cell written over since it was installed", CHANGED_EDITOR],
+    ["a row a space keeps", SPACE_EDITOR],
+  ])("%s is refused, nothing read", async (_who, key) => {
+    const res = await read(find(key));
+    expect(res.status).toBe(403);
+    expect(await codeOf(res)).toBe("FRAME_POD_LENS_REFUSED");
+    expect(h.ran).toEqual([]);
+  });
+
+  it("an editor's other search stays the command bar's", async () => {
+    const res = await read(search(PAGE_EDITOR, { podWide: true }));
+    expect(res.status).toBe(403);
+    expect(await codeOf(res)).toBe("FRAME_POD_LENS_REFUSED");
+    expect(h.ran).toEqual([]);
+  });
+
+  it("a key bound to one space reads no pod-wide floor through it", async () => {
+    const res = await read(find(PAGE_EDITOR), WA);
+    expect(res.status).toBe(403);
+    expect(await codeOf(res)).toBe("FRAME_SPACE_FORBIDDEN");
+    expect(h.ran).toEqual([]);
+  });
 });
 
 describe("the pod-wide lens: the command bar's host stamps it, the pod checks it", () => {

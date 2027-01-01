@@ -16,11 +16,13 @@
 import {
   and,
   db,
+  drizzleSql,
   eq,
   focusSessions,
   inArray,
   isNull,
   needsYouItems,
+  or,
   playbookRuns,
   proposals,
 } from "@synap/database";
@@ -37,7 +39,7 @@ import { listSessionsWaitingOnYouToRun } from "../permission-sessions.js";
 import { diffAttentionRows, type ComputedAttentionRow } from "./diff.js";
 import { targetsOfFact } from "./fact-types.js";
 import { peopleOfFact, projectPerson } from "./person-projector.js";
-import { isPersonFamily, SESSION_KINDS } from "./kinds.js";
+import { isPersonFamily, PERSON_FAMILIES, SESSION_KINDS } from "./kinds.js";
 import { applyAttentionDiff, placeSignals } from "./rows.js";
 
 export interface AttentionFact {
@@ -130,6 +132,43 @@ export async function projectSession(
   await applyAttentionDiff(diffAttentionRows(open, rows), factId);
 }
 
+/**
+ * The open rows about one entity: an ask that holds it up, and the card of a
+ * decision (its own, or the set it is reviewed in). Most entities have none.
+ */
+async function targetsAbout(entityId: string): Promise<NeedsYouTarget[]> {
+  if (!isUuid(entityId)) return [];
+  const rows = await db
+    .selectDistinct({
+      kind: needsYouItems.kind,
+      userId: needsYouItems.userId,
+      sessionId: needsYouItems.sessionId,
+    })
+    .from(needsYouItems)
+    .where(
+      and(
+        isNull(needsYouItems.settledAt),
+        or(
+          and(
+            eq(needsYouItems.kind, "owed-slot"),
+            drizzleSql`${needsYouItems.signal}->'blocks'->'thing'->>'id' = ${entityId}`
+          ),
+          and(
+            eq(needsYouItems.kind, PERSON_FAMILIES.access),
+            drizzleSql`${entityId} = any(string_to_array(${needsYouItems.subjectId}, ','))`
+          )
+        )
+      )
+    );
+  return rows.flatMap((r): NeedsYouTarget[] =>
+    r.kind === PERSON_FAMILIES.access
+      ? [{ userId: r.userId, family: "access" }]
+      : r.sessionId
+        ? [{ sessionId: r.sessionId }]
+        : []
+  );
+}
+
 /** Whose rows this fact may have changed: its session, and people by family. */
 export async function targetsMovedBy(
   fact: Omit<AttentionFact, "factId">
@@ -138,6 +177,10 @@ export async function targetsMovedBy(
   const targets: NeedsYouTarget[] = sessionId ? [{ sessionId }] : [];
   for (const family of targetsOfFact(fact.factType)) {
     if (family === "session") continue;
+    if (family === "thing") {
+      targets.push(...(await targetsAbout(fact.subjectId)));
+      continue;
+    }
     for (const userId of await peopleOfFact(family, fact.userId))
       targets.push({ userId, family });
   }

@@ -30,7 +30,9 @@ export const SEARCH_INDEX_VERSIONS: Readonly<Record<string, number>> = {
   //    it was filed for (`homeWorkspaceId`), so that space's members find it.
   // 4: the files of a conversation with somebody outside have no home space
   //    (migration 0605).
-  entities: 4,
+  // 5: a record's own website host is a search alias, so typing the domain
+  //    finds it.
+  entities: 5,
   // 1: an agent is indexed as the pod-wide record it is (no invented space,
   //    its owner type and owning person): the import refused every agent
   //    before (finding 2d40acc3, 0 of 36 on 3 Dec 2026).

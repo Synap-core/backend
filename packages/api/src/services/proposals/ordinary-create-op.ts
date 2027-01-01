@@ -48,11 +48,34 @@ export function mayMergeOntoExisting(
   );
 }
 
-/** Does this op only create one record, from plain content? */
-export function isPlainCreateOp(op: Record<string, unknown>): boolean {
+/**
+ * Does this op only create one record, from plain content? Naming the
+ * request's own space changes nothing; naming any other makes it not plain.
+ */
+export function isPlainCreateOp(
+  op: Record<string, unknown>,
+  ownSpace: string | null
+): boolean {
   return (
     op.op === "create_entity" &&
-    Object.keys(op).every((k) => ORDINARY_CREATE_OP_KEYS.has(k)) &&
+    Object.keys(op).every(
+      (k) =>
+        ORDINARY_CREATE_OP_KEYS.has(k) ||
+        (k === "targetWorkspaceId" && op[k] === ownSpace)
+    ) &&
     !mayMergeOntoExisting(op.profileSlug, op.properties)
+  );
+}
+
+/** Where the records go: no project, and no space but the request's own. */
+export function homesStayIn(value: unknown, ownSpace: string | null): boolean {
+  const homes = asBag(value);
+  const projects = asBag(homes?.byProject);
+  const spaces = asBag(homes?.byWorkspace);
+  return (
+    !!projects &&
+    Object.keys(projects).length === 0 &&
+    !!spaces &&
+    Object.keys(spaces).every((id) => id === ownSpace)
   );
 }

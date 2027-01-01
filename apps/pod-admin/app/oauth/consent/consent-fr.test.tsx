@@ -32,7 +32,6 @@ import { ReaderLocaleScope } from "../../../lib/i18n/locale-provider";
 import {
   AppConsent,
   FirstPartyConsent,
-  PodApprovedNotice,
   PodCredentialNotice,
   ReconfirmingNotice,
 } from "./ConsentForm";
@@ -127,8 +126,7 @@ describe("the consent in French", () => {
       <FirstPartyConsent {...base} onComputer reconfirm={false} />,
       <FirstPartyConsent {...base} onComputer={false} reconfirm />,
       <ReconfirmingNotice />,
-      <PodCredentialNotice name="Synap Desktop" onContinue={() => {}} />,
-      <PodApprovedNotice name="Menteo" />
+      <PodCredentialNotice name="Synap Desktop" onContinue={() => {}} />
     );
     expect(out).toContain("Synap Desktop agira en votre nom.");
     expect(out).toContain("Cet ordinateur");

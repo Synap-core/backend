@@ -805,6 +805,8 @@ const WITHHELD_FILES: Record<string, string> = {
   "routers/connectors-trpc.ts":
     "`entitySources`: one record's sources, by id, not found otherwise; no record is listed",
   "routers/channels/messaging.ts": "messages collection, not entities",
+  "routers/channels/send-message.ts":
+    "the files a message names, by id, under the sender's floor: not a listing",
   "routers/entities.ts": "`get` — by id",
   "routers/entities/admin.ts":
     "operator data tool (adminList, WITHHELD above): every row is listed, probe and demo included, so it can be inspected and deleted; the read floor here only decides whose content the admin sees and searches",
@@ -834,6 +836,8 @@ const WITHHELD_FILES: Record<string, string> = {
   "notifications/run-subject-refused-notice.ts":
     "the title of one run's subject, by id, for the one person told, when they read it",
   "services/capabilities/builtin-verbs.ts": "searchCollection for dedup",
+  "services/event-sync/private-landing.ts":
+    "a sync's matching: one candidate record asked by id under the person's floor, not a listing",
   "services/event-sync/declared-record-kinds.ts":
     "the record that holds a universal code (dedup)",
   "services/team-roster-context.ts":
@@ -984,6 +988,8 @@ const JOBS_READ_RE =
 /** Jobs files that read entities for something that is not a listing. */
 const WITHHELD_JOBS_FILES: Record<string, string> = {
   "utils/automation-governance.ts": "names / targets by id",
+  "utils/channel-destination.ts":
+    "write target: does the record whose room a post names exist in the run's space, by id (moved out of workers/steps/output.ts); its row goes to nobody",
   "utils/enqueue-entity-embeddings.ts":
     "operator re-enqueue of embedding jobs over every live entity: a maintenance write that shows nobody a list (like workers/entity-embedding.ts)",
   "utils/process-sync.ts": "one subject, by id",

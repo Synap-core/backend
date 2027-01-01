@@ -66,6 +66,7 @@ import {
   identityResolutionByRefInput,
   identityResolutionInput,
 } from "../../proposals/executors/identity-resolution.js";
+import { isAgentCaller } from "../../../services/library/agent-door.js";
 import { ACCESS_DOORS } from "../../../services/proposals/proposal-class.js";
 
 /** Page size when the caller names none — matches the historical tRPC default,
@@ -168,6 +169,29 @@ export function registerProposalsRoutes(app: HubHono): void {
           ]),
           limit: z.number().describe("Effective page size after clamping."),
           offset: z.number().describe("Effective offset after clamping."),
+          total: z
+            .number()
+            .describe(
+              "How many proposals match, not the size of the page. With " +
+                "`decidable=me`, how many the caller may decide."
+            ),
+          decidable: z
+            .object({
+              applied: z
+                .boolean()
+                .describe(
+                  "False for an agent's key: the list is then unfiltered."
+                ),
+              totalIsExact: z
+                .boolean()
+                .describe(
+                  "False when more proposals match than are judged in one " +
+                    "read (the newest 1000): `total` is then a floor (at " +
+                    "least), and older ones are not in any page."
+                ),
+            })
+            .optional()
+            .describe("Present when `decidable=me` was asked."),
           hasMore: z
             .boolean()
             .describe(
@@ -178,7 +202,7 @@ export function registerProposalsRoutes(app: HubHono): void {
       },
       400: {
         description:
-          "Malformed sessionId/workspaceId/recipient/proposalIds, or unknown status / view",
+          "Malformed sessionId/workspaceId/recipient/proposalIds, or unknown status / view / decidable",
         schema: ErrorSchema,
       },
       403: { description: "Missing scope", schema: ErrorSchema },
@@ -646,6 +670,14 @@ export function registerProposalsRoutes(app: HubHono): void {
         400
       );
     }
+    // Checked like `view`: an unknown value is a 400, never an unfiltered list.
+    const rawDecidable = c.req.query("decidable");
+    if (rawDecidable !== undefined && rawDecidable !== "me") {
+      return c.json(
+        { error: `Invalid decidable: "${rawDecidable}". Expected "me"` },
+        400
+      );
+    }
     // ── Pagination ───────────────────────────────────────────────────────────
     // `limit` and `offset` used to be accepted by the router and then DROPPED
     // on the floor: the call below never forwarded them, so the tRPC default of
@@ -732,12 +764,19 @@ export function registerProposalsRoutes(app: HubHono): void {
         ...(sessionId ? { sessionId } : {}),
         ...(proposalIds ? { proposalIds } : {}),
         ...(recipient ? { recipient } : {}),
+        // An agent's key keeps the list it had: no verdict, no filter.
+        forPerson: !isAgentCaller({
+          agentUserId: c.get("agentUserId"),
+          keyType: c.get("keyType"),
+        }),
+        ...(rawDecidable ? { decidable: rawDecidable } : {}),
         limit,
         offset,
       });
       const page = result.proposals as unknown as Record<string, unknown>[];
       const total = result.total;
       const hasMore = result.hasMore;
+      const decidable = result.decidable ? { decidable: result.decidable } : {};
       // `limit`/`offset`/`hasMore` are ADDITIVE siblings of `proposals`; every
       // existing consumer reads `.proposals` and is unaffected.
       if (rawView === "basic") {
@@ -747,9 +786,17 @@ export function registerProposalsRoutes(app: HubHono): void {
           offset,
           total,
           hasMore,
+          ...decidable,
         });
       }
-      return c.json({ proposals: page, limit, offset, total, hasMore });
+      return c.json({
+        proposals: page,
+        limit,
+        offset,
+        total,
+        hasMore,
+        ...decidable,
+      });
     } catch (err) {
       logger.error({ err }, "listProposals failed");
       return c.json(

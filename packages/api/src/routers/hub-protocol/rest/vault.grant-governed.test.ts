@@ -158,6 +158,7 @@ describe("the vault/grant approval half", () => {
         id: PROPOSAL,
         targetId: SECRET,
         workspaceId: null,
+        subjectUserId: approver,
         data: {
           data: {
             secretId: SECRET,

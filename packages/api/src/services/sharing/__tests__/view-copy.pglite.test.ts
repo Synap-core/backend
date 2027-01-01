@@ -1541,8 +1541,8 @@ describe("the columns and cells a view shows", () => {
       { label: "Due", core: null },
     ],
     rows: [
-      ["Atelier <Nord>", "In talks", 1200, { at: "2027-01-15" }],
-      ["Maison Leroy", "Won", 48000, { at: "2027-02-03" }],
+      ["Atelier <Nord>", "In talks", 1200, { at: "2025-01-15" }],
+      ["Maison Leroy", "Won", 48000, { at: "2025-02-03" }],
       ["Studio Ondes", "In talks", 7500.5, null],
     ],
     more: false,
@@ -1554,7 +1554,7 @@ describe("the columns and cells a view shows", () => {
     const page = drawFrozenView(TABLE_COPY, "en");
     expect(page).toContain('<td class="name">Atelier &lt;Nord&gt;</td>');
     expect(page).toContain('<td data-label="Budget: ">7,500.5</td>');
-    expect(page).toContain('<td data-label="Due: ">15 Jan 2027</td>');
+    expect(page).toContain('<td data-label="Due: ">15 Jan 2025</td>');
     const french = drawFrozenView(TABLE_COPY, "fr");
     expect(french).toContain('<td data-label="Budget\u00a0: ">');
     expect(french).toContain(">Titre</th>");

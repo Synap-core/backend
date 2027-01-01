@@ -53,6 +53,16 @@ inputs:
     required: false
     default: "true"
 
+  skip-gen-types:
+    description: >
+      "true": the build skips the API contract generation (@synap/api's
+      `gen-types`, dts-bundle-generator, ~2.5 min), by dropping the marker file
+      packages/api/scripts/gen-types.mjs reads. For a job that only RUNS tests
+      (the Full suite shards): the Release gate's `gen-types:check` (never
+      skipped) proves the committed file. "false": generate, as before.
+    required: false
+    default: "false"
+
 outputs:
   token:
     description: The read token used for the sibling checkouts
@@ -199,6 +209,11 @@ runs:
         key: ${{ steps.turbo-key.outputs.key }}
         restore-keys: |
           ${{ steps.turbo-key.outputs.prefix }}
+
+    - name: Skip the API contract generation (a job that only runs tests)
+      if: ${{ inputs.build == 'true' && inputs.skip-gen-types == 'true' }}
+      shell: bash
+      run: node -e 'require("fs").writeFileSync(require("path").join(require("os").tmpdir(), "synap-ci-skip-gen-types"), "")'
 
     # Build workspace packages first so TypeScript can resolve types (project
     # references need built .d.ts files) and tests can import their dist.

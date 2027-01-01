@@ -225,6 +225,14 @@ const link = (sourceRef: string, targetRef: string, type = "about"): Op => ({
 });
 const PLAIN = (): Op[] => [create("a"), create("b"), link("a", "b")];
 
+/** Where the records go, as the graph door writes it. */
+const homesIn = (byWorkspace: Record<string, number>, byProject = {}) => ({
+  podWide: 0,
+  byProject,
+  byWorkspace,
+  multiHome: false,
+});
+
 const rowOf = (
   operations: Op[],
   envelope: Record<string, unknown> = {},
@@ -241,7 +249,7 @@ const rowOf = (
     source: "agent",
     graphSource: "capture",
     bindings: [],
-    homes: { multiHome: false },
+    homes: homesIn({ [W]: 2 }),
     idempotencyKey: randomUUID(),
     summary: "Import 2 records",
     correlationId: randomUUID(),
@@ -498,6 +506,9 @@ describe("the request: anything but new records and links from them", () => {
     ["a twin found", { duplicateCheck: { status: "possible" } }],
     ["the deliverable it is, by its label", { expectedLabel: "The list" }],
     ["the deliverable it is, by its key", { expectedKey: "the-list" }],
+    ["a home in another space", { homes: homesIn({ [randomUUID()]: 2 }) }],
+    ["a home in a project", { homes: homesIn({ [W]: 2 }, { p: 2 }) }],
+    ["a home it does not say", { homes: {} }],
     ["a key nobody knows", { frobnicate: true }],
   ])("around it: %s", async (_what, envelope) => {
     await refused(rowOf(PLAIN(), envelope), "not_ordinary");

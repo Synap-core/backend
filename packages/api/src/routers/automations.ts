@@ -5,6 +5,7 @@
  * Automations are created as drafts (typically by AI), then activated by the user.
  */
 
+import { doorMeta } from "../access/door-rule.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { withoutServerOwnedAutomationMetadata } from "../services/automations/server-metadata.js";
@@ -85,6 +86,7 @@ import {
   actionPhrase,
   eventPatternWhenText,
   readAutomationAudience,
+  readAutomationReadScope,
   readAutomationSaveSpace,
   readMaxAiDispatchesPerDay,
   readMaxRunsPerDay,
@@ -812,6 +814,17 @@ function assertValidAudience(triggerConfig: unknown): void {
 }
 
 /**
+ * CREATE/UPDATE-DOOR GATE for `triggerConfig.readScope`: the SAME reader the
+ * executor reads its runs' records with (`readAutomationReadScope`).
+ */
+function assertValidReadScope(triggerConfig: unknown): void {
+  const result = readAutomationReadScope(triggerConfig);
+  if (!result.ok) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: result.error });
+  }
+}
+
+/**
  * CREATE/UPDATE-DOOR GATE for `triggerConfig.saveWorkspaceId`: only on an
  * automation that covers all spaces, naming a space the caller may write in.
  * The run asks again for the owner (`decideAutomationWrite`): this only keeps
@@ -997,6 +1010,7 @@ async function checkAutomationDefinition(
   );
   assertValidDailyCap(input.triggerConfig);
   assertValidAudience(input.triggerConfig);
+  assertValidReadScope(input.triggerConfig);
   await assertValidSaveSpace(
     database,
     input.triggerConfig,
@@ -3365,7 +3379,8 @@ export const automationsRouter = router({
         database,
         ctx.userId,
         existing.createdBy,
-        input
+        input,
+        existing
       );
       await assertKeyMayWrite({
         subjectType: "automation",
@@ -3438,6 +3453,7 @@ export const automationsRouter = router({
         );
         assertValidDailyCap(input.triggerConfig);
         assertValidAudience(input.triggerConfig);
+        assertValidReadScope(input.triggerConfig);
         await assertValidSaveSpace(
           database,
           input.triggerConfig,
@@ -3808,6 +3824,13 @@ export const automationsRouter = router({
   // ── Delete automation ───────────────────────────────────────────────────────
 
   delete: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "governed",
+        act: "record.delete",
+        target: { on: "row", table: "automations", field: "id" },
+      })
+    )
     .input(
       z.object({
         id: z.string().uuid(),

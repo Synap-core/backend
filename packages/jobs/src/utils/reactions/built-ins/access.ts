@@ -53,4 +53,29 @@ export const ACCESS_REACTIONS: readonly BuiltInReaction<"access">[] = [
     area: "access",
     enabled: true,
   },
+  {
+    // A key for the pod (`keyType: system`) made or replaced: the pod's owner
+    // hears it, whoever made it. The facts carry no key and no type: the words
+    // are read again from the key's row (api `notifications/pod-key-created-notice.ts`),
+    // which says nothing for another kind of key.
+    id: "builtin:pod-key-told",
+    title: "A key for this pod, made or replaced, tells the owner",
+    when: {
+      on: "fact",
+      type: [
+        OperationalEventTypes.API_KEY_CREATED.type,
+        OperationalEventTypes.API_KEY_ROTATED.type,
+      ],
+    },
+    via: { link: "subject" },
+    do: { effect: "notify", notification: "security.pod_key_created" },
+    order: 59,
+    ...HEARS_EVERY_FACT,
+    alwaysOn: {
+      why: "Without it a key for this pod can be made, and keep working, without the owner ever hearing of it.",
+    },
+    source: "built_in",
+    area: "access",
+    enabled: true,
+  },
 ];

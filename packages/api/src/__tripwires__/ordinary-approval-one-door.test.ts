@@ -270,7 +270,7 @@ describe("a step and an import are their own branches", () => {
   it("an import and a batch of creates share one reading of a create", () => {
     for (const file of ["ordinary-approval", "ordinary-import"]) {
       expect(read(`services/proposals/${file}.ts`)).toMatch(
-        /isPlainCreateOp\(op\)/
+        /isPlainCreateOp\(op, p\.workspaceId\)/
       );
     }
     expect(read("services/proposals/ordinary-create-op.ts")).toMatch(

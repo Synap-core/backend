@@ -11,6 +11,17 @@ import { describe, it, expect, vi } from "vitest";
 vi.mock("./index.js", () => ({
   hubProtocolRouter: { createCaller: (ctx: unknown) => ctx },
 }));
+// The ownership read is stubbed: the body-named session is the caller's own, so
+// what is under test is which session is the AMBIENT one. (A body session that
+// is not the caller's is refused: `_middleware/session.test.ts`.)
+vi.mock("./_middleware/session.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  requireOwnedSessionHandle: async (
+    _userId: string,
+    verified: string | undefined,
+    body: string | undefined
+  ) => body ?? verified,
+}));
 
 import { ambientSessionOf } from "./utils.js";
 import { getCaller } from "./rest/_shared.js";
@@ -48,7 +59,7 @@ describe("ambientSessionOf", () => {
 });
 
 describe("getCaller — the ambient session is the header's, never the body's", () => {
-  it("a body-named sessionId and NO verified header: provenance only, ambient is null", async () => {
+  it("a body-named sessionId (the caller's own) and NO verified header: provenance only, ambient is null", async () => {
     const ctx = (await getCaller(honoContext(), {
       sessionId: NAMED,
     })) as unknown as { sessionId: string; ambientSessionId: string | null };

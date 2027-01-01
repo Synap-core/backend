@@ -60,6 +60,7 @@ import { resolveVisibleRelationEndpoints } from "../links/relation-writer.js";
 import { mayWriteStoredRow } from "../../utils/stored-row-write.js";
 import { completeKnowledgeProposalProperties } from "./complete-knowledge-proposal.js";
 import {
+  homesStayIn,
   isPlainCreateOp,
   ORDINARY_COMPOSITE_MAX_OPS,
 } from "./ordinary-create-op.js";
@@ -99,7 +100,7 @@ const IMPORT_KEYS: ReadonlySet<string> = new Set([
   "operations",
   "source",
   "graphSource",
-  // Only when empty (below).
+  // Only when empty, and only in this space (below).
   "bindings",
   "homes",
   "idempotencyKey",
@@ -145,6 +146,8 @@ function readPlainImport(p: ImportProposalRow): PlainImport | null {
     !(Array.isArray(data.bindings) && data.bindings.length === 0)
   )
     return null;
+  if (data.homes !== undefined && !homesStayIn(data.homes, p.workspaceId))
+    return null;
   const raw = data.operations;
   if (
     !Array.isArray(raw) ||
@@ -160,7 +163,7 @@ function readPlainImport(p: ImportProposalRow): PlainImport | null {
   for (const [i, op] of ops.entries()) {
     if (!op) return null;
     if (op.op !== "create_entity") continue;
-    if (!isPlainCreateOp(op)) return null;
+    if (!isPlainCreateOp(op, p.workspaceId)) return null;
     if (typeof op.profileSlug !== "string" || op.profileSlug === "")
       return null;
     if (op.properties !== undefined && !asBag(op.properties)) return null;

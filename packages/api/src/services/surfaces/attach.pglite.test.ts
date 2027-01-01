@@ -57,8 +57,10 @@ import { entitiesRouter } from "../../routers/entities.js";
 import { drizzleSql } from "@synap/database";
 import {
   applyApprovedSurfaceLink,
+  KIND_ANCHOR_ID_WORDS,
   replaceSlot,
   replaceSlotLockKey,
+  surfaceShapeProblem,
 } from "./attach.js";
 import { applyCreateSurface } from "./create.js";
 
@@ -361,6 +363,33 @@ describe("surfaces.create (one act: the body and its edge)", () => {
       })
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
     expect(h.permCalls).toHaveLength(0);
+  });
+
+  // Session 1109d06b (31 Dec 2026): an agent anchored a card to the kind
+  // `task` with ids it made up, then its slug, and read only "Kind not found";
+  // nothing named the value the anchor takes.
+  it("a kind anchor that is not there says what it takes: the kind's id from list_profiles", async () => {
+    const refused = caller(ALICE).create({
+      anchor: { kind: "profile", id: "3f6b2a1e-8c4d-4e9a-9b7f-2d5a1c0e6f48" },
+      body: "cell",
+      title: "Random open task",
+      spec: { cellKey: "generated:random-open-task" },
+    });
+    await expect(refused).rejects.toMatchObject({
+      code: "NOT_FOUND",
+      message: `Kind not found: ${KIND_ANCHOR_ID_WORDS}.`,
+    });
+    expect(h.permCalls).toHaveLength(0);
+  });
+
+  it("a kind anchor by its slug (the MCP door takes any string) is refused naming the id it takes", () => {
+    expect(surfaceShapeProblem({ kind: "profile", id: "task" })).toBe(
+      `${KIND_ANCHOR_ID_WORDS}.`
+    );
+    // Other kinds keep their words.
+    expect(surfaceShapeProblem({ kind: "entity", id: "task" })).toBe(
+      "anchor.id must be the entity's id (a uuid)."
+    );
   });
 
   it("an HTML artifact takes the reads its frame declares, through the one parser", async () => {

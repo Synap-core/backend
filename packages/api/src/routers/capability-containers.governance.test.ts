@@ -172,8 +172,26 @@ vi.mock("../utils/workspace-role.js", async () => {
   };
 });
 
+// `askBeforeUninstall` is the real helper's gate call, minus its own reads
+// (the add-on check and the member count), which this file has no tables for.
 vi.mock("../services/capabilities/uninstall-capability.js", () => ({
   uninstallCapability: vi.fn(async () => ({ deleted: {} })),
+  askBeforeUninstall: vi.fn(
+    async (opts: { userId: string; container: Record<string, unknown> }) => {
+      const perm = (await (
+        await import("../utils/permission-check.js")
+      ).checkPermissionOrPropose({
+        userId: opts.userId,
+        workspaceId: (opts.container.workspaceId as string | null) ?? undefined,
+        subjectType: "capability",
+        action: "delete",
+        data: { id: opts.container.id, name: opts.container.name },
+      })) as { proposalId?: string };
+      return perm.proposalId
+        ? { status: "proposed" as const, proposalId: perm.proposalId }
+        : null;
+    }
+  ),
 }));
 
 // protectedProcedure's two DB-touching middlewares — stubbed so the router

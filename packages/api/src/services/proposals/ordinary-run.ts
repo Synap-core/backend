@@ -103,8 +103,6 @@ const ENVELOPE_KEYS: ReadonlySet<string> = new Set([
   "summary",
   "authorshipMode",
   "agentUserId",
-  "expectedLabel",
-  "expectedKey",
   // A rule's request (`fileRulePlaybookRunProposal`).
   "automationId",
   "automationRunId",
