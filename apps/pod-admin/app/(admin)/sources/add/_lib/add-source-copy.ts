@@ -494,7 +494,7 @@ export const fr: Catalog<typeof en> = {
   "success.offers.checking": "Vérification de ce qui peut être activé…",
   "success.offers.afterRead": "Disponible dès que la première lecture aboutit.",
   "success.offers.outcome.applied": "Activés : {n}",
-  "success.offers.outcome.proposed": "{n} envoyés pour votre accord",
+  "success.offers.outcome.proposed": "Envoyés pour votre accord : {n}",
   "success.offers.outcome.failed": "Non activés : {n}",
   "success.offers.someFailed.one":
     "{n} ne s’est pas activé : réessayez ci-dessus.",
