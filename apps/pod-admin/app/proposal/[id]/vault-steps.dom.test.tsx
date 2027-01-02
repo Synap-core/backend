@@ -44,7 +44,12 @@ vi.mock("../../../lib/trpc", async () => ({
 }));
 
 import { ProposalReview } from "./ProposalReview";
-import { VAULT_IDS, vaultProposal, vaultState } from "./vault-steps-fixture";
+import {
+  VAULT_IDS,
+  vaultProposal,
+  vaultState,
+  vaultStructure,
+} from "./vault-steps-fixture";
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -74,6 +79,8 @@ if (!(globalThis as { ResizeObserver?: unknown }).ResizeObserver) {
 let root: Root | null = null;
 beforeEach(() => {
   vaultState.calls.length = 0;
+  vaultState.waiting.length = 0;
+  vaultState.invalidated = 0;
   vaultState.proposal = vaultProposal();
 });
 afterEach(() => {
@@ -104,6 +111,23 @@ const press = (el: HTMLElement | null) => {
   act(() => el!.click());
 };
 const next = () => press($('[data-verb="vault-next"]'));
+/** The pod answers the oldest write waiting: done, or the error it threw. */
+const answer = (error?: unknown) => {
+  const write = vaultState.waiting.shift();
+  expect(write, "a write waits for its answer").toBeDefined();
+  act(() => (error === undefined ? write!.succeed() : write!.fail(error)));
+};
+/** The request read again, as the pod now holds it. */
+const rerender = () =>
+  act(() =>
+    root!.render(
+      <ProposalReview
+        proposalId={VAULT_IDS.PROPOSAL}
+        identity="Grace"
+        details
+      />
+    )
+  );
 
 describe("a vault import's review, one step at a time", () => {
   it("walks Projects → Views → Records, one filled button each", () => {
@@ -167,6 +191,30 @@ describe("a vault import's review, one step at a time", () => {
     // A view of no project stands on its own.
     expect($('[data-vault-item="v-notes"]')?.dataset.vaultTicked).toBe("on");
   });
+
+  it("Show all brings the keyboard to the first row it shows", () => {
+    const projects = Array.from({ length: 7 }, (_, i) => ({
+      ref: `p-${i}`,
+      name: `Project ${i}`,
+      folder: `Projects/${i}`,
+      notes: 1,
+      signal: "folder",
+      tickedByDefault: true,
+      existingProjectId: null,
+      viewRef: null,
+    }));
+    vaultState.proposal = vaultProposal({
+      dispositions: {},
+      structure: vaultStructure({ projects }),
+    });
+    mount();
+    press($('[data-vault-step="projects"] [data-show-all]'));
+    expect($('[data-vault-step="projects"] [data-show-all]')).toBeNull();
+    // Not the page's top: the sixth row's box, the first one "Show all" drew.
+    const row = document.activeElement?.closest("li");
+    expect(row?.hasAttribute("data-vault-item")).toBe(true);
+    expect(Array.from(row!.parentElement!.children).indexOf(row!)).toBe(5);
+  });
 });
 
 describe("an import's review: header, Approve count, why it changed", () => {
@@ -217,6 +265,43 @@ describe("an import's review: header, Approve count, why it changed", () => {
     expect($("[data-import-findings]")?.textContent).toContain(
       "26 hollow records"
     );
+  });
+
+  it("says each finding in plain words, marks each serious one, and keeps one it does not know as filed", () => {
+    const p = withImportData({});
+    (
+      p.data as unknown as { quality: { findings: unknown[] } }
+    ).quality.findings = [
+      {
+        id: "hollow-extracted",
+        severity: "warn",
+        message: "26 of 40 record(s) drawn out of notes carry no passage",
+        metric: 26,
+      },
+      {
+        id: "lost-bodies",
+        severity: "blocker",
+        message: "2 file(s) would not keep their text",
+        metric: 2,
+      },
+      { id: "hollow", severity: "warn", message: "26 hollow records" },
+    ];
+    vaultState.proposal = p;
+    mount();
+    press($("[data-import-quality] button"));
+    const lost = $('[data-finding="lost-bodies"]');
+    expect(lost?.textContent).toContain("2 files would lose their text");
+    expect(
+      lost?.querySelector("[data-import-blocker]")?.getAttribute("aria-label")
+    ).toBe("Blocker");
+    const hollow = $('[data-finding="hollow-extracted"]');
+    expect(hollow?.textContent).toContain(
+      "26 records drawn out of your notes carry no passage of their note"
+    );
+    expect(hollow?.querySelector("[data-import-blocker]")).toBeNull();
+    // An id the catalog does not know: the pod's sentence, never nothing.
+    expect($('[data-finding="hollow"]')?.textContent).toBe("26 hollow records");
+    expect($("[data-import-findings]")?.textContent).not.toContain("(s)");
   });
 
   it("the header's door moves to the records and opens what was left out", () => {
@@ -311,7 +396,7 @@ describe("an import's review: header, Approve count, why it changed", () => {
     "left-1": { status: "reject", reasonCode: "not_confirmed" },
   };
 
-  it("a dropped passage is no record, and Approve's total has it", () => {
+  it("a dropped passage is no record, and no item of Approve's count", () => {
     vaultState.proposal = withImportData({});
     mount();
     toRecords();
@@ -324,9 +409,10 @@ describe("an import's review: header, Approve count, why it changed", () => {
     toRecords();
     // Neither a card nor a link while the list is closed.
     expect(document.body.textContent).not.toContain("PASSAGE-ONE");
+    // It waits in the left-out list: neither applied nor counted.
     expect(counts()).toEqual({
       ticked: without.ticked,
-      total: without.total + 1,
+      total: without.total,
     });
   });
 
@@ -336,11 +422,27 @@ describe("an import's review: header, Approve count, why it changed", () => {
     toRecords();
     expect($('[data-proposed-record="left-1"]')).not.toBeNull();
     expect(counts().ticked).toBe(counts().total);
+    // Made a record, it is an item like the others: in both numbers.
+    const made = counts();
+    act(() => root?.unmount());
+    document.body.innerHTML = "";
+    vaultState.proposal = withImportData({});
+    mount();
+    toRecords();
+    expect(made).toEqual({
+      ticked: counts().ticked + 1,
+      total: counts().total + 1,
+    });
+    act(() => root?.unmount());
+    document.body.innerHTML = "";
+    vaultState.proposal = withPassage({});
+    mount();
+    toRecords();
     expect($('[data-verb="leave-out"][data-item-ref="e0"]')).not.toBeNull();
     expect($('[data-verb="leave-out"][data-item-ref="left-1"]')).toBeNull();
   });
 
-  it("Make a record restores the passage's item; Leave out drops it again", () => {
+  it("Make a record says it is adding until the pod answers, then Will be added", () => {
     vaultState.proposal = withPassage(dropped);
     mount();
     press($("[data-import-left-out-door]"));
@@ -351,6 +453,15 @@ describe("an import's review: header, Approve count, why it changed", () => {
         input: { proposalId: VAULT_IDS.PROPOSAL, itemRef: "left-1" },
       },
     ]);
+    // While the pod answers: the row keeps what it was, and says so quietly.
+    const status = $("[data-left-out-status]");
+    expect(status?.getAttribute("role")).toBe("status");
+    expect(status?.textContent).toBe("Adding…");
+    expect($("[data-left-out-taken]")).toBeNull();
+    expect(
+      $('[data-verb="make-record"][data-item-ref="left-1"]')
+    ).not.toBeNull();
+    answer();
     expect($("[data-left-out-taken]")?.textContent).toContain("Will be added");
     press($('[data-import-left-out] [data-verb="leave-out"]'));
     expect(vaultState.calls[1]).toEqual({
@@ -361,6 +472,81 @@ describe("an import's review: header, Approve count, why it changed", () => {
         reasonCode: "not_confirmed",
       },
     });
+    expect($("[data-left-out-status]")?.textContent).toBe("Leaving out…");
+  });
+
+  it("a write that failed offers Try again; one refused because the request was decided does not", () => {
+    vaultState.proposal = withPassage(dropped);
+    mount();
+    press($("[data-import-left-out-door]"));
+    press($('[data-verb="make-record"][data-item-ref="left-1"]'));
+    answer({ data: { code: "INTERNAL_SERVER_ERROR" } });
+    const failed = $("[data-left-out-failure]");
+    expect(failed?.getAttribute("role")).toBe("alert");
+    expect(failed?.textContent).toContain("Couldn’t add this passage.");
+    // Back to what the pod holds.
+    expect($("[data-left-out-taken]")).toBeNull();
+    press($('[data-left-out-failure] [data-verb="retry"]'));
+    expect(vaultState.calls.map((c) => c.door)).toEqual([
+      "restoreItem",
+      "restoreItem",
+    ]);
+    const before = vaultState.invalidated;
+    answer({ data: { code: "CONFLICT" } });
+    const decided = $("[data-left-out-failure]");
+    expect(decided?.textContent).toContain("already decided");
+    expect(decided?.textContent).not.toContain("Try again");
+    expect(decided?.querySelector('[data-verb="retry"]')).toBeNull();
+    // The page reads the request again, to show the decision.
+    expect(vaultState.invalidated).toBe(before + 1);
+  });
+
+  it("the request is read again even when the list closed before the pod answered", () => {
+    vaultState.proposal = withPassage(dropped);
+    mount();
+    press($("[data-import-left-out-door]"));
+    press($('[data-verb="make-record"][data-item-ref="left-1"]'));
+    act(() => root?.unmount());
+    root = null;
+    const before = vaultState.invalidated;
+    answer();
+    expect(vaultState.invalidated).toBe(before + 1);
+  });
+
+  it("the left-out count says what is still left out, as the pod holds it", () => {
+    vaultState.proposal = withPassage(dropped);
+    mount();
+    expect($("[data-import-left-out-door]")?.textContent).toBe(
+      "1 passage left out"
+    );
+    // The pod took the passage back: nothing is left out any more.
+    vaultState.proposal = withPassage({});
+    rerender();
+    expect($("[data-import-left-out-door]")).toBeNull();
+    toRecords();
+    expect($("[data-import-left-out]")?.textContent).toContain(
+      "No passage left out"
+    );
+  });
+
+  it("Show all brings the keyboard to the first passage it shows", () => {
+    const p = withImportData({});
+    (
+      p.data as unknown as { quality: Record<string, unknown> }
+    ).quality.foldedRecords = Array.from({ length: 10 }, (_, i) => ({
+      title: `PASSAGE-${i}`,
+      file: "Bakery.md",
+      reason: "left out: a greeting",
+      unit: i + 1,
+    }));
+    vaultState.proposal = p;
+    mount();
+    press($("[data-import-left-out-door]"));
+    const more = $("[data-import-left-out] [data-show-all]");
+    expect(more?.textContent).toBe("Show all 10 passages");
+    press(more);
+    expect($("[data-import-left-out] [data-show-all]")).toBeNull();
+    expect(document.activeElement?.textContent).toContain("PASSAGE-8");
   });
 
   it("a card the import changed carries its reason behind one disclosure", () => {

@@ -31,6 +31,7 @@ import { trpc } from "../../../lib/trpc";
 import { objectPage } from "../../_lib/object/content/markdown-model";
 import { DECISION_VERB } from "../../_lib/request/decision-footer";
 import { proposalPageT } from "./copy";
+import { itemWriteFailure, type ItemWriteFailure } from "./import-review-model";
 import {
   VAULT_ROWS_SHOWN,
   tickDoor,
@@ -152,6 +153,7 @@ export function VaultNext({ onNext }: { onNext: () => void }) {
 /**
  * The person's presses, written through the per-item doors; held on the
  * page until the request is read again (a failed write lets go and says so).
+ * `ticks` is the press at once; `answered` only what the pod accepted.
  */
 export function useVaultTicks(
   proposalId: string,
@@ -159,30 +161,64 @@ export function useVaultTicks(
   reasonCode?: typeof PROPOSAL_ITEM_FILED_OFF
 ) {
   const utils = trpc.useUtils();
-  const reject = trpc.proposals.rejectItem.useMutation();
-  const restore = trpc.proposals.restoreItem.useMutation();
+  // On the mutation, not the call: they still run once the rows unmount (a
+  // closed list), so the request is read again whoever is still drawn.
+  const reread = {
+    // The request is read again: the item's disposition is the pod's.
+    onSuccess: () => void utils.proposals.invalidate(),
+    // Decided meanwhile: read again, so the page shows the decision.
+    onError: (err: unknown) => {
+      if (itemWriteFailure(err) === "decided")
+        void utils.proposals.invalidate();
+    },
+  };
+  const reject = trpc.proposals.rejectItem.useMutation(reread);
+  const restore = trpc.proposals.restoreItem.useMutation(reread);
   const [ticks, setTicks] = useState<Record<string, boolean>>({});
-  const [failed, setFailed] = useState(false);
+  const [answered, setAnswered] = useState<Record<string, boolean>>({});
+  const [failure, setFailure] = useState<ItemWriteFailure | null>(null);
+  const [last, setLast] = useState<{ ref: string; ticked: boolean } | null>(
+    null
+  );
   const set = (ref: string, ticked: boolean) => {
-    setFailed(false);
+    setFailure(null);
+    setLast({ ref, ticked });
     setTicks((prev) => ({ ...prev, [ref]: ticked }));
     const settle = {
-      // The request is read again: the item's disposition is the pod's.
-      onSuccess: () => void utils.proposals.invalidate(),
-      onError: () => {
+      onSuccess: () => setAnswered((prev) => ({ ...prev, [ref]: ticked })),
+      onError: (err: unknown) => {
         setTicks((prev) => {
           const { [ref]: _gone, ...rest } = prev;
           return rest;
         });
-        setFailed(true);
+        setFailure(itemWriteFailure(err));
       },
     };
     const input = { proposalId, itemRef: ref };
     if (tickDoor(ticked) === "restoreItem") restore.mutate(input, settle);
     else reject.mutate(reasonCode ? { ...input, reasonCode } : input, settle);
   };
+  /** The last press, once more (after a failure that may be tried again). */
+  const retry = () => {
+    if (last) set(last.ref, last.ticked);
+  };
   const pending = reject.isPending || restore.isPending;
-  return { ticks, set, failed, pending };
+  return {
+    ticks,
+    answered,
+    set,
+    retry,
+    last,
+    failure,
+    pending,
+  };
+}
+
+/** What a refused or failed per-item write says, in the reader's words. */
+export function itemFailureWords(t: T, failure: ItemWriteFailure): string {
+  if (failure === "decided") return t("item.decided");
+  if (failure === "refused") return t("item.refused");
+  return t("item.failed");
 }
 
 /**
@@ -203,7 +239,7 @@ export function VaultStepBody({
   dispositions: unknown;
 }) {
   const t = proposalPageT();
-  const { ticks, set, failed } = useVaultTicks(proposalId);
+  const { ticks, set, failure } = useVaultTicks(proposalId);
   const now = withTicks(dispositions, ticks);
   // The order is the one the page opened with: a press never moves a row.
   const [opened] = useState(() => dispositions);
@@ -226,9 +262,9 @@ export function VaultStepBody({
           {t(step === "projects" ? "vault.projects.lead" : "vault.views.lead")}
         </p>
       )}
-      {failed && (
+      {failure && (
         <p role="alert" className="type-meta text-status-down">
-          {t("item.failed")}
+          {itemFailureWords(t, failure)}
         </p>
       )}
       {step === "projects" && projects.length > 0 && (
@@ -277,15 +313,27 @@ function CappedRows<R extends { ref: string }>({
 }) {
   const t = proposalPageT();
   const [all, setAll] = useState(false);
+  const list = useRef<HTMLUListElement>(null);
+  // "Show all" leaves with its press: the keyboard goes on to the first row
+  // it brought, never back to the page's top.
+  useEffect(() => {
+    if (!all) return;
+    list.current?.children[VAULT_ROWS_SHOWN]?.querySelector<HTMLElement>(
+      "input, button, a[href]"
+    )?.focus();
+  }, [all]);
   const shown = all ? rows : rows.slice(0, VAULT_ROWS_SHOWN);
   return (
     <>
-      <ul className="flex flex-col">{shown.map(render)}</ul>
+      <ul ref={list} className="flex flex-col">
+        {shown.map(render)}
+      </ul>
       {rows.length > shown.length && (
         <Button
           size="sm"
           variant="light"
           radius="md"
+          data-show-all=""
           className="-ml-3 self-start type-meta text-foreground/70"
           onPress={() => setAll(true)}
         >
