@@ -11,12 +11,11 @@
  * context read); this page mounts neither, so nothing here answers a read:
  * the frame has no host to ask. A clicked link asks first
  * (`useFrameLinkDoor`), and a page that leaves for another address is torn
- * down.
+ * down (`useFrameLoad`).
  */
 
 import { Button } from "@heroui/react";
-import { useTheme } from "next-themes";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   frameNetworkCodeRefusal,
   frameTokensCss,
@@ -25,10 +24,17 @@ import {
 } from "@synap-core/types/cell-bridge";
 import { ambientCatalogLocale } from "@synap-core/types/i18n";
 import { personThemeFrameCss } from "../../../lib/theme-frame";
-import { useThemeFrameCss } from "../../../lib/use-theme-frame-css";
+import {
+  useThemeFrameCss,
+  useWornMode,
+} from "../../../lib/use-theme-frame-css";
 import { frameT } from "../object/content/frame-copy";
 import { useFrameLinkDoor } from "../object/content/frame-link-door";
-import { NotRun, SandboxedFrame } from "../object/content/html-frame";
+import {
+  NotRun,
+  SandboxedFrame,
+  useFrameLoad,
+} from "../object/content/html-frame";
 import { publicCopyT } from "./copy";
 
 export function PublishedPageFrame({
@@ -42,11 +48,10 @@ export function PublishedPageFrame({
   fill?: boolean;
 }) {
   const frameRef = useRef<HTMLIFrameElement | null>(null);
-  const loads = useRef(0);
   const [run, setRun] = useState(0);
   const [left, setLeft] = useState(false);
   const refusal = useMemo(() => frameNetworkCodeRefusal(page), [page]);
-  const { resolvedTheme } = useTheme();
+  const mode = useWornMode();
   const themeCss = useThemeFrameCss();
   const { srcDoc, themed } = useMemo(() => {
     const tokens = frameTokensCss(
@@ -58,17 +63,12 @@ export function PublishedPageFrame({
       srcDoc: wrapHtmlForFrame(page, {
         links: true,
         tokens,
-        themeCss: personThemeFrameCss(
-          resolvedTheme === "dark" ? "dark" : "light"
-        ),
+        themeCss: personThemeFrameCss(mode),
       }),
     };
     // `themeCss`: a new theme file draws the page again, as a mode change does.
-  }, [page, resolvedTheme, themeCss]);
-  // A new srcdoc is a new first load, not the page leaving.
-  useEffect(() => {
-    loads.current = 0;
-  }, [srcDoc]);
+  }, [page, mode, themeCss]);
+  const { load, onLoad } = useFrameLoad(srcDoc, run, () => setLeft(true));
   const linkDoor = useFrameLinkDoor(frameRef, !left && !refusal, run);
 
   if (refusal) {
@@ -95,7 +95,6 @@ export function PublishedPageFrame({
           variant="bordered"
           radius="md"
           onPress={() => {
-            loads.current = 0;
             setRun((n) => n + 1);
             setLeft(false);
           }}
@@ -108,17 +107,14 @@ export function PublishedPageFrame({
   return (
     <>
       <SandboxedFrame
-        key={run}
+        key={load}
         frameRef={frameRef}
         title={title}
         srcDoc={srcDoc}
         reads="none"
         fill={fill}
         themed={themed}
-        onLoad={() => {
-          loads.current += 1;
-          if (loads.current > 1) setLeft(true);
-        }}
+        onLoad={onLoad}
       />
       {linkDoor}
     </>
