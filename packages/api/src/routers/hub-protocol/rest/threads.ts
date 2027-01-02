@@ -106,6 +106,7 @@ import {
   channelVisibilityWhere,
 } from "../../../utils/channel-visibility.js";
 import { CHANNEL_LINK_REFUSED } from "../../../services/channels/may-link-external-channel.js";
+import { mayRegisterConversation } from "../../../services/connectors/sees-conversation.js";
 import { queryChannelMessages } from "../../../utils/query-channel-messages.js";
 import { triggerAutoRespond } from "../../../utils/trigger-auto-respond.js";
 import {
@@ -807,6 +808,12 @@ export function registerThreadsRoutes(app: HubHono): void {
       body.externalId.length > 0;
 
     try {
+      // A key of the pod's mailbox is a pod admin's to hold: its mail lands there.
+      if (
+        hasExternalKey &&
+        !(await mayRegisterConversation(userId, body.externalSource as string))
+      )
+        return c.json({ error: CHANNEL_LINK_REFUSED }, 403);
       // Fast path: existing dedup row owned by the same caller
       if (hasExternalKey) {
         const existing = await db.query.channels.findFirst({

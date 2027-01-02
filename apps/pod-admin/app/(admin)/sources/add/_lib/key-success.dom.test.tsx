@@ -322,9 +322,16 @@ describe("a saved key's check", () => {
     expect(host.querySelector("[data-success-mark=success]")).toBeNull();
     expect(host.querySelector("[data-success-mark=failed]")).not.toBeNull();
     expect(host.querySelector("[data-key-failed=refused]")?.textContent).toBe(
-      "Acme Cal refused this key (401)."
+      "Acme Cal didn’t accept this key. Check that you copied all of it, or try another."
     );
     expect(host.textContent).not.toContain("is connected");
+    // The status is behind Details, never in the sentence.
+    expect(host.querySelector("[data-key-details]")?.textContent).toContain(
+      "Status 401"
+    );
+    expect(host.querySelector("[data-key-failed]")?.textContent).not.toContain(
+      "401"
+    );
     expect(primary()?.textContent).toBe("Try another key");
 
     await act(async () => {
@@ -357,6 +364,8 @@ describe("a saved key's check", () => {
     expect(host.textContent).toContain("The key couldn’t be checked.");
     expect(host.textContent).not.toContain("is connected");
     expect(button(/^Try another key$/)).toBeUndefined();
+    // The key is saved: the way on is the source, not "Skip for now".
+    expect(primary()?.textContent).toBe("Go to Acme Cal");
     const alert = [...host.querySelectorAll("[role=alert]")].find(
       (n) => n.textContent === "The key couldn’t be checked."
     )!;

@@ -63,6 +63,10 @@ import {
   messagingSendGrantVerdict,
 } from "../../../connectors/channel-send.js";
 import { canUserSeeChannel } from "../../../utils/channel-visibility.js";
+import {
+  mailboxRefusalMessage,
+  mailboxSendRefusal,
+} from "../../../services/connectors/sees-conversation.js";
 import { mergeProposalRevision } from "../../../services/proposals/proposals-service.js";
 import { assertReviewedRevision } from "../../../utils/reviewed-revision.js";
 import {
@@ -458,6 +462,24 @@ export function registerChannelConversationsRoutes(app: HubHono): void {
       });
       if (verdict) {
         return c.json({ error: verdict.denial, code: "GRANT_DENIED" }, 403);
+      }
+      // Before the draft's words change: the pod's mailbox is a pod admin's.
+      const refusal = await mailboxSendRefusal(userId, {
+        channelId,
+        source: channel.externalSource,
+      });
+      if (refusal) {
+        return refusal === "unseen"
+          ? c.json({ error: "Conversation not found" }, 404)
+          : refusal === "not_admin"
+            ? c.json(
+                { error: mailboxRefusalMessage(refusal), code: "permission" },
+                403
+              )
+            : c.json(
+                { error: mailboxRefusalMessage(refusal), code: "validation" },
+                412
+              );
       }
 
       let proposalId: string;

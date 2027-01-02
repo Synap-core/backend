@@ -46,8 +46,14 @@ import {
   describeMessagingService,
   UNIPILE_NOT_CONFIGURED_MESSAGE,
 } from "../../../connectors/unipile-connection.js";
+import { namesAnotherService } from "../../../connectors/UnipileConnector.js";
 import { sendExternalMessage } from "../../../connectors/external-dispatch.js";
+import { ExternalChannelOwnershipError } from "../../../services/connectors/inbound-recorder.js";
 import { landInboundMessage } from "../../../services/connectors/land-inbound-message.js";
+import {
+  mailboxRefusalMessage,
+  mailboxSendRefusal,
+} from "../../../services/connectors/sees-conversation.js";
 import {
   findOwnMessagingAccount,
   queueOwnerHistoryImport,
@@ -289,6 +295,10 @@ export function registerMessagingRoutes(app: HubHono): void {
       },
       400: { description: "Bad request", schema: ErrorSchema },
       403: { description: "Forbidden", schema: ErrorSchema },
+      409: {
+        description: "The conversation can't be used for this account",
+        schema: ErrorSchema,
+      },
       500: { description: "Internal error", schema: ErrorSchema },
     },
   });
@@ -340,6 +350,9 @@ export function registerMessagingRoutes(app: HubHono): void {
       });
       return c.json({ recorded, channelId, deduped }, 200);
     } catch (err) {
+      // The conversation is another account's: one answer, whosever it is.
+      if (err instanceof ExternalChannelOwnershipError)
+        return c.json({ error: err.message }, 409);
       logger.error(
         { err, provider: body.provider },
         "POST /messaging/inbound failed"
@@ -1302,16 +1315,28 @@ export function registerMessagingRoutes(app: HubHono): void {
             400
           );
         }
+        // The conversation is on the account's own service: that is what is
+        // kept, and what sends in it. Another service is refused.
+        if (namesAnotherService(provider, account.provider)) {
+          return c.json(
+            {
+              error:
+                "This account is on another service than the one named. Nothing was linked.",
+            },
+            400
+          );
+        }
+        const service = account.provider;
 
         // Resolve-or-create the external channel through the ONE race-safe door
         // (dedups on (externalSource, externalId), upgrades a NULL subject binding,
         // never repoints an already-linked channel). Replaces the hand-rolled 4th
         // copy of external resolve — and hardens the dedup key to include provider.
         const { channelId, created } = await ensureExternalChannel({
-          provider,
+          provider: service,
           externalId: externalThreadId,
           userId,
-          title: participantName ?? provider,
+          title: participantName ?? service,
           contextObjectType: entityId ? "entity" : null,
           contextObjectId: entityId ?? null,
           metadata: {
@@ -1329,8 +1354,8 @@ export function registerMessagingRoutes(app: HubHono): void {
             workspaceId: null,
             origin: {
               producerType: "source",
-              producerId: provider,
-              producerName: provider,
+              producerId: service,
+              producerName: service,
             },
           });
         }
@@ -1803,6 +1828,19 @@ export function registerMessagingRoutes(app: HubHono): void {
           .limit(1);
         if (!visible)
           return c.json({ error: "Conversation not found" }, 404) as never;
+        const refusal = await mailboxSendRefusal(userId, {
+          channelId: linkedChannel.id,
+          source: linkedChannel.externalSource,
+        });
+        if (refusal)
+          return (
+            refusal === "unseen"
+              ? c.json({ error: "Conversation not found" }, 404)
+              : c.json(
+                  { error: mailboxRefusalMessage(refusal) },
+                  refusal === "not_admin" ? 403 : 412
+                )
+          ) as never;
       }
 
       const connector = await getMessagingConnector(

@@ -121,6 +121,13 @@ vi.mock("@synap/jobs/workers/messaging-sync.js", () => ({
 vi.mock("../channels/held-sends.js", () => ({
   withdrawDraftsSentOutside: vi.fn(async () => []),
 }));
+// Who registers a conversation of the pod's mailbox has its own rows
+// (`sender-conversation.pglite.test.ts`): here it is a pod admin's.
+vi.mock("./sees-conversation.js", () => ({
+  MAILBOX_REGISTER_MESSAGE: "",
+  POD_MAILBOX: "proton",
+  mayRegisterConversation: async () => true,
+}));
 vi.mock("./participant-lookup.js", () => ({
   storedProviderId: vi.fn(async () => null),
 }));
