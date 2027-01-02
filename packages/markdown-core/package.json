@@ -89,6 +89,10 @@
       "types": "./dist/page-layout/index.d.ts",
       "import": "./dist/page-layout/index.js"
     },
+    "./video-edit": {
+      "types": "./dist/video-edit/index.d.ts",
+      "import": "./dist/video-edit/index.js"
+    },
     "./object-ids": {
       "types": "./dist/object-ids.d.ts",
       "import": "./dist/object-ids.js"
