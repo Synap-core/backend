@@ -345,7 +345,7 @@ export function ModuleCell({
   const [running, setRunning] = useState(false);
   const { cell, modules } = useKept(
     { cell: source, modules: newest },
-    keepsVersion && running
+    false
   );
   const localHost = localCellFrameHost(local ?? null);
   switch (modules.state) {

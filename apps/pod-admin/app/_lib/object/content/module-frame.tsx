@@ -1319,7 +1319,7 @@ export function ModuleFrame({
   const running = status === "ready" && !left;
   const brandCss = useKept(
     frameBrandCss(frameContext),
-    onRunning !== undefined && running
+    false
   );
   useEffect(() => {
     onRunning?.(running);
