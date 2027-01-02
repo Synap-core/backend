@@ -71,6 +71,12 @@ vi.mock("../../utils/permission-check.js", () => ({
   checkPermissionOrPropose: async () => ({ allowed: true }),
 }));
 
+// A pod admin makes a rule for the whole pod at once, as this suite was written.
+vi.mock("../../utils/workspace-role.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  isPodAdmin: async () => true,
+}));
+
 vi.mock("../links/links-service.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   createLinks: async () => undefined,

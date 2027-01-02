@@ -47,6 +47,12 @@ import {
 import { compileRuleSentence, type RuleCompileFailure } from "./compile.js";
 import { applyRuleProjectScope } from "./scope.js";
 import { readRuleSentence } from "./sentence-schema.js";
+import {
+  FILED_FOR_A_POD_ADMIN,
+  POD_WIDE_RULE_MADE_BY_A_POD_ADMIN,
+  podWideRuleNeedsAPodAdmin,
+} from "./pod-wide.js";
+import { FOR_POD_ADMIN_KEY } from "../proposals/pod-wide-change.js";
 import { automations, eq, inArray, setAutomationStatus } from "@synap/database";
 import { AUTOMATION_STATUSES } from "@synap-core/types/units";
 
@@ -131,6 +137,13 @@ export interface CreateRuleGovernedInput {
    * no sentence: the reactions reactor runs it, never the matcher.
    */
   reaction?: RuleReaction;
+  /**
+   * The pod's own reactions compile pass (`../reactions/reaction-rules-compile.ts`)
+   * keeps this rule in step with a declaration the pod already holds: it is the
+   * pod's write, not somebody's request, so a pod-wide one is made as the
+   * declaration's person, not filed for a pod admin. Set by no other caller.
+   */
+  keptByThePod?: true;
   /**
    * How hard the rule is meant (`guidance` default, `must`). Stored beside the
    * loop blob at `metadata.strength` (`withRuleStrength`), only when `must`.
@@ -249,6 +262,35 @@ export async function createRuleGoverned(
     input.scope.kind === "workspace"
       ? (input.scope.workspaceId ?? input.workspaceId ?? null)
       : (input.workspaceId ?? null);
+  // A rule for a space is kept in a space.
+  if (input.scope.kind === "workspace" && !workspaceId) {
+    return {
+      status: "denied",
+      reason: "A rule for a space names the space. Nothing was made.",
+    };
+  }
+  // A rule for the whole pod is a pod admin's to make. Anybody else's is filed
+  // for one to decide, and a pod admin applies it by their own right: where a
+  // request is being applied (or there is no way to file one) and the one
+  // applying is not a pod admin, it is refused.
+  const toPodAdmin =
+    input.keptByThePod !== true &&
+    (await podWideRuleNeedsAPodAdmin(input.scope.kind, input.userId));
+  if (toPodAdmin && input.ownerUserId !== undefined) {
+    return { status: "denied", reason: POD_WIDE_RULE_MADE_BY_A_POD_ADMIN };
+  }
+  // Where the gate asks for a seat: in the space of a rule for a space. A rule
+  // for the whole pod is judged where the pod is (a pod admin makes it by their
+  // own right, for every space; anybody else's waits for one), and one that is
+  // only the person's own needs no space.
+  // An AGENT keeps the space it works in for its governance whatever the
+  // rule's reach (a space's own posture can be stricter than the pod's); a rule
+  // filed for a pod admin always asks and names none.
+  const byAnAgent = !!input.agentUserId;
+  const gateWorkspaceId =
+    input.scope.kind !== "workspace" && !byAnAgent
+      ? undefined
+      : (workspaceId ?? undefined);
   // COPIED, not aliased: the compiled automation's id is pushed onto this below,
   // and `skills.createRule` passes its zod-parsed array straight in — mutating a
   // caller's input is a side effect nobody reading the call site can see.
@@ -346,11 +388,20 @@ export async function createRuleGoverned(
   const perm = await checkPermissionOrPropose({
     userId: input.userId,
     agentUserId: input.agentUserId,
-    workspaceId: workspaceId ?? undefined,
+    workspaceId: gateWorkspaceId,
+    // A rule that is only the person's own asks no seat, but a key limited to
+    // spaces is still held to the space it writes from.
+    ...(input.scope.kind === "user" && workspaceId
+      ? { grantWorkspaceId: workspaceId }
+      : {}),
     subjectType: "rule",
     action: "create",
     // An untrusted framed view always proposes (rung 4b).
     ...(input.issuer ? { issuer: input.issuer } : {}),
+    ...(toPodAdmin ? FILED_FOR_A_POD_ADMIN : {}),
+    // Judged with the space the agent works in (its "never" still holds), but
+    // filed for a pod admin, in no space.
+    ...(toPodAdmin && byAnAgent ? { proposalWorkspaceId: null } : {}),
     ...(input.reasoning ? { reasoning: input.reasoning } : {}),
     // FULL payload — an approved proposal must materialize the real rule
     // (intent + scope + expiry + both halves), never a labelled shell. That
@@ -358,6 +409,7 @@ export async function createRuleGoverned(
     // shipped three times.
     data: {
       id: ruleId,
+      ...(toPodAdmin ? { [FOR_POD_ADMIN_KEY]: true } : {}),
       intent,
       scope: input.scope,
       ...(expiresAt ? { expiresAt } : {}),

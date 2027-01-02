@@ -16,6 +16,9 @@
  * (`skill-opened-record.ts`), and `undoSkillOpening` puts it all back.
  */
 import { TRPCError } from "@trpc/server";
+import { isRuleSkill } from "@synap-core/types/skill-rule";
+import { isServedAsARule } from "../rules/pod-wide.js";
+import { isPodAdmin } from "../../utils/workspace-role.js";
 import type { AnyColumn } from "drizzle-orm";
 import {
   and,
@@ -69,6 +72,9 @@ const whyNot = () =>
 
 /** Refused whatever this person does: no box offers it (`askedOf`). */
 export class SkillStaysError extends TRPCError {}
+
+/** The one of them about a rule: a rule for every space is a pod admin's. */
+export class RuleStaysError extends SkillStaysError {}
 
 const cannot = (name: string, why: string) =>
   new TRPCError({
@@ -162,21 +168,42 @@ async function takenAt(
 /** Everything that would move, or the refusal. Writes nothing. */
 async function planOpening(
   reader: Reader,
-  input: { skillId: string; userId: string }
+  input: { skillId: string; userId: string },
+  /**
+   * Asked by the caller BEFORE any transaction (it reads through its own
+   * connection) and whether the row is locked: only a write that holds a
+   * transaction locks; a preview only reads.
+   */
+  asked: { podAdmin: boolean; lock: boolean }
 ): Promise<Opening> {
-  const [skill] = await reader
+  const query = reader
     .select({
       id: skills.id,
       name: skills.name,
       workspaceId: skills.workspaceId,
       scope: skills.scope,
+      category: skills.category,
+      slug: skills.slug,
+      metadata: skills.metadata,
+      alwaysOn: skills.alwaysOn,
       ownerId: skills.userId,
     })
     .from(skills)
     .where(eq(skills.id, input.skillId))
     .limit(1);
+  const [skill] = await (asked.lock ? query.for("update") : query);
   if (!skill)
     throw new TRPCError({ code: "NOT_FOUND", message: "Skill not found" });
+  // A rule for the whole pod is read by every agent of the pod: opening a
+  // skill that is a rule to every space is a pod admin's.
+  if (isServedAsARule(skill) && !asked.podAdmin)
+    throw new RuleStaysError({
+      cause: whyNot(),
+      code: "FORBIDDEN",
+      message: isRuleSkill(skill)
+        ? `"${skill.name}" is a rule: only a pod admin can make a rule for the whole pod.`
+        : `"${skill.name}" is read in every turn: only a pod admin can make that for the whole pod.`,
+    });
   if (skill.scope === "user" && skill.ownerId !== input.userId)
     throw new SkillStaysError({
       cause: whyNot(),
@@ -409,8 +436,13 @@ export async function assertSkillsCanOpen(input: {
   userId: string;
 }): Promise<void> {
   const places = new Map<string, string>();
+  const podAdmin = await isPodAdmin(input.userId);
   for (const skillId of new Set(input.skillIds)) {
-    const plan = await planOpening(db, { skillId, userId: input.userId });
+    const plan = await planOpening(
+      db,
+      { skillId, userId: input.userId },
+      { podAdmin, lock: false }
+    );
     for (const { as, id, name } of plan.arriving) {
       const other = places.get(as);
       if (other && other !== id)
@@ -428,8 +460,10 @@ export async function openSkillEverywhere(input: {
   skillId: string;
   userId: string;
 }): Promise<void> {
+  // Asked before the transaction: it needs a connection of its own.
+  const podAdmin = await isPodAdmin(input.userId);
   const done = await db.transaction(async (tx) => {
-    const plan = await planOpening(tx, input);
+    const plan = await planOpening(tx, input, { podAdmin, lock: true });
     const everywhere = { workspaceId: null, updatedAt: new Date() };
     const ids = (moved: Moved[]) => moved.map((m) => m.id);
     let keys: Moved[] = [];

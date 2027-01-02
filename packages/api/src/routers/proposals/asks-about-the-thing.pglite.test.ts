@@ -986,7 +986,7 @@ describe("a rule is changed by whoever writes where it is kept", () => {
     ["its words", false, { intent: "Be brief" }],
     ["the strength of a prose one", true, { ...FIRMER }],
   ])(
-    "for the whole pod, %s: its person or a pod admin; a member's edit asks a pod admin",
+    "for the whole pod, %s: a pod admin at once; a member's edit asks a pod admin, and so does its own person's unless it only takes away",
     async (_what, prose, fields) => {
       const id = await podWide(prose);
       const was = await now(id);
@@ -1022,7 +1022,8 @@ describe("a rule is changed by whoever writes where it is kept", () => {
 
       await approve(BOSS, request!.id);
       expect(await now(id)).not.toEqual(was);
-      // Its own person, and a pod admin, at once.
+      // A pod admin at once; its own person at once when nothing is added:
+      // the same words, a weaker strength.
       for (const [person, strength] of [
         [MATE, "guidance"],
         [BOSS, "must"],

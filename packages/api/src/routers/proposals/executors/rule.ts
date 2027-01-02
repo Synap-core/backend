@@ -129,6 +129,8 @@ export function registerRuleExecutors(): void {
         ...(typeof innerData.factSkillId === "string"
           ? { factSkillId: innerData.factSkillId }
           : {}),
+        // A rule filed as a draft approves INTO a draft.
+        ...(innerData.draft === true ? { draft: true } : {}),
         // The BEHAVIOUR half of the replay. The payload stores the structured
         // sentence, so the approved rule compiles the same automation the
         // reviewer saw described — and `createRuleGoverned` REFUSES here if it

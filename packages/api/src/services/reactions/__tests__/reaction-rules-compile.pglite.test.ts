@@ -109,6 +109,14 @@ vi.mock("../../rules/update.js", () => ({
     }
   ),
 }));
+// Where a declared rule is kept reads the kinds and spaces, which this suite
+// does not stand up: the rule keeps the scope the reaction names.
+vi.mock("../reaction-rule-home.js", () => ({
+  ruleHomeOf: async (_r: unknown, base: unknown) => ({
+    scope: base,
+    userId: null,
+  }),
+}));
 vi.mock("../../capabilities/pod-owner.js", () => ({
   resolvePodOwnerUserId: async () => "u-owner",
 }));
@@ -265,6 +273,22 @@ describe("the compile pass seeds one rule row per reaction", () => {
     );
     expect(updateRuleGoverned).not.toHaveBeenCalled();
     expect(await rowsOf(declared.id)).toHaveLength(1);
+  });
+
+  it("a rule already made keeps its scope when its declaration's words change", async () => {
+    await convergeReactionRules();
+    const [before] = await rowsOf(declared.id);
+    expect(before!.metadata.rule.scope).toEqual({ kind: "pod" });
+    declaring = [{ ...declared, title: "When the parts are done, it is done" }];
+    const again = await convergeReactionRules();
+    expect(statusOf(again.outcomes, declared.id)).toBe("updated");
+    const call = vi
+      .mocked(updateRuleGoverned)
+      .mock.calls.map(([i]) => i)
+      .find((i) => i.ruleId === before!.id);
+    expect(call).toMatchObject({ scope: { kind: "pod" }, keptByThePod: true });
+    const [after] = await rowsOf(declared.id);
+    expect(after!.metadata.rule.scope).toEqual({ kind: "pod" });
   });
 });
 

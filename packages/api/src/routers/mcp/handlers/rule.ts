@@ -41,6 +41,7 @@ import { createHubProtocolCallerContext } from "../../hub-protocol/utils.js";
 import { skillsRouter as regularSkillsRouter } from "../../skills.js";
 import { ruleSentenceSchema } from "../../../services/rules/sentence-schema.js";
 import { RULE_STRENGTHS } from "@synap-core/types/skill-rule";
+import { isPodAdmin } from "../../../utils/workspace-role.js";
 import { isUuid } from "@synap-core/types/property-render";
 import {
   ok,
@@ -162,11 +163,20 @@ export const ruleHandlers = {
     // is confined before it reaches here. The comment previously claimed the
     // lens was preferred, which the code has never done.
     const workspaceId = parsed.data.workspaceId ?? lensWorkspaceId;
-    const scopeKind = parsed.data.scope ?? (workspaceId ? "workspace" : "pod");
+    // With no scope named and no space, the rule is the whole pod's for a pod
+    // admin and the person's own for anybody else: the whole pod's is a pod
+    // admin's to make, so it is asked for by name.
+    const keptOwn =
+      parsed.data.scope === undefined &&
+      !workspaceId &&
+      !(await isPodAdmin(userId));
+    const scopeKind =
+      parsed.data.scope ??
+      (workspaceId ? "workspace" : keptOwn ? "user" : "pod");
     if (scopeKind === "workspace" && !workspaceId) {
       return ok({
         error:
-          "scope 'workspace' needs a workspaceId — pass one, call synap_set_workspace_focus, or omit `scope` to make this a pod-wide rule.",
+          "scope 'workspace' needs a workspaceId — pass one, call synap_set_workspace_focus, or pass scope 'pod' for a pod-wide rule.",
       });
     }
 
@@ -210,7 +220,17 @@ export const ruleHandlers = {
       ...(parsed.data.strength ? { strength: parsed.data.strength } : {}),
       ...(readReasoning(args) ? { reasoning: readReasoning(args) } : {}),
     });
-    return ok(result);
+    return ok(
+      keptOwn &&
+        result &&
+        typeof result === "object" &&
+        (result as { status?: string }).status === "created"
+        ? {
+            ...result,
+            note: 'Kept as your own rule. For the whole pod, say so (scope: "pod"): a pod admin decides it.',
+          }
+        : result
+    );
   },
 
   synap_update_rule: async (ctx) => {
