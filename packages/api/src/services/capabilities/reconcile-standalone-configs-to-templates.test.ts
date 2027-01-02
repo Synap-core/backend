@@ -35,11 +35,13 @@ const { state, dbMock, lookupCatalogEntry, viewUpdate, skillUpdate } =
       viewRows: Row[];
       skillRows: Row[];
       automationRows: Row[];
+      proposalRows: Row[];
       updateCalls: Row[];
     } = {
       viewRows: [],
       skillRows: [],
       automationRows: [],
+      proposalRows: [],
       updateCalls: [],
     };
 
@@ -47,6 +49,7 @@ const { state, dbMock, lookupCatalogEntry, viewUpdate, skillUpdate } =
       views: unknown;
       skills: unknown;
       automations: unknown;
+      proposals: unknown;
     } | null = null;
     async function getSchema() {
       if (!schema) {
@@ -57,11 +60,17 @@ const { state, dbMock, lookupCatalogEntry, viewUpdate, skillUpdate } =
 
     function resolveSelect(
       table: unknown,
-      s: { views: unknown; skills: unknown; automations: unknown }
+      s: {
+        views: unknown;
+        skills: unknown;
+        automations: unknown;
+        proposals: unknown;
+      }
     ): Row[] {
       if (table === s.views) return state.viewRows;
       if (table === s.skills) return state.skillRows;
       if (table === s.automations) return state.automationRows;
+      if (table === s.proposals) return state.proposalRows;
       return [];
     }
 
@@ -161,6 +170,7 @@ describe("reconcileStandaloneConfigsToTemplates", () => {
     vi.clearAllMocks();
     state.viewRows = [];
     state.skillRows = [];
+    state.proposalRows = [];
     state.updateCalls.length = 0;
   });
 
@@ -211,6 +221,47 @@ describe("reconcileStandaloneConfigsToTemplates", () => {
       body: "new body",
       description: "new",
     });
+  });
+
+  it("writes nothing over a row whose update already waits for review", async () => {
+    const baseline = { body: "old body", description: "old" };
+    state.skillRows = [
+      {
+        id: "s1",
+        name: "Creative director",
+        userId: "u1",
+        workspaceId: null,
+        body: "old body",
+        description: "old",
+        metadata: {
+          marketSource: {
+            ...marketSource(baseline),
+            packageSlug: "creative-director",
+          },
+        },
+      },
+    ];
+    state.proposalRows = [{ id: "p1" }];
+    lookupCatalogEntry.mockResolvedValue({
+      source: "https://cp.example",
+      version: "h-new",
+      definition: {
+        _meta: { slug: "creative-director" },
+        skill: { name: "Creative director", body: "new body" },
+      },
+    });
+    const { reconcileStandaloneConfigsToTemplates } =
+      await import("./reconcile-standalone-configs-to-templates.js");
+    const report = await reconcileStandaloneConfigsToTemplates({
+      receipt: { source: "person" },
+    });
+    expect(report.updated).toHaveLength(0);
+    expect(report.skipped).toHaveLength(1);
+    expect(report.skipped[0]!.reason).toBe(
+      "an update is already waiting for review"
+    );
+    expect(skillUpdate).not.toHaveBeenCalled();
+    expect(state.updateCalls).toEqual([]);
   });
 
   it("advances an UNTOUCHED field to the template's new value (merge lands)", async () => {
