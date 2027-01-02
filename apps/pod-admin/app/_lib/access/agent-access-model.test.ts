@@ -308,6 +308,7 @@ describe("what always asks you", () => {
     for (const act of acts) expect(alwaysAskKindOf(act), act).not.toBeNull();
     expect([...ALWAYS_ASKS].sort()).toEqual([
       "connect",
+      "credentials",
       "members",
       "personalities",
       "sharing",
@@ -315,6 +316,10 @@ describe("what always asks you", () => {
     // A personality ask is its own row, never folded into another kind.
     expect(alwaysAskKindOf("personality.create")).toBe("personalities");
     expect(alwaysAskKindOf("personality.update")).toBe("personalities");
+    // A tool's credentials always ask; its other acts are not claimed to.
+    expect(alwaysAskKindOf("tool.bind_credential")).toBe("credentials");
+    expect(alwaysAskKindOf("tool.unbind_credential")).toBe("credentials");
+    expect(alwaysAskKindOf("tool.update")).toBeNull();
     // An AI is refused keys and (until the purge verb) deleting for good:
     // the chooser never says they ask.
     expect(ALWAYS_ASKS as readonly string[]).not.toContain("members-keys");

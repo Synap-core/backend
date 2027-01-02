@@ -45,6 +45,8 @@ export const en = {
   "chooser.asks.members": "Adding, removing or changing members",
   "chooser.asks.personalities":
     "{noun}: creating or changing how an agent behaves",
+  "chooser.asks.credentials":
+    "Giving a tool one of your secrets, or taking it away",
   "chooser.asks.every-change": "Every change it makes",
   "chooser.asks.structure":
     "Kinds, automations, processes, rules and archiving (your pod is {mode})",
@@ -134,6 +136,8 @@ export const fr: Catalog<typeof en> = {
   "chooser.asks.members": "Ajouter, retirer ou modifier des membres",
   "chooser.asks.personalities":
     "{noun} : créer ou modifier la façon dont un agent se comporte",
+  "chooser.asks.credentials":
+    "Confier un de vos secrets à un outil, ou le lui retirer",
   "chooser.asks.every-change": "Chaque modification qu’elle fait",
   "chooser.asks.structure":
     "Types, automatisations, processus, règles et archivage (votre compte est en mode {mode})",
