@@ -558,7 +558,7 @@ export const en = {
   "import.finding.drawn-before":
     "{n, plural, one {# record or link from an earlier import was} other {# records or links from an earlier import were}} reused, not added again.",
   "import.finding.linked-existing":
-    "{n, plural, one {# record is} other {# records are}} linked to something already in your pod.",
+    "{n, plural, one {# record is} other {# records are}} linked to something you already have.",
   "vault.showAll": "Show all {n}",
   // The confirm sheet an app opens in a popup (`sheet-model.ts`).
   "confirmSheet.back": "Back to the app",
@@ -1118,7 +1118,7 @@ export const fr: Catalog<typeof en> = {
   "import.finding.drawn-before":
     "{n, plural, one {# fiche ou lien d’un import précédent a été repris, sans être ajouté de nouveau} other {# fiches ou liens d’un import précédent ont été repris, sans être ajoutés de nouveau}}.",
   "import.finding.linked-existing":
-    "{n, plural, one {# fiche est reliée} other {# fiches sont reliées}} à ce qui existe déjà dans votre pod.",
+    "{n, plural, one {# fiche est reliée} other {# fiches sont reliées}} à ce que vous avez déjà.",
   "vault.showAll": "Tout afficher ({n})",
   "knowledgeKey.create": "Ajouter la procédure {key}",
   "knowledgeKey.update": "Modifier la procédure {key}",
