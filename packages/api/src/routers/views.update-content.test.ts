@@ -21,28 +21,36 @@ const DOCUMENT_ID = "00000000-0000-4000-8000-0000000000bb";
 const OWNER = "user-1";
 const STORAGE_KEY = `whiteboards/${OWNER}/${DOCUMENT_ID}.json`;
 
-const { mockDb, insertValues, updateSet, updateWhere, upload, snapshot } =
-  vi.hoisted(() => {
-    const insertValues = vi.fn().mockResolvedValue(undefined);
-    const updateWhere = vi.fn().mockResolvedValue(undefined);
-    const updateSet = vi.fn(() => ({ where: updateWhere }));
-    const mockDb = {
-      insert: vi.fn(() => ({ values: insertValues })),
-      update: vi.fn(() => ({ set: updateSet })),
-      query: {
-        views: { findFirst: vi.fn() },
-        documents: { findFirst: vi.fn() },
-      },
-    };
-    return {
-      mockDb,
-      insertValues,
-      updateSet,
-      updateWhere,
-      upload: vi.fn().mockResolvedValue(undefined),
-      snapshot: vi.fn().mockResolvedValue({ storageKey: "snap-key" }),
-    };
-  });
+const {
+  mockDb,
+  insertValues,
+  updateSet,
+  updateWhere,
+  upload,
+  download,
+  snapshot,
+} = vi.hoisted(() => {
+  const insertValues = vi.fn().mockResolvedValue(undefined);
+  const updateWhere = vi.fn().mockResolvedValue(undefined);
+  const updateSet = vi.fn(() => ({ where: updateWhere }));
+  const mockDb = {
+    insert: vi.fn(() => ({ values: insertValues })),
+    update: vi.fn(() => ({ set: updateSet })),
+    query: {
+      views: { findFirst: vi.fn() },
+      documents: { findFirst: vi.fn() },
+    },
+  };
+  return {
+    mockDb,
+    insertValues,
+    updateSet,
+    updateWhere,
+    upload: vi.fn().mockResolvedValue(undefined),
+    download: vi.fn(),
+    snapshot: vi.fn().mockResolvedValue({ storageKey: "snap-key" }),
+  };
+});
 
 vi.mock("@synap-core/core", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@synap-core/core")>()),
@@ -68,7 +76,7 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 
 vi.mock("@synap/storage", () => ({
-  storage: { buildPath: vi.fn(), upload },
+  storage: { buildPath: vi.fn(), upload, downloadBuffer: download },
 }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -188,6 +196,38 @@ describe("views.updateContent — a whiteboard save", () => {
       store,
     });
     expect(opts).toEqual({ contentType: "application/json" });
+  });
+
+  const withCard = (props: object) => ({
+    ...store,
+    "shape:card": {
+      id: "shape:card",
+      type: "entityCard",
+      props: { entityId: "e-1", title: "Ana", ...props },
+    },
+  });
+  const clean = withCard({ properties: {} });
+  const copied = withCard({ properties: { note: "secret" }, updatedAt: "x" });
+
+  // Reverting line: `const store = boardWithoutRecordCopies(input.store)`.
+  it("a card's copy of its record is not saved, in the file or its version", async () => {
+    const result = await caller().updateContent({
+      viewId: VIEW_ID,
+      store: copied,
+      version: 1,
+    });
+    const saved = JSON.parse(String(upload.mock.calls[0][1]));
+    expect(saved.store).toEqual(clean);
+    expect(snapshot.mock.calls[0][0].content).not.toContain("secret");
+    // The base of the next write is the board as it will be read.
+    expect(result.contentVersion).toBe(boardContentVersion(clean));
+  });
+
+  // Reverting line: views.get `content: boardWithoutRecordCopies(content)`.
+  it("an older board nobody reopened is served without it", async () => {
+    download.mockResolvedValue(Buffer.from(JSON.stringify({ store: copied })));
+    const { content } = await caller().get({ id: VIEW_ID });
+    expect(content).toEqual({ store: clean });
   });
 
   it("snapshots version currentVersion + 1 and bumps the document to it", async () => {

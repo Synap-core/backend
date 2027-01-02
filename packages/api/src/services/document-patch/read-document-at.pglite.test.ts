@@ -357,6 +357,36 @@ describe("documents.getAt — every document type resolves through the same path
     expect(out.document.type).toBe("whiteboard");
   });
 
+  // Reverting lines: read-document-at `return served(…)` (latest, version);
+  // documents.ts `isBoardDocument(…)` in `getVersionPreview`.
+  it("an older board's copies of records are served by no read: latest, a version, a preview", async () => {
+    const board = randomUUID();
+    const row = randomUUID();
+    const body = (properties: object) =>
+      JSON.stringify({
+        store: {
+          "shape:card": {
+            type: "entityCard",
+            props: { entityId: "e-1", title: "Ana", properties },
+          },
+        },
+      });
+    h.blobs.set(`docs/${board}`, body({ note: "secret" }));
+    await doc(board, "whiteboard", {
+      storageKey: `docs/${board}`,
+      mimeType: "application/json",
+    });
+    await version(row, board, 1, {
+      stored: body({ note: "secret" }),
+      mimeType: "application/json",
+    });
+    const latest = await trpc().getAt({ documentId: board });
+    const saved = await trpc().getAt({ documentId: board, at: row });
+    const preview = await trpc().getVersionPreview({ versionId: row });
+    for (const { content } of [latest, saved, preview])
+      expect(content).toBe(body({}));
+  });
+
   it("a whiteboard has no readable markdown form", async () => {
     await expect(
       trpc().getAt({ documentId: BOARD, at: V_BOARD, format: "readable" })

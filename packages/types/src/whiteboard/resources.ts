@@ -13,6 +13,7 @@
  */
 
 import { z } from "zod";
+import { BOARD_MAX_COLUMNS } from "./spacing.js";
 
 const BOARD_LAYOUTS = ["stack", "grid", "flow", "freeform"] as const;
 
@@ -22,7 +23,7 @@ const BOARD_LAYOUTS = ["stack", "grid", "flow", "freeform"] as const;
 export const BOARD_HTML_MAX_CHARS = 400_000;
 /** Longest title / name (chars). */
 export const BOARD_TITLE_MAX_CHARS = 500;
-/** Largest props / properties object (serialized chars). */
+/** Largest props object (serialized chars). */
 export const BOARD_PROPS_MAX_CHARS = 20_000;
 /**
  * The most cells one call may create (html, url, automation, deck slides…).
@@ -108,11 +109,29 @@ export const BOARD_TEXT_COLORS = [
   "white",
 ] as const;
 
+/** The most a single call may create, change, arrange or remove (each). */
+export const BOARD_PLACE_LIMIT = 50;
+
 const pieceText = z.string().min(1).max(BOARD_TEXT_MAX_CHARS);
 /** A name other resources of the same call point at (`ref:<key>`). */
 const ref = z.string().min(1).max(100);
-/** A section of the same call to go into. */
-const parent = z.string().max(104).startsWith("ref:");
+/** The section to go into: of the same call (`ref:<key>`) or on the board. */
+const parent = z
+  .string()
+  .max(200)
+  .regex(/^(shape|ref):./, "Use ref:<a section> or a section's id (shape:…).");
+/**
+ * How a piece fits in the board: where it belongs, never where it lies (the
+ * door computes every size and position).
+ */
+const structure = {
+  ref: ref.optional(),
+  parent: parent.optional(),
+  /** The one piece that matters most: larger, and first. */
+  main: z.boolean().optional(),
+};
+/** How many columns a section's pieces take (default: chosen to read well). */
+const columns = z.number().int().min(1).max(BOARD_MAX_COLUMNS);
 /** A shape on the board (`shape:…`) or a resource of this call (`ref:<key>`). */
 const arrowEnd = z
   .string()
@@ -153,6 +172,10 @@ export const BoardPlacementOptionsSchema = z.object({
       title: z.string().max(200).optional(),
     })
     .optional(),
+  /**
+   * For callers written before structure: `grid` is two columns, `flow` one
+   * row; `stack` and `freeform` are laid out like a call that names none.
+   */
   layout: z.enum(BOARD_LAYOUTS).optional(),
 });
 export type BoardPlacementOptions = z.infer<typeof BoardPlacementOptionsSchema>;
@@ -184,9 +207,7 @@ export const BoardResourceRefSchema = z.discriminatedUnion("kind", [
     entityType: z.string().max(100).nullable().optional(),
     profileId: z.string().uuid().nullable().optional(),
     title: title.nullable().optional(),
-    properties: props.optional(),
-    status: z.string().max(100).optional(),
-    updatedAt: z.string().max(100).optional(),
+    ...structure,
   }),
   z.object({
     /** A live embed of a saved view (always rendered by id). */
@@ -194,6 +215,7 @@ export const BoardResourceRefSchema = z.discriminatedUnion("kind", [
     viewId: z.string().uuid(),
     viewType: z.string().max(100).nullable().optional(),
     title: title.nullable().optional(),
+    ...structure,
   }),
   z.object({
     /** An existing cell instance. */
@@ -203,6 +225,7 @@ export const BoardResourceRefSchema = z.discriminatedUnion("kind", [
     props: props.optional(),
     title: title.nullable().optional(),
     defaultSize: sizeHint.optional(),
+    ...structure,
   }),
   z.object({
     /** A new cell of a registered cell type (an instance is created). */
@@ -211,17 +234,20 @@ export const BoardResourceRefSchema = z.discriminatedUnion("kind", [
     props: props.optional(),
     name: title.optional(),
     defaultSize: sizeHint.optional(),
+    ...structure,
   }),
   z.object({
     /** HTML, kept as a versioned html-embed cell. */
     kind: z.literal("html"),
     name: title.min(1),
     html,
+    ...structure,
   }),
   z.object({
     /** A multi-slide deck or carousel: one artboard per slide. */
     kind: z.literal("artboard-deck"),
     ...ArtboardDeckSchema.shape,
+    ...structure,
   }),
   z.object({
     /** An automation, shown as one of its cells. */
@@ -229,12 +255,14 @@ export const BoardResourceRefSchema = z.discriminatedUnion("kind", [
     automationId: z.string().uuid(),
     mode: z.enum(AUTOMATION_EMBED_MODES),
     title: title.optional(),
+    ...structure,
   }),
   z.object({
     /** A web page, embedded (iframe-embed cell). */
     kind: z.literal("url"),
     url: z.string().url().max(2048),
     title: title.optional(),
+    ...structure,
   }),
   z.object({
     /**
@@ -249,6 +277,7 @@ export const BoardResourceRefSchema = z.discriminatedUnion("kind", [
     svg: z.string().min(1).max(BOARD_SVG_MAX_CHARS).optional(),
     /** The picture's name (its alt text); default the file's name. */
     title: title.optional(),
+    ...structure,
   }),
   z.object({
     /**
@@ -258,6 +287,7 @@ export const BoardResourceRefSchema = z.discriminatedUnion("kind", [
     kind: z.literal("board"),
     viewId: z.string().uuid(),
     title: title.optional(),
+    ...structure,
   }),
   z.object({
     /**
@@ -267,14 +297,14 @@ export const BoardResourceRefSchema = z.discriminatedUnion("kind", [
     kind: z.literal("document"),
     documentId: z.string().uuid(),
     title: title.nullable().optional(),
+    ...structure,
   }),
   z.object({
     /** A sticky note, as the board's own sticky tool makes it. */
     kind: z.literal("note"),
     text: pieceText,
     color: z.enum(BOARD_STICKY_COLORS).optional(),
-    ref: ref.optional(),
-    parent: parent.optional(),
+    ...structure,
   }),
   z.object({
     /** Free text (tldraw `text`). */
@@ -282,14 +312,14 @@ export const BoardResourceRefSchema = z.discriminatedUnion("kind", [
     text: pieceText,
     color: z.enum(BOARD_TEXT_COLORS).optional(),
     size: z.enum(["s", "m", "l", "xl"]).optional(),
-    ref: ref.optional(),
-    parent: parent.optional(),
+    ...structure,
   }),
   z.object({
     /** A titled section (tldraw `frame`). */
     kind: z.literal("section"),
     title,
     ref: ref.optional(),
+    columns: columns.optional(),
   }),
   z.object({
     /** An arrow bound to two shapes. */
@@ -300,6 +330,24 @@ export const BoardResourceRefSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 export type BoardResourceRef = z.infer<typeof BoardResourceRefSchema>;
+
+/** The structure a resource carries, whatever its kind (`structureOf`). */
+export interface BoardPieceStructure {
+  ref?: string;
+  parent?: string;
+  main?: boolean;
+}
+
+/** A resource's structure: what resolving and materializing it must keep. */
+export function structureOf(
+  r: BoardPieceStructure & { kind: string }
+): BoardPieceStructure {
+  return {
+    ...(r.ref !== undefined ? { ref: r.ref } : {}),
+    ...(r.parent !== undefined ? { parent: r.parent } : {}),
+    ...(r.main !== undefined ? { main: r.main } : {}),
+  };
+}
 
 /**
  * A change to a shape already on the board. Fields left out are kept; `props`
@@ -323,12 +371,39 @@ export const BoardShapeUpdateSchema = z.object({
 });
 export type BoardShapeUpdate = z.infer<typeof BoardShapeUpdateSchema>;
 
+/**
+ * A change as the door governs, files and applies it: an update, or a piece
+ * that changes section. `parentId` (a section or the page) comes only from
+ * arranging (`planBoardArrange`), with `x` and `y` from the new parent's
+ * corner; a caller's `update` has no such field.
+ */
+export const BoardShapeChangeSchema = BoardShapeUpdateSchema.extend({
+  parentId: z
+    .string()
+    .max(200)
+    .regex(/^(shape|page):./)
+    .optional(),
+});
+export type BoardShapeChange = z.infer<typeof BoardShapeChangeSchema>;
+
+/**
+ * One section and the pieces already on the board that go in it, in order.
+ * The section and all it holds are laid out again; with no `pieces`, just that.
+ */
+export const BoardArrangeSchema = z.object({
+  /** A section on the board (`shape:…`) or of this call (`ref:<key>`). */
+  section: parent,
+  pieces: z
+    .array(z.string().startsWith("shape:").max(200))
+    .max(BOARD_PLACE_LIMIT)
+    .optional(),
+  columns: columns.optional(),
+});
+export type BoardArrange = z.infer<typeof BoardArrangeSchema>;
+
 /** Why an image piece was refused for naming no source, or two. */
 export const BOARD_IMAGE_ONE_SOURCE_MESSAGE =
   "An image piece names exactly one source: `fileId` (a stored file) or `svg`.";
-
-/** The most a single call may create, change or remove (each). */
-export const BOARD_PLACE_LIMIT = 50;
 
 /**
  * Cells a resource list creates (entity, view, cellInstance, image, document,
@@ -361,13 +436,14 @@ export function placementCellCount(
 /**
  * The place door's request. `resources` CREATES shapes (no approval by
  * default: they appear at once, marked pending for the person to keep or
- * reject); `update` and `remove` CHANGE what is already there and go through
- * governance (a proposal by default). At least one of the three.
+ * reject); `update`, `arrange` and `remove` CHANGE what is already there and go
+ * through governance (a proposal by default). At least one of the four.
  */
 export const PlaceOnBoardRequestObject = z.object({
   resources: z.array(BoardResourceRefSchema).max(BOARD_PLACE_LIMIT).optional(),
   options: BoardPlacementOptionsSchema.optional(),
   update: z.array(BoardShapeUpdateSchema).max(BOARD_PLACE_LIMIT).optional(),
+  arrange: z.array(BoardArrangeSchema).max(BOARD_PLACE_LIMIT).optional(),
   remove: z
     .array(z.string().startsWith("shape:").max(200))
     .max(BOARD_PLACE_LIMIT)
@@ -388,9 +464,10 @@ export const PlaceOnBoardRequestSchema = PlaceOnBoardRequestObject.refine(
   (r) =>
     (r.resources?.length ?? 0) +
       (r.update?.length ?? 0) +
+      (r.arrange?.length ?? 0) +
       (r.remove?.length ?? 0) >
     0,
-  { message: "Nothing to do: pass resources, update or remove." }
+  { message: "Nothing to do: pass resources, update, arrange or remove." }
 )
   .refine(
     // The anchor is a point: a lone x or y used to be dropped silently (the
@@ -414,6 +491,19 @@ export const PlaceOnBoardRequestSchema = PlaceOnBoardRequestObject.refine(
     {
       path: ["resources"],
       message: BOARD_IMAGE_ONE_SOURCE_MESSAGE,
+    }
+  )
+  .refine(
+    (r) => (r.resources ?? []).filter((x) => "main" in x && x.main).length <= 1,
+    { path: ["resources"], message: "Mark at most one piece `main`." }
+  )
+  .refine(
+    (r) =>
+      (r.arrange ?? []).reduce((n, a) => n + (a.pieces?.length ?? 0), 0) <=
+      BOARD_PLACE_LIMIT,
+    {
+      path: ["arrange"],
+      message: `A call arranges at most ${BOARD_PLACE_LIMIT} pieces. Split it.`,
     }
   )
   .refine(

@@ -330,6 +330,30 @@ describe("judge rung — a declared output's ref is read like produced work", ()
     expect(material).toContain("graph-service.ts:1601");
   });
 
+  // Reverting line: judge-material `isBoardDocument(row.type) ? … : text`.
+  it("a board reaches the judge without its cards' copies of records", async () => {
+    h.bodies.set(
+      "k/plan.md",
+      JSON.stringify({
+        store: {
+          "shape:note": { type: "sticky", props: { content: "Call Ana" } },
+          "shape:card": {
+            type: "entityCard",
+            props: { title: "Ana", properties: { note: "secret-field" } },
+          },
+        },
+      })
+    );
+    h.rowsByTable.set(documents, [
+      ...h.rowsByTable.get(documents)!,
+      { ...planRow, type: "whiteboard", mimeType: "application/json" },
+    ]);
+    await evaluateSession({ sessionId: "s-1", userId: "u-1" });
+    const { material } = h.judgeCalls[0]!;
+    expect(material).toContain("Call Ana");
+    expect(material).not.toContain("secret-field");
+  });
+
   it("a ref the owner cannot read (floored out) is still dropped", async () => {
     await evaluateSession({ sessionId: "s-1", userId: "u-1" });
     expect(h.judgeCalls[0]!.material).not.toContain("hub/sessions.ts:88");

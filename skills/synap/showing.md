@@ -12,10 +12,12 @@ describing it:
 - You proposed a graph of changes (a PR), or made a deck or a set of cards →
   lay them out on a whiteboard with `synap_place_on_board` (Hub
   `POST /api/hub/whiteboards/{viewId}/placements`): `resources` of
-  `{kind: entity|view|cellInstance|cellDefinition|html|url|automation|artboard-deck}`,
-  optional `options` `{x, y, frameId, frame, layout}`. New shapes appear at once,
-  marked pending until the person keeps or rejects them; changing or removing
-  shapes (`update`, `remove`) is a proposal. Read the board first with
+  `section`s and the pieces in each (`parent: "ref:<section>"`), in reading
+  order. Give no x, y, size or layout: the board computes them (guide
+  `system/surfaces/make-a-board`). New shapes appear at once,
+  marked pending until the person keeps or rejects them; changing,
+  arranging or removing shapes (`update`, `arrange`, `remove`) is a proposal,
+  except on your own pending pieces. Read the board first with
   `synap_read_board`. For a conversation, pass `options.frame: {key, title?}`
   (key = the channel id): the shapes go inside the frame `shape:conv-<key>`,
   which the call makes when the board has none (a create, like the shapes) and

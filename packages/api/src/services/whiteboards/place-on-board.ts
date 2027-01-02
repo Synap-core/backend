@@ -23,11 +23,14 @@
  *    the person made it a proposal, nothing is written until approval.
  *  - CHANGE (`whiteboard/update_shapes`, disruptive) and REMOVE
  *    (`whiteboard/delete_shapes`, destructive): proposals by default.
+ *    ARRANGE (existing pieces put in sections, `planBoardArrange`) becomes
+ *    changes to shapes and is governed as such.
  *  - An agent's change to ITS OWN pieces the person has not kept (founder,
  *    28 Dec 2026) is judged as a placement, so it applies at once by default.
- *    The board says whose they are (`ownPendingBlockers`), here and again
- *    under the board's lock; one other piece touched sends the whole change
- *    to the gates above, as before.
+ *    The board says whose they are, and whether the person moved, resized or
+ *    edited one since (`ownPendingBlockers`), here and again under the board's
+ *    lock; one such piece, or one other, sends the whole change to the gates
+ *    above, as before. A piece the person changed stays pending.
  *
  * WRITE: the realtime bridge `POST /yjs/:roomId/apply` (open room: one Y
  * transaction, saved at once; closed: the stored file, under the room's lock).
@@ -60,20 +63,25 @@ import {
   BOARD_PLACE_FAILURES,
   BOARD_IMAGE_CALL_MAX_BYTES,
   BOARD_IMAGE_ONE_SOURCE_MESSAGE,
-  BOARD_PROPS_MAX_CHARS,
   BoardApplyError,
   BoardBuildError,
   EMBED_CELL_GRID_SIZE,
   HTML_CELL_KEY,
   URL_CELL_KEY,
   assertBoardLinks,
+  boardAfterArranging,
   boardPlacementContext,
+  boxesBeforeArranging,
   buildPlacementRecords,
   planBoardApply,
   describeOwnPendingBlockers,
   duplicateShapeIds,
   ownPendingBlockers,
   placedShapeId,
+  planBoardArrange,
+  structureOf,
+  type BoardArrange,
+  type BoardArrangePlan,
   type BoardLayoutReport,
   type BoardPlaceFailure,
   type BoardPlacePartResult,
@@ -83,10 +91,11 @@ import {
   type BoardPlacementTouch,
   type BoardRecord,
   type BoardResourceRef,
-  type BoardShapeUpdate,
+  type BoardShapeChange,
   type PlaceOnBoardRequest,
   type PlaceOnBoardResult,
   type PlaceableBoardResource,
+  type PlacementBox,
 } from "@synap-core/types/whiteboard";
 import type {
   YjsRoomApplyError,
@@ -107,7 +116,11 @@ import {
   resolveBoardView,
   type ResolvedBoard,
 } from "./read-board-scene.js";
-import { LAYOUT_NOT_WRITTEN, layoutAfterWrite } from "./board-layout.js";
+import {
+  LAYOUT_NOT_WRITTEN,
+  boxesAfterWrite,
+  layoutAfterWrite,
+} from "./board-layout.js";
 import { ScopedBoardError, resolveBoardOfPlace } from "./scoped-board.js";
 import {
   createHtmlCellInstance,
@@ -190,7 +203,7 @@ function realtimeUrl(): string {
  * Any answer but a 200 is a refusal with a reason; a realtime server that
  * does not answer is `unavailable`; one that answers too late is `timeout`
  * (the write MAY have landed). Retry is safe either way (records replace
- * themselves by id while pending; a kept shape is never reset).
+ * themselves by id while pending; a shape kept or changed is never reset).
  */
 export async function applyToBoard(
   board: Pick<ResolvedBoard, "roomId" | "documentId">,
@@ -225,7 +238,18 @@ export async function applyToBoard(
   }
   const body = (await res.json().catch(() => null)) as
     (YjsRoomApplyReply & Partial<YjsRoomApplyError>) | null;
-  if (res.ok && body?.applied === true) return body;
+  if (res.ok && body?.applied === true) {
+    const moves =
+      (request.move?.length ?? 0) + (request.own?.move?.length ?? 0);
+    // An older realtime server drops the field: it moved none of them.
+    if (moves > 0 && body.moved === undefined) {
+      throw new BoardPlaceError(
+        "unavailable",
+        "The realtime server does not know how to put a piece in another section yet, so no piece was arranged. Retry shortly: the same call replaces what it placed."
+      );
+    }
+    return body;
+  }
   const reason = body?.reason;
   if (
     reason === "load_failed" ||
@@ -250,6 +274,20 @@ export async function applyToBoard(
     "unavailable",
     `The realtime server answered ${res.status} without applying the write (an older realtime server has no apply route). Nothing was written.`
   );
+}
+
+/**
+ * Changes as the write carries them: with a piece that changes section among
+ * them they all go as `move`, which an older realtime server drops whole.
+ */
+function asWrite(changes: readonly BoardShapeChange[] | undefined): {
+  patch?: BoardShapeChange[];
+  move?: BoardShapeChange[];
+} {
+  if (!changes?.length) return {};
+  return changes.some((c) => c.parentId !== undefined)
+    ? { move: [...changes] }
+    : { patch: [...changes] };
 }
 
 /** A refused patch or removal, as the place door words it. */
@@ -538,7 +576,7 @@ export async function materializeBoardResources(
       `A cell the placement needs could not be created: ${err instanceof Error ? err.message : String(err)}. Nothing was placed.`
     );
   }
-  return out;
+  return out.map((piece, i) => ({ ...piece, ...structureOf(resources[i]) }));
 }
 
 /**
@@ -699,6 +737,8 @@ export function placementKeyFor(input: {
   idempotencyKey?: string;
   resources: readonly BoardResourceRef[];
   options?: BoardPlacementOptions;
+  /** What goes in the sections it makes: another list, another placement. */
+  arrange?: readonly BoardArrange[];
 }): string {
   if (input.idempotencyKey)
     return `${input.viewId}:${input.actorId}:key:${input.idempotencyKey}`;
@@ -708,6 +748,7 @@ export function placementKeyFor(input: {
         actor: input.actorId,
         resources: input.resources,
         options: input.options ?? {},
+        ...(input.arrange?.length ? { arrange: input.arrange } : {}),
       })
     )
     .digest("hex")
@@ -772,9 +813,6 @@ export async function resolveBoardReferences(
           profileId: entities.profileId,
           workspaceId: entities.workspaceId,
           homeWorkspaceId: entities.homeWorkspaceId,
-          properties: entities.properties,
-          status: entities.status,
-          updatedAt: entities.updatedAt,
         })
         .from(entities)
         .where(
@@ -867,7 +905,7 @@ export async function resolveBoardReferences(
     fileById.set(file.id, file);
   }
 
-  return resources.map((r) => {
+  const resolve = (r: BoardResourceRef): BoardResourceRef => {
     if (r.kind === "image" && r.fileId !== undefined) {
       // A stored file's image is the FILE ENTITY'S CARD: each viewer reads it
       // through their own access; the board's media door draws its still.
@@ -900,22 +938,12 @@ export async function resolveBoardReferences(
       const row = entityById.get(r.entityId);
       if (!row || !inConfined(row.workspaceId, row.homeWorkspaceId))
         throw notFound("Entity", r.entityId);
-      const properties =
-        row.properties && typeof row.properties === "object"
-          ? (row.properties as Record<string, unknown>)
-          : {};
       return {
         kind: "entity",
         entityId: row.id,
         entityType: row.type,
         profileId: row.profileId,
         title: row.title,
-        properties:
-          JSON.stringify(properties).length <= BOARD_PROPS_MAX_CHARS
-            ? properties
-            : {},
-        ...(row.status ? { status: row.status } : {}),
-        updatedAt: row.updatedAt?.toISOString(),
       };
     }
     if (r.kind === "view") {
@@ -958,7 +986,8 @@ export async function resolveBoardReferences(
         throw notFound("Automation", r.automationId);
     }
     return r;
-  });
+  };
+  return resources.map((r) => ({ ...resolve(r), ...structureOf(r) }));
 }
 
 // ── The cores the door and the executors share ──────────────────────────────
@@ -978,6 +1007,8 @@ export async function buildPlacement(input: {
   placementKey: string;
   placedBy: BoardPlacedBy;
   pending: boolean;
+  /** Pieces this call arranges: `waits` while that is a proposal. */
+  arranged?: BoardArrangePlan & { waits: boolean; removed: string[] };
 }): Promise<{
   records: BoardRecord[];
   shapeIds: string[];
@@ -986,6 +1017,8 @@ export async function buildPlacement(input: {
    * and a section's size when it grew to hold the placement.
    */
   touch: BoardPlacementTouch[];
+  /** Shapes a section had to grow over (nobody else's piece is moved). */
+  covered: string[];
   /** The board as it was when the records were built. */
   before: Record<string, unknown>;
 }> {
@@ -1008,12 +1041,28 @@ export async function buildPlacement(input: {
   const current = await readBoard(() =>
     loadBoardRecords(input.board.roomId, input.board.documentId)
   );
+  const {
+    changes = [],
+    newSections = [],
+    waits,
+    removed,
+  } = input.arranged ?? {};
+  const toNew = changes.filter((c) => newSections.includes(c.parentId ?? ""));
   try {
     const built = buildPlacementRecords({
       resources: placeable,
       options: input.options,
       placementKey: input.placementKey,
-      context: boardPlacementContext(current.records),
+      // While arranging waits, only the sections made for it know of it: they
+      // have its pieces' room, clear of where those still are.
+      context: boardAfterArranging(
+        current.records,
+        waits ? toNew : changes,
+        removed
+      ),
+      ...(waits
+        ? { keepClear: boxesBeforeArranging(current.records, toNew) }
+        : {}),
       placedBy: input.placedBy,
       placedAt: new Date().toISOString(),
       pending: input.pending,
@@ -1022,6 +1071,7 @@ export async function buildPlacement(input: {
       records: built.records,
       shapeIds: built.shapeIds,
       touch: built.touch,
+      covered: built.covered,
       before: current.records,
     };
   } catch (err) {
@@ -1054,7 +1104,9 @@ export async function applyPlacement(
   const built = await buildPlacement(input);
   const reply = await applyToBoard(input.board, {
     put: built.records,
-    ...(built.touch.length > 0 ? { patch: built.touch } : {}),
+    ...(built.touch.length > 0
+      ? { patch: built.touch, ...agentMark(input.placedBy.agentUserId) }
+      : {}),
     origin: placeOrigin(input.placedBy),
   });
   return createdPart(built.shapeIds, reply, input.pending);
@@ -1063,12 +1115,13 @@ export async function applyPlacement(
 /** Apply approved (or granted) changes to existing shapes. */
 export async function applyShapeChanges(input: {
   board: ResolvedBoard;
-  update?: readonly BoardShapeUpdate[];
+  update?: readonly BoardShapeChange[];
   remove?: readonly string[];
   actor: BoardPlacedBy;
 }): Promise<{ target: "live" | "stored"; shapeIds: string[] }> {
   const reply = await applyToBoard(input.board, {
-    ...(input.update?.length ? { patch: [...input.update] } : {}),
+    ...asWrite(input.update),
+    ...agentMark(input.actor.agentUserId),
     ...(input.remove?.length ? { remove: [...input.remove] } : {}),
     origin: placeOrigin(input.actor),
   });
@@ -1080,6 +1133,12 @@ export async function applyShapeChanges(input: {
     ],
   };
 }
+
+/** Whether an agent makes the changes (`BoardApplyOps.byAgent`). */
+const agentMark = (
+  agentUserId: string | null | undefined
+): Pick<YjsRoomApplyRequest, "byAgent"> =>
+  agentUserId ? { byAgent: true } : {};
 
 function placeOrigin(by: BoardPlacedBy): string {
   return `synap-place:${by.agentUserId ?? by.userId}`;
@@ -1113,7 +1172,21 @@ export interface PlaceOnBoardInput {
 export type PlaceOnBoardReceipt = PlaceOnBoardResult & {
   warnings?: string[];
   layout: BoardLayoutReport;
+  /** Each written piece's box on the page, by shape id (not arrows). */
+  boxes?: Record<string, PlacementBox>;
 };
+
+/** Say which pieces a section grew over: the check judges only agents' ones. */
+function warnCovered(
+  result: PlaceOnBoardReceipt,
+  covered: readonly string[]
+): void {
+  if (covered.length === 0) return;
+  result.warnings = [
+    ...(result.warnings ?? []),
+    `A section grew over ${covered.join(", ")}: there was no room beside it, and another piece is never moved for it.`,
+  ];
+}
 
 type Gate = PermissionResult;
 
@@ -1262,7 +1335,7 @@ export async function placeOnBoard(
   }
 
   const resources = request.resources ?? [];
-  const update = request.update ?? [];
+  const arrange = request.arrange ?? [];
   const remove = request.remove ?? [];
 
   // (1) Check the whole call against the board BEFORE governance or any
@@ -1300,11 +1373,19 @@ export async function placeOnBoard(
       );
     }
   }
+  const placementKey = placementKeyFor({
+    viewId: board.view.id,
+    actorId: agentUserId ?? input.userId,
+    idempotencyKey: request.idempotencyKey,
+    resources,
+    options: request.options,
+    arrange,
+  });
   // A shape named twice makes an item ambiguous (a proposal's items are keyed
   // by shape id: "leave this one out" could not say which entry). Refused at
   // filing, whole, before governance: nothing is written or proposed.
   for (const [what, ids] of [
-    ["update", update.map((u) => u.shapeId)],
+    ["update", (request.update ?? []).map((u) => u.shapeId)],
     ["remove", remove],
   ] as const) {
     const repeated = duplicateShapeIds(ids);
@@ -1315,9 +1396,41 @@ export async function placeOnBoard(
       );
     }
   }
+  /** The arranging, on the board as the call's other changes leave it. */
+  const planArrange = (removing: string[]): BoardArrangePlan | undefined => {
+    if (arrange.length === 0) return undefined;
+    try {
+      return planBoardArrange({
+        records: current.records,
+        arrange,
+        resources,
+        placementKey,
+        update: request.update,
+        remove: removing,
+      });
+    } catch (err) {
+      if (err instanceof BoardBuildError)
+        throw new BoardPlaceError(err.reason, err.message);
+      throw fromApplyError(err);
+    }
+  };
+  let arranged = planArrange(remove);
+  let update: BoardShapeChange[] = [
+    ...(arranged?.changes ?? request.update ?? []),
+  ];
   if (update.length > 0 || remove.length > 0) {
     try {
-      planBoardApply(current.records, { patch: update, remove });
+      planBoardApply(current.records, {
+        // The sections this call makes, for the pieces that go in them.
+        create: arranged?.newSections.map((id) => ({
+          id,
+          typeName: "shape",
+          type: "frame",
+          parentId: boardPlacementContext(current.records).pageId,
+        })),
+        patch: update,
+        remove,
+      });
     } catch (err) {
       throw fromApplyError(err);
     }
@@ -1347,12 +1460,50 @@ export async function placeOnBoard(
 
   let create:
     { placementKey: string; shapeIds: string[]; pending: boolean } | undefined;
-  let patch: BoardShapeUpdate[] | undefined;
+  let patch: BoardShapeChange[] | undefined;
   let removal: string[] | undefined;
   // The agent's own pending pieces: judged on the board just read, over the
   // WHOLE call (one other piece touched and none of it takes this lane).
-  const own: { patch?: BoardShapeUpdate[]; remove?: string[] } = {};
+  const own: { patch?: BoardShapeChange[]; remove?: string[] } = {};
   const ownReceipts: { update?: string; remove?: string } = {};
+
+  if (resources.length > 0) {
+    const perm = await checkPermissionOrPropose({
+      ...gateBase,
+      subjectType: "whiteboard",
+      action: "place",
+      data: {
+        viewId: board.view.id,
+        documentId: board.documentId,
+        resources,
+        options: request.options,
+        placementKey,
+        resourceCount: resources.length,
+      },
+    });
+    const denied = deniedError(perm);
+    if (denied) throw denied;
+    const shapeIds = predictedShapeIds(placementKey, resources);
+    if ("proposalId" in perm) {
+      result.created = proposedPart(perm, shapeIds);
+    } else {
+      create = { placementKey, shapeIds, pending: agentUserId !== null };
+    }
+  }
+
+  if (
+    arranged &&
+    arranged.newSections.length > 0 &&
+    result.created?.status === "proposed"
+  ) {
+    update = [...(request.update ?? [])];
+    result.warnings = [
+      ...(result.warnings ?? []),
+      `Nothing was arranged: ${arranged.newSections.join(", ")} must be approved first. Then call again with \`arrange\` and these section ids.`,
+    ];
+    arranged = undefined;
+  }
+
   const changes = update.length > 0 || remove.length > 0;
   const blockers =
     agentUserId && changes
@@ -1376,34 +1527,40 @@ export async function placeOnBoard(
     return preview.decision === "execute" ? lane : {};
   };
 
-  if (resources.length > 0) {
-    const placementKey = placementKeyFor({
-      viewId: board.view.id,
-      actorId: agentUserId ?? input.userId,
-      idempotencyKey: request.idempotencyKey,
-      resources,
-      options: request.options,
-    });
-    const perm = await checkPermissionOrPropose({
+  const askRemoval = async (): Promise<void> => {
+    if (remove.length === 0) return;
+    const gate = {
       ...gateBase,
-      subjectType: "whiteboard",
-      action: "place",
+      proposeBeyondGrant: true,
+      subjectType: "whiteboard" as const,
+      action: "delete_shapes" as const,
       data: {
         viewId: board.view.id,
         documentId: board.documentId,
-        resources,
-        options: request.options,
-        placementKey,
-        resourceCount: resources.length,
+        shapeIds: remove,
+        shapeCount: remove.length,
       },
-    });
+    };
+    const lane = await ownGate(gate);
+    const perm = await checkPermissionOrPropose({ ...gate, ...lane });
     const denied = deniedError(perm);
     if (denied) throw denied;
-    const shapeIds = predictedShapeIds(placementKey, resources);
     if ("proposalId" in perm) {
-      result.created = proposedPart(perm, shapeIds);
+      result.removed = proposedPart(perm, [...remove]);
+    } else if (lane.changesOwnPendingPieces) {
+      own.remove = [...remove];
+      ownReceipts.remove = receiptOf(perm);
     } else {
-      create = { placementKey, shapeIds, pending: agentUserId !== null };
+      removal = [...remove];
+    }
+  };
+  const removalFirst = arranged !== undefined;
+  if (removalFirst) {
+    // Before the arranging: a piece that waits to be removed keeps its place.
+    await askRemoval();
+    if (result.removed?.status === "proposed") {
+      arranged = planArrange([]);
+      update = [...(arranged?.changes ?? [])];
     }
   }
 
@@ -1438,32 +1595,7 @@ export async function placeOnBoard(
     }
   }
 
-  if (remove.length > 0) {
-    const gate = {
-      ...gateBase,
-      proposeBeyondGrant: true,
-      subjectType: "whiteboard" as const,
-      action: "delete_shapes" as const,
-      data: {
-        viewId: board.view.id,
-        documentId: board.documentId,
-        shapeIds: remove,
-        shapeCount: remove.length,
-      },
-    };
-    const lane = await ownGate(gate);
-    const perm = await checkPermissionOrPropose({ ...gate, ...lane });
-    const denied = deniedError(perm);
-    if (denied) throw denied;
-    if ("proposalId" in perm) {
-      result.removed = proposedPart(perm, [...remove]);
-    } else if (lane.changesOwnPendingPieces) {
-      own.remove = [...remove];
-      ownReceipts.remove = receiptOf(perm);
-    } else {
-      removal = [...remove];
-    }
-  }
+  if (!removalFirst) await askRemoval();
 
   // A change that mixes the agent's own pending pieces with others: say which
   // others sent it to review.
@@ -1473,13 +1605,17 @@ export async function placeOnBoard(
     [...update.map((u) => u.shapeId), ...remove].some(
       (id) =>
         !blocked.has(id) ||
-        blockers.some((b) => b.shapeId === id && b.reason === "repoints")
+        blockers.some(
+          (b) =>
+            b.shapeId === id &&
+            (b.reason === "repoints" || b.reason === "changed")
+        )
     ) &&
     [result.updated, result.removed].some((p) => p?.status === "proposed")
   ) {
     result.warnings = [
       ...(result.warnings ?? []),
-      `This change goes to review whole, because it touches more than your own pending pieces: ${describeOwnPendingBlockers(blockers)}.`,
+      `This change goes to review whole, because it touches more than your own pending pieces as you left them: ${describeOwnPendingBlockers(blockers)}.`,
     ];
   }
 
@@ -1497,16 +1633,33 @@ export async function placeOnBoard(
         placementKey: create.placementKey,
         placedBy: actor,
         pending: create.pending,
+        ...(arranged
+          ? {
+              arranged: {
+                ...arranged,
+                waits: result.updated?.status === "proposed",
+                removed: removal ?? own.remove ?? [],
+              },
+            }
+          : {}),
       })
     : undefined;
-  const patches = [...(patch ?? []), ...(built?.touch ?? [])];
+  const direct = asWrite(patch);
+  const patches = [...(direct.patch ?? []), ...(built?.touch ?? [])];
+  const ownWrite = ownChange && {
+    by: actor,
+    ...asWrite(own.patch),
+    ...(own.remove ? { remove: own.remove } : {}),
+  };
   let reply: YjsRoomApplyReply;
   try {
     reply = await applyToBoard(board, {
       ...(built ? { put: built.records } : {}),
       ...(patches.length > 0 ? { patch: patches } : {}),
+      ...(direct.move ? { move: direct.move } : {}),
+      ...agentMark(agentUserId),
       ...(removal ? { remove: removal } : {}),
-      ...(ownChange ? { own: { by: actor, ...ownChange } } : {}),
+      ...(ownWrite ? { own: ownWrite } : {}),
       origin: placeOrigin(actor),
     });
     if (ownChange && !reply.undo) {
@@ -1523,24 +1676,33 @@ export async function placeOnBoard(
     throw err instanceof BoardPlaceError && err.reason === "not_own_pending"
       ? new BoardPlaceError(
           "not_own_pending",
-          `${err.message} Read the board again: a change to a piece the person kept is a proposal.`
+          `${err.message} Read the board again: a change to a piece the person kept, moved or changed is a proposal.`
         )
       : err;
   }
   if (reply.undo) await stampOwnUndo(board.view.id, reply.undo, ownReceipts);
   // The board as it is now, an agent's own corrections included.
-  result.layout = layoutAfterWrite(
+  const wrote = [
     built?.before ?? current.records,
     {
       create: built?.records,
-      patch: [...patches, ...(own.patch ?? [])],
+      // A section grows once arranged, as the realtime server orders them.
+      move: [...(own.patch ?? []), ...(direct.move ?? [])],
+      patch: patches,
       remove: removal ?? own.remove,
     },
     [
       ...(built?.shapeIds ?? []),
       ...(patch ?? own.patch ?? []).map((u) => u.shapeId),
-    ]
-  );
+    ],
+  ] as const;
+  result.layout = layoutAfterWrite(...wrote);
+  const boxes = boxesAfterWrite(...wrote);
+  if (boxes) result.boxes = boxes;
+  warnCovered(result, [
+    ...(arranged?.covered ?? []),
+    ...(built?.covered ?? []),
+  ]);
   if (create && built) {
     result.created = createdPart(built.shapeIds, reply, create.pending);
   }

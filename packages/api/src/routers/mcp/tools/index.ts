@@ -7503,7 +7503,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Before first use: synap_load_skill(\"system/surfaces/make-a-board\"). Put things on a whiteboard, or change what it holds, in ONE governed write. Name the board by `viewId` (synap_list_views) or by `place`: the first placement makes a place's board. `resources` CREATES shapes: entity cards (`{kind:'entity', entityId}`), views (`{kind:'view', viewId}`), cells (`cellInstance` / `cellDefinition`), HTML (`{kind:'html', name, html}`), web pages (`{kind:'url', url}`), automations (`{kind:'automation', automationId, mode}`), decks (`{kind:'artboard-deck', preset, slides:[{html, title?}]}`), images (`{kind:'image', fileId}` a stored PNG/JPEG/GIF/WebP, placed as its file card, or `{kind:'image', svg}` with no script or outside reference, copied onto the board), document cards (`{kind:'document', documentId}`), other boards' cards (`{kind:'board', viewId}`), and stickies, texts, sections and arrows (`note`, `text`, `section`, `arrow`). Views draw in pod admin only as list, grid, gallery, kanban or pipeline. They appear at once, marked pending until the person keeps or rejects them. `update` (x, y, w, h, props) and `remove` change shapes already there (ids from synap_read_board) and are proposals by default: `proposed` is success. `options.x`/`y` are the top-left corner of the first piece, as in `update`. With no `options.x`/`y`: centred on an empty board, else right of what it holds; `options.frameId` places inside a frame, below what it holds, and the frame grows. The same `idempotencyKey` retries: it replaces, never duplicates. A refusal (an error with a `reason`) wrote nothing. `layout`: layout faults to fix. A shape the person kept is skipped, never reset. `timeout`: the write may have landed, retry the same call.",
+        "Before first use: synap_load_skill(\"system/surfaces/make-a-board\"). Put things on a whiteboard, or change what it holds, in ONE governed write. Name the board by `viewId` (synap_list_views) or by `place`: the first placement makes a place's board. Give structure, not positions: `resources` CREATES `section`s in reading order and the pieces in each (`parent`), and the board sets every size and place. Link pieces with `arrow`: they read left to right. They appear at once, marked pending until the person keeps or rejects them. Views draw in pod admin only as list, grid, gallery, kanban or pipeline. `arrange` puts pieces already there in sections and lays them out again. `update` nudges one piece; it, `arrange` and `remove` act at once on your own pending, untouched pieces and are proposals on any other: `proposed` is success. The reply gives each piece's box and `layout`, the faults to fix; read `warnings`. The same `idempotencyKey` retries: it replaces, never duplicates, and never resets a shape the person kept or changed. A refusal (an error with a `reason`) wrote nothing. `timeout`: the write may have landed, retry the same call.",
       input: z.object({
         viewId: z
           .string()
@@ -7519,32 +7519,34 @@ export function toolDefinitions() {
           .array(z.record(z.string(), z.unknown()))
           .optional()
           .describe(
-            "Things to place (at most 50), each with a `kind`: entity {entityId, title?}, view {viewId}, cellInstance {cellInstanceId}, cellDefinition {cellKey, props?, name?}, html {name, html}, url {url, title?}, automation {automationId, mode: flow|detail|status|trigger}, artboard-deck {preset, title?, slides:[{html, title?}]}, image {fileId | svg, title?} (exactly one source; at most 1 MB of SVG a call), document {documentId}, board {viewId, title?}, note {text, color?} (sticky), text {text, color?, size?}, section {title}, arrow {from, to, label?} (shape ids or ref:<key>). note/text/section take ref; note/text take parent: ref:<a section>."
+            "Things to place (at most 50), each with a `kind`: section {title, columns?}, entity {entityId}, view {viewId}, document {documentId}, board {viewId}, image {fileId | svg, title?} (fileId: a stored PNG/JPEG/GIF/WebP; svg: no script or outside reference, at most 1 MB a call), html {name, html}, url {url, title?}, cellInstance {cellInstanceId}, cellDefinition {cellKey, props?, name?}, automation {automationId, mode: flow|detail|status|trigger}, artboard-deck {preset, title?, slides:[{html, title?}]}, note {text, color?} (sticky), text {text, color?, size?}, arrow {from, to, label?} (shape ids or ref:<key>). Any piece or section takes `ref`, its name in this call; any piece takes `parent` (ref:<a section>, or a section's shape id) and one piece `main: true` (larger, first)."
           ),
         options: z
           .record(z.string(), z.unknown())
           .optional()
           .describe(
-            "Where to put new shapes: {x?, y?, w?, h?, frameId?, layout?: stack|grid|flow|freeform}. x and y are the top-left corner of the (first) piece."
+            "Rarely needed: {frame: {key, title?}}, a conversation's own section, made when missing."
           ),
         update: z
           .array(z.record(z.string(), z.unknown()))
           .optional()
           .describe(
-            "Shapes to change: [{shapeId, x?, y?, w?, h?, props?}] (at once on your own pieces still pending, else a proposal by default)."
+            "One-piece changes: [{shapeId, x?, y?, w?, h?, props?}]; x and y are its top-left corner, from its section's."
+          ),
+        arrange: z
+          .array(z.record(z.string(), z.unknown()))
+          .optional()
+          .describe(
+            "Pieces already there, by section and in order: [{section, pieces?: [shape ids], columns?}] (section: a shape id or ref:<key>; no pieces: lay it out again)."
           ),
         remove: z
           .array(z.string())
           .optional()
-          .describe(
-            "Shape ids to remove, with what they hold (at once on your own pieces still pending, else a proposal by default)."
-          ),
+          .describe("Shape ids to remove, with what they hold."),
         idempotencyKey: z
           .string()
           .optional()
-          .describe(
-            "Retry key: the same key places the same shape ids (a retry replaces)."
-          ),
+          .describe("Retry key: the same key, the same shape ids."),
         workspaceId: z
           .string()
           .optional()

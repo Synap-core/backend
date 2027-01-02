@@ -140,4 +140,24 @@ describe("views.create from a framed view", () => {
     expect(h.resolveViewTrust).not.toHaveBeenCalled();
     expect(h.gate).toHaveBeenCalledTimes(1);
   });
+
+  // Reverting line: views.create
+  // `const initialContent = boardWithoutRecordCopies(input.initialContent)`.
+  it("a seed's cards are filed for review without their copy of the record", async () => {
+    const seed = (properties: object) => ({
+      version: 1,
+      category: "canvas",
+      store: {
+        "shape:card": {
+          type: "entityCard",
+          props: { entityId: "e-1", title: "Ana", properties },
+        },
+      },
+    });
+    await caller().create({
+      ...NEW_WHITEBOARD,
+      initialContent: seed({ note: "secret" }),
+    });
+    expect(h.gate.mock.calls[0]![0].data.initialContent).toEqual(seed({}));
+  });
 });

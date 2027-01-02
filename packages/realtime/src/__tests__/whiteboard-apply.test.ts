@@ -412,7 +412,8 @@ describe("applyWhiteboardRecords: an agent's OWN PENDING pieces", () => {
     await s.persistence.bindState(ROOM, doc);
     await s.applyWhiteboardRecords(ROOM, put(pendingShape("shape:b", 1)));
     const reply = await s.applyWhiteboardRecords(ROOM, own(70));
-    expect(doc.getMap(MAP).toJSON()["shape:b"]).toEqual(
+    // Its marks stand, beside how the agent left it (`asWritten`).
+    expect(doc.getMap(MAP).toJSON()["shape:b"]).toMatchObject(
       pendingShape("shape:b", 70)
     );
     expect(reply.undo).toHaveLength(1);
@@ -442,6 +443,48 @@ describe("applyWhiteboardRecords: an agent's OWN PENDING pieces", () => {
     expect(doc.getMap(MAP).toJSON()["shape:b"]).toEqual(kept);
   });
 
+  // Reverting line: own-pending `changedByHand(shape, current, ends)`.
+  it("a piece the person moved since is not touched, by a change or a retry, and still waits", async () => {
+    const s = server();
+    const doc = roomDoc();
+    await s.persistence.bindState(ROOM, doc);
+    await s.applyWhiteboardRecords(ROOM, put(pendingShape("shape:b", 1)));
+    const map = doc.getMap(MAP);
+    const moved = { ...(map.get("shape:b") as object), x: 900 };
+    map.set("shape:b", moved);
+    await expect(s.applyWhiteboardRecords(ROOM, own(70))).rejects.toMatchObject(
+      { reason: "not_own_pending" }
+    );
+    const retry = await s.applyWhiteboardRecords(
+      ROOM,
+      put(pendingShape("shape:b", 1))
+    );
+    expect(retry).toMatchObject({ put: 0, skipped: ["shape:b"] });
+    expect(map.get("shape:b")).toEqual(moved);
+    expect(moved).toMatchObject({ meta: { pending: true } });
+  });
+
+  // Reverting lines: bridge `byAgent: true`; yjs-server `byAgent: request.byAgent`.
+  it("a section grown for the agent is still the agent's, through the bridge's body check", async () => {
+    const s = server();
+    const doc = roomDoc();
+    await s.persistence.bindState(ROOM, doc);
+    await s.applyWhiteboardRecords(ROOM, put(pendingShape("shape:b", 1)));
+    const grow = parseYjsApplyRequest(ROOM, {
+      documentId: BOARD,
+      patch: [{ shapeId: "shape:b", h: 900 }],
+      byAgent: true,
+      origin: "synap-place:agent-1",
+    });
+    if (!grow.ok) throw new Error(grow.error);
+    await s.applyWhiteboardRecords(ROOM, grow.request);
+    await s.applyWhiteboardRecords(ROOM, own(70));
+    expect(doc.getMap(MAP).toJSON()["shape:b"]).toMatchObject({
+      x: 70,
+      props: { h: 900 },
+    });
+  });
+
   // Reverting line: bridge `if (own === null)`.
   it("the bridge takes own and restore, and refuses an own that names nobody", () => {
     const read = (body: object) =>
@@ -454,6 +497,35 @@ describe("applyWhiteboardRecords: an agent's OWN PENDING pieces", () => {
       expect(read({ own: { by, remove: ["shape:b"] } }).ok).toBe(false);
     expect(
       read({ restore: [{ id: "page:p", before: {}, after: null }] }).ok
+    ).toBe(false);
+  });
+
+  // Reverting line: bridge `move,` in `readOwnChange`; yjs-server `moved:`.
+  it("arranging: the bridge reads `move`, the piece changes section, and the reply says so", async () => {
+    const s = server();
+    const doc = roomDoc();
+    await s.persistence.bindState(ROOM, doc);
+    const section = { ...pendingShape("shape:sec"), type: "frame" };
+    await s.applyWhiteboardRecords(ROOM, put(section, pendingShape("shape:b")));
+    const move = [{ shapeId: "shape:b", parentId: "shape:sec", x: 24, y: 24 }];
+    const read = parseYjsApplyRequest(ROOM, {
+      documentId: BOARD,
+      origin: "o",
+      own: { by: AGENT, move },
+    });
+    if (!read.ok) throw new Error(read.error);
+    const reply = await s.applyWhiteboardRecords(ROOM, read.request);
+    expect(reply).toMatchObject({ moved: 1, patched: 1 });
+    expect(storedRecords()["shape:b"]).toMatchObject({
+      parentId: "shape:sec",
+      x: 24,
+    });
+    expect(
+      parseYjsApplyRequest(ROOM, {
+        documentId: BOARD,
+        origin: "o",
+        move: [{ shapeId: "shape:b", parentId: 3 }],
+      }).ok
     ).toBe(false);
   });
 });

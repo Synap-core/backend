@@ -197,6 +197,32 @@ describe("GET /whiteboards/:viewId/scene: which source answers", () => {
     expect(m.storageCalls).toEqual([]);
   });
 
+  // Reverting line: read-board-scene `boardWithoutRecordCopies` in `asRecordMap`.
+  it("an older file's card and the same card in the open room are ONE content version", async () => {
+    const card = (props: object) => ({
+      ...RECORDS,
+      "shape:card": {
+        id: "shape:card",
+        typeName: "shape",
+        type: "entityCard",
+        parentId: "page:page",
+        x: 0,
+        y: 0,
+        props: { entityId: "e-1", title: "Ana", ...props },
+        meta: {},
+      },
+    });
+    const versionOf = async () =>
+      ((await (await get()).json()) as { contentVersion: string })
+        .contentVersion;
+    m.storageBody = JSON.stringify({
+      store: card({ properties: { note: "x" }, updatedAt: "y" }),
+    });
+    const stored = await versionOf();
+    m.fetchImpl = liveRoom(card({ properties: {} }));
+    expect(await versionOf()).toBe(stored);
+  });
+
   it("a closed room (bridge 404) answers from the stored file, as of its last save", async () => {
     const res = await get();
     expect(res.status).toBe(200);

@@ -79,7 +79,9 @@ import {
 } from "@synap/database";
 import { storage } from "@synap/storage";
 import { isUuid } from "@synap-core/types/property-render";
+import { boardTextWithoutRecordCopies } from "@synap-core/types/whiteboard";
 import { queryChannelMessages } from "../../../utils/query-channel-messages.js";
+import { isBoardDocument } from "../../whiteboards/served-board-body.js";
 import { listSessionOutputs } from "../session-outputs.js";
 import { readByAll } from "./grade-readers.js";
 import { hydrationScopeWhere } from "../../object-graph/graph-service.js";
@@ -214,7 +216,12 @@ async function documentText(row: {
   if (!row.storageKey) return "[no stored content]";
   if (!isTextDocument(row)) return `[${row.type} file — not readable as text]`;
   try {
-    return (await storage.downloadBuffer(row.storageKey)).toString("utf-8");
+    const text = (await storage.downloadBuffer(row.storageKey)).toString(
+      "utf-8"
+    );
+    return isBoardDocument(row.type)
+      ? (boardTextWithoutRecordCopies(text) ?? "[board not readable as text]")
+      : text;
   } catch (err) {
     return `[content could not be read: ${err instanceof Error ? err.message : String(err)}]`;
   }

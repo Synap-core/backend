@@ -357,3 +357,29 @@ describe("loadSignableDocumentByKey — a storage key proves nothing", () => {
     expect(await loadSignableDocumentByKey(OWNER, KEY)).toBeUndefined();
   });
 });
+
+describe("a board is no file: its raw body is never handed out", () => {
+  // Reverts: `if (isBoardDocument(doc.type))` in `signableOf`; `!board` in
+  // `loadSignableFileEntity`.
+  it("not to its author, nor through an entity that holds it", async () => {
+    const board = randomUUID();
+    const holder = randomUUID();
+    await q(
+      `insert into documents (id, user_id, workspace_id, title, type, current_version, content_revision, storage_key, mime_type) values ($1,$2,null,'Board','whiteboard',1,1,$3,'application/json')`,
+      [board, OWNER, keyOf(board)]
+    );
+    await q(
+      `insert into entities (id, user_id, workspace_id, title, document_id) values ($1,$2,null,'Holder',$3)`,
+      [holder, OWNER, board]
+    );
+    for (const file of [
+      await loadSignableDocument(OWNER, board),
+      await loadSignableDocument(OWNER, board, { viaEntityId: holder }),
+      await loadSignableDocumentByKey(OWNER, keyOf(board)),
+      await loadSignableFileEntity(OWNER, holder),
+    ]) {
+      expect(file).toMatchObject({ board: true });
+      expect(file?.storageKey ?? null).toBeNull();
+    }
+  });
+});

@@ -698,23 +698,34 @@ describe("the receipt's `layout`: the faults of what was just placed", () => {
     ],
   };
 
-  it("two pieces landing on each other come back as an overlap", async () => {
+  it("a piece put at a point where another is comes back as an overlap", async () => {
     // Revert: `result.layout = layoutAfterWrite(...)` in `placeOnBoard`.
-    const body = await (await place(two)).json();
+    const body = await (
+      await place({
+        resources: [{ kind: "note", text: "One" }],
+        options: { x: 10, y: 20 },
+      })
+    ).json();
     expect(body.layout).toMatchObject({
       status: "faults",
-      covers: { scope: "placed", judged: 2 },
+      covers: { scope: "placed", judged: 1 },
       faults: [{ code: "overlap", count: 2 }],
     });
-    expect(body.layout.faults[0].shapes).toEqual(
-      expect.arrayContaining(body.created.shapeIds)
-    );
+    expect(body.layout.faults[0].shapes).toEqual([
+      ...body.created.shapeIds,
+      "shape:s",
+    ]);
   });
 
-  it("side by side, it says there is no fault", async () => {
-    const body = await (
-      await place({ ...two, options: { layout: "flow" } })
-    ).json();
+  it("given no place, the pieces get one each: no fault, and the reply says where", async () => {
+    // Revert: `result.boxes = boxes` in `placeOnBoard`.
+    const body = await (await place(two)).json();
+    const [a, b] = body.created.shapeIds as string[];
+    expect(body.boxes[a]).toMatchObject({ w: 240, h: 160 });
+    expect(body.boxes[b]).toEqual({
+      ...body.boxes[a],
+      x: body.boxes[a].x + 240 + 32,
+    });
     expect(body.layout.status).toBe("ok");
     expect(body.layout.say).toContain("No layout fault found");
   });
@@ -1155,8 +1166,19 @@ describe("every gate runs before any write; one write carries everything granted
     });
     expect(m.applies).toHaveLength(1);
     expect(Object.keys(m.applies[0]).sort()).toEqual(
-      ["documentId", "origin", "patch", "put", "remove"].sort()
+      // `byAgent`: an agent's own write never reads as the person's.
+      ["byAgent", "documentId", "origin", "patch", "put", "remove"].sort()
     );
+  });
+
+  // Reverting line: place-on-board `patchOf`, `agentUserId ? … : {}`.
+  it("a person's own call says no agent patches", async () => {
+    await place(
+      { update: [{ shapeId: "shape:s", x: 1 }] },
+      { agentUserId: undefined }
+    );
+    expect(m.applies[0]).toHaveProperty("patch");
+    expect(m.applies[0]).not.toHaveProperty("byAgent");
   });
 
   it("an agent's update or removal beyond its grant is a proposal (proposeBeyondGrant), a create is not", async () => {
@@ -1190,7 +1212,16 @@ describe("every gate runs before any write; one write carries everything granted
 });
 
 describe("the ids a call names are checked, and the card shows the row", () => {
-  it("an entity card shows what the ROW says, not what the agent wrote", async () => {
+  // Reverting line: records.ts `properties: {}` with the row's fields read back
+  // in `resolveBoardReferences`.
+  it("an entity card shows what the ROW says, and stores nothing else of it", async () => {
+    m.entityRows = [
+      {
+        ...m.entityRows[0]!,
+        properties: { secret: "the row's" },
+        status: "the row's",
+      },
+    ];
     await place({
       resources: [
         {
@@ -1207,6 +1238,10 @@ describe("the ids a call names are checked, and the card shows the row", () => {
       entityType: "task",
       properties: {},
     });
+    // Neither on the board nor in the request a person may review.
+    const written = JSON.stringify([m.applies, m.gateCalls]);
+    expect(written).not.toContain("the row's");
+    expect(written).not.toContain("spoofed");
   });
 
   it("an entity that does not exist or is not readable refuses the whole call", async () => {

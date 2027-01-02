@@ -100,6 +100,8 @@ describe("frozen persisted names", () => {
       placedBy: "placedBy",
       placedAt: "placedAt",
       fitToMedia: "fitToMedia",
+      // How an agent left the piece (`asWritten`): new, frozen from here on.
+      wrote: "wrote",
     });
     expect(boardRoomId("d1")).toBe("whiteboard-d1");
     expect(boardStoreMapName("d1")).toBe("tl_map_d1");
@@ -168,7 +170,8 @@ describe("buildPlacementRecords", () => {
     // Stacked above what the page already holds, in order.
     expect(built.records.map((r) => r.index)).toEqual(["a6", "a7", "a8"]);
     const [card, view, cell] = built.records;
-    expect(card.props).toMatchObject({
+    // The pointer, the kind and the title: nothing else of the record.
+    expect(card.props).toEqual({
       w: 240,
       h: 160,
       entityId: "e-1",
@@ -176,8 +179,6 @@ describe("buildPlacementRecords", () => {
       profileId: null,
       title: "Acme",
       properties: {},
-      status: "active",
-      progress: 0,
     });
     expect(card.meta).toMatchObject({ fitToMedia: true });
     expect(view.props).toEqual({
@@ -805,6 +806,29 @@ describe("where a placement lands (plan 'boards per place' S1)", () => {
       const built = placeInto(recs, "art");
       expect(built.touch).toEqual([]);
     });
+
+    it("a section inside another grows, and the one that holds it with it", () => {
+      // Revert: `growHolders(...)` in `buildPlacementRecords`.
+      const frame = (w: number, h: number, over: Partial<BoardRecord> = {}) =>
+        shape("shape:sec", { type: "frame", props: { w, h }, ...over });
+      const recs = board(
+        frame(400, 260, { id: "shape:out" }),
+        frame(320, 208, { parentId: "shape:out", x: 24, y: 24 }),
+        shape("shape:kept", {
+          parentId: "shape:sec",
+          x: 24,
+          y: 24,
+          props: { w: 240, h: 160 },
+        }),
+        shape("shape:under", { x: 0, y: 300 })
+      );
+      const built = placeInto(recs, "deep");
+      expect(built.touch).toEqual([
+        { shapeId: "shape:sec", w: 320, h: 400 },
+        { shapeId: "shape:out", w: 400, h: 448 },
+      ]);
+      expect(built.covered).toEqual(["shape:under"]);
+    });
   });
 });
 
@@ -998,8 +1022,9 @@ describe("notes, texts, sections and arrows", () => {
     ]);
     expect([note!.x, note!.y]).toEqual([24, 24]);
     // The arrow's label ("then") needs 160 between the two.
-    expect([text!.x, text!.y]).toEqual([24 + 320 + 160, 24]);
-    expect((section!.props as { w: number }).w).toBe(24 * 2 + 320 * 2 + 160);
+    // Each column is as wide as its own widest piece.
+    expect([text!.x, text!.y]).toEqual([24 + 240 + 160, 24]);
+    expect((section!.props as { w: number }).w).toBe(24 * 2 + 240 + 160 + 320);
   });
 
   const threeStickies = (arrow?: { label?: string }, to = "ref:b") =>
@@ -1217,6 +1242,44 @@ describe("notes, texts, sections and arrows", () => {
         { kind: "arrow" },
       ])
     ).toBe(0);
+  });
+
+  it("any kind names its section, one of the call or one on the board", () => {
+    // Revert: `...structure` on the entity resource (zod drops `parent`).
+    const entityId = "00000000-0000-4000-8000-000000000001";
+    const parsed = PlaceOnBoardRequestSchema.parse({
+      resources: [{ kind: "entity", entityId, parent: "shape:sec" }],
+    });
+    const recs = board(
+      shape("shape:sec", { type: "frame", props: { w: 320, h: 200 } })
+    );
+    const [card] = build(
+      parsed.resources as Parameters<typeof build>[0],
+      recs
+    ).records;
+    expect(card).toMatchObject({ parentId: "shape:sec", x: 24, y: 24 });
+    // A shape that is no section takes nothing in.
+    expect(() =>
+      build(
+        [{ kind: "entity", entityId, parent: "shape:a" }],
+        board(shape("shape:a"))
+      )
+    ).toThrow(expect.objectContaining({ reason: "bad_request" }));
+  });
+
+  it("refuses two main pieces", () => {
+    // Revert: the "Mark at most one piece" refine.
+    const note = (main: boolean) => ({ kind: "note", text: "n", main });
+    const ok = (resources: unknown[]) =>
+      PlaceOnBoardRequestSchema.safeParse({ resources }).success;
+    expect(ok([note(true), note(false)])).toBe(true);
+    expect(ok([note(true), note(true)])).toBe(false);
+  });
+
+  it("a note is as tall as its words need", () => {
+    // Revert: `boardNoteHeight` in `sizeFor`.
+    const [note] = build([{ kind: "note", text: "word ".repeat(80) }]).records;
+    expect((note!.props as { h: number }).h).toBeGreaterThan(300);
   });
 
   it("the request schema takes the four kinds", () => {

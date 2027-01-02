@@ -1180,7 +1180,7 @@
     ],
     "skillGroup": "build",
     "alwaysOn": false,
-    "summary": "Before you make or change a whiteboard: is a board right, one message, layouts, what draws, spacing, colour, and looking before handing over.",
+    "summary": "Before you make or change a whiteboard: is a board right, one message, the structure to give (the board lays it out), what draws, and fixing what the check names.",
     "delivery": {
       "autoSeed": true,
       "cliBundle": true,

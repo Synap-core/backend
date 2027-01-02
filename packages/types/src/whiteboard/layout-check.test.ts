@@ -134,6 +134,17 @@ describe("each rule", () => {
     expect(f.wrong).toContain("77%");
   });
 
+  // Reverting line: `a.type !== b.type` in `overlapItems`.
+  it("overlap: a note on a note hides its words, a note on a card does not", () => {
+    const note = piece("n", 10, 10, { type: "sticky", w: 200, h: 120 });
+    const on = (type: string) => {
+      const report = check([piece("under", 0, 0, { type }), note]);
+      return report.status === "faults" ? report.faults.map((f) => f.code) : [];
+    };
+    expect(on("sticky")).toContain("overlap");
+    expect(on("entityCard")).not.toContain("overlap");
+  });
+
   it("cut_by_section: a card past its section's edge", () => {
     // Revert: `past > 1` in `cutItems`.
     const s = frame("s", 0, 0, 400, 300);
@@ -246,6 +257,66 @@ describe("each rule", () => {
     );
     expect(codes(cards)).toEqual(["list_as_cards"]);
     expect(codes(cards, [arrow(cards[0], cards[1])])).toEqual([]);
+  });
+
+  it("title_cut: a section, a card and a note with more words than room", () => {
+    // Revert: a branch of `cut` in `titleCutItems`.
+    const words = (n: number) => "word ".repeat(n).trim();
+    const s = { ...frame("s", 0, 0, 320, 208), title: words(12) };
+    const card = piece("a", 400, 0, { title: words(25) });
+    const note = piece("n", 800, 0, {
+      type: "sticky",
+      refs: undefined,
+      text: words(60),
+    });
+    const [f] = faultsOf([s, card, note]);
+    expect(f).toMatchObject({
+      code: "title_cut",
+      shapes: ["shape:s", "shape:a", "shape:n"],
+      count: 3,
+    });
+    expect(f.wrong).toContain("estimate");
+    expect(f.wrong).not.toContain("word word");
+    // A picture's card has one line of title until it is 200 high.
+    const file = (h: number) =>
+      piece("f", 0, 0, { h, title: words(8), refs: { entityType: "file" } });
+    expect(codes([file(160)])).toEqual(["title_cut"]);
+    expect(codes([file(240)])).toEqual([]);
+    expect(
+      codes([
+        { ...s, title: "Ideas" },
+        { ...card, title: words(10) },
+        { ...note, text: words(20) },
+      ])
+    ).toEqual([]);
+  });
+
+  it("uneven_gaps: clearly different gaps in one section, not a grid of mixed widths", () => {
+    // Revert: `out.push` in `unevenItems`.
+    const s = frame("s", 0, 0, 1000, 440);
+    const row = (third: number) => [
+      s,
+      piece("a", 24, 24, into("s")),
+      piece("b", 296, 24, into("s")),
+      piece("c", third, 24, into("s")),
+    ];
+    expect(codes(row(568))).toEqual([]);
+    expect(faultsOf(row(660))[0]).toMatchObject({
+      code: "uneven_gaps",
+      shapes: ["shape:b", "shape:c"],
+    });
+    // Revert: `last(before)` in `least` (to `last(inLine)`): a narrow card
+    // over a wide one stands further from the next column.
+    const wide = { ...into("s"), w: 400, refs: undefined, type: "image" };
+    expect(
+      codes([
+        s,
+        piece("a", 24, 24, into("s")),
+        piece("b", 456, 24, into("s")),
+        piece("c", 728, 24, into("s")),
+        piece("d", 24, 216, wide),
+      ])
+    ).toEqual([]);
   });
 
   it("almost_aligned: a card 14 off the line of two others", () => {

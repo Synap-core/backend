@@ -266,7 +266,7 @@ export const PlacementResourceDoc = zOpenapi
   .passthrough()
   .openapi({
     description:
-      "One thing to place (`BoardResourceRef`): entity {entityId, title?}, view {viewId}, cellInstance {cellInstanceId}, cellDefinition {cellKey, props?}, html {name, html}, artboard-deck {preset, title?, slides:[{html, title?}]}, automation {automationId, mode}, url {url, title?}, image {fileId | svg, title?} (a stored file: its file card; an svg: tldraw's image shape, copied onto the board), document {documentId} (a document card), board {viewId, title?} (another board's card), note {text, color?, ref?, parent?} (a sticky), text {text, color?, size?, ref?, parent?}, section {title, ref?}, arrow {from, to, label?} (shape ids or ref:<key>; parent is a section's ref:<key>).",
+      "One thing to place (`BoardResourceRef`): entity {entityId, title?}, view {viewId}, cellInstance {cellInstanceId}, cellDefinition {cellKey, props?}, html {name, html}, artboard-deck {preset, title?, slides:[{html, title?}]}, automation {automationId, mode}, url {url, title?}, image {fileId | svg, title?} (a stored file: its file card; an svg: tldraw's image shape, copied onto the board), document {documentId} (a document card), board {viewId, title?} (another board's card), note {text, color?} (a sticky), text {text, color?, size?}, section {title, ref?, columns?}, arrow {from, to, label?} (shape ids or ref:<key>). Every piece also takes ref (its name in this call), parent (the section it goes in: ref:<key>, or a section's shape id) and main (one piece a call: larger, first). The door computes every size and position; the order given is kept.",
   });
 /** Exported for the parity tripwire (same keys as `PlaceOnBoardRequestObject`). */
 export const PlacementRequestDoc = zOpenapi
@@ -307,6 +307,20 @@ export const PlacementRequestDoc = zOpenapi
       )
       .max(50)
       .optional(),
+    arrange: zOpenapi
+      .array(
+        zOpenapi.object({
+          section: zOpenapi.string(),
+          pieces: zOpenapi.array(zOpenapi.string()).max(50).optional(),
+          columns: zOpenapi.number().int().min(1).max(12).optional(),
+        })
+      )
+      .max(50)
+      .optional()
+      .openapi({
+        description:
+          "Put pieces already on the board in a section (`section`: a section's shape id, or ref:<key> of one this call makes), in order; the section and all it holds are laid out again. With no `pieces`, just that. Governed as `update`.",
+      }),
     remove: zOpenapi.array(zOpenapi.string()).max(50).optional(),
     idempotencyKey: zOpenapi.string().optional(),
     workspaceId: uuidQueryParam.optional(),
@@ -368,6 +382,22 @@ const PlacementResultDoc = zOpenapi
     updated: PlacementPartDoc.optional(),
     removed: PlacementPartDoc.optional(),
     layout: BoardLayoutDoc,
+    warnings: zOpenapi.array(zOpenapi.string()).optional(),
+    boxes: zOpenapi
+      .record(
+        zOpenapi.string(),
+        zOpenapi.object({
+          x: zOpenapi.number(),
+          y: zOpenapi.number(),
+          w: zOpenapi.number(),
+          h: zOpenapi.number(),
+        })
+      )
+      .optional()
+      .openapi({
+        description:
+          "Where each written piece is on the page, by shape id (arrows have none).",
+      }),
   })
   .openapi("BoardPlacementResult");
 const PlacementErrorDoc = zOpenapi.object({
