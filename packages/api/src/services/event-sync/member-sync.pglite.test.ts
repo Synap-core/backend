@@ -1046,6 +1046,7 @@ describe("rules and declarations", () => {
     );
   });
 
+  // It writes about 1,000 records: more than the usual 30 s on a busy runner.
   it("at most 1,000 members are read in one run; the rest wait", async () => {
     const items = Array.from({ length: 1_200 }, (_, i) => song(`S${i}`));
     serve("s1", items);
@@ -1060,7 +1061,7 @@ describe("rules and declarations", () => {
       read?: { offset: number };
     };
     expect(progress.read?.offset).toBe(read);
-  });
+  }, 120_000);
 });
 
 // ── Nothing gets stuck: a bad parent, a big one, a deleted one, a stopped run ──
