@@ -32,11 +32,12 @@ const h = vi.hoisted(() => ({
   },
   startOptions: [] as Array<{ enabled?: boolean; refetchOnMount?: unknown }>,
   nudge: "first-way" as string | null,
+  router: { push() {}, replace() {}, refresh: vi.fn() },
 }));
 
 vi.mock("next/navigation", () => ({
   usePathname: () => h.pathname,
-  useRouter: () => ({ push() {}, replace() {}, refresh() {} }),
+  useRouter: () => h.router,
   useSearchParams: () => new URLSearchParams(),
 }));
 
@@ -128,6 +129,7 @@ vi.mock("../../../lib/kratos-flow", () => ({
 import { AdminShell } from "./admin-shell";
 import { DesktopWindowProvider } from "../../_lib/desktop-window";
 import { en } from "./copy";
+import { ASK_AGAIN_AFTER_MS } from "./use-ask-role-again";
 import type { ConsoleRole } from "../../../lib/route-policy";
 
 (
@@ -173,6 +175,53 @@ const warningMark = () =>
 
 const account = () =>
   host.querySelector<HTMLElement>('header button[aria-label^="Account menu"]')!;
+
+describe("a console drawn while the pod left the role unanswered", () => {
+  const draw = (unsettled: boolean) =>
+    act(async () => {
+      root.render(
+        <AdminShell
+          role={unsettled ? "member" : "admin"}
+          view={{ podRole: null, viewAs: unsettled ? "member" : "admin" }}
+          unsettled={unsettled}
+        >
+          <p>A page</p>
+        </AdminShell>
+      );
+    });
+  const pass = (ms: number) =>
+    act(async () => {
+      vi.advanceTimersByTime(ms);
+    });
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    h.router.refresh.mockClear();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("asks again, later each time, three times at most", async () => {
+    await draw(true);
+    for (const [asked, wait] of ASK_AGAIN_AFTER_MS.entries()) {
+      await pass(wait - 1);
+      expect(h.router.refresh).toHaveBeenCalledTimes(asked);
+      await pass(1);
+      expect(h.router.refresh).toHaveBeenCalledTimes(asked + 1);
+    }
+    await pass(600_000);
+    expect(h.router.refresh).toHaveBeenCalledTimes(3);
+  });
+
+  it("stops once the pod answered", async () => {
+    await draw(true);
+    await pass(ASK_AGAIN_AFTER_MS[0]);
+    await draw(false);
+    await pass(600_000);
+    expect(h.router.refresh).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe("the account button's mark while setup is due", () => {
   it.each([

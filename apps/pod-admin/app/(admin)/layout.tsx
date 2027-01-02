@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import {
   CONSOLE_POD_ROLE_HEADER,
   CONSOLE_ROLE_HEADER,
+  CONSOLE_UNSETTLED_HEADER,
   CONSOLE_VIEW_AS_HEADER,
   parseConsoleRole,
   parseViewAs,
@@ -19,7 +20,9 @@ import { AdminShell } from "./components/admin-shell";
  * Server-renders the chrome and pulls the viewer's identity and role from
  * headers the proxy injects (`x-pod-admin-email`, `x-pod-console-role`).
  * The role, and the level they chose to view as, only shape what is offered;
- * every read behind the pages is gated server-side regardless. The shell is a client
+ * every read behind the pages is gated server-side regardless. Next keeps
+ * this layout between its pages, so when the pod did not answer, the shell
+ * asks for it again (`use-ask-role-again.ts`). The shell is a client
  * component because its refresh, search and drawer need browser APIs.
  */
 
@@ -48,6 +51,7 @@ export default async function AdminLayout({
       podHost={podHost}
       role={role}
       view={view}
+      unsettled={h.get(CONSOLE_UNSETTLED_HEADER) === "1"}
     >
       {children}
     </AdminShell>
