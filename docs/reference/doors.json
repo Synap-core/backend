@@ -7,7 +7,7 @@
     "key": "How a limited key is bounded at this door today (access/grant-door-fence.ts); none: no key reaches it."
   },
   "counts": {
-    "app action": { "doors": 1361, "withRule": 146, "withoutRule": 1215 },
+    "app action": { "doors": 1362, "withRule": 147, "withoutRule": 1215 },
     "hub action": { "doors": 103, "withRule": 0, "withoutRule": 103 },
     "hub route": { "doors": 593, "withRule": 37, "withoutRule": 556 },
     "ai tool": { "doors": 146, "withRule": 20, "withoutRule": 126 },
