@@ -318,6 +318,7 @@ describe("a page that follows its document: what changed, and the press", () => 
       page: 2,
       texts: 1,
       left: 0,
+      mayPress: true,
       added: 0,
       removed: 0,
     });
@@ -441,6 +442,7 @@ describe("a page that follows its document: what changed, and the press", () => 
       page: 2,
       texts: 1,
       left: 0,
+      mayPress: true,
       added: 0,
       removed: 1,
     });
@@ -629,6 +631,7 @@ describe("a page that follows its document: what changed, and the press", () => 
       page: 1,
       texts: 0,
       left: 0,
+      mayPress: true,
       added: 2,
       removed: 1,
     });
@@ -975,6 +978,7 @@ describe("at the limit of what a deck holds", () => {
       page: base,
       texts: changed.length,
       left: 0,
+      mayPress: true,
       added: 0,
       removed: 0,
     });
@@ -1002,6 +1006,7 @@ describe("at the limit of what a deck holds", () => {
       page: 1,
       texts: 1,
       left: 0,
+      mayPress: true,
       added: 0,
       removed: 0,
     });
