@@ -4,8 +4,9 @@
  * offered, what a pick sends, and the banner that leads back. Mounted in a DOM
  * with the route's answer stubbed.
  *
- * Not covered: the reload on Home after a saved choice (jsdom does not
- * navigate), and the account menu's popover around the choice.
+ * Not covered: the click-to-reload wiring (jsdom does not navigate; where the
+ * reload goes is `afterViewChange`'s), and the account menu's popover around
+ * the choice.
  */
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -20,7 +21,7 @@ vi.mock("@heroui/react", async (actual) => ({
 import type { ViewAs } from "../../../lib/route-policy";
 import { en } from "./copy";
 import { ConsoleRoleProvider } from "./side-nav-role";
-import { ViewAsBanner, ViewAsChoice } from "./view-as";
+import { afterViewChange, ViewAsBanner, ViewAsChoice } from "./view-as";
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -149,5 +150,24 @@ describe("the banner", () => {
       await mount(view, <ViewAsBanner />);
       expect(host.textContent, JSON.stringify(view)).toBe("");
     }
+  });
+});
+
+describe("where a saved choice lands", () => {
+  const go = (next: "owner" | "admin" | "member", pathname: string) => {
+    const location = { pathname, reload: vi.fn(), assign: vi.fn() };
+    afterViewChange(next, location);
+    return location.assign.mock.calls[0]?.[0] ?? "reload";
+  };
+
+  it("stays on a page the new level may open", () => {
+    expect(go("member", "/review")).toBe("reload");
+    expect(go("member", "/settings/security")).toBe("reload");
+    expect(go("owner", "/keys")).toBe("reload");
+    expect(go("admin", "/keys")).toBe("reload");
+  });
+
+  it("goes Home from a page a member has not got", () => {
+    expect(go("member", "/keys")).toBe("/home");
   });
 });
