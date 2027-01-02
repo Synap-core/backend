@@ -313,7 +313,7 @@ export function registerRelationsRoutes(app: HubHono): void {
       // (ungoverned + unattributed — the relates_to edges seen live 2026-09-13).
       const resolvedAgentUserId = await resolveCaptureActorUserId(
         c,
-        body.agentUserId ?? (c.get("agentUserId") as string | undefined)
+        body.agentUserId || (c.get("agentUserId") as string | undefined)
       );
       const actorResolution = await resolveActorId(resolvedAgentUserId, userId);
       if ("error" in actorResolution)
@@ -405,7 +405,7 @@ export function registerRelationsRoutes(app: HubHono): void {
       // Validated through resolveActorId like every other write door — the
       // body id used to reach getCaller unchecked.
       const resolvedAgentUserId =
-        body.agentUserId ?? (c.get("agentUserId") as string | undefined);
+        body.agentUserId || (c.get("agentUserId") as string | undefined);
       const actorResolution = await resolveActorId(resolvedAgentUserId, userId);
       if ("error" in actorResolution)
         return c.json({ error: actorResolution.error }, 400);

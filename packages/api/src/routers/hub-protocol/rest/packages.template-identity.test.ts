@@ -52,6 +52,16 @@ vi.mock("../../../services/preflight-compose-target.js", () => ({
 // import, before any assertion ran.
 vi.mock("@synap/database", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@synap/database")>()),
+  // The agent a body names: a persona the AI service's roster lists.
+  db: {
+    query: {
+      users: {
+        findFirst: async () => ({ id: "persona", createdByUserId: "user-2" }),
+      },
+      apiKeys: { findFirst: async () => undefined },
+      agents: { findFirst: async () => ({ id: "a" }) },
+    },
+  },
   // No pending template data change (Contract C gate, proven in
   // `packages.data-changes.test.ts`); this suite is about something else.
   pendingTemplateDataChanges: async () => [],
@@ -128,11 +138,12 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import { registerPackagesRoutes } from "./packages.js";
 import type { HubHono, HubVariables } from "./_shared.js";
 
-function buildApp(agentUserId?: string): HubHono {
+function buildApp(agentUserId?: string, keyType?: string): HubHono {
   const app: HubHono = new OpenAPIHono<{ Variables: HubVariables }>();
   app.use("/*", async (c, next) => {
     c.set("userId", "user-1");
     if (agentUserId) c.set("agentUserId", agentUserId);
+    if (keyType) c.set("keyType", keyType);
     c.set("scopes", ["hub-protocol.write", "hub-protocol.read"]);
     await next();
   });
@@ -236,6 +247,42 @@ describe("POST /packages/apply — template identity", () => {
     );
     expect(mockCheckPermission).not.toHaveBeenCalled();
     expect(mockMaterialize).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST /packages/apply — the agent that asks", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockPreflight.mockResolvedValue(okReport);
+    mockVerdict.mockResolvedValue({ action: "create" });
+    mockCheckPermission.mockResolvedValue({ proposalId: "p" });
+  });
+
+  it.each([
+    ["an agent's key that names nobody", ["agent-1"], "", "agent-1"],
+    [
+      "the AI service naming a persona",
+      [undefined, "is_internal"],
+      "persona",
+      "persona",
+    ],
+  ] as const)("%s waits for a yes", async (_who, [own, type], named, as) => {
+    const res = await apply(buildApp(own, type), {
+      ...PKG,
+      agentUserId: named,
+    });
+    expect(res.status).toBe(202);
+    expect(mockCheckPermission.mock.calls[0][0]).toMatchObject({
+      agentUserId: as,
+      forcePropose: true,
+    });
+    expect(mockMaterialize).not.toHaveBeenCalled();
+  });
+
+  it("a person's key cannot name somebody else's agent", async () => {
+    const res = await apply(buildApp(), { ...PKG, agentUserId: "persona" });
+    expect(res.status).toBe(403);
+    expect(mockCheckPermission).not.toHaveBeenCalled();
   });
 });
 

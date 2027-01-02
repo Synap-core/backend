@@ -425,7 +425,7 @@ export function registerLinksRoutes(app: HubHono): void {
       // that leaves `agentUserId` out of the body is governed as the human
       // instead of the agent it authenticated as.
       const agentUserId =
-        body.agentUserId ?? (c.get("agentUserId") as string | undefined);
+        body.agentUserId || (c.get("agentUserId") as string | undefined);
       const actorResolution = await resolveActorId(agentUserId, userId);
       if ("error" in actorResolution)
         return c.json({ error: actorResolution.error }, 400);

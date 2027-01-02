@@ -64,9 +64,12 @@ const BODY_AGENT_READ =
   /\b(?:body|patch|parsed\.data)\.agentUserId\b|\bagentUserId\s*:\s*bodyAgentUserId\b/;
 const KEY_AGENT_FALLBACK = /c\.get\(\s*["']agentUserId["']\s*\)/;
 const HANDLER_START = /\bapp\.(?:get|post|put|patch|delete|openapi)\(/g;
-/** `function name(` / `const name = (` / `const name = async (` in the prelude. */
+/**
+ * `function name(` / `const name = (` / `const name = async (` in the prelude.
+ * `const own = (c.get("agentUserId")` is the read itself, inside its helper.
+ */
 const HELPER_DECL =
-  /(?:async\s+function|function)\s+([A-Za-z_$][\w$]*)\s*\(|const\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?\(/g;
+  /(?:async\s+function|function)\s+([A-Za-z_$][\w$]*)\s*\(|const\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?\((?!c\.get\("agentUserId"\))/g;
 
 /** `file::first-line-of-block` → why this block stays body-only. */
 const EXEMPT: Record<string, string> = {};

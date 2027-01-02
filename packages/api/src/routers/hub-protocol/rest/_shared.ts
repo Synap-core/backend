@@ -37,7 +37,7 @@ import {
   inArray,
   membershipHolderIds,
 } from "@synap/database";
-import { apiKeys } from "@synap/database/schema";
+import { agents, apiKeys } from "@synap/database/schema";
 
 // Type only: the value is loaded where it is used. A static import closed a
 // circle (its sub-routers reach this file), and the bundle then built the hub
@@ -1044,10 +1044,37 @@ export async function namedAgentRefusal(
   });
   if (!agent) return actor.error;
   if (agent.createdByUserId === userId) return null;
-  const everybodys =
-    !agent.isPersonalAgent &&
-    resolveAgentDirection({ origin: agent.createdVia }) === "house";
-  return opts.podsOwn && everybodys ? null : actor.error;
+  if (!opts.podsOwn || agent.isPersonalAgent) return actor.error;
+  if (resolveAgentDirection({ origin: agent.createdVia }) === "house")
+    return null;
+  // An agent older than its provenance column, or reused by the AI service's
+  // roster, is the pod's own when that roster lists it (migration 0287's rule).
+  const listed = await db.query.agents.findFirst({
+    where: and(eq(agents.userId, agentUserId), eq(agents.ownerType, "synap")),
+    columns: { id: true },
+  });
+  return listed ? null : actor.error;
+}
+
+/**
+ * The agent a write is filed under, for a door whose body may name one: the
+ * key's own agent always, else the one named, when it may act for this person
+ * ({@link namedAgentRefusal}). The AI service runs the agent it names, so its
+ * name comes before its key's. An empty name is none.
+ */
+export async function writeAgentOf(
+  c: { get: (k: string) => unknown },
+  named: string | null | undefined,
+  userId: string
+): Promise<
+  { ok: true; agentUserId: string | undefined } | { ok: false; error: string }
+> {
+  const own = (c.get("agentUserId") as string | undefined) || undefined;
+  if (!named || named === own) return { ok: true, agentUserId: own };
+  const byService = c.get("keyType") === "is_internal";
+  const error = await namedAgentRefusal(named, userId, { podsOwn: byService });
+  if (error) return { ok: false, error };
+  return { ok: true, agentUserId: byService ? named : (own ?? named) };
 }
 
 /**

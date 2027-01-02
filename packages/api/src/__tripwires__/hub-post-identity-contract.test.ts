@@ -2,6 +2,11 @@ import { describe, it, expect } from "vitest";
 import { readFileSync, readdirSync } from "fs";
 import { join } from "path";
 import { stripComments } from "../../../../scripts/strip-comments.mjs";
+import {
+  doorsNamingAnAgent,
+  personsNamed,
+  proceduresNamingAPerson,
+} from "./_lib/request-person.js";
 
 /**
  * TRIPWIRE — every hub-protocol REST mutating route (POST/PATCH/PUT/DELETE)
@@ -477,5 +482,178 @@ describe("tripwire: no inline apiKeyId identity decision outside mayActAsUser", 
       .filter((s) => INLINE_APIKEY_IDENTITY_RE.test(s.clean))
       .map((s) => s.rel);
     expect(offenders).toEqual([]);
+  });
+});
+
+/**
+ * TRIPWIRE — the person a request names goes to an identity door, and nowhere
+ * else. Read from the syntax tree of every REST file (`_lib/request-person.ts`,
+ * which says what it does not see): a member, a destructuring over several
+ * lines, a rename, a variable on the way, an identity door asked about
+ * something else.
+ */
+describe("tripwire: the person a request names goes to an identity door", () => {
+  /** Doors that name somebody by another rule of their own. SHRINK-ONLY. */
+  const OWN_RULE: Record<string, string> = {
+    "setup.ts post /setup/agent":
+      "a key acts for its own person; only an operator's credential names one",
+    "setup.ts post /setup/service":
+      "a key acts for its own person; only an operator's credential names one",
+  };
+  const reads = tsRouteFiles(REST_DIR).flatMap((file) =>
+    personsNamed(file, readFileSync(join(REST_DIR, file), "utf8")).map((r) => ({
+      ...r,
+      key: `${file} ${r.where}`,
+    }))
+  );
+
+  const inRoute = (code: string) =>
+    personsNamed(
+      "x.ts",
+      `export function registerX(app: HubHono) {
+        app.post("/x", async (c) => {
+          const parsed = Schema.safeParse(await c.req.json());
+          ${code}
+        });
+      }`
+    ).map((r) => r.ok);
+
+  it.each([
+    ["a member", "act(parsed.data.userId);"],
+    [
+      "a destructuring over several lines",
+      "const {\n userId,\n skill,\n } = parsed.data;\n act(userId);",
+    ],
+    ["a rename", "const { ownerUserId: who } = parsed.data; act(who);"],
+    [
+      "a variable on the way",
+      "const req = parsed.data; const who = req.userId ?? me; act(who);",
+    ],
+    [
+      "a door asked about something else",
+      "const a = actingUserIdFor(c, undefined); act(parsed.data.userId);",
+    ],
+    [
+      "a door asked, and the named person used all the same",
+      "const { userId } = parsed.data; actingUserIdFor(c, userId); act(userId);",
+    ],
+    ["a query", 'act(c.req.query("userId"));'],
+    ["a name in brackets", 'act(parsed.data["userId"]);'],
+    ["the body taken out first", "const { data: d } = parsed; act(d.userId);"],
+    [
+      "each item of a list",
+      "for (const m of parsed.data.items) act(m.userId);",
+    ],
+    [
+      "an item handed to a callback",
+      "parsed.data.items.map((m) => act(m.userId));",
+    ],
+    [
+      "an item taken apart",
+      "parsed.data.items.map(({ userId }) => act(userId));",
+    ],
+    [
+      "a body read by readJsonBody, then parsed",
+      "const read = await readJsonBody(c); const p = S.safeParse(read.body); act(p.data.userId);",
+    ],
+    [
+      "a body parsed under another name",
+      "const r = Schema.safeParse(body); act(r.data.userId);",
+    ],
+    ["a copy", "const copy = { ...parsed.data }; act(copy.userId);"],
+    [
+      "one branch of two",
+      "const d = parsed.success ? parsed.data : null; act(d.userId);",
+    ],
+  ])("sees %s", (_what, code) => {
+    expect(inRoute(code)).toContain(false);
+  });
+
+  it.each([
+    ["asked", "const u = actingUserIdFor(c, parsed.data.userId); act(u);"],
+    [
+      "asked in the full door",
+      "const { userId, a } = parsed.data; await resolveActingContext(c, { userId });",
+    ],
+    [
+      "asked through a variable",
+      "const who = parsed.data.userId; actingUserIdFor(c, who);",
+    ],
+    ["only tested", "if (!parsed.data.userId) return;"],
+  ])("accepts a person who is %s", (_what, code) => {
+    const ok = inRoute(code);
+    expect(ok.length).toBeGreaterThan(0);
+    expect(ok).not.toContain(false);
+  });
+
+  it("no REST route acts on the person its request names", () => {
+    // Non-vacuity: 78 of them when this was written.
+    expect(reads.length).toBeGreaterThan(60);
+    expect(
+      reads
+        .filter((r) => !r.ok && !OWN_RULE[r.key])
+        .map((r) => `${r.key}:${r.line} ${r.code}`)
+    ).toEqual([]);
+  });
+
+  it("every door with its own rule still names somebody (no stale entry)", () => {
+    const used = new Set(reads.filter((r) => !r.ok).map((r) => r.key));
+    expect(Object.keys(OWN_RULE).filter((k) => !used.has(k))).toEqual([]);
+  });
+
+  it("sees an agent a door takes from the body, whatever the body is called", () => {
+    const door = (code: string) =>
+      doorsNamingAnAgent(
+        "x.ts",
+        `export function registerX(app: HubHono) {
+          app.post("/x", async (c) => { ${code} });
+        }`
+      );
+    const parsed = "const parsed = S.parse(await c.req.json());";
+    const act = "const b = parsed.data; act(b.agentUserId);";
+    expect(door(`${parsed} ${act}`)).toEqual([
+      { where: "post /x", asks: false },
+    ]);
+    expect(
+      door("const a = body.agentUserId || own; await resolveActorId(a, me);")
+    ).toEqual([{ where: "post /x", asks: true }]);
+  });
+
+  it("every REST door that takes an agent from the body asks whose it is", () => {
+    /** The agent is the one acted ON, or the procedure behind asks. */
+    const ELSEWHERE: Record<string, string> = {
+      "agents.ts put /agents/orchestrator":
+        "the agent to make the person's orchestrator",
+      "computer-agents.ts post /computers/me/agents/move":
+        "the agent to move to this computer",
+      "relations.ts post /relations":
+        "through the capture agent, to a hub procedure that asks",
+      "tools.ts post /tools": "tools.create asks namedAgentRefusal",
+    };
+    const doors = tsRouteFiles(REST_DIR).flatMap((file) =>
+      doorsNamingAnAgent(file, readFileSync(join(REST_DIR, file), "utf8")).map(
+        (d) => ({ ...d, key: `${file} ${d.where}` })
+      )
+    );
+    // Non-vacuity: 58 doors when this was written.
+    expect(doors.length).toBeGreaterThan(45);
+    expect(
+      doors.filter((d) => !d.asks && !ELSEWHERE[d.key]).map((d) => d.key)
+    ).toEqual([]);
+  });
+
+  it("a hub procedure that reads the person its input names asks assertMayActAs", () => {
+    const dir = join(process.cwd(), "src/routers/hub-protocol");
+    const procedures = tsRouteFiles(dir).flatMap((file) =>
+      proceduresNamingAPerson(file, readFileSync(join(dir, file), "utf8")).map(
+        (p) => ({ ...p, key: `${file} ${p.name}` })
+      )
+    );
+    // Non-vacuity: 77 when this was written, 55 of which ask.
+    expect(procedures.length).toBeGreaterThan(60);
+    expect(procedures.filter((p) => p.asks).length).toBeGreaterThan(40);
+    expect(
+      procedures.filter((p) => p.reads && !p.asks).map((p) => p.key)
+    ).toEqual([]);
   });
 });

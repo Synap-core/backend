@@ -37,6 +37,7 @@ import {
   hasScope,
   logger,
   verifyWorkspaceReadAccess,
+  writeAgentOf,
   type HubHono,
   httpStatusForTrpcError,
 } from "./_shared.js";
@@ -466,11 +467,9 @@ export function registerCellsRoutes(app: HubHono): void {
       scope.workspaceId
     );
     if (podWide) return c.json({ error: podWide.error }, podWide.status);
-    // body.agentUserId wins; fall back to the auto-injected context value the
-    // auth middleware sets for an agent API key (same resolution order as the
-    // entities door).
-    const agentUserId =
-      parsed.data.agentUserId ?? (c.get("agentUserId") as string | undefined);
+    const agent = await writeAgentOf(c, parsed.data.agentUserId, userId ?? "");
+    if (!agent.ok) return c.json({ error: agent.error }, 403);
+    const { agentUserId } = agent;
 
     // Only gate workspace access when a specific workspace is targeted — and
     // only on the OPERATOR path. An agent routes through the governance gate

@@ -19,7 +19,7 @@ import {
   RESERVED_OUTPUT_LABEL_REFUSAL,
 } from "../../../services/session-document/label.js";
 import { z } from "@hono/zod-openapi";
-import { db, eq, artifacts, ownerAndActor } from "@synap/database";
+import { db, eq, artifacts, ownerAndActor, users } from "@synap/database";
 import {
   checkPermissionOrPropose,
   proposedMessageFor,
@@ -33,6 +33,7 @@ import {
   provenAgentOf,
   resolveActingContext,
   resolveRowActingContext,
+  writeAgentOf,
   type HubHono,
   httpStatusForTrpcError,
   requireUuidParam,
@@ -100,6 +101,25 @@ const UpdateBodySchema = z.object({
   agentUserId: z.string().uuid().optional(),
   reasoning: z.string().optional(),
 });
+
+/**
+ * `actorId` says who made the output. Somebody of this pod is the person who
+ * asks, or an agent that may act for them; words that are nobody's id stay.
+ */
+async function makerRefusal(
+  c: { get: (k: string) => unknown },
+  actorId: string | undefined,
+  userId: string
+): Promise<string | null> {
+  if (!actorId || actorId === userId) return null;
+  const somebody = await db.query.users.findFirst({
+    where: eq(users.id, actorId),
+    columns: { id: true },
+  });
+  if (!somebody) return null;
+  const agent = await writeAgentOf(c, actorId, userId);
+  return agent.ok ? null : agent.error;
+}
 
 // ── Registration ───────────────────────────────────────────────────────────
 
@@ -317,8 +337,11 @@ export function registerArtifactsRoutes(app: HubHono): void {
     // Governance membrane — artifact.create goes through checkPermissionOrPropose.
     // If it's in DEFAULT_AUTO_APPROVE the membrane approves inline; otherwise it
     // returns a proposalId for the agent to surface to the user.
-    const ctxAgentUserId = c.get("agentUserId") as string | undefined;
-    const agentUserId = body.agentUserId ?? ctxAgentUserId;
+    const agent = await writeAgentOf(c, body.agentUserId, userId);
+    if (!agent.ok) return c.json({ error: agent.error }, 403);
+    const { agentUserId } = agent;
+    const maker = await makerRefusal(c, body.actorId, userId);
+    if (maker) return c.json({ error: maker }, 403);
 
     try {
       const owner = await ownerAndActor(db, userId, agentUserId);
@@ -479,8 +502,9 @@ export function registerArtifactsRoutes(app: HubHono): void {
       const { userId, workspaceId } = acting;
 
       // Step 3: governance membrane.
-      const ctxAgentUserId = c.get("agentUserId") as string | undefined;
-      const agentUserId = patch.agentUserId ?? ctxAgentUserId;
+      const agent = await writeAgentOf(c, patch.agentUserId, userId);
+      if (!agent.ok) return c.json({ error: agent.error }, 403);
+      const { agentUserId } = agent;
 
       const perm = await checkPermissionOrPropose({
         userId,

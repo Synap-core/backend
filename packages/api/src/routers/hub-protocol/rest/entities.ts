@@ -2428,7 +2428,7 @@ export function registerEntitiesRoutes(app: HubHono): void {
       // body.agentUserId wins; fall back to the auto-injected context value so
       // agents using their own API key get proposal attribution without passing it.
       const ctxAgentUserId = c.get("agentUserId") as string | undefined;
-      const resolvedAgentUserId = body.agentUserId ?? ctxAgentUserId;
+      const resolvedAgentUserId = body.agentUserId || ctxAgentUserId;
 
       const actorResolution = await resolveActorId(resolvedAgentUserId, userId);
       if ("error" in actorResolution)
@@ -3618,7 +3618,7 @@ export function registerEntitiesRoutes(app: HubHono): void {
       // body.agentUserId wins; fall back to the auto-injected context value so
       // agents using their own API key get proposal attribution without passing it.
       const resolvedAgentUserId =
-        body.agentUserId ?? (c.get("agentUserId") as string | undefined);
+        body.agentUserId || (c.get("agentUserId") as string | undefined);
       const result = await caller.entities.updateEntities({
         userId,
         ...(resolvedAgentUserId ? { agentUserId: resolvedAgentUserId } : {}),
@@ -3716,7 +3716,7 @@ export function registerEntitiesRoutes(app: HubHono): void {
         sessionId: (await sessionOfWrite(c, body.sessionId)) ?? null,
       });
       const resolvedAgentUserId =
-        body.agentUserId ?? (c.get("agentUserId") as string | undefined);
+        body.agentUserId || (c.get("agentUserId") as string | undefined);
       const result = await caller.entities.deleteEntities({
         userId,
         ...(resolvedAgentUserId ? { agentUserId: resolvedAgentUserId } : {}),
@@ -3854,7 +3854,7 @@ export function registerEntitiesRoutes(app: HubHono): void {
       // context value so agents using their own API key get proposal attribution.
       const ctxAgentUserId = c.get("agentUserId") as string | undefined;
       const resolvedAgentUserId =
-        body.agentUserId ??
+        body.agentUserId ||
         (await resolveCaptureActorUserId(c, ctxAgentUserId));
 
       const actorResolution = await resolveActorId(resolvedAgentUserId, userId);
@@ -4023,7 +4023,7 @@ export function registerEntitiesRoutes(app: HubHono): void {
       // agentUserId drives proposal attribution; fall back to the auto-injected
       // context value so agents using their own API key get attribution for free.
       const ctxAgentUserId = c.get("agentUserId") as string | undefined;
-      const resolvedAgentUserId = q.agentUserId ?? ctxAgentUserId;
+      const resolvedAgentUserId = q.agentUserId || ctxAgentUserId;
       const actorResolution = await resolveActorId(resolvedAgentUserId, userId);
       if ("error" in actorResolution)
         return c.json({ error: actorResolution.error }, 400);
@@ -4176,7 +4176,7 @@ export function registerEntitiesRoutes(app: HubHono): void {
         return c.json({ error: "Access denied to entity's workspace" }, 403);
       }
       const ctxAgentUserId = c.get("agentUserId") as string | undefined;
-      const resolvedAgentUserId = body.agentUserId ?? ctxAgentUserId;
+      const resolvedAgentUserId = body.agentUserId || ctxAgentUserId;
       const actorResolution = await resolveActorId(resolvedAgentUserId, userId);
       if ("error" in actorResolution)
         return c.json({ error: actorResolution.error }, 400);
@@ -4423,7 +4423,7 @@ export function registerEntitiesRoutes(app: HubHono): void {
     }
     try {
       const ctxAgentUserId = c.get("agentUserId") as string | undefined;
-      const resolvedAgentUserId = body.agentUserId ?? ctxAgentUserId;
+      const resolvedAgentUserId = body.agentUserId || ctxAgentUserId;
       // Item 3 Part 3: attachFacet reads its workspace entirely from input, so
       // clamp body.workspaceId for a bound service key before it flows in.
       const confinedWorkspaceId = getConfinedWorkspace(c, body.workspaceId);
@@ -4532,7 +4532,7 @@ export function registerEntitiesRoutes(app: HubHono): void {
     }
     try {
       const ctxAgentUserId = c.get("agentUserId") as string | undefined;
-      const resolvedAgentUserId = body.agentUserId ?? ctxAgentUserId;
+      const resolvedAgentUserId = body.agentUserId || ctxAgentUserId;
       // Item 3 Part 3: updateFacet reads its workspace entirely from input, so
       // clamp body.workspaceId for a bound service key before it flows in.
       const confinedWorkspaceId = getConfinedWorkspace(c, body.workspaceId);
@@ -4620,7 +4620,7 @@ export function registerEntitiesRoutes(app: HubHono): void {
     }
     try {
       const ctxAgentUserId = c.get("agentUserId") as string | undefined;
-      const resolvedAgentUserId = q.agentUserId ?? ctxAgentUserId;
+      const resolvedAgentUserId = q.agentUserId || ctxAgentUserId;
       const caller = await getCaller(c, { userId });
       const result = await caller.entities.detachFacet({
         userId,
