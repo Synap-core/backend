@@ -215,7 +215,7 @@ export function registerCellInstancesRoutes(app: HubHono): void {
     // Body wins, else the authenticated key's agent — an agent key that does not
     // echo its own id must not resolve as the human (ungoverned + unattributed).
     const resolvedAgentUserId =
-      body.agentUserId ?? (c.get("agentUserId") as string | undefined);
+      body.agentUserId || (c.get("agentUserId") as string | undefined);
     const actorResolution = await resolveActorId(resolvedAgentUserId, userId);
     if ("error" in actorResolution)
       return c.json({ error: actorResolution.error }, 400);
@@ -341,7 +341,7 @@ export function registerCellInstancesRoutes(app: HubHono): void {
     // Body wins, else the authenticated key's agent — an agent key that does not
     // echo its own id must not resolve as the human (ungoverned + unattributed).
     const resolvedAgentUserId =
-      body.agentUserId ?? (c.get("agentUserId") as string | undefined);
+      body.agentUserId || (c.get("agentUserId") as string | undefined);
     const actorResolution = await resolveActorId(resolvedAgentUserId, userId);
     if ("error" in actorResolution)
       return c.json({ error: actorResolution.error }, 400);
@@ -481,7 +481,7 @@ export function registerCellInstancesRoutes(app: HubHono): void {
     // Body wins, else the authenticated key's agent — an agent key that does not
     // echo its own id must not resolve as the human (ungoverned + unattributed).
     const resolvedAgentUserId =
-      body.agentUserId ?? (c.get("agentUserId") as string | undefined);
+      body.agentUserId || (c.get("agentUserId") as string | undefined);
     const actorResolution = await resolveActorId(resolvedAgentUserId, userId);
     if ("error" in actorResolution)
       return c.json({ error: actorResolution.error }, 400);

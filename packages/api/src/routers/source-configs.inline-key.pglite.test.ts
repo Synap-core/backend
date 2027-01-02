@@ -65,6 +65,12 @@ vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return { ...actual, db: await h.init(), getDb: async () => h.init() };
 });
+// An API is read through the pod's guarded fetch; here it answers from the
+// stand-in `fetch`.
+vi.mock("@synap/shared-utils", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  safePublicFetch: (url: string, init?: RequestInit) => fetch(url, init),
+}));
 vi.mock("../utils/workspace-role.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   isPodAdmin: async (userId: string) => h.admins.has(userId),

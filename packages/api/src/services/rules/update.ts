@@ -64,6 +64,7 @@ import {
   automations,
   eq,
   and,
+  or,
   getActingAgentUserId,
   inArray,
   personOfOwner,
@@ -99,6 +100,7 @@ import {
 } from "../skills/skill-edit-approval.js";
 import { visibleSkillsWhere } from "../skills/visibility.js";
 import { FOR_POD_ADMIN_KEY } from "../proposals/pod-wide-change.js";
+import { FILED_FOR_A_POD_ADMIN } from "./pod-wide.js";
 import {
   PROSE_RULE_EDIT_MESSAGE,
   RULE_CATEGORY,
@@ -124,6 +126,14 @@ import { compileRuleSentence, type RuleCompileFailure } from "./compile.js";
 import { applyRuleProjectScope } from "./scope.js";
 import { readRuleSentence } from "./sentence-schema.js";
 import { readRuleAutomationIds } from "./lineage.js";
+import {
+  changedMeanwhile,
+  lockAsJudged,
+  RULE_CHANGED_AFTER_ITS_AUTOMATIONS,
+  SKILL_CHANGED_MEANWHILE,
+  SkillChangedMeanwhile,
+  THE_WORDS,
+} from "../skills/judged-write.js";
 import { snapshotBehaviours } from "./create.js";
 
 /**
@@ -213,6 +223,12 @@ export interface UpdateRuleGovernedInput {
   /** WHY this write — shown to the reviewer when an agent's call is proposed. */
   reasoning?: string;
   /**
+   * The pod's own reactions compile pass keeping a rule in step with a
+   * declaration the pod already holds (see `CreateRuleGovernedInput`): its
+   * write, not somebody's request. Set by no other caller.
+   */
+  keptByThePod?: true;
+  /**
    * A NEW template stamp — set only by the template-rule applier when it
    * updates a rule its owner never touched. Absent ⇒ the stored seed is
    * carried forward UNCHANGED, which is what makes an owner's edit visible to
@@ -288,32 +304,85 @@ function spaceOfRule(
 }
 
 /**
- * A pod-wide rule steers everybody's agents: its own person changes it, or a
- * pod admin (as the skill door asks). Anybody else's edit is a request to a
- * pod admin.
+ * A pod-wide rule steers everybody's agents. A pod admin changes it. Its own
+ * person changes it at once only by taking away (`addsToWhatAgentsDo`); what
+ * adds to what the pod's agents read or do is a request to a pod admin, from
+ * its own person as from anybody else.
  */
 async function isPodAdminsToDecide(
   row: Pick<RuleRow, "scope" | "userId">,
-  userId: string
+  userId: string,
+  adds: boolean
 ): Promise<boolean> {
-  if (row.scope !== "pod" || row.userId === userId) return false;
-  if (row.userId && (await personOfOwner(db, row.userId)) === userId)
-    return false;
+  if (row.scope !== "pod") return false;
+  const own =
+    row.userId === userId ||
+    (!!row.userId && (await personOfOwner(db, row.userId)) === userId);
+  if (own && !adds) return false;
   return !(await isPodAdmin(userId));
 }
 
-/** An edit filed for a pod admin, whoever makes it: a person or their agent. */
-const FILED_FOR_A_POD_ADMIN = {
-  personRequestsReview: true,
-  forcePropose: true,
-} as const;
+/** The same content, whatever order a stored object's keys come back in. */
+function sameContent(a: unknown, b: unknown): boolean {
+  const plain = (v: unknown): unknown =>
+    Array.isArray(v)
+      ? v.map(plain)
+      : v && typeof v === "object"
+        ? Object.fromEntries(
+            Object.entries(v as Record<string, unknown>)
+              .filter(([, x]) => x !== undefined)
+              .sort(([k], [l]) => (k < l ? -1 : k > l ? 1 : 0))
+              .map(([k, x]) => [k, plain(x)])
+          )
+        : v;
+  return JSON.stringify(plain(a)) === JSON.stringify(plain(b));
+}
+
+/**
+ * Does this edit give the pod's agents more to read or do than the stored rule
+ * does? Its words, its sentence, its strength when made firmer, a later review
+ * date (or none), switching it on again, a wider scope, a linked automation or
+ * fact. What only takes away (off, shorter, weaker, less, narrower) does not.
+ */
+export async function addsToWhatAgentsDo(
+  row: Pick<RuleRow, "id" | "body" | "metadata">,
+  existing: RuleMetadata,
+  input: UpdateRuleGovernedInput
+): Promise<boolean> {
+  if (input.intent.trim() !== (row.body?.trim() || existing.intent))
+    return true;
+  if (
+    input.scope.kind === "pod" &&
+    existing.scope.projectId &&
+    input.scope.projectId !== existing.scope.projectId
+  )
+    return true;
+  if (
+    input.sentence !== undefined &&
+    input.sentence !== null &&
+    !sameContent(input.sentence, existing.sentence)
+  )
+    return true;
+  if (input.strength === "must" && readRuleStrength(row.metadata) !== "must")
+    return true;
+  if (input.expiresAt !== undefined && existing.expiresAt) {
+    const next = normalizeExpiresAt(input.expiresAt);
+    if (!next || next > existing.expiresAt) return true;
+  }
+  if (existing.draft === true && input.draft !== true) return true;
+  const linked = new Set(await readRuleAutomationIds(row.id));
+  if ((input.automationIds ?? []).some((a) => !linked.has(a))) return true;
+  if (input.factSkillId && input.factSkillId !== existing.factSkillId)
+    return true;
+  return false;
+}
 
 /** Applying a request is the approver's own act: it files no second one. */
 const isApplyingARequest = (input: UpdateRuleGovernedInput): boolean =>
   input.ownerUserId !== undefined;
 
 const POD_WIDE_RULE_REFUSAL =
-  "A rule for the whole pod is changed by its own person or a pod admin, and only a pod admin makes a space's rule one. Nothing was changed.";
+  "A rule for the whole pod is changed by its own person or a pod admin, and only a pod admin makes a space's or a person's own rule one. Nothing was changed.";
 
 /** Why `userId` may not bring a rule into this space, or null when they may. */
 async function moveRefusal(
@@ -410,8 +479,10 @@ export async function updateRuleGoverned(
       })
     ),
   });
-  // A request to make a space's rule pod-wide is a pod admin's to decide,
-  // with or without a seat there: they apply it on the rule itself.
+  // A request to make a space's rule, or a person's own, pod-wide is a pod
+  // admin's to decide, with or without a seat there: they apply it on the rule
+  // itself. A person's own rule is reached only for the request of its own
+  // person; nothing else opens it.
   const row =
     !seen &&
     input.scope.kind === "pod" &&
@@ -421,7 +492,13 @@ export async function updateRuleGoverned(
           where: and(
             eq(skills.id, input.ruleId),
             eq(skills.category, RULE_CATEGORY),
-            eq(skills.scope, "workspace")
+            or(
+              eq(skills.scope, "workspace"),
+              and(
+                eq(skills.scope, "user"),
+                eq(skills.userId, input.ownerUserId ?? "")
+              )
+            )
           ),
         })
       : seen;
@@ -468,11 +545,20 @@ export async function updateRuleGoverned(
 
   // Where the rule is kept, and whether this edit takes it to another space.
   const keptIn = spaceOfRule(row);
-  /** A space's rule made the whole pod's: a pod admin's to decide, whosever. */
-  const goesPodWide = keptIn !== null && input.scope.kind === "pod";
+  /** A space's or a person's own rule made the whole pod's: a pod admin's to decide, whosever. */
+  const goesPodWide = row.scope !== "pod" && input.scope.kind === "pod";
+  // The pod's own pass keeps a rule where it is; it never takes one to the pod.
+  if (goesPodWide && input.keptByThePod === true)
+    return { status: "denied", reason: POD_WIDE_RULE_REFUSAL };
   const toPodAdmin = goesPodWide
     ? !(await isPodAdmin(input.userId))
-    : await isPodAdminsToDecide(row, input.userId);
+    : input.keptByThePod === true
+      ? false
+      : await isPodAdminsToDecide(
+          row,
+          input.userId,
+          await addsToWhatAgentsDo(row, existing, input)
+        );
   if (toPodAdmin && isApplyingARequest(input))
     return { status: "denied", reason: POD_WIDE_RULE_REFUSAL };
   const movesTo =
@@ -685,6 +771,17 @@ export async function updateRuleGoverned(
     if (refused) return { status: "denied", reason: refused };
   }
 
+  // Judged on one read, written on another: if the row moved since, stop HERE,
+  // before the first automation is touched, so "nothing was changed" is true.
+  {
+    const [now] = await db
+      .select()
+      .from(skills)
+      .where(eq(skills.id, input.ruleId));
+    if (!now || changedMeanwhile(row, now, THE_WORDS))
+      return { status: "denied", reason: SKILL_CHANGED_MEANWHILE };
+  }
+
   // ── Reconcile the BEHAVIOUR half ────────────────────────────────────────
   // Membership from the EDGE — the store — never from `metadata.behaviours[]`,
   // which holds only the divergence snapshot.
@@ -708,6 +805,8 @@ export async function updateRuleGoverned(
   const targetWorkspaceId =
     input.scope.kind === "workspace" ? workspaceId : null;
   const ownedAfter: string[] = [];
+  /** Made by this call: retired again if the row moved before it is written. */
+  const madeNow: string[] = [];
   const toArchive: string[] = [];
 
   if (compiled) {
@@ -811,7 +910,10 @@ export async function updateRuleGoverned(
             input.agentUserId ?? input.approval?.authorAgentUserId ?? null,
           personApproved: input.approval?.personApproved ?? false,
         });
-        if (automationId) ownedAfter.push(automationId);
+        if (automationId) {
+          ownedAfter.push(automationId);
+          madeNow.push(automationId);
+        }
       } catch (err) {
         return {
           status: "denied",
@@ -859,32 +961,57 @@ export async function updateRuleGoverned(
 
   const metadata = nextRuleBlock({ behaviours, routing });
 
-  await db.transaction(async (tx) => {
-    // Who wrote these words: the row keeps its owner whoever edits it.
-    await setSkillVersionContext(tx, { authorId: input.userId });
-    await tx
-      .update(skills)
-      .set({
-        workspaceId: input.scope.kind === "workspace" ? workspaceId : null,
-        scope: input.scope.kind,
-        name: ruleNameFromIntent(intent),
-        description: intent,
-        // The rule's intent IS the fact an agent reads while reasoning — that is
-        // why a rule lives in `skills`. Editing the prose must edit the body.
-        body: intent,
-        // The strength rides beside the blob: absent in the edit keeps the
-        // stored one (the bag is carried), a value replaces it.
-        metadata: withRuleStrength(
-          {
-            ...((row.metadata as Record<string, unknown> | null) ?? {}),
-            [RULE_METADATA_KEY]: metadata,
-          },
-          input.strength ?? readRuleStrength(row.metadata)
-        ),
-        updatedAt: new Date(),
-      })
-      .where(eq(skills.id, input.ruleId));
-  });
+  try {
+    await db.transaction(async (tx) => {
+      // Who wrote these words: the row keeps its owner whoever edits it.
+      await setSkillVersionContext(tx, { authorId: input.userId });
+      const current = await lockAsJudged(tx, row, THE_WORDS);
+      await tx
+        .update(skills)
+        .set({
+          workspaceId: input.scope.kind === "workspace" ? workspaceId : null,
+          scope: input.scope.kind,
+          name: ruleNameFromIntent(intent),
+          description: intent,
+          // The rule's intent IS the fact an agent reads while reasoning — that is
+          // why a rule lives in `skills`. Editing the prose must edit the body.
+          body: intent,
+          // The strength rides beside the blob: absent in the edit keeps the
+          // stored one (the bag is carried), a value replaces it.
+          metadata: withRuleStrength(
+            {
+              ...((current.metadata as Record<string, unknown> | null) ?? {}),
+              [RULE_METADATA_KEY]: metadata,
+            },
+            input.strength ?? readRuleStrength(current.metadata)
+          ),
+          updatedAt: new Date(),
+        })
+        .where(eq(skills.id, input.ruleId));
+    });
+  } catch (err) {
+    if (err instanceof SkillChangedMeanwhile) {
+      // What this call made is not left running beside a rule it never reached.
+      if (madeNow.length > 0)
+        await setAutomationStatus(db, {
+          from: AUTOMATION_STATUSES,
+          to: "archived",
+          where: inArray(automations.id, madeNow),
+        });
+      return {
+        status: "denied",
+        reason: RULE_CHANGED_AFTER_ITS_AUTOMATIONS,
+      };
+    }
+    // Any other failure: what this call made is not left running unlinked.
+    if (madeNow.length > 0)
+      await setAutomationStatus(db, {
+        from: AUTOMATION_STATUSES,
+        to: "archived",
+        where: inArray(automations.id, madeNow),
+      }).catch(() => undefined);
+    throw err;
+  }
 
   // Idempotent (the links unique edge absorbs a replay), so re-linking an
   // automation the rule already had is a no-op and a newly compiled one gains
@@ -968,7 +1095,11 @@ async function updateProseRuleStrength(
   input: UpdateRuleGovernedInput,
   strength: RuleStrength
 ): Promise<UpdateRuleGovernedResult> {
-  const toPodAdmin = await isPodAdminsToDecide(row, input.userId);
+  const toPodAdmin = await isPodAdminsToDecide(
+    row,
+    input.userId,
+    strength === "must" && readRuleStrength(row.metadata) !== "must"
+  );
   if (toPodAdmin && isApplyingARequest(input))
     return { status: "denied", reason: POD_WIDE_RULE_REFUSAL };
   const workspaceId = toPodAdmin
@@ -1009,13 +1140,22 @@ async function updateProseRuleStrength(
       ...(row.approved ? { note: APPROVED_VERSION_IN_USE_NOTE } : {}),
     };
   }
-  await db
-    .update(skills)
-    .set({
-      metadata: withRuleStrength(row.metadata, strength),
-      updatedAt: new Date(),
-    })
-    .where(eq(skills.id, input.ruleId));
+  try {
+    await db.transaction(async (tx) => {
+      const current = await lockAsJudged(tx, row, THE_WORDS);
+      await tx
+        .update(skills)
+        .set({
+          metadata: withRuleStrength(current.metadata, strength),
+          updatedAt: new Date(),
+        })
+        .where(eq(skills.id, input.ruleId));
+    });
+  } catch (err) {
+    if (err instanceof SkillChangedMeanwhile)
+      return { status: "denied", reason: SKILL_CHANGED_MEANWHILE };
+    throw err;
+  }
   return {
     status: "updated",
     ruleId: input.ruleId,

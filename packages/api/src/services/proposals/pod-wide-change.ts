@@ -10,7 +10,9 @@ import {
   CredentialOverrideProposalPayload,
   type CredentialOverrideProposalPayloadInput,
 } from "../../routers/ai-providers.schema.js";
-import { doorOfRequest } from "./request-door.js";
+import { doorOfRequest, FOR_POD_ADMIN_KEY } from "./request-door.js";
+
+export { FOR_POD_ADMIN_KEY };
 
 export const POD_WIDE_KINDS: ReadonlySet<string> = new Set([
   // Where the pod's prompts go, and with which key.
@@ -23,11 +25,10 @@ export const POD_WIDE_KINDS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Stamped on an edit of a pod-wide rule by somebody other than its own person
- * (`services/rules/update.ts`, which asks again of whoever approves): a pod
- * admin decides it.
+ * Stamped on a rule for the whole pod made, or edited, by somebody who is not a
+ * pod admin (`services/rules/create.ts`, `services/rules/update.ts`, which ask
+ * again of whoever approves): a pod admin decides it.
  */
-export const FOR_POD_ADMIN_KEY = "forPodAdmin";
 
 const recordOf = (v: unknown): Record<string, unknown> | null =>
   v && typeof v === "object" ? (v as Record<string, unknown>) : null;
@@ -62,8 +63,21 @@ export function changesTheWholePod(proposal: {
   const { targetType, proposalType } = proposal;
   // It runs on the pod's own machine.
   if (targetType === "command") return true;
-  if (targetType === "rule")
+  // A pod-wide rule changed as a skill by somebody who is not a pod admin
+  // (`routers/skills.ts`, `update` and `renewRule`).
+  if (targetType === "skill")
     return providerRequestFields(proposal.data)[FOR_POD_ADMIN_KEY] === true;
+  if (targetType === "rule") {
+    const fields = providerRequestFields(proposal.data);
+    if (fields[FOR_POD_ADMIN_KEY] === true) return true;
+    // A rule made for the whole pod is a pod admin's to approve, whoever made
+    // it and whatever its payload says of itself: read as its executor reads
+    // it (`readRuleScope`), where anything but a space's or a person's own
+    // is the whole pod's.
+    const kind = recordOf(fields.scope)?.kind;
+    const makesARule = proposalType == null || proposalType === "create";
+    return makesARule && kind !== "workspace" && kind !== "user";
+  }
   // Its type not given: the stricter answer, never a wider one.
   const listed =
     proposalType == null

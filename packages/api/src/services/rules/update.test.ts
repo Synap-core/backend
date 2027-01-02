@@ -61,7 +61,19 @@ vi.mock("@synap/database", async (importOriginal) => {
       },
       execute: async () => [],
       query: { skills: { findFirst: async () => storedRow } },
-      select: () => ({ from: () => ({ where: async () => automationRows }) }),
+      // A read of the rule's own row answers with the stored row (awaited, or
+      // locked for the write with `.for("update")`); any other read, with the
+      // automations.
+      select: () => ({
+        from: (table: unknown) => ({
+          where: () => {
+            const rows = table === actual.skills ? [storedRow] : automationRows;
+            return Object.assign(Promise.resolve(rows), {
+              for: async () => rows,
+            });
+          },
+        }),
+      }),
       update: (table: unknown) => ({
         set: (values: Record<string, unknown>) => ({
           // Awaited directly, or with `.returning()` (the status door).
@@ -93,6 +105,13 @@ vi.mock("../../utils/permission-check.js", () => ({
     gateCalls.push(args);
     return permResult;
   },
+}));
+
+// Nothing here is about who may edit a rule for the whole pod: the person
+// editing is a pod admin.
+vi.mock("../../utils/workspace-role.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  isPodAdmin: async () => true,
 }));
 
 vi.mock("../skills/visibility.js", () => ({

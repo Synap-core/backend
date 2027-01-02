@@ -62,6 +62,7 @@ import {
   sessionCriterionSchema,
   storedSessionCriteriaSchema,
 } from "../../schemas/session-criteria.js";
+import { checksForThePerson } from "./own-checks.js";
 import { ObjectCommentAnchorSchema } from "../../utils/message-anchor.js";
 import { outputLandingSchema } from "../../schemas/playbook-definition.js";
 import { openLink } from "../../utils/deep-links.js";
@@ -2739,13 +2740,6 @@ export function criteriaChangeKeys(
   return { added, edited, dropped };
 }
 
-/** Check kinds an agent may ADD or EDIT on its own: none of them runs a verb. */
-const OWN_CRITERION_CHECK_KINDS: ReadonlySet<string> = new Set([
-  "evidence",
-  "human",
-  "judge",
-]);
-
 /**
  * The keys of every criterion a playbook has given this session, from LASTING
  * facts: the definition snapshot of each playbook run the session has had
@@ -2814,8 +2808,9 @@ async function playbookCriterionKeys(session: {
  *    ({@link agentStartedSession}), a playbook run it started included;
  *  - every change in the patch can be undone (`isUndoableSessionPatch`), so
  *    the receipt carries the Undo;
- *  - every criterion it adds or edits is checked by evidence, a person or a
- *    judge: a capability check runs a verb with its own params when graded;
+ *  - every criterion it adds or edits has a check an agent may declare on its
+ *    own (`checksForThePerson`, the start door's answer too): any other
+ *    capability check runs a verb with its own params when graded;
  *  - an EDIT or a DROP touches no criterion a playbook gave the session
  *    ({@link playbookCriterionKeys}: the person's contract; unprovable is
  *    protected), and no person ever wrote on the session
@@ -2845,11 +2840,10 @@ export async function isOwnSessionCriteriaChange(input: {
   if (!isUndoableSessionPatch(input.patch)) return false;
   const { added, edited, dropped } = criteriaChangeKeys(session.criteria, next);
   const written = new Set([...added, ...edited]);
-  if (
-    next.some(
-      (c) => written.has(c.key) && !OWN_CRITERION_CHECK_KINDS.has(c.check.kind)
-    )
-  ) {
+  const ofTheirs = await checksForThePerson(
+    next.filter((c) => written.has(c.key))
+  );
+  if (ofTheirs.length > 0) {
     return false;
   }
   const lowered = [...edited, ...dropped];

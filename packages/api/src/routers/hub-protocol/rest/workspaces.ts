@@ -74,6 +74,7 @@ import {
 } from "../../../services/workspace-materialization-service.js";
 import { agentBelongsTo } from "../agent-belongs-to.js";
 import {
+  actingUserIdFor,
   buildDigestSummary,
   getCaller,
   getUserAccessibleWorkspaceIds,
@@ -163,8 +164,8 @@ const WorkspaceFromDefinitionBodySchema = z
       .enum(["personal", "agent", "project", "operational"])
       .optional(),
     /**
-     * Provision on behalf of a beneficiary. A trusted agent/service key (e.g.
-     * the IS system key) sets this so the workspace is OWNED BY — and the
+     * Provision on behalf of a beneficiary. A trusted service key (the IS key,
+     * a pod admin's system key) sets this so the workspace is OWNED BY — and the
      * membership row created for — the human user, not the calling service
      * identity. Omit to own as the caller. Validated to be a real user.
      */
@@ -959,21 +960,27 @@ export function registerWorkspacesRoutes(app: HubHono): void {
     // the workspace is owned by — and the membership row created for — that human
     // user instead of the calling service identity (c.get("userId")). Without
     // this, the beneficiary gets no workspace_members row and their
-    // workspace-scoped reads/writes fail the membership check. Validate the
-    // target is a real user so a caller can't mint workspaces for arbitrary ids.
-    let ownerId = userId;
-    if (ownerUserId && ownerUserId !== userId) {
+    // workspace-scoped reads/writes fail the membership check. Who may name
+    // whom is the one rule of every door (`actingUserIdFor`); the person named
+    // must be a real user.
+    const ownerId = actingUserIdFor(c, ownerUserId);
+    if (!ownerId) {
+      return c.json(
+        { error: "ownerUserId does not match the authenticated session" },
+        403
+      );
+    }
+    if (ownerId !== userId) {
       const target = await db.query.users.findFirst({
-        where: eq(users.id, ownerUserId),
+        where: eq(users.id, ownerId),
         columns: { id: true },
       });
       if (!target) {
         return c.json(
-          { error: `ownerUserId not found on this pod: ${ownerUserId}` },
+          { error: `ownerUserId not found on this pod: ${ownerId}` },
           400
         );
       }
-      ownerId = ownerUserId;
     }
 
     // D6: governed like POST /packages/apply. An agent whose definition declares

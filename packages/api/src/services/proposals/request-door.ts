@@ -133,3 +133,27 @@ export const namesAnotherThing = (
 
 export const SAYS_ANOTHER_ACT =
   "This request does not say one single thing to do, so nothing was applied. Refuse it and ask again.";
+
+/**
+ * Stamped on a request filed for a pod admin to decide (a pod-wide rule made,
+ * or a pod-wide rule or skill edited, by somebody who is not a pod admin).
+ */
+export const FOR_POD_ADMIN_KEY = "forPodAdmin";
+
+/**
+ * Is this request's payload marked as filed for a pod admin: on the gate's own
+ * payload, or under `data` in the stored envelope? Such a request carries its
+ * whole content itself, so it hangs on no session (`permission-check.ts`): a
+ * pod admin decides it without reading a room that is somebody else's.
+ */
+export function markedForAPodAdmin(data: unknown): boolean {
+  const at = (v: unknown): unknown =>
+    v && typeof v === "object"
+      ? (v as Record<string, unknown>)[FOR_POD_ADMIN_KEY]
+      : undefined;
+  const nested =
+    data && typeof data === "object"
+      ? (data as Record<string, unknown>).data
+      : undefined;
+  return at(data) === true || at(nested) === true;
+}

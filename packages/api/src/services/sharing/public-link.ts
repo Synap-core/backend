@@ -24,6 +24,7 @@ import { sharePageUrl } from "../../utils/deep-links.js";
 import { openShareToken } from "./kept-token.js";
 import { isPublicationLive } from "./publication-live.js";
 import {
+  assertOpensText,
   loadManagedRecord,
   podAdminDrawsBody,
   versionRunsScripts,
@@ -41,7 +42,7 @@ export interface PublicLink {
   missing: "not_live" | "not_kept" | "no_address" | null;
 }
 
-/** A record's live public link, for whoever may stop it. */
+/** A record's live public link, for whoever may stop it and open its text. */
 export async function publicLink(
   actor: ShareActor,
   req: PublishRequest
@@ -49,6 +50,7 @@ export async function publicLink(
   assertHumanSession(actor, "Copying a public link");
   const database = await getDb();
   const record = await loadManagedRecord(database, actor.userId, req);
+  await assertOpensText(actor.userId, record);
   const [row] = await database
     .select({
       id: resourceShares.id,

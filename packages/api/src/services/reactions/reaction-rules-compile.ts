@@ -42,6 +42,7 @@ import {
 import { relationReactionSource } from "./relation-reactions.js";
 import type { RuleScope, RuleSeed } from "../rules/index.js";
 import { createRuleGoverned } from "../rules/create.js";
+import { ruleHomeOf } from "./reaction-rule-home.js";
 import {
   updateRuleGoverned,
   type UpdateRuleGovernedResult,
@@ -260,6 +261,7 @@ async function convergeOnce(): Promise<{
             draft: false,
             seed,
             auditSource: REACTION_RULE_TEMPLATE,
+            keptByThePod: true,
           });
           outcomes.push(fromUpdate(reaction.id, found.id, r, "reactivated"));
           if (r.status === "updated") {
@@ -282,6 +284,7 @@ async function convergeOnce(): Promise<{
             scope: found.meta.scope,
             seed,
             auditSource: REACTION_RULE_TEMPLATE,
+            keptByThePod: true,
           });
           outcomes.push(fromUpdate(reaction.id, found.id, r, "updated"));
         } else {
@@ -308,12 +311,14 @@ async function convergeOnce(): Promise<{
         });
         continue;
       }
+      const home = await ruleHomeOf(reaction, reactionRuleScope(reaction));
       const r = await createRuleGoverned({
-        userId: reaction.declaredOn?.userId ?? podOwner,
+        userId: home.userId ?? reaction.declaredOn?.userId ?? podOwner,
         intent: decl.intent,
-        scope: reactionRuleScope(reaction),
+        scope: home.scope,
         seed,
         reaction: { id: reaction.id },
+        keptByThePod: true,
         auditSource: REACTION_RULE_TEMPLATE,
       });
       if (r.status === "created") {

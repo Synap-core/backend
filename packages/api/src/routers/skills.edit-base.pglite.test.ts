@@ -128,6 +128,10 @@ import { registerSkillExecutors } from "./proposals/executors/skill.js";
 
 const USER = randomUUID();
 const AGENT = randomUUID();
+/** A member of the pod who is not its admin, and a space they write in. */
+const MEMBER = randomUUID();
+const SPACE = randomUUID();
+const POD_ADMIN_SPACE = randomUUID();
 
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
@@ -167,17 +171,18 @@ const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
 /** A door call as an agent key makes it: the acting agent is ambient. */
 const asAgent = <T>(fn: () => Promise<T>) => runWithActingAgent(AGENT, fn);
 
-const skills = () =>
+const skillsFor = (userId: string) =>
   skillsRouter.createCaller({
     db: h.db,
     authenticated: true,
-    userId: USER,
+    userId,
     user: null,
     session: null,
     req: undefined,
     workspaceId: null,
     agentUserId: null,
   } as never);
+const skills = () => skillsFor(USER);
 
 registerSkillExecutors();
 const executor = proposalExecRegistry.resolveExact("skill/update")!;
@@ -219,12 +224,16 @@ async function skillRow(id: string) {
   return rows[0]!;
 }
 
-async function seedSkill(slug: string): Promise<string> {
+async function seedSkill(
+  slug: string,
+  scope: "pod" | "user" | "workspace" = "pod",
+  of: { owner?: string; space?: string } = {}
+): Promise<string> {
   const id = randomUUID();
   await q(
-    `insert into skills (id, user_id, slug, name, body, description, kind, scope, approved)
-     values ($1, $2, $3, $3, '# v1', 'first', 'instruction', 'pod', true)`,
-    [id, USER, slug]
+    `insert into skills (id, user_id, workspace_id, slug, name, body, description, kind, scope, approved)
+     values ($1, $2, $5, $3, $3, '# v1', 'first', 'instruction', $4, true)`,
+    [id, of.owner ?? USER, slug, scope, of.space ?? null]
   );
   return id;
 }
@@ -240,9 +249,27 @@ beforeAll(async () => {
   await q(
     `insert into users (id, email, name, user_type, created_by_user_id) values
       ($1, 'u@x.test', 'Ada', 'human', null),
-      ($2, 'a@x.test', 'Scout', 'agent', $1)`,
-    [USER, AGENT]
+      ($2, 'a@x.test', 'Scout', 'agent', $1),
+      ($3, 'm@x.test', 'Bea', 'human', null)`,
+    [USER, AGENT, MEMBER]
   );
+  // Ada owns this pod: she is its admin (the Pod Admin space's owner). Bea is a
+  // member who writes in one space and is not an admin.
+  await q(
+    `insert into workspaces (id, name, owner_id, system_slug, settings) values
+      ($1, 'Pod', $3, 'pod-admin', '{}'::jsonb),
+      ($2, 'Team', $3, null, '{}'::jsonb)`,
+    [POD_ADMIN_SPACE, SPACE, USER]
+  );
+  for (const [space, user, role] of [
+    [POD_ADMIN_SPACE, USER, "owner"],
+    [SPACE, USER, "owner"],
+    [SPACE, MEMBER, "editor"],
+  ])
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, $4)`,
+      [randomUUID(), space, user, role]
+    );
   // "Ask me before an agent edits a skill": every agent edit is proposed.
   await q(
     `insert into governance_rules (id, principal_kind, scope_kind, target_kind, target_pattern, verdict, created_by)
@@ -320,11 +347,35 @@ describe("a skill's delivery (every turn) and expired rules", () => {
     ).rows[0]!;
 
   it("the person sets it, and takes it back, without re-approval", async () => {
+    // Ada is the pod's admin: for the whole pod it is hers to turn on.
     const id = await seedSkill("house-delivery");
     await skills().update({ id, everyTurn: true });
     expect(await autoLoad(id)).toEqual({ on: "true", approved: true });
     await skills().update({ id, everyTurn: false });
     expect(await autoLoad(id)).toEqual({ on: "false", approved: true });
+  });
+
+  it("a member who is not an admin: refused for the whole pod, free on their own skill and on one in their space", async () => {
+    const podWide = await seedSkill("member-delivery-pod", "pod", {
+      owner: MEMBER,
+    });
+    await expect(
+      skillsFor(MEMBER).update({ id: podWide, everyTurn: true })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect((await autoLoad(podWide)).on).toBeNull();
+    const own = await seedSkill("member-delivery-own", "user", {
+      owner: MEMBER,
+    });
+    const inSpace = await seedSkill("member-delivery-space", "workspace", {
+      owner: MEMBER,
+      space: SPACE,
+    });
+    for (const id of [own, inSpace]) {
+      await skillsFor(MEMBER).update({ id, everyTurn: true });
+      expect(await autoLoad(id)).toEqual({ on: "true", approved: true });
+      await skillsFor(MEMBER).update({ id, everyTurn: false });
+      expect(await autoLoad(id)).toEqual({ on: "false", approved: true });
+    }
   });
 
   it("an agent's turning it on is proposed, lands on approval and needs a yes again", async () => {

@@ -46,6 +46,51 @@ vi.mock("./execute-provider-verb.js", () => ({
 
 const { executeCapability, verbOnlyReads } =
   await import("./execute-capability.js");
+const { FILES_FOR_REVIEW_BUILTIN_VERBS, READ_ONLY_BUILTIN_VERBS } =
+  await import("./builtin-verbs.js");
+const { CHECK_BUILTIN_VERBS } = await import("./check-verbs.js");
+
+/**
+ * What each built-in verb that runs without asking does beyond reading the pod.
+ * A new one is put in its line here, after reading its handler.
+ */
+const WHAT_IT_DOES = {
+  reads: [
+    "entity.query",
+    "channel.resolve",
+    "graph.relations",
+    "graph.neighbours",
+    "feed.read",
+    "document.read",
+    "document.freeze_charts",
+    "lens.page",
+    "measure.check",
+    "entity_facet.list",
+    "market.search",
+    "pod_health.read_section",
+    "perf.report",
+    "library.add_status",
+    "messaging.accounts",
+    "channel.history",
+    "snippet.render",
+    "pdf.info",
+    "design.read",
+    "design.catalog",
+    "storybook.changed",
+  ],
+  readsOutside: ["http.get_json"],
+  spends: ["ai.generate"],
+  worksThroughAnotherVerb: ["web.read", "web.search", "library.search"],
+  filesARequestOrANotice: [
+    "message.interpret",
+    "connector.health_check",
+    "governance.recommend_tighten",
+    "governance.recommend_raise_ceiling",
+    "governance.recommend_raise_proposal_cap",
+    "governance.recommend_tighten_posture",
+    "automation.recommend_health",
+  ],
+};
 
 const verb = (over: Record<string, unknown>) => ({
   id: "33333333-3333-4333-8333-333333333333",
@@ -115,5 +160,32 @@ describe("a source's read refuses a verb that may change something", () => {
     expect(reads({ providerSpec: { method: "DELETE" } })).toBe(false);
     expect(reads({ providerSpec: null })).toBe(false);
     expect(reads({ kind: "builtin", name: "entity.create" })).toBe(false);
+    expect(reads({ kind: "builtin", name: "measure.check" })).toBe(true);
+    // They run without asking and file a review item or a notice.
+    for (const name of FILES_FOR_REVIEW_BUILTIN_VERBS) {
+      expect(READ_ONLY_BUILTIN_VERBS.has(name)).toBe(true);
+      expect(reads({ kind: "builtin", name })).toBe(false);
+    }
+  });
+
+  it("every built-in verb that runs without asking is classified", () => {
+    expect(Object.values(WHAT_IT_DOES).flat().sort()).toEqual(
+      [...READ_ONLY_BUILTIN_VERBS].sort()
+    );
+    expect([...FILES_FOR_REVIEW_BUILTIN_VERBS].sort()).toEqual(
+      [...WHAT_IT_DOES.filesARequestOrANotice].sort()
+    );
+  });
+
+  it("a check names none that files or works through another verb", () => {
+    for (const name of [
+      ...WHAT_IT_DOES.filesARequestOrANotice,
+      ...WHAT_IT_DOES.worksThroughAnotherVerb,
+    ])
+      expect(CHECK_BUILTIN_VERBS.has(name)).toBe(false);
+    expect([...CHECK_BUILTIN_VERBS].sort()).toEqual([
+      "ai.generate",
+      "measure.check",
+    ]);
   });
 });

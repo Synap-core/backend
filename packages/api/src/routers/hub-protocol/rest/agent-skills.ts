@@ -851,7 +851,12 @@ export function registerAgentSkillsRoutes(app: HubHono): void {
       return c.json({ error: parsed.error.message }, 400);
     }
 
-    const { userId, skill: skillMeta, documents: docs } = parsed.data;
+    const { skill: skillMeta, documents: docs } = parsed.data;
+    const acting = await resolveActingContext(c, {
+      userId: parsed.data.userId,
+    });
+    if (!acting.ok) return c.json({ error: acting.error }, acting.status);
+    const { userId } = acting;
     // Set only when the bearer is an agent API key (auth middleware — see
     // HubVariables.agentUserId) — the governance signal that this install is
     // agent-initiated, not an operator's own action.

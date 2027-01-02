@@ -23,12 +23,15 @@
  */
 import {
   getDb,
+  getRequestApiKeyId,
   getRequestGrant,
   inArray,
+  isFullAccessGrant,
   sessionEvaluations,
 } from "@synap/database";
 import { UNCLASSIFIED_STATUS } from "@synap-core/types/lifecycle";
 import { MEASURE_CHECK_VERB } from "../capabilities/measure-check.js";
+import { keyReadsAll } from "../focus-sessions/own-checks.js";
 import { thingsUnreadInGoals } from "../lifecycle/status-groups.js";
 
 /** What stands in the number's place. */
@@ -126,6 +129,8 @@ export interface CountedGrade {
  *   · A count whose check is not known any more (an old grade that kept no
  *     record of it, for a goal's count or for a criterion that is no measure
  *     today) is withheld: nothing says whose records it holds.
+ *   · Any other measure's number is for that person alone, and for a key that
+ *     reads all they read (`keyReadsAll`); anyone else reads met or not met.
  */
 export async function countReader(
   grades: readonly CountedGrade[],
@@ -136,10 +141,22 @@ export async function countReader(
     own(g) ? [] : (goalCountOf(g.check) ?? [])
   );
   const unread = await goalsHoldingUnread(counts, userId);
+  const grant = getRequestGrant();
+  const readsAll = !grant || (await keyReadsAll());
   return (g) => {
     if (own(g)) return true;
     if (checkIsLost(g)) return false;
     const count = goalCountOf(g.check);
+    // Only a goal's count can be asked record by record, of a key's grant.
+    if (g.evaluatorId === MEASURE_CHECK_VERB) {
+      if (!count) return readsAll && g.countedBy === userId;
+      // Nor for a call with no stored key, a turn of the pod's own AI.
+      if (
+        !readsAll &&
+        (isFullAccessGrant(grant!) || getRequestApiKeyId() === undefined)
+      )
+        return false;
+    }
     return !count || !unread.has(goalCountKey(count));
   };
 }
@@ -217,7 +234,10 @@ export async function gradesForReader<T extends GradeRow>(
   );
 }
 
-/** A run's grades for a text with no reader to ask: no goal's number. Pure. */
+/** What a closing report says instead of any other measure's number. */
+export const COUNT_ON_SESSION = "Counted; the session shows the number.";
+
+/** A run's grades for a text with no reader to ask: no number. Pure. */
 export function withoutCountedNumbers<
   T extends {
     criterionKey: string;
@@ -235,6 +255,8 @@ export function withoutCountedNumbers<
     return r.evaluatorKind === "capability" &&
       (goalCountOf(check) || checkIsLost({ ...r, check, recorded: false }))
       ? { ...r, rationale: COUNT_ON_GOAL }
-      : r;
+      : r.evaluatorId === MEASURE_CHECK_VERB
+        ? { ...r, rationale: COUNT_ON_SESSION }
+        : r;
   });
 }

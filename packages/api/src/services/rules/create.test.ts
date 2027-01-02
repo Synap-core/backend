@@ -70,6 +70,16 @@ vi.mock("../../utils/permission-check.js", () => ({
   },
 }));
 
+/**
+ * Who is a pod admin: the suite's `user-1` is one, so a rule for the whole pod
+ * is made at once, as these tests were written (the other case has its own
+ * suite: `who-makes-a-rule.pglite.test.ts`).
+ */
+vi.mock("../../utils/workspace-role.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  isPodAdmin: async () => true,
+}));
+
 /** The lineage-edge write. Non-optional by contract — a failure unwinds. */
 let createLinksThrows: Error | null = null;
 vi.mock("../links/links-service.js", async (importOriginal) => ({

@@ -34,6 +34,8 @@
  * is published as ITSELF (`resource_type = 'document'`). Views and projects
  * are refused. A pod-wide record (no workspace) is refused: there is no
  * workspace policy to publish it under.
+ * Whoever publishes a record can open the text its link shows
+ * ({@link assertOpensText}); taking a link down asks only to write the record.
  * The policy must say `public.read = 'direct'` for the requested kind (the
  * default denies public entirely).
  *
@@ -78,6 +80,7 @@ import {
 } from "@synap/database/schema";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
 import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
+import { loadReadableDocument } from "../../utils/document-edit-access.js";
 import { grantWriteDenial } from "../../utils/grant-write-check.js";
 import { auditLog } from "../../utils/audit-log.js";
 import { generateShareToken, hashToken } from "../../utils/share-token.js";
@@ -220,8 +223,32 @@ async function loadRecord(
 }
 
 /**
+ * The person can open the text this record's link shows, by the document's own
+ * read floor (what opening it asks). Asked AFTER the write floor by publish,
+ * its approval, the status and the copied link; never by stopping a link. The
+ * refusal is the one of any record that is not theirs to publish. A record
+ * with no text has nothing to ask.
+ */
+export async function assertOpensText(
+  userId: string,
+  record: { documentId: string | null }
+): Promise<void> {
+  if (!record.documentId) return;
+  try {
+    await loadReadableDocument(userId, record.documentId);
+  } catch (err) {
+    if (!(err instanceof TRPCError && err.code === "NOT_FOUND")) throw err;
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "This can't be shared with a public link from here.",
+    });
+  }
+}
+
+/**
  * The record, for somebody who may take it off the public web: whoever may
- * write it. Who may stop a public link may copy it again (`public-link.ts`).
+ * write it. Copying its link again also asks {@link assertOpensText}
+ * (`public-link.ts`).
  */
 export async function loadManagedRecord(
   database: Db,
@@ -294,6 +321,7 @@ export async function planPublish(
     workspaceId: record.workspaceId,
     ownerId: record.ownerId,
   });
+  await assertOpensText(userId, record);
   const [ws] = await database
     .select({ settings: workspaces.settings })
     .from(workspaces)

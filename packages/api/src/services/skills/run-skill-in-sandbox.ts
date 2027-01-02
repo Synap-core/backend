@@ -96,6 +96,7 @@ import {
   type SkillJob,
   type SkillRunner,
 } from "./runner/index.js";
+import { refuseInCheck } from "../capabilities/check-scope.js";
 // Type-only import (erased at runtime — the value is loaded via dynamic import()
 // below to avoid a static router↔service cycle). Gives the caller its real type.
 import type { hubProtocolRouter } from "../../routers/hub-protocol/index.js";
@@ -629,6 +630,14 @@ export function buildSkillBridges(params: SkillBridgeParams): SkillBridges {
       };
     }
 
+    const sent =
+      typeof optsStr === "string"
+        ? String(
+            (JSON.parse(optsStr) as { method?: unknown }).method ?? "GET"
+          ).toUpperCase()
+        : "GET";
+    if (sent !== "GET" && sent !== "HEAD") refuseInCheck(`${sent} ${url}`);
+
     // Dry-run: the guards above ran and their refusals surfaced; the request
     // itself is recorded, never sent.
     if (recordedEffects) {
@@ -717,6 +726,8 @@ export function buildSkillBridges(params: SkillBridgeParams): SkillBridges {
         `callProvider: method "${method}" not allowed. Use: ${ALLOWED_METHODS.join(", ")}`
       );
     }
+    if (method.toUpperCase() !== "GET")
+      refuseInCheck(`${method.toUpperCase()} to ${provider}`);
     const baseUrlOverride =
       typeof opts === "object" &&
       opts !== null &&
@@ -879,6 +890,7 @@ export function buildSkillBridges(params: SkillBridgeParams): SkillBridges {
 
   // ── propose.entity → hubProtocolRouter.entities.createEntity (governed) ──
   const proposeEntity = async (input: unknown) => {
+    refuseInCheck("propose.entity");
     if (typeof input !== "object" || input === null) {
       throw new Error(
         "propose.entity: argument must be an object { profileSlug, title, properties? }"

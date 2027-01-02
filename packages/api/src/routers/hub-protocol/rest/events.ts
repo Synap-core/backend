@@ -38,6 +38,7 @@ import {
   isUuid,
   logger,
   resolveActingContext,
+  writeAgentOf,
   type HubHono,
   httpStatusForTrpcError,
 } from "./_shared.js";
@@ -584,6 +585,13 @@ export function registerEventsRoutes(app: HubHono): void {
         },
         403
       );
+    }
+
+    // The agent that ran: this person's, or whichever the AI service ran. Its
+    // failures are told once an hour under its name.
+    if (b.agentUserId && c.get("keyType") !== "is_internal") {
+      const agent = await writeAgentOf(c, b.agentUserId, userId);
+      if (!agent.ok) return c.json({ error: agent.error }, 403);
     }
 
     // THE SENDER'S KEY (E-δ1): a satellite that retries a run report (a

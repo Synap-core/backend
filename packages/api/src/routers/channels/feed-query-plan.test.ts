@@ -3,7 +3,8 @@
  * a failed plan is never an empty one.
  *
  * Only the credential door (`podCpAuthHeaders`) and `fetch` are faked; the planner outcome mapping
- * runs for real.
+ * runs for real. The row's relay is the configured control plane, which the
+ * relay door calls with `fetch`.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
@@ -68,10 +69,11 @@ beforeEach(() => {
   );
   vi.stubGlobal("fetch", fetchMock);
   delete process.env.CP_URL;
-  delete process.env.CONTROL_PLANE_URL;
+  process.env.CONTROL_PLANE_URL = "https://cp.example.test";
 });
 
 afterEach(() => {
+  delete process.env.CONTROL_PLANE_URL;
   vi.unstubAllGlobals();
 });
 
@@ -114,7 +116,17 @@ describe("deriveFeedQueries", () => {
     });
   });
 
+  it("a relay on the private network is never sent the credential", async () => {
+    const row = { config: { relayUrl: "http://10.0.0.5:3000" } };
+    expect(await deriveFeedQueries(row, "leads", undefined)).toMatchObject({
+      status: "failed",
+      reason: "planner-failed",
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("no control plane at all is unavailable, not a failure", async () => {
+    delete process.env.CONTROL_PLANE_URL;
     expect(await deriveFeedQueries({ config: {} }, "leads", undefined)).toEqual(
       {
         status: "unavailable",

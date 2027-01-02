@@ -504,7 +504,7 @@ export function registerToolsRoutes(app: HubHono): void {
         config: body.config,
         workspaceId: workspaceId ?? undefined,
         agentUserId:
-          body.agentUserId ?? (c.get("agentUserId") as string | undefined),
+          body.agentUserId || (c.get("agentUserId") as string | undefined),
         source: body.source,
         reasoning: body.reasoning,
       });

@@ -39,6 +39,7 @@ import { drizzle } from "drizzle-orm/pglite";
 import {
   eventOutbox,
   proposals,
+  skills,
   type db as DatabaseHandle,
 } from "@synap/database";
 import type {
@@ -97,12 +98,6 @@ const DDL = `
     data jsonb not null, external_dispatched_at timestamptz,
     created_at timestamptz not null default now()
   );
-  create table skills (
-    id uuid primary key, user_id text not null default 'user-1',
-    workspace_id uuid, scope text, category text, name text not null, description text, body text,
-    metadata jsonb, status text not null default 'active',
-    updated_at timestamptz not null default now()
-  );
   create table automations (
     id uuid primary key, created_by text not null default 'user-1',
     workspace_id uuid, name text not null, description text,
@@ -129,6 +124,12 @@ async function freshDb() {
   const client = new PGlite();
   await client.exec(DDL);
   await client.exec(pgliteTableDdl(eventOutbox as unknown as PgTable));
+  // The skills table from the schema (every column an undo reads); a skill here
+  // is the person's own unless a test says otherwise.
+  await client.exec(pgliteTableDdl(skills as unknown as PgTable));
+  await client.exec(
+    `alter table "skills" alter column "user_id" set default '${USER}'`
+  );
   const database = drizzle(client, {
     schema: { proposals },
   }) as unknown as Database;
@@ -150,7 +151,7 @@ async function seedBuilt(client: PGlite) {
     [ids.skill]
   );
   await client.query(
-    `insert into skills (id, name, description, body, metadata) values ($1, 'Rule', 'cook weekly', 'cook weekly', $2::jsonb)`,
+    `insert into skills (id, name, description, body, scope, metadata) values ($1, 'Rule', 'cook weekly', 'cook weekly', 'user', $2::jsonb)`,
     [ids.rule, JSON.stringify({ rule: { intent: "cook weekly" } })]
   );
   await client.query(

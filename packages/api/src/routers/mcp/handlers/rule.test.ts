@@ -23,6 +23,11 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 const h = vi.hoisted(() => ({
   createRule: vi.fn(),
   callerCtxArgs: [] as unknown[],
+  podAdmin: true,
+}));
+
+vi.mock("../../../utils/workspace-role.js", () => ({
+  isPodAdmin: async () => h.podAdmin,
 }));
 
 vi.mock("../../skills.js", () => ({
@@ -109,6 +114,36 @@ describe("synap_create_rule routes through the one governed door", () => {
 });
 
 describe("scope", () => {
+  beforeEach(() => {
+    h.podAdmin = true;
+  });
+
+  it("is the person's own for anybody but a pod admin, and says so", async () => {
+    h.podAdmin = false;
+    h.createRule.mockResolvedValue({
+      status: "created",
+      ruleId: "r",
+      automationIds: [],
+    });
+    const out = await call({ intent: "never email on weekends" });
+    expect(h.createRule.mock.calls[0][0].scope).toEqual({ kind: "user" });
+    expect(JSON.stringify(out)).toContain("Kept as your own rule");
+  });
+
+  it("says it kept the rule as their own only when it was made", async () => {
+    h.podAdmin = false;
+    h.createRule.mockResolvedValue({ status: "denied", reason: "no" });
+    const out = await call({ intent: "never email on weekends" });
+    expect(JSON.stringify(out)).not.toContain("Kept as your own rule");
+  });
+
+  it("is the whole pod when a non-admin names it, so the door decides", async () => {
+    h.podAdmin = false;
+    h.createRule.mockResolvedValue({ status: "proposed", proposalId: "p" });
+    await call({ intent: "never email on weekends", scope: "pod" });
+    expect(h.createRule.mock.calls[0][0].scope).toEqual({ kind: "pod" });
+  });
+
   it("defaults to pod when nothing names a workspace", async () => {
     h.createRule.mockResolvedValue({
       status: "created",

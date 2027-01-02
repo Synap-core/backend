@@ -1613,7 +1613,7 @@ export function registerProposalsRoutes(app: HubHono): void {
     if (
       askedAs !== undefined &&
       askedAs !== askingUserId &&
-      askedAs !== (body.agentUserId ?? ctxAgentUserId)
+      askedAs !== (body.agentUserId || ctxAgentUserId)
     ) {
       return c.json({ error: "sourceId must be who files the request" }, 403);
     }
@@ -1661,7 +1661,7 @@ export function registerProposalsRoutes(app: HubHono): void {
       workspaceId = verdict.workspaceId;
     }
     try {
-      const resolvedAgentUserId = body.agentUserId ?? ctxAgentUserId;
+      const resolvedAgentUserId = body.agentUserId || ctxAgentUserId;
       // TWO principals, never one. `userId` is the HUMAN the proposal is filed
       // for — the recipient of the `proposal.created` notification and the
       // owner-floor subject (`subjectUserId`, 0248). It used to fall back to
