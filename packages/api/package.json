@@ -91,7 +91,7 @@
     "@synap-core/hub-protocol": "workspace:*",
     "@synap-core/markdown-core": "workspace:*",
     "@synap-core/types": "workspace:*",
-    "@synap-core/workspace-templates": ">=0.11.0 <1.0.0",
+    "@synap-core/workspace-templates": ">=0.83.0 <1.0.0",
     "@synap/ai": "workspace:*",
     "@synap/ai-embeddings": "workspace:*",
     "@synap/auth": "workspace:*",
