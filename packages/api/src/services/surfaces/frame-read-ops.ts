@@ -1370,6 +1370,15 @@ export async function runFrameReadOp(
         )
       );
     }
+    // The acts of the viewer's own tools that fit the typed text (frame
+    // contract 82): the pod's answer as it is; a failed read throws.
+    case "palette.acts": {
+      const { paletteActs } = await import("../palette-acts/palette-acts.js");
+      return paletteActs(
+        { userId: viewerOf(viewerCtx).userId, workspaceId },
+        required("palette.acts", "a text", str(p.text)?.trim())
+      );
+    }
     // WHO RUNS the conversation a typed line would go to (frame contract 72):
     // the viewer's own `sendLine.preview`, answered as the pod gives it. The
     // target is the frame's, but it is checked as one here (a kind of the

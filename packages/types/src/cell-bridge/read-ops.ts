@@ -1,3 +1,5 @@
+import { LONELY_SHAPE_MAX_CHARS } from "../verb-offer/index.js";
+
 /**
  * The READ operations a framed page may ask its host for, and the params each
  * one may carry. The hard ceiling: a host never answers an op outside this
@@ -330,6 +332,13 @@ export const CELL_BRIDGE_READ_OPS = {
   // `PALETTE_ROUTE_QUERY_MAX_CHARS` (a sentence, not a search word); the lens
   // is the host's, as `palette.search`'s.
   "palette.route": ["query", "anchorKind", "anchorId"],
+  // The acts of the viewer's OWN tools that fit what was typed (frame
+  // contract 82, design 0d156604): at most three rows (`PaletteActsAnswer`),
+  // only when the text is one link, site or email address. Its own read, so a
+  // slow or failed tool lookup never delays or empties `palette.search`; a
+  // failed read throws. NOTHING is run or sent, and `text` is not logged. The
+  // lens is the host's. Synap-only: which tools a person installed is theirs.
+  "palette.acts": ["text"],
   // WHO RUNS the conversation a line would go to, and whether a question waits
   // in it (frame contract 72, `SendLinePreview`): the viewer's own
   // `sendLine.preview`, answered as the pod gives it. The target is the frame's
@@ -669,6 +678,9 @@ export const CELL_BRIDGE_SYNAP_ONLY_READ_OPS: ReadonlySet<CellBridgeReadOp> =
     // Frame contract 68: what was said about a document is the person's
     // conversation, read only by Synap's own document page.
     "comments.threads",
+    // Frame contract 82: which of the person's tools fit what they typed.
+    // Only the command bar of ours asks it.
+    "palette.acts",
     // Frame contract 72: who runs a conversation, and the question waiting in
     // it, is the person's. Only the command bar of ours asks it, before it
     // sends the person's line there (`send_line`).
@@ -827,6 +839,7 @@ export const CELL_BRIDGE_POD_LENS_OPS: ReadonlySet<CellBridgeReadOp> =
     "search.records",
     "palette.search",
     "palette.route",
+    "palette.acts",
   ]);
 
 /**
@@ -998,6 +1011,8 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   // The viewer's live sessions a line could go to: not proven to narrow to a
   // project inside a space, so refused like the search (contract 69).
   "palette.route": "refused",
+  // Frame contract 82: the same bar, the same answer as its search.
+  "palette.acts": "refused",
   // Frame contract 72: ONE object by its id, read on the viewer's floor like
   // `sessions.get`: the id names the target, so a project filter narrows nothing.
   "sendLine.preview": "unaffected",
@@ -3203,7 +3218,8 @@ export interface CellBridgeBatchAnswer {
  * (`workspaceId`, `projectId`), and every non-primitive value are dropped.
  * Strings are capped at 200 characters (an id, a slug, a cursor; a
  * `source.live` cursor at `SOURCE_LIVE_CURSOR_MAX_CHARS`, a `palette.route`
- * line at `PALETTE_ROUTE_QUERY_MAX_CHARS`, a `documents.image` address at
+ * line at `PALETTE_ROUTE_QUERY_MAX_CHARS`, a `palette.acts` text at
+ * `LONELY_SHAPE_MAX_CHARS`, a `documents.image` address at
  * `DOCUMENT_IMAGE_SRC_MAX_CHARS`). A list
  * param (`CELL_BRIDGE_LIST_PARAMS`) is forwarded as one comma-separated
  * string of its keys (`cellBridgeListKeys`).
@@ -3235,9 +3251,12 @@ export function pickBridgeParams(
             ? SOURCE_LIVE_CURSOR_MAX_CHARS
             : op === "palette.route" && name === "query"
               ? PALETTE_ROUTE_QUERY_MAX_CHARS
-              : op === "documents.image" && name === "src"
-                ? DOCUMENT_IMAGE_SRC_MAX_CHARS
-                : 200;
+              : // A pasted link is long: cut at 200 it would read as "no act".
+                op === "palette.acts" && name === "text"
+                ? LONELY_SHAPE_MAX_CHARS
+                : op === "documents.image" && name === "src"
+                  ? DOCUMENT_IMAGE_SRC_MAX_CHARS
+                  : 200;
       if (value.length > 0 && value.length <= max) out[name] = value;
     } else if (typeof value === "number") {
       if (Number.isFinite(value)) out[name] = value;

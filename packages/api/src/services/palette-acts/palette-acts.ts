@@ -134,7 +134,7 @@ function readyOffers(
 }
 
 /** The readers of the link that can run now, in the reader door's own order. */
-function readyReaders(offers: readonly UrlReaderOffer[]): Keyed[] {
+function readyReaders(offers: readonly UrlReaderOffer[], url: string): Keyed[] {
   return offers.flatMap((o): Keyed[] =>
     // No verb: the pod's own reader, which "Keep this link" already uses.
     o.state === "ready" && o.verbId
@@ -144,6 +144,9 @@ function readyReaders(offers: readonly UrlReaderOffer[]): Keyed[] {
             act: {
               kind: "read_link",
               verbId: o.verbId,
+              // `web.read`'s parameter for the link.
+              input: "url",
+              value: url,
               name: verbName(o.verbId),
               tool: o.name,
               publisher: o.publisher ?? null,
@@ -217,7 +220,8 @@ export function choosePaletteActs(
   readers: readonly UrlReaderOffer[]
 ): PaletteAct[] {
   const seen = new Set<string>();
-  const ready = [...readyReaders(readers), ...readyOffers(rows, shape)].filter(
+  const links = shape.kind === "link" ? readyReaders(readers, shape.url) : [];
+  const ready = [...links, ...readyOffers(rows, shape)].filter(
     ({ key }) => !seen.has(key) && !!seen.add(key)
   );
   if (ready.length > 0)

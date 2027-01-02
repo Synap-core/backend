@@ -213,7 +213,7 @@ const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
 
 const keyOf = (pack: string, op: string) => `cell:${pack}:${op}`;
 
-async function read(pack: string, op: string) {
+async function read(pack: string, op: string, params = ASKS[op]) {
   const app: HubHono = new OpenAPIHono<{ Variables: HubVariables }>();
   app.use("*", async (c, next) => {
     c.set("userId", ME);
@@ -227,7 +227,7 @@ async function read(pack: string, op: string) {
     body: JSON.stringify({
       surface: { kind: "cell", typeKey: keyOf(pack, op) },
       op,
-      params: ASKS[op],
+      params,
       workspaceId: WS,
     }),
   });
@@ -538,5 +538,32 @@ describe("what was said reaches Synap's own renderers alone", () => {
     expect(outcomes.inputs.length).toBeGreaterThan(0);
     for (const input of outcomes.inputs)
       expect(input).not.toHaveProperty("why");
+  });
+});
+
+describe("`palette.acts` through the door", () => {
+  it("is Synap's alone, and what was typed is not kept, even as a hash", async () => {
+    await q(
+      `insert into widget_definitions (type_key, workspace_id, name, renderer_type, renderer_source, is_active, reads, trust_level)
+       values ($1, null, 'Cell', 'frame', 'export default () => null', true, $2::jsonb, 'installed')`,
+      [
+        keyOf("acme-pack", "palette.acts"),
+        JSON.stringify([{ op: "palette.acts" }]),
+      ]
+    );
+    for (const text of ["one.example", "someone@other.example"]) {
+      const { status, text: answer } = await read("acme-pack", "palette.acts", {
+        text,
+      });
+      expect([status, JSON.parse(answer).code]).toEqual([
+        403,
+        "FRAME_READ_SYNAP_ONLY",
+      ]);
+    }
+    const { rows } = await q<{ params_hash: string }>(
+      `select params_hash from frame_read_log where op = 'palette.acts'`
+    );
+    expect(rows).toHaveLength(2);
+    expect(new Set(rows.map((r) => r.params_hash)).size).toBe(1);
   });
 });

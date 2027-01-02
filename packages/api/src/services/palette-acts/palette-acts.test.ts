@@ -174,6 +174,9 @@ describe("one shape, the acts that accept it", () => {
         kind: "read_link",
         publisher: "synap",
         start: "now",
+        // What `web.read` takes, filled by the pod.
+        input: "url",
+        value: "https://mysite.com/a",
       }),
     ]);
     for (const [publisher, said] of [

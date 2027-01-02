@@ -696,5 +696,9 @@
  *      code there still means it is not known whether the change was made. A
  *      bundle needs nothing new: a host under 79 sends no code for these, and
  *      the card then says only that it could not be loaded.
+ *
+ *  82  the command bar reads the acts of the person's own tools: the read
+ *      `palette.acts` (`text`), Synap-only, answering `PaletteActsAnswer`.
+ *      A bundle that reads it needs 82.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 79;
+export const CELL_BRIDGE_CONTRACT_VERSION = 82;

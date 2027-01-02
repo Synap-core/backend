@@ -163,6 +163,7 @@ describe("the pod-wide lens", () => {
   it("only the find, the record search and the palette doors may be stamped pod-wide", () => {
     expect([...CELL_BRIDGE_POD_LENS_OPS].sort()).toEqual([
       "find.things",
+      "palette.acts",
       "palette.route",
       "palette.search",
       "search.records",

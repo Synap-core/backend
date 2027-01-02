@@ -229,9 +229,17 @@ export type PaletteAct =
       start: "now" | "form";
     }
   | {
-      /** A reader of the pasted link: run by `library.readWith`, not `run_capability`. */
+      /**
+       * A reader of the pasted link. It runs through the ONE url-reader door:
+       * the `web.read` verb with `{ [input]: value, reader: verbId }` (that
+       * verb's own approval and billing gates apply). `library.readWith` is
+       * for items already kept, not for a link.
+       */
       kind: "read_link";
       verbId: string;
+      /** The parameter the link fills (`url`), and the link as the pod read it. */
+      input: string;
+      value: string;
       name: string;
       tool: string;
       /** The catalog its package came from, as an offer's `publisher`. */
