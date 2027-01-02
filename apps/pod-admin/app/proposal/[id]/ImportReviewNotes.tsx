@@ -282,6 +282,7 @@ export function ImportLeftOut({
   onOpenChange,
   reveal,
   onRevealed,
+  count,
   decide,
 }: {
   leftOut: NonNullable<ReturnType<typeof readImportLeftOut>>;
