@@ -397,6 +397,8 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
     "apps.setManagerMayRenew":
       "FOUNDER: the owner's switch for a managed pod's manager renewing apps already approved (never adding one)",
     "apps.adminUntrustApp": "only takes power away (ends a trust at once)",
+    "apps.adminSetAppDecides":
+      "a pod admin, freshly signed in, chooses among the everyday groups what a trusted app's people approve inside it: never more than trusting the app opened, and apps.adminTrustApp asked the proof for that",
     "machines.rename": "a label",
     "machines.revoke": "only takes power away",
     "agentUsers.move":

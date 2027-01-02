@@ -10899,6 +10899,12 @@ export type WidgetTrustLevel = "generated" | "installed" | "trusted";
  *   - "panel"           → side or floating panel surface
  */
 export type WidgetRole = "entity-renderer" | "panel" | "view-renderer" | "widget";
+declare const APP_DECIDES_GROUPS: readonly [
+	"changes",
+	"followups",
+	"imports"
+];
+export type AppDecidesGroup = (typeof APP_DECIDES_GROUPS)[number];
 declare const POD_PURPOSE_KINDS: readonly [
 	"personal",
 	"team"
@@ -10986,9 +10992,6 @@ export interface CatalogSyncStamp {
 	 */
 	retirementsUnreported?: true;
 }
-/** Every group the choice may name, in the order it is shown and stored. */
-declare const APP_DECIDES_GROUPS: readonly ["changes", "followups", "imports"];
-export type AppDecidesGroup = (typeof APP_DECIDES_GROUPS)[number];
 /**
  * One app a pod admin marked trusted, per pod, revocable. Names the app by its
  * exact OAuth `client_id` (never a redirect host). It holds only for the
@@ -11002,7 +11005,7 @@ export interface PodAppTrust {
 	trustedAt: string;
 	/**
 	 * What people may approve inside the app with a tap (founder, 1 Jan 2027),
-	 * chosen for this same document. Absent = `APP_DECIDES_DEFAULT`. Read only
+	 * chosen for this same document. Absent = every group. Read only
 	 * through `resolveAppDecides` (`services/pod-app-policy.ts`), never as is.
 	 */
 	decides?: AppDecidesGroup[];
@@ -24726,6 +24729,25 @@ declare const OperationalEventTypes: {
 		readonly type: "playbook_run.transition.completed";
 		readonly waitable: true;
 	};
+	readonly PLAYBOOK_STATUS_CHANGED: {
+		readonly class: "fact";
+		readonly description: "A playbook moved between active, paused, draft and archived.";
+		readonly domain: "Playbooks";
+		readonly label: "Playbook status changed";
+		readonly payload: import("zod").ZodObject<{
+			fromStatus: import("zod").ZodString;
+			playbookId: import("zod").ZodString;
+			toStatus: import("zod").ZodString;
+		}, import("zod/v4/core").$strip>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the playbook";
+			readonly type: "playbook";
+		};
+		readonly type: "playbook.status_changed.completed";
+		readonly waitable: false;
+	};
 	readonly PLAYBOOK_UPDATED: {
 		readonly class: "fact";
 		readonly description: "An undo restored a playbook as it was before a change.";
@@ -32330,7 +32352,7 @@ export interface AdminPodTrust extends PodAppTrust {
 	domain: string | null;
 	/** The app's description changed since it was trusted: trust is paused until trusted again. */
 	lapsed: boolean;
-	/** What people may approve inside it. Lapsed: the default, as trusting it again writes. */
+	/** What people may approve inside it. Lapsed: what trusting it again keeps. */
 	decides: AppDecidesGroup[];
 }
 /** An app the company uses, as every member reads it (`apps.podApproved`). */
@@ -37698,6 +37720,13 @@ export type ReactionDo =
  */
  | {
 	effect: "converge_asks";
+}
+/**
+ * A playbook left `active`: RETIRE the starts it made (`applyPlaybookActivators`,
+ * `retireOnly`, as its owner). An act: it moves no status of its own.
+ */
+ | {
+	effect: "retire_playbook_starts";
 };
 declare const REACTION_AREAS: readonly [
 	"sessions",
@@ -76895,7 +76924,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				request: {
 					id: string;
-					kind: "app_connection_request" | "capability_batch" | "device_enroll" | "device_link" | "device_request" | "intelligence_mcp" | "key_request" | "marketplace_key" | "mcp_server" | "oauth_consent" | "passkey_change" | "pod_app_approval" | "pod_app_decides" | "pod_app_trust" | "presence_mode" | "presence_sensitivity" | "recovery_codes" | "skill" | "tool" | "totp_enroll" | "trusted_issuer";
+					kind: "app_connection_request" | "capability_batch" | "device_enroll" | "device_link" | "device_request" | "intelligence_mcp" | "key_request" | "marketplace_key" | "mcp_server" | "oauth_consent" | "passkey_change" | "pod_app_approval" | "pod_app_trust" | "presence_mode" | "presence_sensitivity" | "recovery_codes" | "skill" | "tool" | "totp_enroll" | "trusted_issuer";
 				};
 			} | {
 				action: {
