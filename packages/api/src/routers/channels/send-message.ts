@@ -85,6 +85,7 @@ import {
 import { appGrantClaimOf } from "../../services/app-grant-claim.js";
 import { entityReadVisibleWhere } from "../../access/entity-read-floor.js";
 import { rosterReadFor } from "../../access/session-visibility.js";
+import { readRoomRecord } from "../../services/messaging/room-record.js";
 import {
   planAnchoredCommentTurn,
   type AnchoredCommentPlan,
@@ -613,6 +614,9 @@ export const sendMessageProcedure = protectedProcedure
 
     // The message's fan-out fact (automations' `channel_message` triggers),
     // OWED with the insert (W-b): it fires exactly when the message landed.
+    // In a record's room it names the record, and routes on the record's own
+    // space, not the space of the page it was typed on.
+    const roomRecord = await readRoomRecord(channel, userId);
     const oweUserMessageCreated = (tx: OweExecutor) =>
       oweEvent(tx, {
         subjectType: "channel_message",
@@ -623,7 +627,21 @@ export const sendMessageProcedure = protectedProcedure
         data: {
           channelId,
           messageRole: MessageRole.USER,
+          ...(roomRecord
+            ? {
+                ...roomRecord,
+                fromLine: Boolean(ctx.sendLine),
+                ...(ctx.sendLine
+                  ? { answersQuestion: ctx.sendLine.answering !== null }
+                  : {}),
+              }
+            : {}),
         },
+        ...(roomRecord?.entityWorkspaceId
+          ? { routeWorkspaceId: roomRecord.entityWorkspaceId }
+          : roomRecord
+            ? { podWideSubject: true }
+            : {}),
         delivery: "full",
       });
 

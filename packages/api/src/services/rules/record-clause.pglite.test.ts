@@ -607,6 +607,60 @@ describe("the live matcher", () => {
     expect(fired(mine)).toBe(1);
   });
 
+  it("a line starts only the triggers about its record", async () => {
+    const LINE = "channel_message.created.completed";
+    const about = await record({ amount: 5000 });
+    const other = await record({ amount: 10 });
+    const byClause = await automation(deals(big), {
+      config: { eventPattern: LINE },
+    });
+    const byId = await automation(undefined, {
+      config: { eventPattern: LINE, filters: { entityId: about } },
+    });
+    const line = (entityId?: string) =>
+      handleAutomationTriggerMatch({
+        data: {
+          eventType: LINE,
+          subjectId: randomUUID(),
+          userId: PERSON,
+          workspaceId: WS,
+          data: {
+            channelId: randomUUID(),
+            messageRole: "user",
+            ...(entityId ? { entityId, profileSlug: "deal" } : {}),
+          },
+        } as never,
+      });
+    await line(other);
+    await line();
+    expect([fired(byClause), fired(byId)]).toEqual([0, 0]);
+    await line(about);
+    expect([fired(byClause), fired(byId)]).toEqual([1, 1]);
+  });
+
+  it("a line on a record its automation's person cannot read starts nothing of theirs", async () => {
+    // In no space: PERSON's alone, the space is only where it was typed.
+    const mine = await record({ amount: 5000 }, { space: null });
+    const theirs = await automation(undefined, {
+      createdBy: OTHER,
+      config: { eventPattern: "channel_message.created.completed" },
+    });
+    await handleAutomationTriggerMatch({
+      data: {
+        eventType: "channel_message.created.completed",
+        subjectId: randomUUID(),
+        userId: PERSON,
+        workspaceId: WS,
+        data: {
+          channelId: randomUUID(),
+          messageRole: "user",
+          entityId: mine,
+        },
+      } as never,
+    });
+    expect(fired(theirs)).toBe(0);
+  });
+
   it("does not start on a deleted or absent record, nor on a deletion", async () => {
     const auto = await automation(deals(big));
     const wide = await automation(deals(big), {

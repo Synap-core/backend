@@ -1752,12 +1752,27 @@
       "reach": "fan-out",
       "reachesMatcher": true,
       "waitable": true,
-      "filterKeys": ["channelId", "messageRole"],
+      "filterKeys": [
+        "channelId",
+        "messageRole",
+        "entityId",
+        "profileSlug",
+        "entityWorkspaceId",
+        "sessionInCharge",
+        "fromLine",
+        "answersQuestion"
+      ],
       "payloadSchema": {
         "type": "object",
         "properties": {
           "channelId": { "type": "string" },
-          "messageRole": { "type": "string" }
+          "messageRole": { "type": "string" },
+          "entityId": { "type": "string" },
+          "profileSlug": { "type": "string" },
+          "entityWorkspaceId": { "type": ["string", "null"] },
+          "sessionInCharge": { "type": "boolean" },
+          "fromLine": { "type": "boolean" },
+          "answersQuestion": { "type": "boolean" }
         },
         "required": ["channelId", "messageRole"]
       }

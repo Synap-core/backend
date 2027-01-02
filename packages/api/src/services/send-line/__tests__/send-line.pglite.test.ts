@@ -101,10 +101,13 @@ vi.mock("../../view-trust-service.js", () => ({
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { TRPCError } from "@trpc/server";
 import { sendLineRouter } from "../../../routers/send-line.js";
+import { channelsRouter } from "../../../routers/channels.js";
 import { rememberAskRoom } from "../../focus-sessions/ask-session.js";
 import { setSessionHold } from "../../focus-sessions/object-hold.js";
 import { recordOwnerRoomReply } from "../../focus-sessions/session-answer.js";
 import { SEND_LINE_KINDS, deliveryOf } from "../send-line.js";
+import { readRoomRecord } from "../../messaging/room-record.js";
+import { OBJECT_ROOM_LENS_KEY } from "@synap/database/channel-visibility";
 import { SEND_LINE_TARGET_KINDS } from "@synap-core/types/cell-bridge";
 
 const OWNER = "user-1";
@@ -550,6 +553,153 @@ describe("send", () => {
       h.viewTrusted = true;
     }
     expect(await stored()).toEqual(before);
+  });
+});
+
+describe("the event a line emits names its record", () => {
+  const PAGE_SPACE = randomUUID();
+  const RECORD_SPACE = randomUUID();
+
+  async function thing(space: string | null = RECORD_SPACE) {
+    const id = randomUUID();
+    await q(
+      `insert into entities (id, user_id, workspace_id, type, title, properties, system_data)
+       values ($1, $2, $3, 'project_part', 'Command Palette', '{}'::jsonb, '{}'::jsonb)`,
+      [id, OWNER, space]
+    );
+    return { type: "entity" as const, id };
+  }
+
+  /** The fact owed with the newest message of a conversation. */
+  async function owed(channelId: string) {
+    const [row] = await q<{
+      workspace_id: string | null;
+      payload: {
+        data: Record<string, unknown>;
+        routeWorkspaceId?: string;
+        podWideSubject?: boolean;
+      };
+    }>(
+      `select o.workspace_id, o.payload from event_outbox o
+        where o.type = 'channel_message.created.completed'
+          and o.payload->'data'->>'channelId' = $1
+        order by o.created_at desc limit 1`,
+      [channelId]
+    );
+    return row!;
+  }
+
+  const lineTo = (
+    target: { type: "entity" | "track" | "session"; id: string },
+    extra: { answering?: string } = {}
+  ) =>
+    send({ kind: target.type, id: target.id }, extra, {
+      workspaceId: PAGE_SPACE,
+    });
+
+  beforeAll(async () => {
+    for (const space of [PAGE_SPACE, RECORD_SPACE]) {
+      await q(
+        `insert into workspaces (id, name, owner_id, settings) values ($1, 'S', $2, '{}'::jsonb)`,
+        [space, OWNER]
+      );
+      await q(
+        `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'admin')`,
+        [randomUUID(), space, OWNER]
+      );
+    }
+  });
+
+  it("by id and kind, with flags and no words, routed on the record's own space", async () => {
+    const record = await thing();
+    const sent = await lineTo(record);
+    const fact = await owed(sent.conversationId);
+    expect(fact.payload.data).toEqual({
+      channelId: sent.conversationId,
+      messageRole: "user",
+      entityId: record.id,
+      profileSlug: "project_part",
+      entityWorkspaceId: RECORD_SPACE,
+      sessionInCharge: false,
+      fromLine: true,
+      answersQuestion: false,
+    });
+    expect(fact.payload.routeWorkspaceId).toBe(RECORD_SPACE);
+    // The read floor stays the page's.
+    expect(fact.workspace_id).toBe(PAGE_SPACE);
+  });
+
+  it("a record in no space is matched across the sender's spaces", async () => {
+    const record = await thing(null);
+    const fact = await owed((await lineTo(record)).conversationId);
+    expect(fact.payload.data.entityWorkspaceId).toBeNull();
+    expect(fact.payload.podWideSubject).toBe(true);
+    expect(fact.payload.routeWorkspaceId).toBeUndefined();
+  });
+
+  it("says a session is in charge, and that the line answers its question", async () => {
+    const record = await thing();
+    const s = await session();
+    await setSessionHold({ sessionId: s.id, userId: OWNER, holds: record });
+    const [room] = await q<{ id: string }>(
+      `select id from channels where context_object_type = 'entity' and context_object_id = $1`,
+      [record.id]
+    );
+    const asked = await question(room!.id, {
+      askSessionId: s.id,
+      slotLabel: LABEL,
+    });
+    await lineTo(record, { answering: asked });
+    const { data } = (await owed(room!.id)).payload;
+    expect([data.sessionInCharge, data.answersQuestion]).toEqual([true, true]);
+  });
+
+  it("says a post that is not a line is not one, and claims no answer for it", async () => {
+    const record = await thing();
+    const { conversationId } = await lineTo(record);
+    // The plain send asks for a model (stubbed to fail) after the words and
+    // their fact are stored.
+    await channelsRouter
+      .createCaller({ userId: OWNER, authenticated: true } as never)
+      .sendMessage({ channelId: conversationId, content: "And this." })
+      .catch(() => undefined);
+    const { data } = (await owed(conversationId)).payload;
+    expect([data.entityId, data.fromLine]).toEqual([record.id, false]);
+    expect(data).not.toHaveProperty("answersQuestion");
+  });
+
+  it("names nothing outside a record's shared room", async () => {
+    const record = await thing();
+    const s = await session();
+    const inSession = await lineTo({ type: "session", id: s.id });
+    const bare = { channelId: inSession.conversationId, messageRole: "user" };
+    expect((await owed(s.channelId)).payload.data).toEqual(bare);
+
+    // A private thread about the record: readers of the record may not see it.
+    const threadId = randomUUID();
+    const row = {
+      id: threadId,
+      channelType: "thread" as never,
+      contextObjectType: "entity" as never,
+      contextObjectId: record.id,
+      metadata: null,
+    };
+    expect(await readRoomRecord(row, OWNER)).toBeNull();
+    // Nor a space's own room on it.
+    expect(
+      await readRoomRecord(
+        {
+          ...row,
+          channelType: "group" as never,
+          metadata: { [OBJECT_ROOM_LENS_KEY]: PAGE_SPACE } as never,
+        },
+        OWNER
+      )
+    ).toBeNull();
+    // Nor for a sender who does not read the record.
+    const shared = { ...row, channelType: "group" as never };
+    expect(await readRoomRecord(shared, STRANGER)).toBeNull();
+    expect((await readRoomRecord(shared, OWNER))?.entityId).toBe(record.id);
   });
 });
 

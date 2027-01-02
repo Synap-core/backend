@@ -22508,12 +22508,24 @@ declare const OperationalEventTypes: {
 		readonly domain: "Messaging";
 		readonly filterKeys: [
 			"channelId",
-			"messageRole"
+			"messageRole",
+			"entityId",
+			"profileSlug",
+			"entityWorkspaceId",
+			"sessionInCharge",
+			"fromLine",
+			"answersQuestion"
 		];
 		readonly label: "Channel message created";
 		readonly payload: import("zod").ZodObject<{
+			answersQuestion: import("zod").ZodOptional<import("zod").ZodBoolean>;
 			channelId: import("zod").ZodString;
+			entityId: import("zod").ZodOptional<import("zod").ZodString>;
+			entityWorkspaceId: import("zod").ZodOptional<import("zod").ZodNullable<import("zod").ZodString>>;
+			fromLine: import("zod").ZodOptional<import("zod").ZodBoolean>;
 			messageRole: import("zod").ZodString;
+			profileSlug: import("zod").ZodOptional<import("zod").ZodString>;
+			sessionInCharge: import("zod").ZodOptional<import("zod").ZodBoolean>;
 		}, import("zod/v4/core").$strip>;
 		readonly reach: "fan-out";
 		readonly source: "pod";

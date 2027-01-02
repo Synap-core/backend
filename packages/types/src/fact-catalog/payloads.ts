@@ -770,6 +770,15 @@ export const ExternalMessageSentPayload = z.object({
 export const ChannelMessageCreatedPayload = z.object({
   channelId: id,
   messageRole: z.string(),
+  // In a record's shared room only: the record, by id and kind, never words.
+  entityId: id.optional(),
+  profileSlug: z.string().optional(),
+  entityWorkspaceId: id.nullable().optional(),
+  sessionInCharge: z.boolean().optional(),
+  /** Sent through the line door (⌘K). */
+  fromLine: z.boolean().optional(),
+  /** A line only: it was sent as the answer to the open question. */
+  answersQuestion: z.boolean().optional(),
 });
 
 export const ChannelMessageChangedPayload = z.object({
