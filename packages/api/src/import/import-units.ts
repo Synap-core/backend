@@ -28,13 +28,16 @@ import {
   type KindField,
   type KindShape,
 } from "./extracted-records.js";
-import type { ImportEngineName } from "./import-engines.js";
 import {
   mergeStructureRunMeta,
+  type ImportEngineName,
   type StructureRunMeta,
 } from "../services/intake/record-session-run-manifest.js";
 
 export type ImportEngine = ImportEngineName;
+
+/** The engines an import may be asked to read prose with; the first is the default. */
+export const IMPORT_ENGINES: ReadonlyArray<ImportEngine> = ["draw", "units"];
 
 /** Most units in one label call (the route refuses more; the caller batches). */
 export const LABEL_BATCH_MAX = 40;
@@ -53,19 +56,6 @@ export const LABEL_MODEL_UNAVAILABLE = "MODEL_UNAVAILABLE";
  * now (HTTP 503): the model is not gone, so the same batch is asked again.
  */
 export const LABEL_MODEL_BUSY = "MODEL_BUSY";
-
-/**
- * One label call's time limit: the IS makes two model calls per request (the
- * labels, then a stronger model's grouping).
- */
-export const LABEL_CALL_TIMEOUT_MS = 150_000;
-
-/** The IS refused for lack of credits (HTTP 402): no later call can succeed. */
-export const LABEL_OUT_OF_CREDITS = "is_out_of_credits";
-
-/** Why the notes left are not labelled then. */
-export const LABEL_OUT_OF_CREDITS_REASON =
-  "the AI service refused: the account is out of credits";
 
 /** The waits before the two more tries of a batch the model was busy for. */
 export const LABEL_BUSY_BACKOFF_MS: ReadonlyArray<number> = [2_000, 8_000];
@@ -166,8 +156,6 @@ export interface UnitsEngineStats {
   batches: number;
   /** Notes not labelled because the pinned model or the route went away (`stopped`). */
   notLabelled: number;
-  /** Labelled notes the IS could not group related passages for, in any batch. */
-  groupingFailed: number;
   /** Labels naming a kind the model was not offered: made as a note. */
   invalidKinds: number;
   /** Records whose kind the evidence table changed from a kind the model did offer (decision 8). */
@@ -188,7 +176,6 @@ export const emptyUnitsEngineStats = (): UnitsEngineStats => ({
   stubNotes: 0,
   batches: 0,
   notLabelled: 0,
-  groupingFailed: 0,
   invalidKinds: 0,
   kindDisagreements: 0,
   claimsDropped: 0,
@@ -308,8 +295,6 @@ export type NoteLabels =
       targetProjectId: string | null;
       meta: StructureRunMeta | null;
       batches: number;
-      /** The IS's grouping pass failed for at least one batch. */
-      groupingFailed: boolean;
     }
   | { ok: false; code: string; error: string };
 
@@ -318,10 +303,8 @@ export type NoteLabels =
  * import's first answered batch: every later call asks for it (the run is
  * read by one model), and an answer from another model counts as
  * MODEL_UNAVAILABLE. A busy model (MODEL_BUSY) is asked again after
- * `LABEL_BUSY_BACKOFF_MS`; a 400 (the same request is refused again) and a
- * 402 (`LABEL_OUT_OF_CREDITS`) are not retried; any other failed call is tried
- * once more; a missing route or an unavailable pinned model is not retried, and
- * the CALLER decides: a route
+ * `LABEL_BUSY_BACKOFF_MS`; any other failed call is tried once more; a missing
+ * route or an unavailable pinned model is not retried, and the CALLER decides: a route
  * missing before any note was labelled makes the run fall back to the draw
  * engine, but once notes were labelled neither a missing route nor a model
  * that is gone switches the engine or the model: the notes left are not
@@ -343,7 +326,6 @@ export async function labelNote(
   let targetProjectId: string | null = null;
   let meta: StructureRunMeta | null = null;
   let batches = 0;
-  let groupingFailed = false;
   for (const batch of labelBatches(units)) {
     const asked = new Set(batch.map((u: { n: number }) => u.n));
     const call = async (): Promise<ImportLabelOutcome> => {
@@ -376,9 +358,6 @@ export async function labelNote(
     let busy = 0;
     let retried = false;
     while (!out.ok) {
-      if (out.status === 402)
-        return { ok: false, code: LABEL_OUT_OF_CREDITS, error: out.error };
-      if (out.status === 400) break;
       if (out.code === LABEL_MODEL_BUSY) {
         if (busy >= LABEL_BUSY_BACKOFF_MS.length) break;
         await sleep(LABEL_BUSY_BACKOFF_MS[busy++]!);
@@ -396,7 +375,6 @@ export async function labelNote(
     const answer = out.answer;
     if (!pin.model && answer.meta?.model) pin.model = answer.meta.model;
     meta = mergeStructureRunMeta(meta, metaOf(answer.meta));
-    if (answer.meta?.grouping?.status === "failed") groupingFailed = true;
     for (const label of answer.units ?? []) {
       if (!label || !asked.has(label.n) || labels.has(label.n)) continue;
       labels.set(label.n, label);
@@ -413,6 +391,5 @@ export async function labelNote(
     targetProjectId,
     meta,
     batches,
-    groupingFailed,
   };
 }

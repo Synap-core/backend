@@ -5,7 +5,7 @@
  * The structuring model is asked for typed records; this is the contract
  * those records must meet, applied after the AI step, whatever the prompt:
  *
- *   1. KIND. A `person` is named like a person ("Émile Zola", "Voltaire"),
+ *   1. KIND. A `person` is named like a person ("Paul Ricœur", "Montesquieu"),
  *      a `company` like an organisation ("TrailMate", "Bright Loop"). A concept
  *      typed as one ("Responsible of the baking properties of flours",
  *      "Incubateur de quartier") is retyped `note`. A name written loosely (one
@@ -48,8 +48,8 @@
  *        as campaigns). Otherwise it is the product kind or a note;
  *      - an organisation word read as evidence must not be about a planned
  *        or imagined one ("planned company project", "a startup idea",
- *        "la boutique que je compte ouvrir"), even when the model's own
- *        wording calls it a company.
+ *        "les sociétés que je veux faire"): round 18 typed two projects of
+ *        the author as companies on the model's own "planned company".
  *      A retyped record keeps only the fields its new kind declares.
  *   5. NOISE (finding 122ebfc3, round 14: up to 68 records from one note).
  *      A record whose body was taken out as a copy, with no field of its own
@@ -77,7 +77,7 @@
  *      A record of ANY kind (but a named one: a person, an organisation, a
  *      place, a link is a node others link to) whose passage covers most of
  *      a SHORT file note is folded the same way (`restatesShortFileNote`;
- *      e.g. research "Stiff dough" for a 357-character note,
+ *      round 21: research "Stiff dough" for a 357-character note,
  *      knowledge "fermentation" for a 2-line one).
  *      A note of ATOMIC_NOTE_MAX_CHARS or less IS the atomic idea: every
  *      record of it that would be made is folded the same way, but a named
@@ -554,9 +554,9 @@ const isWholeBareSection = (passage: string, source: SourceText): boolean => {
 /**
  * A passage of headings alone read with the text they open: through the end
  * of the section it ends in (`noteSections`), as written. A heading names the
- * text under it, and that text is what carries a record drawn from it (a
- * passage of "## Suppliers" alone would be refused as headings alone, and its
- * section folded as "no passage carries it"). Any
+ * text under it, and that text is what carries a record drawn from it (round
+ * 31: "## Ambitions" and "## Flours: farine/flour => 12" were refused as
+ * headings alone, so their sections folded as "no passage carries it"). Any
  * other passage, or one already at its section's end, as it is. Pure.
  */
 function withSectionText(passage: string, source: SourceText): string {
@@ -966,12 +966,9 @@ export function walkNoteSections(body: string): WalkedSection[] {
     const heading = role !== "text";
     const level = fenced[i] ? 0 : (HEADING_LEVEL.exec(line)?.[1]!.length ?? 0);
     let section = sections[sections.length - 1]!;
-    // A "#" heading never joins a section an outline title opened: that
-    // title has no level, so the heading is not under it.
     if (
       heading &&
       (section.sentences > 0 ||
-        (level > 0 && section.titled && section.depth === 0) ||
         (level > 0 && section.depth > 0 && level <= section.depth))
     ) {
       section = {
@@ -1103,8 +1100,8 @@ const OPEN_QUESTION_CUES =
   "open question*|question*|unclear|to be confirmed|tbd|à voir|à confirmer|à clarifier|à définir|à creuser|we don['’]t know|we do not know|no idea|on ne sait pas|je ne sais pas";
 
 /**
- * A slot left open with question marks ("for the roof : ??
- * (ask Sam)"): "??" standing alone, or "?" right after a label's ":" or "=".
+ * A slot left open with question marks (round 29: "for the gate : ??
+ * (try Elm)"): "??" standing alone, or "?" right after a label's ":" or "=".
  * One "?" alone in a table cell is not one.
  */
 const OPEN_SLOT = /(?<![\p{L}\p{N}?])\?{2,}(?!\S)|[:=][ \t]*\?+(?=\s|$)/u;
@@ -1159,8 +1156,8 @@ export function sectionRunnersUp(
  * English and French word lists): a need, options or possible solutions, a
  * decision, an open question, a strategy point. Each matches whole words,
  * any case; a cue ending in "*" matches any ending. A question the note
- * itself asks is an open question too ("And the cellar, how would we heat
- * it ?" has no cue word).
+ * itself asks is an open question too (round 28: "What about gravity, and how
+ * to link it to the fermentation theory ?" had no cue word).
  */
 const SIGNAL_CUES: ReadonlyArray<RegExp> = [
   // A need.
@@ -1242,8 +1239,8 @@ const isExplanationKey = (k: string): boolean =>
 /**
  * The share of an explanation's content words the note has for it to be the
  * note's. On the reviewed vault import the invented explanations scored 0 to
- * 0.67 (they reuse the subject's own words: "Basic layout of a sourdough
- * production line") and the ones taken from the note 0.83 to 1.
+ * 0.67 (they reuse the subject's own words: "Basic structure of the Standard
+ * Model of particle physics") and the ones taken from the note 0.83 to 1.
  */
 export const STATED_EXPLANATION_SHARE = 0.75;
 
@@ -1579,7 +1576,7 @@ export interface SourceText {
   /**
    * What a line is read under: the heading above it and, for a row of a
    * table, the table's header row (`lineContexts`). A name in a table row
-   * says nothing by itself; "## Hosted backends compared" and "| Name |
+   * says nothing by itself; "## Full backend services" and "| Name |
    * Self-Hosted | API |" say what it is.
    */
   context?: Map<string, string[]>;
@@ -2060,8 +2057,8 @@ const PLANNED_WORDS = new Set([
 
 /**
  * Words read on each side of an organisation word for a planned one:
- * "Planned company project", "une idée de startup", "la boutique que je
- * compte ouvrir" all fall within three words.
+ * "Planned company project", "une idée de startup", "les sociétés que je
+ * veux faire" all fall within three words.
  */
 export const PLANNED_WINDOW = 3;
 
@@ -2207,8 +2204,8 @@ export function structureFields(kind: KindShape): string[] {
 
 /**
  * An option taken, said in words (EN, FR; accents kept, lower case). A
- * strategy of doing something is one ("Strategy of renting a shared oven"); a
- * strategy named by a noun is not.
+ * strategy of doing something is one (round 30: "Strategy of maintaining a
+ * public paper" was made knowledge); a strategy named by a noun is not.
  */
 const CHOSEN_OPTION =
   /(?<!\p{L})(?:decided|chose|chosen|opted|we will|we'll|we use|going with|we go with|we thought of|that(?: is|'s) why we|(?:a|ont|avons) opté|opté pour|(?:a|ont|avons) choisi|choisie?s? de|(?:a|ont|avons) décidé|décidé de|on part sur|retenue?s?|c'est pourquoi nous|nous allons utiliser|on va utiliser|strategy (?:of \p{L}+ing|to (?!be )\p{L}+)|stratégie (?:de |d['’])\p{L}+(?:er|ir|re))(?!\p{L})|→ *(?:chosen|retenu|choisi)/u;
@@ -2242,8 +2239,8 @@ const IMPERATIVE_START =
 const PROS_CONS_LINE = /^(?:pros|cons|avantages|inconvénients)(?!\p{L})/u;
 
 /**
- * Does a decision's passage only open a comparison ("Printing
- * flyers:" over its "+ PROS" and "+ CONS")? It holds a pros or cons label, or
+ * Does a decision's passage only open a comparison (round 30: "Making
+ * vouchers:" over its "+ PROS" and "+ CONS")? It holds a pros or cons label, or
  * the note's next line is one. Pure.
  */
 export function weighsOptions(passage: string, source: SourceText): boolean {
@@ -2549,8 +2546,8 @@ const CONTACT_LIST =
   /(?<!\p{L})(?:contacts?|partners?|partnerships?|partenaires?|partenariats?)(?!\p{L})/u;
 
 /**
- * Is an organisation named in a list of contacts or partners (rule 4:
- * "Contacts from the craft fair" lists the organisations met)? The note's
+ * Is an organisation named in a list of contacts or partners (rule 4, round
+ * 31: "Contacts from veloExpo" lists the organisations met)? The note's
  * title, a line naming it or the heading that line is read under says so,
  * and the note says something of it besides its name (on the line naming it,
  * or under its own heading): a plain list of words is not one of
@@ -2946,10 +2943,10 @@ export function reviewExtractedRecord(
   // section copy, dropped and counted as such, which stays the more specific
   // verdict).
   const passage = excerpt;
-  // Never a restatement: a person or an organisation the model
+  // Never a restatement (round 29): a person or an organisation the model
   // drew, even retyped (a company of four in a contact note was folded as
   // the note), nor a record whose passage leaves a question open ("for the
-  // roof : ?? (ask Sam)"): the note does not answer it.
+  // gate : ?? (try Elm)"): the note does not answer it.
   const drawnAsIdentity =
     IDENTITY_KINDS.has(record.slug) || IDENTITY_KINDS.has(slug);
   const restatable =
@@ -3197,8 +3194,8 @@ export const DRAWN_BEFORE_TITLE_SHARE = 0.8;
 /**
  * The share of a passage's content words that ONE line of an older record's
  * body says to already hold it. An older body often rewords the note ("The 2nd
- * and 3rd batches are too sour…" for "But the other 2 batches from the
- * oven are too sour…": 10 words of 14), so runs of four words
+ * and 3rd generations are unstable…" for "But the other 2 generations of
+ * particles are unstable…": 10 words of 14), so runs of four words
  * (`copiedShare`) miss it. Lines of that note the body does not hold reach two
  * words of three at most.
  */
