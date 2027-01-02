@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
+import { brotliCompressSync, deflateSync, gzipSync } from "node:zlib";
 import { safePublicFetch, type AddressResolver } from "./pinned-fetch.js";
 import { isPublicAddress } from "./validate-url.js";
 
@@ -36,6 +37,22 @@ beforeAll(async () => {
           })
         );
       });
+      return;
+    }
+    const encoded = /^\/encoded\/(gzip|deflate|br|cut)$/.exec(req.url ?? "");
+    if (encoded) {
+      const json = JSON.stringify({ asked: req.headers["accept-encoding"] });
+      const kind = encoded[1]!;
+      const bytes =
+        kind === "br"
+          ? brotliCompressSync(json)
+          : kind === "deflate"
+            ? deflateSync(json)
+            : gzipSync(json);
+      res.writeHead(200, {
+        "content-encoding": kind === "cut" ? "gzip" : kind,
+      });
+      res.end(kind === "cut" ? bytes.subarray(0, 15) : bytes);
       return;
     }
     if (req.url === "/redirect-internal") {
@@ -273,6 +290,35 @@ describe("safePublicFetch — ports and abort", () => {
  * sandbox) sends through this door, so a body must arrive, and a streamed one
  * (multipart file parts read from storage) must arrive chunked, whole.
  */
+describe("safePublicFetch — a server that compresses anyway", () => {
+  const get = (path: string, method = "GET") =>
+    safePublicFetch(
+      `http://img.test:${port}${path}`,
+      { method, headers: { "Accept-Encoding": "zstd" } },
+      0,
+      {
+        resolve: table({ "img.test": ["127.0.0.1"] }),
+        isAllowedAddress: loopbackIsTheInternet,
+        ...anyPort,
+      }
+    );
+
+  it.each(["gzip", "deflate", "br"])(
+    "%s: asks for identity, and hands back the content",
+    async (kind) => {
+      const res = await get(`/encoded/${kind}`);
+      expect(res.headers.get("content-encoding")).toBeNull();
+      expect(res.headers.get("content-length")).toBeNull();
+      expect(await res.json()).toEqual({ asked: "identity" });
+    }
+  );
+
+  it("a compressed body cut short is an error, never a shorter content", async () => {
+    const res = await get("/encoded/cut");
+    await expect(res.text()).rejects.toThrow();
+  });
+});
+
 describe("safePublicFetch — request bodies", () => {
   const deps = {
     resolve: table({ "api.test": ["127.0.0.1"] }),

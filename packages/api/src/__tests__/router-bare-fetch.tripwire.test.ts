@@ -59,10 +59,6 @@ const KNOWN: Record<string, { count: number; reason: string }> = {
     count: 1,
     reason: "the operator's CONTROL_PLANE_URL source relay",
   },
-  "channels/feed-query-plan.ts": {
-    count: 1,
-    reason: "the control plane relay URL the pod is linked to",
-  },
   "workspaces/helpers.ts": {
     count: 2,
     reason: "the operator's CONTROL_PLANE_URL",

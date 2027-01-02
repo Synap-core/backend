@@ -14,6 +14,7 @@
 import { CpRelayVaultUnresolvedError, podCpAuthHeaders } from "@synap/database";
 import { createLogger } from "@synap-core/core";
 import { controlPlaneBaseUrl } from "@synap-core/core/control-plane-url";
+import { fetchRelay } from "@synap/feed-service";
 
 const logger = createLogger({ module: "feed-query-plan" });
 
@@ -81,7 +82,7 @@ export async function deriveFeedQueries(
   }
 
   try {
-    const res = await fetch(
+    const res = await fetchRelay(
       `${relayUrl.replace(/\/$/, "")}/api/sources/plan-queries`,
       {
         method: "POST",

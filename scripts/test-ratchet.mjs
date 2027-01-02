@@ -286,8 +286,6 @@ const TESTS_RUN_ELSEWHERE = {
   "packages/core":
     "its tests import @synap/database, a circular dependency (its test script says so)",
   "packages/test-e2e": "the API e2e job runs it (`pnpm test:e2e`)",
-  "packages/feed-service":
-    "its one test imports @synap-core/core, whose config needs a live database at import",
 };
 
 const TEST_FILE = /\.test\.(ts|tsx|mts|cts|js|mjs)$/;

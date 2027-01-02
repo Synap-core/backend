@@ -48,6 +48,12 @@ A pod that does not want a relay never creates a `cp-relay` config. A new
 provider is a new `ISourceProvider` registered in `src/index.ts`; its
 `meta.followerSearches` says what a follower may ask it, or `null`.
 
+A source's address is fetched through `providers/source-fetch.ts`: an outside
+address only, checked on every redirect. Two services of the operator may sit on
+the local network, matched by their exact origin: `RSSHUB_URL` for `rss-direct`
+and `http-api`, `CONTROL_PLANE_URL` for `cp-relay`. Any other private address is
+refused.
+
 ## Pipeline
 
 1. `feed-scheduler` (cron, every minute, `packages/jobs/src/workers/feed-scheduler.ts`)
@@ -90,8 +96,9 @@ it still names a `DirectRSSProvider` the package no longer contains.
 
 `deploy/docker-compose.yml` keeps an optional `rsshub` profile (`rsshub` and
 `browserless`, bound to `127.0.0.1`, on the sandbox network; set
-`RSSHUB_ACCESS_KEY`). No provider in the pod reads `RSSHUB_URL`; reaching
-RSSHub would go through a source config.
+`RSSHUB_ACCESS_KEY`). Follow one of its routes as a source (`rss-direct`, or
+`http-api` with `?format=json`) under the address set in `RSSHUB_URL`
+(`http://rsshub:1200` by default).
 
 ## History
 
