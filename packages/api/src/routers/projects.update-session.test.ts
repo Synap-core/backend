@@ -26,9 +26,15 @@ vi.mock("../utils/split-brain-service.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../utils/split-brain-service.js")>()),
   isPodReadOnly: vi.fn(async () => false),
 }));
-vi.mock("../services/projects/load-visible-project.js", () => ({
-  loadVisibleProject: async () => ({ id: PROJECT, workspaceId: null }),
-}));
+vi.mock(
+  "../services/projects/load-visible-project.js",
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import("../services/projects/load-visible-project.js")
+    >()),
+    loadVisibleProject: async () => ({ id: PROJECT, workspaceId: null }),
+  })
+);
 vi.mock("../services/projects/project-home.js", () => ({
   resolveProjectHomeChange: async () => undefined,
   stampProjectHomeUse: async () => undefined,
