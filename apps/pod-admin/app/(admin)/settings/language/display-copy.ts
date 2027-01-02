@@ -1,5 +1,5 @@
 /**
- * The "Display" card of Profile and security: the person's language and
+ * The card of Settings › Language and theme: the person's language and
  * their light or dark choice, as catalogs (`@synap-core/types/i18n`): English
  * is the source and the type. A language is named in its own words in every
  * catalog ("Français", "English"). DRAFT French ("vous"), awaiting the

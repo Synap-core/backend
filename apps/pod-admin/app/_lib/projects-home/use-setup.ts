@@ -55,8 +55,8 @@ export interface Setup {
   /** The pod keeps this list (the owner's), not this browser. */
   keptOnPod: boolean;
   retry: () => void;
-  /** The step is behind the person: "Later", or just installed (owner). */
-  settle: (id: SetupStepId) => Promise<void>;
+  /** The step was just installed (owner). */
+  installed: (id: SetupStepId) => Promise<void>;
   /** "Later" on a step. */
   later: (id: SetupStepId) => Promise<void>;
   close: () => Promise<void>;
@@ -91,7 +91,7 @@ export function useSetup(): Setup {
   const personal = useMemberSetupFacts(ids);
 
   const [seen, setSeen] = useState(false);
-  const [aside, setAside] = useState(false);
+  const [aside, setAside] = useState<SetupStepId[]>([]);
   const [closed, setClosed] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
@@ -107,11 +107,29 @@ export function useSetup(): Setup {
     if (drewSteps) setSeen(true);
   }, [drewSteps]);
 
+  // A set-aside step since done is no longer one: remembered past the journey,
+  // when the pod lists no step at all.
+  const doneIds =
+    view.kind === "steps"
+      ? view.steps.filter((s) => s.state === "done").map((s) => s.id)
+      : [];
+  const doneKey = doneIds.join();
+  useEffect(() => {
+    const done = doneKey.split(",");
+    if (aside.some((id) => done.includes(id)))
+      setAside(aside.filter((id) => !done.includes(id)));
+  }, [doneKey, aside]);
+
   const owner = audience.who === "owner";
-  const record = async (step: SetupStepId): Promise<boolean> => {
+  const record = async (
+    step: SetupStepId,
+    saved?: () => void
+  ): Promise<boolean> => {
     setSaving(true);
     setSaveFailed(false);
     const ok = await recordStart(step);
+    // Before the read below, which may already close the journey.
+    if (ok) saved?.();
     // Asked again even when refused: another tab may have moved the journey.
     await start.refetch();
     setSaveFailed(!ok);
@@ -119,8 +137,12 @@ export function useSetup(): Setup {
     return ok;
   };
 
-  const settle = async (id: SetupStepId) => {
-    if (owner) await record(id);
+  const installed = async (id: SetupStepId) => {
+    setAside((ids) => ids.filter((x) => x !== id));
+    // Past the steps (a set-aside one): nothing to record, the pod is asked.
+    if (view.kind === "finished") {
+      if (role === "admin") await start.refetch();
+    } else if (owner) await record(id);
     else personal.skip(id as WelcomeStepId);
   };
 
@@ -135,10 +157,20 @@ export function useSetup(): Setup {
       if (role === "admin") void start.refetch();
       personal.refetch();
     },
-    settle,
+    installed,
     later: async (id) => {
-      setAside(true);
-      await settle(id);
+      // Kept here once saved: after the journey the pod lists no step at all.
+      const already =
+        view.kind === "steps"
+          ? view.steps.filter((s) => s.state === "later").map((s) => s.id)
+          : [];
+      const keep = () =>
+        setAside((ids) => [...new Set([...ids, ...already, id])]);
+      if (owner) await record(id, keep);
+      else {
+        personal.skip(id as WelcomeStepId);
+        keep();
+      }
     },
     close: async () => {
       // Every step is settled by facts: one record lets the pod complete the

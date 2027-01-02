@@ -9,7 +9,7 @@ import type { Catalog } from "@synap-core/types/i18n";
 export const en = {
   "interfaces.title": "Interfaces",
   "interfaces.description": "The apps you open and the pages you share.",
-  readyMade: "Ready-made apps",
+  readyMade: "Ready-made spaces",
   "apps.title": "Apps",
   "apps.description": "Everything you can open, made here or connected.",
   "apps.showAll": "Show all apps",
@@ -38,7 +38,7 @@ export const fr: Catalog<typeof en> = {
   "interfaces.title": "Interfaces",
   "interfaces.description":
     "Les applications que vous ouvrez et les pages que vous partagez.",
-  readyMade: "Applications prêtes à l’emploi",
+  readyMade: "Espaces prêts à l’emploi",
   "apps.title": "Applications",
   "apps.description": "Tout ce que vous pouvez ouvrir, créé ici ou connecté.",
   "apps.showAll": "Afficher toutes les applications",

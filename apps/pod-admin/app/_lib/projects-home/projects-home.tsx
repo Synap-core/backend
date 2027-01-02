@@ -42,6 +42,7 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import Link from "next/link";
+import type { ReactNode } from "react";
 import { formatRelative } from "@synap-core/types/value-format";
 
 import {
@@ -95,7 +96,7 @@ import {
   type ProjectRowCard,
 } from "./projects-home-model";
 import { SetupCard } from "./setup-card";
-import { invitesToASpace } from "./setup-model";
+import { invitesToASpace, invitesToConnectAI } from "./setup-model";
 import { useSetup } from "./use-setup";
 
 const NO_FACTS: ReadonlyMap<string, ProposalFacts> = new Map();
@@ -105,7 +106,14 @@ const BOX =
 const DOOR =
   "rounded-md type-meta text-foreground/80 underline underline-offset-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
 
-export function ProjectsHome({ title }: { title: string }) {
+export function ProjectsHome({
+  title,
+  after,
+}: {
+  title: string;
+  /** What the page puts under its sections; `firstDay`: a step is still to do. */
+  after?: (firstDay: boolean) => ReactNode;
+}) {
   const t = useT(PROJECTS_HOME_CATALOGS);
   const role = useConsoleRole();
   const setup = useSetup();
@@ -130,10 +138,11 @@ export function ProjectsHome({ title }: { title: string }) {
         <ProjectsSection invited={invitesToASpace(setup.view, role)} />
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           <NeedsYouSection />
-          <AgentsSection />
+          <AgentsSection invited={invitesToConnectAI(setup.view)} />
         </div>
         {role === "admin" && <StuckWorkLine />}
       </div>
+      {after?.(firstDay || setup.view.kind === "loading")}
     </>
   );
 }
@@ -272,11 +281,11 @@ function ProjectRowCardView({
       }
       description={
         <>
-          <span className="line-clamp-1">
-            {p.mainGoal
-              ? t("projects.goal", { name: p.mainGoal.name })
-              : t("projects.noGoal")}
-          </span>
+          {p.mainGoal && (
+            <span className="line-clamp-1">
+              {t("projects.goal", { name: p.mainGoal.name })}
+            </span>
+          )}
           <PillarsLine mark={pillarsMark(p.rootHealth)} />
         </>
       }
@@ -456,7 +465,12 @@ function NeedsYouSection() {
 
 // ─── 3b. Agents at work ─────────────────────────────────────────────────────
 
-function AgentsSection() {
+function AgentsSection({
+  invited,
+}: {
+  /** The setup card already offers "Connect your AI": no second invitation. */
+  invited: boolean;
+}) {
   const t = useT(PROJECTS_HOME_CATALOGS);
   const isAdmin = useConsoleRole() === "admin";
   const agentsPage = navHref("agents");
@@ -473,6 +487,7 @@ function AgentsSection() {
   const read = sectionRead(roster);
   const agents = agentsAtWork(roster.data?.agents ?? [], moving.data);
   const movingFailed = sectionRead(moving) === "failed";
+  if (invited && read === "ready" && agents.total === 0) return null;
 
   return (
     <section className="flex flex-col gap-3">
@@ -552,7 +567,10 @@ function AgentRowView({ row, href }: { row: AgentRow; href: string }) {
   const second = row.doing
     ? t("agents.doing", { label: row.doing })
     : row.dutySentence;
-  const stateLabel = t(`agents.state.${row.state}`);
+  // "Not live" is the normal state: nothing is drawn for it.
+  const stateLabel =
+    row.state === "notLive" ? null : t(`agents.state.${row.state}`);
+  const about = [row.duty, where].filter((s): s is string => s !== null);
   return (
     <Link
       href={href}
@@ -568,11 +586,11 @@ function AgentRowView({ row, href }: { row: AgentRow; href: string }) {
             {/* A person's own assistant is stored with no name. */}
             {row.name?.trim() || t("agents.synapAi")}
           </span>
-          <span className="truncate text-foreground/65">
-            {[row.duty ?? t("agents.noDuty"), where]
-              .filter((s): s is string => s !== null)
-              .join(" · ")}
-          </span>
+          {about.length > 0 && (
+            <span className="truncate text-foreground/65">
+              {about.join(" · ")}
+            </span>
+          )}
         </span>
         {second && (
           <span className="truncate type-meta text-foreground/65">
@@ -580,12 +598,14 @@ function AgentRowView({ row, href }: { row: AgentRow; href: string }) {
           </span>
         )}
       </span>
-      <span className="flex shrink-0 items-center gap-1.5 type-meta text-foreground/65">
-        {row.state === "live" && (
-          <StatusDot kind="healthy" label={stateLabel} />
-        )}
-        <span aria-hidden={row.state === "live"}>{stateLabel}</span>
-      </span>
+      {stateLabel && (
+        <span className="flex shrink-0 items-center gap-1.5 type-meta text-foreground/65">
+          {row.state === "live" && (
+            <StatusDot kind="healthy" label={stateLabel} />
+          )}
+          <span aria-hidden={row.state === "live"}>{stateLabel}</span>
+        </span>
+      )}
     </Link>
   );
 }

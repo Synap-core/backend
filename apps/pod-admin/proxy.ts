@@ -58,6 +58,7 @@ import {
 import {
   CONSOLE_POD_ROLE_HEADER,
   CONSOLE_ROLE_HEADER,
+  CONSOLE_UNSETTLED_HEADER,
   CONSOLE_VIEW_AS_HEADER,
   isMatcherExcluded,
   isMemberConsolePath,
@@ -234,6 +235,10 @@ async function gate(req: NextRequest): Promise<NextResponse> {
       requestHeaders.set(CONSOLE_POD_ROLE_HEADER, shown.podRole);
     }
     requestHeaders.set(CONSOLE_VIEW_AS_HEADER, shown.viewAs);
+  }
+  // Asked, and an answer is missing (`role` is null where it was not asked).
+  if (answers.role !== null && !shown?.settled) {
+    requestHeaders.set(CONSOLE_UNSETTLED_HEADER, "1");
   }
   if (speaksReaderLocale(path)) requestHeaders.set(READER_LOCALE_HEADER, "1");
 

@@ -106,6 +106,9 @@ export function isSelfService(path: string): boolean {
     // Your OWN passkeys, the same card on its own page (the door every "Add
     // a passkey" opens): scoped to the caller's account like the page above.
     path === "/settings/security/passkeys" ||
+    // Your OWN language and light or dark choice: `users.setLocale` writes the
+    // caller's account, the mode stays in their browser. No reach.
+    path === "/settings/language" ||
     // Linking YOUR Synap Cloud account (the CP claim-access hop lands here).
     // The pod's identity-link door binds only the caller's own session, so
     // requiring pod_admin would stop every member from linking theirs.
@@ -395,6 +398,7 @@ const BANNED_ADMIN_PREFIXES = [
   "access/requests/",
   "my-*",
   "settings/security",
+  "settings/language",
   "link-cloud",
   "oauth/consent",
 ] as const;
@@ -457,6 +461,13 @@ export function showsConsoleRole(path: string): boolean {
 export const CONSOLE_POD_ROLE_HEADER = "x-pod-console-pod-role";
 export const CONSOLE_VIEW_AS_HEADER = "x-pod-console-view-as";
 
+/**
+ * Set by the proxy when it asked the pod which console to show and an answer
+ * is missing: the layout then draws the smaller console, and the shell asks
+ * again (`use-ask-role-again.ts`). Never read as a role.
+ */
+export const CONSOLE_UNSETTLED_HEADER = "x-pod-console-unsettled";
+
 /** Who the viewer is on the pod, and the level they view the console as. */
 export interface ViewAs {
   podRole: PodAdminRoleName | null;
@@ -514,6 +525,10 @@ export function consoleShown(
     return { role: "admin", podRole: null, viewAs: "admin", settled: false };
   }
   const { podRole } = answer;
+  // Neither owner nor admin by name: the console the pod said, within the gate.
+  if (podRole === null) {
+    return { role: answer.view, podRole, viewAs: answer.view, settled: true };
+  }
   const viewAs = clampViewAs(podRole, answer.viewAs);
   return {
     role: consoleViewFor(podRole, viewAs),

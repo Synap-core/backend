@@ -21,7 +21,7 @@ const json = (body: unknown, status = 200) =>
 
 /** `preferences.consoleView`'s tRPC envelope. */
 const consoleView = (
-  podRole: "owner" | "admin" | null,
+  podRole: string | null,
   viewAs: "owner" | "admin" | "member"
 ) =>
   json({
@@ -334,6 +334,31 @@ describe("which console the person is shown (View as, decision 7020a986)", () =>
     expect(answers.role).toBe("member");
     expect(answers.shown?.role).toBe("member");
     expect(answers.shown?.podRole).toBeNull();
+  });
+
+  it("a role it does not know is an answer: the console the pod named, kept", async () => {
+    for (const [probe, viewAs, role] of [
+      [200, "admin", "admin"],
+      [200, "member", "member"],
+      [403, "admin", "member"],
+    ] as const) {
+      vi.resetModules();
+      gate = await import("./gate-cache");
+      const p = pod(
+        () => json(ACTIVE),
+        () => json({}, probe),
+        () => consoleView("editor", viewAs)
+      );
+      const { shown } = await gate.gateAnswers(caller(SESSION_A), true);
+      expect(shown).toEqual({
+        role,
+        podRole: null,
+        viewAs: role,
+        settled: true,
+      });
+      await gate.gateAnswers(caller(SESSION_A), true);
+      expect(p.viewCalls()).toBe(1);
+    }
   });
 
   it("an unread view shows what the probe said, and is asked again", async () => {

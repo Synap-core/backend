@@ -87,13 +87,13 @@ describe("the shell's catalogs", () => {
     expect(fr["settings.page.renderers"]).toBe(displayFr["part.renderers"]);
   });
 
-  it("has the word 'Display' (or its French) nowhere but on the two Settings pages it names", () => {
+  it("has the word 'Display' (or its French) nowhere but on the Settings page it names", () => {
     // The menu says Interfaces (decision 7020a986). "Display" is the registry
     // noun for a renderer, so nowhere else in the shell says it.
     for (const [key, text] of Object.entries({ ...en })) {
       expect(`${key} ${text}`, key).not.toMatch(/display/i);
     }
-    const named = ["settings.page.look", "settings.page.renderers"];
+    const named = ["settings.page.renderers"];
     for (const [key, text] of Object.entries({ ...fr })) {
       if (named.includes(key)) continue;
       expect(`${key} ${text}`, key).not.toMatch(/apparence|affichage/i);

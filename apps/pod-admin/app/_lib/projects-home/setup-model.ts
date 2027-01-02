@@ -49,10 +49,11 @@ export type SetupView =
       settled: number;
     }
   /**
-   * Every step settled. `record`: the pod still has to be told. `setAside`:
-   * one was left for later, so the person is not told they are set up.
+   * Every step settled. `record`: the pod still has to be told. `later`: the
+   * steps left for later, still offered, each with its own button; with one,
+   * the person is not told they are set up.
    */
-  | { kind: "finished"; record: boolean; setAside: boolean };
+  | { kind: "finished"; record: boolean; later: SetupStepId[] };
 
 // ─── Whose setup ────────────────────────────────────────────────────────────
 
@@ -161,15 +162,20 @@ export function setupView(input: {
   personal: MemberSetup;
   /** The card drew a step to do since this page opened. */
   seen: boolean;
-  /** "Later" was chosen since this page opened. */
-  setAside?: boolean;
+  /** The steps set aside since this page opened: the pod may stop listing them. */
+  setAside?: readonly SetupStepId[];
 }): SetupView {
   const { audience, seen } = input;
-  const finished = (record: boolean, steps: SetupStep[] = []): SetupView => ({
-    kind: "finished",
-    record,
-    setAside: Boolean(input.setAside) || steps.some((s) => s.state === "later"),
-  });
+  const finished = (record: boolean, steps: SetupStep[] = []): SetupView => {
+    const done = new Set(
+      steps.filter((s) => s.state === "done").map((s) => s.id)
+    );
+    const later = [
+      ...steps.filter((s) => s.state === "later").map((s) => s.id),
+      ...(input.setAside ?? []).filter((id) => !done.has(id)),
+    ];
+    return { kind: "finished", record, later: [...new Set(later)] };
+  };
   switch (audience.who) {
     case "failed":
       return { kind: "failed" };
@@ -221,6 +227,18 @@ export function invitesToASpace(view: SetupView, role: ConsoleRole): boolean {
     view.kind === "steps" &&
     view.steps.some(
       (s) => s.id === "intent" || (s.id === "projects" && s.state !== "done")
+    )
+  );
+}
+
+/** The card already offers "Connect your AI" (or will in a moment). */
+export function invitesToConnectAI(view: SetupView): boolean {
+  if (view.kind === "loading") return true;
+  if (view.kind === "finished") return view.later.includes("ai");
+  return (
+    view.kind === "steps" &&
+    view.steps.some(
+      (s) => s.id === "ai" && (s.state === "open" || s.state === "later")
     )
   );
 }

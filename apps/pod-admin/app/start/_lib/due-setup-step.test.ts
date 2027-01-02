@@ -15,14 +15,14 @@
  *  - no answer (failed, or not asked in this page life): nothing.
  */
 import { describe, expect, it } from "vitest";
-import { STEPS_WITH_PAGE, dueSetupStep } from "./start-model";
+import { TRAIL_STEPS, dueSetupStep } from "./start-model";
 
 const DEEP = "/settings/members";
 
 describe("dueSetupStep", () => {
-  it("names the step that is due (derived over every step with a page)", () => {
-    expect(STEPS_WITH_PAGE.length).toBe(5);
-    for (const step of STEPS_WITH_PAGE) {
+  it("names the step that is due (derived over every step of the trail)", () => {
+    expect(TRAIL_STEPS.length).toBe(5);
+    for (const step of TRAIL_STEPS) {
       expect(
         dueSetupStep({
           role: "admin",
@@ -61,8 +61,7 @@ describe("dueSetupStep", () => {
     for (const pathname of [
       "/start",
       "/start/access",
-      "/start/tools",
-      "/start/defaults",
+      "/start/ai",
       "/login",
       "/login/two-factor",
     ]) {

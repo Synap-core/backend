@@ -12,7 +12,6 @@ import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { START_STEP_IDS } from "@synap-core/types/onboarding/start";
 
 const { pod, requestHeaders, Redirect } = vi.hoisted(() => {
   class Redirect extends Error {
@@ -62,54 +61,24 @@ vi.mock("./_lib/pod-purpose-question", async () => {
   };
 });
 
-// The one-flow steps' islands read the Marketplace and the pod over tRPC; this
-// file renders their server pages with no provider, so each stands in with a
-// marker: what is asserted is the gate and the frame the page draws.
-vi.mock("./tools/ToolsStepForm", async () => {
-  const { createElement: h } = await import("react");
-  return {
-    ToolsStepForm: (p: { intent: string | null }) =>
-      h("section", { "data-tools": p.intent ?? "" }, "Add your tools"),
-  };
-});
-vi.mock("./projects/ProjectsStepForm", async () => {
-  const { createElement: h } = await import("react");
-  return {
-    ProjectsStepForm: (p: { intent: string | null }) =>
-      h(
-        "section",
-        { "data-projects": p.intent ?? "" },
-        "Start your first projects"
-      ),
-  };
-});
+// The AI step's island reads the pod over tRPC; this file renders its server
+// page with no provider, so it stands in with a marker: what is asserted is the gate and the frame the page draws.
 vi.mock("./ai/AiStepForm", async () => {
   const { createElement: h } = await import("react");
   return {
     AiStepForm: () => h("section", { "data-ai": "" }, "Connect your AI"),
   };
 });
-vi.mock("./apps/AppsStepForm", async () => {
-  const { createElement: h } = await import("react");
-  return {
-    AppsStepForm: () =>
-      h("section", { "data-apps": "" }, "The apps you can use now"),
-  };
-});
-
 import RootPage from "../page";
 import StartAccessPage from "./access/page";
 import StartAiPage from "./ai/page";
-import StartAppsPage from "./apps/page";
-import StartDefaultsPage from "./defaults/page";
 import StartPage from "./page";
-import StartProjectsPage from "./projects/page";
-import StartToolsPage from "./tools/page";
+import { consoleRedirects } from "../../lib/console-nav";
 import { StartIntentForm } from "./StartIntentForm";
 import {
   intentModel,
   intentPatch,
-  STEPS_WITH_PAGE,
+  TRAIL_STEPS,
   startStepHref,
   type CloudState,
   type StartCard,
@@ -240,20 +209,30 @@ function pageExists(pathname: string, dir = join(__dirname, "..")): boolean {
 describe("every start step resolves to a page that exists", () => {
   it("the page finder sees real pages and misses fake ones", () => {
     expect(pageExists("/start")).toBe(true);
-    expect(pageExists("/start/defaults")).toBe(true);
     expect(pageExists("/start/access")).toBe(true);
-    expect(pageExists("/start/tools")).toBe(true);
-    expect(pageExists("/start/projects")).toBe(true);
-    expect(pageExists("/start/apps")).toBe(true);
     expect(pageExists("/start/ai")).toBe(true);
     expect(pageExists("/home")).toBe(true);
     expect(pageExists("/start/views")).toBe(false);
   });
 
-  it.each(START_STEP_IDS)("%s", (step) => {
-    const href = startStepHref(step);
-    expect(pageExists(new URL(href, "http://x").pathname)).toBe(true);
-  });
+  it.each(["start:intent", "start:ai", "start:access"] as const)(
+    "%s",
+    (step) => {
+      expect(pageExists(startStepHref(step))).toBe(true);
+    }
+  );
+
+  it.each(["tools", "projects", "apps", "defaults"])(
+    "/start/%s is gone, and its old address opens Home",
+    (step) => {
+      expect(pageExists(`/start/${step}`)).toBe(false);
+      expect(consoleRedirects()).toContainEqual({
+        source: `/start/${step}`,
+        destination: "/home",
+        permanent: false,
+      });
+    }
+  );
 });
 
 // ── /start: resume ──────────────────────────────────────────────────────────
@@ -317,7 +296,7 @@ describe("/start is the first question; past it, Home holds the steps", () => {
     ]);
     // React's server renderer writes `checked` before `value` on an <input>.
     expect(html).toMatch(/checked="" value="content-os"/);
-    expect(html).toContain(`Step 1 of ${STEPS_WITH_PAGE.length}`);
+    expect(html).toContain(`Step 1 of ${TRAIL_STEPS.length}`);
   });
 
   it("the intent step renders S1 in the Island frame", async () => {
@@ -330,7 +309,7 @@ describe("/start is the first question; past it, Home holds the steps", () => {
     expect(html.indexOf("data-pod-purpose")).toBeLessThan(
       html.indexOf("What should Synap run first?")
     );
-    expect(html).toContain(`Step 1 of ${STEPS_WITH_PAGE.length}`);
+    expect(html).toContain(`Step 1 of ${TRAIL_STEPS.length}`);
     expect(html).toContain("Signed in as");
     expect(html).toContain("Everything stays on your pod ·");
   });
@@ -442,27 +421,6 @@ describe("S1 as rendered", () => {
   });
 });
 
-// ── /start/defaults ─────────────────────────────────────────────────────────
-
-describe("/start/defaults opens only on a real answer", () => {
-  it("renders while the journey is open past the work question", async () => {
-    answer("onboarding.startState", state({ next: "start:tools" }));
-    expect(await landing(() => StartDefaultsPage())).toBe("(rendered)");
-  });
-
-  it("the work question comes first", async () => {
-    answer("onboarding.startState", state({ next: "start:intent" }));
-    expect(await landing(() => StartDefaultsPage())).toBe("/start");
-  });
-
-  it("a finished journey goes Home; a FAILED read goes Home with the failure", async () => {
-    answer("onboarding.startState", state({ next: null, due: false }));
-    expect(await landing(() => StartDefaultsPage())).toBe("/home");
-    fail("onboarding.startState");
-    expect(await landing(() => StartDefaultsPage())).toBe("/home");
-  });
-});
-
 // ── /start/access ───────────────────────────────────────────────────────────
 
 describe("/start/access opens only on a real answer", () => {
@@ -484,76 +442,27 @@ describe("/start/access opens only on a real answer", () => {
   });
 });
 
-// ── /start/defaults: off the trail, still reachable ─────────────────────────
+// ── /start/ai ───────────────────────────────────────────────────────────────
 
-describe("the defaults page left the trail but still resolves", () => {
-  it("is not a step with a number on the trail, and its href stays", () => {
-    expect(STEPS_WITH_PAGE).not.toContain("start:defaults");
-    expect(startStepHref("start:defaults")).toBe("/start/defaults");
+describe("/start/ai opens only on a real answer", () => {
+  it("renders in the Island frame with its place on the trail", async () => {
+    answer("onboarding.startState", state({ next: "start:ai" }));
+    const page = await StartAiPage();
+    const html = renderToStaticMarkup(page as ReactElement);
+    expect(html).toContain("Step 4 of 5");
+    expect(html).toContain("data-ai");
+    expect(html).toContain("Everything stays on your pod ·");
   });
-});
 
-// ── /start/tools, /start/projects, /start/apps ──────────────────────────────
+  it("the work question comes first", async () => {
+    answer("onboarding.startState", state({ next: "start:intent" }));
+    expect(await landing(() => StartAiPage())).toBe("/start");
+  });
 
-const ONE_FLOW_PAGES = [
-  ["tools", "start:tools", StartToolsPage, "Step 2 of 5", "data-tools"],
-  [
-    "projects",
-    "start:projects",
-    StartProjectsPage,
-    "Step 3 of 5",
-    "data-projects",
-  ],
-  ["apps", "start:apps", StartAppsPage, "Step 5 of 5", "data-apps"],
-  ["ai", "start:ai", StartAiPage, "Step 4 of 5", "data-ai"],
-] as const;
-
-describe.each(ONE_FLOW_PAGES)(
-  "/start/%s opens only on a real answer",
-  (_name, step, Page, stepWords, marker) => {
-    it("renders in the Island frame with its place on the trail", async () => {
-      answer("onboarding.startState", state({ next: step }));
-      const page = await Page();
-      const html = renderToStaticMarkup(page as ReactElement);
-      expect(html).toContain(stepWords);
-      expect(html).toContain(marker);
-      expect(html).toContain("Everything stays on your pod ·");
-    });
-
-    it("the work question comes first", async () => {
-      answer("onboarding.startState", state({ next: "start:intent" }));
-      expect(await landing(() => Page())).toBe("/start");
-    });
-
-    it("a finished journey goes Home; a FAILED read goes Home with the failure", async () => {
-      answer("onboarding.startState", state({ next: null, due: false }));
-      expect(await landing(() => Page())).toBe("/home");
-      fail("onboarding.startState");
-      expect(await landing(() => Page())).toBe("/home");
-    });
-  }
-);
-
-describe("the recorded intent reaches the tools and projects steps", () => {
-  const withIntent = (slug: string) =>
-    state({
-      next: "start:tools",
-      journey: {
-        status: "active",
-        progress: {
-          values: {
-            start: { v: 1, intent: { slug, source: "here", at: "x" } },
-          },
-        },
-      },
-    });
-
-  it.each([
-    [StartToolsPage, 'data-tools="builder"'],
-    [StartProjectsPage, 'data-projects="builder"'],
-  ] as const)("passes the start slug down", async (Page, attr) => {
-    answer("onboarding.startState", withIntent("builder"));
-    const html = renderToStaticMarkup((await Page()) as ReactElement);
-    expect(html).toContain(attr);
+  it("a finished journey goes Home; a FAILED read goes Home with the failure", async () => {
+    answer("onboarding.startState", state({ next: null, due: false }));
+    expect(await landing(() => StartAiPage())).toBe("/home");
+    fail("onboarding.startState");
+    expect(await landing(() => StartAiPage())).toBe("/home");
   });
 });

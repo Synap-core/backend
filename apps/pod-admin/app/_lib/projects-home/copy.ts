@@ -19,7 +19,6 @@ export const en = {
   "setup.setAside": "Set aside for later",
   "setup.finished": "You are set up. This card does not come back.",
   "setup.finished.here": "You are set up.",
-  "setup.finishedLater": "You can finish the rest from Settings",
   "description.first.owner": "Your pod is ready. A few steps, in any order.",
   "description.first.member":
     "Welcome. Do these when you like: the rest already works.",
@@ -34,7 +33,7 @@ export const en = {
   "setup.tools.title": "Give your agents tools",
   "setup.tools.line": "Drive, calendar, payments: what they may use",
   "setup.tools.action": "Choose tools",
-  "setup.projects.title": "Start from a ready-made space",
+  "setup.projects.title": "Start from ready-made spaces",
   "setup.projects.line": "Ready to use, yours to change",
   "setup.projects.action": "See spaces",
   "setup.accounts.title": "Connect your accounts",
@@ -62,7 +61,6 @@ export const en = {
   "projects.needsFloor": "{n}+ need you",
   "projects.needsFailed": "Couldn’t count what needs you on these projects.",
   "projects.goal": "Goal: {name}",
-  "projects.noGoal": "No goal yet",
   "projects.goalsClosed": "{closed} of {total} goals closed",
   "projects.pillars":
     "{n, plural, one {{moving} of # space moving} other {{moving} of # spaces moving}}",
@@ -81,13 +79,11 @@ export const en = {
   "agents.none":
     "No agent is connected yet. Connect the AI you already use and give it a duty; its work shows here.",
   "agents.none.door": "Connect an agent",
-  "agents.noDuty": "No duty yet",
   "agents.synapAi": "Synap AI",
   "agents.on": "on {name}",
   "agents.lastSeenOn": "last seen on {name}",
   "agents.doing": "Working on: {label}",
   "agents.state.live": "Live",
-  "agents.state.notLive": "Not live",
   "agents.state.paused": "Paused",
   "agents.workFailed": "Couldn’t read what they are working on.",
   "stuck.more": "{n, plural, one {and # more check} other {and # more checks}}",
@@ -108,7 +104,6 @@ export const fr: Catalog<typeof en> = {
   "setup.setAside": "Remis à plus tard",
   "setup.finished": "Tout est prêt. Cette carte ne reviendra pas.",
   "setup.finished.here": "Tout est prêt.",
-  "setup.finishedLater": "Vous pourrez terminer le reste depuis les Réglages",
   "description.first.owner":
     "Votre pod est prêt. Quelques étapes, dans l’ordre que vous voulez.",
   "description.first.member":
@@ -124,7 +119,7 @@ export const fr: Catalog<typeof en> = {
   "setup.tools.title": "Donner des outils à vos agents",
   "setup.tools.line": "Drive, agenda, paiements : ce qu’ils peuvent utiliser",
   "setup.tools.action": "Choisir des outils",
-  "setup.projects.title": "Partir d’un espace prêt à l’emploi",
+  "setup.projects.title": "Partir d’espaces prêts à l’emploi",
   "setup.projects.line": "Prêt à l’emploi, à adapter comme vous voulez",
   "setup.projects.action": "Voir les espaces",
   "setup.accounts.title": "Connecter vos comptes",
@@ -156,7 +151,6 @@ export const fr: Catalog<typeof en> = {
   "projects.needsFailed":
     "Impossible de compter ce qui vous attend sur ces projets.",
   "projects.goal": "Objectif : {name}",
-  "projects.noGoal": "Pas encore d’objectif",
   "projects.goalsClosed": "{closed} objectifs clos sur {total}",
   "projects.pillars":
     "{n, plural, one {{moving} espace sur # avance} other {{moving} sur # espaces avancent}}",
@@ -175,13 +169,11 @@ export const fr: Catalog<typeof en> = {
   "agents.none":
     "Aucun agent n’est encore connecté. Connectez l’IA que vous utilisez déjà et donnez-lui une mission ; son travail s’affiche ici.",
   "agents.none.door": "Connecter un agent",
-  "agents.noDuty": "Pas encore de mission",
   "agents.synapAi": "Synap AI",
   "agents.on": "sur {name}",
   "agents.lastSeenOn": "vu pour la dernière fois sur {name}",
   "agents.doing": "Travaille sur : {label}",
   "agents.state.live": "En ligne",
-  "agents.state.notLive": "Hors ligne",
   "agents.state.paused": "En pause",
   "agents.workFailed": "Impossible de lire ce sur quoi ils travaillent.",
   "stuck.more":

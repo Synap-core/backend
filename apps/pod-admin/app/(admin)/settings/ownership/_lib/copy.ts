@@ -31,7 +31,6 @@ export const en = {
     "The email may still arrive, but nothing confirmed it. To be sure, send them this link yourself:",
   "owner.dialog.mail.not_sent":
     "No email went out ({reason}). Send them this link yourself:",
-  "owner.dialog.copy": "Copy the link",
   "owner.pending": "Invited to own this pod · {expiry}",
   "owner.pending.copy": "Copy a new link",
   "owner.pending.copied": "New link copied. The previous link no longer works.",
@@ -68,7 +67,6 @@ export const fr: Catalog<typeof en> = {
     "L’e-mail peut encore arriver, mais rien ne le confirme. Pour être sûr, envoyez-lui ce lien vous-même :",
   "owner.dialog.mail.not_sent":
     "Aucun e-mail n’est parti ({reason}). Envoyez-lui ce lien vous-même :",
-  "owner.dialog.copy": "Copier le lien",
   "owner.pending": "Invité à devenir propriétaire du pod · {expiry}",
   "owner.pending.copy": "Copier un nouveau lien",
   "owner.pending.copied":

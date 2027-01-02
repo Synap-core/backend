@@ -228,6 +228,7 @@ describe("Settings (decision 7020a986)", () => {
     "you",
     [
       "profile",
+      "language",
       "myConnections",
       "myDevices",
       "notifications",
@@ -277,6 +278,7 @@ describe("Settings (decision 7020a986)", () => {
     for (const [path, page] of [
       ["/settings/security", "profile"],
       ["/settings/security/passkeys", "profile"],
+      ["/settings/language", "language"],
       ["/my-connections", "myConnections"],
       ["/apps/app_1", "myConnections"],
       ["/my-devices/d1", "myDevices"],
@@ -503,6 +505,10 @@ describe("consoleRedirects", () => {
       ],
       ["/runs", "focus=(?<id>[A-Za-z0-9_-]{1,64})", "/open/:id", false],
       ["/overview", null, "/home", false],
+      ["/start/tools", null, "/home", false],
+      ["/start/projects", null, "/home", false],
+      ["/start/apps", null, "/home", false],
+      ["/start/defaults", null, "/home", false],
       ["/templates", null, "/processes", false],
       ["/templates/:id", null, "/processes/:id", false],
       ["/rules/:id", null, "/automations/:id", false],

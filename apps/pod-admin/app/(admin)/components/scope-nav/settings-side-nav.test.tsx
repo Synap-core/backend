@@ -36,6 +36,7 @@ import { ShellSideNav } from "./shell-nav";
 
 const YOU = [
   "/settings/security",
+  "/settings/language",
   "/my-connections",
   "/my-devices",
   "/my-notifications",

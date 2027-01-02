@@ -56,6 +56,7 @@ import {
   useConsoleRole,
   useViewAs,
 } from "./side-nav-role";
+import { useAskRoleAgain } from "./use-ask-role-again";
 import { useAttentionLive } from "./use-attention-live";
 import { ViewAsBanner } from "./view-as";
 
@@ -79,6 +80,8 @@ interface AdminShellProps {
   role: ConsoleRole;
   /** Their pod role and the level they view the console as. */
   view: ViewAs;
+  /** The pod left a read unanswered: `role` is a stand-in, ask again. */
+  unsettled?: boolean;
   children: ReactNode;
 }
 
@@ -88,6 +91,7 @@ export function AdminShell({
   podHost,
   role,
   view,
+  unsettled = false,
   children,
 }: AdminShellProps) {
   const [navOpen, setNavOpen] = useState(false);
@@ -103,6 +107,7 @@ export function AdminShell({
   // The needs-you reads refresh when the pod says what they count changed
   // (one socket per tab, decision 9e1e17fb).
   useAttentionLive();
+  useAskRoleAgain(unsettled);
 
   return (
     <ConsoleRoleProvider role={role} view={view}>

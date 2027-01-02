@@ -1,9 +1,8 @@
 "use client";
 
 /**
- * Profile and security — your ways to confirm it's you, how you sign in, for
- * THIS pod, and your own display choices (`display-card.tsx`, last). The first
- * two sections (founder, 7 Nov 2026, session 539e519b; finding
+ * Profile and security — your ways to confirm it's you and how you sign in,
+ * for THIS pod. The two sections (founder, 7 Nov 2026, session 539e519b; finding
  * 020455d5: they were spread over four places under two names):
  *
  *   Ways to confirm it's you (`WaysInSection`, also the onboarding step's
@@ -48,7 +47,6 @@ import {
 } from "lucide-react";
 import {
   CLOUD_TRUST_OPTIONS,
-  CREATE_RECOVERY_CODES_LABEL,
   recoveryCodesMark,
   type AccountRecoveryStatus,
   type CloudTrustMode,
@@ -87,14 +85,17 @@ import { DeviceLinkRequests } from "../../../_lib/presence/device-link/DeviceLin
 import { signInHref } from "../../../../lib/sign-in-href";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { en as shellEn, fr as shellFr } from "../../components/copy";
-import { DisplayCard } from "./display-card";
 import { WayForward } from "../../../_lib/presence/way-forward";
 import { actionLook } from "../../../_lib/keep-access/quiet-action";
 import { TWO_FACTOR_ANCHOR } from "./two-factor-path";
 import { ResourceRowError } from "../../components/resource-row";
+import { en, fr } from "./copy";
 
 const SECURITY_PATH = "/settings/security";
 const SHELL = { en: shellEn, fr: shellFr };
+const CATALOGS = { en, fr };
+
+type T = ReturnType<typeof useT<typeof en>>;
 /** Kratos v1.3.1 `text.NewRecoverySuccessful` (InfoSelfServiceSettingsRecoverySuccessful). */
 const KRATOS_RECOVERY_SUCCESSFUL = 1060001;
 const PASSWORD_GROUPS = ["password"] as const;
@@ -125,6 +126,7 @@ export function SecurityView({
   email: string | null;
 }) {
   const shell = useT(SHELL);
+  const t = useT(CATALOGS);
   const { status, setStatus, loadStatus } =
     useAccountRecoveryStatus(SECURITY_PATH);
   const [recovered, setRecovered] = useState(false);
@@ -146,13 +148,12 @@ export function SecurityView({
               variant="flat"
               startContent={<Cloud className="ml-1 h-3 w-3" />}
             >
-              Signed in with Synap Cloud
+              {t("header.cloudOnly")}
             </Chip>
           ) : null}
         </div>
         <p className="type-caption text-foreground/60">
-          How {email ?? "you"} sign{email ? "s" : ""} in to this pod, and how to
-          get back in.
+          {email ? t("header.leadEmail", { email }) : t("header.lead")}
         </p>
       </header>
 
@@ -164,7 +165,7 @@ export function SecurityView({
           role="status"
         >
           <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" />
-          <span>{RECOVERED_COPY}</span>
+          <span>{t("recovered")}</span>
         </div>
       ) : null}
 
@@ -174,7 +175,7 @@ export function SecurityView({
           section === "sign-in" ? (
             <section key="sign-in" className="flex flex-col gap-5">
               <h2 className="type-body font-semibold text-foreground">
-                Signing in
+                {t("signIn.title")}
               </h2>
               <div id="password" className="scroll-mt-6">
                 <PasswordCard
@@ -204,7 +205,6 @@ export function SecurityView({
             />
           )
         )}
-        <DisplayCard />
       </div>
     </div>
   );
@@ -213,8 +213,7 @@ export function SecurityView({
 // ─── shared bits ─────────────────────────────────────────────────────────
 
 /** Shown when a completed recovery lands here with a privileged session. */
-export const RECOVERED_COPY =
-  "You're back in. Set a new password within 15 minutes.";
+export const RECOVERED_COPY = en.recovered;
 
 /**
  * Just recovered ⇒ signing in comes first: a new password is the one job
@@ -305,12 +304,18 @@ function LoadFailed({
   detail?: string | null;
   onRetry: () => void;
 }) {
+  const t = useT(CATALOGS);
   return (
     <ResourceRowError
       message={message}
       hint={
         detail ? (
-          <CopyButton text={detail} label="Copy details" variant="light" />
+          <CopyButton
+            text={detail}
+            label={t("copyDetails")}
+            copiedLabel={t("copied")}
+            variant="light"
+          />
         ) : undefined
       }
       onRetry={onRetry}
@@ -323,20 +328,20 @@ type RefusalView = { error: string; detail?: string };
 const RECOVERY_CODES_ANCHOR = "recovery-codes";
 
 /** One fixed sentence per refusal code — the pod's own message is detail only. */
-function refusalSentence(error: string): string {
+function refusalSentence(error: string, t: T): string {
   switch (error) {
     case "reauth_required":
-      return "This needs a recent sign-in.";
+      return t("refusal.reauth");
     case "cloud_session_not_allowed":
-      return "A Synap Cloud sign-in can't change this.";
+      return t("refusal.cloudSession");
     case "forbidden":
-      return "Only the pod owner can change this.";
+      return t("refusal.forbidden");
     case "presence_required":
-      return "Not changed: new recovery codes need you to confirm it is you, with your passkey, Face ID, your authenticator app or one of your current recovery codes.";
+      return t("refusal.presence");
     case "owner_needs_pod_sign_in":
-      return "An owner signs in only with Synap Cloud. Each owner needs a password or passkey on this pod before Synap Cloud sign-in can be turned off.";
+      return t("refusal.ownerPodSignIn");
     default:
-      return "Couldn't save that. Try again.";
+      return t("refusal.other");
   }
 }
 
@@ -354,6 +359,7 @@ function Refusal({
   /** The door only takes a credential presented at the pod (a first factor). */
   podCredential?: boolean;
 }) {
+  const t = useT(CATALOGS);
   // A Synap Cloud sign-in never confirms these: what works depends on what
   // the person holds, so the way on is chosen from that (`WayForward`).
   if (
@@ -368,7 +374,7 @@ function Refusal({
     >
       <span className="flex items-start gap-2">
         <Lock className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
-        {refusalSentence(error)}
+        {refusalSentence(error, t)}
       </span>
       <div className="flex flex-wrap gap-2">
         {error === "reauth_required" ? (
@@ -379,11 +385,16 @@ function Refusal({
             variant="flat"
             radius="md"
           >
-            Sign in again
+            {t("signInAgain")}
           </Button>
         ) : null}
         {error !== "reauth_required" && detail ? (
-          <CopyButton text={detail} label="Copy details" variant="light" />
+          <CopyButton
+            text={detail}
+            label={t("copyDetails")}
+            copiedLabel={t("copied")}
+            variant="light"
+          />
         ) : null}
       </div>
     </div>
@@ -410,6 +421,7 @@ function RecoveryCodesCard({
   onChanged: () => Promise<void>;
   email: string | null;
 }) {
+  const t = useT(CATALOGS);
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [refusal, setRefusal] = useState<RefusalView | null>(null);
@@ -450,15 +462,27 @@ function RecoveryCodesCard({
 
   const codes = status.kind === "ready" ? status.data.recoveryCodes : null;
   const mark = codes ? recoveryCodesMark(codes) : null;
+  // The shared mark gives the tone; its words come from this page's catalog.
+  const markLabel =
+    !codes || !mark
+      ? ""
+      : mark.tone === "error"
+        ? t("codes.mark.noneLeft")
+        : codes.set && codes.remaining > 0
+          ? t("codes.mark.left", {
+              remaining: codes.remaining,
+              total: codes.total,
+            })
+          : t("codes.mark.notSet");
 
   return (
     <div id={RECOVERY_CODES_ANCHOR}>
       <SectionCard
-        title="Recovery codes"
-        hint="One-time codes that get you back in without email, Synap Cloud or the server, and confirm it’s you when an approval needs you in person"
+        title={t("codes.title")}
+        hint={t("codes.hint")}
         actions={
           mark ? (
-            <StatusPill kind={TONE_TO_PILL[mark.tone]} label={mark.label} />
+            <StatusPill kind={TONE_TO_PILL[mark.tone]} label={markLabel} />
           ) : undefined
         }
       >
@@ -466,7 +490,7 @@ function RecoveryCodesCard({
           <div className="h-10 rounded-medium bg-foreground/[0.05] shimmer-pulse" />
         ) : status.kind === "failed" ? (
           <LoadFailed
-            message="Couldn't load your recovery status."
+            message={t("codes.loadFailed")}
             detail={status.detail}
             onRetry={() => void onChanged()}
           />
@@ -493,7 +517,7 @@ function RecoveryCodesCard({
                 isLoading={busy}
                 onPress={() => setConfirm(true)}
               >
-                {CREATE_RECOVERY_CODES_LABEL}
+                {t("codes.create")}
               </Button>
             ) : (
               <Button
@@ -504,7 +528,7 @@ function RecoveryCodesCard({
                 isLoading={busy}
                 onPress={() => void generate()}
               >
-                {CREATE_RECOVERY_CODES_LABEL}
+                {t("codes.create")}
               </Button>
             )}
           </div>
@@ -514,14 +538,9 @@ function RecoveryCodesCard({
         isOpen={confirm}
         onClose={() => setConfirm(false)}
         onConfirm={() => void generate()}
-        title="Create new recovery codes?"
-        consequence={
-          <p>
-            Your current codes stop working right away. Save the new ones before
-            you leave this page.
-          </p>
-        }
-        confirmLabel={CREATE_RECOVERY_CODES_LABEL}
+        title={t("codes.confirmTitle")}
+        consequence={<p>{t("codes.confirmBody")}</p>}
+        confirmLabel={t("codes.create")}
         isPending={busy}
       />
     </div>
@@ -539,6 +558,7 @@ function CodesReveal({
   email: string | null;
   onDone: () => void;
 }) {
+  const t = useT(CATALOGS);
   const file = recoveryCodesFile({
     codes: codes.codes,
     podUrl: podUrlOrNull() ?? window.location.origin,
@@ -548,10 +568,10 @@ function CodesReveal({
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(codes.codes.join("\n"));
-      addToast({ title: "Codes copied", color: "default" });
+      addToast({ title: t("codes.copiedToast"), color: "default" });
     } catch {
       addToast({
-        title: "Couldn't copy — select them instead",
+        title: t("codes.copyFailed"),
         color: "danger",
       });
     }
@@ -568,8 +588,7 @@ function CodesReveal({
     <div className="flex flex-col gap-3">
       <p className="flex items-start gap-2 type-meta text-foreground/70">
         <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning" />
-        Shown once. Keep them somewhere other than this device — each works one
-        time.
+        {t("codes.once")}
       </p>
       <ol className="grid grid-cols-1 gap-x-6 gap-y-1.5 rounded-medium bg-foreground/[0.04] p-4 font-mono type-caption text-foreground sm:grid-cols-2">
         {codes.codes.map((c) => (
@@ -586,7 +605,7 @@ function CodesReveal({
           startContent={<Copy className="h-3.5 w-3.5" />}
           onPress={() => void copy()}
         >
-          Copy
+          {t("codes.copy")}
         </Button>
         <Button
           size="sm"
@@ -595,7 +614,7 @@ function CodesReveal({
           startContent={<Download className="h-3.5 w-3.5" />}
           onPress={download}
         >
-          Download
+          {t("codes.download")}
         </Button>
         <Button
           size="sm"
@@ -604,7 +623,7 @@ function CodesReveal({
           className="ml-auto"
           onPress={onDone}
         >
-          I&apos;ve saved them
+          {t("codes.saved")}
         </Button>
       </div>
     </div>
@@ -628,6 +647,7 @@ function PasswordCard({
   /** Focus the new-password input (just recovered). */
   focus: boolean;
 }) {
+  const t = useT(CATALOGS);
   const [load, setLoad] = useState<FlowLoad>({ kind: "loading" });
   const [values, setValues] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
@@ -681,13 +701,12 @@ function PasswordCard({
         show(r.flow);
         if (r.flow.state === "success") {
           setValues((prev) => ({ ...prev, password: "" }));
-          addToast({ title: "Password saved", color: "default" });
+          addToast({ title: t("password.savedToast"), color: "default" });
         }
       } else if (r.kind === "redirect") window.location.assign(r.to);
-      else if (r.kind === "error")
-        setError("Couldn't save the password. Try again.");
+      else if (r.kind === "error") setError(t("password.saveFailed"));
     } catch {
-      setError("Couldn't reach this pod. Your password was not changed.");
+      setError(t("password.unreachable"));
     } finally {
       setSubmitting(false);
     }
@@ -698,19 +717,17 @@ function PasswordCard({
     load.flow.ui.nodes.some((n) => n.group === "password");
 
   return (
-    <SectionCard title="Password" hint="Your password for this pod">
+    <SectionCard title={t("password.title")} hint={t("password.hint")}>
       {load.kind === "loading" ? (
         <div className="h-24 rounded-medium bg-foreground/[0.05] shimmer-pulse" />
       ) : load.kind === "failed" ? (
         <LoadFailed
-          message="Couldn't load password settings."
+          message={t("password.loadFailed")}
           detail={load.detail}
           onRetry={() => void start()}
         />
       ) : !hasPasswordNode ? (
-        <p className="type-meta text-foreground/65">
-          Passwords aren&apos;t enabled on this pod.
-        </p>
+        <p className="type-meta text-foreground/65">{t("password.disabled")}</p>
       ) : (
         <div className="flex flex-col gap-3">
           {needsReauth ? (
@@ -723,7 +740,7 @@ function PasswordCard({
             setValues={setValues}
             onSubmit={(b) => void submit(b)}
             submitting={submitting}
-            submitLabel="Save password"
+            submitLabel={t("password.save")}
             error={error}
             autoFocusFirst={focus}
           />
@@ -742,10 +759,11 @@ function PasswordCard({
  * linking an account already linked to the same one changes nothing.
  */
 function LinkCloudCard() {
+  const t = useT(CATALOGS);
   return (
     <SectionCard
-      title={`Your ${CLOUD} account`}
-      hint={`Sign in here with ${CLOUD}, and see this pod in your ${CLOUD} account`}
+      title={t("link.title", { cloud: CLOUD })}
+      hint={t("link.hint", { cloud: CLOUD })}
     >
       <Button
         as="a"
@@ -756,13 +774,14 @@ function LinkCloudCard() {
         startContent={<Cloud className="h-3.5 w-3.5" />}
         className="self-start"
       >
-        Link {CLOUD}
+        {t("link.action", { cloud: CLOUD })}
       </Button>
     </SectionCard>
   );
 }
 
 function SignInsCard() {
+  const t = useT(CATALOGS);
   const [load, setLoad] = useState<Load<number>>({ kind: "loading" });
   const [busy, setBusy] = useState(false);
 
@@ -784,10 +803,7 @@ function SignInsCard() {
     try {
       const n = await revokeOtherSessions();
       addToast({
-        title:
-          n === 1
-            ? "Signed out 1 other sign-in"
-            : `Signed out ${n} other sign-ins`,
+        title: t("sessions.signedOut", { count: n }),
         color: "default",
       });
       await refresh();
@@ -798,7 +814,7 @@ function SignInsCard() {
         errorDetail(err)
       );
       addToast({
-        title: "Couldn't sign out everywhere else. Try again.",
+        title: t("sessions.signOutFailed"),
         color: "danger",
       });
     } finally {
@@ -807,15 +823,12 @@ function SignInsCard() {
   };
 
   return (
-    <SectionCard
-      title="Your sign-ins"
-      hint="Browsers and apps signed in to your account"
-    >
+    <SectionCard title={t("sessions.title")} hint={t("sessions.hint")}>
       {load.kind === "loading" ? (
         <div className="h-10 rounded-medium bg-foreground/[0.05] shimmer-pulse" />
       ) : load.kind === "failed" ? (
         <LoadFailed
-          message="Couldn't list your sign-ins."
+          message={t("sessions.loadFailed")}
           detail={load.detail}
           onRetry={() => void refresh()}
         />
@@ -824,8 +837,8 @@ function SignInsCard() {
           <Laptop className="h-4 w-4 text-foreground/50" />
           <span className="flex-1 type-caption text-foreground/80">
             {load.data === 0
-              ? "Only here"
-              : `Here and ${load.data} other sign-in${load.data === 1 ? "" : "s"}`}
+              ? t("sessions.onlyHere")
+              : t("sessions.count", { count: load.data })}
           </span>
           {load.data > 0 ? (
             <Button
@@ -835,7 +848,7 @@ function SignInsCard() {
               isLoading={busy}
               onPress={() => void signOutOthers()}
             >
-              Sign out everywhere else
+              {t("sessions.signOut")}
             </Button>
           ) : null}
         </div>
@@ -853,10 +866,10 @@ function CloudTrustCard({
   status: AccountRecoveryStatus;
   onChanged: (next: AccountRecoveryStatus) => void;
 }) {
+  const t = useT(CATALOGS);
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState<RefusalView | null>(null);
   const current = status.cloud.trust;
-  const currentOption = CLOUD_TRUST_OPTIONS.find((o) => o.mode === current)!;
 
   const change = async (mode: CloudTrustMode) => {
     if (mode === current) return;
@@ -866,14 +879,14 @@ function CloudTrustCard({
     setBusy(false);
     if (r.ok) {
       onChanged(r.data);
-      addToast({ title: "Synap Cloud access updated", color: "default" });
+      addToast({ title: t("trust.updated"), color: "default" });
     } else setRefusal(refusalOf(r));
   };
 
   return (
     <SectionCard
-      title="Synap Cloud"
-      hint="What Synap Cloud may do on this pod"
+      title={t("trust.title")}
+      hint={t("trust.hint")}
       actions={
         <StatusPill
           kind={
@@ -883,7 +896,7 @@ function CloudTrustCard({
                 ? "unknown"
                 : "healthy"
           }
-          label={currentOption.label}
+          label={t(`trust.${current}.label`)}
         />
       }
     >
@@ -891,21 +904,25 @@ function CloudTrustCard({
         <div className="flex flex-col gap-3">
           {refusal ? <Refusal {...refusal} returnTo={SECURITY_PATH} /> : null}
           <RadioGroup
-            aria-label="Synap Cloud access"
+            aria-label={t("trust.aria")}
             value={current}
             isDisabled={busy}
             onValueChange={(v) => void change(v as CloudTrustMode)}
           >
             {CLOUD_TRUST_OPTIONS.map((o) => (
-              <Radio key={o.mode} value={o.mode} description={o.detail}>
-                {o.label}
+              <Radio
+                key={o.mode}
+                value={o.mode}
+                description={t(`trust.${o.mode}.detail`)}
+              >
+                {t(`trust.${o.mode}.label`)}
               </Radio>
             ))}
           </RadioGroup>
         </div>
       ) : (
         <p className="type-meta text-foreground/65">
-          {currentOption.detail} Only the pod owner can change this.
+          {t("trust.ownerOnly", { detail: t(`trust.${current}.detail`) })}
         </p>
       )}
     </SectionCard>

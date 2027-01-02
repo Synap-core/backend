@@ -9,9 +9,10 @@
  * on screen is their own, and a link to an admin page still opens for them.
  *
  * Saved through `/api/console-view` (the pod's `preferences.setViewAs`, on the
- * person's own row), then the console reloads on Home: the proxy asks the pod
- * again and every part of the console is drawn for the new choice at once. A
- * failure says so and changes nothing.
+ * person's own row), then the console reloads: the proxy asks the pod again and
+ * every part of the console is drawn for the new choice at once. The person
+ * stays on the same address when the new level may open it, else goes Home
+ * (`afterViewChange`). A failure says so and changes nothing.
  */
 
 import { Button, addToast } from "@heroui/react";
@@ -20,6 +21,7 @@ import { Eye } from "lucide-react";
 import { useState } from "react";
 import { navHref } from "../../../lib/console-nav";
 import { useT } from "../../../lib/i18n/locale-provider";
+import { routeAccess } from "../../../lib/route-policy";
 import { en, fr } from "./copy";
 import { SegmentedChoice } from "./segmented-choice";
 import { useViewAs } from "./side-nav-role";
@@ -28,6 +30,18 @@ const CATALOGS = { en, fr };
 
 /** The route that saves the choice (`app/api/console-view/route.ts`). */
 const CONSOLE_VIEW_ROUTE = "/api/console-view";
+
+/** Reload where they are, or go Home when a member's console has no such page. */
+export function afterViewChange(
+  next: ConsoleViewAs,
+  location: Pick<Location, "pathname" | "reload" | "assign">
+): void {
+  if (next === "member" && routeAccess(location.pathname) === "admin") {
+    location.assign(navHref("home"));
+  } else {
+    location.reload();
+  }
+}
 
 /** Change the level the console is viewed as. */
 function useChangeViewAs(): {
@@ -49,7 +63,7 @@ function useChangeViewAs(): {
       });
       if (!res.ok) throw new Error(String(res.status));
       // A full load, so the whole console is drawn again for the new choice.
-      window.location.assign(navHref("home"));
+      afterViewChange(next, window.location);
     } catch {
       setPending(null);
       addToast({
