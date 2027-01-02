@@ -87,6 +87,7 @@ import {
 import { frameT } from "../object/content/frame-copy";
 import { asksForAnotherSite } from "../object/content/html-frame-links";
 import { useCommandBarHost } from "./command-bar-host";
+import { rememberCommandBarParts } from "./command-bar-warmup";
 import { useDictation } from "./input-extras";
 import { dictationReason } from "./voice-model";
 
@@ -354,6 +355,15 @@ export function CommandBarFrame({
   useEffect(() => {
     onState(status);
   }, [status, onState]);
+  // The parts of a bar that started, for the next page load to ask at once.
+  const kitLayers = ready?.modules.kitLayers;
+  useEffect(() => {
+    if (status !== "ready") return;
+    rememberCommandBarParts({
+      cellKey,
+      kitLayers: Object.keys(kitLayers ?? {}),
+    });
+  }, [status, cellKey, kitLayers]);
 
   // The bridge: the same frame host as every module cell, as the cell's
   // type, in the page's lens (a project page: the project, in its own space,

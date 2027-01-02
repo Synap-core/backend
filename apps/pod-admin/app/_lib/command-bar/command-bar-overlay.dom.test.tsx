@@ -213,6 +213,7 @@ import { FRAME_START_TIMEOUT_MS } from "../object/content/module-frame";
 import type { DesktopApp } from "../../../lib/desktop-app";
 import { CommandBarHostProvider } from "./command-bar-host";
 import type { CommandBarSlot } from "./command-bar-slot";
+import { rememberedCommandBarParts } from "./command-bar-warmup";
 import { hostItems, runHostItem } from "./host-items";
 
 (
@@ -249,6 +250,8 @@ afterEach(() => {
   h.hostLenses = [];
   h.posted = [];
   h.fetched = [];
+  // A bar that got ready leaves its parts for the next load.
+  window.localStorage.clear();
   vi.useRealTimers();
 });
 
@@ -812,8 +815,14 @@ describe("the real overlay frame", () => {
 
     states.length = 0;
     mount(draw(true));
+    expect(rememberedCommandBarParts()).toBeNull();
     fromFrame({ type: "synap:mounted" });
     expect(states.at(-1)).toBe("ready");
+    // Its parts are left for the next page load (`command-bar-warmup.tsx`).
+    expect(rememberedCommandBarParts()).toEqual({
+      cellKey: KEY,
+      kitLayers: [],
+    });
     fromFrame(error);
     expect(states.at(-1)).toBe("ready");
     expect(q("iframe")).not.toBeNull();
