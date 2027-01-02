@@ -1116,6 +1116,13 @@ export function ModuleSandbox({
   );
 }
 
+/** The newest value, or the one it had when `keep` began, for as long as it holds. */
+export function useKept<T>(newest: T, keep: boolean): T {
+  const kept = useRef(newest);
+  if (!keep) kept.current = newest;
+  return kept.current;
+}
+
 /**
  * A module cell running in its frame, with the bridge answering its reads
  * and sending its writes to the pod. A cell that needs code from the network,
@@ -1153,6 +1160,7 @@ export function ModuleFrame({
   pageInit,
   pageStarts,
   narrow,
+  onRunning,
 }: {
   code: string;
   deps?: Record<string, string>;
@@ -1249,6 +1257,12 @@ export function ModuleFrame({
    * frame, never a reload.
    */
   narrow?: CellFrameViewNarrow | null;
+  /**
+   * An editor somebody works in (`ModuleCell`): while it runs it keeps the
+   * brand it opened with, as its caller keeps its code, and says here whether
+   * it does run. One that is starting, failed or left does not.
+   */
+  onRunning?: (running: boolean) => void;
 }) {
   const utils = trpc.useUtils();
   const client = utils.client;
@@ -1302,7 +1316,15 @@ export function ModuleFrame({
     () => withHostFilters(readContext, JSON.parse(filtersKey)),
     [readContext, filtersKey]
   );
-  const brandCss = frameBrandCss(frameContext);
+  const running = status === "ready" && !left;
+  const brandCss = useKept(
+    frameBrandCss(frameContext),
+    onRunning !== undefined && running
+  );
+  useEffect(() => {
+    onRunning?.(running);
+    return () => onRunning?.(false);
+  }, [onRunning, running]);
   const contextWaits = frameContext.state === "loading";
   // A frame that draws a space or a project does not run without its context.
   const contextFailed =
