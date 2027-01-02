@@ -55,6 +55,7 @@ import { checkPermissionOrPropose } from "../utils/permission-check.js";
 import { assertWorkspaceWrite } from "../utils/workspace-write-access.js";
 import { auditLog } from "../utils/audit-log.js";
 import { getLinksFor } from "../services/links/links-service.js";
+import { toolsUsingSecret } from "../services/tools/credential-request-words.js";
 import { execFieldsChanged } from "../services/capabilities/skill-exec-fields.js";
 import { getWorkspaceRole, requirePodAdmin } from "../utils/workspace-role.js";
 import { refuseAgentApprover } from "../services/capabilities/set-skill-approved.js";
@@ -778,6 +779,13 @@ export const toolsRouter = router({
    * `linkId` in the response is the secret id (the stable handle). Idempotent.
    */
   bindCredential: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "governed",
+        act: "record.change",
+        target: { on: "row", table: "tools", field: "toolId" },
+      })
+    )
     .input(
       z.object({
         toolId: z.string().uuid(),
@@ -827,6 +835,29 @@ export const toolsRouter = router({
           message:
             "Tool is not part of a capability; cannot bind a dynamic connection.",
         });
+      // Governed, as `setAuthBinding` below: the owner-role gate also passes an
+      // AGENT key linked to an owner, so an agent's attach is a request
+      // (`tool/bindCredential` replays this as the approver). Ids only.
+      const perm = await checkPermissionOrPropose({
+        userId,
+        workspaceId: tool.workspaceId ?? undefined,
+        subjectType: "tool",
+        action: "bindCredential",
+        data: {
+          id: input.toolId,
+          principalType: input.principalType,
+          principalId: input.principalId,
+          secretId: input.secretId,
+        },
+      });
+      if ("denied" in perm && perm.denied)
+        throw new TRPCError({ code: "FORBIDDEN", message: perm.reason });
+      if ("proposalId" in perm)
+        return {
+          linkId: null as string | null,
+          status: "proposed" as const,
+          proposalId: perm.proposalId,
+        };
       await db
         .update(secrets)
         .set({
@@ -874,7 +905,11 @@ export const toolsRouter = router({
           usageErr
         );
       }
-      return { linkId: input.secretId };
+      return {
+        linkId: input.secretId as string | null,
+        status: "updated" as const,
+        proposalId: null as string | null,
+      };
     }),
 
   /**
@@ -885,6 +920,13 @@ export const toolsRouter = router({
    * the secret stays the capability's connection, just no longer context-scoped.
    */
   unbindCredential: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "governed",
+        act: "record.change",
+        target: { on: "row", table: "secrets", field: "linkId" },
+      })
+    )
     .input(z.object({ linkId: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
       const userId = requireUserId(ctx.userId);
@@ -899,6 +941,28 @@ export const toolsRouter = router({
           message: "Credential binding not found",
         });
       if (secret.userId !== userId) await requirePodAdmin(userId);
+      // Governed, as bindCredential. The request is about a tool that uses the
+      // secret, and is filed in its space only for an owner there: detaching
+      // stays the secret owner's own act, whatever their role in that space.
+      const [tool] = await toolsUsingSecret(input.linkId);
+      const ownsSpace =
+        !!tool?.workspaceId &&
+        (await getWorkspaceRole(userId, tool.workspaceId)) === "owner";
+      const perm = await checkPermissionOrPropose({
+        userId,
+        workspaceId: ownsSpace ? (tool?.workspaceId ?? undefined) : undefined,
+        subjectType: "tool",
+        action: "unbindCredential",
+        data: { ...(tool ? { id: tool.id } : {}), secretId: input.linkId },
+      });
+      if ("denied" in perm && perm.denied)
+        throw new TRPCError({ code: "FORBIDDEN", message: perm.reason });
+      if ("proposalId" in perm)
+        return {
+          ok: false,
+          status: "proposed" as const,
+          proposalId: perm.proposalId,
+        };
       await db
         .update(secrets)
         .set({ contextType: null, contextId: null, updatedAt: new Date() })
@@ -914,7 +978,11 @@ export const toolsRouter = router({
             eq(secretUsages.consumerType, "tool")
           )
         );
-      return { ok: true };
+      return {
+        ok: true,
+        status: "updated" as const,
+        proposalId: null as string | null,
+      };
     }),
 
   /**

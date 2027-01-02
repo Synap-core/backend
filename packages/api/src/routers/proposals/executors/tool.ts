@@ -8,11 +8,13 @@ import {
   db,
   proposals,
   eq,
+  and,
+  isNull,
   ownerOfProposal,
   tools,
   transitionProposal,
 } from "@synap/database";
-import { ProposalStatus } from "@synap/database/schema";
+import { ProposalStatus, secrets } from "@synap/database/schema";
 import { createLogger } from "@synap-core/core";
 import { toolAuthBindingSchema } from "@synap-core/types/capability-manifest";
 import { z } from "zod";
@@ -29,6 +31,64 @@ import { dispatchOwed, oweEvent } from "@synap/events";
 import { registerProposalExecutor } from "../execution-registry.js";
 import { assertApplied, reportApproved } from "./shared.js";
 import type { Context } from "../../../context.js";
+
+/** What an attach request holds, besides the tool: ids only. */
+const toolBindRequestSchema = z.object({
+  principalType: z.enum(["participant", "entity"]),
+  principalId: z.string().min(1),
+  secretId: z.string().uuid(),
+});
+
+async function requireRequestedTool(toolId: string) {
+  const tool = await db.query.tools.findFirst({
+    where: eq(tools.id, toolId),
+    columns: { id: true, workspaceId: true },
+  });
+  if (!tool) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: "The tool no longer exists",
+    });
+  }
+  return tool;
+}
+
+/** The secret must still be there. Whose it may be is the procedure's check. */
+async function requireLiveSecret(secretId: string) {
+  const [secret] = await db
+    .select({ userId: secrets.userId })
+    .from(secrets)
+    .where(and(eq(secrets.id, secretId), isNull(secrets.deletedAt)))
+    .limit(1);
+  if (!secret) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: "The credential no longer exists",
+    });
+  }
+  return secret;
+}
+
+/** An attach puts the approver's OWN secret on the tool, nobody else's. */
+async function requireApproversSecret(secretId: string, userId: string) {
+  const secret = await requireLiveSecret(secretId);
+  if (secret.userId !== userId) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "Only the person whose vault holds this secret can approve it",
+    });
+  }
+}
+
+async function approverToolCaller(userId: string, workspaceId: string | null) {
+  const { toolsRouter } = await import("../../tools.js");
+  return toolsRouter.createCaller({
+    db,
+    authenticated: true as const,
+    userId,
+    workspaceId: workspaceId ?? undefined,
+  } as unknown as Context);
+}
 
 const logger = createLogger({ module: "proposal-approve-executors-tool" });
 
@@ -437,6 +497,128 @@ export function registerToolExecutors(): void {
             typeof toolCaller.setAuthBinding
           >[0]["authBinding"],
         })
+      );
+
+      await transitionProposal(db, {
+        to: ProposalStatus.APPROVED,
+        set: {
+          reviewedBy: userId,
+          reviewedAt: new Date(),
+          updatedAt: new Date(),
+        },
+        where: eq(proposals.id, input.proposalId),
+      });
+
+      reportApproved(deps, proposal, input.proposalId);
+
+      deps.emitProposalReviewed(
+        input.proposalId,
+        proposal.workspaceId,
+        "approved",
+        userId
+      );
+      return { success: true };
+    },
+  });
+
+  // ── tool / bindCredential ────────────────────────────────────────────────
+  // An agent's attach of a credential waits here. Approval replays the
+  // procedure as the APPROVER, who must still own the secret.
+  registerProposalExecutor({
+    key: "tool/bindCredential",
+    async execute({ proposal, userId, input, deps }) {
+      const raw = (proposal.data ?? {}) as Record<string, unknown>;
+      const inner = (raw.data ?? {}) as Record<string, unknown>;
+      const toolId =
+        (inner.id as string | undefined) ??
+        (raw.id as string | undefined) ??
+        proposal.targetId;
+      const parsed = toolBindRequestSchema.safeParse(inner);
+      if (!toolId || !parsed.success) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "This request does not say what to attach, and to what",
+        });
+      }
+
+      // Idempotency: approve is not status-guarded before dispatch.
+      const [alreadyDone] = await db
+        .select({ status: proposals.status })
+        .from(proposals)
+        .where(eq(proposals.id, input.proposalId));
+      if (alreadyDone?.status === ProposalStatus.APPROVED) {
+        return { success: true, alreadyApproved: true };
+      }
+
+      const existing = await requireRequestedTool(toolId);
+      await requireApproversSecret(parsed.data.secretId, userId);
+
+      const toolCaller = await approverToolCaller(userId, existing.workspaceId);
+      // The replay must APPLY, never re-propose — see `assertApplied`.
+      assertApplied(
+        await toolCaller.bindCredential({ toolId, ...parsed.data })
+      );
+
+      await transitionProposal(db, {
+        to: ProposalStatus.APPROVED,
+        set: {
+          reviewedBy: userId,
+          reviewedAt: new Date(),
+          updatedAt: new Date(),
+        },
+        where: eq(proposals.id, input.proposalId),
+      });
+
+      reportApproved(deps, proposal, input.proposalId);
+
+      deps.emitProposalReviewed(
+        input.proposalId,
+        proposal.workspaceId,
+        "approved",
+        userId
+      );
+      return { success: true };
+    },
+  });
+
+  // ── tool / unbindCredential ──────────────────────────────────────────────
+  // The detach is keyed by the secret. The tool named in the request is what
+  // it was filed about; with none on record, the row's target names nothing.
+  registerProposalExecutor({
+    key: "tool/unbindCredential",
+    async execute({ proposal, userId, input, deps }) {
+      const raw = (proposal.data ?? {}) as Record<string, unknown>;
+      const inner = (raw.data ?? {}) as Record<string, unknown>;
+      const toolId =
+        (inner.id as string | undefined) ?? (raw.id as string | undefined);
+      const secretId = z.string().uuid().safeParse(inner.secretId);
+      if (!secretId.success) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "This request does not say which credential to detach",
+        });
+      }
+
+      // Idempotency: approve is not status-guarded before dispatch.
+      const [alreadyDone] = await db
+        .select({ status: proposals.status })
+        .from(proposals)
+        .where(eq(proposals.id, input.proposalId));
+      if (alreadyDone?.status === ProposalStatus.APPROVED) {
+        return { success: true, alreadyApproved: true };
+      }
+
+      const existing = toolId ? await requireRequestedTool(toolId) : null;
+      // The secret's own person or a pod admin: the procedure asks.
+      await requireLiveSecret(secretId.data);
+
+      const toolCaller = await approverToolCaller(
+        userId,
+        existing?.workspaceId ?? null
+      );
+      // The replay must APPLY, never re-propose — see `assertApplied`.
+      assertApplied(
+        await toolCaller.unbindCredential({ linkId: secretId.data })
       );
 
       await transitionProposal(db, {

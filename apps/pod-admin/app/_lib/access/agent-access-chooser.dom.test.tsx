@@ -369,6 +369,7 @@ describe("a connected AI", () => {
       "Connecting accounts and apps",
       "Sharing records and kinds",
       "Adding, removing or changing members",
+      "Giving a tool one of your secrets, or taking it away",
       "your pod is Careful",
     ])
       expect(asks.textContent).toContain(line);

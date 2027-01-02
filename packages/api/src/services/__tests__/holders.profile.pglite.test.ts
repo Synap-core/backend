@@ -322,7 +322,11 @@ describe("listGrantRoleHolders at the founder pod's size", () => {
 
     // Non-vacuity: a pod's worth of holders, in more than one state.
     // The answer before the normalising cache (devbox ux2-holders-speed).
-    expect(answerHash).toBe("5237a451f3eda7fe");
+    // Moved 2 Jan 2027: the "Normal" preset lists the two credential acts that
+    // always ask (`AI_ALWAYS_ASKS_1_JAN`), and the answer prints each role's
+    // permissions. Who holds what did not move: 48 `holds`, 19 `customised`.
+    expect(answerHash).toBe("482acfef026d04a6");
+    expect(byState).toEqual({ holds: 48, customised: 19 });
     expect(r.scope).toBe("pod");
     expect(r.canManage).toBe(true);
     expect(holders).toBeGreaterThan(55);

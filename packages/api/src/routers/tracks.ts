@@ -9,6 +9,7 @@
  * gate a read that does not use one.
  */
 
+import { doorMeta } from "../access/door-rule.js";
 import { rosterReadFor } from "../access/session-visibility.js";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
@@ -118,6 +119,12 @@ export const tracksRouter = router({
    * collection's attention groups read (`goalFilterQuery`).
    */
   list: podProcedure
+    .meta(
+      doorMeta({
+        class: "read",
+        target: { on: "row", table: "projects", field: "projectId" },
+      })
+    )
     .input(
       z.object({
         projectId: z.string().uuid().optional(),
@@ -190,6 +197,12 @@ export const tracksRouter = router({
     }),
 
   get: podProcedure
+    .meta(
+      doorMeta({
+        class: "read",
+        target: { on: "row", table: "project_tracks", field: "id" },
+      })
+    )
     .input(z.object({ id: z.string().uuid() }))
     .query(async ({ ctx, input }) => {
       const track = await getTrack(input.id, actorOf(ctx));
@@ -214,6 +227,12 @@ export const tracksRouter = router({
    * to choose from (`run-goal-filing.ts`).
    */
   ofSession: podProcedure
+    .meta(
+      doorMeta({
+        class: "read",
+        target: { on: "own" },
+      })
+    )
     .input(z.object({ sessionId: z.string().uuid() }))
     .query(async ({ ctx, input }) => {
       const { readSessionGoalFiling } =
@@ -231,6 +250,12 @@ export const tracksRouter = router({
    * Suggestions only: the start is `playbooks.run` with `goalCriterionKeys`.
    */
   criterionPlaybooks: podProcedure
+    .meta(
+      doorMeta({
+        class: "read",
+        target: { on: "row", table: "project_tracks", field: "id" },
+      })
+    )
     .input(
       z.object({
         id: z.string().uuid(),
@@ -281,6 +306,12 @@ export const tracksRouter = router({
    * `trackHistoryGroups` — never on the surface's own rule.
    */
   history: podProcedure
+    .meta(
+      doorMeta({
+        class: "read",
+        target: { on: "row", table: "project_tracks", field: "id" },
+      })
+    )
     .input(z.object({ id: z.string().uuid() }))
     .query(async ({ ctx, input }) => {
       const history = await readTrackHistory(input.id, actorOf(ctx));
@@ -313,6 +344,12 @@ export const tracksRouter = router({
    * "none". Reads only.
    */
   readyTemplates: podProcedure
+    .meta(
+      doorMeta({
+        class: "read",
+        target: { on: "row", table: "projects", field: "projectId" },
+      })
+    )
     .input(z.object({ projectId: z.string().uuid() }))
     .query(async ({ ctx, input }) => {
       const found = await readStartables(actorOf(ctx));
@@ -380,6 +417,12 @@ export const tracksRouter = router({
 
   /** Whether the reader may undo the last move, and what it left paused. */
   moveState: podProcedure
+    .meta(
+      doorMeta({
+        class: "read",
+        target: { on: "row", table: "project_tracks", field: "id" },
+      })
+    )
     .input(z.object({ id: z.string().uuid() }))
     .query(({ ctx, input }) =>
       readGoalMoveState({ trackId: input.id, actor: actorOf(ctx) })
@@ -409,6 +452,13 @@ export const tracksRouter = router({
 
   /** Take the goal's last move back, as `undoMovePreview` said. */
   undoMove: podProcedure
+    .meta(
+      doorMeta({
+        class: "person-only",
+        act: "record.change",
+        target: { on: "row", table: "project_tracks", field: "id" },
+      })
+    )
     .input(z.object({ id: z.string().uuid(), fingerprint: z.string().min(1) }))
     .mutation(({ ctx, input }) =>
       undoGoalMove({
@@ -434,6 +484,13 @@ export const tracksRouter = router({
    * playbook) is optional (W1). Idempotent per live name.
    */
   start: podProcedure
+    .meta(
+      doorMeta({
+        class: "governed",
+        act: "record.change",
+        target: { on: "row", table: "projects", field: "projectId" },
+      })
+    )
     .input(
       z
         .object({
@@ -493,6 +550,13 @@ export const tracksRouter = router({
 
   /** Move to ANY declared stage of the pinned method (re-enterable). */
   advance: podProcedure
+    .meta(
+      doorMeta({
+        class: "governed",
+        act: "record.change",
+        target: { on: "row", table: "project_tracks", field: "id" },
+      })
+    )
     .input(
       z.object({
         id: z.string().uuid(),
@@ -602,6 +666,13 @@ export const tracksRouter = router({
    * start (`track/create`).
    */
   reopen: podProcedure
+    .meta(
+      doorMeta({
+        class: "governed",
+        act: "record.change",
+        target: { on: "row", table: "project_tracks", field: "id" },
+      })
+    )
     .input(
       z.object({
         id: z.string().uuid(),
@@ -629,6 +700,13 @@ export const tracksRouter = router({
    * `exists`.
    */
   startOperationFrom: podProcedure
+    .meta(
+      doorMeta({
+        class: "governed",
+        act: "record.change",
+        target: { on: "row", table: "project_tracks", field: "id" },
+      })
+    )
     .input(
       z.object({
         id: z.string().uuid(),
@@ -654,6 +732,13 @@ export const tracksRouter = router({
    * `null` clears one. Governed `track/update`.
    */
   setParams: podProcedure
+    .meta(
+      doorMeta({
+        class: "governed",
+        act: "record.change",
+        target: { on: "row", table: "project_tracks", field: "id" },
+      })
+    )
     .input(z.object({ id: z.string().uuid(), params, reasoning }))
     .mutation(async ({ ctx, input }) => {
       const result = await setTrackParams({
@@ -676,6 +761,13 @@ export const tracksRouter = router({
    * person closes it with a verdict).
    */
   setDirection: podProcedure
+    .meta(
+      doorMeta({
+        class: "governed",
+        act: "record.change",
+        target: { on: "row", table: "project_tracks", field: "id" },
+      })
+    )
     .input(
       z
         .object({
@@ -740,6 +832,13 @@ export const tracksRouter = router({
    * Adding never enters it (advance does). Governed `track/update`.
    */
   addStage: podProcedure
+    .meta(
+      doorMeta({
+        class: "governed",
+        act: "record.change",
+        target: { on: "row", table: "project_tracks", field: "id" },
+      })
+    )
     .input(
       z.object({
         id: z.string().uuid(),
@@ -789,6 +888,13 @@ export const tracksRouter = router({
    * open session already filed at that stage; an agent PROPOSES.
    */
   startStageSession: podProcedure
+    .meta(
+      doorMeta({
+        class: "governed",
+        act: "session.start",
+        target: { on: "row", table: "project_tracks", field: "trackId" },
+      })
+    )
     .input(
       z.object({
         trackId: z.string().uuid(),

@@ -100,6 +100,7 @@ import {
 } from "@synap/database/schema";
 import { randomUUID } from "crypto";
 import { resolveProposalTargetId } from "./proposal-target-id.js";
+import type { ToolCredentialNames } from "../services/tools/credential-request-words.js";
 import { createLogger } from "@synap-core/core";
 import { shadowD4Verdict, verdictOf } from "./d4-shadow-verdict.js";
 import {
@@ -3914,6 +3915,39 @@ function handedRoleClause(data: Record<string, unknown>): string {
   return name ? ` as ${name}` : "";
 }
 
+const isToolCredentialAction = (action: string): boolean =>
+  action === "bindCredential" || action === "unbindCredential";
+
+/**
+ * `Attach secret "Stripe key" to tool "Stripe" for "Acme"`, and the detach
+ * from every tool it is on. A name that was not looked up reads "a secret" or
+ * "a tool", never an id.
+ */
+function toolCredentialSummary(
+  action: string,
+  data: Record<string, unknown>
+): string {
+  const attaches = action === "bindCredential";
+  const secretNoun = resolveObjectNoun("secret").toLowerCase();
+  const toolNoun = resolveObjectNoun("tool").toLowerCase();
+  const credential = payloadName(data.credentialName);
+  const tools = (Array.isArray(data.toolNames) ? data.toolNames : [])
+    .map(payloadName)
+    .filter((name): name is string => !!name);
+  const principal = payloadName(data.principalName);
+  const what = credential ? `${secretNoun} "${credential}"` : `a ${secretNoun}`;
+  const where =
+    tools.length === 0
+      ? `a ${toolNoun}`
+      : `${toolNoun}${tools.length > 1 ? "s" : ""} ${tools
+          .map((name) => `"${name}"`)
+          .join(", ")}`;
+  const forWhom = principal ? ` for "${principal}"` : "";
+  return `${resolveActionLabel(attaches ? "attach" : "detach")} ${what} ${
+    attaches ? "to" : "from"
+  } ${where}${forWhom}`;
+}
+
 /**
  * Build a short human-readable summary of what's being proposed.
  * Example: `Create task "Design new onboarding flow"`
@@ -3925,6 +3959,9 @@ export function buildProposalSummary(
   action: string,
   data: Record<string, unknown>
 ): string {
+  if (subjectType === "tool" && isToolCredentialAction(action)) {
+    return toolCredentialSummary(action, data);
+  }
   // An AI's request to delete for good (`entity/purge`, founder decision 3):
   // the words say it is final, never the door's bare "Purge".
   if (subjectType === "entity" && action === "purge") {
@@ -5217,11 +5254,17 @@ async function createProposal(args: {
   const singularType = subjectType.endsWith("s")
     ? subjectType.slice(0, -1)
     : subjectType;
-  const targetName = await resolveProposalTargetName(
-    singularType,
-    targetId,
-    data
-  );
+  // A credential attach or detach carries ids only: its words are looked up.
+  // Loaded on use, like `can-apply` below: total `vi.mock` suites.
+  const credentialNames: ToolCredentialNames =
+    singularType === "tool" && isToolCredentialAction(action)
+      ? await (
+          await import("../services/tools/credential-request-words.js")
+        ).resolveToolCredentialNames(action, data, userId)
+      : {};
+  const targetName =
+    credentialNames.targetName ??
+    (await resolveProposalTargetName(singularType, targetId, data));
   // A skill is named as what it IS: a rule reads `Update Rule "work-units"`,
   // never "Update Tool" (proposal 0a641510). Display only: the summary input
   // carries it, the stored payload the executor replays does not.
@@ -5241,6 +5284,7 @@ async function createProposal(args: {
     ...(targetName ? { targetName } : {}),
     ...(targetObjectKind ? { targetObjectKind } : {}),
     ...spaceNames,
+    ...credentialNames,
   });
 
   // Event-spine linkage. The proposal must always be traceable to a

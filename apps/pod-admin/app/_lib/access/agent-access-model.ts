@@ -238,14 +238,16 @@ export function chooserWrites(
 // ─── What always asks you ───────────────────────────────────────────────
 
 /** The kinds of act an AI holds only to ask, as the chooser names them. */
-export type AlwaysAskKind = "connect" | "sharing" | "members" | "personalities";
+export type AlwaysAskKind =
+  "connect" | "sharing" | "members" | "personalities" | "credentials";
 
 /**
  * Which kind an always-ask act is (`AI_PRESET_ALWAYS_ASKS`, keyed
  * `<subject>.<action>`): connecting the pod to an app or a service, sharing a
- * record or a kind, a membership, or a personality (how an agent behaves,
- * decision 689e87e9). Null for an act no kind names: a test
- * fails on it, so a new always-ask act gets its words before it ships.
+ * record or a kind, a membership, a personality (how an agent behaves,
+ * decision 689e87e9), or a credential on a tool. Null for an act no kind
+ * names: a test fails on it, so a new always-ask act gets its words before it
+ * ships.
  */
 export function alwaysAskKindOf(act: string): AlwaysAskKind | null {
   const subject = act.split(".")[0] ?? "";
@@ -254,6 +256,9 @@ export function alwaysAskKindOf(act: string): AlwaysAskKind | null {
     return "sharing";
   if (subject.endsWith("_member")) return "members";
   if (subject === "personality") return "personalities";
+  // Only its credentials: no other act on a tool always asks.
+  if (act === "tool.bind_credential" || act === "tool.unbind_credential")
+    return "credentials";
   return null;
 }
 
