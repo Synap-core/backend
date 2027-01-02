@@ -214,7 +214,7 @@ describe("fix-names: the comment", () => {
     expect(c).toContain("Fixes-report: <id>");
     expect(c).toContain("Fixes-finding: none (");
     expect(c).toContain("synap ask");
-    expect(c).toContain("nothing is blocked");
+    expect(c).toContain("Fixes-finding: none (private)");
     expect(c).not.toContain("Guard:");
   });
   it("names the earlier fixes and asks for the guard, or a line saying why not", () => {

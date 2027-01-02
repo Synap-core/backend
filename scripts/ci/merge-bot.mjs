@@ -23,6 +23,11 @@
  *        is Dependabot's (isDependabotAuthor: opened by Dependabot, and
  *        every commit made and signed by Dependabot, dependabotOnly; a PR on
  *        a `dependabot/*` branch that fails either waits for the founder);
+ *      - a PR titled `fix…` names the problem it closes: `Fixes-finding:
+ *        <id>`, `Fixes-report: <id>` or `Fixes-finding: none (<reason>)`
+ *        (needsProblemName, reading fix-names.mjs; founder, 1 Jan 2027).
+ *        Not asked of a main-red fix, a revert, Dependabot, or a PR already
+ *        in the queue (the queue keeps it; if it drops out, it is asked);
  *      - it is not CONFLICTING and not already queued (a conflict GitHub
  *        finds only at the enqueue is a skip too, never a red pass:
  *        NOT_MERGEABLE);
@@ -267,7 +272,12 @@ import {
 } from "../layout/layout.mjs";
 import { podSessionFromBody } from "../pod-observation.mjs";
 import { releaseHeldDrafts } from "./queue-first.mjs";
-import { sayFixNames } from "./fix-names.mjs";
+import {
+  FIX_NAMES_HELD,
+  isFixTitle,
+  namesItsProblem,
+  sayFixNames,
+} from "./fix-names.mjs";
 import { queueReader, shown } from "./queue-failure.mjs";
 import { CI_WORKFLOW, REQUIRED_CHECKS } from "./release-gate-wait.mjs";
 
@@ -358,6 +368,31 @@ export function isMainRedFix(pr) {
   if (/^fix\/main-red-/i.test(pr?.headRefName ?? "")) return true;
   return /^fix(\([^)]*\))?!?:[ \t]*main red\b/i.test(
     String(pr?.title ?? "").trim()
+  );
+}
+
+/** A revert: GitHub's button (title `Revert "…"`, branch `revert-<n>-…`) or a `fix: revert …` title. */
+export function isRevert(pr) {
+  const title = String(pr?.title ?? "").trim();
+  return (
+    /^Revert "/.test(title) ||
+    /^fix(\([^)]*\))?!?:[ \t]*revert\b/i.test(title) ||
+    /^revert-\d+-/.test(pr?.headRefName ?? "")
+  );
+}
+
+/**
+ * Must this PR name the problem it closes, and does it not? A `fix` title with
+ * no such line. Never a main-red repair or a revert (they cannot wait), nor
+ * Dependabot's. Other bots are asked: `app/synap-pod` opens agents' work.
+ */
+export function needsProblemName(pr) {
+  return (
+    !isDependabot(pr) &&
+    isFixTitle(pr?.title) &&
+    !isMainRedFix(pr) &&
+    !isRevert(pr) &&
+    !namesItsProblem(pr?.body)
   );
 }
 
@@ -957,6 +992,8 @@ export function enqueueReasons({
     );
   if (!bot && !podSessionFromBody(pr.body))
     r.push("no `Pod session: <uuid>` line");
+  // One already in the queue is left there, and not judged again.
+  if (!pr.isInMergeQueue && needsProblemName(pr)) r.push(FIX_NAME_REASON);
   const held = holdOf(pr);
   if (held)
     r.push(
@@ -1009,6 +1046,9 @@ export function enqueueReasons({
   return r;
 }
 
+const FIX_NAME_REASON =
+  "a `fix` title with no `Fixes-finding:` or `Fixes-report:` line";
+
 /**
  * The reasons of {@link enqueueReasons} a green PR is told in a comment: what
  * each looks like, and what gets the PR queued. Any other reason only reaches
@@ -1019,6 +1059,11 @@ export const NOT_QUEUED_KINDS = [
     kind: "session",
     re: /^no `Pod session: <uuid>` line$/,
     fix: "Add a line `Pod session: <uuid>` to this PR's description.",
+  },
+  {
+    kind: "fix-name",
+    re: new RegExp(`^${FIX_NAME_REASON}$`),
+    fix: "Add a line `Fixes-finding: <id>` (or `Fixes-report: <id>`) to this PR's description, or `Fixes-finding: none (<reason>)`. A private problem is never named here: `Fixes-finding: none (private)`.",
   },
   {
     kind: "shared-commit",
@@ -2084,6 +2129,12 @@ export async function runBot({
     if (!why || out.told.length >= MAX_WHY_COMMENTS) return;
     try {
       if (hasMarker(gh, repo, pr, why.marker, readToken)) return;
+      // fix-names.mjs already said it, with the same lines to add.
+      if (
+        why.kinds.join() === "fix-name" &&
+        hasMarker(gh, repo, pr, FIX_NAMES_HELD, readToken)
+      )
+        return;
       if (!green) {
         const runs = gh.rest(
           `repos/${repo}/commits/${pr.headRefOid}/check-runs?filter=latest&per_page=100`,
@@ -2108,14 +2159,16 @@ export async function runBot({
       );
     }
   };
-  // A `fix` PR that names no problem it closes, or the third fix of one
-  // subject, is told once, whatever else holds it (scripts/ci/fix-names.mjs).
+  // A `fix` PR that names no problem it closes (not queued, above), or the
+  // third fix of one subject (a warning), is told once, whatever else holds it
+  // (scripts/ci/fix-names.mjs).
   const fixNames = {
     ...ctxWrite,
     readToken,
     now,
     cache: {},
     skip: isDependabot,
+    needsName: needsProblemName,
     hasMarker: (p, marker) => hasMarker(gh, repo, p, marker, readToken),
   };
   // J: before any enqueue, so a PR that broke the queue is not let back in.
@@ -2144,7 +2197,7 @@ export async function runBot({
     try {
       sayFixNames(gh, repo, pr, fixNames);
     } catch (e) {
-      log(`::warning::${tag}: the fix-names warning failed (${e.message})`);
+      log(`::warning::${tag}: the fix-names comment failed (${e.message})`);
     }
     const shared = sharedCommitOf(pr, carriers);
     const cheap = enqueueReasons({ pr, shared, ...ctx });
