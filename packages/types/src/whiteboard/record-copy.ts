@@ -16,14 +16,13 @@ const isRec = (v: unknown): v is Rec =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
 /**
- * What the board itself says on a card (where its request stands, and the
- * default every placer wrote); any other status is the record's.
+ * What the board itself says on a card: where its request stands. Any other
+ * status is the record's (`active` too: nothing on a board draws it).
  */
 const BOARD_STATUSES: ReadonlySet<unknown> = new Set([
   "pending",
   "approved",
   "created",
-  "active",
 ]);
 
 /** One board record, without its copy of the record it shows. */

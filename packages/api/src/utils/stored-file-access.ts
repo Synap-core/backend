@@ -27,6 +27,10 @@
  * (indexed) and `systemData.media` (not indexed — a scan; callers should pass
  * the hint).
  *
+ * A BOARD is no file: its stored body may hold copies of records its reader
+ * cannot open, so neither leg hands out its key (`board: true` says why). Its
+ * content is read through the board and document reads, which take them out.
+ *
  * WHICH version (one rule with `documents.get`): both legs sign the version
  * this reader gets (`readerVersionOf`), never the stored body by default.
  */
@@ -61,6 +65,7 @@ import {
 } from "./document-edit-access.js";
 import { sourceFileDocumentIdFrom } from "./store-entity-source-blob.js";
 import { resolveFacetVisibilityScope } from "./workspace-membership.js";
+import { isBoardDocument } from "../services/whiteboards/served-board-body.js";
 import { isNoReleaseMiss } from "../services/document-patch/document-at.js";
 
 export interface SignableDocument {
@@ -68,6 +73,8 @@ export interface SignableDocument {
   storageKey: string | null;
   /** The type the blob was stored (and is served) with; null when unknown. */
   mimeType: string | null;
+  /** It is a board: never signed, so `storageKey` is null. */
+  board?: true;
 }
 
 type StoredVersion = Pick<DocumentRow, "storageKey" | "mimeType">;
@@ -106,6 +113,13 @@ export async function loadSignableDocument(
   opts: { viaEntityId?: string } = {}
 ): Promise<SignableDocument | undefined> {
   const signableOf = async (doc: DocumentRow): Promise<SignableDocument> => {
+    if (isBoardDocument(doc.type))
+      return {
+        id: doc.id,
+        storageKey: null,
+        mimeType: doc.mimeType ?? null,
+        board: true,
+      };
     const { storageKey, mimeType } = await readerVersionOf(userId, doc);
     return {
       id: doc.id,
@@ -260,6 +274,8 @@ export interface SignableFileEntity {
   documentId: string | undefined;
   /** The blob key of the linked document; undefined when there is none. */
   storageKey: string | undefined;
+  /** The linked document is a board: never signed, so no `storageKey`. */
+  board?: true;
   /** The served type — only ever the `documents` row's, never a property's claim. */
   mimeType: string | null;
   /** The entity's display name (a file's name), as stored. */
@@ -323,9 +339,11 @@ export async function loadSignableFileEntity(
         columns: { workingState: false, structure: false, follows: false },
       })
     : undefined;
-  const version = doc
-    ? await recordFileOf(userId, doc, entity.properties)
-    : undefined;
+  const board = doc !== undefined && isBoardDocument(doc.type);
+  const version =
+    doc && !board
+      ? await recordFileOf(userId, doc, entity.properties)
+      : undefined;
   return {
     id: entity.id,
     documentId: doc?.id ?? undefined,
@@ -334,6 +352,7 @@ export async function loadSignableFileEntity(
     title: entity.title ?? null,
     size: version?.size ?? null,
     deletedAt: entity.deletedAt ?? null,
+    ...(board ? { board } : {}),
   };
 }
 
