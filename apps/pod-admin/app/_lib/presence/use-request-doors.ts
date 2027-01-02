@@ -20,11 +20,9 @@
 
 import {
   podAppApprovalId,
-  podAppDecidesId,
   podAppTrustId,
   presenceBatchId,
 } from "@synap-core/types/presence";
-import { opensMore, type AppDecidesGroup } from "@synap-core/types/app-decides";
 import { trpc } from "../../../lib/trpc";
 import {
   labelled,
@@ -169,51 +167,6 @@ export function useTrustPodApp(
         label,
         input
       ),
-    defaults
-  );
-}
-
-/**
- * `apps.adminSetAppDecides`: what people may approve inside one trusted app.
- * Only a choice that ADDS sends or deletions (`opensMore`) takes the proof
- * (`pod_app_decides`, named by `podAppDecidesId`: the app, the document it is
- * trusted on and the exact list). `current` and `documentSha256` are the
- * trust's, as the pod holds them now.
- */
-export function useSetAppDecides(
-  trust: {
-    current: readonly AppDecidesGroup[];
-    documentSha256: string | null;
-    label?: DoorLabel<{ clientId: string }>;
-  },
-  defaults: DoorHandlers<
-    Resolves<typeof trpc.apps.adminSetAppDecides.useMutation>,
-    InputFor<typeof trpc.apps.adminSetAppDecides.useMutation>
-  > = {}
-) {
-  return usePresenceDoor(
-    trpc.apps.adminSetAppDecides.useMutation(),
-    async (input: {
-      clientId: string;
-      from: AppDecidesGroup[];
-      decides: AppDecidesGroup[];
-    }) =>
-      trust.documentSha256 && opensMore(trust.current, input.decides)
-        ? labelled(
-            {
-              request: {
-                kind: "pod_app_decides",
-                id: await podAppDecidesId({
-                  clientId: input.clientId,
-                  documentSha256: trust.documentSha256,
-                  decides: input.decides,
-                }),
-              },
-            },
-            trust.label,
-            input
-          )
-        : null,
     defaults
   );
 }

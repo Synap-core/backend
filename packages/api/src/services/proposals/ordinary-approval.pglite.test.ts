@@ -1078,7 +1078,7 @@ describe("what a pod admin turned off for this app opens the sheet", () => {
   });
 
   it("a deletion and a message keep the sheet, whatever the choice holds", async () => {
-    h.decides = ["changes", "followups", "imports", "sends", "deletions"];
+    h.decides = ["changes", "followups", "imports"];
     for (const [targetType, proposalType, data] of [
       ["entity", "delete", {}],
       ["document", "delete", {}],
@@ -1092,16 +1092,16 @@ describe("what a pod admin turned off for this app opens the sheet", () => {
     }
   });
 
-  it("the stored choice: absent or unreadable is the default, and nothing opens more", () => {
-    const byDefault = ["changes", "followups", "imports"];
-    for (const stored of [undefined, null, "sends", { sends: true }, 1]) {
-      expect(resolveAppDecides(stored)).toEqual(byDefault);
+  it("the stored choice: absent or unreadable is every group", () => {
+    const every = ["changes", "followups", "imports"];
+    for (const stored of [undefined, null, "imports", { imports: true }, 1]) {
+      expect(resolveAppDecides(stored)).toEqual(every);
     }
     expect(resolveAppDecides([])).toEqual([]);
     expect(resolveAppDecides(["all", "*", null, ["changes"]])).toEqual([]);
-    expect(
-      resolveAppDecides(["deletions", "imports", "sends", "imports"])
-    ).toEqual(["imports"]);
+    expect(resolveAppDecides(["imports", "other", "imports"])).toEqual([
+      "imports",
+    ]);
   });
 });
 

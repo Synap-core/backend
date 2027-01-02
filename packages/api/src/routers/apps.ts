@@ -32,11 +32,10 @@
 import { presenceInput } from "../utils/presence-input.js";
 import {
   podAppApprovalId,
-  podAppDecidesId,
   podAppTrustId,
   presenceProofSchema,
 } from "@synap-core/types/presence";
-import { APP_DECIDES_GROUPS, opensMore } from "@synap-core/types/app-decides";
+import { APP_DECIDES_GROUPS } from "@synap-core/types/app-decides";
 import { assertPresenceForRequest } from "../services/presence/gate.js";
 import { AppAccessInputSchema } from "../services/app-access-input.js";
 import { z } from "zod";
@@ -74,7 +73,6 @@ import {
 } from "../services/app-connect.js";
 import {
   countLiveUnverifiedConnections,
-  DECIDABLE_GROUPS,
   POD_APPS_MODES,
   readPodAppPolicy,
   revokePodApproval,
@@ -133,8 +131,6 @@ async function adminPolicyView(policy: PodAppPolicy, viewerUserId: string) {
         : null,
     approved: await podApprovalsForAdmin(policy),
     trusted: await podTrustsForAdmin(policy),
-    // The groups this pod can open inside a trusted app.
-    decidableGroups: [...DECIDABLE_GROUPS],
     unverifiedLive: await countLiveUnverifiedConnections(),
   };
 }
@@ -668,11 +664,9 @@ export const appsRouter = router({
 
   /**
    * Choose what people may approve inside one trusted app (founder, 1 Jan
-   * 2027): the groups of `APP_DECIDES_GROUPS`, of which this pod opens
-   * `decidableGroups`. Everything else is approved on the pod's page. Refused
-   * while the app is not trusted now. A person's act, freshly signed in; adding
-   * sends or deletions (`opensMore`) also takes a proof of presence for this
-   * exact choice (`pod_app_decides`), closing takes none.
+   * 2027): some of `APP_DECIDES_GROUPS`. Everything else is approved on the
+   * pod's page. Refused while the app is not trusted now. A person's act,
+   * freshly signed in.
    */
   adminSetAppDecides: podAdminProcedure
     .meta(doorMeta({ class: "admin", target: { on: "pod" } }))
@@ -683,25 +677,11 @@ export const appsRouter = router({
         /** The choice the person was shown: refused when it is no longer the one held. */
         from: z.array(z.enum(APP_DECIDES_GROUPS)).max(20),
         decides: z.array(z.enum(APP_DECIDES_GROUPS)).max(20),
-        presence: presenceProofSchema.optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
       refuseAgentCredential(ctx, "choose what is approved inside an app");
       const change = await readAppDecidesChange(input);
-      if (opensMore(change.current, change.next)) {
-        await assertPresenceForRequest({
-          userId: ctx.userId,
-          kind: "pod_app_decides",
-          id: await podAppDecidesId({
-            clientId: change.clientId,
-            documentSha256: change.documentSha256,
-            decides: change.next,
-          }),
-          proof: input.presence ?? null,
-          door: "trpc.apps.adminSetAppDecides",
-        });
-      }
       return adminPolicyView(
         await setAppDecidesFor({ change, adminUserId: ctx.userId }),
         ctx.userId

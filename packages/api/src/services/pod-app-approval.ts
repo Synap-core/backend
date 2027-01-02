@@ -23,8 +23,6 @@ import {
   approvePodApp,
   readPodAppPolicy,
   redirectHostOf,
-  DECIDABLE_GROUPS,
-  decidesOnTrust,
   resolveAppDecides,
   sameChoice,
   setAppDecides,
@@ -335,8 +333,8 @@ const choiceMoved = () =>
 
 /**
  * What changing it would do, before any proof is asked: refused when the app
- * is not trusted now (a lapsed trust is none), when the choice shown is no longer
- * the one held, and for a group this pod cannot open.
+ * is not trusted now (a lapsed trust is none) and when the choice shown is no longer
+ * the one held.
  */
 export async function readAppDecidesChange(input: {
   clientId: string;
@@ -348,13 +346,6 @@ export async function readAppDecidesChange(input: {
   if (!now) throw notTrustedNow();
   if (!sameChoice(input.from, now.decides)) throw choiceMoved();
   const next = normalizeAppDecides(input.decides);
-  const closed = next.filter((group) => !DECIDABLE_GROUPS.includes(group));
-  if (closed.length > 0) {
-    throw new TRPCError({
-      code: "BAD_REQUEST",
-      message: `This pod cannot open this inside an app yet: ${closed.join(", ")}.`,
-    });
-  }
   return {
     clientId,
     documentSha256: now.documentSha256,
@@ -434,7 +425,7 @@ export interface AdminPodTrust extends PodAppTrust {
   domain: string | null;
   /** The app's description changed since it was trusted: trust is paused until trusted again. */
   lapsed: boolean;
-  /** What people may approve inside it. Lapsed: what trusting it again opens. */
+  /** What people may approve inside it. Lapsed: what trusting it again keeps. */
   decides: AppDecidesGroup[];
 }
 
@@ -449,9 +440,7 @@ export async function podTrustsForAdmin(
       ...t,
       domain: redirectHostOf(t.clientId),
       lapsed,
-      decides: lapsed
-        ? decidesOnTrust(t.decides)
-        : resolveAppDecides(t.decides),
+      decides: resolveAppDecides(t.decides),
     });
   }
   return out;

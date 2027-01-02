@@ -298,7 +298,7 @@ export interface PodAppTrust {
   trustedAt: string;
   /**
    * What people may approve inside the app with a tap (founder, 1 Jan 2027),
-   * chosen for this same document. Absent = `APP_DECIDES_DEFAULT`. Read only
+   * chosen for this same document. Absent = every group. Read only
    * through `resolveAppDecides` (`services/pod-app-policy.ts`), never as is.
    */
   decides?: AppDecidesGroup[];

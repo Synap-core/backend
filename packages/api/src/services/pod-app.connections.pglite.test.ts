@@ -1994,7 +1994,7 @@ describe("T — a trusted app acts as the person; only a person's tap approves (
     expect((await caller(ADMIN).adminPolicy()).trusted).toEqual([]);
   });
 
-  const DEFAULT: AppDecidesGroup[] = ["changes", "followups", "imports"];
+  const ALL: AppDecidesGroup[] = ["changes", "followups", "imports"];
   const decidesNow = async () =>
     (await podAppTrustNow(TRUSTED))?.decides ?? null;
   /** The choice a person looking at the page now is shown. */
@@ -2005,13 +2005,9 @@ describe("T — a trusted app acts as the person; only a person's tap approves (
       sha,
     ]);
 
-  it("what is approved inside it: the default, then what the admin chose", async () => {
+  it("what is approved inside it: every group, then what the admin chose", async () => {
     const trusted = await caller(ADMIN).adminTrustApp({ clientId: TRUSTED });
-    expect(trusted.trusted[0]!.decides).toEqual(DEFAULT);
-    // What this pod can open: sends and deletions are not offered.
-    expect(trusted.decidableGroups).toEqual(DEFAULT);
-
-    // No proof is asked to close, or to open one of the three again.
+    expect(trusted.trusted[0]!.decides).toEqual(ALL);
     await enforce();
     const closed = await caller(ADMIN).adminSetAppDecides({
       clientId: TRUSTED,
@@ -2044,10 +2040,10 @@ describe("T — a trusted app acts as the person; only a person's tap approves (
     ).toMatchObject({
       userId: ADMIN,
       subjectType: "pod_app",
-      data: { from: DEFAULT, to: ["changes", "imports"] },
+      data: { from: ALL, to: ["changes", "imports"] },
     });
     expect(h.events.find((e) => e.type === "pod_app.trusted")).toMatchObject({
-      data: { decides: DEFAULT },
+      data: { decides: ALL },
     });
   });
 
@@ -2064,17 +2060,8 @@ describe("T — a trusted app acts as the person; only a person's tap approves (
     expect(await decidesNow()).toEqual(["followups"]);
   });
 
-  it("a group this pod cannot open is never stored", async () => {
+  it("a name that is not a group is never stored", async () => {
     await caller(ADMIN).adminTrustApp({ clientId: TRUSTED });
-    for (const group of ["sends", "deletions"] as const) {
-      await expect(
-        caller(ADMIN).adminSetAppDecides({
-          clientId: TRUSTED,
-          from: await held(),
-          decides: ["changes", group],
-        })
-      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
-    }
     await expect(
       caller(ADMIN).adminSetAppDecides({
         clientId: TRUSTED,
@@ -2082,7 +2069,7 @@ describe("T — a trusted app acts as the person; only a person's tap approves (
         decides: ["everything" as never],
       })
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
-    expect(await decidesNow()).toEqual(DEFAULT);
+    expect(await decidesNow()).toEqual(ALL);
   });
 
   it("a choice made from an older page is refused, and the newer one stays", async () => {
@@ -2105,7 +2092,7 @@ describe("T — a trusted app acts as the person; only a person's tap approves (
     const change = await readAppDecidesChange({
       clientId: TRUSTED,
       from: ["changes", "followups"],
-      decides: DEFAULT,
+      decides: ALL,
     });
     await caller(ADMIN).adminSetAppDecides({
       clientId: TRUSTED,
@@ -2122,10 +2109,10 @@ describe("T — a trusted app acts as the person; only a person's tap approves (
     await caller(ADMIN).adminTrustApp({ clientId: TRUSTED });
     for (const c of [caller(ADMIN, SOME_AGENT), caller(MEMBER)]) {
       await expect(
-        c.adminSetAppDecides({ clientId: TRUSTED, from: DEFAULT, decides: [] })
+        c.adminSetAppDecides({ clientId: TRUSTED, from: ALL, decides: [] })
       ).rejects.toMatchObject({ code: "FORBIDDEN" });
     }
-    expect(await decidesNow()).toEqual(DEFAULT);
+    expect(await decidesNow()).toEqual(ALL);
   });
 
   it("not for an app that is not trusted now, and a changed document ends the choice", async () => {
@@ -2163,17 +2150,17 @@ describe("T — a trusted app acts as the person; only a person's tap approves (
     // Trusted again: what the admin had closed stays closed.
     await caller(ADMIN).adminTrustApp({ clientId: TRUSTED });
     expect(await decidesNow()).toEqual(["followups"]);
-    // Trust ended and given anew: the default.
+    // Trust ended and given anew: every group.
     await caller(ADMIN).adminUntrustApp({ clientId: TRUSTED });
     await caller(ADMIN).adminTrustApp({ clientId: TRUSTED });
-    expect(await decidesNow()).toEqual(DEFAULT);
+    expect(await decidesNow()).toEqual(ALL);
   });
 
   it("a document that changes while the choice is being made refuses it", async () => {
     await caller(ADMIN).adminTrustApp({ clientId: TRUSTED });
     const change = await readAppDecidesChange({
       clientId: TRUSTED,
-      from: DEFAULT,
+      from: ALL,
       decides: [],
     });
     try {
@@ -2184,25 +2171,25 @@ describe("T — a trusted app acts as the person; only a person's tap approves (
     } finally {
       await changeDocument(TRUSTED_SHA);
     }
-    expect(await decidesNow()).toEqual(DEFAULT);
+    expect(await decidesNow()).toEqual(ALL);
   });
 
-  it("a stored value that is not a choice opens nothing more than the default", async () => {
+  it("a stored value that is not a choice reads as every group", async () => {
     await caller(ADMIN).adminTrustApp({ clientId: TRUSTED });
     const store = (decides: string) =>
       q(
         `update pod_settings set settings = jsonb_set(settings, '{podApps,trusted,0,decides}', $1::jsonb)`,
         [decides]
       );
-    await store(`["sends", "deletions", "changes", "other"]`);
+    await store(`["other", "changes"]`);
     expect(await decidesNow()).toEqual(["changes"]);
-    await store(`"deletions"`);
-    expect(await decidesNow()).toEqual(DEFAULT);
+    await store(`"everything"`);
+    expect(await decidesNow()).toEqual(ALL);
     // A trust given before the choice existed.
     await q(
       `update pod_settings set settings = settings #- '{podApps,trusted,0,decides}'`
     );
-    expect(await decidesNow()).toEqual(DEFAULT);
+    expect(await decidesNow()).toEqual(ALL);
   });
 
   it("a Synap app and an app with no description page cannot be trusted", async () => {

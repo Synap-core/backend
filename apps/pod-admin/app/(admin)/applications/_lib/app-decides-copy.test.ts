@@ -21,20 +21,12 @@ describe("the app setting's words", () => {
     const t = applicationsT();
     expect(t("decides.title")).toBe("Ce qui se valide dans l’appli");
     expect(
-      (["none", "daily", "almost"] as const).map((l) => t(`decides.level.${l}`))
-    ).toEqual(["Rien", "Le quotidien", "Presque tout"]);
+      (["none", "daily"] as const).map((l) => t(`decides.level.${l}`))
+    ).toEqual(["Rien", "Le quotidien"]);
     expect(t("decides.rest")).toBe("Le reste s’ouvre dans le pod.");
     expect(t("decides.all")).toBe("Tout s’ouvre dans le pod.");
-    expect(t("decides.ask.sends", { name: "Menteo" })).toBe(
-      "Envoyer depuis Menteo ?"
-    );
-    expect(t("decides.ask.deletions", { name: "Menteo" })).toBe(
-      "Supprimer depuis Menteo ?"
-    );
-    expect(t("decides.ask.both", { name: "Menteo" })).toBe(
-      "Envoyer et supprimer depuis Menteo ?"
-    );
-    expect(t("decides.ask.confirm")).toBe("Confirmer avec Face ID");
+    expect(t("decides.pod")).toBe("Envois, suppressions, accès");
+    expect(t("decides.pod.hint")).toBe("Et outils, connexions, clés");
     expect(t("decides.pod.always")).toBe("Toujours dans le pod");
   });
 });

@@ -29,7 +29,7 @@
  *     door before the shape of the five; undo is skipped for the two run
  *     branches only; a step asks the one reading of a playbook a run asks.
  *  4d. Every yes names one kind of a closed list, and the app's own choice of
- *     groups is asked before it; no kind maps to sends or deletions.
+ *     groups is asked before it, and every kind has exactly one group.
  *  5. `proposal.approve` and `proposal.approve_ordinary` do not cover each
  *     other, and `*` does not reach an app (it is cut with the review verbs).
  *
@@ -58,8 +58,10 @@ import {
   RUN_READ_INTENTS,
 } from "../services/proposals/ordinary-run.js";
 import { grantsDecision } from "../routers/oauth/app-client.js";
-import { DECIDABLE_GROUPS } from "../services/pod-app-policy.js";
-import { APP_DECIDES_GROUP_OF_KIND } from "@synap-core/types/app-decides";
+import {
+  APP_DECIDES_GROUPS,
+  APP_DECIDES_GROUP_OF_KIND,
+} from "@synap-core/types/app-decides";
 
 const SRC = join(__dirname, "..");
 const read = (rel: string) => readFileSync(join(SRC, rel), "utf8");
@@ -347,15 +349,13 @@ describe("what a pod admin turned off for the app", () => {
     expect(v.slice(no, v.indexOf("\n}\n", no))).not.toMatch(/\.decides\b/);
   });
 
-  it("every kind has a group this pod can open", () => {
+  it("every kind has a group, and every group has a kind", () => {
     expect(Object.keys(APP_DECIDES_GROUP_OF_KIND).sort()).toEqual(
       [...ORDINARY_KINDS].sort()
     );
     expect(
       [...new Set(Object.values(APP_DECIDES_GROUP_OF_KIND))].sort()
-    ).toEqual([...DECIDABLE_GROUPS].sort());
-    expect(DECIDABLE_GROUPS).not.toContain("sends");
-    expect(DECIDABLE_GROUPS).not.toContain("deletions");
+    ).toEqual([...APP_DECIDES_GROUPS].sort());
   });
 });
 

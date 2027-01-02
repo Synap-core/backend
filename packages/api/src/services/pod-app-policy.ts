@@ -28,7 +28,7 @@
  *
  * What an app's people may approve inside it (`trusted[].decides`, founder,
  * 1 Jan 2027) is part of the trust: it holds for the document it was chosen on,
- * and trusting the app again opens the default, less what an admin had closed.
+ * and trusting the app again keeps what an admin had chosen.
  *
  * Written only by a signed-in pod admin through `apps.adminSetPolicy`,
  * `apps.adminApprovePodApp`, `apps.adminRevokePodApproval`,
@@ -55,7 +55,7 @@ import {
   type PodAppsPolicySetting,
 } from "@synap/database/schema";
 import {
-  APP_DECIDES_DEFAULT,
+  APP_DECIDES_GROUPS,
   normalizeAppDecides,
   type AppDecidesGroup,
 } from "@synap-core/types/app-decides";
@@ -335,23 +335,13 @@ export async function approvePodApp(input: {
 }
 
 /**
- * The groups THIS pod can open inside an app. `sends` and `deletions` are not
- * among them: such a request is approved on the pod's page.
- */
-export const DECIDABLE_GROUPS: readonly AppDecidesGroup[] = [
-  "changes",
-  "followups",
-  "imports",
-];
-
-/**
- * A stored choice, as it is enforced and shown. Absent or not a list = the
- * default; else its known groups, and of those only what the pod can open.
+ * A stored choice, as it is enforced and shown. Absent or not a list = every
+ * group; else its known groups.
  */
 export function resolveAppDecides(stored: unknown): AppDecidesGroup[] {
   return normalizeAppDecides(
-    Array.isArray(stored) ? stored : APP_DECIDES_DEFAULT
-  ).filter((group) => DECIDABLE_GROUPS.includes(group));
+    Array.isArray(stored) ? stored : APP_DECIDES_GROUPS
+  );
 }
 
 /** Are two choices the same one, whatever the order they are written in? */
@@ -360,16 +350,6 @@ export function sameChoice(
   b: readonly AppDecidesGroup[]
 ): boolean {
   return normalizeAppDecides(a).join() === normalizeAppDecides(b).join();
-}
-
-/**
- * What trusting an app again opens: the default, less each of its groups an
- * admin had closed. Never a group outside the default.
- */
-export function decidesOnTrust(previous: unknown): AppDecidesGroup[] {
-  return resolveAppDecides(previous).filter((group) =>
-    APP_DECIDES_DEFAULT.includes(group)
-  );
 }
 
 /**
@@ -404,8 +384,8 @@ export function trustHolds(
 
 /**
  * Mark one app trusted (replacing an earlier trust of the same client id;
- * {@link decidesOnTrust} says what people may then approve inside it). The
- * caller checked the admin and read the hash itself.
+ * what people may approve inside it is kept). The caller checked the admin and
+ * read the hash itself.
  */
 export async function trustPodApp(input: {
   trust: Omit<PodAppTrust, "trustedAt" | "decides">;
@@ -416,7 +396,7 @@ export async function trustPodApp(input: {
       ...trustedOf(stored).filter((x) => x.clientId !== t.clientId),
       {
         ...t,
-        decides: decidesOnTrust(
+        decides: resolveAppDecides(
           trustedOf(stored).find((x) => x.clientId === t.clientId)?.decides
         ),
         trustedAt: new Date().toISOString(),

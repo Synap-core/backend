@@ -10987,13 +10987,7 @@ export interface CatalogSyncStamp {
 	retirementsUnreported?: true;
 }
 /** Every group the choice may name, in the order it is shown and stored. */
-declare const APP_DECIDES_GROUPS: readonly [
-	"changes",
-	"followups",
-	"imports",
-	"sends",
-	"deletions"
-];
+declare const APP_DECIDES_GROUPS: readonly ["changes", "followups", "imports"];
 export type AppDecidesGroup = (typeof APP_DECIDES_GROUPS)[number];
 /**
  * One app a pod admin marked trusted, per pod, revocable. Names the app by its
@@ -51525,7 +51519,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				approved: AdminPodApproval[];
 				changedAt: string | null;
 				changedBy: string | null;
-				decidableGroups: AppDecidesGroup[];
 				managed: boolean;
 				managedRenewal: {
 					allowed: boolean;
@@ -51641,7 +51634,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				approved: AdminPodApproval[];
 				changedAt: string | null;
 				changedBy: string | null;
-				decidableGroups: AppDecidesGroup[];
 				managed: boolean;
 				managedRenewal: {
 					allowed: boolean;
@@ -51694,7 +51686,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				approved: AdminPodApproval[];
 				changedAt: string | null;
 				changedBy: string | null;
-				decidableGroups: AppDecidesGroup[];
 				managed: boolean;
 				managedRenewal: {
 					allowed: boolean;
@@ -51710,38 +51701,8 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		adminSetAppDecides: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				clientId: string;
-				decides: ("changes" | "deletions" | "followups" | "imports" | "sends")[];
-				from: ("changes" | "deletions" | "followups" | "imports" | "sends")[];
-				presence?: {
-					challengeId: string;
-					keyId: string;
-					kind: "device_key";
-					signature: string;
-				} | {
-					challengeId: string;
-					credential: {
-						authenticatorAttachment?: string | null | undefined;
-						clientExtensionResults?: Record<string, unknown> | undefined;
-						id: string;
-						rawId: string;
-						response: {
-							authenticatorData: string;
-							clientDataJSON: string;
-							signature: string;
-							userHandle?: string | null | undefined;
-						};
-						type: "public-key";
-					};
-					kind: "passkey";
-				} | {
-					challengeId: string;
-					code: string;
-					kind: "totp";
-				} | {
-					challengeId: string;
-					code: string;
-					kind: "recovery_code";
-				} | undefined;
+				decides: ("changes" | "followups" | "imports")[];
+				from: ("changes" | "followups" | "imports")[];
 			};
 			meta: object;
 			output: {
@@ -51749,7 +51710,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				approved: AdminPodApproval[];
 				changedAt: string | null;
 				changedBy: string | null;
-				decidableGroups: AppDecidesGroup[];
 				managed: boolean;
 				managedRenewal: {
 					allowed: boolean;
@@ -51774,7 +51734,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				approved: AdminPodApproval[];
 				changedAt: string | null;
 				changedBy: string | null;
-				decidableGroups: AppDecidesGroup[];
 				managed: boolean;
 				managedRenewal: {
 					allowed: boolean;
@@ -51827,7 +51786,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				approved: AdminPodApproval[];
 				changedAt: string | null;
 				changedBy: string | null;
-				decidableGroups: AppDecidesGroup[];
 				managed: boolean;
 				managedRenewal: {
 					allowed: boolean;
@@ -51850,7 +51808,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				approved: AdminPodApproval[];
 				changedAt: string | null;
 				changedBy: string | null;
-				decidableGroups: AppDecidesGroup[];
 				managed: boolean;
 				managedRenewal: {
 					allowed: boolean;
@@ -52160,7 +52117,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				approved: AdminPodApproval[];
 				changedAt: string | null;
 				changedBy: string | null;
-				decidableGroups: AppDecidesGroup[];
 				managed: boolean;
 				managedRenewal: {
 					allowed: boolean;

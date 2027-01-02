@@ -1,9 +1,8 @@
 // @vitest-environment jsdom
 /**
- * The app setting on a trusted app's page: only the groups the pod can open
- * are drawn, a switch saves at once, opening sends or deletions asks first,
- * a failed save returns the switches to what the pod holds, and an app that
- * is not trusted says so.
+ * The app setting on a trusted app's page: the three groups are drawn, a
+ * switch saves at once, a failed save returns the switches to what the pod
+ * holds, and an app that is not trusted says so.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
@@ -16,7 +15,6 @@ import { setAmbientCatalogLocale } from "@synap-core/types/i18n";
 
 const CLIENT = "https://menteo.example/client.json";
 const THREE = ["changes", "followups", "imports"];
-const FIVE = [...THREE, "sends", "deletions"];
 const h = vi.hoisted(() => ({
   policy: {} as Record<string, unknown>,
   save: vi.fn(),
@@ -29,6 +27,12 @@ vi.mock("../../../../lib/trpc", () => ({
   trpc: {
     useUtils: () => ({ apps: { adminPolicy: { setData: vi.fn() } } }),
     apps: {
+      adminSetAppDecides: {
+        useMutation: (defaults: { onError?: () => void }) => {
+          h.handlers = defaults;
+          return { mutate: h.save, isPending: false };
+        },
+      },
       adminPolicy: {
         useQuery: () => ({
           data: h.policy,
@@ -42,10 +46,6 @@ vi.mock("../../../../lib/trpc", () => ({
   },
 }));
 vi.mock("../../../_lib/presence/use-request-doors", () => ({
-  useSetAppDecides: (_o: unknown, defaults: { onError?: () => void }) => {
-    h.handlers = defaults;
-    return { mutate: h.save, isPending: false };
-  },
   useTrustPodApp: () => ({ mutate: h.trust, isPending: false }),
 }));
 
@@ -72,13 +72,8 @@ const render = () =>
   act(async () =>
     root!.render(<AppDecidesSection clientId={CLIENT} appName="Menteo" />)
   );
-const draw = (
-  decides: string[],
-  decidableGroups: string[],
-  extra: Record<string, unknown> = {}
-) => {
+const draw = (decides: string[], extra: Record<string, unknown> = {}) => {
   h.policy = {
-    decidableGroups,
     trusted: [
       {
         clientId: CLIENT,
@@ -102,38 +97,27 @@ const switchOf = (label: string) =>
   )!;
 
 describe("the app setting", () => {
-  it("with three groups: only those rows, two choices, the rest in the pod", async () => {
-    await draw(THREE, THREE);
+  it("the three rows, two choices, the rest in the pod", async () => {
+    await draw(THREE);
     expect(text()).toContain("Fiches et documents");
     expect(text()).toContain("Suivis");
     expect(text()).toContain("Imports");
-    expect(text()).not.toContain("Envois");
-    expect(text()).not.toContain("Suppressions");
-    expect(text()).not.toContain("Presque tout");
     expect(text()).toContain("Rien");
     expect(text()).toContain("Le quotidien");
-    expect(text()).toContain("Accès, outils et sécurité");
+    expect(text()).toContain("Envois, suppressions, accès");
     expect(text()).toContain("Toujours dans le pod");
     expect(text()).toContain("Le reste s’ouvre dans le pod.");
     // The last row carries no switch.
     expect(switches()).toHaveLength(3);
   });
 
-  it("with five groups: the full screen", async () => {
-    await draw(["changes"], FIVE);
-    expect(text()).toContain("Presque tout");
-    expect(text()).toContain("Envois");
-    expect(text()).toContain("Suppressions");
-    expect(switches()).toHaveLength(5);
-  });
-
   it("nothing approved says everything opens in the pod", async () => {
-    await draw([], THREE);
+    await draw([]);
     expect(text()).toContain("Tout s’ouvre dans le pod.");
   });
 
-  it("a switch among the everyday groups saves at once", async () => {
-    await draw(THREE, THREE);
+  it("a switch saves at once", async () => {
+    await draw(THREE);
     await act(async () => switchOf("Imports").click());
     expect(h.save).toHaveBeenCalledWith({
       clientId: CLIENT,
@@ -142,26 +126,8 @@ describe("the app setting", () => {
     });
   });
 
-  it("opening sends asks first and saves only once confirmed", async () => {
-    await draw(THREE, FIVE);
-    await act(async () => switchOf("Envois").click());
-    expect(h.save).not.toHaveBeenCalled();
-    expect(text()).toContain("Envoyer depuis Menteo ?");
-    expect(text()).toContain("Il ne demandera plus Face ID.");
-    expect(text()).toContain("Annuler");
-    const confirm = [...document.querySelectorAll("button")].find(
-      (b) => b.textContent === "Confirmer avec Face ID"
-    )!;
-    await act(async () => confirm.click());
-    expect(h.save).toHaveBeenCalledWith({
-      clientId: CLIENT,
-      from: THREE,
-      decides: ["changes", "followups", "imports", "sends"],
-    });
-  });
-
   it("a failed save reads the pod again, then shows what it holds and says so", async () => {
-    await draw(THREE, THREE);
+    await draw(THREE);
     await act(async () => switchOf("Imports").click());
     expect(switchOf("Imports").checked).toBe(false);
     await act(async () => h.handlers.onError?.());
@@ -171,7 +137,7 @@ describe("the app setting", () => {
   });
 
   it("an app that is not trusted says it must be trusted first, with its switch", async () => {
-    h.policy = { decidableGroups: THREE, trusted: [] };
+    h.policy = { trusted: [] };
     await render();
     expect(text()).toContain("Faites d’abord confiance à Menteo");
     expect(text()).not.toContain("Fiches et documents");
@@ -180,7 +146,7 @@ describe("the app setting", () => {
   });
 
   it("lapsed trust says so and offers to trust again", async () => {
-    await draw([], THREE, { lapsed: true });
+    await draw([], { lapsed: true });
     expect(text()).toContain("a changé depuis que vous lui faites confiance");
     expect(text()).toContain("Lui faire de nouveau confiance");
     expect(text()).not.toContain("Fiches et documents");

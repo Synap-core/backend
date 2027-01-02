@@ -1,35 +1,44 @@
 /**
- * The named choices of "what is approved inside the app" (none, the everyday
- * groups, every group), over the shared groups of
- * `@synap-core/types/app-decides`. Pure.
+ * The choices of "what is approved inside the app", over the shared groups of
+ * `@synap-core/types/app-decides`: the two named ones (nothing, the everyday
+ * things = every group), what a switch does to the list, and the line under
+ * the rows. Pure.
  */
 import {
-  APP_DECIDES_DEFAULT,
   APP_DECIDES_GROUPS,
   type AppDecidesGroup,
 } from "@synap-core/types/app-decides";
 
-export type AppDecidesLevel = "none" | "daily" | "almost" | "custom";
+export type AppDecidesLevel = "none" | "daily";
 
-const sameSet = (a: readonly string[], b: readonly string[]) =>
-  a.length === b.length && a.every((g) => b.includes(g));
+/** The named choices, in the order they are drawn. */
+export const APP_DECIDES_LEVELS: readonly AppDecidesLevel[] = ["none", "daily"];
 
-/** The two named levels above none: the everyday groups, and every group. */
-const DAILY = APP_DECIDES_DEFAULT;
-const ALMOST: readonly AppDecidesGroup[] = APP_DECIDES_GROUPS;
-
-/** Which named level a list is, or "custom" when it is none of them. */
-export function levelOf(list: readonly AppDecidesGroup[]): AppDecidesLevel {
+/** The named choice a list is, or null when it is neither (some groups). */
+export function levelOf(
+  list: readonly AppDecidesGroup[]
+): AppDecidesLevel | null {
   if (list.length === 0) return "none";
-  if (sameSet(list, DAILY)) return "daily";
-  if (sameSet(list, ALMOST)) return "almost";
-  return "custom";
+  return APP_DECIDES_GROUPS.every((g) => list.includes(g)) ? "daily" : null;
 }
 
-/** The list a named level stands for, in the contract's order. */
-export function groupsOfLevel(
-  level: Exclude<AppDecidesLevel, "custom">
+/** The list a named choice stands for, in the contract's order. */
+export function atLevel(level: AppDecidesLevel): AppDecidesGroup[] {
+  return level === "none" ? [] : [...APP_DECIDES_GROUPS];
+}
+
+/** The list after one switch, in the contract's order. */
+export function toggled(
+  current: readonly AppDecidesGroup[],
+  group: AppDecidesGroup,
+  on: boolean
 ): AppDecidesGroup[] {
-  const set = level === "none" ? [] : level === "daily" ? DAILY : ALMOST;
-  return APP_DECIDES_GROUPS.filter((g) => set.includes(g));
+  return APP_DECIDES_GROUPS.filter((g) =>
+    g === group ? on : current.includes(g)
+  );
+}
+
+/** The line under the rows: "everything" when nothing is approved there. */
+export function restLine(current: readonly AppDecidesGroup[]): "rest" | "all" {
+  return current.length === 0 ? "all" : "rest";
 }

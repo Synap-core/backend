@@ -30,7 +30,6 @@ const policy = (
       modeIsDefault: true,
       managed: false,
       approved: [],
-      decidableGroups: ["changes", "followups", "imports"],
       trusted: trust
         ? [
             {

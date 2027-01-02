@@ -5,10 +5,13 @@
  *
  * The pod stores the choice on the app's trust and enforces it
  * (`@synap/api` `services/proposals/ordinary-approval.ts`); pod admin draws it.
- * Pure: names, the default, and two readings of a list.
+ * Pure: names, the group of each kind, and one reading of a list.
  */
 
-/** Every group the choice may name, in the order it is shown and stored. */
+/**
+ * Every group the choice may name, in the order it is shown and stored. While
+ * nobody chose, all of them hold.
+ */
 export const APP_DECIDES_GROUPS = [
   /** Adding and changing records, and writing documents. */
   "changes",
@@ -16,20 +19,9 @@ export const APP_DECIDES_GROUPS = [
   "followups",
   /** Adding several records at once: a simple import, or a batch of new ones. */
   "imports",
-  /** A message that leaves the pod. */
-  "sends",
-  /** Deleting something. */
-  "deletions",
 ] as const;
 
 export type AppDecidesGroup = (typeof APP_DECIDES_GROUPS)[number];
-
-/** What holds while nobody chose. */
-export const APP_DECIDES_DEFAULT: readonly AppDecidesGroup[] = [
-  "changes",
-  "followups",
-  "imports",
-];
 
 /**
  * The group of each kind of request the pod admits in an app (the pod's
@@ -49,17 +41,4 @@ export function normalizeAppDecides(
   list: readonly unknown[]
 ): AppDecidesGroup[] {
   return APP_DECIDES_GROUPS.filter((group) => list.includes(group));
-}
-
-/**
- * Does `next` add sends or deletions to `current`? That change takes a proof
- * of presence; closing a group, or choosing among the others, takes none.
- */
-export function opensMore(
-  current: readonly AppDecidesGroup[],
-  next: readonly AppDecidesGroup[]
-): boolean {
-  return (["sends", "deletions"] as const).some(
-    (group) => next.includes(group) && !current.includes(group)
-  );
 }
