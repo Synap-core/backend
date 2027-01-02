@@ -276,6 +276,21 @@ describe("setupOffers for a followed feed", () => {
     });
   });
 
+  it("names a teammate's feed in a shared space by its site", async () => {
+    const shared = randomUUID();
+    await q(
+      `insert into source_configs (id, user_id, workspace_id, provider_type, name, config, enabled, metadata)
+       values ($1, $2, $3, 'rss-direct', 'cal.example.com/private-4f1c9a/basic.ics', '{}'::jsonb, true, '{}'::jsonb)`,
+      [shared, OTHER, SPACE]
+    );
+    try {
+      const out = await offers({ sourceConfigId: shared });
+      expect(out.source!.name).toBe("cal.example.com");
+    } finally {
+      await q(`delete from source_configs where id = $1`, [shared]);
+    }
+  });
+
   it("keeps a declined offer quiet, and names a failed catalog read apart from an empty one", async () => {
     const id = await eventAutomation("Any feed", "draft", {
       eventPattern: "feed.*",

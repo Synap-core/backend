@@ -30,6 +30,8 @@
  *   - Projected columns only (no whole `metadata` / `config` JSONB, never a
  *     secret, a token or a vault reference), one query per store, no N+1.
  *   - A tool webhook's address carries its token, so it is never a `binding`.
+ *   - Somebody else's feed shows its site only, in its `binding` and in its
+ *     name (`source-address.ts`): its path is its owner's.
  *
  * `services` groups the same rows: one entry per service (or per unattached
  * address), each way in (account, key, webhook, feed) a connection of it.
@@ -87,6 +89,7 @@ import { providerKeyOfMirroredName } from "../capabilities/mirrored-connection-n
 import { INBOUND_WEBHOOK_PROVIDERS } from "../webhooks/inbound-webhook-providers.js";
 import { inboundWebhookAddress } from "../webhooks/inbound-source.js";
 import { webhookActsFor } from "../webhooks/webhook-acts-for.js";
+import { sourceBindingFor, sourceNameFor } from "./source-address.js";
 
 export const SOURCE_STORES = [
   "connection",
@@ -255,17 +258,6 @@ const iso = (d: Date | string | null | undefined): string | null =>
   d ? new Date(d).toISOString() : null;
 
 const hrefOf = (id: string) => `/sources/${encodeURIComponent(id)}`;
-
-/** `https://user:pw@host/p?token=x#f` → `https://host/p`: never a credential. */
-function safeBinding(raw: unknown): string | null {
-  if (typeof raw !== "string" || !raw.trim()) return null;
-  try {
-    const u = new URL(raw);
-    return `${u.origin}${u.pathname === "/" ? "" : u.pathname}`;
-  } catch {
-    return null;
-  }
-}
 
 /** Worst state of a set, in the order a person must act on them. */
 const STATE_RANK: Record<SourceState, number> = {
@@ -745,12 +737,13 @@ export const readSourceConfigs: SourceReader = async (scope) => {
       : r.lastTestStatus === "error" || stopped.has(r.id)
         ? "failing"
         : "needs_moving";
+    const own = r.userId === scope.userId;
     return {
       id: r.id,
       store: "source_config",
       provider: normalizeServiceId(r.providerType) ?? GENERIC_PROVIDER,
-      name: r.name,
-      binding: safeBinding(r.url),
+      name: sourceNameFor(r.name, own),
+      binding: sourceBindingFor(r.url, own),
       workspaceId: r.workspaceId ?? null,
       ownerUserId: r.userId,
       intakes: [

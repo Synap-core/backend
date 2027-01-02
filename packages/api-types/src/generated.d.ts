@@ -32890,6 +32890,7 @@ export type RequestDocumentDeleteResult = {
 };
 export interface RestoreDocumentResult {
 	documentId: string;
+	/** Null when the person cannot read the document. */
 	title: string | null;
 	/** False when it was already back (a restore that raced this one). */
 	restored: boolean;

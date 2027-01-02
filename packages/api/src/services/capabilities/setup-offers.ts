@@ -88,6 +88,7 @@ import {
   setupOfferKey,
 } from "./declined-setup-offers.js";
 import { answeringSkillOrder, answeringSkillsWhere } from "./verb-skill.js";
+import { sourceNameFor } from "../sources/source-address.js";
 
 const logger = createLogger({ module: "setup-offers" });
 
@@ -241,6 +242,7 @@ async function resolveSource(
     const [row] = await db
       .select({
         id: sourceConfigs.id,
+        userId: sourceConfigs.userId,
         name: sourceConfigs.name,
         providerType: sourceConfigs.providerType,
         workspaceId: sourceConfigs.workspaceId,
@@ -270,7 +272,7 @@ async function resolveSource(
     return {
       type: "source",
       arrival: { kind: "feed", subscriptions: subs },
-      name: row.name,
+      name: sourceNameFor(row.name, row.userId === access.userId),
       workspaceId: row.workspaceId,
     };
   }
