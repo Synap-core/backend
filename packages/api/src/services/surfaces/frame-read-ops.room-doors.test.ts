@@ -239,7 +239,8 @@ describe("the room's doors through the frame read table", () => {
   });
 
   it("files.media needs a file's id", async () => {
-    for (const params of [{}, { id: "x" }]) {
+    const wrong: Array<Record<string, string>> = [{}, { id: "x" }];
+    for (const params of wrong) {
       await expect(
         runFrameReadOp(viewer, "files.media", params, null)
       ).rejects.toMatchObject({ code: "BAD_REQUEST" });
