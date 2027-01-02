@@ -6,11 +6,14 @@
 
 import { createLogger } from "@synap-core/core";
 import {
+  boardPlacementContext,
   checkBoardLayout,
+  pageBox,
   planBoardApply,
   type BoardApplyOps,
   type BoardLayoutOptions,
   type BoardLayoutReport,
+  type PlacementBox,
 } from "@synap-core/types/whiteboard";
 import { buildBoardScene, type BoardScene } from "./board-scene.js";
 
@@ -41,6 +44,40 @@ export function layoutOfScene(
   );
 }
 
+/** The records once `ops` are written on `before`. */
+function boardAfter(
+  before: Record<string, unknown>,
+  ops: BoardApplyOps
+): Record<string, unknown> {
+  const plan = planBoardApply(before, ops);
+  const after: Record<string, unknown> = { ...before };
+  for (const id of plan.delete) delete after[id];
+  for (const record of plan.put) after[record.id] = record;
+  return after;
+}
+
+/**
+ * Where each of `shapeIds` is once `ops` are written, on the page (an arrow
+ * has no box). Absent when it could not be worked out: never an empty answer.
+ */
+export function boxesAfterWrite(
+  before: Record<string, unknown>,
+  ops: BoardApplyOps,
+  shapeIds: readonly string[]
+): Record<string, PlacementBox> | undefined {
+  try {
+    const ctx = boardPlacementContext(boardAfter(before, ops));
+    return Object.fromEntries(
+      shapeIds
+        .filter((id) => ctx.shapeType[id] && ctx.shapeType[id] !== "arrow")
+        .map((id) => [id, pageBox(ctx, id)])
+    );
+  } catch (err) {
+    logger.warn({ err }, "board boxes could not be worked out");
+    return undefined;
+  }
+}
+
 /**
  * The faults around `shapeIds` once `ops` are written on `before`: the same
  * plan the realtime server runs, so the board is not read a second time. No
@@ -52,10 +89,7 @@ export function layoutAfterWrite(
   shapeIds: readonly string[]
 ): BoardLayoutReport {
   return safely(() => {
-    const plan = planBoardApply(before, ops);
-    const after: Record<string, unknown> = { ...before };
-    for (const id of plan.delete) delete after[id];
-    for (const record of plan.put) after[record.id] = record;
+    const after = boardAfter(before, ops);
     const about: BoardLayoutOptions =
       shapeIds.length > 0 ? { about: { scope: "placed", shapeIds } } : {};
     return checkBoardLayout(buildBoardScene(after), about);

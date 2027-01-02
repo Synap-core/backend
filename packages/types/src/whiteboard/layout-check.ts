@@ -4,22 +4,32 @@
  *
  *  - It judges only what an AGENT placed (`placedBy.agentUserId`) and what
  *    touches it. A person's own layout is never judged.
- *  - It measures boxes and arrows, never what the screen shows. What the
- *    scene cannot tell is not a rule here: a cut title (the app draws the
- *    record's own title, in its own font) is one.
- *  - Unequal gaps are not a rule either: a grid whose columns are as wide as
- *    their widest piece, which the place door itself makes, would fail it.
+ *  - It measures boxes and arrows, never what the screen shows. A cut title is
+ *    an estimate from font sizes, and says so.
+ *  - Gaps are read with the column or row a piece stands in: a grid whose
+ *    columns are as wide as their widest piece has even ones.
  *  - Its sentences carry numbers and fixed words only. Titles, texts and kind
  *    names on a board are other people's content and stay out; so does a
  *    shape id that is not a plain id.
  *  - It advises. "No fault" is said only of what was measured.
  */
 
-import { boardTextHeight, HTML_CELL_KEY, URL_CELL_KEY } from "./records.js";
-import { DOCUMENT_CELL_KEY } from "./records.js";
+import { fitZoom } from "./layout.js";
+import {
+  BOARD_CARD_PADDING,
+  boardNoteHeight,
+  boardTextHeight,
+  DOCUMENT_CELL_KEY,
+  HTML_CELL_KEY,
+  lettersPerLine,
+  URL_CELL_KEY,
+} from "./records.js";
 import {
   BOARD_PAGE_LABEL_MAX_HEIGHT,
   BOARD_PIECE_SIZES,
+  BOARD_SEEN_IN,
+  BOARD_TITLE_MIN_SIZE,
+  BOARD_TITLE_SIZE,
   type BoardPieceKind,
 } from "./spacing.js";
 
@@ -36,6 +46,7 @@ export interface BoardLayoutScene {
     w: number | null;
     h: number | null;
     rotation: number;
+    title?: string;
     text?: string;
     refs?: { entityType?: string; cellKey?: string };
     style?: { size?: string };
@@ -61,7 +72,9 @@ export const BOARD_LAYOUT_CODES = [
   "no_sections",
   "fake_title",
   "too_small",
+  "title_cut",
   "list_as_cards",
+  "uneven_gaps",
   "almost_aligned",
 ] as const;
 export type BoardLayoutCode = (typeof BOARD_LAYOUT_CODES)[number];
@@ -118,11 +131,14 @@ export const BOARD_LAYOUT_MAX_IDS = 5;
 /** The most `faults` may serialize to, so a big board cannot flood a reply. */
 export const BOARD_LAYOUT_MAX_CHARS = 3_000;
 
-/** The window a board is assumed to be seen whole in. */
-const SEEN_IN = { w: 1320, h: 640 };
-/** A title's size on a card, and the least it may shrink to. */
-const TITLE_SIZE = 14;
-const MIN_TITLE_SIZE = 10;
+/** A section's title: one line over its top edge (tldraw's frame heading). */
+const SECTION_TITLE_SIZE = 12;
+const SECTION_TITLE_PADDING = 8;
+/** Lines a card's title may take; a low picture card has one. */
+const CARD_TITLE_LINES = 3;
+const ONE_LINE_FILE_UNDER = 200;
+/** Gaps of one section further apart than this are clearly different. */
+const GAP_TOLERANCE = 16;
 const MAX_LOOSE = 12;
 const LIST_FROM = 7;
 const TITLE_REACH = 48;
@@ -342,14 +358,12 @@ function arrowItems(
   return { free, crossing };
 }
 
-const fitZoom = (b: Box) =>
-  Math.min(1, SEEN_IN.w / Math.max(1, b.w), SEEN_IN.h / Math.max(1, b.h));
-
 function unreadableItems(groups: readonly Piece[][]): Item[] {
   const out: Item[] = [];
   const add = (box: Box, ids: string[], touch: string[]) => {
     const zoom = fitZoom(box);
-    if (TITLE_SIZE * zoom < MIN_TITLE_SIZE) out.push({ ids, touch, n: zoom });
+    if (BOARD_TITLE_SIZE * zoom < BOARD_TITLE_MIN_SIZE)
+      out.push({ ids, touch, n: zoom });
   };
   const childrenOf = new Map(
     groups.filter((g) => g[0].frameId).map((g) => [g[0].frameId, g])
@@ -425,6 +439,86 @@ function listItems(
       if (ids.length >= LIST_FROM) out.push({ ids });
   }
   return out;
+}
+
+/** Titles and notes with more words than their box has room for (estimated). */
+function titleCutItems(pieces: readonly Piece[]): Item[] {
+  const cut = (p: Piece): boolean => {
+    const { title = "", text = "" } = p.shape;
+    if (SECTION_SHAPES.has(p.type))
+      return (
+        title.length >
+        lettersPerLine(p.w - SECTION_TITLE_PADDING * 2, SECTION_TITLE_SIZE)
+      );
+    // Half a unit of rounding is not a line.
+    if (p.type === "sticky") return boardNoteHeight(text, p.w) > p.h + 0.5;
+    if (p.type !== "entityCard") return false;
+    const lines =
+      p.shape.refs?.entityType === "file" && p.h < ONE_LINE_FILE_UNDER
+        ? 1
+        : CARD_TITLE_LINES;
+    const perLine = lettersPerLine(
+      p.w - BOARD_CARD_PADDING * 2,
+      BOARD_TITLE_SIZE
+    );
+    return Math.ceil(title.length / perLine) > lines;
+  };
+  return pieces.filter((p) => p.agent && cut(p)).map((p) => ({ ids: [p.id] }));
+}
+
+/**
+ * Sections whose pieces stand at clearly different gaps, across or down. A gap
+ * is read twice: from the nearest piece in line, and from whatever in the
+ * section ends last before it (a wider piece of the same column, a longer
+ * row). Two gaps differ when no value between their readings fits both. An
+ * arrow needs more room, so a gap beside a linked piece is not compared.
+ */
+function unevenItems(
+  groups: readonly Piece[][],
+  byId: ReadonlyMap<string, Piece>,
+  scene: BoardLayoutScene
+): Item[] {
+  const linked = new Set(
+    scene.arrows.flatMap((a) => [a.start.shapeId, a.end.shapeId])
+  );
+  const out: Item[] = [];
+  for (const group of groups) {
+    const section = group[0].frameId ? byId.get(group[0].frameId) : undefined;
+    if (!section || !SECTION_SHAPES.has(section.type)) continue;
+    for (const [x, w, y, h] of [
+      ["x", "w", "y", "h"],
+      ["y", "h", "x", "w"],
+    ] as const) {
+      const end = (p: Piece) => p[x] + p[w];
+      const last = (ps: readonly Piece[]) =>
+        ps.reduce((a, b) => (end(b) > end(a) ? b : a));
+      let widest: { at: number; id: string } | undefined;
+      let narrowest: { at: number; id: string } | undefined;
+      for (const q of group) {
+        const before = group.filter((p) => p !== q && end(p) <= q[x] + 1);
+        const inLine = before.filter(
+          (p) => p[y] < q[y] + q[h] && q[y] < p[y] + p[h]
+        );
+        if (inLine.length === 0) continue;
+        const p = last(inLine);
+        if (linked.has(p.id) || linked.has(q.id)) continue;
+        if (!p.agent && !q.agent) continue;
+        const most = q[x] - end(p);
+        const least = q[x] - end(last(before));
+        if (!widest || least > widest.at) widest = { at: least, id: q.id };
+        if (!narrowest || most < narrowest.at)
+          narrowest = { at: most, id: q.id };
+      }
+      if (!widest || !narrowest || widest.at - narrowest.at <= GAP_TOLERANCE)
+        continue;
+      out.push({
+        ids: [narrowest.id, widest.id],
+        touch: [section.id, ...group.map((p) => p.id)],
+        n: widest.at - narrowest.at,
+      });
+    }
+  }
+  return out.sort((a, b) => (b.n ?? 0) - (a.n ?? 0));
 }
 
 function almostAlignedItems(groups: readonly Piece[][]): Item[] {
@@ -642,7 +736,7 @@ export function checkBoardLayout(
       code: "unreadable",
       items: unreadableItems(groups),
       say: (items) => ({
-        wrong: `Seen whole in a ${size(SEEN_IN)} window, a card's title is drawn ${(TITLE_SIZE * (items[0].n ?? 1)).toFixed(1)} px high; it needs ${MIN_TITLE_SIZE}.`,
+        wrong: `Seen whole in a ${size(BOARD_SEEN_IN)} window, a card's title is drawn ${(BOARD_TITLE_SIZE * (items[0].n ?? 1)).toFixed(1)} px high; it needs ${BOARD_TITLE_MIN_SIZE}.`,
         fix: "Use fewer pieces, split them into sections, or wrap a long row onto a second line.",
       }),
     },
@@ -651,7 +745,7 @@ export function checkBoardLayout(
       items: looseItems(groups),
       say: (_, n) => ({
         wrong: `${n} pieces are in no section, so the board has no reading order.`,
-        fix: "Place 2 to 6 `section`s, place the pieces again inside them (`options.frameId`), and `remove` the loose ones.",
+        fix: "Place 2 to 6 `section`s and put the pieces in them with `arrange`.",
       }),
     },
     {
@@ -659,16 +753,32 @@ export function checkBoardLayout(
       items: fakeTitleItems(groups),
       say: (_, n) => ({
         wrong: `${num(n, "text or HTML strip stands", "text or HTML strips stand")} as a title over pieces that are not inside it.`,
-        fix: "Place a `section` with that title, place the pieces again inside it (`options.frameId`), and `remove` the strip and the loose pieces.",
+        fix: "Place a `section` with that title, put the pieces in it with `arrange`, and `remove` the strip.",
       }),
     },
     ...tooSmallRules(pieces),
+    {
+      code: "title_cut",
+      items: titleCutItems(pieces),
+      say: (_, n) => ({
+        wrong: `${num(n, "title or note is", "titles or notes are")} longer than ${n === 1 ? "its box has" : "their boxes have"} room for (an estimate from font sizes), so the end is cut.`,
+        fix: "Shorten it, or make its box larger (w, h) with `update`.",
+      }),
+    },
     {
       code: "list_as_cards",
       items: listItems(groups, scene),
       say: (items) => ({
         wrong: `${Math.max(...items.map((i) => i.ids.length))} records of one kind stand side by side as cards: that is a list.`,
         fix: "Place one list `view` of them and `remove` the cards.",
+      }),
+    },
+    {
+      code: "uneven_gaps",
+      items: unevenItems(groups, byId, scene),
+      say: (items) => ({
+        wrong: `The gaps between the pieces of a section differ by up to ${round(items[0].n ?? 0)}.`,
+        fix: "Lay the section out again: `arrange` with its id and no `pieces`.",
       }),
     },
     {

@@ -717,8 +717,15 @@ describe("the receipt's `layout`: the faults of what was just placed", () => {
     ]);
   });
 
-  it("given no place, the pieces get one each: no fault", async () => {
+  it("given no place, the pieces get one each: no fault, and the reply says where", async () => {
+    // Revert: `result.boxes = boxes` in `placeOnBoard`.
     const body = await (await place(two)).json();
+    const [a, b] = body.created.shapeIds as string[];
+    expect(body.boxes[a]).toMatchObject({ w: 240, h: 160 });
+    expect(body.boxes[b]).toEqual({
+      ...body.boxes[a],
+      x: body.boxes[a].x + 240 + 32,
+    });
     expect(body.layout.status).toBe("ok");
     expect(body.layout.say).toContain("No layout fault found");
   });

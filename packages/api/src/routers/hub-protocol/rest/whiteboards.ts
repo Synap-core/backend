@@ -382,6 +382,22 @@ const PlacementResultDoc = zOpenapi
     updated: PlacementPartDoc.optional(),
     removed: PlacementPartDoc.optional(),
     layout: BoardLayoutDoc,
+    warnings: zOpenapi.array(zOpenapi.string()).optional(),
+    boxes: zOpenapi
+      .record(
+        zOpenapi.string(),
+        zOpenapi.object({
+          x: zOpenapi.number(),
+          y: zOpenapi.number(),
+          w: zOpenapi.number(),
+          h: zOpenapi.number(),
+        })
+      )
+      .optional()
+      .openapi({
+        description:
+          "Where each written piece is on the page, by shape id (arrows have none).",
+      }),
   })
   .openapi("BoardPlacementResult");
 const PlacementErrorDoc = zOpenapi.object({

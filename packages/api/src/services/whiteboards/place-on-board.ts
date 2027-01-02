@@ -95,6 +95,7 @@ import {
   type PlaceOnBoardRequest,
   type PlaceOnBoardResult,
   type PlaceableBoardResource,
+  type PlacementBox,
 } from "@synap-core/types/whiteboard";
 import type {
   YjsRoomApplyError,
@@ -115,7 +116,11 @@ import {
   resolveBoardView,
   type ResolvedBoard,
 } from "./read-board-scene.js";
-import { LAYOUT_NOT_WRITTEN, layoutAfterWrite } from "./board-layout.js";
+import {
+  LAYOUT_NOT_WRITTEN,
+  boxesAfterWrite,
+  layoutAfterWrite,
+} from "./board-layout.js";
 import { ScopedBoardError, resolveBoardOfPlace } from "./scoped-board.js";
 import {
   createHtmlCellInstance,
@@ -1162,6 +1167,8 @@ export interface PlaceOnBoardInput {
 export type PlaceOnBoardReceipt = PlaceOnBoardResult & {
   warnings?: string[];
   layout: BoardLayoutReport;
+  /** Each written piece's box on the page, by shape id (not arrows). */
+  boxes?: Record<string, PlacementBox>;
 };
 
 /** Say which pieces a section grew over: the check judges only agents' ones. */
@@ -1649,7 +1656,7 @@ export async function placeOnBoard(
   }
   if (reply.undo) await stampOwnUndo(board.view.id, reply.undo, ownReceipts);
   // The board as it is now, an agent's own corrections included.
-  result.layout = layoutAfterWrite(
+  const wrote = [
     built?.before ?? current.records,
     {
       create: built?.records,
@@ -1661,8 +1668,11 @@ export async function placeOnBoard(
     [
       ...(built?.shapeIds ?? []),
       ...(patch ?? own.patch ?? []).map((u) => u.shapeId),
-    ]
-  );
+    ],
+  ] as const;
+  result.layout = layoutAfterWrite(...wrote);
+  const boxes = boxesAfterWrite(...wrote);
+  if (boxes) result.boxes = boxes;
   warnCovered(result, [
     ...(arranged?.covered ?? []),
     ...(built?.covered ?? []),
