@@ -5,7 +5,7 @@
  * The structuring model is asked for typed records; this is the contract
  * those records must meet, applied after the AI step, whatever the prompt:
  *
- *   1. KIND. A `person` is named like a person ("Paul Ricœur", "Montesquieu"),
+ *   1. KIND. A `person` is named like a person ("Émile Zola", "Voltaire"),
  *      a `company` like an organisation ("TrailMate", "Bright Loop"). A concept
  *      typed as one ("Responsible of the baking properties of flours",
  *      "Incubateur de quartier") is retyped `note`. A name written loosely (one
@@ -1576,7 +1576,7 @@ export interface SourceText {
   /**
    * What a line is read under: the heading above it and, for a row of a
    * table, the table's header row (`lineContexts`). A name in a table row
-   * says nothing by itself; "## Full backend services" and "| Name |
+   * says nothing by itself; "## Hosted backends compared" and "| Name |
    * Self-Hosted | API |" say what it is.
    */
   context?: Map<string, string[]>;
