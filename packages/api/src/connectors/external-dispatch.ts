@@ -2480,6 +2480,13 @@ export interface TriggerProviderActionInput {
    * No external/untrusted caller may supply it.
    */
   alreadyApproved?: boolean;
+  /**
+   * The call is made only while its tool is switched on (a way to connect:
+   * while the tool it belongs to is). For a caller that skips the gate with no
+   * approval behind it, as a key's check does: an address just changed has
+   * nobody behind it yet. Off: nothing is sent, and the result says `toolOff`.
+   */
+  onlyIfToolOn?: boolean;
   /** Audit linkage to the proposal that authorized an `alreadyApproved` run. */
   sourceProposalId?: string;
   /**
@@ -2536,6 +2543,8 @@ export interface TriggerProviderActionResult {
    * the `capability/run` executor re-enters this impl with `alreadyApproved`.
    */
   proposed?: boolean;
+  /** `onlyIfToolOn`: the tool is switched off, so nothing was sent. */
+  toolOff?: true;
   /** The created `capability/run` proposal id when `proposed === true`. */
   proposalId?: string;
   /**
@@ -4235,6 +4244,28 @@ export async function triggerProviderAction(
   let usedWay: string | null = null;
   let accountHintOverride: string | null = null;
   const ways = await waysToConnectOf(tool, credentialRef);
+
+  // Read AFTER the rows the call is made with: an edit changes the address and
+  // switches the tool off in one transaction, so an address read here with the
+  // tool still on is one somebody switched on.
+  if (input.onlyIfToolOn) {
+    const governing = ways?.anchor ?? tool;
+    const [now] = await db
+      .select({ approved: tools.approved })
+      .from(tools)
+      .where(eq(tools.id, governing.id))
+      .limit(1);
+    if (!now?.approved) {
+      return {
+        success: false,
+        status: 403,
+        errorCode: "bad_request",
+        error: `"${governing.name}" is not switched on. Nothing was sent.`,
+        errorClass: "permission",
+        toolOff: true,
+      };
+    }
+  }
 
   // ── A live source is read through its declared verbs only ───────────────────
   // A tool that declares a `mode: "live"` kind keeps nothing of that service
