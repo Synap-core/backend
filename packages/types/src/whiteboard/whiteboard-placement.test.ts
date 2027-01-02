@@ -998,8 +998,9 @@ describe("notes, texts, sections and arrows", () => {
     ]);
     expect([note!.x, note!.y]).toEqual([24, 24]);
     // The arrow's label ("then") needs 160 between the two.
-    expect([text!.x, text!.y]).toEqual([24 + 320 + 160, 24]);
-    expect((section!.props as { w: number }).w).toBe(24 * 2 + 320 * 2 + 160);
+    // Each column is as wide as its own widest piece.
+    expect([text!.x, text!.y]).toEqual([24 + 240 + 160, 24]);
+    expect((section!.props as { w: number }).w).toBe(24 * 2 + 240 + 160 + 320);
   });
 
   const threeStickies = (arrow?: { label?: string }, to = "ref:b") =>

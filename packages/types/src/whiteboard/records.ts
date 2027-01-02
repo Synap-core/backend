@@ -21,7 +21,8 @@
  */
 
 import { indexAbove, isValidIndexKey } from "./fractional-index.js";
-import { BOARD_SPACING } from "./spacing.js";
+import { FRAME_PADDING, gridLayout } from "./layout.js";
+import { BOARD_PIECE_SIZES, BOARD_SPACING } from "./spacing.js";
 import type {
   AutomationEmbedMode,
   BoardPlacementOptions,
@@ -201,7 +202,7 @@ export const DOCUMENT_CELL_GRID_SIZE = { w: 6, h: 5 } as const;
 /** A board card's size (synap-app `BOARD_CARD_SIZE`). */
 export const BOARD_CARD_SIZE = { w: 280, h: 120 } as const;
 /** A sticky's size (synap-app's sticky tool). */
-export const BOARD_STICKY_SIZE = { w: 240, h: 160 } as const;
+export const BOARD_STICKY_SIZE = BOARD_PIECE_SIZES.note.good;
 /** A text piece's default wrap width. */
 export const BOARD_TEXT_WIDTH = 320;
 /** An empty section's default size; one with children is fitted to them. */
@@ -297,11 +298,7 @@ export function artboardProps(input: {
 
 // ── Sizes and layout (synap-app placeResourcesOnWhiteboard) ──────────────────
 
-const ENTITY_CARD_SIZE = { w: 240, h: 160 };
-const DEFAULT_VIEW_SIZE = { w: 600, h: 400 };
-const DEFAULT_CELL_SIZE = { w: 360, h: 240 };
-/** Space between a conversation frame's edge and its shapes. */
-const FRAME_PADDING = 24;
+const DEFAULT_CELL_SIZE = BOARD_PIECE_SIZES.page.good;
 const MIN_FRAME_SIZE = { w: 320, h: 200 };
 
 function cellPixels(defaultSize?: { w: number; h: number }) {
@@ -317,8 +314,8 @@ function sizeFor(
   options: BoardPlacementOptions
 ): { w: number; h: number } {
   if (options.w && options.h) return { w: options.w, h: options.h };
-  if (resource.kind === "entity") return ENTITY_CARD_SIZE;
-  if (resource.kind === "view") return DEFAULT_VIEW_SIZE;
+  if (resource.kind === "entity") return BOARD_PIECE_SIZES.record.good;
+  if (resource.kind === "view") return BOARD_PIECE_SIZES.view.good;
   if (resource.kind === "cellInstance") return cellPixels(resource.defaultSize);
   if (resource.kind === "document") return cellPixels(DOCUMENT_CELL_GRID_SIZE);
   if (resource.kind === "board") return BOARD_CARD_SIZE;
@@ -861,18 +858,20 @@ export function buildPlacementRecords(
   for (const [section, kids] of childrenOf) {
     const cols =
       options.layout === "flow" ? kids.length : Math.min(2, kids.length);
-    const rows = Math.ceil(kids.length / cols);
-    const w = Math.max(...kids.map((k) => sizes[k].w));
-    const h = Math.max(...kids.map((k) => sizes[k].h));
+    const grid = gridLayout(
+      kids.map((k) => sizes[k]),
+      cols,
+      gap
+    );
     kids.forEach((k, n) => {
       childAt[k] = {
-        x: FRAME_PADDING + (n % cols) * (w + gap),
-        y: FRAME_PADDING + Math.floor(n / cols) * (h + gap),
+        x: FRAME_PADDING + grid.at[n].x,
+        y: FRAME_PADDING + grid.at[n].y,
       };
     });
     const need = {
-      w: FRAME_PADDING * 2 + cols * w + (cols - 1) * gap,
-      h: FRAME_PADDING * 2 + rows * h + (rows - 1) * gap,
+      w: FRAME_PADDING * 2 + grid.w,
+      h: FRAME_PADDING * 2 + grid.h,
     };
     const asked = options.w && options.h ? sizes[section] : MIN_FRAME_SIZE;
     sizes[section] = {
