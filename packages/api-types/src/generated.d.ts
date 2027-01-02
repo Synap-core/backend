@@ -15329,52 +15329,6 @@ export interface ProposalOutbound {
 		ref: OutboundRef | null;
 	} | null;
 }
-/** The app whose key filed the request. */
-export interface ProposalConfirmApp {
-	name: string;
-	/** The id the app signs people in with. */
-	clientId: string;
-}
-/** An email sent by a tool the person connected. */
-export interface ProposalConfirmEmail {
-	via: "tool";
-	/** The run's parameters that carry the address, the subject and the text. */
-	fields: {
-		to: string;
-		subject: string;
-		text: string;
-	};
-	/** The account it leaves from, by its own name. */
-	account: string;
-	/** The person the address belongs to, when the pod holds them with it. */
-	recipientName: string | null;
-	/**
-	 * The addresses (lower case) the pod holds no earlier message to: none
-	 * approved here, none in a conversation it keeps.
-	 */
-	firstTo: string[];
-}
-/** A message in the one conversation the person has with someone. */
-export interface ProposalConfirmChat {
-	via: "conversation";
-	/** The person the conversation is with. */
-	recipientId: string;
-	/** Their phone number, when the tool names people by it. */
-	phone: string | null;
-	/** The pod holds no message sent to them in that tool. */
-	first: boolean;
-}
-export type ProposalConfirmSend = ProposalConfirmChat | ProposalConfirmEmail;
-/** How long what is deleted can be taken back. */
-export interface ProposalConfirmRestore {
-	/** Days from the deletion; null when no date ends it. */
-	days: number | null;
-}
-export interface ProposalConfirm {
-	app?: ProposalConfirmApp;
-	send?: ProposalConfirmSend;
-	restore?: ProposalConfirmRestore;
-}
 export type ActionType = "call_webhook" | "create_entity" | "notify" | "post_message" | "run_command" | "update_entity";
 export interface SentenceAction {
 	type: ActionType | null;
@@ -15625,6 +15579,63 @@ export interface MissingRequiredLink {
 export interface RequiredLinkCheck {
 	status: RequiredLinkCheckStatus;
 	missing: MissingRequiredLink[];
+}
+/**
+ * What the pod's SHORT confirm window says of one request and only the pod
+ * can read (founder decision b6c627c9, 2 Jan 2027): which app asked, which
+ * account a message leaves from, whether it is the first one to that address,
+ * and how long a deletion can be taken back.
+ *
+ * Added by `proposals.get` for a person at their own console who may decide
+ * the request, while it waits. Each part is present only when the pod read it
+ * for certain: an absent part is "not known", and the window then shows the
+ * whole request instead (`short-sheet-model.ts` in pod admin).
+ */
+/** The app whose key filed the request. */
+export interface ProposalConfirmApp {
+	name: string;
+	/** The id the app signs people in with. */
+	clientId: string;
+}
+/** An email sent by a tool the person connected. */
+export interface ProposalConfirmEmail {
+	via: "tool";
+	/** The run's parameters that carry the address, the subject and the text. */
+	fields: {
+		subject: string;
+		text: string;
+		to: string;
+	};
+	/** The account it leaves from, by its own name. */
+	account: string;
+	/** The person the address belongs to, when the pod holds them with it. */
+	recipientName: string | null;
+	/**
+	 * The addresses (lower case) the pod holds no earlier message to: none
+	 * approved here, none in a conversation it keeps.
+	 */
+	firstTo: string[];
+}
+/** A message in the one conversation the person has with someone. */
+export interface ProposalConfirmChat {
+	via: "conversation";
+	/** The person the conversation is with. */
+	recipientId: string;
+	/** Their phone number, when the tool names people by it. */
+	phone: string | null;
+	/** The pod holds no message sent to them in that tool. */
+	first: boolean;
+}
+export type ProposalConfirmSend = ProposalConfirmEmail | ProposalConfirmChat;
+/** How long what is deleted can be taken back. */
+export interface ProposalConfirmRestore {
+	/** Days from the deletion; null when no date ends it. */
+	days: number | null;
+}
+export interface ProposalConfirm {
+	app?: ProposalConfirmApp;
+	send?: ProposalConfirmSend;
+	restore?: ProposalConfirmRestore;
 }
 declare const PROPOSAL_LANDED_ROLES: readonly [
 	"created",
@@ -32936,6 +32947,7 @@ export type RequestDocumentDeleteResult = {
 };
 export interface RestoreDocumentResult {
 	documentId: string;
+	/** Null when the person cannot read the document. */
 	title: string | null;
 	/** False when it was already back (a restore that raced this one). */
 	restored: boolean;
@@ -38199,6 +38211,9 @@ export interface CapabilityCredentialView {
  * capability's, the caller's own or pod-wide, and live), so the call uses the
  * key just saved, never whatever the tool currently points at. The answer
  * never carries the key or the service's response body.
+ *
+ * A key is tested only with a tool that is switched on: where a tool sends its
+ * keys is looked at when it is switched on, and a change switches it off.
  */
 /** Why a check failed, for a surface to say it in the reader's language. */
 export type KeyCheckFailure = 

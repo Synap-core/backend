@@ -95,7 +95,7 @@ const isBag = (v: unknown): v is Bag =>
 
 /** An emoji made of several is one sign: its joiner is not a hidden one. */
 const EMOJI_JOINER =
-  /(?<=[\p{Extended_Pictographic}\u{FE0F}\u{1F3FB}-\u{1F3FF}])\u200D(?=\p{Extended_Pictographic})/gu;
+  /(?<=\p{Extended_Pictographic}|\u{FE0F}|\p{Emoji_Modifier})\u200D(?=\p{Extended_Pictographic})/gu;
 /** Characters that do not show, beside a line break and a tab. */
 const UNSEEN =
   /[\p{Cf}\p{Co}\p{Cn}\p{Cs}\p{Zl}\p{Zp}\u115F\u1160\u2800\u3164\uFFA0]|[^\P{Cc}\n\r\t]/u;
@@ -121,7 +121,7 @@ const LINK =
 /** The web addresses a text holds, each once, as written. */
 export function linksIn(text: string): string[] {
   const found = [...text.matchAll(LINK)].map((m) =>
-    m[0].replace(/[.,;:!?)\]}'’]+$/, "")
+    m[0].replace(/(?<![.,;:!?)\]}'’])[.,;:!?)\]}'’]+$/, "")
   );
   return [...new Set(found)];
 }

@@ -30,6 +30,7 @@ import {
   or,
   proposals,
   secrets,
+  liveLinkWhere,
   skills,
   tools,
   userVisibleWhere,
@@ -525,6 +526,7 @@ async function readBrokerProvider(
         eq(links.fromId, skillId),
         eq(links.toType, "tool"),
         eq(links.linkType, "requires"),
+        liveLinkWhere(),
         userVisibleWhere(tools.workspaceId, userId)
       )
     )

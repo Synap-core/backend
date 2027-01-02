@@ -35,8 +35,7 @@ vi.mock("../../connectors/index.js", () => ({
   }),
 }));
 
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
-import * as schema from "@synap/database/schema";
+import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import {
   emailFieldsOf,
   readConfirmFacts,
@@ -60,17 +59,6 @@ const RELEASED = randomUUID();
 const SAVED = randomUUID();
 const NAMED = randomUUID();
 
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
 const q = (sql: string, params?: unknown[]) => h.client!.query(sql, params);
 
 const MAP = {
@@ -78,12 +66,7 @@ const MAP = {
 };
 
 beforeAll(async () => {
-  const tables = (Object.values(schema) as unknown[]).filter(
-    (v): v is PgTable =>
-      !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
-  );
-  const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
-  for (const t of byName.values()) await h.client!.exec(ddlFor(t));
+  await h.client!.exec(pgliteAllTablesDdl());
   await q(
     `insert into workspaces (id, name, owner_id) values ($1,'Sales',$2)`,
     [WS, VIEWER]
@@ -240,6 +223,18 @@ describe("an email", () => {
     expect(await sendOf(mail())).toBeUndefined();
   });
 
+  it("a link the action no longer holds to its tool says no account", async () => {
+    await q(
+      `update links set replaced_by_link_id = $1 where from_id = $2 and to_id = $3`,
+      [randomUUID(), SKILL, TOOL]
+    );
+    const send = await sendOf(mail());
+    await q(
+      `update links set replaced_by_link_id = null where from_id = $1 and to_id = $2`,
+      [SKILL, TOOL]
+    );
+    expect(send).toBeUndefined();
+  });
   it("asked for another person, its account is not the viewer's to read", async () => {
     expect(
       await sendOf(mail({}, {}, { subjectUserId: OTHER }))

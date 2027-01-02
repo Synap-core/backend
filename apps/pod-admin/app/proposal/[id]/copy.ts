@@ -507,10 +507,10 @@ export const en = {
   "shortSheet.subject": "Subject",
   "shortSheet.links": "Links",
   "shortSheet.text": "Message",
-  "shortSheet.first.address": "First message to this address from your pod",
+  "shortSheet.first.address": "First message to this address from your account",
   "shortSheet.first.addresses":
-    "{n, plural, one {First message to # of these addresses from your pod} other {First message to # of these addresses from your pod}}",
-  "shortSheet.first.person": "First message to this person from your pod",
+    "{n, plural, one {First message to # of these addresses from your account} other {First message to # of these addresses from your account}}",
+  "shortSheet.first.person": "First message to this person from your account",
   "shortSheet.more": "There is more below.",
   "shortSheet.kind": "Type",
   "shortSheet.with": "Also deleted",
@@ -548,11 +548,11 @@ export const fr: Catalog<typeof en> = {
   "shortSheet.links": "Liens",
   "shortSheet.text": "Message",
   "shortSheet.first.address":
-    "Premier message à cette adresse depuis votre pod",
+    "Premier message à cette adresse depuis votre compte",
   "shortSheet.first.addresses":
-    "{n, plural, one {Premier message à # de ces adresses depuis votre pod} many {Premier message à # de ces adresses depuis votre pod} other {Premier message à # de ces adresses depuis votre pod}}",
+    "{n, plural, one {Premier message à # de ces adresses depuis votre compte} many {Premier message à # de ces adresses depuis votre compte} other {Premier message à # de ces adresses depuis votre compte}}",
   "shortSheet.first.person":
-    "Premier message à cette personne depuis votre pod",
+    "Premier message à cette personne depuis votre compte",
   "shortSheet.more": "La suite est plus bas.",
   "shortSheet.kind": "Type",
   "shortSheet.with": "Supprimé avec",

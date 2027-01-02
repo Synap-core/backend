@@ -59,7 +59,7 @@ const states: {
   {
     state: "first-message",
     request: emailRequest({ send: { firstTo: ["ada@exemple.fr"] } }),
-    shows: ["Premier message à cette adresse depuis votre pod"],
+    shows: ["Premier message à cette adresse depuis votre compte"],
   },
   {
     state: "conversation",
@@ -67,7 +67,7 @@ const states: {
     shows: [
       "Envoyer ce message ?",
       "WhatsApp",
-      "Premier message à cette personne depuis votre pod",
+      "Premier message à cette personne depuis votre compte",
     ],
   },
   {
