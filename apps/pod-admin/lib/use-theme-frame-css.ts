@@ -6,7 +6,7 @@
  * Settings), so a frame host can hand the new block to its open frame.
  */
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { THEME_STYLE_ID, personThemeFrameCss } from "./theme-frame";
 
 export function watchThemeStyle(changed: () => void): () => void {
@@ -49,12 +49,16 @@ function watchMode(changed: () => void): () => void {
  * document after that render: colours read in between are the old mode's.
  */
 export function useWornMode(): "light" | "dark" {
-  return useSyncExternalStore(
-    watchMode,
-    () =>
-      document.documentElement.classList.contains("dark") ? "dark" : "light",
-    () => "light"
-  );
+  const [mode, setMode] = useState<"light" | "dark">("light");
+  useEffect(() => {
+    const read = () =>
+      setMode(
+        document.documentElement.classList.contains("dark") ? "dark" : "light"
+      );
+    read();
+    return watchMode(read);
+  }, []);
+  return mode;
 }
 
 export function useThemeFrameCss(): string {
