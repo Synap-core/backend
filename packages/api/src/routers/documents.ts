@@ -84,7 +84,7 @@ import {
 } from "../utils/document-edit-access.js";
 import { AccessContext, scopedDb } from "../access/index.js";
 import { doorMeta } from "../access/door-rule.js";
-import { rosterReadFor } from "../access/session-visibility.js";
+import { homeOfMadeFrom, rosterReadFor } from "../access/session-visibility.js";
 import {
   readDocumentOwner,
   type DocumentOwner,
@@ -565,11 +565,12 @@ export const documentsRouter = router({
           ...body
         } = await readDocumentAt(userId, input.documentId, undefined);
         // What is written is the PAGE, which is its maker's (`ownerId`) and lands
-        // where its document lives: writing there is checked on that space, never
-        // on a request-supplied id. Who may only read a document in no space
-        // makes a page of their own.
+        // where its document lives (`homeOfMadeFrom`): writing there is checked
+        // on that space, never on a request-supplied id. Who may only read a
+        // document in no space makes a page of their own.
+        const home = await homeOfMadeFrom(source.id, source.workspaceId);
         await assertWorkspaceWrite(db, userId, {
-          workspaceId: source.workspaceId,
+          workspaceId: home,
           ownerId: userId,
         });
         if (body.omitted || !readsAsMarkdown(source, body.content)) {
@@ -592,21 +593,22 @@ export const documentsRouter = router({
               PAGE_BASE_MESSAGE[parsed.recipe.type][input.lang]
             )
           : at.versionId;
-        return { source, body, base, working: at.versionId === null };
+        return { source, home, body, base, working: at.versionId === null };
       };
       let read = await readSource();
       // Undefined: it was saved meanwhile. Read again; a document that never
       // rests still makes its page.
       for (let i = 0; i < 3 && read.base === undefined; i += 1)
         read = await readSource();
-      const { source, body, base, working } = read;
+      const { source, home, body, base, working } = read;
       const result = await makePageFromDocument({
         userId,
         sessionId: ctx.sessionId ?? null,
         source: {
           id: source.id,
           title: source.title,
-          workspaceId: source.workspaceId,
+          workspaceId: home,
+          ownOnly: home !== source.workspaceId,
           contentRevision: source.contentRevision,
           variables: await pageVariables(source),
         },

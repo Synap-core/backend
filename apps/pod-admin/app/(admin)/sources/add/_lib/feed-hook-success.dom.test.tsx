@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * A followed feed and an incoming webhook end on the one success step (pod
- * document 3cf15254 §6). A feed: "Source added", the address WITHOUT its key,
+ * document 3cf15254 §6). A feed: "<name> added", the address WITHOUT its key,
  * and the first read as a row; its mark follows that read (a failed or
  * paused one is never the green check). A webhook: after the secret was shown once, a WAITING form
  * (a closed ring, no check, no secret) that turns to "First event arrived"
@@ -164,7 +164,7 @@ describe("a followed feed", () => {
     };
     open("step=synced&service=cfg-1");
     expect(host.querySelector("[data-success=success]")).not.toBeNull();
-    expect(host.querySelector("h1")?.textContent).toBe("Source added");
+    expect(host.querySelector("h1")?.textContent).toBe("Acme news added");
     expect(markOf()).toBe("success");
     const address = host.querySelector("[data-account-line]")!.textContent!;
     expect(address).toBe("https://feeds.example/news.json?page=2");
@@ -208,7 +208,7 @@ describe("a followed feed", () => {
       expect(markOf()).toBe("needsYes");
       expect(host.querySelector("[data-success-mark=success]")).toBeNull();
       expect(host.textContent).not.toContain("is connected");
-      expect(host.querySelector("h1")?.textContent).toBe("Source added");
+      expect(host.querySelector("h1")?.textContent).toBe("Acme news added");
     }
   );
 
@@ -234,6 +234,9 @@ describe("a followed feed", () => {
     const row = host.querySelector("[data-first-arrival=failed]")!;
     expect(row.textContent).toContain("The first read failed.");
     expect(row.textContent).toContain("The feed address no longer exists.");
+    // Nothing to react to yet: no offers, and the step says when they come.
+    expect(host.querySelector("[data-setup-offers]")).toBeNull();
+    expect(host.textContent).toContain("Available once the first read works.");
     act(() => button("Open the source")!.click());
     expect(h.pushed).toEqual(["/sources/cfg-1"]);
   });

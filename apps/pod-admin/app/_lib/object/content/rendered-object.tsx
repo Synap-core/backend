@@ -49,6 +49,7 @@
 import {
   useContext,
   useMemo,
+  useState,
   type ComponentProps,
   type ReactNode,
 } from "react";
@@ -94,6 +95,7 @@ import {
   ModuleFrame,
   RendererSkeleton,
   useFocusAfterRetry,
+  useKept,
   type CellFramePageInit,
   type ModuleFrameIdentity,
 } from "./module-frame";
@@ -255,6 +257,7 @@ export function ModuleCell({
   pageInit,
   pageStarts,
   narrow,
+  keepsVersion = false,
 }: {
   source: ModuleCellSource;
   identity: ModuleFrameIdentity;
@@ -322,15 +325,27 @@ export function ModuleCell({
   pageStarts?: PageStarts;
   /** The host's search and stage filter (`ModuleFrame`): not part of the frame's key. */
   narrow?: CellFrameViewNarrow | null;
+  /**
+   * An editor somebody works in, that saves by hand: while it runs it keeps
+   * the version it opened with (its code, its modules, its brand). Another
+   * one would take its place, and with it the words not saved yet. The newest
+   * is taken when it is opened again, or started again (Retry).
+   */
+  keepsVersion?: boolean;
 }) {
   // The kit layers the cell reaches (`@synap/kit/editor`, and the ones its
   // kit and layers import: frame contract 10), read on demand; a local
   // pack's cell from the local pack's own set.
-  const modules = useHostModules(
+  const newest = useHostModules(
     true,
     source.code,
     local?.modules ?? null,
     local ? undefined : bundleSlug
+  );
+  const [running, setRunning] = useState(false);
+  const { cell, modules } = useKept(
+    { cell: source, modules: newest },
+    keepsVersion && running
   );
   const localHost = localCellFrameHost(local ?? null);
   switch (modules.state) {
@@ -361,9 +376,9 @@ export function ModuleCell({
     case "ready":
       return (
         <ModuleFrame
-          code={source.code}
-          deps={source.deps}
-          externalHosts={source.externalHosts}
+          code={cell.code}
+          deps={cell.deps}
+          externalHosts={cell.externalHosts}
           hostModules={modules.modules}
           identity={identity}
           workspaceId={
@@ -392,6 +407,7 @@ export function ModuleCell({
           {...(pageInit ? { pageInit } : {})}
           {...(pageStarts ? { pageStarts } : {})}
           {...(narrow ? { narrow } : {})}
+          {...(keepsVersion ? { onRunning: setRunning } : {})}
         />
       );
   }
@@ -458,6 +474,7 @@ export function CellByKey({
   review,
   page,
   narrow,
+  inUse = true,
 }: {
   cellKey: string;
   /** The installed pack that owns the cell (`packOfCell`); absent: the default pack. */
@@ -529,6 +546,8 @@ export function CellByKey({
    * contract 55): sent in its init and, when it changes, as a live update.
    */
   narrow?: CellFrameViewNarrow | null;
+  /** `RenderedObject`'s `inUse`. */
+  inUse?: boolean;
 }) {
   // In a bounded region a filling cell's box stretches with its frame.
   const stretch = useContext(FillRegionContext) && fill;
@@ -652,9 +671,14 @@ export function CellByKey({
   })
     ? BoardCell
     : ModuleCell;
+  // It edits a page or slides by hand, as the installed cell does.
+  const byHand =
+    !review && !proposed && !query.local && cellEditsByHand(query.data);
   return (
     <div className={boxClass}>
       <Cell
+        // Another document is another editor: nothing of the first one stays.
+        key={byHand ? `by hand ${identity.documentId ?? ""}` : undefined}
         source={source}
         identity={{ ...identity, typeKey: cellKey }}
         workspaceId={workspaceId}
@@ -681,9 +705,8 @@ export function CellByKey({
         // bundle (`cellMayAct` trusts the INSTALLED row).
         acts={!review && !proposed && !query.local && cellMayAct(query.data)}
         // The same row, for its search (frame contract 78); the pod checks it.
-        podLens={
-          !review && !proposed && !query.local && cellEditsByHand(query.data)
-        }
+        podLens={byHand}
+        keepsVersion={byHand && inUse}
         {...(narrow ? { narrow } : {})}
         proposed={proposed ?? null}
         review={review ?? null}
@@ -832,6 +855,7 @@ export function RenderedObject({
   hostSelects = false,
   failureAlone = false,
   narrow,
+  inUse = true,
 }: {
   subject: RendererSubject;
   workspaceId: string | null;
@@ -885,6 +909,11 @@ export function RenderedObject({
    * so typing in a search box never reloads the frame.
    */
   narrow?: CellFrameViewNarrow | null;
+  /**
+   * False while the page keeps it out of sight (an editor the person is done
+   * with): it then takes a new version like any other cell.
+   */
+  inUse?: boolean;
 }) {
   const { state, drawn } = useDrawnRenderer(
     subject,
@@ -976,6 +1005,7 @@ export function RenderedObject({
             ? { initialHeight: ENGINE_FRAME_HEIGHT }
             : {})}
           sayTooLarge={sayTooLarge}
+          inUse={inUse}
           {...(narrow ? { narrow } : {})}
           {...(record ? { cover: fallbackNode } : {})}
           // A cell of another pack than the default runs on its own kit.

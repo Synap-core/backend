@@ -68,6 +68,7 @@ import {
   holdExternalMedia,
   personCanWriteSpace,
 } from "../media-copy/hold-external-media.js";
+import { homeOfMadeFrom } from "../../access/session-visibility.js";
 import type { DocumentRow } from "../../utils/document-edit-access.js";
 import type { ProviderFileRef } from "../../connectors/provider-file-body.js";
 import type { BuiltinVerbContext } from "../capabilities/builtin-verbs.js";
@@ -712,7 +713,8 @@ async function readableDocumentRow(userId: string, documentId: string) {
 /**
  * The entity whose body this document is (`entities.document_id`, owned by
  * the document's owner): the link target, and where its readers are decided.
- * Without one, the document's own space decides.
+ * Without one, the document's own space decides. A session's document opens for
+ * that session's people only: what is made from it is the maker's own.
  */
 async function documentHolder(
   documentId: string,
@@ -735,9 +737,10 @@ async function documentHolder(
     .limit(1);
   return {
     entityId: holder?.id ?? null,
-    home: holder
-      ? sourceHomeOf(holder)
-      : sourceHomeOf({ workspaceId: doc.workspaceId }),
+    home: await homeOfMadeFrom(
+      documentId,
+      sourceHomeOf(holder ?? { workspaceId: doc.workspaceId })
+    ),
   };
 }
 

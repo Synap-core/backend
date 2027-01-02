@@ -27,6 +27,10 @@ import { randomUUID } from "crypto";
 import { computeMessageHash } from "@synap/database";
 
 import { channelVisibilityWhere } from "../../utils/channel-visibility.js";
+import {
+  MAILBOX_REGISTER_MESSAGE,
+  mayRegisterConversation,
+} from "../../services/connectors/sees-conversation.js";
 import { listChannelsWithFlags } from "./helpers.js";
 
 export const externalProcedures = {
@@ -165,6 +169,12 @@ export const externalProcedures = {
       })
     )
     .mutation(async ({ input, ctx }) => {
+      if (!(await mayRegisterConversation(ctx.userId, input.externalSource))) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: MAILBOX_REGISTER_MESSAGE,
+        });
+      }
       // Return existing channel if already imported
       const [existing] = await db
         .select({ id: channels.id })
