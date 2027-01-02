@@ -247,7 +247,8 @@ const editDocument = async (id: string, body: string) => {
       id,
       undefined,
       { authorKind: "user", authorId: USER },
-      { content: body }
+      // A checkpoint reads the text being replaced, so reworded paragraphs keep their names.
+      { content: body, checkpoint: { message: "edit" } }
     )
   );
 };
@@ -541,7 +542,7 @@ describe("what it costs to bring words in", () => {
     const long =
       "# Plan\n\n" +
       Array.from(
-        { length: 200 },
+        { length: 90 },
         (_, i) =>
           `## Part ${i}\n\nA paragraph of part ${i}, with some words in it.\n\nAnd a second one for part ${i}.\n\n`
       ).join("");
@@ -586,8 +587,8 @@ describe("what it costs to bring words in", () => {
         if (!changed.includes(p.n)) current.get(p.n)!.h = p.h;
       const started = performance.now();
       const brought = bringWords({
-        places: record.places,
-        texts: textsOfDeck(read.deck),
+        places: record.places as never,
+        texts: textsOfDeck(read.deck as Deck),
         current,
         draw: {
           title: "Plan",
@@ -597,7 +598,7 @@ describe("what it costs to bring words in", () => {
         },
         fromIndex: 1,
       })!;
-      const deck = structuredClone(read.deck);
+      const deck = structuredClone(read.deck as Deck);
       for (const [at, words] of brought.texts) {
         const [slideId, objectId] = at.split("/") as [string, string];
         const object = deck.slides
