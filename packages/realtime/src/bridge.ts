@@ -827,6 +827,7 @@ export function parseYjsApplyRequest(
       ...(patch.length > 0
         ? { patch: patch as YjsRoomApplyRequest["patch"] }
         : {}),
+      ...(b.byAgent === true ? { byAgent: true } : {}),
       ...(remove.length > 0 ? { remove: remove as string[] } : {}),
       ...(own ? { own } : {}),
       ...(restore.length > 0 ? { restore } : {}),

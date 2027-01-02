@@ -10,13 +10,12 @@
  * server decides against the board as it is at the moment of the write.
  *
  *  - create: a record whose id the board already holds is written only when
- *    it is still pending and the same actor placed it (a retry replaces); a
- *    shape the person kept (or moved) is never reset, it is reported skipped.
- *    A binding follows its arrow (`fromId`): replaced while the arrow is
- *    still that actor's pending one (so an end the person re-aimed on a
- *    still-pending arrow is reset by a retry, like any pending shape),
- *    skipped when the arrow is. A binding to a shape that is neither on the
- *    board nor written with it is skipped.
+ *    it is still pending, the same actor placed it and nobody changed it since
+ *    (a retry replaces); a shape the person kept, moved, resized or edited is
+ *    never reset, it is reported skipped. A binding follows its arrow
+ *    (`fromId`): replaced with it, skipped when the arrow is (kept, edited, or
+ *    an end re-aimed). A binding to a shape that is neither on the board nor
+ *    written with it is skipped.
  *  - patch: merged into the live record. Only props the shape already has,
  *    of the type they have; w/h only where the shape has them; reference
  *    props are never patched; the merged record stays small.
@@ -24,8 +23,13 @@
  *    all from the live map.
  *  - own: changes the place door let through because they touch only the
  *    agent's own pending pieces (`own-pending.ts`). Judged AGAIN here, so a
- *    piece the person kept since the door read the board refuses them all.
+ *    piece the person kept or changed since the door read the board refuses
+ *    them all.
  *  - restore: the undo of an `own` change.
+ *
+ * Every pending piece an agent's write creates or changes is recorded as it is
+ * left (`asWritten`); one the person had changed keeps its older record, so it
+ * stays protected.
  */
 
 import {
@@ -33,10 +37,15 @@ import {
   type BoardShapeUpdate,
 } from "./resources.js";
 import {
+  arrowEndsOf,
+  asWritten,
+  changedByHand,
   describeOwnPendingBlockers,
+  isAsWritten,
   ownPendingBlockers,
   planBoardRestore,
   samePlacer,
+  type ArrowEnds,
   type BoardUndoEntry,
   type OwnPendingChange,
 } from "./own-pending.js";
@@ -68,6 +77,8 @@ export type BoardShapePatch = BoardShapeUpdate & {
 export interface BoardApplyOps {
   create?: readonly BoardRecord[];
   patch?: readonly BoardShapePatch[];
+  /** The patches are an agent's: what it leaves pending is recorded again. */
+  byAgent?: boolean;
   /** Shape ids; their children and bindings go with them. */
   remove?: readonly string[];
   /** Patches and removals of `own.by`'s own pending pieces, and nothing else. */
@@ -83,7 +94,7 @@ export interface BoardApplyPlan {
   delete: string[];
   /** Created record ids actually written. */
   created: string[];
-  /** Created record ids left alone (the board holds them, kept). */
+  /** Created record ids left alone (the board holds them, kept or changed). */
   skipped: string[];
   /** What `own` changed, before and after (present only with `own`). */
   undo?: BoardUndoEntry[];
@@ -105,6 +116,8 @@ export class BoardApplyError extends Error {
   }
 }
 
+const isPending = (shape: Rec): boolean => isPendingPlacement(shape);
+
 const kindOf = (v: unknown): string =>
   v === null ? "null" : Array.isArray(v) ? "array" : typeof v;
 
@@ -112,30 +125,23 @@ const kindOf = (v: unknown): string =>
 function replaceable(
   current: Record<string, unknown>,
   created: BoardRecord,
-  creates: readonly BoardRecord[]
+  creates: readonly BoardRecord[],
+  ends: ArrowEnds
 ): boolean {
   const existing = current[created.id];
   if (!isRec(existing)) return true;
+  const untouched = (shape: Rec, next: Rec) =>
+    isPending(shape) &&
+    samePlacer(readPlacedBy(shape), readPlacedBy(next)) &&
+    !changedByHand(shape, current, ends);
   if (created.typeName === "binding") {
     // A binding carries no marks of its own: its arrow's decide.
     const arrow = current[String(existing.fromId)];
     const next = creates.find((r) => r.id === created.fromId);
-    return (
-      isRec(arrow) &&
-      next !== undefined &&
-      isPendingPlacement(arrow) &&
-      samePlacer(readPlacedBy(arrow), readPlacedBy(next as { meta?: unknown }))
-    );
+    return isRec(arrow) && next !== undefined && untouched(arrow, next);
   }
   if (created.typeName !== "shape") return false; // a page that exists stays
-  return (
-    existing.typeName === "shape" &&
-    isPendingPlacement(existing) &&
-    samePlacer(
-      readPlacedBy(existing),
-      readPlacedBy(created as { meta?: unknown })
-    )
-  );
+  return existing.typeName === "shape" && untouched(existing, created);
 }
 
 function patchRecord(current: Rec, u: BoardShapePatch): BoardRecord {
@@ -235,13 +241,23 @@ export function planBoardApply(
     );
   }
 
+  const ends = arrowEndsOf(Object.values(current));
+  const ownIds = new Set(ops.own?.patch?.map((u) => u.shapeId));
+  for (const [id, next] of patchedById) {
+    const agentLeftIt =
+      ownIds.has(id) ||
+      (ops.byAgent === true && isAsWritten(current[id], current, ends));
+    if (agentLeftIt && isPending(next))
+      patchedById.set(id, asWritten(next, ends));
+  }
+
   // A shape that is removed is not also patched.
   const removed = new Set(removal.ids);
   const patched = [...patchedById.values()].filter((r) => !removed.has(r.id));
 
   const createdRecords: BoardRecord[] = [];
   for (const record of ops.create ?? []) {
-    if (replaceable(current, record, ops.create ?? [])) {
+    if (replaceable(current, record, ops.create ?? [], ends)) {
       createdRecords.push(record);
       created.push(record.id);
     } else {
@@ -273,6 +289,8 @@ export function planBoardApply(
     skipped.push(r.id);
   }
 
+  const createdEnds = arrowEndsOf(writtenCreates);
+
   // A rewritten arrow keeps only the bindings written with it.
   const written = new Set(writtenCreates.map((r) => r.id));
   const stale = Object.entries(current)
@@ -291,7 +309,7 @@ export function planBoardApply(
   if (ops.own) {
     const entry = (id: string, after: BoardRecord | null) =>
       undo.push({ id, before: current[id] as BoardRecord, after });
-    for (const id of new Set(ops.own.patch?.map((u) => u.shapeId)))
+    for (const id of ownIds)
       if (!removed.has(id)) entry(id, patchedById.get(id) ?? null);
     if (ops.own.remove?.length)
       for (const id of shapeRemovalIds(current, ops.own.remove).ids)
@@ -302,7 +320,13 @@ export function planBoardApply(
     : undefined;
 
   return {
-    put: [...patched, ...writtenCreates, ...(restore?.put ?? [])],
+    put: [
+      ...patched,
+      ...writtenCreates.map((r) =>
+        isPending(r) ? asWritten(r, createdEnds) : r
+      ),
+      ...(restore?.put ?? []),
+    ],
     delete: [...removal.ids, ...stale],
     created,
     skipped,

@@ -121,6 +121,7 @@ import {
   documentPatchPayload,
   type DocumentEditRecord,
 } from "./document-edit-undo.js";
+import { isBoardDocument } from "../whiteboards/served-board-body.js";
 import {
   DOCUMENT_DIAGNOSTICS_CHECKER,
   RUN_TIME_DIAGNOSTIC_CODES,
@@ -193,7 +194,8 @@ export async function loadPatchDocument(
   if (!doc) {
     throw new TRPCError({ code: "NOT_FOUND", message: "Document not found" });
   }
-  if (!doc.storageKey) {
+  // A board's file is not text to edit, and its raw body is never quoted back.
+  if (!doc.storageKey || isBoardDocument(doc.type)) {
     throw new TRPCError({
       code: "BAD_REQUEST",
       message:

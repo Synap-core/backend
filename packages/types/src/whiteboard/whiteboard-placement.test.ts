@@ -100,6 +100,8 @@ describe("frozen persisted names", () => {
       placedBy: "placedBy",
       placedAt: "placedAt",
       fitToMedia: "fitToMedia",
+      // How an agent left the piece (`asWritten`): new, frozen from here on.
+      wrote: "wrote",
     });
     expect(boardRoomId("d1")).toBe("whiteboard-d1");
     expect(boardStoreMapName("d1")).toBe("tl_map_d1");
@@ -168,7 +170,8 @@ describe("buildPlacementRecords", () => {
     // Stacked above what the page already holds, in order.
     expect(built.records.map((r) => r.index)).toEqual(["a6", "a7", "a8"]);
     const [card, view, cell] = built.records;
-    expect(card.props).toMatchObject({
+    // The pointer, the kind and the title: nothing else of the record.
+    expect(card.props).toEqual({
       w: 240,
       h: 160,
       entityId: "e-1",
@@ -176,8 +179,6 @@ describe("buildPlacementRecords", () => {
       profileId: null,
       title: "Acme",
       properties: {},
-      status: "active",
-      progress: 0,
     });
     expect(card.meta).toMatchObject({ fitToMedia: true });
     expect(view.props).toEqual({

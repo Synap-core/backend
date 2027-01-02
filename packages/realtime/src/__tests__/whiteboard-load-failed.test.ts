@@ -378,6 +378,108 @@ describe("a file that holds more than its records", () => {
   });
 });
 
+// Reverting line, every test: yjs-server `keepRecordCopiesOut(…)` in `bindState`.
+describe("a room hands out no copy of the records its cards show", () => {
+  const MAP = `tl_map_${BOARD}`;
+  const SECRET = "salary-91000";
+  /** An older board's card (synap-app `useExpandNeighbors.ts` `linkedThing`). */
+  const card = (id: string, over: object = {}) => ({
+    id,
+    typeName: "shape",
+    type: "entityCard",
+    x: 5,
+    props: {
+      entityId: "e-1",
+      title: "Ana",
+      properties: { note: SECRET },
+      status: SECRET,
+      updatedAt: SECRET,
+    },
+    meta: { mine: "kept" },
+    ...over,
+  });
+  const clean = (id: string) => ({
+    ...card(id),
+    props: { entityId: "e-1", title: "Ana", properties: {} },
+  });
+  const note = {
+    id: "shape:note",
+    typeName: "shape",
+    type: "sticky",
+    props: { content: "Call Ana" },
+  };
+  const records = { "shape:card": card("shape:card"), "shape:note": note };
+  const stateOf = (held: object) => {
+    const d = new Y.Doc();
+    for (const [id, r] of Object.entries(held)) d.getMap(MAP).set(id, r);
+    return Y.encodeStateAsUpdate(d);
+  };
+  /** What a person joining now is sent. */
+  const sent = (doc: Y.Doc) =>
+    Buffer.from(Y.encodeStateAsUpdate(doc)).toString("latin1");
+  const join = async () => {
+    const s = server();
+    const doc = roomDoc();
+    await s.persistence.bindState(ROOM, doc);
+    return { s, doc };
+  };
+
+  it.each([
+    ["a saved board", JSON.stringify({ store: records })],
+    [
+      "an old editor state",
+      `yjs:${Buffer.from(stateOf(records)).toString("base64")}`,
+    ],
+  ])(
+    "%s: opened without them, all else as it was, and not written",
+    async (_what, body) => {
+      mocks.download.mockResolvedValue(Buffer.from(body));
+      const { s, doc } = await join();
+      expect(doc.getMap(MAP).toJSON()).toEqual({
+        "shape:card": clean("shape:card"),
+        "shape:note": note,
+      });
+      expect(sent(doc)).toContain("Call Ana");
+      expect(sent(doc)).not.toContain(SECRET);
+      // Opening is not an edit: no save, no new date on the document.
+      await s.persistence.writeState(ROOM, doc);
+      expect(mocks.upload).not.toHaveBeenCalled();
+      expect(mocks.updateSet).not.toHaveBeenCalled();
+    }
+  );
+
+  it("a card an older app adds, or brings back from its own copy, loses it too", async () => {
+    const { s, doc } = await join();
+    const socket = fakeSocket("edit");
+    s.initSyncListeners(socket, doc);
+    socket.handlers.get("sync-update")!(
+      stateOf({ "shape:late": card("shape:late") })
+    );
+    s.startSynchronization(socket, doc);
+    const step1 = socket.emits.find(([e]) => e === "sync-step-1")!;
+    (step1[2] as (u: Uint8Array) => void)(
+      stateOf({ "shape:cached": card("shape:cached") })
+    );
+    const map = doc.getMap(MAP).toJSON();
+    expect(map["shape:late"]).toEqual(clean("shape:late"));
+    expect(map["shape:cached"]).toEqual(clean("shape:cached"));
+    expect(sent(doc)).not.toContain(SECRET);
+    await s.persistence.writeState(ROOM, doc);
+    expect(String(mocks.upload.mock.calls[0]![1])).not.toContain(SECRET);
+  });
+
+  it("only what changed is looked at, and a clean card is never written again", async () => {
+    mocks.download.mockResolvedValue(
+      Buffer.from(JSON.stringify({ store: records }))
+    );
+    const { doc } = await join();
+    const updates = vi.fn();
+    doc.on("update", updates);
+    doc.getMap(MAP).set("shape:card", { ...clean("shape:card"), x: 6 });
+    expect(updates).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("a failed room is never saved over the stored file", () => {
   it("writeState refuses a flagged room, even after content reached it", async () => {
     mocks.download.mockRejectedValue(new Error("ECONNREFUSED"));

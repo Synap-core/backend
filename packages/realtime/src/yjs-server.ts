@@ -62,6 +62,7 @@ import {
   forgetBoardOnDisk,
   hasSavedBoard,
   isBoardOnDisk,
+  keepRecordCopiesOut,
   markWhiteboardLoadFailed,
   noteBoardOnDisk,
   stripWhiteboardLoadErrorKey,
@@ -329,6 +330,7 @@ function applyBoardRecords(
     plan = planBoardApply(yMap.toJSON() as Record<string, unknown>, {
       create: request.put,
       patch: request.patch,
+      byAgent: request.byAgent,
       remove: request.remove,
       own: request.own,
       restore: request.restore,
@@ -425,6 +427,8 @@ class DatabasePersistence {
       const isWhiteboard = roomName.startsWith("whiteboard-");
 
       if (isWhiteboard) {
+        // Before the load, so nothing of it is in the room people receive.
+        keepRecordCopiesOut(ydoc, ydoc.getMap(boardStoreMapName(documentId)));
         if (!doc.storageKey) {
           // New whiteboard with no prior content — initialize empty
           console.log(

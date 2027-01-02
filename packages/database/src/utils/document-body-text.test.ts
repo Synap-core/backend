@@ -29,6 +29,7 @@ import { loadDocumentBodyTexts } from "./document-body-text.js";
 
 type Row = {
   id: string;
+  type?: string;
   storageKey: string | null;
   mimeType: string | null;
   metadata?: unknown;
@@ -64,6 +65,32 @@ describe("loadDocumentBodyTexts", () => {
     });
     expect([...failed.keys()]).toEqual(["gone"]);
     expect(failed.get("gone")).toContain("no blob");
+  });
+
+  // Reverting line: `getViewCategory(row.type) === "canvas" ? … : body`.
+  it("a board's text holds its own words, not its cards' copies of records", async () => {
+    const store = {
+      "shape:note": { type: "sticky", props: { content: "Call Ana" } },
+      "shape:card": {
+        type: "entityCard",
+        props: { title: "Ana", properties: { note: "secret" } },
+      },
+    };
+    blobs.set("k/board", Buffer.from(JSON.stringify({ store }), "utf-8"));
+    const { texts } = await loadDocumentBodyTexts(
+      fakeDb([
+        {
+          id: "board",
+          type: "whiteboard",
+          storageKey: "k/board",
+          mimeType: "application/json",
+        },
+      ]),
+      ["board"],
+      OPTS
+    );
+    expect(texts.get("board")).toContain("Call Ana");
+    expect(texts.get("board")).not.toContain("secret");
   });
 
   it("no ids → no query, nothing read", async () => {

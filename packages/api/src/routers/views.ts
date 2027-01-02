@@ -101,7 +101,11 @@ import {
   ScopedBoardError,
   resolveScopedSurface,
 } from "../services/whiteboards/scoped-board.js";
-import { boardPlaceOf, boardRoomId } from "@synap-core/types/whiteboard";
+import {
+  boardPlaceOf,
+  boardRoomId,
+  boardWithoutRecordCopies,
+} from "@synap-core/types/whiteboard";
 
 /** Every view the caller may read, no lens — the one predicate (view-visibility.ts). */
 function viewVisibleWhere(userId: string) {
@@ -734,6 +738,9 @@ export const viewsRouter = router({
         data: { name: input.name, type: input.type, id: reservedViewId },
       });
 
+      // Before the gate: what it files is read by people too.
+      const initialContent = boardWithoutRecordCopies(input.initialContent);
+
       // If workspace available, check permissions (including AI proposal gate).
       // A project-pinned view with no workspace is gated too: it reads across
       // the project's workspaces, so it is never an ungoverned agent write.
@@ -766,7 +773,7 @@ export const viewsRouter = router({
             config: input.config,
             embeddedViewIds: input.embeddedViewIds,
             metadata: input.metadata,
-            initialContent: input.initialContent,
+            initialContent,
             ...(pinnedProjectId ? { projectId: pinnedProjectId } : {}),
           },
         };
@@ -895,8 +902,7 @@ export const viewsRouter = router({
       // no document needed.
       let docId: string | null = null;
       if (category === "canvas") {
-        const initialContent = input.initialContent || {};
-        const contentStr = JSON.stringify(initialContent);
+        const contentStr = JSON.stringify(initialContent || {});
         const contentBuffer = Buffer.from(contentStr, "utf-8");
 
         const ext = "json";
@@ -1270,7 +1276,7 @@ export const viewsRouter = router({
         }
       }
 
-      return { view, content };
+      return { view, content: boardWithoutRecordCopies(content) };
     }),
 
   /**
@@ -1352,7 +1358,12 @@ export const viewsRouter = router({
           }
         }
 
-        return { view, content, entities: [], relations: [] };
+        return {
+          view,
+          content: boardWithoutRecordCopies(content),
+          entities: [],
+          relations: [],
+        };
       }
 
       // Structured views: Execute query from new query structure
@@ -1769,7 +1780,9 @@ export const viewsRouter = router({
           where: eq(documents.id, view.documentId),
         });
 
-        const contentStr = JSON.stringify(input.content);
+        const contentStr = JSON.stringify(
+          boardWithoutRecordCopies(input.content)
+        );
 
         // Whiteboards: always push to MinIO (canonical source for Yjs)
         if (doc?.storageKey && view.type === "whiteboard") {
@@ -2053,10 +2066,11 @@ export const viewsRouter = router({
       }
 
       // Prepare content to save
+      const store = boardWithoutRecordCopies(input.store);
       const content = {
         version: input.version,
         category: "canvas",
-        ...(input.store !== undefined ? { store: input.store } : {}),
+        ...(store !== undefined ? { store } : {}),
         ...(input.elements !== undefined ? { elements: input.elements } : {}),
         ...(input.embeddedEntities !== undefined
           ? { embeddedEntities: input.embeddedEntities }
@@ -2159,7 +2173,7 @@ export const viewsRouter = router({
         viewId: view.id,
         version: newVersion, // Return the new version
         // The board's content version now: the base of the next write.
-        contentVersion: boardContentVersion(input.store ?? {}),
+        contentVersion: boardContentVersion(store ?? {}),
         broadcastSuccess,
         status: "updated",
       };

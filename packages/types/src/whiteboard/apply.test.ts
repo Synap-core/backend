@@ -67,6 +67,45 @@ describe("planBoardApply: create", () => {
     expect(plan.put).toEqual([]);
   });
 
+  // Reverting line: apply.ts `!changedByHand(shape, current, ends)`.
+  it("a retry leaves the still-pending pieces the person changed, and replaces the others", () => {
+    const bind = (terminal: string, toId: string): BoardRecord => ({
+      id: `binding:${terminal}`,
+      typeName: "binding",
+      type: "arrow",
+      fromId: "shape:arrow",
+      toId,
+      props: { terminal },
+    });
+    const call = [
+      shape("shape:a", { meta: pending() }),
+      shape("shape:b", { meta: pending() }),
+      shape("shape:c", { meta: pending() }),
+      shape("shape:arrow", {
+        type: "arrow",
+        props: { text: "" },
+        meta: pending(),
+      }),
+      bind("start", "shape:a"),
+      bind("end", "shape:b"),
+    ];
+    const placed = board(...planBoardApply({}, { create: call }).put);
+    // Untouched: the same call replaces everything.
+    expect(planBoardApply(placed, { create: call }).skipped).toEqual([]);
+
+    const moved = { ...placed, "shape:a": { ...placed["shape:a"]!, x: 900 } };
+    const retry = planBoardApply(moved, { create: call });
+    expect(retry.skipped).toEqual(["shape:a"]);
+    expect(retry.put.map((r) => r.id)).not.toContain("shape:a");
+
+    const reaimed = { ...placed, "binding:end": bind("end", "shape:c") };
+    expect(planBoardApply(reaimed, { create: call }).skipped.sort()).toEqual([
+      "binding:end",
+      "binding:start",
+      "shape:arrow",
+    ]);
+  });
+
   it("another agent never overwrites a pending shape it did not place", () => {
     const current = board(shape("shape:a", { meta: pending(AGENT) }));
     const plan = planBoardApply(current, {
