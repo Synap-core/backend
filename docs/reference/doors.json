@@ -11252,10 +11252,7 @@
       "key": "none",
       "base": "podProcedure",
       "class": "read",
-      "rule": {
-        "class": "read",
-        "target": { "on": "own" }
-      },
+      "rule": { "class": "read", "target": { "on": "own" } },
       "from": "written"
     },
     {
