@@ -15329,6 +15329,52 @@ export interface ProposalOutbound {
 		ref: OutboundRef | null;
 	} | null;
 }
+/** The app whose key filed the request. */
+export interface ProposalConfirmApp {
+	name: string;
+	/** The id the app signs people in with. */
+	clientId: string;
+}
+/** An email sent by a tool the person connected. */
+export interface ProposalConfirmEmail {
+	via: "tool";
+	/** The run's parameters that carry the address, the subject and the text. */
+	fields: {
+		to: string;
+		subject: string;
+		text: string;
+	};
+	/** The account it leaves from, by its own name. */
+	account: string;
+	/** The person the address belongs to, when the pod holds them with it. */
+	recipientName: string | null;
+	/**
+	 * The addresses (lower case) the pod holds no earlier message to: none
+	 * approved here, none in a conversation it keeps.
+	 */
+	firstTo: string[];
+}
+/** A message in the one conversation the person has with someone. */
+export interface ProposalConfirmChat {
+	via: "conversation";
+	/** The person the conversation is with. */
+	recipientId: string;
+	/** Their phone number, when the tool names people by it. */
+	phone: string | null;
+	/** The pod holds no message sent to them in that tool. */
+	first: boolean;
+}
+export type ProposalConfirmSend = ProposalConfirmChat | ProposalConfirmEmail;
+/** How long what is deleted can be taken back. */
+export interface ProposalConfirmRestore {
+	/** Days from the deletion; null when no date ends it. */
+	days: number | null;
+}
+export interface ProposalConfirm {
+	app?: ProposalConfirmApp;
+	send?: ProposalConfirmSend;
+	restore?: ProposalConfirmRestore;
+}
 export type ActionType = "call_webhook" | "create_entity" | "notify" | "post_message" | "run_command" | "update_entity";
 export interface SentenceAction {
 	type: ActionType | null;
