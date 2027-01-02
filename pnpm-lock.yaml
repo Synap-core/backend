@@ -129,8 +129,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/types
       '@synap-core/workspace-templates':
-        specifier: '>=0.11.0 <1.0.0'
-        version: 0.11.0
+        specifier: '>=0.83.0 <1.0.0'
+        version: 0.83.0(@cloudflare/workers-types@4.20260113.0)(@electric-sql/pglite@0.5.8)(@opentelemetry/api@1.9.0)(@types/pg@8.16.0)(pg@8.16.3)(postgres@3.4.8)
       '@synap/api':
         specifier: workspace:*
         version: link:../../packages/api
@@ -421,8 +421,8 @@ importers:
         specifier: workspace:*
         version: link:../types
       '@synap-core/workspace-templates':
-        specifier: '>=0.11.0 <1.0.0'
-        version: 0.11.0
+        specifier: '>=0.83.0 <1.0.0'
+        version: 0.83.0(@cloudflare/workers-types@4.20260113.0)(@electric-sql/pglite@0.5.8)(@opentelemetry/api@1.9.0)(@types/pg@8.16.0)(pg@8.16.3)(postgres@3.4.8)
       '@synap/ai':
         specifier: workspace:*
         version: link:../ai
@@ -5614,8 +5614,8 @@ packages:
   '@synap-core/types@1.12.17':
     resolution: {integrity: sha512-zKxMS8GCDVJMxGpnisNcWWNQv4bJuePu5BQ6zk7rZO6E644juU0+nVmeI7gqgQJN7JXPVANpXTzWSj+L2rJYJg==}
 
-  '@synap-core/workspace-templates@0.11.0':
-    resolution: {integrity: sha512-/XQwnfrETYM8P+vsxRHma1QWX7/BKBqNS9+sHL/YIp3DfqxE/Pxlfe7gqWBjOm+vVbUvhGs3DznfNxYvtb9etw==}
+  '@synap-core/workspace-templates@0.83.0':
+    resolution: {integrity: sha512-+QDlO6u/gOjV00FLYMiOGC2wuRWQZplazAKGX2bgZ8eUjMzafM7VoKKUG41LO+wuusYsY3/XZ66v05xhSmoP8g==}
 
   '@tanstack/query-core@5.90.16':
     resolution: {integrity: sha512-MvtWckSVufs/ja463/K4PyJeqT+HMlJWtw6PrCpywznd2NSgO3m4KwO9RqbFqGg6iDE8vVMFWMeQI4Io3eEYww==}
@@ -15152,7 +15152,7 @@ snapshots:
   '@react-spectrum/provider@3.11.0(react-dom@19.1.0(react@19.1.0))(react@19.1.0)':
     dependencies:
       '@adobe/react-spectrum': 3.47.0(react-dom@19.1.0(react@19.1.0))(react@19.1.0)
-      '@swc/helpers': 0.5.23
+      '@swc/helpers': 0.5.24
       react: 19.1.0
       react-dom: 19.1.0(react@19.1.0)
 
@@ -16422,10 +16422,41 @@ snapshots:
       - sql.js
       - sqlite3
 
-  '@synap-core/workspace-templates@0.11.0':
+  '@synap-core/workspace-templates@0.83.0(@cloudflare/workers-types@4.20260113.0)(@electric-sql/pglite@0.5.8)(@opentelemetry/api@1.9.0)(@types/pg@8.16.0)(pg@8.16.3)(postgres@3.4.8)':
     dependencies:
+      '@synap-core/types': 1.12.17(@cloudflare/workers-types@4.20260113.0)(@electric-sql/pglite@0.5.8)(@opentelemetry/api@1.9.0)(@types/pg@8.16.0)(pg@8.16.3)(postgres@3.4.8)
       js-yaml: 4.3.3
       zod: 4.6.7
+    transitivePeerDependencies:
+      - '@aws-sdk/client-rds-data'
+      - '@cloudflare/workers-types'
+      - '@electric-sql/pglite'
+      - '@libsql/client'
+      - '@libsql/client-wasm'
+      - '@neondatabase/serverless'
+      - '@op-engineering/op-sqlite'
+      - '@opentelemetry/api'
+      - '@planetscale/database'
+      - '@prisma/client'
+      - '@tidbcloud/serverless'
+      - '@types/better-sqlite3'
+      - '@types/pg'
+      - '@types/sql.js'
+      - '@upstash/redis'
+      - '@vercel/postgres'
+      - '@xata.io/client'
+      - better-sqlite3
+      - bun-types
+      - expo-sqlite
+      - gel
+      - knex
+      - kysely
+      - mysql2
+      - pg
+      - postgres
+      - prisma
+      - sql.js
+      - sqlite3
 
   '@tanstack/query-core@5.90.16': {}
 
