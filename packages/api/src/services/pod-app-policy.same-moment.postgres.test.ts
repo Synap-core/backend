@@ -59,12 +59,15 @@ const waitingFor = async (holder: number) => {
   return row!.n;
 };
 
-it.each([
-  ["the trust ended first", [() => end(ENDED), () => trust(GIVEN)]],
-  ["the trust given first", [() => trust(GIVEN), () => end(ENDED)]],
-] as const)(
+type Change = () => Promise<unknown>;
+const ORDERS: [string, Change, Change][] = [
+  ["the trust ended first", () => end(ENDED), () => trust(GIVEN)],
+  ["the trust given first", () => trust(GIVEN), () => end(ENDED)],
+];
+
+it.each(ORDERS)(
   "a trust ended and another given: both hold (%s)",
-  async (_name, [first, second]) => {
+  async (_name, first, second) => {
     let changes!: Promise<unknown[]>;
     await sql.begin(async (tx) => {
       const [me] = await tx<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
