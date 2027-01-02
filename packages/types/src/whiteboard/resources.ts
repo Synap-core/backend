@@ -22,7 +22,7 @@ const BOARD_LAYOUTS = ["stack", "grid", "flow", "freeform"] as const;
 export const BOARD_HTML_MAX_CHARS = 400_000;
 /** Longest title / name (chars). */
 export const BOARD_TITLE_MAX_CHARS = 500;
-/** Largest props / properties object (serialized chars). */
+/** Largest props object (serialized chars). */
 export const BOARD_PROPS_MAX_CHARS = 20_000;
 /**
  * The most cells one call may create (html, url, automation, deck slides…).
@@ -184,9 +184,6 @@ export const BoardResourceRefSchema = z.discriminatedUnion("kind", [
     entityType: z.string().max(100).nullable().optional(),
     profileId: z.string().uuid().nullable().optional(),
     title: title.nullable().optional(),
-    properties: props.optional(),
-    status: z.string().max(100).optional(),
-    updatedAt: z.string().max(100).optional(),
   }),
   z.object({
     /** A live embed of a saved view (always rendered by id). */

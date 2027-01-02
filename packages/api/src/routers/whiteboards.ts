@@ -23,6 +23,7 @@ import {
   documentVersionIsDraft,
 } from "@synap/database/schema";
 import { TRPCError } from "@trpc/server";
+import { servedBoardBody } from "../services/whiteboards/served-board-body.js";
 
 /**
  * Refuse a restore the open room will refuse: a room that failed to load the
@@ -51,6 +52,19 @@ async function assertRoomTakesRestore(
     }
     throw err;
   }
+}
+
+/**
+ * A version row as answered: its `content` is the start of its body, served
+ * without copies of records, and empty when cut too short to be read.
+ */
+function servedVersion<V extends { content: string; documentId: string }>(
+  version: V
+): V {
+  return {
+    ...version,
+    content: servedBoardBody(version.content, version.documentId) ?? "",
+  };
 }
 
 export const whiteboardsRouter = router({
@@ -142,7 +156,7 @@ export const whiteboardsRouter = router({
       ]);
 
       return {
-        versions,
+        versions: versions.map(servedVersion),
         latest: doc
           ? {
               currentVersion: doc.currentVersion,
@@ -259,7 +273,7 @@ export const whiteboardsRouter = router({
       // Parse Yjs state to extract basic metadata
       // (Full parsing requires Yjs, done client-side for preview)
       return {
-        version,
+        version: servedVersion(version),
         metadata: {
           size: version.size || version.content.length,
           message: version.message,

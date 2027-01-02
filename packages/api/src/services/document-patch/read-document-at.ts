@@ -27,6 +27,10 @@ import {
   loadReadableDocument,
   type DocumentRow,
 } from "../../utils/document-edit-access.js";
+import {
+  isBoardDocument,
+  servedBoardBody,
+} from "../whiteboards/served-board-body.js";
 import { readOmitsStoredBody } from "./read-document.js";
 import {
   DOCUMENT_AT_CONTRACT,
@@ -243,6 +247,19 @@ export async function assertGuestMayReadVersion(
 }
 
 /**
+ * A body as a reader gets it. A board's is served without the copies of
+ * records it may hold; one that cannot be read is left out, and said so.
+ */
+function served(
+  document: Pick<DocumentRow, "id" | "type">,
+  content: string
+): { content: string; omitted: boolean } {
+  if (!isBoardDocument(document.type)) return { content, omitted: false };
+  const board = servedBoardBody(content, document.id);
+  return { content: board ?? "", omitted: board === null };
+}
+
+/**
  * The document's CURRENT body, as `documents.get` reads it (the 3-state
  * resolver): stored bytes (base64 for pdf/docx, else utf-8), an external
  * reference's URL, or the inline body. Stored bytes that are not text are
@@ -266,7 +283,7 @@ export async function readCurrentDocumentBody(
   } else if (body?.kind === "inline") {
     content = body.content;
   }
-  return { content, omitted: false };
+  return served(document, content);
 }
 
 /**
@@ -276,7 +293,7 @@ export async function readCurrentDocumentBody(
  * an HTML page, a whiteboard's stored snapshot (JSON), base64 for pdf/docx.
  */
 async function readVersionBody(
-  document: Pick<DocumentRow, "type" | "mimeType">,
+  document: Pick<DocumentRow, "id" | "type" | "mimeType">,
   row: VersionAtRow
 ): Promise<{ content: string; omitted: boolean }> {
   const stored = {
@@ -301,7 +318,7 @@ async function readVersionBody(
       omitted: false,
     };
   }
-  return { content: await readDocumentVersionContent(row), omitted: false };
+  return served(document, await readDocumentVersionContent(row));
 }
 
 /**

@@ -75,6 +75,7 @@ import {
   isPodShellAllowed,
 } from "@synap/governance-policy";
 import { isRelationDependencyType } from "@synap-core/types/connections";
+import { boardWithoutRecordCopies } from "@synap-core/types/whiteboard";
 import { isProposalUndecided } from "@synap-core/types/proposals/attention";
 import { commitApprovedOf, type CommitApproved } from "./materialize-commit.js";
 import {
@@ -916,7 +917,9 @@ async function materializeView(
       };
 
       const docId = deterministicId(`view-doc:${subjectId}`);
-      const contentStr = JSON.stringify(data.initialContent);
+      const contentStr = JSON.stringify(
+        boardWithoutRecordCopies(data.initialContent)
+      );
       const contentBuffer = Buffer.from(contentStr, "utf-8");
       const ext = viewType === "whiteboard" ? "json" : "json";
       const storageKey = storage.buildPath(userId, viewType, docId, ext);
