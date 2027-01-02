@@ -281,13 +281,27 @@ export async function followsOfNewPage(input: {
 // A page saved
 // ---------------------------------------------------------------------------
 
+/** The words a text shows, counted as a reader would. */
+const wordsIn = (text: PageText): number =>
+  (text.lines
+    ? text.lines.map((l) => l.runs.map((r) => r.text).join("")).join(" ")
+    : text.table
+      ? tableKey(text.table)
+      : ""
+  )
+    .split(/\s+/)
+    .filter(Boolean).length;
+
+/** Words from which a text that repeats a followed one follows it too. */
+export const COPY_MIN_WORDS = 6;
+
 /** The paragraphs of a followed text whose words are exactly `want`, or null. */
 function copyOf(
   old: PageFollows["places"],
   want: readonly string[]
-): FollowsPara[] | null {
+): { at: string; paras: FollowsPara[] } | null {
   if (want.length === 0) return null;
-  for (const paras of Object.values(old)) {
+  for (const [from, paras] of Object.entries(old)) {
     let at = 0;
     const whole = paras.every((p, i) => {
       if (p.g && i > 0) return true;
@@ -296,7 +310,8 @@ function copyOf(
       at += p.l;
       return same;
     });
-    if (whole && at === want.length) return paras.map((p) => ({ ...p }));
+    if (whole && at === want.length)
+      return { at: from, paras: paras.map((p) => ({ ...p })) };
   }
   return null;
 }
@@ -315,14 +330,7 @@ export function carryPlaces(
   const places: PageFollows["places"] = {};
   for (const text of texts) {
     const paras = old[text.at];
-    if (!paras || paras.length === 0) {
-      // A text the record did not know that shows, word for word, what a
-      // followed text showed (a duplicated slide, a pasted text) follows the
-      // same paragraphs. Anything less than the same words is not a copy.
-      const copied = copyOf(old, wantOf(text));
-      if (copied) places[text.at] = copied;
-      continue;
-    }
+    if (!paras || paras.length === 0) continue;
     const want = wantOf(text);
     const units: FollowsPara[][] = [];
     for (const p of paras)
@@ -368,6 +376,40 @@ export function carryPlaces(
         d: k === 0 && lines > 0 ? hashWords(want.slice(at, end).join("")) : "",
       }));
     });
+  }
+  // A text the record did not know that shows, word for word, a followed text
+  // follows the same paragraphs, when it is a copy and not a coincidence: six
+  // words or more, or every text of its slide is a copy of a text of one other
+  // slide under the very same object (a duplicated slide). A short text typed
+  // on a new slide stays the person's own.
+  const copies = new Map<string, { at: string; paras: FollowsPara[] }>();
+  for (const text of texts) {
+    const paras = old[text.at];
+    if (paras && paras.length > 0) continue;
+    const found = copyOf(old, wantOf(text));
+    if (found) copies.set(text.at, found);
+  }
+  const slideOf = (at: string) => at.slice(0, at.indexOf("/"));
+  const objectOf = (at: string) => at.slice(at.indexOf("/") + 1);
+  const wholeSlide = (at: string): boolean => {
+    if (!at.includes("/")) return false;
+    const slide = slideOf(at);
+    const mine = texts.filter((t) => t.at.startsWith(`${slide}/`));
+    const from = copies.get(at)!.at;
+    return mine.every((t) => {
+      const c = copies.get(t.at);
+      return (
+        !!c &&
+        c.at.includes("/") &&
+        slideOf(c.at) === slideOf(from) &&
+        objectOf(c.at) === objectOf(t.at)
+      );
+    });
+  };
+  for (const text of texts) {
+    const found = copies.get(text.at);
+    if (found && (wordsIn(text) >= COPY_MIN_WORDS || wholeSlide(text.at)))
+      places[text.at] = found.paras;
   }
   return places;
 }
