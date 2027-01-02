@@ -106,6 +106,7 @@ export const en = {
   "attention.refused.mark": "Refused",
   "attention.unchecked": "Not checked",
 
+  "page.advanced": "Advanced",
   "trust.title": "Signature",
   "trust.hint":
     "Whether Synap’s catalog, where these renderers come from, is signed",
@@ -253,6 +254,7 @@ export const fr: Catalog<typeof en> = {
   "attention.refused.mark": "Refusé",
   "attention.unchecked": "Non vérifié",
 
+  "page.advanced": "Avancé",
   "trust.title": "Signature",
   "trust.hint":
     "Si le catalogue de Synap, d’où viennent ces moteurs de rendu, est signé",
