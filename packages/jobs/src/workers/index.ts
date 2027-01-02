@@ -261,6 +261,10 @@ import {
 } from "./compute-lease-sweeper.js";
 import { handleSessionRecap, SESSION_RECAP_QUEUE } from "./session-recap.js";
 import {
+  handleTellOtherRooms,
+  TELL_OTHER_ROOMS_QUEUE,
+} from "./tell-other-rooms.js";
+import {
   handleNeedsYouProjection,
   NEEDS_YOU_PROJECTION_QUEUE,
 } from "./needs-you-projection.js";
@@ -504,6 +508,8 @@ const ALL_QUEUES = [
   // Compute leases: release each machine at its time to live (every 5 min).
   COMPUTE_LEASE_SWEEPER_QUEUE,
   SESSION_RECAP_QUEUE,
+  // A change told in the other rooms that name the thing (runner slot, IoC).
+  TELL_OTHER_ROOMS_QUEUE,
   // Needs-you projection (on-demand, by its reactor; runner slot, IoC).
   NEEDS_YOU_PROJECTION_QUEUE,
   // When we last spoke to someone: the daily sweep.
@@ -1372,6 +1378,13 @@ export async function registerAllWorkers(): Promise<void> {
     handleSessionRecap(job)
   );
   logger.info("Registered worker: session-recap");
+
+  // A changed thing told in the other rooms that name it: one job per change,
+  // queued by the `tell_other_rooms` rule effect, run api-side (IoC slot).
+  await boss.work(TELL_OTHER_ROOMS_QUEUE, async ([job]: any[]) =>
+    handleTellOtherRooms(job)
+  );
+  logger.info("Registered worker: tell-other-rooms");
 
   // Needs-you projection (on-demand): one job per session or person to redo.
   // One job at a time, so two facts of one session never recompute at once.

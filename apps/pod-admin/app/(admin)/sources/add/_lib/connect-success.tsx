@@ -280,11 +280,29 @@ function GithubLine() {
   );
 }
 
-/** The account's own name, from the Sources list. */
-function AccountLine({ service }: { service: string }) {
+/**
+ * The account a sign-in just added or reconnected: the broker connection its
+ * wait saw land (`?connection=`), and whether it replaced one.
+ */
+export interface LandedAccount {
+  connectionId: string;
+  reconnected: boolean;
+}
+
+/** The account's own name, from the Sources list (the one just added, when known). */
+function AccountLine({
+  service,
+  landed,
+}: {
+  service: string;
+  landed?: LandedAccount;
+}) {
   const t = useT(ADD_SOURCE_CATALOGS);
   const read = trpc.connectors.sources.useQuery(
-    { whose: "mine" },
+    {
+      whose: "mine",
+      ...(landed ? { landedConnectionId: landed.connectionId } : {}),
+    },
     { retry: false, staleTime: 0 }
   );
   useEffect(() => {
@@ -337,6 +355,8 @@ export interface KeyProof {
  */
 export interface FeedProof {
   kind: "feed";
+  /** The followed source (`source_configs` id): what the setup offers are read for. */
+  sourceId: string;
   /** The address WITHOUT credentials (`addressWithoutKeyOf`); null shows no line. */
   address: string | null;
   /** The address could not be read back: a row with a retry. */
@@ -558,6 +578,8 @@ type SuccessProps = {
   service: string;
   name: string;
   add?: boolean;
+  /** The account this sign-in added or reconnected, when the wait saw it. */
+  landed?: LandedAccount;
   /** The source's own page: where Done and Skip land. */
   href: string;
   /** The step's header, drawn with the title this state gives it. */
@@ -760,6 +782,7 @@ function SuccessFrame({
   service,
   name,
   add,
+  landed,
   href,
   head,
   comesIn,
@@ -780,11 +803,25 @@ function SuccessFrame({
   const feed = proof?.kind === "feed" ? proof : null;
   const hook = proof?.kind === "hook" ? proof : null;
   const delivery = useFirstDelivery(hook ? hook.sourceId : null);
-  // Offers and verbs are an account's or a package's: a feed and a webhook have none.
-  const hasOffers = !feed && !hook;
-  const live = view.state === "success" && hasOffers;
-  const offers = useSetupOffers(service, key ? key.capabilityId : null, live);
-  const switched = useVerbs(key ? key.name : service, key?.capabilityId, live);
+  // Verbs are an account's or a package's: a feed and a webhook have none. Their
+  // offers are what ARRIVES from them triggers (the same read, by source id).
+  const hasVerbs = !feed && !hook;
+  const live = view.state === "success";
+  const offers = useSetupOffers(
+    service,
+    key ? key.capabilityId : null,
+    live,
+    feed
+      ? { kind: "feed", id: feed.sourceId }
+      : hook
+        ? { kind: "hook", id: hook.sourceId }
+        : null
+  );
+  const switched = useVerbs(
+    key ? key.name : service,
+    key?.capabilityId,
+    live && hasVerbs
+  );
   // The primary waits for both reads: it must not say Done, then Turn on N.
   const settling = live && (offers.read.isLoading || switched.read.isLoading);
   const codeHost = !proof && isCodeHostProvider(service);
@@ -809,7 +846,14 @@ function SuccessFrame({
             ? keyConnected
               ? t("success.key.connected", { name })
               : t("success.key.saved", { name })
-            : t(add ? "done.titleAnother" : "done.title", { service: name })
+            : t(
+                landed?.reconnected
+                  ? "done.titleReconnected"
+                  : add
+                    ? "done.titleAnother"
+                    : "done.title",
+                { service: name }
+              )
           : view.state === "needsYes"
             ? t("success.needsYes", { service: name })
             : t("success.failed", { service: name });
@@ -862,7 +906,7 @@ function SuccessFrame({
                   </p>
                 ) : null
               ) : hook ? null : (
-                <AccountLine service={service} />
+                <AccountLine service={service} landed={landed} />
               )}
               {codeHost && <GithubLine />}
             </>
@@ -913,12 +957,8 @@ function SuccessFrame({
           )}
           {feed && <FeedArrival proof={feed} href={href} />}
           {hook && <HookArrival delivery={delivery} href={href} />}
-          {hasOffers && (
-            <>
-              <SwitchedOn switched={switched} />
-              <SetupOffersSection offers={offers} />
-            </>
-          )}
+          {hasVerbs && <SwitchedOn switched={switched} />}
+          <SetupOffersSection offers={offers} />
           <div className="flex flex-wrap items-center gap-2">
             <Button
               color="primary"

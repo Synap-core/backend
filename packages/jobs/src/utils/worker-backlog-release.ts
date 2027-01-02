@@ -45,6 +45,7 @@ import {
 } from "@synap/database";
 import { getBoss } from "@synap/events";
 import { rootRunCause, startAutomationRun } from "./automation-start.js";
+import { triggerIsUnverifiedSource } from "./observation-door.js";
 import { sendIn } from "./send-in-transaction.js";
 import {
   limitWithOwnValue,
@@ -172,14 +173,20 @@ export async function releaseHeldWorkerRuns(
             .where(eq(automationRuns.id, run!.id));
           return null;
         }
-        // Through the one starter: a released fire roots its own chain.
+        // Through the one starter: a released fire roots its own chain, still
+        // unverified when what fired it was.
         await startAutomationRun(
           getBoss(),
           {
             runId: run!.id,
             automationId,
             workspaceId,
-            cause: rootRunCause(run!.id, automationId),
+            cause: {
+              ...rootRunCause(run!.id, automationId),
+              ...(triggerIsUnverifiedSource(h.triggerPayload)
+                ? { unverified: true as const }
+                : {}),
+            },
             runContext: {
               ...(h.triggerEventId ? { triggerEventId: h.triggerEventId } : {}),
               // The agent that asked for the held run keeps its rules (0466).

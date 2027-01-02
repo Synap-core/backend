@@ -122,7 +122,7 @@ export { esc, safeHref };
 // mdast, as much of it as the template reads
 // ---------------------------------------------------------------------------
 
-interface MdNode {
+export interface MdNode {
   type: string;
   value?: string;
   depth?: number;
@@ -138,9 +138,9 @@ interface MdNode {
   children?: MdNode[];
 }
 
-const kids = (node: MdNode): MdNode[] => node.children ?? [];
+export const kids = (node: MdNode): MdNode[] => node.children ?? [];
 
-function inline(nodes: MdNode[]): string {
+export function inline(nodes: MdNode[]): string {
   return nodes.map(inlineOne).join("");
 }
 
@@ -243,7 +243,7 @@ function block(node: MdNode): string {
   }
 }
 
-function blocks(nodes: MdNode[]): string {
+export function blocks(nodes: MdNode[]): string {
   return nodes.map(block).join("");
 }
 
@@ -286,7 +286,7 @@ function fill(text: string, values: Record<string, string | null>): string {
   );
 }
 
-function fillNodes(node: MdNode, values: Record<string, string | null>) {
+export function fillNodes(node: MdNode, values: Record<string, string | null>) {
   if (node.type === "text") node.value = fill(node.value ?? "", values);
   for (const child of kids(node)) fillNodes(child, values);
 }
@@ -301,7 +301,7 @@ interface Section {
   body: MdNode[];
 }
 
-const isTopHeading = (node: MdNode) =>
+export const isTopHeading = (node: MdNode) =>
   node.type === "heading" && (node.depth ?? 6) <= 2;
 const isSectionBlock = (node: MdNode) =>
   node.type === "containerDirective" && node.name === "synap-section";
@@ -717,7 +717,7 @@ const NOTE = /^\s*notes\s?:/i;
  * A paragraph that starts with "Notes:" is for the speaker, not the slide.
  * "Note:" is ordinary prose and stays on it.
  */
-const isNote = (node: MdNode) =>
+export const isNote = (node: MdNode) =>
   node.type === "paragraph" && NOTE.test(plain(kids(node)));
 
 interface Slide {
@@ -783,15 +783,25 @@ export function countSpeakerNotes(markdown: string): number {
     .filter(isNote).length;
 }
 
+/** What `{{title}}`, `{{owner}}` and `{{date}}` say in a page's text. */
+export function variableValues(
+  input: Pick<RenderPageInput, "title" | "variables" | "lang">
+): { title: string; owner: string | null; date: string | null } {
+  return {
+    title: input.title,
+    owner: input.variables?.owner ?? null,
+    date: pageDate(input.variables?.date ?? null, input.lang ?? "en"),
+  };
+}
+
 /** The document as the recipe reads it: its outline, and the facts it shows. */
 function read(input: RenderPageInput): { o: Outline; facts: Facts } {
   const { recipe } = input;
   const { type, settings } = recipe;
-  const owner = input.variables?.owner ?? null;
   const lang = input.lang ?? "en";
-  const date = pageDate(input.variables?.date ?? null, lang);
+  const { owner, date, ...rest } = variableValues(input);
   const root = parseMarkdown(input.markdown) as unknown as MdNode;
-  fillNodes(root, { title: input.title, owner, date });
+  fillNodes(root, { ...rest, owner, date });
   // A name shows where the recipe puts it, never by default; `{{owner}}`
   // written in the document is the writer's own choice.
   const named = settings.byline === true || settings.cover === "byline";

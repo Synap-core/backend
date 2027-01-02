@@ -163,6 +163,12 @@ export const ServiceConnectionSchema = z.object({
    * never a broker's connection id.
    */
   account: z.string().nullable(),
+  /**
+   * The account the caller asked about (`landedConnectionId`) and owns, so the
+   * success step names the account a sign-in just added. The broker's id stays
+   * on the pod: this answer says which row, never the id.
+   */
+  landed: z.boolean().optional(),
   binding: z.string().nullable(),
   workspaceId: z.string().nullable(),
   ownerUserId: z.string().nullable(),
@@ -191,6 +197,8 @@ export const ServiceEntrySchema = z.object({
 export const SourcesInputSchema = z.object({
   whose: z.enum(["mine", "everyone"]).default("mine"),
   workspaceId: z.string().uuid().optional(),
+  /** A broker connection the caller's sign-in wait saw land: marks that row. */
+  landedConnectionId: z.string().max(200).optional(),
 });
 
 export const SourcesResultSchema = z.object({
@@ -216,6 +224,8 @@ export interface SourcesScope {
   access: AccessContext;
   whose: "mine" | "everyone";
   workspaceId?: string;
+  /** Marks the caller's own account behind this broker connection (`landed`). */
+  landedConnectionId?: string;
   /** `isSignedInPerson` at the door: never a key, an agent's included. */
   signedInPerson: boolean;
 }
@@ -224,7 +234,10 @@ export interface SourcesScope {
 type ReadRow = SourceRow & {
   /** A key-only row: the member tools of its capability. */
   keyToolIds?: string[];
-  /** A connection row: its stored account hint and its package. Neither stays on a row. */
+  /**
+   * A connection row: its stored account hint and its package. Neither stays
+   * on a row.
+   */
   accountHint?: string | null;
   /** The account's own name, read from the service (`secrets.account_label`). */
   accountLabel?: string | null;
@@ -924,6 +937,24 @@ export function isEmailShaped(hint: string): boolean {
 }
 
 /**
+ * Whether this row is the account the caller asked about and owns (its stored
+ * hint is that broker connection). Never true for another member's row, even
+ * to a pod admin reading `everyone`.
+ */
+function landedMarkOf(
+  row: ReadRow,
+  kind: ConnectionKind,
+  scope: SourcesScope
+): { landed?: true } {
+  if (!scope.landedConnectionId) return {};
+  if (kind !== "account" || row.store !== "connection") return {};
+  if (row.ownerUserId !== scope.userId) return {};
+  return row.accountHint?.trim() === scope.landedConnectionId
+    ? { landed: true }
+    : {};
+}
+
+/**
  * The account a connection signs in as, for a person to read. A code host's
  * login is one. A mirrored broker account shows the name read from the service
  * (`account_label`); its hint is the broker's connection id, shown only if it
@@ -990,6 +1021,7 @@ function groupByService(
       // own name; a hook or a feed keeps the name it was given.
       name: kind === "key" ? (row.packageName ?? row.name) : row.name,
       account: accountLabelOf(row, scope),
+      ...landedMarkOf(row, kind, scope),
       binding: row.binding,
       workspaceId: row.workspaceId,
       ownerUserId: row.ownerUserId,

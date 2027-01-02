@@ -471,6 +471,8 @@ export type RunCounterClass = "success" | "failure" | "ran" | "none";
  * | failed + budget   | parent re-settle (children stopped at budget)     | failure, no breaker |
  * | blocked_by_policy | executor finish or throw (a governance block, or  | ran     |
  * |                   | a workflow guard: "nothing to move")              |         |
+ * | blocked_by_policy | executor finish (a step of an unverified run was  | ran     |
+ * |                   | held, `node-effects.ts`)                          |         |
  * | blocked_by_policy | executor: the owner left the space (rule paused)  | ran     |
  * | skipped           | executor (its THEN found nothing), matcher daily  | none    |
  * |                   | cap and claim skips, worker backlog release       |         |

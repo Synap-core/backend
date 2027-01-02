@@ -5,7 +5,7 @@
     "packages/types/src/fact-catalog (payload schemas)",
     "packages/types/src/events/unified.ts (naming grammar)"
   ],
-  "eventCount": 213,
+  "eventCount": 214,
   "events": [
     {
       "key": "ENTITY_CREATED",
@@ -3029,6 +3029,29 @@
         },
         "required": ["trackId", "projectId"],
         "additionalProperties": {}
+      }
+    },
+    {
+      "key": "PLAYBOOK_STATUS_CHANGED",
+      "type": "playbook.status_changed.completed",
+      "label": "Playbook status changed",
+      "domain": "Playbooks",
+      "description": "A playbook moved between active, paused, draft and archived.",
+      "subject": { "type": "playbook", "id": "the playbook" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "fan-out",
+      "reachesMatcher": true,
+      "waitable": false,
+      "filterKeys": ["fromStatus", "playbookId", "toStatus"],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "playbookId": { "type": "string" },
+          "fromStatus": { "type": "string" },
+          "toStatus": { "type": "string" }
+        },
+        "required": ["playbookId", "fromStatus", "toStatus"]
       }
     },
     {

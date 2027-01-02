@@ -89,6 +89,7 @@ import {
   listConversationChanges,
   listConversationSessions,
 } from "../conversation-changes.js";
+import { listSessionChanges } from "../session-changes.js";
 
 const MIGRATIONS = resolve(__dirname, "../../../../../database/migrations");
 const M0504 = readFileSync(
@@ -572,5 +573,182 @@ describe("the first read of a session's signals: bounded by the session's start"
     for (const r of read) {
       expect(r.sql).toMatch(/"events"\."timestamp" > \$\d+::timestamptz/);
     }
+  });
+});
+
+/**
+ * Rows the feed reads and reports nothing for (a run that is not a check).
+ * A page of only those must still move on: the cursor stood still with
+ * `hasMore`, so every wait returned at once and the fact behind them was never
+ * reached.
+ */
+describe("dev facts that report nothing: the cursor passes them", () => {
+  const BE = "Synap-core/backend";
+  const LIMIT = 2;
+  const KINDS = new Set(["pr_merged", "checks_finished"] as const);
+
+  const fact = (
+    owner: string,
+    type: string,
+    at: Date,
+    data: Record<string, unknown>
+  ) =>
+    q(
+      `insert into events (id, timestamp, type, subject_id, subject_type, data, user_id)
+       values (gen_random_uuid(), $1, $2, gen_random_uuid()::text, 'ci_run', $3::jsonb, $4)`,
+      [
+        at.toISOString(),
+        type,
+        JSON.stringify({
+          repo: BE,
+          sessionId: owner,
+          ingestedAt: at.toISOString(),
+          ...data,
+        }),
+        OWNER,
+      ]
+    );
+
+  /** LIMIT + 1 successful runs of a workflow that is not a check. */
+  const dropped = async (owner: string, from: number) => {
+    let last = new Date(from);
+    for (let i = 0; i <= LIMIT; i++) {
+      last = new Date(from + i * 10);
+      await fact(owner, "ci.finished", last, {
+        sha: randomUUID().replaceAll("-", ""),
+        status: "success",
+        workflow: "GitHub Actions",
+      });
+    }
+    return last.toISOString();
+  };
+
+  const read = async (owner: string, since: Date) => [
+    await listSessionChanges({
+      sessionId: owner,
+      userId: OWNER,
+      kinds: KINDS,
+      since,
+      limit: LIMIT,
+    }),
+    await listConversationChanges({
+      userId: OWNER,
+      conversation: CONVERSATION,
+      kinds: KINDS,
+      since,
+      limit: LIMIT,
+    }),
+  ];
+
+  it("reaches the fact behind limit + 1 of them", async () => {
+    const owner = await session({ clientKey: keyOf(CONVERSATION) });
+    // Past every fact the tests above wrote.
+    const from = Date.now() + 60_000;
+    await dropped(owner, from);
+    const at = new Date(from + 1000);
+    await fact(owner, "dev.pr_merged", at, {
+      number: 7901,
+      url: `https://github.com/${BE}/pull/7901`,
+      title: "t",
+    });
+
+    for (const page of await read(owner, new Date(from - 1))) {
+      expect(page!.events.map((e) => e.kind)).toEqual(["pr_merged"]);
+      expect(page!.nextSince).toBe(at.toISOString());
+      expect(page!.hasMore).toBe(false);
+    }
+  });
+
+  it("with nothing behind them: no hasMore, and the cursor moves past", async () => {
+    const owner = await session({ clientKey: keyOf(CONVERSATION) });
+    const from = Date.now() + 120_000;
+    const last = await dropped(owner, from);
+
+    for (const page of await read(owner, new Date(from - 1))) {
+      expect(page!.events).toEqual([]);
+      expect(page!.hasMore).toBe(false);
+      expect(page!.nextSince).toBe(last);
+    }
+  });
+});
+
+/**
+ * The first settled run of a key wins, among the runs the feed REPORTS: a run
+ * that reports nothing must not hide the check that settles after it on the
+ * same PR and commit. Results heard before the rule changed stay as they were,
+ * so nothing old is announced at once.
+ */
+describe("a run that reports nothing never hides a check's result", () => {
+  const BE = "Synap-core/backend";
+  const AFTER = Date.parse("2027-01-03T12:00:00.000Z");
+  const BEFORE = Date.parse("2026-12-30T12:00:00.000Z");
+
+  /** Two runs of one PR and commit, 10 ms apart, then the session's feed. */
+  async function twoRuns(
+    at: number,
+    first: Record<string, unknown>,
+    second: Record<string, unknown>
+  ) {
+    const owner = await session({ clientKey: keyOf(CONVERSATION) });
+    const sha = randomUUID().replaceAll("-", "").padEnd(40, "0");
+    for (const [i, data] of [first, second].entries()) {
+      const when = new Date(at + i * 10).toISOString();
+      await q(
+        `insert into events (id, timestamp, type, subject_id, subject_type, data, user_id)
+         values (gen_random_uuid(), $1, 'ci.finished', $2, 'ci_run', $3::jsonb, $4)`,
+        [
+          when,
+          `${BE}@${sha}`,
+          JSON.stringify({
+            repo: BE,
+            sha,
+            pr: 42,
+            sessionId: owner,
+            ingestedAt: when,
+            status: "success",
+            ...data,
+          }),
+          OWNER,
+        ]
+      );
+    }
+    const page = await listSessionChanges({
+      sessionId: owner,
+      userId: OWNER,
+      kinds: new Set(["checks_finished"]),
+      since: new Date(at - 1),
+    });
+    return page!.events.map(
+      (e) => (e as { checks: { workflow: string | null } }).checks.workflow
+    );
+  }
+
+  it("another workflow first: the check is still reported", async () => {
+    expect(
+      await twoRuns(AFTER, { workflow: "GitHub Actions" }, { workflow: "CI" })
+    ).toEqual(["CI"]);
+  });
+
+  it("a draft run that passed first: the draft failure is still reported", async () => {
+    const failure = { steps: [{ job: "Early tripwires", step: "a.test.ts" }] };
+    expect(
+      await twoRuns(
+        AFTER + 1000,
+        { workflow: "Draft tests", draft: true },
+        { workflow: "Draft tests", draft: true, status: "failure", failure }
+      )
+    ).toEqual(["Draft tests"]);
+  });
+
+  it("a re-run of a check is still reported once", async () => {
+    expect(
+      await twoRuns(AFTER + 2000, { workflow: "CI" }, { workflow: "CI" })
+    ).toEqual(["CI"]);
+  });
+
+  it("heard before the change: stays unreported, nothing old is announced", async () => {
+    expect(
+      await twoRuns(BEFORE, { workflow: "GitHub Actions" }, { workflow: "CI" })
+    ).toEqual([]);
   });
 });

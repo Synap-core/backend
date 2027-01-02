@@ -75,6 +75,19 @@ vi.mock("@synap/database", async (importOriginal) => {
                     ? [{ id: PLAYBOOK_ID, status: store.playbookStatus }]
                     : [{ status: "active" }]
                 ),
+              // The undo reads the playbook's status before it archives it.
+              limit: () =>
+                Promise.resolve(
+                  table === actual.playbooks
+                    ? [
+                        {
+                          status: store.playbookStatus,
+                          workspaceId: "ws-1",
+                          createdBy: USER_ID,
+                        },
+                      ]
+                    : []
+                ),
             }),
         }),
       }),
@@ -202,6 +215,7 @@ vi.mock("../../../lib/event-helpers.js", () => ({
   logRequested: vi.fn(async () => undefined),
 }));
 
+import { oweEvent } from "@synap/events";
 import { revertConversion } from "../session-conversion.js";
 
 describe("revertConversion — transaction", () => {
@@ -233,6 +247,20 @@ describe("revertConversion — transaction", () => {
     // No write escaped the transaction onto the raw `db` handle.
     expect(dbWriteCalls.filter((c) => c.startsWith("db."))).toEqual([]);
     expect(store.playbookStatus).toBe("archived");
+    // The archive says so in the same transaction: what started the playbook
+    // is switched off by that fact.
+    expect(oweEvent).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        subjectType: "playbook",
+        action: "status_changed",
+        data: {
+          playbookId: PLAYBOOK_ID,
+          fromStatus: "draft",
+          toStatus: "archived",
+        },
+      })
+    );
     expect(store.linkDeleted).toBe(true);
     expect(store.sessionGoal).toBe("Ship the thing");
   });

@@ -55,6 +55,7 @@ import {
 } from "@synap/database";
 import { entities, focusSessions } from "@synap/database/schema";
 import { dispatchOwed, oweEvent } from "@synap/events";
+import { owePlaybookStatusChanges } from "../playbooks/playbook-status-fact.js";
 import { createLogger } from "@synap-core/core";
 import { nextCronRunAtFor } from "@synap/shared-utils";
 import { readLegacyBlock } from "@synap-core/types/blocks";
@@ -1120,6 +1121,7 @@ export async function applyExtensionSwitch(
           contents: plan.contents,
           triggers,
           lists,
+          userId,
         })
       : await switchOff(tx, {
           workspaceId,
@@ -1252,6 +1254,15 @@ async function switchOff(
         )
         .returning({ id: playbooks.id })
     : [];
+  await owePlaybookStatusChanges(tx, {
+    changes: pausedPlaybooks.map((p) => ({
+      playbookId: p.id,
+      from: "active",
+      to: "paused",
+    })),
+    userId,
+    workspaceId,
+  });
   const automationIds = contents.automations.map((a) => a.id);
   const pausedAutomations = automationIds.length
     ? await setAutomationStatus(tx, {
@@ -1382,6 +1393,7 @@ async function switchOn(
     /** Counted with their playbook, not beside it. */
     triggers: Set<string>;
     lists: EditLists;
+    userId: string;
   }
 ): Promise<Change> {
   const { workspaceId, slug, packs, contents } = input;
@@ -1405,6 +1417,7 @@ async function switchOn(
   }
   const restored = await restore(tx, {
     workspaceId,
+    userId: input.userId,
     toRestore,
     triggers: input.triggers,
     lists: input.lists,
@@ -1423,6 +1436,7 @@ async function restore(
   input: {
     workspaceId: string;
     toRestore: TemplatePackOff[];
+    userId: string;
     triggers: Set<string>;
     lists: EditLists;
     /** When a home block to put back is there already. */
@@ -1490,6 +1504,15 @@ async function restore(
         )
         .returning({ id: playbooks.id })
     : [];
+  await owePlaybookStatusChanges(tx, {
+    changes: resumed.map((p) => ({
+      playbookId: p.id,
+      from: "paused",
+      to: "active",
+    })),
+    userId: input.userId,
+    workspaceId,
+  });
   const resumedPlaybooks = new Set(resumed.map((p) => p.id));
   const resumedAutomations: string[] = [];
   const now = new Date();
@@ -1643,6 +1666,7 @@ export async function handBackToComposed(input: {
     const shared = handBackFrom(extensionsOf(row).packs, slug, contents);
     const restored = await restore(tx, {
       workspaceId,
+      userId,
       toRestore: shared.back,
       triggers: new Set(),
       lists: (edit) =>

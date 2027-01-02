@@ -33,6 +33,7 @@ import {
   ATTACHABLE_SURFACE_TYPES,
   ATTACHMENT_LABEL_MAX,
   CREATABLE_SURFACE_BODIES,
+  isAnchorIdShaped,
 } from "@synap-core/types/surfaces";
 import {
   attachSurface,
@@ -41,6 +42,7 @@ import {
   type SurfaceDenied,
   type SurfaceRefusal,
 } from "../services/surfaces/attach.js";
+import { resolveSurfaceAnchor } from "../services/surfaces/anchor.js";
 import { createSurface } from "../services/surfaces/create.js";
 import {
   POD_ATTACHED_PAGE_MAX,
@@ -52,10 +54,16 @@ import {
   inspectSurface,
 } from "../services/surfaces/inspect.js";
 
-const AnchorSchema = z.object({
-  kind: z.enum(ANCHOR_KINDS),
-  id: z.string().uuid(),
-});
+/** By id; a kind also by its slug (`resolveSurfaceAnchor`). */
+const AnchorSchema = z
+  .object({
+    kind: z.enum(ANCHOR_KINDS),
+    id: z.string().min(1).max(200),
+  })
+  .refine((a) => isAnchorIdShaped(a.kind, a.id), {
+    message:
+      "Pass the object's id (a uuid); only a kind also goes by its slug.",
+  });
 const SurfaceRefSchema = z.object({
   type: z.enum(ATTACHABLE_SURFACE_TYPES),
   id: z.string().uuid(),
@@ -223,21 +231,24 @@ export const surfacesRouter = router({
         ...MetaFields,
       })
     )
-    .mutation(async ({ ctx, input }) =>
-      settle(
+    .mutation(async ({ ctx, input }) => {
+      const { anchor } = settle(
+        await resolveSurfaceAnchor(requireUserId(ctx.userId), input.anchor)
+      );
+      return settle(
         // A key bound to one space makes surfaces in that space only (H3).
         (await surfaceKeyRefusal({
           keyWorkspaceId: ctx.keyWorkspaceId,
           userId: requireUserId(ctx.userId),
-          anchor: input.anchor,
+          anchor,
           bodyWorkspaceId: input.spec?.workspaceId,
         })) ??
           (await createSurface(
             { ...actorOf(ctx, "surfaces.create"), reasoning: input.reasoning },
-            input
+            { ...input, anchor }
           ))
-      )
-    ),
+      );
+    }),
 
   /**
    * Put an existing surface on one object (`surface/attach`). Both ends must
@@ -254,21 +265,24 @@ export const surfacesRouter = router({
         ...MetaFields,
       })
     )
-    .mutation(async ({ ctx, input }) =>
-      settle(
+    .mutation(async ({ ctx, input }) => {
+      const { anchor } = settle(
+        await resolveSurfaceAnchor(requireUserId(ctx.userId), input.anchor)
+      );
+      return settle(
         // A key bound to one space touches surfaces in that space only (H3).
         (await surfaceKeyRefusal({
           keyWorkspaceId: ctx.keyWorkspaceId,
           userId: requireUserId(ctx.userId),
-          anchor: input.anchor,
+          anchor,
           surface: input.surface,
         })) ??
           (await attachSurface(
             { ...actorOf(ctx, "surfaces.attach"), reasoning: input.reasoning },
-            input
+            { ...input, anchor }
           ))
-      )
-    ),
+      );
+    }),
 
   /**
    * Every surface attached to an object in the caller's spaces (pod admins
@@ -320,19 +334,22 @@ export const surfacesRouter = router({
         reasoning: z.string().max(2000).optional(),
       })
     )
-    .mutation(async ({ ctx, input }) =>
-      settle(
+    .mutation(async ({ ctx, input }) => {
+      const { anchor } = settle(
+        await resolveSurfaceAnchor(requireUserId(ctx.userId), input.anchor)
+      );
+      return settle(
         // A key bound to one space touches surfaces in that space only (H3).
         (await surfaceKeyRefusal({
           keyWorkspaceId: ctx.keyWorkspaceId,
           userId: requireUserId(ctx.userId),
-          anchor: input.anchor,
+          anchor,
           surface: input.surface,
         })) ??
           (await detachSurface(
             { ...actorOf(ctx, "surfaces.detach"), reasoning: input.reasoning },
-            input
+            { ...input, anchor }
           ))
-      )
-    ),
+      );
+    }),
 });

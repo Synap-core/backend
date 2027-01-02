@@ -31,6 +31,9 @@ const KEPT_BY_THE_POD = [
   "closedByMessageId",
   "connectionSync",
   "deferredOutcomes",
+  // What an agent was held from writing: filed and added to by the gate alone,
+  // and replayed as it was held (`REVISABLE_FIELDS_BY_TYPE`: nothing).
+  "deferredWrites",
   "dispositions",
   "expiredByCleanupPack",
   "failure",

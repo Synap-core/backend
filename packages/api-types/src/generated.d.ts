@@ -24717,6 +24717,25 @@ declare const OperationalEventTypes: {
 		readonly type: "playbook_run.transition.completed";
 		readonly waitable: true;
 	};
+	readonly PLAYBOOK_STATUS_CHANGED: {
+		readonly class: "fact";
+		readonly description: "A playbook moved between active, paused, draft and archived.";
+		readonly domain: "Playbooks";
+		readonly label: "Playbook status changed";
+		readonly payload: import("zod").ZodObject<{
+			fromStatus: import("zod").ZodString;
+			playbookId: import("zod").ZodString;
+			toStatus: import("zod").ZodString;
+		}, import("zod/v4/core").$strip>;
+		readonly reach: "fan-out";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the playbook";
+			readonly type: "playbook";
+		};
+		readonly type: "playbook.status_changed.completed";
+		readonly waitable: false;
+	};
 	readonly PLAYBOOK_UPDATED: {
 		readonly class: "fact";
 		readonly description: "An undo restored a playbook as it was before a change.";
@@ -27271,6 +27290,13 @@ export interface Context {
 	 * its session's project.
 	 */
 	projectPlacementExplicitOnly?: true;
+	/**
+	 * INTERNAL CHANNEL — never from a request (`createContext` never sets it).
+	 * Set to `derived` by the approval of a graph whose stored session the pod
+	 * only guessed (`storedSessionSource`): `entities.create` then files nothing
+	 * into that session's project. The session itself still groups the records.
+	 */
+	sessionSource?: "derived";
 	/**
 	 * INTERNAL CHANNEL — never from a request (`createContext` never sets it).
 	 * A server door that composes a run's input itself, from what it already
@@ -37680,6 +37706,13 @@ export type ReactionDo =
  */
  | {
 	effect: "converge_asks";
+}
+/**
+ * A playbook left `active`: RETIRE the starts it made (`applyPlaybookActivators`,
+ * `retireOnly`, as its owner). An act: it moves no status of its own.
+ */
+ | {
+	effect: "retire_playbook_starts";
 };
 declare const REACTION_AREAS: readonly [
 	"sessions",
@@ -42199,6 +42232,7 @@ declare const ServiceConnectionSchema: z.ZodObject<{
 		key: "key";
 		webhook: "webhook";
 	}>;
+	landed: z.ZodOptional<z.ZodBoolean>;
 	name: z.ZodString;
 	ownedByCaller: z.ZodBoolean;
 	ownerName: z.ZodNullable<z.ZodString>;
@@ -42415,9 +42449,13 @@ export interface IntakeOffersResult {
 	/** Sources whose read failed or was partial: offers may be MISSING. */
 	unavailable: IntakeOfferSource[];
 }
-/** What linked a user to the tool: a verb it calls, or a capability key it requires. */
+/**
+ * What linked a user to the tool: a verb it calls, a capability key it
+ * requires, or (a source rather than a tool) the arrival it is triggered by:
+ * `feed` or `webhook`.
+ */
 export interface ProcessUserVia {
-	type: "requires" | "verb";
+	type: "arrival" | "requires" | "verb";
 	value: string;
 }
 export type SetupOfferState = "draft" | "off" | "paused";
@@ -42446,7 +42484,7 @@ export interface SetupOffer {
 	readOnly: boolean;
 	/** What links it to the tool: a verb it calls, a key it requires, a dependency it declares. */
 	why: {
-		type: ProcessUserVia["type"] | "dependency";
+		type: ProcessUserVia["type"] | "dependency" | "tag";
 		value: string;
 	};
 }
@@ -42458,9 +42496,16 @@ export type SetupOffersLevel<T> = {
 	reason: string;
 };
 export interface SetupOffersResult {
+	/** Empty for a source: its offers come from its arrivals, not from verbs. */
 	tool: {
 		capabilityKeys: string[];
 		verbs: string[];
+	};
+	/** Set when the subject is a source: what kind, and the space it lives in. */
+	source?: {
+		kind: "feed" | "webhook";
+		name: string;
+		workspaceId: string | null;
 	};
 	inPod: SetupOffersLevel<SetupOffer> & {
 		alreadyOn?: Array<{
@@ -51490,6 +51535,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				changedAt: string | null;
 				changedBy: string | null;
 				managed: boolean;
+				managedRenewal: {
+					allowed: boolean;
+					managerName: string | null;
+				} | null;
+				managerMayRenew: boolean;
 				mode: PodAppsMode;
 				modeIsDefault: boolean;
 				trusted: AdminPodTrust[];
@@ -51600,6 +51650,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				changedAt: string | null;
 				changedBy: string | null;
 				managed: boolean;
+				managedRenewal: {
+					allowed: boolean;
+					managerName: string | null;
+				} | null;
+				managerMayRenew: boolean;
 				mode: PodAppsMode;
 				modeIsDefault: boolean;
 				trusted: AdminPodTrust[];
@@ -51647,6 +51702,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				changedAt: string | null;
 				changedBy: string | null;
 				managed: boolean;
+				managedRenewal: {
+					allowed: boolean;
+					managerName: string | null;
+				} | null;
+				managerMayRenew: boolean;
 				mode: PodAppsMode;
 				modeIsDefault: boolean;
 				trusted: AdminPodTrust[];
@@ -51666,6 +51726,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				changedAt: string | null;
 				changedBy: string | null;
 				managed: boolean;
+				managedRenewal: {
+					allowed: boolean;
+					managerName: string | null;
+				} | null;
+				managerMayRenew: boolean;
 				mode: PodAppsMode;
 				modeIsDefault: boolean;
 				trusted: AdminPodTrust[];
@@ -51713,6 +51778,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				changedAt: string | null;
 				changedBy: string | null;
 				managed: boolean;
+				managedRenewal: {
+					allowed: boolean;
+					managerName: string | null;
+				} | null;
+				managerMayRenew: boolean;
 				mode: PodAppsMode;
 				modeIsDefault: boolean;
 				trusted: AdminPodTrust[];
@@ -51730,6 +51800,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				changedAt: string | null;
 				changedBy: string | null;
 				managed: boolean;
+				managedRenewal: {
+					allowed: boolean;
+					managerName: string | null;
+				} | null;
+				managerMayRenew: boolean;
 				mode: PodAppsMode;
 				modeIsDefault: boolean;
 				trusted: AdminPodTrust[];
@@ -52021,6 +52096,28 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				publicId: string;
 				revoked: boolean;
+			};
+		}>;
+		setManagerMayRenew: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				allowed: boolean;
+			};
+			meta: object;
+			output: {
+				allowUnverified: boolean;
+				approved: AdminPodApproval[];
+				changedAt: string | null;
+				changedBy: string | null;
+				managed: boolean;
+				managedRenewal: {
+					allowed: boolean;
+					managerName: string | null;
+				} | null;
+				managerMayRenew: boolean;
+				mode: PodAppsMode;
+				modeIsDefault: boolean;
+				trusted: AdminPodTrust[];
+				unverifiedLive: number;
 			};
 		}>;
 		setRedirectUris: import("@trpc/server").TRPCMutationProcedure<{
@@ -58396,7 +58493,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					writes?: "ask_first" | "auto" | undefined;
 				}[];
 				provider?: string | undefined;
+				sourceConfigId?: string | undefined;
 				toolId?: string | undefined;
+				webhookSourceId?: string | undefined;
 				workspaceId?: string | undefined;
 			};
 			meta: object;
@@ -58458,6 +58557,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						type: string;
 					}[];
 					kind: "account" | "feed" | "key" | "webhook";
+					landed?: boolean | undefined;
 					name: string;
 					ownedByCaller: boolean;
 					ownerName: string | null;
@@ -58892,7 +58992,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				capabilityId?: string | undefined;
 				provider?: string | undefined;
+				sourceConfigId?: string | undefined;
 				toolId?: string | undefined;
+				webhookSourceId?: string | undefined;
 			};
 			meta: object;
 			output: SetupOffersResult;
@@ -58930,6 +59032,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		sources: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
+				landedConnectionId?: string | undefined;
 				whose?: "everyone" | "mine" | undefined;
 				workspaceId?: string | undefined;
 			};
@@ -58948,6 +59051,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							type: string;
 						}[];
 						kind: "account" | "feed" | "key" | "webhook";
+						landed?: boolean | undefined;
 						name: string;
 						ownedByCaller: boolean;
 						ownerName: string | null;
@@ -59775,6 +59879,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					createdByUserId: string | null;
 					currentVersion: number;
 					deletedAt: Date | null;
+					follows: Record<string, unknown> | null;
 					id: string;
 					language: string | null;
 					lastSavedVersion: number;

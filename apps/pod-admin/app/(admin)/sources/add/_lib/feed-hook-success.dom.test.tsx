@@ -19,6 +19,8 @@ const h = vi.hoisted(() => ({
   search: "",
   pushed: [] as string[],
   reads: {} as Record<string, unknown>,
+  /** What each query was last asked with. */
+  inputs: {} as Record<string, unknown>,
 }));
 
 vi.mock("../../../../../lib/trpc", () => {
@@ -46,7 +48,8 @@ vi.mock("../../../../../lib/trpc", () => {
               ),
           });
         if (key === "useQuery")
-          return () => {
+          return (input?: unknown) => {
+            h.inputs[path] = input;
             const r = (h.reads[path] ?? {}) as Read;
             return {
               data: r.data,
@@ -112,6 +115,7 @@ afterEach(() => {
   root = null;
   host?.remove();
   h.reads = {};
+  h.inputs = {};
 });
 
 const markOf = () =>
@@ -173,7 +177,7 @@ describe("a followed feed", () => {
         ?.getAttribute("data-first-arrival")
     ).toBe("arrived");
     expect(host.textContent).toContain("Read for the first time");
-    // No verbs, no offers.
+    // No verbs; nothing on the pod or catalog matches: no offers section.
     expect(host.querySelector("[data-switched-on]")).toBeNull();
     expect(host.querySelector("[data-setup-offers]")).toBeNull();
     act(() => button("Done")!.click());
@@ -277,6 +281,95 @@ const hookRow = (id: string, lastArrivalAt: string | null) => ({
   },
 });
 
+const OFFER = (name: string, id = "auto-1") => ({
+  kind: "automation",
+  id,
+  name,
+  description: "Writes a short summary of what came in.",
+  readOnly: false,
+  level: "in_pod_off",
+});
+const offersRead = (inPod: unknown[], catalog: unknown[] = []) => ({
+  "connectors.setupOffers": {
+    data: {
+      tool: { verbs: [], capabilityKeys: [] },
+      inPod: { ok: true, offers: inPod },
+      catalog: { ok: true, offers: catalog },
+    },
+  },
+});
+
+describe("what a feed's arrivals could trigger", () => {
+  it("reads the offers by the followed source and draws them as the service's offers: a switch ON, then Turn on 1", () => {
+    h.reads = {
+      ...FEED,
+      ...sub({ lastFetchedAt: new Date().toISOString() }),
+      ...offersRead([OFFER("Summarise new items each morning")]),
+    };
+    open("step=synced&service=cfg-1");
+    expect(h.inputs["connectors.setupOffers"]).toEqual({
+      sourceConfigId: "cfg-1",
+    });
+    const section = host.querySelector("[data-setup-offers]")!;
+    expect(section.querySelector("h2")?.textContent).toBe(
+      "Put what arrives to work"
+    );
+    expect(section.textContent).toContain("Summarise new items each morning");
+    expect(host.querySelector("[data-offer-on]")).not.toBeNull();
+    // It writes: it says it asks first.
+    expect(section.querySelector("[data-asks-first]")).not.toBeNull();
+    expect(button("Turn on 1")).toBeDefined();
+    expect(button("Done")).toBeUndefined();
+  });
+
+  it("a catalog offer sits under its own heading, OFF, so the primary stays Done", () => {
+    h.reads = {
+      ...FEED,
+      ...sub({ lastFetchedAt: new Date().toISOString() }),
+      ...offersRead(
+        [],
+        [
+          {
+            kind: "automation",
+            slug: "feed-digest",
+            name: "Summarise new items each morning",
+            description: null,
+            readOnly: false,
+            level: "installable",
+          },
+        ]
+      ),
+    };
+    open("step=synced&service=cfg-1");
+    expect(host.querySelector("[data-offers-catalog]")).not.toBeNull();
+    expect(button("Done")).toBeDefined();
+  });
+
+  it("a failed offers read is a row with a retry, never 'nothing'; the step keeps its Done", () => {
+    h.reads = {
+      ...FEED,
+      ...sub({ lastFetchedAt: new Date().toISOString() }),
+      "connectors.setupOffers": { isError: true },
+    };
+    open("step=synced&service=cfg-1");
+    const section = host.querySelector("[data-setup-offers]")!;
+    expect(section.textContent).toContain("couldn’t be read");
+    expect(button("Try again") ?? button("Retry")).toBeDefined();
+    expect(button("Done")).toBeDefined();
+  });
+
+  it("no offers at all omits the section", () => {
+    h.reads = {
+      ...FEED,
+      ...sub({ lastFetchedAt: new Date().toISOString() }),
+      ...offersRead([]),
+    };
+    open("step=synced&service=cfg-1");
+    expect(host.querySelector("[data-setup-offers]")).toBeNull();
+    expect(button("Done")).toBeDefined();
+  });
+});
+
 describe("an incoming webhook", () => {
   it("continues from the secret to the waiting form: ring without a check, no secret", () => {
     h.reads = { ...hookRow("hook-1", null) };
@@ -377,5 +470,32 @@ describe("an incoming webhook", () => {
     act(() => button("I’ve saved it")!.click());
     expect(host.querySelector("[data-first-arrival]")).toBeNull();
     expect(host.textContent).toContain("couldn’t be checked");
+  });
+
+  it("while it waits for the first event, the offers are already read by the webhook's id", () => {
+    h.reads = {
+      ...hookRow("hook-1", null),
+      ...offersRead([OFFER("Turn each event into a task")]),
+    };
+    h.reads["workspaces.list"] = { data: [{ id: SPACE, name: "Builder" }] };
+    mint();
+    act(() => button("I’ve saved it")!.click());
+    expect(h.inputs["connectors.setupOffers"]).toEqual({
+      webhookSourceId: "hook-1",
+    });
+    expect(markOf()).toBe("waiting");
+    expect(host.querySelector("[data-setup-offers]")!.textContent).toContain(
+      "Turn each event into a task"
+    );
+    expect(button("Turn on 1")).toBeDefined();
+  });
+
+  it("nothing to offer: no section, the primary stays Done", () => {
+    h.reads = { ...hookRow("hook-1", null), ...offersRead([]) };
+    h.reads["workspaces.list"] = { data: [{ id: SPACE, name: "Builder" }] };
+    mint();
+    act(() => button("I’ve saved it")!.click());
+    expect(host.querySelector("[data-setup-offers]")).toBeNull();
+    expect(button("Done")).toBeDefined();
   });
 });

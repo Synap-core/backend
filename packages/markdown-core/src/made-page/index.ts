@@ -44,3 +44,15 @@ export {
 } from "./render.js";
 export { afterDoctype, printRequest } from "./print.js";
 export { shownViews } from "./shown-views.js";
+export {
+  drawParagraph,
+  linesKey,
+  tableKey,
+  tieParagraphs,
+  type DrawParagraphInput,
+  type DrawnAtom,
+  type DrawnParagraph,
+  type PageText,
+  type TiedText,
+  type TiedUnit,
+} from "./draw-paragraphs.js";

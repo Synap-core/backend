@@ -455,6 +455,25 @@ describe("connectors.sources — intakes and failures", () => {
     }
   });
 
+  it("marks the account behind the asked broker connection for its owner only, and never says the id", async () => {
+    const marked = (res: Awaited<ReturnType<typeof listSources>>) =>
+      res.services
+        .flatMap((s) => s.connections)
+        .filter((c) => c.landed)
+        .map((c) => c.id);
+    const mine = await caller(MEMBER).sources({ landedConnectionId: "acc-1" });
+    expect(marked(mine)).toEqual([S1]);
+    expect(JSON.stringify(mine)).not.toContain("acc-1");
+    h.admins.add(ADMIN);
+    const everyone = await caller(ADMIN).sources({
+      whose: "everyone",
+      landedConnectionId: "acc-1",
+    });
+    // A pod admin sees the row, and no mark: it is not theirs.
+    expect(marked(everyone)).toEqual([]);
+    expect(JSON.stringify(everyone)).not.toContain("acc-1");
+  });
+
   it("a key reading `everyone` gets the account name nowhere in the answer, rows included", async () => {
     await q(`update secrets set account_label = $2 where id = $1`, [
       S1,

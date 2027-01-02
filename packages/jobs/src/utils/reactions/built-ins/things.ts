@@ -125,4 +125,28 @@ export const THINGS_REACTIONS: readonly BuiltInReaction<"things">[] = [
     ...TOLD_IN_ITS_ROOMS,
     order: 64,
   },
+  {
+    // The write of a playbook's status owes the fact, in every door that moves
+    // it (api `services/playbooks/playbook-status-fact.ts`). An agent's archive
+    // cannot change a rule, so this retires what started the playbook, as its
+    // owner, only while the STORED status is not active: a second delivery finds
+    // nothing, a playbook active again is left alone.
+    id: "builtin:left-playbook-retires-its-starts",
+    title: "A playbook that is no longer active stops what started it",
+    when: {
+      on: "fact",
+      type: [OperationalEventTypes.PLAYBOOK_STATUS_CHANGED.type],
+    },
+    via: { link: "subject" },
+    do: { effect: "retire_playbook_starts" },
+    order: 65,
+    // It switches rules off and moves no status, so it cannot loop.
+    ...HEARS_EVERY_FACT,
+    alwaysOn: {
+      why: "Without it an archived or paused playbook keeps starting from its rules.",
+    },
+    source: "built_in",
+    area: "things",
+    enabled: true,
+  },
 ];
