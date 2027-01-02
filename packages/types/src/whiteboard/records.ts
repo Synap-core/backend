@@ -220,7 +220,8 @@ export const DOCUMENT_CELL_GRID_SIZE = { w: 6, h: 5 } as const;
 /** A board card's size (synap-app `BOARD_CARD_SIZE`). */
 export const BOARD_CARD_SIZE = { w: 280, h: 120 } as const;
 /** A sticky's size (synap-app's sticky tool). */
-export const BOARD_STICKY_SIZE = BOARD_PIECE_SIZES.note.good;
+export const BOARD_STICKY_SIZE: { readonly w: number; readonly h: number } =
+  BOARD_PIECE_SIZES.note.good;
 /** A text piece's default wrap width. */
 export const BOARD_TEXT_WIDTH = 320;
 /** An empty section's default size; one with children is fitted to them. */
