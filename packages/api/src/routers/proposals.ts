@@ -29,6 +29,7 @@ import {
 import { reviewLaterProposalWhere } from "../services/proposals/proposal-fate.js";
 import { z } from "zod";
 import { resolveSheetTarget } from "../services/proposal-sheet-target.js";
+import { readConfirmFacts } from "../services/proposals/confirm-facts.js";
 import { randomUUID } from "crypto";
 import {
   router,
@@ -2270,12 +2271,20 @@ export const proposalsRouter = router({
       const viewerCanReviewReason =
         verdict?.viewerCanReviewReason ?? "not-authorized";
 
+      // What the short confirm window says (`ProposalConfirm`), for the person
+      // at their own console only: no key's read of a request carries it.
+      const [[enriched], confirm] = await Promise.all([
+        enrichProposalsForDisplay([proposal], userId, {
+          roster: rosterReadFor(ctx),
+        }),
+        viewerCanReview && !ctx.isHubProtocol && rosterReadFor(ctx)
+          ? readConfirmFacts(proposal, userId)
+          : undefined,
+      ]);
+
       return {
-        ...(
-          await enrichProposalsForDisplay([proposal], userId, {
-            roster: rosterReadFor(ctx),
-          })
-        )[0],
+        ...enriched,
+        ...(confirm ? { confirm } : {}),
         revertable,
         viewerCanReview,
         viewerCanReviewReason,

@@ -25,6 +25,7 @@ import {
 } from "../../../lib/route-policy";
 import { ProposalReview } from "./ProposalReview";
 import { readSheetParams } from "./sheet-model";
+import { SheetReview } from "./SheetReview";
 import { ReceiverBeside } from "../../_lib/beside/beside-panel";
 
 export const dynamic = "force-dynamic";
@@ -62,12 +63,10 @@ export default async function ProposalPage({
     // door into the console, and (proxy) never inside a frame.
     return (
       <ConsoleRoleProvider role={role}>
-        <ProposalReview
+        <SheetReview
           proposalId={id}
-          details
           podHost={h.get("host") ?? undefined}
           identity={identity}
-          canGoHome={false}
           sheet={sheet}
         />
       </ConsoleRoleProvider>

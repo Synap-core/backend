@@ -79,7 +79,6 @@ import { isUuid } from "../../../lib/format";
 import { trpc } from "../../../lib/trpc";
 import { useViewerId } from "../../../lib/viewer-id";
 import { computerHref, navHref, settingsHref } from "../../../lib/console-nav";
-import { proposalExpiresAt, proposalLapsed } from "../../_lib/proposal-expiry";
 import { mediaAlt } from "../../_lib/media/stored-media-model";
 import { useConsoleRole } from "../../(admin)/components/side-nav-role";
 import { AdminAdvancedPanel } from "../../_lib/object/advanced-panel";
@@ -266,6 +265,7 @@ import {
   stoppedOnTwins,
   type ApprovalRun,
 } from "../../_lib/approval-progress/approval-progress-model";
+import { isActionable, reviewStatus } from "./review-status";
 import { renderedRevision } from "./use-proposal-decision";
 import { useRecordDefinitions } from "./use-record-definitions";
 import { RunResult, ToolRunArguments } from "./ToolRunArguments";
@@ -275,7 +275,6 @@ import {
   reviewToolRun,
   toolRunEdits,
 } from "@synap-core/types/proposals/capability-run";
-import { isProposalUndecided } from "@synap-core/types/proposals/attention";
 import {
   proposalEndLine,
   proposalItemsLeft,
@@ -284,34 +283,7 @@ import {
   type ProposalItemLeft,
 } from "@synap-core/types/proposals/ended";
 
-/**
- * Can a reviewer still decide it? The one predicate (`isProposalUndecided`:
- * pending, or an approval that failed); everything else is terminal.
- */
-export function isActionable(status: string): boolean {
-  return isProposalUndecided(status);
-}
-
-/**
- * The status the review draws: a pending proposal whose moment passed is
- * Expired — history, with no Approve — even before the pod's expiry sweep
- * writes it (`proposal-expiry.ts`).
- */
-export function reviewStatus(
-  p: { status?: unknown; createdAt?: unknown; lifetimeHours?: unknown },
-  now: number = Date.now()
-): string {
-  const status = String(p.status ?? "pending");
-  if (status !== "pending") return status;
-  const at =
-    typeof p.createdAt === "string" || p.createdAt instanceof Date
-      ? p.createdAt
-      : null;
-  const lifetime = typeof p.lifetimeHours === "number" ? p.lifetimeHours : null;
-  return proposalLapsed(proposalExpiresAt(at, lifetime), now)
-    ? "expired"
-    : status;
-}
+export { isActionable, reviewStatus };
 
 /** The reads one proposal review needs. */
 export function useProposalReview(proposalId: string) {

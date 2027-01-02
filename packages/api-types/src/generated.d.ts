@@ -79771,6 +79771,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				class: ProposalClass;
 				commandRunId: string | null;
 				comments: unknown;
+				confirm?: ProposalConfirm | undefined;
 				correlationId: string | null;
 				createdAt: Date;
 				createdBy: string | null;

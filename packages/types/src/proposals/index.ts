@@ -58,6 +58,17 @@ export * from "./page-only.js";
 // What a part that acts on its own can reach, and the words for it (the
 // marketplace preflight says the same).
 export * from "./reach.js";
+// What the short confirm window says and only the pod can read.
+export type {
+  ProposalConfirm,
+  ProposalConfirmApp,
+  ProposalConfirmChat,
+  ProposalConfirmEmail,
+  ProposalConfirmRestore,
+  ProposalConfirmSend,
+  MailRecipient,
+} from "./confirm.js";
+export { MAIL_RECIPIENTS_MAX, readMailRecipients } from "./confirm.js";
 // Who is asking for a proposal, in one line (`proposalRequester`).
 export * from "./requester.js";
 // What an approval landed, and the one answer for the objects a proposal names.

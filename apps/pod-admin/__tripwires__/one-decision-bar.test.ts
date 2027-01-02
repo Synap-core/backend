@@ -18,8 +18,9 @@
  *    (`useProposedChanges`) and draws the door (`<ProposedChangesDoor`),
  *    and the door draws the request body ON the object (`place="object"`);
  *  - the review's decision hook (`useProposalDecision`) is called by the bar
- *    and by two named exceptions only: the repair card of a failed approval
- *    and a process step's gate. A new caller fails here.
+ *    and by three named exceptions only: the repair card of a failed approval,
+ *    a process step's gate and the short confirm window. A new caller fails
+ *    here.
  *
  * Not covered: a page that calls `proposals.approve` around the hook is the
  * presence tripwire's (`presence-approve-doors.test.ts`); a bar drawn with
@@ -63,6 +64,8 @@ const DECISION_HOOK = /(?<!function\s)\buseProposalDecision\s*\(/;
 
 /** Who else may call the hook, and why. */
 const HOOK_EXCEPTIONS: Record<string, string> = {
+  "app/proposal/[id]/ShortSheet.tsx":
+    "the short confirm window an app opens: one send or one deletion, one button (founder decision b6c627c9)",
   "app/proposal/[id]/FailedApproval.tsx":
     "the repair card of a failed approval: approve again after the fix",
   "app/_lib/object/views/work-section.tsx":

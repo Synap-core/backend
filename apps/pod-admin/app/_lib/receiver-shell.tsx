@@ -117,6 +117,8 @@ interface ReceiverShellProps {
    * from a copied one, so a page that asks for a decision never passes it.
    */
   cardOnly?: boolean;
+  /** Small margins, for a page an app opens in a small window. */
+  dense?: boolean;
 }
 
 export type ReceiverWidth = "sm" | "md" | "lg" | "auto";
@@ -170,6 +172,7 @@ export function ReceiverShell({
   width = "md",
   pinsBar = false,
   cardOnly = false,
+  dense = false,
 }: ReceiverShellProps) {
   // Explicit props win; otherwise fall back to the route-level provider.
   const inherited = useContext(ReceiverIdentityContext);
@@ -178,7 +181,7 @@ export function ReceiverShell({
   const home = canGoHome ?? inherited.canGoHome ?? false;
   return (
     <main
-      className={`flex min-h-screen flex-col items-center ${cardOnly ? "p-3" : "px-4 py-12 sm:px-6 sm:py-16"}`}
+      className={`flex min-h-screen flex-col items-center ${cardOnly ? "p-3" : dense ? "px-3 py-4" : "px-4 py-12 sm:px-6 sm:py-16"}`}
     >
       <div
         className={`flex w-full flex-col gap-4 ${receiverWidthClass(width)}`}
