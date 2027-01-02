@@ -21,10 +21,25 @@
  */
 
 import { indexAbove, isValidIndexKey } from "./fractional-index.js";
-import { FRAME_PADDING, gridLayout } from "./layout.js";
-import { BOARD_PIECE_SIZES, BOARD_SPACING } from "./spacing.js";
+import {
+  FRAME_PADDING,
+  fillSection,
+  layoutPieces,
+  linkGap,
+  placementAnchor,
+  type PiecesToLayOut,
+  type PlacementBox,
+  type PlacementPoint,
+} from "./layout.js";
+import {
+  BOARD_MAIN_SCALE,
+  BOARD_PIECE_SIZES,
+  BOARD_SPACING,
+  BOARD_TITLE_SIZE,
+} from "./spacing.js";
 import type {
   AutomationEmbedMode,
+  BoardPieceStructure,
   BoardPlacementOptions,
   BoardResourceRef,
 } from "./resources.js";
@@ -97,7 +112,10 @@ export interface BoardPlacedBy {
  * `url`, `automation`, `cellDefinition` and `artboard-deck` resources into
  * cell instances first (as the browser placer does), so only these remain.
  */
-export type PlaceableBoardResource =
+export type PlaceableBoardResource = BoardPieceStructure &
+  PlaceableBoardResourceKind;
+
+type PlaceableBoardResourceKind =
   | {
       kind: "entity";
       entityId: string;
@@ -313,7 +331,25 @@ function sizeFor(
   resource: PlaceableBoardResource,
   options: BoardPlacementOptions
 ): { w: number; h: number } {
+  if (resource.kind === "artboard-deck-materialized") {
+    const { w, h } = deckSlideSize(resource.preset);
+    const n = resource.slides.length;
+    return { w: n * w + (n - 1) * BOARD_SPACING.betweenGroups, h };
+  }
   if (options.w && options.h) return { w: options.w, h: options.h };
+  const scale = resource.main ? BOARD_MAIN_SCALE : 1;
+  if (resource.kind === "text") {
+    const w = (options.w ?? BOARD_TEXT_WIDTH) * scale;
+    return { w, h: boardTextHeight(resource.text, w, textSizeOf(resource)) };
+  }
+  const { w, h } = kindSize(resource);
+  const size = { w: Math.round(w * scale), h: Math.round(h * scale) };
+  return resource.kind === "note"
+    ? { w: size.w, h: Math.max(size.h, boardNoteHeight(resource.text, size.w)) }
+    : size;
+}
+
+function kindSize(resource: PlaceableBoardResource): { w: number; h: number } {
   if (resource.kind === "entity") return BOARD_PIECE_SIZES.record.good;
   if (resource.kind === "view") return BOARD_PIECE_SIZES.view.good;
   if (resource.kind === "cellInstance") return cellPixels(resource.defaultSize);
@@ -322,11 +358,40 @@ function sizeFor(
   if (resource.kind === "image") return imageDisplaySize(resource);
   if (resource.kind === "note") return BOARD_STICKY_SIZE;
   if (resource.kind === "section") return BOARD_SECTION_SIZE;
-  if (resource.kind === "text") {
-    const w = options.w ?? BOARD_TEXT_WIDTH;
-    return { w, h: boardTextHeight(resource.text, w, resource.size) };
-  }
   return DEFAULT_CELL_SIZE;
+}
+
+/** The size an artboard of this preset is drawn at. */
+function deckSlideSize(presetId: string): { w: number; h: number } {
+  const { w, h } = artboardProps({ presetId, pageIndex: 1 });
+  return { w: w as number, h: h as number };
+}
+
+/** The main piece's words are large, unless the caller chose. */
+const textSizeOf = (r: { size?: string; main?: boolean }) =>
+  r.size ?? (r.main ? "xl" : "m");
+
+/** Letters that fit on one line (estimated: about 0.55 of the font size each). */
+export const lettersPerLine = (width: number, font: number): number =>
+  Math.max(1, Math.floor(width / (font * 0.55)));
+
+const linesOf = (text: string, perLine: number): number =>
+  text
+    .split("\n")
+    .reduce((n, l) => n + Math.max(1, Math.ceil(l.length / perLine)), 0);
+
+/** Room around a card's or a note's words (synap-app `space150`). */
+export const BOARD_CARD_PADDING = 12;
+
+/**
+ * The height a note needs for its words: an estimate of what synap-app
+ * measures in the browser (`stickyTextHeight`, line height 1.6).
+ */
+export function boardNoteHeight(text: string, w: number): number {
+  const perLine = lettersPerLine(w - BOARD_CARD_PADDING * 2, BOARD_TITLE_SIZE);
+  return Math.ceil(
+    linesOf(text, perLine) * BOARD_TITLE_SIZE * 1.6 + BOARD_CARD_PADDING * 2
+  );
 }
 
 /**
@@ -339,11 +404,7 @@ export function boardTextHeight(
   size: unknown
 ): number {
   const font = TEXT_FONT_SIZES[String(size)] ?? TEXT_FONT_SIZES.m;
-  const perLine = Math.max(1, Math.floor(wrapAt / (font * 0.55)));
-  const lines = text
-    .split("\n")
-    .reduce((n, l) => n + Math.max(1, Math.ceil(l.length / perLine)), 0);
-  return Math.ceil(lines * font * 1.35);
+  return Math.ceil(linesOf(text, lettersPerLine(wrapAt, font)) * font * 1.35);
 }
 
 /** The room a shape takes, from what its record holds. */
@@ -368,55 +429,6 @@ export function imageDisplaySize(image: { w: number; h: number }): {
   return {
     w: Math.max(1, Math.round(w * scale)),
     h: Math.max(1, Math.round(h * scale)),
-  };
-}
-
-/**
- * The gap between the pieces of one call: wider when an arrow of the call joins
- * two of them, wide enough for its label on one line.
- */
-function pieceGap(resources: BuildPlacementInput["resources"]): number {
-  let gap: number = BOARD_SPACING.insideGroup;
-  for (const r of resources) {
-    if (r.kind !== "arrow") continue;
-    if (!r.from.startsWith("ref:") || !r.to.startsWith("ref:")) continue;
-    // About 12 page units per letter of an `m` label, plus the visible line.
-    const need = r.label
-      ? Math.min(
-          400,
-          Math.max(160, r.label.length * 12 + BOARD_SPACING.alongArrow)
-        )
-      : BOARD_SPACING.alongArrow;
-    gap = Math.max(gap, need);
-  }
-  return gap;
-}
-
-function positionFor(
-  index: number,
-  size: { w: number; h: number },
-  anchor: { x: number; y: number },
-  layout: BoardPlacementOptions["layout"],
-  gap: number
-) {
-  if (layout === "grid") {
-    return {
-      x: anchor.x + (index % 2) * (size.w + gap) - size.w / 2,
-      y: anchor.y + Math.floor(index / 2) * (size.h + gap) - size.h / 2,
-    };
-  }
-  if (layout === "flow") {
-    return {
-      x: anchor.x + index * (size.w + gap) - size.w / 2,
-      y: anchor.y - size.h / 2,
-    };
-  }
-  if (layout === "freeform") {
-    return { x: anchor.x - size.w / 2, y: anchor.y - size.h / 2 };
-  }
-  return {
-    x: anchor.x + index * 24 - size.w / 2,
-    y: anchor.y + index * 24 - size.h / 2,
   };
 }
 
@@ -599,7 +611,7 @@ export class BoardBuildError extends Error {
 
 /**
  * Refuse a call whose links do not resolve: a `ref` used twice, a `parent`
- * that names no section of the call, an arrow end that is neither a shape the
+ * that names no section (of the call or the board), an arrow end that is neither a shape the
  * board holds nor a `ref` of the call (or is itself an arrow: tldraw binds no
  * arrow to an arrow). `shapeType` is the board's (`boardPlacementContext`).
  */
@@ -619,15 +631,17 @@ export function assertBoardLinks(
     refs.set(r.ref, r.kind);
   }
   resources.forEach((r, i) => {
-    if (
-      "parent" in r &&
-      r.parent !== undefined &&
-      refs.get(r.parent.slice("ref:".length)) !== "section"
-    ) {
-      throw new BoardBuildError(
-        "bad_request",
-        `resources[${i}]: parent ${r.parent} names no section of this call. Nothing was placed.`
-      );
+    if ("parent" in r && r.parent !== undefined) {
+      const ofCall = r.parent.startsWith("ref:");
+      if (
+        ofCall
+          ? refs.get(r.parent.slice("ref:".length)) !== "section"
+          : !isBoardSection(shapeType[r.parent])
+      )
+        throw new BoardBuildError(
+          "bad_request",
+          `resources[${i}]: parent ${r.parent} names no section of ${ofCall ? "this call" : "this board"}. Nothing was placed.`
+        );
     }
     if (r.kind !== "arrow") return;
     if (r.from === r.to) {
@@ -664,6 +678,8 @@ export interface BuildPlacementInput {
   placedAt: string;
   /** Mark the shapes pending (an agent placed them; the person keeps them). */
   pending: boolean;
+  /** Page boxes to keep clear of, beside what `context` holds. */
+  keepClear?: readonly PlacementBox[];
 }
 
 export interface BuiltPlacement {
@@ -678,6 +694,8 @@ export interface BuiltPlacement {
    * one entry per shape.
    */
   touch: BoardPlacementTouch[];
+  /** Shapes a section grew over, because no way in cleared them. */
+  covered: string[];
 }
 
 /** One change to a shape the board holds (a `BoardShapePatch`). */
@@ -708,107 +726,30 @@ function cellReference(sourceDocumentId: unknown, previewId?: unknown): string {
   );
 }
 
-/** Grow a new frame to hold its direct children, with padding. */
-function fitFrameToChildren(frame: BoardRecord, records: BoardRecord[]): void {
-  let w = 0;
-  let h = 0;
-  for (const r of records) {
-    if (r.typeName !== "shape" || r.parentId !== frame.id) continue;
-    const size = extentOf(r.type, r.props);
-    w = Math.max(w, (num(r.x) ?? 0) + size.w);
-    h = Math.max(h, (num(r.y) ?? 0) + size.h);
-  }
-  const props = frame.props as Rec;
-  props.w = Math.max(MIN_FRAME_SIZE.w, w + FRAME_PADDING);
-  props.h = Math.max(MIN_FRAME_SIZE.h, h + FRAME_PADDING);
-}
-
 /** Shape types that are sections: they grow to hold what is placed in them. */
 const SECTION_TYPES: ReadonlySet<string> = new Set([
   "frame",
   BOARD_SHAPE_TYPES.synapFrame,
 ]);
+export const isBoardSection = (type: unknown): boolean =>
+  typeof type === "string" && SECTION_TYPES.has(type);
 
-/**
- * The lowest edge (relative to the section) of what a section the board
- * holds already contains, leaving out the shapes this same call placed
- * before (a retry replaces them in place). Null when it holds nothing else.
- */
-function sectionContentBottom(
+/** The shapes `parentId` holds that take room (an arrow follows its ends). */
+export function heldShapeIds(
   ctx: BoardPlacementContext,
-  sectionId: string,
-  ownPrefix: string
-): number | null {
-  const at = ctx.pagePosition[sectionId] ?? { x: 0, y: 0 };
-  let bottom: number | null = null;
-  for (const [id, parent] of Object.entries(ctx.parentOf)) {
-    if (parent !== sectionId || id.startsWith(ownPrefix)) continue;
-    const pos = ctx.pagePosition[id];
-    if (!pos) continue;
-    const y = pos.y - at.y + (ctx.shapeSize[id]?.h ?? 0);
-    bottom = bottom === null ? y : Math.max(bottom, y);
-  }
-  return bottom;
-}
-
-/**
- * The size a section the board holds must take to hold its children (the
- * ones it keeps and the ones placed now), never smaller than it is.
- */
-function grownSectionSize(
-  ctx: BoardPlacementContext,
-  sectionId: string,
-  ownPrefix: string,
-  placed: BoardRecord[]
-): { w: number; h: number } | null {
-  const at = ctx.pagePosition[sectionId] ?? { x: 0, y: 0 };
-  const current = ctx.shapeSize[sectionId] ?? { w: 0, h: 0 };
-  let w = 0;
-  let h = 0;
-  for (const [id, parent] of Object.entries(ctx.parentOf)) {
-    if (parent !== sectionId || id.startsWith(ownPrefix)) continue;
-    const pos = ctx.pagePosition[id];
-    if (!pos) continue;
-    const size = ctx.shapeSize[id] ?? { w: 0, h: 0 };
-    w = Math.max(w, pos.x - at.x + size.w);
-    h = Math.max(h, pos.y - at.y + size.h);
-  }
-  for (const r of placed) {
-    if (r.typeName !== "shape" || r.parentId !== sectionId) continue;
-    const size = extentOf(r.type, r.props);
-    w = Math.max(w, (num(r.x) ?? 0) + size.w);
-    h = Math.max(h, (num(r.y) ?? 0) + size.h);
-  }
-  const need = { w: w + FRAME_PADDING, h: h + FRAME_PADDING };
-  if (need.w <= current.w && need.h <= current.h) return null;
-  return { w: Math.max(current.w, need.w), h: Math.max(current.h, need.h) };
-}
-
-/** Move the top-level shapes so their bounding box is centred on (0, 0). */
-function centreOnOrigin(records: BoardRecord[], pageId: string): void {
-  const top = records.filter(
-    (r) => r.typeName === "shape" && r.parentId === pageId
+  parentId: string
+): string[] {
+  return Object.keys(ctx.parentOf).filter(
+    (id) => ctx.parentOf[id] === parentId && ctx.shapeType[id] !== "arrow"
   );
-  if (top.length === 0) return;
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  for (const r of top) {
-    const size = extentOf(r.type, r.props);
-    const x = num(r.x) ?? 0;
-    const y = num(r.y) ?? 0;
-    minX = Math.min(minX, x);
-    minY = Math.min(minY, y);
-    maxX = Math.max(maxX, x + size.w);
-    maxY = Math.max(maxY, y + size.h);
-  }
-  const dx = (minX + maxX) / 2;
-  const dy = (minY + maxY) / 2;
-  for (const r of top) {
-    r.x = (num(r.x) ?? 0) - dx;
-    r.y = (num(r.y) ?? 0) - dy;
-  }
+}
+
+/** A shape's box on its page. */
+export function pageBox(ctx: BoardPlacementContext, id: string): PlacementBox {
+  return {
+    ...(ctx.pagePosition[id] ?? { x: 0, y: 0 }),
+    ...(ctx.shapeSize[id] ?? { w: 0, h: 0 }),
+  };
 }
 
 /**
@@ -816,12 +757,15 @@ function centreOnOrigin(records: BoardRecord[], pageId: string): void {
  *
  * Where new shapes go, when the caller gives no point (`options.x`/`y`):
  *  - an EMPTY board: centred on (0, 0), where a board opens;
- *  - into a section the board holds (`options.frameId`, or the frame
- *    `options.frame` names): the next free spot inside it, below what it
- *    holds, and the section grows to fit (an artboard keeps its size);
+ *  - into a section the board holds (a piece's `parent`, `options.frameId`, or
+ *    the frame `options.frame` names): inside it, clear of what it holds, and
+ *    the section grows to fit (an artboard keeps its size), over nothing
+ *    beside it when there is a way (`fillSection`, `covered`);
  *  - otherwise: to the right of what the page holds.
- * A second placement never overlaps the first. A retry (same placement key)
- * replaces its own shapes where they were.
+ * Each group (a section's pieces, the loose ones) is laid out by
+ * `layoutPieces`, so nothing of one call covers anything. A second placement
+ * never overlaps the first. A retry (same placement key) replaces its own
+ * shapes where they were.
  */
 export function buildPlacementRecords(
   input: BuildPlacementInput
@@ -832,53 +776,6 @@ export function buildPlacementRecords(
   const records: BoardRecord[] = [];
   // The top-level shape(s) of each resource, by its index in the call.
   const idsByResource: string[][] = input.resources.map(() => []);
-
-  // Which resources go into a section of this call, and which are laid out on
-  // their own (not those, and not arrows: they follow their ends).
-  const refIndex = new Map<string, number>();
-  input.resources.forEach((r, i) => {
-    if ("ref" in r && r.ref !== undefined) refIndex.set(r.ref, i);
-  });
-  const childrenOf = new Map<number, number[]>();
-  const loose: number[] = [];
-  input.resources.forEach((r, i) => {
-    if (r.kind === "arrow") return;
-    if ("parent" in r && r.parent !== undefined) {
-      const section = refIndex.get(r.parent.slice("ref:".length)) as number;
-      childrenOf.set(section, [...(childrenOf.get(section) ?? []), i]);
-    } else {
-      loose.push(i);
-    }
-  });
-  const sizes = input.resources.map((r) => sizeFor(r, options));
-  const gap = pieceGap(input.resources);
-  // A section's children in a two-column grid (one row for `flow`); the
-  // section takes the size that holds them.
-  const childAt: Record<number, { x: number; y: number }> = {};
-  for (const [section, kids] of childrenOf) {
-    const cols =
-      options.layout === "flow" ? kids.length : Math.min(2, kids.length);
-    const grid = gridLayout(
-      kids.map((k) => sizes[k]),
-      cols,
-      gap
-    );
-    kids.forEach((k, n) => {
-      childAt[k] = {
-        x: FRAME_PADDING + grid.at[n].x,
-        y: FRAME_PADDING + grid.at[n].y,
-      };
-    });
-    const need = {
-      w: FRAME_PADDING * 2 + grid.w,
-      h: FRAME_PADDING * 2 + grid.h,
-    };
-    const asked = options.w && options.h ? sizes[section] : MIN_FRAME_SIZE;
-    sizes[section] = {
-      w: Math.max(asked.w, need.w),
-      h: Math.max(asked.h, need.h),
-    };
-  }
 
   // `options.frame` names a conversation's frame: reused when the board holds
   // it, made when it does not. `options.frameId` wins when both are given.
@@ -906,9 +803,6 @@ export function buildPlacementRecords(
       },
     });
   }
-  // A frame made now is a child of the page; its shapes are its children.
-  let parentId = frameId ?? ctx.pageId;
-  let origin = frameId ? ctx.pagePosition[frameId] : { x: 0, y: 0 };
 
   if (ctx.needsPage && !frameId) {
     records.push({
@@ -933,18 +827,18 @@ export function buildPlacementRecords(
   const shape = (
     id: string,
     type: string,
-    pageX: number,
-    pageY: number,
+    x: number,
+    y: number,
     props: Rec,
     meta: Rec,
-    parent: string = parentId,
+    parent: string,
     index: string = nextIndexIn(parent)
   ): BoardRecord => ({
     id,
     typeName: "shape",
     type,
-    x: parent === parentId ? pageX - origin.x : pageX,
-    y: parent === parentId ? pageY - origin.y : pageY,
+    x,
+    y,
     rotation: 0,
     index,
     parentId: parent,
@@ -956,94 +850,312 @@ export function buildPlacementRecords(
 
   // This call's own shape ids (a retry replaces them where they were).
   const ownPrefix = `${PLACED_SHAPE_ID_PREFIX}${stableDigest(input.placementKey)}-`;
+  const isOwn = (id: string) => id.startsWith(ownPrefix);
 
-  // Anchor: the caller's point; else the next free spot inside the section;
-  // else to the right of what the page holds; else (an empty board) the
-  // origin, the group is centred on it below.
-  const firstSize = loose.length > 0 ? sizes[loose[0]] : DEFAULT_CELL_SIZE;
-  const callerPoint = options.x !== undefined && options.y !== undefined;
-  const centreOnEmpty = !callerPoint && !frameId && !ctx.bounds;
-  let anchor: { x: number; y: number };
-  if (callerPoint) {
-    // The caller gives the first shape's top-left corner, as `update` does and
-    // as the board reads back; `positionFor` works from its centre.
-    anchor = {
-      x: (options.x as number) + firstSize.w / 2,
-      y: (options.y as number) + firstSize.h / 2,
+  // ── What goes together: each section's pieces, and the loose ones ──
+  /** A section of the call (its index), a shape on the board, or the page. */
+  type Group = number | string;
+  const PAGE = "";
+  const refIndex = new Map<string, number>();
+  input.resources.forEach((r, i) => {
+    if (r.ref !== undefined) refIndex.set(r.ref, i);
+  });
+  const indexOfRef = (name: string | undefined) =>
+    name?.startsWith("ref:")
+      ? refIndex.get(name.slice("ref:".length))
+      : undefined;
+  const groupOf = input.resources.map(
+    (r): Group => indexOfRef(r.parent) ?? r.parent ?? frameId ?? PAGE
+  );
+  const groups = new Map<Group, number[]>();
+  input.resources.forEach((r, i) => {
+    if (r.kind === "arrow") return;
+    groups.set(groupOf[i], [...(groups.get(groupOf[i]) ?? []), i]);
+  });
+  const sizes = input.resources.map((r) => sizeFor(r, options));
+
+  /** The member of `group` that is this end of an arrow, or holds it. */
+  const memberAt = (end: string, group: Group): number | undefined => {
+    let at = indexOfRef(end);
+    while (at !== undefined && groupOf[at] !== group) {
+      const holder: Group = groupOf[at];
+      at = typeof holder === "number" ? holder : undefined;
+    }
+    return at;
+  };
+  const toLayOut = (group: Group, ids: readonly number[]): PiecesToLayOut => {
+    const links: Array<[number, number]> = [];
+    const labels: Array<string | undefined> = [];
+    for (const r of input.resources) {
+      if (r.kind !== "arrow") continue;
+      const from = memberAt(r.from, group);
+      const to = memberAt(r.to, group);
+      if (from === undefined || to === undefined || from === to) continue;
+      links.push([ids.indexOf(from), ids.indexOf(to)]);
+      labels.push(r.label);
+    }
+    const section =
+      typeof group === "number" ? input.resources[group] : undefined;
+    const asked = section?.kind === "section" ? section.columns : undefined;
+    const main = ids.findIndex((i) => input.resources[i].main);
+    return {
+      sizes: ids.map((i) => sizes[i]),
+      gap: linkGap(labels),
+      links,
+      columns:
+        asked ??
+        (options.layout === "grid"
+          ? 2
+          : options.layout === "flow"
+            ? ids.length
+            : undefined),
+      ...(main >= 0 ? { main } : {}),
+      sections: new Set(
+        ids.flatMap((i, n) =>
+          input.resources[i].kind === "section" ? [n] : []
+        )
+      ),
     };
-  } else if (frameId) {
-    const bottom = sectionContentBottom(ctx, frameId, ownPrefix);
-    anchor = {
-      x: origin.x + FRAME_PADDING + firstSize.w / 2,
-      y:
-        origin.y +
-        (bottom === null ? FRAME_PADDING : bottom + BOARD_SPACING.insideGroup) +
-        firstSize.h / 2,
-    };
-  } else if (ctx.bounds) {
-    anchor = {
-      x:
-        ctx.bounds.x +
-        ctx.bounds.w +
-        BOARD_SPACING.betweenSections +
-        firstSize.w / 2,
-      y: ctx.bounds.y + firstSize.h / 2,
-    };
-  } else {
-    anchor = { x: 0, y: 0 };
+  };
+  /** Where each resource goes, from the corner of what holds it. */
+  const position: PlacementPoint[] = [];
+  const settle = (
+    ids: readonly number[],
+    at: readonly PlacementPoint[],
+    from: PlacementPoint = { x: 0, y: 0 }
+  ) =>
+    ids.forEach((id, n) => {
+      position[id] = { x: from.x + at[n].x, y: from.y + at[n].y };
+    });
+  /** What a section keeps besides this call's own shapes, from its corner. */
+  const holdsIn = (sectionId: string) => {
+    const corner = ctx.pagePosition[sectionId] ?? { x: 0, y: 0 };
+    const boxes = heldShapeIds(ctx, sectionId)
+      .filter((id) => !isOwn(id))
+      .map((id) => pageBox(ctx, id));
+    return boxes.length === 0
+      ? null
+      : {
+          w: Math.max(...boxes.map((b) => b.x + b.w)) - corner.x,
+          h: Math.max(...boxes.map((b) => b.y + b.h)) - corner.y,
+        };
+  };
+
+  // The sections of this call take the size that holds their pieces: the ones
+  // arranged into them already, then the new ones.
+  input.resources.forEach((r, i) => {
+    if (r.kind !== "section") return;
+    const ids = groups.get(i) ?? [];
+    const holds = holdsIn(placedShapeId(input.placementKey, i));
+    if (ids.length === 0 && !holds) return;
+    const least = options.w && options.h ? sizes[i] : MIN_FRAME_SIZE;
+    if (ids.length === 0 && holds) {
+      sizes[i] = {
+        w: Math.max(least.w, holds.w + FRAME_PADDING),
+        h: Math.max(least.h, holds.h + FRAME_PADDING),
+      };
+      return;
+    }
+    const filled = fillSection({
+      section: { x: 0, y: 0, ...least },
+      holds,
+      pieces: toLayOut(i, ids),
+      neighbours: [],
+    });
+    settle(ids, filled.at);
+    sizes[i] = filled.size;
+  });
+
+  // The ones the board holds grow to hold theirs.
+  const grown = new Map<string, { w: number; h: number }>();
+  const covered: string[] = [];
+  const boxNow = (id: string): PlacementBox => ({
+    ...pageBox(ctx, id),
+    ...grown.get(id),
+  });
+  const callerPoint =
+    options.x !== undefined && options.y !== undefined
+      ? { x: options.x, y: options.y }
+      : undefined;
+  for (const [group, ids] of groups) {
+    if (typeof group === "number" || group === PAGE) continue;
+    const grows = isBoardSection(ctx.shapeType[group]);
+    const section = boxNow(group);
+    const pieces = toLayOut(group, ids);
+    let size: { w: number; h: number } = section;
+    if (callerPoint && group === frameId) {
+      const lay = layoutPieces(pieces);
+      // The caller's point is the first piece's corner.
+      const anchor = {
+        x: callerPoint.x - lay.at[0].x,
+        y: callerPoint.y - lay.at[0].y,
+      };
+      settle(ids, lay.at, {
+        x: anchor.x - section.x,
+        y: anchor.y - section.y,
+      });
+      size =
+        placementAnchor({
+          group: { x: 0, y: 0, w: lay.w, h: lay.h },
+          at: anchor,
+          frame: section,
+          occupied: [],
+        }).frame ?? section;
+    } else {
+      const beside = heldShapeIds(ctx, ctx.parentOf[group]).filter((id) => {
+        const box = boxNow(id);
+        return id !== group && !isOwn(id) && box.w > 0 && box.h > 0;
+      });
+      const filled = fillSection({
+        section,
+        holds: holdsIn(group),
+        pieces,
+        neighbours: grows ? beside.map(boxNow) : [],
+      });
+      settle(ids, filled.at);
+      size = filled.size;
+      covered.push(...filled.covers.map((n) => beside[n]));
+    }
+    if (grows && (size.w > section.w || size.h > section.h))
+      grown.set(group, { w: size.w, h: size.h });
+  }
+  // One touch per shape: a reused conversation frame's meta and size together.
+  for (const [shapeId, size] of grown) {
+    const existing = touch.find((t) => t.shapeId === shapeId);
+    if (existing) Object.assign(existing, size);
+    else touch.push({ shapeId, ...size });
   }
 
-  // Make the conversation's frame: its corner sits 24 left of and above the
-  // first shape, so the shapes keep the positions the anchor gave them (now
-  // relative to the frame). Its size is fitted to its children below.
+  // The rest goes on the page, or in the conversation's frame made now: at the
+  // caller's point, else where the shared rule puts a group.
+  const loose = groups.get(PAGE) ?? [];
   let newFrame: BoardRecord | undefined;
-  if (newFrameId !== undefined && options.frame) {
-    const corner = {
-      x: anchor.x - firstSize.w / 2 - FRAME_PADDING,
-      y: anchor.y - firstSize.h / 2 - FRAME_PADDING,
+  if (loose.length > 0 || newFrameId !== undefined) {
+    const lay = layoutPieces(toLayOut(PAGE, loose));
+    const inset = newFrameId === undefined ? 0 : FRAME_PADDING;
+    const box =
+      newFrameId === undefined
+        ? { w: lay.w, h: lay.h }
+        : {
+            w: Math.max(MIN_FRAME_SIZE.w, lay.w + FRAME_PADDING * 2),
+            h: Math.max(MIN_FRAME_SIZE.h, lay.h + FRAME_PADDING * 2),
+          };
+    // Not this call's own (a retry goes back where it was), nor what is in a
+    // section this call makes.
+    const inTheWay = (id: string): boolean => {
+      let at: string | undefined = id;
+      for (let depth = 0; at?.startsWith("shape:") && depth < 64; depth++) {
+        if (isOwn(at) || ctx.shapeType[at] === undefined) return false;
+        at = ctx.parentOf[at];
+      }
+      return true;
     };
-    newFrame = shape(
-      newFrameId,
-      "frame",
-      corner.x,
-      corner.y,
-      {
-        w: MIN_FRAME_SIZE.w,
-        h: MIN_FRAME_SIZE.h,
-        name: options.frame.title ?? "",
-      },
-      {
-        ...baseMeta(),
-        [BOARD_CONVERSATION_FRAME_META_KEYS.channelId]: options.frame.key,
-        [BOARD_CONVERSATION_FRAME_META_KEYS.lastActiveAt]: input.placedAt,
-      },
-      ctx.pageId
-    );
-    records.push(newFrame);
-    parentId = newFrameId;
-    origin = corner;
+    const first = lay.at[0] ?? { x: 0, y: 0 };
+    const corner = callerPoint
+      ? {
+          x: callerPoint.x - first.x - inset,
+          y: callerPoint.y - first.y - inset,
+        }
+      : placementAnchor({
+          group: { x: 0, y: 0, ...box },
+          occupied: [
+            ...Object.keys(ctx.pagePosition).filter(inTheWay).map(boxNow),
+            ...(input.keepClear ?? []),
+          ],
+        }).anchor;
+    if (newFrameId !== undefined && options.frame) {
+      newFrame = shape(
+        newFrameId,
+        "frame",
+        corner.x,
+        corner.y,
+        { ...box, name: options.frame.title ?? "" },
+        {
+          ...baseMeta(),
+          [BOARD_CONVERSATION_FRAME_META_KEYS.channelId]: options.frame.key,
+          [BOARD_CONVERSATION_FRAME_META_KEYS.lastActiveAt]: input.placedAt,
+        },
+        ctx.pageId
+      );
+      records.push(newFrame);
+      settle(loose, lay.at, { x: inset, y: inset });
+    } else {
+      settle(loose, lay.at, corner);
+    }
   }
+  const holderOf = (i: number): string => {
+    const group = groupOf[i];
+    if (typeof group === "number")
+      return placedShapeId(input.placementKey, group);
+    return group === PAGE ? (newFrame?.id ?? ctx.pageId) : group;
+  };
 
   let nextArtboardPage = ctx.maxArtboardPageIndex + 1;
 
-  // Stacked 24 apart, sections would bury each other and an arrow between two
-  // pieces would not show: with either in the call and no layout asked, the
-  // pieces go side by side.
-  const sideBySide =
-    options.layout === undefined &&
-    (gap > BOARD_SPACING.insideGroup ||
-      input.resources.some((r) => r.kind === "section"));
-  let cursorRight = anchor.x - firstSize.w / 2;
-  let slot = 0;
+  /**
+   * N artboards left to right, each holding its slide's html cell (same as the
+   * browser placer: the cell is the artboard's child at 0,0).
+   */
+  const placeDeck = (
+    index: number,
+    deck: Extract<
+      PlaceableBoardResource,
+      { kind: "artboard-deck-materialized" }
+    >,
+    at: PlacementPoint,
+    into: string
+  ) => {
+    let cursorX = at.x;
+    deck.slides.forEach((slide, i) => {
+      const props = artboardProps({
+        presetId: deck.preset,
+        // Its default name: a slide's own name is its page's, read by id.
+        pageIndex: nextArtboardPage++,
+      });
+      const artboardId = placedShapeId(input.placementKey, index, `slide-${i}`);
+      records.push(
+        shape(
+          artboardId,
+          BOARD_SHAPE_TYPES.artboard,
+          cursorX,
+          at.y,
+          props,
+          baseMeta(),
+          into
+        ),
+        shape(
+          placedShapeId(input.placementKey, index, `slide-${i}-cell`),
+          BOARD_SHAPE_TYPES.cell,
+          0,
+          0,
+          {
+            w: props.w,
+            h: props.h,
+            cellInstanceId: slide.cellInstanceId,
+            cellKey: HTML_CELL_KEY,
+            cellProps: cellReference(slide.sourceDocumentId),
+            ...(slide.title ? { title: slide.title } : {}),
+          },
+          baseMeta(),
+          artboardId,
+          "a1"
+        )
+      );
+      idsByResource[index].push(artboardId);
+      cursorX += (props.w as number) + BOARD_SPACING.betweenGroups;
+    });
+  };
 
-  const place = (index: number, at: { x: number; y: number }, into: string) => {
+  const place = (index: number) => {
     const resource = input.resources[index];
-    if (
-      resource.kind === "arrow" ||
-      resource.kind === "artboard-deck-materialized"
-    )
-      return;
+    if (resource.kind === "arrow") return;
     const size = sizes[index];
+    const at = position[index];
+    const into = holderOf(index);
+    if (resource.kind === "artboard-deck-materialized") {
+      placeDeck(index, resource, at, into);
+      return;
+    }
     const id = placedShapeId(input.placementKey, index);
     idsByResource[index].push(id);
     const add = (type: string, props: Rec, meta: Rec = baseMeta()) =>
@@ -1060,7 +1172,7 @@ export function buildPlacementRecords(
       // Every prop `textShapeProps` validates, and no other.
       add("text", {
         color: resource.color ?? "black",
-        size: resource.size ?? "m",
+        size: textSizeOf(resource),
         font: "draw",
         textAlign: "start",
         w: size.w,
@@ -1070,11 +1182,10 @@ export function buildPlacementRecords(
       });
     } else if (resource.kind === "section") {
       add("frame", { w: size.w, h: size.h, name: resource.title });
-      for (const child of childrenOf.get(index) ?? []) {
-        place(child, childAt[child], id);
-      }
+      for (const child of groups.get(index) ?? []) place(child);
     } else if (resource.kind === "entity") {
-      const fit = !(options.w && options.h);
+      // A size somebody chose is kept, the main piece's included.
+      const fit = !(options.w && options.h) && !resource.main;
       add(
         BOARD_SHAPE_TYPES.entityCard,
         {
@@ -1169,72 +1280,10 @@ export function buildPlacementRecords(
     }
   };
 
-  input.resources.forEach((resource, index) => {
-    if (resource.kind === "arrow") return;
-    if ("parent" in resource && resource.parent !== undefined) return;
-    if (resource.kind === "artboard-deck-materialized") {
-      // N artboards left to right, each holding its slide's html cell
-      // (same as the browser placer: the cell is the artboard's child at 0,0).
-      let cursorX = sideBySide ? cursorRight : anchor.x - firstSize.w / 2;
-      resource.slides.forEach((slide, i) => {
-        const props = artboardProps({
-          presetId: resource.preset,
-          // Its default name: a slide's own name is its page's, read by id.
-          pageIndex: nextArtboardPage++,
-        });
-        const artboardId = placedShapeId(
-          input.placementKey,
-          index,
-          `slide-${i}`
-        );
-        records.push(
-          shape(
-            artboardId,
-            BOARD_SHAPE_TYPES.artboard,
-            cursorX,
-            anchor.y - firstSize.h / 2,
-            props,
-            baseMeta()
-          )
-        );
-        records.push(
-          shape(
-            placedShapeId(input.placementKey, index, `slide-${i}-cell`),
-            BOARD_SHAPE_TYPES.cell,
-            0,
-            0,
-            {
-              w: props.w,
-              h: props.h,
-              cellInstanceId: slide.cellInstanceId,
-              cellKey: HTML_CELL_KEY,
-              cellProps: cellReference(slide.sourceDocumentId),
-              ...(slide.title ? { title: slide.title } : {}),
-            },
-            baseMeta(),
-            artboardId,
-            "a1"
-          )
-        );
-        idsByResource[index].push(artboardId);
-        cursorX += (props.w as number) + BOARD_SPACING.betweenGroups;
-      });
-      cursorRight = cursorX - BOARD_SPACING.betweenGroups + gap;
-      slot++;
-      return;
-    }
-
-    const size = sizes[index];
-    const at = sideBySide
-      ? { x: cursorRight, y: anchor.y - firstSize.h / 2 }
-      : positionFor(slot, size, anchor, options.layout ?? "stack", gap);
-    cursorRight += size.w + gap;
-    slot++;
-    place(index, at, parentId);
+  input.resources.forEach((_, index) => {
+    // A section of the call places its own.
+    if (typeof groupOf[index] !== "number") place(index);
   });
-
-  if (newFrame) fitFrameToChildren(newFrame, records);
-  if (centreOnEmpty) centreOnOrigin(records, ctx.pageId);
 
   // Arrows last: their ends are where the shapes finally landed.
   const own = (id: string) =>
@@ -1243,7 +1292,14 @@ export function buildPlacementRecords(
     (own(id)?.parentId as string | undefined) ?? ctx.parentOf[id] ?? ctx.pageId;
   const pageAt = (id: string): { x: number; y: number } => {
     const r = own(id);
-    if (!r) return ctx.pagePosition[id] ?? { x: 0, y: 0 };
+    if (!r) {
+      // Arranged into a section of this call: its place counts from there.
+      const at = ctx.pagePosition[id] ?? { x: 0, y: 0 };
+      const section = own(ctx.parentOf[id]);
+      return section && ctx.shapeType[section.id] === undefined
+        ? { x: num(section.x)! + at.x, y: num(section.y)! + at.y }
+        : at;
+    }
     const parent = String(r.parentId);
     const base = parent.startsWith("page:") ? { x: 0, y: 0 } : pageAt(parent);
     return { x: base.x + (num(r.x) ?? 0), y: base.y + (num(r.y) ?? 0) };
@@ -1256,13 +1312,11 @@ export function buildPlacementRecords(
       : (ctx.shapeSize[id] ?? { w: 0, h: 0 });
     return { x: at.x + size.w / 2, y: at.y + size.h / 2 };
   };
-  const endId = (end: string) =>
-    end.startsWith("ref:")
-      ? placedShapeId(
-          input.placementKey,
-          refIndex.get(end.slice("ref:".length)) as number
-        )
-      : end;
+  // A deck is pointed at by its first slide.
+  const endId = (end: string) => {
+    const index = indexOfRef(end);
+    return index === undefined ? end : idsByResource[index][0];
+  };
   input.resources.forEach((resource, index) => {
     if (resource.kind !== "arrow") return;
     const id = placedShapeId(input.placementKey, index);
@@ -1272,11 +1326,7 @@ export function buildPlacementRecords(
     // In the section both ends share (as tldraw reparents it), else the page.
     const shared = parentOfEnd(ends.start);
     const into = shared === parentOfEnd(ends.end) ? shared : ctx.pageId;
-    // `shape` itself makes page coordinates relative to `parentId`.
-    const base =
-      into === parentId || into.startsWith("page:")
-        ? { x: 0, y: 0 }
-        : pageAt(into);
+    const base = into.startsWith("page:") ? { x: 0, y: 0 } : pageAt(into);
     idsByResource[index].push(id);
     records.push(
       shape(
@@ -1322,18 +1372,7 @@ export function buildPlacementRecords(
     }
   });
 
-  // A section the board holds grows to hold what went into it (one touch
-  // per shape: a reused conversation frame's meta and size travel together).
-  if (frameId && SECTION_TYPES.has(ctx.shapeType[frameId] ?? "")) {
-    const grown = grownSectionSize(ctx, frameId, ownPrefix, records);
-    if (grown) {
-      const existing = touch.find((t) => t.shapeId === frameId);
-      if (existing) Object.assign(existing, grown);
-      else touch.push({ shapeId: frameId, ...grown });
-    }
-  }
-
-  return { records, shapeIds: idsByResource.flat(), touch };
+  return { records, shapeIds: idsByResource.flat(), touch, covered };
 }
 
 // ── Reading the marks, walking the tree ──────────────────────────────────────

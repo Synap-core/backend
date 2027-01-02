@@ -111,8 +111,23 @@ export const BOARD_TEXT_COLORS = [
 const pieceText = z.string().min(1).max(BOARD_TEXT_MAX_CHARS);
 /** A name other resources of the same call point at (`ref:<key>`). */
 const ref = z.string().min(1).max(100);
-/** A section of the same call to go into. */
-const parent = z.string().max(104).startsWith("ref:");
+/** The section to go into: of the same call (`ref:<key>`) or on the board. */
+const parent = z
+  .string()
+  .max(200)
+  .regex(/^(shape|ref):./, "Use ref:<a section> or a section's id (shape:…).");
+/**
+ * How a piece fits in the board: where it belongs, never where it lies (the
+ * door computes every size and position).
+ */
+const structure = {
+  ref: ref.optional(),
+  parent: parent.optional(),
+  /** The one piece that matters most: larger, and first. */
+  main: z.boolean().optional(),
+};
+/** How many columns a section's pieces take (default: chosen to read well). */
+const columns = z.number().int().min(1).max(12);
 /** A shape on the board (`shape:…`) or a resource of this call (`ref:<key>`). */
 const arrowEnd = z
   .string()
@@ -187,6 +202,7 @@ export const BoardResourceRefSchema = z.discriminatedUnion("kind", [
     properties: props.optional(),
     status: z.string().max(100).optional(),
     updatedAt: z.string().max(100).optional(),
+    ...structure,
   }),
   z.object({
     /** A live embed of a saved view (always rendered by id). */
@@ -194,6 +210,7 @@ export const BoardResourceRefSchema = z.discriminatedUnion("kind", [
     viewId: z.string().uuid(),
     viewType: z.string().max(100).nullable().optional(),
     title: title.nullable().optional(),
+    ...structure,
   }),
   z.object({
     /** An existing cell instance. */
@@ -203,6 +220,7 @@ export const BoardResourceRefSchema = z.discriminatedUnion("kind", [
     props: props.optional(),
     title: title.nullable().optional(),
     defaultSize: sizeHint.optional(),
+    ...structure,
   }),
   z.object({
     /** A new cell of a registered cell type (an instance is created). */
@@ -211,17 +229,20 @@ export const BoardResourceRefSchema = z.discriminatedUnion("kind", [
     props: props.optional(),
     name: title.optional(),
     defaultSize: sizeHint.optional(),
+    ...structure,
   }),
   z.object({
     /** HTML, kept as a versioned html-embed cell. */
     kind: z.literal("html"),
     name: title.min(1),
     html,
+    ...structure,
   }),
   z.object({
     /** A multi-slide deck or carousel: one artboard per slide. */
     kind: z.literal("artboard-deck"),
     ...ArtboardDeckSchema.shape,
+    ...structure,
   }),
   z.object({
     /** An automation, shown as one of its cells. */
@@ -229,12 +250,14 @@ export const BoardResourceRefSchema = z.discriminatedUnion("kind", [
     automationId: z.string().uuid(),
     mode: z.enum(AUTOMATION_EMBED_MODES),
     title: title.optional(),
+    ...structure,
   }),
   z.object({
     /** A web page, embedded (iframe-embed cell). */
     kind: z.literal("url"),
     url: z.string().url().max(2048),
     title: title.optional(),
+    ...structure,
   }),
   z.object({
     /**
@@ -249,6 +272,7 @@ export const BoardResourceRefSchema = z.discriminatedUnion("kind", [
     svg: z.string().min(1).max(BOARD_SVG_MAX_CHARS).optional(),
     /** The picture's name (its alt text); default the file's name. */
     title: title.optional(),
+    ...structure,
   }),
   z.object({
     /**
@@ -258,6 +282,7 @@ export const BoardResourceRefSchema = z.discriminatedUnion("kind", [
     kind: z.literal("board"),
     viewId: z.string().uuid(),
     title: title.optional(),
+    ...structure,
   }),
   z.object({
     /**
@@ -267,14 +292,14 @@ export const BoardResourceRefSchema = z.discriminatedUnion("kind", [
     kind: z.literal("document"),
     documentId: z.string().uuid(),
     title: title.nullable().optional(),
+    ...structure,
   }),
   z.object({
     /** A sticky note, as the board's own sticky tool makes it. */
     kind: z.literal("note"),
     text: pieceText,
     color: z.enum(BOARD_STICKY_COLORS).optional(),
-    ref: ref.optional(),
-    parent: parent.optional(),
+    ...structure,
   }),
   z.object({
     /** Free text (tldraw `text`). */
@@ -282,14 +307,14 @@ export const BoardResourceRefSchema = z.discriminatedUnion("kind", [
     text: pieceText,
     color: z.enum(BOARD_TEXT_COLORS).optional(),
     size: z.enum(["s", "m", "l", "xl"]).optional(),
-    ref: ref.optional(),
-    parent: parent.optional(),
+    ...structure,
   }),
   z.object({
     /** A titled section (tldraw `frame`). */
     kind: z.literal("section"),
     title,
     ref: ref.optional(),
+    columns: columns.optional(),
   }),
   z.object({
     /** An arrow bound to two shapes. */
@@ -300,6 +325,24 @@ export const BoardResourceRefSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 export type BoardResourceRef = z.infer<typeof BoardResourceRefSchema>;
+
+/** The structure a resource carries, whatever its kind (`structureOf`). */
+export interface BoardPieceStructure {
+  ref?: string;
+  parent?: string;
+  main?: boolean;
+}
+
+/** A resource's structure: what resolving and materializing it must keep. */
+export function structureOf(
+  r: BoardPieceStructure & { kind: string }
+): BoardPieceStructure {
+  return {
+    ...(r.ref !== undefined ? { ref: r.ref } : {}),
+    ...(r.parent !== undefined ? { parent: r.parent } : {}),
+    ...(r.main !== undefined ? { main: r.main } : {}),
+  };
+}
 
 /**
  * A change to a shape already on the board. Fields left out are kept; `props`
@@ -415,6 +458,10 @@ export const PlaceOnBoardRequestSchema = PlaceOnBoardRequestObject.refine(
       path: ["resources"],
       message: BOARD_IMAGE_ONE_SOURCE_MESSAGE,
     }
+  )
+  .refine(
+    (r) => (r.resources ?? []).filter((x) => "main" in x && x.main).length <= 1,
+    { path: ["resources"], message: "Mark at most one piece `main`." }
   )
   .refine(
     (r) => placementCellCount(r.resources ?? []) <= BOARD_PLACE_MAX_NEW_CELLS,

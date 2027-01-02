@@ -7,7 +7,12 @@
  * `inReadingOrder`, which reads an order off a board that has none.
  */
 
-import { BOARD_SPACING } from "./spacing.js";
+import {
+  BOARD_SEEN_IN,
+  BOARD_SPACING,
+  BOARD_TITLE_MIN_SIZE,
+  BOARD_TITLE_SIZE,
+} from "./spacing.js";
 
 export interface PlacementPoint {
   x: number;
@@ -307,4 +312,377 @@ export function freeSpot({
           ? all.y - box.h - PIECE_GAP
           : box.y,
   };
+}
+
+// ── An agent's structure: pieces, their order, their links ──────────────────
+
+/** The zoom at which a box is seen whole in the assumed window. */
+export const fitZoom = (b: Size): number =>
+  Math.min(
+    1,
+    BOARD_SEEN_IN.w / Math.max(1, b.w),
+    BOARD_SEEN_IN.h / Math.max(1, b.h)
+  );
+
+/** Is a card's title still readable when `b` is seen whole? */
+export const isReadableWhole = (b: Size): boolean =>
+  BOARD_TITLE_SIZE * fitZoom(b) >= BOARD_TITLE_MIN_SIZE;
+
+/**
+ * The gap between the pieces of one group: wider when an arrow joins two of
+ * them, wide enough for its label on one line. `labels`: one per such arrow.
+ */
+export function linkGap(labels: readonly (string | undefined)[]): number {
+  return labels.reduce(
+    (gap, label) =>
+      Math.max(
+        gap,
+        // About 12 page units per letter of an `m` label, plus the visible line.
+        label
+          ? Math.min(
+              400,
+              Math.max(160, label.length * 12 + BOARD_SPACING.alongArrow)
+            )
+          : BOARD_SPACING.alongArrow
+      ),
+    BOARD_SPACING.insideGroup as number
+  );
+}
+
+/** What is laid out together: the loose pieces of a page, or of one section. */
+export interface PiecesToLayOut {
+  /** In the agent's order, which is kept. */
+  sizes: readonly Size[];
+  gap: number;
+  /** Pairs (from, to) of indexes in `sizes` an arrow joins. */
+  links?: readonly (readonly [number, number])[];
+  /** Asked for; else chosen. */
+  columns?: number;
+  /** The index of the main piece: first, the others beside it. */
+  main?: number;
+  /** Indexes that are sections: in rows of their own, further apart. */
+  sections?: ReadonlySet<number>;
+  /** Stay this narrow while the result is still wider than tall. */
+  maxWidth?: number;
+}
+
+/**
+ * The links less those that would close a loop, so every piece has a place
+ * before what it points at.
+ */
+function forwardLinks(
+  links: readonly (readonly [number, number])[]
+): Map<number, number[]> {
+  const next = new Map<number, number[]>();
+  const reaches = (from: number, to: number): boolean => {
+    const seen = new Set<number>();
+    const open = [from];
+    for (let at = open.pop(); at !== undefined; at = open.pop()) {
+      if (at === to) return true;
+      if (seen.has(at)) continue;
+      seen.add(at);
+      open.push(...(next.get(at) ?? []));
+    }
+    return false;
+  };
+  for (const [from, to] of links) {
+    if (reaches(to, from)) continue;
+    next.set(from, [...(next.get(from) ?? []), to]);
+  }
+  return next;
+}
+
+/** `ids` in their order, but never a piece before one that points at it. */
+function inLinkOrder(ids: readonly number[], next: Map<number, number[]>) {
+  const left = new Set(ids);
+  const out: number[] = [];
+  while (left.size > 0) {
+    const pointedAt = new Set([...left].flatMap((id) => next.get(id) ?? []));
+    const id = [...left].find((i) => !pointedAt.has(i)) as number;
+    left.delete(id);
+    out.push(id);
+  }
+  return out;
+}
+
+/** `ids` by how many arrows lead to them: what points, then what it points at. */
+function layersOf(ids: readonly number[], next: Map<number, number[]>) {
+  const depth = new Map(ids.map((id) => [id, 0]));
+  for (const id of inLinkOrder(ids, next))
+    for (const to of next.get(id) ?? [])
+      depth.set(to, Math.max(depth.get(to) ?? 0, (depth.get(id) ?? 0) + 1));
+  const layers: number[][] = [];
+  for (const id of ids) (layers[depth.get(id) ?? 0] ??= []).push(id);
+  return layers;
+}
+
+/** The pieces each linked piece is joined to, itself included, in `ids` order. */
+function linkedGroups(ids: readonly number[], next: Map<number, number[]>) {
+  const group = new Map<number, Set<number>>();
+  for (const [from, tos] of next)
+    for (const to of tos) {
+      const joined = new Set([
+        ...(group.get(from) ?? [from]),
+        ...(group.get(to) ?? [to]),
+      ]);
+      for (const id of joined) group.set(id, joined);
+    }
+  return new Map(
+    [...group].map(([id, members]) => [id, ids.filter((i) => members.has(i))])
+  );
+}
+
+/**
+ * The row gap at which an arrow from the end of one row to the start of the
+ * next passes under the first row and over the second.
+ */
+function wrapGap(sizes: readonly Size[], columns: number, gap: number): number {
+  const w = Math.max(...sizes.map((s) => s.w));
+  const h = Math.max(...sizes.map((s) => s.h));
+  const step = w + gap;
+  return Math.max(
+    gap,
+    Math.ceil(((h / 2) * (columns - 1) * step) / (step - w / 2) - h)
+  );
+}
+
+/**
+ * The grid that reads best among 1 to `most` columns: wider than tall, then
+ * within `maxWidth`, then the largest when seen whole, then the fewest columns.
+ */
+function bestGrid(
+  sizes: readonly Size[],
+  gap: number,
+  maxWidth: number,
+  grid = (columns: number) => gridLayout(sizes, columns, gap),
+  most = sizes.length
+): PiecesLayout {
+  const score = (g: Size) => {
+    const box = {
+      w: g.w + FRAME_PADDING * 2,
+      h: g.h + FRAME_PADDING * 2,
+    };
+    return [Number(box.w >= box.h), Number(g.w <= maxWidth), fitZoom(box)];
+  };
+  let best = grid(1);
+  for (let columns = 2; columns <= most; columns++) {
+    const next = grid(columns);
+    const [a, b] = [score(next), score(best)];
+    const first = a.findIndex((v, i) => v !== b[i]);
+    if (first >= 0 && a[first]! > b[first]!) best = next;
+  }
+  return best;
+}
+
+/**
+ * Linked pieces, left to right. A sequence is one row, wrapped when the row
+ * is too wide to read whole; a piece that points at several has them in a
+ * column to its right, centred on it.
+ */
+function linkedLayers(
+  sizes: readonly Size[],
+  layers: readonly number[][],
+  gap: number,
+  wrap: boolean
+): { ids: number[]; lay: PiecesLayout } {
+  const ids = layers.flat();
+  const own = ids.map((id) => sizes[id]!);
+  if (layers.length === ids.length) {
+    const row = gridLayout(own, ids.length, gap);
+    if (!wrap || isReadableWhole(row)) return { ids, lay: row };
+    const wrapped = (columns: number) =>
+      gridLayout(own, columns, gap, wrapGap(own, columns, gap));
+    return { ids, lay: bestGrid(own, gap, Infinity, wrapped) };
+  }
+  const columns = layers.map((layer) =>
+    gridLayout(
+      layer.map((id) => sizes[id]!),
+      1,
+      gap
+    )
+  );
+  const h = Math.max(...columns.map((c) => c.h));
+  const at: PlacementPoint[] = [];
+  let x = 0;
+  for (const column of columns) {
+    const y = (h - column.h) / 2;
+    at.push(...column.at.map((p) => ({ x: x + p.x, y: y + p.y })));
+    x += column.w + Math.max(gap, LINK_COLUMN_GAP);
+  }
+  return {
+    ids,
+    lay: { w: x - Math.max(gap, LINK_COLUMN_GAP), h, at },
+  };
+}
+
+/**
+ * Lay pieces out from their structure, from (0, 0). Nothing covers anything.
+ * Linked pieces read left to right; the others fill grids, in order; what
+ * follows goes below. With `columns`, one grid of that many holds them all.
+ */
+export function layoutPieces(pieces: PiecesToLayOut): PiecesLayout {
+  const { sizes, gap, columns, main, maxWidth = Infinity } = pieces;
+  const isSection = (id: number) => pieces.sections?.has(id) ?? false;
+  const next = forwardLinks(pieces.links ?? []);
+  const order = sizes.map((_, id) => id);
+  if (main !== undefined) {
+    order.splice(main, 1);
+    const first = order.findIndex((id) => isSection(id) === isSection(main));
+    order.splice(first < 0 ? main : Math.min(first, main), 0, main);
+  }
+  const linked = linkedGroups(order, next);
+
+  /** One grid of unlinked pieces (or, with `columns`, of them all). */
+  const run = (ids: readonly number[]): PiecesLayout => {
+    const own = ids.map((id) => sizes[id]!);
+    const between = ids.some(isSection)
+      ? Math.max(gap, BOARD_SPACING.betweenSections)
+      : gap;
+    if (
+      main === undefined ||
+      ids[0] !== main ||
+      ids.length === 1 ||
+      linked.has(main)
+    )
+      return columns === undefined
+        ? bestGrid(own, between, maxWidth)
+        : gridLayout(
+            own,
+            columns,
+            between,
+            next.size > 0 ? wrapGap(own, columns, between) : between
+          );
+    const [lead, ...others] = own as [Size, ...Size[]];
+    if (columns === 1) return gridLayout(own, 1, between);
+    const rest =
+      columns === undefined
+        ? bestGrid(others, between, maxWidth - lead.w - between)
+        : gridLayout(others, columns - 1, between);
+    const x = lead.w + between;
+    return {
+      w: x + rest.w,
+      h: Math.max(lead.h, rest.h),
+      at: [{ x: 0, y: 0 }, ...rest.at.map((p) => ({ x: x + p.x, y: p.y }))],
+    };
+  };
+
+  const blocks: Array<{ ids: number[]; lay: PiecesLayout }> = [];
+  if (columns !== undefined) {
+    const ids = inLinkOrder(order, next);
+    blocks.push({ ids, lay: run(ids) });
+  } else {
+    let open: number[] = [];
+    const close = () => {
+      if (open.length > 0) blocks.push({ ids: open, lay: run(open) });
+      open = [];
+    };
+    const done = new Set<number>();
+    for (const id of order) {
+      if (done.has(id)) continue;
+      const group = linked.get(id);
+      if (group) {
+        close();
+        for (const member of group) done.add(member);
+        blocks.push(
+          linkedLayers(
+            sizes,
+            layersOf(group, next),
+            group.some(isSection)
+              ? Math.max(gap, BOARD_SPACING.betweenSections)
+              : gap,
+            !group.some(isSection)
+          )
+        );
+        continue;
+      }
+      if (open.length > 0 && isSection(open[0]!) !== isSection(id)) close();
+      open.push(id);
+    }
+    close();
+  }
+
+  const at: PlacementPoint[] = [];
+  let w = 0;
+  let h = 0;
+  blocks.forEach(({ ids, lay }, i) => {
+    if (i > 0)
+      h += [...blocks[i - 1]!.ids, ...ids].some(isSection)
+        ? Math.max(gap, BOARD_SPACING.betweenSections)
+        : gap;
+    ids.forEach((id, n) => {
+      at[id] = { x: lay.at[n]!.x, y: h + lay.at[n]!.y };
+    });
+    w = Math.max(w, lay.w);
+    h += lay.h;
+  });
+  return { w, h, at };
+}
+
+export interface SectionToFill {
+  /** The section on its page, as it is now. */
+  section: PlacementBox;
+  /**
+   * The right and bottom edges of what it holds and keeps where it is, from
+   * its corner; null when there is none.
+   */
+  holds: Size | null;
+  /** Take exactly the size that holds the pieces (default: only ever grow). */
+  refit?: boolean;
+  pieces: Omit<PiecesToLayOut, "maxWidth">;
+  /** Boxes beside the section, which it must not grow over. */
+  neighbours: readonly PlacementBox[];
+}
+
+/**
+ * Lay pieces out in a section the board holds: under what it holds, and the
+ * section grows. Nobody else's piece moves: when growing would cover a
+ * neighbour, they go beside what it holds, or in other columns. `covers`: the
+ * neighbours (indexes) it covers all the same, when no way clears them.
+ */
+export function fillSection({
+  section,
+  holds,
+  refit = false,
+  pieces,
+  neighbours,
+}: SectionToFill): { at: PlacementPoint[]; size: Size; covers: number[] } {
+  const gap = BOARD_SPACING.insideGroup;
+  const attempt = (columns: number | undefined, beside: boolean) => {
+    const lay = layoutPieces({
+      ...pieces,
+      columns: pieces.columns ?? columns,
+      maxWidth: section.w - FRAME_PADDING * 2,
+    });
+    const from = {
+      x: holds && beside ? holds.w + gap : FRAME_PADDING,
+      y: holds && !beside ? holds.h + gap : FRAME_PADDING,
+    };
+    const need = {
+      w: from.x + lay.w + FRAME_PADDING,
+      h: from.y + lay.h + FRAME_PADDING,
+    };
+    const size = refit
+      ? need
+      : { w: Math.max(section.w, need.w), h: Math.max(section.h, need.h) };
+    const grown = { ...section, ...size };
+    return {
+      at: lay.at.map((p) => ({ x: from.x + p.x, y: from.y + p.y })),
+      size,
+      covers: neighbours.flatMap((n, i) =>
+        overlaps(grown, n) && !overlaps(section, n) ? [i] : []
+      ),
+    };
+  };
+  const first = attempt(undefined, false);
+  if (first.covers.length === 0) return first;
+  const ways = [
+    undefined,
+    ...(pieces.columns === undefined ? pieces.sizes.map((_, i) => i + 1) : []),
+  ];
+  for (const columns of ways)
+    for (const beside of holds ? [false, true] : [false]) {
+      const way = attempt(columns, beside);
+      if (way.covers.length === 0) return way;
+    }
+  return first;
 }

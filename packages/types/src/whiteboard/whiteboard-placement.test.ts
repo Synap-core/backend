@@ -1220,6 +1220,44 @@ describe("notes, texts, sections and arrows", () => {
     ).toBe(0);
   });
 
+  it("any kind names its section, one of the call or one on the board", () => {
+    // Revert: `...structure` on the entity resource (zod drops `parent`).
+    const entityId = "00000000-0000-4000-8000-000000000001";
+    const parsed = PlaceOnBoardRequestSchema.parse({
+      resources: [{ kind: "entity", entityId, parent: "shape:sec" }],
+    });
+    const recs = board(
+      shape("shape:sec", { type: "frame", props: { w: 320, h: 200 } })
+    );
+    const [card] = build(
+      parsed.resources as Parameters<typeof build>[0],
+      recs
+    ).records;
+    expect(card).toMatchObject({ parentId: "shape:sec", x: 24, y: 24 });
+    // A shape that is no section takes nothing in.
+    expect(() =>
+      build(
+        [{ kind: "entity", entityId, parent: "shape:a" }],
+        board(shape("shape:a"))
+      )
+    ).toThrow(expect.objectContaining({ reason: "bad_request" }));
+  });
+
+  it("refuses two main pieces", () => {
+    // Revert: the "Mark at most one piece" refine.
+    const note = (main: boolean) => ({ kind: "note", text: "n", main });
+    const ok = (resources: unknown[]) =>
+      PlaceOnBoardRequestSchema.safeParse({ resources }).success;
+    expect(ok([note(true), note(false)])).toBe(true);
+    expect(ok([note(true), note(true)])).toBe(false);
+  });
+
+  it("a note is as tall as its words need", () => {
+    // Revert: `boardNoteHeight` in `sizeFor`.
+    const [note] = build([{ kind: "note", text: "word ".repeat(80) }]).records;
+    expect((note!.props as { h: number }).h).toBeGreaterThan(300);
+  });
+
   it("the request schema takes the four kinds", () => {
     expect(
       PlaceOnBoardRequestSchema.safeParse({

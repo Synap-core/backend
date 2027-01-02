@@ -74,6 +74,7 @@ import {
   duplicateShapeIds,
   ownPendingBlockers,
   placedShapeId,
+  structureOf,
   type BoardLayoutReport,
   type BoardPlaceFailure,
   type BoardPlacePartResult,
@@ -538,7 +539,7 @@ export async function materializeBoardResources(
       `A cell the placement needs could not be created: ${err instanceof Error ? err.message : String(err)}. Nothing was placed.`
     );
   }
-  return out;
+  return out.map((piece, i) => ({ ...piece, ...structureOf(resources[i]) }));
 }
 
 /**
@@ -867,7 +868,7 @@ export async function resolveBoardReferences(
     fileById.set(file.id, file);
   }
 
-  return resources.map((r) => {
+  const resolve = (r: BoardResourceRef): BoardResourceRef => {
     if (r.kind === "image" && r.fileId !== undefined) {
       // A stored file's image is the FILE ENTITY'S CARD: each viewer reads it
       // through their own access; the board's media door draws its still.
@@ -958,7 +959,8 @@ export async function resolveBoardReferences(
         throw notFound("Automation", r.automationId);
     }
     return r;
-  });
+  };
+  return resources.map((r) => ({ ...resolve(r), ...structureOf(r) }));
 }
 
 // ── The cores the door and the executors share ──────────────────────────────
@@ -986,6 +988,8 @@ export async function buildPlacement(input: {
    * and a section's size when it grew to hold the placement.
    */
   touch: BoardPlacementTouch[];
+  /** Shapes a section had to grow over (nobody else's piece is moved). */
+  covered: string[];
   /** The board as it was when the records were built. */
   before: Record<string, unknown>;
 }> {
@@ -1022,6 +1026,7 @@ export async function buildPlacement(input: {
       records: built.records,
       shapeIds: built.shapeIds,
       touch: built.touch,
+      covered: built.covered,
       before: current.records,
     };
   } catch (err) {
@@ -1114,6 +1119,18 @@ export type PlaceOnBoardReceipt = PlaceOnBoardResult & {
   warnings?: string[];
   layout: BoardLayoutReport;
 };
+
+/** Say which pieces a section grew over: the check judges only agents' ones. */
+function warnCovered(
+  result: PlaceOnBoardReceipt,
+  covered: readonly string[]
+): void {
+  if (covered.length === 0) return;
+  result.warnings = [
+    ...(result.warnings ?? []),
+    `A section grew over ${covered.join(", ")}: there was no room beside it, and another piece is never moved for it.`,
+  ];
+}
 
 type Gate = PermissionResult;
 
@@ -1541,6 +1558,7 @@ export async function placeOnBoard(
       ...(patch ?? own.patch ?? []).map((u) => u.shapeId),
     ]
   );
+  if (built) warnCovered(result, built.covered);
   if (create && built) {
     result.created = createdPart(built.shapeIds, reply, create.pending);
   }
