@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Settings › Look — re-skin the console with ONE theme file, for everyone. A
+ * Settings › Pod theme — re-skin the console with ONE theme file, for everyone. A
  * person's own light or dark choice is not here: it is theirs, on Profile and
  * security.
  *

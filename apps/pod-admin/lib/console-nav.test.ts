@@ -228,6 +228,7 @@ describe("Settings (decision 7020a986)", () => {
     "you",
     [
       "profile",
+      "language",
       "myConnections",
       "myDevices",
       "notifications",
@@ -277,6 +278,7 @@ describe("Settings (decision 7020a986)", () => {
     for (const [path, page] of [
       ["/settings/security", "profile"],
       ["/settings/security/passkeys", "profile"],
+      ["/settings/language", "language"],
       ["/my-connections", "myConnections"],
       ["/apps/app_1", "myConnections"],
       ["/my-devices/d1", "myDevices"],

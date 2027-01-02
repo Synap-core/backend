@@ -25,7 +25,7 @@ const FILES = readdirSync(APP, { withFileTypes: true, recursive: true })
 const PLACE: Record<string, readonly string[]> = {
   AppearanceSetting: ["(admin)/settings/look/page.tsx"],
   // The theme is everyone's; the language and light or dark are the person's.
-  DisplayCard: ["(admin)/settings/security/SecurityView.tsx"],
+  DisplayCard: ["(admin)/settings/language/page.tsx"],
   PodPurposeCard: ["(admin)/settings/pod/page.tsx"],
   PodDefaults: ["(admin)/settings/pod/page.tsx"],
   // The onboarding asks for the mode once, through the same card.

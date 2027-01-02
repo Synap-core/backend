@@ -3,7 +3,7 @@
 /**
  * The language the pod's names are written in (`podContentLanguage.set`): a
  * pod admin's choice for everyone, apart from each person's own screen
- * language (Profile and security).
+ * language (Language and theme).
  */
 import { addToast } from "@heroui/react";
 import { SUPPORTED_LOCALES } from "@synap-core/types/i18n";

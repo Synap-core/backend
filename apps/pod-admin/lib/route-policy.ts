@@ -106,6 +106,9 @@ export function isSelfService(path: string): boolean {
     // Your OWN passkeys, the same card on its own page (the door every "Add
     // a passkey" opens): scoped to the caller's account like the page above.
     path === "/settings/security/passkeys" ||
+    // Your OWN language and light or dark choice: `users.setLocale` writes the
+    // caller's account, the mode stays in their browser. No reach.
+    path === "/settings/language" ||
     // Linking YOUR Synap Cloud account (the CP claim-access hop lands here).
     // The pod's identity-link door binds only the caller's own session, so
     // requiring pod_admin would stop every member from linking theirs.
@@ -395,6 +398,7 @@ const BANNED_ADMIN_PREFIXES = [
   "access/requests/",
   "my-*",
   "settings/security",
+  "settings/language",
   "link-cloud",
   "oauth/consent",
 ] as const;

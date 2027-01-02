@@ -53,10 +53,8 @@ export const MEMBER_ROUTE_CATALOGS: Readonly<
   "/apps/[publicId]": ["app/apps"],
   // The command bar alone.
   "/desktop/palette": [],
-  "/settings/security": [
-    "app/(admin)/settings/security/display-copy.ts",
-    "app/(admin)/settings/security/two-factor-copy.ts",
-  ],
+  "/settings/security": ["app/(admin)/settings/security/two-factor-copy.ts"],
+  "/settings/language": ["app/(admin)/settings/language/display-copy.ts"],
   "/settings/security/passkeys": [],
   "/proposal/[id]": ["app/proposal"],
   "/open/[type]": ["app/open"],
@@ -107,7 +105,7 @@ export const MEMBER_CONSOLE_CATALOGS: readonly string[] = [
   "app/(admin)/review/_lib/drawer-copy.ts",
   "app/(admin)/history/_lib/copy.ts",
   "app/(admin)/settings/review/_lib/copy.ts",
-  "app/(admin)/settings/security/display-copy.ts",
+  "app/(admin)/settings/language/display-copy.ts",
   "app/_lib/request/copy.ts",
   "app/_lib/receipt/copy.ts",
   "app/_lib/approval-progress/copy.ts",

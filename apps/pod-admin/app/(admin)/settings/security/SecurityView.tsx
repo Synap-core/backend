@@ -1,9 +1,8 @@
 "use client";
 
 /**
- * Profile and security — your ways to confirm it's you, how you sign in, for
- * THIS pod, and your own display choices (`display-card.tsx`, last). The first
- * two sections (founder, 7 Nov 2026, session 539e519b; finding
+ * Profile and security — your ways to confirm it's you and how you sign in,
+ * for THIS pod. The two sections (founder, 7 Nov 2026, session 539e519b; finding
  * 020455d5: they were spread over four places under two names):
  *
  *   Ways to confirm it's you (`WaysInSection`, also the onboarding step's
@@ -86,7 +85,6 @@ import { DeviceLinkRequests } from "../../../_lib/presence/device-link/DeviceLin
 import { signInHref } from "../../../../lib/sign-in-href";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { en as shellEn, fr as shellFr } from "../../components/copy";
-import { DisplayCard } from "./display-card";
 import { WayForward } from "../../../_lib/presence/way-forward";
 import { actionLook } from "../../../_lib/keep-access/quiet-action";
 import { TWO_FACTOR_ANCHOR } from "./two-factor-path";
@@ -207,7 +205,6 @@ export function SecurityView({
             />
           )
         )}
-        <DisplayCard />
       </div>
     </div>
   );
