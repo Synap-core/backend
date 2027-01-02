@@ -865,6 +865,8 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           await import("@synap/jobs/workers/external-agent-poll.js");
         const { registerComputeLeaseSweeper } =
           await import("@synap/jobs/workers/compute-lease-sweeper.js");
+        const { registerScriptOnceSweeper } =
+          await import("@synap/jobs/workers/script-once-sweeper.js");
         const { registerTightenRecommender } =
           await import("@synap/jobs/workers/governance-tighten-cron.js");
         const { registerPromptVersionRegressionScanner } =
@@ -1168,6 +1170,8 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         registerExternalAgentPoller(() => api.pollExternalAgentRuns());
         // Compute leases: destroy each machine at its time to live.
         registerComputeLeaseSweeper(() => api.releaseExpiredComputeLeases());
+        // Script keys: end scripts out of time, erase every ended one's key.
+        registerScriptOnceSweeper(() => api.sweepScriptOnce());
         // Learning loop: the tighten recommender (was verb-only) and the
         // prompt-version regression scan run on daily crons. Both slots
         // are fail-closed — unregistered, the job throws.

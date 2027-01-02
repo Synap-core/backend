@@ -34,6 +34,7 @@ export function NewSecretInput({
   description,
   autoFocus = false,
   visibleLabel = false,
+  keepFromManagers = false,
 }: {
   /** Its accessible name: the setting or secret it fills. */
   label: string;
@@ -48,12 +49,27 @@ export function NewSecretInput({
   placeholder?: string;
   description?: string;
   autoFocus?: boolean;
+  /**
+   * The key is for one use and is never saved: ask password managers (1Password,
+   * LastPass, Bitwarden) not to fill it or offer to save it.
+   */
+  keepFromManagers?: boolean;
 }) {
   return (
     <Input
       type="password"
       autoComplete="new-password"
+      autoCapitalize="off"
+      autoCorrect="off"
       spellCheck="false"
+      {...(keepFromManagers
+        ? {
+            "data-1p-ignore": "true",
+            "data-lpignore": "true",
+            "data-bwignore": "true",
+            "data-form-type": "other",
+          }
+        : {})}
       {...(visibleLabel ? { label } : { "aria-label": label })}
       placeholder={placeholder}
       description={description}

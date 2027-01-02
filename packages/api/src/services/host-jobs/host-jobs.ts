@@ -81,6 +81,8 @@ import {
   type HostVerify,
   type LeasedHostJob,
   type LeasedJob,
+  type ScriptOnceJobSpec,
+  SCRIPT_ONCE_QUEUED_MINUTES,
 } from "@synap-core/types/host-jobs";
 import {
   CLI_UPDATE_TAKES_MS,
@@ -92,6 +94,14 @@ import { boxStatusForVerdict, capLog } from "../box-runs/box-runs.js";
 import { redactSecrets } from "../../utils/redact-secrets.js";
 import { askToTryAgainIfStopped } from "../installations/self-heal-notice.js";
 import { LIFECYCLE_JOB_KINDS } from "../installations/self-heal.js";
+import {
+  approvalStillHolds,
+  approvalWindowOpen,
+  eraseScriptOnceSecrets,
+  SCRIPT_ONCE_EXPIRED_ERROR,
+  sanitizeScriptOnceFinish,
+  sweepScriptOnce,
+} from "./script-once-core.js";
 
 /** A lease lives this long; each heartbeat extends it to now + TTL. */
 export const HOST_LEASE_TTL_SECONDS = 120;
@@ -161,6 +171,14 @@ const onThisComputer = (runner: HostRunner) =>
         sql`${hostJobs.spec} ->> 'seat' IS NOT DISTINCT FROM ${runner.seat ?? null}::text`
       ),
       and(eq(hostJobs.kind, "cli_update"), isNull(hostJobs.installationId)),
+      // A script run once: only its own seat's runner, only once a person
+      // approved it (`approved_at`), only the computer it names.
+      and(
+        eq(hostJobs.kind, "script_once"),
+        isNull(hostJobs.installationId),
+        isNotNull(hostJobs.approvedAt),
+        sql`${hostJobs.spec} ->> 'seat' IS NOT DISTINCT FROM ${runner.seat ?? null}::text`
+      ),
       exists(
         db
           .select({ one: sql`1` })
@@ -292,6 +310,9 @@ async function settleExpired(runner: HostRunner): Promise<void> {
     )!,
     AGENT_ADD_EXPIRED
   );
+  // A script run once that nobody approved or took in time ends, and every
+  // ended one's key is erased, whichever computer is asking.
+  await sweepScriptOnce();
 }
 
 /** Why a queued add ended unserved. */
@@ -461,12 +482,18 @@ export async function releaseOrphanedInstallation(
 }
 
 const leasable = () =>
-  or(
-    eq(hostJobs.status, "queued"),
-    and(
-      eq(hostJobs.status, "leased"),
-      lt(hostJobs.leaseExpiresAt, sql`now()`),
-      isNull(hostJobs.stopRequestedAt)
+  and(
+    // A `script_once` nobody approved is never leasable (0622), and neither is
+    // one whose approval is older than its start window: a lease that lapsed
+    // is not renewed days later (`approvalWindowOpen`).
+    or(ne(hostJobs.kind, "script_once"), approvalWindowOpen()),
+    or(
+      eq(hostJobs.status, "queued"),
+      and(
+        eq(hostJobs.status, "leased"),
+        lt(hostJobs.leaseExpiresAt, sql`now()`),
+        isNull(hostJobs.stopRequestedAt)
+      )
     )
   );
 
@@ -874,6 +901,41 @@ export async function leaseHostJob(
       parameters: job.parameters,
     };
   }
+  // A script run once has no installation: its spec is what the person was
+  // shown. The approval is checked AGAIN here, from the stored row: a job
+  // whose script, computer, variable, limit or HOME choice no longer match
+  // what was approved never reaches a computer (and its key is erased).
+  if (job.kind === "script_once") {
+    if (!approvalStillHolds(job)) {
+      await db
+        .update(hostJobs)
+        .set({
+          status: "failed",
+          error:
+            "The approval no longer matches the script, so it did not run. File it again.",
+          evidence: infraEvidence("approval_changed"),
+          finishedAt: sql`now()`,
+          updatedAt: sql`now()`,
+          leaseId: null,
+        })
+        .where(and(eq(hostJobs.id, job.id), eq(hostJobs.leaseId, leaseId)));
+      await eraseScriptOnceSecrets(eq(hostJobs.id, job.id));
+      return null;
+    }
+    return {
+      id: job.id,
+      kind: "script_once",
+      leaseId,
+      leaseExpiresAt: job.leaseExpiresAt!.toISOString(),
+      heartbeatIntervalSeconds: HOST_HEARTBEAT_INTERVAL_SECONDS,
+      attempt: job.attempt,
+      queuedAt: job.queuedAt.toISOString(),
+      installation: null,
+      spec: job.spec as unknown as ScriptOnceJobSpec,
+      approvedBinding: job.approvedBinding!,
+      parameters: {},
+    };
+  }
   // An update of the CLI has no installation either: it updates the
   // computer's own Synap (`synap update`), its spec is empty.
   if (job.kind === "cli_update") {
@@ -1267,8 +1329,12 @@ export async function reportHostJob(
     .update(hostJobs)
     .set({
       updatedAt: sql`now()`,
+      // A script run once keeps NO log: what it printed may hold its key.
       ...(input.log
-        ? { log: storedLog(input.log), logReceivedAt: sql`now()` }
+        ? {
+            log: sql`CASE WHEN ${hostJobs.kind} = 'script_once' THEN ${hostJobs.log} ELSE ${JSON.stringify(storedLog(input.log))}::jsonb END`,
+            logReceivedAt: sql`now()`,
+          }
         : {}),
     })
     .where(holdsLease(input.jobId, input.leaseId, input.runner))
@@ -1302,6 +1368,47 @@ export interface FinishHostJobInput {
   files?: HostJobFile[];
 }
 
+/**
+ * A `script_once` finish is rewritten before anything is stored: exit code,
+ * duration and verdict only, never output (`sanitizeScriptOnceFinish`). A "done" with a non-zero (or no) exit code is
+ * a failure. Any other kind passes through untouched.
+ */
+async function scriptOnceFinishInput(
+  input: FinishHostJobInput
+): Promise<FinishHostJobInput> {
+  const [held] = await db
+    .select()
+    .from(hostJobs)
+    .where(holdsLease(input.jobId, input.leaseId, input.runner))
+    .limit(1);
+  if (!held || held.kind !== "script_once") return input;
+  let secretValue: string | null = null;
+  if (held.secretId) {
+    const { readScriptOnceSecret } = await import("../script-once.js");
+    secretValue = await readScriptOnceSecret(held);
+  }
+  const clean = sanitizeScriptOnceFinish(input, secretValue);
+  const ok = input.verdict === "done" && clean.output.exitCode === 0;
+  const verdict =
+    input.verdict === "done" && !ok ? ("failed" as const) : input.verdict;
+  const { log: _log, cleanedUp: _cleaned, files: _files, ...rest } = input;
+  return {
+    ...rest,
+    verdict,
+    output: clean.output as unknown as Record<string, unknown>,
+    steps: [
+      {
+        name: "script",
+        ok,
+        ...(clean.output.exitCode !== null
+          ? { detail: `exit code ${clean.output.exitCode}` }
+          : {}),
+      },
+    ],
+    ...(clean.infraReason ? { infraReason: clean.infraReason } : {}),
+  };
+}
+
 function failureSentence(input: FinishHostJobInput): string | null {
   switch (input.verdict) {
     case "done":
@@ -1324,7 +1431,7 @@ function failureSentence(input: FinishHostJobInput): string | null {
  * Close the job (single-shot: a second finish finds no live lease, 409), then
  * move its installation by the job's kind.
  */
-export async function finishHostJob(input: FinishHostJobInput): Promise<
+export async function finishHostJob(rawInput: FinishHostJobInput): Promise<
   | {
       ok: true;
       job: HostJobRow;
@@ -1332,6 +1439,7 @@ export async function finishHostJob(input: FinishHostJobInput): Promise<
     }
   | HostLeaseRefusal
 > {
+  const input = await scriptOnceFinishInput(rawInput);
   const status = boxStatusForVerdict(input.verdict);
   const log = storedLog(input.log);
   const evidence: HostJobEvidence = {
@@ -1370,6 +1478,13 @@ export async function finishHostJob(input: FinishHostJobInput): Promise<
   if (!job.installationId) {
     if (input.observed)
       await recordComputerSystem(input.runner, input.observed);
+    // A script run once: the key is erased whatever the verdict, and the
+    // room hears how it ended (never the key).
+    if (job.kind === "script_once") {
+      await eraseScriptOnceSecrets(eq(hostJobs.id, job.id));
+      const { noticeScriptOnceFinished } = await import("../script-once.js");
+      await noticeScriptOnceFinished(job);
+    }
     // An add that did not succeed takes back the key it collected: the
     // computer may never have saved it.
     if (status !== "done")
@@ -1551,6 +1666,100 @@ export async function claimAgentAddKey(input: {
     return { ok: false, code: "NOT_AN_AGENT_ADD" };
   if (held.job.keyCollectedAt) return { ok: false, code: "ALREADY_COLLECTED" };
   return { ok: false, code: "NOT_STARTED" };
+}
+
+/** Why a script run once cannot hand its key over now. */
+export type ScriptOnceSecretRefusal =
+  | HostLeaseRefusal
+  | {
+      ok: false;
+      code:
+        | "NOT_A_SCRIPT_ONCE"
+        | "NOT_STARTED"
+        | "ALREADY_COLLECTED"
+        | "APPROVAL_CHANGED"
+        | "EXPIRED"
+        | "NO_KEY";
+    };
+
+/**
+ * CLAIM a `script_once`'s key before it is decrypted: only the computer the
+ * job names (`holdsLease` binds the job to this computer and seat), only
+ * while the job runs (after its `phase: "running"` heartbeat), only once
+ * (`secret_collected_at`), only while what the person approved still holds.
+ * An approval that no longer matches ends the job and erases the key.
+ */
+export async function claimScriptOnceSecret(input: {
+  jobId: string;
+  leaseId: string;
+  runner: HostRunner;
+}): Promise<{ ok: true; job: HostJobRow } | ScriptOnceSecretRefusal> {
+  const [claimed] = await db
+    .update(hostJobs)
+    .set({ secretCollectedAt: sql`now()`, updatedAt: sql`now()` })
+    .where(
+      and(
+        holdsLease(input.jobId, input.leaseId, input.runner),
+        eq(hostJobs.kind, "script_once"),
+        eq(hostJobs.status, "running"),
+        // Late collection is refused too: the key is handed out only inside
+        // the start window of the approval.
+        approvalWindowOpen(),
+        // A stop the person asked for: no key is handed out after it.
+        isNull(hostJobs.stopRequestedAt),
+        isNotNull(hostJobs.secretId),
+        isNull(hostJobs.secretCollectedAt)
+      )
+    )
+    .returning();
+  if (claimed) {
+    if (!approvalStillHolds(claimed)) {
+      await db
+        .update(hostJobs)
+        .set({
+          status: "failed",
+          error:
+            "The approval no longer matches the script, so the key was not handed over.",
+          evidence: infraEvidence("approval_changed"),
+          finishedAt: sql`now()`,
+          updatedAt: sql`now()`,
+          leaseId: null,
+        })
+        .where(eq(hostJobs.id, claimed.id));
+      await eraseScriptOnceSecrets(eq(hostJobs.id, claimed.id));
+      return { ok: false, code: "APPROVAL_CHANGED" };
+    }
+    return { ok: true, job: claimed };
+  }
+  const held = await loadLeasedHostJob(input);
+  if (!held.ok) return held;
+  if (held.job.kind !== "script_once")
+    return { ok: false, code: "NOT_A_SCRIPT_ONCE" };
+  if (held.job.secretCollectedAt)
+    return { ok: false, code: "ALREADY_COLLECTED" };
+  if (held.job.status !== "running") return { ok: false, code: "NOT_STARTED" };
+  if (
+    !held.job.approvedAt ||
+    held.job.approvedAt.getTime() <
+      Date.now() - SCRIPT_ONCE_QUEUED_MINUTES * 60_000
+  ) {
+    // Too late: the approval's window has passed. Nothing is handed over and
+    // the job ends with its key erased.
+    await db
+      .update(hostJobs)
+      .set({
+        status: "failed",
+        error: SCRIPT_ONCE_EXPIRED_ERROR,
+        evidence: infraEvidence("approval_expired"),
+        finishedAt: sql`now()`,
+        updatedAt: sql`now()`,
+        leaseId: null,
+      })
+      .where(eq(hostJobs.id, held.job.id));
+    await eraseScriptOnceSecrets(eq(hostJobs.id, held.job.id));
+    return { ok: false, code: "EXPIRED" };
+  }
+  return { ok: false, code: "NO_KEY" };
 }
 
 /**

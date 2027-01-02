@@ -133,6 +133,7 @@ export { registerPersonalitiesRoutes } from "./personalities.js";
 export { registerComputerAgentsRoutes } from "./computer-agents.js";
 export { registerAgentTemplatesRoutes } from "./agent-templates.js";
 export { registerHostJobsRoutes } from "./host-jobs.js";
+export { registerScriptOnceRoutes } from "./script-once.js";
 export { registerInstallationsRoutes } from "./installations.js";
 export { registerDiagnoseRoutes } from "./diagnose.js";
 export { registerWorkflowsRoutes } from "./workflows.js";

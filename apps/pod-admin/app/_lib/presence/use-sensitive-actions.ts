@@ -45,15 +45,52 @@ type ActionHandlers<H extends (...args: never[]) => unknown> = DoorHandlers<
 function useSensitiveAction<M extends DoorMutation<never, unknown>>(
   path: SensitiveActionPath,
   mutation: M,
-  defaults: DoorHandlers<OutputOf<M>, DoorInput<M>> = {}
+  defaults: DoorHandlers<OutputOf<M>, DoorInput<M>> = {},
+  options: {
+    /**
+     * What the challenge is asked over, when the call's input holds a secret:
+     * the input without it (the pod's digest leaves the same fields out,
+     * `PRESENCE_DIGEST_OMITS`), so the secret never travels in the request for
+     * a challenge nor sits in its cache key.
+     */
+    challengeInput?: (input: DoorInput<M>) => unknown;
+    keepVariables?: boolean;
+  } = {}
 ) {
   return usePresenceDoor(
     mutation,
     (input) => ({
-      action: { path, input },
+      action: {
+        path,
+        input: options.challengeInput ? options.challengeInput(input) : input,
+      },
       doing: sensitiveActionTitle(path),
     }),
-    defaults
+    defaults,
+    { keepVariables: options.keepVariables }
+  );
+}
+
+// ── A script an agent filed, run once ───────────────────────────────────
+
+/**
+ * `scriptOnce.approve`: the person pastes a key and approves one script for
+ * one computer, bound to the card they read. The proof names the job and the
+ * card's binding; the key is in neither the challenge nor the hook's state
+ * (`keepVariables: false`), and the mutation is dropped from the query cache
+ * the moment it settles (`gcTime: 0`).
+ */
+export function useApproveScriptOnce(
+  defaults?: ActionHandlers<typeof trpc.scriptOnce.approve.useMutation>
+) {
+  return useSensitiveAction(
+    "scriptOnce.approve",
+    trpc.scriptOnce.approve.useMutation({ gcTime: 0 }),
+    defaults,
+    {
+      challengeInput: ({ jobId, binding }) => ({ jobId, binding }),
+      keepVariables: false,
+    }
   );
 }
 

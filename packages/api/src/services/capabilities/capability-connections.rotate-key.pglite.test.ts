@@ -84,7 +84,10 @@ import { SQL, eq, isNull } from "drizzle-orm";
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { decryptServerSide, encryptServerSide } from "@synap/database";
-import { rotateCapabilityKeyFromSecret } from "./capability-connections.js";
+import {
+  readHandedOverKey,
+  rotateCapabilityKeyFromSecret,
+} from "./capability-connections.js";
 
 /** CREATE TABLE from the drizzle definition — columns, types, literal defaults. */
 function ddlFor(table: PgTable): string {
@@ -125,6 +128,7 @@ async function seedSecret(p: {
   name: string;
   capabilityId?: string | null;
   isDefault?: boolean;
+  category?: string;
 }): Promise<string> {
   const id = randomUUID();
   const blob = encryptServerSide(p.value, {
@@ -140,6 +144,7 @@ async function seedSecret(p: {
     iv: blob.iv,
     authTag: blob.authTag,
     encryptionMode: "server",
+    ...(p.category ? { category: p.category } : {}),
     capabilityId: p.capabilityId ?? null,
     isDefault: p.isDefault ?? false,
     isPodWide: false,
@@ -237,6 +242,34 @@ beforeEach(async () => {
   });
   // The person answered a provide-secret ask: a new secret in their vault.
   NEW = await seedSecret({ value: "new-key", name: "New Acme key" });
+});
+
+describe("a key pasted for one script is that script's alone", () => {
+  it("is never copied into a capability (the owner or an agent it was handed to), and never read out as a handed-over key", async () => {
+    const SCRIPT_KEY = await seedSecret({
+      value: "one-script-key",
+      name: "Key for one script",
+      category: "script-once",
+    });
+    await handOverTo(AGENT, SCRIPT_KEY);
+    for (const agentUserId of [undefined, AGENT])
+      await expect(
+        rotateCapabilityKeyFromSecret({
+          capabilityId: CAP,
+          actorUserId: OWNER,
+          sourceSecretId: SCRIPT_KEY,
+          ...(agentUserId ? { agentUserId } : {}),
+        })
+      ).rejects.toThrow(/made for one script/);
+    expect(await valueTheToolUses()).toBe("old-key");
+    expect(
+      await readHandedOverKey({ secretId: SCRIPT_KEY, ownerUserId: OWNER })
+    ).toBeNull();
+    // Anti-vacuity: an ordinary secret of the same owner is read.
+    expect(
+      await readHandedOverKey({ secretId: NEW, ownerUserId: OWNER })
+    ).toMatchObject({ id: NEW, value: "new-key" });
+  });
 });
 
 describe("rotateCapabilityKeyFromSecret", () => {

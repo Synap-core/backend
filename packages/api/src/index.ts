@@ -736,6 +736,10 @@ export { pollExternalAgentRuns } from "./services/agent-dispatch/poll-external-a
 // The compute lease sweeper (services/compute) — apps/api fills the @synap/jobs
 // `registerComputeLeaseSweeper` slot with it at boot.
 export { releaseExpiredComputeLeases } from "./services/compute/release-expired-leases.js";
+// The script-once sweeper (services/host-jobs) — apps/api fills the @synap/jobs
+// `registerScriptOnceSweeper` slot with it at boot: it ends scripts out of time
+// and erases their keys.
+export { sweepScriptOnce } from "./services/host-jobs/script-once-core.js";
 export {
   runSessionRecap,
   type RunSessionRecapInput,

@@ -16,6 +16,7 @@
  * (`secret.userId === actorUserId`, with a pod-admin fallback).
  */
 
+import { SCRIPT_ONCE_SECRET_CATEGORY } from "@synap-core/types/host-jobs";
 import { invalidateUrlReaderCache } from "./url-reader-cache.js";
 import {
   NO_KEY_REPOINT,
@@ -742,6 +743,13 @@ export async function rotateCapabilityKeyFromSecret(input: {
   if (!source || source.userId !== actorUserId) {
     throw new Error("The new key's secret was not found in your vault.");
   }
+  // A key pasted for one script is that script's alone: never copied into a
+  // capability, whoever asks.
+  if (source.category === SCRIPT_ONCE_SECRET_CATEGORY) {
+    throw new Error(
+      "That secret was made for one script and cannot be used anywhere else."
+    );
+  }
   if (await secretIsAnyKey(source)) {
     throw new Error(
       "That secret is already the key of another capability or tool; hand over the new key as its own secret."
@@ -818,7 +826,9 @@ export async function readHandedOverKey(input: {
   if (
     !source ||
     source.userId !== input.ownerUserId ||
-    source.encryptionMode !== "server"
+    source.encryptionMode !== "server" ||
+    // A key pasted for one script is never read out for anything else.
+    source.category === SCRIPT_ONCE_SECRET_CATEGORY
   ) {
     return null;
   }

@@ -136,10 +136,18 @@ export function frameCspHeaders(
   ];
 }
 
-/** Is this request the confirm sheet? (`/proposal/<id>` with `?sheet=1`.) */
+/**
+ * Is this request a page that must never be framed: the confirm sheet
+ * (`/proposal/<id>` with `?sheet=1`), or the card of a script an agent filed
+ * to run once (`/script-once/<id>`: a key is pasted and an approval pressed
+ * there, so no page may draw its own buttons over it).
+ */
 export function isSheetRequest(
   pathname: string,
   search: URLSearchParams
 ): boolean {
-  return /^\/proposal\/[^/]+\/?$/.test(pathname) && search.get("sheet") === "1";
+  return (
+    (/^\/proposal\/[^/]+\/?$/.test(pathname) && search.get("sheet") === "1") ||
+    /^\/script-once\/[^/]+\/?$/.test(pathname)
+  );
 }

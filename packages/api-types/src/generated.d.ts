@@ -18162,6 +18162,26 @@ export interface AgentMatrix {
 		columnsOmitted: number;
 	};
 }
+declare const SCRIPT_ONCE_STATES: readonly [
+	"awaiting_approval",
+	"queued",
+	"running",
+	"succeeded",
+	"failed",
+	"refused",
+	"expired"
+];
+export type ScriptOnceState = (typeof SCRIPT_ONCE_STATES)[number];
+/** What the agent may know: a state, a code, a duration. Never the key, never output. */
+export interface ScriptOnceStatusAnswer {
+	id: string;
+	state: ScriptOnceState;
+	exitCode: number | null;
+	durationMs: number | null;
+	reason: string | null;
+	/** What the agent chose and the person saw on the card. */
+	useMyLogins: boolean;
+}
 declare const PROCESS_STEP_RUNNER_KINDS: readonly [
 	"ai",
 	"person",
@@ -41034,6 +41054,43 @@ export interface AgentAddQueued {
 	templateSlug: string;
 	/** true: an add for this agent was already waiting; it is that one. */
 	alreadyQueued: boolean;
+}
+/** What the person is shown: everything the approval will cover, in clear. */
+export interface ScriptOnceCard {
+	id: string;
+	purpose: string;
+	whereToFind: string | null;
+	interpreter: string;
+	script: string;
+	scriptSha256: string;
+	envName: string;
+	timeoutSeconds: number;
+	/** true: runs with the person's real HOME (logins, files); false: a private empty one. */
+	useMyLogins: boolean;
+	touches: string[];
+	/**
+	 * The computer: its id and the OS user its runner runs as, so two computers
+	 * with one name are told apart on the card.
+	 */
+	computer: {
+		id: string;
+		name: string | null;
+		seat: string | null;
+	};
+	/** Send back as `binding` on approve: the approval is for exactly this. */
+	binding: string;
+	/** `id` null: filed with the person's own API key, by no named agent. */
+	askedBy: {
+		id: string | null;
+		name: string;
+	};
+	sessionId: string | null;
+	askedAt: string;
+	expiresAt: string;
+	/** What the card says about the limit, in plain words. */
+	honestLimit: string;
+	/** `touches` is the agent's own claim: nothing checks it against the script. */
+	touchesNote: string;
 }
 /** A folder's last known state on one computer, for a form. */
 export interface KnownFolder {
@@ -76895,7 +76952,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				action: {
 					input: unknown;
-					path: "access.change" | "access.requests.allow" | "agentUsers.create" | "agentUsers.setPosture" | "agentUsers.update" | "apiKeys.adminCreateServiceKey" | "apiKeys.beginMcpConnect" | "apiKeys.connectIntegration" | "apiKeys.create" | "apiKeys.createForWorkspace" | "apiKeys.createSystemKey" | "apiKeys.rotate" | "apiKeys.setGrants" | "apiKeys.setMachineDefaults" | "apps.issueKey" | "apps.setRedirectUris" | "apps.setSignInPolicy" | "apps.setWriteMode" | "apps.updateAccess" | "capabilities.putBackBuiltIn" | "connectors.setKeepSyncing" | "govConfig.allowHost" | "govConfig.set" | "governanceRules.create" | "governanceRules.proposeNextRung" | "governanceRules.setActionMode" | "governanceRules.setOrchestratorHandOff" | "governanceRules.setOwnOrganiseDefault" | "governanceRules.setPodFloorDefault" | "governanceRules.setPodMode" | "governanceRules.setPodSetting" | "governanceRules.setReversibleDefault" | "governanceRules.widenCell" | "grantRoles.reapply" | "handsOffWindows.extend" | "handsOffWindows.open" | "installations.request" | "intelligence.registerCustomService" | "intelligenceRegistry.register" | "intelligenceRegistry.rotateKey" | "intelligenceRegistry.update" | "machines.addAgent" | "machines.setAutoUpdate" | "machines.setBelongsTo" | "machines.setHostsServices" | "machines.setKeyTtl" | "machines.setRunsScripts" | "machines.setTakes" | "machines.setTrustedFolders" | "machines.setWakesAgents" | "machines.updateCli" | "secretsVault.reveal" | "trustedIssuers.adminRegister";
+					path: "access.change" | "access.requests.allow" | "agentUsers.create" | "agentUsers.setPosture" | "agentUsers.update" | "apiKeys.adminCreateServiceKey" | "apiKeys.beginMcpConnect" | "apiKeys.connectIntegration" | "apiKeys.create" | "apiKeys.createForWorkspace" | "apiKeys.createSystemKey" | "apiKeys.rotate" | "apiKeys.setGrants" | "apiKeys.setMachineDefaults" | "apps.issueKey" | "apps.setRedirectUris" | "apps.setSignInPolicy" | "apps.setWriteMode" | "apps.updateAccess" | "capabilities.putBackBuiltIn" | "connectors.setKeepSyncing" | "govConfig.allowHost" | "govConfig.set" | "governanceRules.create" | "governanceRules.proposeNextRung" | "governanceRules.setActionMode" | "governanceRules.setOrchestratorHandOff" | "governanceRules.setOwnOrganiseDefault" | "governanceRules.setPodFloorDefault" | "governanceRules.setPodMode" | "governanceRules.setPodSetting" | "governanceRules.setReversibleDefault" | "governanceRules.widenCell" | "grantRoles.reapply" | "handsOffWindows.extend" | "handsOffWindows.open" | "installations.request" | "intelligence.registerCustomService" | "intelligenceRegistry.register" | "intelligenceRegistry.rotateKey" | "intelligenceRegistry.update" | "machines.addAgent" | "machines.setAutoUpdate" | "machines.setBelongsTo" | "machines.setHostsServices" | "machines.setKeyTtl" | "machines.setRunsScripts" | "machines.setTakes" | "machines.setTrustedFolders" | "machines.setWakesAgents" | "machines.updateCli" | "scriptOnce.approve" | "secretsVault.reveal" | "trustedIssuers.adminRegister";
 				};
 			} | {
 				oauthConsent: {
@@ -81441,6 +81498,113 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				status: "already_finished" | "stop_requested" | "stopped";
+			};
+		}>;
+	}>>;
+	scriptOnce: import("@trpc/server").TRPCBuiltRouter<{
+		ctx: Context;
+		errorShape: {
+			code: import("@trpc/server").TRPC_ERROR_CODE_NUMBER;
+			data: {
+				candidates?: {
+					id: string;
+					title: string | null;
+					type: string;
+				}[] | undefined;
+				captureQuestionStatus?: string | undefined;
+				causeUrl?: string | undefined;
+				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
+				currentStatus?: string | null;
+				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
+				expectedStatus?: string | null;
+				fieldErrors?: FieldErrors;
+				httpStatus: number;
+				opRef?: string | undefined;
+				path?: string;
+				pendingProposalId?: string | undefined;
+				proposalId?: string | undefined;
+				reasonCode?: string;
+				stack?: string;
+			};
+			message: string;
+		};
+		meta: object;
+		transformer: true;
+	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		approve: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				binding: string;
+				jobId: string;
+				presence?: {
+					challengeId: string;
+					keyId: string;
+					kind: "device_key";
+					signature: string;
+				} | {
+					challengeId: string;
+					credential: {
+						authenticatorAttachment?: string | null | undefined;
+						clientExtensionResults?: Record<string, unknown> | undefined;
+						id: string;
+						rawId: string;
+						response: {
+							authenticatorData: string;
+							clientDataJSON: string;
+							signature: string;
+							userHandle?: string | null | undefined;
+						};
+						type: "public-key";
+					};
+					kind: "passkey";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "totp";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "recovery_code";
+				} | undefined;
+				secret: string;
+			};
+			meta: object;
+			output: {
+				id: string;
+				state: "queued";
+			};
+		}>;
+		awaiting: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				sessionId?: string | undefined;
+			} | undefined;
+			meta: object;
+			output: ScriptOnceCard[];
+		}>;
+		refuse: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				jobId: string;
+			};
+			meta: object;
+			output: {
+				id: string;
+				state: "refused";
+			};
+		}>;
+		status: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				jobId: string;
+			};
+			meta: object;
+			output: ScriptOnceStatusAnswer | null;
+		}>;
+		stop: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				jobId: string;
+			};
+			meta: object;
+			output: {
+				id: string;
+				state: "stopped" | "stopping";
 			};
 		}>;
 	}>>;

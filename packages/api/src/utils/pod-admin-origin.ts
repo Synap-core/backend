@@ -67,6 +67,22 @@ export function accessRequestReviewUrl(id: string): string | null {
 }
 
 /**
+ * The page where a person reads one script an agent filed to run once, pastes
+ * the key and approves or refuses (`/script-once/<id>`), or null when the pod
+ * has no public URL. ONE builder: the filing route's answer and the room's
+ * notice both call it, so the agent and the person land on the same card.
+ */
+export function scriptOnceReviewUrl(id: string): string | null {
+  const origin = process.env.PUBLIC_URL;
+  if (!origin) return null;
+  try {
+    return `${toPodAdminOrigin(origin)}/script-once/${encodeURIComponent(id)}`;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * ONE link to a set of pending proposals in pod admin (`/review?ids=<a>,<b>`):
  * the page lists exactly that set and approves what is safe to sweep in one
  * press. The link only narrows a view: every proposal is still read and

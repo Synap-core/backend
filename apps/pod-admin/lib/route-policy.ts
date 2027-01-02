@@ -133,6 +133,12 @@ export function isSelfService(path: string): boolean {
     // pod admin (anyone else is NOT_FOUND); requiring pod_admin would stop
     // every member from allowing what their own agent was refused.
     path.startsWith("/access/requests/") ||
+    // Approving, or refusing, a script an agent filed to run once on YOUR
+    // computer (`script-once`). `scriptOnce.status` / `.awaiting` / `.approve`
+    // / `.refuse` act only for the signed-in person the request belongs to (a
+    // key is refused, another person's is not found); requiring pod_admin
+    // would stop every member from answering what their own agent asked.
+    path.startsWith("/script-once/") ||
     path.startsWith("/connection-requests/") ||
     // A proposal reviewer is usually a workspace editor, not a pod admin;
     // `proposals.get`/`.approve` re-check editor role server-side, so we only
@@ -393,6 +399,7 @@ const BANNED_ADMIN_PREFIXES = [
   "device",
   "keys/requests/",
   "access/requests/",
+  "script-once/",
   "my-*",
   "settings/security",
   "link-cloud",

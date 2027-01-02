@@ -109,6 +109,11 @@ const NEVER_PERSIST_PATHS = [
   "documents.image",
   "shares.openPage",
   "shares.listPageShares",
+  // A script an agent filed, to be read and approved at once: a copy from
+  // disk could draw a card that has since changed or ended, and its binding
+  // is what an approval carries.
+  "scriptOnce.awaiting",
+  "scriptOnce.status",
   "shares.viewPerson",
   "shares.listViewCopies",
   "shares.publicLink",

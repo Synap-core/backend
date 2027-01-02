@@ -7156,6 +7156,23 @@ CREATE UNIQUE INDEX IF NOT EXISTS "uq_host_jobs_one_open_cli_update"
   ON "host_jobs" ("machine_user_id")
   WHERE "kind" = 'cli_update' AND "status" IN ('queued', 'leased', 'running');
 
+-- 0622: a script run once with a key the person pastes (`script_once`) is a
+-- host job with no installation, never leasable before the person approves.
+ALTER TABLE "host_jobs" ADD COLUMN IF NOT EXISTS "approved_at" timestamptz;
+ALTER TABLE "host_jobs" ADD COLUMN IF NOT EXISTS "approved_by" text;
+ALTER TABLE "host_jobs" ADD COLUMN IF NOT EXISTS "approved_binding" text;
+ALTER TABLE "host_jobs" ADD COLUMN IF NOT EXISTS "secret_id" uuid;
+ALTER TABLE "host_jobs" ADD COLUMN IF NOT EXISTS "secret_collected_at" timestamptz;
+ALTER TABLE "host_jobs" DROP CONSTRAINT IF EXISTS "host_jobs_kind_check";
+ALTER TABLE "host_jobs" ADD CONSTRAINT "host_jobs_kind_check"
+  CHECK ("kind" IN ('install', 'remove', 'update', 'verify', 'provider_op', 'verb', 'agent_add', 'cli_update', 'script_once'));
+ALTER TABLE "host_jobs" DROP CONSTRAINT IF EXISTS "host_jobs_installation_required";
+ALTER TABLE "host_jobs" ADD CONSTRAINT "host_jobs_installation_required"
+  CHECK ("installation_id" IS NOT NULL OR "kind" IN ('agent_add', 'cli_update', 'script_once'));
+CREATE INDEX IF NOT EXISTS "idx_host_jobs_script_once_secret"
+  ON "host_jobs" ("secret_id")
+  WHERE "secret_id" IS NOT NULL;
+
 -- A person's relay files and a computer's folder checks (0486).
 CREATE INDEX IF NOT EXISTS "idx_host_jobs_relay_file"
   ON "host_jobs" ("user_id", "queued_at")

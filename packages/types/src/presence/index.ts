@@ -659,6 +659,9 @@ export const SENSITIVE_ACTIONS = {
   // An agent added to a computer from pod admin (decision 6d3306dd): the
   // click is the approval and makes the agent's key.
   "machines.addAgent": "setup",
+  // A script an agent filed, run once on a computer with a key the person
+  // pastes (`script_once`): the approval IS the person's act.
+  "scriptOnce.approve": "setup",
   // A tool put on, or changed on, one of the person's computers from pod admin
   // (`installations.request`: install or update with its settings, folders it
   // writes and a program it starts at sign-in). Founder, 6 Dec 2026: it takes
@@ -763,6 +766,7 @@ export const SENSITIVE_ACTION_TOKENS = {
   "machines.setAutoUpdate": { action: "update", objectKind: "machine" },
   "machines.setBelongsTo": { action: "update", objectKind: "machine" },
   "machines.addAgent": { action: "add", objectKind: "agent" },
+  "scriptOnce.approve": { action: "run", objectKind: "script" },
   "installations.request": { action: "install", objectKind: "installation" },
   "capabilities.putBackBuiltIn": { action: "put_back", objectKind: "skill" },
   "secretsVault.reveal": { action: "see", objectKind: "secret" },
@@ -1140,10 +1144,21 @@ export function canonicalJson(value: unknown): string {
 }
 
 /**
+ * Input fields that carry a SECRET and so never enter the digest: the digest
+ * is stored as the challenge's subject and in the `presence.proved` audit line,
+ * and an unsalted hash of a short secret can be guessed offline. The proof
+ * still names the call's path and every other field (for `scriptOnce.approve`:
+ * the job and the card's binding), and a challenge is single-use.
+ */
+export const PRESENCE_DIGEST_OMITS: Readonly<
+  Record<string, readonly string[]>
+> = { "scriptOnce.approve": ["secret"] };
+
+/**
  * The digest that binds a proof to ONE call: hex SHA-256 of
- * `<path>\n<canonical JSON of the input without its presence>`. The client
- * computes it over the exact input it sends; the pod over the raw input it
- * received.
+ * `<path>\n<canonical JSON of the input without its presence>` (and without
+ * the secret fields of {@link PRESENCE_DIGEST_OMITS}). The client computes it
+ * over the exact input it sends; the pod over the raw input it received.
  */
 export async function presenceActionDigest(
   path: string,
@@ -1152,6 +1167,7 @@ export async function presenceActionDigest(
   let body: unknown = input ?? null;
   if (body && typeof body === "object" && !Array.isArray(body)) {
     const { presence: _presence, ...rest } = body as Record<string, unknown>;
+    for (const field of PRESENCE_DIGEST_OMITS[path] ?? []) delete rest[field];
     body = rest;
   }
   return sha256Hex(`${path}\n${canonicalJson(body)}`);

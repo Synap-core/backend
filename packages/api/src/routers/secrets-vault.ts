@@ -28,6 +28,7 @@ import { doorMeta } from "../access/door-rule.js";
 import { TRPCError } from "@trpc/server";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { SCRIPT_ONCE_SECRET_CATEGORY } from "@synap-core/types/host-jobs";
 import {
   db,
   sql,
@@ -39,6 +40,7 @@ import {
   getWorkspaceMembership,
   SECRET_TYPES,
   SecretsVaultRepository,
+  ScriptOnceCategoryError,
   EventRepository,
   encryptServerSide,
   decryptServerSide,
@@ -499,6 +501,15 @@ export const secretsVaultRouter = router({
         });
       }
 
+      // The key of a script run once is read by the computer that runs it,
+      // never shown: not to an agent acting as its person, not to the person.
+      if (secret.category === SCRIPT_ONCE_SECRET_CATEGORY) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "This key was made for one script run and is never shown.",
+        });
+      }
+
       // 2. Refuse legacy client-encrypted rows — server has no key for these.
       if (secret.encryptionMode !== "server") {
         throw new TRPCError({
@@ -614,6 +625,11 @@ export const secretsVaultRouter = router({
         input.value
       );
 
+      if (input.category === SCRIPT_ONCE_SECRET_CATEGORY)
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: new ScriptOnceCategoryError().message,
+        });
       const secret = await repo.create(
         {
           id: secretId,
@@ -689,11 +705,18 @@ export const secretsVaultRouter = router({
             })()
           : {};
 
-      const secret = await repo.update(
-        id,
-        { ...rest, ...encryptedFields },
-        ctx.userId
-      );
+      let secret;
+      try {
+        secret = await repo.update(
+          id,
+          { ...rest, ...encryptedFields },
+          ctx.userId
+        );
+      } catch (err) {
+        if (err instanceof ScriptOnceCategoryError)
+          throw new TRPCError({ code: "BAD_REQUEST", message: err.message });
+        throw err;
+      }
 
       return {
         id: secret.id,
