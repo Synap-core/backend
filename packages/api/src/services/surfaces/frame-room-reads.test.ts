@@ -94,11 +94,13 @@ vi.mock("@synap/storage", () => ({
 import {
   FILE_IMAGE_FRAME_LARGE_MAX_BYTES,
   FILE_IMAGE_FRAME_MAX_BYTES,
+  FILE_MEDIA_FRAME_MAX_BYTES,
 } from "@synap-core/types/cell-bridge";
 import {
   readChatProposals,
   readChatSlashables,
   readFrameImage,
+  readFrameMedia,
 } from "./frame-room-reads.js";
 import type { Context } from "../../types/context.js";
 
@@ -246,5 +248,54 @@ describe("one stored image (files.image)", () => {
       size: 3,
       base64: Buffer.from([1, 2, 3]).toString("base64"),
     });
+  });
+});
+
+describe("one stored video or sound (files.media)", () => {
+  it("keeps the file door's refusal kind", async () => {
+    h.readable = { ok: false, status: 403, error: "not yours" };
+    await expect(readFrameMedia(viewer, FILE)).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+    h.readable = { ok: false, status: 404, error: "gone" };
+    await expect(readFrameMedia(viewer, FILE)).rejects.toMatchObject({
+      code: "NOT_FOUND",
+    });
+  });
+
+  it("refuses a deleted file, a type a frame does not play, and one past the cap", async () => {
+    h.readable = file({ mimeType: "video/mp4", deletedAt: new Date() });
+    await expect(readFrameMedia(viewer, FILE)).rejects.toMatchObject({
+      code: "NOT_FOUND",
+    });
+    for (const mimeType of [
+      "image/svg+xml",
+      "text/html",
+      "video/quicktime",
+      null,
+    ]) {
+      h.readable = file({ mimeType });
+      await expect(readFrameMedia(viewer, FILE)).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+      });
+    }
+    h.readable = file({
+      mimeType: "video/mp4",
+      size: FILE_MEDIA_FRAME_MAX_BYTES + 1,
+    });
+    await expect(readFrameMedia(viewer, FILE)).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+    });
+  });
+
+  it("answers the type and size alone: no address, no bytes read", async () => {
+    h.downloads = 0;
+    h.readable = file({ mimeType: "video/mp4; codecs=avc1", size: 12 });
+    await expect(readFrameMedia(viewer, FILE)).resolves.toEqual({
+      id: FILE,
+      mimeType: "video/mp4",
+      size: 12,
+    });
+    expect(h.downloads).toBe(0);
   });
 });

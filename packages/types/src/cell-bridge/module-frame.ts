@@ -407,6 +407,8 @@ export interface CellModuleFrameInput {
   themeAttributes?: string;
   /** Origins an approved cell may reach (`connect-src`, `img-src`); none by default. */
   externalHosts?: readonly string[];
+  /** It plays a video or a sound it is handed (`cellPlaysMedia`). Default: no. */
+  media?: boolean;
   /**
    * The cell is not approved yet (`review-mode.ts`): its `externalHosts` are
    * NOT written into the policy, so a candidate reaches no network. The host
@@ -518,7 +520,8 @@ export function buildCellModuleFrameSrcdoc(
 
   // A cell in review reaches no host, whatever it would be granted once approved.
   const csp = buildCellModuleFrameCsp(
-    input.review ? [] : (input.externalHosts ?? [])
+    input.review ? [] : (input.externalHosts ?? []),
+    { media: input.media === true && !input.review }
   );
   const htmlAttributes = input.themeAttributes ?? `data-theme="${theme}"`;
   // The host's tokens, the person's theme, then the brand's, one element each

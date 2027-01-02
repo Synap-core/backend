@@ -630,7 +630,10 @@ export async function isCommandBarCell(
  */
 export async function isSynapBundleCell(
   typeKey: string,
-  row: LoadedSurface["cellRow"]
+  row:
+    | Pick<NonNullable<LoadedSurface["cellRow"]>, "workspaceId" | "trustLevel">
+    | null
+    | undefined
 ): Promise<boolean> {
   if (!row || row.workspaceId !== null || row.trustLevel !== "installed") {
     return false;

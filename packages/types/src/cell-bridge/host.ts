@@ -64,6 +64,7 @@ import { cellBridgeErrorCode } from "./error-codes.js";
 import { CELL_FRAME_MAX_BYTES } from "./frame-size.js";
 import { GRAPH_SKELETON_ANSWER_MAX_CHARS } from "./graph-skeleton.js";
 import { FILE_IMAGE_FRAME_ANSWER_MAX_CHARS } from "./room-doors.js";
+import { FILE_MEDIA_NO_BYTES, fileMediaAnswer } from "./file-media.js";
 import { CELL_BRIDGE_MAX_STRUCTURE_CHARS } from "./write-ops.js";
 import {
   cellFrameReviewRead,
@@ -217,12 +218,20 @@ export function cellBridgeFailure(
  * The answer as plain JSON data (dates → strings, no functions, no class
  * instances), or the reason it cannot be handed over. `op`: the read it
  * answers, for its own cap (`cellBridgeAnswerCap`); absent: the 1 M cap.
+ * `files.media` alone carries a `Blob`, which JSON would drop: its four fields
+ * are picked by `fileMediaAnswer`, which holds its own size cap.
  */
 export function cellBridgeAnswer(
   id: string,
   data: unknown,
   op?: CellBridgeReadOp
 ): CellBridgeHostMessage {
+  if (op === "files.media") {
+    const media = fileMediaAnswer(data);
+    return media
+      ? { type: "synap:query:result", id, data: media }
+      : { type: "synap:query:result", id, error: FILE_MEDIA_NO_BYTES };
+  }
   let json: string;
   try {
     json = JSON.stringify(data ?? null);

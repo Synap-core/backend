@@ -13,6 +13,7 @@ import {
   FRAME_OPEN_KINDS,
   FRAME_OPEN_SLUG_KINDS,
   buildCellFrameCsp,
+  buildPrintedPageCsp,
   buildCellModuleFrameCsp,
   cellBridgeReadRefusal,
   cellFrameHeadBlock,
@@ -85,6 +86,19 @@ describe("the frame's Content Security Policy (THE one policy, decision R3)", ()
         "base-uri 'none'; " +
         "frame-src 'none'"
     );
+  });
+
+  it("lets only a cell that plays media play what it was handed, and never an address", () => {
+    for (const csp of [
+      buildCellFrameCsp(),
+      buildPrintedPageCsp(),
+      buildCellModuleFrameCsp(["https://api.example.com"]),
+    ])
+      expect(csp).not.toContain("media-src");
+    const plays = buildCellModuleFrameCsp(["https://api.example.com"], {
+      media: true,
+    });
+    expect(directives(plays).get("media-src")).toBe("blob:");
   });
 
   it("names no origin at all: no script CDN, no font host, no image host", () => {
@@ -606,6 +620,8 @@ describe("the read allowlist", () => {
         "pageLayout.get",
         // Frame contract 75: one image of a markdown document.
         "documents.image",
+        // Frame contract 83: a video or a sound, handed over.
+        "files.media",
       ].sort()
     );
   });

@@ -24,14 +24,20 @@ import {
   CHAT_PROPOSALS_FRAME_MAX_LIMIT,
   CHAT_SLASHABLES_DEFAULT_LIMIT,
   CHAT_SLASHABLE_SOURCES,
+  bareMediaType,
   FILE_IMAGE_FRAME_LARGE_MAX_BYTES,
   FILE_IMAGE_FRAME_MAX_BYTES,
   chatSlashablesAnswer,
+  FILE_MEDIA_FRAME_MAX_BYTES,
+  FILE_MEDIA_NOT_PLAYABLE,
+  FILE_MEDIA_TOO_LARGE,
   isFrameImageMimeType,
+  isFrameMediaMimeType,
   type ChatProposalsStatus,
   type ChatSlashableSource,
   type ChatSlashablesAnswer,
   type FileImageAnswer,
+  type FileMediaRow,
 } from "@synap-core/types/cell-bridge";
 import { createLogger } from "@synap-core/core";
 import { db } from "@synap/database";
@@ -231,4 +237,41 @@ export async function readFrameImage(
     size: bytes.length,
     base64: Buffer.from(bytes).toString("base64"),
   };
+}
+
+/**
+ * One stored video or sound the viewer may play (`files.media`): its type and
+ * size, on the file door's floor, never its address nor its bytes (the host
+ * fetches them with the person's own session). Refused as
+ * {@link readFrameImage} refuses: NOT_FOUND, FORBIDDEN, or BAD_REQUEST (not a
+ * type a frame plays, or too large).
+ */
+export async function readFrameMedia(
+  ctx: Context,
+  id: string
+): Promise<FileMediaRow> {
+  const userId = requireUser(ctx);
+  const { readableFileEntity } = await import("../../routers/file-upload.js");
+  const readable = await readableFileEntity(userId, id);
+  if (!readable.ok) {
+    throw new TRPCError({
+      code: readable.status === 403 ? "FORBIDDEN" : "NOT_FOUND",
+      message: readable.error,
+    });
+  }
+  const { entity } = readable;
+  if (entity.deletedAt || !entity.storageKey) {
+    throw new TRPCError({ code: "NOT_FOUND", message: "File not found" });
+  }
+  if (!isFrameMediaMimeType(entity.mimeType)) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: FILE_MEDIA_NOT_PLAYABLE,
+    });
+  }
+  const size = typeof entity.size === "number" ? entity.size : null;
+  if (size !== null && size > FILE_MEDIA_FRAME_MAX_BYTES) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: FILE_MEDIA_TOO_LARGE });
+  }
+  return { id: entity.id, mimeType: bareMediaType(entity.mimeType), size };
 }
