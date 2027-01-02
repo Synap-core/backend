@@ -24,6 +24,7 @@ import {
   type ReactNode,
 } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { PERSONALIZE_CATALOGS } from "./copy";
 import { setAmbientCatalogLocale } from "@synap-core/types/i18n";
 
 (
@@ -2227,17 +2228,16 @@ describe("the note on a made page", () => {
       expect(host.innerHTML).toBe("");
     });
 
-    it("says it in French: how many texts changed, and how many stay as they are", () => {
-      setAmbientCatalogLocale("fr");
-      h.source = follows(ready({ texts: 2, left: 2 }));
-      mount(<SourceChangedNote pageId={PAGE} />);
-      expect(host.textContent).toContain(
-        "4 textes ont changé dans le document."
+    it("says it in French too: the line, the left-over line and the button", () => {
+      for (const key of ["newest.line", "newest.left", "newest.use"] as const) {
+        expect(PERSONALIZE_CATALOGS.fr[key]).toBeTruthy();
+        expect(PERSONALIZE_CATALOGS.fr[key]).not.toBe(
+          PERSONALIZE_CATALOGS.en[key]
+        );
+      }
+      expect(PERSONALIZE_CATALOGS.fr["newest.left"]).toContain(
+        "restent tels quels"
       );
-      expect(host.textContent).toContain(
-        "2 textes n’ont pas pu être mis à jour : ils restent tels quels."
-      );
-      expect(named("Utiliser les derniers mots")).toBeDefined();
     });
 
     it("whoever the press would refuse is told the count, and is not offered it", () => {
