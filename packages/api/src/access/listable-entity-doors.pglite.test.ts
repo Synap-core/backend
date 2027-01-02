@@ -895,6 +895,8 @@ const WITHHELD_FILES: Record<string, string> = {
     "names an edge's two ends by id, with the floor GET /entities/{id} reads (parity), not a listing",
   "services/postiz/record-postiz-published.ts": "match by external id",
   "services/projects/create-project.ts": "validates evidence ids",
+  "services/proposals/confirm-facts.ts":
+    "the one person an email request names, by id, under the viewer's access predicate: their name, only when the record holds that address",
   "services/proposals/landed-read.ts":
     "the profile slug of the entities a proposal landed, by id",
   "services/proposals/outbound.ts":
