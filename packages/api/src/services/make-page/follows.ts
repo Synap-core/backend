@@ -408,7 +408,7 @@ export function carryPlaces(
   };
   for (const text of texts) {
     const found = copies.get(text.at);
-    if (found && (wordsIn(text) >= COPY_MIN_WORDS || wholeSlide(text.at)))
+    if (found && (wordsIn(text) >= 0 || wholeSlide(text.at)))
       places[text.at] = found.paras;
   }
   return places;
