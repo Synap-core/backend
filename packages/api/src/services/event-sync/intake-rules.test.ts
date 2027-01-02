@@ -8,7 +8,7 @@
  * reached here: every test maps records already read).
  *
  * `GMAIL_SUGGESTED` is the exact `suggestedRules` the nango-google manifest
- * ships for `email.thread` (app-bases), so the rules a person accepts are
+ * ships for `email.thread` (app-bases), so the rules that apply by default are
  * proven against Gmail's real record shape (a `gmail_list_threads` item:
  * messages[].labelIds and messages[].headers).
  */
@@ -281,6 +281,16 @@ describe("Gmail's suggested rules", () => {
     expect(skippingRule(rules, PLAIN)).toBeUndefined();
   });
 
+  it("are found under the kind's old key, as the reader finds them", () => {
+    const meta = {
+      sync: { kinds: { mail: { suggestedRules: GMAIL_SUGGESTED } } },
+    };
+    const offered = readSuggestedRules(meta, "email.thread");
+    expect(offered.status === "ok" && offered.rules.length).toBe(6);
+    const read = readKindMapping("google", "email.thread", meta);
+    expect(read.status === "built-in" && read.exclude.length).toBe(6);
+  });
+
   it("an invalid suggestion fails the offer, never half-reads it", () => {
     const read = readSuggestedRules(
       {
@@ -295,16 +305,56 @@ describe("Gmail's suggested rules", () => {
     expect(read.status).toBe("invalid");
   });
 
-  it("stay OFF: a suggestion alone skips nothing", () => {
+  it("apply until the person saves rules: a connection with none skips what they name", () => {
     const { graph, skipped } = threadHandler().mapItems(
       [PROMO, PLAIN],
       ctxWith({ suggestedRules: GMAIL_SUGGESTED })
     );
-    expect(skipped).toBe(0);
-    expect(emailsOf(graph)).toEqual([
-      "person:ana@acme-corp.io",
-      "person:deals@shop.example",
-    ]);
+    expect(skipped).toBe(1);
+    expect(emailsOf(graph)).toEqual(["person:ana@acme-corp.io"]);
+  });
+
+  it("a saved list replaces them, even an empty one (every suggestion turned off)", () => {
+    const off = threadHandler().mapItems(
+      [PROMO, PLAIN],
+      ctxWith({ suggestedRules: GMAIL_SUGGESTED }, { exclude: [] })
+    );
+    expect(off.skipped).toBe(0);
+    const some = threadHandler().mapItems(
+      [PROMO, NEWSLETTER, PLAIN],
+      ctxWith(
+        { suggestedRules: GMAIL_SUGGESTED },
+        { exclude: accepted("newsletters") }
+      )
+    );
+    expect(some.skipped).toBe(1);
+    expect(emailsOf(some.graph)).toContain("person:deals@shop.example");
+  });
+
+  it("a record holding only the chosen space is not a choice of rules", () => {
+    const read = readKindMapping(
+      "google",
+      "email.thread",
+      {
+        sync: {
+          kinds: { "email.thread": { suggestedRules: GMAIL_SUGGESTED } },
+        },
+      },
+      { space: "11111111-1111-4111-8111-111111111111" }
+    );
+    expect(
+      read.status === "built-in" && read.exclude.map((r) => r.key)
+    ).toEqual(Object.keys(GMAIL_SUGGESTED));
+  });
+
+  it("suggestions that do not validate apply none and never fail the kind", () => {
+    const read = readKindMapping("google", "email.thread", {
+      sync: {
+        kinds: { "email.thread": { suggestedRules: { bad: { label: "x" } } } },
+      },
+    });
+    expect(read.status).toBe("built-in");
+    expect(read.status === "built-in" && read.exclude).toEqual([]);
   });
 });
 

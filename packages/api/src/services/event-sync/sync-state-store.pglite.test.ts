@@ -67,6 +67,14 @@ const MIGRATION = readFileSync(
   "utf8"
 );
 
+const SAVED_FOR_EXISTING = readFileSync(
+  join(
+    dirname(fileURLToPath(import.meta.url)),
+    "../../../../database/migrations/0623_intake_rules_saved_for_existing.sql"
+  ),
+  "utf8"
+);
+
 let client: PGlite;
 
 beforeAll(async () => {
@@ -171,17 +179,17 @@ describe("the space chosen for a declared kind (`intake.space`)", () => {
     expect(await toolMetadata(toolId)).toEqual(CONFIG);
   });
 
-  it("can be chosen before any rule exists, and cleared", async () => {
+  it("can be chosen before any rule exists, and cleared, with no rule saved", async () => {
     const toolId = await tool(CONFIG);
     const conn = await connection();
     await setKindLandingSpace(key(toolId, conn), SPACE);
     expect(
       (await readConnectionSync(toolId, conn)).get("record.playlist")?.intake
-    ).toEqual({ exclude: [], space: SPACE });
+    ).toEqual({ space: SPACE });
     await setKindLandingSpace(key(toolId, conn), null);
     expect(
       (await readConnectionSync(toolId, conn)).get("record.playlist")?.intake
-    ).toEqual({ exclude: [] });
+    ).toEqual({});
   });
 
   it("clearing it keeps the rules", async () => {
@@ -598,5 +606,44 @@ describe("bring a kind in again from a date (Sources wave 9783abbc S-B)", () => 
       rereadState(truncated, "2026-12-10T00:00:00.000Z", now)
         .firstImportTruncated
     ).toEqual({ itemLimit: 100, windowDays: 30 });
+  });
+});
+
+describe("migration 0623: existing connections keep what they bring", () => {
+  it("saves an empty rule list where none is saved (SQL or json null, or an object without one), keeps saved lists, the space and any other value, and runs twice", async () => {
+    const toolId = await tool(CONFIG);
+    const [bare, jsonNull, spaced, ruled, broken] = [
+      await connection(),
+      await connection("owner-n"),
+      await connection("owner-b"),
+      await connection("owner-c"),
+      await connection("owner-x"),
+    ];
+    const SPACE = "11111111-1111-4111-8111-111111111111";
+    // `raw` is the intake as json text; null = SQL NULL.
+    const insert = (conn: string, raw: string | null) =>
+      client.query(
+        `insert into connection_sync_state (tool_id, kind, connection_id, state, intake)
+         values ($1, 'email.thread', $2, '{}'::jsonb, $3::jsonb)`,
+        [toolId, conn, raw]
+      );
+    await insert(bare, null);
+    await insert(jsonNull, "null");
+    await insert(spaced, JSON.stringify({ space: SPACE }));
+    await insert(ruled, JSON.stringify(PROMOS));
+    await insert(broken, JSON.stringify(["not rules"]));
+
+    await client.exec(SAVED_FOR_EXISTING);
+    const once = await records();
+    await client.exec(SAVED_FOR_EXISTING);
+    expect(await records()).toEqual(once);
+
+    const intakeOf = (conn: string) =>
+      once.find((r) => r.connection_id === conn)?.intake;
+    expect(intakeOf(bare)).toEqual({ exclude: [] });
+    expect(intakeOf(jsonNull)).toEqual({ exclude: [] });
+    expect(intakeOf(broken)).toEqual(["not rules"]);
+    expect(intakeOf(spaced)).toEqual({ space: SPACE, exclude: [] });
+    expect(intakeOf(ruled)).toEqual(PROMOS);
   });
 });

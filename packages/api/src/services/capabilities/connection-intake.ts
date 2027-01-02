@@ -13,8 +13,8 @@
  * the ONE mapping reader before anything is written (`readKindMapping`,
  * `intakeOutcome`): a skipped record creates nothing and emits nothing; the run
  * counts it under the rule's key. The tool's author may suggest rules in its
- * manifest (`metadata.sync.kinds.<kind>.suggestedRules`); they stay OFF until
- * the person accepts one, which copies it into their rules.
+ * manifest (`metadata.sync.kinds.<kind>.suggestedRules`); they apply until the
+ * person saves rules of their own for the kind, which then replace them.
  *
  * "Land or ask me first" is NOT here: it stays the connection's governance rule
  * (`setConnectionKeepSyncing`). Rules act before the write; automations react
@@ -159,9 +159,9 @@ function mappedKinds(owned: Owned): string[] {
 
 export interface KindIntake {
   kind: string;
-  /** The person's rules for this connection, in the order they apply. */
+  /** The rules that apply to this connection, in order: the person's, else the suggested ones. */
   exclude: IntakeRule[];
-  /** The rules the tool's author suggests: offered, never applied until accepted. */
+  /** The rules the tool's author suggests: they apply until the person saves their own. */
   suggested: IntakeRule[];
   /**
    * A DECLARED record kind only: where its records land and what the person

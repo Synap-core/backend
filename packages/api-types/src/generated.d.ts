@@ -42685,9 +42685,9 @@ export interface FeedTrailEdge {
 }
 export interface KindIntake {
 	kind: string;
-	/** The person's rules for this connection, in the order they apply. */
+	/** The rules that apply to this connection, in order: the person's, else the suggested ones. */
 	exclude: IntakeRule[];
-	/** The rules the tool's author suggests: offered, never applied until accepted. */
+	/** The rules the tool's author suggests: they apply until the person saves their own. */
 	suggested: IntakeRule[];
 	/**
 	 * A DECLARED record kind only: where its records land and what the person
