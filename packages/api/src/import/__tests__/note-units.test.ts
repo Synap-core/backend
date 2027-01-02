@@ -273,7 +273,7 @@ const STACK = [
   "for API : ?? (try Light)",
   "",
   "",
-  "### Event-Driven API:",
+  "### Batch Import Jobs:",
   "![[Pasted image 20000101.png]]",
   "",
 ].join("\n");
@@ -294,7 +294,7 @@ describe('"key: value" lines', () => {
         "Web",
         "runtime: fast\nframework: NextThing\nfor API : ?? (try Light)",
       ],
-      ["section", "Web", "Event-Driven API:"],
+      ["section", "Web", "Batch Import Jobs:"],
     ]);
   });
 

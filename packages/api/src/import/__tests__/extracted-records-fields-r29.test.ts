@@ -98,7 +98,7 @@ The problem is that the lock is on the shed. If the shed is shared, the code sho
 
 ${PASSAGE}
 
-If not shared, we can:
+If the shop is closed, we can:
 
 - let the user keep it
 `;
@@ -127,7 +127,7 @@ Some options are listed below
 
 ${PASSAGE}
 
-If not shared, we can:
+If the shop is closed, we can:
 `;
     expect(review(note, PASSAGE).properties).not.toHaveProperty("rationale");
     expect(statedReason(PASSAGE, sourceText(note))).toBeUndefined();

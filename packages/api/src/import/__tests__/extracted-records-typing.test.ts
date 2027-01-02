@@ -16,7 +16,7 @@ const NOTE = [
   "",
   "## Web",
   "runtime: bun",
-  "for API : ?? (try Hono)",
+  "for the queue : ?? (try Redis)",
   "",
   "### Needs:",
   "- education for members and for volunteers",
@@ -55,7 +55,11 @@ describe("rule 9: typing is checked after the AI", () => {
       )
     ).toBe("knowledge");
     expect(
-      kindOf("decision", "for API : ?? (try Hono)", "Hono for the API")
+      kindOf(
+        "decision",
+        "for the queue : ?? (try Redis)",
+        "Redis for the queue"
+      )
     ).toBe("knowledge");
   });
 
