@@ -56,6 +56,7 @@ import { isAgentCaller } from "../services/library/agent-door.js";
 import { checkpointDraftBase } from "../services/document-patch/draft-merge.js";
 import {
   PAGE_BASE_MESSAGE,
+  isNewerRelease,
   isSourceChanged,
   makePageFromDocument,
   PageEditedError,
@@ -79,6 +80,7 @@ import { assertWorkspaceWrite } from "../utils/workspace-write-access.js";
 import {
   canEditDocument,
   isReleasedOnlyReader,
+  type DocumentRow,
   loadEditableDocument,
   loadReadableDocument,
 } from "../utils/document-edit-access.js";
@@ -101,8 +103,10 @@ import {
   readableMarkdown,
   readsAsMarkdown,
 } from "../services/document-patch/read-document.js";
+import { readNewestWords } from "../services/make-page/newest-words.js";
 import {
   assertGuestMayReadVersion,
+  newestOpenable,
   readCurrentDocumentBody,
   readDocumentAt,
 } from "../services/document-patch/read-document-at.js";
@@ -325,6 +329,20 @@ function refuseReadsOnNonPage(reads: unknown): null {
   }
   return null;
 }
+
+/** The line over a followed page, with whether the caller's press would be accepted. */
+const withMayPress = (
+  ctx: { agentUserId?: string | null; keyType?: string | null },
+  userId: string,
+  page: DocumentRow
+) =>
+  readNewestWords(
+    userId,
+    page,
+    async () =>
+      !isAgentCaller({ agentUserId: ctx.agentUserId, keyType: ctx.keyType }) &&
+      (await canEditDocument(userId, page)).allowed
+  );
 
 export const documentsRouter = router({
   /**
@@ -685,13 +703,25 @@ export const documentsRouter = router({
       const madeFrom = readMadeFrom(page.metadata);
       if (!madeFrom) return { madeFrom: null };
       let source: { id: string; title: string; revision: number } | null = null;
+      // Compared with what the reader can open: the working text, or for who
+      // reads releases only, the newest release (its version number).
+      let changed = false;
       try {
-        const row = await loadReadableDocument(userId, madeFrom.documentId);
-        source = {
-          id: row.id,
-          title: row.title,
-          revision: row.contentRevision,
-        };
+        const { document: row, release } = await newestOpenable(
+          userId,
+          madeFrom.documentId
+        );
+        if (release) {
+          source = { id: row.id, title: row.title, revision: release.version };
+          changed = await isNewerRelease(release.version, madeFrom.bases);
+        } else {
+          source = {
+            id: row.id,
+            title: row.title,
+            revision: row.contentRevision,
+          };
+          changed = isSourceChanged(madeFrom.revision, row.contentRevision);
+        }
       } catch (error) {
         // Only "you cannot read it / it is gone" reads as no source; any
         // other failure fails the read.
@@ -711,9 +741,13 @@ export const documentsRouter = router({
         source,
         /** Only the person whose page it is can make it again. */
         mine: page.userId === userId,
-        changed: source
-          ? isSourceChanged(madeFrom.revision, source.revision)
-          : false,
+        changed,
+        /**
+         * How many texts changed in the document, for a page that follows it,
+         * and whether THIS person may bring them in: the press's own checks
+         * (no agent, and who edits the page).
+         */
+        newest: await withMayPress(ctx, userId, page),
       };
     }),
 

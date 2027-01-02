@@ -17,9 +17,11 @@
  */
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
+import { doorMeta } from "../access/door-rule.js";
 import { protectedProcedure } from "../trpc.js";
 import { isAgentCaller } from "../services/library/agent-door.js";
 import { readDeckOf, saveDeck } from "../services/make-page/deck.js";
+import { useNewestWords } from "../services/make-page/newest-words.js";
 import {
   readPageLayoutOf,
   savePageLayout,
@@ -172,5 +174,38 @@ export const documentSlidesProcedures = {
       } catch (error) {
         throw refused(error);
       }
+    }),
+
+  /**
+   * "Use the newest words": the words of the document that changed since, put
+   * into the texts of a page that follows it, look kept, in one new revision.
+   * For who edits the page AND may read the document's working text; the
+   * refusal is the same whatever the document holds.
+   */
+  useNewestWords: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "person-only",
+        act: "record.change",
+        target: { on: "row", table: "documents", field: "documentId" },
+      })
+    )
+    .input(
+      z.object({
+        documentId: z.string().uuid(),
+        /** The revision of the page they looked at: moved since, it is refused. */
+        baseRevision: z.number().int().positive(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      refuseAgent(ctx, "a page's words");
+      const userId = requireUserId(ctx.userId);
+      const page = await loadEditableDocument(userId, input.documentId);
+      return useNewestWords({
+        userId,
+        sessionId: ctx.sessionId ?? null,
+        page,
+        baseRevision: input.baseRevision,
+      });
     }),
 };

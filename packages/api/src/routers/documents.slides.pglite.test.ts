@@ -145,7 +145,11 @@ import {
 } from "@synap-core/markdown-core/made-page";
 import { handleDocumentRestore } from "@synap/jobs/workers/snapshot-worker.js";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
-import { STRUCTURE_WRITES_BODY } from "@synap/database";
+import {
+  claimDocumentRevision,
+  db,
+  STRUCTURE_WRITES_BODY,
+} from "@synap/database";
 import {
   applyDocumentPatch,
   suggestDocumentPatch,
@@ -1172,6 +1176,7 @@ describe("what a made page remembers it shows (documents.follows)", () => {
     source: string;
     page: number;
     seen: { revision: number; version: string | null };
+    from: Array<{ revision: number; version: string | null }>;
     known: string[];
     places: Record<
       string,
@@ -1387,6 +1392,24 @@ describe("what a made page remembers it shows (documents.follows)", () => {
     expect(await follows(pageId)).toEqual({ ...made, page: 2 });
   });
 
+  it("names that are behind the document keep the old seen, and the save goes on", async () => {
+    const { sourceId, pageId, deck, revision } = await makeSlides();
+    const made = (await follows(pageId))!;
+    // The document moved without its names (a copy replaced the text).
+    await q(
+      `update documents set content_revision = content_revision + 1 where id = $1`,
+      [sourceId]
+    );
+    await caller().saveSlides({
+      documentId: pageId,
+      baseRevision: revision,
+      deck: moveSlide(deck, 0, 1),
+    });
+    const saved = (await follows(pageId))!;
+    expect(saved.page).toBe(2);
+    expect(saved.seen).toEqual(made.seen);
+  });
+
   it("is in no event the page's create owes", async () => {
     const { pageId } = await makeSlides();
     const created = h.appended.filter(
@@ -1394,5 +1417,60 @@ describe("what a made page remembers it shows (documents.follows)", () => {
     );
     expect(created.length).toBeGreaterThan(0);
     expect(JSON.stringify(created)).not.toContain("follows");
+  });
+  it("the document moves while the page is open: the save says what the saver had, and the change stays newer", async () => {
+    // Paragraphs of six words or more keep their name when they are reworded.
+    const before =
+      "# Plan\n\nWe open the new venue on the harbour this summer.\n\n## Why now\n\nThe terrace is ready and the kitchen passes its inspection on Monday.\n\n## Next\n\nWe hire two cooks and one manager before the doors open.\n";
+    const { sourceId, pageId } = await makeFrom(SLIDES, before);
+    const read = await caller().slides({ documentId: pageId });
+    if (read.state !== "ready") throw new Error(read.state);
+    const { deck, revision } = read as { deck: Deck; revision: number };
+    const made = (await follows(pageId))!;
+    // A person saves the document while the page is open.
+    await db.transaction((tx) =>
+      claimDocumentRevision(
+        tx,
+        sourceId,
+        undefined,
+        { authorKind: "user", authorId: USER },
+        { content: before.replace("on Monday.", "on Friday evening.") }
+      )
+    );
+    expect(
+      (
+        await q<{ content_revision: number }>(
+          `select content_revision from documents where id = $1`,
+          [sourceId]
+        )
+      )[0]!.content_revision
+    ).toBe(2);
+    // The page, which still shows the words it had, is saved.
+    await caller().saveSlides({
+      documentId: pageId,
+      baseRevision: revision,
+      deck: moveSlide(deck, 0, 1),
+    });
+    const saved = (await follows(pageId))!;
+    expect(saved.page).toBe(2);
+    // Its words are still the first revision's, and it says so.
+    expect(saved.from).toEqual(made.from);
+    expect(saved.seen).toEqual(made.seen);
+    // Nothing of it is taken as handled: the same names, the same fingerprints.
+    expect(saved.known).toEqual(made.known);
+    expect(saved.places).toEqual(made.places);
+    // So the changed paragraph is still newer than the page: the fingerprint
+    // the document holds for its name is not the one the page remembers.
+    const [names] = await q<{ blocks: Array<{ n: string; h: string }> }>(
+      `select blocks from document_block_names where document_id = $1`,
+      [sourceId]
+    );
+    const current = new Map(names!.blocks.map((b) => [b.n, b.h]));
+    const newer = Object.values(saved.places)
+      .flat()
+      .filter(
+        (p) => p.s === "f" && current.has(p.n) && current.get(p.n) !== p.h
+      );
+    expect(newer).toHaveLength(1);
   });
 });

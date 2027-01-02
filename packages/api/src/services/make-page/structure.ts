@@ -27,7 +27,7 @@ import { assertHtmlPage } from "../document-patch/html-page-check.js";
 import { readCurrentDocumentBody } from "../document-patch/read-document-at.js";
 import { auditLog } from "../../utils/audit-log.js";
 import type { DocumentRow } from "../../utils/document-edit-access.js";
-import { followsAfterSave } from "./follows.js";
+import { followsAfterSave, type NewFollows } from "./follows.js";
 import { isPageEdited, readMadeFrom, type MadeFrom } from "./make-page.js";
 
 const logger = createLogger({ module: "page-structure" });
@@ -159,7 +159,7 @@ export class StructureRefusedError extends Error {
   }
 }
 
-export async function saveStructure(input: {
+interface StructureSave {
   userId: string;
   sessionId: string | null;
   page: DocumentRow;
@@ -167,24 +167,19 @@ export async function saveStructure(input: {
   structure: object;
   /** Its printed result. */
   content: string;
-  /** Its texts and tables, each with the place it stands at (`follows.ts`). */
-  texts: readonly PageText[];
   /** The revision the person's editor read: a page changed since is refused. */
   baseRevision: number;
   /** What the history calls a step of it. */
   step: string;
-}): Promise<{ revision: number }> {
-  const { page, userId, content } = input;
-  assertHtmlPage({ content });
-  const event = {
-    subjectType: "document",
-    action: "update",
-    subjectId: page.id,
-    userId,
-    workspaceId: page.workspaceId ?? null,
-    sessionId: input.sessionId,
-    data: { id: page.id, title: page.title },
-  } as const;
+}
+
+export async function saveStructure(
+  input: StructureSave & {
+    /** Its texts and tables, each with the place it stands at (`follows.ts`). */
+    texts: readonly PageText[];
+  }
+): Promise<{ revision: number }> {
+  const { page, userId } = input;
   // The editor saves every few seconds. The history keeps a step to go back
   // to, never every save: the page as it stood, once the last step is
   // old enough.
@@ -205,7 +200,47 @@ export async function saveStructure(input: {
     texts: input.texts,
     step,
   });
+  return writeStructure(input, follows, step);
+}
+
+/**
+ * The write of "use the newest words" (`newest-words.ts`), and only of it: the
+ * record it stores says which words follow the document, so no editor route
+ * may pass one (pinned by `page-follows-stays-home`). Always cuts a step of
+ * the history, and runs `guard` inside the transaction, before the claim.
+ */
+export async function storeBroughtStructure(
+  input: StructureSave & {
+    follows: NewFollows;
+    guard: (
+      tx: Parameters<Parameters<typeof db.transaction>[0]>[0]
+    ) => Promise<void>;
+  }
+): Promise<{ revision: number }> {
+  return writeStructure(input, input.follows, true, input.guard);
+}
+
+async function writeStructure(
+  input: StructureSave,
+  follows: NewFollows | null,
+  step: boolean,
+  guard?: (
+    tx: Parameters<Parameters<typeof db.transaction>[0]>[0]
+  ) => Promise<void>
+): Promise<{ revision: number }> {
+  const { page, userId, content } = input;
+  assertHtmlPage({ content });
+  const event = {
+    subjectType: "document",
+    action: "update",
+    subjectId: page.id,
+    userId,
+    workspaceId: page.workspaceId ?? null,
+    sessionId: input.sessionId,
+    data: { id: page.id, title: page.title },
+  } as const;
   const { revision, owed } = await db.transaction(async (tx) => {
+    await guard?.(tx);
     // Owed before the claim, whose upload is the last step.
     const owedUpdate = await oweEvent(tx, { ...event, delivery: "full" });
     const claimed = await claimDocumentRevision(

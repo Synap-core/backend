@@ -32824,6 +32824,22 @@ export interface MadePage {
 	/** When it last changed: what tells two of one template apart. */
 	changedAt: Date;
 }
+/** What the line over the page says. */
+export type NewestWords = {
+	added: number;
+	/** Texts with a changed paragraph the press could not bring: they stay as they are. */
+	left: number;
+	/** Whether THIS caller's press would be accepted (same checks as the press). */
+	mayPress: boolean;
+	/** The page revision this was counted at: what a press is against. */
+	page: number;
+	removed: number;
+	state: "ready";
+	/** Texts the press would change. */
+	texts: number;
+} | {
+	state: "unavailable";
+};
 /** What `documents.get` says about the entity a document belongs to. */
 export interface DocumentOwner {
 	entityId: string;
@@ -59988,6 +60004,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				changed?: undefined;
 				madeFrom: null;
 				mine?: undefined;
+				newest?: undefined;
 				source?: undefined;
 			} | {
 				changed: boolean;
@@ -59999,6 +60016,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					revision: number;
 				};
 				mine: boolean;
+				newest: NewestWords | null;
 				source: {
 					id: string;
 					revision: number;
@@ -60136,6 +60154,18 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				documentId: string;
 				message: string;
 				status: string;
+			};
+		}>;
+		useNewestWords: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				baseRevision: number;
+				documentId: string;
+			};
+			meta: object;
+			output: {
+				left: number;
+				revision: number;
+				texts: number;
 			};
 		}>;
 		versions: import("@trpc/server").TRPCBuiltRouter<{

@@ -67,8 +67,11 @@ export * from "./utils/document-version-storage.js";
 export * from "./utils/claim-document-revision.js";
 export {
   nameTextAsItStands,
+  namesOfText,
+  namesRowOf,
   type NamedText,
 } from "./utils/keep-block-names.js";
+export { splitNamedBlocks } from "./utils/match-block-names.js";
 export * from "./utils/html-page.js";
 export * from "./utils/page-preview.js";
 export * from "./utils/skill-version-context.js";

@@ -91,6 +91,39 @@ export async function keepBlockNames(
   }
 }
 
+/**
+ * The names row as it is, when a reader only asks whether paragraphs changed
+ * and must not read the text. Nothing here vouches that the row describes the
+ * text (`namesOfText` does that, by reading it): `writtenAt` lets the reader
+ * see whether the document's row moved after it. Undefined when there is no
+ * row or the read fails.
+ */
+export async function namesRowOf(
+  database: typeof db,
+  documentId: string
+): Promise<
+  | { revision: number; writtenAt: Date; blocks: { n: string; h: string }[] }
+  | undefined
+> {
+  try {
+    const [row] = await database
+      .select({
+        revision: documentBlockNames.contentRevision,
+        writtenAt: documentBlockNames.updatedAt,
+        blocks: documentBlockNames.blocks,
+      })
+      .from(documentBlockNames)
+      .where(eq(documentBlockNames.documentId, documentId));
+    return row;
+  } catch (err) {
+    logger.error(
+      { failure: err instanceof Error ? err.name : typeof err, documentId },
+      "paragraph names could not be read"
+    );
+    return undefined;
+  }
+}
+
 /** A paragraph of a text: its lasting name, its fingerprint and its words. */
 export interface NamedText {
   n: string;
@@ -174,6 +207,62 @@ export async function nameTextAsItStands(
         revision,
       },
       "paragraph names could not be read for a page: it follows nothing"
+    );
+    return undefined;
+  }
+}
+
+/**
+ * The names of a text, READ and never written: the paragraphs with their names
+ * and fingerprints, with the revision and checksum the row describes. Only
+ * when the row describes exactly this text (checksum and every fingerprint);
+ * undefined when it has none, is behind, or anything fails.
+ */
+export async function namesOfText(
+  database: typeof db,
+  text: { documentId: string; content: string }
+): Promise<
+  { revision: number; checksum: string; paragraphs: NamedText[] } | undefined
+> {
+  const { documentId, content } = text;
+  if (content.length > NAMED_TEXT_MAX_CHARS || content.startsWith("yjs:"))
+    return undefined;
+  try {
+    const [row] = await database
+      .select({
+        revision: documentBlockNames.contentRevision,
+        checksum: documentBlockNames.contentChecksum,
+        blocks: documentBlockNames.blocks,
+      })
+      .from(documentBlockNames)
+      .where(eq(documentBlockNames.documentId, documentId));
+    const behind = (why: string) => {
+      logger.info(
+        { documentId, why },
+        "paragraph names do not describe the text"
+      );
+      return undefined;
+    };
+    if (!row) return behind("no-row");
+    if (row.checksum !== fileChecksum(content)) return behind("checksum");
+    const paragraphs = splitNamedBlocks(content);
+    if (
+      paragraphs.length !== row.blocks.length ||
+      !paragraphs.every((p, i) => p.hash === row.blocks[i]!.h)
+    )
+      return behind("blocks");
+    return {
+      revision: row.revision,
+      checksum: row.checksum,
+      paragraphs: row.blocks.map((b, i) => ({
+        ...b,
+        text: paragraphs[i]!.text,
+      })),
+    };
+  } catch (err) {
+    logger.error(
+      { failure: err instanceof Error ? err.name : typeof err, documentId },
+      "paragraph names could not be read: nothing is brought"
     );
     return undefined;
   }

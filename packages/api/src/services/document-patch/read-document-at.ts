@@ -327,6 +327,44 @@ export interface DocumentAtRead {
 }
 
 /**
+ * Which version a caller reads when they ask for `at`: a project guest reads
+ * RELEASED versions only, so `latest` (the working draft) reads as the current
+ * release, and a version ref must be a release at or before it. With no
+ * release there is nothing to read (NO_RELEASE). The one place that says it.
+ */
+async function refOf(
+  userId: string,
+  document: DocumentRow,
+  at: string | undefined
+): Promise<{ guest: boolean; ref: DocumentAtRef }> {
+  const parsed = parseDocumentAt(at);
+  const guest = await isReleasedOnlyReader(userId, document);
+  return {
+    guest,
+    ref: guest && parsed.kind === "latest" ? { kind: "released" } : parsed,
+  };
+}
+
+/**
+ * The newest version of a document the caller may open, without reading its
+ * body: a release's version number for who reads releases only (a miss is the
+ * typed NOT_FOUND of `readDocumentAt`), else the working text, `release: null`.
+ */
+export async function newestOpenable(
+  userId: string,
+  documentId: string
+): Promise<{
+  document: DocumentRow;
+  release: { id: string; version: number } | null;
+}> {
+  const document = await loadReadableDocument(userId, documentId);
+  const { ref } = await refOf(userId, document, undefined);
+  if (ref.kind === "latest") return { document, release: null };
+  const row = await resolveVersionRow(document, ref);
+  return { document, release: { id: row.id, version: row.version } };
+}
+
+/**
  * Read `documentId` at `at`, on the caller's read floor (the floor
  * `documents.get` uses). A miss is a typed NOT_FOUND (`cause.reasonCode`, one
  * of {@link DOCUMENT_AT_MISS}), never a 500 and never another row.
@@ -337,14 +375,8 @@ export async function readDocumentAt(
   at: string | undefined
 ): Promise<DocumentAtRead> {
   const document = await loadReadableDocument(userId, documentId);
-  const parsed = parseDocumentAt(at);
   const asked = (at ?? "").trim() || DOCUMENT_AT_LATEST;
-  // A project guest reads RELEASED versions only: `latest` (the working draft)
-  // reads as the current release, and a version ref must be a release at or
-  // before it. With no release there is nothing to read (NO_RELEASE).
-  const guest = await isReleasedOnlyReader(userId, document);
-  const ref: DocumentAtRef =
-    guest && parsed.kind === "latest" ? { kind: "released" } : parsed;
+  const { guest, ref } = await refOf(userId, document, at);
   if (ref.kind === "latest") {
     const body = await readCurrentDocumentBody(document);
     return {

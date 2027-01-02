@@ -99,6 +99,7 @@ vi.mock("../utils/split-brain-service.js", async (importOriginal) => ({
   isPodReadOnly: async () => false,
 }));
 
+import { claimDocumentRevision, db } from "@synap/database";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import { loadReadableDocument } from "../utils/document-edit-access.js";
 import { documentsRouter } from "./documents.js";
@@ -171,6 +172,7 @@ const pageRow = async (id: string) =>
   )[0]!;
 const BLANK = { type: "page", template: "blank" } as const;
 const REPORT = { type: "page", template: "report" } as const;
+const DECK = { type: "slides", template: "pitch" } as const;
 
 const htmlCount = async () =>
   (
@@ -637,6 +639,161 @@ describe("documents.makePage", () => {
       // Its owner's page is drawn from the text as it is.
       const own = await caller().makePage({ documentId: src.id, ...BLANK });
       expect(await bodyOf(own.pageId)).toContain("Later words.");
+    });
+
+    describe("a page that follows its document, read by somebody who may not read its newest words", () => {
+      const WORKING =
+        "# Plan\n\n## Why now\n\nThe working words of this plan are long enough to keep a name.\n";
+      const RELEASED =
+        "# Plan\n\n## Why now\n\nThe released words of this plan are long enough to keep a name.\n";
+      const REWORDED = WORKING.replace("keep a name", "keep a lasting name");
+      /** A person saves the document: its words, its revision and its names. */
+      const saveWords = (docId: string, content: string) =>
+        db.transaction((tx) =>
+          claimDocumentRevision(
+            tx,
+            docId,
+            undefined,
+            { authorKind: "user", authorId: USER },
+            { content, checkpoint: { message: "edit" } }
+          )
+        );
+      /** The owner's page of the document, in the owner's space. */
+      const pageOf = async (src: { id: string }) => {
+        const { pageId } = await caller().makePage({
+          documentId: src.id,
+          ...DECK,
+        });
+        await q(`update documents set workspace_id = $2 where id = $1`, [
+          pageId,
+          WS,
+        ]);
+        return pageId;
+      };
+      /**
+       * Somebody who edits the owner's page (an editor of its space) and reads
+       * the document through a guest share: releases only.
+       */
+      async function editorWhoReadsReleases(docId: string) {
+        const [who, project, entity] = [1, 2, 3].map(() => randomUUID());
+        await q(
+          `insert into users (id, email, user_type) values ($1,$2,'human')`,
+          [who, `${who}@x.test`]
+        );
+        await q(
+          `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'editor')`,
+          [randomUUID(), WS, who]
+        );
+        await q(
+          `insert into project_members (id, project_id, user_id, role) values ($1,$2,$3,'guest')`,
+          [randomUUID(), project, who]
+        );
+        await q(
+          `insert into entities (id, user_id, workspace_id, title, document_id)
+           select $1, user_id, workspace_id, 'Plan', id from documents where id = $2`,
+          [entity, docId]
+        );
+        await q(
+          `insert into relations (id, user_id, workspace_id, source_entity_id, target_entity_id, type)
+           values ($1,$2,null,$3,$4,'visible_to')`,
+          [randomUUID(), USER, entity, project]
+        );
+        return { id: who!, call: caller({ userId: who, workspaceId: WS }) };
+      }
+
+      it("who reads releases only is told nothing of the working text: no count, no text, no press", async () => {
+        const src = await podWide(WORKING, RELEASED);
+        const pageId = await pageOf(src);
+        await saveWords(src.id, REWORDED);
+        // The owner of the page is told how many texts changed: so the rest
+        // of this test is about the other reader, not about an empty answer.
+        const owner = await caller().pageSource({ documentId: pageId });
+        expect(owner.newest).toMatchObject({ state: "ready" });
+        if (owner.newest?.state !== "ready") throw new Error();
+        expect(owner.newest.texts).toBeGreaterThan(0);
+        const guest = await editorWhoReadsReleases(src.id);
+        const before = await guest.call.pageSource({ documentId: pageId });
+        expect(before.newest).toBeNull();
+        await saveWords(
+          src.id,
+          WORKING.replace("keep a name", "keep a name for good")
+        );
+        const after = await guest.call.pageSource({ documentId: pageId });
+        // Nothing they are told moves when the working text moves.
+        expect(after).toEqual(before);
+        expect(JSON.stringify(after)).not.toMatch(/lasting|for good/);
+        const page = await pageRow(pageId);
+        await expect(
+          guest.call.useNewestWords({
+            documentId: pageId,
+            baseRevision: page.content_revision,
+          })
+        ).rejects.toMatchObject({ code: "FORBIDDEN" });
+        expect(await pageRow(pageId)).toEqual(page);
+        expect(await bodyOf(pageId)).not.toMatch(/lasting|for good/);
+      });
+
+      it("they are told of a newer release, and of nothing else", async () => {
+        const src = await podWide(WORKING, RELEASED);
+        const pageId = await pageOf(src);
+        const guest = await editorWhoReadsReleases(src.id);
+        const first = await guest.call.pageSource({ documentId: pageId });
+        expect(first).toMatchObject({ changed: false });
+        // The working text moving is not a release.
+        await saveWords(src.id, REWORDED);
+        expect(await guest.call.pageSource({ documentId: pageId })).toEqual(
+          first
+        );
+        // A newer release is.
+        const release = randomUUID();
+        h.blobs.set(`versions/${release}`, "# Plan\n\nReleased again.\n");
+        await q(
+          `insert into document_versions (id, document_id, version, content, storage_key, mime_type, size, author, author_id, kind, release_number, released_by, released_at, created_at)
+           values ($1,$2,50,'x',$3,'text/markdown',0,'user',$4,'release',2,$4,now(),now())`,
+          [release, src.id, `versions/${release}`, USER]
+        );
+        await q(`update documents set released_version_id = $2 where id = $1`, [
+          src.id,
+          release,
+        ]);
+        expect(
+          await guest.call.pageSource({ documentId: pageId })
+        ).toMatchObject({ changed: true, source: { revision: 50 } });
+      });
+
+      it("who edits the page but cannot read the document is told nothing of it, and cannot press", async () => {
+        const src = await podWide(WORKING);
+        const reader = await readerOf(src.id, "viewer");
+        const { pageId } = await reader.call.makePage({
+          documentId: src.id,
+          ...DECK,
+        });
+        await saveWords(src.id, REWORDED);
+        // While they can read the document, they are told.
+        const reading = await reader.call.pageSource({ documentId: pageId });
+        expect(reading.newest).toMatchObject({ state: "ready" });
+        await q(`delete from project_members where user_id = $1`, [reader.id]);
+        const before = await reader.call.pageSource({ documentId: pageId });
+        await saveWords(
+          src.id,
+          WORKING.replace("keep a name", "keep a name for good")
+        );
+        const after = await reader.call.pageSource({ documentId: pageId });
+        expect(after).toEqual(before);
+        expect(after).toMatchObject({
+          source: null,
+          changed: false,
+          newest: null,
+        });
+        const page = await pageRow(pageId);
+        await expect(
+          reader.call.useNewestWords({
+            documentId: pageId,
+            baseRevision: page.content_revision,
+          })
+        ).rejects.toMatchObject({ code: "FORBIDDEN" });
+        expect(await pageRow(pageId)).toEqual(page);
+      });
     });
 
     it("makes nothing for them of a document with no release", async () => {

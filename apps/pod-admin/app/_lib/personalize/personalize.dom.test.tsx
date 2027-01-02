@@ -24,6 +24,7 @@ import {
   type ReactNode,
 } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { PERSONALIZE_CATALOGS } from "./copy";
 import { setAmbientCatalogLocale } from "@synap-core/types/i18n";
 
 (
@@ -71,6 +72,9 @@ const h = vi.hoisted(() => ({
   /** What savePageTemplate refuses with, if anything. */
   keepRefused: null as string | null,
   source: { isError: false, data: undefined as unknown },
+  /** `documents.useNewestWords`: what was pressed, and how the pod answers. */
+  brought: [] as Record<string, unknown>[],
+  bring: "ok" as "ok" | "CONFLICT",
   refetched: 0,
   text: { isError: false } as { isError: boolean },
   templates: { isError: false, list: [] as unknown[] },
@@ -268,6 +272,25 @@ vi.mock("../../../lib/trpc", async () => {
                 : { pages: h.pages.list, truncated: false },
               h.pages.isError
             ),
+        },
+        useNewestWords: {
+          useMutation: (opts?: { onSuccess?: () => void }) => {
+            const [error, setError] = react.useState<unknown>(null);
+            return {
+              isPending: false,
+              isError: !!error,
+              error,
+              mutate: (input: Record<string, unknown>) => {
+                h.brought.push(input);
+                if (h.bring !== "ok") {
+                  setError({ data: { code: h.bring } });
+                  return;
+                }
+                setError(null);
+                opts?.onSuccess?.();
+              },
+            };
+          },
         },
         makePage: {
           useMutation: (opts?: { onSuccess?: (m: Made) => void }) => {
@@ -681,6 +704,8 @@ beforeEach(() => {
   document.body.appendChild(host);
   root = createRoot(host);
   h.sent = [];
+  h.brought = [];
+  h.bring = "ok";
   h.make = "ok";
   h.source = { isError: false, data: undefined };
   h.refetched = 0;
@@ -2161,6 +2186,103 @@ describe("the note on a made page", () => {
     await click(named("Replace the changes"));
     expect(h.sent.map((s) => s.replaceEdits)).toEqual([false, true]);
     expect(h.toasts).toHaveLength(1);
+  });
+
+  describe("a page that follows its document", () => {
+    const follows = (newest: Record<string, unknown>, over = {}) =>
+      made({ changed: true, newest, ...over });
+    const ready = (o: Record<string, unknown> = {}) => ({
+      state: "ready",
+      page: 3,
+      texts: 2,
+      left: 0,
+      added: 0,
+      removed: 0,
+      mayPress: true,
+      ...o,
+    });
+
+    it("says how many texts changed, and one press brings them in, in place of Regenerate", async () => {
+      h.source = follows(ready());
+      mount(<SourceChangedNote pageId={PAGE} />);
+      expect(host.textContent).toContain("2 texts changed in the document.");
+      expect(named("Regenerate")).toBeUndefined();
+      await click(named("Use the newest words"));
+      expect(h.brought).toEqual([{ documentId: PAGE, baseRevision: 3 }]);
+      expect(h.sent).toEqual([]);
+      expect(h.toasts).toHaveLength(1);
+    });
+
+    it("counts added and removed paragraphs without a press for them", () => {
+      h.source = follows(ready({ texts: 0, added: 1, removed: 2 }));
+      mount(<SourceChangedNote pageId={PAGE} />);
+      expect(host.textContent).toContain(
+        "3 paragraphs were added or removed in the document."
+      );
+      expect(named("Use the newest words")).toBeUndefined();
+    });
+
+    it("says nothing when nothing on it changed", () => {
+      h.source = follows(ready({ texts: 0 }));
+      mount(<SourceChangedNote pageId={PAGE} />);
+      expect(host.innerHTML).toBe("");
+    });
+
+    it("says it in French too: the line, the left-over line and the button", () => {
+      for (const key of ["newest.line", "newest.left", "newest.use"] as const) {
+        expect(PERSONALIZE_CATALOGS.fr[key]).toBeTruthy();
+        expect(PERSONALIZE_CATALOGS.fr[key]).not.toBe(
+          PERSONALIZE_CATALOGS.en[key]
+        );
+      }
+      expect(PERSONALIZE_CATALOGS.fr["newest.left"]).toContain(
+        "restent tels quels"
+      );
+    });
+
+    it("whoever the press would refuse is told the count, and is not offered it", () => {
+      h.source = follows(ready({ mayPress: false }));
+      mount(<SourceChangedNote pageId={PAGE} />);
+      expect(host.textContent).toContain("2 texts changed");
+      expect(named("Use the newest words")).toBeUndefined();
+    });
+
+    it("somebody who is not the page's owner but may press is offered it", async () => {
+      h.source = follows(ready(), { mine: false });
+      mount(<SourceChangedNote pageId={PAGE} />);
+      await click(named("Use the newest words"));
+      expect(h.brought).toEqual([{ documentId: PAGE, baseRevision: 3 }]);
+    });
+
+    it("says how many texts could not be brought, and that they stay as they are", () => {
+      h.source = follows(ready({ texts: 2, left: 1 }));
+      mount(<SourceChangedNote pageId={PAGE} />);
+      expect(host.textContent).toContain("3 texts changed in the document.");
+      expect(host.textContent).toContain(
+        "1 text couldn’t be brought: it stays as it is."
+      );
+      expect(named("Use the newest words")).toBeDefined();
+    });
+
+    it("a page that moved meanwhile says so, and nothing is toasted", async () => {
+      h.bring = "CONFLICT";
+      h.source = follows(ready());
+      mount(<SourceChangedNote pageId={PAGE} />);
+      await click(named("Use the newest words"));
+      expect(host.querySelector("[role=alert]")?.textContent).toContain(
+        "changed meanwhile"
+      );
+      expect(h.toasts).toEqual([]);
+    });
+
+    it("where the words cannot be brought, the lines above stay as they were", async () => {
+      h.source = follows({ state: "unavailable" });
+      mount(<SourceChangedNote pageId={PAGE} />);
+      expect(host.textContent).toContain("changed since this page was made");
+      await click(named("Regenerate"));
+      expect(h.sent).toHaveLength(1);
+      expect(named("Use the newest words")).toBeUndefined();
+    });
   });
 
   it("a source you cannot open is said, with no Regenerate", () => {

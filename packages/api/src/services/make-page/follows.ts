@@ -19,7 +19,13 @@
 
 import { createHash } from "node:crypto";
 import { createLogger } from "@synap-core/core";
-import { db, documents, eq, nameTextAsItStands } from "@synap/database";
+import {
+  db,
+  documentBlockNames,
+  documents,
+  eq,
+  nameTextAsItStands,
+} from "@synap/database";
 import {
   blocksOf,
   pageFromMade,
@@ -275,6 +281,41 @@ export async function followsOfNewPage(input: {
 // A page saved
 // ---------------------------------------------------------------------------
 
+/** The words a text shows, counted as a reader would. */
+const wordsIn = (text: PageText): number =>
+  (text.lines
+    ? text.lines.map((l) => l.runs.map((r) => r.text).join("")).join(" ")
+    : text.table
+      ? tableKey(text.table)
+      : ""
+  )
+    .split(/\s+/)
+    .filter(Boolean).length;
+
+/** Words from which a text that repeats a followed one follows it too. */
+export const COPY_MIN_WORDS = 6;
+
+/** The paragraphs of a followed text whose words are exactly `want`, or null. */
+function copyOf(
+  old: PageFollows["places"],
+  want: readonly string[]
+): { at: string; paras: FollowsPara[] } | null {
+  if (want.length === 0) return null;
+  for (const [from, paras] of Object.entries(old)) {
+    let at = 0;
+    const whole = paras.every((p, i) => {
+      if (p.g && i > 0) return true;
+      if (p.s !== "f" || p.l <= 0 || at + p.l > want.length) return false;
+      const same = hashWords(want.slice(at, at + p.l).join("")) === p.d;
+      at += p.l;
+      return same;
+    });
+    if (whole && at === want.length)
+      return { at: from, paras: paras.map((p) => ({ ...p })) };
+  }
+  return null;
+}
+
 /**
  * The places after a save: each text the record knew keeps its paragraphs
  * while the page still shows their words. Compared from both ends, paragraph
@@ -336,6 +377,40 @@ export function carryPlaces(
       }));
     });
   }
+  // A text the record did not know that shows, word for word, a followed text
+  // follows the same paragraphs, when it is a copy and not a coincidence: six
+  // words or more, or every text of its slide is a copy of a text of one other
+  // slide under the very same object (a duplicated slide). A short text typed
+  // on a new slide stays the person's own.
+  const copies = new Map<string, { at: string; paras: FollowsPara[] }>();
+  for (const text of texts) {
+    const paras = old[text.at];
+    if (paras && paras.length > 0) continue;
+    const found = copyOf(old, wantOf(text));
+    if (found) copies.set(text.at, found);
+  }
+  const slideOf = (at: string) => at.slice(0, at.indexOf("/"));
+  const objectOf = (at: string) => at.slice(at.indexOf("/") + 1);
+  const wholeSlide = (at: string): boolean => {
+    if (!at.includes("/")) return false;
+    const slide = slideOf(at);
+    const mine = texts.filter((t) => t.at.startsWith(`${slide}/`));
+    const from = copies.get(at)!.at;
+    return mine.every((t) => {
+      const c = copies.get(t.at);
+      return (
+        !!c &&
+        c.at.includes("/") &&
+        slideOf(c.at) === slideOf(from) &&
+        objectOf(c.at) === objectOf(t.at)
+      );
+    });
+  };
+  for (const text of texts) {
+    const found = copies.get(text.at);
+    if (found && (wordsIn(text) >= COPY_MIN_WORDS || wholeSlide(text.at)))
+      places[text.at] = found.paras;
+  }
   return places;
 }
 
@@ -345,12 +420,39 @@ export const PAGE_SEEN_MESSAGE = {
   fr: "Gardé avec une page enregistrée",
 } as const;
 
-/** The document as the saver had it: its revision, and its version when one is kept. */
+/**
+ * Does the document still hold exactly the paragraphs the page handled, with
+ * the words the page shows for each one it follows? No new name, no removed
+ * name, no followed paragraph with another fingerprint.
+ */
+export function inStep(
+  blocks: readonly { n: string; h: string }[],
+  record: Pick<PageFollows, "known" | "places">
+): boolean {
+  const now = new Map(blocks.map((b) => [b.n, b.h]));
+  if (now.size !== blocks.length || now.size !== record.known.length)
+    return false;
+  if (!record.known.every((n) => now.has(n))) return false;
+  return Object.values(record.places).every((paras) =>
+    paras.every((p) => p.s !== "f" || now.get(p.n) === p.h)
+  );
+}
+
+/**
+ * The document as the saver had it: its revision, and its version when one is
+ * kept. Only while the page is in step with the document (`inStep`) is the
+ * document's current revision what the saver saw: the editors show the page's
+ * STORED words, so a document that moved on was not on screen. (A later step
+ * opens pages with today's words, and changes this.) The revision is the names
+ * row's own, so the two can never disagree; a row behind the text, or one that
+ * cannot be read, keeps what the page had.
+ */
 async function seenAtSave(input: {
   userId: string;
   sourceId: string;
   lang: PageLanguage;
   old: Seen;
+  record: Pick<PageFollows, "known" | "places">;
   /** The page cuts a step of its history with this save. */
   step: boolean;
 }): Promise<Seen> {
@@ -358,7 +460,20 @@ async function seenAtSave(input: {
     const document = await loadReadableDocument(input.userId, input.sourceId);
     // Who reads releases only never had the working text on screen.
     if (await isReleasedOnlyReader(input.userId, document)) return input.old;
-    const { contentRevision: revision } = document;
+    const [names] = await db
+      .select({
+        revision: documentBlockNames.contentRevision,
+        blocks: documentBlockNames.blocks,
+      })
+      .from(documentBlockNames)
+      .where(eq(documentBlockNames.documentId, input.sourceId));
+    if (
+      !names ||
+      names.revision !== document.contentRevision ||
+      !inStep(names.blocks, input.record)
+    )
+      return input.old;
+    const { revision } = names;
     let version = input.old.revision === revision ? input.old.version : null;
     // As today, a person who may not edit the document leaves no trace in its
     // history: then only the revision is kept.
@@ -411,6 +526,7 @@ export async function followsAfterSave(input: {
       old.page !== input.baseRevision
     )
       return null;
+    const places = carryPlaces(old.places, input.texts);
     return {
       v: 1,
       source: old.source,
@@ -419,11 +535,12 @@ export async function followsAfterSave(input: {
         sourceId: old.source,
         lang: madeFrom.lang,
         old: old.seen,
+        record: { known: old.known, places },
         step: input.step,
       }),
       from: old.from,
       known: old.known,
-      places: carryPlaces(old.places, input.texts),
+      places,
     };
   } catch (error) {
     logger.error(
