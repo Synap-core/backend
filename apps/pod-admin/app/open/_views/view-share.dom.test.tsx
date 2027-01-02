@@ -299,7 +299,7 @@ it("a view's page shares it: check, preview, send, what they open, stop", async 
 
   // Check: the person, by the address typed; what they would get is said.
   await act(async () => {
-    const field = page.querySelector("input")!;
+    const field = page.querySelector("input:not([type=file])")!;
     Object.getOwnPropertyDescriptor(
       HTMLInputElement.prototype,
       "value"

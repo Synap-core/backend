@@ -232,6 +232,22 @@ describe("a thread about a document / entity is the private sub-thread of its ON
   });
 });
 
+describe("a thread about a saved view", () => {
+  it("is the private sub-thread of the view's ONE room too", async () => {
+    privateThread.mockClear();
+    await resolveOrCreateChannel({
+      userId: USER,
+      channelType: ChannelType.THREAD,
+      contextObjectType: "view",
+      contextObjectId: ENTITY,
+    });
+    expect(privateThread).toHaveBeenCalledWith(
+      expect.objectContaining({ ref: { type: "view", id: ENTITY } })
+    );
+    expect(state.inserted).toBe(null);
+  });
+});
+
 describe("thread on a non-object context (rung 4 safety)", () => {
   it("SAFETY — a NON-entity context object is never fed to the entity rung", async () => {
     state.channel = null;
@@ -241,13 +257,13 @@ describe("thread on a non-object context (rung 4 safety)", () => {
       userId: USER,
       channelType: ChannelType.THREAD,
       workspaceId: WORKSPACE,
-      contextObjectType: "view",
+      contextObjectType: "project",
       contextObjectId: ENTITY,
     });
 
     expect(
       state.relationLookups,
-      "a view/proposal id is not an entity id — passing it as " +
+      "a project/proposal id is not an entity id — passing it as " +
         "`relatedEntityIds` would be FABRICATING an input to make a rung fire"
     ).toBe(0);
     expect(state.inserted?.projectId).toBe(null);
