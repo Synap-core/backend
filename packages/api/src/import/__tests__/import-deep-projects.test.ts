@@ -87,20 +87,20 @@ describe("deepStructureImportItems: the pod's projects", () => {
 
 describe("deepStructureImportItems: a project of another space is never applied (finding d6f57783)", () => {
   const OTHER_WS = "22222222-2222-2222-2222-222222222222";
-  // The S1 case: a vault essay filed into "Soirées Bordeaux", a nightlife
-  // map whose home is another space.
-  const NIGHTLIFE = "55555555-5555-5555-5555-555555555555";
+  // The S1 case: a vault essay filed into "Trail Maps", a hiking
+  // guide whose home is another space.
+  const TRAILS = "55555555-5555-5555-5555-555555555555";
   const ESSAYS = "66666666-6666-6666-6666-666666666666";
   const POD_WIDE = "77777777-7777-7777-7777-777777777777";
   const offered = [
-    { id: NIGHTLIFE, name: "Soirées Bordeaux", spaceIds: [OTHER_WS] },
+    { id: TRAILS, name: "Trail Maps", spaceIds: [OTHER_WS] },
     { id: ESSAYS, name: "Essays", spaceIds: [OTHER_WS, WS] },
     { id: POD_WIDE, name: "Life", spaceIds: [] },
   ];
   const run = (pick: string, opts: { runWorkspaceId?: string } = {}) =>
     deepStructureImportItems(
       // The note names all three, so only the space rule can drop a pick.
-      [note("IA", "Essays, Soirées Bordeaux, Life : un essai sur l'IA")],
+      [note("IA", "Essays, Trail Maps, Life : un essai sur l'IA")],
       clientPicking(pick).client,
       {
         validSlugs: new Set(["task", "note"]),
@@ -113,7 +113,7 @@ describe("deepStructureImportItems: a project of another space is never applied 
     ops.flatMap((o) => (o.op === "create_entity" ? [o.projectId] : []));
 
   it("drops a pick whose project does not span the note's space", async () => {
-    const { operations } = await run(NIGHTLIFE);
+    const { operations } = await run(TRAILS);
     expect(projectIds(operations).length).toBeGreaterThan(0);
     for (const id of projectIds(operations)) expect(id).toBeUndefined();
   });
@@ -194,7 +194,7 @@ describe("deepStructureImportItems: the pick needs evidence from the note", () =
 describe("projectsForImport: what the model is offered", () => {
   const OTHER_WS = "22222222-2222-2222-2222-222222222222";
   const projects = [
-    { id: "a", name: "Soirées Bordeaux", spaceIds: [OTHER_WS] },
+    { id: "a", name: "Trail Maps", spaceIds: [OTHER_WS] },
     { id: "b", name: "Essays", spaceIds: [WS] },
     { id: "c", name: "Uses the space", spaceIds: [OTHER_WS, WS] },
     { id: "d", name: "Pod-wide", spaceIds: [] },

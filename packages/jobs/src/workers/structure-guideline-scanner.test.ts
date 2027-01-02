@@ -106,6 +106,16 @@ describe("correctionsFromProposal — scope assignment", () => {
   });
 });
 
+describe("correctionsFromProposal — what an import filed unticked", () => {
+  it("is not a correction: nobody rejected it", () => {
+    expect(
+      correctionsFromProposal(
+        itemReject("g", {}, "p1", "not_confirmed", "not sure it is a project")
+      )
+    ).toEqual([]);
+  });
+});
+
 describe("qualifies", () => {
   it("DISCRIMINATING: 3 corrections inside ONE proposal do not qualify", () => {
     const one = correctionsFromProposal(itemReject("x"))[0]!;

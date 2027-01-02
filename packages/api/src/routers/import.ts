@@ -8,6 +8,7 @@
 
 import { requireOwnedSessionHandle } from "./hub-protocol/_middleware/session.js";
 import { z } from "zod";
+import { IMPORT_ENGINES } from "../import/import-engines.js";
 import { router, workspaceProcedure, podProcedure } from "../trpc.js";
 import { getDb } from "@synap/database";
 import { assertWorkspaceWrite } from "../utils/workspace-write-access.js";
@@ -51,7 +52,7 @@ const AnalyzeImportSchema = z.object({
   aiStructure: z.boolean().optional().default(false),
   // How a deep import draws records out of prose (plan 4ad38d8f): `draw`
   // (default) or `units` (segment first, the AI labels each unit).
-  engine: z.enum(["draw", "units"]).optional(),
+  engine: z.enum(IMPORT_ENGINES).optional(),
   // Pre-existing focus session to attach this import's proposals to. Omitted →
   // analyze may mint an Import session (N≥2 or forceSession) and returns its id.
   sessionId: z.string().uuid().optional(),

@@ -565,6 +565,14 @@ export interface ImportLabelAnswer {
     provider: string | null;
     promptVersion: string;
     timings?: { modelMs?: number };
+    /** The pass joining related units; an older IS sends none. */
+    grouping?: {
+      status: "applied" | "failed";
+      model: string | null;
+      promptVersion: string;
+      joins: number;
+      modelMs: number;
+    };
   };
 }
 

@@ -1043,8 +1043,7 @@ export function settleAgainstPod<
         // note's row folds into it. Only an idea that restates the note
         // folds: titled as the copy or as the note. A copy holds every
         // passage of the note, so a passage or title words found in it say
-        // nothing (round 31: The country loaf.md lost three section ideas
-        // to an older copy); such an idea is made.
+        // nothing; such an idea is made.
         const key = titleKey(record.title);
         const restates =
           (row?.title !== undefined && titleKey(row.title) === key) ||

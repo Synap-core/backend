@@ -117,10 +117,9 @@ export const PROJECTS_FOR_MODEL_MAX = 20;
 /**
  * The projects an import may file into, as offered to the model (finding
  * d6f57783: offered the pod's 20 newest projects whatever their space, the
- * model filed a vault essay into "Soirées Bordeaux", a nightlife map of
- * another space). A run that names its space offers only the projects of
- * that space (home or used); a run that names none offers every visible
- * project, and each pick is then checked against its note's space
+ * model filed a vault essay into a project of another space). A run that names
+ * its space offers only the projects of that space (home or used); a run that
+ * names none offers every visible project, and each pick is then checked against its note's space
  * (`fitProjectPick`). Newest first as given, at most PROJECTS_FOR_MODEL_MAX.
  * Pure.
  */

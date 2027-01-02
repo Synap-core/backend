@@ -194,6 +194,37 @@ describe("proposals.rejectItem / restoreItem — per-item doors", () => {
     });
   });
 
+  it("both doors refuse a revision the person did not see, and write nothing", async () => {
+    const data = {
+      ...PACK,
+      dispositions: { "session:a": { status: "reject" } },
+    };
+    const id = await seed({ data });
+
+    await expect(
+      caller().rejectItem({
+        proposalId: id,
+        itemRef: "session:b",
+        expectedRevision: 1,
+      })
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    await expect(
+      caller().restoreItem({
+        proposalId: id,
+        itemRef: "session:a",
+        expectedRevision: 1,
+      })
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(await dispositions(id)).toEqual(data.dispositions);
+
+    await caller().restoreItem({
+      proposalId: id,
+      itemRef: "session:a",
+      expectedRevision: 0,
+    });
+    expect(await dispositions(id)).toEqual({});
+  });
+
   it("pack shape: an unknown itemRef is refused with BAD_REQUEST; a known one is written", async () => {
     const id = await seed({ data: PACK });
 

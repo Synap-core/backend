@@ -73,6 +73,9 @@ import {
   labelKinds,
   labelNote,
   LABEL_MODEL_UNAVAILABLE,
+  LABEL_CALL_TIMEOUT_MS,
+  LABEL_OUT_OF_CREDITS,
+  LABEL_OUT_OF_CREDITS_REASON,
   LABEL_MODEL_BUSY,
   LABEL_BUSY_REASON,
   LABEL_ROUTE_MISSING,
@@ -638,9 +641,9 @@ export const normTitle = (s: unknown): string =>
 
 /**
  * The key that makes two drawn-out records of one kind ONE record: their
- * titles are variants of one another (finding 6dfcf36d, round 16 on S3:
- * "Fond d'investissement étatique", "Fonds d'investissement Etatique" and a
- * third spelling were three records). Accents, case, apostrophes and other
+ * titles are variants of one another (finding 6dfcf36d:
+ * "Moulin à farine communal", "Moulins à farine Communal" and a third
+ * spelling are one record). Accents, case, apostrophes and other
  * punctuation, and a plural s or x at the end of a word of four letters or
  * more, do not make another record. Used only to merge a run's drawn records
  * (here and across chunks, `SharedGraphResolver`), never for a note's own
@@ -989,7 +992,7 @@ export async function deepStructureImportItems(
           },
           units,
           pin,
-          timeoutMs,
+          opts.timeoutMs ?? LABEL_CALL_TIMEOUT_MS,
           deps.sleep
         );
         if (!out.ok) {
@@ -1005,6 +1008,12 @@ export async function deepStructureImportItems(
                     pin.model ? ` with ${pin.model}` : ""
                   }`
             );
+            counts.notLabelled++;
+            whyNotStructured[i] = unitsRun.stopped;
+            return undefined;
+          }
+          if (out.code === LABEL_OUT_OF_CREDITS) {
+            stop(LABEL_OUT_OF_CREDITS_REASON);
             counts.notLabelled++;
             whyNotStructured[i] = unitsRun.stopped;
             return undefined;
@@ -1033,6 +1042,7 @@ export async function deepStructureImportItems(
         unitsOf[i] = units;
         labelsOf[i] = out.labels;
         counts.batches += out.batches;
+        if (out.groupingFailed) counts.groupingFailed++;
         extracted[i] = {
           entities: [],
           relations: [],

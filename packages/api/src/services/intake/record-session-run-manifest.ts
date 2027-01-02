@@ -30,6 +30,7 @@
  */
 
 import { db, focusSessions, and, eq, drizzleSql } from "@synap/database";
+import type { ImportEngineName } from "../../import/import-engines.js";
 
 export interface RunGuidelineRef {
   id: string;
@@ -176,12 +177,7 @@ export type RunManifestPatch = Partial<
   Omit<SessionRunManifest, "version" | "updatedAt">
 >;
 
-/**
- * How a deep import draws records out of a note: `draw` (today's: the AI
- * draws, the import's rules fold) or `units` (segment first: the pod cuts the
- * note into units, the AI labels each, plan 4ad38d8f).
- */
-export type ImportEngineName = "draw" | "units";
+export type { ImportEngineName };
 
 /** The IS `client.structure()` run facts (`r.meta`), as the client types them. */
 export interface StructureRunMeta {

@@ -810,6 +810,89 @@ describe("units engine: a busy model is not a gone model", () => {
   });
 });
 
+describe("units engine: a refusal no retry can change", () => {
+  const two = [note("Alpha", HEADED), note("Beta", HEADED)];
+  const refusing = (status: number) => {
+    const is = fakeIs(keepAsKnowledge);
+    const timeouts: Array<number | undefined> = [];
+    let calls = 0;
+    const client = {
+      ...is.client,
+      async importLabel(
+        _req: ImportLabelRequest,
+        options?: { timeoutMs?: number }
+      ): Promise<ImportLabelOutcome> {
+        calls++;
+        timeouts.push(options?.timeoutMs);
+        return { ok: false, status, code: "refused", error: "refused" };
+      },
+    };
+    return { client, calls: () => calls, timeouts };
+  };
+  const run = (client: ReturnType<typeof refusing>["client"]) =>
+    deepStructureImportItems(
+      two,
+      client,
+      { validSlugs: KINDS, engine: "units", concurrency: 1 },
+      { logger }
+    );
+
+  it("out of credits: asked once, the run stops and says why", async () => {
+    const is = refusing(402);
+    const res = await run(is.client);
+    expect(is.calls()).toBe(1);
+    expect(res.stats.notStructured).toEqual(["Alpha.md", "Beta.md"]);
+    expect(res.stats.notStructuredWhy?.["Beta.md"]).toMatch(/out of credits/);
+    expect(res.stats.units).toMatchObject({ notLabelled: 2 });
+  });
+
+  it("a 400 is not asked again; the next note still is", async () => {
+    const is = refusing(400);
+    await run(is.client);
+    expect(is.calls()).toBe(2);
+  });
+
+  it("a label call is given the time of two model calls", async () => {
+    const is = refusing(400);
+    await run(is.client);
+    expect(is.timeouts[0]).toBe(150_000);
+  });
+});
+
+describe("units engine: a grouping the IS could not do", () => {
+  it("is counted per note and said in the report", async () => {
+    const is = fakeIs(keepAsKnowledge);
+    const client = {
+      ...is.client,
+      async importLabel(req: ImportLabelRequest): Promise<ImportLabelOutcome> {
+        const out = await is.client.importLabel(req);
+        if (out.ok && out.answer.meta && req.note.title === "Alpha")
+          out.answer.meta.grouping = {
+            status: "failed",
+            model: null,
+            promptVersion: "group-v1",
+            joins: 0,
+            modelMs: 1,
+          };
+        return out;
+      },
+    };
+    const res = await deepStructureImportItems(
+      [note("Alpha", HEADED), note("Beta", HEADED)],
+      client,
+      { validSlugs: KINDS, engine: "units", concurrency: 1 },
+      { logger }
+    );
+    expect(res.stats.units).toMatchObject({ groupingFailed: 1 });
+    const finding = buildImportQualityReport({
+      operations: res.operations,
+      stats: res.stats as unknown as Record<string, unknown>,
+      aiStructured: true,
+    }).findings.find((f) => f.id === "units-grouping-failed");
+    expect(finding).toMatchObject({ severity: "warn", metric: 1 });
+  });
+});
+
 describe("units engine: decided by the first chunk that asked", () => {
   it("a first chunk that labelled nothing does not leave later chunks to draw", async () => {
     const is = fakeIs(keepAsKnowledge, {
