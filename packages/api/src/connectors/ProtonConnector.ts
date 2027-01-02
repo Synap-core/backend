@@ -47,6 +47,7 @@ import type {
   Message,
   WebhookEvent,
 } from "./MessagingConnector.js";
+import { FINGERPRINT_PREFIX } from "../services/connectors/sender-conversation.js";
 
 export class ProtonConnector implements MessagingConnector {
   // The bridge holds the mailbox credentials; the backend only enqueues, so this
@@ -150,6 +151,22 @@ interface ReplyEnvelope {
 }
 
 /**
+ * The address a reply in this conversation goes to: the participant's, else the
+ * conversation's key when that is one (a fingerprint never is). Null when it
+ * keeps none.
+ */
+export function replyAddressOf(channel: {
+  externalId: string | null;
+  metadata: unknown;
+}): string | null {
+  const cached = ((channel.metadata ?? {}) as Record<string, unknown>)
+    .participantExternalId;
+  if (typeof cached === "string") return cached || null;
+  const key = channel.externalId;
+  return key?.includes("@") && !key.startsWith(FINGERPRINT_PREFIX) ? key : null;
+}
+
+/**
  * Build the reply envelope for a Proton send by reading the bound channel and its
  * last INBOUND message from the DB.
  *
@@ -188,16 +205,7 @@ async function resolveReplyEnvelope(threadId: string): Promise<ReplyEnvelope> {
     );
   }
 
-  const meta = (channel.metadata ?? {}) as Record<string, unknown>;
-  const participantEmail =
-    typeof meta.participantExternalId === "string"
-      ? meta.participantExternalId
-      : undefined;
-  const to =
-    participantEmail ??
-    (channel.externalId && channel.externalId.includes("@")
-      ? channel.externalId
-      : undefined);
+  const to = replyAddressOf(channel);
   if (!to) {
     throw new Error(
       `ProtonConnector: cannot resolve a recipient email for Proton channel "${threadId}"`

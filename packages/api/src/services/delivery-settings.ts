@@ -139,13 +139,13 @@ export async function allowDeliveryTarget(args: {
 }
 
 /**
- * Did a person who still runs this space (owner or admin) say this target is
- * fine? Anything else is no: no record, an agent, someone who left.
+ * The person who still runs this space (owner or admin) and said this target
+ * is fine. Anything else is null: no record, an agent, someone who left.
  */
-export async function personAllowedTarget(
+export async function whoAllowedTarget(
   workspaceId: string,
   target: string
-): Promise<boolean> {
+): Promise<string | null> {
   const [row] = await db
     .select({
       setBy: drizzleSql<
@@ -155,14 +155,14 @@ export async function personAllowedTarget(
     .from(workspaces)
     .where(eq(workspaces.id, workspaceId))
     .limit(1);
-  if (!row?.setBy) return false;
+  if (!row?.setBy) return null;
   const [person] = await db
     .select({ userType: users.userType })
     .from(users)
     .where(eq(users.id, row.setBy))
     .limit(1);
-  if (person?.userType !== "human") return false;
-  return runsSpace(workspaceId, row.setBy);
+  if (person?.userType !== "human") return null;
+  return (await runsSpace(workspaceId, row.setBy)) ? row.setBy : null;
 }
 
 /** Is this person an owner or admin of the space? */

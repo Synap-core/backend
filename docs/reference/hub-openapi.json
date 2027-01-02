@@ -46945,6 +46945,14 @@
               }
             }
           },
+          "409": {
+            "description": "The conversation can't be used for this account",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
           "500": {
             "description": "Internal error",
             "content": {
