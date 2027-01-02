@@ -353,6 +353,34 @@ export function rosterReadFor(ctx: {
   return !ctx.isHubProtocol || ctx.personRoster === true;
 }
 
+/** An `artifacts` row that makes this document a session's. */
+const designatesSessionDocument = (documentId: SQL | string): SQL =>
+  and(
+    eq(artifacts.refId, documentId),
+    eq(artifacts.kind, "document"),
+    sql`${artifacts.props}->>'expectedLabel' = ${SESSION_DOCUMENT_LABEL}`,
+    isNotNull(artifacts.refId),
+    isNotNull(artifacts.sessionId)
+  )!;
+
+/**
+ * Where what is made from a document is kept: the document's own space, or
+ * none (its maker's alone) for a session's document, which opens for that
+ * session's people and not for its space ({@link sessionDocumentReadableWhere}).
+ */
+export async function homeOfMadeFrom(
+  documentId: string,
+  workspaceId: string | null
+): Promise<string | null> {
+  if (!workspaceId) return null;
+  const [row] = await db
+    .select({ id: artifacts.id })
+    .from(artifacts)
+    .where(designatesSessionDocument(documentId))
+    .limit(1);
+  return row ? null : workspaceId;
+}
+
 /**
  * A session's DOCUMENT (the one `getOrCreateSessionDocument` designates: its
  * title is the session's name, its body the closing report) is as readable as
@@ -382,19 +410,15 @@ export function sessionDocumentReadableWhere(
   documentIdColumn: AnyColumn,
   reader: SessionReader
 ): SQL {
-  // `artifacts.ref_id` is TEXT (it names any renderable kind); the uuid id is
-  // cast to compare, the same direction the artifact rows were written.
   return notExists(
     qb
       .select({ one: sql`1` })
       .from(artifacts)
       .where(
         and(
-          eq(artifacts.refId, sql`${documentIdColumn}::text`),
-          eq(artifacts.kind, "document"),
-          sql`${artifacts.props}->>'expectedLabel' = ${SESSION_DOCUMENT_LABEL}`,
-          isNotNull(artifacts.refId),
-          isNotNull(artifacts.sessionId),
+          // `artifacts.ref_id` is TEXT (it names any renderable kind); the uuid
+          // id is cast to compare, the same direction the rows were written.
+          designatesSessionDocument(sql`${documentIdColumn}::text`),
           // Correlated by key, not `NOT IN (every readable session)`: the
           // uncorrelated form hashed all readable sessions (56k on the
           // founder's pod) on each documents read. The reference is to

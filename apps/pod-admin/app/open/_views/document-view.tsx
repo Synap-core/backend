@@ -467,6 +467,7 @@ export function DocumentView({
               title={title}
               anchor={{ kind: "document", id }}
               fill
+              inUse={showing === "edit"}
               fallback={() => readBody}
             />
           </div>
