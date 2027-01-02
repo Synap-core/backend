@@ -6,7 +6,7 @@
  * a read that failed is an error row with a retry, never an empty list. Every
  * name is invented.
  */
-import { act } from "react";
+import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -89,6 +89,7 @@ function open(
   over: {
     add?: boolean;
     landed?: { connectionId: string; reconnected: boolean };
+    comesIn?: ReactNode;
   } = {}
 ) {
   host = document.createElement("div");
@@ -103,6 +104,7 @@ function open(
         head={(title) => <h1>{title}</h1>}
         add={over.add}
         landed={over.landed}
+        comesIn={over.comesIn}
       />
     );
   });
@@ -300,6 +302,68 @@ describe("success", () => {
   });
 });
 
+describe("what the source skips", () => {
+  const SOURCES = {
+    data: {
+      services: [
+        {
+          provider: "google",
+          connections: [
+            {
+              provider: "google-mail",
+              kind: "account",
+              account: "a@x.test",
+              href: "/sources/conn-1",
+            },
+          ],
+        },
+      ],
+    },
+  };
+  const comesIn = <p>Mail</p>;
+  it("lists the rules in force, read by the connection, with a way to the source page", () => {
+    h.reads["connectors.sources"] = SOURCES;
+    h.reads["connectors.intakeRules"] = {
+      data: {
+        kinds: [
+          {
+            kind: "email",
+            exclude: [
+              { key: "a", label: "Promotions" },
+              { key: "b", label: "Spam" },
+            ],
+            suggested: [],
+          },
+        ],
+      },
+    };
+    open("gmail", { comesIn });
+    expect(h.asked["connectors.intakeRules"]).toEqual({
+      connectionId: "conn-1",
+    });
+    const line = host.querySelector("[data-skips]")!;
+    expect(line.textContent).toBe(
+      "Skips: Promotions and Spam. Change this on the source page."
+    );
+    expect(line.querySelector("a")?.getAttribute("href")).toBe(
+      "/sources/conn-1"
+    );
+  });
+  it("draws nothing when no rule applies or the read failed", () => {
+    h.reads["connectors.sources"] = SOURCES;
+    h.reads["connectors.intakeRules"] = {
+      data: { kinds: [{ kind: "email", exclude: [], suggested: [] }] },
+    };
+    open("gmail", { comesIn });
+    expect(host.querySelector("[data-skips]")).toBeNull();
+    reset();
+    h.reads["connectors.sources"] = SOURCES;
+    h.reads["connectors.intakeRules"] = { error: new Error("down") };
+    open("gmail", { comesIn });
+    expect(host.querySelector("[data-skips]")).toBeNull();
+  });
+});
+
 describe("the other states", () => {
   it("a read in flight is arriving: no success mark, no Done", () => {
     h.view = { kind: "loading" };
@@ -317,7 +381,7 @@ describe("the other states", () => {
     open("gmail");
     expect(host.querySelector("[data-success=needsYes]")).not.toBeNull();
     const review = [...host.querySelectorAll("button")].find(
-      (b) => b.textContent === "Review"
+      (b) => b.textContent === "Review the request"
     )!;
     act(() => review.click());
     expect(h.pushed).toEqual(["/proposal/p-1"]);
@@ -627,7 +691,7 @@ describe("setup offers", () => {
       "proposed",
       "failed",
     ]);
-    expect(text(marks[1]!)).toBe("Waiting for your yes");
+    expect(text(marks[1]!)).toBe("Sent for your approval");
     expect(text(marks[2]!)).toContain("The catalog is unreachable.");
     // The step's normal end: Done, no second Turn on.
     expect(button("Turn on")).toBeUndefined();
@@ -676,7 +740,7 @@ describe("setup offers", () => {
     open("gmail");
     await act(async () => button("Turn on 1")!.click());
     await settle();
-    expect(host.textContent).toContain("Switching on didn’t go through");
+    expect(host.textContent).toContain("Turning on didn’t go through");
     expect(host.querySelector("[data-offer-result]")).toBeNull();
     expect(button("Turn on 1")).toBeDefined();
   });
@@ -695,7 +759,7 @@ describe("setup offers", () => {
       ])
     );
     open("gmail");
-    expect(host.textContent).toContain("Your own setups");
+    expect(host.textContent).toContain("Your own suggestions");
     expect(host.textContent).toContain("couldn’t be read");
     expect(host.querySelectorAll("[data-offer]")).toHaveLength(1);
     const retry = button("Try again")!;
@@ -706,14 +770,16 @@ describe("setup offers", () => {
   it("catalog failed: the error is said AND the in-pod offers still show", () => {
     h.reads[OFFERS] = read(level([offer({})]), { ok: false, reason: "boom" });
     open("gmail");
-    expect(host.textContent).toContain("The catalog’s setups couldn’t be read");
+    expect(host.textContent).toContain(
+      "The catalog’s suggestions couldn’t be read"
+    );
     expect(host.querySelectorAll("[data-offer]")).toHaveLength(1);
   });
 
   it("a failed read is an error row, never drawn as no offers", () => {
     h.reads[OFFERS] = { error: new Error("down") };
     open("gmail");
-    expect(host.textContent).toContain("What else could be switched on");
+    expect(host.textContent).toContain("What else could be turned on");
     expect(host.querySelector("[data-setup-offers]")).not.toBeNull();
     expect(button("Done")).toBeDefined();
   });
@@ -765,7 +831,7 @@ describe("the primary does not change its mind", () => {
     open("gmail");
     const [primary, ...more] = dataPrimary();
     expect(more).toHaveLength(0);
-    expect(text(primary!)).toBe("Checking what it can switch on…");
+    expect(text(primary!)).toBe("Checking what it can turn on…");
     expect(primary!.disabled).toBe(true);
     expect(button("Done")).toBeUndefined();
     // A quiet placeholder holds the room of the section.
@@ -776,7 +842,7 @@ describe("the primary does not change its mind", () => {
     h.reads["capabilities.registry.sections"] = { isLoading: true };
     h.reads[OFFERS] = read(level([]), level([]));
     open("gmail");
-    expect(text(dataPrimary()[0]!)).toBe("Checking what it can switch on…");
+    expect(text(dataPrimary()[0]!)).toBe("Checking what it can turn on…");
     expect(host.querySelector("[data-switched-on-loading]")).not.toBeNull();
   });
 
@@ -798,7 +864,7 @@ describe("Try again respects the switches", () => {
     open("gmail");
     await act(async () => button("Turn on 2")!.click());
     await settle();
-    expect(host.textContent).toContain("Switching on didn’t go through");
+    expect(host.textContent).toContain("Turning on didn’t go through");
     // Switch the second one off, then retry.
     act(() => host.querySelectorAll<HTMLInputElement>("input")[1]!.click());
     h.mutations[APPLY] = { results: [{ status: "applied" }] };
@@ -864,7 +930,7 @@ describe("what the offers say about themselves", () => {
     expect(host.querySelector("[data-offer-mode-not-set]")).toBeNull();
   });
 
-  it("the mode chip is a toggle named from what it shows, 24px tall, with an affordance", () => {
+  it("the mode chip is a toggle with a stable name and aria-pressed, 24px tall, with an affordance", () => {
     h.reads[OFFERS] = read(level([offer({ readOnly: false })]), level([]));
     open("gmail");
     const chip = () =>
@@ -872,14 +938,14 @@ describe("what the offers say about themselves", () => {
         "button[data-asks-first], button[data-runs-by-itself]"
       )!;
     expect(chip().getAttribute("aria-label")).toBe(
-      "Asks you first, Offer one: change"
+      "Run Offer one without asking"
     );
     expect(chip().getAttribute("aria-pressed")).toBe("false");
     expect(chip().className).toContain("min-h-6");
     expect(chip().querySelectorAll("svg").length).toBe(2);
     act(() => chip().click());
     expect(chip().getAttribute("aria-label")).toBe(
-      "Runs by itself, Offer one: change"
+      "Run Offer one without asking"
     );
     expect(chip().getAttribute("aria-pressed")).toBe("true");
   });
@@ -892,7 +958,7 @@ describe("what the offers say about themselves", () => {
 });
 
 describe("results are doors, announced, and a partial failure is said", () => {
-  it("Waiting for your yes opens the proposal; a switched-on automation opens its page", async () => {
+  it("Sent for your approval opens the proposal; a turned-on automation opens its page", async () => {
     h.reads[OFFERS] = read(
       level([
         offer({}),
@@ -936,7 +1002,7 @@ describe("results are doors, announced, and a partial failure is said", () => {
     await act(async () => button("Turn on 3")!.click());
     expect(region().getAttribute("role")).toBe("status");
     expect(text(region())).toBe(
-      "1 switched on. 1 waiting for your yes. 1 didn’t switch on"
+      "1 turned on. 1 sent for your approval. 1 didn’t turn on"
     );
   });
 
@@ -962,7 +1028,7 @@ describe("results are doors, announced, and a partial failure is said", () => {
     expect(host.querySelector("[data-offers-failed]")).toBeNull();
     await act(async () => button("Turn on 4")!.click());
     expect(host.querySelector("[data-offers-failed]")?.textContent).toBe(
-      "1 didn’t switch on: retry it above."
+      "1 didn’t turn on: retry it above."
     );
     expect(
       host.querySelector(`[data-offer='automation:${ID4}']`)

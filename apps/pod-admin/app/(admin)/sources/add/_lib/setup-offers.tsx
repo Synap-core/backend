@@ -72,7 +72,14 @@ export function ModeChip({
 }) {
   const t = useT(ADD_SOURCE_CATALOGS);
   const auto = mode === "auto";
-  const shown = t(auto ? "success.offers.runsByItself" : "success.asksFirst");
+  // Without a switch, an automatic mode is a read-only offer: say why it runs alone.
+  const shown = t(
+    auto
+      ? onPress
+        ? "success.offers.runsByItself"
+        : "success.offers.readsOnly"
+      : "success.asksFirst"
+  );
   const attr = auto ? { "data-runs-by-itself": "" } : { "data-asks-first": "" };
   const cls =
     "inline-flex items-center gap-1 rounded-md bg-foreground/[0.08] px-1.5 py-0.5 type-meta font-medium text-foreground";
@@ -90,8 +97,7 @@ export function ModeChip({
       type="button"
       {...attr}
       aria-pressed={auto}
-      aria-label={t("success.offers.changeMode", {
-        mode: shown,
+      aria-label={t("success.offers.runWithoutAsking", {
         name: name ?? "",
       })}
       className={`${cls} min-h-6 cursor-pointer`}
@@ -274,7 +280,7 @@ function OfferResult({
         <span
           data-offer-result={result.status}
           className={`inline-flex items-center gap-1 type-caption ${
-            applied ? "text-status-healthy" : "text-status-stale"
+            applied ? "text-status-healthy" : "text-foreground/75"
           }`}
         >
           {door ? (
@@ -367,7 +373,7 @@ function OfferItem({ row, offers }: { row: OfferRow; offers: SetupOffers }) {
             {row.name}
           </Switch>
           {caption && (
-            <p className="line-clamp-1 type-caption text-foreground/75">
+            <p className="line-clamp-2 type-caption text-foreground/75">
               {caption}
             </p>
           )}
@@ -476,7 +482,7 @@ export function SetupOffersSection({ offers }: { offers: SetupOffers }) {
       )}
       {(unanswered ||
         ((hidden > 0 || offers.all) && offers.rows.length > OFFER_CAP)) && (
-        <div className="flex flex-wrap gap-1">
+        <div className="flex flex-wrap items-center gap-1">
           {(hidden > 0 || offers.all) && offers.rows.length > OFFER_CAP && (
             <Button
               size="sm"
@@ -501,6 +507,14 @@ export function SetupOffersSection({ offers }: { offers: SetupOffers }) {
             >
               {t("success.offers.notNow")}
             </Button>
+          )}
+          {unanswered && (
+            <span
+              data-offers-not-now-why=""
+              className="basis-full type-caption text-foreground/75"
+            >
+              {t("success.offers.notNowWhy")}
+            </span>
           )}
         </div>
       )}
