@@ -125,6 +125,7 @@ describe("Hub POST /focus-sessions — the acting agent is PATCH's", () => {
     const res = await post("is", {});
     expect(res.status).toBe(200);
     expect(h.created[0]?.agentUserId).toBeUndefined();
+    expect(h.created[0]?.throughAiDoor).toBe(true);
   });
 
   it("a pod-signed IS turn names the agent it was signed for: the start is that agent's", async () => {

@@ -1327,7 +1327,11 @@ export function ProposalReviewBody({
   // A capture's summary: what its author says, under their name.
   const captureSays =
     reading.body.kind === "capture" ? captureNote(p.data, why.proposer) : null;
-  const governanceReason = reasonMark(p.governanceReason, p.targetType);
+  const governanceReason = reasonMark(
+    p.governanceReason,
+    p.targetType,
+    p.policyReason
+  );
   /* A move's pills already say what "Closes it" / "Reopens it" said: the
      reason's sentence sits behind the pill, never a second mark. */
   const moveSays =

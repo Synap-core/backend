@@ -67,7 +67,9 @@ import { WORKER_SEND_EVENT_SOURCE } from "@synap/database";
 import {
   sendExternalMessage,
   recordExternalAction,
+  triggerProviderAction,
 } from "./external-dispatch.js";
+import { runAsCheck } from "../services/capabilities/check-scope.js";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 
 const OUTBOX_DDL = readFileSync(
@@ -169,5 +171,45 @@ describe("a completed external send writes its audit row", () => {
       ["nango.action.completed", WORKER_SEND_EVENT_SOURCE],
     ]);
     expect(webhooksFor("nango.action.completed")).toHaveLength(1);
+  });
+});
+
+describe("a provider call made by a criterion's check", () => {
+  it("leaves its row, and no webhook hears it", async () => {
+    const heard = jobs.length;
+    const correlationId = "44444444-4444-4444-8444-444444444444";
+    await runAsCheck(() =>
+      recordExternalAction({
+        channel: "nango",
+        action: "action",
+        userId: "owner-1",
+        correlationId,
+        target: "github:GET /repos/x/pulls/1",
+        status: "sent",
+        data: { method: "GET" },
+      })
+    );
+    expect((await rowsFor(correlationId)).map((r) => r.type)).toEqual([
+      "nango.action.completed",
+    ]);
+    expect(jobs).toHaveLength(heard);
+  });
+
+  it("a tool server is not called, whatever the method says", async () => {
+    await h.client!.query(
+      `insert into tools (id, name, kind, credential_ref, config, approved, created_by, created_at, updated_at)
+       values (gen_random_uuid(), 'acme_tools', 'mcp', 'mcp://acme', '{}'::jsonb, true, 'owner-1', now(), now())`
+    );
+    const call = () =>
+      triggerProviderAction({
+        userId: "owner-1",
+        provider: "acme_tools",
+        method: "GET",
+        path: "remove_item",
+        alreadyApproved: true,
+      });
+    await expect(runAsCheck(call)).rejects.toThrow("only reads");
+    // By itself it reaches the server's own rules (none is registered here).
+    expect((await call()).success).toBe(false);
   });
 });

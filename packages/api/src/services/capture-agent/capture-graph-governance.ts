@@ -26,6 +26,8 @@ import {
   initialCreateStatusFloorOfSlug,
   type InitialStatusFloor,
 } from "../lifecycle/initial-status-floor.js";
+import { readCriteria } from "@synap/playbooks";
+import { checksForThePerson } from "../focus-sessions/own-checks.js";
 import { readStrictestSessionRule } from "../../utils/session-governance.js";
 import { TRIAL_RUN_WRITE_REFUSED_REASON } from "@synap/capability-gate";
 import { TRPCError } from "@trpc/server";
@@ -68,6 +70,26 @@ async function createFloorsBySlug(
     });
   }
   return floors;
+}
+
+/**
+ * The doors of this plan whose criteria the person decides, as each door says
+ * it alone: a session with a check an agent may not declare on its own, a goal
+ * with any criteria.
+ */
+async function criteriaSubjects(
+  operations: CompositeProposalOperation[]
+): Promise<Set<string>> {
+  const subjects = new Set<string>();
+  for (const op of operations) {
+    if (op.op === "create_track" && op.criteria) subjects.add("track");
+    if (
+      op.op === "create_session" &&
+      (await checksForThePerson(readCriteria(op.criteria))).length > 0
+    )
+      subjects.add("focus_session");
+  }
+  return subjects;
 }
 
 type CaptureGraphGovernanceInput = {
@@ -142,18 +164,20 @@ export async function captureGraphMemberVerdict(
   // An empty key set has nothing auto-approvable to vouch for it.
   if (keys.length === 0) return { proposes: true, reasonCode: null };
   let floors: Map<string, LifecycleMove>;
+  let criteriaOf: Set<string>;
   try {
+    criteriaOf = await criteriaSubjects(input.operations);
     floors = await createFloorsBySlug(
       input.operations,
       input.userId,
       input.workspaceId
     );
   } catch (err) {
-    // Unmeasured is not "no floor": a graph whose create gates could not be
+    // Unmeasured is not "no floor": a graph whose gates could not be
     // read is filed for review, never applied on a guess.
     logger.warn(
       { err, agentUserId: input.agentUserId },
-      "capture governance: born-status floors unreadable — the graph proposes"
+      "capture governance: a step's floors unreadable — the graph proposes"
     );
     return { proposes: true, reasonCode: null };
   }
@@ -186,6 +210,9 @@ export async function captureGraphMemberVerdict(
         : {}),
       ...(subjectUoValidated !== undefined ? { subjectUoValidated } : {}),
       ...(lifecycleMove ? { lifecycleMove } : {}),
+      ...(key.action === "create" && criteriaOf.has(key.subjectType)
+        ? { criteriaChange: true }
+        : {}),
       ...(forcePropose
         ? { forcePropose: true, forcedForMemberReason: SESSION_FORCE_REASON }
         : {}),

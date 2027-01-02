@@ -27,6 +27,18 @@ describe("reasonMark — WHY it waits, as one mark, only when it is particular",
     });
   });
 
+  it("the pod's longer words for this request replace the sentence they begin with", () => {
+    const base = GOVERNANCE_POLICY_SENTENCES.CRITERIA_CHANGE;
+    const said = `${base} A measure in it counts everything you can read.`;
+    expect(reasonMark("CRITERIA_CHANGE", "focus_session", said)?.sentence).toBe(
+      said
+    );
+    expect(
+      reasonMark("CRITERIA_CHANGE", "focus_session", "Something else.")
+        ?.sentence
+    ).toBe(base);
+  });
+
   it("a floor or an ambiguous code warns", () => {
     expect(reasonMark("SCOPE_IDENTITY_CHANGE")?.tone).toBe("warning");
     expect(reasonMark("CHANNEL_PROPOSE")?.tone).toBe("warning");

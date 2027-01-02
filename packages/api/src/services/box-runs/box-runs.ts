@@ -29,6 +29,7 @@
  *     INFRA verdict ("heartbeat lost").
  */
 
+import { refuseInCheck } from "../capabilities/check-scope.js";
 import { randomUUID } from "node:crypto";
 import {
   and,
@@ -163,6 +164,7 @@ export async function enqueueBoxRun(
   | { ok: true; run: BoxRunRow; result: BoxRunQueuedResult }
   | { ok: false; error: string }
 > {
+  refuseInCheck("a job on a computer");
   const [skill] = await db
     .select({
       name: skills.name,

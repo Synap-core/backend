@@ -21,6 +21,11 @@
  * into its list item.
  */
 
+import {
+  CheckOnlyReadsError,
+  documentMutates,
+  refuseInCheck,
+} from "./check-scope.js";
 import type { ProviderVerbSpec } from "@synap/database/schema";
 import {
   triggerProviderAction,
@@ -376,6 +381,13 @@ type SingleOutcome =
       providerRef?: string;
     };
 
+/** Does this call, by what it declares, only read? */
+function callReads(spec: DetailSpec): boolean {
+  return spec.transport === "graphql"
+    ? (spec.graphql?.operation ?? "mutation") === "query"
+    : /^(GET|HEAD)$/i.test(spec.method ?? "");
+}
+
 async function executeSingleCall(
   spec: DetailSpec,
   parameters: Record<string, unknown>,
@@ -403,9 +415,17 @@ async function executeSingleCall(
   // POST). `graphql.operation:"query"` is a READ; anything else (default
   // "mutation") is a WRITE — fail-closed, same as REST.
   const isGraphql = spec.transport === "graphql";
-  const isReadMethod = isGraphql
-    ? (spec.graphql?.operation ?? "mutation") === "query"
-    : /^(GET|HEAD)$/i.test(method ?? "");
+  const isReadMethod = callReads(spec);
+  // The document as it is sent, its parameters filled in.
+  if (
+    isGraphql &&
+    documentMutates((body as { query?: unknown } | undefined)?.query)
+  )
+    refuseInCheck("a mutation");
+  if (!isReadMethod)
+    refuseInCheck(
+      `a call that may change something (${method ?? "no method"}, ${ctx.tool})`
+    );
 
   const result = await triggerProviderAction({
     userId: ctx.userId,
@@ -549,6 +569,8 @@ async function runExpand(
   const arr = getPath(shaped, expand.forEachIdFrom);
   if (!Array.isArray(arr)) return { value: shaped };
 
+  if (!callReads(expand.detail)) refuseInCheck("a call per item that sends");
+
   let width = Math.max(1, expand.concurrency ?? 5);
   for (let i = 0; i < arr.length;) {
     const chunk = arr.slice(i, i + width);
@@ -578,6 +600,7 @@ async function runExpand(
             (item as Record<string, unknown>).error = outcome.message;
           }
         } catch (e) {
+          if (e instanceof CheckOnlyReadsError) throw e;
           if (isObj) (item as Record<string, unknown>).error = String(e);
         }
       })

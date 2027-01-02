@@ -13,6 +13,7 @@ import { bornAsksFirst } from "../../utils/session-governance.js";
 import {
   openStageSession,
   resolveTrackFiling,
+  type TrackFiling,
 } from "../tracks/tracks-service.js";
 import {
   db,
@@ -71,13 +72,13 @@ import {
   sessionCriteriaSchema,
   storedSessionCriteriaSchema,
 } from "../../schemas/session-criteria.js";
+import { checksForThePerson } from "./own-checks.js";
 import {
   goalChecksDifferLine,
   goalCriteriaNotCarriedLine,
   openGoalCriteriaLine,
   pickGoalCriteria,
   withNamedGoalCriteria,
-  type GoalOfRun,
 } from "../tracks/goal-run-criteria.js";
 import { RUN_PARAMS_METADATA_KEY } from "../playbooks/playbook-lifecycle.js";
 import { buildDefinitionSnapshot } from "../playbooks/run-playbook.js";
@@ -190,6 +191,7 @@ import {
   canAutoRetitle,
 } from "@synap-core/types/focus-sessions";
 import {
+  sameCriterionCheck,
   stepBirthStatus,
   stepDateRefusal,
   stepTimePatch,
@@ -212,7 +214,7 @@ async function inheritParentTrack(p: {
 }): Promise<{
   trackId: string;
   trackStage: string | null;
-  goal: GoalOfRun;
+  goal: TrackFiling["goal"];
 } | null> {
   // A uuid only: comparing the uuid column to other text throws in Postgres.
   if (!isUuid(p.parentSessionId)) return null;
@@ -249,6 +251,34 @@ async function inheritParentTrack(p: {
     );
     return null;
   }
+}
+
+/**
+ * The criteria of a start that are the caller's own words, with a check an
+ * agent may not declare on its own (`checksForThePerson`). One the goal, the
+ * goal's pinned steps or the named playbook already asks, checked the same way
+ * (`sameCriterionCheck` against their rows), is theirs.
+ */
+async function ownVerbChecks(
+  criteria: readonly SessionCriterion[],
+  goal: TrackFiling["goal"] | null,
+  playbook: typeof playbooks.$inferSelect | null
+): Promise<SessionCriterion[]> {
+  const verbChecks = await checksForThePerson(criteria);
+  if (verbChecks.length === 0) return [];
+  const steps = goal?.definitionSnapshot?.stages;
+  const given = [
+    ...readCriteria(goal?.criteria),
+    // Step by step: two steps may use one key for two checks.
+    ...(Array.isArray(steps) ? steps : []).flatMap((step) =>
+      collectPlaybookCriteria({ stages: [step] })
+    ),
+    ...(playbook ? collectPlaybookCriteria(playbook) : []),
+  ];
+  return verbChecks.filter(
+    (c) =>
+      !given.some((g) => g.key === c.key && sameCriterionCheck(c.key, g, c))
+  );
 }
 
 /** The folder a session was started from (`metadata.conversationCwd`), if stamped. */
@@ -567,6 +597,11 @@ export interface CreateFocusSessionParams {
    * Set by the AI start doors only. The reply carries ONE `binding` line.
    */
   bindOnFacts?: boolean;
+  /**
+   * The start came through Hub REST or MCP: read as an AI's, as an update
+   * there is. INTERNAL ONLY, never a client field.
+   */
+  throughAiDoor?: boolean;
   /**
    * The GOAL whose loop proposes this run (work model W4, `runGoalLoop`):
    * the start is ALWAYS a proposal a person approves (the gate's
@@ -1513,6 +1548,22 @@ export async function createFocusSession(
     keepOwnCard = permissionAsk.keepOwnCard;
   }
 
+  // A CHECK THE AGENT MAY NOT DECLARE ON ITS OWN waits for the person, as the
+  // update door has it: the whole start is proposed, its criteria with it.
+  const verbChecks =
+    agentUserId || params.throughAiDoor
+      ? await ownVerbChecks(criteria, goalOfRun, playbook)
+      : [];
+  // A proposed start carries its playbook only with a space (`playbookId`
+  // below): refused here, before it would be filed without it.
+  if (verbChecks.length > 0 && playbook && !workspaceId) {
+    throw Object.assign(
+      new Error(
+        `Not started: ${verbChecks.map((c) => c.key).join(", ")} needs a person's yes, and a start from "${playbook.name}" can wait for one only in a space. Pass workspaceId, or check it by evidence, a person or a judge.`
+      ),
+      { code: "BAD_REQUEST" }
+    );
+  }
   const perm = await checkPermissionOrPropose({
     userId,
     agentUserId,
@@ -1521,6 +1572,7 @@ export async function createFocusSession(
     subjectType: "focus_session",
     action: "create",
     source: "intelligence",
+    ...(verbChecks.length > 0 ? { criteriaNeedReview: true } : {}),
     // An untrusted framed view always proposes (rung 4b).
     ...(params.issuer ? { issuer: params.issuer } : {}),
     // A goal's loop never starts a run: it proposes one (W4).
@@ -1634,7 +1686,9 @@ export async function createFocusSession(
       proposalType: perm.proposalType,
       message: proposedMessageFor(
         perm.proposalType,
-        "Focus session creation proposed for review"
+        verbChecks.length > 0
+          ? `Focus session creation proposed for review: ${verbChecks.map((c) => c.key).join(", ")} ${verbChecks.length === 1 ? "is" : "are"} checked by a capability, which a person decides. A check by evidence, a person or a judge needs no review.`
+          : "Focus session creation proposed for review"
       ),
       summary: perm.summary,
       reasoning: perm.reasoning,
