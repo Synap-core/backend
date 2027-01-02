@@ -966,9 +966,12 @@ export function walkNoteSections(body: string): WalkedSection[] {
     const heading = role !== "text";
     const level = fenced[i] ? 0 : (HEADING_LEVEL.exec(line)?.[1]!.length ?? 0);
     let section = sections[sections.length - 1]!;
+    // A "#" heading never joins a section an outline title opened: that
+    // title has no level, so the heading is not under it.
     if (
       heading &&
       (section.sentences > 0 ||
+        (level > 0 && section.titled && section.depth === 0) ||
         (level > 0 && section.depth > 0 && level <= section.depth))
     ) {
       section = {

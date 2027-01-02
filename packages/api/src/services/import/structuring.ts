@@ -494,27 +494,35 @@ export function makeEntitySchemaValidator(
   propertyValidation: PropertyValidationService,
   ctx: { userId: string; workspaceId: string | null }
 ): EntitySchemaValidator {
-  const profileMemo = new Map<
-    string,
-    Promise<{ id: string; defaultValues: Record<string, unknown> } | null>
-  >();
+  type MemoProfile = {
+    id: string;
+    defaultValues: Record<string, unknown>;
+  } | null;
+  const profileMemo = new Map<string, Promise<MemoProfile>>();
   const resolve = (slug: string) => {
-    let hit = profileMemo.get(slug);
-    if (!hit) {
-      hit = profileService
-        .resolveProfile(slug, ctx.userId, ctx.workspaceId)
-        .then((p) =>
-          p
-            ? {
-                id: p.id,
-                defaultValues:
-                  (p.defaultValues as Record<string, unknown>) ?? {},
-              }
-            : null
-        )
-        .catch(() => null);
-      profileMemo.set(slug, hit);
-    }
+    const memo = profileMemo.get(slug);
+    if (memo) return memo;
+    const hit: Promise<MemoProfile> = profileService
+      .resolveProfile(slug, ctx.userId, ctx.workspaceId)
+      .then((p) =>
+        p
+          ? {
+              id: p.id,
+              defaultValues: (p.defaultValues as Record<string, unknown>) ?? {},
+            }
+          : null
+      )
+      .catch((err) => {
+        // A failed read is not an unknown profile: forget it so the next
+        // record of the batch reads again.
+        if (profileMemo.get(slug) === hit) profileMemo.delete(slug);
+        logger.warn(
+          { err, profileSlug: slug },
+          "import preflight: profile read failed — treating entity as valid (no stricter than materialize)"
+        );
+        return null;
+      });
+    profileMemo.set(slug, hit);
     return hit;
   };
 
