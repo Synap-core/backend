@@ -167,6 +167,9 @@ function dataOf(p: ShortSheetRequest, known: ReadonlySet<string>): Bag | null {
   return Object.keys(p.data).every((key) => known.has(key)) ? p.data : null;
 }
 
+/** Recipients are all on screen beside the button; more than this, the long view. */
+const RECIPIENTS_MAX = 3;
+
 /** A text to send, whole: kept as written, null when it does not all show. */
 function textOf(v: unknown): string | null {
   return typeof v === "string" && v.trim() && showsWhole(v) ? v : null;
@@ -189,7 +192,9 @@ function emailFacts(
   const subject = line(data.parameters[fields.subject]);
   const text = textOf(data.parameters[fields.text]);
   const account = line(send.account);
-  if (!to?.length || !subject || !text || !account) return null;
+  if (!to?.length || to.length > RECIPIENTS_MAX) return null;
+  if (!to.every((r) => !r.name || showsWhole(r.name))) return null;
+  if (!subject || !text || !account) return null;
   const only = to.length === 1 ? to[0]! : null;
   const named = (r: MailRecipient) =>
     r === only ? (line(send.recipientName) ?? r.name) : r.name;

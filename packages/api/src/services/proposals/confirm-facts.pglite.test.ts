@@ -57,6 +57,7 @@ const TOOL = randomUUID();
 const WAY = randomUUID();
 const DOC = randomUUID();
 const RELEASED = randomUUID();
+const SAVED = randomUUID();
 const NAMED = randomUUID();
 
 const BASIC =
@@ -140,6 +141,10 @@ beforeAll(async () => {
   await q(
     `insert into documents (id, user_id, title, released_version_id) values ($1,$2,'Notes',null), ($3,$2,'Plan',$4)`,
     [DOC, VIEWER, RELEASED, randomUUID()]
+  );
+  await q(
+    `insert into documents (id, user_id, title, released_version_id, metadata) values ($1,$2,'A page',$3,'{"importItem":{}}')`,
+    [SAVED, VIEWER, randomUUID()]
   );
 });
 
@@ -342,6 +347,9 @@ describe("how long a deletion can be taken back", () => {
   it("a document: 30 days, or no end once it has a release", async () => {
     expect(await restoreOf("document", DOC)).toEqual({ days: 30 });
     expect(await restoreOf("document", RELEASED)).toEqual({ days: null });
+  });
+  it("a Library item: 30 days, a release or not", async () => {
+    expect(await restoreOf("document", SAVED)).toEqual({ days: 30 });
   });
   it("a request that names another record, or a document gone: not known", async () => {
     expect(await restoreOf("entity", ADA, randomUUID())).toBeUndefined();

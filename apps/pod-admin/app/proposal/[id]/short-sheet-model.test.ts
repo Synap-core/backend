@@ -95,6 +95,20 @@ describe("an email to send", () => {
     ["no recipient", emailRequest({ parameters: { to: "" } })],
     ["an address that is not one", emailRequest({ parameters: { to: "ada" } })],
     [
+      "more recipients than it can list",
+      emailRequest({
+        parameters: { to: "a@x.fr, b@x.fr, c@x.fr, d@x.fr" },
+        send: { recipientName: null },
+      }),
+    ],
+    [
+      "a recipient's name that does not show",
+      emailRequest({
+        parameters: { to: "\u3164 <a@x.fr>, b@x.fr" },
+        send: { recipientName: null },
+      }),
+    ],
+    [
       "an address line of two lines",
       emailRequest({ parameters: { to: "ada@exemple.fr\nalan@exemple.fr" } }),
     ],

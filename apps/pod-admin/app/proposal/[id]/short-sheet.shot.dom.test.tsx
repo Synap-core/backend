@@ -84,7 +84,12 @@ const states: {
       },
       send: { recipientName: null, firstTo: ["alan@exemple.fr"] },
     }),
-    shows: ["3 destinataires", "Premier message à 1 de ces adresses"],
+    shows: [
+      "ada@exemple.fr",
+      "alan@exemple.fr",
+      "grace.h@exemple.fr",
+      "Premier message à 1 de ces adresses",
+    ],
   },
   {
     state: "deletion",
@@ -92,7 +97,7 @@ const states: {
     shows: [
       "Supprimer « Devis D-118 » ?",
       "4 liens que vous pouvez voir",
-      "oui, sans date limite",
+      "oui, à tout moment",
       "Supprimer",
     ],
   },

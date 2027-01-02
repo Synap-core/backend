@@ -22,7 +22,6 @@ import {
   type ReactNode,
 } from "react";
 import { Button, CardBody } from "@heroui/react";
-import { ChevronDown } from "lucide-react";
 import { resolveRecordKind } from "@synap-core/types/vocabulary";
 import { useConsoleLocale } from "../../../lib/i18n/locale-provider";
 import { ReceiverShell } from "../../_lib/receiver-shell";
@@ -113,37 +112,18 @@ function Recipient({ r }: { r: SendFacts["to"][number] }) {
   return <>{[r.name, r.address].filter(Boolean).join(", ")}</>;
 }
 
-function SendRows({
-  facts,
-  onToggle,
-}: {
-  facts: SendFacts;
-  onToggle: () => void;
-}) {
+function SendRows({ facts }: { facts: SendFacts }) {
   const t = proposalPageT();
   return (
     <dl className={ROWS}>
       <Row label={t("shortSheet.to")}>
-        {facts.to.length === 1 ? (
-          <Recipient r={facts.to[0]!} />
-        ) : (
-          <details className="group" onToggle={onToggle}>
-            <summary className="-my-3 flex min-h-11 cursor-pointer list-none items-center gap-1 font-medium [&::-webkit-details-marker]:hidden">
-              {t("shortSheet.toMany", { n: facts.to.length })}
-              <ChevronDown
-                aria-hidden
-                className="h-4 w-4 motion-safe:transition-transform group-open:rotate-180"
-              />
-            </summary>
-            <ul className="mt-2 flex flex-col gap-1">
-              {facts.to.map((r, i) => (
-                <li key={`${i}:${r.address}`} className="break-words">
-                  <Recipient r={r} />
-                </li>
-              ))}
-            </ul>
-          </details>
-        )}
+        <ul className="flex flex-col gap-1">
+          {facts.to.map((r, i) => (
+            <li key={`${i}:${r.address}`} className="break-words">
+              <Recipient r={r} />
+            </li>
+          ))}
+        </ul>
       </Row>
       {facts.service && <Row label={t("shortSheet.on")}>{facts.service}</Row>}
       <Row label={t("shortSheet.from")}>{facts.account}</Row>
@@ -348,11 +328,7 @@ export function ShortSheet({
             {t("confirmSheet.changed")}
           </p>
         )}
-        {deletes ? (
-          <DeleteRows facts={facts} />
-        ) : (
-          <SendRows facts={facts} onToggle={below.measure} />
-        )}
+        {deletes ? <DeleteRows facts={facts} /> : <SendRows facts={facts} />}
         {first && (
           <p
             data-short-first=""

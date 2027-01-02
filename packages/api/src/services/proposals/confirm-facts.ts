@@ -177,7 +177,8 @@ function askedFor(row: ConfirmRow): string | null {
 
 /**
  * A record stays restorable until somebody deletes it for good; a document is
- * removed `deleteUndoDays` after its deletion, unless it has a release.
+ * removed `deleteUndoDays` after its deletion, unless it has a release; a
+ * Library item loses its stored text, page and copies after the same time.
  */
 async function readRestore(
   row: ConfirmRow
@@ -186,7 +187,7 @@ async function readRestore(
   if (row.targetType === "entity") return { days: null };
   const [doc] = await db
     .select({
-      ends: drizzleSql<boolean>`(${unreleasedDocumentWhere()})`,
+      ends: drizzleSql<boolean>`(${unreleasedDocumentWhere()} OR coalesce(${documents.metadata} ? 'importItem', false))`,
     })
     .from(documents)
     .where(and(eq(documents.id, row.targetId), isNull(documents.deletedAt)))
