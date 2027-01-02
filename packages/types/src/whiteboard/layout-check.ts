@@ -14,7 +14,7 @@
  *  - It advises. "No fault" is said only of what was measured.
  */
 
-import { fitZoom } from "./layout.js";
+import { fitZoom, isReadableWhole } from "./layout.js";
 import {
   BOARD_CARD_PADDING,
   boardNoteHeight,
@@ -361,9 +361,7 @@ function arrowItems(
 function unreadableItems(groups: readonly Piece[][]): Item[] {
   const out: Item[] = [];
   const add = (box: Box, ids: string[], touch: string[]) => {
-    const zoom = fitZoom(box);
-    if (BOARD_TITLE_SIZE * zoom < BOARD_TITLE_MIN_SIZE)
-      out.push({ ids, touch, n: zoom });
+    if (!isReadableWhole(box)) out.push({ ids, touch, n: fitZoom(box) });
   };
   const childrenOf = new Map(
     groups.filter((g) => g[0].frameId).map((g) => [g[0].frameId, g])

@@ -8,6 +8,7 @@
  */
 
 import {
+  BOARD_MAX_COLUMNS,
   BOARD_SEEN_IN,
   BOARD_SPACING,
   BOARD_TITLE_MIN_SIZE,
@@ -394,6 +395,7 @@ function forwardLinks(
 
 /** `ids` in their order, but never a piece before one that points at it. */
 function inLinkOrder(ids: readonly number[], next: Map<number, number[]>) {
+  if (next.size === 0) return [...ids];
   const left = new Set(ids);
   const out: number[] = [];
   while (left.size > 0) {
@@ -677,7 +679,9 @@ export function fillSection({
   if (first.covers.length === 0) return first;
   const ways = [
     undefined,
-    ...(pieces.columns === undefined ? pieces.sizes.map((_, i) => i + 1) : []),
+    ...(pieces.columns === undefined
+      ? pieces.sizes.slice(0, BOARD_MAX_COLUMNS).map((_, i) => i + 1)
+      : []),
   ];
   for (const columns of ways)
     for (const beside of holds ? [false, true] : [false]) {

@@ -26,6 +26,7 @@ import {
   fillSection,
   layoutPieces,
   linkGap,
+  overlaps,
   placementAnchor,
   type PiecesToLayOut,
   type PlacementBox,
@@ -752,6 +753,59 @@ export function pageBox(ctx: BoardPlacementContext, id: string): PlacementBox {
 }
 
 /**
+ * A section took a new size (`sizes`): what holds it grows to hold it still,
+ * and so on up. Nothing moves; answers the shapes this covers. `holderOf` and
+ * `beside` say what holds a shape, and what is next to it, once all is written.
+ */
+export function growHolders(input: {
+  ctx: BoardPlacementContext;
+  sectionId: string;
+  sizes: Map<string, { w: number; h: number }>;
+  holderOf: (id: string) => string | undefined;
+  beside: (id: string) => readonly string[];
+}): string[] {
+  const { ctx, sizes, holderOf, beside } = input;
+  const boxNow = (id: string) => ({ ...pageBox(ctx, id), ...sizes.get(id) });
+  const covered: string[] = [];
+  let inner = input.sectionId;
+  for (let depth = 0; depth < 64; depth++) {
+    const holder = holderOf(inner);
+    if (holder === undefined || !isBoardSection(ctx.shapeType[holder])) break;
+    const now = boxNow(holder);
+    const child = boxNow(inner);
+    const size = {
+      w: Math.max(now.w, child.x + child.w + FRAME_PADDING - now.x),
+      h: Math.max(now.h, child.y + child.h + FRAME_PADDING - now.y),
+    };
+    if (size.w === now.w && size.h === now.h) break;
+    sizes.set(holder, size);
+    covered.push(
+      ...beside(holder).filter((id) => {
+        const box = boxNow(id);
+        return overlaps({ ...now, ...size }, box) && !overlaps(now, box);
+      })
+    );
+    inner = holder;
+  }
+  return covered;
+}
+
+/** How many shapes hold this one, one in the other. */
+export function shapeDepth(
+  id: string,
+  holderOf: (id: string) => string | undefined
+): number {
+  let depth = 0;
+  for (
+    let up = holderOf(id);
+    up?.startsWith("shape:") && depth < 64;
+    up = holderOf(up)
+  )
+    depth++;
+  return depth;
+}
+
+/**
  * Build the records of a placement against the board as it is now.
  *
  * Where new shapes go, when the caller gives no point (`options.x`/`y`):
@@ -926,12 +980,18 @@ export function buildPlacementRecords(
     ids.forEach((id, n) => {
       position[id] = { x: from.x + at[n].x, y: from.y + at[n].y };
     });
+  /** Sizes of sections the board holds, once grown. */
+  const grown = new Map<string, { w: number; h: number }>();
+  const boxNow = (id: string): PlacementBox => ({
+    ...pageBox(ctx, id),
+    ...grown.get(id),
+  });
   /** What a section keeps besides this call's own shapes, from its corner. */
   const holdsIn = (sectionId: string) => {
     const corner = ctx.pagePosition[sectionId] ?? { x: 0, y: 0 };
     const boxes = heldShapeIds(ctx, sectionId)
       .filter((id) => !isOwn(id))
-      .map((id) => pageBox(ctx, id));
+      .map(boxNow);
     return boxes.length === 0
       ? null
       : {
@@ -965,19 +1025,28 @@ export function buildPlacementRecords(
     sizes[i] = filled.size;
   });
 
-  // The ones the board holds grow to hold theirs.
-  const grown = new Map<string, { w: number; h: number }>();
+  // The ones the board holds grow to hold theirs, the innermost first: what
+  // holds one that grew grows with it.
   const covered: string[] = [];
-  const boxNow = (id: string): PlacementBox => ({
-    ...pageBox(ctx, id),
-    ...grown.get(id),
-  });
+  const holderOnBoard = (id: string): string | undefined => ctx.parentOf[id];
+  const beside = (id: string) =>
+    heldShapeIds(ctx, ctx.parentOf[id]).filter((other) => {
+      const { w, h } = pageBox(ctx, other);
+      return other !== id && !isOwn(other) && w > 0 && h > 0;
+    });
   const callerPoint =
     options.x !== undefined && options.y !== undefined
       ? { x: options.x, y: options.y }
       : undefined;
-  for (const [group, ids] of groups) {
-    if (typeof group === "number" || group === PAGE) continue;
+  const onBoard = [...groups]
+    .flatMap(([group, ids]) =>
+      typeof group === "number" || group === PAGE ? [] : [{ group, ids }]
+    )
+    .sort(
+      (a, b) =>
+        shapeDepth(b.group, holderOnBoard) - shapeDepth(a.group, holderOnBoard)
+    );
+  for (const { group, ids } of onBoard) {
     const grows = isBoardSection(ctx.shapeType[group]);
     const section = boxNow(group);
     const pieces = toLayOut(group, ids);
@@ -1001,22 +1070,29 @@ export function buildPlacementRecords(
           occupied: [],
         }).frame ?? section;
     } else {
-      const beside = heldShapeIds(ctx, ctx.parentOf[group]).filter((id) => {
-        const box = boxNow(id);
-        return id !== group && !isOwn(id) && box.w > 0 && box.h > 0;
-      });
+      const next = beside(group);
       const filled = fillSection({
         section,
         holds: holdsIn(group),
         pieces,
-        neighbours: grows ? beside.map(boxNow) : [],
+        neighbours: grows ? next.map(boxNow) : [],
       });
       settle(ids, filled.at);
       size = filled.size;
-      covered.push(...filled.covers.map((n) => beside[n]));
+      covered.push(...filled.covers.map((n) => next[n]));
     }
-    if (grows && (size.w > section.w || size.h > section.h))
+    if (grows && (size.w > section.w || size.h > section.h)) {
       grown.set(group, { w: size.w, h: size.h });
+      covered.push(
+        ...growHolders({
+          ctx,
+          sectionId: group,
+          sizes: grown,
+          holderOf: holderOnBoard,
+          beside,
+        })
+      );
+    }
   }
   // One touch per shape: a reused conversation frame's meta and size together.
   for (const [shapeId, size] of grown) {
@@ -1369,7 +1445,12 @@ export function buildPlacementRecords(
     }
   });
 
-  return { records, shapeIds: idsByResource.flat(), touch, covered };
+  return {
+    records,
+    shapeIds: idsByResource.flat(),
+    touch,
+    covered: [...new Set(covered)],
+  };
 }
 
 // ── Reading the marks, walking the tree ──────────────────────────────────────

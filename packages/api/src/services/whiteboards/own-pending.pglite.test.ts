@@ -521,7 +521,7 @@ describe("arranging: pieces already there go in sections", () => {
     arrange: [{ section: "ref:s", pieces }],
   });
 
-  // Reverting line: place-on-board `...(arranged?.changes ?? [])` in `update`.
+  // Reverting line: place-on-board `arranged?.changes ??` in `update`.
   it("my own pending pieces go in a new section at once, undoable", async () => {
     const start = structuredClone(h.board);
     const result = await door(intoNew(["shape:b", "shape:a"]));
@@ -569,7 +569,7 @@ describe("arranging: pieces already there go in sections", () => {
     expect(h.board[section].x).toBeGreaterThanOrEqual(240);
   });
 
-  // Reverting line: arrange.ts `changes.push({ shapeId: id, ...filled.size })`.
+  // Reverting line: arrange.ts `for (const [shapeId, size] of resized)`.
   it("a section the person kept is not laid out again at once", async () => {
     h.board["shape:sec"] = piece("shape:sec", {
       type: "frame",
@@ -593,6 +593,32 @@ describe("arranging: pieces already there go in sections", () => {
       );
       for (const id of ["shape:a", "shape:b"])
         expect(h.board[id]).toEqual(before[id]);
+    }
+  );
+
+  // Reverting line: place-on-board `arranged = planArrange([])` (waits), or
+  // `remove: removing` in `planArrange` (at once).
+  it.each([
+    ["applied", 24],
+    ["proposed", 296],
+  ] as const)(
+    "a piece this call removes leaves no hole once %s",
+    async (status, x) => {
+      if (status === "proposed")
+        await rule("whiteboard.delete_shapes", "propose");
+      h.board["shape:sec"] = piece("shape:sec", {
+        type: "frame",
+        props: { w: 560, h: 208, name: "Ideas" },
+      });
+      for (const id of ["shape:a", "shape:b"])
+        h.board[id].parentId = "shape:sec";
+      const result = await door({
+        remove: ["shape:a"],
+        arrange: [{ section: "shape:sec" }],
+      });
+      expect(result.removed).toMatchObject({ status });
+      expect(result.updated).toMatchObject({ status: "applied" });
+      expect(h.board["shape:b"].x).toBe(x);
     }
   );
 

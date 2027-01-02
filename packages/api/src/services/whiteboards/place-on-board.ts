@@ -1008,7 +1008,7 @@ export async function buildPlacement(input: {
   placedBy: BoardPlacedBy;
   pending: boolean;
   /** Pieces this call arranges: `waits` while that is a proposal. */
-  arranged?: BoardArrangePlan & { waits: boolean };
+  arranged?: BoardArrangePlan & { waits: boolean; removed: string[] };
 }): Promise<{
   records: BoardRecord[];
   shapeIds: string[];
@@ -1041,7 +1041,12 @@ export async function buildPlacement(input: {
   const current = await readBoard(() =>
     loadBoardRecords(input.board.roomId, input.board.documentId)
   );
-  const { changes = [], newSections = [], waits } = input.arranged ?? {};
+  const {
+    changes = [],
+    newSections = [],
+    waits,
+    removed,
+  } = input.arranged ?? {};
   const toNew = changes.filter((c) => newSections.includes(c.parentId ?? ""));
   try {
     const built = buildPlacementRecords({
@@ -1050,7 +1055,11 @@ export async function buildPlacement(input: {
       placementKey: input.placementKey,
       // While arranging waits, only the sections made for it know of it: they
       // have its pieces' room, clear of where those still are.
-      context: boardAfterArranging(current.records, waits ? toNew : changes),
+      context: boardAfterArranging(
+        current.records,
+        waits ? toNew : changes,
+        removed
+      ),
       ...(waits
         ? { keepClear: boxesBeforeArranging(current.records, toNew) }
         : {}),
@@ -1372,30 +1381,11 @@ export async function placeOnBoard(
     options: request.options,
     arrange,
   });
-  let arranged: BoardArrangePlan | undefined;
-  if (arrange.length > 0) {
-    try {
-      arranged = planBoardArrange({
-        records: current.records,
-        arrange,
-        resources,
-        placementKey,
-      });
-    } catch (err) {
-      if (err instanceof BoardBuildError)
-        throw new BoardPlaceError(err.reason, err.message);
-      throw err;
-    }
-  }
-  let update: BoardShapeChange[] = [
-    ...(request.update ?? []),
-    ...(arranged?.changes ?? []),
-  ];
   // A shape named twice makes an item ambiguous (a proposal's items are keyed
   // by shape id: "leave this one out" could not say which entry). Refused at
   // filing, whole, before governance: nothing is written or proposed.
   for (const [what, ids] of [
-    ["update", update.map((u) => u.shapeId)],
+    ["update", (request.update ?? []).map((u) => u.shapeId)],
     ["remove", remove],
   ] as const) {
     const repeated = duplicateShapeIds(ids);
@@ -1406,6 +1396,28 @@ export async function placeOnBoard(
       );
     }
   }
+  /** The arranging, on the board as the call's other changes leave it. */
+  const planArrange = (removing: string[]): BoardArrangePlan | undefined => {
+    if (arrange.length === 0) return undefined;
+    try {
+      return planBoardArrange({
+        records: current.records,
+        arrange,
+        resources,
+        placementKey,
+        update: request.update,
+        remove: removing,
+      });
+    } catch (err) {
+      if (err instanceof BoardBuildError)
+        throw new BoardPlaceError(err.reason, err.message);
+      throw fromApplyError(err);
+    }
+  };
+  let arranged = planArrange(remove);
+  let update: BoardShapeChange[] = [
+    ...(arranged?.changes ?? request.update ?? []),
+  ];
   if (update.length > 0 || remove.length > 0) {
     try {
       planBoardApply(current.records, {
@@ -1515,6 +1527,43 @@ export async function placeOnBoard(
     return preview.decision === "execute" ? lane : {};
   };
 
+  const askRemoval = async (): Promise<void> => {
+    if (remove.length === 0) return;
+    const gate = {
+      ...gateBase,
+      proposeBeyondGrant: true,
+      subjectType: "whiteboard" as const,
+      action: "delete_shapes" as const,
+      data: {
+        viewId: board.view.id,
+        documentId: board.documentId,
+        shapeIds: remove,
+        shapeCount: remove.length,
+      },
+    };
+    const lane = await ownGate(gate);
+    const perm = await checkPermissionOrPropose({ ...gate, ...lane });
+    const denied = deniedError(perm);
+    if (denied) throw denied;
+    if ("proposalId" in perm) {
+      result.removed = proposedPart(perm, [...remove]);
+    } else if (lane.changesOwnPendingPieces) {
+      own.remove = [...remove];
+      ownReceipts.remove = receiptOf(perm);
+    } else {
+      removal = [...remove];
+    }
+  };
+  const removalFirst = arranged !== undefined;
+  if (removalFirst) {
+    // Before the arranging: a piece that waits to be removed keeps its place.
+    await askRemoval();
+    if (result.removed?.status === "proposed") {
+      arranged = planArrange([]);
+      update = [...(arranged?.changes ?? [])];
+    }
+  }
+
   if (update.length > 0) {
     // An agent's change beyond its key's grant is a proposal, not a refusal.
     const gate = {
@@ -1546,32 +1595,7 @@ export async function placeOnBoard(
     }
   }
 
-  if (remove.length > 0) {
-    const gate = {
-      ...gateBase,
-      proposeBeyondGrant: true,
-      subjectType: "whiteboard" as const,
-      action: "delete_shapes" as const,
-      data: {
-        viewId: board.view.id,
-        documentId: board.documentId,
-        shapeIds: remove,
-        shapeCount: remove.length,
-      },
-    };
-    const lane = await ownGate(gate);
-    const perm = await checkPermissionOrPropose({ ...gate, ...lane });
-    const denied = deniedError(perm);
-    if (denied) throw denied;
-    if ("proposalId" in perm) {
-      result.removed = proposedPart(perm, [...remove]);
-    } else if (lane.changesOwnPendingPieces) {
-      own.remove = [...remove];
-      ownReceipts.remove = receiptOf(perm);
-    } else {
-      removal = [...remove];
-    }
-  }
+  if (!removalFirst) await askRemoval();
 
   // A change that mixes the agent's own pending pieces with others: say which
   // others sent it to review.
@@ -1614,6 +1638,7 @@ export async function placeOnBoard(
               arranged: {
                 ...arranged,
                 waits: result.updated?.status === "proposed",
+                removed: removal ?? own.remove ?? [],
               },
             }
           : {}),

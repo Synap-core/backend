@@ -804,6 +804,29 @@ describe("where a placement lands (plan 'boards per place' S1)", () => {
       const built = placeInto(recs, "art");
       expect(built.touch).toEqual([]);
     });
+
+    it("a section inside another grows, and the one that holds it with it", () => {
+      // Revert: `growHolders(...)` in `buildPlacementRecords`.
+      const frame = (w: number, h: number, over: Partial<BoardRecord> = {}) =>
+        shape("shape:sec", { type: "frame", props: { w, h }, ...over });
+      const recs = board(
+        frame(400, 260, { id: "shape:out" }),
+        frame(320, 208, { parentId: "shape:out", x: 24, y: 24 }),
+        shape("shape:kept", {
+          parentId: "shape:sec",
+          x: 24,
+          y: 24,
+          props: { w: 240, h: 160 },
+        }),
+        shape("shape:under", { x: 0, y: 300 })
+      );
+      const built = placeInto(recs, "deep");
+      expect(built.touch).toEqual([
+        { shapeId: "shape:sec", w: 320, h: 400 },
+        { shapeId: "shape:out", w: 400, h: 448 },
+      ]);
+      expect(built.covered).toEqual(["shape:under"]);
+    });
   });
 });
 

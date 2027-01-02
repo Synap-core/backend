@@ -57,5 +57,7 @@ export const BOARD_SEEN_IN: Size = { w: 1320, h: 640 };
 /** A title's size on a card, and the least it may be drawn at to be read. */
 export const BOARD_TITLE_SIZE = 14;
 export const BOARD_TITLE_MIN_SIZE = 10;
+/** The most columns a section is asked for, or tried with. */
+export const BOARD_MAX_COLUMNS = 12;
 /** How much larger than its kind's size the main piece is. */
 export const BOARD_MAIN_SCALE = 1.5;

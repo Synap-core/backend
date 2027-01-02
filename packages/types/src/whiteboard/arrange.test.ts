@@ -177,6 +177,94 @@ describe("planBoardArrange", () => {
     expect(clear.changes[0]).toEqual({ shapeId: "shape:s", w: 288, h: 400 });
   });
 
+  /** A section in a section, with a note beside the inner one. */
+  const nested = () =>
+    board(
+      section("out", 0, 0, 700, 300),
+      { ...section("in", 24, 24), parentId: "shape:out" },
+      shape("note", 400, 24, { parentId: "shape:out" }),
+      shape("a", 3000, 0),
+      shape("b", 3000, 400)
+    );
+
+  it("a section and the one that holds it, in one call: the holder knows its new size", () => {
+    // Revert: `innermostFirst` (to `sections`), or `sizes: ids.map(boxNow)`
+    // (to `pageBox`).
+    const { after } = written(nested(), [
+      { section: "shape:out" },
+      { section: "shape:in", pieces: ["shape:a", "shape:b"] },
+    ]);
+    expect(after["shape:in"].props).toMatchObject({ w: 560, h: 208 });
+    expect(at(after["shape:in"])).toEqual(["shape:out", 24, 24]);
+    expect(at(after["shape:note"])).toEqual(["shape:out", 24, 264]);
+    expect(after["shape:out"].props).toMatchObject({ w: 608, h: 448 });
+  });
+
+  it("a section that is filled and moved has one change", () => {
+    // Revert: the merge in `change` (to a list of changes).
+    const records = board(
+      section("out", 0, 0),
+      section("in", 1000, 0),
+      shape("a", 3000, 0)
+    );
+    const { changes } = plan(records, [
+      { section: "shape:out", pieces: ["shape:in"] },
+      { section: "shape:in", pieces: ["shape:a"] },
+    ]);
+    expect(changes).toEqual([
+      { shapeId: "shape:out", w: 336, h: 256 },
+      {
+        shapeId: "shape:in",
+        parentId: "shape:out",
+        x: 24,
+        y: 24,
+        w: 288,
+        h: 208,
+      },
+      { shapeId: "shape:a", parentId: "shape:in", x: 24, y: 24 },
+    ]);
+  });
+
+  it("only the inner one named: its holder grows with it, moves nothing, and says what it covers", () => {
+    // Revert: `growHolders(...)` in `planBoardArrange`.
+    const records = board(
+      section("out", 0, 0, 400, 260),
+      { ...section("in", 24, 24), parentId: "shape:out" },
+      shape("next", 500, 0),
+      shape("a", 3000, 0),
+      shape("b", 3000, 400)
+    );
+    const { changes, covered } = plan(records, [
+      { section: "shape:in", pieces: ["shape:a", "shape:b"] },
+    ]);
+    expect(changes).toContainEqual({ shapeId: "shape:out", w: 608, h: 260 });
+    expect(covered).toEqual(["shape:next"]);
+    expect(changes.map((c) => c.shapeId)).not.toContain("shape:next");
+  });
+
+  it("measures the board as the call's own update and removal leave it", () => {
+    // Revert: `records` overlaid with `before` in `planBoardArrange`.
+    const records = board(
+      section("s", 0, 0, 560, 400),
+      shape("a", 24, 24, { parentId: "shape:s" }),
+      shape("b", 296, 24, { parentId: "shape:s" }),
+      shape("c", 24, 216, { parentId: "shape:s" })
+    );
+    const { changes } = planBoardArrange({
+      records,
+      arrange: [{ section: "shape:s" }],
+      resources: [],
+      placementKey: "k",
+      update: [{ shapeId: "shape:b", h: 300 }],
+      remove: ["shape:a"],
+    });
+    expect(changes).toEqual([
+      { shapeId: "shape:s", w: 560, h: 348 },
+      { shapeId: "shape:b", h: 300, parentId: "shape:s", x: 24, y: 24 },
+      { shapeId: "shape:c", parentId: "shape:s", x: 296, y: 24 },
+    ]);
+  });
+
   it.each<[string, BoardArrange[], string]>([
     ["no section", [{ section: "shape:a", pieces: ["shape:b"] }], "no section"],
     ["a ref nobody has", [{ section: "ref:x" }], "no section"],

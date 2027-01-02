@@ -13,6 +13,7 @@
  */
 
 import { z } from "zod";
+import { BOARD_MAX_COLUMNS } from "./spacing.js";
 
 const BOARD_LAYOUTS = ["stack", "grid", "flow", "freeform"] as const;
 
@@ -130,7 +131,7 @@ const structure = {
   main: z.boolean().optional(),
 };
 /** How many columns a section's pieces take (default: chosen to read well). */
-const columns = z.number().int().min(1).max(12);
+const columns = z.number().int().min(1).max(BOARD_MAX_COLUMNS);
 /** A shape on the board (`shape:…`) or a resource of this call (`ref:<key>`). */
 const arrowEnd = z
   .string()

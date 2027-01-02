@@ -5,7 +5,7 @@
  * `placementAnchor`, `freeSpot` and `tidyLayout` are also driven by synap-app's
  * own tests (`packages/web/src/whiteboard`).
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   LINK_COLUMN_GAP,
   fillSection,
@@ -192,5 +192,34 @@ describe("fillSection: a section the board holds receives pieces", () => {
       size: { w: 320, h: 400 },
       covers: [1],
     });
+  });
+
+  it("600 pieces and no way clear: a bounded number of tries, no walk of links", () => {
+    // Revert: `slice(0, BOARD_MAX_COLUMNS)` in `fillSection` (1,200 tries), or
+    // the early return of `inLinkOrder` (600 steps a try).
+    let reads = 0;
+    const counted = {
+      ...below,
+      get y() {
+        reads++;
+        return 201;
+      },
+    };
+    const steps = vi.spyOn(Set.prototype, "delete");
+    const { covers } = fillSection({
+      section,
+      holds,
+      pieces: {
+        sizes: Array.from({ length: 600 }, () => card),
+        gap: 32,
+      },
+      neighbours: [counted, { ...right, x: 321 }],
+    });
+    const walked = steps.mock.calls.length;
+    steps.mockRestore();
+    expect(covers.length).toBeGreaterThan(0);
+    expect(reads).toBeGreaterThan(0);
+    expect(reads).toBeLessThan(200);
+    expect(walked).toBe(0);
   });
 });
