@@ -291,6 +291,96 @@ describe("connectors.sources — everyone (pod admin)", () => {
   });
 });
 
+/**
+ * NEGATIVE CONTROL: answer `own: true` for every feed in `readSourceConfigs`
+ * and the admin reads the path, in the address and in the name.
+ */
+describe("the path of a feed's address is its owner's", () => {
+  const KEY = "private-4f1c9a";
+  const ADDRESS = `cal.example.com/ical/${KEY}/basic.ics`;
+  const [feed, api] = [randomUUID(), randomUUID()];
+
+  beforeAll(async () => {
+    await q(
+      `insert into source_configs (id, user_id, workspace_id, provider_type, name, config, enabled, metadata, last_test_status, last_test_error) values
+         ($1, $3, null, 'rss-direct', $4, $5::jsonb, true, '{}'::jsonb, 'error', $6),
+         ($2, $3, null, 'http-api', $7, $8::jsonb, true, '{}'::jsonb, null, null)`,
+      [
+        feed,
+        api,
+        MEMBER,
+        ADDRESS,
+        JSON.stringify({ url: `https://${ADDRESS}` }),
+        `no answer from https://${ADDRESS}`,
+        `Team API https://u:${KEY}@api.example.com:8443/${KEY}?k=${KEY}`,
+        JSON.stringify({ endpoint: `https://api.example.com:8443/${KEY}` }),
+      ]
+    );
+  });
+  afterAll(async () => {
+    await q(`delete from source_configs where id in ($1, $2)`, [feed, api]);
+  });
+
+  /** Every door that answers with these rows, as this pod admin reads them. */
+  const reads = async (userId: string) => {
+    h.admins.add(userId);
+    const list = await caller(userId).sources({ whose: "everyone" });
+    const entry = list.services.find((s) =>
+      s.connections.some((c) => c.id === feed)
+    )!;
+    return {
+      list,
+      one: await caller(userId).connection({ id: feed }),
+      anchored: await caller(userId).connectionsFor({
+        anchor: { kind: "service", id: entry.key },
+      }),
+      // What the Hub's `GET /connectors/sources` answers.
+      byKey: await listSources({
+        userId,
+        signedInPerson: false,
+        access: {} as never,
+        whose: "everyone",
+      }),
+    };
+  };
+
+  it("another person, a pod admin included, reads its site", async () => {
+    const r = await reads(ADMIN);
+    const rowOf = (id: string) => r.list.sources.find((s) => s.id === id);
+    expect(rowOf(feed)).toMatchObject({
+      name: "cal.example.com",
+      binding: "https://cal.example.com",
+      ownerUserId: MEMBER,
+      state: "failing",
+    });
+    expect(rowOf(api)).toMatchObject({
+      name: "Team API https://api.example.com:8443",
+      binding: null,
+    });
+    expect(r.one.connection.binding).toBe("https://cal.example.com");
+    expect(r.anchored.connections.map((c) => c.id)).toContain(feed);
+    expect(JSON.stringify(r)).not.toContain(KEY);
+  });
+
+  it("its owner reads it whole", async () => {
+    const r = await reads(MEMBER);
+    for (const row of [
+      r.list.sources.find((s) => s.id === feed),
+      r.one.connection,
+    ]) {
+      expect(row).toMatchObject({
+        name: ADDRESS,
+        binding: `https://${ADDRESS}`,
+      });
+    }
+    // The admin's, read by this one: a name that holds no address is kept.
+    expect(r.list.sources.find((s) => s.id === CFG)).toMatchObject({
+      name: "A feed",
+      binding: "https://example.com",
+    });
+  });
+});
+
 describe("listSources — the service refuses `everyone` itself", () => {
   it("throws for a non-admin, whatever door called it", async () => {
     await expect(

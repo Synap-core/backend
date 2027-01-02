@@ -4628,6 +4628,7 @@ export const proposalsRouter = router({
           documentId: plan.documentId,
           userId,
           sessionId: ctx.sessionId ?? null,
+          deleteApproved: true,
         });
         restoredDocumentId = plan.documentId;
       } else if (plan.kind === "restore-records") {

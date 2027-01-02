@@ -6,7 +6,8 @@
  * its test, or cannot be followed, leaves nothing behind (config, key,
  * subscription); a refused queue keeps the subscription and says so.
  * `sourceSubscriptions.create` goes through the same subscription door, and an
- * update never touches what the feed workers keep in `params`.
+ * update never touches what the feed workers keep in `params`. Both follow into
+ * a space only for a person who may write in it.
  *
  * Stubbed: the pod-admin probe, `fetch` (the feed), the queue (`getBoss`).
  */
@@ -128,6 +129,7 @@ const q = (text: string, params?: unknown[]) => h.client!.query(text, params);
 const ADMIN = randomUUID();
 const MEMBER = randomUUID();
 const SPACE = randomUUID();
+const OTHER_SPACE = randomUUID();
 
 const ctxOf = (userId: string) =>
   ({ authenticated: true, userId }) as unknown as Context;
@@ -157,9 +159,33 @@ beforeAll(async () => {
     schema.secrets,
     schema.sourceConfigs,
     schema.sourceSubscriptions,
+    schema.users,
+    schema.apiKeys,
+    schema.workspaces,
+    schema.workspaceMembers,
   ]) {
     await h.client!.exec(pgliteTableDdl(table as unknown as PgTable));
   }
+  for (const id of [ADMIN, MEMBER]) {
+    await q(
+      `insert into users (id, email, user_type) values ($1, $1 || '@x.test', 'human')`,
+      [id]
+    );
+  }
+  // SPACE is the admin's, where the member may only read; OTHER_SPACE is the
+  // member's, where the admin holds no seat.
+  await q(
+    `insert into workspaces (id, name, owner_id, settings) values
+       ($1, 'Space', $2, '{}'::jsonb), ($3, 'Other', $4, '{}'::jsonb)`,
+    [SPACE, ADMIN, OTHER_SPACE, MEMBER]
+  );
+  await q(
+    `insert into workspace_members (id, workspace_id, user_id, role) values
+       (gen_random_uuid(), $1, $2, 'owner'),
+       (gen_random_uuid(), $1, $4, 'viewer'),
+       (gen_random_uuid(), $3, $4, 'owner')`,
+    [SPACE, ADMIN, OTHER_SPACE, MEMBER]
+  );
   h.admins.add(ADMIN);
 }, 120_000);
 
@@ -511,5 +537,68 @@ describe("a source kept in no space is its owner's alone", () => {
       "Admin's feed",
       "Admin's feed",
     ]);
+  });
+});
+
+/**
+ * NEGATIVE CONTROL: drop the `assertWorkspaceWrite` of `followSource` and every
+ * refusal here resolves.
+ */
+describe("a source is followed into a space its follower may write in", () => {
+  const RELAY = "Synap Relay (CP-managed)";
+  const relay = async () =>
+    (
+      await caller(ADMIN).create({
+        providerType: "cp-relay",
+        name: RELAY,
+        config: {
+          relayUrl: "https://relay.example.test",
+          relayKey: "k",
+          upstreamType: "serpapi",
+          upstreamConfig: {},
+        },
+      })
+    ).id;
+  const follow = (
+    userId: string,
+    sourceConfigId: string,
+    workspaceId?: string | null
+  ) =>
+    sourceSubscriptionsRouter
+      .createCaller(ctxOf(userId))
+      .create({ feedId: randomUUID(), sourceConfigId, workspaceId });
+
+  it("sourceSubscriptions.create: no seat or a viewer's is refused, a writing seat and no space are not", async () => {
+    const id = await relay();
+    for (const [userId, space] of [
+      [ADMIN, OTHER_SPACE],
+      [MEMBER, SPACE],
+      [MEMBER, randomUUID()],
+    ] as const) {
+      await expect(follow(userId, id, space)).rejects.toMatchObject({
+        code: "FORBIDDEN",
+      });
+    }
+    expect(await count("source_subscriptions")).toBe(0);
+
+    await expect(follow(MEMBER, id, OTHER_SPACE)).resolves.toMatchObject({
+      workspaceId: OTHER_SPACE,
+    });
+    await expect(follow(MEMBER, id)).resolves.toMatchObject({
+      workspaceId: null,
+    });
+  });
+
+  it("sourceConfigs.createAndFollow: refused, and nothing is kept", async () => {
+    feedAnswers();
+    await expect(
+      caller(ADMIN).createAndFollow({
+        ...feedInput("elsewhere"),
+        workspaceId: OTHER_SPACE,
+      })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(await count("source_configs")).toBe(0);
+    expect(await count("source_subscriptions")).toBe(0);
+    expect(h.sent).toHaveLength(0);
   });
 });
