@@ -91,7 +91,7 @@ export function useSetup(): Setup {
   const personal = useMemberSetupFacts(ids);
 
   const [seen, setSeen] = useState(false);
-  const [aside, setAside] = useState(false);
+  const [aside, setAside] = useState<SetupStepId[]>([]);
   const [closed, setClosed] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
@@ -120,6 +120,13 @@ export function useSetup(): Setup {
   };
 
   const settle = async (id: SetupStepId) => {
+    // Past the steps (a set-aside one just installed): nothing to record, the
+    // pod is asked again.
+    if (view.kind === "finished") {
+      setAside((ids) => ids.filter((x) => x !== id));
+      if (role === "admin") await start.refetch();
+      return;
+    }
     if (owner) await record(id);
     else personal.skip(id as WelcomeStepId);
   };
@@ -137,7 +144,12 @@ export function useSetup(): Setup {
     },
     settle,
     later: async (id) => {
-      setAside(true);
+      // Kept here: once the journey is over the pod lists no step at all.
+      const already =
+        view.kind === "steps"
+          ? view.steps.filter((s) => s.state === "later").map((s) => s.id)
+          : [];
+      setAside((ids) => [...new Set([...ids, ...already, id])]);
       await settle(id);
     },
     close: async () => {

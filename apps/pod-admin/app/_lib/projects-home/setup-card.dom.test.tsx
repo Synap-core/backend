@@ -209,14 +209,26 @@ describe("the owner's card", () => {
     expect(states()[0]).toBe("tools:open");
   });
 
-  it("the last Later shows the closing line; Close takes the card away with nothing more to record", async () => {
+  it("the last Later keeps the set-aside steps, each with its own button; Close takes the card away with nothing more to record", async () => {
     pod.reads["onboarding.startState"] = {
       data: start(["tools", "projects", "ai"]),
     };
     pod.after = completed;
     await mount();
     await press(button("Later"));
-    expect(host.textContent).toContain(en["setup.finishedLater"]);
+    expect(states()).toEqual([
+      "tools:later",
+      "projects:later",
+      "ai:later",
+      "access:later",
+    ]);
+    // The start pages are closed now: a person's own page does the step.
+    expect(button(en["setup.ai.action"])?.getAttribute("href")).toBe(
+      "/welcome?step=ai"
+    );
+    expect(button(en["setup.tools.action"])).toBeTruthy();
+    expect(button(en["setup.projects.action"])).toBeTruthy();
+    expect(host.querySelector('a[href^="/settings"]')).toBeNull();
     await press(named(en["setup.close"]));
     expect(host.innerHTML).toBe("");
     expect(pod.posts).toEqual([{ action: "access" }]);
@@ -283,10 +295,10 @@ describe("a member's card", () => {
     await press(button("Later"));
     expect(window.localStorage.getItem(WELCOME_SKIPS_KEY)).toBe('["ai"]');
     expect(pod.posts).toEqual([]);
-    expect(host.textContent).toContain(en["setup.finishedLater"]);
+    expect(states()).toEqual(["ai:later"]);
     expect(
-      host.querySelector('a[href="/settings/security"]')?.textContent
-    ).toBe(en["setup.finishedLater"]);
+      host.querySelector('a[href="/welcome?step=ai"]')?.textContent
+    ).toContain(en["setup.ai.action"]);
   });
 
   it("everything done or set aside before: the card does not come back on the next page load", async () => {

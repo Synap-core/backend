@@ -34,11 +34,15 @@ export default function HomePage() {
     <PageShell width="wide">
       {/* It reads the address (`useSearchParams`). */}
       <Suspense fallback={<PageHeader title={t("title")} />}>
-        <ProjectsHome title={t("title")} />
+        <ProjectsHome
+          title={t("title")}
+          after={(firstDay) => (
+            <div className="mt-4 empty:hidden">
+              <MorningBriefCard omitEmpty={firstDay} />
+            </div>
+          )}
+        />
       </Suspense>
-      <div className="mt-4">
-        <MorningBriefCard />
-      </div>
     </PageShell>
   );
 }

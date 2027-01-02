@@ -14,7 +14,7 @@ import { Check, CircleCheck, Minus } from "lucide-react";
 import Link from "next/link";
 import { useRef } from "react";
 
-import { navHref, settingsHref } from "../../../lib/console-nav";
+import { navHref } from "../../../lib/console-nav";
 import { useT } from "../../../lib/i18n/locale-provider";
 import {
   ResourceRowError,
@@ -34,9 +34,10 @@ const INSTALLS = { tools: "capability", projects: "template" } as const;
 const installsFor = (id: SetupStepId) =>
   id === "tools" || id === "projects" ? INSTALLS[id] : null;
 
-function stepHref(id: SetupStepId, owner: boolean): string {
-  if (!owner) return `/welcome?step=${id}`;
+/** `journey`: the owner's start pages, which close once every step is settled. */
+function stepHref(id: SetupStepId, journey: boolean): string {
   if (installsFor(id)) return navHref("marketplace");
+  if (!journey) return `/welcome?step=${id}`;
   return startStepHref(
     id === "intent" ? "start:intent" : `start:${id as "ai" | "access"}`
   );
@@ -78,25 +79,22 @@ export function SetupCard({ setup }: { setup: Setup }) {
         className={BOX}
       >
         <div className="flex flex-wrap items-center gap-3 px-5 py-4">
-          <p
-            role="status"
-            className="flex min-w-0 flex-1 items-center gap-2 type-caption font-medium text-foreground"
-          >
-            <CircleCheck
-              className="h-4 w-4 shrink-0 text-status-healthy"
-              aria-hidden
-            />
-            {view.setAside ? (
-              <Link
-                href={settingsHref("profile")}
-                className="rounded-sm underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-              >
-                {t("setup.finishedLater")}
-              </Link>
-            ) : (
-              t(setup.keptOnPod ? "setup.finished" : "setup.finished.here")
-            )}
-          </p>
+          {view.later.length > 0 ? (
+            <h2 className="min-w-0 flex-1 type-row-title font-medium tracking-tight text-foreground">
+              {t("setup.title")}
+            </h2>
+          ) : (
+            <p
+              role="status"
+              className="flex min-w-0 flex-1 items-center gap-2 type-caption font-medium text-foreground"
+            >
+              <CircleCheck
+                className="h-4 w-4 shrink-0 text-status-healthy"
+                aria-hidden
+              />
+              {t(setup.keptOnPod ? "setup.finished" : "setup.finished.here")}
+            </p>
+          )}
           <Button
             size="sm"
             variant="flat"
@@ -108,6 +106,18 @@ export function SetupCard({ setup }: { setup: Setup }) {
           </Button>
         </div>
         {saveError}
+        {view.later.length > 0 && (
+          <ul className="divide-y divide-foreground/[0.05] border-t border-foreground/[0.05]">
+            {view.later.map((id) => (
+              <StepRow
+                key={id}
+                step={{ id, state: "later" }}
+                current={false}
+                setup={setup}
+              />
+            ))}
+          </ul>
+        )}
       </section>
     );
   }
@@ -197,7 +207,7 @@ function StepRow({
   step: SetupStep;
   current: boolean;
   setup: Setup;
-  onLater: () => void;
+  onLater?: () => void;
 }) {
   const t = useT(PROJECTS_HOME_CATALOGS);
   const { id, state } = step;
@@ -293,7 +303,7 @@ function StepButton({
     <Button
       {...look}
       as={Link}
-      href={stepHref(id, setup.owner)}
+      href={stepHref(id, setup.owner && setup.view.kind === "steps")}
       prefetch={false}
     >
       {label}

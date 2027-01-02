@@ -32,7 +32,12 @@ const CATALOGS = { en, fr };
 /** Pod-wide AI notifications read to find the newest brief (one a day). */
 const SCAN = 20;
 
-export function MorningBriefCard() {
+export function MorningBriefCard({
+  omitEmpty = false,
+}: {
+  /** The first day: no card until there is a brief (a failure is still said). */
+  omitEmpty?: boolean;
+}) {
   const t = useT(CATALOGS);
   const locale = useConsoleLocale();
   const list = trpc.notifCenter.list.useQuery(
@@ -40,6 +45,7 @@ export function MorningBriefCard() {
     { staleTime: 300_000 }
   );
   const brief = latestBrief(list.data?.notifications ?? []);
+  if (omitEmpty && !brief && !list.isError) return null;
 
   return (
     <SectionCard

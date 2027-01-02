@@ -121,7 +121,9 @@ vi.mock("../../(admin)/home/_lib/health-band", () => ({
   GlanceCard: () => <i data-moved="glance" />,
 }));
 vi.mock("../../(admin)/home/_lib/morning-brief", () => ({
-  MorningBriefCard: () => <i data-moved="morning-brief" />,
+  MorningBriefCard: ({ omitEmpty }: { omitEmpty?: boolean }) => (
+    <i data-moved="morning-brief" data-omit={String(Boolean(omitEmpty))} />
+  ),
 }));
 
 const uuid = (n: number) =>
@@ -297,7 +299,8 @@ describe("the projects Home, at rest", () => {
     expect(html).toContain("4 need you");
     expect(html).toContain("Goal: Win the first clients");
     expect(html).toContain("2 of 6 goals closed");
-    expect(html).toContain("No goal yet");
+    // A project with no goal draws no line about it.
+    expect(html.match(/Goal: /g)).toHaveLength(1);
     expect(html).toContain("Show all 2 projects");
     // Each card opens its project's own page.
     expect(html).toContain(`href="/projects/${uuid(2)}"`);
@@ -414,9 +417,10 @@ describe("the projects Home, at rest", () => {
     const html = await drawHome();
     expect(html).toContain("Working on: Write the brief");
     expect(html).toContain("CRM keeper · on devbox");
-    expect(html).toContain(en["agents.noDuty"]);
     expect(html).toContain("1 live");
-    expect(html).toContain(en["agents.state.notLive"]);
+    // Normal states are not labelled: only Live is said here.
+    expect(html).not.toContain("No duty yet");
+    expect(html).not.toContain("Not live");
     expect(html).toContain("Show all 2 agents");
     expect(html).toContain(`href="/agents/${uuid(501)}"`);
   });
@@ -549,6 +553,21 @@ describe("the first day", () => {
     const filled = html.match(/<(?:a|button)[^>]*\bbg-primary\b[^>]*>/g) ?? [];
     expect(filled).toHaveLength(1);
     expect(filled[0]).toContain(en["setup.tools.action"]);
+  });
+
+  it("omits the empty brief and the second invitation to connect an AI", async () => {
+    pod.reads["agentUsers.roster"] = { data: { agents: [], computers: [] } };
+    const html = await drawHome();
+    expect(html).toContain(en["setup.ai.title"]);
+    expect(html).not.toContain(en["agents.none.door"]);
+    expect(html).toContain('data-omit="true"');
+    pod.reads["onboarding.startState"] = due({
+      due: false,
+      journey: { status: "completed" },
+    });
+    const after = await drawHome();
+    expect(after).toContain(en["agents.none.door"]);
+    expect(after).toContain('data-omit="false"');
   });
 
   it("projects that could not be read are still said under the card", async () => {

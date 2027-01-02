@@ -164,7 +164,7 @@ describe("the owner's steps", () => {
     expect(ownerView(start({ next: "start:done", steps: all }))).toEqual({
       kind: "finished",
       record: true,
-      setAside: true,
+      later: ["tools", "projects", "ai", "access"],
     });
   });
 });
@@ -205,7 +205,7 @@ describe("a person's own steps", () => {
     expect(view(facts(), true)).toEqual({
       kind: "finished",
       record: false,
-      setAside: false,
+      later: [],
     });
   });
 
