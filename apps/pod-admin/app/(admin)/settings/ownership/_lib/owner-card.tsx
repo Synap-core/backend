@@ -37,13 +37,14 @@ export function OwnershipView() {
     staleTime: 30_000,
     retry: false,
   });
-  // Not the owner, said by the pod: a refusal, never a failed read.
-  const refused =
-    read.data?.isOwner === false || read.error?.data?.code === "FORBIDDEN";
+  // Not the owner, said by the pod: a refusal, never a failed read. The same
+  // words as the page's own redirect (`page.tsx`).
+  const notOwner = read.data?.isOwner === false;
+  const refused = notOwner || read.error?.data?.code === "FORBIDDEN";
   useEffect(() => {
-    if (refused) router.replace("/forbidden");
+    if (refused) router.replace(`/forbidden${notOwner ? "?for=owner" : ""}`);
     else if (read.error) redirectToLoginIfUnauthorized(read.error);
-  }, [refused, read.error, router]);
+  }, [refused, notOwner, read.error, router]);
 
   return (
     <PageShell width="personal">
