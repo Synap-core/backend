@@ -10350,6 +10350,9 @@ declare const CELL_BRIDGE_READ_OPS: {
 	readonly "pageLayout.get": readonly [
 		"documentId"
 	];
+	readonly "palette.acts": readonly [
+		"text"
+	];
 	readonly "palette.route": readonly [
 		"query",
 		"anchorKind",

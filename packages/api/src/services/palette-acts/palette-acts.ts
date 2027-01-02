@@ -9,7 +9,10 @@
  *
  * NOTHING IS RUN AND NOTHING IS SENT. A tool learns nothing until the person
  * chooses its row, and the run then goes through its own door and gate. What
- * was typed is neither stored nor logged; it is matched here, on the pod.
+ * was typed is matched here, on the pod, and our code neither stores nor logs
+ * it. The web server's access log may still keep the request address that
+ * carries it (finding "What a person types in search can be kept in the web
+ * server's access log").
  *
  * THE ROW'S WORDS NEVER STAND IN FOR THE ACT. An `offer` may change with no
  * new approval, so each act carries the verb's own `name`, made from its id,

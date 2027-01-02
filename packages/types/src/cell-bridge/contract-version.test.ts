@@ -301,6 +301,8 @@ const RECORDED_SHAPES: Record<number, string> = {
   // 79: this test's own shape code run in Node (the same script reproduces the
   // recorded 78 hash without the three codes); CI checks it.
   79: "6f37a006233f756aec61aede42452f66638b717b5d7aa6baea3e31a2da85138b",
+  // 80 and 81 are taken by other open changes. 82: printed by CI.
+  82: "6c0a9b4dde926a0818b67ff7564dcc5ed40e6bc18c8384b57e08e62c2ddb48a2",
 };
 
 describe("the frame contract's version", () => {
@@ -543,9 +545,11 @@ describe("the frame contract's version", () => {
       expect.arrayContaining(["channel", "project"])
     );
     expect(FRAME_OPEN_SLUG_KINDS).toEqual(["kind"]);
-    // 39's two searches; 51 adds `palette.search`; 69 `palette.route`.
+    // 39's two searches; 51 adds `palette.search`; 69 `palette.route`; 82
+    // `palette.acts`.
     expect([...CELL_BRIDGE_POD_LENS_OPS].sort()).toEqual([
       "find.things",
+      "palette.acts",
       "palette.route",
       "palette.search",
       "search.records",
