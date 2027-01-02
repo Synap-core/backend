@@ -112,6 +112,7 @@ function result(path: string, infinite: boolean, options?: QueryOptions) {
     isLoading: state.kind === "loading" && !off,
     isPending: state.kind === "loading",
     isFetching: false,
+    isFetchedAfterMount: state.kind !== "loading",
     isError: state.kind === "failed",
     isSuccess: state.kind === "ok",
     status:
