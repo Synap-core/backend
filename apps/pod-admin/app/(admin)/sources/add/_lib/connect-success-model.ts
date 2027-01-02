@@ -302,6 +302,59 @@ export function accountLineOf(
   return label ? { kind: "one", label } : null;
 }
 
+// ─── What the source skips ──────────────────────────────────────────
+
+/**
+ * The registry id and page of the connection this sign-in added: the row the
+ * pod marks `landed`, else the service's only account. Several accounts and
+ * none marked: no connection is singled out, so nothing is guessed.
+ */
+export function landedConnectionOf(
+  services: ReadonlyArray<{
+    connections: ReadonlyArray<{
+      provider: string;
+      kind: string;
+      landed?: boolean;
+      href: string | null;
+    }>;
+  }>,
+  service: string
+): { id: string; href: string } | null {
+  const accounts = services
+    .flatMap((s) => s.connections)
+    .filter((c) => c.kind === "account" && sameService(c.provider, service));
+  const one =
+    accounts.find((c) => c.landed) ??
+    (accounts.length === 1 ? accounts[0] : undefined);
+  const match = one?.href ? /^\/sources\/([^/?#]+)$/.exec(one.href) : null;
+  if (!one?.href || !match) return null;
+  return { id: decodeURIComponent(match[1]!), href: one.href };
+}
+
+/**
+ * The labels of the skip rules in force on a connection, as its source page
+ * shows them (the person's `exclude` rules, each once, in the pod's order).
+ * Suggested rules are not in force; a kind whose read failed adds none.
+ */
+export function skipRuleLabelsOf(
+  kinds: ReadonlyArray<{
+    exclude: ReadonlyArray<{ key: string; label: string }>;
+    error?: string;
+  }>
+): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const k of kinds) {
+    if (k.error) continue;
+    for (const r of k.exclude) {
+      if (seen.has(r.key)) continue;
+      seen.add(r.key);
+      out.push(r.label);
+    }
+  }
+  return out;
+}
+
 // ─── A feed's address, and a webhook's first delivery ───────────────
 
 /** A query parameter whose name says it carries a credential. */

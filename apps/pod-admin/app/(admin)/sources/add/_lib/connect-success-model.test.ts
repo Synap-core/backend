@@ -9,6 +9,8 @@ import {
   verbsOf,
   feedMarkOf,
   keyCheckViewOf,
+  landedConnectionOf,
+  skipRuleLabelsOf,
 } from "./connect-success-model";
 
 const q = (s: string) => new URLSearchParams(s);
@@ -367,5 +369,57 @@ describe("keyCheckViewOf", () => {
       code: "refused",
       httpStatus: 401,
     });
+  });
+});
+
+describe("landedConnectionOf", () => {
+  const svc = (accounts: Array<{ landed?: boolean; href: string | null }>) => [
+    {
+      connections: accounts.map((a) => ({
+        provider: "google-mail",
+        kind: "account",
+        ...a,
+      })),
+    },
+  ];
+  it("takes the landed account, else the only one, with its source page", () => {
+    expect(
+      landedConnectionOf(
+        svc([{ href: "/sources/a" }, { landed: true, href: "/sources/b" }]),
+        "gmail"
+      )
+    ).toEqual({ id: "b", href: "/sources/b" });
+    expect(landedConnectionOf(svc([{ href: "/sources/a" }]), "gmail")).toEqual({
+      id: "a",
+      href: "/sources/a",
+    });
+  });
+  it("singles out nothing among several unmarked accounts or with no page", () => {
+    expect(
+      landedConnectionOf(
+        svc([{ href: "/sources/a" }, { href: "/sources/b" }]),
+        "gmail"
+      )
+    ).toBeNull();
+    expect(landedConnectionOf(svc([{ href: null }]), "gmail")).toBeNull();
+  });
+});
+
+describe("skipRuleLabelsOf", () => {
+  it("lists the rules in force once each; suggested ones and failed kinds add none", () => {
+    expect(
+      skipRuleLabelsOf([
+        {
+          exclude: [
+            { key: "promo", label: "Promotions" },
+            { key: "spam", label: "Spam" },
+          ],
+        },
+        { exclude: [{ key: "promo", label: "Promotions" }] },
+        { exclude: [{ key: "x", label: "Broken" }], error: "boom" },
+        { exclude: [] },
+      ])
+    ).toEqual(["Promotions", "Spam"]);
+    expect(skipRuleLabelsOf([{ exclude: [] }])).toEqual([]);
   });
 });
