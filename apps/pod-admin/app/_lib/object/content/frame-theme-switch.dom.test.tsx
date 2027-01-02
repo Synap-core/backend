@@ -33,6 +33,7 @@ vi.mock("../../../../lib/trpc", () => {
 
 import { HtmlFrame } from "./html-frame";
 import { PublishedPageFrame } from "../../public-copy/published-page-frame";
+import { THEME_STYLE_ID } from "../../../../lib/theme-frame";
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -51,6 +52,9 @@ const COLOURS: Record<Mode, Record<string, string>> = {
     "--synap-text": "#eeeee4",
   },
 };
+/** What a person's theme file sets, each mode its own: compiled, as the layout writes it. */
+const PRIMARY: Record<Mode, string> = { light: "#aaaaa5", dark: "#aaaaa6" };
+const THEME_FILE = `:root.light{--synap-primary:${PRIMARY.light}}:root.dark{--synap-primary:${PRIMARY.dark}}`;
 const PAGE =
   '<!doctype html><html><head></head><body><div style="color:var(--synap-text)">Words</div></body></html>';
 /** The theme provider, set as the console and the public pages set it. */
@@ -82,6 +86,7 @@ const FRAMES: [string, () => ReactElement][] = [
 let box: HTMLDivElement;
 let root: Root;
 let sheet: HTMLStyleElement;
+let themeFile: HTMLStyleElement;
 beforeEach(() => {
   window.localStorage.clear();
   document.documentElement.className = "";
@@ -91,6 +96,10 @@ beforeEach(() => {
     .map(([name, value]) => `${name}:${value}`)
     .join(";")}}`;
   document.head.append(sheet);
+  themeFile = document.createElement("style");
+  themeFile.id = THEME_STYLE_ID;
+  themeFile.textContent = THEME_FILE;
+  document.body.append(themeFile);
   vi.stubGlobal("matchMedia", (media: string) => ({
     matches: false,
     media,
@@ -113,6 +122,7 @@ afterEach(() => {
   act(() => root.unmount());
   box.remove();
   sheet.remove();
+  themeFile.remove();
   document.documentElement.className = "";
   window.localStorage.clear();
   vi.unstubAllGlobals();
@@ -126,6 +136,8 @@ const settle = () =>
 const told = () => box.querySelector("iframe")!.srcdoc;
 const wears = (mode: Mode) => {
   const other = mode === "light" ? "dark" : "light";
+  expect(told()).toContain(`:root{--synap-primary:${PRIMARY[mode]}}`);
+  expect(told()).not.toContain(`:root{--synap-primary:${PRIMARY[other]}}`);
   for (const name of Object.keys(COLOURS[mode])) {
     expect(told()).toContain(`${name}:${COLOURS[mode][name]}`);
     expect(told()).not.toContain(`${name}:${COLOURS[other][name]}`);
@@ -137,8 +149,11 @@ function watched() {
   const documents = new Set<string>();
   const watch = new MutationObserver((changes) => {
     // One that was replaced at once counts too.
-    const added = changes.flatMap((c) => [...c.addedNodes]) as Element[];
-    for (const el of [box, ...added].filter((n) => n instanceof Element)) {
+    const seen = changes.flatMap((c) => [
+      ...c.addedNodes,
+      ...c.removedNodes,
+    ]) as Element[];
+    for (const el of [box, ...seen].filter((n) => n instanceof Element)) {
       const frame = el.matches("iframe") ? el : el.querySelector("iframe");
       if (frame) documents.add((frame as HTMLIFrameElement).srcdoc);
     }
