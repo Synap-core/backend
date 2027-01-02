@@ -15884,6 +15884,12 @@ export interface ProposalReviewGraph {
 		 */
 		existingEntityId?: string;
 		hasContent: boolean;
+		/**
+		 * A passage an import left out and nobody has taken back: approving does
+		 * not create it. It and its links are not in `entityCount` /
+		 * `relationCount`; a client that counts the arrays skips it.
+		 */
+		leftOut?: true;
 		profileSlug: string;
 		propertyCount: number;
 		ref: string;
