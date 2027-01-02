@@ -167,6 +167,7 @@ export const en = {
   // The landing.
   "done.title": "{service} is connected",
   "done.titleAnother": "Another {service} account is connected",
+  "done.titleReconnected": "{service} is reconnected",
   "done.line": "What comes in from now on:",
   "done.button": "Done",
 
@@ -176,15 +177,22 @@ export const en = {
   "success.announce": "{service} is connected",
   "success.accounts": "{n} accounts connected",
   "success.accountFailed": "The account’s name couldn’t be read.",
-  "success.key.nothingToWait": "Nothing to wait for: it answers when asked.",
+  "success.key.nothingToWait":
+    "Nothing to wait for. Synap calls it when needed.",
   "success.key.saved": "{name}’s key is saved",
   "success.key.checking": "Checking the key…",
   "success.key.connected": "{name} is connected",
-  "success.key.notConnected": "{name} isn’t connected",
-  "success.key.failed.refused": "{name} refused this key ({status}).",
-  "success.key.failed.rejected": "{name} didn’t accept the check ({status}).",
+  "success.key.notConnected": "{name} didn’t accept the key",
+  "success.key.notChecked": "Couldn’t check the key with {name}",
+  "success.key.details": "Details",
+  "success.key.status": "Status {status}",
+  "success.key.goTo": "Go to {name}",
+  "success.key.failed.refused":
+    "{name} didn’t accept this key. Check that you copied all of it, or try another.",
+  "success.key.failed.rejected":
+    "{name} accepted the key but won’t let it do this. It may need more permissions.",
   "success.key.failed.serviceError":
-    "{name} had a problem answering ({status}). The key may be fine: check again in a moment.",
+    "{name} had a problem answering. The key may be fine: check again in a moment.",
   "success.key.failed.unreachable":
     "{name} couldn’t be reached. Check again in a moment.",
   "success.key.failed.timeout":
@@ -199,40 +207,46 @@ export const en = {
   "success.github.repos.unreadable": "Its repositories couldn’t be read",
   "success.can": "Now Synap can",
   "success.asksFirst": "Asks you first",
-  "success.offers.title": "Also ready to switch on",
+  "success.offers.title": "Also ready to turn on",
+  "success.offers.titleArrives": "Put what arrives to work",
   "success.offers.runsByItself": "Runs by itself",
-  "success.offers.changeMode": "{mode}, {name}: change",
+  "success.offers.readsOnly": "Only reads, runs by itself",
+  "success.offers.runWithoutAsking": "Run {name} without asking",
   "success.offers.hint":
     "Anything that changes something asks you first. You can change it per item.",
   "success.offers.fromCatalog": "From the catalog",
-  "success.offers.checking": "Checking what it can switch on…",
-  "success.offers.outcome.applied": "{n} switched on",
-  "success.offers.outcome.proposed": "{n} waiting for your yes",
-  "success.offers.outcome.failed": "{n} didn’t switch on",
-  "success.offers.someFailed.one": "{n} didn’t switch on: retry it above.",
-  "success.offers.someFailed.many": "{n} didn’t switch on: retry them above.",
+  "success.offers.checking": "Checking what it can turn on…",
+  "success.offers.afterRead": "Available once the first read works.",
+  "success.offers.outcome.applied": "{n} turned on",
+  "success.offers.outcome.proposed": "{n} sent for your approval",
+  "success.offers.outcome.failed": "{n} didn’t turn on",
+  "success.offers.someFailed.one": "{n} didn’t turn on: retry it above.",
+  "success.offers.someFailed.many": "{n} didn’t turn on: retry them above.",
   "success.offers.turnOn": "Turn on {n}",
-  "success.offers.applied": "Switched on",
-  "success.offers.proposed": "Waiting for your yes",
-  "success.offers.failed": "It didn’t switch on.",
+  "success.offers.applied": "Turned on",
+  "success.offers.proposed": "Sent for your approval",
+  "success.offers.failed": "It didn’t turn on.",
   "success.offers.modeNotSet":
     "Whether it asks you first couldn’t be set for this one.",
-  "success.offers.readFailed":
-    "What else could be switched on couldn’t be read.",
+  "success.offers.readFailed": "What else could be turned on couldn’t be read.",
   "success.offers.inPodFailed":
-    "Your own setups that could be switched on couldn’t be read.",
-  "success.offers.catalogFailed": "The catalog’s setups couldn’t be read.",
-  "success.offers.applyFailed": "Switching on didn’t go through.",
+    "Your own suggestions that could be turned on couldn’t be read.",
+  "success.offers.catalogFailed": "The catalog’s suggestions couldn’t be read.",
+  "success.offers.applyFailed": "Turning on didn’t go through.",
   "success.offers.notNow": "Not now",
+  "success.offers.notNowWhy": "We won’t offer these again.",
   "success.offers.declineFailed": "“Not now” wasn’t saved.",
   "success.verbsFailed": "What it can do couldn’t be read.",
   "success.skip": "Skip for now",
   "success.another": "Add another source",
-  "success.needsYes": "{service} is connected, one thing needs your yes",
+  "success.needsYes": "{service} is connected. One step needs your OK.",
   "success.needsYesWhy":
-    "Its setup waits for your OK before {service} can be used.",
-  "success.review": "Review",
+    "Nothing is wrong. Approve the request and {service} starts working.",
+  "success.review": "Review the request",
   "success.failed": "{service} didn’t connect",
+  "success.failed.readFailedTitle": "We couldn’t confirm {service}",
+  "success.skips": "Skips: {rules}.",
+  "success.skips.change": "Change this on the source page.",
   "success.failed.notConnected":
     "The pod doesn’t see a {service} account yet. Try connecting again.",
   "success.failed.readFailed":
@@ -240,7 +254,7 @@ export const en = {
   "success.tryAgain": "Try again",
 
   // The landing of a followed feed or API: its first sync.
-  "synced.title": "Source added",
+  "synced.title": "{name} added",
   "synced.checking": "Reading it for the first time…",
   "synced.ran":
     "Read for the first time at {time}. What’s new comes in from now on.",
@@ -429,6 +443,7 @@ export const fr: Catalog<typeof en> = {
 
   "done.title": "{service} est connecté",
   "done.titleAnother": "Un autre compte {service} est connecté",
+  "done.titleReconnected": "{service} est reconnecté",
   "done.line": "Ce qui entre désormais :",
   "done.button": "Terminé",
 
@@ -439,16 +454,21 @@ export const fr: Catalog<typeof en> = {
   "success.accounts": "{n} comptes connectés",
   "success.accountFailed": "Le nom du compte n’a pas pu être lu.",
   "success.key.nothingToWait":
-    "Rien à attendre : il répond quand on le sollicite.",
+    "Rien à attendre : Synap l’appelle quand il en a besoin.",
   "success.key.saved": "La clé de {name} est enregistrée",
   "success.key.checking": "Vérification de la clé…",
   "success.key.connected": "{name} est connecté",
-  "success.key.notConnected": "{name} n’est pas connecté",
-  "success.key.failed.refused": "{name} a refusé cette clé ({status}).",
+  "success.key.notConnected": "{name} n’a pas accepté la clé",
+  "success.key.notChecked": "Impossible de vérifier la clé auprès de {name}",
+  "success.key.details": "Détails",
+  "success.key.status": "Statut {status}",
+  "success.key.goTo": "Aller à {name}",
+  "success.key.failed.refused":
+    "{name} n’a pas accepté cette clé. Vérifiez qu’elle est copiée en entier, ou essayez-en une autre.",
   "success.key.failed.rejected":
-    "{name} n’a pas accepté la vérification ({status}).",
+    "{name} a accepté la clé mais ne l’autorise pas à faire cela. Il lui manque peut-être des droits.",
   "success.key.failed.serviceError":
-    "{name} a eu un problème pour répondre ({status}). La clé est peut-être bonne : vérifiez à nouveau dans un instant.",
+    "{name} a eu un problème pour répondre. La clé est peut-être bonne : vérifiez à nouveau dans un instant.",
   "success.key.failed.unreachable":
     "{name} n’a pas pu être joint. Vérifiez à nouveau dans un instant.",
   "success.key.failed.timeout":
@@ -464,14 +484,17 @@ export const fr: Catalog<typeof en> = {
   "success.can": "Synap peut maintenant",
   "success.asksFirst": "Demande votre accord",
   "success.offers.title": "Autres réglages prêts à activer",
+  "success.offers.titleArrives": "Réagir à ce qui arrive",
   "success.offers.runsByItself": "Agit sans vous demander",
-  "success.offers.changeMode": "{mode}, {name} : modifier",
+  "success.offers.readsOnly": "Lecture seule, automatique",
+  "success.offers.runWithoutAsking": "Exécuter {name} sans demander",
   "success.offers.hint":
     "Tout ce qui modifie quelque chose demande d’abord votre accord. Vous pouvez le changer pour chacun.",
   "success.offers.fromCatalog": "Du catalogue",
   "success.offers.checking": "Vérification de ce qui peut être activé…",
+  "success.offers.afterRead": "Disponible dès que la première lecture aboutit.",
   "success.offers.outcome.applied": "Activés : {n}",
-  "success.offers.outcome.proposed": "En attente de votre accord : {n}",
+  "success.offers.outcome.proposed": "Envoyés pour votre accord : {n}",
   "success.offers.outcome.failed": "Non activés : {n}",
   "success.offers.someFailed.one":
     "{n} ne s’est pas activé : réessayez ci-dessus.",
@@ -479,34 +502,38 @@ export const fr: Catalog<typeof en> = {
     "{n} ne se sont pas activés : réessayez ci-dessus.",
   "success.offers.turnOn": "Activer {n}",
   "success.offers.applied": "Activé",
-  "success.offers.proposed": "Attend votre accord",
+  "success.offers.proposed": "Envoyé pour votre accord",
   "success.offers.failed": "Non activé.",
   "success.offers.modeNotSet":
     "Impossible de régler si cela demande votre accord pour celui-ci.",
   "success.offers.readFailed":
     "Ce qui pourrait être activé n’a pas pu être lu.",
   "success.offers.inPodFailed":
-    "Vos propres réglages à activer n’ont pas pu être lus.",
+    "Vos propres suggestions à activer n’ont pas pu être lues.",
   "success.offers.catalogFailed":
-    "Les réglages du catalogue n’ont pas pu être lus.",
+    "Les suggestions du catalogue n’ont pas pu être lues.",
   "success.offers.applyFailed": "L’activation n’a pas abouti.",
   "success.offers.notNow": "Pas maintenant",
+  "success.offers.notNowWhy": "Nous ne les reproposerons pas.",
   "success.offers.declineFailed": "« Pas maintenant » n’a pas été enregistré.",
   "success.verbsFailed": "Ce qu’il permet n’a pas pu être lu.",
   "success.skip": "Passer pour l’instant",
   "success.another": "Ajouter une autre source",
-  "success.needsYes": "{service} est connecté, une chose attend votre accord",
+  "success.needsYes": "{service} est connecté. Une étape attend votre accord.",
   "success.needsYesWhy":
-    "Sa mise en place attend votre accord avant que {service} puisse servir.",
-  "success.review": "Examiner",
+    "Rien ne cloche. Approuvez la demande et {service} se met au travail.",
+  "success.review": "Examiner la demande",
   "success.failed": "{service} n’a pas été connecté",
+  "success.failed.readFailedTitle": "Impossible de confirmer {service}",
+  "success.skips": "Ignore : {rules}.",
+  "success.skips.change": "Modifiable sur la page de la source.",
   "success.failed.notConnected":
     "Le pod ne voit pas encore de compte {service}. Essayez de vous reconnecter.",
   "success.failed.readFailed":
     "On n’a pas pu vérifier si {service} est connecté.",
   "success.tryAgain": "Réessayer",
 
-  "synced.title": "Source ajoutée",
+  "synced.title": "{name} ajoutée",
   "synced.checking": "Première lecture en cours…",
   "synced.ran":
     "Lue une première fois à {time}. Ce qui est nouveau entre désormais.",
@@ -528,7 +555,7 @@ export const fr: Catalog<typeof en> = {
   "synced.fallbackName": "La source",
   "success.feed.addressFailed": "On n’a pas pu lire l’adresse de la source.",
   "minted.continue": "Je l’ai enregistré",
-  "success.hook.ready": "{name} est prête",
+  "success.hook.ready": "La source {name} est prête",
   "success.hook.waiting": "En attente du premier événement",
   "success.hook.waitingHint":
     "Envoyez un événement de test depuis le service : il s’affiche ici dès son arrivée.",

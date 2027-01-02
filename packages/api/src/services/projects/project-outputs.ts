@@ -172,6 +172,7 @@ function newerFirst(a: Key, b: Key): number {
 export async function scanSessionOutputs(
   database: typeof db,
   where: Array<SQL | undefined>,
+  viewerId: string,
   opts: { projectLens?: string | null } = {}
 ): Promise<{
   items: ProjectOutputItem[];
@@ -196,7 +197,7 @@ export async function scanSessionOutputs(
   const truncated = scanned.length > PROJECT_OUTPUTS_SESSION_SCAN;
   const sessions = scanned.slice(0, PROJECT_OUTPUTS_SESSION_SCAN);
 
-  const joined = await listOutputsForSessions(database, sessions);
+  const joined = await listOutputsForSessions(database, sessions, [viewerId]);
   const producedEntityIds = [
     ...new Set(
       [...joined.values()].flatMap((j) =>
@@ -319,6 +320,7 @@ export async function listProjectOutputs(
         ? [eq(focusSessions.trackStage, query.trackStage)]
         : []),
     ],
+    query.access.userId,
     { projectLens: query.projectId }
   );
   return { ...pageNewestFirst(items, query.cursor, limit), truncated };

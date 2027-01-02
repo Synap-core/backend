@@ -5,6 +5,7 @@
 import type { ReactionEffect } from "@synap/jobs/utils/reaction-effects.js";
 import { createNextOccurrenceReactionEffect } from "../create-next-occurrence-effect.js";
 import { noteInteractionReactionEffect } from "../note-interaction-effect.js";
+import { retirePlaybookStartsReactionEffect } from "../retire-playbook-starts-effect.js";
 import { tellOtherRoomsReactionEffect } from "../tell-other-rooms-effect.js";
 
 export const THINGS_REACTION_EFFECTS: readonly ReactionEffect[] = [
@@ -16,4 +17,6 @@ export const THINGS_REACTION_EFFECTS: readonly ReactionEffect[] = [
   noteInteractionReactionEffect,
   // An edited thing or document: a line in the other rooms that name it.
   tellOtherRoomsReactionEffect,
+  // A playbook that leaves `active`: what started it is switched off.
+  retirePlaybookStartsReactionEffect,
 ];

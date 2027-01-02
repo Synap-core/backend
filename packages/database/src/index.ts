@@ -6,6 +6,14 @@
 // Export PostgreSQL clients
 export { sql, db, getDb } from "./client-pg.js";
 export { withAdvisoryLock } from "./advisory-lock.js";
+export {
+  registerIdentityLock,
+  withIdentityLock,
+  IdentityLockBusyError,
+  type IdentityLockOptions,
+  type IdentityLockRunner,
+} from "./utils/identity-lock.js";
+export { postgresIdentityLock } from "./utils/postgres-identity-lock.js";
 
 // Export RLS functions
 export {
@@ -57,6 +65,10 @@ export * from "./errors/index.js";
 export * from "./utils/preferences.js";
 export * from "./utils/document-version-storage.js";
 export * from "./utils/claim-document-revision.js";
+export {
+  nameTextAsItStands,
+  type NamedText,
+} from "./utils/keep-block-names.js";
 export * from "./utils/html-page.js";
 export * from "./utils/page-preview.js";
 export * from "./utils/skill-version-context.js";
@@ -132,6 +144,7 @@ export * from "./utils/catalog-sync-stamps.js";
 export * from "./utils/marketplace-sources.js";
 export * from "./utils/official-catalog-digests.js";
 export * from "./utils/cp-relay-credential.js";
+export * from "./utils/source-followers.js";
 export * from "./utils/pod-identity.js";
 export { stableStringify } from "./utils/stable-stringify.js";
 export * from "./utils/pod-cp-auth.js";
@@ -248,7 +261,13 @@ export type {
   InsertChannelMessageParams,
   InsertChannelMessageResult,
 } from "./utils/insert-channel-message.js";
-export { ensureExternalChannel } from "./utils/ensure-external-channel.js";
+export {
+  ensureExternalChannel,
+  ExternalChannelHeldError,
+  EXTERNAL_CHANNEL_HELD_MESSAGE,
+  outsideChannelRef,
+  ownExternalChannel,
+} from "./utils/ensure-external-channel.js";
 export type { EnsureExternalChannelArgs } from "./utils/ensure-external-channel.js";
 export {
   setChannelBranchPurpose,
@@ -1022,9 +1041,11 @@ export * from "./utils/automation-playbook-pin.js";
 export * from "./utils/insert-automation.js";
 export * from "./utils/playbook-run-starters.js";
 export * from "./utils/owner-person.js";
+export * from "./utils/live-key.js";
 export * from "./utils/outside-conversations.js";
 export * from "./utils/personal-proposal-targets.js";
 export * from "./utils/space-owner.js";
+export { writerMatchGuard } from "./utils/writer-match-guard.js";
 export * from "./utils/person-time-zone.js";
 export * from "./utils/usable-in-space.js";
 export {

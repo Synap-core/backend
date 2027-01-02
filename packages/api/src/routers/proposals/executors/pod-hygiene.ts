@@ -38,6 +38,7 @@ import {
   NOT_PARTLY_APPLIED,
   and,
   workUnitActorOf,
+  personOfOwner,
 } from "@synap/database";
 import {
   readPackItems,
@@ -92,6 +93,14 @@ import { loadRunCounts } from "../../../services/proposals/automation-health.js"
 /** The slot transition's reason when an approved cleanup pack withdraws an ask. */
 export const CLEANUP_PACK_WITHDRAW_REASON =
   "Withdrawn in a cleanup you approved: nobody was waiting on it.";
+
+/** Said on an item that is about somebody else's thing. */
+export const NOT_THE_PACKS_PERSON =
+  "It is not this person's, so nothing was changed";
+
+/** Is `userId` the pack's person, or an agent of theirs? */
+const isOf = async (ownerUserId: string, userId: string): Promise<boolean> =>
+  userId === ownerUserId || (await personOfOwner(db, userId)) === ownerUserId;
 
 type ItemOutcome = StoredItemOutcome & {
   ref: string;
@@ -162,10 +171,7 @@ async function packDecidedByAPerson(
 
 /** The human a pack is for — every owner-scoped door runs as them. */
 function packOwner(proposal: ProposalExecutorArgs["proposal"]): string {
-  const owner =
-    proposal.subjectUserId ??
-    ((proposal.data as Record<string, unknown> | null)?.sourceId as
-      string | undefined);
+  const owner = proposal.subjectUserId;
   if (!owner) {
     throw new TRPCError({
       code: "BAD_REQUEST",
@@ -272,9 +278,18 @@ async function applyPackItem(
     }
     case "expire_proposal": {
       const [target] = await db
-        .select({ data: proposals.data })
+        .select({
+          data: proposals.data,
+          subjectUserId: proposals.subjectUserId,
+          createdBy: proposals.createdBy,
+        })
         .from(proposals)
         .where(eq(proposals.id, targetId));
+      // A pack tidies its own person's things: this request is theirs.
+      const askedFor = target?.subjectUserId ?? target?.createdBy;
+      if (!askedFor || !(await isOf(ctx.ownerUserId, askedFor))) {
+        throw new Error(NOT_THE_PACKS_PERSON);
+      }
       // Pending, or failed on approval (plan 8032a127 D2), never as a reject
       // that would score its agent. The pack row names who approved it.
       const rows = await transitionProposal(db, {
@@ -313,6 +328,13 @@ async function applyPackItem(
     case "withdraw_ask": {
       const key = item.item?.slot?.key;
       if (!key) throw new Error("This ask has no key");
+      const [asked] = await db
+        .select({ userId: focusSessions.userId })
+        .from(focusSessions)
+        .where(eq(focusSessions.id, targetId));
+      if (asked && !(await isOf(ctx.ownerUserId, asked.userId))) {
+        throw new Error(NOT_THE_PACKS_PERSON);
+      }
       // Under the row lock: withdrawn only while the session is ended or
       // still stale (a write that reopened it since the pack was filed reads
       // `active` and keeps its asks) and the person still owes it. Its

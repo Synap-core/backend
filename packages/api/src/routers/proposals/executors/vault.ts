@@ -20,11 +20,27 @@ import {
   registerProposalExecutor,
 } from "../execution-registry.js";
 import { reportApproved } from "./shared.js";
+import { assertWorkspaceWrite } from "../../../utils/workspace-write-access.js";
 import {
   applyVaultSecretGrant,
   type VaultSecretGrantScope,
 } from "../../../services/vault-secret-grant.js";
+import { approvedRequestOf } from "../../../services/proposals/approved-request.js";
+import { SAYS_ANOTHER_ACT } from "../../../services/proposals/request-door.js";
 import { softDeleteSecret } from "../../../services/vault-secret-delete.js";
+
+/**
+ * A key is asked of ONE person, the request's own: only they answer. To
+ * anybody else it is a request that does not exist, as at the other door that
+ * answers one (`secretsVault.grantAIAccess`).
+ */
+async function assertAnswersOwnKeyRequest(
+  proposal: Parameters<typeof approvedRequestOf>[0],
+  userId: string
+): Promise<void> {
+  if ((await approvedRequestOf(proposal, userId)).personId === userId) return;
+  throw new TRPCError({ code: "NOT_FOUND", message: "Proposal not found" });
+}
 
 const SCOPES: readonly VaultSecretGrantScope[] = [
   "once",
@@ -166,6 +182,8 @@ export function registerVaultExecutors(): void {
         return { success: true, alreadyApproved: true };
       }
 
+      await assertAnswersOwnKeyRequest(proposal, userId);
+
       // The request's fields sit at the top of `data` (POST /vault/request);
       // read a wrapped `data.data` too, as the `vault/grant` executor does.
       const raw = (proposal.data ?? {}) as Record<string, unknown>;
@@ -218,6 +236,9 @@ export function registerVaultExecutors(): void {
       const inner = (raw.data ?? raw) as Record<string, unknown>;
       const secretId =
         (inner.secretId as string | undefined) ?? proposal.targetId;
+      if (proposal.targetId && secretId !== proposal.targetId) {
+        throw new TRPCError({ code: "CONFLICT", message: SAYS_ANOTHER_ACT });
+      }
       const scope = inner.scope as VaultSecretGrantScope | undefined;
       if (!secretId || !scope || !SCOPES.includes(scope)) {
         throw new TRPCError({
@@ -235,6 +256,8 @@ export function registerVaultExecutors(): void {
         return { success: true, alreadyApproved: true };
       }
 
+      await assertAnswersOwnKeyRequest(proposal, userId);
+
       const secret = await db.query.secrets.findFirst({
         where: and(eq(secrets.id, secretId), isNull(secrets.deletedAt)),
         columns: { userId: true },
@@ -249,10 +272,18 @@ export function registerVaultExecutors(): void {
         });
       }
 
+      // As the direct door asks: a grant names an agent or a space, and the
+      // space is one the secret's owner writes in.
+      const grantedTo = (inner.grantedTo as string | null | undefined) ?? null;
+      const workspaceId =
+        (inner.workspaceId as string | null | undefined) ?? null;
+      assertGrantScoped({ grantedTo, workspaceId });
+      if (workspaceId) await assertWorkspaceWrite(db, userId, { workspaceId });
+
       await applyVaultSecretGrant({
         secretId,
-        grantedTo: (inner.grantedTo as string | null | undefined) ?? null,
-        workspaceId: (inner.workspaceId as string | null | undefined) ?? null,
+        grantedTo,
+        workspaceId,
         scope,
         ttlMinutes: (inner.ttlMinutes as number | null | undefined) ?? null,
         createdBy: userId,

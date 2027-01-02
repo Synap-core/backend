@@ -190,7 +190,7 @@ describe("connectWaitReducer — the wait for the sign-in", () => {
         connected: true,
         connectionId: "conn-new",
       })
-    ).toEqual({ phase: "idle", note: "connected" });
+    ).toEqual({ phase: "idle", note: "connected", connectionId: "conn-new" });
   });
 
   it("goes on while it does not", () => {
@@ -222,7 +222,7 @@ describe("connectWaitReducer — the wait for the sign-in", () => {
         connected: true,
         connectionId: "conn-new",
       })
-    ).toEqual({ phase: "idle", note: "connected" });
+    ).toEqual({ phase: "idle", note: "connected", connectionId: "conn-new" });
   });
 
   it("a reconnect whose listed connection is unknown never ends on 'connected': the person ends it", () => {
@@ -287,7 +287,7 @@ describe("the wait ends when the sign-in is done, even while the install waits (
         connectionId: "conn-new",
         pendingInstall: true,
       })
-    ).toEqual({ phase: "idle", note: "connected" });
+    ).toEqual({ phase: "idle", note: "connected", connectionId: "conn-new" });
   });
 
   it("a reconnect still needs a connection other than the listed one", () => {
@@ -349,7 +349,7 @@ describe("a closed sign-in tab (S2)", () => {
         connectionId: "conn-new",
         tabClosed: true,
       })
-    ).toEqual({ phase: "idle", note: "connected" });
+    ).toEqual({ phase: "idle", note: "connected", connectionId: "conn-new" });
   });
 
   it("a reconnect's closed tab says nothing: the person presses Done", () => {

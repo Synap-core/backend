@@ -466,3 +466,38 @@ body {
     animation: none !important;
   }
 }
+
+/* ----------------------------------------------------------------------
+ * "Opening <app>" (`app/_lib/app-opening/app-opening.tsx`): the screen
+ * arrives once, then its picture breathes while the person waits. Named
+ * motion tokens only. Reduced motion: still, no movement.
+ * ------------------------------------------------------------------- */
+.app-opening {
+  animation: app-opening-in var(--synap-duration-rise) var(--synap-ease-enter)
+    both;
+}
+.app-opening-mark {
+  animation: app-opening-breathe calc(var(--synap-duration-slower) * 9)
+    ease-in-out infinite;
+}
+@keyframes app-opening-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes app-opening-breathe {
+  50% {
+    transform: scale(1.045);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-opening,
+  .app-opening-mark {
+    animation: none;
+  }
+}

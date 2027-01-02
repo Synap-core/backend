@@ -33,6 +33,7 @@
 
 import { Button, Spinner } from "@heroui/react";
 import { Check, Clock, X } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { trpc } from "../../../../../lib/trpc";
@@ -65,6 +66,8 @@ import {
   FIRST_DELIVERY_STUCK_MS,
   githubFacts,
   keyCheckViewOf,
+  landedConnectionOf,
+  skipRuleLabelsOf,
   successViewOf,
   verbsOf,
   type KeyCheckView,
@@ -280,11 +283,29 @@ function GithubLine() {
   );
 }
 
-/** The account's own name, from the Sources list. */
-function AccountLine({ service }: { service: string }) {
+/**
+ * The account a sign-in just added or reconnected: the broker connection its
+ * wait saw land (`?connection=`), and whether it replaced one.
+ */
+export interface LandedAccount {
+  connectionId: string;
+  reconnected: boolean;
+}
+
+/** The account's own name, from the Sources list (the one just added, when known). */
+function AccountLine({
+  service,
+  landed,
+}: {
+  service: string;
+  landed?: LandedAccount;
+}) {
   const t = useT(ADD_SOURCE_CATALOGS);
   const read = trpc.connectors.sources.useQuery(
-    { whose: "mine" },
+    {
+      whose: "mine",
+      ...(landed ? { landedConnectionId: landed.connectionId } : {}),
+    },
     { retry: false, staleTime: 0 }
   );
   useEffect(() => {
@@ -306,6 +327,55 @@ function AccountLine({ service }: { service: string }) {
   return (
     <p className="type-caption text-foreground/75" data-account-line="">
       {line.kind === "one" ? line.label : t("success.accounts", { n: line.n })}
+    </p>
+  );
+}
+
+/**
+ * What the source skips: the rules in force on the connection this sign-in
+ * added, read where its source page reads them (`connectors.intakeRules`).
+ * Extra, not proof: with no rule, no single connection or a failed read, it
+ * draws nothing.
+ */
+function SkipsLine({
+  service,
+  landed,
+}: {
+  service: string;
+  landed?: LandedAccount;
+}) {
+  const t = useT(ADD_SOURCE_CATALOGS);
+  const locale = useConsoleLocale();
+  const sources = trpc.connectors.sources.useQuery(
+    {
+      whose: "mine",
+      ...(landed ? { landedConnectionId: landed.connectionId } : {}),
+    },
+    { retry: false, staleTime: 0 }
+  );
+  const connection = sources.data
+    ? landedConnectionOf(sources.data.services, service)
+    : null;
+  const intake = trpc.connectors.intakeRules.useQuery(
+    { connectionId: connection?.id ?? "" },
+    { enabled: connection !== null, retry: false, staleTime: 30_000 }
+  );
+  if (!connection || intake.isError || !intake.data) return null;
+  const labels = skipRuleLabelsOf(intake.data.kinds);
+  if (labels.length === 0) return null;
+  const rules = new Intl.ListFormat(locale, {
+    style: "long",
+    type: "conjunction",
+  }).format(labels);
+  return (
+    <p className="type-caption text-foreground/75" data-skips="">
+      {t("success.skips", { rules })}{" "}
+      <Link
+        href={connection.href}
+        className="font-medium text-foreground underline-offset-2 hover:underline"
+      >
+        {t("success.skips.change")}
+      </Link>
     </p>
   );
 }
@@ -337,6 +407,8 @@ export interface KeyProof {
  */
 export interface FeedProof {
   kind: "feed";
+  /** The followed source (`source_configs` id): what the setup offers are read for. */
+  sourceId: string;
   /** The address WITHOUT credentials (`addressWithoutKeyOf`); null shows no line. */
   address: string | null;
   /** The address could not be read back: a row with a retry. */
@@ -558,6 +630,8 @@ type SuccessProps = {
   service: string;
   name: string;
   add?: boolean;
+  /** The account this sign-in added or reconnected, when the wait saw it. */
+  landed?: LandedAccount;
   /** The source's own page: where Done and Skip land. */
   href: string;
   /** The step's header, drawn with the title this state gives it. */
@@ -621,16 +695,21 @@ function KeySuccess(props: SuccessProps & { proof: KeyProof }) {
     );
   }
   const name = proof.name;
+  // A service that did not answer is checked again; a key it turned down is replaced.
+  const retryable =
+    check.state === "failed" &&
+    (check.code === "unreachable" ||
+      check.code === "timeout" ||
+      check.code === "service_error");
   // Why a check failed, in the reader's words: one message per reason.
   const failedLine = (c: Extract<KeyCheckView, { state: "failed" }>) => {
-    const status = c.httpStatus ?? "";
     switch (c.code) {
       case "refused":
-        return t("success.key.failed.refused", { name, status });
+        return t("success.key.failed.refused", { name });
       case "rejected":
-        return t("success.key.failed.rejected", { name, status });
+        return t("success.key.failed.rejected", { name });
       case "service_error":
-        return t("success.key.failed.serviceError", { name, status });
+        return t("success.key.failed.serviceError", { name });
       case "unreachable":
         return t("success.key.failed.unreachable", { name });
       case "timeout":
@@ -641,7 +720,12 @@ function KeySuccess(props: SuccessProps & { proof: KeyProof }) {
     check.state === "checking"
       ? t("success.key.checking")
       : check.state === "failed"
-        ? t("success.key.notConnected", { name })
+        ? t(
+            check.code === "refused" || check.code === "rejected"
+              ? "success.key.notConnected"
+              : "success.key.notChecked",
+            { name }
+          )
         : t("success.key.saved", { name });
   return (
     <>
@@ -687,23 +771,41 @@ function KeySuccess(props: SuccessProps & { proof: KeyProof }) {
           >
             {failedLine(check)}
           </p>
+          {check.httpStatus !== undefined && check.httpStatus !== null && (
+            <details
+              data-key-details=""
+              className="type-caption text-foreground/75"
+            >
+              <summary className="cursor-pointer">
+                {t("success.key.details")}
+              </summary>
+              <p>{t("success.key.status", { status: check.httpStatus })}</p>
+            </details>
+          )}
+          {/* A key the service refused needs another; a service that did not answer needs another look. */}
           <div className="flex flex-wrap items-center gap-2">
             <Button
-              color="primary"
-              data-primary=""
+              color={retryable ? "primary" : undefined}
+              data-primary={retryable ? "" : undefined}
+              size={retryable ? "md" : "sm"}
+              variant={retryable ? "solid" : "light"}
               radius="md"
-              className="min-h-11"
+              className={retryable ? "min-h-11" : undefined}
+              onPress={() => void read.refetch()}
+              isLoading={retryable && read.isFetching}
+            >
+              {t("success.key.checkAgain")}
+            </Button>
+            <Button
+              color={retryable ? undefined : "primary"}
+              data-primary={retryable ? undefined : ""}
+              size={retryable ? "sm" : "md"}
+              variant={retryable ? "light" : "solid"}
+              radius="md"
+              className={retryable ? undefined : "min-h-11"}
               onPress={proof.onTryAnotherKey}
             >
               {t("success.key.tryAnother")}
-            </Button>
-            <Button
-              size="sm"
-              variant="light"
-              radius="md"
-              onPress={() => void read.refetch()}
-            >
-              {t("success.key.checkAgain")}
             </Button>
           </div>
         </>
@@ -718,12 +820,13 @@ function KeySuccess(props: SuccessProps & { proof: KeyProof }) {
           />
           <div>
             <Button
-              size="sm"
-              variant="light"
+              color="primary"
+              data-primary=""
               radius="md"
+              className="min-h-11"
               onPress={() => router.push(rest.href)}
             >
-              {t("success.skip")}
+              {t("success.key.goTo", { name })}
             </Button>
           </div>
         </>
@@ -760,6 +863,7 @@ function SuccessFrame({
   service,
   name,
   add,
+  landed,
   href,
   head,
   comesIn,
@@ -780,11 +884,27 @@ function SuccessFrame({
   const feed = proof?.kind === "feed" ? proof : null;
   const hook = proof?.kind === "hook" ? proof : null;
   const delivery = useFirstDelivery(hook ? hook.sourceId : null);
-  // Offers and verbs are an account's or a package's: a feed and a webhook have none.
-  const hasOffers = !feed && !hook;
-  const live = view.state === "success" && hasOffers;
-  const offers = useSetupOffers(service, key ? key.capabilityId : null, live);
-  const switched = useVerbs(key ? key.name : service, key?.capabilityId, live);
+  // Verbs are an account's or a package's: a feed and a webhook have none. Their
+  // offers are what ARRIVES from them triggers (the same read, by source id).
+  const hasVerbs = !feed && !hook;
+  const live = view.state === "success";
+  // A feed that could not be read has no arrivals to react to yet.
+  const firstReadFailed = feed?.sync.state === "failed";
+  const offers = useSetupOffers(
+    service,
+    key ? key.capabilityId : null,
+    live && !firstReadFailed,
+    feed
+      ? { kind: "feed", id: feed.sourceId }
+      : hook
+        ? { kind: "hook", id: hook.sourceId }
+        : null
+  );
+  const switched = useVerbs(
+    key ? key.name : service,
+    key?.capabilityId,
+    live && hasVerbs
+  );
   // The primary waits for both reads: it must not say Done, then Turn on N.
   const settling = live && (offers.read.isLoading || switched.read.isLoading);
   const codeHost = !proof && isCodeHostProvider(service);
@@ -801,7 +921,7 @@ function SuccessFrame({
   const title = hook
     ? t("success.hook.ready", { name })
     : feed
-      ? t("synced.title")
+      ? t("synced.title", { name })
       : view.state === "arriving"
         ? t("success.checking", { service: name })
         : view.state === "success"
@@ -809,10 +929,19 @@ function SuccessFrame({
             ? keyConnected
               ? t("success.key.connected", { name })
               : t("success.key.saved", { name })
-            : t(add ? "done.titleAnother" : "done.title", { service: name })
+            : t(
+                landed?.reconnected
+                  ? "done.titleReconnected"
+                  : add
+                    ? "done.titleAnother"
+                    : "done.title",
+                { service: name }
+              )
           : view.state === "needsYes"
             ? t("success.needsYes", { service: name })
-            : t("success.failed", { service: name });
+            : view.why === "readFailed"
+              ? t("success.failed.readFailedTitle", { service: name })
+              : t("success.failed", { service: name });
   // What the step announces once the proof is in: only what is proven.
   const announcement =
     view.state !== "success"
@@ -824,7 +953,7 @@ function SuccessFrame({
             ? t("success.hook.waiting")
             : ""
         : feed
-          ? t("synced.title")
+          ? t("synced.title", { name })
           : key
             ? keyConnected
               ? t("success.key.connected", { name })
@@ -862,7 +991,7 @@ function SuccessFrame({
                   </p>
                 ) : null
               ) : hook ? null : (
-                <AccountLine service={service} />
+                <AccountLine service={service} landed={landed} />
               )}
               {codeHost && <GithubLine />}
             </>
@@ -900,6 +1029,7 @@ function SuccessFrame({
       {view.state === "success" && (
         <>
           {comesIn}
+          {comesIn && !proof && <SkipsLine service={service} landed={landed} />}
           {key && (
             <>
               <p
@@ -913,11 +1043,16 @@ function SuccessFrame({
           )}
           {feed && <FeedArrival proof={feed} href={href} />}
           {hook && <HookArrival delivery={delivery} href={href} />}
-          {hasOffers && (
-            <>
-              <SwitchedOn switched={switched} />
-              <SetupOffersSection offers={offers} />
-            </>
+          {hasVerbs && <SwitchedOn switched={switched} />}
+          {firstReadFailed ? (
+            <p
+              className="type-caption text-foreground/75"
+              data-offers-after-read=""
+            >
+              {t("success.offers.afterRead")}
+            </p>
+          ) : (
+            <SetupOffersSection offers={offers} />
           )}
           <div className="flex flex-wrap items-center gap-2">
             <Button

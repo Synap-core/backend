@@ -23,6 +23,7 @@ import {
   credentialProcedure,
   assertPodAdmin,
 } from "../trpc.js";
+import { doorMeta } from "../access/door-rule.js";
 import {
   listSources,
   SourcesInputSchema,
@@ -118,6 +119,7 @@ import {
   reconcileLiveConnections,
   setConnectionKeepSyncing,
 } from "../services/capabilities/capability-nango-sync.js";
+import { linksVisibleTo } from "../services/places/own-links.js";
 import {
   cancelConnectionReplacements,
   requestConnectionReplacement,
@@ -1084,6 +1086,7 @@ export const connectorsRouter = router({
    * arbitrary users writing them.
    */
   saveEnrichmentKeys: podAdminProcedure
+    .meta(doorMeta({ class: "admin", target: { on: "pod" } }))
     .input(
       z.object({
         apolloApiKey: z.string().optional(),
@@ -1275,6 +1278,7 @@ export const connectorsRouter = router({
    * resolver still falls back to them, so live/self-hosted pods keep working.
    */
   saveNangoConfig: podAdminProcedure
+    .meta(doorMeta({ class: "admin", target: { on: "pod" } }))
     .input(
       z.object({
         secretKey: z.string().optional(),
@@ -1318,12 +1322,14 @@ export const connectorsRouter = router({
    * deploy without stranding the pod. No-op when the vault already holds a key
    * or env supplies none — safe to run any number of times.
    */
-  migrateNangoToVault: podAdminProcedure.mutation(async () => {
-    // No cache bust needed: the Nango credential is resolved fresh from the
-    // vault on every call (`resolveNangoConnectorResult`), so the freshly-
-    // vaulted key wins on the very next resolve.
-    return migrateNangoEnvToVault();
-  }),
+  migrateNangoToVault: podAdminProcedure
+    .meta(doorMeta({ class: "admin", target: { on: "pod" } }))
+    .mutation(async () => {
+      // No cache bust needed: the Nango credential is resolved fresh from the
+      // vault on every call (`resolveNangoConnectorResult`), so the freshly-
+      // vaulted key wins on the very next resolve.
+      return migrateNangoEnvToVault();
+    }),
 
   /**
    * Enrich an entity using an external enrichment provider (Apify, Apollo.io).
@@ -1649,6 +1655,9 @@ export const connectorsRouter = router({
         signedInPerson: isSignedInPerson(ctx),
         whose: input.whose,
         ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
+        ...(input.landedConnectionId
+          ? { landedConnectionId: input.landedConnectionId }
+          : {}),
       });
     }),
 
@@ -1761,6 +1770,13 @@ export const connectorsRouter = router({
    * is `{ ok: false, reason }` when its read failed, never an empty list;
    * `catalog.unmatchable` counts catalog rows that carry no definition.
    * NOT_FOUND for a tool the caller cannot see.
+   *
+   * Also by `{ sourceConfigId }` (a followed feed or API) or `{ webhookSourceId }`
+   * (an incoming webhook): the automations whose trigger is an arrival from
+   * that source or that kind of source, and the catalog automations that
+   * declare it by tag (`arrives:feed`; `arrives:webhook` + `source:<name>`).
+   * `source` names what was read; `tool` is empty. NOT_FOUND for a source the
+   * caller cannot see.
    */
   setupOffers: protectedProcedure
     .input(SetupOffersInputSchema)
@@ -2275,7 +2291,11 @@ export const connectorsRouter = router({
     .query(async ({ ctx, input }) => {
       // The record first, by the read floor: its sources are part of it.
       const [record] = await db
-        .select({ id: entities.id })
+        .select({
+          id: entities.id,
+          userId: entities.userId,
+          workspaceId: entities.workspaceId,
+        })
         .from(entities)
         .where(
           and(
@@ -2293,11 +2313,19 @@ export const connectorsRouter = router({
           provider: entityExternalLinks.provider,
           status: entityExternalLinks.status,
           lastSyncedAt: entityExternalLinks.lastSyncedAt,
+          nangoConnectionId: entityExternalLinks.nangoConnectionId,
         })
         .from(entityExternalLinks)
         .where(eq(entityExternalLinks.entityId, input.entityId));
 
-      return links;
+      // A reader is shown the sources of their own connections and of a
+      // connection that is not personal; never the connection id itself.
+      const visible = await linksVisibleTo(links, ctx.userId, record);
+      return visible.map(({ provider, status, lastSyncedAt }) => ({
+        provider,
+        status,
+        lastSyncedAt,
+      }));
     }),
 
   /**

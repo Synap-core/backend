@@ -142,6 +142,33 @@ export const en = {
   "repair.approveFailed": "Repaired, but couldn’t approve",
   "repair.failed": "Couldn’t repair this request",
   "repair.cause": "Open the server error",
+  // The pod's refusals about whose request it is (`refusal-words.ts`).
+  "refusal.accountOfAnother":
+    "This request uses somebody's own account: only they can approve it.",
+  "refusal.nobodyMayApprove":
+    "This request uses somebody's own account, and they may not approve requests in this space, so nobody can approve it here. They can do it themselves.",
+  "refusal.askerMayNotApprove":
+    "This was asked with {name}'s account, so nothing was sent. {name} may not approve it here, so nobody can. {name} can do it themselves, or you can ask for it yourself.",
+  "refusal.ofNobody":
+    "This request does not say whose it is, so it cannot use anybody's account. Ask again.",
+  "refusal.notStarted":
+    "This request does not say whose it is, so nothing was started. Ask again.",
+  "refusal.mayNotStart":
+    "The person this request is for may not start it in this space, so nothing was started.",
+  "refusal.wrongRuntime":
+    "This request is another person's. Skills run on a service here that cannot be kept to their own accounts, so nothing ran.",
+  "refusal.notInSpace":
+    "The person this request is for is not in this space, so nothing was started.",
+  "refusal.projectNotTheirs":
+    "The person this request is for cannot open its project, so nothing was started.",
+  "refusal.workOfAnother":
+    "This work belongs to the person who asked: only they can approve this. Nothing was started.",
+  "refusal.cannotOpenRun":
+    "This would run something you cannot open, so nothing was started. Somebody who can open it has to approve it.",
+  "refusal.homeNotTheirs":
+    "This home uses a space the person who asked cannot open. Nothing was started.",
+  "refusal.newChecks": "Only its person can approve new automatic checks.",
+  "refusal.personLeft": "Its person has left. Start a new goal.",
   "stopped.filed":
     "{filed} of {total, plural, one {# item} other {# items}} filed",
   "stopped.couldNot": "{n} could not be filed",
@@ -161,6 +188,9 @@ export const en = {
   "stopped.failed": "Could not be filed",
   "stopped.skipped": "Left out",
   "stopped.notRun": "Not tried: filing stopped before these",
+  // An approved request: what of it did not apply, and why.
+  "notApplied.title": "Not applied",
+  "notApplied.item": "{item} — {reason}",
   "stopped.kindMissing": "Kind “{kind}” isn’t available in {space}.",
   "stopped.kindMissingHere": "Kind “{kind}” isn’t available in this space.",
   "stopped.kindElsewhere": "It exists in {spaces}.",
@@ -178,6 +208,12 @@ export const en = {
     'This has the name of your project "{name}". A space is the home of one main thing and never ends; the work on something stays in its project.',
   "review.turnsOnUnread":
     "{n, plural, one {It also turns on # skill you cannot read.} other {It also turns on # skills you cannot read.}}",
+  "review.turnsOnTool":
+    "Turns on the tool {name}. It sends its key to {hosts}.",
+  "review.turnsOnToolNoAddress":
+    "Turns on the tool {name}. It has no address set.",
+  "review.turnsOnToolsUnread":
+    "{n, plural, one {It also turns on # tool you cannot read.} other {It also turns on # tools you cannot read.}}",
   "review.why": "Why",
   "review.noteFrom": "Note from {who}",
   "review.whoAsks": "Who is asking",
@@ -211,6 +247,9 @@ export const en = {
   "item.failed": "That didn’t go through. Try again.",
   // A cleanup pack reviewed item by item (pod health W3 lane E).
   "pack.count": "{n, plural, one {# item} other {# items}}",
+  "pack.picture.summary":
+    "{items, plural, one {# item} other {# items}} linked to {targets, plural, one {# thing} other {# things}}",
+  "pack.picture.toggle": "Picture",
   "pack.glance": "Applies {apply} of {total}",
   "pack.glanceLeftOut": "{n} left out",
   "pack.glanceKept": "{n} kept as it is",
@@ -244,6 +283,8 @@ export const en = {
     "{n, plural, one {# you chose to keep} other {# you chose to keep}}",
   "removalPack.synced":
     "{n, plural, one {# record came} other {# records came}} from a connected source ({sources}). Its next sync will not bring {n, plural, one {it} other {them}} back; Undo does.",
+  "removalPack.synced.unnamed":
+    "{n, plural, one {# record came} other {# records came}} from a connection. Its next sync will not bring {n, plural, one {it} other {them}} back; Undo does.",
   "removalPack.spaces": "{n, plural, one {In # space} other {In # spaces}}",
   "removalPack.spaces.list": "{head}: {parts}",
   "removalPack.spaces.named": "{name} ({n, plural, other {#}})",
@@ -441,6 +482,7 @@ export const en = {
   "import.approveCount": "Approve {ticked} of {total}",
   "vault.showAll": "Show all {n}",
   // The confirm sheet an app opens in a popup (`sheet-model.ts`).
+  "confirmSheet.back": "Back to the app",
   "confirmSheet.close": "You can close this window.",
   "confirmSheet.sending": "Sending your answer to the app…",
   "confirmSheet.approved": "Approved. Your answer was sent back to the app.",
@@ -467,6 +509,7 @@ export const en = {
 
 export const fr: Catalog<typeof en> = {
   "confirmSheet.changed": "Cette demande a changé\u00a0: relisez-la.",
+  "confirmSheet.back": "Revenir à l’appli",
   "confirmSheet.close": "Vous pouvez fermer cette fenêtre.",
   "confirmSheet.sending": "Envoi de votre réponse à l’application…",
   "confirmSheet.approved":
@@ -605,6 +648,34 @@ export const fr: Catalog<typeof en> = {
   "repair.approveFailed": "Corrigée, mais impossible de l’approuver",
   "repair.failed": "Impossible de corriger cette demande",
   "repair.cause": "Ouvrir l’erreur serveur",
+  "refusal.accountOfAnother":
+    "Cette demande utilise le compte personnel de quelqu’un : seule cette personne peut l’approuver.",
+  "refusal.nobodyMayApprove":
+    "Cette demande utilise le compte personnel de quelqu’un qui ne peut pas approuver de demandes dans cet espace : personne ne peut donc l’approuver ici. Cette personne peut le faire elle-même.",
+  "refusal.askerMayNotApprove":
+    "La demande a été faite avec le compte de {name}, rien n’a donc été envoyé. {name} ne peut pas l’approuver ici, donc personne ne le peut. {name} peut le faire directement, ou vous pouvez en faire la demande vous-même.",
+  "refusal.ofNobody":
+    "Cette demande n’indique pas pour qui elle est faite, elle ne peut donc utiliser le compte de personne. Refaites la demande.",
+  "refusal.notStarted":
+    "Cette demande n’indique pas pour qui elle est faite, rien n’a donc été lancé. Refaites la demande.",
+  "refusal.mayNotStart":
+    "La personne pour qui cette demande est faite ne peut pas le lancer dans cet espace, rien n’a donc été lancé.",
+  "refusal.wrongRuntime":
+    "Cette demande est celle d’une autre personne. Ici, les compétences tournent sur un service qui ne peut pas s’en tenir à ses comptes : rien n’a été lancé.",
+  "refusal.notInSpace":
+    "La personne pour qui cette demande est faite n’est pas dans cet espace, rien n’a donc été lancé.",
+  "refusal.projectNotTheirs":
+    "La personne pour qui cette demande est faite ne peut pas ouvrir son projet, rien n’a donc été lancé.",
+  "refusal.workOfAnother":
+    "Ce travail est celui de la personne qui a fait la demande : elle seule peut l’approuver. Rien n’a été lancé.",
+  "refusal.cannotOpenRun":
+    "Cette demande lancerait quelque chose que vous ne pouvez pas ouvrir, rien n’a donc été lancé. Une personne qui peut l’ouvrir doit l’approuver.",
+  "refusal.homeNotTheirs":
+    "Cette maison utilise un espace que la personne qui a fait la demande ne peut pas ouvrir. Rien n’a été lancé.",
+  "refusal.newChecks":
+    "Seule la personne à qui est cet objectif peut approuver de nouvelles vérifications automatiques.",
+  "refusal.personLeft":
+    "La personne à qui était cet objectif est partie. Créez un nouvel objectif.",
   "stopped.filed":
     "{filed} sur {total, plural, one {# élément classé} other {# éléments classés}}",
   "stopped.couldNot":
@@ -624,6 +695,8 @@ export const fr: Catalog<typeof en> = {
   "stopped.failed": "N’a pas pu être classé",
   "stopped.skipped": "Laissés de côté",
   "stopped.notRun": "Non tentés : le classement s’est arrêté avant",
+  "notApplied.title": "Non appliqué",
+  "notApplied.item": "{item} — {reason}",
   "stopped.kindMissing":
     "Le type « {kind} » n’est pas disponible dans {space}.",
   "stopped.kindMissingHere":
@@ -643,6 +716,10 @@ export const fr: Catalog<typeof en> = {
     "Ceci porte le nom de votre projet « {name} ». Un espace est la maison d’une seule grande chose et ne finit jamais ; le travail reste dans son projet.",
   "review.turnsOnUnread":
     "{n, plural, one {Elle active aussi # compétence que vous ne pouvez pas lire.} other {Elle active aussi # compétences que vous ne pouvez pas lire.}}",
+  "review.turnsOnTool": "Active l’outil {name}. Il envoie sa clé à {hosts}.",
+  "review.turnsOnToolNoAddress": "Active l’outil {name}. Il n’a pas d’adresse.",
+  "review.turnsOnToolsUnread":
+    "{n, plural, one {Elle active aussi # outil que vous ne pouvez pas lire.} other {Elle active aussi # outils que vous ne pouvez pas lire.}}",
   "review.why": "Pourquoi",
   "review.noteFrom": "Note de {who}",
   "review.whoAsks": "Qui demande",
@@ -672,6 +749,9 @@ export const fr: Catalog<typeof en> = {
   "item.putBack": "Remettre",
   "item.failed": "Cela n’a pas abouti. Réessayez.",
   "pack.count": "{n, plural, one {# élément} other {# éléments}}",
+  "pack.picture.summary":
+    "{items, plural, one {# élément relié à} other {# éléments reliés à}} {targets, plural, one {# objet} other {# objets}}",
+  "pack.picture.toggle": "Schéma",
   "pack.glance": "Applique {apply} sur {total}",
   "pack.glanceLeftOut":
     "{n, plural, one {# laissé de côté} other {# laissés de côté}}",
@@ -711,6 +791,8 @@ export const fr: Catalog<typeof en> = {
     "{n, plural, one {# que vous gardez} other {# que vous gardez}}",
   "removalPack.synced":
     "{n, plural, one {# fiche vient} many {# de fiches viennent} other {# fiches viennent}} d’une source connectée ({sources}). Sa prochaine synchronisation ne {n, plural, one {la} other {les}} ramènera pas ; Annuler le fait.",
+  "removalPack.synced.unnamed":
+    "{n, plural, one {# fiche vient} many {# de fiches viennent} other {# fiches viennent}} d’une connexion. Sa prochaine synchronisation ne {n, plural, one {la} other {les}} ramènera pas ; Annuler le fait.",
   "removalPack.spaces":
     "{n, plural, one {Dans # espace} other {Dans # espaces}}",
   "removalPack.spaces.list": "{head} : {parts}",

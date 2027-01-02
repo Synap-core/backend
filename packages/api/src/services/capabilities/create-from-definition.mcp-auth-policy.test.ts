@@ -13,7 +13,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  * values the real applier handed to `.values()` — not whether a helper was called.
  */
 
-const { inserted, mockCheckPermissionOrPropose } = vi.hoisted(() => ({
+const { inserted, mockCheckPermissionOrPropose, keys } = vi.hoisted(() => ({
+  /** Does the installer's read of a saved key find it? */
+  keys: { usable: true },
   inserted: [] as Array<{ table: unknown; values: Record<string, unknown> }>,
   mockCheckPermissionOrPropose: vi.fn(),
 }));
@@ -30,6 +32,7 @@ vi.mock("../../utils/workspace-write-access.js", () => ({
 vi.mock("../../utils/workspace-role.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   requireServerManager: vi.fn(async () => undefined),
+  isPodAdmin: async () => false,
 }));
 vi.mock("./cp-template-client.js", () => ({
   fetchCPCapabilityTemplate: vi.fn(async () => null),
@@ -66,13 +69,20 @@ vi.mock("../../utils/audit-log.js", () => ({ auditLog: vi.fn() }));
 
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@synap/database")>();
+  let from: unknown;
   const selectChain = {
-    from: () => selectChain,
+    from: (table: unknown) => {
+      from = table;
+      return selectChain;
+    },
     where: () => selectChain,
     orderBy: () => selectChain,
     innerJoin: () => selectChain,
     leftJoin: () => selectChain,
-    limit: async () => [],
+    limit: async () =>
+      from === actual.secrets && keys.usable
+        ? [{ id: "33333333-3333-4333-8333-333333333333" }]
+        : [],
     then: (resolve: (rows: unknown[]) => unknown) => resolve([]),
   };
   const updateChain = {
@@ -146,6 +156,7 @@ const SERVER = {
 
 beforeEach(() => {
   inserted.length = 0;
+  keys.usable = true;
   mockCheckPermissionOrPropose.mockReset();
   mockCheckPermissionOrPropose.mockResolvedValue({ granted: true });
 });
@@ -178,7 +189,7 @@ describe("applier: MCP server auth, tool policy, pod-wide key", () => {
           {
             ...SERVER,
             auth: {
-              credentialRef: "vault://existing-1",
+              credentialRef: "vault://33333333-3333-4333-8333-333333333333",
               header: "Authorization",
               prefix: "Bearer ",
             },
@@ -191,7 +202,7 @@ describe("applier: MCP server auth, tool policy, pod-wide key", () => {
     expect(mcpRow()).toMatchObject({
       slug: "freellmapi",
       auth: {
-        credentialRef: "vault://existing-1",
+        credentialRef: "vault://33333333-3333-4333-8333-333333333333",
         header: "Authorization",
         prefix: "Bearer ",
       },
@@ -199,7 +210,30 @@ describe("applier: MCP server auth, tool policy, pod-wide key", () => {
     });
   });
 
+  it("refuses a saved key the installer may not use, and writes no server", async () => {
+    keys.usable = false;
+    await expect(
+      apply(
+        {
+          vault: [],
+          mcpServers: [
+            {
+              ...SERVER,
+              auth: {
+                credentialRef: "vault://33333333-3333-4333-8333-333333333333",
+                header: "Authorization",
+              },
+            },
+          ],
+        },
+        WS
+      )
+    ).rejects.toThrow(/names a saved key you cannot use/);
+    expect(mcpRow()).toBeUndefined();
+  });
+
   it("rewrites a template-local ref to the created secret, pod-wide", async () => {
+    keys.usable = false;
     await apply(
       {
         vault: [
@@ -228,6 +262,7 @@ describe("applier: MCP server auth, tool policy, pod-wide key", () => {
   });
 
   it("does NOT make a key pod-wide on a workspace install, whatever the template asks", async () => {
+    keys.usable = false;
     // The discriminating pair for the case above: same template, workspace
     // scope. A rule honouring `podWide` alone would share a workspace's secret
     // pod-wide.

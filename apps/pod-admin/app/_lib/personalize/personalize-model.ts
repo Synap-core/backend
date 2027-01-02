@@ -25,8 +25,6 @@ import {
   type PageTemplate,
   type PageType,
 } from "../object/content/made-page";
-import { NO_PEOPLE, type PeopleCount } from "../object/share/page-people-model";
-import type { PublicSectionView } from "../object/share/public-section-model";
 
 type Out = inferRouterOutputs<AppRouter>;
 
@@ -273,31 +271,4 @@ export function myTemplateShown(
 ): MyTemplate | null {
   const key = recipeKey(recipe);
   return mine.find((m) => recipeKey(m.recipe) === key) ?? null;
-}
-
-export type Audience = "space" | "owner" | "anyone";
-
-/**
- * Who can see what is shared, now. `sure: false` = whether a public copy
- * exists, or who it was shared with by name, is not known (still read, the
- * read failed, or this person may not ask): the line then says so, never
- * "only" the people it names.
- */
-export function whoSees(input: {
-  inSpace: boolean;
-  publicCopy: PublicSectionView["kind"] | null;
-  /** People it was shared with by name; null = not known. */
-  people: PeopleCount | null;
-}): { audience: Audience; sure: boolean; people: PeopleCount } {
-  const live =
-    input.publicCopy === "live" || input.publicCopy === "confirmStop";
-  if (live) return { audience: "anyone", sure: true, people: NO_PEOPLE };
-  return {
-    audience: input.inSpace ? "space" : "owner",
-    people: input.people ?? NO_PEOPLE,
-    sure:
-      input.people !== null &&
-      input.publicCopy !== null &&
-      !["checking", "unread", "notAllowed"].includes(input.publicCopy),
-  };
 }

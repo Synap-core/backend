@@ -51,10 +51,10 @@ export const entityIdentitySignals = pgTable(
       .notNull(),
   },
   (table) => ({
-    // Cross-entity uniqueness: one entity owns each (type, value) pair
-    signalTypeValueIdx: uniqueIndex(
-      "entity_identity_signals_type_value_idx"
-    ).on(table.signalType, table.signalValue),
+    // One row per record and signal: two people may each keep the same contact.
+    signalTypeValueEntityIdx: uniqueIndex(
+      "entity_identity_signals_type_value_entity_idx"
+    ).on(table.signalType, table.signalValue, table.entityId),
     // All signals for an entity (used during merge, profile view)
     entityIdIdx: index("entity_identity_signals_entity_id_idx").on(
       table.entityId

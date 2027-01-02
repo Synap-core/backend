@@ -1,20 +1,14 @@
 /**
  * The `tell_other_rooms` effect (`builtin:edited-thing-told-in-its-rooms`,
  * `builtin:moved-thing-told-in-its-rooms`): a thing or a document changed, so
- * every other room that names it gets a line.
+ * every other room that names it gets a line (`tell-other-rooms.ts`).
  *
- * An act: each line's id comes from the fact and the room, so a second delivery
- * posts nothing, and a retry posts only the lines that are missing
- * (`insertChannelMessage`). A failure throws and the job retries.
+ * Only queued here, one job per change (queue `tell-other-rooms`): asking who
+ * may read it, room by room, must not hold the reactions queue. An act: the job
+ * id comes from the fact, so a second delivery queues nothing more. A failed
+ * send throws and the reactions job retries.
  */
-import {
-  db,
-  documents,
-  entities,
-  eq,
-  insertChannelMessage,
-} from "@synap/database";
-import { MessageAuthorType, MessageRole } from "@synap/database/schema";
+import { factJobId, getBoss } from "@synap/events";
 import type { ReactionEffect } from "@synap/jobs/utils/reaction-effects.js";
 import type {
   PlannedAct,
@@ -24,27 +18,11 @@ import {
   isNamedInARoom,
   namedItemOf,
   roomsNaming,
-  type NamedItem,
 } from "@synap/jobs/utils/rooms-naming.js";
-import { factMessageId } from "./fact-message-id.js";
-
-/** What changed, as the line names it: `document "Q3 plan"`. */
-async function nameOf(item: NamedItem): Promise<string> {
-  if (item.subjectType === "document") {
-    const [doc] = await db
-      .select({ title: documents.title })
-      .from(documents)
-      .where(eq(documents.id, item.subjectId))
-      .limit(1);
-    return `document "${doc?.title || item.subjectId}"`;
-  }
-  const [entity] = await db
-    .select({ title: entities.title, type: entities.type })
-    .from(entities)
-    .where(eq(entities.id, item.subjectId))
-    .limit(1);
-  return `${entity?.type || "entity"} "${entity?.title || item.subjectId}"`;
-}
+import {
+  TELL_OTHER_ROOMS_QUEUE,
+  type TellOtherRoomsJob,
+} from "@synap/jobs/workers/tell-other-rooms.js";
 
 async function tellingOf(t: ReactionTrigger): Promise<PlannedAct[]> {
   const item = namedItemOf(t);
@@ -67,6 +45,16 @@ async function tellingOf(t: ReactionTrigger): Promise<PlannedAct[]> {
   ];
 }
 
+/** Queue the telling of this change; false when it already was. */
+async function enqueueTellOtherRooms(job: TellOtherRoomsJob): Promise<boolean> {
+  // pg-boss answers null when a job with this id exists.
+  return (
+    (await getBoss().send(TELL_OTHER_ROOMS_QUEUE, job, {
+      id: factJobId(job.factId, "tell_other_rooms", TELL_OTHER_ROOMS_QUEUE, 0),
+    })) !== null
+  );
+}
+
 export const tellOtherRoomsReactionEffect: ReactionEffect = {
   key: "tell_other_rooms",
   plan: tellingOf,
@@ -74,27 +62,16 @@ export const tellOtherRoomsReactionEffect: ReactionEffect = {
   async apply(write) {
     const item = namedItemOf(write.target);
     if (!item) return { status: "unchanged" };
-    const rooms = await roomsNaming(
-      item,
-      write.detail.sessionId as string | null
-    );
-    if (rooms.length === 0) return { status: "unchanged" };
-    const content = `[Cross-channel update] The ${await nameOf(item)} was updated in another conversation.`;
-    let told = 0;
-    for (const room of rooms) {
-      const { inserted } = await insertChannelMessage({
-        id: factMessageId(String(write.detail.factId), room.channelId),
-        channelId: room.channelId,
-        userId: room.userId,
-        role: MessageRole.SYSTEM,
-        authorType: MessageAuthorType.BOT,
-        content,
-        // A note for the room in the pod, never sent on to an outside tool.
-        alreadyDelivered: true,
-      });
-      if (inserted) told++;
+    const sessionId = write.detail.sessionId as string | null;
+    if ((await roomsNaming(item, sessionId)).length === 0) {
+      return { status: "unchanged" };
     }
-    return told > 0
+    const queued = await enqueueTellOtherRooms({
+      ...item,
+      factId: String(write.detail.factId),
+      sessionId,
+    });
+    return queued
       ? { status: "applied", transitionIds: [] }
       : { status: "unchanged" };
   },

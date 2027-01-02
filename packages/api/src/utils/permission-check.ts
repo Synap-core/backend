@@ -10,10 +10,7 @@
  * Returns immediately — no async event pipeline.
  */
 
-import {
-  trialStampOf,
-  TRIAL_RUN_WRITE_REFUSED_REASON,
-} from "@synap/capability-gate";
+import { TRIAL_RUN_WRITE_REFUSED_REASON } from "@synap/capability-gate";
 import {
   describeBoxDeclaration,
   parseBoxDeclaration,
@@ -27,6 +24,13 @@ import {
 } from "@synap-core/types/skill-rule";
 import { spacesCoveredWhole } from "@synap-core/types/grants";
 import { isAiWriteRequest } from "./ai-write.js";
+import {
+  isRunOwnBookkeeping,
+  readSessionGovernanceContext,
+  readStrictestSessionRule,
+  requestRuleSessionIds,
+  type SessionGovernanceContext,
+} from "./session-governance.js";
 import { classifySpaceOperation } from "@synap-core/types/workspaces";
 import {
   db,
@@ -119,6 +123,7 @@ import {
   resolveObjectNounPlural,
   resolveRecordKind,
   resolvePackageNoun,
+  resolveToolKindLabel,
   humanizeToken,
 } from "@synap-core/types/vocabulary";
 import { buildProjectFilingSummary } from "../services/projects/project-filing-summary.js";
@@ -372,46 +377,25 @@ function isFocusSessionCriteriaUpdate(
  * gate re-derives from the session because the agent's Hub call cannot carry
  * it explicitly.
  *
- * Best-effort: a lookup failure degrades to `false` (no forced proposal) rather
- * than blocking the write — the caller's own `forcePropose` and the rest of the
- * ladder are unaffected.
+ * A lookup failure asks first (the write proposes): an unread session is never
+ * read as "no rule". It does not block the write. The rule the gate applies
+ * is the strictest of every session the write belongs to
+ * (`readStrictestSessionRule`); this read keeps the slots.
  */
 async function loadSessionGovernanceContext(
   sessionId: string
 ): Promise<SessionGovernanceContext> {
   try {
-    const session = await db.query.focusSessions.findFirst({
-      where: eq(focusSessions.id, sessionId),
-      columns: { metadata: true, expectedOutputs: true },
-    });
-    const governance = (
-      session?.metadata as Record<string, unknown> | undefined
-    )?.governance as { forceProposeWrites?: unknown } | undefined;
-    return {
-      forceProposeWrites: governance?.forceProposeWrites === true,
-      trial: trialStampOf(session?.metadata) !== null,
-      expectedOutputs: Array.isArray(session?.expectedOutputs)
-        ? (session.expectedOutputs as ExpectedOutput[])
-        : [],
-    };
+    return await readSessionGovernanceContext(sessionId);
   } catch (err) {
     logger.warn(
       { err, sessionId },
-      "Failed to load session governance context — proceeding without it"
+      "Failed to load session governance context — it asks first"
     );
-    return { forceProposeWrites: false, trial: false, expectedOutputs: [] };
+    // Unread is never "no rule" (fail closed, as the capture graph): the
+    // write proposes. The rule itself is read by `readStrictestSessionRule`.
+    return { forceProposeWrites: true, trial: false, expectedOutputs: [] };
   }
-}
-
-/** What the ONE session read above yields: a governance flag and the slots. */
-interface SessionGovernanceContext {
-  forceProposeWrites: boolean;
-  /**
-   * A TRIAL run's session (the rule lab, design b199a3a4 slice 1b,
-   * `metadata.trial`): every AI write in it is refused.
-   */
-  trial: boolean;
-  expectedOutputs: ExpectedOutput[];
 }
 
 /**
@@ -1478,7 +1462,9 @@ export interface PermissionCheckBaseOpts {
    * RBAC rungs (a person who may not write at all is still refused). Not a
    * force: the person chose it. Ignored for an agent (it proposes anyway).
    * Set ONLY by `cells.versions.sendForReview` (a draft cell version sent for
-   * review by its author, founder 7 Dec 2026).
+   * review by its author, founder 7 Dec 2026), and by the rule door for an
+   * edit of a pod-wide rule that a pod admin decides
+   * (`services/rules/update.ts`).
    */
   personRequestsReview?: boolean;
   /**
@@ -1617,12 +1603,15 @@ export async function previewPermissionDecision(
  * used to run the client ladder and file the write into the client's newest
  * session. One read here, not one per call site.
  *
- * A door's own `sessionId` always wins. A `focus_session` subject is never
- * filled: those doors name the session they write about (`data.id`), and a
- * session's update belongs to that session, not to the one the caller is in.
+ * A door's own `sessionId` always wins. A door that passes `null` named none
+ * (`ctx.sessionId ?? null`), so the request's session fills it too: the
+ * session's rule (`forceProposeWrites`) must reach every write of it. A
+ * `focus_session` subject is never filled: those doors name the session they
+ * write about (`data.id`), and a session's update belongs to that session,
+ * not to the one the caller is in.
  */
 function withNamedSession(opts: PermissionCheckOpts): PermissionCheckOpts {
-  if (opts.sessionId !== undefined) return opts;
+  if (opts.sessionId) return opts;
   if (opts.subjectType.startsWith("focus_session")) return opts;
   const named = getNamedSessionId();
   if (!named) return opts;
@@ -2401,18 +2390,29 @@ async function evaluatePermission(
       isAiWrite && sessionId
         ? await loadSessionGovernanceContext(sessionId)
         : null;
+    // THE RULE the write follows: the strictest of every session it belongs
+    // to (the one it names, the one the caller named at the door, the run it
+    // comes from; `readStrictestSessionRule`). A session that cannot be read
+    // asks first. So naming another session, or a body handle beating the
+    // header, never takes a run's write out of its own session's rule.
+    const ruleSessionIds = [sessionId, ...requestRuleSessionIds()];
+    const sessionRule = isAiWrite
+      ? await readStrictestSessionRule([sessionId], {
+          ...(sessionId && sessionGovernance
+            ? { known: new Map([[sessionId, sessionGovernance]]) }
+            : {}),
+        })
+      : null;
     // A TRIAL run (the rule lab): nothing it writes may land, whatever a rule
     // or a floor would say. Its session's OWN row (stage, progress, close) is
     // its bookkeeping, not an output, and goes on. The capability gate and the
     // send door refuse its runs and sends on their own read, which fails
-    // closed; this read stays best-effort like the stamp above.
-    if (
-      sessionGovernance?.trial &&
-      !(
-        subjectType === "focus_session" &&
-        (data as { id?: unknown } | undefined)?.id === sessionId
-      )
-    ) {
+    // closed.
+    const ownBookkeeping = isRunOwnBookkeeping(
+      { subjectType, data },
+      ruleSessionIds
+    );
+    if (sessionRule?.trial && !ownBookkeeping) {
       return { denied: true, reason: TRIAL_RUN_WRITE_REFUSED_REASON };
     }
     // A LOOSENING settings change (raise a ceiling, widen a rule to auto,
@@ -2469,9 +2469,16 @@ async function evaluatePermission(
     const effectiveForcePropose =
       opts.forcePropose === true || isLooseningSettingsChange
         ? true
-        : sessionGovernance && !opts.ignoreSessionForcePropose
-          ? sessionGovernance.forceProposeWrites
+        : sessionRule && !opts.ignoreSessionForcePropose && !ownBookkeeping
+          ? sessionRule.forceProposeWrites
           : false;
+    // The force is the SESSION's alone (no door forced it): the card says the
+    // session asks for approval (rung 2.1's own words), never the generic
+    // "Changes its kind".
+    const forcedBySession =
+      effectiveForcePropose &&
+      opts.forcePropose !== true &&
+      !isLooseningSettingsChange;
 
     // The slot this change claims, if its own name names a declared deliverable
     // exactly. Written onto the proposal (pending row AND auto-approve receipt)
@@ -2573,7 +2580,9 @@ async function evaluatePermission(
         forcePropose: effectiveForcePropose,
         ...(opts.forcedForMemberReason
           ? { forcedForMemberReason: opts.forcedForMemberReason }
-          : {}),
+          : forcedBySession
+            ? { forcedForMemberReason: "SESSION_ASKS_FIRST" }
+            : {}),
         criteriaChange: isAgentCriteriaChange,
         possibleDuplicate: isAgentPossibleDuplicate,
         lifecycleMove: opts.lifecycleMove,
@@ -2733,7 +2742,7 @@ async function evaluatePermission(
               ? data.id
               : null
             : await resolveAgentProposalSessionOnce(
-                receiptSessionInput({
+                await receiptSessionInput({
                   userId,
                   agentUserId,
                   workspaceId,
@@ -2924,23 +2933,26 @@ async function evaluatePermission(
         // session belongs to that session's project. Reuses the pending door's
         // own derivation rather than re-implementing it — re-implementation at
         // each door is what produced the measured 0-of-670 `projectId` coverage.
-        const receiptProjectId = await deriveProposalProjectId({
-          projectId,
-          sessionId: governedSessionId,
-          // A session the hoist MINTED or REUSED (agent+goal) was never named by
-          // the caller, so it is derived: it groups the receipt, places nothing.
-          sessionSource:
-            governedSessionId === (sessionId ?? null)
-              ? sessionSource
-              : "derived",
-          threadId,
-          // Rung 3.5 parity with the PENDING door — an auto-approved write must
-          // land in the same project a proposed one would have.
-          focusProjectId:
-            !projectId && agentUserId
-              ? await getAgentFocusProjectId(agentUserId)
-              : null,
-        });
+        const receiptProjectId = await deriveProposalProjectId(
+          {
+            projectId,
+            sessionId: governedSessionId,
+            // A session the hoist MINTED or REUSED (agent+goal) was never named by
+            // the caller, so it is derived: it groups the receipt, places nothing.
+            sessionSource:
+              governedSessionId === (sessionId ?? null)
+                ? sessionSource
+                : "derived",
+            threadId,
+            // Rung 3.5 parity with the PENDING door — an auto-approved write must
+            // land in the same project a proposed one would have.
+            focusProjectId:
+              !projectId && agentUserId
+                ? await getAgentFocusProjectId(agentUserId)
+                : null,
+          },
+          db
+        );
         // The receipt spreads the caller's gate `data` FLAT (unlike the pending
         // door, which nests it inside the request-shaped envelope), so a
         // caller-supplied `expectedLabel` would land at exactly the top-level
@@ -3322,12 +3334,15 @@ async function evaluatePermission(
         let autoApprovedProposalId: string | undefined;
         // Only `proposals.reopen` stamps a keep.
         const { [PROPOSAL_KEPT_KEY]: _callerKeep, ...filedData } = data ?? {};
-        const receiptProjectId = await deriveProposalProjectId({
-          projectId,
-          sessionId: sessionId ?? null,
-          sessionSource,
-          threadId,
-        });
+        const receiptProjectId = await deriveProposalProjectId(
+          {
+            projectId,
+            sessionId: sessionId ?? null,
+            sessionSource,
+            threadId,
+          },
+          db
+        );
         try {
           const [receipt] = await db
             .insert(proposals)
@@ -3844,6 +3859,19 @@ function sessionFilingSummary(data: Record<string, unknown>): string {
   return [first.lead, ...rest.map((p) => p.tail)].join(" and ");
 }
 
+/** ` (also deletes 3 integrations and 2 skills)` for an uninstall; "" when none go with it. */
+function goesWithClause(data: Record<string, unknown>): string {
+  const count = (v: unknown) =>
+    typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0;
+  const parts = [
+    [count(data.toolsRemoved), resolveToolKindLabel("tool").toLowerCase()],
+    [count(data.skillsRemoved), resolveToolKindLabel("skill").toLowerCase()],
+  ]
+    .filter(([n]) => n)
+    .map(([n, noun]) => `${n} ${noun}${n === 1 ? "" : "s"}`);
+  return parts.length ? ` (also deletes ${parts.join(" and ")})` : "";
+}
+
 /**
  * " as <label>" for a proposal whose hand names a role (`handedRole`, the
  * hand-role door's `{slug, label}`); "" when it names none.
@@ -3877,6 +3905,16 @@ export function buildProposalSummary(
   if (subjectType === "entity" && action === "purge") {
     const name = payloadName(data.title);
     return name ? `Delete "${name}" for good` : "Delete a record for good";
+  }
+  // An AI's uninstall of a capability names what goes with it: "Delete Tool
+  // "Foo" (also deletes 3 integrations and 2 skills)".
+  if (subjectType === "capability" && action === "delete") {
+    const head = buildObjectActionTitle({
+      action: "delete",
+      objectKind: "capability",
+      objectName: payloadName(data.name) ?? undefined,
+    });
+    return head + goesWithClause(data);
   }
   // A capability asked for one of the person's computers: "Add ffmpeg and
   // install it on Mac", never the door's "Request Installation". Stored, so
@@ -4499,18 +4537,20 @@ export async function createPendingProposal(
  * Per-proposal correlation UUIDs would force one session per row, so
  * correlation is never treated as stable here.
  */
-function receiptSessionInput(input: {
+async function receiptSessionInput(input: {
   userId: string;
   agentUserId: string;
   workspaceId?: string | null;
   projectId?: string | null;
   channelId?: string | null;
   goal: string;
-}): ResolveOrCreateAgentProposalSessionInput {
+}): Promise<ResolveOrCreateAgentProposalSessionInput> {
   return {
     ...input,
     title: buildDerivedSessionTitle({ kind: "receipt", doing: input.goal }),
     stableCorrelation: false,
+    // A receipt opened inside a request that asks first asks first too.
+    asksFirst: (await readStrictestSessionRule([])).forceProposeWrites,
   };
 }
 
@@ -4530,7 +4570,7 @@ export async function resolveAgentRunReceipt(input: {
   goal: string;
 }): Promise<string | null> {
   return resolveAgentProposalSessionOnce(
-    receiptSessionInput({
+    await receiptSessionInput({
       ...input,
       projectId:
         input.projectId ?? (await getAgentFocusProjectId(input.agentUserId)),
@@ -4538,46 +4578,23 @@ export async function resolveAgentRunReceipt(input: {
   );
 }
 
-/**
- * Same as createPendingProposal but also reports whether the SSOT deduped the
- * write (an identical PENDING agent proposal already existed). Threaded up by
- * createProposal so it can skip the "created" notification for a dedup hit and
- * tell the agent it already proposed this.
- */
-async function createPendingProposalRow(
-  input: CreatePendingProposalInput,
-  tx?: DbTx,
-  opts: {
-    /**
-     * The caller asked the one filing check itself, before its transaction
-     * (`createProposal`). Every other caller is asked here.
-     */
-    canApplyAsked?: true;
-  } = {}
-): Promise<InsertPendingProposalResult> {
-  // CAN IT APPLY? The ONE check per proposal kind (`can-apply.ts`, plan
-  // 8032a127 D1), asked here because every API door files through this row:
-  // a proposal its approval would refuse is refused NOW, before a receipt
-  // session is minted or a row inserted, with the approval's own sentence.
-  // A read that fails files as before. Its own reads go through the caller's
-  // transaction when there is one.
-  if (!opts.canApplyAsked) {
-    const { proposalCannotApply, ProposalCannotApplyError } =
-      await import("../services/proposals/can-apply.js");
-    const cannotApply = await proposalCannotApply({
-      targetType: input.targetType,
-      targetId: input.targetId,
-      proposalType: input.proposalType,
-      data: input.data,
-      userId: input.userId,
-      workspaceId: input.workspaceId ?? null,
-      agentUserId: input.agentUserId ?? null,
-      sessionId: input.sessionId ?? null,
-      ...(tx ? { reader: tx } : {}),
-    });
-    if (cannotApply) throw new ProposalCannotApplyError(cannotApply);
-  }
+/** Where a filing goes when its caller did not say all of it. */
+interface FilingPlace {
+  /** The acting agent's declared project focus, when no project was named. */
+  focusProjectId: string | null;
+  /** The session it was filed with, else the agent's receipt. */
+  sessionId: string | null;
+}
 
+/**
+ * Read the place of a filing. Its reads, and the receipt session it may open,
+ * use the pod's own connections: a caller that files in a transaction asks
+ * this BEFORE it opens it (`createProposal`), so a filing that holds one
+ * connection never waits for a second.
+ */
+async function placeFiling(
+  input: CreatePendingProposalInput
+): Promise<FilingPlace> {
   // Wave 2 — agent writes without a session get packaged into a focus session
   // (teammate metaphor). Humans and already-sessioned callers are untouched.
   // Never mint for focus_session self-writes (recursion). Best-effort.
@@ -4620,7 +4637,7 @@ async function createPendingProposalRow(
   ) {
     try {
       sessionId = await resolveOrCreateAgentProposalSession(
-        receiptSessionInput({
+        await receiptSessionInput({
           userId: input.userId,
           agentUserId: input.agentUserId,
           workspaceId: input.workspaceId,
@@ -4644,6 +4661,53 @@ async function createPendingProposalRow(
       sessionId = null;
     }
   }
+  return { focusProjectId, sessionId };
+}
+
+/**
+ * Same as createPendingProposal but also reports whether the SSOT deduped the
+ * write (an identical PENDING agent proposal already existed). Threaded up by
+ * createProposal so it can skip the "created" notification for a dedup hit and
+ * tell the agent it already proposed this.
+ */
+async function createPendingProposalRow(
+  input: CreatePendingProposalInput,
+  tx?: DbTx,
+  opts: {
+    /**
+     * The caller asked the one filing check itself, before its transaction
+     * (`createProposal`). Every other caller is asked here.
+     */
+    canApplyAsked?: true;
+    /** Read by the caller, before its transaction ({@link placeFiling}). */
+    place?: FilingPlace;
+  } = {}
+): Promise<InsertPendingProposalResult> {
+  // CAN IT APPLY? The ONE check per proposal kind (`can-apply.ts`, plan
+  // 8032a127 D1), asked here because every API door files through this row:
+  // a proposal its approval would refuse is refused NOW, before a receipt
+  // session is minted or a row inserted, with the approval's own sentence.
+  // A read that fails files as before. Its own reads go through the caller's
+  // transaction when there is one.
+  if (!opts.canApplyAsked) {
+    const { proposalCannotApply, ProposalCannotApplyError } =
+      await import("../services/proposals/can-apply.js");
+    const cannotApply = await proposalCannotApply({
+      targetType: input.targetType,
+      targetId: input.targetId,
+      proposalType: input.proposalType,
+      data: input.data,
+      userId: input.userId,
+      workspaceId: input.workspaceId ?? null,
+      agentUserId: input.agentUserId ?? null,
+      sessionId: input.sessionId ?? null,
+      ...(tx ? { reader: tx } : {}),
+    });
+    if (cannotApply) throw new ProposalCannotApplyError(cannotApply);
+  }
+
+  const { focusProjectId, sessionId } =
+    opts.place ?? (await placeFiling(input));
 
   // Shared PENDING-proposal INSERT (SSOT in @synap/database) — the same row
   // shape the automation write path uses via proposeAutomationWrite. createdBy
@@ -5388,6 +5452,30 @@ async function createProposal(args: {
       ...(cannotApply.errorClass ? { errorClass: cannotApply.errorClass } : {}),
     };
   }
+  const filing: CreatePendingProposalInput = {
+    userId,
+    workspaceId: workspaceId ?? null,
+    targetType: singularType,
+    targetId,
+    proposalType: action,
+    data: storedData,
+    agentUserId: attributionAgentUserId ?? undefined,
+    createdBy: machineAuthor ?? userId,
+    proposedByUserId: proposedByUserId ?? null,
+    threadId: threadId ?? null,
+    commandRunId: commandRunId ?? null,
+    sourceMessageId: sourceMessageId ?? null,
+    sessionId: sessionId ?? null,
+    sessionSource,
+    projectId: projectId ?? null,
+    correlationId: resolvedCorrelationId,
+    stepRunId: stepRunId ?? null,
+    nodeId: nodeId ?? null,
+    notificationDescription:
+      reasoning ?? policyReason ?? `${action} ${singularType}`,
+    governanceReason: governanceReason ?? null,
+  };
+  const place = await placeFiling(filing);
   const { proposal, pendingInput, deduped, superseded } = await db.transaction(
     async (tx) => {
       let reqEventId = requestedEventId;
@@ -5407,31 +5495,12 @@ async function createProposal(args: {
       }
 
       const pendingInput: CreatePendingProposalInput = {
-        userId,
-        workspaceId: workspaceId ?? null,
-        targetType: singularType,
-        targetId,
-        proposalType: action,
+        ...filing,
         data: {
           ...storedData,
           ...(reqEventId ? { requestedEventId: reqEventId } : {}),
         },
-        agentUserId: attributionAgentUserId ?? undefined,
-        createdBy: machineAuthor ?? userId,
-        proposedByUserId: proposedByUserId ?? null,
-        threadId: threadId ?? null,
-        commandRunId: commandRunId ?? null,
-        sourceMessageId: sourceMessageId ?? null,
-        sessionId: sessionId ?? null,
-        sessionSource,
-        projectId: projectId ?? null,
-        correlationId: resolvedCorrelationId,
         requestedEventId: reqEventId ?? null,
-        stepRunId: stepRunId ?? null,
-        nodeId: nodeId ?? null,
-        notificationDescription:
-          reasoning ?? policyReason ?? `${action} ${singularType}`,
-        governanceReason: governanceReason ?? null,
       };
 
       const {
@@ -5440,6 +5509,7 @@ async function createProposal(args: {
         superseded,
       } = await createPendingProposalRow(pendingInput, tx, {
         canApplyAsked: true,
+        place,
       });
       return { proposal: created, pendingInput, deduped, superseded };
     }
@@ -5603,6 +5673,20 @@ export async function requestWorkspaceJoin(opts: {
   };
 }
 
+/**
+ * The person a held write is for: the gate's `userId`, unless the door gated
+ * as the agent itself (the document door), which records its request's
+ * person as `data.userId`.
+ */
+function heldWritePerson(w: {
+  data: Record<string, unknown>;
+  agentUserId: string;
+  userId: string;
+}): string {
+  if (w.userId !== w.agentUserId) return w.userId;
+  return typeof w.data.userId === "string" ? w.data.userId : w.userId;
+}
+
 /** The deferred-write record for one blocked write (pure but for the grant read). */
 function buildDeferredWrite(w: {
   subjectType: string;
@@ -5628,6 +5712,7 @@ function buildDeferredWrite(w: {
     sessionId: w.sessionId,
     agentUserId: w.agentUserId,
     userId: w.userId,
+    personId: heldWritePerson(w),
     at: new Date().toISOString(),
     // The proposal SSOT's own identity of a change (minted ids stripped), so
     // a resend of the same write matches and is kept once.
@@ -5753,6 +5838,9 @@ async function joinTodaysHeldWrites(
         eq(proposals.targetType, HELD_WRITES_TARGET_TYPE),
         eq(proposals.proposalType, HELD_WRITES_PROPOSAL_TYPE),
         eq(proposals.agentUserId, write.agentUserId),
+        // One pack per person: a shared agent's writes for two people wait
+        // on two packs, each decided by its own person.
+        eq(proposals.subjectUserId, write.personId ?? write.userId),
         eq(proposals.status, ProposalStatus.PENDING),
         drizzleSql`${proposals.data} ->> 'day' = ${utcDay()}`
       )
@@ -5779,7 +5867,8 @@ async function fileHeldWrites(
   const { createEventBackedProposal } =
     await import("./event-backed-proposal.js");
   const { proposal: row } = await createEventBackedProposal({
-    userId: write.userId,
+    // The pack is the person's: its subject is who the writes are for.
+    userId: write.personId ?? write.userId,
     workspaceId: null,
     targetType: HELD_WRITES_TARGET_TYPE,
     targetId: write.agentUserId,

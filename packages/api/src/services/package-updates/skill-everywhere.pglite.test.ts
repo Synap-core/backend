@@ -599,7 +599,7 @@ describe('the tick "can be used in every space"', () => {
       [other, "other-server", "other"],
     ])
       await q(
-        `insert into mcp_servers (id, workspace_id, slug, name, transport, metadata) values ($1,$2,$3,$3,'http',$4::jsonb)`,
+        `insert into mcp_servers (id, workspace_id, slug, name, transport, metadata, approved) values ($1,$2,$3,$3,'http',$4::jsonb,true)`,
         [id, HOME, slug, JSON.stringify({ sourceCapability: key })]
       );
     await update([await box("send_mail")]);
@@ -609,6 +609,20 @@ describe('the tick "can be used in every space"', () => {
       { slug: "mail-server", workspace_id: null },
       { slug: "other-server", workspace_id: HOME },
     ]);
+    // Who set where they send a key is kept from the space they left.
+    expect(
+      await q(
+        `select id, split_part(target_vouched_by, ':', 1) as by from tools
+         union all select id, split_part(target_vouched_by, ':', 1) from mcp_servers where id = $1`,
+        [server]
+      )
+    ).toEqual(
+      expect.arrayContaining([
+        { id: TOOL, by: ANN },
+        { id: WAY, by: ANN },
+        { id: server, by: ANN },
+      ])
+    );
   });
 
   it("a tool server of that name is in every space already: said, and nothing moves", async () => {

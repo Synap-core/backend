@@ -28,6 +28,10 @@
  * the history, restorable) and one for the regenerated body. A page changed
  * by hand is not replaced until the person says so (`PageEditedError`). Another type or
  * template is another page.
+ *
+ * Either way the page is written with what it remembers it shows
+ * (`documents.follows`, `./follows.ts`): worked out before anything is
+ * written, and never failing the make (without it the page follows nothing).
  */
 
 import {
@@ -62,6 +66,7 @@ import {
 import { assertHtmlPage } from "../document-patch/html-page-check.js";
 import { auditLog } from "../../utils/audit-log.js";
 import { createDocumentOwingFact } from "../entity-body/create-document-fact.js";
+import { followsOfNewPage } from "./follows.js";
 
 /** `documents.content_revision` of a row just written. */
 const FIRST_REVISION = 1;
@@ -92,6 +97,14 @@ export const PAGE_BASE_MESSAGE = {
     fr: "Avant la création d’un diaporama",
   },
 } as const;
+
+/**
+ * What the page's history says of the version a make wrote. The one line of
+ * it, read back by `base-text-backfill.ts` to find the page as it was made.
+ */
+export const MADE_AGAIN_PREFIX = "Made again from the document (revision ";
+export const madeAgainMessage = (revision: number): string =>
+  `${MADE_AGAIN_PREFIX}${revision})`;
 
 /** The same text made the same way is the same base: ten times over, it is named once. */
 export const withBase = (
@@ -205,7 +218,10 @@ export function isSourceChanged(
 export interface MakePageSource {
   id: string;
   title: string;
+  /** Where its page is kept (`homeOfMadeFrom`). */
   workspaceId: string | null;
+  /** A session's document: a page of it kept in a space leaves that space. */
+  ownOnly: boolean;
   contentRevision: number;
   variables: PageVariables;
 }
@@ -261,6 +277,12 @@ export async function makePageFromDocument(input: {
   baseVersionId: string | null;
   /** READABLE markdown of the source (embeds already replaced). */
   markdown: string;
+  /**
+   * The document's working text as stored, and how one paragraph of it is
+   * read as the page reads it. Left out when the page is drawn from anything
+   * else (a release): it then follows nothing.
+   */
+  stored?: { text: string; readable: (markdown: string) => string };
   recipe: PageRecipe;
   lang: PageLanguage;
   /** Replace changes made to the page by hand; without it they refuse the make. */
@@ -281,6 +303,16 @@ export async function makePageFromDocument(input: {
   });
   // The size cap and the door's refusals, BEFORE anything is written.
   assertHtmlPage({ content });
+  const follows = input.stored
+    ? await followsOfNewPage({
+        source,
+        stored: input.stored,
+        baseVersionId: input.baseVersionId,
+        html: content,
+        recipe,
+        lang,
+      })
+    : null;
   const madeAt = (pageRevision: number, bases: PageBase[]): MadeFrom => ({
     documentId: source.id,
     revision: source.contentRevision,
@@ -336,6 +368,7 @@ export async function makePageFromDocument(input: {
           workspaceId: source.workspaceId,
           title: source.title,
           content,
+          ...(follows ? { follows } : {}),
           metadata: {
             madeFrom: madeAt(FIRST_REVISION, [
               { page: FIRST_VERSION, document: input.baseVersionId, recipe },
@@ -348,6 +381,7 @@ export async function makePageFromDocument(input: {
     return { pageId: page.id, outcome: "created" };
   }
 
+  const keptIn = source.ownOnly ? null : existing.workspaceId;
   // A NEW VERSION of the page made before: the metadata, the owed fact and
   // the content claim (with a checkpoint) commit together, as `documents.update`.
   const { owed } = await db.transaction(async (tx) => {
@@ -374,7 +408,7 @@ export async function makePageFromDocument(input: {
       action: "update",
       subjectId: existing.id,
       userId,
-      workspaceId: existing.workspaceId ?? null,
+      workspaceId: keptIn,
       sessionId: input.sessionId ?? null,
       data: { id: existing.id, title: existing.title },
       delivery: "full",
@@ -389,8 +423,9 @@ export async function makePageFromDocument(input: {
         // Made anew, it is the template's page: slides edited by hand are in
         // the version this checkpoint keeps, and `replaceEdits` said so.
         structure: null,
+        ...(follows ? { follows } : {}),
         checkpoint: {
-          message: `Made again from the document (revision ${source.contentRevision})`,
+          message: madeAgainMessage(source.contentRevision),
         },
       }
     );
@@ -403,6 +438,7 @@ export async function makePageFromDocument(input: {
       .update(documents)
       .set({
         updatedAt: new Date(),
+        workspaceId: keptIn,
         metadata: drizzleSql`coalesce(${documents.metadata}, '{}'::jsonb) || ${JSON.stringify({ madeFrom: { ...madeAt(claimed.revision, bases), ...(before?.paper ? { paper: before.paper } : {}) } })}::jsonb`,
       })
       .where(eq(documents.id, existing.id));
@@ -414,7 +450,7 @@ export async function makePageFromDocument(input: {
     phase: "completed",
     subjectId: existing.id,
     userId,
-    workspaceId: existing.workspaceId ?? null,
+    workspaceId: keptIn,
     sessionId: input.sessionId ?? null,
     data: { id: existing.id, title: existing.title },
     id: owed.id,

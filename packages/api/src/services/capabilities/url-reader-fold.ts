@@ -246,6 +246,7 @@ function verbReaders(
         verbId,
         capabilityId,
         ...(skillId ? { skillId } : {}),
+        publisher: v.urlPublisher ?? null,
         billing: v.credentialed ? "account" : "none",
         state,
         ...(hint ? { hint } : {}),

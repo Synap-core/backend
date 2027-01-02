@@ -8,6 +8,7 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import type { Context } from "hono";
 import { createLogger } from "@synap-core/core";
+import { resolveAgentDirection } from "@synap-core/types/agents";
 import { PG_UUID_RE, uuidParam } from "./_codecs/_openapi.js";
 import {
   APP_PUBLIC_ID_PREFIX,
@@ -43,6 +44,7 @@ import { apiKeys } from "@synap/database/schema";
 // router before `skills`, which was missing without a word (26 Dec 2026).
 import type { hubProtocolRouter } from "../index.js";
 import { createHubProtocolCallerContext } from "../utils.js";
+import { requireOwnedSessionHandle } from "../_middleware/session.js";
 import { userVisibleWhere } from "../../../utils/user-visible-where.js";
 import { authoredByUser } from "../../../services/agent-identity-service.js";
 import { ownLibraryProposalWhere } from "../../proposals/scope-conditions.js";
@@ -1023,6 +1025,32 @@ export async function resolveActorId(
 }
 
 /**
+ * May a call made for `userId` name this agent as the one that acted? One that
+ * may act as them ({@link resolveActorId}), or one of their own. With
+ * `podsOwn`, for the AI service: also one the pod runs for everybody (a
+ * persona, the capture agent), never another person's personal AI nor an agent
+ * they connected. Null when it may; else why not.
+ */
+export async function namedAgentRefusal(
+  agentUserId: string,
+  userId: string,
+  opts: { podsOwn: boolean }
+): Promise<string | null> {
+  const actor = await resolveActorId(agentUserId, userId);
+  if (!("error" in actor)) return null;
+  const agent = await db.query.users.findFirst({
+    where: and(eq(users.id, agentUserId), eq(users.userType, "agent")),
+    columns: { createdByUserId: true, createdVia: true, isPersonalAgent: true },
+  });
+  if (!agent) return actor.error;
+  if (agent.createdByUserId === userId) return null;
+  const everybodys =
+    !agent.isPersonalAgent &&
+    resolveAgentDirection({ origin: agent.createdVia }) === "house";
+  return opts.podsOwn && everybodys ? null : actor.error;
+}
+
+/**
  * Get all workspace IDs the user can read: explicit memberships plus
  * pod-visible/pod-joinable source workspaces.
  *
@@ -1133,6 +1161,13 @@ export async function getCaller(
       "getCaller: ignoring caller-supplied userId; acting as the resolved owner"
     );
   }
+  // A session the route read off the request BODY is held to the header's
+  // rule: the caller's own, or the request is refused (its rule must hold).
+  const verifiedSession = (c.get("sessionId") as string | undefined) ?? null;
+  const sessionId =
+    options?.sessionId && options.sessionId !== verifiedSession
+      ? await requireOwnedSessionHandle(userId, null, options.sessionId)
+      : (options?.sessionId ?? verifiedSession);
   const scopes = c.get("scopes") as string[];
   // SERVICE-KEY CONFINEMENT (Item 3): thread the authenticating key's type +
   // workspace binding so the shared door pins a bound `service` key to its
@@ -1150,7 +1185,7 @@ export async function getCaller(
     // other route now inherits the caller's focus session instead of dropping
     // it. Never read the raw header here: `c.get("sessionId")` is only set
     // after the ownership check.
-    options?.sessionId ?? (c.get("sessionId") as string | undefined) ?? null,
+    sessionId ?? null,
     // The authenticated agent, so a hub router's write is governed as the key's
     // agent even when the body omits `agentUserId` (`actingAgentUserId`). Not for
     // `is_internal`: the IS names the persona it runs in the body (B1), and its

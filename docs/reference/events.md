@@ -2,7 +2,7 @@
 
 # Events
 
-The pod's fact catalog: the 211 event types its doors emit or log. 116 reach reactions and webhooks, 107 of them can start an automation (the others are emitted with no space, so no trigger matches them); the rest are logged only. Each type's payload schema is in `events.json`.
+The pod's fact catalog: the 214 event types its doors emit or log. 117 reach reactions and webhooks, 108 of them can start an automation (the others are emitted with no space, so no trigger matches them); the rest are logged only. Each type's payload schema is in `events.json`.
 
 ## Catalog
 
@@ -210,6 +210,13 @@ The pod's fact catalog: the 211 event types its doors emit or log. 116 reach rea
 | `automation_run.subject_refused.completed`   | Run not started for its record   | An automation's run started nothing: the record it was about cannot be used in its space.           | `automation_run`: the automation's run | fan-out             | yes      | `automationId`, `reason` |
 | `automation.update.completed`                | Automation put back              | An undo restored an automation's settings, or archived one it had made.                             | `automation`: the automation           | fan-out             | no       |                          |
 
+### Playbooks
+
+| Event type                          | Name                    | Description                                                  | Subject                  | Reach   | Waitable | Filter keys                            |
+| ----------------------------------- | ----------------------- | ------------------------------------------------------------ | ------------------------ | ------- | -------- | -------------------------------------- |
+| `playbook.status_changed.completed` | Playbook status changed | A playbook moved between active, paused, draft and archived. | `playbook`: the playbook | fan-out | no       | `fromStatus`, `playbookId`, `toStatus` |
+| `playbook.update.completed`         | Playbook put back       | An undo restored a playbook as it was before a change.       | `playbook`: the playbook | fan-out | no       |                                        |
+
 ### Webhooks
 
 | Event type                            | Name             | Description                                                                                             | Subject                                                               | Reach   | Waitable | Filter keys |
@@ -289,12 +296,6 @@ The pod's fact catalog: the 211 event types its doors emit or log. 116 reach rea
 | `view.update.completed` | View updated | A saved view changed.     | `view`: the view | fan-out | no       | `id`, `name`, `type` |
 | `view.delete.completed` | View deleted | A saved view was deleted. | `view`: the view | fan-out | no       | `id`, `name`, `type` |
 
-### Playbooks
-
-| Event type                  | Name              | Description                                            | Subject                  | Reach   | Waitable | Filter keys |
-| --------------------------- | ----------------- | ------------------------------------------------------ | ------------------------ | ------- | -------- | ----------- |
-| `playbook.update.completed` | Playbook put back | An undo restored a playbook as it was before a change. | `playbook`: the playbook | fan-out | no       |             |
-
 ### Skills
 
 | Event type               | Name          | Description                                           | Subject            | Reach   | Waitable | Filter keys |
@@ -313,12 +314,13 @@ The pod's fact catalog: the 211 event types its doors emit or log. 116 reach rea
 
 ### Tools
 
-| Event type                      | Name                | Description                       | Subject          | Reach   | Waitable | Filter keys |
-| ------------------------------- | ------------------- | --------------------------------- | ---------------- | ------- | -------- | ----------- |
-| `tool.create.completed`         | Tool created        | A tool was created.               | `tool`: the tool | fan-out | no       |             |
-| `tool.delete.completed`         | Tool deleted        | A tool was deleted.               | `tool`: the tool | fan-out | no       |             |
-| `tool.update.completed`         | Tool updated        | A tool changed.                   | `tool`: the tool | log     | no       |             |
-| `tool.setAuthBinding.completed` | Tool connection set | A tool was bound to a connection. | `tool`: the tool | log     | no       |             |
+| Event type                      | Name                | Description                       | Subject                  | Reach   | Waitable | Filter keys                |
+| ------------------------------- | ------------------- | --------------------------------- | ------------------------ | ------- | -------- | -------------------------- |
+| `tool.create.completed`         | Tool created        | A tool was created.               | `tool`: the tool         | fan-out | no       |                            |
+| `tool.delete.completed`         | Tool deleted        | A tool was deleted.               | `tool`: the tool         | fan-out | no       |                            |
+| `tool.update.completed`         | Tool updated        | A tool changed.                   | `tool`: the tool         | log     | no       |                            |
+| `tool.setAuthBinding.completed` | Tool connection set | A tool was bound to a connection. | `tool`: the tool         | log     | no       |                            |
+| `mcp_server.update.completed`   | MCP server switched | A server was turned on or off.    | `mcp_server`: the server | log     | no       | `approved`, `standsBehind` |
 
 ### Keys
 
@@ -388,11 +390,12 @@ The pod's fact catalog: the 211 event types its doors emit or log. 116 reach rea
 
 ### Sharing
 
-| Event type                 | Name          | Description                              | Subject                                             | Reach | Waitable | Filter keys |
-| -------------------------- | ------------- | ---------------------------------------- | --------------------------------------------------- | ----- | -------- | ----------- |
-| `sharing.create.completed` | Shared        | Something was shared or published.       | `sharing`: the share (or the shared object)         | log   | no       |             |
-| `sharing.update.completed` | Share updated | A share or a published site changed.     | `sharing`: the share, the site or the space         | log   | no       |             |
-| `sharing.delete.completed` | Share removed | A share or a published site was removed. | `sharing`: the share, the site or the shared object | log   | no       |             |
+| Event type                    | Name                    | Description                                                                                     | Subject                                             | Reach | Waitable | Filter keys                             |
+| ----------------------------- | ----------------------- | ----------------------------------------------------------------------------------------------- | --------------------------------------------------- | ----- | -------- | --------------------------------------- |
+| `sharing.create.completed`    | Shared                  | Something was shared or published.                                                              | `sharing`: the share (or the shared object)         | log   | no       |                                         |
+| `sharing.update.completed`    | Share updated           | A share or a published site changed.                                                            | `sharing`: the share, the site or the space         | log   | no       |                                         |
+| `sharing.copy_link.completed` | Public link shown again | A live public link was handed back to a person who may stop it. The link itself is never in it. | `sharing`: the share                                | log   | no       | `resourceId`, `resourceType`, `shareId` |
+| `sharing.delete.completed`    | Share removed           | A share or a published site was removed.                                                        | `sharing`: the share, the site or the shared object | log   | no       |                                         |
 
 ### Apps
 

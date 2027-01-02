@@ -14,7 +14,7 @@
 
 import { randomUUID } from "node:crypto";
 import { type z } from "zod";
-import { db, eq, getWorkspaceMembership } from "@synap/database";
+import { db, eq } from "@synap/database";
 import { aiProviders } from "@synap/database/schema";
 import { encryptServiceKey, resolveServiceKey } from "@synap/database";
 import { createLogger } from "@synap-core/core";
@@ -30,6 +30,7 @@ import { mayExercisePrivilegedScopes } from "../../../services/privileged-mint.j
 import {
   ProviderUpsertSchema,
   AiProviderProposalPayload,
+  CredentialOverrideProposalPayload,
   providerKeyForRow,
   providerPatch,
   newProviderRow,
@@ -41,7 +42,7 @@ import {
   ISProviderError,
 } from "../../../utils/push-providers-to-is.js";
 import {
-  CredentialOverrideProposalPayload,
+  mayWriteCredentialOverride,
   removeCredentialOverride,
   writeCredentialOverride,
 } from "../../ai-provider-credential-write.js";
@@ -49,6 +50,7 @@ import {
   resolveProviderCredentialsBatch,
   SetCredentialSchema,
 } from "../../ai-provider-credentials.js";
+import { hubDoor } from "../../../access/door-rule.js";
 
 const logger = createLogger({ module: "hub-ai-providers" });
 
@@ -302,8 +304,7 @@ async function credentialWriteGate(
   });
   if (denial) return { ok: false, status: 403, error: denial };
   if (workspaceId) {
-    const membership = await getWorkspaceMembership(db, workspaceId, userId);
-    if (!membership || !["owner", "admin"].includes(String(membership.role))) {
+    if (!(await mayWriteCredentialOverride(userId, { workspaceId, userId }))) {
       return {
         ok: false,
         status: 403,
@@ -389,53 +390,57 @@ export function registerAiProvidersRoutes(app: HubHono): void {
   });
 
   // POST /ai-providers — upsert (governed)
-  app.post("/ai-providers", async (c) => {
-    const refused = await providerWriteRefusal(c);
-    if (refused) return c.json({ error: refused }, 403);
-    let body: z.infer<typeof ProviderUpsertSchema>;
-    try {
-      body = ProviderUpsertSchema.parse(await c.req.json());
-    } catch (err) {
-      return c.json({ error: String(err) }, 400);
-    }
+  app.post(
+    "/ai-providers",
+    hubDoor({ class: "governed", act: "record.change", target: { on: "pod" } }),
+    async (c) => {
+      const refused = await providerWriteRefusal(c);
+      if (refused) return c.json({ error: refused }, 403);
+      let body: z.infer<typeof ProviderUpsertSchema>;
+      try {
+        body = ProviderUpsertSchema.parse(await c.req.json());
+      } catch (err) {
+        return c.json({ error: String(err) }, 400);
+      }
 
-    const existing = await db.query.aiProviders.findFirst({
-      where: eq(aiProviders.providerId, body.providerId),
-    });
-    const payload = toProposalPayload(body, existing?.id);
+      const existing = await db.query.aiProviders.findFirst({
+        where: eq(aiProviders.providerId, body.providerId),
+      });
+      const payload = toProposalPayload(body, existing?.id);
 
-    const gate = await gateProviderWrite(
-      c,
-      existing ? "update" : "create",
-      payload as unknown as Record<string, unknown>
-    );
-    if (gate.kind === "denied") return c.json({ error: gate.reason }, 403);
-    if (gate.kind === "proposed") {
-      // 202: nothing has been written. The caller must not read this as success
-      // — `eve` surfaces the review link rather than reporting "saved".
-      return jsonGoverned(c, {
-        status: "proposed",
-        proposalId: gate.proposalId,
-        providerId: body.providerId,
-        message:
-          "Provider change filed for approval — it takes effect once approved.",
+      const gate = await gateProviderWrite(
+        c,
+        existing ? "update" : "create",
+        payload as unknown as Record<string, unknown>
+      );
+      if (gate.kind === "denied") return c.json({ error: gate.reason }, 403);
+      if (gate.kind === "proposed") {
+        // 202: nothing has been written. The caller must not read this as success
+        // — `eve` surfaces the review link rather than reporting "saved".
+        return jsonGoverned(c, {
+          status: "proposed",
+          proposalId: gate.proposalId,
+          providerId: body.providerId,
+          message:
+            "Provider change filed for approval — it takes effect once approved.",
+        });
+      }
+
+      await applyUpsert(payload);
+      await syncToIS();
+
+      const row = await db.query.aiProviders.findFirst({
+        where: eq(aiProviders.providerId, body.providerId),
+      });
+      const { encryptedApiKey: _k, ...safe } = row!;
+      return c.json({
+        ...safe,
+        hasApiKey: !!_k,
+        createdAt: safe.createdAt.toISOString(),
+        updatedAt: safe.updatedAt.toISOString(),
       });
     }
-
-    await applyUpsert(payload);
-    await syncToIS();
-
-    const row = await db.query.aiProviders.findFirst({
-      where: eq(aiProviders.providerId, body.providerId),
-    });
-    const { encryptedApiKey: _k, ...safe } = row!;
-    return c.json({
-      ...safe,
-      hasApiKey: !!_k,
-      createdAt: safe.createdAt.toISOString(),
-      updatedAt: safe.updatedAt.toISOString(),
-    });
-  });
+  );
 
   // POST /ai-providers/sync — re-push all to IS (must be before /:id routes)
   //
@@ -443,29 +448,33 @@ export function registerAiProvidersRoutes(app: HubHono): void {
   // answers the same): 503 when no IS is configured, 502 when it refused or
   // could not be reached. It used to go through the best-effort `syncToIS`
   // and answered `ok: true` with the IS down.
-  app.post("/ai-providers/sync", async (c) => {
-    const refused = await providerWriteRefusal(c);
-    if (refused) return c.json({ error: refused }, 403);
-    const count = await db.query.aiProviders.findMany().then((r) => r.length);
-    try {
-      await pushProvidersToIS();
-    } catch (err) {
-      if (err instanceof ISProviderError) {
+  app.post(
+    "/ai-providers/sync",
+    hubDoor({ class: "admin", target: { on: "pod" } }),
+    async (c) => {
+      const refused = await providerWriteRefusal(c);
+      if (refused) return c.json({ error: refused }, 403);
+      const count = await db.query.aiProviders.findMany().then((r) => r.length);
+      try {
+        await pushProvidersToIS();
+      } catch (err) {
+        if (err instanceof ISProviderError) {
+          return c.json(
+            { ok: false, error: err.message },
+            err.code === "IS_NOT_CONFIGURED" ? 503 : 502
+          );
+        }
         return c.json(
-          { ok: false, error: err.message },
-          err.code === "IS_NOT_CONFIGURED" ? 503 : 502
+          {
+            ok: false,
+            error: `IS provider sync failed: ${err instanceof Error ? err.message : String(err)}`,
+          },
+          502
         );
       }
-      return c.json(
-        {
-          ok: false,
-          error: `IS provider sync failed: ${err instanceof Error ? err.message : String(err)}`,
-        },
-        502
-      );
+      return c.json({ ok: true, count });
     }
-    return c.json({ ok: true, count });
-  });
+  );
 
   // POST /ai-providers/:id/enable — POST /ai-providers/:id/disable
   //
@@ -477,56 +486,64 @@ export function registerAiProvidersRoutes(app: HubHono): void {
     ["enable", true],
     ["disable", false],
   ] as const) {
-    app.post(`/ai-providers/:id/${suffix}`, async (c) => {
-      const refused = await providerWriteRefusal(c);
-      if (refused) return c.json({ error: refused }, 403);
-      const providerId = c.req.param("id");
-      const existing = await db.query.aiProviders.findFirst({
-        where: eq(aiProviders.providerId, providerId),
-      });
-      // A silent no-op UPDATE on a missing row used to return ok:true, so a
-      // typo read as success. An absent provider is a 404.
-      if (!existing) {
-        return c.json({ error: `No such provider: ${providerId}` }, 404);
-      }
-
-      const payload = AiProviderProposalPayload.parse({
-        providerId: existing.providerId,
-        name: existing.name,
-        baseUrl: existing.baseUrl,
-        apiKeyEnvVar: existing.apiKeyEnvVar,
-        enabled,
-        priority: existing.priority,
-        tags: existing.tags,
-        models: existing.models,
-        rateLimit: existing.rateLimit ?? undefined,
-        extraBody: existing.extraBody ?? undefined,
-        systemPromptPrefix: existing.systemPromptPrefix ?? undefined,
-        transcriptionModel: existing.transcriptionModel ?? undefined,
-        metadata: existing.metadata,
-        encryptedApiKey: existing.encryptedApiKey,
-        keepExistingKey: true,
-      });
-
-      const gate = await gateProviderWrite(
-        c,
-        "update",
-        payload as unknown as Record<string, unknown>
-      );
-      if (gate.kind === "denied") return c.json({ error: gate.reason }, 403);
-      if (gate.kind === "proposed") {
-        return jsonGoverned(c, {
-          status: "proposed",
-          proposalId: gate.proposalId,
-          providerId,
-          message: `Request to ${suffix} "${providerId}" filed for approval.`,
+    app.post(
+      `/ai-providers/:id/${suffix}`,
+      hubDoor({
+        class: "governed",
+        act: "record.change",
+        target: { on: "pod" },
+      }),
+      async (c) => {
+        const refused = await providerWriteRefusal(c);
+        if (refused) return c.json({ error: refused }, 403);
+        const providerId = c.req.param("id");
+        const existing = await db.query.aiProviders.findFirst({
+          where: eq(aiProviders.providerId, providerId),
         });
-      }
+        // A silent no-op UPDATE on a missing row used to return ok:true, so a
+        // typo read as success. An absent provider is a 404.
+        if (!existing) {
+          return c.json({ error: `No such provider: ${providerId}` }, 404);
+        }
 
-      await applyUpsert(payload);
-      await syncToIS();
-      return c.json({ ok: true });
-    });
+        const payload = AiProviderProposalPayload.parse({
+          providerId: existing.providerId,
+          name: existing.name,
+          baseUrl: existing.baseUrl,
+          apiKeyEnvVar: existing.apiKeyEnvVar,
+          enabled,
+          priority: existing.priority,
+          tags: existing.tags,
+          models: existing.models,
+          rateLimit: existing.rateLimit ?? undefined,
+          extraBody: existing.extraBody ?? undefined,
+          systemPromptPrefix: existing.systemPromptPrefix ?? undefined,
+          transcriptionModel: existing.transcriptionModel ?? undefined,
+          metadata: existing.metadata,
+          encryptedApiKey: existing.encryptedApiKey,
+          keepExistingKey: true,
+        });
+
+        const gate = await gateProviderWrite(
+          c,
+          "update",
+          payload as unknown as Record<string, unknown>
+        );
+        if (gate.kind === "denied") return c.json({ error: gate.reason }, 403);
+        if (gate.kind === "proposed") {
+          return jsonGoverned(c, {
+            status: "proposed",
+            proposalId: gate.proposalId,
+            providerId,
+            message: `Request to ${suffix} "${providerId}" filed for approval.`,
+          });
+        }
+
+        await applyUpsert(payload);
+        await syncToIS();
+        return c.json({ ok: true });
+      }
+    );
   }
 
   // POST /ai-providers/:id/probe — live connectivity test via the IS provider door
@@ -548,32 +565,38 @@ export function registerAiProvidersRoutes(app: HubHono): void {
   });
 
   // DELETE /ai-providers/:id
-  app.delete("/ai-providers/:id", async (c) => {
-    const refused = await providerWriteRefusal(c);
-    if (refused) return c.json({ error: refused }, 403);
-    const providerId = c.req.param("id");
-    const existing = await db.query.aiProviders.findFirst({
-      where: eq(aiProviders.providerId, providerId),
-    });
-    if (!existing) {
-      return c.json({ error: `No such provider: ${providerId}` }, 404);
-    }
-
-    const gate = await gateProviderWrite(c, "delete", { providerId });
-    if (gate.kind === "denied") return c.json({ error: gate.reason }, 403);
-    if (gate.kind === "proposed") {
-      return jsonGoverned(c, {
-        status: "proposed",
-        proposalId: gate.proposalId,
-        providerId,
-        message: `Request to remove "${providerId}" filed for approval.`,
+  app.delete(
+    "/ai-providers/:id",
+    hubDoor({ class: "governed", act: "record.delete", target: { on: "pod" } }),
+    async (c) => {
+      const refused = await providerWriteRefusal(c);
+      if (refused) return c.json({ error: refused }, 403);
+      const providerId = c.req.param("id");
+      const existing = await db.query.aiProviders.findFirst({
+        where: eq(aiProviders.providerId, providerId),
       });
-    }
+      if (!existing) {
+        return c.json({ error: `No such provider: ${providerId}` }, 404);
+      }
 
-    await db.delete(aiProviders).where(eq(aiProviders.providerId, providerId));
-    await syncToIS();
-    return c.json({ ok: true });
-  });
+      const gate = await gateProviderWrite(c, "delete", { providerId });
+      if (gate.kind === "denied") return c.json({ error: gate.reason }, 403);
+      if (gate.kind === "proposed") {
+        return jsonGoverned(c, {
+          status: "proposed",
+          proposalId: gate.proposalId,
+          providerId,
+          message: `Request to remove "${providerId}" filed for approval.`,
+        });
+      }
+
+      await db
+        .delete(aiProviders)
+        .where(eq(aiProviders.providerId, providerId));
+      await syncToIS();
+      return c.json({ ok: true });
+    }
+  );
 
   // PATCH /ai-providers/credentials — upsert per-user/workspace API key override
   app.patch("/ai-providers/credentials", async (c) => {

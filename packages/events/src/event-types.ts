@@ -1363,6 +1363,22 @@ const EmittedEventTypes = {
     waitable: true,
   },
 
+  // ── Playbooks ────────────────────────────────────────────────────────────
+  // Owed in the write of `playbooks.status`, only when it really moved (every
+  // writer: `services/playbooks/playbook-status-fact.ts`).
+  PLAYBOOK_STATUS_CHANGED: {
+    type: "playbook.status_changed.completed",
+    label: "Playbook status changed",
+    domain: "Playbooks",
+    description: "A playbook moved between active, paused, draft and archived.",
+    subject: { type: "playbook", id: "the playbook" },
+    payload: P.PlaybookStatusChangedPayload,
+    source: "pod",
+    class: "fact",
+    reach: "fan-out",
+    waitable: false,
+  },
+
   // ── Relations ────────────────────────────────────────────────────────────
   RELATION_UPDATED: {
     type: "relation.update.completed",

@@ -94,6 +94,12 @@ import {
 } from "../services/mailgun/stage-mailgun-attachments.js";
 import { resolveToolByWebhookToken } from "../services/webhooks/resolve-tool-by-webhook-token.js";
 import {
+  storedDeliveryHeld,
+  WEBHOOK_HELD_NOTE,
+  webhookActsFor,
+} from "../services/webhooks/webhook-acts-for.js";
+import type { InboundWebhookProvider } from "../services/webhooks/inbound-webhook-providers.js";
+import {
   postizWebhookPayload,
   recordPostizPublished,
 } from "../services/postiz/record-postiz-published.js";
@@ -407,6 +413,27 @@ function sha256(text: string): string {
 
 /** A stored delivery of a tool's webhook: the body exactly as it was sent. */
 const storedToolBody = z.object({ toolId: z.string(), body: z.string() });
+
+/**
+ * A tool's delivery acts for the person who connected the tool, in the tool's
+ * space (`webhook-acts-for.ts`), read again when it acts. Held otherwise: it
+ * stays stored, with the reason as its note.
+ */
+function forItsPerson(
+  provider: InboundWebhookProvider,
+  act: (row: StoredInboundDelivery) => Promise<string | void>
+) {
+  return async (row: StoredInboundDelivery): Promise<string | void> => {
+    const { toolId } = z.object({ toolId: z.string() }).parse(row.payload);
+    const held = await storedDeliveryHeld(provider, toolId, row);
+    if (!held) return act(row);
+    logger.warn(
+      { toolId, provider, inboundDeliveryId: row.id, held },
+      "Tool webhook delivery held"
+    );
+    return WEBHOOK_HELD_NOTE[held];
+  };
+}
 
 // ── Cal.com inbound webhook — bookings → CRM graph ────────────────────────────
 //
@@ -756,11 +783,10 @@ webhooksInboundRouter.post("/calcom/:token", async (c) => {
   // bounds the read).
   const rawBody = await c.req.text();
 
-  const ownerUserId = cfg.ownerUserId ?? calTool.createdBy;
-  const workspaceId = cfg.workspaceId ?? calTool.workspaceId ?? null;
+  const signedFor = cfg.ownerUserId ?? calTool.createdBy;
 
   // Redeem the webhook signing secret from the vault (never logged).
-  const secret = await redeemWebhookSecret(cfg.secretVaultRef, ownerUserId);
+  const secret = await redeemWebhookSecret(cfg.secretVaultRef, signedFor);
   if (!secret) {
     logger.error({ toolId: calTool.id }, "cal.com webhook: secret unresolved");
     return c.json({ error: "Webhook not configured" }, 500);
@@ -801,9 +827,10 @@ webhooksInboundRouter.post("/calcom/:token", async (c) => {
 
   // Cal.com sends no delivery id: the same body is the same delivery, and a
   // second reschedule of one booking (another body) is another.
+  const { userId, workspaceId } = await webhookActsFor(calTool, cfg);
   return storeThenAct(c, {
     source: "calcom",
-    userId: ownerUserId,
+    userId,
     workspaceId,
     deliveryId: `${calDeliveryPrefix(calTool.id, uid, trigger)}${sha256(rawBody)}`,
     event: trigger,
@@ -882,13 +909,13 @@ webhooksInboundRouter.post("/fireflies/:token", async (c) => {
     return c.json({ error: "Payload too large" }, 413);
   }
 
-  const ownerUserId = cfg.ownerUserId ?? ffTool.createdBy;
-  const workspaceId = cfg.workspaceId ?? ffTool.workspaceId ?? null;
-
   // Signature (defense-in-depth): only when a signing secret is provisioned. Verify
   // the SHA-256 HMAC in `x-hub-signature` (`sha256=<hex>`) against the vault secret.
   if (cfg.secretVaultRef) {
-    const secret = await redeemWebhookSecret(cfg.secretVaultRef, ownerUserId);
+    const secret = await redeemWebhookSecret(
+      cfg.secretVaultRef,
+      cfg.ownerUserId ?? ffTool.createdBy
+    );
     if (!secret) {
       logger.error(
         { toolId: ffTool.id },
@@ -932,9 +959,10 @@ webhooksInboundRouter.post("/fireflies/:token", async (c) => {
     return c.json({ received: true, deduped: true }, 200);
   }
 
+  const { userId, workspaceId } = await webhookActsFor(ffTool, cfg);
   return storeThenAct(c, {
     source: "fireflies",
-    userId: ownerUserId,
+    userId,
     workspaceId,
     // One transcript per meeting, however often it is announced.
     deliveryId: `${ffTool.id}:${meetingId}`,
@@ -1040,11 +1068,10 @@ webhooksInboundRouter.post("/mailgun/:token", async (c) => {
     return c.json({ error: "Not found" }, 404);
   }
 
-  const ownerUserId = cfg.ownerUserId ?? mgTool.createdBy;
-  const workspaceId = cfg.workspaceId ?? mgTool.workspaceId ?? null;
+  const signedFor = cfg.ownerUserId ?? mgTool.createdBy;
 
   // Redeem the webhook signing key from the vault (never logged).
-  const secret = await redeemWebhookSecret(cfg.secretVaultRef, ownerUserId);
+  const secret = await redeemWebhookSecret(cfg.secretVaultRef, signedFor);
   if (!secret) {
     logger.error({ toolId: mgTool.id }, "mailgun webhook: secret unresolved");
     return c.json({ error: "Webhook not configured" }, 500);
@@ -1131,6 +1158,8 @@ webhooksInboundRouter.post("/mailgun/:token", async (c) => {
     return c.json({ received: true, ignored: true }, 200);
   }
 
+  const { userId, workspaceId } = await webhookActsFor(mgTool, cfg);
+
   // The files first: a row may only name files that are kept. With the storage
   // down or absent the email's text still counts: it is stored, and each file
   // is said to have failed on its message.
@@ -1151,7 +1180,7 @@ webhooksInboundRouter.post("/mailgun/:token", async (c) => {
     c,
     {
       source: "mailgun",
-      userId: ownerUserId,
+      userId,
       workspaceId,
       // Hashed: the Message-Id is the writer's own text, of any length.
       deliveryId: `${mgTool.id}:${sha256(mapped.messageId)}`,
@@ -1318,10 +1347,11 @@ webhooksInboundRouter.post("/postiz/:token", async (c) => {
     return c.json({ error: "Unexpected payload" }, 400);
   }
 
+  const { userId, workspaceId } = await webhookActsFor(pzTool, cfg);
   return storeThenAct(c, {
     source: "postiz",
-    userId: cfg.ownerUserId ?? pzTool.createdBy,
-    workspaceId: cfg.workspaceId ?? pzTool.workspaceId ?? null,
+    userId,
+    workspaceId,
     // Postiz sends no delivery id: the same body is the same delivery.
     deliveryId: `${pzTool.id}:${sha256(rawBody)}`,
     event: "post.published",
@@ -1719,9 +1749,21 @@ webhooksInboundRouter.post("/messaging", async (c) => {
  * acts of the provider deliveries this router stores.
  */
 export function registerInboundWebhookHandlers(): void {
-  registerInboundSourceHandler("calcom", actOnCalBooking);
+  registerInboundSourceHandler(
+    "calcom",
+    forItsPerson("calcom", actOnCalBooking)
+  );
   registerInboundSourceHandler("unipile", actOnMessagingDelivery);
-  registerInboundSourceHandler("fireflies", actOnFirefliesTranscript);
-  registerInboundSourceHandler("postiz", actOnPostizPublished);
-  registerInboundSourceHandler("mailgun", actOnMailgunEmail);
+  registerInboundSourceHandler(
+    "fireflies",
+    forItsPerson("fireflies", actOnFirefliesTranscript)
+  );
+  registerInboundSourceHandler(
+    "postiz",
+    forItsPerson("postiz", actOnPostizPublished)
+  );
+  registerInboundSourceHandler(
+    "mailgun",
+    forItsPerson("mailgun", actOnMailgunEmail)
+  );
 }

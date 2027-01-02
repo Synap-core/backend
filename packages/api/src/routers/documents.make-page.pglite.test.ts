@@ -100,6 +100,7 @@ vi.mock("../utils/split-brain-service.js", async (importOriginal) => ({
 }));
 
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
+import { loadReadableDocument } from "../utils/document-edit-access.js";
 import { documentsRouter } from "./documents.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -711,6 +712,88 @@ describe("documents.makePage", () => {
         reader.call.makePage({ documentId: src.id, ...BLANK })
       ).rejects.toMatchObject({ code: "FORBIDDEN" });
       expect(await htmlCount()).toBe(before);
+    });
+  });
+
+  describe("from a session's document", () => {
+    const SEATED = randomUUID();
+    const OTHER = randomUUID();
+
+    beforeAll(async () => {
+      for (const id of [SEATED, OTHER]) {
+        await q(
+          `insert into users (id, email, user_type) values ($1,$2,'human')`,
+          [id, `${id}@x.test`]
+        );
+        await q(
+          `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'editor')`,
+          [randomUUID(), WS, id]
+        );
+      }
+    });
+
+    /** USER's session in WS, its room seating SEATED, and its document. */
+    const sessionDocument = async () => {
+      const src = await seedDocument({ title: "Talk", body: "# Talk\n\nx\n" });
+      const [session, room] = [randomUUID(), randomUUID()];
+      await q(
+        `insert into focus_sessions (id, user_id, workspace_id, goal, status, metadata, expected_outputs, channel_id, created_at, updated_at, started_at)
+         values ($1,$2,$3,'g','active','{}'::jsonb,'[]'::jsonb,$4,now(),now(),now())`,
+        [session, USER, WS, room]
+      );
+      await q(
+        `insert into channels (id, user_id, workspace_id, channel_type, context_object_type, context_object_id, created_at, updated_at)
+         values ($1,$2,$3,'group','focus_session',$4,now(),now())`,
+        [room, USER, WS, session]
+      );
+      await q(
+        `insert into channel_members (id, channel_id, member_id, member_kind, role) values ($1,$2,$3,'human','member')`,
+        [randomUUID(), room, SEATED]
+      );
+      await q(
+        `insert into artifacts (id, session_id, workspace_id, user_id, kind, title, ref_id, props, created_at, updated_at)
+         values ($1,$2,$3,$4,'document','Talk',$5,'{"expectedLabel":"session-document"}'::jsonb,now(),now())`,
+        [randomUUID(), session, WS, USER, src.id]
+      );
+      return src;
+    };
+    const opens = (who: string, id: string) =>
+      loadReadableDocument(who, id).then(
+        () => true,
+        () => false
+      );
+
+    it("the page is its maker's own: the rest of the space opens neither", async () => {
+      const src = await sessionDocument();
+      expect(await opens(SEATED, src.id)).toBe(true);
+      expect(await opens(OTHER, src.id)).toBe(false);
+      const { pageId } = await caller({ userId: SEATED }).makePage({
+        documentId: src.id,
+        ...BLANK,
+      });
+      expect(await opens(SEATED, pageId)).toBe(true);
+      expect(await opens(OTHER, pageId)).toBe(false);
+      // A page of an ordinary document opens for the space, as the document.
+      const plain = await seedDocument({ title: "Plan", body: "# Plan\n" });
+      const open = await caller({ userId: SEATED }).makePage({
+        documentId: plain.id,
+        ...BLANK,
+      });
+      expect(await opens(OTHER, open.pageId)).toBe(true);
+    });
+
+    it("made again, a page kept in the space becomes its maker's own", async () => {
+      const src = await sessionDocument();
+      const first = await caller().makePage({ documentId: src.id, ...BLANK });
+      await q(`update documents set workspace_id = $2 where id = $1`, [
+        first.pageId,
+        WS,
+      ]);
+      expect(await opens(OTHER, first.pageId)).toBe(true);
+      const again = await caller().makePage({ documentId: src.id, ...BLANK });
+      expect(again).toEqual({ pageId: first.pageId, outcome: "regenerated" });
+      expect(await opens(USER, first.pageId)).toBe(true);
+      expect(await opens(OTHER, first.pageId)).toBe(false);
     });
   });
 

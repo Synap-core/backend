@@ -75,7 +75,15 @@ export type ConnectNote = "connected" | "expired" | "closed" | null;
 export const SIGN_IN_CLOSED_GRACE_MS = 12_000;
 
 export type ConnectWait =
-  | { phase: "idle"; note: ConnectNote }
+  | {
+      phase: "idle";
+      note: ConnectNote;
+      /**
+       * With `note: "connected"`: the broker connection the wait saw land
+       * (the new one, for an added account or a reconnect), when it knew it.
+       */
+      connectionId?: string | null;
+    }
   | { phase: "starting" }
   | {
       phase: "waiting";
@@ -158,7 +166,11 @@ export function connectWaitReducer(
         (event.connected || event.pendingInstall === true) &&
         (!state.reconnect || isNewConnection(state, event))
       ) {
-        return { phase: "idle", note: "connected" };
+        return {
+          phase: "idle",
+          note: "connected",
+          connectionId: event.connectionId,
+        };
       }
       if (event.now - state.startedAt > CONNECT_WAIT_MINUTES * 60_000) {
         return { phase: "idle", note: "expired" };

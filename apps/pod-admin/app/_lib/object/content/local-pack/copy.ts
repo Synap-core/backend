@@ -77,6 +77,13 @@ export const en = {
   "localPack.comment.author.agent": "Agent",
   "localPack.comment.author.you": "You",
   "localPack.comment.author.person": "Someone",
+  "localPack.preview.label": "Preview {tag}",
+  "localPack.preview.home": "Your pod admin’s address",
+  "localPack.preview.why":
+    "Your comment is written there, in the work session. This browser remembers the address.",
+  "localPack.preview.wrong": "Enter an https address, like admin.example.com.",
+  "localPack.preview.continue": "Continue",
+  "localPack.preview.title": "Comment on the preview",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -149,6 +156,14 @@ export const fr: Catalog<typeof en> = {
   "localPack.comment.author.agent": "Agent",
   "localPack.comment.author.you": "Vous",
   "localPack.comment.author.person": "Quelqu’un",
+  "localPack.preview.label": "Aperçu {tag}",
+  "localPack.preview.home": "Adresse de votre pod admin",
+  "localPack.preview.why":
+    "Votre commentaire s’écrit là-bas, dans la session de travail. Ce navigateur retient l’adresse.",
+  "localPack.preview.wrong":
+    "Saisissez une adresse https, comme admin.example.com.",
+  "localPack.preview.continue": "Continuer",
+  "localPack.preview.title": "Commenter l’aperçu",
 };
 
 /**

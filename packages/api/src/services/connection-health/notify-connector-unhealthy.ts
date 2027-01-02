@@ -17,8 +17,11 @@ import {
   eq,
   and,
   drizzleSql,
-  ensureExternalChannel,
   insertChannelMessage,
+  MessageAuthorType,
+  mirrorMessageToBoundExternal,
+  outsideChannelRef,
+  ownExternalChannel,
 } from "@synap/database";
 import {
   dispatchOwed,
@@ -357,16 +360,33 @@ export async function notifyConnectorUnhealthy(
   //    best-effort, only when the caller knows an internal channel to post to.
   if (opts.discordTeamChannelId) {
     try {
-      const { channelId, created } = await ensureExternalChannel({
+      const noticeArgs = {
         provider: "discord",
         externalId: opts.discordTeamChannelId,
         userId: opts.userId,
         workspaceId: opts.workspaceId,
         title: "Notices",
         branchPurpose: "team",
-      });
+      };
+      const content =
+        opts.noticeMessage ??
+        // The bell's words (`connector.auth.expired`): what stopped, and
+        // what the person does. No alarm glyph or bold: a lapsed sign-in is
+        // a chore, not an outage.
+        `${opts.connectorName} stopped syncing. Sign in again to resume.\n${opts.reconnectHint}`;
+      const own = await ownExternalChannel(noticeArgs);
+      if (!own) {
+        // Another account's row holds this channel: the notice goes out,
+        // nothing is kept on the pod.
+        await mirrorMessageToBoundExternal({
+          channel: outsideChannelRef(noticeArgs),
+          content,
+          authorType: MessageAuthorType.BOT,
+        });
+      }
+      const { channelId, created } = own ?? { channelId: null, created: false };
       // ORIGIN at birth (see run-mail-feed for why the CALLER stamps it).
-      if (created) {
+      if (channelId && created) {
         await recordChannelOrigin({
           channelId,
           workspaceId: opts.workspaceId ?? null,
@@ -377,17 +397,14 @@ export async function notifyConnectorUnhealthy(
           },
         });
       }
-      await insertChannelMessage({
-        channelId,
-        content:
-          opts.noticeMessage ??
-          // The bell's words (`connector.auth.expired`): what stopped, and
-          // what the person does. No alarm glyph or bold: a lapsed sign-in is
-          // a chore, not an outage.
-          `${opts.connectorName} stopped syncing. Sign in again to resume.\n${opts.reconnectHint}`,
-        userId: opts.userId,
-        metadata: { connectionHealth: true, connector: opts.connectorKey },
-      });
+      if (channelId) {
+        await insertChannelMessage({
+          channelId,
+          content,
+          userId: opts.userId,
+          metadata: { connectionHealth: true, connector: opts.connectorKey },
+        });
+      }
     } catch (err) {
       logger.warn({ err }, "connection-health: Discord nudge failed");
     }

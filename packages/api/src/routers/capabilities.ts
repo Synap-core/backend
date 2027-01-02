@@ -26,6 +26,7 @@ import {
   credentialProcedure,
   podAdminProcedure,
 } from "../trpc.js";
+import { doorMeta } from "../access/door-rule.js";
 import {
   db,
   getDb,
@@ -110,7 +111,10 @@ import { executeCapability } from "../services/capabilities/execute-capability.j
 import { CapabilityExecuteInput } from "../contracts/capability-execute.js";
 import { bindCapabilityRenderer } from "../services/capabilities/bind-capability-renderer.js";
 import { rendererRefScopeViolation } from "../services/profiles/renderer-ref-scope.js";
-import { uninstallCapability } from "../services/capabilities/uninstall-capability.js";
+import {
+  askBeforeUninstall,
+  uninstallCapability,
+} from "../services/capabilities/uninstall-capability.js";
 import {
   findCapabilityShadows,
   retireCapabilityShadows,
@@ -752,6 +756,13 @@ export const capabilitiesRouter = router({
       }),
 
     update: protectedProcedure
+      .meta(
+        doorMeta({
+          class: "person-only",
+          act: "record.change",
+          target: { on: "row", table: "secrets", field: "credentialId" },
+        })
+      )
       .input(
         z.object({
           capabilityId: z.string().uuid(),
@@ -771,6 +782,13 @@ export const capabilitiesRouter = router({
       }),
 
     remove: protectedProcedure
+      .meta(
+        doorMeta({
+          class: "person-only",
+          act: "record.delete",
+          target: { on: "row", table: "secrets", field: "credentialId" },
+        })
+      )
       .input(
         z.object({
           capabilityId: z.string().uuid(),
@@ -948,6 +966,8 @@ export const capabilitiesRouter = router({
           .max(PRESENCE_BATCH_MAX)
           .default([]),
         toolIds: z.array(z.string().uuid()).max(PRESENCE_BATCH_MAX).default([]),
+        /** Tool id → its `toolsOff[].digest`, as the person saw it. */
+        digests: z.record(z.string().uuid(), z.string().max(64)).optional(),
         presence: presenceProofSchema.optional(),
       })
     )
@@ -956,6 +976,7 @@ export const capabilitiesRouter = router({
         userId: requireUserId(ctx.userId),
         skillIds: input.skillIds,
         toolIds: input.toolIds,
+        digests: input.digests,
         agentUserId: ctx.agentUserId,
         presence: input.presence ?? null,
         door: "trpc.capabilities.enableMany",
@@ -1024,6 +1045,7 @@ export const capabilitiesRouter = router({
       const [container] = await db
         .select({
           id: capabilitiesTable.id,
+          name: capabilitiesTable.name,
           workspaceId: capabilitiesTable.workspaceId,
         })
         .from(capabilitiesTable)
@@ -1049,6 +1071,15 @@ export const capabilitiesRouter = router({
       } else {
         await requirePodAdmin(userId);
       }
+
+      // An AI's uninstall is a request the person approves, after the floor.
+      const asked = await askBeforeUninstall({ userId, container });
+      if (asked)
+        return {
+          success: false as const,
+          status: asked.status,
+          proposalId: asked.proposalId,
+        };
 
       return uninstallCapability(input.capabilityId, ctx);
     }),

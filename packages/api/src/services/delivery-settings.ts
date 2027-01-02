@@ -139,13 +139,13 @@ export async function allowDeliveryTarget(args: {
 }
 
 /**
- * Did a person who still runs this space (owner or admin) say this target is
- * fine? Anything else is no: no record, an agent, someone who left.
+ * The person who still runs this space (owner or admin) and said this target
+ * is fine. Anything else is null: no record, an agent, someone who left.
  */
-export async function personAllowedTarget(
+export async function whoAllowedTarget(
   workspaceId: string,
   target: string
-): Promise<boolean> {
+): Promise<string | null> {
   const [row] = await db
     .select({
       setBy: drizzleSql<
@@ -155,14 +155,14 @@ export async function personAllowedTarget(
     .from(workspaces)
     .where(eq(workspaces.id, workspaceId))
     .limit(1);
-  if (!row?.setBy) return false;
+  if (!row?.setBy) return null;
   const [person] = await db
     .select({ userType: users.userType })
     .from(users)
     .where(eq(users.id, row.setBy))
     .limit(1);
-  if (person?.userType !== "human") return false;
-  return runsSpace(workspaceId, row.setBy);
+  if (person?.userType !== "human") return null;
+  return (await runsSpace(workspaceId, row.setBy)) ? row.setBy : null;
 }
 
 /** Is this person an owner or admin of the space? */
@@ -285,13 +285,13 @@ export async function askToAllowTargetOnce(args: {
 
 /**
  * Tell the space's owner about the FIRST AI post that went to a target. Runs
- * after the post went out: never throws.
+ * after the post went out: never throws. It says where, not what: the words
+ * are between the AI and the person it works for.
  */
 export async function noticeFirstOutsidePost(args: {
   workspaceId: string;
   provider: string;
   channelRef: string;
-  content: string;
 }): Promise<void> {
   try {
     const ownerId = await new WorkspaceRepository(
@@ -308,7 +308,7 @@ export async function noticeFirstOutsidePost(args: {
       content: {
         sourceType: "ai_proactive",
         title: `First AI post to ${await targetLabel(args.provider, args.channelRef)}`,
-        body: args.content.slice(0, 200),
+        body: "An AI post of this space went there for the first time.",
       },
       surfaces: [
         { type: "notification", notificationType: "ai.proactive.insight" },

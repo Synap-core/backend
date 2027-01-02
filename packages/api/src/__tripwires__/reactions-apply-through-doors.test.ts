@@ -133,6 +133,8 @@ const DOORS = [
   "enqueueGoalCount",
   // A session's recap: a pg-boss job send too.
   "enqueueSessionRecap",
+  // A change told in the other rooms: a pg-boss job send too.
+  "enqueueTellOtherRooms",
   // An outside fact: the sweep, through the outcome doors.
   "runDevLoopObservation",
   // Wake whoever waits on a session's news: the Waits door (`createWait`).
@@ -150,6 +152,9 @@ const DOORS = [
   "notifyAutomationBroken",
   // The room's question cards: THE room projector, their one writer.
   "projectRoomAsks",
+  // A playbook that left `active`: THE activator pass, asked only to retire
+  // (each start through the rule door and its gate).
+  "applyPlaybookActivators",
 ];
 
 const RAW_WRITE = [

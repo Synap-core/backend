@@ -56,6 +56,8 @@ import {
   type StoredProposalData,
 } from "../execution-registry.js";
 import { assertApplied, reportApproved } from "./shared.js";
+import { assertMayWriteInSpace } from "../written-space.js";
+import { runDeletionOf } from "../../../services/proposals/approved-act.js";
 import {
   applyItemPack,
   itemPackAlreadyApproved,
@@ -736,6 +738,7 @@ export function registerEntityExecutors(): void {
       }
       // As the direct door: in no space, its owner's or a pod admin's.
       await mayDecideOnRecord(row, userId, "record.look");
+      await assertMayWriteInSpace(proposal, userId, row.workspaceId);
 
       // The SAME merge the direct door uses — siblings (`viewMode`,
       // `bentoViewId`, `onboardingScaffold`, `mergedInto`) must survive, and a
@@ -1259,27 +1262,17 @@ export function registerEntityExecutors(): void {
         }
       }
 
-      // mergeEntities asserts entity.userId === input.userId. Run as the
-      // DATA OWNER (sourceId / winner row), not the approver — admins may
-      // review but the data plane is still the owner's graph.
-      const winnerRow = await db.query.entities.findFirst({
-        where: eq(entities.id, raw.winnerId),
-        columns: {
-          id: true,
-          userId: true,
-          profileId: true,
-          workspaceId: true,
-          properties: true,
-        },
-      });
-      if (!winnerRow) {
+      // The merge runs as the records' owner: the person this request was
+      // filed for, on its ROW. Never a person its payload names, and a row that
+      // names nobody is not guessed at.
+      const ownerUserId = proposal.subjectUserId;
+      if (!ownerUserId) {
         throw new TRPCError({
-          code: "NOT_FOUND",
-          message: "Winner entity not found",
+          code: "PRECONDITION_FAILED",
+          message:
+            "This request does not say whose records these are, so nothing was merged. Refuse it and ask again.",
         });
       }
-      const ownerUserId =
-        (typeof raw.sourceId === "string" && raw.sourceId) || winnerRow.userId;
 
       let applied: AppliedEntityMerge;
       try {
@@ -1287,9 +1280,12 @@ export function registerEntityExecutors(): void {
           winnerId: raw.winnerId,
           loserId: raw.loserId,
           ownerUserId,
+          decidedBy: userId,
           factWorkspaceId: proposal.workspaceId ?? null,
         });
       } catch (err) {
+        // Who may decide it, or a record gone since: said as it is.
+        if (err instanceof TRPCError) throw err;
         logger.warn(
           {
             proposalId: input.proposalId,
@@ -1316,7 +1312,7 @@ export function registerEntityExecutors(): void {
       // (profileSlug etc.) are preserved while unmerge always has enough.
       const nextData = {
         ...raw,
-        sourceId: raw.sourceId ?? ownerUserId,
+        sourceId: ownerUserId,
         // Detector fields (profileSlug etc.) first; merge-time projection
         // overwrites title/preview/properties/documentId/systemData so unmerge
         // restores the exact pre-merge entity state.
@@ -1642,12 +1638,21 @@ export function registerEntityExecutors(): void {
       // `effectiveWorkspaceId` from input/ctx, and that value is what the
       // reverse-sync and the audit/reactor emit key off.
       assertApplied(
-        await relationCaller.delete({
-          id: relationId,
-          ...(relation.workspaceId
-            ? { workspaceId: relation.workspaceId }
-            : {}),
-        })
+        await runDeletionOf(
+          {
+            subjectType: "relation",
+            id: relationId,
+            workspaceId: relation.workspaceId,
+          },
+          userId,
+          () =>
+            relationCaller.delete({
+              id: relationId,
+              ...(relation.workspaceId
+                ? { workspaceId: relation.workspaceId }
+                : {}),
+            })
+        )
       );
 
       await transitionProposal(db, {

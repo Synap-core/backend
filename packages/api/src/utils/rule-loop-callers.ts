@@ -42,6 +42,9 @@ import type {
   LifecycleDeclareCaller,
 } from "./materialize-composite.js";
 import { statusAtCreate } from "@synap-core/types/units";
+import { isSpaceWriteRole } from "@synap-core/types/workspaces";
+import { assertWorkspaceWrite } from "./workspace-write-access.js";
+import { requestOfNobody } from "../services/proposals/approved-request.js";
 import { buildCompositeUpdateCaller } from "./composite-update-caller.js";
 // Type-only: no runtime edge, so the lazy-import cycle guard above still holds.
 import type { materializeAutomationForPrincipal } from "../routers/automations.js";
@@ -60,7 +63,11 @@ export interface RuleLoopCallerContext {
    * auto-grant rather than filing a second proposal.
    */
   userId: string;
-  /** Owner of the automations it makes: the proposal's subject, else `userId`. */
+  /**
+   * Whose the rules and automations it makes are: the approved request's
+   * person. `null` = it records nobody, and making one is refused; absent (a
+   * direct write) = `userId`'s.
+   */
   ownerUserId?: string | null;
   /** Workspace the materialized config belongs to (null = pod-wide). */
   workspaceId: string | null;
@@ -98,11 +105,15 @@ export function buildRuleLoopCallers(ctx: RuleLoopCallerContext): {
   lifecycleCaller: LifecycleDeclareCaller;
 } {
   const { database, userId, workspaceId, auditSource, skillAuthor } = ctx;
-  const ownerUserId = ctx.ownerUserId ?? userId;
+  const ownerUserId = ctx.ownerUserId === undefined ? userId : ctx.ownerUserId;
+  const ownerOrRefuse = (): string => {
+    if (!ownerUserId) throw requestOfNobody();
+    return ownerUserId;
+  };
 
-  // The applying principal must be a member of every space a step lands in:
-  // review authority reads only the proposal's own space, so a step naming
-  // another space is floored here, on the approver.
+  // The applying principal WRITES in every space a step lands in: review
+  // authority reads only the proposal's own space, so a step that lands in
+  // another one is floored here, on the approver.
   const membershipIn = async (spaceId: string) => {
     const { getWorkspaceMembership } = await import("@synap/database");
     const membership = await getWorkspaceMembership(
@@ -110,10 +121,12 @@ export function buildRuleLoopCallers(ctx: RuleLoopCallerContext): {
       spaceId,
       userId
     );
-    if (!membership) {
+    if (!membership || !isSpaceWriteRole(membership.role)) {
       throw new TRPCError({
         code: "FORBIDDEN",
-        message: "No workspace access",
+        message: membership
+          ? "You only read in a space this writes in."
+          : "No workspace access",
       });
     }
     return membership;
@@ -183,6 +196,10 @@ export function buildRuleLoopCallers(ctx: RuleLoopCallerContext): {
               message: `create_workspace "${name}": a space of this name already exists and is not yours`,
             });
           }
+          // The plan goes on in that space: its approver writes there.
+          await assertWorkspaceWrite(database, userId, {
+            workspaceId: held.existingWorkspaceId,
+          });
           await writeRelationDefs(held.existingWorkspaceId);
           return { id: held.existingWorkspaceId, linked: true };
         }
@@ -502,14 +519,15 @@ export function buildRuleLoopCallers(ctx: RuleLoopCallerContext): {
         const flow = automationOp.flowDefinition as {
           triggerConfig?: Record<string, unknown>;
         } | null;
-        if (
-          automationOp.workspaceId &&
-          automationOp.workspaceId !== workspaceId
-        ) {
-          await membershipIn(automationOp.workspaceId);
-        }
         const created = await materializeAutomationForPrincipal({
           database,
+          // The space the op names, or in none where its playbooks run.
+          assertSpace: async (landsIn) => {
+            if (landsIn && landsIn !== workspaceId)
+              await assertWorkspaceWrite(database, userId, {
+                workspaceId: landsIn,
+              });
+          },
           definition: {
             workspaceId: automationOp.workspaceId ?? workspaceId,
             name: automationOp.name,
@@ -544,7 +562,7 @@ export function buildRuleLoopCallers(ctx: RuleLoopCallerContext): {
                   ? "active"
                   : "draft",
           },
-          createdBy: ownerUserId,
+          createdBy: ownerOrRefuse(),
           agentUserId: skillAuthor.agentUserId,
           personApproved: skillAuthor.personApproved,
           stableId: randomUUID(),
@@ -565,6 +583,7 @@ export function buildRuleLoopCallers(ctx: RuleLoopCallerContext): {
           await import("../services/rules/create.js");
         const created = await createRuleGoverned({
           userId,
+          ownerUserId: ownerOrRefuse(),
           agentUserId: undefined,
           workspaceId,
           intent: ruleOp.intent,
@@ -613,6 +632,7 @@ export function buildRuleLoopCallers(ctx: RuleLoopCallerContext): {
           userId,
           workspaceId: playbookWorkspaceId,
           workspaceRole: membership.role,
+          rulesOwnerUserId: ownerUserId,
         } as unknown as Parameters<typeof playbooksRouter.createCaller>[0]);
         // The whole definition, passed through: the door parses it with its
         // own schema (stages, outputs, activators, criteria...). The plan's

@@ -82,6 +82,7 @@ import {
 import {
   db,
   skills,
+  automations,
   playbooks,
   PAUSED_WITH_PLAYBOOK,
   personTimeZone,
@@ -155,6 +156,33 @@ export function activatorSeedTemplate(playbookId: string): string {
  */
 export function workerSeedTemplate(playbookId: string): string {
   return `playbook-worker:${playbookId}`;
+}
+
+/**
+ * Would anything still START this playbook: does a rule of either of its seed
+ * namespaces have an automation that is ACTIVE? (A switched-off extension
+ * pauses those itself, so there is nothing for the reaction to do.)
+ */
+export async function hasActiveStart(playbookId: string): Promise<boolean> {
+  const byTemplate = await rulesOfSeedTemplates([
+    activatorSeedTemplate(playbookId),
+    workerSeedTemplate(playbookId),
+  ]);
+  for (const rules of byTemplate.values()) {
+    for (const rule of rules) {
+      const ids = await readRuleAutomationIds(rule.id);
+      if (ids.length === 0) continue;
+      const [live] = await db
+        .select({ id: automations.id })
+        .from(automations)
+        .where(
+          and(inArray(automations.id, ids), eq(automations.status, "active"))
+        )
+        .limit(1);
+      if (live) return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -739,6 +767,8 @@ export async function applyPlaybookActivators(input: {
   playbookId: string;
   userId: string;
   agentUserId?: string | null;
+  /** Whose the rules made here are, when not `userId`'s. */
+  ownerUserId?: string;
   /**
    * A pod start, nobody accepting anything: a rule that is not there is not
    * created, one we retired is not switched back on, and one whose automation
@@ -747,6 +777,14 @@ export async function applyPlaybookActivators(input: {
   atStart?: boolean;
   /** Absent: a person's own save, or a pass with no template. */
   triggers?: TriggersOnUpdate;
+  /**
+   * ONLY retire the starts this playbook made, and only while its STORED
+   * status is not `active` (read here, at run time: one re-activated since
+   * does nothing). A non-active playbook declares no start, so the pass can
+   * create, change or re-activate none. Used by
+   * `builtin:left-playbook-retires-its-starts`, as the owner, no agent.
+   */
+  retireOnly?: boolean;
 }): Promise<ApplyPlaybookActivatorsResult> {
   const prev = inFlight.get(input.playbookId) ?? Promise.resolve();
   const run = prev.catch(() => undefined).then(() => applyOnce(input));
@@ -763,8 +801,10 @@ async function applyOnce(input: {
   playbookId: string;
   userId: string;
   agentUserId?: string | null;
+  ownerUserId?: string;
   atStart?: boolean;
   triggers?: TriggersOnUpdate;
+  retireOnly?: boolean;
 }): Promise<ApplyPlaybookActivatorsResult> {
   const [pb] = await db
     .select({
@@ -788,6 +828,10 @@ async function applyOnce(input: {
       outcomes: [],
     };
   }
+  // Retire only: a playbook live again before this ran keeps its starts.
+  if (input.retireOnly && pb.status === "active") {
+    return { playbookId: pb.id, status: "applied", outcomes: [] };
+  }
   const stored = readPlaybookProcess(pb.subjectProfile);
   if (stored.activatorsInvalid) {
     logger.error(
@@ -805,7 +849,10 @@ async function applyOnce(input: {
   const template = activatorSeedTemplate(pb.id);
   const memory = readActivatorMemory(pb.metadata, template);
   const memoryBefore = JSON.stringify(memory);
-  const agent = input.agentUserId ? { agentUserId: input.agentUserId } : {};
+  const agent = {
+    ...(input.agentUserId ? { agentUserId: input.agentUserId } : {}),
+    ...(input.ownerUserId ? { ownerUserId: input.ownerUserId } : {}),
+  };
   const scope = pb.workspaceId
     ? { kind: "workspace" as const, workspaceId: pb.workspaceId }
     : { kind: "pod" as const };
@@ -1137,6 +1184,23 @@ async function applyOnce(input: {
     if (entry && !entry.retired && hit) entry.linkedPlaybookId = hit.id;
   }
 
+  // A KEY acting for a person (a connected app with `playbook.update`, no
+  // `rule.update`) is stopped only at rung 0 (the key's grant) when it archives
+  // a playbook or removes one of its starts: the right to change the playbook
+  // is enough there. Only ever with `draft: true`. It does not lift an AGENT's
+  // own limits: an agent's archive is retired by the reaction
+  // (`builtin:left-playbook-retires-its-starts`). A pod-wide playbook names no
+  // space, so no named permission.
+  const asPlaybookChange = pb.workspaceId
+    ? {
+        grantNamedPermission: {
+          subject: "playbook",
+          action: "update",
+          workspaceId: pb.workspaceId,
+        },
+      }
+    : {};
+
   // ── Retire what is no longer declared (and duplicate rows of one key) ─────
   const toRetire = [
     ...[...byKey]
@@ -1156,6 +1220,7 @@ async function applyOnce(input: {
         scope: found.meta.scope,
         draft: true,
         auditSource: "playbook-activator",
+        ...asPlaybookChange,
       });
       outcomes.push(updateOutcome(key, found.id, r, "retired"));
       if (r.status === "updated" && !found.duplicate) {
@@ -1223,6 +1288,7 @@ async function applyOnce(input: {
             scope: row.meta.scope,
             draft: true,
             auditSource: "playbook-activator",
+            ...asPlaybookChange,
           });
           outcomes.push(updateOutcome(key, row.id, r, "retired"));
           if (r.status === "updated")
@@ -1358,26 +1424,52 @@ async function applyOnce(input: {
   return { playbookId: pb.id, status: "applied", outcomes };
 }
 
+/** How each sentence about a trigger an edit did not reach starts. */
+export const TRIGGER_NOT_CHANGED = "A trigger of this playbook was not changed";
+
+/** The triggers a pass left as they were though the playbook moved, in words. */
+function triggersNotChanged(outcomes: readonly ActivatorOutcome[]): string[] {
+  return outcomes.flatMap((o) =>
+    // A refusal's own words; an error's text stays in the log.
+    o.status === "failed" || /Failed query:/.test(o.reason ?? "")
+      ? [
+          `${TRIGGER_NOT_CHANGED}, so it works as before: its rule could not be written.`,
+        ]
+      : o.status === "denied"
+        ? [`${TRIGGER_NOT_CHANGED}, so it works as before: ${o.reason}`]
+        : o.status === "conflict"
+          ? [
+              `${TRIGGER_NOT_CHANGED}, so it works as before: its rule was edited by hand.`,
+            ]
+          : []
+  );
+}
+
 /**
  * The ONE non-fatal wrapper every caller uses (playbooks create / update /
  * archive, the installed-playbook reconcile): the playbook write already
  * committed, so a pass that throws is logged and retried by the next write or
- * boot — never allowed to fail the write that declared the activators.
+ * boot — never allowed to fail the write that declared the activators. Answers
+ * what it left as it was, for the write to say.
  */
 export async function convergePlaybookActivatorsSafely(input: {
   playbookId: string;
   userId: string;
   agentUserId?: string | null;
+  ownerUserId?: string;
   atStart?: boolean;
   triggers?: TriggersOnUpdate;
-}): Promise<void> {
+}): Promise<string[]> {
   try {
-    await applyPlaybookActivators(input);
+    return triggersNotChanged((await applyPlaybookActivators(input)).outcomes);
   } catch (err) {
     logger.error(
       { err, playbookId: input.playbookId },
       "playbook activators did not converge — the next write or boot reconcile retries"
     );
+    return [
+      `${TRIGGER_NOT_CHANGED}, so it works as before: its rules could not be read or written.`,
+    ];
   }
 }
 

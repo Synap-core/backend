@@ -98,6 +98,7 @@ const approve = (data: Record<string, unknown>) =>
         projectId: null,
         agentUserId: AGENT,
         createdBy: AGENT,
+        subjectUserId: APPROVER,
         sourceMessageId: null,
         data,
       },

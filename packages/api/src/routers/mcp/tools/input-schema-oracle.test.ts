@@ -78,6 +78,9 @@ const DECLARED_WORK =
 const DOCUMENT_ANCHOR =
   "a document carries its own look (Look picker slice 3, decisions 059ffd49 and 121fed9e, backend#1890): ANCHOR_KINDS gains `document`, after the manifest was frozen";
 
+const KIND_BY_SLUG =
+  "a surface's anchor names a kind by its id or its slug (31 Dec 2026: an agent made ids up), after the manifest was frozen";
+
 const DOCUMENT_DOORS_HONEST =
   "the document doors say what they do (reports 32033cb8, 3f9b6eec): get_document's limit/offset name the reply's real room and `slice.nextOffset`, and create_document's `reads` says where \"*\" stands, after the manifest was frozen";
 
@@ -384,6 +387,8 @@ const ACCEPTED: Record<string, string> = {
     "renderer targets automation, run and home (wave eb60e1fd, founder 7 Dec 2026), then document (Look picker slice 3, backend#1890): RENDERER_TARGET_KINDS, after the manifest was frozen",
   // Every door that names an anchor reads ONE list (`ANCHOR_KINDS`): the
   // surface doors and the attachTo of the create doors.
+  "synap_create_surface.properties.anchor.description": KIND_BY_SLUG,
+  "synap_attach_surface.properties.anchor.description": KIND_BY_SLUG,
   "synap_find_surfaces.properties.kind.enum": DOCUMENT_ANCHOR,
   "synap_create_surface.properties.anchor.properties.kind.enum":
     DOCUMENT_ANCHOR,

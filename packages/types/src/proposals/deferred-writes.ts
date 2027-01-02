@@ -65,6 +65,13 @@ export interface DeferredWrite {
   agentUserId: string;
   /** The person the agent wrote for (the gate's `userId`). */
   userId: string;
+  /**
+   * The person the write is for, as the pod knew it when it held the write:
+   * the gate's `userId`, or the person the door recorded from its own request
+   * when it gated as the agent itself (the document door's `data.userId`).
+   * Written by the pod only; the write replays as this person.
+   */
+  personId?: string;
   /** ISO — when the agent wrote it. */
   at: string;
   /** Identity of the change: a resend of the same write is not queued twice. */

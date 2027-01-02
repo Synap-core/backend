@@ -24,9 +24,10 @@
 import { z } from "zod";
 import type { Context } from "../../types/context.js";
 import {
+  countSubjects,
   listSetupOffers,
+  subjectOf,
   type SetupOffer,
-  type SetupOffersInput,
 } from "./setup-offers.js";
 
 export const ApplySetupOffersInputSchema = z
@@ -34,6 +35,8 @@ export const ApplySetupOffersInputSchema = z
     toolId: z.string().uuid().optional(),
     provider: z.string().min(1).max(100).optional(),
     capabilityId: z.string().uuid().optional(),
+    sourceConfigId: z.string().uuid().optional(),
+    webhookSourceId: z.string().uuid().optional(),
     /** The space the person is in: where an installed automation is added. */
     workspaceId: z.string().uuid().optional(),
     offers: z
@@ -58,10 +61,10 @@ export const ApplySetupOffersInputSchema = z
       .min(1)
       .max(50),
   })
-  .refine(
-    (v) => [v.toolId, v.provider, v.capabilityId].filter(Boolean).length === 1,
-    { message: "Give exactly one of toolId, provider or capabilityId" }
-  );
+  .refine((v) => countSubjects(v) === 1, {
+    message:
+      "Give exactly one of toolId, provider, capabilityId, sourceConfigId or webhookSourceId",
+  });
 export type ApplySetupOffersInput = z.infer<typeof ApplySetupOffersInputSchema>;
 
 export type WritesMode = "ask_first" | "auto";
@@ -124,17 +127,16 @@ export async function applySetupOffers(
   input: ApplySetupOffersInput,
   doors: SetupOfferDoors
 ): Promise<{ results: AppliedOffer[] } | "not_found"> {
-  const toolRef: SetupOffersInput = input.toolId
-    ? { toolId: input.toolId }
-    : input.capabilityId
-      ? { capabilityId: input.capabilityId }
-      : { provider: input.provider! };
-  const listed = await listSetupOffers(ctx, toolRef);
+  const listed = await listSetupOffers(ctx, subjectOf(input));
   if (listed === "not_found") return "not_found";
   const now: SetupOffer[] = [
     ...(listed.inPod.ok ? listed.inPod.offers : []),
     ...(listed.catalog.ok ? listed.catalog.offers : []),
   ];
+
+  // An automation installed for a webhook source binds to it BY NAME, in ITS
+  // space: so it lands there unless the caller says otherwise.
+  const installSpace = input.workspaceId ?? listed.source?.workspaceId ?? null;
 
   const results: AppliedOffer[] = [];
   for (const asked of input.offers) {
@@ -191,7 +193,7 @@ export async function applySetupOffers(
           ? await doors.installPackage({
               kind: offer.catalogKind ?? "automation",
               slug: offer.slug!,
-              ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
+              ...(installSpace ? { workspaceId: installSpace } : {}),
             })
           : offer.kind === "automation"
             ? await doors.activateAutomation(offer.id!, mode)

@@ -72,6 +72,8 @@ export {
 } from "./utils/personal-channel.js";
 export { mcpHttpApp } from "./routers/mcp/http-handler.js";
 export { mcpToolTimings } from "./routers/mcp/tool-timings.js";
+export { doorReport } from "./access/door-report.js";
+export { reportStepDoor } from "./access/step-door-report.js";
 export { readOnlyToolNames as mcpReadOnlyToolNames } from "./routers/mcp/define-tool.js";
 // Pod-as-OAuth-2.1-authorization-server (Path B): /.well-known/*, /register,
 // /authorize, /token. Mounted at the pod root in apps/api/src/index.ts.
@@ -130,6 +132,10 @@ export {
   type CapabilityReconcileEntry,
   type CapabilityUpdateHold,
 } from "./services/capabilities/reconcile-capabilities-to-templates.js";
+// Rows from before the mark get theirs, then the tools whose shared key waits
+// for a pod admin are told once.
+export { fillEmptyMarks } from "./services/capabilities/shared-key-marks.js";
+export { tellSharedKeysWaiting } from "./services/capabilities/shared-key-waits.js";
 // What waits for a space's owner: told once per version, closed when settled.
 export { syncSpaceUpdateNotices } from "./services/package-updates/space-update-notices.js";
 // The renderer bundle's update pass, after each official catalog sync.
@@ -314,6 +320,11 @@ export {
   podAudience,
 } from "./utils/jwks-client.js";
 export { normalizeIssuerUrl } from "./utils/issuer-url-safety.js";
+export {
+  podAppsStatusForManager,
+  renewPodAppForManager,
+  type PodAppRenewalRefusal,
+} from "./services/pod-app-renewal.js";
 export {
   fetchFederationMetadata,
   type FederationMetadata,
@@ -584,6 +595,7 @@ export {
 export { settleStageChildWaitEffect } from "./services/playbooks/stage-child.js";
 export { releaseLinkWaitEffect } from "./services/links/blocked-by-waits.js";
 export { retireUnaskedDecisionAsks } from "./services/decisions/retire-unasked-decision-asks.js";
+export { recordOlderPagesBaseText } from "./services/make-page/base-text-backfill.js";
 // Exported for @synap/jobs' `registerRunTurnPersisted` IoC slot.
 export { settleRunTurnPersisted } from "./services/runs/run-turn-end.js";
 // Exported for @synap/jobs' `registerAppliedApprovalFailureRecorder` IoC slot:
@@ -729,6 +741,9 @@ export {
   type RunSessionRecapInput,
   type RunSessionRecapResult,
 } from "./services/session-recap/run-session-recap.js";
+// A change told in the other rooms: apps/api fills the @synap/jobs
+// `registerTellOtherRoomsRunner` slot with it at boot.
+export { tellOtherRooms } from "./services/reactions/tell-other-rooms.js";
 export {
   executeCapability,
   type ExecuteCapabilityResult,

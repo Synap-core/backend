@@ -21,8 +21,10 @@ import { withProposalTargetPlace } from "../access/proposal-target-place.js";
 import { presenceInput } from "../utils/presence-input.js";
 import { presenceProofSchema } from "@synap-core/types/presence";
 import { assertPresenceForApproval } from "../services/presence/gate.js";
+import { approvedRequestOf } from "../services/proposals/approved-request.js";
 import { assertKeyMayWrite } from "../utils/assert-key-may-write.js";
 import { router, protectedProcedure, credentialProcedure } from "../trpc.js";
+import { doorMeta } from "../access/door-rule.js";
 import { TRPCError } from "@trpc/server";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -388,6 +390,7 @@ export const secretsVaultRouter = router({
    * Client generates the key derivation params and verification cipher
    */
   setupVault: protectedProcedure
+    .meta(doorMeta({ class: "person-only", target: { on: "own" } }))
     .input(setupVaultSchema)
     .mutation(async ({ ctx, input }) => {
       const repo = getRepository();
@@ -476,6 +479,12 @@ export const secretsVaultRouter = router({
    * Audit: writes a `revealed` row to secret_audit_log.
    */
   reveal: credentialProcedure
+    .meta(
+      doorMeta({
+        class: "person-only",
+        target: { on: "row", table: "secrets", field: "id" },
+      })
+    )
     .input(presenceInput)
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
@@ -555,6 +564,7 @@ export const secretsVaultRouter = router({
    * Create a new secret
    */
   create: protectedProcedure
+    .meta(doorMeta({ class: "person-only", target: { on: "own" } }))
     .input(createSecretSchema)
     .mutation(async ({ ctx, input }) => {
       // ── THIS DOOR IS FOR A HUMAN, AND ONLY A HUMAN ────────────────────────
@@ -642,6 +652,13 @@ export const secretsVaultRouter = router({
    * Update a secret
    */
   update: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "person-only",
+        act: "record.change",
+        target: { on: "row", table: "secrets", field: "id" },
+      })
+    )
     .input(updateSecretSchema)
     .mutation(async ({ ctx, input }) => {
       const repo = getRepository();
@@ -689,6 +706,13 @@ export const secretsVaultRouter = router({
    * Delete a secret (soft delete)
    */
   delete: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "person-only",
+        act: "record.delete",
+        target: { on: "row", table: "secrets", field: "id" },
+      })
+    )
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
       const repo = getRepository();
@@ -709,6 +733,13 @@ export const secretsVaultRouter = router({
    * asks the gate first and files an agent's call as a `secret/delete` proposal.
    */
   deleteSecret: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "person-only",
+        act: "record.delete",
+        target: { on: "row", table: "secrets", field: "id" },
+      })
+    )
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
       await softDeleteSecret(ctx.userId, input.id);
@@ -720,6 +751,13 @@ export const secretsVaultRouter = router({
    */
   // PARKED: no trash UI yet (see VAULT-CONSOLIDATION-PLAN §4)
   permanentDelete: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "person-only",
+        act: "record.delete",
+        target: { on: "row", table: "secrets", field: "id" },
+      })
+    )
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
       const repo = getRepository();
@@ -732,6 +770,13 @@ export const secretsVaultRouter = router({
    */
   // PARKED: no trash UI yet (see VAULT-CONSOLIDATION-PLAN §4)
   restore: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "person-only",
+        act: "record.change",
+        target: { on: "row", table: "secrets", field: "id" },
+      })
+    )
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
       const repo = getRepository();
@@ -767,6 +812,12 @@ export const secretsVaultRouter = router({
    * Record copy to clipboard (for audit)
    */
   recordCopy: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "person-only",
+        target: { on: "row", table: "secrets", field: "id" },
+      })
+    )
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
       const repo = getRepository();
@@ -804,6 +855,13 @@ export const secretsVaultRouter = router({
   // PARKED: sharing not yet built — deferred/re-scoped as a vault_grants
   // extension to human principals (see VAULT-CONSOLIDATION-PLAN §4)
   share: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "person-only",
+        act: "record.change",
+        target: { on: "row", table: "secrets", field: "secretId" },
+      })
+    )
     .input(shareSecretSchema)
     .mutation(async ({ ctx, input }) => {
       const repo = getRepository();
@@ -830,6 +888,13 @@ export const secretsVaultRouter = router({
    */
   // PARKED: sharing not yet built (see VAULT-CONSOLIDATION-PLAN §4)
   revokeShare: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "person-only",
+        act: "record.change",
+        target: { on: "row", table: "secret_shares", field: "shareId" },
+      })
+    )
     .input(z.object({ shareId: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
       const repo = getRepository();
@@ -912,6 +977,13 @@ export const secretsVaultRouter = router({
    */
   // PARKED: no breach scan yet (see VAULT-CONSOLIDATION-PLAN §4)
   markCompromised: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "person-only",
+        act: "record.change",
+        target: { on: "row", table: "secrets", field: "id" },
+      })
+    )
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
       const repo = getRepository();
@@ -992,9 +1064,16 @@ export const secretsVaultRouter = router({
           workspaceId: true,
           projectId: true,
           targetId: true,
+          subjectUserId: true,
         },
       });
-      if (!proposalRow)
+      // Only the request's own person answers it; to anybody else it is a
+      // request that does not exist.
+      if (
+        !proposalRow ||
+        (await approvedRequestOf(proposalRow, ctx.userId)).personId !==
+          ctx.userId
+      )
         throw new TRPCError({
           code: "NOT_FOUND",
           message: "Proposal not found",
@@ -1253,6 +1332,13 @@ export const secretsVaultRouter = router({
    * Revoke an AI access grant (owner-only). Idempotent — re-revoking is a no-op.
    */
   revokeGrant: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "person-only",
+        act: "record.change",
+        target: { on: "row", table: "vault_grants", field: "grantId" },
+      })
+    )
     .input(z.object({ grantId: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
       // Load the grant, then enforce owner-only revocation PER grantableType.

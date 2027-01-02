@@ -16,7 +16,7 @@
  * Never `allow-same-origin` (the page would share the console's origin),
  * never a `src` URL (the page is text read through `documents.get`), never
  * inlined into the console's DOM. A page that navigates its frame away (a
- * second `load`) is torn down and the bridge closed with it; the reader can
+ * second `load`, `useFrameLoad`) is torn down and the bridge closed with it; the reader can
  * run it again.
  */
 
@@ -28,7 +28,6 @@ import {
   createCellBridgeHost,
   frameNetworkCodeRefusal,
   frameUsesTokens,
-  resetFrameChannel,
   type CellBridgeEventLike,
   type CellBridgeTarget,
   type CellFrameReview,
@@ -40,11 +39,11 @@ import {
   useCallback,
   useContext,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type ReactNode,
+  type ReactEventHandler,
   type Ref,
   type RefObject,
 } from "react";
@@ -156,7 +155,7 @@ export function SandboxedFrame({
   srcDoc: string;
   title: string;
   frameRef?: Ref<HTMLIFrameElement>;
-  onLoad?: () => void;
+  onLoad?: ReactEventHandler<HTMLIFrameElement>;
   /** Fill its box (the page shown full size) instead of the inline height. */
   fill?: boolean;
   /**
@@ -193,6 +192,33 @@ export function SandboxedFrame({
       }
     />
   );
+}
+
+/**
+ * One frame ELEMENT per document, so a load is known for the document that
+ * made it: an element's first load is its own srcdoc's, a second one is the
+ * frame leaving for another address (`onLeft`). Another srcdoc in the same
+ * element would not do: the old document's load can arrive after the change,
+ * and reads as the new one leaving.
+ *
+ * `load` names the element (its key): it moves with the srcdoc, and with a
+ * run asked for again (`run`).
+ */
+export function useFrameLoad(
+  srcDoc: string,
+  run: number,
+  onLeft: () => void
+): { load: number; onLoad: ReactEventHandler<HTMLIFrameElement> } {
+  const [drawn, setDrawn] = useState({ srcDoc, n: 0 });
+  if (drawn.srcDoc !== srcDoc) setDrawn({ srcDoc, n: drawn.n + 1 });
+  const loaded = useRef<HTMLIFrameElement | null>(null);
+  return {
+    load: run + drawn.n,
+    onLoad: ({ currentTarget }) => {
+      if (loaded.current === currentTarget) onLeft();
+      else loaded.current = currentTarget;
+    },
+  };
 }
 
 /**
@@ -323,7 +349,6 @@ export function HtmlFrame({
     },
     [fullSizeBox]
   );
-  const loads = useRef(0);
   const [run, setRun] = useState(0);
   const [left, setLeft] = useState(false);
   // The console's query cache keeps a page's answers between visits
@@ -341,13 +366,11 @@ export function HtmlFrame({
   // This run's kept reads, one per frame load (`run`): the bridge effect may
   // run again for the same frame (its context, its space) and keeps them.
   const keptRun = useRef<{ run: number; reads: KeptPageReads } | null>(null);
-  // Run the page again: a new frame load (a new element: `key={run}`), whose
-  // own load is its first, with kept reads that hand out what this run just
-  // fetched with no refresh (`freshSince`).
+  // Run the page again: a new frame element, with kept reads that hand out
+  // what this run just fetched with no refresh (`freshSince`).
   const freshSince = useRef<number | undefined>(undefined);
   const runAgain = useCallback(() => {
     freshSince.current = keptRun.current?.reads.startedAt;
-    loads.current = 0;
     touched.current = false;
     setKept({ state: "fresh" });
     setRun((n) => n + 1);
@@ -422,8 +445,6 @@ export function HtmlFrame({
     fits,
   ]);
   const answerContext = useMemo(() => frameContextAnswer(context), [context]);
-  // A new srcdoc (the theme, the brand) is a new first load, not the page
-  // leaving: count loads again from it.
   const waiting = context.state === "loading";
   // In a bounded region the box stretches instead (`FillRegionContext`).
   const stretch = useContext(FillRegionContext) && fill;
@@ -433,17 +454,7 @@ export function HtmlFrame({
     boxRef,
     fill && !fullSize?.isFull && !waiting && !left && !refusal
   );
-  // A new srcdoc replaces the document in this same iframe: forget the old
-  // document's reply port (it dies with it) in the commit that sets the new
-  // one, before the new document can say hello, so no answer is posted down
-  // a dead port and the new document's hello is the one that is kept.
-  useLayoutEffect(() => {
-    const frame = frameRef.current?.contentWindow;
-    if (frame) resetFrameChannel(frame);
-  }, [srcDoc]);
-  useEffect(() => {
-    loads.current = 0;
-  }, [srcDoc, waiting]);
+  const { load, onLoad } = useFrameLoad(srcDoc, run, () => setLeft(true));
 
   // The surface by value: a caller's new but equal object keeps the bridge.
   const surfaceKey = surface ? frameSurfaceKey(surface) : null;
@@ -516,7 +527,7 @@ export function HtmlFrame({
   ]);
 
   // The pointer over the frame, or focus going into it: the reader is in the
-  // page. Per frame element (`run`).
+  // page. Per frame element (`load`).
   useEffect(() => {
     const frame = frameRef.current;
     const onEnter = () => {
@@ -531,7 +542,7 @@ export function HtmlFrame({
       frame?.removeEventListener("pointerenter", onEnter);
       window.removeEventListener("blur", onBlur);
     };
-  }, [run, left, refusal, waiting]);
+  }, [load, left, refusal, waiting]);
   // The link door and the "open this" intent: the page asks, the reader's
   // browser follows (or not; another site only after the console asked,
   // `frame-link-door`). They answer with or without the data bridge: a
@@ -600,7 +611,6 @@ export function HtmlFrame({
       <ResourceRowError
         message={frameT()("left.line")}
         onRetry={() => {
-          loads.current = 0;
           setRun((n) => n + 1);
           setLeft(false);
         }}
@@ -621,7 +631,7 @@ export function HtmlFrame({
       className={`${filled ? `relative h-full w-full ${frameBackdrop(themed)}` : "relative"}${stretch ? " min-h-0 flex-1" : ""}`}
     >
       <SandboxedFrame
-        key={run}
+        key={load}
         frameRef={frameRef}
         title={title}
         srcDoc={srcDoc}
@@ -629,12 +639,7 @@ export function HtmlFrame({
         reads={reads}
         themed={themed}
         height={fits ? fitHeight : undefined}
-        onLoad={() => {
-          // The srcdoc's own load is the first; any later one is the frame
-          // leaving for another address.
-          loads.current += 1;
-          if (loads.current > 1) setLeft(true);
-        }}
+        onLoad={onLoad}
       />
       {linkDoor}
       <KeptMark state={kept} quiet={fits} onRun={runAgain} />

@@ -5,7 +5,7 @@
     "packages/types/src/fact-catalog (payload schemas)",
     "packages/types/src/events/unified.ts (naming grammar)"
   ],
-  "eventCount": 211,
+  "eventCount": 214,
   "events": [
     {
       "key": "ENTITY_CREATED",
@@ -2918,7 +2918,7 @@
         "properties": {
           "what": {
             "type": "string",
-            "enum": ["read", "start", "unnamed", "records"]
+            "enum": ["read", "start", "unnamed", "records", "record_start"]
           },
           "inSpace": { "type": "boolean" }
         },
@@ -3029,6 +3029,29 @@
         },
         "required": ["trackId", "projectId"],
         "additionalProperties": {}
+      }
+    },
+    {
+      "key": "PLAYBOOK_STATUS_CHANGED",
+      "type": "playbook.status_changed.completed",
+      "label": "Playbook status changed",
+      "domain": "Playbooks",
+      "description": "A playbook moved between active, paused, draft and archived.",
+      "subject": { "type": "playbook", "id": "the playbook" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "fan-out",
+      "reachesMatcher": true,
+      "waitable": false,
+      "filterKeys": ["fromStatus", "playbookId", "toStatus"],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "playbookId": { "type": "string" },
+          "fromStatus": { "type": "string" },
+          "toStatus": { "type": "string" }
+        },
+        "required": ["playbookId", "fromStatus", "toStatus"]
       }
     },
     {
@@ -5345,6 +5368,30 @@
       }
     },
     {
+      "key": "SHARING_LINK_COPIED",
+      "type": "sharing.copy_link.completed",
+      "label": "Public link shown again",
+      "domain": "Sharing",
+      "description": "A live public link was handed back to a person who may stop it. The link itself is never in it.",
+      "subject": { "type": "sharing", "id": "the share" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "log",
+      "reachesMatcher": false,
+      "waitable": false,
+      "filterKeys": ["resourceId", "resourceType", "shareId"],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "shareId": { "type": "string" },
+          "resourceType": { "type": "string" },
+          "resourceId": { "type": "string" }
+        },
+        "required": ["shareId", "resourceType", "resourceId"],
+        "additionalProperties": {}
+      }
+    },
+    {
       "key": "SHARING_DELETED",
       "type": "sharing.delete.completed",
       "label": "Share removed",
@@ -5401,6 +5448,29 @@
       "payloadSchema": {
         "type": "object",
         "properties": {},
+        "additionalProperties": {}
+      }
+    },
+    {
+      "key": "MCP_SERVER_SWITCHED",
+      "type": "mcp_server.update.completed",
+      "label": "MCP server switched",
+      "domain": "Tools",
+      "description": "A server was turned on or off.",
+      "subject": { "type": "mcp_server", "id": "the server" },
+      "source": "pod",
+      "class": "fact",
+      "reach": "log",
+      "reachesMatcher": false,
+      "waitable": false,
+      "filterKeys": ["approved", "standsBehind"],
+      "payloadSchema": {
+        "type": "object",
+        "properties": {
+          "approved": { "type": "boolean" },
+          "standsBehind": { "type": "string" }
+        },
+        "required": ["approved"],
         "additionalProperties": {}
       }
     },

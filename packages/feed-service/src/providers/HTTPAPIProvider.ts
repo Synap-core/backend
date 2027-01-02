@@ -119,6 +119,7 @@ export class HTTPAPIProvider implements ISourceProvider {
       requiresAuth: false,
     },
     configSchema: HTTPAPIConfigSchema,
+    followerSearches: null,
   };
 
   async fetch(

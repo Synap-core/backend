@@ -134,6 +134,10 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 
+// Whose conversation it is has its own suite (`what-is-judged-runs`).
+vi.mock("../../../../services/connectors/sees-conversation.js", () => ({
+  seesConversation: async () => true,
+}));
 vi.mock("@synap/jobs", () => ({
   broadcastNotification: vi.fn(async () => {}),
 }));
@@ -343,11 +347,11 @@ const fileGeneric = (app: OpenAPIHono, workspaceId: string | undefined) =>
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       ...(workspaceId ? { workspaceId } : {}),
-      targetType: "entity",
-      targetId: SESSION,
-      proposalType: "entity.create",
-      data: { title: "A thing" },
-      summary: "Create a thing",
+      targetType: "messaging_conversation",
+      targetId: "thread-1",
+      proposalType: "messaging.external.send",
+      data: { threadId: "thread-1", body: "Hello" },
+      summary: "Send a message",
     }),
   });
 

@@ -45,7 +45,7 @@
  *
  * REASON-AWARE (2026-08-14): counting rejections was never enough — a count says
  * HOW OFTEN, never WHY. This module now reads the rejection's `reasonCode`
- * (falling back to free-text `rejectionReason` for pre-0232 rows, via the shared
+ * (a reason typed with no code counts as `other`, via the shared
  * `proposalReasonBucket`), computes the DOMINANT reason per qualifying motif, and
  * CLASSIFIES it:
  *
@@ -143,7 +143,7 @@ export interface TightenEvidence {
   sampleProposalIds: string[];
   /**
    * WHY, not just how often. The most common rejection bucket across the
-   * cluster — a taxonomy `reasonCode`, a lowercased legacy free-text reason, or
+   * cluster — a taxonomy `reasonCode` (`other` for a reason typed with none), or
    * `"unknown"` when the rejections carried no reason at all.
    */
   dominantReason: string;

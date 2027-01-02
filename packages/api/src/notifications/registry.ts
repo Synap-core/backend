@@ -632,11 +632,14 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
      * rule `builtin:recounted-goal-told` sends it, on the fact the recount
      * owes (`services/tracks/goal-recount.ts`); its words are
      * `goal-recount-notice.ts`. A goal already ended is NOT reopened:
-     * reopening it is the owner's act. `sourceId` is the goal.
+     * reopening it is a person's act. `sourceId` is the goal.
+     *
+     * Also sent when somebody else reopens the person's goal
+     * (`builtin:reopened-goal-told`): it is theirs again, and says by whom.
      */
     type: "track.recounted",
     category: "data",
-    label: "Goal check no longer met",
+    label: "Goal check no longer met, or goal reopened",
     icon: "target",
     priority: "high",
     titleTemplate: "{{trackName}}: {{headline}}",
@@ -1515,6 +1518,20 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
     ttl: 0,
   },
   {
+    // The tools and MCP servers whose shared key waits for a pod admin, once
+    // (`services/capabilities/shared-key-waits.ts`).
+    type: "system.shared_keys_waiting",
+    category: "system",
+    needsYou: "informational",
+    label: "Shared keys to check",
+    icon: "key",
+    priority: "high",
+    titleTemplate: "Some tools wait for your check",
+    bodyTemplate: "{{summary}}",
+    defaultChannels: ["in_app"],
+    ttl: 0,
+  },
+  {
     // The stored files of private conversations were moved, once, to who keeps
     // them. Written by migration 0605 in the same transaction (title and
     // body already filled in); nothing else sends it.
@@ -1778,6 +1795,23 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
       "It works once, for 15 minutes. If it wasn’t you, turn off recovery by Synap Cloud in pod admin, Security.",
     defaultChannels: ["in_app", "os"],
     ttl: 0,
+    needsYou: "informational",
+  },
+  {
+    // A key for the pod was made or replaced: the owner hears it, whoever made
+    // it (`pod-key-created-notice.ts`, the rule `builtin:pod-key-told`).
+    // Token: `keyName`.
+    type: "security.pod_key_created",
+    category: "system",
+    label: "Pod key created",
+    icon: "shield-alert",
+    priority: "high",
+    titleTemplate: "A key for this pod was created",
+    bodyTemplate:
+      "{{keyName}}. If you did not expect it, revoke it in pod admin, Keys.",
+    defaultChannels: ["in_app", "os"],
+    ttl: 0,
+    dedupeWindowMs: windowMs("podKeyNoticeOnce"),
     needsYou: "informational",
   },
   {

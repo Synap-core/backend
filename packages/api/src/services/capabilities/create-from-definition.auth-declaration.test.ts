@@ -19,7 +19,11 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const h = vi.hoisted(() => ({
-  inserted: [] as Array<{ table: unknown; values: Record<string, unknown> }>,
+  inserted: [] as Array<{
+    table: unknown;
+    values: Record<string, unknown>;
+    id: string;
+  }>,
   mockCheckPermissionOrPropose: vi.fn(),
 }));
 
@@ -29,6 +33,12 @@ vi.mock("../../utils/permission-check.js", () => ({
 }));
 vi.mock("../../utils/workspace-write-access.js", () => ({
   assertWorkspaceWrite: vi.fn(async () => undefined),
+}));
+// Who is a pod admin is read on real tables in
+// connectors/shared-key-target.pglite.test.ts; this file stubs the db.
+vi.mock("../../utils/workspace-role.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  isPodAdmin: async () => false,
 }));
 vi.mock("./cp-template-client.js", () => ({
   fetchCPCapabilityTemplate: vi.fn(async () => null),
@@ -65,14 +75,26 @@ vi.mock("../../utils/audit-log.js", () => ({ auditLog: vi.fn() }));
 
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@synap/database")>();
-  const chain = {
-    from: () => chain,
-    where: () => chain,
-    orderBy: () => chain,
-    innerJoin: () => chain,
-    leftJoin: () => chain,
-    limit: async () => [],
-    then: (resolve: (rows: unknown[]) => unknown) => resolve([]),
+  const { secrets } = await import("@synap/database/schema");
+  // A read of the vault finds the secrets written so far; any other, nothing.
+  const select = () => {
+    let rows: unknown[] = [];
+    const chain = {
+      from: (table: unknown) => {
+        if (table === secrets)
+          rows = h.inserted
+            .filter((r) => r.table === secrets)
+            .map(({ values, id }) => ({ ...values, id }));
+        return chain;
+      },
+      where: () => chain,
+      orderBy: () => chain,
+      innerJoin: () => chain,
+      leftJoin: () => chain,
+      limit: async () => rows,
+      then: (resolve: (found: unknown[]) => unknown) => resolve(rows),
+    };
+    return chain;
   };
   const updateChain = { set: () => updateChain, where: async () => undefined };
   let n = 0;
@@ -88,12 +110,12 @@ vi.mock("@synap/database", async (importOriginal) => {
       async transaction(fn: (tx: unknown) => unknown) {
         return fn(this);
       },
-      select: () => chain,
+      select,
       update: () => updateChain,
       insert: (table: unknown) => ({
         values: (values: Record<string, unknown>) => {
-          h.inserted.push({ table, values });
           const id = `9c4d5e6f-7081-4c93-9da4-${String(++n).padStart(12, "0")}`;
+          h.inserted.push({ table, values, id });
           const returned = {
             returning: async () => [{ ...values, id }],
             onConflictDoNothing: () => returned,

@@ -470,12 +470,13 @@ export const AccessRequestDecidedPayload = z.looseObject({
 
 /**
  * `automation.conversation_left_out`: it read less, a message did not start it,
- * the message named no conversation, or it read fewer records because not
- * everybody who reads the run may read them. Its person's own event, in no
+ * the message named no conversation, it read fewer records because not
+ * everybody who reads the run may read them, or a record did not start it
+ * because it reads the whole pod and not everybody there reads that record. Its person's own event, in no
  * space.
  */
 export const AutomationConversationLeftOutPayload = z.looseObject({
-  what: z.enum(["read", "start", "unnamed", "records"]),
+  what: z.enum(["read", "start", "unnamed", "records", "record_start"]),
   inSpace: z.boolean(),
 });
 
@@ -572,6 +573,17 @@ export const TrackUpdatedPayload = z.looseObject({
   loop: z.string().optional(),
   /** What a count changed for its owner (`goal-measured.ts`, `markAndTell`). */
   recounted: z.enum(["open", "reached", "turned"]).optional(),
+});
+
+/**
+ * A playbook's status moved (`playbook.status_changed.completed`): the
+ * playbook and the two statuses, nothing of its title or content. Its reader is
+ * `builtin:left-playbook-retires-its-starts`.
+ */
+export const PlaybookStatusChangedPayload = z.object({
+  playbookId: id,
+  fromStatus: z.string(),
+  toStatus: z.string(),
 });
 
 // ── Proposals ───────────────────────────────────────────────────────────────
@@ -804,6 +816,20 @@ export const StandingSentPayload = z.looseObject({
   rules: z.array(
     z.looseObject({ skillId: id, revision: z.number().nullable() })
   ),
+});
+
+/** An MCP server was turned on or off (`mcpServers.setApproved`). */
+export const McpServerSwitchedPayload = z.looseObject({
+  approved: z.boolean(),
+  /** The host whoever turned it on stands behind for its key. */
+  standsBehind: z.string().optional(),
+});
+
+/** A public link was handed back to be copied again (`public-link.ts`). */
+export const SharingLinkCopiedPayload = z.looseObject({
+  shareId: id,
+  resourceType: z.string(),
+  resourceId: id,
 });
 
 /** A stored skill's body was loaded (`delivery-record.ts`). */

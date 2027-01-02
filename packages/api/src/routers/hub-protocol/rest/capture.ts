@@ -24,6 +24,10 @@ import { grantWriteDenial } from "../../../utils/grant-write-check.js";
 import { createHubProtocolCallerContext } from "../utils.js";
 import { resolveCaptureActorUserId } from "../../../services/capture-agent/resolve-capture-actor.js";
 import { buildCaptureNarrativeSummary } from "../../../services/capture-agent/capture-narrative.js";
+import {
+  assertCaptureMayBeFiled,
+  readCaptureSessionRule,
+} from "../../../services/capture-agent/capture-graph-governance.js";
 import { loadRouteSuggestions } from "../../../services/routing/load-route-suggestions.js";
 import { captureStatusForReceiptState } from "../../../services/capture-agent/capture-receipt-state.js";
 import {
@@ -99,7 +103,7 @@ import {
 } from "./_shared.js";
 import { jsonGoverned } from "../proposal-response.js";
 import { getConfinedWorkspace } from "../confine-workspace.js";
-import { resolveVerifiedSessionId } from "../_middleware/session.js";
+import { requireOwnedSessionHandle } from "../_middleware/session.js";
 import { stageCaptureSources } from "../../../services/intake/record-structure-intake.js";
 import {
   FORMAT_SNIFF_HEAD_BYTES,
@@ -453,6 +457,21 @@ export function registerCaptureRoutes(app: HubHono): void {
     if ("error" in corpusActor)
       return c.json({ error: corpusActor.error }, 400);
 
+    // A session named in the body must be the caller's own: refused before
+    // anything is written. No id stays a top-level run; the header is never
+    // read here.
+    let corpusSessionId: string | undefined;
+    try {
+      corpusSessionId =
+        (await requireOwnedSessionHandle(userId, null, body.sessionId)) ??
+        undefined;
+    } catch (err) {
+      return c.json(
+        { error: err instanceof Error ? err.message : "Session refused" },
+        httpStatusForTrpcError(err)
+      ) as never;
+    }
+
     try {
       // Refused now (403), not in the worker where no caller hears it.
       // The run's session lands in a space of a fenced key's grant, never none.
@@ -487,7 +506,7 @@ export function registerCaptureRoutes(app: HubHono): void {
           // that session's project (finding c56ef9c7). No explicit session:
           // a top-level run (founder, plan e4d69d6b decision 2). The body
           // handle is still verified (owner floor) in `resolveImportSession`.
-          sessionId: body.sessionId ?? null,
+          sessionId: corpusSessionId ?? null,
         }
       );
       // The worker's ImportCorpusPayload, with the queue's send options:
@@ -1184,29 +1203,31 @@ export function registerCaptureRoutes(app: HubHono): void {
       const captureActorUserId = await resolveCaptureActorUserId(c, undefined, {
         always: true,
       });
+      // Event-mode scoping: forward the active focus session so captured
+      // entities link to it via `session --produced--> entity`. The verified
+      // X-Session-Id header is the session; a body handle (what
+      // /capture/structure returned) is the more exact of the two when the
+      // caller OWNS it, and is REFUSED when not, so a session that asks first
+      // always holds the write that names it.
+      const sessionId = await requireOwnedSessionHandle(
+        userId,
+        c.get("sessionId"),
+        body.sessionId
+      );
       const ctx = await createHubProtocolCallerContext(
         userId,
         scopes,
         workspaceId,
         null,
-        null,
+        // The verified session rides the context: `capture.execute` judges the
+        // session it is given again, and a room member's session (accepted
+        // here) must not be lost there.
+        sessionId ?? null,
         captureActorUserId
       );
       const caller = captureRouter.createCaller(
         ctx as Parameters<typeof captureRouter.createCaller>[0]
       );
-      // Event-mode scoping: forward the active focus session so captured
-      // entities link to it via `session --produced--> entity`. The verified
-      // X-Session-Id header wins; otherwise the body's handle (what
-      // /capture/structure returned) — honoured only when the caller OWNS that
-      // session. A body-only caller used to lose the session, so a degraded
-      // salvage landed outside the run the rerun door replaces.
-      const sessionId = await resolveVerifiedSessionId(
-        userId,
-        c.get("sessionId"),
-        body.sessionId
-      );
-
       const result = await caller.execute({
         entities: body.entities,
         relations: body.relations ?? [],
@@ -1312,7 +1333,7 @@ export function registerCaptureRoutes(app: HubHono): void {
         userId,
         trpcCtx: trpcCtx as unknown as Record<string, unknown>,
         sessionId:
-          (await resolveVerifiedSessionId(userId, null, body.sessionId)) ??
+          (await requireOwnedSessionHandle(userId, null, body.sessionId)) ??
           null,
         projectId: body.projectId ?? null,
       });
@@ -1432,7 +1453,7 @@ export function registerCaptureRoutes(app: HubHono): void {
         userId,
         trpcCtx: trpcCtx as unknown as Record<string, unknown>,
         sessionId:
-          (await resolveVerifiedSessionId(userId, null, body.sessionId)) ??
+          (await requireOwnedSessionHandle(userId, null, body.sessionId)) ??
           null,
         projectId: body.projectId ?? null,
       });
@@ -1458,17 +1479,11 @@ export function registerCaptureRoutes(app: HubHono): void {
       return c.json(result);
     } catch (err) {
       logger.error({ err, userId }, "POST /import/apply failed");
-      // Surface BAD_REQUEST (missing/non-pending proposal, empty ops) as 400.
-      const code =
-        err &&
-        typeof err === "object" &&
-        "code" in err &&
-        (err as { code?: string }).code === "BAD_REQUEST"
-          ? 400
-          : 500;
+      // BAD_REQUEST (missing/non-pending proposal, empty ops) is 400; a
+      // session the caller may not name is 403.
       return c.json(
         { error: err instanceof Error ? err.message : "Unknown error" },
-        code
+        httpStatusForTrpcError(err)
       );
     }
   });
@@ -1781,13 +1796,24 @@ export function registerCaptureRoutes(app: HubHono): void {
     const acting = await resolveActingContext(c, body);
     if (!acting.ok) return c.json({ error: acting.error }, acting.status);
     const { userId, workspaceId } = acting;
+    // The session the graph is written in: the verified header, else a body
+    // handle that is the caller's own (refused otherwise). Its rule (a session
+    // whose writes are proposals) decides the graph, so it is never a guess.
+    let graphSessionId: string | undefined;
+    try {
+      graphSessionId = await requireOwnedSessionHandle(
+        userId,
+        c.get("sessionId") as string | undefined,
+        body.sessionId
+      );
+    } catch (err) {
+      return c.json(
+        { error: err instanceof Error ? err.message : "Session refused" },
+        httpStatusForTrpcError(err)
+      );
+    }
     const entities = body.entities;
     const relations = Array.isArray(body.relations) ? body.relations : [];
-    const graphSessionId = await resolveVerifiedSessionId(
-      userId,
-      null,
-      body.sessionId
-    );
     const dryRunScope = {
       workspaceId: workspaceId ?? null,
       projectId: body.projectId ?? null,
@@ -1920,6 +1946,18 @@ export function registerCaptureRoutes(app: HubHono): void {
         workspaceId: workspaceId ?? null,
       });
       if (denial) return c.json({ error: denial }, 403);
+      // A TRIAL run stages nothing either: refused here, before the source
+      // is written, as the capture core refuses the graph.
+      if (graphAgentUserId) {
+        try {
+          assertCaptureMayBeFiled(await readCaptureSessionRule(graphSessionId));
+        } catch (err) {
+          return c.json(
+            { error: err instanceof Error ? err.message : "Refused" },
+            httpStatusForTrpcError(err)
+          );
+        }
+      }
     }
     const graphSources =
       graphRawText || graphRawUrl
@@ -1927,10 +1965,7 @@ export function registerCaptureRoutes(app: HubHono): void {
             database: db,
             userId,
             workspaceId: workspaceId ?? null,
-            sessionId:
-              (c.get("sessionId") as string | undefined) ??
-              graphSessionId ??
-              null,
+            sessionId: graphSessionId ?? null,
             door: "capture.graph",
             source: {
               ...(graphRawText ? { text: graphRawText } : {}),

@@ -197,6 +197,7 @@ vi.mock("../content/rendered-object", () => ({
 import { ObjectPage } from "../object-page";
 import { CapabilityObject } from "./capability-object";
 import { addOnParentHref } from "../../../(admin)/tools/_lib/tools-model";
+import type { ToolOff } from "../../../(admin)/tools/_lib/installed-model";
 import type { ObjectFrame } from "./object-frame";
 
 const FRAME: ObjectFrame = {
@@ -215,7 +216,7 @@ const verb = (verbId: string) => ({
 });
 
 /** The catalog card the pod sends: every action on; `toolsOff` as given. */
-function hetzner(toolsOff?: Array<{ id: string; name: string }>) {
+function hetzner(toolsOff?: ToolOff[]) {
   return {
     id: CAP,
     key: CAP,
@@ -271,14 +272,16 @@ describe("a capability whose access to the service is off", () => {
     expect(page).toContain("every run is refused");
   });
 
-  it("its switch turns the access on: tools.setApproved with that row's id", async () => {
-    h.card = hetzner([{ id: TOOL, name: "hetzner_cloud" }]);
+  it("its switch turns the access on: tools.setApproved with that row's id and what the page showed", async () => {
+    h.card = hetzner([{ id: TOOL, name: "hetzner_cloud", digest: "shown" }]);
     render();
     const turnOn = h.switches.get("Turn on access to Hetzner cloud");
     expect(turnOn, "the access switch was rendered").toBeTypeOf("function");
     turnOn!(true);
     await vi.waitFor(() =>
-      expect(h.approveCalls).toEqual([{ id: TOOL, approved: true }])
+      expect(h.approveCalls).toEqual([
+        { id: TOOL, approved: true, digest: "shown" },
+      ])
     );
   });
 
@@ -289,11 +292,83 @@ describe("a capability whose access to the service is off", () => {
     expect(h.switches.has("Turn on access to Hetzner cloud")).toBe(false);
   });
 
+  it("a tool that uses a shared key: its host is read, and a pod admin turns it on", () => {
+    h.card = hetzner([
+      {
+        id: TOOL,
+        name: "hetzner_cloud",
+        sharedKey: true,
+        hosts: ["api.example.com"],
+      },
+    ]);
+    const page = text(render());
+    expect(page).toContain("needs a pod admin’s check");
+    expect(page).toContain("Sends its key to api.example.com.");
+    expect(h.switches.has("Turn on access to Hetzner cloud")).toBe(true);
+    h.switches.clear();
+    render(false);
+    expect(h.switches.has("Turn on access to Hetzner cloud")).toBe(false);
+  });
+
   it("access on: no access section and no 'Access off' mark", () => {
     h.card = hetzner();
     const html = render();
     expect(html).not.toContain("data-capability-access");
     expect(text(html)).not.toContain("Access off");
+  });
+});
+
+describe("a capability whose webhook deliveries are kept, not used", () => {
+  const page = (webhook: unknown, toolsOff?: Array<Record<string, string>>) => {
+    h.card = hetzner(toolsOff as never);
+    h.container = {
+      capability: { id: CAP, name: "Hetzner Cloud", workspaceId: null },
+      extends: null,
+      addOns: [],
+      webhook,
+    };
+    return text(render());
+  };
+  const LINE =
+    "Deliveries are being kept, not used, because Ada no longer has access. This tool has to be connected again before they can be used.";
+
+  it("says so and what to do, in place of the next step", () => {
+    const said = page({ connectedBy: "Ada", yours: false, held: "away" });
+    expect(said).toContain(LINE);
+    expect(said).not.toContain("Run one of its actions.");
+    expect(page({ connectedBy: null, yours: false, held: "away" })).toContain(
+      "because the person who connected it no longer has access"
+    );
+  });
+
+  it("keeps the step that also blocks it", () => {
+    const said = page({ connectedBy: "Ada", yours: false, held: "away" }, [
+      { id: TOOL, name: "hetzner_cloud" },
+    ]);
+    expect(said).toContain("Its access to the service is off");
+    expect(said).toContain(LINE);
+  });
+
+  it("says that it cannot receive while its signing secret is missing", () => {
+    const said = page({
+      connectedBy: "Ada",
+      yours: true,
+      held: null,
+      secretMissing: true,
+    });
+    expect(said).toContain("its signing secret is missing");
+    expect(said).not.toContain("Run one of its actions.");
+  });
+
+  it("nothing kept: the next step alone", () => {
+    for (const webhook of [
+      null,
+      { connectedBy: "Ada", yours: false, held: null, secretMissing: false },
+    ]) {
+      const said = page(webhook);
+      expect(said).toContain("Run one of its actions.");
+      expect(said).not.toContain("Deliveries are being kept");
+    }
   });
 });
 

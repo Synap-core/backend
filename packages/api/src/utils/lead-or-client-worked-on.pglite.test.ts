@@ -998,14 +998,19 @@ describe("at the doors", () => {
       expect(await whole(id)).toEqual(before);
     });
 
-    it("a status asked for a project's editor moves on the yes of somebody who could not move it", async () => {
+    it("a status asked for a project's editor moves on their own yes, not on the yes of somebody who could not move it", async () => {
       const id = await client({ off: true });
       await q(
         `insert into relations (id, user_id, source_entity_id, target_entity_id, type)
          values ($1, $2, $3, $4, 'belongs_to_project')`,
         [randomUUID(), AUTHOR, id, PROJECT]
       );
-      await approve(await move(id, ELSEWHERE, PROJECT_AGENT), NOBODY);
+      const proposal = await move(id, ELSEWHERE, PROJECT_AGENT);
+      await expect(approve(proposal, NOBODY)).rejects.toMatchObject({
+        code: "FORBIDDEN",
+      });
+      expect((await whole(id)).record.status).toBe("new");
+      await approve(proposal, ELSEWHERE);
       expect((await whole(id)).record.status).toBe("qualified");
     });
 

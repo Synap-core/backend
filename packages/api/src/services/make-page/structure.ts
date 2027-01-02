@@ -16,15 +16,18 @@ import {
 import { createLogger } from "@synap-core/core";
 import { dispatchOwed, oweEvent } from "@synap/events";
 import {
+  isPageLanguage,
   recipeKey,
   renderPage,
   type PageLanguage,
   type PageRecipe,
+  type PageText,
 } from "@synap-core/markdown-core/made-page";
 import { assertHtmlPage } from "../document-patch/html-page-check.js";
 import { readCurrentDocumentBody } from "../document-patch/read-document-at.js";
 import { auditLog } from "../../utils/audit-log.js";
 import type { DocumentRow } from "../../utils/document-edit-access.js";
+import { followsAfterSave } from "./follows.js";
 import { isPageEdited, readMadeFrom, type MadeFrom } from "./make-page.js";
 
 const logger = createLogger({ module: "page-structure" });
@@ -105,6 +108,18 @@ function recipeOfBody(
 }
 
 /**
+ * The language the page itself says (`<html lang>`), when it is one this pod
+ * writes. A page restored to an earlier version says the language of THAT
+ * make, which `madeFrom.lang` (the latest make) no longer does.
+ */
+function languageOf(html: string): PageLanguage | null {
+  const lang = /^\s*<!doctype html>\s*<html lang="([^"]*)"/i.exec(
+    html.slice(0, 200)
+  )?.[1];
+  return isPageLanguage(lang) ? lang : null;
+}
+
+/**
  * The body of a page made from a document, to be read as a structure; null
  * when it cannot be. Written since it was made (an earlier version restored, a
  * word replaced), it still can while its style is that of a recipe it was made
@@ -123,7 +138,14 @@ export async function readMadeBody(
   const recipe = isPageEdited(madeFrom, page.contentRevision)
     ? recipeOfBody(madeFrom, { title, html })
     : madeFrom.recipe;
-  return recipe && { html, title, recipe, lang: madeFrom.lang };
+  return (
+    recipe && {
+      html,
+      title,
+      recipe,
+      lang: languageOf(html) ?? madeFrom.lang,
+    }
+  );
 }
 
 /** At most one step of the history in this time, for one person's edits. */
@@ -145,6 +167,8 @@ export async function saveStructure(input: {
   structure: object;
   /** Its printed result. */
   content: string;
+  /** Its texts and tables, each with the place it stands at (`follows.ts`). */
+  texts: readonly PageText[];
   /** The revision the person's editor read: a page changed since is refused. */
   baseRevision: number;
   /** What the history calls a step of it. */
@@ -161,17 +185,27 @@ export async function saveStructure(input: {
     sessionId: input.sessionId,
     data: { id: page.id, title: page.title },
   } as const;
+  // The editor saves every few seconds. The history keeps a step to go back
+  // to, never every save: the page as it stood, once the last step is
+  // old enough.
+  const [last] = await db
+    .select({ at: documentVersions.createdAt })
+    .from(documentVersions)
+    .where(eq(documentVersions.documentId, page.id))
+    .orderBy(desc(documentVersions.version))
+    .limit(1);
+  const step = !last || Date.now() - last.at.getTime() > STEP_MS;
+  // What the page remembers it shows: worked out here, before the page's
+  // transaction, and never failing it (null: the page follows nothing).
+  const follows = await followsAfterSave({
+    userId,
+    page,
+    madeFrom: readMadeFrom(page.metadata),
+    baseRevision: input.baseRevision,
+    texts: input.texts,
+    step,
+  });
   const { revision, owed } = await db.transaction(async (tx) => {
-    // The editor saves every few seconds. The history keeps a step to go back
-    // to, never every save: the page as it stood, once the last step is
-    // old enough.
-    const [last] = await tx
-      .select({ at: documentVersions.createdAt })
-      .from(documentVersions)
-      .where(eq(documentVersions.documentId, page.id))
-      .orderBy(desc(documentVersions.version))
-      .limit(1);
-    const step = !last || Date.now() - last.at.getTime() > STEP_MS;
     // Owed before the claim, whose upload is the last step.
     const owedUpdate = await oweEvent(tx, { ...event, delivery: "full" });
     const claimed = await claimDocumentRevision(
@@ -182,6 +216,7 @@ export async function saveStructure(input: {
       {
         content,
         structure: input.structure as Record<string, unknown>,
+        ...(follows ? { follows } : {}),
         ...(step ? { checkpoint: { message: input.step } } : {}),
       }
     );

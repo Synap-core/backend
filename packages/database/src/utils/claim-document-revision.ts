@@ -3,7 +3,7 @@
  *
  * Every write that replaces a document's stored content goes through here: a
  * human save, a collaborative write-back, a version restore, an approved AI
- * edit, a section write, a checkpoint snapshot. The door does four things, in
+ * edit, a section write, a checkpoint snapshot. The door does five things, in
  * one transaction:
  *
  *   1. COMPARE-AND-SET on `documents.content_revision` (and, for proposals filed
@@ -25,6 +25,13 @@
  *      the room's own content) marks `working_state` as current; every other
  *      writer leaves the marker behind, so a stale Yjs cache is never loaded over
  *      newer markdown.
+ *   5. The lasting names of a markdown document's paragraphs, carried from the
+ *      old text to the new one (`keep-block-names.ts`). Their failure never
+ *      fails the save.
+ *   6. What a made page remembers it shows (`documents.follows`), kept with the
+ *      body as the structure is. A content write that does not name it clears
+ *      it, so a body written another way never carries a record that no longer
+ *      describes it.
  *
  * `current_version` keeps its meaning: the latest CHECKPOINT row. It moves only
  * when this door cuts a row.
@@ -56,6 +63,7 @@ import {
   isHtmlPageBody,
 } from "./html-page-door-token.js";
 import { assertNoUnfiledAskDefinition } from "./ask-definition-guard.js";
+import { keepBlockNames } from "./keep-block-names.js";
 import type { Document } from "../schema/documents.js";
 import type { LensScope } from "@synap-core/types/lens";
 
@@ -125,6 +133,13 @@ export interface ClaimDocumentRevisionOptions {
    * says it on purpose: this body stands on its own.
    */
   structure?: Record<string, unknown> | null;
+  /**
+   * What the page remembers it shows (0618), worked out by the caller BEFORE
+   * the transaction. The door stamps `page` (the revision this write makes);
+   * the caller never does. Left out on a content write, it clears the record;
+   * a checkpoint alone keeps it.
+   */
+  follows?: Record<string, unknown> | null;
   /** Content type for the upload; defaults to the document's own. */
   mimeType?: string;
   /**
@@ -136,6 +151,40 @@ export interface ClaimDocumentRevisionOptions {
   preContent?: string | Buffer;
   /** Checkpoint-only claims: add no row when the content equals the last checkpoint. */
   skipIfUnchanged?: boolean;
+  /**
+   * For a save that cuts no checkpoint: the text it replaces and the revision
+   * it was read at, from {@link readTextBeforeSave} BEFORE the transaction, so
+   * storage is never read while the row is locked. Used only for paragraph
+   * names, and only when no other save came between. Without it a name passes
+   * on identical text alone.
+   */
+  textBefore?: TextBeforeSave;
+}
+
+export interface TextBeforeSave {
+  revision: number;
+  content: string;
+}
+
+/**
+ * The text a save is about to replace, read before its transaction opens.
+ * `document` is a row read before this call: its revision is then never newer
+ * than the text. Undefined when there is none to read, or when the read
+ * failed: the save must not depend on it.
+ */
+export async function readTextBeforeSave(
+  document: Pick<Document, "type" | "storageKey" | "contentRevision">
+): Promise<TextBeforeSave | undefined> {
+  if (document.type !== "markdown" || !document.storageKey) return undefined;
+  try {
+    const stored = await storage.downloadBuffer(document.storageKey);
+    return {
+      revision: document.contentRevision,
+      content: stored.toString("utf-8"),
+    };
+  } catch {
+    return undefined;
+  }
 }
 
 export interface ClaimedDocumentRevision {
@@ -248,8 +297,9 @@ export async function claimDocumentRevision(
       storageKey: documents.storageKey,
       contentRevision: documents.contentRevision,
       currentVersion: documents.currentVersion,
-      // As it stood: the new one is written below.
+      // As they stood: the new ones are written below.
       structure: documents.structure,
+      follows: documents.follows,
     });
 
   if (!claimed) {
@@ -302,6 +352,16 @@ export async function claimDocumentRevision(
   const structure = writesContent
     ? (options.structure ?? null)
     : claimed.structure;
+  const follows = writesContent
+    ? options.follows
+      ? { ...options.follows, page: claimed.contentRevision }
+      : null
+    : claimed.follows;
+  // A version row keeps a record only while it was true of the body the row
+  // holds: one stamped for another revision is doubtful, and a restore would
+  // make it look current.
+  const trueAt = (revision: number) =>
+    claimed.follows?.page === revision ? claimed.follows : null;
   const storageKey = claimed.storageKey;
   const mimeType = options.mimeType || claimed.mimeType || "text/plain";
 
@@ -340,6 +400,7 @@ export async function claimDocumentRevision(
     rowAuthor: DocumentWriteAuthor,
     message: string | null,
     rowStructure: Record<string, unknown> | null,
+    rowFollows: Record<string, unknown> | null,
     /** Fill this exact version number (a checkpoint the row table never got). */
     atVersion?: number
   ): Promise<string> => {
@@ -362,6 +423,7 @@ export async function claimDocumentRevision(
       authorId: rowAuthor.authorId,
       message,
       structure: rowStructure,
+      follows: rowFollows,
     });
     return versionId;
   };
@@ -391,7 +453,8 @@ export async function claimDocumentRevision(
         current,
         author,
         options.checkpoint?.message ?? null,
-        structure
+        structure,
+        trueAt(claimed.contentRevision)
       );
     }
   } else {
@@ -401,10 +464,16 @@ export async function claimDocumentRevision(
     // the drift captured just below) stands for it, so `current_version` moves
     // only for a real change.
     let unchangedWrite = false;
+    // The text this save replaces, when it is known for sure.
+    let replaced =
+      options.textBefore?.revision === claimed.contentRevision - 1
+        ? options.textBefore.content
+        : undefined;
     if (authorSwitched || options.checkpoint) {
       // Capture the content as it stands, under the author who wrote it, when
       // it drifted from their last checkpoint (their same-author saves since).
       const pre = await readPre();
+      replaced = pre.toString("utf-8");
       unchangedWrite = pre.equals(next);
       if (lastRow && checksumMatchesContent(lastRow.checksum, pre)) {
         undoVersionId = lastRow.id;
@@ -423,10 +492,20 @@ export async function claimDocumentRevision(
             ? "Checkpoint before a change by another author"
             : "Checkpoint before this change",
           claimed.structure,
+          trueAt(claimed.contentRevision - 1),
           holeAtCurrent ? claimed.currentVersion : undefined
         );
       }
     }
+
+    // Before the upload, the transaction's last step.
+    if (claimed.type === "markdown")
+      await keepBlockNames(tx, {
+        documentId,
+        revision: claimed.contentRevision,
+        before: replaced,
+        after: next.toString("utf-8"),
+      });
 
     // THE upload over a document's body — the only one allowed (tripwire
     // `document-content-one-door`, which keys on this `.storageKey` shape).
@@ -439,7 +518,8 @@ export async function claimDocumentRevision(
         next,
         author,
         options.checkpoint?.message ?? null,
-        structure
+        structure,
+        follows
       );
     }
   }
@@ -447,7 +527,9 @@ export async function claimDocumentRevision(
   // Almost every document has none, before and after: nothing to write.
   const structureMoves =
     writesContent && (structure !== null || claimed.structure !== null);
-  if (version !== startVersion || structureMoves) {
+  const followsMoves =
+    writesContent && (follows !== null || claimed.follows !== null);
+  if (version !== startVersion || structureMoves || followsMoves) {
     await tx
       .update(documents)
       .set({
@@ -455,6 +537,7 @@ export async function claimDocumentRevision(
           ? { currentVersion: version, lastSavedVersion: version }
           : {}),
         ...(structureMoves ? { structure } : {}),
+        ...(followsMoves ? { follows } : {}),
       })
       .where(eq(documents.id, documentId));
   }
@@ -517,6 +600,11 @@ export interface CreateDocumentWithContentInput {
   extension?: string;
   language?: string;
   metadata?: Record<string, unknown>;
+  /**
+   * What a made page remembers it shows (0618), as worked out by its maker;
+   * the door stamps `page`. Written on the row and on its first version.
+   */
+  follows?: Record<string, unknown>;
   /** `documents.scope` (0387) — read and floored by the calling door. */
   scope?: LensScope | null;
   /** `documents.refresh_automation_id` (0387) — checked by the calling door. */
@@ -659,6 +747,7 @@ export async function createDocumentWithContent(
       size: stored.size,
       mimeType: input.mimeType,
       metadata: input.metadata,
+      follows: input.follows,
       scope: input.scope ?? null,
       refreshAutomationId: input.refreshAutomationId ?? null,
       userId: input.ownerUserId,

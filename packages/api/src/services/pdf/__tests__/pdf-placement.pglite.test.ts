@@ -433,6 +433,38 @@ describe("placement: the PDF is readable by exactly its source's readers", () =>
     ]);
   });
 
+  it("a session's document gives a PDF that is its maker's own", async () => {
+    const src = await documentWithEntity({
+      owner: MEMBER,
+      title: "Session notes",
+      content: "# Session notes",
+      workspaceId: TEAM,
+      entityHome: TEAM,
+    });
+    const session = randomUUID();
+    await q(
+      `insert into focus_sessions (id, user_id, workspace_id, goal, status) values ($1,$2,$3,'g','active')`,
+      [session, MEMBER, TEAM]
+    );
+    await q(
+      `insert into artifacts (id, session_id, workspace_id, user_id, kind, title, ref_id, props)
+       values ($1,$2,$3,$4,'document','Notes',$5,'{"expectedLabel":"session-document"}'::jsonb)`,
+      [randomUUID(), session, TEAM, MEMBER, src.documentId]
+    );
+    const out = await runPdfFromDocument(
+      { documentId: src.documentId },
+      ctx({ userId: MEMBER }),
+      { caller },
+      { fetch: engine.fetch }
+    );
+    const fileId = out.fileEntityId!;
+    expect(await placement(fileId)).toEqual({ workspace: null, home: null });
+    expect(await documentSpace(out.documentId)).toBeNull();
+    expect((await readableFileEntity(MEMBER, fileId)).ok).toBe(true);
+    // OWNER owns the space, and is not in the session.
+    expect((await readableFileEntity(OWNER, fileId)).ok).toBe(false);
+  });
+
   it("an existing file verb gets the same placement: a private PDF compressed stays private", async () => {
     const docId = randomUUID();
     const srcId = randomUUID();

@@ -1,18 +1,19 @@
 /**
- * The Share popover's PUBLIC COPY section, as state: pure (no React, no
+ * Share's PUBLIC LINK, as state: pure (no React, no
  * reads), so every state it can draw is a tested input → output.
  *
- * What it reads (`usePublicCopy`, `public-section.tsx`):
+ * What it reads (`usePublicCopy`, `use-public-copy.ts`):
  *   - `documents.get` (the page's own read): `canShare`, the share doors' own
  *     gates, and the document's type (only a text document's copy is drawn by
  *     the public page today);
  *   - `shares.publicCopy`: may this person publish, is a copy live and since
  *     when, may they allow public copies in the space, are public pages on.
  *
- * The link: a copy's address holds a secret the pod keeps only hashed, so it
- * is handed out ONCE, when a publish makes it. The section keeps it for this
- * page's life (`heldLink`); after a reload it says so and offers the one way
- * to a new link (stop sharing, publish again). It never pretends to have it.
+ * The link: the pod keeps it encrypted and gives it back to who may stop it
+ * (`shares.publicLink`). One it did not keep (made before links were, or on a
+ * pod that cannot encrypt) is there only in the page's life that made it
+ * (`heldLink`); after that the section says so, and the one way to a new one
+ * (stop sharing, publish again). It never pretends to have it.
  */
 
 import { isPublicCopyText } from "@synap-core/types/documents";
@@ -22,6 +23,13 @@ export { isPublicCopyText };
 /** Why a copy is refused (`shares.publicCopy`'s `refusal`). */
 export type PublicCopyRefusal =
   "not_found" | "no_owner" | "pod_wide" | "not_allowed";
+
+/**
+ * What the link shows, against what an update would show: `release` = the
+ * document's release, whatever was written since; `held` = the text moved on,
+ * but this person may not change it; `unread` = could not be compared.
+ */
+export type PublishedText = "same" | "changed" | "release" | "held" | "unread";
 
 /** What `shares.publicCopy` answers (the wire shape this section reads). */
 export interface PublicCopyStatusRead {
@@ -39,8 +47,21 @@ export interface PublicCopyStatusRead {
     live: boolean;
     publishedAt: Date | string | null;
     hasToken: boolean;
+    /** It shows an older version than an update would (absent: an older pod). */
+    behind?: boolean;
+    /** A text: how what it shows stands against an update (absent: an older pod). */
+    text?: PublishedText | null;
   } | null;
 }
+
+/** The live link, as `shares.publicLink` answered. */
+export type PublicLinkRead =
+  | { state: "loading" }
+  | { state: "failed" }
+  /** A Synap app, whose person did not sign in lately: a browser shows it. */
+  | { state: "elsewhere" }
+  /** `link: null`: the pod did not keep it, or has no address for it. */
+  | { state: "read"; link: string | null; noAddress: boolean };
 
 export type PublicCopyDocumentRead =
   | { state: "loading" }
@@ -57,20 +78,59 @@ export type PublicCopyAction = "publish" | "stop" | "allow" | "disallow";
 
 /** What failed: an act, or re-reading the copy after one. */
 export type PublicCopyFailure =
-  PublicCopyAction | "refresh" | "save" | "changed";
+  | PublicCopyAction
+  | "refresh"
+  | "save"
+  /** The text would not rest: it was still being written. */
+  | "moving"
+  | "changed"
+  /** No answer, or a fault: it may have been done all the same. */
+  | "unsure"
+  /** The same of turning links on, before anything was published. */
+  | "unsureOn";
+
+/** The codes of an answer that refused: nothing was done. */
+const REFUSED: readonly string[] = [
+  "BAD_REQUEST",
+  "UNAUTHORIZED",
+  "FORBIDDEN",
+  "NOT_FOUND",
+  "CONFLICT",
+  "PRECONDITION_FAILED",
+  "TOO_MANY_REQUESTS",
+];
+
+/** The pod gives this only after a recent sign-in, which a browser has. */
+export function asksSignIn(error: unknown): boolean {
+  const data = (error as { data?: { reasonCode?: unknown } | null } | null)
+    ?.data;
+  return data?.reasonCode === "STEP_UP_REQUIRED";
+}
+
+/** The pod could not save the text to publish: it was still being changed. */
+export function textStillMoving(error: unknown): boolean {
+  const data = (error as { data?: { reasonCode?: unknown } | null } | null)
+    ?.data;
+  return data?.reasonCode === "TEXT_STILL_CHANGING";
+}
+
+/** Did the pod answer that it did nothing? Without that answer, it may have. */
+export function podRefused(error: unknown): boolean {
+  const code = (error as { data?: { code?: string } | null } | null)?.data
+    ?.code;
+  return code !== undefined && REFUSED.includes(code);
+}
 
 export interface PublicSectionInput {
   document: PublicCopyDocumentRead;
   /** A web page, opened as itself (`offersPublicCopy`). */
   webPage?: boolean;
   status: PublicCopyStatusState;
+  linkRead: PublicLinkRead;
   /** The page link a publish handed out in this page's life, if any. */
   heldLink: string | null;
   /** A publish in this page's life minted a link but the pod has no page address. */
   noAddress: boolean;
-  confirmingStop: boolean;
-  pending: PublicCopyAction | null;
-  failure: PublicCopyFailure | null;
 }
 
 export type PublicSectionView =
@@ -85,18 +145,28 @@ export type PublicSectionView =
   | {
       kind: "live";
       publishedAt: Date | null;
-      /** The page link, when a publish in this page's life handed it out. */
+      /** The page link: the pod's, or the one just handed out. */
       link: string | null;
+      /** Is it still being asked for, or could it not be read? */
+      linkState: PublicLinkRead["state"];
+      /** The pod did not keep it: copy it now, it is here only this once. */
+      once: boolean;
       noAddress: boolean;
+      /** It shows an older version than an update would publish. */
+      behind: boolean;
+      /** Null: a web page, or an older pod, which does not compare. */
+      text: PublishedText | null;
       /** Publishing again is allowed (the policy still lets it). */
       canUpdate: boolean;
       /** This person may turn public links off in the space; this one stays. */
       canTurnOff: boolean;
+      /** They are off, and this person may turn them on. */
+      canAllow: boolean;
+      /** They are off, and this is who can turn them on. */
+      askWho: string | null;
       /** The space's public pages are off: the link shows nothing. */
       pagesOff: boolean;
-    }
-  /** `mayPublishAgain`: false while the space's rule is closed. */
-  | { kind: "confirmStop"; mayPublishAgain: boolean };
+    };
 
 /**
  * Is a public copy of this document offered here at all? A text document its
@@ -128,7 +198,10 @@ export function publicSectionView(
     if (document.state === "loading") return { kind: "checking" };
     if (document.state === "failed") return { kind: "unread" };
     if (!offersPublicCopy(document)) {
-      return { kind: document.canShare ? "notText" : "notAllowed" };
+      // What nobody can publish first: it is true whoever asks.
+      return {
+        kind: isPublicCopyText(document.type) ? "notAllowed" : "notText",
+      };
     }
   }
   const { status } = input;
@@ -144,15 +217,23 @@ export function publicSectionView(
   const pub = data.publication;
   if (pub?.live) {
     const allowed = data.availability === "allowed";
-    if (input.confirmingStop)
-      return { kind: "confirmStop", mayPublishAgain: allowed };
+    const { linkRead } = input;
+    const kept = linkRead.state === "read" ? linkRead.link : null;
+    const link = kept ?? input.heldLink;
     return {
       kind: "live",
       publishedAt: asDate(pub.publishedAt),
-      link: input.heldLink,
-      noAddress: input.noAddress,
+      link,
+      linkState: link ? "read" : linkRead.state,
+      once: link !== null && linkRead.state === "read" && kept === null,
+      noAddress:
+        input.noAddress || (linkRead.state === "read" && linkRead.noAddress),
+      behind: pub.behind === true,
+      text: pub.text ?? null,
       canUpdate: allowed,
       canTurnOff,
+      canAllow: data.canAllowInSpace,
+      askWho: data.askWho ?? null,
       pagesOff: data.publicPagesOn === false,
     };
   }

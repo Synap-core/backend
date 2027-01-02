@@ -675,17 +675,21 @@ export const entityHandlers = {
       }
       const { createSurface } =
         await import("../../../services/surfaces/create.js");
+      const { resolveSurfaceAnchor } =
+        await import("../../../services/surfaces/anchor.js");
+      const named = await resolveSurfaceAnchor(userId, args.attachTo);
+      if (named.status === "refused") throw new Error(named.error);
+      const { anchor } = named;
       // A key bound to one space makes surfaces in that space only (H3).
       const { surfaceKeyRefusal } =
         await import("../../../services/surfaces/key-binding.js");
       const offKey = await surfaceKeyRefusal({
         keyWorkspaceId: ctx.keyWorkspaceId,
         userId,
-        anchor: args.attachTo,
+        anchor,
         bodyWorkspaceId: requestedWorkspaceId,
       });
       if (offKey) throw new Error(offKey.error);
-      const anchor = args.attachTo;
       const siblings = await gate(
         surfaceDocument(ctx, {
           anchor,

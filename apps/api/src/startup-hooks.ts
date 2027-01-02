@@ -40,6 +40,8 @@ import {
   convergeReactionRulesSafely,
   reconcileBaseDefaults,
   reconcileCapabilitiesToTemplates,
+  fillEmptyMarks,
+  tellSharedKeysWaiting,
   backfillSpaceNeedBindings,
   reconcileStandaloneConfigsToTemplates,
   installOfficialAgentTemplates,
@@ -51,6 +53,7 @@ import {
   syncTrustedIssuerScopeRequest,
 } from "@synap/api";
 import { seedForOwnerAtStart } from "./startup/owner-seeds.js";
+import { moveWebhookSecretsOnceServing } from "./startup/move-webhook-secrets-once-serving.js";
 import { reconcileWorkspacesToTemplates } from "./startup/reconcile-workspaces-to-templates.js";
 import { backfillAllWorkspacesTeamPersonBridge } from "./startup/backfill-team-person-bridge.js";
 import {
@@ -693,19 +696,17 @@ async function runStartupHooksInner(): Promise<void> {
   await configureLangFlow();
 
   // Inbound webhook secrets still in plain text (made before 0561) move into
-  // their owner's vault, same value. Bounded per boot, one transaction per
-  // row, safe beside a second process. A pod with no vault key moves nothing
-  // and pod health says so. Non-fatal; retried at the next boot.
+  // their owner's vault, same value, once this version serves and no update
+  // can roll it back (never in the update's canary). Bounded per boot, one
+  // transaction per row, safe beside a second process. A pod with no vault
+  // key moves nothing and pod health says so. Non-fatal.
   try {
     const { moveLegacyInboundSecrets } = await import("@synap/api");
-    const result = await moveLegacyInboundSecrets();
-    if (result.moved > 0 || result.failed > 0) {
-      logger.info(result, "Moved inbound webhook secrets into the vault");
-    }
+    await moveWebhookSecretsOnceServing({ move: moveLegacyInboundSecrets });
   } catch (err) {
     logger.warn(
       { err },
-      "Failed to move inbound webhook secrets into the vault (non-fatal; retried at the next boot)"
+      "Could not start the move of inbound webhook secrets into the vault (non-fatal; retried at the next boot)"
     );
   }
 
@@ -1155,6 +1156,16 @@ async function runStartupHooksInner(): Promise<void> {
       "Failed to reconcile capabilities to templates on startup (non-fatal)"
     );
   }
+
+  // Who stands behind where a shared key goes (0621): written down for the rows
+  // from before the mark, then the tools that wait for a pod admin are told
+  // once (never throws).
+  try {
+    await fillEmptyMarks(db);
+  } catch (err) {
+    logger.error({ err }, "the marks of shared keys could not be filled");
+  }
+  await tellSharedKeysWaiting();
 
   // A space's NEEDS (0426): record, as rows, the needs exactly one installed
   // capability fills (its `metadata.fills`, stamped by the reconcile above),

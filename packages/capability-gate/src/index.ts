@@ -182,6 +182,16 @@ export interface GateCapabilityExecutionInput {
    * declared read returned above and is not touched.
    */
   asksFirstWrites?: boolean;
+  /**
+   * The run is asked for inside a session that asks first
+   * (`metadata.governance.forceProposeWrites`, the STRICTEST rule of every
+   * session the request belongs to, read by the run door). Every WRITE verb
+   * (an outward send included) is held as a proposal, whatever an approval
+   * row or the owner bypass would say: in such a session nothing reaches out
+   * before the person has seen it. A declared read is not touched.
+   * Principled default (founder may override). Tighten-only.
+   */
+  sessionAsksFirst?: boolean;
   workspaceId?: string | null;
   sessionId?: string | null;
   playbookId?: string | null;
@@ -612,6 +622,12 @@ async function decideCapabilityExecution(
   if (input.asksFirstWrites === true) {
     return buildProposeDecision(input, AUTOMATION_ASKS_FIRST);
   }
+  // ── 0.96 SESSION ASKS FIRST — a run asked for inside a session that asks
+  //        first holds every write verb (an outward send included) as a
+  //        proposal, above the owner bypass and every approval row.
+  if (input.sessionAsksFirst === true) {
+    return buildProposeDecision(input, SESSION_ASKS_FIRST);
+  }
 
   // ── 1. Owner bypass — only a GENUINE human owner run (no agentUserId) skips the
   //       approval rows. An agent acting under the owner's identity meets them.
@@ -735,6 +751,8 @@ export const UNTRUSTED_VIEW = "UNTRUSTED_VIEW";
  * would otherwise suppress it, and the review says why it asks.
  */
 export const AUTOMATION_ASKS_FIRST = "AUTOMATION_ASKS_FIRST";
+/** A run held because its session asks first (the governance reason too). */
+export const SESSION_ASKS_FIRST = "SESSION_ASKS_FIRST";
 
 /**
  * Outward = the verb's intent has an effect other than `read` in

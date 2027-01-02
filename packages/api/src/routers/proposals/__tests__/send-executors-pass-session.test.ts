@@ -37,6 +37,12 @@ vi.mock("../../../connectors/external-dispatch.js", () => ({
     return { success: true, status: 200, body: {} };
   },
 }));
+// Whose conversation it is has its own suite (`what-is-judged-runs`).
+vi.mock("../../../services/connectors/sees-conversation.js", async (orig) => ({
+  ...(await orig<Record<string, unknown>>()),
+  seesConversation: async () => true,
+  mailboxSendRefusal: async () => null,
+}));
 vi.mock("../../../connectors/index.js", () => ({
   getMessagingConnector: async () => ({ requiresAccount: () => false }),
 }));

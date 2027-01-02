@@ -118,6 +118,7 @@ export const EVENT_STREAM_BY_SUBJECT: Readonly<Record<string, EventStream>> = {
   automation: "system",
   rule: "system",
   tool: "system",
+  mcp_server: "system",
   command: "system",
   capability: "system",
   capability_template: "system",

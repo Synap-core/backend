@@ -41,6 +41,8 @@ import {
   normalizeDocumentType,
   readDocumentVersionContent,
   claimDocumentRevision,
+  readTextBeforeSave,
+  type TextBeforeSave,
   createDocumentWithContent,
   createHtmlPage,
   isHtmlPageBody,
@@ -66,6 +68,8 @@ import { isPdfRecipe, parseRecipe } from "@synap-core/markdown-core/made-page";
 import { takeOverEditedSections } from "../services/document-patch/take-over-edited-sections.js";
 
 import { readPagePicture } from "../services/pages/page-preview-read.js";
+import { DOCUMENT_IMAGE_SRC_MAX_CHARS } from "@synap-core/types/cell-bridge";
+import { readDocumentImage } from "../services/surfaces/document-image.js";
 import { requireUserId } from "../utils/user-scoped.js";
 import { documentExportProcedures } from "./document-export.js";
 import { documentSlidesProcedures } from "./document-slides.js";
@@ -79,7 +83,8 @@ import {
   loadReadableDocument,
 } from "../utils/document-edit-access.js";
 import { AccessContext, scopedDb } from "../access/index.js";
-import { rosterReadFor } from "../access/session-visibility.js";
+import { doorMeta } from "../access/door-rule.js";
+import { homeOfMadeFrom, rosterReadFor } from "../access/session-visibility.js";
 import {
   readDocumentOwner,
   type DocumentOwner,
@@ -200,7 +205,11 @@ const UpdateDocumentSchema = z.object({
 });
 
 const CreateDocumentSchema = z.object({
-  title: z.string().min(1),
+  /**
+   * Absent (the command bar's "new document", frame contract 76): the create
+   * door names it, as it does for an upload (`namedDocumentBody`: "Untitled").
+   */
+  title: z.string().min(1).optional(),
   content: z.string().default(""),
   type: DocumentTypeSchema.default("markdown"),
   /** Optional: when omitted, uses X-Workspace-Id header (workspaceLink). */
@@ -234,7 +243,23 @@ const CreateDocumentSchema = z.object({
    * by the HTML page door, stored on `metadata.reads`; absent = `[]`.
    */
   reads: z.unknown().optional(),
+  /**
+   * The FRAMED VIEW asking (frame contract 76: the command bar makes a
+   * document, `create_document`), as pod admin's frame host stamps it: an
+   * IDENTITY, never a trust claim. Its trust is resolved from the pod's own
+   * rows (`resolveViewTrust`); an untrusted view writes nothing.
+   */
+  viewContext: z
+    .object({
+      viewId: z.string().uuid().optional(),
+      typeKey: z.string().max(200).optional(),
+    })
+    .optional(),
 });
+
+/** Why an untrusted framed view's `create_document` is refused (frame contract 76). */
+export const UNTRUSTED_VIEW_CREATE_DOCUMENT =
+  "This view is not trusted to make a document for you: make it from Documents.";
 
 // ============================================================================
 // ROUTER
@@ -309,8 +334,26 @@ export const documentsRouter = router({
    */
   create: podProcedure
     .input(CreateDocumentSchema)
-    .mutation(async ({ ctx, input }) => {
+    .mutation(async ({ ctx, input: stamped }) => {
       const userId = requireUserId(ctx.userId);
+      const { viewContext, ...input } = stamped;
+      // An untrusted view writes nothing: refused BEFORE anything is stored
+      // (the same check as `library.add` and `capture.submit`).
+      if (viewContext) {
+        const { resolveViewTrust } =
+          await import("../services/view-trust-service.js");
+        const trust = await resolveViewTrust(
+          viewContext,
+          userId,
+          input.workspaceId ?? ctx.workspaceId ?? null
+        );
+        if (!trust.trusted) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: UNTRUSTED_VIEW_CREATE_DOCUMENT,
+          });
+        }
+      }
       // Placement via the ONE door (no 400): an explicit input/header workspace
       // wins (rung 1); with no signal a document lands pod-wide — documents are
       // pod-wide-natured and the MinIO path keys on userId, not workspace.
@@ -346,7 +389,9 @@ export const documentsRouter = router({
       const createInput = {
         ownerUserId: userId,
         workspaceId,
-        title: input.title,
+        // No name: the create door takes a markdown body's leading `# `, else
+        // "Untitled" (as the upload door does).
+        title: input.title ?? "",
         content: input.content || "",
         ...scoped,
         ...(duplicatedFrom ? { metadata: { duplicatedFrom } } : {}),
@@ -520,11 +565,12 @@ export const documentsRouter = router({
           ...body
         } = await readDocumentAt(userId, input.documentId, undefined);
         // What is written is the PAGE, which is its maker's (`ownerId`) and lands
-        // where its document lives: writing there is checked on that space, never
-        // on a request-supplied id. Who may only read a document in no space
-        // makes a page of their own.
+        // where its document lives (`homeOfMadeFrom`): writing there is checked
+        // on that space, never on a request-supplied id. Who may only read a
+        // document in no space makes a page of their own.
+        const home = await homeOfMadeFrom(source.id, source.workspaceId);
         await assertWorkspaceWrite(db, userId, {
-          workspaceId: source.workspaceId,
+          workspaceId: home,
           ownerId: userId,
         });
         if (body.omitted || !readsAsMarkdown(source, body.content)) {
@@ -547,26 +593,32 @@ export const documentsRouter = router({
               PAGE_BASE_MESSAGE[parsed.recipe.type][input.lang]
             )
           : at.versionId;
-        return { source, body, base };
+        return { source, home, body, base, working: at.versionId === null };
       };
       let read = await readSource();
       // Undefined: it was saved meanwhile. Read again; a document that never
       // rests still makes its page.
       for (let i = 0; i < 3 && read.base === undefined; i += 1)
         read = await readSource();
-      const { source, body, base } = read;
+      const { source, home, body, base, working } = read;
       const result = await makePageFromDocument({
         userId,
         sessionId: ctx.sessionId ?? null,
         source: {
           id: source.id,
           title: source.title,
-          workspaceId: source.workspaceId,
+          workspaceId: home,
+          ownOnly: home !== source.workspaceId,
           contentRevision: source.contentRevision,
           variables: await pageVariables(source),
         },
         baseVersionId: base ?? null,
         markdown: readableMarkdown(body.content),
+        // The text as stored, for what the page remembers it shows: only when
+        // the page is drawn from the working text, never from a release.
+        ...(working
+          ? { stored: { text: body.content, readable: readableMarkdown } }
+          : {}),
         recipe: parsed.recipe,
         lang: input.lang,
         replaceEdits: input.replaceEdits,
@@ -680,6 +732,27 @@ export const documentsRouter = router({
     .query(({ ctx, input }) =>
       readPagePicture({ ...input, userId: requireUserId(ctx.userId) })
     ),
+
+  /**
+   * One image of a markdown document, by the address its text holds
+   * (`readDocumentImage`): a stored one on the caller's own rights, another
+   * site's named, and fetched by the pod only when a person asks (`load`).
+   */
+  image: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "read",
+        target: { on: "row", table: "documents", field: "documentId" },
+      })
+    )
+    .input(
+      z.object({
+        src: z.string().min(1).max(DOCUMENT_IMAGE_SRC_MAX_CHARS),
+        documentId: z.string().uuid().optional(),
+        load: z.boolean().optional(),
+      })
+    )
+    .query(({ ctx, input }) => readDocumentImage(ctx, input)),
 
   /**
    * Get document by ID
@@ -875,8 +948,12 @@ export const documentsRouter = router({
       //    the content revision, author-switch checkpoint, storage upload.
       let newContent: string | undefined;
       let tookOver: string[] = [];
+      let textBefore: TextBeforeSave | undefined;
       if (input.delta) {
         newContent = input.delta[0]?.content || "";
+        // Read before the transaction, which locks the row: its paragraphs'
+        // names are carried over from it.
+        textBefore = await readTextBeforeSave(document);
         // Editing makes it yours: a person's save takes over the AI sections
         // it changed, in the same write (`take-over-edited-sections.ts`).
         // The text before is read only when the new text holds an AI section.
@@ -884,9 +961,11 @@ export const documentsRouter = router({
           document.storageKey &&
           /synap-section[^\n]*\bowner="ai"/.test(newContent)
         ) {
-          const before = (
-            await storage.downloadBuffer(document.storageKey)
-          ).toString("utf-8");
+          const before =
+            textBefore?.content ??
+            (await storage.downloadBuffer(document.storageKey)).toString(
+              "utf-8"
+            );
           const taken = takeOverEditedSections(before, newContent);
           newContent = taken.content;
           tookOver = taken.takenOver;
@@ -936,6 +1015,7 @@ export const documentsRouter = router({
           { authorKind: "user", authorId: userId },
           {
             content: newContent,
+            textBefore,
             ...(input.collab ? { source: "collab-writeback" as const } : {}),
           }
         );
@@ -980,6 +1060,13 @@ export const documentsRouter = router({
    * (`DocumentDeleteRefusalCode`).
    */
   delete: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "governed",
+        act: "record.delete",
+        target: { on: "row", table: "documents", field: "documentId" },
+      })
+    )
     .input(z.object({ documentId: z.string().uuid() }))
     .mutation(async ({ input, ctx }) => {
       try {

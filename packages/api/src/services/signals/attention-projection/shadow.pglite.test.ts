@@ -29,7 +29,11 @@ import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { writePodSettingsKey } from "../../media-copy/backfill-media-copy.js";
 import { projectSession } from "./project-subject.js";
 import { NEEDS_YOU_PROJECTION_SETTING } from "./reactor.js";
-import { checkPerson, runNeedsYouShadowTick } from "./shadow.js";
+import {
+  checkPerson,
+  cleanSettledRows,
+  runNeedsYouShadowTick,
+} from "./shadow.js";
 
 const ME = "user-me";
 const SESSION = randomUUID();
@@ -166,7 +170,7 @@ describe("needs-you shadow", { timeout: 60_000 }, () => {
       moved: 0,
       badge: { live: 1, table: 1 },
     });
-    await q(`update needs_you_items set needs_you_class = 'review_later'`);
+    await q(`update needs_you_items set needs_you_class = 'from_system'`);
     const { compared } = (await runNeedsYouShadowTick())!;
     expect(compared).toMatchObject({
       differences: 1,
@@ -202,6 +206,62 @@ describe("needs-you shadow", { timeout: 60_000 }, () => {
     expect(await checkPerson(ME)).toMatchObject({ missing: 0, late: 1 });
     expect(await items()).toHaveLength(1);
     await h.client!.exec(`drop schema pgboss cascade`);
+  });
+
+  it("a fold that time moves is counted apart; the wrong badge still is", async () => {
+    await q(`update needs_you_items set needs_you_class = 'stopped'`);
+    expect((await runNeedsYouShadowTick())!.compared).toMatchObject({
+      differences: 0,
+      moved: 0,
+      timed: 1,
+      wrongBadges: 1,
+    });
+  });
+
+  it("two asks with one label are two rows, as the badge counts them", async () => {
+    const [, ask] = JSON.parse(outputs("pending"));
+    await q(
+      `update focus_sessions set expected_outputs = $2::jsonb where id = $1`,
+      [
+        SESSION,
+        JSON.stringify([
+          { kind: "code", label: "Build it", status: "pending" },
+          { ...ask, key: "plan" },
+          { ...ask, key: "plan-2" },
+        ]),
+      ]
+    );
+    await checkPerson(ME);
+    expect(await checkPerson(ME)).toMatchObject({
+      live: 2,
+      table: 2,
+      badge: { live: 2, table: 2 },
+    });
+  });
+
+  it("deletes a row settled over 30 days ago, and no other", async () => {
+    const settled = (key: string, days: number | null) =>
+      q(
+        `insert into needs_you_items (attention_key, user_id, kind, title, signal, needs_you_class, occurred_at, settled_at)
+         values ($1, 'gone', 'notification', 't', '{}'::jsonb, 'needs_you', now(), now() - $2::int * interval '1 day')`,
+        [key, days]
+      );
+    await settled("oldest", 60);
+    await settled("old", 31);
+    await settled("recent", 29);
+    await settled("open", null);
+    const left = async () =>
+      (
+        await q<{ attention_key: string }>(
+          `select attention_key from needs_you_items where user_id = 'gone' order by 1`
+        )
+      ).rows.map((r) => r.attention_key);
+    // Bounded, the oldest first.
+    expect(await cleanSettledRows(new Date(), 1)).toBe(1);
+    expect(await left()).toEqual(["old", "open", "recent"]);
+    expect(await cleanSettledRows()).toBe(1);
+    expect(await left()).toEqual(["open", "recent"]);
+    await q(`delete from needs_you_items where user_id = 'gone'`);
   });
 
   it("goes on where the last tick stopped", async () => {

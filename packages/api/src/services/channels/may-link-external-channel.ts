@@ -4,7 +4,8 @@
  * the reason, so it tells nothing of a channel or an item they cannot see.
  *
  *   the channel   a new one, or their own (`resolveOrCreateExternalChannel`
- *                 asks the same again as it writes);
+ *                 asks the same again as it writes). The pod's mailbox: a pod
+ *                 admin's to add to (`mayRegisterConversation`);
  *   the spaces    the one it goes to and the one it is in: theirs to write in;
  *   its links     the item and the parent: theirs to read. An item that does
  *                 not exist yet may be linked: a new client's id, while its
@@ -18,6 +19,7 @@ import { isUuid } from "@synap-core/types/property-render";
 import { canUserSeeChannel } from "../../utils/channel-visibility.js";
 import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
 import { resolveExternalChannel } from "../connectors/inbound-recorder.js";
+import { mayRegisterConversation } from "../connectors/sees-conversation.js";
 
 export const CHANNEL_LINK_REFUSED =
   "This channel cannot be linked here with your access.";
@@ -45,6 +47,7 @@ export async function mayLinkExternalChannel(input: {
   parentChannelId: string | null;
 }): Promise<boolean> {
   const { userId, workspaceId, context, parentChannelId } = input;
+  if (!(await mayRegisterConversation(userId, input.provider))) return false;
   const existing = await resolveExternalChannel(input);
   if (existing && existing.userId !== userId) return false;
   const spaces = new Set([workspaceId, existing?.workspaceId ?? workspaceId]);

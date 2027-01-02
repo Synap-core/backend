@@ -133,7 +133,7 @@ export function ResolvedCommandBar({
   usePageContextSeam?: (isOpen: boolean) => CommandBarContext;
   useScopeSeam?: (page: CommandBarContext) => CommandBarContext;
   usePagesSeam?: (page: CommandBarContext) => CommandBarPage[];
-  useItemsSeam?: () => HostItemsDoor;
+  useItemsSeam?: (isOpen: boolean) => HostItemsDoor;
   useSlot?: (context: CommandBarContext) => CommandBarSlot;
   Frame?: ComponentType<Parameters<typeof CommandBarFrame>[0]>;
   Builtin?: ComponentType<CommandBarSlotProps>;
@@ -146,7 +146,7 @@ export function ResolvedCommandBar({
   // Pod admin's pages the viewer may open from this page (its project, else
   // its space, else the pod), told to the cell with each show.
   const pages = usePagesSeam(page);
-  const { items, run } = useItemsSeam();
+  const { items, run } = useItemsSeam(isOpen);
   const cellKey = slot.kind === "cell" ? slot.cellKey : null;
   // The frame's state, per cell: a new cell starts again.
   const [frame, setFrame] = useState<{

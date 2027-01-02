@@ -47,6 +47,7 @@ import type {
   Message,
   WebhookEvent,
 } from "./MessagingConnector.js";
+import { FINGERPRINT_PREFIX } from "../services/connectors/sender-conversation.js";
 
 export class ProtonConnector implements MessagingConnector {
   // The bridge holds the mailbox credentials; the backend only enqueues, so this
@@ -80,7 +81,8 @@ export class ProtonConnector implements MessagingConnector {
     threadId: string,
     body: string
   ): Promise<void> {
-    const { to, subject, inReplyTo } = await resolveReplyEnvelope(threadId);
+    const { to, subject, inReplyTo, workspaceId } =
+      await resolveReplyEnvelope(threadId);
 
     await enqueueChannelEgress({
       externalSource: "proton",
@@ -93,6 +95,7 @@ export class ProtonConnector implements MessagingConnector {
         ...(inReplyTo ? { inReplyTo } : {}),
         authorType: "human",
       },
+      workspaceId,
     });
   }
 
@@ -141,8 +144,26 @@ export class ProtonConnector implements MessagingConnector {
  */
 interface ReplyEnvelope {
   to: string;
+  /** The conversation's space; null when it has none. */
+  workspaceId: string | null;
   subject?: string;
   inReplyTo?: string;
+}
+
+/**
+ * The address a reply in this conversation goes to: the participant's, else the
+ * conversation's key when that is one (a fingerprint never is). Null when it
+ * keeps none.
+ */
+export function replyAddressOf(channel: {
+  externalId: string | null;
+  metadata: unknown;
+}): string | null {
+  const cached = ((channel.metadata ?? {}) as Record<string, unknown>)
+    .participantExternalId;
+  if (typeof cached === "string") return cached || null;
+  const key = channel.externalId;
+  return key?.includes("@") && !key.startsWith(FINGERPRINT_PREFIX) ? key : null;
 }
 
 /**
@@ -171,7 +192,12 @@ async function resolveReplyEnvelope(threadId: string): Promise<ReplyEnvelope> {
       eq(channels.externalSource, "proton"),
       eq(channels.externalId, threadId)
     ),
-    columns: { id: true, metadata: true, externalId: true },
+    columns: {
+      id: true,
+      metadata: true,
+      externalId: true,
+      workspaceId: true,
+    },
   });
   if (!channel) {
     throw new Error(
@@ -179,16 +205,7 @@ async function resolveReplyEnvelope(threadId: string): Promise<ReplyEnvelope> {
     );
   }
 
-  const meta = (channel.metadata ?? {}) as Record<string, unknown>;
-  const participantEmail =
-    typeof meta.participantExternalId === "string"
-      ? meta.participantExternalId
-      : undefined;
-  const to =
-    participantEmail ??
-    (channel.externalId && channel.externalId.includes("@")
-      ? channel.externalId
-      : undefined);
+  const to = replyAddressOf(channel);
   if (!to) {
     throw new Error(
       `ProtonConnector: cannot resolve a recipient email for Proton channel "${threadId}"`
@@ -232,6 +249,7 @@ async function resolveReplyEnvelope(threadId: string): Promise<ReplyEnvelope> {
 
   return {
     to,
+    workspaceId: channel.workspaceId,
     ...(subject ? { subject } : {}),
     ...(inReplyTo ? { inReplyTo } : {}),
   };

@@ -34,6 +34,8 @@ const h = vi.hoisted(() => ({
     actingAgent: string | undefined;
     workspaceId: unknown;
     heldWritesApprovedBy: string | undefined;
+    /** The key's grant in force at the door. */
+    grant: unknown;
   }>,
 }));
 
@@ -69,8 +71,8 @@ vi.mock("../../utils/event-backed-proposal.js", () => ({
   createEventBackedProposal: async (input: Record<string, unknown>) => {
     const id = randomUUID();
     await h.client!.query(
-      `insert into proposals (id, status, proposal_type, target_type, target_id, workspace_id, agent_user_id, created_by, session_id, governance_reason, data, created_at, updated_at)
-       values ($1, 'pending', $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, now(), now())`,
+      `insert into proposals (id, status, proposal_type, target_type, target_id, workspace_id, agent_user_id, created_by, session_id, governance_reason, data, subject_user_id, created_at, updated_at)
+       values ($1, 'pending', $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, now(), now())`,
       [
         id,
         input.proposalType,
@@ -82,6 +84,8 @@ vi.mock("../../utils/event-backed-proposal.js", () => ({
         input.sessionId ?? null,
         input.governanceReason ?? null,
         JSON.stringify(input.data),
+        // The real door's owner floor: the subject is `input.userId`.
+        input.userId,
       ]
     );
     return { proposal: { id } };
@@ -93,7 +97,7 @@ async function recordDoor(
   workspaceId: unknown,
   input: Record<string, unknown>
 ): Promise<unknown> {
-  const { getActingAgentUserId, getHeldWritesApprovedBy } =
+  const { getActingAgentUserId, getHeldWritesApprovedBy, getRequestGrant } =
     await import("@synap/database");
   h.doorCalls.push({
     door,
@@ -101,6 +105,7 @@ async function recordDoor(
     actingAgent: getActingAgentUserId(),
     workspaceId,
     heldWritesApprovedBy: getHeldWritesApprovedBy(),
+    grant: getRequestGrant(),
   });
   return { status: "created", id: randomUUID() };
 }
@@ -151,11 +156,17 @@ import {
   checkPermissionOrPropose,
   AGENT_PENDING_PROPOSAL_CAP,
 } from "../../utils/permission-check.js";
+import { runWithGrant, type KeyGrant } from "@synap/database";
 import { proposalExecRegistry } from "../../routers/proposals/execution-registry.js";
 import { registerAgentExecutors } from "../../routers/proposals/executors/agent.js";
+import { HELD_WRITE_NAMES_SOMEBODY_ELSE } from "./deferred-writes.js";
 
 const HUMAN = randomUUID();
 const AGENT = randomUUID();
+// A shared assistant: installed by HUMAN, working for the members B and C.
+const SHARED = randomUUID();
+const B = randomUUID();
+const C = randomUUID();
 const WS = randomUUID();
 const WS2 = randomUUID();
 const SESSION = randomUUID();
@@ -201,8 +212,8 @@ beforeAll(async () => {
     [randomUUID()]
   );
   await q(
-    `insert into users (id, email, name, user_type, created_by_user_id) values ($1, 'h@x', 'Human', 'human', null), ($2, 'a@x', 'Scout', 'agent', $1)`,
-    [HUMAN, AGENT]
+    `insert into users (id, email, name, user_type, created_by_user_id) values ($1, 'h@x', 'Human', 'human', null), ($2, 'a@x', 'Scout', 'agent', $1), ($3, 'sh@x', 'Assistant', 'agent', $1), ($4, 'b@x', 'B', 'human', null), ($5, 'c@x', 'C', 'human', null)`,
+    [HUMAN, AGENT, SHARED, B, C]
   );
   await q(
     `insert into workspaces (id, name, archived_at) values ($1, 'Sales', null), ($2, 'Brand', null)`,
@@ -210,8 +221,8 @@ beforeAll(async () => {
   );
   // The agent works through its person's membership.
   await q(
-    `insert into workspace_members (workspace_id, user_id, role) values ($1, $3, 'editor'), ($2, $3, 'editor')`,
-    [WS, WS2, HUMAN]
+    `insert into workspace_members (workspace_id, user_id, role) values ($1, $3, 'editor'), ($2, $3, 'editor'), ($1, $4, 'editor'), ($1, $5, 'editor')`,
+    [WS, WS2, HUMAN, B, C]
   );
   registerAgentExecutors();
 });
@@ -226,11 +237,15 @@ function agentWrite(
   subjectType: string,
   action: string,
   data: Record<string, unknown>,
-  workspaceId: string = WS
-) {
-  return checkPermissionOrPropose({
+  workspaceId: string = WS,
+  who: { userId: string; agentUserId: string } = {
     userId: HUMAN,
     agentUserId: AGENT,
+  }
+) {
+  return checkPermissionOrPropose({
+    userId: who.userId,
+    agentUserId: who.agentUserId,
     workspaceId,
     subjectType,
     action,
@@ -251,6 +266,33 @@ async function heldPacks() {
   );
   return rows;
 }
+
+/** The shared assistant's write for `person` through the real gate. */
+const sharedEntityWrite = (person: string, title: string) =>
+  agentWrite("entity", "update", { id: randomUUID(), title }, WS, {
+    userId: person,
+    agentUserId: SHARED,
+  });
+
+/**
+ * The shared assistant's document for `person`, gated as the document door
+ * gates it: as the agent itself, the request's person in `data.userId`.
+ */
+const sharedDocument = (person: string, title: string) =>
+  agentWrite(
+    "document",
+    "create",
+    {
+      id: randomUUID(),
+      title,
+      type: "markdown",
+      content: "# Plan",
+      workspaceId: WS,
+      userId: person,
+    },
+    WS,
+    { userId: SHARED, agentUserId: SHARED }
+  );
 
 async function pendingForAgent() {
   const { rows } = await q<{ n: number }>(
@@ -349,6 +391,27 @@ describe("the ceiling pack — one held pack per agent per UTC day", () => {
     });
   });
 
+  it("a shared assistant's writes for two people wait on two packs, each the person's", async () => {
+    const forB = (await sharedEntityWrite(B, "B's")) as { proposalId: string };
+    const forC = (await sharedEntityWrite(C, "C's")) as { proposalId: string };
+    const docForB = (await sharedDocument(B, "B's plan")) as {
+      proposalId: string;
+      deferredRef: string;
+    };
+
+    expect(forC.proposalId).not.toBe(forB.proposalId);
+    expect(docForB.proposalId).toBe(forB.proposalId);
+    const { rows } = await q<{ id: string; subject_user_id: string }>(
+      `select id, subject_user_id from proposals where proposal_type = 'held_writes'`
+    );
+    expect(
+      Object.fromEntries(rows.map((r) => [r.id, r.subject_user_id]))
+    ).toEqual({ [forB.proposalId]: B, [forC.proposalId]: C });
+    const pack = (await heldPacks()).find((p) => p.id === forB.proposalId)!;
+    const kept = pack.data.deferredWrites as Array<Record<string, unknown>>;
+    expect(kept.map((w) => w.personId)).toEqual([B, B]);
+  });
+
   it("yesterday's pending pack is not today's: a new pack is filed", async () => {
     await agentWrite("entity", "update", { id: randomUUID(), title: "a" });
     await q(
@@ -360,7 +423,11 @@ describe("the ceiling pack — one held pack per agent per UTC day", () => {
 });
 
 describe("approving the ceiling pack — each kept write replays past the lifted ceiling", () => {
-  async function approve(packId: string) {
+  async function approve(
+    packId: string,
+    approver: string = HUMAN,
+    agent: string = AGENT
+  ) {
     const [row] = (
       await q<{ data: unknown }>(`select data from proposals where id = $1`, [
         packId,
@@ -370,17 +437,17 @@ describe("approving the ceiling pack — each kept write replays past the lifted
       proposal: {
         id: packId,
         targetType: "agent",
-        targetId: AGENT,
+        targetId: agent,
         proposalType: "held_writes",
         workspaceId: null,
         sessionId: null,
         projectId: null,
-        agentUserId: AGENT,
+        agentUserId: agent,
         sourceMessageId: null,
         data: row!.data,
       },
       payload: null,
-      userId: HUMAN,
+      userId: approver,
       input: { proposalId: packId },
       ctx: {} as never,
       deps: {
@@ -433,6 +500,132 @@ describe("approving the ceiling pack — each kept write replays past the lifted
       { outcome: string }
     >;
     expect(outcomes[dropped.deferredRef]!.outcome).toBe("skipped_by_reviewer");
+  });
+
+  it("approve → a kept write that names somebody else is refused; the others replay as the pack's person", async () => {
+    const somebody = randomUUID();
+    await agentWrite("entity", "update", { id: randomUUID(), title: "mine" });
+    const second = (await agentWrite("entity", "update", {
+      id: randomUUID(),
+      title: "rewritten",
+    })) as { deferredRef: string; proposalId: string };
+    // A pack whose stored write names another member.
+    await q(
+      `update proposals set data = jsonb_set(data, '{deferredWrites,1,userId}', to_jsonb($1::text)) where id = $2`,
+      [somebody, second.proposalId]
+    );
+
+    await approve(second.proposalId);
+
+    expect(h.doorCalls.map((c) => c.input.title)).toEqual(["mine"]);
+    const [after] = await heldPacks();
+    const outcomes = after!.data.deferredOutcomes as Record<
+      string,
+      { outcome: string; reason?: string }
+    >;
+    expect(outcomes[second.deferredRef]).toMatchObject({
+      outcome: "refused",
+      reason: HELD_WRITE_NAMES_SOMEBODY_ELSE,
+    });
+  });
+
+  it("approve → when its approver's seats cannot be read it fails, unapproved, and can be approved again", async () => {
+    const held = (await agentWrite("entity", "update", {
+      id: randomUUID(),
+      title: "kept",
+    })) as { deferredRef: string; proposalId: string };
+    await q(`alter table workspace_members rename to seats_away`);
+    try {
+      await expect(approve(held.proposalId)).rejects.toThrow();
+    } finally {
+      await q(`alter table seats_away rename to workspace_members`);
+    }
+    const [failed] = await heldPacks();
+    expect(failed!.status).toBe("pending");
+    expect(failed!.data.deferredOutcomes).toBeUndefined();
+    expect(h.doorCalls).toEqual([]);
+
+    expect(await approve(held.proposalId)).toMatchObject({
+      effect: { applied: "verified", rows: 1 },
+    });
+    expect((await heldPacks())[0]!.status).toBe("approved");
+  });
+
+  it("approve → a shared assistant's held document is B's, decided by B", async () => {
+    const held = (await sharedDocument(B, "B's plan")) as {
+      proposalId: string;
+      deferredRef: string;
+    };
+
+    await approve(held.proposalId, B, SHARED);
+
+    expect(h.doorCalls).toHaveLength(1);
+    expect(h.doorCalls[0]!).toMatchObject({
+      door: "document/create",
+      actingAgent: SHARED,
+    });
+    expect(h.doorCalls[0]!.input).toMatchObject({
+      userId: B,
+      agentUserId: SHARED,
+      title: "B's plan",
+    });
+    const [after] = await heldPacks();
+    expect(
+      (after!.data.deferredOutcomes as Record<string, { outcome: string }>)[
+        held.deferredRef
+      ]!.outcome
+    ).toBe("applied");
+  });
+
+  it("approve → B's yes writes B's writes only; C's wait for C", async () => {
+    const forB = (await sharedEntityWrite(B, "B's")) as { proposalId: string };
+    const forC = (await sharedEntityWrite(C, "C's")) as { proposalId: string };
+
+    await approve(forB.proposalId, B, SHARED);
+
+    expect(h.doorCalls.map((c) => c.input.title)).toEqual(["B's"]);
+    const status = Object.fromEntries(
+      (await heldPacks()).map((p) => [p.id, p.status])
+    );
+    expect(status).toEqual({
+      [forB.proposalId]: "approved",
+      [forC.proposalId]: "pending",
+    });
+  });
+
+  it("a write held under a limited key keeps that key's limit, and replays inside it", async () => {
+    const limited: KeyGrant = {
+      scopes: [{ permissions: ["*"], workspaceIds: [WS] }],
+      clientId: null,
+    };
+    const held = (await runWithGrant(limited, () =>
+      agentWrite("entity", "update", { id: randomUUID(), title: "fenced" })
+    )) as { proposalId: string; deferredRef: string };
+    const [pack] = await heldPacks();
+    const kept = (
+      pack!.data.deferredWrites as Array<Record<string, unknown>>
+    ).find((w) => w.ref === held.deferredRef)!;
+    expect(kept.grant).toEqual(limited);
+
+    // Approved from a request with no key limit of its own.
+    await approve(held.proposalId);
+
+    expect(h.doorCalls).toHaveLength(1);
+    expect(h.doorCalls[0]!.grant).toEqual(limited);
+  });
+
+  it("CONTROL: a write held with no key limit records none and replays with none", async () => {
+    const held = (await agentWrite("entity", "update", {
+      id: randomUUID(),
+      title: "open",
+    })) as { proposalId: string; deferredRef: string };
+    const [pack] = await heldPacks();
+    const kept = (
+      pack!.data.deferredWrites as Array<Record<string, unknown>>
+    ).find((w) => w.ref === held.deferredRef)!;
+    expect(kept.grant).toBeUndefined();
+    await approve(held.proposalId);
+    expect(h.doorCalls[0]!.grant).toBeUndefined();
   });
 
   it("a write held after the pack was approved files a new pack", async () => {

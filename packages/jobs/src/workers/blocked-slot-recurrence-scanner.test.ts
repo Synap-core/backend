@@ -4,6 +4,7 @@ import {
   computeBlockedSlotFingerprint,
   qualifiesForRemedy,
   REMEDIABLE_BLOCKED_REASONS,
+  workGuidelineProposalOf,
   type BlockedSlotRow,
 } from "./blocked-slot-recurrence-scanner.js";
 
@@ -170,6 +171,27 @@ describe("clusterBlockedSlots — the thresholds", () => {
     ]);
     expect(out[0].workspaceId).toBe("ws1");
   });
+});
+
+describe("workGuidelineProposalOf: what the proposal stores", () => {
+  it.each([
+    ["why", {}, "stripe"],
+    ["label", { why: undefined }, "invoice"],
+  ])(
+    "counts the blocks grouped by their %s and stores none of its words",
+    (_by, over, word) => {
+      const [cluster] = clusterBlockedSlots(
+        ["s1", "s2", "s3"].map((sessionId) => slot({ sessionId, ...over }))
+      );
+      // The words did group them, so their absence below means something.
+      expect(cluster!.signature).toContain(word);
+      const data = workGuidelineProposalOf(cluster!);
+      expect(data.evidence).toMatchObject({ occurrences: 3, sessions: 3 });
+      expect(data.evidence.sampleSessionIds).toEqual(["s1", "s2", "s3"]);
+      expect(data.text).toContain("blocked on a credential 3 times");
+      expect(JSON.stringify(data).toLowerCase()).not.toContain(word);
+    }
+  );
 });
 
 describe("qualifiesForRemedy — the knobs, stated so a change to them is visible", () => {

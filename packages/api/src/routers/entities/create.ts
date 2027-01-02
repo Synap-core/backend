@@ -47,6 +47,7 @@ import {
   getActingAgentUserId,
   extractIdentitySignals,
   registerIdentitySignals,
+  withIdentityLock,
   resolveWorkspacePlacement,
   acceptEntityCreatePlacement,
   getWorkspaceMembership,
@@ -267,6 +268,16 @@ export const createProcs = {
          */
         heldMediaLinks: heldMediaLinksSchema.optional(),
       })
+    )
+    // Resolve-then-insert, one at a time per person and contact value.
+    .use(({ input, ctx, next }) =>
+      withIdentityLock(
+        ctx.userId ?? "",
+        extractIdentitySignals(input.properties ?? {}, {
+          kind: input.profileSlug,
+        }),
+        () => next()
+      )
     )
     .mutation(async ({ input, ctx }) => {
       // Some LLM agents XML-escape their own MCP/Hub-REST tool-call arguments,
@@ -1336,6 +1347,8 @@ export const createProcs = {
         userId: ctx.userId,
         explicitProjectId: input.projectId,
         sessionId: ctx.sessionId,
+        // A session the pod guessed places nothing (set by the approval).
+        sessionSource: ctx.sessionSource,
         focusProjectId: declaredFocusProjectId,
         // An import graph's records file only into the projects their ops name
         // (server-only ctx flag, set by the import doors).

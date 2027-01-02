@@ -24,6 +24,7 @@
  */
 
 import { createHash } from "crypto";
+import { TRPCError } from "@trpc/server";
 import { createLogger } from "@synap-core/core";
 import {
   db,
@@ -54,7 +55,10 @@ import {
   type MessageFactTx,
 } from "@synap/database";
 import { dispatchOwed, getBoss, oweEvent, type OwedEvent } from "@synap/events";
-import { resolveIdentity } from "@synap/database";
+import {
+  EXTERNAL_CHANNEL_HELD_MESSAGE,
+  resolveIdentity,
+} from "@synap/database";
 import {
   INBOUND_ATTACHMENT_QUEUE,
   type InboundAttachmentJobData,
@@ -66,6 +70,12 @@ import {
 import { resolveExistingExternalUser } from "../external-user-mapping.js";
 import { accountHomeWorkspaceFor } from "./account-home-workspace.js";
 import { storedProviderId } from "./participant-lookup.js";
+import {
+  MAILBOX_REGISTER_MESSAGE,
+  mayRegisterConversation,
+  POD_MAILBOX,
+} from "./sees-conversation.js";
+import { isOwnFingerprint, ownFingerprint } from "./sender-conversation.js";
 import { withdrawDraftsSentOutside } from "../channels/held-sends.js";
 import {
   recordChannelOrigin,
@@ -210,9 +220,13 @@ export interface ParticipantLookupRecord {
   result: "matched" | "no-match" | "not-found" | "no-budget" | "failed";
 }
 
+/**
+ * The key is held by a row the caller may not use: another account's, or one of
+ * another workspace. It says neither.
+ */
 export class ExternalChannelOwnershipError extends Error {
-  constructor(message: string) {
-    super(message);
+  constructor() {
+    super(EXTERNAL_CHANNEL_HELD_MESSAGE);
     this.name = "ExternalChannelOwnershipError";
   }
 }
@@ -221,18 +235,11 @@ function assertExternalChannelOwner(
   existing: { userId: string; workspaceId: string | null },
   args: ResolveOrCreateExternalChannelArgs
 ): void {
-  if (existing.userId !== args.userId) {
-    throw new ExternalChannelOwnershipError(
-      "External channel belongs to a different user"
-    );
-  }
   if (
-    args.requireExistingWorkspace &&
-    existing.workspaceId !== args.workspaceId
+    existing.userId !== args.userId ||
+    (args.requireExistingWorkspace && existing.workspaceId !== args.workspaceId)
   ) {
-    throw new ExternalChannelOwnershipError(
-      "External channel belongs to a different workspace"
-    );
+    throw new ExternalChannelOwnershipError();
   }
 }
 
@@ -252,17 +259,70 @@ function externalMetadataPatch(
 }
 
 /**
+ * The key a conversation is kept under, and whether it keeps an address.
+ *
+ * Outside the pod's mailbox: the key its caller names. In it, a conversation is
+ * its person's own (`ownFingerprint`) when they may not register one, and then
+ * keeps no address; or when somebody else's row holds the key they name, and
+ * then keeps theirs, so their mail lands and can be answered.
+ */
+async function keptAs(args: {
+  userId: string;
+  provider: string;
+  externalId: string;
+}): Promise<{ externalId: string; keepsAddress: boolean }> {
+  const { userId, provider, externalId } = args;
+  if (!(await mayRegisterConversation(userId, provider)))
+    return {
+      externalId: ownFingerprint(userId, externalId),
+      keepsAddress: false,
+    };
+  const held =
+    provider === POD_MAILBOX
+      ? await db.query.channels.findFirst({
+          // Of any type: the key is held once, whatever holds it.
+          where: and(
+            eq(channels.externalSource, provider),
+            eq(channels.externalId, externalId)
+          ),
+          columns: { userId: true },
+        })
+      : null;
+  return {
+    externalId:
+      held && held.userId !== userId
+        ? ownFingerprint(userId, externalId)
+        : externalId,
+    keepsAddress: true,
+  };
+}
+
+/**
  * Resolve-or-create the canonical EXTERNAL channel for (provider, externalId),
  * race-safe. On an existing row, refreshes the last-message metadata cache.
  * Returns the channel id + any bound context entity.
+ *
+ * The key and the address it keeps: `keptAs`.
  */
 export async function resolveOrCreateExternalChannel(
-  args: ResolveOrCreateExternalChannelArgs
+  asked: ResolveOrCreateExternalChannelArgs
 ): Promise<{
   channelId: string;
   contextObjectId: string | null;
   contextObjectType: string | null;
 }> {
+  const { externalId, keepsAddress } = await keptAs(asked);
+  const args: ResolveOrCreateExternalChannelArgs = {
+    ...asked,
+    externalId,
+    // An address that was the key and is not any more stays on the row.
+    participantExternalId: !keepsAddress
+      ? undefined
+      : (asked.participantExternalId ??
+        (externalId !== asked.externalId && asked.externalId.includes("@")
+          ? asked.externalId
+          : undefined)),
+  };
   const lastMessageAt = args.lastMessageAt ?? new Date().toISOString();
   const externalPatch = externalMetadataPatch(args.externalCoordinates);
 
@@ -390,6 +450,7 @@ export async function resolveOrCreateExternalChannel(
       entityId: bornContextObjectId,
       accountExternalId: args.accountExternalId,
       externalId: args.externalId,
+      dropAddress: !keepsAddress,
       metadataPatch: {
         ...(args.participant ? { participantName: args.participant } : {}),
         ...(args.participantExternalId
@@ -511,6 +572,9 @@ export async function resolveOrCreateExternalChannel(
       `Failed to resolve-or-create EXTERNAL channel for ${args.provider}:${args.externalId} after conflict`
     );
   }
+  // Somebody else took the key meanwhile: this mail lands all the same.
+  if (args.provider === POD_MAILBOX && survivor.userId !== args.userId)
+    return resolveOrCreateExternalChannel(asked);
   assertExternalChannelOwner(survivor, args);
   return {
     channelId: survivor.id,
@@ -654,6 +718,8 @@ async function adoptPendingChannel(args: {
   entityId: string;
   accountExternalId?: string;
   externalId: string;
+  /** The address the pending channel keeps is not taken over. */
+  dropAddress: boolean;
   metadataPatch: Record<string, unknown>;
 }): Promise<string | null> {
   const account = args.accountExternalId ?? "";
@@ -686,9 +752,11 @@ async function adoptPendingChannel(args: {
       .set({
         externalId: args.externalId,
         externalChannelId: args.externalId,
-        metadata: drizzleSql`COALESCE(${channels.metadata}, '{}'::jsonb) || ${JSON.stringify(
-          args.metadataPatch
-        )}::jsonb`,
+        metadata: drizzleSql`${
+          args.dropAddress
+            ? drizzleSql`(COALESCE(${channels.metadata}, '{}'::jsonb) - 'participantExternalId')`
+            : drizzleSql`COALESCE(${channels.metadata}, '{}'::jsonb)`
+        } || ${JSON.stringify(args.metadataPatch)}::jsonb`,
         updatedAt: new Date(),
       })
       .where(and(eq(channels.id, pending.id), isNull(channels.externalId)))
@@ -751,6 +819,12 @@ export interface OpenPersonChannelResult {
 export async function openPersonChannel(
   args: OpenPersonChannelArgs
 ): Promise<OpenPersonChannelResult> {
+  if (!(await mayRegisterConversation(args.userId, args.provider))) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: MAILBOX_REGISTER_MESSAGE,
+    });
+  }
   const account = args.accountId ?? "";
   // A channel from before accounts were recorded on it (no accountId) is
   // still this person's channel on this account.
@@ -1341,7 +1415,15 @@ export async function recordInboundMessage(
   // messages.hash; global UNIQUE (0218) makes the insert below race-safe for
   // both domains (tamper hashes include UUID id so they never collide with
   // intentional inbound seeds in practice).
-  const inboundHash = inboundDeliveryHash(args.provider, args.idempotencySeed);
+  // A conversation that is its person's own has deliveries of its own: they
+  // never stand for somebody else's.
+  const { externalId: key } = await keptAs(args);
+  const inboundHash = inboundDeliveryHash(
+    args.provider,
+    args.provider === POD_MAILBOX && isOwnFingerprint(args.userId, key)
+      ? `${key}:${args.idempotencySeed}`
+      : args.idempotencySeed
+  );
 
   // Resolve sender attribution (best-effort — never blocks recording).
   let senderMetadata: Record<string, unknown> | undefined;

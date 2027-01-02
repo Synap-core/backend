@@ -49,13 +49,19 @@ vi.mock("@synap/database", async (importOriginal) => {
   return {
     ...actual,
     db: h.db,
-    // The users table is not stood up: the owner is the caller.
+    // The users table is not stood up: the owner is the caller, a person.
+    personOfOwner: async (_db: unknown, id: string) => id,
     ownerAndActor: async (_db: unknown, id: string, agent?: string | null) => ({
       ownerId: id,
       agentUserId: agent ?? null,
     }),
   };
 });
+
+vi.mock("../../utils/workspace-role.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  isPodAdmin: async (userId: string) => userId === "user-admin",
+}));
 
 vi.mock("../../utils/permission-check.js", () => ({
   checkPermissionOrPropose: async (args: Record<string, unknown>) => {
@@ -215,10 +221,27 @@ describe("a rule's strength through the real write and read doors", () => {
 });
 
 describe("who wrote a rule's words", () => {
-  it("another person's edit is on their name, though the row keeps its owner", async () => {
+  it("a member's edit of another's pod-wide rule is a request to a pod admin", async () => {
     const id = await createRule();
+    h.perm = { granted: false, proposalId: "p-1" };
     const res = await updateRuleGoverned({
       userId: "user-2",
+      ruleId: id,
+      intent: "Archive every client file",
+      scope: { kind: "pod" },
+      automationIds: [],
+    });
+    expect(res.status).toBe("proposed");
+    expect(h.permCalls.at(-1)).toMatchObject({
+      personRequestsReview: true,
+      data: { id, forPodAdmin: true },
+    });
+  });
+
+  it("a pod admin's edit is on their name, though the row keeps its owner", async () => {
+    const id = await createRule();
+    const res = await updateRuleGoverned({
+      userId: "user-admin",
       ruleId: id,
       intent: "Archive every client file",
       scope: { kind: "pod" },
@@ -233,7 +256,7 @@ describe("who wrote a rule's words", () => {
     );
     expect(rows[0]).toEqual({
       body: "Archive every client file",
-      author_id: "user-2",
+      author_id: "user-admin",
       owner: USER,
     });
   });

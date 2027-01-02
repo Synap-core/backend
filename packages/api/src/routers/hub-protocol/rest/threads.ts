@@ -106,6 +106,7 @@ import {
   channelVisibilityWhere,
 } from "../../../utils/channel-visibility.js";
 import { CHANNEL_LINK_REFUSED } from "../../../services/channels/may-link-external-channel.js";
+import { mayRegisterConversation } from "../../../services/connectors/sees-conversation.js";
 import { queryChannelMessages } from "../../../utils/query-channel-messages.js";
 import { triggerAutoRespond } from "../../../utils/trigger-auto-respond.js";
 import {
@@ -247,6 +248,24 @@ async function gateMessageAnchor(
 function threadsStatus(err: unknown): 400 | 403 | 404 | 500 {
   const status = httpStatusForTrpcError(err);
   return status === 409 || status === 412 ? 400 : status;
+}
+
+/**
+ * The session a turn this request starts runs in: the request's VERIFIED
+ * session (`sessionMiddleware`, the caller's own or one whose room they take
+ * part in). A parallel sub-agent posts its task into a CHILD channel, and the
+ * turn runs later, outside this request: without this, the pod found its
+ * session only by that child channel (none), and the sub-agent's writes left
+ * the parent run's rule. None named: the trigger looks the channel up, as
+ * before.
+ */
+function requestSessionForTurn(c: { get: (key: string) => unknown }): {
+  focusSessionId?: string;
+} {
+  const sessionId = c.get("sessionId");
+  return typeof sessionId === "string" && sessionId
+    ? { focusSessionId: sessionId }
+    : {};
 }
 
 export function registerThreadsRoutes(app: HubHono): void {
@@ -789,6 +808,12 @@ export function registerThreadsRoutes(app: HubHono): void {
       body.externalId.length > 0;
 
     try {
+      // A key of the pod's mailbox is a pod admin's to hold: its mail lands there.
+      if (
+        hasExternalKey &&
+        !(await mayRegisterConversation(userId, body.externalSource as string))
+      )
+        return c.json({ error: CHANNEL_LINK_REFUSED }, 403);
       // Fast path: existing dedup row owned by the same caller
       if (hasExternalKey) {
         const existing = await db.query.channels.findFirst({
@@ -1281,6 +1306,10 @@ export function registerThreadsRoutes(app: HubHono): void {
             // value reaches the IS turn as the requesting operator.
             sourceUserId: actingUserIds[lastUserIdx],
             agentType: dispatchAgentType,
+            // The request's verified session (the parent run's, from
+            // `sessionMiddleware`) rides to the turn this starts: a parallel
+            // sub-agent's later turn runs under the run's rule.
+            ...requestSessionForTurn(c),
           });
         }
       }
@@ -1415,6 +1444,10 @@ export function registerThreadsRoutes(app: HubHono): void {
             sourceUserId: userId,
             agentType:
               typeof meta?.agentType === "string" ? meta.agentType : undefined,
+            // The request's verified session (the parent run's, from
+            // `sessionMiddleware`) rides to the turn this starts: a parallel
+            // sub-agent's later turn runs under the run's rule.
+            ...requestSessionForTurn(c),
           });
         }
         const { slot } = posted;
@@ -1611,6 +1644,10 @@ export function registerThreadsRoutes(app: HubHono): void {
           content: body.content,
           sourceUserId: userId,
           agentType: dispatchAgentType,
+          // The request's verified session (the parent run's, from
+          // `sessionMiddleware`) rides to the turn this starts: a parallel
+          // sub-agent's later turn runs under the run's rule.
+          ...requestSessionForTurn(c),
         });
       }
 

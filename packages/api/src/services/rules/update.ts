@@ -57,6 +57,7 @@
  * and says so.
  */
 
+import { TRPCError } from "@trpc/server";
 import {
   db,
   skills,
@@ -65,6 +66,7 @@ import {
   and,
   getActingAgentUserId,
   inArray,
+  personOfOwner,
   setAutomationStatus,
   setSkillVersionContext,
   withCronTimezone,
@@ -80,6 +82,8 @@ import {
 import { createLogger } from "@synap-core/core";
 import type { Context } from "../../context.js";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
+import { isPodAdmin } from "../../utils/workspace-role.js";
+import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
 import type { NamedGrantPermission } from "../../utils/grant-write-check.js";
 import { classifyRuleIntent } from "../knowledge/classify-intent.js";
 import {
@@ -94,6 +98,7 @@ import {
   type SkillEditToJudge,
 } from "../skills/skill-edit-approval.js";
 import { visibleSkillsWhere } from "../skills/visibility.js";
+import { FOR_POD_ADMIN_KEY } from "../proposals/pod-wide-change.js";
 import {
   PROSE_RULE_EDIT_MESSAGE,
   RULE_CATEGORY,
@@ -166,6 +171,11 @@ export interface UpdateRuleGovernedInput {
    * (`automationStatusAtCreate`).
    */
   approval?: { authorAgentUserId: string | null; personApproved: boolean };
+  /**
+   * Whose an automation this edit makes is, when a request is applied: its own
+   * person. `userId` (the approver) only gives the right to write it.
+   */
+  ownerUserId?: string;
   /**
    * The approval replay only: the base this edit was proposed on
    * (`services/proposals/edit-base`, stamped below). The rule is rebuilt whole,
@@ -266,6 +276,60 @@ function isRuleOwned(metadata: unknown, ruleId: string): boolean {
 
 type RuleRow = typeof skills.$inferSelect;
 
+/**
+ * The space a rule is kept in, by its own row: whoever changes the rule writes
+ * there, whatever space the edit names. Null for a pod-wide rule and for a
+ * person's own.
+ */
+function spaceOfRule(
+  row: Pick<RuleRow, "scope" | "workspaceId">
+): string | null {
+  return row.scope === "workspace" ? row.workspaceId : null;
+}
+
+/**
+ * A pod-wide rule steers everybody's agents: its own person changes it, or a
+ * pod admin (as the skill door asks). Anybody else's edit is a request to a
+ * pod admin.
+ */
+async function isPodAdminsToDecide(
+  row: Pick<RuleRow, "scope" | "userId">,
+  userId: string
+): Promise<boolean> {
+  if (row.scope !== "pod" || row.userId === userId) return false;
+  if (row.userId && (await personOfOwner(db, row.userId)) === userId)
+    return false;
+  return !(await isPodAdmin(userId));
+}
+
+/** An edit filed for a pod admin, whoever makes it: a person or their agent. */
+const FILED_FOR_A_POD_ADMIN = {
+  personRequestsReview: true,
+  forcePropose: true,
+} as const;
+
+/** Applying a request is the approver's own act: it files no second one. */
+const isApplyingARequest = (input: UpdateRuleGovernedInput): boolean =>
+  input.ownerUserId !== undefined;
+
+const POD_WIDE_RULE_REFUSAL =
+  "A rule for the whole pod is changed by its own person or a pod admin, and only a pod admin makes a space's rule one. Nothing was changed.";
+
+/** Why `userId` may not bring a rule into this space, or null when they may. */
+async function moveRefusal(
+  userId: string,
+  workspaceId: string
+): Promise<string | null> {
+  try {
+    await assertWorkspaceWrite(db, userId, { workspaceId });
+    return null;
+  } catch (err) {
+    if (err instanceof TRPCError && err.code === "FORBIDDEN")
+      return "This would move the rule into a space where you do not write. Nothing was changed.";
+    throw err;
+  }
+}
+
 /** What a rule edit rewrites on its row: the base its approval is checked on. */
 const RULE_EDIT_PATHS = [
   "name",
@@ -337,7 +401,7 @@ export async function updateRuleGoverned(
   // `includeExpired: true` because an expired rule is a prime edit target — the
   // same reasoning `renewRule` and `getRule` already document. Enforcing expiry
   // on this read would make the door unable to act on one of its main cases.
-  const row = await db.query.skills.findFirst({
+  const seen = await db.query.skills.findFirst({
     where: and(
       eq(skills.id, input.ruleId),
       eq(skills.category, RULE_CATEGORY),
@@ -346,6 +410,21 @@ export async function updateRuleGoverned(
       })
     ),
   });
+  // A request to make a space's rule pod-wide is a pod admin's to decide,
+  // with or without a seat there: they apply it on the rule itself.
+  const row =
+    !seen &&
+    input.scope.kind === "pod" &&
+    isApplyingARequest(input) &&
+    (await isPodAdmin(input.userId))
+      ? await db.query.skills.findFirst({
+          where: and(
+            eq(skills.id, input.ruleId),
+            eq(skills.category, RULE_CATEGORY),
+            eq(skills.scope, "workspace")
+          ),
+        })
+      : seen;
   if (!row) return { status: "not_found" };
   if (input.editBase) {
     assertUnchangedSinceBase(
@@ -386,6 +465,22 @@ export async function updateRuleGoverned(
     input.scope.kind === "workspace"
       ? (input.scope.workspaceId ?? input.workspaceId ?? null)
       : (input.workspaceId ?? null);
+
+  // Where the rule is kept, and whether this edit takes it to another space.
+  const keptIn = spaceOfRule(row);
+  /** A space's rule made the whole pod's: a pod admin's to decide, whosever. */
+  const goesPodWide = keptIn !== null && input.scope.kind === "pod";
+  const toPodAdmin = goesPodWide
+    ? !(await isPodAdmin(input.userId))
+    : await isPodAdminsToDecide(row, input.userId);
+  if (toPodAdmin && isApplyingARequest(input))
+    return { status: "denied", reason: POD_WIDE_RULE_REFUSAL };
+  const movesTo =
+    (keptIn || toPodAdmin) &&
+    input.scope.kind === "workspace" &&
+    workspaceId !== keptIn
+      ? workspaceId
+      : null;
 
   // ── COMPILE (or, for a draft, deliberately do not) ──────────────────────
   // Before the gate: compiling is pure, and a rule that cannot run must not
@@ -500,7 +595,11 @@ export async function updateRuleGoverned(
   const perm = await checkPermissionOrPropose({
     userId: input.userId,
     agentUserId: input.agentUserId,
-    workspaceId: workspaceId ?? undefined,
+    // Asked where the rule is kept; where it goes is asked below.
+    workspaceId:
+      toPodAdmin || goesPodWide
+        ? undefined
+        : (keptIn ?? workspaceId ?? undefined),
     subjectType: "rule",
     action: "update",
     // An agent's edit that needs approval stays in its proposal, under an auto
@@ -528,6 +627,7 @@ export async function updateRuleGoverned(
         },
       }
     )),
+    ...(toPodAdmin ? FILED_FOR_A_POD_ADMIN : {}),
     ...(input.grantNamedPermission
       ? { grantNamedPermission: input.grantNamedPermission }
       : {}),
@@ -537,8 +637,10 @@ export async function updateRuleGoverned(
     // door rather than creating a second rule.
     data: {
       id: input.ruleId,
+      ...(toPodAdmin ? { [FOR_POD_ADMIN_KEY]: true } : {}),
       intent,
-      scope: input.scope,
+      // Filed where the rule is kept: a move says where it goes.
+      scope: movesTo ? { ...input.scope, workspaceId: movesTo } : input.scope,
       ...(expiresAt ? { expiresAt } : {}),
       // Explicit `null` must survive into the payload: "clear the review date"
       // is a real edit, and dropping it would approve into "leave it alone".
@@ -578,6 +680,11 @@ export async function updateRuleGoverned(
     };
   }
 
+  if (movesTo) {
+    const refused = await moveRefusal(input.userId, movesTo);
+    if (refused) return { status: "denied", reason: refused };
+  }
+
   // ── Reconcile the BEHAVIOUR half ────────────────────────────────────────
   // Membership from the EDGE — the store — never from `metadata.behaviours[]`,
   // which holds only the divergence snapshot.
@@ -587,6 +694,7 @@ export async function updateRuleGoverned(
         .select({
           id: automations.id,
           workspaceId: automations.workspaceId,
+          createdBy: automations.createdBy,
           metadata: automations.metadata,
           triggerConfig: automations.triggerConfig,
         })
@@ -636,7 +744,12 @@ export async function updateRuleGoverned(
       const caller = automationsRouter.createCaller({
         db,
         authenticated: true as const,
-        userId: input.userId,
+        // Only its owner changes an automation: the request's person when it
+        // is theirs, else whoever writes.
+        userId:
+          input.ownerUserId && reusable.createdBy === input.ownerUserId
+            ? input.ownerUserId
+            : input.userId,
         workspaceId: targetWorkspaceId,
         governedByParentWrite: "rule.update",
       } as unknown as Context);
@@ -693,7 +806,7 @@ export async function updateRuleGoverned(
           } as Parameters<
             typeof materializeAutomationForPrincipal
           >[0]["definition"],
-          createdBy: input.userId,
+          createdBy: input.ownerUserId ?? input.userId,
           agentUserId:
             input.agentUserId ?? input.approval?.authorAgentUserId ?? null,
           personApproved: input.approval?.personApproved ?? false,
@@ -855,7 +968,12 @@ async function updateProseRuleStrength(
   input: UpdateRuleGovernedInput,
   strength: RuleStrength
 ): Promise<UpdateRuleGovernedResult> {
-  const workspaceId = row.workspaceId ?? input.workspaceId ?? null;
+  const toPodAdmin = await isPodAdminsToDecide(row, input.userId);
+  if (toPodAdmin && isApplyingARequest(input))
+    return { status: "denied", reason: POD_WIDE_RULE_REFUSAL };
+  const workspaceId = toPodAdmin
+    ? null
+    : (spaceOfRule(row) ?? input.workspaceId ?? null);
   const perm = await checkPermissionOrPropose({
     userId: input.userId,
     agentUserId: input.agentUserId,
@@ -866,11 +984,13 @@ async function updateProseRuleStrength(
       columns: {},
       metadata: { strength },
     })),
+    ...(toPodAdmin ? FILED_FOR_A_POD_ADMIN : {}),
     ...(input.reasoning ? { reasoning: input.reasoning } : {}),
     // The payload the replay needs to land here again: the words and scope
     // unchanged, and the strength.
     data: {
       id: input.ruleId,
+      ...(toPodAdmin ? { [FOR_POD_ADMIN_KEY]: true } : {}),
       intent: input.intent.trim(),
       scope: input.scope,
       automationIds: [],

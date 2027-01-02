@@ -28,6 +28,13 @@ import {
   type ProposalExecutorArgs,
 } from "../execution-registry.js";
 import { reportApproved, dispatchExternalOnce } from "./shared.js";
+import { approvedRequestOf } from "../../../services/proposals/approved-request.js";
+import {
+  mailboxRefusalMessage,
+  mailboxSendRefusal,
+  seesConversation,
+} from "../../../services/connectors/sees-conversation.js";
+import { assertWorkspaceWrite } from "../../../utils/workspace-write-access.js";
 import { keepRowAsRecorded } from "../failure-classification.js";
 import {
   heldSend,
@@ -91,7 +98,8 @@ export function registerMessagingExecutors(): void {
   // ── channel/delete_external ────────────────────────────────────────────────
   // An agent asked to unlink an external conversation (`DELETE
   // /messaging/channels/:id`). Approving deletes it as the approver, who must
-  // still see the channel (the row's target, set at filing). A channel already
+  // still see the channel (the row's target, set at filing) and write in its
+  // space, or be its own person where it is in none. A channel already
   // gone is a conflict, never a silent success.
   registerProposalExecutor({
     key: "channel/delete_external",
@@ -103,6 +111,12 @@ export function registerMessagingExecutors(): void {
         userId,
         proposal.targetId
       );
+      // Seeing it is not enough: its messages go with it.
+      if (channel)
+        await assertWorkspaceWrite(db, userId, {
+          workspaceId: channel.workspaceId,
+          ownerId: channel.userId,
+        });
       if (!channel || !(await deleteLinkedExternalChannel(channel.id))) {
         throw attachFailureMeta(
           new TRPCError({
@@ -243,11 +257,28 @@ export function registerMessagingExecutors(): void {
         });
       }
 
+      // In a conversation the pod keeps, whoever asked and whoever approves
+      // both see it, today.
+      const { personId } = await approvedRequestOf(proposal, userId);
+      const kept = await seesConversation(userId, threadId);
+      if (kept === false) throw conversationNotFound();
+      if (
+        kept &&
+        personId &&
+        personId !== userId &&
+        !(await seesConversation(personId, threadId))
+      )
+        throw conversationNotFound();
+      await assertMaySendFromMailbox(userId, { threadId });
+
       // Provider-driven account resolution. Connectors with per-user accounts
       // (Unipile/Stalwart) require a messaging_accounts row; server-managed
       // connectors (Discord — shared bot token) do NOT, and ignore accountId.
       const connector = await getMessagingConnector(platform);
       const needsAccount = connector ? connector.requiresAccount() : true;
+      // One the pod does not keep is theirs by the account it goes out from:
+      // with no account, nothing says so.
+      if (kept === null && !needsAccount) throw conversationNotFound();
 
       let accountId = "";
       if (needsAccount) {
@@ -376,6 +407,42 @@ export function registerMessagingExecutors(): void {
   });
 }
 
+/** One answer for a conversation that is not there and one they do not see. */
+function conversationNotFound() {
+  return attachFailureMeta(
+    new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message:
+        "Couldn't apply — this conversation was not found for whoever asked, or for you. Nothing was sent.",
+    }),
+    { errorClass: "target_missing" }
+  );
+}
+
+/**
+ * A message from the pod's mailbox goes out on a pod admin's yes, to an address
+ * the conversation keeps. Otherwise it is refused before the send is claimed,
+ * and the request goes on waiting.
+ */
+async function assertMaySendFromMailbox(
+  userId: string,
+  to: Parameters<typeof mailboxSendRefusal>[1]
+): Promise<void> {
+  const refusal = await mailboxSendRefusal(userId, to);
+  if (!refusal) return;
+  throw keepRowAsRecorded(
+    refusal === "unseen"
+      ? conversationNotFound()
+      : attachFailureMeta(
+          new TRPCError({
+            code: refusal === "not_admin" ? "FORBIDDEN" : "PRECONDITION_FAILED",
+            message: mailboxRefusalMessage(refusal),
+          }),
+          { errorClass: refusal === "not_admin" ? "permission" : "validation" }
+        )
+  );
+}
+
 /**
  * Approve a proposed message on a person's channel. At most once
  * (`dispatchExternalOnce`): a second approval finds the claim and sends
@@ -407,6 +474,7 @@ async function executeChannelSend(args: {
   if (alreadyDone?.status === ProposalStatus.APPROVED) {
     return { success: true, alreadyApproved: true };
   }
+  await assertMaySendFromMailbox(userId, { channelId: args.channelId });
 
   let sent: Awaited<ReturnType<typeof sendExternalMessage>> | null = null;
   // Not a connection yet, or no LinkedIn profile on file (the reach is read

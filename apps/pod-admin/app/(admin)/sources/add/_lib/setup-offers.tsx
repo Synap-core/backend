@@ -72,7 +72,14 @@ export function ModeChip({
 }) {
   const t = useT(ADD_SOURCE_CATALOGS);
   const auto = mode === "auto";
-  const shown = t(auto ? "success.offers.runsByItself" : "success.asksFirst");
+  // Without a switch, an automatic mode is a read-only offer: say why it runs alone.
+  const shown = t(
+    auto
+      ? onPress
+        ? "success.offers.runsByItself"
+        : "success.offers.readsOnly"
+      : "success.asksFirst"
+  );
   const attr = auto ? { "data-runs-by-itself": "" } : { "data-asks-first": "" };
   const cls =
     "inline-flex items-center gap-1 rounded-md bg-foreground/[0.08] px-1.5 py-0.5 type-meta font-medium text-foreground";
@@ -90,8 +97,7 @@ export function ModeChip({
       type="button"
       {...attr}
       aria-pressed={auto}
-      aria-label={t("success.offers.changeMode", {
-        mode: shown,
+      aria-label={t("success.offers.runWithoutAsking", {
         name: name ?? "",
       })}
       className={`${cls} min-h-6 cursor-pointer`}
@@ -104,17 +110,42 @@ export function ModeChip({
   );
 }
 
-type OffersTarget = { provider: string } | { capabilityId: string };
+type OffersTarget =
+  | { provider: string }
+  | { capabilityId: string }
+  | { sourceConfigId: string }
+  | { webhookSourceId: string };
 
-/** A key package is read by its capability id; an account by its provider. */
+/** A followed feed or an incoming webhook: offers are what its arrivals trigger. */
+export interface OffersSource {
+  kind: "feed" | "hook";
+  /** The feed's source id, or the webhook source's id. */
+  id: string;
+}
+
+/**
+ * A key package is read by its capability id; an account by its provider; a
+ * feed or an incoming webhook by its own source id (`source`): the same read
+ * and the same apply, with what ARRIVES from it in place of what a tool calls.
+ */
 export function useSetupOffers(
   service: string,
   capabilityId: string | null,
-  enabled: boolean
+  enabled: boolean,
+  source: OffersSource | null = null
 ) {
+  const sourceKind = source?.kind;
+  const sourceId = source?.id;
   const target: OffersTarget = useMemo(
-    () => (capabilityId ? { capabilityId } : { provider: service }),
-    [capabilityId, service]
+    () =>
+      sourceId
+        ? sourceKind === "feed"
+          ? { sourceConfigId: sourceId }
+          : { webhookSourceId: sourceId }
+        : capabilityId
+          ? { capabilityId }
+          : { provider: service },
+    [capabilityId, service, sourceKind, sourceId]
   );
   const read = trpc.connectors.setupOffers.useQuery(target, {
     enabled,
@@ -187,6 +218,8 @@ export function useSetupOffers(
   return {
     read,
     view,
+    /** The offers are about what a source's arrivals trigger, not a tool's verbs. */
+    arrives: source !== null,
     readFailed,
     rows,
     shown,
@@ -247,7 +280,7 @@ function OfferResult({
         <span
           data-offer-result={result.status}
           className={`inline-flex items-center gap-1 type-caption ${
-            applied ? "text-status-healthy" : "text-status-stale"
+            applied ? "text-status-healthy" : "text-foreground/75"
           }`}
         >
           {door ? (
@@ -340,7 +373,7 @@ function OfferItem({ row, offers }: { row: OfferRow; offers: SetupOffers }) {
             {row.name}
           </Switch>
           {caption && (
-            <p className="line-clamp-1 type-caption text-foreground/75">
+            <p className="line-clamp-2 type-caption text-foreground/75">
               {caption}
             </p>
           )}
@@ -392,7 +425,11 @@ export function SetupOffersSection({ offers }: { offers: SetupOffers }) {
       className="cs-rise flex flex-col gap-2"
     >
       <h2 id="cs-offers" className="type-caption font-medium text-foreground">
-        {t("success.offers.title")}
+        {t(
+          offers.arrives
+            ? "success.offers.titleArrives"
+            : "success.offers.title"
+        )}
       </h2>
       {failures.map((message) => (
         <ResourceRowError
@@ -445,7 +482,7 @@ export function SetupOffersSection({ offers }: { offers: SetupOffers }) {
       )}
       {(unanswered ||
         ((hidden > 0 || offers.all) && offers.rows.length > OFFER_CAP)) && (
-        <div className="flex flex-wrap gap-1">
+        <div className="flex flex-wrap items-center gap-1">
           {(hidden > 0 || offers.all) && offers.rows.length > OFFER_CAP && (
             <Button
               size="sm"
@@ -470,6 +507,14 @@ export function SetupOffersSection({ offers }: { offers: SetupOffers }) {
             >
               {t("success.offers.notNow")}
             </Button>
+          )}
+          {unanswered && (
+            <span
+              data-offers-not-now-why=""
+              className="basis-full type-caption text-foreground/75"
+            >
+              {t("success.offers.notNowWhy")}
+            </span>
           )}
         </div>
       )}

@@ -37,12 +37,16 @@ import { requireUserId } from "../utils/user-scoped.js";
 import { userVisibleWhere } from "../utils/user-visible-where.js";
 import { assertWorkspaceWrite } from "../utils/workspace-write-access.js";
 import { getWorkspaceRole, requirePodAdmin } from "../utils/workspace-role.js";
-import { uninstallCapability } from "../services/capabilities/uninstall-capability.js";
+import {
+  askBeforeUninstall,
+  uninstallCapability,
+} from "../services/capabilities/uninstall-capability.js";
 import {
   loadAddOnParents,
   loadAddOnsOf,
 } from "../services/capabilities/addon.js";
 import { checkPermissionOrPropose } from "../utils/permission-check.js";
+import { webhookStanding } from "../services/webhooks/webhook-acts-for.js";
 
 /**
  * A part the user can attach to a capability. Built-ins are tools (kind=builtin).
@@ -207,8 +211,14 @@ export const capabilityContainersRouter = router({
         loadAddOnsOf(db, userId, cap.id),
       ]);
 
+      const webhooks = await Promise.all(
+        toolRows.map((t) => webhookStanding(userId, t))
+      );
+
       return {
         capability: cap as CapabilityRow,
+        /** A member tool's webhook that needs somebody (`webhookStanding`); else null. */
+        webhook: webhooks.find((w) => w?.held || w?.secretMissing) ?? null,
         /** The base tool this add-on extends; null for a tool that is not an add-on. */
         extends: parents.get(cap.id) ?? null,
         /** The add-ons installed on this tool, by name. */
@@ -407,6 +417,19 @@ export const capabilityContainersRouter = router({
       } else {
         await requirePodAdmin(userId);
       }
+      // An AI's uninstall is a request the person approves; a person's own
+      // call goes on at once. After the floor, so nothing is filed for a
+      // caller who could not do it.
+      const asked = await askBeforeUninstall({
+        userId,
+        container: existing,
+      });
+      if (asked)
+        return {
+          ok: false as const,
+          status: asked.status,
+          proposalId: asked.proposalId,
+        };
       // Route through the canonical uninstaller so this path CASCADES: it drops
       // the member links, the container, AND any member tools/skills that are
       // left orphaned (not shared with another capability). Previously this

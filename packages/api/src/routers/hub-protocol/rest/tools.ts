@@ -27,6 +27,7 @@
  *   DELETE /tools/:id                         — delete a tool (proposal-gated)
  */
 
+import { hubDoor } from "../../../access/door-rule.js";
 import { TOOL_AUTH_BINDINGS } from "@synap-core/types/capability-manifest";
 import { presenceProofSchema } from "@synap-core/types/presence";
 import { z } from "@hono/zod-openapi";
@@ -106,6 +107,8 @@ const DeleteToolResponseSchema = z.object({
 
 const ApproveToolRequestSchema = z.object({
   approved: z.boolean().default(true),
+  /** Turning ON: the tool's `toolsOff[].digest`, as the person saw it. */
+  digest: z.string().max(64).optional(),
   /** Proof of presence (W3): turning a tool ON is setup. */
   presence: presenceProofSchema.optional(),
 });
@@ -113,6 +116,8 @@ const ApproveToolRequestSchema = z.object({
 const ApproveToolResponseSchema = z.object({
   id: z.string(),
   approved: z.boolean(),
+  /** It is on, and its shared key waits until a pod admin checks its address. */
+  waitsForAdmin: z.literal(true).optional(),
 });
 
 const UpdateToolResponseSchema = z.object({
@@ -681,13 +686,17 @@ export function registerToolsRoutes(app: HubHono): void {
       );
       const caller = toolsRouter.createCaller(ctx as never);
       // Reuse the governed setApproved — owner/pod-admin gate runs inside.
-      await caller.setApproved({
+      const { waitsForAdmin } = await caller.setApproved({
         id,
         approved,
+        ...(parsed.data.digest ? { digest: parsed.data.digest } : {}),
         ...(parsed.data.presence ? { presence: parsed.data.presence } : {}),
       });
 
-      return c.json({ id, approved }, 200);
+      return c.json(
+        { id, approved, ...(waitsForAdmin ? { waitsForAdmin } : {}) },
+        200
+      );
     } catch (err) {
       logger.error({ err, id }, "tools approve failed");
       // The typed refusal (PRESENCE_REQUIRED…) rides as `code`, as on
@@ -699,42 +708,50 @@ export function registerToolsRoutes(app: HubHono): void {
   // ── DELETE /tools/:id ──────────────────────────────────────────────────────
   // Thin door over the governed toolsRouter.delete (write-gate on the loaded
   // row's workspaceId + checkPermissionOrPropose + audit all run inside).
-  app.delete("/tools/:id", async (c) => {
-    if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
-      return c.json(
-        { error: "Insufficient scope: hub-protocol.write required" },
-        403
-      );
+  app.delete(
+    "/tools/:id",
+    hubDoor({
+      class: "governed",
+      act: "record.delete",
+      target: { on: "row", table: "tools", field: "id" },
+    }),
+    async (c) => {
+      if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
+        return c.json(
+          { error: "Insufficient scope: hub-protocol.write required" },
+          403
+        );
+      }
+
+      const id = requireUuidParam(c, "id");
+      if (id instanceof Response) return id;
+      const idCheck = z.string().uuid().safeParse(id);
+      if (!idCheck.success) {
+        return c.json({ error: "id must be a UUID" }, 400);
+      }
+
+      try {
+        const acting = await resolveActingContext(c, {});
+        if (!acting.ok) return c.json({ error: acting.error }, acting.status);
+
+        const ctx = await createHubProtocolCallerContext(
+          acting.userId,
+          c.get("scopes") as string[]
+        );
+        const caller = toolsRouter.createCaller(ctx as never);
+        const result = await caller.delete({ id });
+
+        return c.json(
+          { status: result.status, proposalId: result.proposalId ?? null },
+          200
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Unknown error";
+        logger.error({ err, id }, "tools delete failed");
+        return c.json({ error: msg }, httpStatusForTrpcError(err));
+      }
     }
-
-    const id = requireUuidParam(c, "id");
-    if (id instanceof Response) return id;
-    const idCheck = z.string().uuid().safeParse(id);
-    if (!idCheck.success) {
-      return c.json({ error: "id must be a UUID" }, 400);
-    }
-
-    try {
-      const acting = await resolveActingContext(c, {});
-      if (!acting.ok) return c.json({ error: acting.error }, acting.status);
-
-      const ctx = await createHubProtocolCallerContext(
-        acting.userId,
-        c.get("scopes") as string[]
-      );
-      const caller = toolsRouter.createCaller(ctx as never);
-      const result = await caller.delete({ id });
-
-      return c.json(
-        { status: result.status, proposalId: result.proposalId ?? null },
-        200
-      );
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "Unknown error";
-      logger.error({ err, id }, "tools delete failed");
-      return c.json({ error: msg }, httpStatusForTrpcError(err));
-    }
-  });
+  );
 
   // ── PATCH /tools/:id ────────────────────────────────────────────────────────
   app.patch("/tools/:id", async (c) => {

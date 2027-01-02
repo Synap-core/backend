@@ -20,6 +20,7 @@
  * the generated `workspaces:` type in api-types stays byte-identical.
  */
 
+import { doorMeta } from "../access/door-rule.js";
 import { z } from "zod";
 import {
   router,
@@ -1452,6 +1453,13 @@ const coreProcedures = {
    * Delete workspace
    */
   delete: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "governed",
+        act: "record.delete",
+        target: { on: "row", table: "workspaces", field: "id" },
+      })
+    )
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ input, ctx }) => {
       // 1. Permission check
@@ -1758,6 +1766,13 @@ const coreProcedures = {
    * (verified server-side to prevent accidental bulk deletions).
    */
   adminDelete: podAdminProcedure
+    .meta(
+      doorMeta({
+        class: "admin",
+        act: "record.delete",
+        target: { on: "row", table: "workspaces", field: "workspaceId" },
+      })
+    )
     .input(
       z.object({
         workspaceId: z.string().uuid(),

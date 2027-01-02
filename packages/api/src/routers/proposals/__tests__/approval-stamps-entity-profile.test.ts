@@ -94,7 +94,8 @@ let guidelineRow: { id: string } | undefined;
 vi.mock("../approve-executors.js", () => ({
   registerApproveExecutors: () => {},
 }));
-vi.mock("../graph-dispositions.js", () => ({
+vi.mock("../graph-dispositions.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   applyGraphDispositions: () => ({}),
   survivingEntityDecisionSlices: () => ({}),
   survivingEntityFacetSlices: () => ({}),

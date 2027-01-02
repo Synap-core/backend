@@ -10,6 +10,7 @@ import {
   attachFailureMeta,
 } from "../execution-registry.js";
 import { reportApproved, dispatchExternalOnce } from "./shared.js";
+import { assertWorkspaceWrite } from "../../../utils/workspace-write-access.js";
 
 const logger = createLogger({ module: "proposal-approve-executors-provider" });
 
@@ -61,6 +62,13 @@ export function registerProviderExecutors(): void {
         .where(eq(proposals.id, input.proposalId));
       if (alreadyDone?.status === ProposalStatus.APPROVED) {
         return { success: true, alreadyApproved: true };
+      }
+
+      // The space whose tool and key the call uses, which its data may name.
+      if (typeof data.workspaceId === "string") {
+        await assertWorkspaceWrite(db, userId, {
+          workspaceId: data.workspaceId,
+        });
       }
 
       // At-most-once external dispatch (hybrid policy — see dispatchExternalOnce).

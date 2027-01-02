@@ -40,11 +40,18 @@ import {
   ensureWorkspaceGroupChannel,
   ensureProactiveFeedChannel,
 } from "./personal-channel.js";
-import { ensureExternalChannel } from "@synap/database";
+import {
+  ensureExternalChannel,
+  ExternalChannelHeldError,
+} from "@synap/database";
 import {
   recordChannelOrigin,
   type ChannelOrigin,
 } from "../services/channels/channel-origin.js";
+import {
+  MAILBOX_REGISTER_MESSAGE,
+  mayRegisterConversation,
+} from "../services/connectors/sees-conversation.js";
 import { assertProposalVisibleTo } from "./proposal-visibility.js";
 import {
   channelVisibilityWhere,
@@ -363,6 +370,12 @@ export async function resolveOrCreateChannel(
           'externalSource and externalId are required for channelType="external"',
       });
     }
+    if (!(await mayRegisterConversation(userId, externalSource))) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: MAILBOX_REGISTER_MESSAGE,
+      });
+    }
     // ONE external door: race-safe upsert on (externalSource, externalId), plus
     // firewall-role + subject-binding upgrades. Bind at birth when the caller
     // supplies the subject (contextObjectId), so a Discord/Telegram channel lands
@@ -376,6 +389,12 @@ export async function resolveOrCreateChannel(
       branchPurpose,
       contextObjectType,
       contextObjectId,
+    }).catch((err: unknown) => {
+      // A conversation is its owner's: this one can't be the caller's yet.
+      if (err instanceof ExternalChannelHeldError) {
+        throw new TRPCError({ code: "CONFLICT", message: err.message });
+      }
+      throw err;
     });
     if (created && origin) {
       await recordChannelOrigin({

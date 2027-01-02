@@ -35,6 +35,7 @@
  * rolled back would be a lie.
  */
 
+import { owePlaybookStatusChanges } from "../playbooks/playbook-status-fact.js";
 import {
   db,
   and,
@@ -83,6 +84,7 @@ import {
   type LinkWrite,
 } from "../links/links-service.js";
 import { documentOwnedByAnotherObject } from "../entity-body/document-ownership.js";
+import { notTheirsToUndo } from "./theirs-to-undo.js";
 
 export type RevertTarget =
   | { kind: "entity"; id: string }
@@ -234,7 +236,7 @@ export type RevertSkipReason =
   /** Already retired — nothing left to undo. */
   | "already_reverted"
   | "not_found"
-  /** Its lineage names different work — it was never this work's row. */
+  /** Not this work's row, and not the person's to change. */
   | "not_owned";
 
 export interface RevertSkip {
@@ -278,8 +280,8 @@ export interface SafeRevertOptions {
   touchedSince?: Date | null;
   /**
    * The proposal the rows must name as `source_proposal_id`. A row naming a
-   * DIFFERENT proposal is refused as `not_owned`; a row with none (written
-   * before lineage existed) is accepted on the record's word.
+   * DIFFERENT proposal is refused as `not_owned`; one that names none is
+   * judged on the actor's own right (`theirs-to-undo.ts`).
    */
   sourceProposalId?: string | null;
   /** The session the work ran in — its `produced` edges to retired entities go too. */
@@ -309,6 +311,12 @@ export interface SafeRevertOptions {
    * (reason `undo`) in this transaction and names this person.
    */
   actor: LinkActor;
+  /**
+   * The targets come from the run itself, in memory, not from a stored record:
+   * a plan that stopped takes back what it just made. Whose they are is then
+   * already answered. Never set it for a record read back from a row.
+   */
+  madeByThisRun?: boolean;
   database?: Database;
 }
 
@@ -1185,12 +1193,32 @@ async function apply(
         .set({ status: "inactive", updatedAt: now })
         .where(eq(skills.id, target.id));
       return;
-    case "playbook":
+    case "playbook": {
+      const [before] = await tx
+        .select({
+          status: playbooks.status,
+          workspaceId: playbooks.workspaceId,
+          createdBy: playbooks.createdBy,
+        })
+        .from(playbooks)
+        .where(eq(playbooks.id, target.id))
+        .limit(1);
       await tx
         .update(playbooks)
         .set({ status: "archived", updatedAt: now })
         .where(eq(playbooks.id, target.id));
+      // The status moved: its fact is owed in this same transaction (the
+      // sweeper delivers it). Its start rules are retired by it, as the owner.
+      if (before)
+        await owePlaybookStatusChanges(tx, {
+          changes: [
+            { playbookId: target.id, from: before.status, to: "archived" },
+          ],
+          userId: before.createdBy,
+          workspaceId: before.workspaceId,
+        });
       return;
+    }
     case "view":
       await tx.delete(views).where(eq(views.id, target.id));
       return;
@@ -1291,13 +1319,33 @@ export async function safeRevert(
     linkWrites: [],
   };
 
+  // Asked of each thing's own row, before the transaction (the rights are read
+  // on the pod's own connection): the record names it, it does not grant it.
+  const notTheirs = opts.madeByThisRun
+    ? new Set<RevertTarget>()
+    : await notTheirsToUndo(database, opts.targets, {
+        userId: opts.actor.userId,
+        sourceProposalId: ctx.sourceProposalId,
+      });
+
   const result = await database.transaction(async (tx) => {
     // Checked on the transaction, rows locked: nothing can change a target
     // between the verdict and the write.
     const untouched: RevertTarget[] = [];
     const skipped: RevertSkip[] = [];
     for (const target of opts.targets) {
-      const refusal = await inspect(tx, target, ctx);
+      // A body that is gone, or another record's since, says that first.
+      const refusal =
+        notTheirs.has(target) && target.kind !== "entity_body"
+          ? skip(target, "not_owned", "it is not yours to change")
+          : ((await inspect(tx, target, ctx)) ??
+            (notTheirs.has(target)
+              ? skip(
+                  target,
+                  "not_owned",
+                  "a body is put back by somebody who may attach it"
+                )
+              : null));
       if (refusal) skipped.push(refusal);
       else untouched.push(target);
     }

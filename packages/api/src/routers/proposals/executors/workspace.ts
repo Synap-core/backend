@@ -22,9 +22,18 @@ import {
   workspaceWriteAppliesTemplate,
 } from "../../../services/capabilities/install-scope.js";
 import { approvedBodyStanding } from "../../../services/template-apply/given-version.js";
+import { assertWorkspaceWrite } from "../../../utils/workspace-write-access.js";
 import type { Context } from "../../../context.js";
 
 const logger = createLogger({ module: "proposal-approve-executors-workspace" });
+
+/** The `workspace/update` operations this file writes itself. */
+const SETTINGS_WRITTEN_HERE: ReadonlySet<unknown> = new Set([
+  "update_brief",
+  "set_primary_surface",
+  "set_identity_icon",
+  "set_health_ignore",
+]);
 
 /**
  * Approve a template apply (`source: "packages.apply"`, or any gated
@@ -765,22 +774,19 @@ export function registerWorkspaceExecutors(): void {
         return { success: true, primaryId: inner.id };
       }
 
+      // Whoever approves writes in the space whose settings change, as the
+      // direct doors ask.
+      if (SETTINGS_WRITTEN_HERE.has(inner.operation)) {
+        await assertWorkspaceWrite(db, userId, {
+          workspaceId: targetWorkspaceId,
+        });
+      }
+
       // The NARROW brief door (`services/space-brief-door.ts`). Replays the
       // PATCH against the brief as it is NOW (compare-and-set), never the
       // `brief.after` snapshot the reviewer saw — a field someone changed
       // since the proposal was filed and the patch does not name survives.
       if (inner.operation === "update_brief") {
-        const membership = await getWorkspaceMembership(
-          db,
-          targetWorkspaceId,
-          userId
-        );
-        if (!membership) {
-          throw new TRPCError({
-            code: "FORBIDDEN",
-            message: "No workspace access",
-          });
-        }
         const { spaceBriefPatchSchema, applySpaceBriefPatchNow } =
           await import("../../../services/space-brief-door.js");
         const patch = spaceBriefPatchSchema.safeParse(inner.patch);

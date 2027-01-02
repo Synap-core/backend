@@ -153,6 +153,11 @@ describe("the built-in rules", () => {
         55,
       ],
       [
+        "builtin:reopened-goal-told",
+        "A goal somebody else reopens tells its person",
+        55,
+      ],
+      [
         "builtin:run-without-its-subject-told",
         "A playbook that cannot start for its record tells you",
         55,
@@ -183,6 +188,11 @@ describe("the built-in rules", () => {
         58,
       ],
       [
+        "builtin:pod-key-told",
+        "A key for this pod, made or replaced, tells the owner",
+        59,
+      ],
+      [
         REPEAT_NEXT_REACTION_ID,
         "A repeating item that is closed makes its next one",
         60,
@@ -206,6 +216,11 @@ describe("the built-in rules", () => {
         "builtin:moved-thing-told-in-its-rooms",
         "A thing whose status changes is noted in the rooms that name it",
         64,
+      ],
+      [
+        "builtin:left-playbook-retires-its-starts",
+        "A playbook that is no longer active stops what started it",
+        65,
       ],
       [
         LANE_ROLLUP_REACTION_ID,
@@ -442,7 +457,7 @@ describe("the built-in rules", () => {
     expect(stopped!.terminal).toBeUndefined();
   });
 
-  it("the built-ins listen to proposals, runs, outside facts, decisions, a run that could not start, an automation turned off, slots, sessions and their steps, things, edits, links, a reviewed import and a goal's update only", () => {
+  it("the built-ins listen to proposals, runs, outside facts, decisions, a run that could not start, an automation turned off, a pod key made or replaced, slots, sessions and their steps, things, edits, links, a reviewed import, a goal's start and its update only", () => {
     // A fact rule (R4) has no subjectType: a built-in that became one shows
     // here as `fact:<types>`, never silently drops out of the list.
     const heard = BUILT_IN_REACTIONS.map((r) =>
@@ -451,6 +466,7 @@ describe("the built-in rules", () => {
     expect([...new Set(heard)].sort()).toEqual([
       "entity",
       "fact:access_request.decided.completed",
+      "fact:apiKey.create.completed,apiKey.rotate.completed",
       "fact:automation.conversation_left_out.completed",
       "fact:automation.turned_off.completed",
       "fact:automation_run.subject_refused.completed",
@@ -474,9 +490,11 @@ describe("the built-in rules", () => {
       ].join(","),
       "fact:focus_session.stage_changed.completed",
       "fact:hydration.imported.completed",
+      "fact:playbook.status_changed.completed",
       "fact:proposal.approved.completed",
       "fact:proposal.created.completed",
       "fact:relation.create.completed",
+      "fact:track.create.completed",
       "fact:track.update.completed",
       "focus_session",
       "playbook_run",
@@ -576,17 +594,20 @@ describe("the one list", () => {
       "builtin:ended-goal-tells-waiting",
       CRITERIA_UNMET_REACTION_ID,
       "builtin:recounted-goal-told",
+      "builtin:reopened-goal-told",
       "builtin:run-without-its-subject-told",
       "builtin:approved-change-is-counted",
       "builtin:turned-off-automation-told",
       "builtin:ended-event-gets-its-recap",
       "builtin:left-out-conversation-told",
       "builtin:outside-fact-moves-its-work",
+      "builtin:pod-key-told",
       REPEAT_NEXT_REACTION_ID,
       "builtin:linked-meeting-notes-last-spoke",
       "builtin:sent-outreach-notes-last-spoke",
       "builtin:edited-thing-told-in-its-rooms",
       "builtin:moved-thing-told-in-its-rooms",
+      "builtin:left-playbook-retires-its-starts",
       LANE_ROLLUP_REACTION_ID,
       ANSWER_ROUTER_REACTION_ID,
       ENDED_ASK_REACTION_ID,
@@ -659,14 +680,17 @@ describe("the one list", () => {
       "builtin:delivered-thing-unblocks-waiting",
       "builtin:answer-rechecks-what-it-named",
       "builtin:ended-goal-tells-waiting",
+      "builtin:reopened-goal-told",
       "builtin:turned-off-automation-told",
       "builtin:ended-event-gets-its-recap",
       "builtin:left-out-conversation-told",
       "builtin:outside-fact-moves-its-work",
+      "builtin:pod-key-told",
       "builtin:linked-meeting-notes-last-spoke",
       "builtin:sent-outreach-notes-last-spoke",
       "builtin:edited-thing-told-in-its-rooms",
       "builtin:moved-thing-told-in-its-rooms",
+      "builtin:left-playbook-retires-its-starts",
       ANSWER_ROUTER_REACTION_ID,
       ENDED_ASK_REACTION_ID,
       ENDED_SESSION_MERGED_REACTION_ID,
@@ -936,6 +960,7 @@ describe("the guards", () => {
     "builtin:sent-outreach-notes-last-spoke",
     "builtin:edited-thing-told-in-its-rooms",
     "builtin:moved-thing-told-in-its-rooms",
+    "builtin:left-playbook-retires-its-starts",
     "builtin:proposed-decision-asks-you",
     "builtin:moved-decision-asks-or-closes",
   ])("%s still applies at and past the cap", (id) => {
@@ -984,16 +1009,20 @@ describe("the guards", () => {
       "builtin:delivered-thing-unblocks-waiting",
       "builtin:answer-rechecks-what-it-named",
       "builtin:ended-goal-tells-waiting",
+      // One notice to one person.
+      "builtin:reopened-goal-told",
       "builtin:run-without-its-subject-told",
       "builtin:turned-off-automation-told",
       "builtin:ended-event-gets-its-recap",
       // Tells one person, once in a while.
       "builtin:left-out-conversation-told",
       "builtin:outside-fact-moves-its-work",
+      "builtin:pod-key-told",
       "builtin:linked-meeting-notes-last-spoke",
       "builtin:sent-outreach-notes-last-spoke",
       "builtin:edited-thing-told-in-its-rooms",
       "builtin:moved-thing-told-in-its-rooms",
+      "builtin:left-playbook-retires-its-starts",
       LANE_ROLLUP_REACTION_ID,
       "builtin:asks-land-in-room",
       "builtin:room-follows-session",

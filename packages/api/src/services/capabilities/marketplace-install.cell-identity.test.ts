@@ -25,6 +25,7 @@ vi.mock("../cells/install-cell-from-definition.js", () => ({
   installCellFromDefinition: installCellMock,
 }));
 vi.mock("./create-from-definition.js", () => ({
+  assertPackageKeysAllowed: async () => undefined,
   createCapabilityFromDefinition: vi.fn(),
   loadCapabilityTemplate: vi.fn(),
 }));

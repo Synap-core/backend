@@ -5,6 +5,7 @@
  * Automations are created as drafts (typically by AI), then activated by the user.
  */
 
+import { doorMeta } from "../access/door-rule.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { withoutServerOwnedAutomationMetadata } from "../services/automations/server-metadata.js";
@@ -1431,6 +1432,8 @@ export async function materializeAutomationForPrincipal(input: {
   approvedBy?: string | null | undefined;
   /** Converge retries on a caller-owned id (proposal target, rule id). */
   stableId?: string | undefined;
+  /** Asked with the space it lands in, a playbook's home included, before the insert. */
+  assertSpace?: (workspaceId: string | null) => Promise<void>;
 }): Promise<string | null> {
   const owner = await ownerAndActor(
     input.database,
@@ -1442,6 +1445,7 @@ export async function materializeAutomationForPrincipal(input: {
     input.definition,
     owner.ownerId
   );
+  await input.assertSpace?.(input.definition.workspaceId ?? null);
   const inserted = await insertAutomationAfterGovernance(
     input.database,
     input.definition,
@@ -3823,6 +3827,13 @@ export const automationsRouter = router({
   // ── Delete automation ───────────────────────────────────────────────────────
 
   delete: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "governed",
+        act: "record.delete",
+        target: { on: "row", table: "automations", field: "id" },
+      })
+    )
     .input(
       z.object({
         id: z.string().uuid(),

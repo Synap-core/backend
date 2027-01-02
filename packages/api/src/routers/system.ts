@@ -8,6 +8,7 @@
  * Used by the admin dashboard to visualize and interact with the system.
  */
 
+import { doorMeta } from "../access/door-rule.js";
 import {
   decodeEventsWindowCursor,
   encodeEventsWindowCursor,
@@ -32,6 +33,7 @@ import { testConnection } from "@synap/search";
 import { dynamicToolRegistry } from "@synap/ai";
 import { eventRepository, readBackupStatus, podAdmins } from "@synap/database";
 import { eventStreamManager } from "../event-stream-manager.js";
+import { announceAccessLost } from "../utils/domain-event-bridge.js";
 import { auditEventData } from "../access/audit-event-data.js";
 import { eventVisibleWhereFor } from "../access/event-visibility.js";
 import { db, eq, and, desc, gte, lt, lte, sqlDrizzle } from "@synap/database";
@@ -59,9 +61,14 @@ import { revokePageSharesOf } from "../services/sharing/page-share-rows.js";
 import { kratosAdmin } from "@synap/auth";
 import { removeAgentsOfPerson } from "../services/agents-of-person.js";
 import {
+  endPendingInvitesOf,
+  tellCpInvitesEnded,
+  type EndedInvite,
+} from "./workspaces/end-pending-invites.js";
+import {
   accountsAbove,
   assertAccountNotAbove,
-  podAdminRolesOf,
+  podRanks,
 } from "../utils/workspace-role.js";
 import {
   listServerFaultsForCaller,
@@ -1001,7 +1008,7 @@ export const systemRouter = router({
         input.mode === "all_humans"
           ? new Set(
               accountsAbove(
-                await podAdminRolesOf(),
+                await podRanks(),
                 ctx.userId,
                 found.map((u) => u.id)
               )
@@ -1527,6 +1534,7 @@ export const systemRouter = router({
    *     governance rules and sync state retired — before anything is deleted,
    *     so a failure keeps the user and the deletion can be retried
    *   - workspace memberships
+   *   - the invites still waiting for them
    *   - agent users created by the target (users with
    *     agentMetadata.createdByUserId === target.id; users.user_type='agent')
    *   - api keys owned by the target
@@ -1539,6 +1547,13 @@ export const systemRouter = router({
    *   - Pod-admin only.
    */
   deleteUser: podAdminProcedure
+    .meta(
+      doorMeta({
+        class: "admin",
+        act: "record.delete",
+        target: { on: "row", table: "users", field: "userId" },
+      })
+    )
     .input(z.object({ userId: z.string().min(1) }))
     .mutation(async ({ input, ctx }) => {
       if (ctx.userId === input.userId) {
@@ -1607,9 +1622,18 @@ export const systemRouter = router({
       // The pages sent to them by name, while their address is still known.
       await revokePageSharesOf(input.userId, ctx.userId);
 
+      let removedAgents: string[] = [];
+      let endedInvites: EndedInvite[] = [];
       // All cascades + the user delete in one transaction so a partial failure
       // doesn't leave orphaned rows pointing at a deleted user id.
       await db.transaction(async (tx) => {
+        // 0. The invites still waiting for them, while their addresses are
+        //    known: the link would make them a new account.
+        endedInvites = await endPendingInvitesOf(tx, {
+          userId: input.userId,
+          from: { pod: true, byPodOwner: podRole(ctx.userId) === "owner" },
+        });
+
         // 1. Workspace memberships owned by the target.
         await tx
           .delete(workspaceMembers)
@@ -1617,7 +1641,7 @@ export const systemRouter = router({
 
         // 2. The agents this person made, with their keys
         //    (`removeAgentsOfPerson`, the one home shared with removeFromPod).
-        await removeAgentsOfPerson(tx, input.userId, {
+        removedAgents = await removeAgentsOfPerson(tx, input.userId, {
           revokedBy: ctx.userId,
           reason: "Owner deleted",
         });
@@ -1633,6 +1657,9 @@ export const systemRouter = router({
         // 4. The user row itself.
         await tx.delete(users).where(eq(users.id, input.userId));
       });
+      tellCpInvitesEnded(endedInvites, ctx.userId);
+      for (const personId of [input.userId, ...removedAgents])
+        announceAccessLost({ personId });
 
       return {
         success: true as const,

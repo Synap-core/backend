@@ -63,8 +63,9 @@ import { sendExternalMessage } from "../connectors/external-dispatch.js";
 import {
   askToAllowTargetOnce,
   deliveryTargetKey,
-  personAllowedTarget,
+  whoAllowedTarget,
 } from "../services/delivery-settings.js";
+import { mailboxSendRefusal } from "../services/connectors/sees-conversation.js";
 import { resolveExternalChannel } from "../services/connectors/inbound-recorder.js";
 import { ensureAgentThread, getAgentIdBySlug } from "./personal-channel.js";
 import { emitChatEvent } from "./chat-realtime-broadcast.js";
@@ -421,18 +422,29 @@ async function deliverToExternal(
     // (server-managed bot token); sendExternalMessage resolves the connector
     // from the channel's externalSource. A target a person allowed is their
     // standing yes; a post to any other is a request, and the pod asks once
-    // whether that target is fine from now on.
+    // whether that target is fine from now on. A standing yes for the pod's
+    // mailbox counts from somebody who may send from it themselves.
     const agentUserId = input.agentUserId ?? null;
-    const allowed = await personAllowedTarget(
+    const allowedBy = await whoAllowedTarget(
       input.workspaceId,
       deliveryTargetKey(provider, channelRef)
     );
+    const refusal =
+      allowedBy === null
+        ? null
+        : await mailboxSendRefusal(allowedBy, {
+            channelId: boundChannel.id,
+            source: provider,
+          });
+    // With no address nobody's yes helps: the send door says so, nothing waits.
+    const allowed =
+      allowedBy !== null && (refusal === null || refusal === "no_address");
     const { success, messageId, proposed } = await sendExternalMessage({
       threadId: channelRef,
       accountId: "",
       body: input.content,
       userId: input.userId,
-      ...(allowed ? {} : { agentUserId, mustPropose: true }),
+      ...(allowed ? { allowedBy } : { agentUserId, mustPropose: true }),
       workspaceId: input.workspaceId,
       delivery: {
         postId: input.postId ?? randomUUID(),
@@ -440,7 +452,7 @@ async function deliverToExternal(
         agentUserId,
       },
     });
-    if (proposed && !allowed) {
+    if (proposed && allowedBy === null) {
       await askToAllowTargetOnce({
         workspaceId: input.workspaceId,
         provider,

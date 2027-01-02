@@ -127,7 +127,7 @@ export async function loadSignableDocument(
   const doc = await db.query.documents.findFirst({
     // A deleted document serves no bytes (its blobs stay for the undo window).
     where: and(eq(documents.id, documentId), isNull(documents.deletedAt)),
-    columns: { workingState: false, structure: false },
+    columns: { workingState: false, structure: false, follows: false },
   });
   if (!doc) return undefined;
 
@@ -153,6 +153,31 @@ export async function loadSignableDocument(
     ),
   });
   return referencing ? signableOf(doc) : undefined;
+}
+
+/**
+ * The document stored under `storageKey` when `userId` may read its blob, else
+ * `undefined`. A key proves nothing: each row that holds it is judged by
+ * {@link loadSignableDocument} (an uploaded file's key is held by one row).
+ */
+export async function loadSignableDocumentByKey(
+  userId: string,
+  storageKey: string
+): Promise<SignableDocument | undefined> {
+  const rows = await db.query.documents.findMany({
+    where: and(
+      eq(documents.storageKey, storageKey),
+      isNull(documents.deletedAt)
+    ),
+    columns: { id: true },
+    orderBy: asc(documents.id),
+    limit: 10,
+  });
+  for (const { id } of rows) {
+    const readable = await loadSignableDocument(userId, id);
+    if (readable) return readable;
+  }
+  return undefined;
 }
 
 /**
@@ -295,7 +320,7 @@ export async function loadSignableFileEntity(
           eq(documents.id, entity.documentId),
           eq(documents.userId, entity.userId)
         ),
-        columns: { workingState: false, structure: false },
+        columns: { workingState: false, structure: false, follows: false },
       })
     : undefined;
   const version = doc

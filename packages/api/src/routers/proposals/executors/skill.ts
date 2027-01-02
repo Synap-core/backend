@@ -20,7 +20,8 @@ import {
   skillBornApproved,
 } from "../../../services/capabilities/skill-born-approved.js";
 import { PERSON_APPROVED_SKILL_EDIT } from "../../../services/skills/skill-edit-approval.js";
-import { assertWorkspaceWrite } from "../../../utils/workspace-write-access.js";
+import { runDeletionOf } from "../../../services/proposals/approved-act.js";
+import { assertMayChangeSkill } from "../../../services/skills/skill-write-authority.js";
 import type { Context } from "../../../context.js";
 
 const logger = createLogger({ module: "proposal-approve-executors-skill" });
@@ -346,7 +347,7 @@ export function registerSkillExecutors(): void {
 
       const skill = await db.query.skills.findFirst({
         where: eq(skills.id, skillId),
-        columns: { id: true, userId: true, workspaceId: true },
+        columns: { id: true, userId: true, workspaceId: true, scope: true },
       });
       if (!skill) {
         throw new TRPCError({
@@ -355,10 +356,9 @@ export function registerSkillExecutors(): void {
         });
       }
 
-      await assertWorkspaceWrite(db, userId, {
-        workspaceId: skill.workspaceId,
-        ownerId: skill.userId,
-      });
+      // Its author, or whoever holds the authority where it reaches: the
+      // direct door's own rule, before it runs as its author.
+      await assertMayChangeSkill(userId, skill);
 
       const { skillsRouter } = await import("../../skills.js");
       const skillCaller = skillsRouter.createCaller({
@@ -369,7 +369,17 @@ export function registerSkillExecutors(): void {
       } as unknown as Context);
 
       // The replay must APPLY, never re-propose — see `assertApplied`.
-      assertApplied(await skillCaller.delete({ id: skillId }));
+      assertApplied(
+        await runDeletionOf(
+          {
+            subjectType: "skill",
+            id: skillId,
+            workspaceId: skill.workspaceId,
+          },
+          userId,
+          () => skillCaller.delete({ id: skillId })
+        )
+      );
 
       await transitionProposal(db, {
         to: ProposalStatus.APPROVED,

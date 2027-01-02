@@ -1,0 +1,12 @@
+-- 0614 — a pod app's own picture (`logo_uri` in its client metadata document),
+-- as a small inline picture the pod read itself (`data:image/…;base64,…`, at
+-- most 16 384 characters). The console draws it on the "Opening <app>" screen,
+-- and the pod sends it there only once an admin approved the app or this person
+-- already allowed it (oauth/consent.ts `PodConsentView.icon`): never for an app
+-- the person still has to decide on. No browser ever loads the app's address.
+--
+-- Additive + idempotent. Fresh installs also get the column from
+-- 0000_baseline_schema.sql. NULL for a DCR row, for a document that names no
+-- picture, and for a copy cached before this ran: the next read of the document
+-- (within 24 h) fills it, and until then the app shows its initials.
+ALTER TABLE "oauth_clients" ADD COLUMN IF NOT EXISTS "logo" text;

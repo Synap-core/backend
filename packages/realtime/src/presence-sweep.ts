@@ -45,6 +45,22 @@ export interface SweepResult {
 /** true / false, or null when the check could not run. */
 type Verdict = boolean | null;
 
+/** How long one answer may take before it counts as a check that did not run. */
+export const SWEEP_ANSWER_LIMIT_MS = 10_000;
+
+/**
+ * `answer`, or null once the limit passed: not confirmed, so nothing is
+ * decided on it and the next pass asks again. Without it, one answer that
+ * never comes would stop every later pass (they run one at a time).
+ */
+export function withinLimit<T>(answer: Promise<T>): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), SWEEP_ANSWER_LIMIT_MS);
+  });
+  return Promise.race([answer, limit]).finally(() => clearTimeout(timer));
+}
+
 /** Is the socket's credential still the principal it was admitted as? */
 export async function stillAuthenticated(
   auth: Record<string, unknown>,
@@ -82,6 +98,13 @@ async function mayStillJoin(
 export async function sweepPresenceSocket(
   socket: SweptSocket
 ): Promise<SweepResult> {
+  const done = await withinLimit(askPresenceSocket(socket));
+  if (done) return done;
+  console.warn(`[Presence] sweep ${socket.id}: no answer in time, asked again`);
+  return { disconnected: false, left: [] };
+}
+
+async function askPresenceSocket(socket: SweptSocket): Promise<SweepResult> {
   const principal = socket.data.principal;
   if (!principal) {
     socket.disconnect(true);

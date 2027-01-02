@@ -260,6 +260,8 @@ export function reactionDoWords(r: ReactionDeclaration): string {
       return "is announced to its space, or to its owner when it applies to all spaces";
     case "converge_asks":
       return "has its questions shown and kept current in its room";
+    case "retire_playbook_starts":
+      return "has what started it switched off, and comes back on when it is active again";
   }
 }
 

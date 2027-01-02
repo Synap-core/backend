@@ -16,6 +16,7 @@
  * Design doc: team/platform/playbooks-capability-substrate.mdx (§4.2)
  */
 
+import { doorMeta } from "../access/door-rule.js";
 import { unfitForRecord } from "../services/playbooks/record-state.js";
 import { trialRunInputSchema } from "../services/playbooks/trial-run.js";
 import { randomUUID } from "node:crypto";
@@ -46,7 +47,10 @@ import {
   countProjectsUsingMethods,
   resolveTrackFiling,
 } from "../services/tracks/tracks-service.js";
+import { dispatchOwed } from "@synap/events";
+import { owePlaybookStatusChanges } from "../services/playbooks/playbook-status-fact.js";
 import {
+  getActingAgentUserId,
   getDb,
   eq,
   and,
@@ -260,6 +264,7 @@ import {
 } from "../services/playbooks/goal-references.js";
 import { findUnenabledPlaybookSkills } from "../services/playbooks/playbook-skill-preflight.js";
 import { proposeCapabilityEnable } from "../services/capabilities/propose-capability-enable.js";
+import { requestOfNobody } from "../services/proposals/approved-request.js";
 import { revokeGrantApprovalRows } from "../services/capabilities/grant-approval-rows.js";
 import {
   decodeDefinitionCursor,
@@ -713,8 +718,10 @@ function foldScheduleOrRefuse(
  */
 const startPassOf = (
   ctx: unknown
-): { atStart?: true; triggers?: TriggersOnUpdate } => {
-  const { atStart, templateTriggers } = ctx as {
+): { atStart?: true; triggers?: TriggersOnUpdate; ownerUserId?: string } => {
+  const { atStart, templateTriggers, rulesOwnerUserId } = ctx as {
+    /** An approved request's own person: whose the rules it makes are. */
+    rulesOwnerUserId?: string | null;
     atStart?: boolean;
     /** A template's update of this playbook (`reconcileInstalledPlaybook`). */
     templateTriggers?: TriggersOnUpdate;
@@ -722,8 +729,13 @@ const startPassOf = (
   return {
     ...(atStart === true ? { atStart: true as const } : {}),
     ...(templateTriggers ? { triggers: templateTriggers } : {}),
+    ...(rulesOwnerUserId ? { ownerUserId: rulesOwnerUserId } : {}),
   };
 };
+
+/** The agent acting in this request: the supplied one, else the ambient one. */
+const actingAgentOf = (supplied: string | null | undefined) =>
+  supplied ?? getActingAgentUserId();
 
 /**
  * Converge a playbook's activator rules after its definition or status landed
@@ -736,11 +748,39 @@ async function convergeActivatorsAfterWrite(
     agentUserId?: string | null;
     atStart?: true;
     triggers?: TriggersOnUpdate;
+    ownerUserId?: string;
   }
-): Promise<void> {
+): Promise<string[]> {
   const { convergePlaybookActivatorsSafely } =
     await import("../services/playbooks/playbook-activators.js");
-  await convergePlaybookActivatorsSafely({ playbookId, ...actor });
+  return convergePlaybookActivatorsSafely({ playbookId, ...actor });
+}
+
+/**
+ * An approved request that records nobody (`rulesOwnerUserId` null) may not
+ * make or change a rule: refused before anything is written. A playbook with
+ * none, and none declared, has nothing to refuse.
+ */
+async function refuseRulesOfNobody(
+  ctx: unknown,
+  playbook: { id: string | null; subjectProfiles: unknown[]; schedule: unknown }
+): Promise<void> {
+  if ((ctx as { rulesOwnerUserId?: string | null }).rulesOwnerUserId !== null)
+    return;
+  let hasRules =
+    !!playbook.schedule ||
+    playbook.subjectProfiles.some(
+      (p) => readPlaybookProcess(p).activators.length > 0
+    );
+  if (!hasRules && playbook.id) {
+    const { activatorSeedTemplate, rulesOfSeedTemplate, workerSeedTemplate } =
+      await import("../services/playbooks/playbook-activators.js");
+    hasRules =
+      (await rulesOfSeedTemplate(activatorSeedTemplate(playbook.id))).length >
+        0 ||
+      (await rulesOfSeedTemplate(workerSeedTemplate(playbook.id))).length > 0;
+  }
+  if (hasRules) throw requestOfNobody();
 }
 
 /** What a refused compare-and-set says (`updateInputSchema.expectedVersion`). */
@@ -1244,6 +1284,13 @@ const playbookAutomationsRouter = router({
    * governance contract as `addAutomation`.
    */
   removeAutomation: protectedProcedure
+    .meta(
+      doorMeta({
+        class: "governed",
+        act: "record.change",
+        target: { on: "row", table: "playbooks", field: "playbookId" },
+      })
+    )
     .input(
       z.object({
         playbookId: z.string().uuid(),
@@ -2593,6 +2640,11 @@ export const playbooksRouter = router({
         );
       }
       delete input.schedule;
+      await refuseRulesOfNobody(ctx, {
+        id: null,
+        subjectProfiles: [input.subjectProfile],
+        schedule: null,
+      });
       await assertNoPlaybookLinkCycle({
         id: input.proposedPlaybookId ?? null,
         name: input.name,
@@ -3070,6 +3122,17 @@ export const playbooksRouter = router({
         );
       }
       delete input.schedule;
+      // The same edits that converge its rules below.
+      if (
+        input.subjectProfile !== undefined ||
+        input.name !== undefined ||
+        (input.status !== undefined && input.status !== existing.status)
+      )
+        await refuseRulesOfNobody(ctx, {
+          id: existing.id,
+          subjectProfiles: [existing.subjectProfile, input.subjectProfile],
+          schedule: existing.schedule,
+        });
       // 2b'. A loop of links / steps is refused (the create door's rule):
       // on a change of what it follows, its steps or its name, and when it
       // becomes active again (an archived playbook was outside the walk).
@@ -3164,7 +3227,7 @@ export const playbooksRouter = router({
               userId: ctx.userId,
             })
           : [];
-      const warned = toolWarnings.length > 0 ? { warnings: toolWarnings } : {};
+      let warned = toolWarnings.length > 0 ? { warnings: toolWarnings } : {};
 
       // 2d. A pin list is an ordered whitelist on metadata. The request's
       // strategy wins over the stored one: writing ids onto a playbook that
@@ -3336,6 +3399,7 @@ export const playbooksRouter = router({
         (input.__editBase ? existing.version : undefined);
 
       let updated: Playbook;
+      let owedStatus: Awaited<ReturnType<typeof owePlaybookStatusChanges>> = [];
       try {
         updated = await database.transaction(async (tx) => {
           if (clearsRetiredSchedule) {
@@ -3375,6 +3439,19 @@ export const playbooksRouter = router({
               input.agentUserId ?? ctx.userId
             );
           }
+          // The status moved: its fact is owed in this same write.
+          owedStatus = await owePlaybookStatusChanges(tx, {
+            changes: [
+              {
+                playbookId: input.id,
+                from: existing.status,
+                to: (row as Playbook).status,
+              },
+            ],
+            userId: ctx.userId,
+            workspaceId: existing.workspaceId,
+            agentUserId: input.agentUserId,
+          });
           return row as Playbook;
         });
       } catch (err) {
@@ -3389,22 +3466,29 @@ export const playbooksRouter = router({
         throw err;
       }
 
+      await dispatchOwed(owedStatus);
       warnUnresolvedGoalReferences(updated);
 
       // Activators live in `subjectProfile` (a retired `schedule` input was
       // folded into it above), their rule prose names the playbook, and only
       // an ACTIVE playbook declares them — converge when any of them moved
       // (idempotent otherwise).
+      // An agent's request that leaves the playbook not active only retires,
+      // which it may not do: that is left to the fact owed above
+      // (`builtin:left-playbook-retires-its-starts`), with no warning.
       if (
-        input.subjectProfile !== undefined ||
-        input.name !== undefined ||
-        (input.status !== undefined && input.status !== existing.status)
+        (input.subjectProfile !== undefined ||
+          input.name !== undefined ||
+          (input.status !== undefined && input.status !== existing.status)) &&
+        !(actingAgentOf(input.agentUserId) && updated.status !== "active")
       ) {
-        await convergeActivatorsAfterWrite(updated.id, {
+        const notChanged = await convergeActivatorsAfterWrite(updated.id, {
           userId: ctx.userId,
           agentUserId: input.agentUserId,
           ...startPassOf(ctx),
         });
+        if (notChanged?.length)
+          warned = { warnings: [...toolWarnings, ...notChanged] };
       }
 
       return {
@@ -3482,18 +3566,43 @@ export const playbooksRouter = router({
         };
       }
 
-      const [archived] = await database
-        .update(playbooks)
-        .set({ status: "archived", updatedAt: new Date() })
-        .where(eq(playbooks.id, input.id))
-        .returning();
+      const { archived, owedStatus } = await database.transaction(
+        async (tx) => {
+          const [row] = await tx
+            .update(playbooks)
+            .set({ status: "archived", updatedAt: new Date() })
+            .where(eq(playbooks.id, input.id))
+            .returning();
+          return {
+            archived: row,
+            owedStatus: await owePlaybookStatusChanges(tx, {
+              changes: [
+                {
+                  playbookId: input.id,
+                  from: existing.status,
+                  to: "archived",
+                },
+              ],
+              userId: ctx.userId,
+              workspaceId: existing.workspaceId,
+              agentUserId: input.agentUserId,
+            }),
+          };
+        }
+      );
+      await dispatchOwed(owedStatus);
 
       // An archived playbook is not live: it declares no live activator (its
-      // schedule included), so this pass retires its activator rules.
-      await convergeActivatorsAfterWrite(archived!.id, {
-        userId: ctx.userId,
-        agentUserId: input.agentUserId,
-      });
+      // schedule included). A person's archive retires its start rules now. An
+      // agent's own request does not try: it may not change a rule, so the
+      // fact owed above has `builtin:left-playbook-retires-its-starts` do it,
+      // as the playbook's owner, and nothing here warns that it "works as before".
+      if (!actingAgentOf(input.agentUserId)) {
+        await convergeActivatorsAfterWrite(archived!.id, {
+          userId: ctx.userId,
+          agentUserId: input.agentUserId,
+        });
+      }
 
       return {
         playbook: archived as Playbook,
