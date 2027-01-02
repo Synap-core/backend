@@ -2,7 +2,8 @@
 /**
  * A page that is open when the console switches between light and dark is
  * drawn again, once, and whole in the new theme: the console's stored page
- * (`HtmlFrame`) and a published one (`PublishedPageFrame`).
+ * (`HtmlFrame`) and a published one (`PublishedPageFrame`). And one that opens
+ * in the dark is drawn once, dark: no light page first.
  *
  * Why it exists (2 Jan 2027, a live deck): the frame read the console's
  * colours while the switch was being drawn, before the theme provider puts the
@@ -52,6 +53,17 @@ const COLOURS: Record<Mode, Record<string, string>> = {
 };
 const PAGE =
   '<!doctype html><html><head></head><body><div style="color:var(--synap-text)">Words</div></body></html>';
+/** The theme provider, set as the console and the public pages set it. */
+const themed = (children: ReactElement | null) => (
+  <ThemeProvider
+    attribute="class"
+    defaultTheme="dark"
+    enableSystem
+    disableTransitionOnChange
+  >
+    {children}
+  </ThemeProvider>
+);
 const FRAMES: [string, () => ReactElement][] = [
   [
     "a stored page",
@@ -120,6 +132,36 @@ const wears = (mode: Mode) => {
   }
 };
 
+/** Every document a frame is given from here on. */
+function watched() {
+  const documents = new Set<string>();
+  const watch = new MutationObserver((changes) => {
+    // One that was replaced at once counts too.
+    const added = changes.flatMap((c) => [...c.addedNodes]) as Element[];
+    for (const el of [box, ...added].filter((n) => n instanceof Element)) {
+      const frame = el.matches("iframe") ? el : el.querySelector("iframe");
+      if (frame) documents.add((frame as HTMLIFrameElement).srcdoc);
+    }
+  });
+  watch.observe(box, { childList: true, subtree: true, attributes: true });
+  return { documents, watch };
+}
+
+describe.each(FRAMES)("%s, opened in the dark", (_, drawn) => {
+  it("is drawn once, dark", async () => {
+    window.localStorage.setItem("theme", "dark");
+    // The page around it is there first: its text comes from a read.
+    await act(async () => root.render(themed(null)));
+    await settle();
+    const { documents, watch } = watched();
+    await act(async () => root.render(themed(drawn())));
+    await settle();
+    watch.disconnect();
+    wears("dark");
+    expect(documents.size).toBe(1);
+  });
+});
+
 describe.each(FRAMES)("%s, open while the console switches", (_, drawn) => {
   it.each([
     ["dark", "light"],
@@ -130,24 +172,12 @@ describe.each(FRAMES)("%s, open while the console switches", (_, drawn) => {
       window.localStorage.setItem("theme", from);
       // As the page's own script does before anything is drawn.
       document.documentElement.classList.add(from);
-      await act(async () =>
-        root.render(
-          <ThemeProvider
-            attribute="class"
-            defaultTheme="dark"
-            enableSystem
-            disableTransitionOnChange
-          >
-            {drawn()}
-          </ThemeProvider>
-        )
-      );
+      await act(async () => root.render(themed(drawn())));
       await settle();
       wears(from);
 
-      const documents = new Set([told()]);
-      const watch = new MutationObserver(() => documents.add(told()));
-      watch.observe(box, { childList: true, subtree: true, attributes: true });
+      const { documents, watch } = watched();
+      documents.add(told());
       window.localStorage.setItem("theme", to);
       await act(async () => {
         window.dispatchEvent(

@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 /**
  * When a page is said to have left for another address (`useFrameLoad`), with
- * the real frames in a real DOM, for a stored page (`HtmlFrame`) and a module
- * cell (`ModuleFrame`):
+ * the real frames in a real DOM, for a stored page (`HtmlFrame`), a module
+ * cell (`ModuleFrame`) and a published page (`PublishedPageFrame`):
  *
  *  - its content changes before the first document has loaded, and both loads
  *    arrive late: it has not left (seen once on a live page, 2 Jan 2027: it
@@ -33,6 +33,7 @@ vi.mock("../../../../lib/trpc", () => {
 
 import { HtmlFrame } from "./html-frame";
 import { ModuleFrame } from "./module-frame";
+import { PublishedPageFrame } from "../../public-copy/published-page-frame";
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -66,6 +67,15 @@ const FRAMES: [string, (words: string) => ReactElement][] = [
         hostModules={MODULES}
         identity={IDENTITY}
         workspaceId={null}
+        title="Plan"
+      />
+    ),
+  ],
+  [
+    "a published page",
+    (words) => (
+      <PublishedPageFrame
+        page={`<!doctype html><html><body><p>${words}</p></body></html>`}
         title="Plan"
       />
     ),
