@@ -7503,7 +7503,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Before first use: synap_load_skill(\"system/surfaces/make-a-board\"). Put things on a whiteboard, or change what it holds, in ONE governed write. Name the board by `viewId` (synap_list_views) or by `place`: the first placement makes a place's board. Give structure, not positions: `resources` CREATES `section`s in reading order and the pieces in each (`parent`), and the board sets every size and place. Link pieces with `arrow`: they read left to right. They appear at once, marked pending until the person keeps or rejects them. Views draw in pod admin only as list, grid, gallery, kanban or pipeline. `arrange` puts pieces already there in sections and lays them out again. `update` nudges one piece; it, `arrange` and `remove` act at once on your own pending pieces and are proposals on any other: `proposed` is success. The reply gives each piece's box and `layout`, the faults to fix. The same `idempotencyKey` retries: it replaces, never duplicates, and never resets a shape the person kept. A refusal (an error with a `reason`) wrote nothing. `timeout`: the write may have landed, retry the same call.",
+        "Before first use: synap_load_skill(\"system/surfaces/make-a-board\"). Put things on a whiteboard, or change what it holds, in ONE governed write. Name the board by `viewId` (synap_list_views) or by `place`: the first placement makes a place's board. Give structure, not positions: `resources` CREATES `section`s in reading order and the pieces in each (`parent`), and the board sets every size and place. Link pieces with `arrow`: they read left to right. They appear at once, marked pending until the person keeps or rejects them. Views draw in pod admin only as list, grid, gallery, kanban or pipeline. `arrange` puts pieces already there in sections and lays them out again. `update` nudges one piece; it, `arrange` and `remove` act at once on your own pending, untouched pieces and are proposals on any other: `proposed` is success. The reply gives each piece's box and `layout`, the faults to fix. The same `idempotencyKey` retries: it replaces, never duplicates, and never resets a shape the person kept or changed. A refusal (an error with a `reason`) wrote nothing. `timeout`: the write may have landed, retry the same call.",
       input: z.object({
         viewId: z
           .string()
@@ -7546,9 +7546,7 @@ export function toolDefinitions() {
         idempotencyKey: z
           .string()
           .optional()
-          .describe(
-            "Retry key: the same key places the same shape ids (a retry replaces)."
-          ),
+          .describe("Retry key: the same key, the same shape ids."),
         workspaceId: z
           .string()
           .optional()

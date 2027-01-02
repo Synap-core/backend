@@ -79,9 +79,9 @@ export interface YjsRoomApplyRequest {
   documentId: string;
   /**
    * Records to CREATE. One whose id the board already holds is written only
-   * while it is still pending and the same actor placed it; otherwise it is
-   * left alone and reported in `skipped` (a shape the person kept is never
-   * reset).
+   * while it is still pending, the same actor placed it and nobody changed it
+   * since; otherwise it is left alone and reported in `skipped` (a shape the
+   * person kept, moved or edited is never reset).
    */
   put?: Array<{ id: string; typeName: string } & Record<string, unknown>>;
   /**
@@ -105,11 +105,16 @@ export interface YjsRoomApplyRequest {
    * never see them as patches. Applied before `patch`; `moved` says it was.
    */
   move?: YjsShapeMove[];
+  /**
+   * The patches are an agent's: how it leaves its pending pieces is recorded
+   * again, so its own write never reads as the person's.
+   */
+  byAgent?: boolean;
   /** Shape ids to delete: their children and bindings go with them. */
   remove?: string[];
   /**
    * Changes let through because they touch only pieces `by` placed and nobody
-   * kept yet: judged again on the live board, refused whole
+   * kept or changed yet: judged again on the live board, refused whole
    * (`not_own_pending`) when that is no longer true. A field of its own, so a
    * realtime server that does not know the rule never applies them unjudged.
    */

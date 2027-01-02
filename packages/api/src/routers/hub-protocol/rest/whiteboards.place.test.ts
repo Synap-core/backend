@@ -1166,8 +1166,19 @@ describe("every gate runs before any write; one write carries everything granted
     });
     expect(m.applies).toHaveLength(1);
     expect(Object.keys(m.applies[0]).sort()).toEqual(
-      ["documentId", "origin", "patch", "put", "remove"].sort()
+      // `byAgent`: an agent's own write never reads as the person's.
+      ["byAgent", "documentId", "origin", "patch", "put", "remove"].sort()
     );
+  });
+
+  // Reverting line: place-on-board `patchOf`, `agentUserId ? … : {}`.
+  it("a person's own call says no agent patches", async () => {
+    await place(
+      { update: [{ shapeId: "shape:s", x: 1 }] },
+      { agentUserId: undefined }
+    );
+    expect(m.applies[0]).toHaveProperty("patch");
+    expect(m.applies[0]).not.toHaveProperty("byAgent");
   });
 
   it("an agent's update or removal beyond its grant is a proposal (proposeBeyondGrant), a create is not", async () => {
@@ -1201,7 +1212,16 @@ describe("every gate runs before any write; one write carries everything granted
 });
 
 describe("the ids a call names are checked, and the card shows the row", () => {
-  it("an entity card shows what the ROW says, not what the agent wrote", async () => {
+  // Reverting line: records.ts `properties: {}` with the row's fields read back
+  // in `resolveBoardReferences`.
+  it("an entity card shows what the ROW says, and stores nothing else of it", async () => {
+    m.entityRows = [
+      {
+        ...m.entityRows[0]!,
+        properties: { secret: "the row's" },
+        status: "the row's",
+      },
+    ];
     await place({
       resources: [
         {
@@ -1218,6 +1238,10 @@ describe("the ids a call names are checked, and the card shows the row", () => {
       entityType: "task",
       properties: {},
     });
+    // Neither on the board nor in the request a person may review.
+    const written = JSON.stringify([m.applies, m.gateCalls]);
+    expect(written).not.toContain("the row's");
+    expect(written).not.toContain("spoofed");
   });
 
   it("an entity that does not exist or is not readable refuses the whole call", async () => {

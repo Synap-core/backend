@@ -19,6 +19,7 @@
  */
 
 import { inArray } from "drizzle-orm";
+import { boardTextWithoutRecordCopies } from "@synap-core/types/whiteboard";
 import { storage } from "@synap/storage";
 import type { db as DbClient } from "../client-pg.js";
 import { documents } from "../schema/documents.js";
@@ -87,6 +88,7 @@ export async function loadDocumentBodyTexts(
   const rows = await db
     .select({
       id: documents.id,
+      type: documents.type,
       storageKey: documents.storageKey,
       mimeType: documents.mimeType,
       metadata: documents.metadata,
@@ -112,7 +114,13 @@ export async function loadDocumentBodyTexts(
         failed.set(row.id, err instanceof Error ? err.message : String(err));
         return;
       }
-      const text = documentVersionContentPreview(body, mimeType);
+      // A board's file may hold copies of records its reader cannot open.
+      const text = documentVersionContentPreview(
+        row.type === "whiteboard"
+          ? (boardTextWithoutRecordCopies(body.toString("utf-8")) ?? "")
+          : body,
+        mimeType
+      );
       if (!text || isYjsStateText(text)) return;
       texts.set(
         row.id,

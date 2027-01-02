@@ -31,6 +31,7 @@
  */
 
 import type * as Y from "yjs";
+import { withoutRecordCopy } from "@synap-core/types/whiteboard";
 import { ROOM_META_KEYS, roomMeta } from "./document-room.js";
 
 /** What the room says when a whiteboard's saved content failed to load. */
@@ -67,6 +68,29 @@ export function whiteboardLoadFailure(
   doc: Y.Doc
 ): WhiteboardLoadFailure | undefined {
   return failedRooms.get(doc);
+}
+
+/**
+ * Keep a room free of the copies older boards and older apps hold of the
+ * records their cards show (`withoutRecordCopy`), whichever way a card comes
+ * in: the load, a client's update, a restored version, the place door. Only
+ * the records a transaction touched are looked at. Yjs drops what is replaced
+ * (the room collects garbage), so the next person to open the board never
+ * receives it; those already on it do, for the moment before the clean one.
+ */
+export function keepRecordCopiesOut(doc: Y.Doc, records: Y.Map<unknown>): void {
+  records.observe((event) => {
+    const clean: Array<[string, unknown]> = [];
+    for (const id of event.keysChanged as Set<string>) {
+      const record = records.get(id);
+      const without = withoutRecordCopy(record);
+      if (without !== record) clean.push([id, without]);
+    }
+    if (clean.length === 0) return;
+    doc.transact(() => {
+      for (const [id, record] of clean) records.set(id, record);
+    });
+  });
 }
 
 /** A room's records as text, whatever order they came in: to tell a change. */

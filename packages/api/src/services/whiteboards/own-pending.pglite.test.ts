@@ -345,7 +345,8 @@ describe("my own pending pieces", () => {
       x: 50,
       props: { w: 300, content: "Better" },
     });
-    expect(h.board["shape:a"].meta).toEqual(marks);
+    // Its marks stand, beside how the agent left it (`asWritten`).
+    expect(h.board["shape:a"].meta).toMatchObject(marks);
     expect(h.board["shape:b"]).toBeUndefined();
     expect(h.applies).toHaveLength(1);
   });
@@ -400,6 +401,25 @@ describe("anything else goes to review, whole", () => {
     });
     expect(result.warnings?.join(" ")).toContain("shape:kept");
     expect(result.warnings?.join(" ")).not.toContain("shape:a ");
+  });
+
+  // Reverting line: own-pending `blockers.set(id, "changed")`; place-on-board
+  // `b.reason === "changed"` (the words).
+  it("its own piece the person moved: reviewed, said why, and it still waits for them", async () => {
+    await door({ update: [{ shapeId: "shape:a", x: 50 }] });
+    h.applies = [];
+    await q(`delete from proposals`);
+    h.board["shape:a"] = { ...h.board["shape:a"], x: 700 };
+    const result = await expectReviewed({
+      update: [{ shapeId: "shape:a", x: 50 }],
+    });
+    expect(result.warnings?.join(" ")).toContain(
+      "shape:a (the person moved or changed it)"
+    );
+    expect(h.board["shape:a"]).toMatchObject({
+      x: 700,
+      meta: { pending: true },
+    });
   });
 
   // Reverting line: own-pending `new Set(shapeDescendantIds(current, named))`.

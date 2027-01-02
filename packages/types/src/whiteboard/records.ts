@@ -69,6 +69,8 @@ export const BOARD_PLACEMENT_META_KEYS = {
   placedAt: "placedAt",
   /** synap-app's "fit me to my media once" flag on a default-size card. */
   fitToMedia: "fitToMedia",
+  /** How an agent left its pending piece (`own-pending.ts`). */
+  wrote: "wrote",
 } as const;
 
 /** Shape `meta` keys of a conversation frame (the chat app's own). FROZEN. */
@@ -122,9 +124,6 @@ type PlaceableBoardResourceKind =
       entityType?: string | null;
       profileId?: string | null;
       title?: string | null;
-      properties?: Record<string, unknown>;
-      status?: string;
-      updatedAt?: string;
     }
   | {
       kind: "view";
@@ -1195,10 +1194,8 @@ export function buildPlacementRecords(
           entityType: resource.entityType ?? "entity",
           profileId: resource.profileId ?? null,
           title: resource.title ?? "Untitled",
-          properties: resource.properties ?? {},
-          status: resource.status ?? "active",
-          progress: 0,
-          updatedAt: resource.updatedAt,
+          // Nothing else of the record (`record-copy.ts`).
+          properties: {},
         },
         {
           ...(fit ? { [BOARD_PLACEMENT_META_KEYS.fitToMedia]: true } : {}),

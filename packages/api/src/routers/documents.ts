@@ -67,6 +67,10 @@ import { madePagesOf } from "../services/make-page/made-pages.js";
 import { isPdfRecipe, parseRecipe } from "@synap-core/markdown-core/made-page";
 import { takeOverEditedSections } from "../services/document-patch/take-over-edited-sections.js";
 
+import {
+  isBoardDocument,
+  servedBoardBody,
+} from "../services/whiteboards/served-board-body.js";
 import { readPagePicture } from "../services/pages/page-preview-read.js";
 import { DOCUMENT_IMAGE_SRC_MAX_CHARS } from "@synap-core/types/cell-bridge";
 import { readDocumentImage } from "../services/surfaces/document-image.js";
@@ -1286,7 +1290,10 @@ export const documentsRouter = router({
         await assertGuestMayReadVersion(document, version.id);
       }
 
-      const content = await readDocumentVersionContent(version);
+      const stored = await readDocumentVersionContent(version);
+      const content = isBoardDocument(document.type)
+        ? (servedBoardBody(stored, document.id) ?? "")
+        : stored;
 
       return {
         ...version,

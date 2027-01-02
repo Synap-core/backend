@@ -41,6 +41,7 @@ import {
   getViewCategory,
 } from "../views.js";
 import { validateViewConfig } from "@synap-core/types";
+import { boardWithoutRecordCopies } from "@synap-core/types/whiteboard";
 
 // Re-export for external use
 export { ViewContentSchema, getViewCategory };
@@ -582,10 +583,12 @@ export const hubViewsRouter = router({
         });
       }
 
+      // Before it is filed: a proposal is read by people too.
+      const store = boardWithoutRecordCopies(input.store);
       const content = {
         version: input.version,
         category: "canvas",
-        ...(input.store !== undefined ? { store: input.store } : {}),
+        ...(store !== undefined ? { store } : {}),
         ...(input.elements !== undefined ? { elements: input.elements } : {}),
         ...(input.embeddedEntities !== undefined
           ? { embeddedEntities: input.embeddedEntities }
@@ -634,7 +637,7 @@ export const hubViewsRouter = router({
         data: {
           id: input.viewId,
           version: input.version,
-          store: input.store,
+          store,
           elements: input.elements,
           embeddedEntities: input.embeddedEntities,
           ...(input.baseContentVersion !== undefined
@@ -674,7 +677,7 @@ export const hubViewsRouter = router({
 
       const result = await caller.updateContent({
         viewId: input.viewId,
-        store: input.store,
+        store,
         elements: input.elements,
         embeddedEntities: input.embeddedEntities,
         version: input.version,

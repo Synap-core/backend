@@ -27,9 +27,10 @@
  *    changes to shapes and is governed as such.
  *  - An agent's change to ITS OWN pieces the person has not kept (founder,
  *    28 Dec 2026) is judged as a placement, so it applies at once by default.
- *    The board says whose they are (`ownPendingBlockers`), here and again
- *    under the board's lock; one other piece touched sends the whole change
- *    to the gates above, as before.
+ *    The board says whose they are, and whether the person moved, resized or
+ *    edited one since (`ownPendingBlockers`), here and again under the board's
+ *    lock; one such piece, or one other, sends the whole change to the gates
+ *    above, as before. A piece the person changed stays pending.
  *
  * WRITE: the realtime bridge `POST /yjs/:roomId/apply` (open room: one Y
  * transaction, saved at once; closed: the stored file, under the room's lock).
@@ -62,7 +63,6 @@ import {
   BOARD_PLACE_FAILURES,
   BOARD_IMAGE_CALL_MAX_BYTES,
   BOARD_IMAGE_ONE_SOURCE_MESSAGE,
-  BOARD_PROPS_MAX_CHARS,
   BoardApplyError,
   BoardBuildError,
   EMBED_CELL_GRID_SIZE,
@@ -203,7 +203,7 @@ function realtimeUrl(): string {
  * Any answer but a 200 is a refusal with a reason; a realtime server that
  * does not answer is `unavailable`; one that answers too late is `timeout`
  * (the write MAY have landed). Retry is safe either way (records replace
- * themselves by id while pending; a kept shape is never reset).
+ * themselves by id while pending; a shape kept or changed is never reset).
  */
 export async function applyToBoard(
   board: Pick<ResolvedBoard, "roomId" | "documentId">,
@@ -813,9 +813,6 @@ export async function resolveBoardReferences(
           profileId: entities.profileId,
           workspaceId: entities.workspaceId,
           homeWorkspaceId: entities.homeWorkspaceId,
-          properties: entities.properties,
-          status: entities.status,
-          updatedAt: entities.updatedAt,
         })
         .from(entities)
         .where(
@@ -941,22 +938,12 @@ export async function resolveBoardReferences(
       const row = entityById.get(r.entityId);
       if (!row || !inConfined(row.workspaceId, row.homeWorkspaceId))
         throw notFound("Entity", r.entityId);
-      const properties =
-        row.properties && typeof row.properties === "object"
-          ? (row.properties as Record<string, unknown>)
-          : {};
       return {
         kind: "entity",
         entityId: row.id,
         entityType: row.type,
         profileId: row.profileId,
         title: row.title,
-        properties:
-          JSON.stringify(properties).length <= BOARD_PROPS_MAX_CHARS
-            ? properties
-            : {},
-        ...(row.status ? { status: row.status } : {}),
-        updatedAt: row.updatedAt?.toISOString(),
       };
     }
     if (r.kind === "view") {
@@ -1108,7 +1095,9 @@ export async function applyPlacement(
   const built = await buildPlacement(input);
   const reply = await applyToBoard(input.board, {
     put: built.records,
-    ...(built.touch.length > 0 ? { patch: built.touch } : {}),
+    ...(built.touch.length > 0
+      ? { patch: built.touch, ...agentMark(input.placedBy.agentUserId) }
+      : {}),
     origin: placeOrigin(input.placedBy),
   });
   return createdPart(built.shapeIds, reply, input.pending);
@@ -1123,6 +1112,7 @@ export async function applyShapeChanges(input: {
 }): Promise<{ target: "live" | "stored"; shapeIds: string[] }> {
   const reply = await applyToBoard(input.board, {
     ...asWrite(input.update),
+    ...agentMark(input.actor.agentUserId),
     ...(input.remove?.length ? { remove: [...input.remove] } : {}),
     origin: placeOrigin(input.actor),
   });
@@ -1134,6 +1124,12 @@ export async function applyShapeChanges(input: {
     ],
   };
 }
+
+/** Whether an agent makes the changes (`BoardApplyOps.byAgent`). */
+const agentMark = (
+  agentUserId: string | null | undefined
+): Pick<YjsRoomApplyRequest, "byAgent"> =>
+  agentUserId ? { byAgent: true } : {};
 
 function placeOrigin(by: BoardPlacedBy): string {
   return `synap-place:${by.agentUserId ?? by.userId}`;
@@ -1585,13 +1581,17 @@ export async function placeOnBoard(
     [...update.map((u) => u.shapeId), ...remove].some(
       (id) =>
         !blocked.has(id) ||
-        blockers.some((b) => b.shapeId === id && b.reason === "repoints")
+        blockers.some(
+          (b) =>
+            b.shapeId === id &&
+            (b.reason === "repoints" || b.reason === "changed")
+        )
     ) &&
     [result.updated, result.removed].some((p) => p?.status === "proposed")
   ) {
     result.warnings = [
       ...(result.warnings ?? []),
-      `This change goes to review whole, because it touches more than your own pending pieces: ${describeOwnPendingBlockers(blockers)}.`,
+      `This change goes to review whole, because it touches more than your own pending pieces as you left them: ${describeOwnPendingBlockers(blockers)}.`,
     ];
   }
 
@@ -1632,6 +1632,7 @@ export async function placeOnBoard(
       ...(built ? { put: built.records } : {}),
       ...(patches.length > 0 ? { patch: patches } : {}),
       ...(direct.move ? { move: direct.move } : {}),
+      ...agentMark(agentUserId),
       ...(removal ? { remove: removal } : {}),
       ...(ownWrite ? { own: ownWrite } : {}),
       origin: placeOrigin(actor),
@@ -1650,7 +1651,7 @@ export async function placeOnBoard(
     throw err instanceof BoardPlaceError && err.reason === "not_own_pending"
       ? new BoardPlaceError(
           "not_own_pending",
-          `${err.message} Read the board again: a change to a piece the person kept is a proposal.`
+          `${err.message} Read the board again: a change to a piece the person kept, moved or changed is a proposal.`
         )
       : err;
   }

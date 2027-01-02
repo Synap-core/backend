@@ -29,6 +29,7 @@ import { createLogger } from "@synap-core/core";
 import {
   boardRoomId,
   boardStoreMapName,
+  boardWithoutRecordCopies,
   readStoredBoardBody,
   type BoardLayoutReport,
 } from "@synap-core/types/whiteboard";
@@ -407,11 +408,12 @@ export async function loadBoardRecords(
   };
 }
 
+/** The same records from the open room or an older file: one content version. */
 function asRecordMap(records: unknown): Record<string, unknown> {
   return typeof records === "object" &&
     records !== null &&
     !Array.isArray(records)
-    ? (records as Record<string, unknown>)
+    ? boardWithoutRecordCopies(records as Record<string, unknown>)
     : {};
 }
 
