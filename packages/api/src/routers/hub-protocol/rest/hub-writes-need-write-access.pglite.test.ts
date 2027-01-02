@@ -473,6 +473,10 @@ describe("POST /agent-runs", () => {
   };
 
   it("a viewer of the space is refused and no run is owed; an editor records it", async () => {
+    await q(
+      `insert into users (id, email, user_type, created_by_user_id) values ($1,$2,'agent',$3)`,
+      [run.agentUserId, `${run.agentUserId}@example.test`, EDITOR]
+    );
     const denied = await call(person(VIEWER), "POST", "/agent-runs", run);
     expect(denied.status, await denied.clone().text()).toBe(403);
     expect(h.owed).toHaveLength(0);
@@ -481,6 +485,18 @@ describe("POST /agent-runs", () => {
     expect(ok.status, await ok.clone().text()).toBe(200);
     expect(h.owed).toHaveLength(1);
     expect(h.owed[0]).toMatchObject({ userId: EDITOR, workspaceId: WS });
+  });
+
+  it("a run of somebody else's agent is refused", async () => {
+    const theirs = randomUUID();
+    await q(
+      `insert into users (id, email, user_type, created_by_user_id) values ($1,$2,'agent',$3)`,
+      [theirs, `${theirs}@example.test`, OWNER]
+    );
+    const named = { ...run, agentUserId: theirs, runStatus: "failed" };
+    const res = await call(person(EDITOR), "POST", "/agent-runs", named);
+    expect(res.status, await res.clone().text()).toBe(403);
+    expect(h.owed).toHaveLength(0);
   });
 });
 

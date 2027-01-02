@@ -101,7 +101,7 @@
       "id": "@synap/feed-service",
       "dir": "packages/feed-service",
       "measured": "0 total \u2014 both its src and stale-dist copies fail to collect: 'Invalid configuration: database.url' (2026-08-03, no local Postgres)",
-      "why": "Same two blockers apps/api had until 2026-10-26: needs Postgres, and collects dist/** alongside src/**."
+      "why": "Runs in the Full suite since 2027-01-02 (its config sets a placeholder DATABASE_URL and leaves dist/** out). No floor recorded here yet."
     },
     {
       "id": "@synap-core/core",

@@ -391,7 +391,7 @@ export function registerCommandsRoutes(app: HubHono): void {
 
     const ctxAgentUserId = c.get("agentUserId") as string | undefined;
     const resolvedAgentUserId =
-      (body.agentUserId as string | undefined) ?? ctxAgentUserId;
+      (body.agentUserId as string | undefined) || ctxAgentUserId;
     const actorResolution = await resolveActorId(resolvedAgentUserId, userId);
     if ("error" in actorResolution)
       return c.json({ error: actorResolution.error }, 400);

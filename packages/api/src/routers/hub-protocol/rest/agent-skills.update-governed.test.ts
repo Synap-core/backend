@@ -28,6 +28,8 @@ vi.mock("@synap/database", async (importOriginal) => {
   selectChain.from = () => selectChain;
   selectChain.where = () => selectChain;
   selectChain.limit = async () => (h.existing ? [h.existing] : []);
+  // The row locked for the write (`lockAsJudged`): the row the door judged.
+  selectChain.for = async () => (h.existing ? [h.existing] : []);
   const db = {
     select: () => selectChain,
     update: () => ({

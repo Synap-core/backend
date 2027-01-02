@@ -125,7 +125,7 @@ export function registerWidgetDefinitionsRoutes(app: HubHono): void {
     // checkPermissionOrPropose — forging attribution onto another user's agent
     // (assertMayActAs validates userId only). Mirrors cell-instances / commands.
     const resolvedAgentUserId =
-      (body.agentUserId as string | undefined) ??
+      (body.agentUserId as string | undefined) ||
       (c.get("agentUserId") as string | undefined);
     const actorResolution = await resolveActorId(resolvedAgentUserId, userId);
     if ("error" in actorResolution)

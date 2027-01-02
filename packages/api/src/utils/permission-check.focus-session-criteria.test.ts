@@ -207,6 +207,17 @@ describe("an AI update that writes CRITERIA is floored to a proposal", () => {
     expect(mockInsertPendingProposal).not.toHaveBeenCalled();
   });
 
+  it("a START the door says needs the person (a check of the agent's own that runs a verb) is floored", async () => {
+    const perm = await checkPermissionOrPropose({
+      ...aiUpdate({ criteria: [CRITERION] }),
+      action: "create" as const,
+      criteriaNeedReview: true,
+    });
+    expect(criteriaChangeArg()).toBe(true);
+    expect(forceProposeArg()).toBe(false);
+    expect(perm).toMatchObject({ granted: false, proposalId: "proposal-1" });
+  });
+
   it("the agent's OWN session (the door proved it, C6): its criteria change applies directly", async () => {
     const perm = await checkPermissionOrPropose({
       ...aiUpdate({ criteria: [CRITERION] }),

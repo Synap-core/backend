@@ -80,6 +80,7 @@ import {
 import { resolveIntelligenceService } from "../utils/intelligence-routing.js";
 import { gateCapabilityExecution } from "../services/capabilities/gate-capability-execution.js";
 import { createPendingProposal } from "../utils/permission-check.js";
+import { refuseInCheck } from "../services/capabilities/check-scope.js";
 import { grantWriteDenial } from "../utils/grant-write-check.js";
 import {
   resolveNotEnabledRefusal,
@@ -4636,6 +4637,8 @@ export async function triggerProviderAction(
 
   // ── Parse scheme://rest from the resolved credentialRef and pick the handler ─
   const scheme = parseCredentialRef(credentialRef)?.scheme;
+  // A tool server takes any call the same way: nothing says it only reads.
+  if (scheme === "mcp") refuseInCheck(`a call to ${provider}`);
   const handler =
     scheme && Object.hasOwn(SCHEME_HANDLERS, scheme)
       ? SCHEME_HANDLERS[scheme as CredentialRefScheme]

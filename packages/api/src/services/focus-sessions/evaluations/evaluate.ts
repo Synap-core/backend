@@ -6,8 +6,9 @@
  *                or under the check's own key (`evidence-name.ts`).
  *                No evidence posted ⇒ nothing is recorded (not a fail).
  *   capability — the criterion's capability verb, via `executeCapability` with
- *                `suppressProposal` (a check never files a proposal). The run's
- *                result must carry a boolean `passed`; anything else — including
+ *                `suppressProposal` (a check never files a proposal) and
+ *                `requireReadOnly` (a check only measures: a verb that may
+ *                change something is not run). The run's result must carry a boolean `passed`; anything else — including
  *                an execution ERROR — is `unmeasured` with the reason, never `fail`.
  *                `session.facts` is answered here, from what the POD recorded
  *                (`session-facts.ts`): no fact yet records nothing, and a pass
@@ -61,6 +62,8 @@ import {
   type AiFailureClass,
 } from "../../../utils/ai-failure.js";
 import { executeCapability } from "../../capabilities/execute-capability.js";
+import { runAsCheck } from "../../capabilities/check-scope.js";
+import { isNotMeasurable } from "../../capabilities/measure-check-read.js";
 import {
   MEASURE_CHECK_VERB,
   describeMeasure,
@@ -503,29 +506,44 @@ export async function evaluateSession(
         );
         continue;
       }
-      const run = await executeCapability({
-        verbId,
-        parameters: {
-          // The criterion's own arguments (`check.params`, P8: a measure's
-          // op, params and bar) first, so the evaluator's own keys win.
-          ...(c.check.params ?? {}),
+      const { verdict, rationale, evidence } = await runAsCheck(() =>
+        executeCapability({
+          verbId,
+          parameters: {
+            // The criterion's own arguments (`check.params`, P8: a measure's
+            // op, params and bar) first, so the evaluator's own keys win.
+            ...(c.check.params ?? {}),
+            sessionId,
+            criterionKey: c.key,
+            // The outcome this criterion checks (`outputKey`), with its `ref`,
+            // so a verb that reads the world (a GitHub PR read) can find WHAT
+            // to check without a second lookup (plan v5 T2).
+            ...outcomeParameter(session.expectedOutputs, c),
+          },
+          workspaceId: session.workspaceId,
+          userId,
+          agentUserId,
+          suppressProposal: true,
+          // A check only measures, whoever declared it (a session, a playbook, a
+          // goal): a verb that may change something is not run, and the criterion
+          // is unmeasured with that reason. What holds for it holds for all it
+          // calls (`runAsCheck`).
+          requireReadOnly: true,
+          // A check run is a measurement, not work: the event only, never a
+          // "Ran capability …" recall fact per attempt.
+          observability: "mirror",
           sessionId,
-          criterionKey: c.key,
-          // The outcome this criterion checks (`outputKey`), with its `ref`,
-          // so a verb that reads the world (a GitHub PR read) can find WHAT
-          // to check without a second lookup (plan v5 T2).
-          ...outcomeParameter(session.expectedOutputs, c),
-        },
-        workspaceId: session.workspaceId,
-        userId,
-        agentUserId,
-        suppressProposal: true,
-        // A check run is a measurement, not work: the event only, never a
-        // "Ran capability …" recall fact per attempt.
-        observability: "mirror",
-        sessionId,
+        })
+      ).then(capabilityVerdict, (err: unknown) => {
+        // An answer about the check (nothing to count, refused by name) is its
+        // grade, and the next criterion is graded; a failed read throws.
+        if (!isNotMeasurable(err)) throw err;
+        return {
+          verdict: "unmeasured" as const,
+          rationale: err.message,
+          evidence: undefined,
+        };
       });
-      const { verdict, rationale, evidence } = capabilityVerdict(run);
       await record(c, verdict, {
         evaluatorId: verbId,
         rationale,

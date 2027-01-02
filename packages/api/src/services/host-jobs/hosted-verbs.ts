@@ -33,6 +33,7 @@
  * `stillRunning`, its `hostJobId` the handle to read it later.
  */
 
+import { refuseInCheck } from "../capabilities/check-scope.js";
 import {
   and,
   desc,
@@ -422,6 +423,7 @@ export async function planRecipeRun(
 export async function queueRecipeRun(
   input: QueueRecipeRunInput
 ): Promise<QueueRecipeRunResult> {
+  refuseInCheck("a job on a computer");
   const planned = await planRecipeRun(input);
   if (!planned.ok) return planned;
   const { candidate, computer, recipe, values, workspaceId } = planned.plan;

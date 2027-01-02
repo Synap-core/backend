@@ -87,6 +87,7 @@ function buildApp() {
       ["hub-protocol.read", "hub-protocol.write"] as never
     );
     c.set("userId" as never, USER as never);
+    c.set("agentUserId" as never, "agent-1" as never);
     await next();
   });
   registerEventsRoutes(app as never);

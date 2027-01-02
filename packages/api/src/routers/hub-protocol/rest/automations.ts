@@ -304,7 +304,7 @@ export function registerAutomationsRoutes(app: HubHono): void {
 
     const ctxAgentUserId = c.get("agentUserId") as string | undefined;
     const resolvedAgentUserId =
-      (body.agentUserId as string | undefined) ?? ctxAgentUserId;
+      (body.agentUserId as string | undefined) || ctxAgentUserId;
     const actorResolution = await resolveActorId(
       resolvedAgentUserId,
       acting.userId
@@ -619,7 +619,7 @@ export function registerAutomationsRoutes(app: HubHono): void {
     // field explicitly) still routes through the governance gate.
     const ctxAgentUserId = c.get("agentUserId") as string | undefined;
     const resolvedAgentUserId =
-      (body.agentUserId as string | undefined) ?? ctxAgentUserId;
+      (body.agentUserId as string | undefined) || ctxAgentUserId;
     const actorResolution = await resolveActorId(
       resolvedAgentUserId,
       acting.userId

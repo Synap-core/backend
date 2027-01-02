@@ -20,6 +20,7 @@ const h = vi.hoisted(() => ({
   runResolvedSkill: vi.fn(),
   runSkill: vi.fn(),
   metadataSet: vi.fn(),
+  countFails: false,
 }));
 
 vi.mock("@synap/database", async (importOriginal) =>
@@ -28,7 +29,11 @@ vi.mock("@synap/database", async (importOriginal) =>
       update: () => ({
         set: (v: unknown) => {
           h.metadataSet(v);
-          return { where: async () => undefined };
+          return {
+            where: async () => {
+              if (h.countFails) throw new Error("count failed");
+            },
+          };
         },
       }),
     },
@@ -133,6 +138,21 @@ describe("skills.execute — through the one post-gate runner", () => {
     );
     // A delivered run counts on the skill.
     expect(h.metadataSet).toHaveBeenCalledTimes(1);
+  });
+
+  it("a run that is done stays a success when its count cannot be written", async () => {
+    h.countFails = true;
+    try {
+      h.runResolvedSkill.mockResolvedValueOnce({
+        kind: "run",
+        skillId: SKILL.id,
+        result: { ok: true },
+      });
+      const out = await caller().execute({ id: SKILL.id });
+      expect(out).toMatchObject({ success: true });
+    } finally {
+      h.countFails = false;
+    }
   });
 
   it("a failed run is an answer with its error and class, not a throw; nothing is counted", async () => {

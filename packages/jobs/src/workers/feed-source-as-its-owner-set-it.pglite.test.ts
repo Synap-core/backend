@@ -31,6 +31,12 @@ vi.mock("@synap/database", async (importOriginal) => {
     podCpAuthHeaders: async () => ({ bearer: "relay-bearer" }),
   };
 });
+// A source goes through the pod's guarded fetch; here it answers from the
+// stand-in `fetch`.
+vi.mock("@synap/shared-utils", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  safePublicFetch: (url: string, init?: RequestInit) => fetch(url, init),
+}));
 vi.mock("@synap/events", () => ({
   getBoss: () => ({ send: async () => "job" }),
 }));
@@ -134,7 +140,11 @@ afterEach(() => {
 const ANNAS_REQUEST = {
   url: "https://anna.test/api",
   method: "GET",
-  headers: { Accept: "application/json", "X-Api": "anna-key of anna" },
+  headers: {
+    "User-Agent": "SynapFeedService/1.0",
+    Accept: "application/json",
+    "X-Api": "anna-key of anna",
+  },
   body: undefined,
 };
 
@@ -177,6 +187,7 @@ it("Ben's relay address: the relay credential goes to the source's relay", async
     url: "https://relay.test/api/sources/relay",
     method: "POST",
     headers: {
+      "User-Agent": "SynapFeedService/1.0",
       Authorization: "Bearer relay-bearer",
       "Content-Type": "application/json",
       Accept: "application/json",

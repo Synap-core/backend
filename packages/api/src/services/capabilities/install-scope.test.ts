@@ -68,6 +68,13 @@ describe("install reach", () => {
         skills: [...spaceCap.skills, { name: "b", scope: "pod" }],
       })
     ).toBe("pod");
+    // A scope the pod does not know is read as the pod's, as a skill's is.
+    expect(
+      capabilityInstallReach({
+        ...spaceCap,
+        skills: [{ name: "a", scope: "anywhere" }],
+      })
+    ).toBe("pod");
     expect(
       capabilityInstallReach({
         capability: spaceCap,

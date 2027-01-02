@@ -108,7 +108,10 @@ export const sessionEvaluationHandlers = {
     // keeps what the agent acts on: which criterion, its verdict, who graded
     // it, on which attempt, and why. The Hub REST and tRPC doors keep the
     // whole read shape.
-    const { criteria: _criteria, evaluations, ...rest } = result;
+    const { criteria, evaluations: graded, ...rest } = result;
+    const { gradesForReader } =
+      await import("../../../services/tracks/goal-count-reader.js");
+    const evaluations = await gradesForReader(graded, criteria, userId);
     // ITS QUESTIONS, counted (A5 friction): what this session asked the
     // person and where each went. Said only when it asked any.
     const questions = await readQuestionCounts(parsed.data.sessionId, userId);

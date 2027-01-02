@@ -116,6 +116,7 @@ import {
   readTemplateItems,
 } from "../template-apply/template-items.js";
 import { getPackageUpdatePlan } from "./plan.js";
+import { widenSkills } from "./skill-reach.js";
 
 const CP = "https://cp.example.test";
 process.env.CONTROL_PLANE_URL = CP;
@@ -290,6 +291,97 @@ describe('the tick "can be used in every space"', () => {
     expect(await homes()).toEqual(ALL(null));
     expect(await run(BOB, SECOND)).toMatchObject(RAN);
     expect(h.sent).toEqual(["c1"]);
+  });
+
+  it("a skill that is a rule is opened to every space by a pod admin only", async () => {
+    await q(`update skills set category = 'rule' where id = $1`, [SEND]);
+    const id = await box("send_mail");
+    const offered = async (userId: string) =>
+      (await getPackageUpdatePlan("mail", { userId }))
+        .choices!.filter((c) => c.id.endsWith(":scope:pod"))
+        .map((c) => (c.id.includes(READ) ? "read" : "send"));
+    // Ann owns every space it is in, and is not a pod admin.
+    expect(await offered(ANN)).toEqual(["read"]);
+    await expect(update([id])).rejects.toThrow(
+      "only a pod admin can make a rule for the whole pod"
+    );
+    expect(await homes()).toEqual(ALL(HOME));
+    // The rest of the update goes on without it.
+    await update([await box("read_mail")]);
+    expect(
+      (
+        await q<{ scope: string }>(`select scope from skills where id = $1`, [
+          READ,
+        ])
+      )[0]!.scope
+    ).toBe("pod");
+
+    const pod = randomUUID();
+    await q(
+      `insert into workspaces (id, name, system_slug, owner_id) values ($1,'Pod Admin','pod-admin',$2)`,
+      [pod, ANN]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner')`,
+      [randomUUID(), pod, ANN]
+    );
+    const scopeOfSend = async () =>
+      (
+        await q<{ scope: string }>(`select scope from skills where id = $1`, [
+          SEND,
+        ])
+      )[0]!.scope;
+    // Opened beside its sibling, it is still only its space's.
+    expect(await scopeOfSend()).toBe("workspace");
+    expect(await offered(ANN)).toContain("send");
+    await update([id]);
+    expect(await scopeOfSend()).toBe("pod");
+    expect(await homes()).toEqual(ALL(null));
+  });
+
+  it("a rule is one by its slug or its rule block as much as by its category", async () => {
+    for (const [slugged, metadata] of [
+      ["rules/send-mail", '{"readOnly":true}'],
+      [null, '{"readOnly":true,"rule":{"intent":"Send in French"}}'],
+    ] as const) {
+      await q(
+        `update skills set slug = $2, metadata = $3::jsonb where id = $1`,
+        [SEND, slugged, metadata]
+      );
+      await expect(update([await box("send_mail")])).rejects.toThrow(
+        "only a pod admin can make a rule for the whole pod"
+      );
+      expect(await homes()).toEqual(ALL(HOME));
+    }
+  });
+
+  it("an update that is applied skips only the rule, and says which; any other refusal stops it", async () => {
+    await q(`update skills set slug = 'rules/send-mail' where id = $1`, [SEND]);
+    const reach = (skillId: string, person: string | null) =>
+      ({
+        id: `x:${skillId}`,
+        label: "x",
+        skillId,
+        home: HOME,
+        person,
+        set: { scope: "pod" },
+      }) as never;
+    await widenSkills(ANN, [reach(SEND, null)], new Set([`x:${SEND}`]));
+    expect(
+      (
+        await q<{ scope: string }>(`select scope from skills where id = $1`, [
+          SEND,
+        ])
+      )[0]!.scope
+    ).toBe("workspace");
+    // Another person's own skill is not a rule: that refusal is not hidden.
+    await q(
+      `update skills set scope = 'user', user_id = $2, slug = null where id = $1`,
+      [READ, BOB]
+    );
+    await expect(
+      widenSkills(ANN, [reach(READ, BOB)], new Set([`x:${READ}`]))
+    ).rejects.toThrow("another person's own skill");
   });
 
   it("the key stays its owner's", async () => {

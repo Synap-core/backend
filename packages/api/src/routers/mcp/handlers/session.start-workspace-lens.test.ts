@@ -76,6 +76,11 @@ describe("synap_start_session — only a pinned space is explicit", () => {
     ).toBe(NAMED);
   });
 
+  it("says the start came through an AI door", async () => {
+    await startedIn(ctx({}));
+    expect(h.create.mock.calls[0][0]).toMatchObject({ throughAiDoor: true });
+  });
+
   it("CONTROL — no lens and no arg: no workspace", async () => {
     expect(await startedIn(ctx({}))).toBeUndefined();
   });

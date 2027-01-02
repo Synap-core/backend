@@ -60,7 +60,7 @@ const RAW_READ_BASELINE: Record<string, number> = {
   "api/src/routers/guidelines.ts": 1,
   "api/src/routers/hub-protocol/rest/agent-users.ts": 1,
   "api/src/routers/hub-protocol/rest/briefs.ts": 1,
-  "api/src/routers/hub-protocol/rest/connectors.ts": 2,
+  "api/src/routers/hub-protocol/rest/connectors.ts": 1,
   "api/src/routers/hub-protocol/rest/discord-identity.ts": 1,
   "api/src/routers/hub-protocol/rest/setup.ts": 2,
   "api/src/routers/hub-protocol/rest/workspaces.ts": 9,

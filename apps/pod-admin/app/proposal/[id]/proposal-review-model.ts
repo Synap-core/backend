@@ -123,7 +123,9 @@ export interface ReviewMark {
  */
 export function reasonMark(
   code: string | null | undefined,
-  targetType?: string | null
+  targetType?: string | null,
+  /** The pod's words for this request: used when they add to the sentence. */
+  podSays?: string | null
 ): ReviewMark | null {
   const named = governanceReasonMark(code, { targetType });
   if (!named) return null;
@@ -134,7 +136,10 @@ export function reasonMark(
     : undefined;
   const tone: ReviewTone =
     reach === "rule" || reach === "below" ? "textSecondary" : "warning";
-  return { tone, label: named.label, sentence: named.sentence };
+  const sentence = podSays?.startsWith(named.sentence)
+    ? podSays
+    : named.sentence;
+  return { tone, label: named.label, sentence };
 }
 
 /**

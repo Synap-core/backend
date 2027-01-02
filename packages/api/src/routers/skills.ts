@@ -6,6 +6,21 @@
  * Skills are stored in the backend, executed in the Intelligence Service.
  */
 
+import {
+  FILED_FOR_A_POD_ADMIN,
+  POD_WIDE_RULE_CHANGED_BY_A_POD_ADMIN,
+  isServedAsARule,
+  podWideRuleChangeNeedsAPodAdmin,
+} from "../services/rules/pod-wide.js";
+import { countARun } from "../services/skills/count-a-run.js";
+import {
+  changedMeanwhile,
+  lockAsJudged,
+  sameJson,
+  SkillChangedMeanwhile,
+  WHAT_AN_EDIT_JUDGES,
+} from "../services/skills/judged-write.js";
+import { FOR_POD_ADMIN_KEY } from "../services/proposals/pod-wide-change.js";
 import { doorMeta } from "../access/door-rule.js";
 import { toolForReader } from "../services/capabilities/shared-key-waits.js";
 import { proofCheckedByApproval } from "../utils/presence-input.js";
@@ -29,6 +44,7 @@ import {
   inArray,
   getActingAgentUserId,
   ownerAndActor,
+  personOfOwner,
   readPodInternalDefault,
   setSkillVersionContext,
   userVisibleWhere,
@@ -1209,13 +1225,65 @@ export const skillsRouter = router({
       // An agent moving an approved rule's review date later (or removing it)
       // asks a person, as `skills.update` does. The proposal IS that one-field
       // `skill/update`, so its approval replays there and nothing else moves.
-      const actingAgentUserId = getActingAgentUserId() ?? ctx.agentUserId;
+      const actingAgentUserId =
+        getActingAgentUserId() ?? ctx.agentUserId ?? undefined;
       // The gate below runs for an agent only: every key is held to its grant.
       await assertKeyMayWrite({
         subjectType: "skill",
         action: "update",
         workspaceId: row.workspaceId,
       });
+      // A later review date, or none, keeps a rule for the whole pod in front
+      // of every agent longer: a pod admin's to decide, asked for by anybody
+      // else (its own person included). An earlier one only takes away.
+      const lengthens =
+        metadata.expiresAt !== undefined &&
+        (next.expiresAt === undefined || next.expiresAt > metadata.expiresAt);
+      const notAPodAdmin = await podWideRuleChangeNeedsAPodAdmin(row, userId);
+      // Moving the date of another person's rule for the whole pod, even
+      // earlier, is a pod admin's: only its own person takes one away.
+      const ownRule =
+        row.userId === userId ||
+        (!!row.userId && (await personOfOwner(db, row.userId)) === userId);
+      if (notAPodAdmin && !ownRule) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: POD_WIDE_RULE_CHANGED_BY_A_POD_ADMIN,
+        });
+      }
+      if (lengthens && notAPodAdmin) {
+        const patch = { [RULE_METADATA_KEY]: next };
+        const asked = await checkPermissionOrPropose({
+          userId,
+          agentUserId: actingAgentUserId,
+          subjectType: "skill",
+          action: "update",
+          ...FILED_FOR_A_POD_ADMIN,
+          data: {
+            id: row.id,
+            [FOR_POD_ADMIN_KEY]: true,
+            metadata: patch,
+            __editBase: skillEditBase(row, {}, patch),
+          },
+        });
+        if ("denied" in asked && asked.denied) {
+          throw new TRPCError({ code: "FORBIDDEN", message: asked.reason });
+        }
+        if ("proposalId" in asked) {
+          return {
+            id: input.id,
+            // The date still in force, not the one asked for.
+            expiresAt: metadata.expiresAt ?? null,
+            status: "proposed" as const,
+            proposalId: asked.proposalId,
+            note: APPROVED_VERSION_IN_USE_NOTE,
+          };
+        }
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: POD_WIDE_RULE_CHANGED_BY_A_POD_ADMIN,
+        });
+      }
       if (actingAgentUserId && row.approved) {
         const patch = { [RULE_METADATA_KEY]: next };
         const needsApproval = await skillEditNeedsApproval({
@@ -1254,16 +1322,19 @@ export const skillsRouter = router({
         }
       }
 
-      await ctx.db
-        .update(skills)
-        .set({
-          metadata: {
-            ...((row.metadata as Record<string, unknown> | null) ?? {}),
-            [RULE_METADATA_KEY]: next,
-          },
-          updatedAt: new Date(),
-        })
-        .where(eq(skills.id, input.id));
+      await db.transaction(async (tx) => {
+        const current = await lockAsJudged(tx, row);
+        await tx
+          .update(skills)
+          .set({
+            metadata: {
+              ...((current.metadata as Record<string, unknown> | null) ?? {}),
+              [RULE_METADATA_KEY]: next,
+            },
+            updatedAt: new Date(),
+          })
+          .where(eq(skills.id, input.id));
+      });
 
       return {
         id: input.id,
@@ -2083,6 +2154,33 @@ export const skillsRouter = router({
       if (categoryProblem) {
         throw new TRPCError({ code: "BAD_REQUEST", message: categoryProblem });
       }
+      // The row as this edit leaves it: what is served is judged on that, not
+      // on the category alone.
+      const rowAfterEdit = {
+        category: input.category ?? existingSkill.category,
+        scope: input.scope ?? existingSkill.scope,
+        slug: existingSkill.slug,
+        metadata: {
+          ...((existingSkill.metadata as Record<string, unknown> | null) ?? {}),
+          ...(metadataPatch ?? {}),
+        },
+      };
+      // A skill made a rule for the whole pod is published: every agent of the
+      // pod reads it, so it is a pod admin's, as a new pod-wide skill is.
+      if (
+        isServedAsARule(rowAfterEdit) &&
+        !isServedAsARule(existingSkill) &&
+        (rowAfterEdit.scope ?? "pod") === "pod" &&
+        !(await holdsSkillAuthority(userId, {
+          workspaceId: existingSkill.workspaceId,
+          scope: "pod",
+        }))
+      ) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: POD_SKILL_PUBLISH_MESSAGE,
+        });
+      }
       // A box declaration edit is parsed by the same rule as create, and a
       // box skill is never read-only: judged on the bag the UPDATE stores
       // (the patch shallow-merged onto the live bag, below), so a live
@@ -2160,6 +2258,60 @@ export const skillsRouter = router({
         byAgent: !!actingAgentUserId,
       });
 
+      // A rule for the whole pod is changed, as a skill, by a pod admin: any
+      // other person's change (its own person's too) is filed for one, and
+      // applied only by the right of whoever approves it.
+      // What only takes away from it, for its own person, is theirs at once:
+      // keeping it to themselves, or not loading it in every turn. Where the
+      // package it came from stands is bookkeeping: nothing is read from it
+      // (serving reads the bag's own keys, never inside `marketSource`), as
+      // long as it stays the package the row already comes from, or ends.
+      const fromPackage = (
+        (existingSkill.metadata as Record<string, unknown> | null)
+          ?.marketSource as { packageSlug?: unknown } | null | undefined
+      )?.packageSlug;
+      const sentSource = metadataPatch?.marketSource as
+        { packageSlug?: unknown } | null | undefined;
+      const bookkeeping =
+        sentSource === null ||
+        (typeof fromPackage === "string" &&
+          sentSource?.packageSlug === fromPackage);
+      // A key sent back as it is stored is no edit (a client that sends the
+      // whole bag, the package reconcile among them).
+      const storedBag =
+        (existingSkill.metadata as Record<string, unknown> | null) ?? {};
+      const readKeys = Object.keys(metadataPatch ?? {}).filter((k) =>
+        k === "marketSource"
+          ? !bookkeeping
+          : !sameJson(storedBag[k], metadataPatch?.[k])
+      );
+      const onlyTakesAway =
+        existingSkill.userId === userId &&
+        requiredToolIds === undefined &&
+        Object.entries(written).every(
+          ([k, v]) => k === "updatedAt" || (k === "scope" && v === "user")
+        ) &&
+        readKeys.every((k) => k === "autoLoad" && metadataPatch?.[k] === false);
+      const editsWhatIsRead =
+        !onlyTakesAway &&
+        (Object.keys(written).length > 0 ||
+          readKeys.length > 0 ||
+          requiredToolIds !== undefined);
+      const forPodAdmin =
+        editsWhatIsRead &&
+        !isDefinitionApplier(ctx) &&
+        (await podWideRuleChangeNeedsAPodAdmin(
+          existingSkill,
+          userId,
+          rowAfterEdit
+        ));
+      if (forPodAdmin && personApprovedEdit) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: POD_WIDE_RULE_CHANGED_BY_A_POD_ADMIN,
+        });
+      }
+
       // The replay of an edit a person approved: that approval is the new
       // version's, so the skill stays on. Whoever may change a skill may not
       // always turn it on (its author, for what it runs): then the approval is
@@ -2181,7 +2333,9 @@ export const skillsRouter = router({
       const perm = await checkPermissionOrPropose({
         userId,
         agentUserId: actingAgentUserId,
-        workspaceId: existingSkill.workspaceId || undefined,
+        workspaceId: forPodAdmin
+          ? undefined
+          : existingSkill.workspaceId || undefined,
         subjectType: "skill",
         action: "update",
         ...agentEditHold({
@@ -2189,6 +2343,7 @@ export const skillsRouter = router({
           byAgent: !!actingAgentUserId,
           approved: existingSkill.approved,
         }),
+        ...(forPodAdmin ? FILED_FOR_A_POD_ADMIN : {}),
         ...(reasoning ? { reasoning } : {}),
         // Widened (gate-payload sufficiency): `{ id }` described NO change, so an
         // approved skill-update proposal had nothing to apply. Carry the raw
@@ -2200,6 +2355,7 @@ export const skillsRouter = router({
         // stored data widens; the granted path below is byte-untouched.
         data: {
           id,
+          ...(forPodAdmin ? { [FOR_POD_ADMIN_KEY]: true } : {}),
           ...updateData,
           ...(metadataPatch ? { metadata: metadataPatch } : {}),
           // The base the approval is checked against (lost update, 3e98af1b).
@@ -2289,9 +2445,18 @@ export const skillsRouter = router({
             current as unknown as Record<string, unknown>,
             filedBase
           );
+          if (changedMeanwhile(existingSkill, current, WHAT_AN_EDIT_JUDGES)) {
+            throw new SkillChangedMeanwhile();
+          }
           rows = await writeSkillRow(tx, current.metadata);
         } else {
-          rows = await writeSkillRow(tx, existingSkill.metadata);
+          // What was judged above is what is written over, or nothing is.
+          const current = await lockAsJudged(
+            tx,
+            existingSkill,
+            WHAT_AN_EDIT_JUDGES
+          );
+          rows = await writeSkillRow(tx, current.metadata);
         }
         const owedFact = await oweEvent(tx, {
           subjectType: "skill",
@@ -2730,21 +2895,8 @@ export const skillsRouter = router({
       // Update execution metadata on success. A box script is only queued
       // here (by the one skill door): it has not run yet.
       if (result.success && !isQueuedBoxRunResult(result.result)) {
-        const currentMeta =
-          (skill.metadata as Record<string, unknown> | null) ?? {};
-        const execCount =
-          ((currentMeta.executionCount as number | undefined) ?? 0) + 1;
-        await db
-          .update(skills)
-          .set({
-            metadata: {
-              ...currentMeta,
-              executionCount: execCount,
-              lastTestedAt: new Date().toISOString(),
-            },
-            updatedAt: new Date(),
-          })
-          .where(eq(skills.id, input.id));
+        // A run that is done is never turned into a failure by its count.
+        await countARun(input.id).catch(() => undefined);
       }
 
       return result;
@@ -3050,6 +3202,25 @@ export const skillsRouter = router({
       // Seeing a pod skill is not owning it (F6). The definition applier
       // re-seeds the catalog's own skills on re-install.
       if (!isDefinitionApplier(ctx)) await assertMayChangeSkill(userId, skill);
+
+      // Adding a tool to a rule for the whole pod widens what every agent of
+      // the pod does under it: asked as an edit is (`update`). Taking tools
+      // away is its own person's.
+      if (
+        !isDefinitionApplier(ctx) &&
+        (await podWideRuleChangeNeedsAPodAdmin(skill, userId))
+      ) {
+        const had = new Set(
+          (await getLinksFor(userId, "skill", input.skillId))
+            .filter((e) => e.linkType === "requires" && e.toType === "tool")
+            .map((e) => e.toId)
+        );
+        if (input.toolIds.some((t) => !had.has(t)))
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: POD_WIDE_RULE_CHANGED_BY_A_POD_ADMIN,
+          });
+      }
 
       await replaceSkillRequiredTools({
         userId,

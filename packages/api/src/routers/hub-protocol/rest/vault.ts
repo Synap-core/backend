@@ -187,7 +187,7 @@ export function registerVaultRoutes(app: HubHono): void {
     const userId = c.get("userId") as string | undefined;
     if (!userId) return c.json({ error: "Unauthenticated" }, 403);
     const resolvedAgentUserId =
-      body.agentUserId ?? (c.get("agentUserId") as string | undefined);
+      body.agentUserId || (c.get("agentUserId") as string | undefined);
     const actorResolution = await resolveActorId(resolvedAgentUserId, userId);
     if ("error" in actorResolution)
       return c.json({ error: actorResolution.error }, 400);
@@ -686,8 +686,8 @@ export function registerVaultRoutes(app: HubHono): void {
       // The agent actor that performed the write (for audit). Falls back to the
       // resolved acting user when no explicit agent key is in play.
       const agentActorId =
-        body.agentUserId ??
-        (c.get("agentUserId") as string | undefined) ??
+        body.agentUserId ||
+        (c.get("agentUserId") as string | undefined) ||
         acting.userId;
 
       const plaintext =

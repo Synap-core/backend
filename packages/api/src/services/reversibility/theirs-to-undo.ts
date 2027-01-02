@@ -38,6 +38,8 @@ import {
   type db,
 } from "@synap/database";
 import { RULE_CATEGORY } from "@synap-core/types/skill-rule";
+import { isServedAsARule } from "../rules/pod-wide.js";
+import { isPodAdmin } from "../../utils/workspace-role.js";
 import { TRPCError } from "@trpc/server";
 import type { AnyPgColumn, PgTable } from "drizzle-orm/pg-core";
 import { podRoleMay } from "../../utils/record-write-rule.js";
@@ -54,6 +56,9 @@ interface Row {
   source?: string | null;
   scope?: string | null;
   category?: string | null;
+  slug?: string | null;
+  metadata?: unknown;
+  alwaysOn?: boolean | null;
   projectId?: string | null;
 }
 
@@ -104,6 +109,9 @@ const KEPT = {
       workspaceId: skills.workspaceId,
       scope: skills.scope,
       category: skills.category,
+      slug: skills.slug,
+      metadata: skills.metadata,
+      alwaysOn: skills.alwaysOn,
     },
     inSpace: "manager",
   },
@@ -256,9 +264,19 @@ async function mayTakeBack(
   kind: KeptKind,
   row: Row,
   userId: string,
-  inSpace: Kept["inSpace"]
+  inSpace: Kept["inSpace"],
+  restores: boolean
 ): Promise<boolean> {
   if (kind === "renderer_binding") return mayUnbind(row, userId);
+  // Making words of a rule for the whole pod come back is writing them: the
+  // pod admin's, as the edit was, whoever owns the row.
+  if (
+    kind === "skill" &&
+    restores &&
+    isServedAsARule(row) &&
+    (row.scope ?? "pod") === "pod"
+  )
+    return isPodAdmin(userId);
   if (row.owner && (await ownedByPerson(database, row.owner, userId)))
     return true;
   // How far a skill or a rule reaches is its scope, whatever space it names.
@@ -370,6 +388,8 @@ export async function notTheirsToUndo(
         row.scope,
         row.category,
         row.projectId,
+        changed,
+        kind === "skill" && isServedAsARule(row),
       ]);
       let may = answers.get(place);
       if (may === undefined) {
@@ -378,7 +398,8 @@ export async function notTheirsToUndo(
           kind,
           row,
           by.userId,
-          by.inSpace ?? KEPT[kind].inSpace
+          by.inSpace ?? KEPT[kind].inSpace,
+          changed
         );
         answers.set(place, may);
       }

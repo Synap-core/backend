@@ -16,6 +16,7 @@
  */
 
 import { z } from "zod";
+import { PUBLIC_FETCH_REDIRECT_HOPS } from "@synap/shared-utils";
 import type {
   ISourceProvider,
   ResolvedConfig,
@@ -26,6 +27,7 @@ import type {
   TestConnectionResult,
 } from "./ISourceProvider.js";
 import { SourceFetchError, sourceAnswerError } from "./ISourceProvider.js";
+import { fetchSource, type SourceRequest } from "./source-fetch.js";
 
 // ── Config Schema ────────────────────────────────────────────────────────────
 
@@ -134,7 +136,7 @@ export class HTTPAPIProvider implements ISourceProvider {
       ...(cfg.headers ?? {}),
     };
 
-    const init: RequestInit = {
+    const init: SourceRequest = {
       method,
       headers,
       signal: AbortSignal.timeout(30_000),
@@ -146,7 +148,17 @@ export class HTTPAPIProvider implements ISourceProvider {
         typeof cfg.body === "string" ? cfg.body : JSON.stringify(cfg.body);
     }
 
-    const response = await fetch(cfg.endpoint, init);
+    // Its own headers and body may hold a credential: they stay on its host.
+    const host = new URL(cfg.endpoint).hostname;
+    const keepsHost =
+      method === "POST" || Object.keys(cfg.headers ?? {}).length > 0;
+    const response = await fetchSource(cfg.endpoint, init, {
+      maxRedirects: PUBLIC_FETCH_REDIRECT_HOPS,
+      deps: {
+        allowedPorts: "any",
+        ...(keepsHost ? { isAllowedHost: (h: string) => h === host } : {}),
+      },
+    });
     if (!response.ok) {
       throw sourceAnswerError("HTTP API fetch failed", response);
     }

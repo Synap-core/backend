@@ -13,6 +13,7 @@
  *   with the acting agent of an agent key threaded to the gate.
  */
 
+import { countARun } from "../../services/skills/count-a-run.js";
 import { Hono } from "hono";
 import { z } from "zod";
 import { db, eq, and, or, inArray, membershipHolderIds } from "@synap/database";
@@ -242,21 +243,7 @@ externalSkillsApp.post(
 
     // Update execution metadata on a run (mirrors tRPC skills.execute)
     try {
-      const currentMeta =
-        (skill.metadata as Record<string, unknown> | null) ?? {};
-      const execCount =
-        ((currentMeta.executionCount as number | undefined) ?? 0) + 1;
-      await db
-        .update(skills)
-        .set({
-          metadata: {
-            ...currentMeta,
-            executionCount: execCount,
-            lastTestedAt: new Date().toISOString(),
-          },
-          updatedAt: new Date(),
-        })
-        .where(eq(skills.id, skillId));
+      await countARun(skillId);
     } catch (err) {
       // Metadata update failure is non-critical — don't fail the response
       logger.warn(

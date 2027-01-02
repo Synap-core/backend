@@ -263,7 +263,7 @@ export const proposalsRouter = router({
       // not be echoed back.
       const setups = await resolveProposalSetups(
         items as unknown as Record<string, unknown>[],
-        input.userId
+        ctx.userId as string
       );
       // WAITING ON IT — forwarded by both REST views; the
       // agent door reads sessions owner-only (decision D1).

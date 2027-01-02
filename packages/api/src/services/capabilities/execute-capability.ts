@@ -144,6 +144,7 @@ import {
 import {
   BUILTIN_VERBS,
   DE_ESCALATION_BUILTIN_VERBS,
+  FILES_FOR_REVIEW_BUILTIN_VERBS,
   READ_ONLY_BUILTIN_VERBS,
   readRecipeRunAtAsk,
   resolveBuiltinParamAliases,
@@ -154,6 +155,8 @@ import { declaredReadOnly, readCallSendsBody } from "./capability-drift.js";
 import { holdDeclaredRunMedia } from "./run-media.js";
 import { declaredProposeOnly } from "@synap-core/types/proposals";
 import { meterCapabilityRun } from "./capability-metering.js";
+import { PERSON_CAN_JUDGE, isCheckRun, verbInCheck } from "./check-scope.js";
+import { checkRefusal } from "./check-verbs.js";
 import {
   checkVerbParameters,
   describeParameterRepair,
@@ -641,8 +644,9 @@ export async function executeCapability(input: {
   liveRead?: boolean;
   /**
    * The caller only reads (connection sync: `readVerbPage`, whose verb is named
-   * by a tool row's mapping, which is data): a verb that may change something
-   * is refused before the gate, whatever approval it holds.
+   * by a tool row's mapping, which is data; a criterion's check:
+   * `evaluateSession`, whose verb is named by the criterion): a verb that may
+   * change something is refused before the gate, whatever approval it holds.
    * INTERNAL ONLY (see `SERVER_DERIVED_PARAMS`).
    */
   requireReadOnly?: boolean;
@@ -724,6 +728,14 @@ export async function executeCapability(input: {
   viewContext?: { viewId?: string | null; typeKey?: string | null } | null;
 }): Promise<ExecuteCapabilityResult> {
   const { verbId, skillId, workspaceId, userId } = input;
+  const inCheck = verbInCheck();
+  if (inCheck === "inside") {
+    return {
+      kind: "error",
+      message: `A criterion's check runs one verb: "${verbId ?? skillId}" was not run.`,
+      errorClass: "permission",
+    };
+  }
   if (!verbId && !skillId) {
     return {
       kind: "not_found",
@@ -785,10 +797,14 @@ export async function executeCapability(input: {
   // here, before the gate can file a proposal that could never run.
   const liveRefusal = refuseLiveSourceVerb(skillRow, input.liveRead);
   if (liveRefusal) return liveRefusal;
+  const notACheck = inCheck ? checkRefusal(skillRow) : null;
+  if (notACheck) {
+    return { kind: "error", message: notACheck, errorClass: "permission" };
+  }
   if (input.requireReadOnly && !verbOnlyReads(skillRow)) {
     return {
       kind: "error",
-      message: `"${skillRow.name}" may change something at the service, and a source is only ever read: nothing was run. Name a verb that reads (a GET, or one declared read-only).`,
+      message: `"${skillRow.name}" may change something, and this run may only read: nothing was run. Name a verb that reads (a GET, or one declared read-only).${inCheck ? ` ${PERSON_CAN_JUDGE}` : ""}`,
       errorClass: "permission",
     };
   }
@@ -902,6 +918,14 @@ export async function executeCapability(input: {
         podFiles.repair
       ),
       repair: podFiles.repair,
+    };
+  }
+
+  if (inCheck && podFiles.files.length > 0) {
+    return {
+      kind: "error",
+      message: `"${skillRow.name}" would send a file, so it is not run as a check: nothing was run. ${PERSON_CAN_JUDGE}`,
+      errorClass: "permission",
     };
   }
 
@@ -1730,14 +1754,16 @@ export function capabilityVerbHasExternalEffect(
 
 /**
  * Does this verb only READ? A builtin says so by its list (its own writes are
- * local, so "no external effect" is not enough for it); every other verb by
+ * local, so "no external effect" is not enough for it), less the ones that
+ * file a review item or a notice; every other verb by
  * its authored declaration or its wire method, as above.
  */
 export function verbOnlyReads(
   skill: Parameters<typeof capabilityVerbHasExternalEffect>[0]
 ): boolean {
   return skill.kind === "builtin"
-    ? READ_ONLY_BUILTIN_VERBS.has(skill.name)
+    ? READ_ONLY_BUILTIN_VERBS.has(skill.name) &&
+        !FILES_FOR_REVIEW_BUILTIN_VERBS.has(skill.name)
     : !capabilityVerbHasExternalEffect(skill);
 }
 
@@ -2382,7 +2408,9 @@ export async function runResolvedSkill(
     // is reported on the result (`heldMedia`, one failed item per media),
     // never an error of the run: `holdDeclaredRunMedia` never throws.
     // A live read keeps nothing: no pod file, no id written back.
-    const heldMedia = ctx.liveRead
+    // Nor does a criterion's check.
+    const keepsNothing = ctx.liveRead || isCheckRun();
+    const heldMedia = keepsNothing
       ? null
       : await holdDeclaredRunMedia({
           skillName: skill.name,
@@ -2397,7 +2425,7 @@ export async function runResolvedSkill(
     if (heldMedia) extras.heldMedia = heldMedia;
     // Same one place, same reason: both doors (direct run, approved proposal)
     // record the outside id on the object the run named (verb-write-back.ts).
-    const writeBack = ctx.liveRead
+    const writeBack = keepsNothing
       ? null
       : await applyVerbWriteBack({
           metadata: skill.metadata,
