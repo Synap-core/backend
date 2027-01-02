@@ -168,7 +168,7 @@ export const en = {
   "share.download.title": "Download a copy",
   "download.pdf": "PDF",
   "download.pdf.pod":
-    "Makes a PDF and keeps it with this document, for anyone who can read it.",
+    "Makes a PDF and keeps it with this document, for anyone who can read it. From a session’s document, the PDF is only yours.",
   "download.pdf.off":
     "PDFs aren’t made here, so this opens a print view, where your browser can save it as a PDF.",
   "download.pdf.down":
@@ -563,7 +563,7 @@ export const fr: Catalog<typeof en> = {
   "share.download.title": "Télécharger une copie",
   "download.pdf": "PDF",
   "download.pdf.pod":
-    "Crée un PDF et le garde avec ce document, lisible par toute personne qui peut lire ce document.",
+    "Crée un PDF et le garde avec ce document, lisible par toute personne qui peut lire ce document. À partir du document d’une session, le PDF n’est qu’à vous.",
   "download.pdf.off":
     "Les PDF ne sont pas créés ici : une vue d’impression s’ouvre, où votre navigateur peut l’enregistrer en PDF.",
   "download.pdf.down":

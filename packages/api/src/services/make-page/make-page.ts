@@ -218,7 +218,10 @@ export function isSourceChanged(
 export interface MakePageSource {
   id: string;
   title: string;
+  /** Where its page is kept (`homeOfMadeFrom`). */
   workspaceId: string | null;
+  /** A session's document: a page of it kept in a space leaves that space. */
+  ownOnly: boolean;
   contentRevision: number;
   variables: PageVariables;
 }
@@ -378,6 +381,7 @@ export async function makePageFromDocument(input: {
     return { pageId: page.id, outcome: "created" };
   }
 
+  const keptIn = source.ownOnly ? null : existing.workspaceId;
   // A NEW VERSION of the page made before: the metadata, the owed fact and
   // the content claim (with a checkpoint) commit together, as `documents.update`.
   const { owed } = await db.transaction(async (tx) => {
@@ -404,7 +408,7 @@ export async function makePageFromDocument(input: {
       action: "update",
       subjectId: existing.id,
       userId,
-      workspaceId: existing.workspaceId ?? null,
+      workspaceId: keptIn,
       sessionId: input.sessionId ?? null,
       data: { id: existing.id, title: existing.title },
       delivery: "full",
@@ -434,6 +438,7 @@ export async function makePageFromDocument(input: {
       .update(documents)
       .set({
         updatedAt: new Date(),
+        workspaceId: keptIn,
         metadata: drizzleSql`coalesce(${documents.metadata}, '{}'::jsonb) || ${JSON.stringify({ madeFrom: { ...madeAt(claimed.revision, bases), ...(before?.paper ? { paper: before.paper } : {}) } })}::jsonb`,
       })
       .where(eq(documents.id, existing.id));
@@ -445,7 +450,7 @@ export async function makePageFromDocument(input: {
     phase: "completed",
     subjectId: existing.id,
     userId,
-    workspaceId: existing.workspaceId ?? null,
+    workspaceId: keptIn,
     sessionId: input.sessionId ?? null,
     data: { id: existing.id, title: existing.title },
     id: owed.id,
