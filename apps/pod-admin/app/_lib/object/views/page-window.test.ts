@@ -78,6 +78,27 @@ describe("which window controls the host keeps", () => {
     ).toEqual({ start: ["mark"], end: ["share"] });
   });
 
+  it("a thing that takes comments offers Comment before Share, at every width, and the cell leaves it room", () => {
+    const place = { canGoHome: true, besideable: true };
+    const wide = pageWindowControls({
+      ...place,
+      placement: "page",
+      wide: true,
+      commentable: true,
+    });
+    expect(wide.end).toEqual(["side-panel", "more", "comment", "share"]);
+    const phone = pageWindowControls({
+      ...place,
+      placement: "page",
+      wide: false,
+      commentable: true,
+    });
+    expect(phone.end).toEqual(["comment", "share"]);
+    expect(windowControlsInset(phone).end).toBe(
+      WINDOW_EDGE_PX * 2 + WINDOW_BUTTON_PX * 2 + WINDOW_GAP_PX
+    );
+  });
+
   it("a kind that does not open beside offers no Side panel", () => {
     expect(
       pageWindowControls({

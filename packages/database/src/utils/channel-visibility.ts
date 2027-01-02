@@ -109,6 +109,7 @@ import { entities } from "../schema/entities.js";
 import { documents } from "../schema/documents.js";
 import { projectTracks } from "../schema/project-tracks.js";
 import { focusSessions } from "../schema/focus-sessions.js";
+import { views } from "../schema/views.js";
 import type { db as Db } from "../client-pg.js";
 import { treatedAs } from "./outside-conversations.js";
 import { podGuestWhere, podReaderWhere } from "./pod-membership.js";
@@ -136,7 +137,7 @@ const qb = new QueryBuilder();
 
 /**
  * The object kinds that own ONE linked channel (an "object room"). Mirrors the
- * partial unique index `channels_object_room_lens_uniq` (migration 0279) — a type
+ * partial unique index `channels_object_room_lens_uniq` (migrations 0279, 0624) — a type
  * added here needs the index widened in the same change.
  */
 export const OBJECT_ROOM_CONTEXT_TYPES = [
@@ -144,6 +145,8 @@ export const OBJECT_ROOM_CONTEXT_TYPES = [
   "entity",
   // A GOAL (`project_tracks`).
   "track",
+  // A SAVED VIEW (`views`): a list, a board, a whiteboard.
+  "view",
 ] as const;
 export type ObjectRoomType = (typeof OBJECT_ROOM_CONTEXT_TYPES)[number];
 
@@ -188,6 +191,7 @@ const OBJECT_ROOM_TABLES = {
   document: documents,
   entity: entities,
   track: projectTracks,
+  view: views,
   focus_session: focusSessions,
 } satisfies Record<ReadFloorType, unknown>;
 

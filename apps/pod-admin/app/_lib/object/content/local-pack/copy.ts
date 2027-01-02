@@ -84,6 +84,11 @@ export const en = {
   "localPack.preview.wrong": "Enter an https address, like admin.example.com.",
   "localPack.preview.continue": "Continue",
   "localPack.preview.title": "Comment on the preview",
+  "comment.readers.view": "Everyone who can open this view reads it.",
+  "comment.readers.page": "Everyone who can open this page reads it.",
+  "comment.sent": "Comment added.",
+  "comment.empty": "No comment yet.",
+  "comment.threads": "Comments",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -164,6 +169,13 @@ export const fr: Catalog<typeof en> = {
     "Saisissez une adresse https, comme admin.example.com.",
   "localPack.preview.continue": "Continuer",
   "localPack.preview.title": "Commenter l’aperçu",
+  "comment.readers.view":
+    "Visible par toutes les personnes qui peuvent ouvrir cette vue.",
+  "comment.readers.page":
+    "Visible par toutes les personnes qui peuvent ouvrir cette page.",
+  "comment.sent": "Commentaire ajouté.",
+  "comment.empty": "Aucun commentaire pour l’instant.",
+  "comment.threads": "Commentaires",
 };
 
 /**

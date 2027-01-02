@@ -14,13 +14,15 @@ export type SlotAnchor =
       quote?: string;
       offset?: { start: number; end: number };
       revision?: number;
+      screenshot?: string;
     }
   | {
       kind: "entity";
       entityId: string;
       field?: string;
       locator?: CommentLocator;
-    };
+    }
+  | { kind: "view"; viewId: string; screenshot?: string };
 
 /** The card's way back to the passage it was asked on. */
 export interface AskAbout {

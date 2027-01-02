@@ -13,7 +13,9 @@
 import {
   isPodRoute,
   readCommentAnchor,
+  ObjectCommentAnchorSchema,
   SessionAnchorSchema,
+  type ObjectCommentAnchor,
   type ScreenBuild,
   type ScreenShown,
   type SessionAnchor,
@@ -32,6 +34,11 @@ import { drawnRead, type LocalPackConnection } from "./local-pack-model";
 export interface CommentTarget {
   sessionId: string;
   build: ScreenBuild;
+}
+
+/** A comment on the thing itself: a saved view or a page, in its own conversation. */
+export interface ObjectCommentTarget {
+  object: { type: "view" | "document"; id: string };
 }
 
 const SHA256 = /^[0-9a-f]{64}$/;
@@ -154,6 +161,30 @@ export function sessionCommentInput(
   return { anchor: parsed.data, content: text, clientRequestId };
 }
 
+/** The `comments.create` input of a comment on a view or a page; null: nothing to send. */
+export function objectCommentInput(
+  { object }: ObjectCommentTarget,
+  screenshot: string | undefined,
+  content: string,
+  clientRequestId: string
+): {
+  anchor: ObjectCommentAnchor;
+  content: string;
+  clientRequestId: string;
+} | null {
+  const text = content.trim();
+  if (!text) return null;
+  const parsed = ObjectCommentAnchorSchema.safeParse({
+    ...(object.type === "view"
+      ? { kind: "view", viewId: object.id }
+      : { kind: "document", documentId: object.id }),
+    ...(screenshot ? { screenshot } : {}),
+  });
+  return parsed.success
+    ? { anchor: parsed.data, content: text, clientRequestId }
+    : null;
+}
+
 // ── The list (`comments.list` for the session) ─────────────────────────────
 
 /** Threads the popover shows; the rest are in the session room. */
@@ -226,9 +257,15 @@ export function commentAuthor(
 
 function pictureOf(anchor: unknown): string | null {
   const read = readCommentAnchor(anchor);
-  return read?.kind === "session"
-    ? (read.anchor.screen.screenshot ?? null)
-    : null;
+  switch (read?.kind) {
+    case "session":
+      return read.anchor.screen.screenshot ?? null;
+    case "view":
+    case "document":
+      return read.anchor.screenshot ?? null;
+    default:
+      return null;
+  }
 }
 
 function lineOf(m: CommentMessageFacts, viewerId: string | null): CommentLine {
@@ -247,7 +284,9 @@ function lineOf(m: CommentMessageFacts, viewerId: string | null): CommentLine {
  */
 export function commentListView(
   query: { isError: boolean; data: CommentListFacts | undefined },
-  viewerId: string | null
+  viewerId: string | null,
+  /** How many threads are drawn: all of them where no other page holds the rest. */
+  shown: number = SCREEN_THREADS_SHOWN
 ): CommentListView {
   if (!query.data)
     return query.isError ? { state: "failed" } : { state: "loading" };
@@ -261,7 +300,7 @@ export function commentListView(
       replies: t.replies.map((r) => lineOf(r, viewerId)),
     }))
     .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0))
-    .slice(0, SCREEN_THREADS_SHOWN);
+    .slice(0, shown);
   return {
     state: "threads",
     threads,

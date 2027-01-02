@@ -116,8 +116,12 @@ const READERS: Record<string, Reader> = {
     why: "names of ids a proposal refers to",
   },
   "packages/api/src/utils/object-room-floors.ts": {
+    reads: 2,
+    why: "permission checks, by document id and by view id",
+  },
+  "packages/database/src/repositories/channel-repository.ts": {
     reads: 1,
-    why: "permission check by document id",
+    why: "the owner of the view a conversation is about, by id",
   },
   "packages/api/src/utils/document-edit-access.ts": {
     reads: 1,

@@ -35,6 +35,7 @@ import {
   WithShare,
   currentShareLink,
 } from "../_lib/object/share/share-menu";
+import { ObjectComment } from "../_lib/object/object-comment";
 import type { ObjectFramePage } from "../_lib/object/views/object-frame";
 import {
   pageCellPlaceKey,
@@ -81,6 +82,7 @@ export function PageReader({ kind, id, title, cell }: ObjectFramePage) {
     canGoHome: canGoHome === true,
     besideable: besideTarget(kind, id) !== null,
     switchable: beside !== null,
+    commentable: kind === "view",
   });
   const place: PageCellPlace = {
     placement: "page",
@@ -147,6 +149,14 @@ export function PageReader({ kind, id, title, cell }: ObjectFramePage) {
               );
             case "more":
               return <BesideSwitchControl key="more" />;
+            case "comment":
+              return (
+                <ObjectComment
+                  key="comment"
+                  object={{ type: "view", id }}
+                  overlay
+                />
+              );
             case "share":
               return (
                 <ShareMenuView

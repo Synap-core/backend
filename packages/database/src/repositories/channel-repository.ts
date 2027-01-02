@@ -21,6 +21,7 @@ import { documents } from "../schema/documents.js";
 import { entities } from "../schema/entities.js";
 import { projectTracks } from "../schema/project-tracks.js";
 import { projects } from "../schema/projects.js";
+import { views } from "../schema/views.js";
 import {
   OBJECT_ROOM_LENS_KEY,
   type ObjectRoomType,
@@ -629,6 +630,18 @@ export class ChannelRepository {
         .where(eq(projectTracks.id, ref.id))
         .limit(1);
       return goal ?? null;
+    }
+    if (ref.type === "view") {
+      const [view] = await this.db
+        .select({
+          userId: views.userId,
+          workspaceId: views.workspaceId,
+          title: views.name,
+        })
+        .from(views)
+        .where(eq(views.id, ref.id))
+        .limit(1);
+      return view ?? null;
     }
     if (ref.type === "document") {
       const [doc] = await this.db

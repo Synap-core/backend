@@ -450,27 +450,29 @@ describe("channels.bindChannel gates the channel's own workspace (W2b)", () => {
 });
 
 describe("channels.resolveOrCreateChannel gates only a NEW channel (W2b)", () => {
-  const VIEW = randomUUID(); // a context object nothing has a thread about yet
+  // A context object nothing has a thread about yet. Not a document, record,
+  // goal or view: a thread about one of those is private, under its one room.
+  const ABOUT = randomUUID();
   const byContext = (grant: unknown, contextObjectId: string) =>
     hub(grant, AGENT).channels.resolveOrCreateChannel({
       userId: USER,
       workspaceId: WS,
       channelType: "thread",
-      contextObjectType: "view",
+      contextObjectType: "project",
       contextObjectId,
     });
 
   it("a key with channel.create mints a by-context thread in W", async () => {
-    const res = await byContext(WRITE_IN_WS, VIEW);
+    const res = await byContext(WRITE_IN_WS, ABOUT);
     expect(res.channel).toMatchObject({
       workspaceId: WS,
-      contextObjectId: VIEW,
+      contextObjectId: ABOUT,
     });
   });
 
   it("an AI-preset key RESOLVES that existing thread — a read", async () => {
-    const res = await byContext(AI_PRESET, VIEW);
-    expect(res.channel.contextObjectId).toBe(VIEW);
+    const res = await byContext(AI_PRESET, ABOUT);
+    expect(res.channel.contextObjectId).toBe(ABOUT);
   });
 
   it("the same AI-preset key cannot MINT one where none exists", async () => {

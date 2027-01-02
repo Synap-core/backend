@@ -382,7 +382,7 @@ export const channels = pgTable(
         sql`(COALESCE(${table.metadata} ->> 'lensWorkspaceId', ''))`
       )
       .where(
-        sql`${table.channelType} = 'group' AND ${table.status} = 'active' AND ${table.contextObjectType} IN ('document', 'entity', 'track')`
+        sql`${table.channelType} = 'group' AND ${table.status} = 'active' AND ${table.contextObjectType} IN ('document', 'entity', 'track', 'view')`
       ),
     /** Which object rooms a session holds (0602, `metadata.holder`). */
     roomHolderIdx: index("channels_room_holder_idx")

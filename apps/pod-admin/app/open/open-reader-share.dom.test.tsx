@@ -38,6 +38,7 @@ vi.mock("../../lib/trpc", async () => ({
         }),
       },
     },
+    workspaces: { addMember: { useMutation: () => ({}) } },
     useUtils: () => ({ documents: { get: { fetch: async () => ({}) } } }),
     documents: {
       get: {
@@ -203,6 +204,30 @@ describe("Share in the reader: one state, held outside the popovers", () => {
     const live = host.querySelectorAll('[aria-live="polite"][data-share-live]');
     expect(live).toHaveLength(1);
     expect(live[0]!.closest('[role="dialog"]')).toBeNull();
+  });
+});
+
+describe("Comment in the reader", () => {
+  const comments = (props: Partial<Parameters<typeof OpenReader>[0]>) => {
+    act(() =>
+      root.render(
+        <OpenReader
+          layout="fill"
+          header={{ kind: "view", title: "Roadmap" }}
+          {...props}
+        >
+          <p>body</p>
+        </OpenReader>
+      )
+    );
+    return host.querySelectorAll('button[aria-label="Comment"]').length;
+  };
+
+  it("one on a saved view; none on a text document, whose margin has them", () => {
+    expect(
+      comments({ shareSubject: { resourceType: "view", resourceId: "v1" } })
+    ).toBe(1);
+    expect(comments({ shareSubject: null, shareDocumentId: "d1" })).toBe(0);
   });
 });
 

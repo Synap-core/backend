@@ -4895,7 +4895,7 @@
             "properties": {
               "kind": {
                 "type": "string",
-                "enum": ["document", "entity", "track"]
+                "enum": ["document", "entity", "track", "view"]
               },
               "id": { "type": "string" }
             },

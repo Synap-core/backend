@@ -171,19 +171,16 @@ beforeAll(async () => {
   const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
   for (const t of byName.values()) await h.client!.exec(ddlFor(t));
 
-  // The 0279 arbiter, from the migration itself (never a restatement).
+  // The one-room arbiter, from the migration that last set it (never a restatement).
   const here = dirname(fileURLToPath(import.meta.url));
   const migration = readFileSync(
-    join(
-      here,
-      "../../../../database/migrations/0279_object_rooms_and_comment_resolve.sql"
-    ),
+    join(here, "../../../../database/migrations/0624_view_rooms.sql"),
     "utf8"
   );
   const index = migration.match(
     /CREATE UNIQUE INDEX IF NOT EXISTS "channels_object_room_lens_uniq"[\s\S]*?;/
   );
-  expect(index, "0279 declares the object-room index").not.toBeNull();
+  expect(index, "0624 declares the object-room index").not.toBeNull();
   await h.client!.exec(index![0]);
 
   for (const [id, name] of [
@@ -668,6 +665,120 @@ describe("a comment is an anchored message in the object's ONE room", () => {
  * (`queryChannelMessages`, behind `getMessages` / `synap_get_thread_context`).
  * Resolving a pin is the thread's existing resolve state, not a second store.
  */
+describe("a comment on a saved view", () => {
+  const WS_VIEW = randomUUID();
+  const MY_VIEW = randomUUID();
+  const viewAnchor = (viewId: string) => ({ kind: "view", viewId }) as const;
+  const viewRooms = async (viewId: string) =>
+    (
+      await q<{ id: string; status: string }>(
+        `select id, status from channels where context_object_type='view' and context_object_id=$1 and channel_type='group'`,
+        [viewId]
+      )
+    ).rows;
+
+  beforeAll(async () => {
+    for (const [id, ws] of [
+      [WS_VIEW, WS],
+      [MY_VIEW, null],
+    ] as const) {
+      await q(
+        `insert into views (id, user_id, workspace_id, name, type) values ($1,$2,$3,'Roadmap','kanban')`,
+        [id, OWNER, ws]
+      );
+    }
+  });
+
+  it("who reads the view comments on it and reads its conversation; a stranger does neither, and mints nothing", async () => {
+    expect(
+      await codeOf(
+        postComment({
+          userId: STRANGER,
+          anchor: viewAnchor(WS_VIEW),
+          content: "let me in",
+        })
+      )
+    ).toBe("NOT_FOUND");
+    expect(await viewRooms(WS_VIEW)).toEqual([]);
+
+    const shot = randomUUID();
+    const posted = await postComment({
+      userId: VIEWER,
+      anchor: { ...viewAnchor(WS_VIEW), screenshot: shot },
+      content: "The last column is cut",
+    });
+    expect(posted.object).toEqual({ type: "view", id: WS_VIEW });
+    expect(await canUserSeeChannel(db, posted.channelId, EDITOR)).toBe(true);
+    expect(await canUserSeeChannel(db, posted.channelId, STRANGER)).toBe(false);
+
+    const listing = await listObjectComments({
+      userId: EDITOR,
+      object: { type: "view", id: WS_VIEW },
+      state: "open",
+    });
+    expect(listing.threads.map((t) => [t.content, t.anchor])).toEqual([
+      [
+        "The last column is cut",
+        { kind: "view", viewId: WS_VIEW, screenshot: shot },
+      ],
+    ]);
+    expect(
+      await codeOf(
+        listObjectComments({
+          userId: STRANGER,
+          object: { type: "view", id: WS_VIEW },
+          state: "open",
+        })
+      )
+    ).toBe("NOT_FOUND");
+  });
+
+  it("a personal view's conversation is its owner's alone", async () => {
+    const posted = await postComment({
+      userId: OWNER,
+      anchor: viewAnchor(MY_VIEW),
+      content: "note to self",
+    });
+    for (const other of [POD_MEMBER, EDITOR, VIEWER]) {
+      expect(await canUserSeeChannel(db, posted.channelId, other)).toBe(false);
+    }
+    expect(await canUserSeeChannel(db, posted.channelId, OWNER)).toBe(true);
+  });
+
+  it("two first comments at once share ONE room", async () => {
+    const id = randomUUID();
+    await q(
+      `insert into views (id, user_id, workspace_id, name, type) values ($1,$2,$3,'Race','table')`,
+      [id, OWNER, WS]
+    );
+    const [a, b] = await Promise.all(
+      [OWNER, EDITOR].map((userId) =>
+        postComment({ userId, anchor: viewAnchor(id), content: "first" })
+      )
+    );
+    expect(a!.channelId).toBe(b!.channelId);
+    expect(await viewRooms(id)).toHaveLength(1);
+  });
+
+  it("a reader does not resolve another person's comment; who may edit the view does", async () => {
+    const posted = await postComment({
+      userId: OWNER,
+      anchor: viewAnchor(WS_VIEW),
+      content: "Too many colours",
+    });
+    const resolve = (userId: string) =>
+      codeOf(
+        setCommentResolved({
+          userId,
+          messageId: posted.messageId,
+          resolved: true,
+        })
+      );
+    expect(await resolve(VIEWER)).toBe("FORBIDDEN");
+    expect(await resolve(EDITOR)).toBe("OK");
+  });
+});
+
 describe("an entity comment pinned to an exact place (locator)", () => {
   const FILE = randomUUID();
   const designPin = {

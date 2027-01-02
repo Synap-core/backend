@@ -11,7 +11,8 @@
  *   - document → the `documents` rule, widened by the `views` rule for a
  *     view-owned document (a canvas) — the SAME two gates `loadReadableDocument`
  *     applies (`document-edit-access.ts`), as SQL;
- *   - entity   → the `entities` rule (`scopedDb(entities)`'s floor).
+ *   - entity   → the `entities` rule (`scopedDb(entities)`'s floor);
+ *   - view     → the `views` rule.
  *
  * Importing this module registers them all. It is imported by
  * `utils/channel-visibility.ts` (every api channel read) and by
@@ -127,6 +128,14 @@ registerObjectRoomFloor("entity", (userId, objectId) =>
 );
 registerObjectRoomFloor("track", (userId, objectId) =>
   goalReadableWhere(userId, objectId as AnyPgColumn)
+);
+registerObjectRoomFloor("view", (userId, objectId) =>
+  exists(
+    qb
+      .select({ one: drizzleSql`1` })
+      .from(views)
+      .where(and(eq(views.id, objectId), ruleFor(views, userId)))
+  )
 );
 // A session: a person's rule (its owner, or a seat in its room). It opens no
 // channel, a session's room being its roster's.

@@ -41,7 +41,8 @@ const ALLOWLIST_SUFFIXES = [
 
 const INSERT =
   /\.insert\(\s*channels\s*\)\s*\.values\(\s*\{([\s\S]{0,1200}?)\}\s*\)/g;
-const LITERAL_OBJECT_STAMP = /contextObjectType:\s*["'](document|entity)["']/;
+const LITERAL_OBJECT_STAMP =
+  /contextObjectType:\s*["'](document|entity|view)["']/;
 const EXTERNAL_CHANNEL = /channelType:\s*ChannelType\.EXTERNAL\b/;
 const GROUP_WITH_CONTEXT =
   /channelType:\s*ChannelType\.GROUP[\s\S]*contextObjectType:|contextObjectType:[\s\S]*channelType:\s*ChannelType\.GROUP/;

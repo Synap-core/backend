@@ -64,6 +64,7 @@ import { TRPCError } from "@trpc/server";
 import { auditLog } from "../utils/audit-log.js";
 import { assertKeyMayWrite } from "../utils/assert-key-may-write.js";
 import { deleteDocumentAndBlobs } from "../utils/delete-document-and-blobs.js";
+import { archiveObjectChannels } from "../services/comments/object-channel.js";
 import { dispatchOwed, oweEvent } from "@synap/events";
 import { verifyPermission, getWorkspaceMembership } from "@synap/database";
 import {
@@ -2234,6 +2235,8 @@ export const viewsRouter = router({
         });
       });
       await echoes.flush();
+      // Its conversation stays readable in history, as a document's does.
+      await archiveObjectChannels("view", [input.id]);
 
       // Also delete the associated document — through the ONE door, which removes
       // the row AND its storage objects. A bare `db.delete(documents)` here used to

@@ -142,7 +142,7 @@ const person = () =>
     session: { id: "s" },
   } as never);
 
-const OBJECTS = ["entity", "document", "track"] as const;
+const OBJECTS = ["entity", "document", "track", "view"] as const;
 
 beforeAll(async () => {
   await h.client!.exec(pgliteAllTablesDdl());

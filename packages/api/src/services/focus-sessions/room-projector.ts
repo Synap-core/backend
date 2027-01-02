@@ -151,7 +151,7 @@ interface Card {
   deleted: boolean;
   askedBy: string | null;
   /** A thread root asked at a passage: the object whose comments rail draws it. */
-  thread: { type: "document" | "entity"; id: string } | null;
+  thread: { type: "document" | "entity" | "view"; id: string } | null;
 }
 
 /** The object a thread root that asks sits on (`metadata.askRef` + anchor). */
@@ -161,14 +161,23 @@ function threadOf(metadata: unknown): {
 } | null {
   const { askRef, anchor } = (metadata ?? {}) as {
     askRef?: { sessionId?: string };
-    anchor?: { kind?: string; documentId?: string; entityId?: string };
+    anchor?: {
+      kind?: string;
+      documentId?: string;
+      entityId?: string;
+      viewId?: string;
+    };
   };
-  const id = anchor?.kind === "document" ? anchor.documentId : anchor?.entityId;
+  const type =
+    anchor?.kind === "document" || anchor?.kind === "view"
+      ? anchor.kind
+      : "entity";
+  const id = anchor?.[`${type}Id` as const];
   if (!askRef?.sessionId || !id) return null;
   return {
     sessionId: askRef.sessionId,
     object: {
-      type: anchor!.kind === "document" ? "document" : "entity",
+      type,
       id,
     },
   };

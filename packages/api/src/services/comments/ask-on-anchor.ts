@@ -122,7 +122,9 @@ function samePlace(
   const place = (a: NonNullable<ExpectedOutput["anchor"]>) =>
     a.kind === "document"
       ? [a.kind, a.documentId, a.blockRef ?? null, a.quote ?? null]
-      : [a.kind, a.entityId, a.field ?? null, a.locator ?? null];
+      : a.kind === "view"
+        ? [a.kind, a.viewId]
+        : [a.kind, a.entityId, a.field ?? null, a.locator ?? null];
   return !!stored && isDeepStrictEqual(place(stored), place(asked));
 }
 

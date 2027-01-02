@@ -3652,7 +3652,7 @@ export function toolDefinitions() {
           z
             .strictObject({
               // `OBJECT_ROOM_CONTEXT_TYPES`, pinned by object-hold.pglite.test.ts.
-              kind: z.enum(["document", "entity", "track"]),
+              kind: z.enum(["document", "entity", "track", "view"]),
               id: z.string(),
             })
             .nullable()

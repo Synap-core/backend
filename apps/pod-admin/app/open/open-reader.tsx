@@ -44,6 +44,7 @@ import { useReceiverIdentity } from "../_lib/receiver-shell";
 import { AdvancedPanel } from "../_lib/object/advanced-panel";
 import { FactsGrid } from "../_lib/object/facts-grid";
 import { kindLabel } from "../_lib/object/kind-icon";
+import { ObjectComment } from "../_lib/object/object-comment";
 import type { ObjectPageProps } from "../_lib/object/object-page";
 import { FillBottomGapContext } from "../_lib/object/content/fill-height";
 import type { StoredMediaRef } from "../_lib/media/stored-media-model";
@@ -127,6 +128,8 @@ function ReaderFrame({
   modes,
   nounDoor,
   shareDocumentId,
+  shareWebPage,
+  shareSubject,
   shareDoor,
   share: shareState,
   children,
@@ -172,6 +175,13 @@ function ReaderFrame({
       documentId={shareDocumentId}
     />
   );
+  // A view, or a web page: a text document has its comments in its margin.
+  const commentOn =
+    shareSubject?.resourceType === "view"
+      ? { type: "view" as const, id: shareSubject.resourceId }
+      : shareWebPage && shareDocumentId
+        ? { type: "document" as const, id: shareDocumentId }
+        : null;
   return (
     <div className="flex h-dvh flex-col overflow-hidden">
       <header
@@ -245,6 +255,7 @@ function ReaderFrame({
             <span className="hidden shrink-0 sm:inline-flex">{statusPill}</span>
           )}
         </div>
+        {commentOn && <ObjectComment object={commentOn} />}
         <div className="hidden shrink-0 items-center gap-2 sm:flex">
           {share}
           {doors}
