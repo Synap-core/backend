@@ -160,6 +160,7 @@ beforeAll(async () => {
     schema.sourceConfigs,
     schema.sourceSubscriptions,
     schema.users,
+    schema.apiKeys,
     schema.workspaces,
     schema.workspaceMembers,
   ]) {
