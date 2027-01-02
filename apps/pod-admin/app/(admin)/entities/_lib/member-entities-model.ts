@@ -53,7 +53,7 @@ export function memberListInput({
   const q = search.trim();
   return {
     profileSlug: kind || undefined,
-    workspaceId: space === null ? undefined : space === POD_WIDE ? null : space,
+    workspaceId: workspaceOf(space),
     filters: q
       ? [{ field: "title", operator: "contains" as const, value: q }]
       : undefined,

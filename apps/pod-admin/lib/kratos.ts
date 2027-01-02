@@ -10,7 +10,7 @@
  */
 
 import { podCallerHeaders } from "./pod-caller-headers";
-import { CONSOLE_VIEW_AS } from "@synap-core/types/console";
+import { CONSOLE_VIEW_AS, POD_ADMIN_ROLES } from "@synap-core/types/console";
 import type { PodConsoleView } from "./route-policy";
 
 // Server-side URL: this Next.js process to the backend. Reads POD_URL first
@@ -186,15 +186,16 @@ export async function podConsoleView(
     if (
       !view ||
       (view.view !== "admin" && view.view !== "member") ||
-      (view.podRole !== "owner" &&
-        view.podRole !== "admin" &&
-        view.podRole !== null)
+      (view.podRole !== null && typeof view.podRole !== "string")
     ) {
       return "unavailable";
     }
-    const shown = view.view === "admin" ? (view.podRole ?? "member") : "member";
+    // A role this console does not know (an editor, a custom one) is an
+    // answer: the console the pod names, with no pod-admin role.
+    const podRole = POD_ADMIN_ROLES.find((r) => r === view.podRole) ?? null;
+    const shown = view.view === "admin" ? (podRole ?? "member") : "member";
     return {
-      podRole: view.podRole,
+      podRole,
       viewAs: CONSOLE_VIEW_AS.find((level) => level === view.viewAs) ?? shown,
       view: view.view,
     };

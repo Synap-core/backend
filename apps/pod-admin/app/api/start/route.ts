@@ -13,10 +13,9 @@
  *   - `{ action: "access" }` → `onboarding.recordStartStep`
  *     `{ step: "access", patch: {} }` (the secure-access step's Continue or
  *     Skip for now: each way in was added through its own door);
- *   - `{ action: "tools" | "projects" | "apps" }` → `onboarding.recordStartStep`
- *     `{ step, patch: {} }` (the one-flow steps' Continue or Skip for now: a
- *     tool or a template was added through the Marketplace's own install, an
- *     app is approved on Applications; nothing rides along here);
+ *   - `{ action: "tools" | "projects" | "ai" }` → `onboarding.recordStartStep`
+ *     `{ step, patch: {} }` (settled or put off: a tool or a template was added
+ *     through the Marketplace's own install; nothing rides along here);
  *   - `{ action: "skip" }` → `onboarding.dismissJourney` on the pod lens
  *     (S1 "Skip setup for now").
  * The pod re-checks everything (pod admin, a listed start, a cloud answer that
@@ -59,7 +58,6 @@ export async function POST(req: Request) {
   } else if (
     body?.action === "tools" ||
     body?.action === "projects" ||
-    body?.action === "apps" ||
     body?.action === "ai"
   ) {
     procedure = "onboarding.recordStartStep";
@@ -70,8 +68,7 @@ export async function POST(req: Request) {
   } else {
     return Response.json(
       {
-        error:
-          "action must be intent, tools, projects, apps, ai, access or skip",
+        error: "action must be intent, tools, projects, ai, access or skip",
       },
       { status: 400 }
     );

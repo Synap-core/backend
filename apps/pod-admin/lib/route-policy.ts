@@ -461,6 +461,13 @@ export function showsConsoleRole(path: string): boolean {
 export const CONSOLE_POD_ROLE_HEADER = "x-pod-console-pod-role";
 export const CONSOLE_VIEW_AS_HEADER = "x-pod-console-view-as";
 
+/**
+ * Set by the proxy when it asked the pod which console to show and an answer
+ * is missing: the layout then draws the smaller console, and the shell asks
+ * again (`use-ask-role-again.ts`). Never read as a role.
+ */
+export const CONSOLE_UNSETTLED_HEADER = "x-pod-console-unsettled";
+
 /** Who the viewer is on the pod, and the level they view the console as. */
 export interface ViewAs {
   podRole: PodAdminRoleName | null;
@@ -518,6 +525,10 @@ export function consoleShown(
     return { role: "admin", podRole: null, viewAs: "admin", settled: false };
   }
   const { podRole } = answer;
+  // Neither owner nor admin by name: the console the pod said, within the gate.
+  if (podRole === null) {
+    return { role: answer.view, podRole, viewAs: answer.view, settled: true };
+  }
   const viewAs = clampViewAs(podRole, answer.viewAs);
   return {
     role: consoleViewFor(podRole, viewAs),

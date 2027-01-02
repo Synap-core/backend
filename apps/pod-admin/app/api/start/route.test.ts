@@ -1,6 +1,6 @@
 /**
  * The start proxy forwards exactly these writes — S1's intent, going past
- * the tools, projects, apps, ai and access steps, and "Skip setup for now" — and nothing else a body names. Behavioural: the route runs with
+ * the tools, projects, ai and access steps, and "Skip setup for now" — and nothing else a body names. Behavioural: the route runs with
  * the Kratos and pod callers mocked, and the test reads what it called.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -63,8 +63,8 @@ describe("POST /api/start", () => {
     ]);
   });
 
-  it.each(["tools", "projects", "apps", "ai"] as const)(
-    "%s → recordStartStep with an empty patch: no tool, template or app rides along",
+  it.each(["tools", "projects", "ai"] as const)(
+    "%s → recordStartStep with an empty patch: no tool or template rides along",
     async (action) => {
       const res = await post({ action, slug: "github", clientId: "x" });
       expect(res.status).toBe(200);
@@ -86,8 +86,9 @@ describe("POST /api/start", () => {
 
   it.each([
     [{ action: "completeJourney" }],
-    // defaults is no longer a step the pod records: the pod would refuse it.
+    // No page records these any more.
     [{ action: "defaults" }],
+    [{ action: "apps" }],
     [{ action: "intent", slug: "crm", source: "anywhere" }],
     [{ action: "intent", source: "here" }],
     [null],

@@ -238,7 +238,7 @@ export async function applyGovConfigChange(
       ) {
         throw new TRPCError({
           code: "BAD_REQUEST",
-          message: `ROOT_SWITCH: "${targetPattern}" is a Settings switch; switch it in Settings › Approvals.`,
+          message: `ROOT_SWITCH: "${targetPattern}" is a Settings switch; switch it in Settings › Purpose and defaults.`,
         });
       }
       // A rule that can never fire is refused, not stored — the SAME refusal
