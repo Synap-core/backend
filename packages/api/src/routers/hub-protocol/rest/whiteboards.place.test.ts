@@ -698,23 +698,27 @@ describe("the receipt's `layout`: the faults of what was just placed", () => {
     ],
   };
 
-  it("two pieces landing on each other come back as an overlap", async () => {
+  it("a piece put at a point where another is comes back as an overlap", async () => {
     // Revert: `result.layout = layoutAfterWrite(...)` in `placeOnBoard`.
-    const body = await (await place(two)).json();
+    const body = await (
+      await place({
+        resources: [{ kind: "note", text: "One" }],
+        options: { x: 10, y: 20 },
+      })
+    ).json();
     expect(body.layout).toMatchObject({
       status: "faults",
-      covers: { scope: "placed", judged: 2 },
+      covers: { scope: "placed", judged: 1 },
       faults: [{ code: "overlap", count: 2 }],
     });
-    expect(body.layout.faults[0].shapes).toEqual(
-      expect.arrayContaining(body.created.shapeIds)
-    );
+    expect(body.layout.faults[0].shapes).toEqual([
+      ...body.created.shapeIds,
+      "shape:s",
+    ]);
   });
 
-  it("side by side, it says there is no fault", async () => {
-    const body = await (
-      await place({ ...two, options: { layout: "flow" } })
-    ).json();
+  it("given no place, the pieces get one each: no fault", async () => {
+    const body = await (await place(two)).json();
     expect(body.layout.status).toBe("ok");
     expect(body.layout.say).toContain("No layout fault found");
   });

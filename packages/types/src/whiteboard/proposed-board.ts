@@ -13,7 +13,8 @@
  *            board's view (`viewId`), the page the board is drawn on.
  *   fields   one per shape, `path` = the shape id (`shape:<id>`): a patch is
  *            `change` with the patch as `after` (`x`, `y`, `w`, `h`,
- *            `props`), a removal is `remove`. No `before`: the shape as it is
+ *            `props`; `parentId` when it goes into another section, `x` and
+ *            `y` then count from there), a removal is `remove`. No `before`: the shape as it is
  *            now is the board's own live record, read by the cell that draws
  *            it (`planBoardApply` against that record), never a copy taken
  *            when the request was filed. Drift is therefore `unknown` here.
@@ -38,7 +39,7 @@ import {
   readItemOutcomes,
   readItemPackRefs,
 } from "../proposals/item-pack.js";
-import { BoardShapeUpdateSchema, type BoardShapeUpdate } from "./resources.js";
+import { BoardShapeChangeSchema, type BoardShapeChange } from "./resources.js";
 
 /** The board changes a board draws on itself. */
 export const BOARD_CHANGE_ACTIONS = ["update_shapes", "delete_shapes"] as const;
@@ -93,9 +94,9 @@ function boardPayloadOf(p: BoardRequestFacts): Rec | null {
 const SHAPE_ID = /^shape:.+/;
 
 /** The patch a shape change carries, as its field's `after`. */
-function patchOf(u: BoardShapeUpdate): Rec | null {
+function patchOf(u: BoardShapeChange): Rec | null {
   const after: Rec = {};
-  for (const key of ["x", "y", "w", "h"] as const) {
+  for (const key of ["parentId", "x", "y", "w", "h"] as const) {
     if (u[key] !== undefined) after[key] = u[key];
   }
   if (u.props !== undefined) after.props = u.props;
@@ -132,11 +133,11 @@ export function duplicateShapeIds(ids: readonly string[]): string[] {
  *  - a patch that changes nothing (no `x`, `y`, `w`, `h` or `props`) is not
  *    an item: there is nothing to apply or to leave out;
  *  - an entry it cannot read (not a shape id, a patch the door's own schema
- *    refuses, `BoardShapeUpdateSchema`) is counted in `unreadable`, never
+ *    refuses, `BoardShapeChangeSchema`) is counted in `unreadable`, never
  *    guessed: approval refuses such a payload rather than apply part of it.
  */
 export type BoardChangeItems =
-  | { action: "update_shapes"; update: BoardShapeUpdate[]; unreadable: number }
+  | { action: "update_shapes"; update: BoardShapeChange[]; unreadable: number }
   | { action: "delete_shapes"; remove: string[]; unreadable: number };
 
 export function boardChangeItemsOf(
@@ -159,9 +160,9 @@ export function boardChangeItemsOf(
   const seen = new Set<string>();
   let unreadable = 0;
   if (action === "update_shapes") {
-    const update: BoardShapeUpdate[] = [];
+    const update: BoardShapeChange[] = [];
     for (const raw of Array.isArray(p.update) ? p.update : []) {
-      const parsed = BoardShapeUpdateSchema.safeParse(raw);
+      const parsed = BoardShapeChangeSchema.safeParse(raw);
       if (!parsed.success || !SHAPE_ID.test(parsed.data.shapeId)) {
         unreadable++;
         continue;

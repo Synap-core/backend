@@ -5,9 +5,12 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+  boardAfterArranging,
   boardPlacementContext,
   buildPlacementRecords,
+  planBoardArrange,
   type BoardPlacementOptions,
+  type BoardResourceRef,
   type PlaceableBoardResource,
 } from "@synap-core/types/whiteboard";
 import { layoutAfterWrite, layoutOfScene } from "./board-layout.js";
@@ -234,5 +237,62 @@ describe("structure in, layout out: one call, no x or y", () => {
     expectClean(second, before);
     expect(second.covered).toEqual([]);
     expect(second.touch).toEqual([{ shapeId: open, w: 560, h: 208 }]);
+  });
+
+  it("thirty loose pieces arranged into four sections the same call makes", () => {
+    // Revert: `holdsIn(...)` for a section of the call in
+    // `buildPlacementRecords` (to `null`: the sections do not fit their pieces).
+    const placedBy = { userId: "u", agentUserId: "agent" };
+    const before: Record<string, unknown> = {
+      "page:page": { id: "page:page", typeName: "page", index: "a1" },
+    };
+    const ids = Array.from({ length: 30 }, (_, i) => `shape:n${i}`);
+    ids.forEach((id, i) => {
+      before[id] = {
+        id,
+        typeName: "shape",
+        type: "sticky",
+        parentId: "page:page",
+        index: "a1",
+        x: i * 40,
+        y: (i % 4) * 30,
+        rotation: 0,
+        props: { w: 240, h: 160, content: `${i}`, color: "yellow" },
+        meta: { pending: true, placedBy },
+      };
+    });
+    const resources: BoardResourceRef[] = [0, 1, 2, 3].map((n) => ({
+      kind: "section",
+      title: `Part ${n}`,
+      ref: `${n}`,
+    }));
+    const lists = resources.map((_, n) => ids.slice(n * 8, n * 8 + 8));
+    const { changes } = planBoardArrange({
+      records: before,
+      resources,
+      arrange: lists.map((pieces, n) => ({ section: `ref:${n}`, pieces })),
+      placementKey: "k",
+    });
+    const b = buildPlacementRecords({
+      resources: resources as PlaceableBoardResource[],
+      placementKey: "k",
+      context: boardAfterArranging(before, changes),
+      placedBy,
+      placedAt: "2026-12-28T00:00:00.000Z",
+      pending: true,
+    });
+    expect(
+      layoutAfterWrite(before, { create: b.records, move: changes }, [
+        ...b.shapeIds,
+        ...ids,
+      ])
+    ).toMatchObject({ status: "ok", covers: { judged: 34 } });
+    expect(changes.map((c) => [c.shapeId, c.parentId])).toEqual(
+      lists.flatMap((list, n) => list.map((id) => [id, b.shapeIds[n]]))
+    );
+    for (const c of changes) {
+      const section = boxOf(b, b.shapeIds.indexOf(c.parentId!));
+      expectHolds(section, { x: c.x!, y: c.y!, w: 240, h: 160 });
+    }
   });
 });

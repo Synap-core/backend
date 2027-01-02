@@ -316,7 +316,7 @@ function applyBoardRecords(
   ydoc: Y.Doc,
   documentId: string,
   request: Omit<YjsRoomApplyRequest, "documentId">
-): Pick<YjsRoomApplyReply, "undo" | "restored" | "left"> & {
+): Pick<YjsRoomApplyReply, "moved" | "undo" | "restored" | "left"> & {
   put: number;
   patched: number;
   removed: number;
@@ -329,6 +329,7 @@ function applyBoardRecords(
     plan = planBoardApply(yMap.toJSON() as Record<string, unknown>, {
       create: request.put,
       patch: request.patch,
+      move: request.move,
       remove: request.remove,
       own: request.own,
       restore: request.restore,
@@ -343,8 +344,9 @@ function applyBoardRecords(
     for (const record of plan.put) yMap.set(record.id, record);
     for (const id of plan.delete) yMap.delete(id);
   }, request.origin);
+  const moves = [...(request.move ?? []), ...(request.own?.move ?? [])];
   const patchedIds = new Set(
-    [...(request.patch ?? []), ...(request.own?.patch ?? [])].map(
+    [...(request.patch ?? []), ...(request.own?.patch ?? []), ...moves].map(
       (u) => u.shapeId
     )
   );
@@ -353,6 +355,7 @@ function applyBoardRecords(
     patched: plan.put.filter((r) => patchedIds.has(r.id)).length,
     removed: plan.delete.length,
     skipped: plan.skipped,
+    ...(moves.length > 0 ? { moved: moves.length } : {}),
     // Removing the last record is a real save, not an empty client state.
     emptied: plan.delete.length > 0 && yMap.size === 0,
     ...(plan.undo ? { undo: plan.undo } : {}),

@@ -19,7 +19,8 @@
  *    board nor written with it is skipped.
  *  - patch: merged into the live record. Only props the shape already has,
  *    of the type they have; w/h only where the shape has them; reference
- *    props are never patched; the merged record stays small.
+ *    props are never patched; the merged record stays small. With a new
+ *    `parentId` the shape goes on top of what that section (or page) holds.
  *  - remove: the shapes, what they hold and the bindings that point at them,
  *    all from the live map.
  *  - own: changes the place door let through because they touch only the
@@ -30,8 +31,9 @@
 
 import {
   BOARD_REFERENCE_PROP_KEYS,
-  type BoardShapeUpdate,
+  type BoardShapeChange,
 } from "./resources.js";
+import { indexAbove, isValidIndexKey } from "./fractional-index.js";
 import {
   describeOwnPendingBlockers,
   ownPendingBlockers,
@@ -42,6 +44,8 @@ import {
 } from "./own-pending.js";
 import {
   BOARD_PLACEMENT_META_KEYS,
+  BOARD_SHAPE_TYPES,
+  isBoardSection,
   isPendingPlacement,
   readPlacedBy,
   shapeRemovalIds,
@@ -56,22 +60,27 @@ const isRec = (v: unknown): v is Rec =>
 export const BOARD_RECORD_MAX_CHARS = 100_000;
 
 /**
- * A patch as the realtime server applies it: a `BoardShapeUpdate` plus `meta`,
+ * A patch as the realtime server applies it: a `BoardShapeChange` plus `meta`,
  * merged key by key into the shape's meta. Only the place door's own writes
  * carry `meta` (touching a conversation frame's `lastActiveAt`); the
  * agent-facing `BoardShapeUpdateSchema` has no such field.
  */
-export type BoardShapePatch = BoardShapeUpdate & {
+export type BoardShapePatch = BoardShapeChange & {
   meta?: Record<string, unknown>;
 };
 
 export interface BoardApplyOps {
   create?: readonly BoardRecord[];
   patch?: readonly BoardShapePatch[];
+  /**
+   * Changes that put shapes in another section, before `patch`. Apart on the
+   * wire, so a realtime server that does not know them leaves them out.
+   */
+  move?: readonly BoardShapeChange[];
   /** Shape ids; their children and bindings go with them. */
   remove?: readonly string[];
   /** Patches and removals of `own.by`'s own pending pieces, and nothing else. */
-  own?: OwnPendingChange;
+  own?: OwnPendingChange & { move?: readonly BoardShapeChange[] };
   /** Records an `own` change wrote, to put back (undo). */
   restore?: readonly BoardUndoEntry[];
 }
@@ -190,6 +199,73 @@ function patchRecord(current: Rec, u: BoardShapePatch): BoardRecord {
   return next;
 }
 
+/** What may hold a piece, besides the page. */
+const isHolder = (type: unknown) =>
+  isBoardSection(type) || type === BOARD_SHAPE_TYPES.artboard;
+
+/**
+ * Put a shape in the section (or on the page) its patch names, above what is
+ * there. Read from the board as it is now, with what this write has already
+ * moved and creates: the section may be made by the same call.
+ */
+function reparenter(
+  current: Record<string, unknown>,
+  patchedById: ReadonlyMap<string, BoardRecord>,
+  creates: readonly BoardRecord[]
+): (rec: Rec, u: BoardShapePatch) => Rec {
+  const recordOf = (id: string): Rec | undefined => {
+    const r =
+      patchedById.get(id) ??
+      current[id] ??
+      creates.find((created) => created.id === id);
+    return isRec(r) ? r : undefined;
+  };
+  const tops = new Map<string, string | undefined>();
+  const nextIndexIn = (parentId: string): string => {
+    if (!tops.has(parentId)) {
+      let top: string | undefined;
+      for (const r of [...Object.values(current), ...creates])
+        if (
+          isRec(r) &&
+          r.typeName === "shape" &&
+          r.parentId === parentId &&
+          isValidIndexKey(r.index) &&
+          (top === undefined || r.index > top)
+        )
+          top = r.index;
+      tops.set(parentId, top);
+    }
+    const index = indexAbove(tops.get(parentId));
+    tops.set(parentId, index);
+    return index;
+  };
+  return (rec, u) => {
+    const { shapeId, parentId } = u;
+    if (parentId === undefined || parentId === rec.parentId) return rec;
+    const refuse = (why: string) =>
+      new BoardApplyError(
+        "bad_request",
+        `Shape ${shapeId} cannot go into ${parentId}: ${why}. Nothing was changed.`
+      );
+    if (u.x === undefined || u.y === undefined)
+      throw refuse("its place there (x and y) is missing");
+    const holder = recordOf(parentId);
+    if (!holder)
+      throw new BoardApplyError(
+        "shape_not_found",
+        `The board holds no section ${parentId} (read the board for its shape ids). Nothing was changed.`
+      );
+    if (holder.typeName !== "page" && !isHolder(holder.type))
+      throw refuse("it is no section");
+    let up: Rec | undefined = holder;
+    for (let depth = 0; up && depth < 64; depth++) {
+      if (up.id === shapeId) throw refuse("it is inside that shape");
+      up = typeof up.parentId === "string" ? recordOf(up.parentId) : undefined;
+    }
+    return { ...rec, parentId, index: nextIndexIn(parentId) };
+  };
+}
+
 /**
  * Decide what the write does to `current` (the board's records, id → record).
  * Throws `BoardApplyError` (nothing is written) when a patch or removal names
@@ -199,8 +275,12 @@ export function planBoardApply(
   current: Record<string, unknown>,
   ops: BoardApplyOps
 ): BoardApplyPlan {
-  if (ops.own) {
-    const blockers = ownPendingBlockers(current, ops.own);
+  const own = ops.own && {
+    ...ops.own,
+    patch: [...(ops.own.patch ?? []), ...(ops.own.move ?? [])],
+  };
+  if (own) {
+    const blockers = ownPendingBlockers(current, own);
     if (blockers.length > 0) {
       throw new BoardApplyError(
         "not_own_pending",
@@ -208,9 +288,14 @@ export function planBoardApply(
       );
     }
   }
-  const patches = [...(ops.own?.patch ?? []), ...(ops.patch ?? [])];
-  const removals = [...(ops.own?.remove ?? []), ...(ops.remove ?? [])];
+  const patches = [
+    ...(own?.patch ?? []),
+    ...(ops.move ?? []),
+    ...(ops.patch ?? []),
+  ];
+  const removals = [...(own?.remove ?? []), ...(ops.remove ?? [])];
   const patchedById = new Map<string, BoardRecord>();
+  const reparent = reparenter(current, patchedById, ops.create ?? []);
   const created: string[] = [];
   const skipped: string[] = [];
 
@@ -222,10 +307,12 @@ export function planBoardApply(
       missing.push(u.shapeId);
       continue;
     }
-    patchedById.set(u.shapeId, patchRecord(rec, u));
+    patchedById.set(u.shapeId, patchRecord(reparent(rec, u), u));
   }
+  // A piece that leaves a section in this write is not removed with it.
+  const afterPatches = { ...current, ...Object.fromEntries(patchedById) };
   const removal = removals.length
-    ? shapeRemovalIds(current, removals)
+    ? shapeRemovalIds(afterPatches, removals)
     : { ids: [], missing: [] as string[] };
   missing.push(...removal.missing);
   if (missing.length > 0) {
@@ -238,6 +325,13 @@ export function planBoardApply(
   // A shape that is removed is not also patched.
   const removed = new Set(removal.ids);
   const patched = [...patchedById.values()].filter((r) => !removed.has(r.id));
+  const into = patches.find((u) => u.parentId && removed.has(u.parentId));
+  if (into) {
+    throw new BoardApplyError(
+      "bad_request",
+      `Shape ${into.shapeId} cannot go into ${into.parentId}, which this call removes. Nothing was changed.`
+    );
+  }
 
   const createdRecords: BoardRecord[] = [];
   for (const record of ops.create ?? []) {
@@ -288,13 +382,13 @@ export function planBoardApply(
     .map(([id]) => id);
 
   const undo: BoardUndoEntry[] = [];
-  if (ops.own) {
+  if (own) {
     const entry = (id: string, after: BoardRecord | null) =>
       undo.push({ id, before: current[id] as BoardRecord, after });
-    for (const id of new Set(ops.own.patch?.map((u) => u.shapeId)))
+    for (const id of new Set(own.patch.map((u) => u.shapeId)))
       if (!removed.has(id)) entry(id, patchedById.get(id) ?? null);
-    if (ops.own.remove?.length)
-      for (const id of shapeRemovalIds(current, ops.own.remove).ids)
+    if (own.remove?.length)
+      for (const id of shapeRemovalIds(afterPatches, own.remove).ids)
         entry(id, null);
   }
   const restore = ops.restore
@@ -306,7 +400,7 @@ export function planBoardApply(
     delete: [...removal.ids, ...stale],
     created,
     skipped,
-    ...(ops.own ? { undo } : {}),
+    ...(own ? { undo } : {}),
     ...(restore
       ? { restored: restore.put.map((r) => r.id), left: restore.left }
       : {}),

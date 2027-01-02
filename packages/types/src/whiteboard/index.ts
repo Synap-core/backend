@@ -7,6 +7,7 @@
  *   the frozen persisted names (shape types, meta keys, room and map names).
  * - `spacing.ts`: the ONE table of gaps and readable sizes.
  * - `layout.ts`: where things go, from plain boxes (the place door and the app).
+ * - `arrange.ts`: existing pieces put in sections, as plain changes (pure).
  * - `layout-check.ts`: what is wrong with a board's layout (pure).
  * - `apply.ts`: what a write does to the records the board holds NOW (pure;
  *   the realtime server runs it on the live map).
@@ -28,6 +29,7 @@ export * from "./resources.js";
 export * from "./records.js";
 export * from "./spacing.js";
 export * from "./layout.js";
+export * from "./arrange.js";
 export * from "./layout-check.js";
 export { readStoredBoardBody, type StoredBoardBody } from "./stored-body.js";
 export * from "./apply.js";

@@ -710,17 +710,20 @@ function readOwnChange(
   const o = raw as Record<string, unknown> | null;
   const by = o?.by as Record<string, unknown> | null | undefined;
   const patch = o?.patch ?? [];
+  const move = o?.move ?? [];
   const remove = o?.remove ?? [];
   if (
     typeof by?.userId !== "string" ||
     typeof by.agentUserId !== "string" ||
     !Array.isArray(patch) ||
+    !Array.isArray(move) ||
     !Array.isArray(remove)
   )
     return null;
   return {
     by: { userId: by.userId, agentUserId: by.agentUserId },
     patch,
+    move,
     remove,
   };
 }
@@ -757,15 +760,21 @@ export function parseYjsApplyRequest(
     return { ok: false, error: "origin is required (who writes)." };
   const put = b.put ?? [];
   const patch = b.patch ?? [];
+  const move = b.move ?? [];
   const remove = b.remove ?? [];
-  if (!Array.isArray(put) || !Array.isArray(patch) || !Array.isArray(remove))
-    return { ok: false, error: "put, patch and remove must be arrays." };
+  if (
+    !Array.isArray(put) ||
+    !Array.isArray(patch) ||
+    !Array.isArray(move) ||
+    !Array.isArray(remove)
+  )
+    return { ok: false, error: "put, patch, move and remove must be arrays." };
   const own = readOwnChange(b.own);
   if (own === null)
     return {
       ok: false,
       error:
-        "own names who placed the pieces (by) and patch and remove arrays.",
+        "own names who placed the pieces (by) and patch, move and remove arrays.",
     };
   const restore = b.restore ?? [];
   if (!Array.isArray(restore) || !restore.every(isUndoEntry))
@@ -773,8 +782,9 @@ export function parseYjsApplyRequest(
   const total =
     put.length +
     patch.length +
+    move.length +
     remove.length +
-    (own ? own.patch.length + own.remove.length : 0) +
+    (own ? own.patch.length + own.move.length + own.remove.length : 0) +
     restore.length;
   if (total === 0) return { ok: false, error: "Nothing to apply." };
   if (total > YJS_APPLY_MAX_RECORDS)
@@ -802,7 +812,12 @@ export function parseYjsApplyRequest(
       };
     }
   }
-  for (const u of [...patch, ...(own?.patch ?? [])]) {
+  for (const u of [
+    ...patch,
+    ...move,
+    ...(own?.patch ?? []),
+    ...(own?.move ?? []),
+  ]) {
     const p = u as Record<string, unknown> | null;
     if (
       !p ||
@@ -811,6 +826,9 @@ export function parseYjsApplyRequest(
       !p.shapeId.startsWith("shape:")
     ) {
       return { ok: false, error: "Every patch names a shape (shapeId)." };
+    }
+    if (p.parentId !== undefined && typeof p.parentId !== "string") {
+      return { ok: false, error: "parentId is a section or page id." };
     }
   }
   for (const id of [...remove, ...(own?.remove ?? [])]) {
@@ -827,6 +845,7 @@ export function parseYjsApplyRequest(
       ...(patch.length > 0
         ? { patch: patch as YjsRoomApplyRequest["patch"] }
         : {}),
+      ...(move.length > 0 ? { move: move as YjsRoomApplyRequest["move"] } : {}),
       ...(remove.length > 0 ? { remove: remove as string[] } : {}),
       ...(own ? { own } : {}),
       ...(restore.length > 0 ? { restore } : {}),

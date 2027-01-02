@@ -108,6 +108,9 @@ export const BOARD_TEXT_COLORS = [
   "white",
 ] as const;
 
+/** The most a single call may create, change, arrange or remove (each). */
+export const BOARD_PLACE_LIMIT = 50;
+
 const pieceText = z.string().min(1).max(BOARD_TEXT_MAX_CHARS);
 /** A name other resources of the same call point at (`ref:<key>`). */
 const ref = z.string().min(1).max(100);
@@ -366,12 +369,39 @@ export const BoardShapeUpdateSchema = z.object({
 });
 export type BoardShapeUpdate = z.infer<typeof BoardShapeUpdateSchema>;
 
+/**
+ * A change as the door governs, files and applies it: an update, or a piece
+ * that changes section. `parentId` (a section or the page) comes only from
+ * arranging (`planBoardArrange`), with `x` and `y` from the new parent's
+ * corner; a caller's `update` has no such field.
+ */
+export const BoardShapeChangeSchema = BoardShapeUpdateSchema.extend({
+  parentId: z
+    .string()
+    .max(200)
+    .regex(/^(shape|page):./)
+    .optional(),
+});
+export type BoardShapeChange = z.infer<typeof BoardShapeChangeSchema>;
+
+/**
+ * One section and the pieces already on the board that go in it, in order.
+ * The section and all it holds are laid out again; with no `pieces`, just that.
+ */
+export const BoardArrangeSchema = z.object({
+  /** A section on the board (`shape:…`) or of this call (`ref:<key>`). */
+  section: parent,
+  pieces: z
+    .array(z.string().startsWith("shape:").max(200))
+    .max(BOARD_PLACE_LIMIT)
+    .optional(),
+  columns: columns.optional(),
+});
+export type BoardArrange = z.infer<typeof BoardArrangeSchema>;
+
 /** Why an image piece was refused for naming no source, or two. */
 export const BOARD_IMAGE_ONE_SOURCE_MESSAGE =
   "An image piece names exactly one source: `fileId` (a stored file) or `svg`.";
-
-/** The most a single call may create, change or remove (each). */
-export const BOARD_PLACE_LIMIT = 50;
 
 /**
  * Cells a resource list creates (entity, view, cellInstance, image, document,
@@ -404,13 +434,14 @@ export function placementCellCount(
 /**
  * The place door's request. `resources` CREATES shapes (no approval by
  * default: they appear at once, marked pending for the person to keep or
- * reject); `update` and `remove` CHANGE what is already there and go through
- * governance (a proposal by default). At least one of the three.
+ * reject); `update`, `arrange` and `remove` CHANGE what is already there and go
+ * through governance (a proposal by default). At least one of the four.
  */
 export const PlaceOnBoardRequestObject = z.object({
   resources: z.array(BoardResourceRefSchema).max(BOARD_PLACE_LIMIT).optional(),
   options: BoardPlacementOptionsSchema.optional(),
   update: z.array(BoardShapeUpdateSchema).max(BOARD_PLACE_LIMIT).optional(),
+  arrange: z.array(BoardArrangeSchema).max(BOARD_PLACE_LIMIT).optional(),
   remove: z
     .array(z.string().startsWith("shape:").max(200))
     .max(BOARD_PLACE_LIMIT)
@@ -431,9 +462,10 @@ export const PlaceOnBoardRequestSchema = PlaceOnBoardRequestObject.refine(
   (r) =>
     (r.resources?.length ?? 0) +
       (r.update?.length ?? 0) +
+      (r.arrange?.length ?? 0) +
       (r.remove?.length ?? 0) >
     0,
-  { message: "Nothing to do: pass resources, update or remove." }
+  { message: "Nothing to do: pass resources, update, arrange or remove." }
 )
   .refine(
     // The anchor is a point: a lone x or y used to be dropped silently (the
@@ -462,6 +494,15 @@ export const PlaceOnBoardRequestSchema = PlaceOnBoardRequestObject.refine(
   .refine(
     (r) => (r.resources ?? []).filter((x) => "main" in x && x.main).length <= 1,
     { path: ["resources"], message: "Mark at most one piece `main`." }
+  )
+  .refine(
+    (r) =>
+      (r.arrange ?? []).reduce((n, a) => n + (a.pieces?.length ?? 0), 0) <=
+      BOARD_PLACE_LIMIT,
+    {
+      path: ["arrange"],
+      message: `A call arranges at most ${BOARD_PLACE_LIMIT} pieces. Split it.`,
+    }
   )
   .refine(
     (r) => placementCellCount(r.resources ?? []) <= BOARD_PLACE_MAX_NEW_CELLS,

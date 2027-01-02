@@ -307,6 +307,20 @@ export const PlacementRequestDoc = zOpenapi
       )
       .max(50)
       .optional(),
+    arrange: zOpenapi
+      .array(
+        zOpenapi.object({
+          section: zOpenapi.string(),
+          pieces: zOpenapi.array(zOpenapi.string()).max(50).optional(),
+          columns: zOpenapi.number().int().min(1).max(12).optional(),
+        })
+      )
+      .max(50)
+      .optional()
+      .openapi({
+        description:
+          "Put pieces already on the board in a section (`section`: a section's shape id, or ref:<key> of one this call makes), in order; the section and all it holds are laid out again. With no `pieces`, just that. Governed as `update`.",
+      }),
     remove: zOpenapi.array(zOpenapi.string()).max(50).optional(),
     idempotencyKey: zOpenapi.string().optional(),
     workspaceId: uuidQueryParam.optional(),

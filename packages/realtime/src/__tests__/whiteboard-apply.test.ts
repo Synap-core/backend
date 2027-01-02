@@ -456,6 +456,35 @@ describe("applyWhiteboardRecords: an agent's OWN PENDING pieces", () => {
       read({ restore: [{ id: "page:p", before: {}, after: null }] }).ok
     ).toBe(false);
   });
+
+  // Reverting line: bridge `move,` in `readOwnChange`; yjs-server `moved:`.
+  it("arranging: the bridge reads `move`, the piece changes section, and the reply says so", async () => {
+    const s = server();
+    const doc = roomDoc();
+    await s.persistence.bindState(ROOM, doc);
+    const section = { ...pendingShape("shape:sec"), type: "frame" };
+    await s.applyWhiteboardRecords(ROOM, put(section, pendingShape("shape:b")));
+    const move = [{ shapeId: "shape:b", parentId: "shape:sec", x: 24, y: 24 }];
+    const read = parseYjsApplyRequest(ROOM, {
+      documentId: BOARD,
+      origin: "o",
+      own: { by: AGENT, move },
+    });
+    if (!read.ok) throw new Error(read.error);
+    const reply = await s.applyWhiteboardRecords(ROOM, read.request);
+    expect(reply).toMatchObject({ moved: 1, patched: 1 });
+    expect(storedRecords()["shape:b"]).toMatchObject({
+      parentId: "shape:sec",
+      x: 24,
+    });
+    expect(
+      parseYjsApplyRequest(ROOM, {
+        documentId: BOARD,
+        origin: "o",
+        move: [{ shapeId: "shape:b", parentId: 3 }],
+      }).ok
+    ).toBe(false);
+  });
 });
 
 describe("the join race: a person opens the board while the door writes", () => {

@@ -50,6 +50,8 @@ const h = vi.hoisted(() => {
     beforeWrite: null as null | (() => void),
     /** An older realtime server: it does not know `own`. */
     oldServer: false,
+    /** One that knows `own`, and not a piece that changes section (`move`). */
+    noMoves: false,
     async init(): Promise<unknown> {
       if (!state.db) {
         const { PGlite } = await import("@electric-sql/pglite");
@@ -144,6 +146,11 @@ vi.stubGlobal("fetch", async (url: string, init?: { body?: string }) => {
         { status: 400 }
       );
   }
+  if (h.noMoves) {
+    delete body.move;
+    if (body.own) delete body.own.move;
+  }
+  const moves = [...(body.move ?? []), ...(body.own?.move ?? [])];
   const { planBoardApply, BoardApplyError } =
     await import("@synap-core/types/whiteboard");
   try {
@@ -158,6 +165,7 @@ vi.stubGlobal("fetch", async (url: string, init?: { body?: string }) => {
       patched: plan.put.length,
       removed: plan.delete.length,
       skipped: plan.skipped,
+      ...(moves.length > 0 ? { moved: moves.length } : {}),
       undo: plan.undo,
       restored: plan.restored,
       left: plan.left,
@@ -291,6 +299,7 @@ beforeEach(async () => {
   h.applies = [];
   h.beforeWrite = null;
   h.oldServer = false;
+  h.noMoves = false;
   h.access = "edit";
   h.board = {
     "page:page": { id: "page:page", typeName: "page", name: "1", index: "a1" },
@@ -483,6 +492,98 @@ describe("the check and the write see one board", () => {
       door({ update: [{ shapeId: "shape:a", x: 50 }] })
     ).rejects.toMatchObject({ reason: "bad_request" });
     expect(h.board["shape:a"].x).toBe(0);
+  });
+});
+
+describe("arranging: pieces already there go in sections", () => {
+  const intoNew = (pieces: string[]): Request => ({
+    resources: [{ kind: "section", title: "Ideas", ref: "s" }],
+    arrange: [{ section: "ref:s", pieces }],
+  });
+
+  // Reverting line: place-on-board `...(arranged?.changes ?? [])` in `update`.
+  it("my own pending pieces go in a new section at once, undoable", async () => {
+    const start = structuredClone(h.board);
+    const result = await door(intoNew(["shape:b", "shape:a"]));
+    expect(result.created).toMatchObject({ status: "applied" });
+    expect(result.updated).toMatchObject({ status: "applied" });
+    expect(h.applies).toHaveLength(1);
+    const [section] = (result.created as { shapeIds: string[] }).shapeIds;
+    expect(h.board["shape:b"]).toMatchObject({ parentId: section, x: 24 });
+    expect(h.board["shape:a"]).toMatchObject({ parentId: section, x: 296 });
+    expect(h.board[section].props).toMatchObject({ w: 560, h: 208 });
+    expect(h.board["shape:kept"]).toEqual(start["shape:kept"]);
+    expect(result.layout).toMatchObject({ status: "ok" });
+
+    const moved = (await receipts()).find((r) =>
+      r.proposal_type.endsWith("update_shapes")
+    )!;
+    const undo = planProposalRevert({
+      status: moved.status,
+      targetType: moved.target_type,
+      targetId: moved.target_id,
+      proposalType: moved.proposal_type,
+      data: moved.data,
+    });
+    if (undo.kind !== "restore-board-pieces") throw new Error(undo.kind);
+    await undoBoardPieces({ record: undo.record, userId: OWNER });
+    expect(h.board["shape:a"]).toEqual(start["shape:a"]);
+    expect(h.board["shape:b"]).toEqual(start["shape:b"]);
+  });
+
+  // Reverting line: own-pending `if (!isPendingPlacement(shape)) …`.
+  it("one kept piece among them: all of it is a proposal, and nobody moves", async () => {
+    const before = structuredClone(h.board);
+    const result = await door(intoNew(["shape:a", "shape:kept"]));
+    expect(result.updated).toMatchObject({ status: "proposed" });
+    for (const id of ["shape:a", "shape:kept"])
+      expect(h.board[id]).toEqual(before[id]);
+    const filed = (await receipts()).find((r) => r.status === "pending")!;
+    const [section] = (result.created as { shapeIds: string[] }).shapeIds;
+    // The request names where each piece goes, for the approval to apply.
+    expect(filed.data.data.update).toEqual([
+      { shapeId: "shape:a", parentId: section, x: 24, y: 24 },
+      { shapeId: "shape:kept", parentId: section, x: 296, y: 24 },
+    ]);
+    // The section waits, clear of the pieces still where they were.
+    expect(h.board[section].x).toBeGreaterThanOrEqual(240);
+  });
+
+  // Reverting line: arrange.ts `changes.push({ shapeId: id, ...filled.size })`.
+  it("a section the person kept is not laid out again at once", async () => {
+    h.board["shape:sec"] = piece("shape:sec", {
+      type: "frame",
+      props: { w: 320, h: 208, name: "Mine" },
+      ...KEPT,
+    });
+    await expectReviewed({
+      arrange: [{ section: "shape:sec", pieces: ["shape:a"] }],
+    });
+  });
+
+  // Reverting line: place-on-board `asWrite` (to `{ patch: changes }`): the
+  // pieces would take their new x and y on the page.
+  it.each(["noMoves", "oldServer"] as const)(
+    "a realtime server that does not know it (%s) moves nothing, and that is said",
+    async (kind) => {
+      h[kind] = true;
+      const before = structuredClone(h.board);
+      await expect(door(intoNew(["shape:a", "shape:b"]))).rejects.toMatchObject(
+        { reason: "unavailable" }
+      );
+      for (const id of ["shape:a", "shape:b"])
+        expect(h.board[id]).toEqual(before[id]);
+    }
+  );
+
+  // Reverting line: place-on-board `result.created?.status === "proposed"`.
+  it("sections that wait for approval take nothing in yet", async () => {
+    await rule("whiteboard.place", "propose");
+    const result = await door(intoNew(["shape:a"]));
+    expect(result.created).toMatchObject({ status: "proposed" });
+    expect(result.updated).toBeUndefined();
+    expect(result.warnings?.join(" ")).toContain("must be approved first");
+    expect(h.applies).toHaveLength(0);
   });
 });
 

@@ -23,6 +23,8 @@
  *    the person made it a proposal, nothing is written until approval.
  *  - CHANGE (`whiteboard/update_shapes`, disruptive) and REMOVE
  *    (`whiteboard/delete_shapes`, destructive): proposals by default.
+ *    ARRANGE (existing pieces put in sections, `planBoardArrange`) becomes
+ *    changes to shapes and is governed as such.
  *  - An agent's change to ITS OWN pieces the person has not kept (founder,
  *    28 Dec 2026) is judged as a placement, so it applies at once by default.
  *    The board says whose they are (`ownPendingBlockers`), here and again
@@ -67,14 +69,19 @@ import {
   HTML_CELL_KEY,
   URL_CELL_KEY,
   assertBoardLinks,
+  boardAfterArranging,
   boardPlacementContext,
+  boxesBeforeArranging,
   buildPlacementRecords,
   planBoardApply,
   describeOwnPendingBlockers,
   duplicateShapeIds,
   ownPendingBlockers,
   placedShapeId,
+  planBoardArrange,
   structureOf,
+  type BoardArrange,
+  type BoardArrangePlan,
   type BoardLayoutReport,
   type BoardPlaceFailure,
   type BoardPlacePartResult,
@@ -84,7 +91,7 @@ import {
   type BoardPlacementTouch,
   type BoardRecord,
   type BoardResourceRef,
-  type BoardShapeUpdate,
+  type BoardShapeChange,
   type PlaceOnBoardRequest,
   type PlaceOnBoardResult,
   type PlaceableBoardResource,
@@ -226,7 +233,18 @@ export async function applyToBoard(
   }
   const body = (await res.json().catch(() => null)) as
     (YjsRoomApplyReply & Partial<YjsRoomApplyError>) | null;
-  if (res.ok && body?.applied === true) return body;
+  if (res.ok && body?.applied === true) {
+    const moves =
+      (request.move?.length ?? 0) + (request.own?.move?.length ?? 0);
+    // An older realtime server drops the field: it moved none of them.
+    if (moves > 0 && body.moved === undefined) {
+      throw new BoardPlaceError(
+        "unavailable",
+        "The realtime server does not know how to put a piece in another section yet, so no piece was arranged. Retry shortly: the same call replaces what it placed."
+      );
+    }
+    return body;
+  }
   const reason = body?.reason;
   if (
     reason === "load_failed" ||
@@ -251,6 +269,20 @@ export async function applyToBoard(
     "unavailable",
     `The realtime server answered ${res.status} without applying the write (an older realtime server has no apply route). Nothing was written.`
   );
+}
+
+/**
+ * Changes as the write carries them: with a piece that changes section among
+ * them they all go as `move`, which an older realtime server drops whole.
+ */
+function asWrite(changes: readonly BoardShapeChange[] | undefined): {
+  patch?: BoardShapeChange[];
+  move?: BoardShapeChange[];
+} {
+  if (!changes?.length) return {};
+  return changes.some((c) => c.parentId !== undefined)
+    ? { move: [...changes] }
+    : { patch: [...changes] };
 }
 
 /** A refused patch or removal, as the place door words it. */
@@ -700,6 +732,8 @@ export function placementKeyFor(input: {
   idempotencyKey?: string;
   resources: readonly BoardResourceRef[];
   options?: BoardPlacementOptions;
+  /** What goes in the sections it makes: another list, another placement. */
+  arrange?: readonly BoardArrange[];
 }): string {
   if (input.idempotencyKey)
     return `${input.viewId}:${input.actorId}:key:${input.idempotencyKey}`;
@@ -709,6 +743,7 @@ export function placementKeyFor(input: {
         actor: input.actorId,
         resources: input.resources,
         options: input.options ?? {},
+        ...(input.arrange?.length ? { arrange: input.arrange } : {}),
       })
     )
     .digest("hex")
@@ -980,6 +1015,8 @@ export async function buildPlacement(input: {
   placementKey: string;
   placedBy: BoardPlacedBy;
   pending: boolean;
+  /** Pieces this call arranges: `waits` while that is a proposal. */
+  arranged?: BoardArrangePlan & { waits: boolean };
 }): Promise<{
   records: BoardRecord[];
   shapeIds: string[];
@@ -1012,12 +1049,19 @@ export async function buildPlacement(input: {
   const current = await readBoard(() =>
     loadBoardRecords(input.board.roomId, input.board.documentId)
   );
+  const { changes = [], newSections = [], waits } = input.arranged ?? {};
+  const toNew = changes.filter((c) => newSections.includes(c.parentId ?? ""));
   try {
     const built = buildPlacementRecords({
       resources: placeable,
       options: input.options,
       placementKey: input.placementKey,
-      context: boardPlacementContext(current.records),
+      // While arranging waits, only the sections made for it know of it: they
+      // have its pieces' room, clear of where those still are.
+      context: boardAfterArranging(current.records, waits ? toNew : changes),
+      ...(waits
+        ? { keepClear: boxesBeforeArranging(current.records, toNew) }
+        : {}),
       placedBy: input.placedBy,
       placedAt: new Date().toISOString(),
       pending: input.pending,
@@ -1068,12 +1112,12 @@ export async function applyPlacement(
 /** Apply approved (or granted) changes to existing shapes. */
 export async function applyShapeChanges(input: {
   board: ResolvedBoard;
-  update?: readonly BoardShapeUpdate[];
+  update?: readonly BoardShapeChange[];
   remove?: readonly string[];
   actor: BoardPlacedBy;
 }): Promise<{ target: "live" | "stored"; shapeIds: string[] }> {
   const reply = await applyToBoard(input.board, {
-    ...(input.update?.length ? { patch: [...input.update] } : {}),
+    ...asWrite(input.update),
     ...(input.remove?.length ? { remove: [...input.remove] } : {}),
     origin: placeOrigin(input.actor),
   });
@@ -1279,7 +1323,7 @@ export async function placeOnBoard(
   }
 
   const resources = request.resources ?? [];
-  const update = request.update ?? [];
+  const arrange = request.arrange ?? [];
   const remove = request.remove ?? [];
 
   // (1) Check the whole call against the board BEFORE governance or any
@@ -1317,6 +1361,33 @@ export async function placeOnBoard(
       );
     }
   }
+  const placementKey = placementKeyFor({
+    viewId: board.view.id,
+    actorId: agentUserId ?? input.userId,
+    idempotencyKey: request.idempotencyKey,
+    resources,
+    options: request.options,
+    arrange,
+  });
+  let arranged: BoardArrangePlan | undefined;
+  if (arrange.length > 0) {
+    try {
+      arranged = planBoardArrange({
+        records: current.records,
+        arrange,
+        resources,
+        placementKey,
+      });
+    } catch (err) {
+      if (err instanceof BoardBuildError)
+        throw new BoardPlaceError(err.reason, err.message);
+      throw err;
+    }
+  }
+  let update: BoardShapeChange[] = [
+    ...(request.update ?? []),
+    ...(arranged?.changes ?? []),
+  ];
   // A shape named twice makes an item ambiguous (a proposal's items are keyed
   // by shape id: "leave this one out" could not say which entry). Refused at
   // filing, whole, before governance: nothing is written or proposed.
@@ -1334,7 +1405,17 @@ export async function placeOnBoard(
   }
   if (update.length > 0 || remove.length > 0) {
     try {
-      planBoardApply(current.records, { patch: update, remove });
+      planBoardApply(current.records, {
+        // The sections this call makes, for the pieces that go in them.
+        create: arranged?.newSections.map((id) => ({
+          id,
+          typeName: "shape",
+          type: "frame",
+          parentId: boardPlacementContext(current.records).pageId,
+        })),
+        patch: update,
+        remove,
+      });
     } catch (err) {
       throw fromApplyError(err);
     }
@@ -1364,43 +1445,14 @@ export async function placeOnBoard(
 
   let create:
     { placementKey: string; shapeIds: string[]; pending: boolean } | undefined;
-  let patch: BoardShapeUpdate[] | undefined;
+  let patch: BoardShapeChange[] | undefined;
   let removal: string[] | undefined;
   // The agent's own pending pieces: judged on the board just read, over the
   // WHOLE call (one other piece touched and none of it takes this lane).
-  const own: { patch?: BoardShapeUpdate[]; remove?: string[] } = {};
+  const own: { patch?: BoardShapeChange[]; remove?: string[] } = {};
   const ownReceipts: { update?: string; remove?: string } = {};
-  const changes = update.length > 0 || remove.length > 0;
-  const blockers =
-    agentUserId && changes
-      ? ownPendingBlockers(current.records, {
-          by: actor,
-          patch: update,
-          remove,
-        })
-      : [];
-  const isOwn = agentUserId !== null && changes && blockers.length === 0;
-  /**
-   * The own-pending option for one gate, only where the gate would then let
-   * the change through; otherwise the change is asked for exactly as any other.
-   */
-  const ownGate = async (
-    opts: Parameters<typeof checkPermissionOrPropose>[0]
-  ): Promise<{ changesOwnPendingPieces?: true }> => {
-    if (!isOwn) return {};
-    const lane = { changesOwnPendingPieces: true } as const;
-    const preview = await previewPermissionDecision({ ...opts, ...lane });
-    return preview.decision === "execute" ? lane : {};
-  };
 
   if (resources.length > 0) {
-    const placementKey = placementKeyFor({
-      viewId: board.view.id,
-      actorId: agentUserId ?? input.userId,
-      idempotencyKey: request.idempotencyKey,
-      resources,
-      options: request.options,
-    });
     const perm = await checkPermissionOrPropose({
       ...gateBase,
       subjectType: "whiteboard",
@@ -1423,6 +1475,42 @@ export async function placeOnBoard(
       create = { placementKey, shapeIds, pending: agentUserId !== null };
     }
   }
+
+  if (
+    arranged &&
+    arranged.newSections.length > 0 &&
+    result.created?.status === "proposed"
+  ) {
+    update = [...(request.update ?? [])];
+    result.warnings = [
+      ...(result.warnings ?? []),
+      `Nothing was arranged: ${arranged.newSections.join(", ")} must be approved first. Then call again with \`arrange\` and these section ids.`,
+    ];
+    arranged = undefined;
+  }
+
+  const changes = update.length > 0 || remove.length > 0;
+  const blockers =
+    agentUserId && changes
+      ? ownPendingBlockers(current.records, {
+          by: actor,
+          patch: update,
+          remove,
+        })
+      : [];
+  const isOwn = agentUserId !== null && changes && blockers.length === 0;
+  /**
+   * The own-pending option for one gate, only where the gate would then let
+   * the change through; otherwise the change is asked for exactly as any other.
+   */
+  const ownGate = async (
+    opts: Parameters<typeof checkPermissionOrPropose>[0]
+  ): Promise<{ changesOwnPendingPieces?: true }> => {
+    if (!isOwn) return {};
+    const lane = { changesOwnPendingPieces: true } as const;
+    const preview = await previewPermissionDecision({ ...opts, ...lane });
+    return preview.decision === "execute" ? lane : {};
+  };
 
   if (update.length > 0) {
     // An agent's change beyond its key's grant is a proposal, not a refusal.
@@ -1514,16 +1602,31 @@ export async function placeOnBoard(
         placementKey: create.placementKey,
         placedBy: actor,
         pending: create.pending,
+        ...(arranged
+          ? {
+              arranged: {
+                ...arranged,
+                waits: result.updated?.status === "proposed",
+              },
+            }
+          : {}),
       })
     : undefined;
-  const patches = [...(patch ?? []), ...(built?.touch ?? [])];
+  const direct = asWrite(patch);
+  const patches = [...(direct.patch ?? []), ...(built?.touch ?? [])];
+  const ownWrite = ownChange && {
+    by: actor,
+    ...asWrite(own.patch),
+    ...(own.remove ? { remove: own.remove } : {}),
+  };
   let reply: YjsRoomApplyReply;
   try {
     reply = await applyToBoard(board, {
       ...(built ? { put: built.records } : {}),
       ...(patches.length > 0 ? { patch: patches } : {}),
+      ...(direct.move ? { move: direct.move } : {}),
       ...(removal ? { remove: removal } : {}),
-      ...(ownChange ? { own: { by: actor, ...ownChange } } : {}),
+      ...(ownWrite ? { own: ownWrite } : {}),
       origin: placeOrigin(actor),
     });
     if (ownChange && !reply.undo) {
@@ -1550,7 +1653,9 @@ export async function placeOnBoard(
     built?.before ?? current.records,
     {
       create: built?.records,
-      patch: [...patches, ...(own.patch ?? [])],
+      // A section grows once arranged, as the realtime server orders them.
+      move: [...(own.patch ?? []), ...(direct.move ?? [])],
+      patch: patches,
       remove: removal ?? own.remove,
     },
     [
@@ -1558,7 +1663,10 @@ export async function placeOnBoard(
       ...(patch ?? own.patch ?? []).map((u) => u.shapeId),
     ]
   );
-  if (built) warnCovered(result, built.covered);
+  warnCovered(result, [
+    ...(arranged?.covered ?? []),
+    ...(built?.covered ?? []),
+  ]);
   if (create && built) {
     result.created = createdPart(built.shapeIds, reply, create.pending);
   }

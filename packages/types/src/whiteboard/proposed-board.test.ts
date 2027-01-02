@@ -73,6 +73,20 @@ describe("boardChangeOf: a board change, read from its request", () => {
     });
   });
 
+  it("a piece that goes into another section says which, and is applied there", () => {
+    // Revert: `"parentId"` in `patchOf`, or `BoardShapeChangeSchema` (to the
+    // caller's `BoardShapeUpdateSchema`, which drops it).
+    const move = { shapeId: "shape:a", parentId: "shape:s", x: 24, y: 24 };
+    const data = { viewId: VIEW, update: [move] };
+    expect(boardChangeOf(stored("m", "update_shapes", data))?.fields).toEqual([
+      expect.objectContaining({
+        path: "shape:a",
+        after: { parentId: "shape:s", x: 24, y: 24 },
+      }),
+    ]);
+    expect(boardChangeItemsOf("update_shapes", data).update).toEqual([move]);
+  });
+
   it("a removal names each shape it removes, with no after", () => {
     expect(boardChangeOf(removal)?.fields).toEqual([
       { path: "shape:c", op: "remove", drift: "unknown", requestId: "r2" },

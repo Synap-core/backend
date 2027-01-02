@@ -15,7 +15,7 @@
  * agent's own and pending, else the call is not covered.
  */
 
-import type { BoardShapeUpdate } from "./resources.js";
+import type { BoardShapeChange } from "./resources.js";
 import {
   BOARD_SHAPE_TYPES,
   isPendingPlacement,
@@ -32,7 +32,7 @@ const isRec = (v: unknown): v is Rec =>
 /** Changes to pieces `by` placed and nobody has kept yet. */
 export interface OwnPendingChange {
   by: BoardPlacedBy;
-  patch?: readonly BoardShapeUpdate[];
+  patch?: readonly BoardShapeChange[];
   remove?: readonly string[];
 }
 
@@ -76,7 +76,7 @@ const BOX_PROPS: ReadonlySet<string> = new Set(["w", "h"]);
 /** Props of any other shape that point at something (tldraw's own). */
 const LINK_PROPS: ReadonlySet<string> = new Set(["url", "assetId"]);
 
-function repoints(shape: Rec, patch: BoardShapeUpdate): boolean {
+function repoints(shape: Rec, patch: BoardShapeChange): boolean {
   // Marks live in `meta`: the agent-facing patch has none, and one that
   // carries some is never an own-pending change.
   if ("meta" in patch) return true;
@@ -199,7 +199,9 @@ export function planBoardRestore(
   for (let changed = true; changed;) {
     changed = false;
     for (const [id, r] of back) {
-      if (current[id] !== undefined) continue; // changed in place, not removed
+      const now = current[id];
+      // Changed where it is: neither removed nor put in another section.
+      if (isRec(now) && now.parentId === r.parentId) continue;
       const refs = r.typeName === "binding" ? [r.fromId, r.toId] : [r.parentId];
       const there = refs.every(
         (ref) =>
