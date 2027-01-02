@@ -115,10 +115,10 @@ export function useSetup(): Setup {
       : [];
   const doneKey = doneIds.join();
   useEffect(() => {
-    if (!doneKey) return;
     const done = doneKey.split(",");
-    setAside((ids) => ids.filter((id) => !done.includes(id)));
-  }, [doneKey]);
+    if (aside.some((id) => done.includes(id)))
+      setAside(aside.filter((id) => !done.includes(id)));
+  }, [doneKey, aside]);
 
   const owner = audience.who === "owner";
   const record = async (

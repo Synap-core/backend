@@ -32,6 +32,11 @@ vi.mock("../../../../lib/trpc", () => ({
   },
 }));
 vi.mock("./sources-tab", () => ({ TrustChip: () => null }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ replace: () => undefined }),
+  usePathname: () => "/marketplace",
+  useSearchParams: () => new URLSearchParams(),
+}));
 vi.mock("next/link", () => ({
   default: ({
     href,
