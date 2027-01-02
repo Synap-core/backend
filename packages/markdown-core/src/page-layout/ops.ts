@@ -490,9 +490,10 @@ const written = (words: string): TextLine[] => [
 ];
 
 export type NewBlock =
-  | { kind: Exclude<BlockKind, "text" | "table" | "view"> }
+  | { kind: Exclude<BlockKind, "text" | "table" | "view" | "item" | "unknown"> }
   | { kind: "text"; style: PageTextStyle }
-  | { kind: "view"; viewId: string; name: string };
+  | { kind: "view"; viewId: string; name: string }
+  | { kind: "item"; entityId: string; name: string };
 
 /** A new block as it starts; its words are the person's to write. */
 export function newBlock(what: NewBlock, id: string): PageBlock {
@@ -561,6 +562,14 @@ export function newBlock(what: NewBlock, id: string): PageBlock {
         name: what.name,
         caption: "",
         height: 360,
+      };
+    case "item":
+      return {
+        ...block,
+        kind: "item",
+        entityId: what.entityId,
+        name: what.name,
+        caption: "",
       };
   }
 }
@@ -858,6 +867,8 @@ const LOOK: Record<BlockKind, readonly string[]> = {
   quote: ["look", "align", "size"],
   card: ["look", "align"],
   view: ["height"],
+  item: [],
+  unknown: [],
 };
 const PLACE = ["width", "place", "above", "below"];
 

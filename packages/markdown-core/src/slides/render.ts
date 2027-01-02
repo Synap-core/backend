@@ -15,6 +15,7 @@
  */
 
 import { esc } from "../made-page/escape.js";
+import { embedHtml, keptHtml, type EmbedLanguage } from "../structure/embed.js";
 import { LINE_CSS, lineHtml, tableHtml } from "../structure/text.js";
 import {
   SLIDE_HEIGHTS,
@@ -69,28 +70,40 @@ const shapeHtml = (o: ShapeObject) =>
   `<svg viewBox="0 0 ${o.w} ${o.h}" preserveAspectRatio="none" aria-hidden="true">${shapePath(o.shape, o.w, o.h)}</svg>`;
 
 /** What stands inside an object's box. */
-export const objectBody = (o: SlideObject): string =>
-  o.kind === "shape"
-    ? shapeHtml(o)
-    : o.kind === "table"
-      ? tableHtml(o)
-      : o.lines.map(lineHtml).join("");
+export function objectBody(o: SlideObject, lang: EmbedLanguage = "en"): string {
+  switch (o.kind) {
+    case "shape":
+      return shapeHtml(o);
+    case "table":
+      return tableHtml(o);
+    case "text":
+      return o.lines.map(lineHtml).join("");
+    case "view":
+    case "item":
+      return embedHtml(o.id, o, lang);
+    case "unknown":
+      return keptHtml(lang);
+  }
+}
 
 export function objectClass(o: SlideObject): string {
-  return `o o-${o.kind}${o.kind === "table" ? "" : ` c-${o.color}`}${
+  return `o o-${o.kind}${"color" in o ? ` c-${o.color}` : ""}${
     o.kind === "text" ? ` t-${o.style}` : ""
   }`;
 }
 
 /** An object's box, as an inline style. */
 export function objectStyle(o: SlideObject): string {
+  const hasWords = o.kind === "text" || o.kind === "table";
   return (
     len("left", o.x) +
     len("top", o.y) +
     len("width", o.w) +
-    // Words that need more room take it; a shape is exactly its box.
-    len(o.kind === "shape" ? "height" : "min-height", o.h) +
-    (o.kind === "shape" ? "" : len("font-size", o.size)) +
+    // Words that need more room take it; anything else is exactly its box.
+    len(hasWords ? "min-height" : "height", o.h) +
+    (o.kind === "shape"
+      ? ""
+      : len("font-size", hasWords ? o.size : TEXT_STYLES.text.size)) +
     (o.kind === "text" && o.align !== "left" ? `text-align:${o.align};` : "") +
     (o.rot ? `transform:rotate(${o.rot}deg);` : "") +
     (o.opacity < 100 ? `opacity:${o.opacity / 100};` : "")
@@ -98,11 +111,14 @@ export function objectStyle(o: SlideObject): string {
 }
 
 /** One slide's inside. `data-object` lets the editor find what was pressed. */
-export function slideHtml(slide: Pick<Slide, "objects">): string {
+export function slideHtml(
+  slide: Pick<Slide, "objects">,
+  lang: EmbedLanguage = "en"
+): string {
   return slide.objects
     .map(
       (o) =>
-        `<div class="${objectClass(o)}" data-object="${esc(o.id)}" style="${objectStyle(o)}">${objectBody(o)}</div>`
+        `<div class="${objectClass(o)}" data-object="${esc(o.id)}" style="${objectStyle(o)}">${objectBody(o, lang)}</div>`
     )
     .join("");
 }
@@ -128,6 +144,8 @@ ${LINE_CSS}.o mark{background:var(--deck-soft);color:inherit}
 .o-table table{border-collapse:collapse;width:100%}
 .o-table :is(th,td){border-bottom:1px solid var(--deck-line);padding:.4em .6em;text-align:left;vertical-align:top}
 .o-table th{font-weight:var(--synap-weight-semibold,600)}
+.o :is(.view,.kept){display:flex;flex-wrap:wrap;align-content:flex-start;gap:.4em 1em;justify-content:space-between;height:100%;overflow:hidden;border:1px solid var(--deck-line);border-radius:.6em;padding:.8em}
+.o .view span,.o .kept{color:var(--deck-muted)}.o .view span{font-size:.7em}.o .kept{border-style:dashed}
 `;
 
 const pageCss = (deck: Deck) => {
@@ -154,7 +172,7 @@ export function renderDeck(deck: Deck): string {
         deck.showNotes && slide.notes.trim()
           ? `<aside class="notes" aria-label="${NOTES[deck.lang]}">${esc(slide.notes)}</aside>`
           : "";
-      return `<section class="slide" data-slide data-block-id="${esc(slide.id)}"><div class="stage" data-theme="${deck.theme}">${slideHtml(slide)}</div>${notes}</section>`;
+      return `<section class="slide" data-slide data-block-id="${esc(slide.id)}"><div class="stage" data-theme="${deck.theme}">${slideHtml(slide, deck.lang)}</div>${notes}</section>`;
     })
     .join("");
   return (

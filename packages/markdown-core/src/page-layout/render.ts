@@ -13,12 +13,11 @@
  */
 
 import { esc, safeHref } from "../made-page/escape.js";
-import { viewSlotHtml } from "../made-page/shown-views.js";
+import { embedHtml, keptHtml } from "../structure/embed.js";
 import { LINE_CSS, lineHtml, tableHtml } from "../structure/text.js";
 import {
   PAGE_TEXT_STYLES,
   SECTION_WIDTHS,
-  viewTitle,
   type PageBlock,
   type PageColumn,
   type PageLayout,
@@ -28,11 +27,6 @@ import {
 
 /** Under this width the columns stand one under the other. */
 export const PHONE_WIDTH = 600;
-
-const WORDS = {
-  en: { view: "Shown in Synap" },
-  fr: { view: "Visible dans Synap" },
-} as const;
 
 const linesHtml = (lines: Parameters<typeof lineHtml>[0][]) =>
   lines.map(lineHtml).join("");
@@ -95,7 +89,10 @@ export function blockBody(
       }</div>`;
     }
     case "view":
-      return viewSlotHtml(b.id, viewTitle(b), WORDS[lang].view);
+    case "item":
+      return embedHtml(b.id, b, lang);
+    case "unknown":
+      return keptHtml(lang);
   }
 }
 
@@ -212,6 +209,7 @@ ${LINE_CSS}.b a{color:var(--page-primary)}
 .card-title{font-size:18px;line-height:1.3;margin-bottom:.4em}.card-go{display:inline-block;margin-top:.8em}
 .b .view{display:flex;flex-wrap:wrap;gap:var(--synap-space-100,.5rem) var(--synap-space-200,1rem);justify-content:space-between;border:1px solid var(--page-line);border-radius:var(--synap-radius-card);padding:var(--synap-space-200,1rem);color:inherit}
 .b .view span{color:var(--deck-muted)}
+.b .kept{border:1px dashed var(--page-line);border-radius:var(--synap-radius-card);padding:var(--synap-space-200,1rem);color:var(--deck-muted)}
 @container page (max-width:${PHONE_WIDTH}px){.row{flex-direction:column;align-items:stretch}.row>.col{flex:none!important;width:100%}.row.many{gap:var(--synap-space-200,1rem)!important}.b-part{width:100%!important}.t-title{zoom:.76}.t-heading{zoom:.88}}
 @media print{.row,.b-picture,.b-quote,.b-card{break-inside:avoid-page}.t-title,.t-heading,.t-sub{break-after:avoid-page}}
 `;

@@ -1512,7 +1512,7 @@ describe("Share, on the page", () => {
   it("which titles a reader sees of the page's Synap views: on the list, only when it has some", async () => {
     await openPageShare(undefined, null, ["Bookings", "Staff"]);
     expect(panel().querySelector("[data-shown-views]")!.textContent).toContain(
-      "each Synap view: Bookings, Staff"
+      "each Synap view or item: Bookings, Staff"
     );
     act(() => root.unmount());
     root = createRoot(host);

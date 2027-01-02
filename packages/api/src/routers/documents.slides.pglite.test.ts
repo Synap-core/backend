@@ -619,6 +619,46 @@ describe("documents.pageLayout and documents.savePageLayout", () => {
     expect(await html(pageId)).toBe(body);
   });
 
+  it("a block of a kind this pod does not know: the page saves, and gives it back whole", async () => {
+    const { pageId, page, revision } = await makePage();
+    const next = structuredClone(page) as unknown as {
+      sections: { rows: { columns: { blocks: unknown[] }[] }[] }[];
+    };
+    const where = { width: 100, place: "left", above: 0, below: 16 };
+    const beam = { angle: 40, words: "<script>x</script>" };
+    next.sections[0]!.rows[0]!.columns[0]!.blocks.push({
+      id: "from-later",
+      ...where,
+      kind: "hologram",
+      beam,
+    });
+    await caller().savePageLayout({
+      documentId: pageId,
+      baseRevision: revision,
+      page: next,
+    });
+    const body = await html(pageId);
+    expect(body).toContain("Hire two");
+    expect(body).not.toMatch(/hologram|<script/);
+    const again = await caller().pageLayout({ documentId: pageId });
+    if (again.state !== "ready") throw new Error(again.state);
+    const kept = {
+      id: "from-later",
+      ...where,
+      kind: "unknown",
+      was: { kind: "hologram", beam },
+    };
+    expect(blocksOf(again.page as PageLayout)).toContainEqual(kept);
+    // Saved again by somebody who changed something else.
+    await caller().savePageLayout({
+      documentId: pageId,
+      baseRevision: again.revision,
+      page: twoColumns(again.page as PageLayout),
+    });
+    const last = (await row(pageId)).structure as unknown as PageLayout;
+    expect(blocksOf(last)).toContainEqual(kept);
+  });
+
   it("HTML is words, and what is no page is refused", async () => {
     const { pageId, page, revision } = await makePage();
     const id = saying(page, "Hire two");

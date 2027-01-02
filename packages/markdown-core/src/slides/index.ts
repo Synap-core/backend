@@ -21,11 +21,14 @@ export {
   type ReadDeck,
   type Shape,
   type ShapeObject,
+  type ItemObject,
   type Slide,
   type SlideObject,
   type TableObject,
   type TextObject,
   type TextStyle,
+  type UnknownObject,
+  type ViewObject,
 } from "./model.js";
 export {
   addObject,
@@ -65,3 +68,10 @@ export {
   type MadeInput as MadeDeckInput,
 } from "../structure/made-markup.js";
 export * from "../structure/text.js";
+export {
+  embedOf,
+  type Kept,
+  type PlacedEmbed,
+  type PlacedItem,
+  type PlacedView,
+} from "../structure/embed.js";

@@ -236,7 +236,79 @@ const slideOf = (deck: Deck, slideId: string): Slide | undefined =>
   deck.slides.find((s) => s.id === slideId);
 
 export type NewObject =
-  { kind: "text"; style: TextStyle } | { kind: "shape"; shape: Shape };
+  | { kind: "text"; style: TextStyle }
+  | { kind: "shape"; shape: Shape }
+  | { kind: "view"; viewId: string; name: string }
+  | { kind: "item"; entityId: string; name: string };
+
+/** How large a new thing starts. */
+function startSize(what: NewObject): readonly [w: number, h: number] {
+  switch (what.kind) {
+    case "text": {
+      const { size, leading } = TEXT_STYLES[what.style];
+      const wide = {
+        title: 720,
+        heading: 560,
+        text: 440,
+        small: 320,
+        big: 420,
+      };
+      return [wide[what.style], Math.round(size * leading)];
+    }
+    case "shape":
+      return what.shape === "line"
+        ? [300, 20]
+        : what.shape === "arrow"
+          ? [220, 90]
+          : [170, 170];
+    case "view":
+      return [640, 340];
+    case "item":
+      return [360, 110];
+  }
+}
+
+function newObject(
+  what: NewObject,
+  placed: Box & { id: string; opacity: number }
+): SlideObject {
+  switch (what.kind) {
+    case "text":
+      return {
+        ...placed,
+        kind: "text",
+        style: what.style,
+        size: TEXT_STYLES[what.style].size,
+        color: what.style === "big" ? "primary" : "text",
+        align: "left",
+        lines: [{ kind: "p", runs: [] }],
+      };
+    case "shape":
+      return {
+        ...placed,
+        kind: "shape",
+        shape: what.shape,
+        color:
+          what.shape === "line" || what.shape === "arrow" ? "primary" : "soft",
+      };
+    case "view":
+      return {
+        ...placed,
+        kind: "view",
+        viewId: what.viewId,
+        name: what.name,
+        caption: "",
+      };
+    case "item":
+      return {
+        ...placed,
+        kind: "item",
+        entityId: what.entityId,
+        name: what.name,
+        caption: "",
+      };
+  }
+}
 
 /** A new object in the middle of the slide, on top; null when it is full. */
 export function addObject(
@@ -252,21 +324,7 @@ export function addObject(
     slide.objects.map((o) => o.id),
     random
   );
-  const [w, h] =
-    what.kind === "text"
-      ? [
-          { title: 720, heading: 560, text: 440, small: 320, big: 420 }[
-            what.style
-          ],
-          Math.round(
-            TEXT_STYLES[what.style].size * TEXT_STYLES[what.style].leading
-          ),
-        ]
-      : what.shape === "line"
-        ? [300, 20]
-        : what.shape === "arrow"
-          ? [220, 90]
-          : [170, 170];
+  const [w, h] = startSize(what);
   const placed = {
     id,
     x: Math.round((SLIDE_WIDTH - w) / 2),
@@ -276,26 +334,7 @@ export function addObject(
     rot: 0,
     opacity: 100,
   };
-  const object: SlideObject =
-    what.kind === "text"
-      ? {
-          ...placed,
-          kind: "text",
-          style: what.style,
-          size: TEXT_STYLES[what.style].size,
-          color: what.style === "big" ? "primary" : "text",
-          align: "left",
-          lines: [{ kind: "p", runs: [] }],
-        }
-      : {
-          ...placed,
-          kind: "shape",
-          shape: what.shape,
-          color:
-            what.shape === "line" || what.shape === "arrow"
-              ? "primary"
-              : "soft",
-        };
+  const object = newObject(what, placed);
   return { deck: onSlide(deck, slideId, (o) => [...o, object]), id };
 }
 
