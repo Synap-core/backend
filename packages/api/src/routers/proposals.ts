@@ -3675,7 +3675,14 @@ export const proposalsRouter = router({
 
   /** Undo a per-item deny — remove the item's disposition (restore to accept). */
   restoreItem: protectedProcedure
-    .input(z.object({ proposalId: z.string(), itemRef: z.string() }))
+    .input(
+      z.object({
+        proposalId: z.string(),
+        itemRef: z.string(),
+        /** As on `rejectItem`: the ref names the item of the version seen. */
+        expectedRevision: z.number().int().nonnegative().optional(),
+      })
+    )
     .mutation(async ({ ctx, input }) => {
       assertMayDecideProposal("reject", "restore");
       const userId = requireUserId(ctx.userId);
@@ -3692,6 +3699,7 @@ export const proposalsRouter = router({
           sessionId: true,
           projectId: true,
           proposalType: true,
+          revisionHistory: true,
         },
       });
       // A Library proposal is its person's alone: anyone else gets NOT_FOUND.
@@ -3718,6 +3726,7 @@ export const proposalsRouter = router({
         action: "reject",
         roster: rosterReadFor(ctx),
       });
+      assertReviewedRevision(input.expectedRevision, proposal.revisionHistory);
       assertItemDoorWritable(proposal, input.itemRef);
 
       // ONE statement, pending-only — the same reasons as `rejectItem`.

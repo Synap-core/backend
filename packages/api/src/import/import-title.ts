@@ -5,7 +5,7 @@
  *   "Import 1,489 people, 1,338 companies and 1,462 links from Connections.csv"
  *
  * MEASURED DEFECT (live, 2026-10-22, proposal 0728053b): a 2,827-entity
- * contacts import was titled "csv import: _Julien SIÉ, -, +2825 more · Quality
+ * contacts import was titled "csv import: _Jane DOE, -, +2825 more · Quality
  * 70/100 — looks solid for apply after human review." The reviewer was shown
  * the first two row titles and a quality score, never the size of the change.
  * The quality line belongs in the body (`data.quality`), not in the title.

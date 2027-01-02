@@ -124,9 +124,9 @@ const SLUGS = new Set(KINDS.keys());
 /** The S3 note 'Back-end' (a table of backend services). */
 const BACK_END = sourceText(
   [
-    "## Full backend services",
+    "## Hosted backends compared",
     "| Name | Platforms | Hosted | API | Panel | Notes |",
-    "| [AppWrite](https://appwrite.io/) | mobile dev | ✅ | ✅ | ✅ | |",
+    "| [AppWrite](https://appwrite.io/) | web apps | ✅ | ✅ | ✅ | |",
     "| Firebase | | | | | |",
   ].join("\n")
 );

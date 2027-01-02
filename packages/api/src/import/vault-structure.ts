@@ -64,6 +64,7 @@ import type {
   CompositeProposalOperation,
   ProposalItemDisposition,
 } from "@synap-core/types/proposals";
+import { PROPOSAL_ITEM_FILED_OFF } from "@synap-core/types/proposals";
 import type { EntityFilter } from "@synap-core/types/views";
 import {
   vaultProjectConfirmed,
@@ -154,13 +155,13 @@ export interface VaultStructurePlan {
   /** The input ops, entity ops filed into their project, + projects + views. */
   operations: CompositeProposalOperation[];
   structure: VaultStructure;
-  /** The `not_confirmed` dispositions of what is filed unticked. */
+  /** The dispositions of what is filed unticked (`PROPOSAL_ITEM_FILED_OFF`). */
   dispositions: Record<string, ProposalItemDisposition>;
 }
 
 const NOT_CONFIRMED: ProposalItemDisposition = {
   status: "reject",
-  reasonCode: "not_confirmed",
+  reasonCode: PROPOSAL_ITEM_FILED_OFF,
 };
 
 const norm = (s: string): string =>

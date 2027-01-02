@@ -151,7 +151,7 @@ describe("a record drawn out of a note meets the contract", () => {
               profileSlug: "website",
               title: "Europe's climate in 2050",
               properties: {
-                url: "https://www.youtube.com/watch?v=n9Ej5E47TNI",
+                url: "https://www.youtube.com/watch?v=Xq3tLp9vA2c",
               },
               confidence: 1,
             },
@@ -164,7 +164,7 @@ describe("a record drawn out of a note meets the contract", () => {
               tempId: "v",
               profileSlug: "item",
               title: "Climate 2050 (video)",
-              properties: { url: "https://youtu.be/n9Ej5E47TNI?t=130" },
+              properties: { url: "https://youtu.be/Xq3tLp9vA2c?t=130" },
               confidence: 1,
             },
           ],

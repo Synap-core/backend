@@ -28,13 +28,13 @@ const SLUGS = new Set([
 
 describe("kind: a person is named like a person", () => {
   it.each([
-    "Paul Ricœur",
-    "Montesquieu",
-    "Primavera De Filippi",
-    "Boaventura de Sousa Santos",
-    "Claude Lévi-Strauss",
-    "Étienne Balibar",
-    "Yan Moulier-Boutang",
+    "Émile Zola",
+    "Voltaire",
+    "Simone De Beauvoir",
+    "Alexis de Tocqueville",
+    "Jean-Jacques Rousseau",
+    "Marguerite Yourcenar",
+    "Anne-Marie Dubreuil",
   ])("%s is a personal name", (name) => {
     expect(isPersonalName(name)).toBe(true);
     // The same name in NFD (a macOS file name) too.
@@ -66,11 +66,11 @@ describe("kind: a company is named like an organisation", () => {
 
 describe("one key per link", () => {
   it("YouTube's long and short forms, a timestamp, are one video", () => {
-    expect(urlRecordKey("https://www.youtube.com/watch?v=n9Ej5E47TNI")).toBe(
-      "youtube:n9Ej5E47TNI"
+    expect(urlRecordKey("https://www.youtube.com/watch?v=Xq3tLp9vA2c")).toBe(
+      "youtube:Xq3tLp9vA2c"
     );
-    expect(urlRecordKey("https://youtu.be/n9Ej5E47TNI?t=130")).toBe(
-      "youtube:n9Ej5E47TNI"
+    expect(urlRecordKey("https://youtu.be/Xq3tLp9vA2c?t=130")).toBe(
+      "youtube:Xq3tLp9vA2c"
     );
   });
   it("host case, www, a trailing slash and a fragment do not make another link", () => {
@@ -280,7 +280,7 @@ describe("kind correction", () => {
         {
           slug,
           title: "Europe's climate in 2050",
-          properties: { url: "https://youtu.be/n9Ej5E47TNI?t=130" },
+          properties: { url: "https://youtu.be/Xq3tLp9vA2c?t=130" },
         },
         source,
         SLUGS
@@ -288,7 +288,7 @@ describe("kind correction", () => {
       expect(v).toMatchObject({
         keep: true,
         slug: "bookmark",
-        urlKey: "youtube:n9Ej5E47TNI",
+        urlKey: "youtube:Xq3tLp9vA2c",
       });
     }
   });
