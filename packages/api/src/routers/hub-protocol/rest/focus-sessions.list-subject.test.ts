@@ -19,12 +19,7 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock("../../../services/projects/load-visible-project.js", () => ({
-  loadVisibleProject: vi.fn(async (_db: unknown, id: string) => ({
-    id,
-    name: "p",
-    workspaceId: null,
-    userId: "user-1",
-  })),
+  canReadProject: vi.fn(async () => true),
 }));
 vi.mock("../../../utils/assert-known-profile-slug.js", async () => {
   const { TRPCError } = await import("@trpc/server");

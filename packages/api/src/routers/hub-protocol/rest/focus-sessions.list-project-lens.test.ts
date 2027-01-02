@@ -6,11 +6,11 @@
  * sessions routinely carry NO workspace and the MCP door already answered a
  * project-only list. Now:
  *  - `projectId` alone ⇒ 200, the project lens reaches `sessionListConditions`;
- *  - a project the caller cannot see (`loadVisibleProject` → undefined) ⇒ 404,
+ *  - a project the caller cannot see (`canReadProject` → false) ⇒ 404,
  *    never a calm `[]`;
  *  - neither ⇒ pod-wide under the owner floor (as MCP `synap_list_sessions`).
  *
- * DB-free: `loadVisibleProject` is mocked (its own predicate is covered where
+ * DB-free: `canReadProject` is mocked (its own predicate is covered where
  * it lives), `db.select` is spied with a chain stub, and
  * `sessionListConditions` is wrapped (real implementation) so the assertion is
  * the lens it RECEIVED, not the status code alone. Cannot see: the SQL the
@@ -25,11 +25,7 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock("../../../services/projects/load-visible-project.js", () => ({
-  loadVisibleProject: vi.fn(async (_db: unknown, id: string) =>
-    h.visible
-      ? { id, name: "p", workspaceId: null, userId: "user-1" }
-      : undefined
-  ),
+  canReadProject: vi.fn(async () => h.visible),
 }));
 vi.mock(
   "../../../services/focus-sessions/session-list-conditions.js",

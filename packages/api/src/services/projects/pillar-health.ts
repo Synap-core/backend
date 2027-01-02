@@ -81,7 +81,7 @@ import {
   type ScopeKindRollup,
 } from "../status/status-rollup.js";
 import { readSpaceOutputs } from "../lifecycle/flow-read.js";
-import { loadVisibleProject } from "./load-visible-project.js";
+import { canReadProject } from "./load-visible-project.js";
 import { createLogger } from "@synap-core/core";
 
 const logger = createLogger({ module: "pillar-health" });
@@ -423,8 +423,7 @@ export async function readProjectPillars(
   userId: string,
   projectId: string
 ): Promise<ProjectPillars | null> {
-  const project = await loadVisibleProject(await getDb(), projectId, userId);
-  if (!project) return null;
+  if (!(await canReadProject(await getDb(), projectId, userId))) return null;
   const [mainGoal, rest] = await Promise.all([
     readMainGoal(projectId, userId),
     readPillarsOf(userId, projectId),
