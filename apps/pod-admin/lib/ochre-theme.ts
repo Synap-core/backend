@@ -12,7 +12,9 @@
  * last theme's alpha wins for both modes).
  *
  * Decision 53e110df (founder, 28 Oct 2026): pod-admin moves to the ochre
- * tokens and Fraunces / Geist / JetBrains Mono.
+ * tokens and Fraunces / Geist / JetBrains Mono. Replaced 31 Dec 2026
+ * (decision 1ebd7744): the tokens carry the Menteo look and system fonts,
+ * and no font file ships (the ochre look is `themes/classic.theme.css`).
  */
 
 export type ThemeMode = "light" | "dark";

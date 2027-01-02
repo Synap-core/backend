@@ -47,7 +47,7 @@ export const MAX_THEME_BYTES = 32 * 1024;
 export const PA_TOKENS = {
   /**
    * ONE dial for every other corner: Tailwind's fixed `rounded-sm|md|lg|xl|2xl|3xl`
-   * (580 uses) are multiplied by it. 1 = the console's own corners, 1.75 = Menteo's.
+   * (580 uses) are multiplied by it. 1 = the corners as written, 1.75 = the Modern look (the default).
    */
   "pa-radius-scale": "scale",
   /** HeroUI's three radii (pane / card / inner): `rounded-small|medium|large`. */
@@ -93,8 +93,9 @@ export const REMOVED_PA_TOKENS: ReadonlySet<string> = new Set([
  * (names without their `--` / `--synap-` prefix). A renderer frame receives
  * `--synap-*` only (`lib/theme-frame.ts`), so a look value reaches it through
  * this table and nowhere else. A theme that sets the `--synap-*` name itself
- * still wins. No frame token means the same as `--pa-ease-spring`,
- * `--pa-press-scale`, `--pa-bloom`, `--pa-chrome-fill` or `--pa-glass-*`.
+ * still wins. With no theme, the motion, press and glass names here default
+ * to their frame token (`app/globals.css`): one name per value. No frame token
+ * means the same as `--pa-radius-scale`, `--pa-bloom` or `--pa-chrome-fill`.
  */
 export const PA_FRAME_TOKENS = {
   "pa-radius-small": "radius-xs", // inner
@@ -104,9 +105,13 @@ export const PA_FRAME_TOKENS = {
   "pa-font-heading": "font-heading",
   "pa-font-mono": "font-mono",
   "pa-ease": "ease-standard",
+  "pa-ease-spring": "ease-spring",
   "pa-dur-fast": "duration-fast",
   "pa-dur-base": "duration-base",
   "pa-dur-slow": "duration-slow",
+  "pa-press-scale": "press-scale",
+  "pa-glass-blur": "glass-blur",
+  "pa-glass-saturate": "glass-saturate",
 } as const satisfies Partial<Record<PaToken, string>>;
 
 /** The token radii `--pa-radius-scale` multiplies (never the pill). */
@@ -221,7 +226,7 @@ function checkValue(name: string, value: string): string | null {
   if (kind === "radius" && !RADIUS.test(value))
     return "a radius is a length such as 12px or 0.75rem";
   if (kind === "scale" && !(SCALE.test(value) && +value >= 0.5 && +value <= 3))
-    return "a corner scale is a number from 0.5 to 3 (1 = the console's own corners)";
+    return "a corner scale is a number from 0.5 to 3 (1 = the corners as written, 1.75 = the Modern look)";
   if (kind === "font" && !isFontStack(value))
     return 'a font stack lists family names only, e.g. "SF Pro Text", system-ui, sans-serif';
   return null;

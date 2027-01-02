@@ -4,7 +4,14 @@ ONE css file re-skins the console. A pod admin loads it in **Settings › Look**
 an example; Check shows what is wrong; Apply keeps it on the pod, so it covers every page, the sign-in page included; "Back to
 the default look" removes it). The pod stores the text (`consoleTheme`); every page read re-validates it. An operator can also
 point `POD_ADMIN_THEME_FILE` at a path on the host, which wins over the pod's file (re-read on mtime change, no restart).
-`menteo.theme.css` is the worked example; `starter.theme.css` is a commented file to start your own from.
+With no theme the console wears the **Modern** look: Synap's default tokens (`app/synap-tokens.css`) and the console's
+own look tokens, which default to them (`app/globals.css`: the pastel field, the glass chrome, the 1.75 corner dial, the
+system fonts). `classic.theme.css` is the look before it (ochre, the logo-yellow AI, small corners, the plain top wash, no
+chrome fill, the dial at 1, the old durations), a COMPLETE file: it sets every value that differs from Modern, so a later
+change to the defaults never leaks into it. Fonts cannot come back: a theme cannot load a font file and the console ships
+none, so Classic uses the system fonts too. `starter.theme.css` is a commented file to start your own from. Menteo, the
+example Modern grew from, is no longer shipped (a pod that stored it keeps it; it is a test fixture,
+`lib/__fixtures__/menteo-v2.theme.css`).
 
 ## Format
 
@@ -22,24 +29,24 @@ point `POD_ADMIN_THEME_FILE` at a path on the host, which wins over the pod's fi
 
 Only custom properties, only these two families:
 
-| Family                                                       | What                                                                                                   | Notes                                                                                                                                                                        |
-| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--synap-*`                                                  | colour, elevation, borders, focus (`app/synap-tokens.css` is the list; any other name is refused)      | colours the console derives its palette from must be `#rrggbb` or `rgb()/rgba()`; the rest may be any css value                                                              |
-| `--pa-radius-scale`                                          | ONE dial for every other corner: the console's 580 fixed `rounded-sm…3xl` corners are multiplied by it | a number 0.5 to 3 (1 = the console's own corners); `:root` only                                                                                                              |
-| `--pa-bloom`                                                 | the page's background field (any css gradient), per mode                                               | gradients only: no `url()`                                                                                                                                                   |
-| `--pa-chrome-fill`                                           | the translucent fill of the top bar and the side nav, blurred by `--pa-glass-blur`                     | a colour; per mode                                                                                                                                                           |
-| `--pa-radius-small/medium/large`                             | the 3 concentric radii (`rounded-small/medium/large`)                                                  | a length; `:root` only                                                                                                                                                       |
-| `--pa-font-sans/heading/mono`                                | font stacks                                                                                            | family names only, no functions; `:root` only. The face must be installed on the reader's device (a theme cannot load a font file)                                           |
-| `--pa-ease`, `--pa-dur-fast`                                 | the default `transition-*` easing and duration                                                         |                                                                                                                                                                              |
-| `--pa-ease-spring`, `--pa-dur-base/slow`, `--pa-press-scale` | declared for components to adopt                                                                       | nothing reads them yet                                                                                                                                                       |
-| `--pa-glass-blur/saturate`                                   | the backdrop of `.pa-glass` surfaces                                                                   | blur + saturate only: a surface keeps its own translucent fill and ring. Today the receiver card (sign-in, connect, consent) carries it; add the class to adopt it elsewhere |
+| Family                                                       | What                                                                                                   | Notes                                                                                                                                                         |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--synap-*`                                                  | colour, elevation, borders, focus (`app/synap-tokens.css` is the list; any other name is refused)      | colours the console derives its palette from must be `#rrggbb` or `rgb()/rgba()`; the rest may be any css value                                               |
+| `--pa-radius-scale`                                          | ONE dial for every other corner: the console's 580 fixed `rounded-sm…3xl` corners are multiplied by it | a number 0.5 to 3 (1 = the fixed corners as written); `:root` only; default 1.75                                                                              |
+| `--pa-bloom`                                                 | the page's background field (any css gradient), per mode                                               | gradients only: no `url()`; default: four pastel washes (`--synap-warning/info/success/ai-light`)                                                             |
+| `--pa-chrome-fill`                                           | the translucent fill of the top bar and the side nav, blurred by `--pa-glass-blur`                     | a colour; per mode; default: `--synap-paper` at 55 %                                                                                                          |
+| `--pa-radius-small/medium/large`                             | the 3 concentric radii (`rounded-small/medium/large`)                                                  | a length; `:root` only; default: `--synap-radius-control/container/floating`                                                                                  |
+| `--pa-font-sans/heading/mono`                                | font stacks                                                                                            | family names only, no functions; `:root` only; default: `--synap-font-body/heading/mono`, system stacks. A theme cannot load a font file                      |
+| `--pa-ease`, `--pa-dur-fast`                                 | the default `transition-*` easing and duration                                                         | default: `--synap-ease-standard`, `--synap-duration-fast`                                                                                                     |
+| `--pa-ease-spring`, `--pa-dur-base/slow`, `--pa-press-scale` | declared for components to adopt                                                                       | nothing reads them yet; default: `--synap-ease-spring`, `--synap-duration-slow` (260 ms), `--synap-duration-draw` (420 ms), `--synap-press-scale`             |
+| `--pa-glass-blur/saturate`                                   | the backdrop of `.pa-glass` surfaces and the chrome                                                    | default: `--synap-glass-blur/saturate`. Blur + saturate only: a surface keeps its own fill and ring. The receiver card (sign-in, connect, consent) carries it |
 
 ## What a renderer frame receives
 
 Frames (the session room, every card in it) get the theme's `--synap-*` values only. The compiler writes the matching
-ones for the look tokens (`PA_FRAME_TOKENS` in `lib/theme-file.ts`): radii, `--pa-radius-scale`, fonts, easing and
-durations. It also points the spatial surfaces at `--synap-paper` / `-background*` when a theme sets those and not the
-surface. The bloom, chrome fill, glass, spring and press tokens stay in the console.
+ones for the look tokens (`PA_FRAME_TOKENS` in `lib/theme-file.ts`): radii, `--pa-radius-scale`, fonts, easing, spring,
+durations, press scale and glass. It also points the spatial surfaces at `--synap-paper` / `-background*` when a theme sets those and not the
+surface. The corner dial's own value, the bloom and the chrome fill stay in the console.
 
 ## Versions: telling an admin their theme is older
 

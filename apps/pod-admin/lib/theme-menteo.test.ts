@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkThemeText, bundledThemes } from "./theme-source";
+import { checkThemeText } from "./theme-source";
 import { parseThemeFile, declaredSynapTokens } from "./theme-file";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -29,12 +29,15 @@ describe("the corner dial, the field and the chrome", () => {
     ).not.toEqual([]);
   });
 
-  it("Menteo sets all of them and still compiles", () => {
-    const menteo = bundledThemes().find((t) => t.id === "menteo");
-    expect(menteo?.css).toContain("--pa-radius-scale");
-    expect(menteo?.css).toContain("--pa-bloom");
-    expect(menteo?.css).toContain("--pa-chrome-fill");
-    const result = checkThemeText(menteo!.css);
+  it("Menteo, as pods stored it, sets all of them and still compiles", () => {
+    const menteo = readFileSync(
+      join(process.cwd(), "lib/__fixtures__/menteo-v2.theme.css"),
+      "utf8"
+    );
+    expect(menteo).toContain("--pa-radius-scale");
+    expect(menteo).toContain("--pa-bloom");
+    expect(menteo).toContain("--pa-chrome-fill");
+    const result = checkThemeText(menteo);
     expect(result.ok, !result.ok ? result.errors.join("; ") : "").toBe(true);
     if (result.ok) expect(result.css).toContain("--pa-radius-scale: 1.75;");
   });

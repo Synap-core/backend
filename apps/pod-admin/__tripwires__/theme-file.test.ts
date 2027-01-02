@@ -80,7 +80,11 @@ describe("a theme file holds tokens only", () => {
 });
 
 describe("the compiled stylesheet", () => {
-  const menteo = readFileSync(join(ROOT, "themes/menteo.theme.css"), "utf8");
+  // Menteo as pods stored it (it was a shipped example until it became the default look).
+  const menteo = readFileSync(
+    join(ROOT, "lib/__fixtures__/menteo-v2.theme.css"),
+    "utf8"
+  );
   const result = compileTheme(menteo, mirror);
 
   it("the Menteo theme compiles", () => {
@@ -188,7 +192,12 @@ describe("a theme's look reaches the frame tokens", () => {
     const { vars } = compiled(
       ":root { --pa-radius-scale: 1.5; --synap-radius-floating: 10px; }"
     );
-    expect(vars["--synap-radius-container"]).toBe("12px");
+    // The container radius as the mirror writes it, times the scale.
+    const container = Number(
+      /--synap-radius-container:\s*(\d+(?:\.\d+)?)px/.exec(mirror)?.[1]
+    );
+    expect(container).toBeGreaterThan(0);
+    expect(vars["--synap-radius-container"]).toBe(`${container * 1.5}px`);
     expect(vars["--synap-radius-floating"]).toBe("10px");
     expect(vars["--synap-radius-pill"]).toBeUndefined();
   });

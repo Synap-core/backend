@@ -67,7 +67,7 @@ export type PagePreviewResult =
 export interface FrameLook {
   dark: string;
   light: string;
-  /** The console's own faces, as `data:` `@font-face` rules. */
+  /** The console's own faces, as `data:` `@font-face` rules (a comment when it ships none). */
   fonts: string;
 }
 

@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
-import localFont from "next/font/local";
-// The ochre token SSOT (mirrored; see lib/ochre-theme.ts), before the app CSS.
+// The token SSOT (mirrored; see lib/ochre-theme.ts), before the app CSS. No font
+// file is loaded: the faces are the reader's system ones, named by the tokens
+// (`--synap-font-*`, through `--pa-font-*` in globals.css).
 import "./synap-tokens.css";
 import "./globals.css";
 import { Providers } from "./providers";
@@ -20,62 +21,6 @@ import {
   publicCopyLocale,
   servedLang,
 } from "../lib/public-copy";
-
-/**
- * SELF-HOSTED, deliberately — `next/font/google` fetches from
- * `fonts.gstatic.com` AT BUILD TIME, which made `docker build` depend on
- * Google being reachable from the build host. That is a real dependency, not a
- * theoretical one: the team pod's builder can reach the npm registry (its
- * `pnpm install --frozen-lockfile` succeeds) but not gstatic, so the image
- * build failed on `Failed to fetch JetBrains Mono` while the same commit built
- * fine on a host with open egress.
- *
- * The woff2 files in ./fonts are the same latin-subset files Google serves,
- * committed once. The build is now hermetic: no network, no third-party
- * uptime, identical output on every host.
- *
- * Keep `variable` and `display` identical to the previous google-font config —
- * `globals.css` consumes these CSS variables and nothing else changes.
- */
-// Body face: Geist, the ochre token SSOT's `--synap-font-body` (decision
-// 53e110df). The files are synap-app design-tokens' latin subset (OFL, see
-// ./fonts/OFL-Geist.txt); 600 is the heaviest weight the SSOT ships.
-const geist = localFont({
-  src: [
-    { path: "./fonts/geist-400.woff2", weight: "400", style: "normal" },
-    { path: "./fonts/geist-500.woff2", weight: "500", style: "normal" },
-    { path: "./fonts/geist-600.woff2", weight: "600", style: "normal" },
-  ],
-  variable: "--font-sans",
-  display: "swap",
-});
-
-const fraunces = localFont({
-  src: [
-    { path: "./fonts/fraunces-400.woff2", weight: "400", style: "normal" },
-    { path: "./fonts/fraunces-500.woff2", weight: "500", style: "normal" },
-    { path: "./fonts/fraunces-600.woff2", weight: "600", style: "normal" },
-  ],
-  variable: "--font-heading",
-  display: "swap",
-});
-
-const jetMono = localFont({
-  src: [
-    {
-      path: "./fonts/jetbrains-mono-400.woff2",
-      weight: "400",
-      style: "normal",
-    },
-    {
-      path: "./fonts/jetbrains-mono-500.woff2",
-      weight: "500",
-      style: "normal",
-    },
-  ],
-  variable: "--font-mono",
-  display: "swap",
-});
 
 export const metadata: Metadata = {
   title: "Pod Console",
@@ -115,11 +60,7 @@ export default async function RootLayout({
   // stylesheet of custom properties, or null for the console's own look.
   const themeCss = await themeStylesheet();
   return (
-    <html
-      lang={servedLang(h)}
-      suppressHydrationWarning
-      className={`${geist.variable} ${fraunces.variable} ${jetMono.variable}`}
-    >
+    <html lang={servedLang(h)} suppressHydrationWarning>
       <body
         suppressHydrationWarning
         className="bg-background text-foreground antialiased min-h-screen font-sans"

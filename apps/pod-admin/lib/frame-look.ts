@@ -8,11 +8,12 @@
  *   1. the token mirror (`app/synap-tokens.css`),
  *   2. the console theme (`themeStylesheet`: the host's file, else the pod's),
  *
- * composed by the one composer (`frameTokensWithBrand`), plus the console's own
- * faces (`app/fonts`, the files `app/layout.tsx` loads) as `data:` rules.
+ * composed by the one composer (`frameTokensWithBrand`). The console ships no
+ * font file (its faces are the system stacks the tokens name), so `fonts`
+ * carries no face.
  */
 
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   frameTokensWithBrand,
@@ -52,34 +53,12 @@ export function modeTokensCss(tokenFile: string, mode: Mode): string {
   return `:root{${[...tokens].map(([n, v]) => `${n}:${v}`).join(";")}}`;
 }
 
-/** Each font file's face, by its name: `<face>-<weight>.woff2`. */
-const FACES: Record<string, string> = {
-  geist: "Geist",
-  fraunces: "Fraunces",
-  "jetbrains-mono": "JetBrains Mono",
-};
-
-let fonts: string | null = null;
-
-/** The console's faces under the names the font tokens ask for. */
-export function consoleFontsCss(): string {
-  if (fonts !== null) return fonts;
-  const dir = join(process.cwd(), "app/fonts");
-  fonts = readdirSync(dir)
-    .sort()
-    .flatMap((file) => {
-      const [, face, weight] = /^([a-z-]+)-(\d+)\.woff2$/.exec(file) ?? [];
-      if (!face) return [];
-      const family = FACES[face];
-      if (!family) throw new Error(`app/fonts/${file} names no known face`);
-      const data = readFileSync(join(dir, file)).toString("base64");
-      return [
-        `@font-face{font-family:"${family}";font-weight:${weight};src:url(data:font/woff2;base64,${data}) format("woff2")}`,
-      ];
-    })
-    .join("\n");
-  return fonts;
-}
+/**
+ * The faces a frame is handed: none, the tokens name system stacks. Never
+ * empty: the `page-preview` job (@synap/jobs) refuses a look without `fonts`.
+ */
+export const CONSOLE_FONTS_CSS =
+  "/* no face: the tokens name the reader's system fonts */";
 
 /** Everything a page's frame wears here, but a project's brand. */
 export async function frameLook(): Promise<FrameLook> {
@@ -94,5 +73,5 @@ export async function frameLook(): Promise<FrameLook> {
       null,
       themeFrameCss(theme, mode)
     );
-  return { dark: css("dark"), light: css("light"), fonts: consoleFontsCss() };
+  return { dark: css("dark"), light: css("light"), fonts: CONSOLE_FONTS_CSS };
 }
