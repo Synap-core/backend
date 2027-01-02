@@ -6,6 +6,7 @@
  * its folder, filed unticked, `not_confirmed`); its views: Alpha's, and one
  * per kind; one view's reason held back.
  */
+import { useEffect, useRef, useState } from "react";
 import { presenceTrpcDouble } from "../../_lib/presence/__tests__/trpc-double";
 
 export const VAULT_IDS = {
@@ -18,6 +19,14 @@ export const VAULT_IDS = {
 export const vaultState = {
   proposal: null as unknown,
   calls: [] as Array<{ door: string; input: unknown }>,
+  /** Per-item writes waiting for the pod's answer, oldest first. */
+  waiting: [] as Array<{
+    door: string;
+    succeed: () => void;
+    fail: (err: unknown) => void;
+  }>,
+  /** How many times the page asked to read the request again. */
+  invalidated: 0,
 };
 
 export function vaultStructure(over: Record<string, unknown> = {}) {
@@ -174,11 +183,48 @@ const read = (data: unknown) => ({
     refetch() {},
   }),
 });
+interface DoorCallbacks {
+  onSuccess?: () => void;
+  onError?: (err: unknown) => void;
+}
+
+/**
+ * A per-item door: each call is kept in `calls` and waits in `waiting` until
+ * the test answers it. As in TanStack Query v5 (`MutationObserver#notify`
+ * runs a call's callbacks only while it has listeners), the hook's callbacks
+ * always run, a call's only while its component is mounted.
+ */
 const door = (name: string) => ({
-  useMutation: () => ({
-    mutate: (input: unknown) => vaultState.calls.push({ door: name, input }),
-    isPending: false,
-  }),
+  useMutation: (hook: DoorCallbacks = {}) => {
+    const [isPending, setPending] = useState(false);
+    const mounted = useRef(true);
+    useEffect(() => {
+      mounted.current = true;
+      return () => {
+        mounted.current = false;
+      };
+    }, []);
+    return {
+      isPending,
+      mutate: (input: unknown, call: DoorCallbacks = {}) => {
+        vaultState.calls.push({ door: name, input });
+        setPending(true);
+        const settle = (err?: { error: unknown }) => {
+          if (mounted.current) setPending(false);
+          if (err) hook.onError?.(err.error);
+          else hook.onSuccess?.();
+          if (!mounted.current) return;
+          if (err) call.onError?.(err.error);
+          else call.onSuccess?.();
+        };
+        vaultState.waiting.push({
+          door: name,
+          succeed: () => settle(),
+          fail: (error) => settle({ error }),
+        });
+      },
+    };
+  },
 });
 
 /** The tRPC double the review page reads (the `lib/trpc` mock's `trpc`). */
@@ -186,7 +232,12 @@ export function vaultTrpcDouble() {
   return {
     presence: presenceTrpcDouble(),
     useUtils: () => ({
-      proposals: { invalidate() {}, get: { getData: () => undefined } },
+      proposals: {
+        invalidate() {
+          vaultState.invalidated++;
+        },
+        get: { getData: () => undefined },
+      },
       signals: { invalidate() {} },
     }),
     useQueries: () => [],
