@@ -268,6 +268,11 @@ export const AI_PRESET_ALWAYS_ASKS: Readonly<Record<string, string>> = {
     "A personality shapes how an agent behaves: a person's approval.",
   "personality.update":
     "A personality shapes how an agent behaves: a person's approval.",
+  // A credential on a tool (founder, 1 Jan 2027). Floored at ADMIN_ACTIONS.
+  "tool.bind_credential":
+    "Credentials: a tool may then act with one of the person's secrets.",
+  "tool.unbind_credential":
+    "Credentials: a tool stops acting with one of the person's secrets.",
 };
 
 /**
@@ -295,6 +300,12 @@ export const AI_ALWAYS_ASKS_19_DEC: readonly string[] = [
 export const AI_ALWAYS_ASKS_22_DEC: readonly string[] = [
   "personality.create",
   "personality.update",
+];
+
+/** The always-ask acts of the 1 Jan 2027 widening: credentials on tools. */
+export const AI_ALWAYS_ASKS_1_JAN: readonly string[] = [
+  "tool.bind_credential",
+  "tool.unbind_credential",
 ];
 
 /**
@@ -400,6 +411,8 @@ export const AI_PRESET_WIDENINGS: readonly (readonly string[])[] = [
   AI_ALWAYS_ASKS_22_DEC,
   // 28 Dec 2026 (decision f566dc16): search the web. Frozen.
   ["web.search"],
+  // 1 Jan 2027: attach and detach a tool's credential, which always ask.
+  AI_ALWAYS_ASKS_1_JAN,
 ];
 
 const AI_READ_PROPOSE_PERMISSIONS: readonly string[] =

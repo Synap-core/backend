@@ -152,7 +152,12 @@ describe("the permission wave (19 Dec 2026): it asks instead of being refused", 
       "personality.create",
       "personality.update",
     ]);
-    expect(AI_PRESET_WIDENINGS.at(-1)).toEqual(["web.search"]);
+    expect(AI_PRESET_WIDENINGS[3]).toEqual(["web.search"]);
+    // 1 Jan 2027: credentials on tools.
+    expect(AI_PRESET_WIDENINGS.at(-1)).toEqual([
+      "tool.bind_credential",
+      "tool.unbind_credential",
+    ]);
     expect(AI_PRESET_WIDENINGS[0]).toBe(AI_INSIDE_VERBS);
   });
 

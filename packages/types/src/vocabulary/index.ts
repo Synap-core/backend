@@ -349,6 +349,16 @@ const ACTION_VERB_ROWS = {
   // humanized to "Add" in BOTH moods, so the receipt read "Add to X".
   add: { imperative: "Add", past: "Added" },
   detach: { imperative: "Detach", past: "Detached" },
+  // A credential on a tool (`tools.bindCredential` / `unbindCredential`).
+  // Humanized, they read "Bind credential" in both moods.
+  bindcredential: {
+    imperative: "Attach credential",
+    past: "Attached credential",
+  },
+  unbindcredential: {
+    imperative: "Detach credential",
+    past: "Detached credential",
+  },
   // A Library organise op ("Remove 3 items from …") and a group Build: both
   // humanized to one word in BOTH moods, so a receipt read "Remove" / "Build".
   remove: { imperative: "Remove", past: "Removed" },
@@ -797,6 +807,8 @@ export const ACTION_OBJECT_PREPOSITIONS: Readonly<Record<string, string>> = {
   refresher_section_update: "in",
   widen_scopes: "for",
   wear_role: "for",
+  bindcredential: "for",
+  unbindcredential: "for",
   update_shapes: "in",
   delete_shapes: "in",
 } satisfies Readonly<Record<string, TitlePreposition>>;

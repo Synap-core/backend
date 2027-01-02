@@ -136,6 +136,19 @@ const DOORS = [
     effect: "toolCaller.setAuthBinding(",
   },
   {
+    key: "tool/bindCredential",
+    file: "tool.ts",
+    /** The owner-role gate + ownership floor live in the procedure; replay it. */
+    effect: "toolCaller.bindCredential(",
+  },
+  {
+    key: "tool/unbindCredential",
+    file: "tool.ts",
+    effect: "toolCaller.unbindCredential(",
+    /** Keyed by the secret: a detach with no tool on record has a made-up target. */
+    readsTargetId: false,
+  },
+  {
     key: "a2ai/join",
     file: "channel.ts",
     /** The only hand-written one — no replayable door (see the executor's note). */

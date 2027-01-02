@@ -64,6 +64,8 @@ const ASKS: Record<string, [asks: string, how: string]> = {
   "project/spawn_from_session": ["assertMayChangeSession", THE_SESSION],
   "project/file_entities": ["approveProjectFiling", BY_FILER],
   "link/delete": ["unlinkProjectFromWorkspace", BY_FILER],
+  "tool/bindCredential": ["approverToolCaller", ROW],
+  "tool/unbindCredential": ["approverToolCaller", ROW],
   "tool/delete": ["createCaller", ROW],
   "tool/provisionWebhook": ["createCaller", ROW],
   "tool/setAuthBinding": ["createCaller", ROW],

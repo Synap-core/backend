@@ -268,7 +268,7 @@ export function subjectKey(subjectType: string, subjectId: string): string {
  * batched queries (one per known type present in the ≤500-event window).
  */
 export async function resolveSubjectNames(
-  events: EventRecord[],
+  events: ReadonlyArray<Pick<EventRecord, "subjectType" | "subjectId">>,
   userId: string
 ): Promise<Map<string, string>> {
   // Bucket subjectIds by the table that owns them. Both "workspace" and the

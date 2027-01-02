@@ -826,6 +826,11 @@ export const HUMAN_GATE_EVENT_KEYS: readonly string[] = [
   // person (founder rule: an AI that connects something files a proposal).
   "capability.add_credential" satisfies GateEventKey,
   "capability.update_credential" satisfies GateEventKey,
+  // The same for a credential on a TOOL (founder, 1 Jan 2027: "only
+  // credentials on tools"): an agent's attach or detach waits for the person
+  // whatever rule or preset says.
+  "tool.bindCredential" satisfies GateEventKey,
+  "tool.unbindCredential" satisfies GateEventKey,
   // Filed directly today (`createPendingProposal` / `insertPendingProposal`),
   // so these never reach the engine: the floor holds the day one does, and
   // refuses "Make a rule from this" for them.
@@ -2944,10 +2949,12 @@ export const REVERSIBILITY_DOOR_CLASS = {
   "surface/attach": "disruptive", // struct: a screen added to an object's page
   "surface/create": "disruptive", // struct: a new body, attached to an object
   "surface/detach": "disruptive", // struct: a screen taken off an object's page
+  "tool/bindCredential": "disruptive", // scope: a tool may now act with a secret
   "tool/create": "disruptive", // egress
   "tool/delete": "disruptive", // destroy
   "tool/provisionWebhook": "disruptive", // scope: mints or rotates the secret inbound URL
   "tool/setAuthBinding": "disruptive", // egress: whose credential the tool runs with
+  "tool/unbindCredential": "disruptive", // scope: a tool stops acting with a secret
   "tool/update": "disruptive", // egress
   "track/assign_agent": "disruptive", // effect: another agent starts work on the goal
   "track/create": "disruptive", // struct: a new ongoing method on a project
@@ -3178,10 +3185,12 @@ export const GATE_DOOR_REACH = {
   "surface/attach": "struct",
   "surface/create": "struct",
   "surface/detach": "struct",
+  "tool/bindCredential": "scope",
   "tool/create": "egress",
   "tool/delete": "destroy-hard",
   "tool/provisionWebhook": "scope", // mints the secret inbound URL
   "tool/setAuthBinding": "egress",
+  "tool/unbindCredential": "scope",
   "tool/update": "egress",
   "track/assign_agent": "effect",
   "track/create": "struct",
@@ -3811,10 +3820,14 @@ export const GATE_WRITE_DOORS = {
   "surface/attach": "gate",
   "surface/create": "gate",
   "surface/detach": "gate",
+  // `tools.bindCredential` / `unbindCredential` (tRPC and Hub REST), approved
+  // by `routers/proposals/executors/tool.ts`.
+  "tool/bindCredential": "gate",
   "tool/create": "gate",
   "tool/delete": "gate",
   "tool/provisionWebhook": "gate",
   "tool/setAuthBinding": "gate",
+  "tool/unbindCredential": "gate",
   "tool/update": "gate",
   // TRACKS (0272) — a method running inside a project. `create` starts one
   // (the legacy `project/instantiate_from_playbook` executor replays through it); `update` is the
