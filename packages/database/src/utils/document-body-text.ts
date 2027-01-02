@@ -19,6 +19,7 @@
  */
 
 import { inArray } from "drizzle-orm";
+import { getViewCategory } from "@synap-core/types/views";
 import { boardTextWithoutRecordCopies } from "@synap-core/types/whiteboard";
 import { storage } from "@synap/storage";
 import type { db as DbClient } from "../client-pg.js";
@@ -116,7 +117,7 @@ export async function loadDocumentBodyTexts(
       }
       // A board's file may hold copies of records its reader cannot open.
       const text = documentVersionContentPreview(
-        row.type === "whiteboard"
+        getViewCategory(row.type) === "canvas"
           ? (boardTextWithoutRecordCopies(body.toString("utf-8")) ?? "")
           : body,
         mimeType

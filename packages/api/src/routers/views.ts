@@ -738,6 +738,9 @@ export const viewsRouter = router({
         data: { name: input.name, type: input.type, id: reservedViewId },
       });
 
+      // Before the gate: what it files is read by people too.
+      const initialContent = boardWithoutRecordCopies(input.initialContent);
+
       // If workspace available, check permissions (including AI proposal gate).
       // A project-pinned view with no workspace is gated too: it reads across
       // the project's workspaces, so it is never an ungoverned agent write.
@@ -770,7 +773,7 @@ export const viewsRouter = router({
             config: input.config,
             embeddedViewIds: input.embeddedViewIds,
             metadata: input.metadata,
-            initialContent: input.initialContent,
+            initialContent,
             ...(pinnedProjectId ? { projectId: pinnedProjectId } : {}),
           },
         };
@@ -899,10 +902,7 @@ export const viewsRouter = router({
       // no document needed.
       let docId: string | null = null;
       if (category === "canvas") {
-        const initialContent = boardWithoutRecordCopies(
-          input.initialContent || {}
-        );
-        const contentStr = JSON.stringify(initialContent);
+        const contentStr = JSON.stringify(initialContent || {});
         const contentBuffer = Buffer.from(contentStr, "utf-8");
 
         const ext = "json";

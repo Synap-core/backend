@@ -67,7 +67,7 @@ describe("loadDocumentBodyTexts", () => {
     expect(failed.get("gone")).toContain("no blob");
   });
 
-  // Reverting line: `row.type === "whiteboard" ? … : body`.
+  // Reverting line: `getViewCategory(row.type) === "canvas" ? … : body`.
   it("a board's text holds its own words, not its cards' copies of records", async () => {
     const store = {
       "shape:note": { type: "sticky", props: { content: "Call Ana" } },

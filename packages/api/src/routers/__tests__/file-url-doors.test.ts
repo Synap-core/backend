@@ -111,6 +111,18 @@ describe("GET /documents/:id/url", () => {
     h.findDoc.mockResolvedValueOnce(undefined);
     expect((await fileUploadApp.request("/documents/d1/url")).status).toBe(404);
   });
+
+  // Reverts: `if (document.board)`; `if (entity.board)` in signFileEntityUrl.
+  it("a board is refused by both URL doors, and told how to read it", async () => {
+    h.loadDoc.mockResolvedValue({ id: "d1", storageKey: null, board: true });
+    h.loadEntity.mockResolvedValue({ id: "e1", board: true });
+    for (const path of ["/documents/d1/url", "/e1/url"]) {
+      const res = await fileUploadApp.request(path);
+      expect(res.status, path).toBe(403);
+      const { error } = (await res.json()) as { error: string };
+      expect(error, path).toContain("This is a whiteboard, not a file");
+    }
+  });
 });
 
 describe("GET /documents/:id/url?entityId= (the holder hint)", () => {

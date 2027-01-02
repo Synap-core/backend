@@ -45,6 +45,8 @@ import {
   releaseFieldsForSync,
 } from "@synap/database";
 import { documents, documentVersions } from "@synap/database/schema";
+import { getViewCategory } from "@synap-core/types/views";
+import { boardTextWithoutRecordCopies } from "@synap-core/types/whiteboard";
 import { storage } from "@synap/storage";
 import { createLogger } from "@synap-core/core";
 
@@ -61,6 +63,23 @@ const SYNC_TIMEOUT_MS = 120_000;
 
 /** Maximum file size to sync in this phase (10 MB). Larger files are skipped with a warning. */
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
+
+/**
+ * A board's stored bytes for a peer granted only some spaces: an older board
+ * may hold copies of records from a space it was not granted. null: bytes that
+ * cannot be read for them are withheld. A whole-pod peer holds every record
+ * already, so it gets the bytes as stored.
+ */
+function bytesForPeer(
+  peerWorkspaceIds: readonly string[] | null,
+  documentType: string | null,
+  bytes: Buffer
+): Buffer | null {
+  const isBoard = getViewCategory(documentType ?? "") === "canvas";
+  if (!isBoard || !peerWorkspaceIds?.length) return bytes;
+  const text = boardTextWithoutRecordCopies(bytes.toString("utf-8"));
+  return text === null ? null : Buffer.from(text, "utf-8");
+}
 
 /** Source pod identifier (from env or fallback) */
 const SOURCE_POD_ID =
@@ -219,10 +238,13 @@ async function pushFilesToPeer(peer: {
       }
 
       // Download content from local storage
-      let contentBase64: string;
+      let content: Buffer | null;
       try {
-        const buffer = await storage.downloadBuffer(doc.storageKey!);
-        contentBase64 = buffer.toString("base64");
+        content = bytesForPeer(
+          peer.workspaceIds,
+          doc.type,
+          await storage.downloadBuffer(doc.storageKey!)
+        );
       } catch (downloadErr) {
         logger.warn(
           { documentId: doc.id, storageKey: doc.storageKey, err: downloadErr },
@@ -231,6 +253,12 @@ async function pushFilesToPeer(peer: {
         if (doc.updatedAt > latestCursor) {
           latestCursor = doc.updatedAt;
         }
+        continue;
+      }
+
+      if (content === null) {
+        logger.warn({ documentId: doc.id }, "Board withheld from scoped peer");
+        if (doc.updatedAt > latestCursor) latestCursor = doc.updatedAt;
         continue;
       }
 
@@ -246,7 +274,7 @@ async function pushFilesToPeer(peer: {
         workspaceId: doc.workspaceId,
         releasedVersionId: doc.releasedVersionId,
         structure: doc.structure,
-        contentBase64,
+        contentBase64: content.toString("base64"),
       };
 
       const response = await fetch(`${baseUrl}/api/sync/receive-file`, {
@@ -325,6 +353,7 @@ async function pushFilesToPeer(peer: {
       releasedBy: documentVersions.releasedBy,
       releasedAt: documentVersions.releasedAt,
       structure: documentVersions.structure,
+      documentType: documents.type,
       // A version lives in its document's space (the scope rule below).
       workspaceId: documents.workspaceId,
     })
@@ -347,18 +376,30 @@ async function pushFilesToPeer(peer: {
       continue;
     }
     try {
-      const versionBuffer = ver.storageKey
+      const stored = ver.storageKey
         ? await storage.downloadBuffer(ver.storageKey)
         : Buffer.from(ver.content ?? "", "utf-8");
+      const versionBuffer = bytesForPeer(
+        peer.workspaceIds,
+        ver.documentType,
+        stored
+      );
+      if (versionBuffer === null) {
+        logger.warn({ versionId: ver.id }, "Board withheld from scoped peer");
+        if (ver.createdAt > latestCursor) latestCursor = ver.createdAt;
+        continue;
+      }
+      const cleaned = !versionBuffer.equals(stored);
       const payload = {
         versionId: ver.id,
         documentId: ver.documentId,
         version: ver.version,
-        content: ver.content,
+        // The start of the body, kept beside it: cut too short to be cleaned.
+        content: cleaned ? "" : ver.content,
         contentBase64: versionBuffer.toString("base64"),
         mimeType: ver.mimeType,
-        size: ver.size,
-        checksum: ver.checksum,
+        size: cleaned ? versionBuffer.length : ver.size,
+        checksum: cleaned ? null : ver.checksum,
         author: ver.author,
         authorId: ver.authorId,
         message: ver.message,

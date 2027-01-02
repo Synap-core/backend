@@ -55,8 +55,21 @@ vi.mock("@synap/database", async (importOriginal) => {
   return { ...actual, db: pg, getDb: async () => pg };
 });
 vi.mock("@synap/storage", () => ({
-  storage: { downloadBuffer: async () => Buffer.from("bytes") },
+  storage: {
+    downloadBuffer: async (key: string) =>
+      Buffer.from(key === "k/board" ? BOARD_BODY : "bytes"),
+  },
 }));
+/** An older board's file: its card holds a copy of its record's fields. */
+const BOARD_BODY = JSON.stringify({
+  store: {
+    "shape:note": { type: "sticky", props: { content: "Call Ana" } },
+    "shape:card": {
+      type: "entityCard",
+      props: { title: "Ana", properties: { note: "secret" } },
+    },
+  },
+});
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
@@ -305,5 +318,36 @@ describe("file push (handleSyncPushFiles)", () => {
     expect(got(WHOLE_HOST, "/api/sync/receive-file-version")).toEqual(
       Object.values(VER).sort()
     );
+  });
+
+  // Reverting lines: `content = bytesForPeer(…)`, `versionBuffer = bytesForPeer(…)`.
+  // Last: it pushes a second time.
+  it("a board reaches a scoped peer without copies of records it may not hold; a whole-pod peer gets it as stored", async () => {
+    const board = randomUUID();
+    await q(
+      `insert into documents (id, user_id, workspace_id, title, type, storage_key, size, current_version) values ($1,$2,$3,'board','whiteboard','k/board',5,1)`,
+      [board, OWNER, A]
+    );
+    await q(
+      `insert into document_versions (id, document_id, version, content, checksum) values ($1,$2,2,$3,'sum')`,
+      [randomUUID(), board, BOARD_BODY]
+    );
+    vi.mocked(fetch).mockClear();
+    await handleSyncPushFiles();
+    const bodies = (host: string) =>
+      vi
+        .mocked(fetch)
+        .mock.calls.filter(([url]) => new URL(String(url)).host === host)
+        .map(([, init]) => JSON.parse(String(init?.body)))
+        .filter((b) => b.documentId === board);
+    const text = (b: { contentBase64: string; content?: string }) =>
+      Buffer.from(b.contentBase64, "base64").toString("utf-8") +
+      (b.content ?? "");
+    expect(bodies(SCOPED_HOST)).toHaveLength(2); // the board and its version
+    for (const b of bodies(SCOPED_HOST)) {
+      expect(text(b)).toContain("Call Ana");
+      expect(text(b)).not.toContain("secret");
+    }
+    expect(bodies(WHOLE_HOST).map(text)[0]).toBe(BOARD_BODY);
   });
 });

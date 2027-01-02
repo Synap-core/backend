@@ -76,13 +76,20 @@ describe("withoutRecordCopy", () => {
 
   // Reverting line: `BOARD_STATUSES` (to an empty set).
   it("keeps the mark of a card whose request waits or landed: it is the board's own", () => {
-    for (const status of ["pending", "approved", "created", "active"]) {
+    for (const status of ["pending", "approved", "created"]) {
       const card = {
         type: "entityCard",
         props: { title: "A", properties: {}, status },
       };
       expect(withoutRecordCopy(card)).toBe(card);
     }
+    // Reverting line: "active" put back in `BOARD_STATUSES`.
+    expect(
+      withoutRecordCopy({
+        type: "entityCard",
+        props: { title: "A", properties: {}, status: "active" },
+      }).props
+    ).toEqual({ title: "A", properties: {} });
   });
 });
 

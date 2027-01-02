@@ -872,6 +872,10 @@ fileUploadApp.post("/uploads/finalize", async (c) => {
   }
 });
 
+/** A board asked for as a file (`stored-file-access.ts`). */
+const BOARD_IS_NO_FILE =
+  "This is a whiteboard, not a file: open it, or read it with GET /api/hub/whiteboards/:viewId/scene. Nothing was signed.";
+
 /** How long a signed GET of the file doors lives when the caller names no TTL. */
 export const FILE_URL_DEFAULT_TTL_SECONDS = 3600;
 
@@ -907,6 +911,9 @@ fileUploadApp.get("/documents/:documentId/url", async (c) => {
       return exists
         ? c.json({ error: "Forbidden" }, 403)
         : c.json({ error: "Document file not found" }, 404);
+    }
+    if (document.board) {
+      return c.json({ error: BOARD_IS_NO_FILE }, 403);
     }
     if (!document.storageKey) {
       return c.json({ error: "Document file not found" }, 404);
@@ -1054,6 +1061,9 @@ export async function signFileEntityUrl(
   const readable = await readableFileEntity(userId, entityId);
   if (!readable.ok) return readable;
   const { entity } = readable;
+  if (entity.board) {
+    return { ok: false, status: 403, error: BOARD_IS_NO_FILE };
+  }
   if (!entity.storageKey) {
     return { ok: false, status: 404, error: "File has no storage key" };
   }

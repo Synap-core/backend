@@ -1043,6 +1043,21 @@ describe("applyApprovedDocumentPatch — merging a draft with what was written s
 });
 
 describe("suggestDocumentPatch — a person's suggestion", () => {
+  // Reverting line: `|| isBoardDocument(doc.type)` in `loadPatchDocument`.
+  it("a board's file is not text to edit: refused, nothing of it quoted in a proposal", async () => {
+    const id = await newDocument('{"store":{"note":"secret"}}');
+    await q(`update documents set type = 'whiteboard' where id = $1`, [id]);
+    const filed = h.filed.length;
+    await expect(
+      suggestDocumentPatch({
+        userId: USER,
+        documentId: id,
+        ops: [{ op: "replace_text", old: "secret", new: "x" }],
+      })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(h.filed).toHaveLength(filed);
+  });
+
   it("files a user_edit proposal carrying ops + the revision it was drafted on; approval credits the suggester", async () => {
     const id = await newDocument();
     const res = await suggestDocumentPatch({
