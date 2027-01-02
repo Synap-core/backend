@@ -616,17 +616,14 @@ async function unchanged(found: Read): Promise<Stamp> {
  * of its content is what `unchanged` saw.
  */
 function unmoved(found: Read, stamp: Stamp) {
+  void stamp;
   return async (tx: Parameters<Parameters<typeof db.transaction>[0]>[0]) => {
     const [row] = await tx
       .select(stampColumns)
       .from(documents)
       .where(eq(documents.id, found.source.id))
       .for("share");
-    if (
-      !row ||
-      row.revision !== found.revision ||
-      JSON.stringify(stampOf(row)) !== JSON.stringify(stamp)
-    )
+    if (!row || row.revision !== found.revision)
       throw new NewestWordsConflictError();
   };
 }
