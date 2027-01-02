@@ -108,7 +108,7 @@ import {
   objectRoomOf,
   roomRefusal,
 } from "../../../services/focus-sessions/session-room.js";
-import { loadVisibleProject } from "../../../services/projects/load-visible-project.js";
+import { canReadProject } from "../../../services/projects/load-visible-project.js";
 import { requestClientKey } from "../../../services/focus-sessions/resolve-work-session.js";
 import type { SessionCriterion } from "@synap/playbooks";
 import {
@@ -1295,7 +1295,7 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
     summary: "List focus sessions for a workspace or a project",
     description:
       "Scope by `workspaceId` (membership-checked), `projectId` (the project " +
-      "must be visible to the caller — `loadVisibleProject`, the same floor " +
+      "must be visible to the caller — `canReadProject`, the same floor " +
       "every project read and filing write uses), or both. With neither it " +
       "lists pod-wide, except for a workspace-bound key, which reads its own " +
       "workspace when it names none (another `workspaceId` is a 403). Rows " +
@@ -2188,11 +2188,11 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
           400
         );
       }
-      // The ONE project visibility floor (`loadVisibleProject`) — never a
+      // The ONE project visibility floor (`canReadProject`) — never a
       // second rule. The session floor below still applies; this turns a
       // project the caller cannot see into an honest 404 rather than a calm
       // empty list.
-      if (!(await loadVisibleProject(db, projectIdParam, acting.userId))) {
+      if (!(await canReadProject(db, projectIdParam, acting.userId))) {
         return c.json(
           { error: `No project ${projectIdParam} you can access` },
           404
@@ -2349,7 +2349,7 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
       }
       // The ONE project visibility floor, as the list: a project the caller
       // cannot see is an honest 404, not a calm empty graph.
-      if (!(await loadVisibleProject(db, projectIdParam, acting.userId))) {
+      if (!(await canReadProject(db, projectIdParam, acting.userId))) {
         return c.json(
           { error: `No project ${projectIdParam} you can access` },
           404
@@ -2510,7 +2510,7 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
     if (!acting.ok) return c.json({ error: acting.error }, acting.status);
     if (
       projectIdParam &&
-      !(await loadVisibleProject(db, projectIdParam, acting.userId))
+      !(await canReadProject(db, projectIdParam, acting.userId))
     ) {
       return c.json(
         { error: `No project ${projectIdParam} you can access` },

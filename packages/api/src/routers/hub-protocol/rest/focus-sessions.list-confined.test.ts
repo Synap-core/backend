@@ -28,12 +28,7 @@ vi.mock("@synap/database", async (orig) => {
   };
 });
 vi.mock("../../../services/projects/load-visible-project.js", () => ({
-  loadVisibleProject: vi.fn(async (_db: unknown, id: string) => ({
-    id,
-    name: "p",
-    workspaceId: null,
-    userId: "user-1",
-  })),
+  canReadProject: vi.fn(async () => true),
 }));
 vi.mock(
   "../../../services/focus-sessions/session-list-conditions.js",

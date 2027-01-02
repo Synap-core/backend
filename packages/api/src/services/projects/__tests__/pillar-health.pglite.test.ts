@@ -808,6 +808,21 @@ describe("readProjectPillars — the derived read", () => {
     expect(await readProjectPillars("user-stranger", P)).toBeNull();
   });
 
+  it("a project member from outside its spaces reads it, without the spaces they cannot see", async () => {
+    await q(
+      `insert into users (id, email, user_type) values ('user-invited', 'invited@x.test', 'human')`
+    );
+    await q(
+      `insert into project_members (id, project_id, user_id, role) values (gen_random_uuid(), $1, 'user-invited', 'guest')`,
+      [P]
+    );
+    const read = await readProjectPillars("user-invited", P);
+    expect(read?.projectId).toBe(P);
+    expect(read?.pillars).toEqual([]);
+    // Another project stays closed to them.
+    expect(await readProjectPillars("user-invited", P_OTHER)).toBeNull();
+  });
+
   it("a kind the space declares a HELPER is not the pillar's output", async () => {
     // Through the real read: Sales declaring its deals a helper drops them
     // from its indicator (the first test reads them there without it).

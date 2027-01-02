@@ -65,7 +65,10 @@ import {
 import { AccessContext, scopedDb } from "../access/index.js";
 import { entityReadVisibleWhere } from "../access/entity-read-floor.js";
 import { BELONGS_TO_PROJECT } from "../utils/project-scope.js";
-import { loadVisibleProject } from "../services/projects/load-visible-project.js";
+import {
+  canReadProject,
+  loadVisibleProject,
+} from "../services/projects/load-visible-project.js";
 import {
   PROJECT_READ_INCLUDES,
   readProjectPillarFields,
@@ -835,8 +838,7 @@ export const projectsRouter = router({
       // enrolled in it: not a content leak (they are already your automations),
       // but it discloses the RELATIONSHIP "this automation belongs to that
       // project" for a project the caller cannot see.
-      const project = await loadVisibleProject(db, input.projectId, ctx.userId);
-      if (!project) {
+      if (!(await canReadProject(db, input.projectId, ctx.userId))) {
         throw new TRPCError({
           code: "NOT_FOUND",
           message: "Project not found",

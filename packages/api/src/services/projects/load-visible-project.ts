@@ -1,9 +1,33 @@
 import { and, eq, projects, type getDb } from "@synap/database";
+import { AccessContext } from "../../access/context.js";
+import { projectVisibleWhere } from "../../access/project-visibility.js";
 import { ownerPrivateVisibleWhere } from "../../utils/user-visible-where.js";
 
 /**
- * Load a project ONLY if the caller may see it — the ONE visibility floor for
- * single-project reads and for any write that must gate on the project itself.
+ * May this person READ the project: the rule `projects.get` and the goal list
+ * answer with, a project member from outside its space included (finding
+ * 5924a31b). For doors that only read, and floor their own rows; a door that
+ * writes keeps `loadVisibleProject`. No lens: a space in focus hides nothing.
+ */
+export async function canReadProject(
+  db: Awaited<ReturnType<typeof getDb>>,
+  projectId: string,
+  userId: string
+): Promise<boolean> {
+  const row = await db.query.projects.findFirst({
+    columns: { id: true },
+    where: and(
+      eq(projects.id, projectId),
+      projectVisibleWhere(AccessContext.operator({ userId }))
+    ),
+  });
+  return !!row;
+}
+
+/**
+ * Load a project ONLY if the caller may see it through its space (or owns it)
+ * — the floor for any write that must gate on the project itself. It has no
+ * member branch on purpose; a door that only reads asks `canReadProject`.
  *
  * Pod-personal projects (NULL workspace) are owner-only; workspace-scoped ones
  * are visible to every member. Extracted from `get`'s inline predicate so a
