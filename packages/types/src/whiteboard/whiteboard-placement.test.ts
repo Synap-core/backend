@@ -100,6 +100,8 @@ describe("frozen persisted names", () => {
       placedBy: "placedBy",
       placedAt: "placedAt",
       fitToMedia: "fitToMedia",
+      // How an agent left the piece (`asWritten`): new, frozen from here on.
+      wrote: "wrote",
     });
     expect(boardRoomId("d1")).toBe("whiteboard-d1");
     expect(boardStoreMapName("d1")).toBe("tl_map_d1");
