@@ -175,26 +175,6 @@ describe("a completed external send writes its audit row", () => {
 });
 
 describe("a provider call made by a criterion's check", () => {
-  it("leaves its row, and no webhook hears it", async () => {
-    const heard = jobs.length;
-    const correlationId = "44444444-4444-4444-8444-444444444444";
-    await runAsCheck(() =>
-      recordExternalAction({
-        channel: "nango",
-        action: "action",
-        userId: "owner-1",
-        correlationId,
-        target: "github:GET /repos/x/pulls/1",
-        status: "sent",
-        data: { method: "GET" },
-      })
-    );
-    expect((await rowsFor(correlationId)).map((r) => r.type)).toEqual([
-      "nango.action.completed",
-    ]);
-    expect(jobs).toHaveLength(heard);
-  });
-
   it("a tool server is not called, whatever the method says", async () => {
     await h.client!.query(
       `insert into tools (id, name, kind, credential_ref, config, approved, created_by, created_at, updated_at)

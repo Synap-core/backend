@@ -80,10 +80,7 @@ import {
 import { resolveIntelligenceService } from "../utils/intelligence-routing.js";
 import { gateCapabilityExecution } from "../services/capabilities/gate-capability-execution.js";
 import { createPendingProposal } from "../utils/permission-check.js";
-import {
-  isCheckRun,
-  refuseInCheck,
-} from "../services/capabilities/check-scope.js";
+import { refuseInCheck } from "../services/capabilities/check-scope.js";
 import { grantWriteDenial } from "../utils/grant-write-check.js";
 import {
   resolveNotEnabledRefusal,
@@ -455,8 +452,7 @@ export async function recordExternalAction(opts: {
         ...(opts.workspaceId ? { workspaceId: opts.workspaceId } : {}),
         userId: opts.userId,
       },
-      // A check's read is recorded, and told to nobody.
-      delivery: isCheckRun() ? "log" : "full",
+      delivery: "full",
     })
   );
 }
