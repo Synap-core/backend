@@ -1040,6 +1040,8 @@ export {
   FILE_MEDIA_NOT_PLAYABLE,
   FILE_MEDIA_TOO_LARGE,
   bareMediaType,
+  cellPlaysMedia,
+  declaresFrameMedia,
   fileMediaAnswer,
   isFrameMediaMimeType,
   type FileMediaAnswer,

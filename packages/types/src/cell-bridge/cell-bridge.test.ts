@@ -80,7 +80,6 @@ describe("the frame's Content Security Policy (THE one policy, decision R3)", ()
         "script-src 'unsafe-inline'; " +
         "style-src 'unsafe-inline'; " +
         "img-src data: blob:; " +
-        "media-src blob:; " +
         "font-src data:; " +
         "connect-src 'none'; " +
         "form-action 'none'; " +
@@ -89,14 +88,17 @@ describe("the frame's Content Security Policy (THE one policy, decision R3)", ()
     );
   });
 
-  it("plays only what the page was handed: no address, and nothing on paper", () => {
-    expect(directives(buildCellFrameCsp()).get("media-src")).toBe("blob:");
-    expect(
-      directives(buildCellModuleFrameCsp(["https://api.example.com"])).get(
-        "media-src"
-      )
-    ).toBe("blob:");
-    expect(directives(buildPrintedPageCsp()).get("media-src")).toBe("'none'");
+  it("lets only a cell that plays media play what it was handed, and never an address", () => {
+    for (const csp of [
+      buildCellFrameCsp(),
+      buildPrintedPageCsp(),
+      buildCellModuleFrameCsp(["https://api.example.com"]),
+    ])
+      expect(csp).not.toContain("media-src");
+    const plays = buildCellModuleFrameCsp(["https://api.example.com"], {
+      media: true,
+    });
+    expect(directives(plays).get("media-src")).toBe("blob:");
   });
 
   it("names no origin at all: no script CDN, no font host, no image host", () => {
@@ -139,7 +141,6 @@ describe("the module cell's policy: the same policy, plus blob: modules and appr
         "script-src blob: 'unsafe-inline'; " +
         "style-src 'unsafe-inline'; " +
         "img-src data: blob:; " +
-        "media-src blob:; " +
         "font-src data:; " +
         "connect-src blob:; " +
         "form-action 'none'; " +

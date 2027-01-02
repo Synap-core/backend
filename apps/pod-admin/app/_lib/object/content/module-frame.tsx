@@ -1151,6 +1151,7 @@ export function ModuleFrame({
   dictate = false,
   acts = false,
   podLens = false,
+  media = false,
   proposed,
   review,
   readSurface,
@@ -1230,6 +1231,8 @@ export function ModuleFrame({
   acts?: boolean;
   /** The frame may search the whole pod: it edits by hand (`cellEditsByHand`). */
   podLens?: boolean;
+  /** The frame may play what it is handed: the pod says so (`cellPlaysMedia`). */
+  media?: boolean;
   /**
    * The object as a pending request would leave it (frame contract v9): only
    * for a cell that declared the `proposed` input. Its frame writes nothing.
@@ -1378,6 +1381,7 @@ export function ModuleFrame({
               hotkeys,
               // A clicked link comes to `useFrameLinkDoor`, below.
               links: true,
+              media,
               // A cell in review reaches no host, whatever it is granted.
               ...(reviewKey ? { review: true } : {}),
             }),
@@ -1386,6 +1390,7 @@ export function ModuleFrame({
       hotkeys,
       code,
       hostsKey,
+      media,
       hostModules,
       refusal,
       run,

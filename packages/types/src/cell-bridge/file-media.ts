@@ -1,8 +1,8 @@
 /**
  * One stored video or sound a frame plays (`files.media`, frame contract 83).
  *
- * The frame's policy lets a page play a `blob:` it holds and no address
- * (`media-src blob:`, `frame.ts`), so the HOST hands the file over:
+ * Such a cell's policy lets it play a `blob:` it holds and no address
+ * (`media-src blob:`, `buildCellModuleFrameCsp`), so the HOST hands it over:
  *
  *   1. the pod checks the viewer may read the file, and its type and size, and
  *      answers {@link FileMediaRow}: no address, no key, no bytes;
@@ -40,6 +40,27 @@ export const FILE_MEDIA_NOT_PLAYABLE =
   "This file is not a video or a sound a frame can play.";
 /** What a frame reads when its host did not fetch the bytes. */
 export const FILE_MEDIA_NO_BYTES = "This file could not be handed to the page.";
+
+/** Whether a declaration (`storedDeclaredReads`) names `files.media`. */
+export function declaresFrameMedia(
+  reads: ReadonlyArray<{ op: string }> | null
+): boolean {
+  return (reads ?? []).some((r) => r.op === "files.media");
+}
+
+/**
+ * May this cell's frame play what it is handed: the POD's word on the row
+ * (`widgetDefinitions.get`), which knows the bundle it came from. The stored
+ * row alone does not say it: a cell installed from the marketplace is
+ * `installed` too, and may declare any read.
+ */
+export function cellPlaysMedia(row: unknown): boolean {
+  return (
+    !!row &&
+    typeof row === "object" &&
+    (row as { playsMedia?: unknown }).playsMedia === true
+  );
+}
 
 /** A stored type without its parameters, lower case; "" when there is none. */
 export function bareMediaType(mimeType: unknown): string {

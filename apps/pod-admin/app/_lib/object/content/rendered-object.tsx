@@ -64,6 +64,7 @@ import {
   cellDeclaresInput,
   cellEditsByHand,
   cellMayAct,
+  cellPlaysMedia,
   cellMayDictate,
   cellPresentation,
   declaresFrameDictation,
@@ -248,6 +249,7 @@ export function ModuleCell({
   dictate,
   acts,
   podLens,
+  media,
   proposed,
   review,
   readSurface,
@@ -296,6 +298,8 @@ export function ModuleCell({
   acts?: boolean;
   /** The frame may search the whole pod: it edits a page or slides by hand (`cellEditsByHand`). */
   podLens?: boolean;
+  /** The frame may play a video or a sound it is handed (`cellPlaysMedia`). */
+  media?: boolean;
   /** A proposed state, for a cell that declared it (`CellByKey` checks). */
   proposed?: CellFrameProposed | null;
   /** A cell not approved yet: run in review mode (`ModuleFrame`). */
@@ -398,6 +402,7 @@ export function ModuleCell({
           dictate={dictate}
           acts={acts}
           podLens={podLens}
+          media={media}
           proposed={proposed}
           review={review}
           readSurface={readSurface ?? localHost.readSurface}
@@ -706,6 +711,8 @@ export function CellByKey({
         acts={!review && !proposed && !query.local && cellMayAct(query.data)}
         // The same row, for its search (frame contract 78); the pod checks it.
         podLens={byHand}
+        // It plays what it is handed (`files.media`): on the pod's word.
+        media={!review && !query.local && cellPlaysMedia(query.data)}
         keepsVersion={byHand && inUse}
         {...(narrow ? { narrow } : {})}
         proposed={proposed ?? null}

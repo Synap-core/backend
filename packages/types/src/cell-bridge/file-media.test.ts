@@ -7,6 +7,8 @@ import {
   FILE_MEDIA_NO_BYTES,
   SYNAP_VIEW_SDK,
   cellBridgeAnswer,
+  cellPlaysMedia,
+  declaresFrameMedia,
   isFrameMediaMimeType,
   pickBridgeParams,
 } from "./index.js";
@@ -79,5 +81,15 @@ describe("files.media on the bridge", () => {
     expect(SYNAP_VIEW_SDK).toContain(
       'var READ_WAITS = {"files.media":300000};'
     );
+  });
+
+  it("is played on the pod's word alone, never on what the row declares", () => {
+    const reads = [{ op: "entities.get" }, { op: "files.media" }];
+    expect(declaresFrameMedia(reads)).toBe(true);
+    expect(declaresFrameMedia(reads.slice(0, 1))).toBe(false);
+    expect(declaresFrameMedia(null)).toBe(false);
+    expect(cellPlaysMedia({ reads, trustLevel: "installed" })).toBe(false);
+    expect(cellPlaysMedia({ playsMedia: true })).toBe(true);
+    expect(cellPlaysMedia(null)).toBe(false);
   });
 });

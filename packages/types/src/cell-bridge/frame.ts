@@ -45,8 +45,6 @@ export const CELL_FRAME_CSP_DIRECTIVES: ReadonlyArray<
   ["script-src", "'unsafe-inline'"],
   ["style-src", "'unsafe-inline'"],
   ["img-src", "data: blob:"],
-  // A video or a sound the page was HANDED (`files.media`), never an address.
-  ["media-src", "blob:"],
   ["font-src", "data:"],
   // The page has NO network path of its own: every read goes through the
   // host bridge (postMessage), answered with the viewer's own permissions.
@@ -64,14 +62,13 @@ export function buildCellFrameCsp(): string {
 }
 
 /**
- * The same policy for a page being PRINTED: no script at all, pictures only
- * as `data:`, nothing to play. Paper needs nothing else.
+ * The same policy for a page being PRINTED: no script at all, and pictures
+ * only as `data:`. Paper needs nothing else.
  */
 export function buildPrintedPageCsp(): string {
   return CELL_FRAME_CSP_DIRECTIVES.map(([d, s]) => {
     if (d === "script-src") return `${d} 'none'`;
     if (d === "img-src") return `${d} data:`;
-    if (d === "media-src") return `${d} 'none'`;
     return `${d} ${s}`;
   }).join("; ");
 }
@@ -83,18 +80,27 @@ export function buildPrintedPageCsp(): string {
  * a module URL as a connect). An approved cell's `externalHosts` are added to
  * `connect-src` and `img-src`, and to nothing else. Never a remote script
  * origin. Every other directive is `CELL_FRAME_CSP_DIRECTIVES`, unchanged.
+ *
+ * `media`: the cell plays a video or a sound it is handed (`files.media`),
+ * so `media-src blob:` is added. Only for an installed cell of Synap's own
+ * bundle (`cellPlaysMedia`), never for every frame: a `blob:` can hold a
+ * playlist (HLS) that names addresses, and whether Safari holds those to this
+ * policy is not known, so code nobody vouches for is not given the way.
  */
 export function buildCellModuleFrameCsp(
-  externalHosts: readonly string[] = []
+  externalHosts: readonly string[] = [],
+  options: { media?: boolean } = {}
 ): string {
   const hosts = frameExternalOrigins(externalHosts);
   const extra = hosts.length > 0 ? ` ${hosts.join(" ")}` : "";
-  return CELL_FRAME_CSP_DIRECTIVES.map(([d, s]) => {
+  const directives = CELL_FRAME_CSP_DIRECTIVES.map(([d, s]) => {
     if (d === "script-src") return `${d} blob: ${s}`;
     if (d === "img-src") return `${d} ${s}${extra}`;
     if (d === "connect-src") return `${d} blob:${extra}`;
     return `${d} ${s}`;
-  }).join("; ");
+  });
+  if (options.media) directives.push("media-src blob:");
+  return directives.join("; ");
 }
 
 /**

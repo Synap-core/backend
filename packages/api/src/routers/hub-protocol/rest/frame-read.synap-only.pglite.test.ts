@@ -299,4 +299,21 @@ describe("a conversation is read only by Synap's own renderers", () => {
       expect(h.ran).toEqual([op]);
     }
   });
+
+  it("only Synap's installed cell is said to play media (widgetDefinitions.get)", async () => {
+    const { widgetDefinitionsRouter } =
+      await import("../../widget-definitions.js");
+    const caller = widgetDefinitionsRouter.createCaller({
+      db: h.db,
+      userId: ME,
+      authenticated: true,
+      workspaceId: null,
+    } as never);
+    const plays = async (typeKey: string) =>
+      (await caller.get({ typeKey }))?.playsMedia;
+    expect(await plays(SYNAP_ROOM)).toBe(true);
+    // The third-party cell is installed and declares the read all the same.
+    expect(await plays(ACME_ROOM)).toBe(false);
+    expect(await plays(DEMOTED)).toBe(false);
+  });
 });

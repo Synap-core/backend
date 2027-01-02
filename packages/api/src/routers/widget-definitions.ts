@@ -37,6 +37,10 @@ import {
 } from "../services/cells/cell-site-rules.js";
 import { resolveCellSites } from "../services/cells/cell-sites.js";
 import { cellOutsideOrigins } from "@synap-core/types/renderables";
+import {
+  declaresFrameMedia,
+  storedDeclaredReads,
+} from "@synap-core/types/cell-bridge";
 import { isSignedInPerson } from "../utils/signed-in-person.js";
 import { isBrowserPersonSession } from "../utils/device-session.js";
 import { isPodAdminPerson } from "../services/cells/pod-admin-person.js";
@@ -401,11 +405,20 @@ export const widgetDefinitionsRouter = router({
             : [])
         ),
       });
-      return (
-        [...rows].sort(
-          (a, b) => Number(!!b.workspaceId) - Number(!!a.workspaceId)
-        )[0] ?? null
-      );
+      const row = [...rows].sort(
+        (a, b) => Number(!!b.workspaceId) - Number(!!a.workspaceId)
+      )[0];
+      if (!row) return null;
+      // May its frame play a file it is handed (`files.media`): only a cell of
+      // a bundle from Synap, by the check the frame read door makes. Last, so
+      // nothing stored can say it.
+      let playsMedia = false;
+      if (declaresFrameMedia(storedDeclaredReads(row.reads))) {
+        const { isSynapBundleCell } =
+          await import("../services/surfaces/frame-read.js");
+        playsMedia = await isSynapBundleCell(row.typeKey, row);
+      }
+      return { ...row, playsMedia };
     }),
 
   /**
