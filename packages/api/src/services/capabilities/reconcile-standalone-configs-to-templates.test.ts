@@ -70,7 +70,9 @@ const { state, dbMock, lookupCatalogEntry, viewUpdate, skillUpdate } =
         const chain: {
           _table?: unknown;
           from: (table: unknown) => typeof chain;
-          where: (cond: unknown) => Promise<Row[]>;
+          where: (
+            cond: unknown
+          ) => Promise<Row[]> & { limit: (n: number) => Promise<Row[]> };
           then: (
             resolve: (rows: Row[]) => unknown,
             reject: (err: unknown) => unknown
@@ -80,8 +82,11 @@ const { state, dbMock, lookupCatalogEntry, viewUpdate, skillUpdate } =
             chain._table = table;
             return chain;
           },
+          // Awaited, or capped with `.limit()` (the read of a waiting request).
           where(_cond: unknown) {
-            return getSchema().then((s) => resolveSelect(chain._table, s));
+            const rows = () =>
+              getSchema().then((s) => resolveSelect(chain._table, s));
+            return Object.assign(rows(), { limit: rows });
           },
           then(resolve, reject) {
             return getSchema()

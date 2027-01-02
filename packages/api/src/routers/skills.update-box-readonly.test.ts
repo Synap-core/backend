@@ -27,6 +27,12 @@ vi.mock("@synap/database", async (importOriginal) => {
         return { where: () => ({ returning: async () => [h.existing] }) };
       },
     }),
+    // The row locked for the write (`lockAsJudged`): the row the door judged.
+    select: () => ({
+      from: () => ({
+        where: () => ({ for: async () => [h.existing] }),
+      }),
+    }),
     query: { skills: { findFirst: async () => h.existing } },
     // A write and its owed fact share one transaction (durable events).
     transaction: async (fn: (tx: unknown) => unknown) => fn(db),

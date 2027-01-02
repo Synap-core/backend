@@ -219,12 +219,15 @@ async function skillRow(id: string) {
   return rows[0]!;
 }
 
-async function seedSkill(slug: string): Promise<string> {
+async function seedSkill(
+  slug: string,
+  scope: "pod" | "user" = "pod"
+): Promise<string> {
   const id = randomUUID();
   await q(
     `insert into skills (id, user_id, slug, name, body, description, kind, scope, approved)
-     values ($1, $2, $3, $3, '# v1', 'first', 'instruction', 'pod', true)`,
-    [id, USER, slug]
+     values ($1, $2, $3, $3, '# v1', 'first', 'instruction', $4, true)`,
+    [id, USER, slug, scope]
   );
   return id;
 }
@@ -319,8 +322,12 @@ describe("a skill's delivery (every turn) and expired rules", () => {
       )
     ).rows[0]!;
 
-  it("the person sets it, and takes it back, without re-approval", async () => {
-    const id = await seedSkill("house-delivery");
+  it("the person sets it, and takes it back, without re-approval, on their own skill; for the whole pod it is a pod admin's", async () => {
+    const podWide = await seedSkill("house-delivery-pod");
+    await expect(
+      skills().update({ id: podWide, everyTurn: true })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    const id = await seedSkill("house-delivery", "user");
     await skills().update({ id, everyTurn: true });
     expect(await autoLoad(id)).toEqual({ on: "true", approved: true });
     await skills().update({ id, everyTurn: false });
@@ -328,7 +335,7 @@ describe("a skill's delivery (every turn) and expired rules", () => {
   });
 
   it("an agent's turning it on is proposed, lands on approval and needs a yes again", async () => {
-    const id = await seedSkill("house-delivery-agent");
+    const id = await seedSkill("house-delivery-agent", "user");
     const pid = await proposalId(
       await asAgent(() => skills().update({ id, everyTurn: true }))
     );

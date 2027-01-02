@@ -43,6 +43,16 @@ vi.mock("@synap/database", async (importOriginal) => {
   const { NO_USERS } = await import("../__tests__/no-users-db.js");
   const db = {
     ...NO_USERS,
+    // The users read finds no row (as `NO_USERS`); the row locked for the write
+    // (`lockAsJudged`) is the row the door judged.
+    select: () => ({
+      from: () => ({
+        where: () => ({
+          ...NO_USERS.select().from().where(),
+          for: async () => [h.existing],
+        }),
+      }),
+    }),
     update: () => ({
       set: (values: Record<string, unknown>) => {
         h.sets.push(values);
