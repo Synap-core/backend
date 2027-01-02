@@ -48,11 +48,13 @@ import {
   type RefObject,
 } from "react";
 import { QueryClientContext } from "@tanstack/react-query";
-import { useTheme } from "next-themes";
 import { trpc } from "../../../../lib/trpc";
 import { formatTimeOfDay, humanizeBytes } from "../../../../lib/format";
 import { personThemeFrameCss } from "../../../../lib/theme-frame";
-import { useThemeFrameCss } from "../../../../lib/use-theme-frame-css";
+import {
+  useThemeFrameCss,
+  useWornMode,
+} from "../../../../lib/use-theme-frame-css";
 import { SectionCard } from "../../../(admin)/components/section-card";
 import { StatusPill } from "../../../(admin)/components/status-pill";
 import { ResourceRowError } from "../../../(admin)/components/resource-row";
@@ -382,14 +384,14 @@ export function HtmlFrame({
   // with no bridge, also gets a sample entity): see `widget-compat`.
   // `tokens`: the console's own `--synap-*` values, so a page drawn with
   // `var(--synap-…)` wears the reader's theme (`frameTokensCss`). Read again
-  // when the console's theme changes, which runs the page again.
-  const { resolvedTheme } = useTheme();
+  // when the console wears another mode, which runs the page again.
+  const mode = useWornMode();
   // A new theme file runs the page again, as a mode change does.
   const themeCss = useThemeFrameCss();
   // A preview with no bridge reads nothing of the pod: no context either.
   const context = useFrameContext(
     bridge ? anchor : null,
-    resolvedTheme === "dark" ? "dark" : "light",
+    mode,
     useConsoleLocale()
   );
   const brand = frameBrandCss(context);
@@ -426,17 +428,15 @@ export function HtmlFrame({
           brand,
           tokens,
           // The person's theme, between the two (`frameTokensWithBrand`).
-          themeCss: personThemeFrameCss(
-            resolvedTheme === "dark" ? "dark" : "light"
-          ),
+          themeCss: personThemeFrameCss(mode),
         }
       ),
     };
-    // `resolvedTheme` is not read here: `getComputedStyle` reads its effect.
+    // `themeCss` is not read here: a new theme file draws the page again.
   }, [
     html,
     bridge,
-    resolvedTheme,
+    mode,
     themeCss,
     brand,
     hotkeys,

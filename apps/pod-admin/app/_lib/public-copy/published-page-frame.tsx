@@ -15,7 +15,6 @@
  */
 
 import { Button } from "@heroui/react";
-import { useTheme } from "next-themes";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   frameNetworkCodeRefusal,
@@ -25,7 +24,10 @@ import {
 } from "@synap-core/types/cell-bridge";
 import { ambientCatalogLocale } from "@synap-core/types/i18n";
 import { personThemeFrameCss } from "../../../lib/theme-frame";
-import { useThemeFrameCss } from "../../../lib/use-theme-frame-css";
+import {
+  useThemeFrameCss,
+  useWornMode,
+} from "../../../lib/use-theme-frame-css";
 import { frameT } from "../object/content/frame-copy";
 import { useFrameLinkDoor } from "../object/content/frame-link-door";
 import { NotRun, SandboxedFrame } from "../object/content/html-frame";
@@ -46,7 +48,7 @@ export function PublishedPageFrame({
   const [run, setRun] = useState(0);
   const [left, setLeft] = useState(false);
   const refusal = useMemo(() => frameNetworkCodeRefusal(page), [page]);
-  const { resolvedTheme } = useTheme();
+  const mode = useWornMode();
   const themeCss = useThemeFrameCss();
   const { srcDoc, themed } = useMemo(() => {
     const tokens = frameTokensCss(
@@ -58,13 +60,11 @@ export function PublishedPageFrame({
       srcDoc: wrapHtmlForFrame(page, {
         links: true,
         tokens,
-        themeCss: personThemeFrameCss(
-          resolvedTheme === "dark" ? "dark" : "light"
-        ),
+        themeCss: personThemeFrameCss(mode),
       }),
     };
     // `themeCss`: a new theme file draws the page again, as a mode change does.
-  }, [page, resolvedTheme, themeCss]);
+  }, [page, mode, themeCss]);
   // A new srcdoc is a new first load, not the page leaving.
   useEffect(() => {
     loads.current = 0;

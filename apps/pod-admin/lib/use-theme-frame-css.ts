@@ -34,6 +34,29 @@ export function watchThemeStyle(changed: () => void): () => void {
   };
 }
 
+function watchMode(changed: () => void): () => void {
+  const root = new MutationObserver(changed);
+  root.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ["class"],
+  });
+  return () => root.disconnect();
+}
+
+/**
+ * The mode the document WEARS, for who reads the colours it computes. The
+ * theme provider says the new mode first (`useTheme`) and puts it on the
+ * document after that render: colours read in between are the old mode's.
+ */
+export function useWornMode(): "light" | "dark" {
+  return useSyncExternalStore(
+    watchMode,
+    () =>
+      document.documentElement.classList.contains("dark") ? "dark" : "light",
+    () => "light"
+  );
+}
+
 export function useThemeFrameCss(): string {
   return useSyncExternalStore(
     watchThemeStyle,
