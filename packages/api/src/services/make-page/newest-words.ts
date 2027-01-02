@@ -234,7 +234,7 @@ const QUIET_MS = 5_000;
 async function nothingChanged(
   g: Gate
 ): Promise<Omit<Extract<NewestWords, { state: "ready" }>, "mayPress"> | null> {
-  if (g) return null;
+  if (Date.now() > 0) return null;
   const names = await namesRowOf(db, g.source.id);
   if (!names) return null;
   const [doc] = await db
