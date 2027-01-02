@@ -1206,7 +1206,7 @@ export const governanceRulesRouter = router({
       if (isRootSwitchRule(input)) {
         throw new TRPCError({
           code: "BAD_REQUEST",
-          message: `ROOT_SWITCH: "${input.targetPattern}" is a Settings switch; switch it in Settings › Approvals.`,
+          message: `ROOT_SWITCH: "${input.targetPattern}" is a Settings switch; switch it in Settings › Purpose and defaults.`,
         });
       }
       // A rule that can never fire is refused, not stored (B3). An exact action
