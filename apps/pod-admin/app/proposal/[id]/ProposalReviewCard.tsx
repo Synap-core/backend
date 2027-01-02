@@ -192,7 +192,6 @@ import { VaultNext, VaultStepBody, VaultStepIndicator } from "./VaultSteps";
 import {
   importAdditions,
   importApproveCount,
-  importLeftOutCount,
   importChangesOf,
   readImportLeftOut,
   readImportQuality,
@@ -2002,20 +2001,8 @@ export function ProposalReviewBody({
           dispositions: (p.data as { dispositions?: unknown } | null)
             ?.dispositions,
           structure: vault?.structure ?? null,
-          // A passage still left out is in its list, not an item.
-          passageRefs,
         })
       : null;
-  /* The passages still left out: while deciding, those the pod still holds
-     dropped; once decided, as the decision recorded them. */
-  const importLeftOutN = importLeftOut
-    ? importLeftOutCount({
-        items: importLeftOut.items,
-        dispositions: (p.data as { dispositions?: unknown } | null)
-          ?.dispositions,
-        declined: status === "rejected" || status === "expired",
-      })
-    : 0;
   const importAdds = importCount
     ? importAdditions({
         records,
@@ -2382,7 +2369,7 @@ export function ProposalReviewBody({
           <ImportReviewHeader
             quality={importQuality}
             additions={importAdds}
-            leftOutCount={importLeftOutN}
+            leftOutCount={importLeftOut?.count ?? 0}
             onShowLeftOut={() => {
               // The list stands with the records: a vault step moves there.
               if (vault) setVaultChosen("records");
@@ -2452,7 +2439,6 @@ export function ProposalReviewBody({
             {importLeftOut && (
               <ImportLeftOut
                 leftOut={importLeftOut}
-                count={importLeftOutN}
                 open={leftOutOpen}
                 onOpenChange={setLeftOutOpen}
                 reveal={leftOutAsked}
