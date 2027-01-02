@@ -4,7 +4,7 @@
  * /settings/look — what everyone on this pod sees: the theme, and a door to
  * what draws the content. A pod admin's page (route-policy: any path not
  * listed is); the pod re-checks each write. A person's own light or dark
- * choice is on Profile and security.
+ * choice is on Settings › Language and theme.
  */
 import { Shapes } from "lucide-react";
 import { useRouter } from "next/navigation";

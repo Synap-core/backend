@@ -1,10 +1,10 @@
 "use client";
 
 /**
- * "Display" on Profile and security: what is only this person's. The
+ * The card of Settings › Language and theme: what is only this person's. The
  * language is kept on their account; light or dark is this device's
  * (next-themes keeps it in this browser). The theme everyone sees is
- * Settings › Look.
+ * Settings › Pod theme.
  */
 import { addToast } from "@heroui/react";
 import { SUPPORTED_LOCALES } from "@synap-core/types/i18n";
@@ -22,7 +22,13 @@ const CATALOGS = { en, fr };
 export function DisplayCard() {
   const t = useT(CATALOGS);
   return (
-    <SectionCard title={t("display.title")} hint={t("display.hint")}>
+    // The page header already says the title.
+    <SectionCard
+      title={t("display.title")}
+      hint={t("display.hint")}
+      variant="flat"
+      hideTitle
+    >
       <div className="flex flex-col gap-5">
         <LanguageChoice />
         <ModeChoice />

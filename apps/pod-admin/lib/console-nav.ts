@@ -1127,6 +1127,12 @@ export const SETTINGS_GROUPS = [
         audience: "member",
       },
       {
+        id: "language",
+        href: "/settings/language",
+        label: "Language and theme",
+        audience: "member",
+      },
+      {
         id: "myConnections",
         href: "/my-connections",
         label: "My connections",
@@ -1166,7 +1172,12 @@ export const SETTINGS_GROUPS = [
     id: "pod",
     label: "Your pod",
     pages: [
-      { id: "look", href: "/settings/look", label: "Look", audience: "admin" },
+      {
+        id: "look",
+        href: "/settings/look",
+        label: "Pod theme",
+        audience: "admin",
+      },
       {
         id: "renderers",
         href: "/settings/renderers",

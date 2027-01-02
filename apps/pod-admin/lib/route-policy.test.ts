@@ -82,6 +82,7 @@ describe("isSelfService (moved verbatim from proxy.ts)", () => {
     "/my-notifications",
     "/settings/security",
     "/settings/security/passkeys",
+    "/settings/language",
     "/link-cloud",
     "/oauth/consent",
     "/approve-agent",
@@ -284,6 +285,7 @@ describe("isBannedAdminPath", () => {
     "/access/requests/x",
     "/my-anything",
     "/settings/security",
+    "/settings/language",
     "/link-cloud",
   ])("%s is banned for admin pages", (path) => {
     expect(isBannedAdminPath(path)).toBe(true);

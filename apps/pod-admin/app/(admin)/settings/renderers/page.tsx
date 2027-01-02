@@ -3,10 +3,10 @@
 /**
  * /settings/renderers — what draws the pod's content, for everyone on it (a
  * pod admin's page; Building blocks › Renderers explains it to anyone).
- * First what is installed: Synap's renderers, the other packs, whether the
- * catalog is signed, and a pack served from this computer (a person's own
- * renderer). Then what draws each type; `?tab=who-draws` lands there, as when
- * it was a tab.
+ * First what is installed: Synap's renderers, then under Advanced the other
+ * packs, whether the catalog is signed, and a pack served from this computer
+ * (a person's own renderer). Then what draws each type; `?tab=who-draws` lands
+ * there, as when it was a tab.
  */
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -21,6 +21,7 @@ import {
   RENDERERS_TAB_PARAM,
   WHO_DRAWS_TAB,
 } from "../../display/renderers/_lib/packs-model";
+import { AdvancedSection } from "./_lib/advanced-section";
 import { CatalogTrustCard } from "./_lib/catalog-trust-card";
 import { LocalPackCard } from "./_lib/local-pack-card";
 import { PacksCard } from "./_lib/packs-card";
@@ -41,12 +42,14 @@ export default function RenderersSettingsPage() {
       />
       <div className="flex flex-col gap-4">
         <RenderersCard />
-        <PacksCard />
-        <CatalogTrustCard />
-        <LocalPackCard />
         <Suspense fallback={<WhoDrawsCard />}>
           <WhoDraws />
         </Suspense>
+        <AdvancedSection>
+          <PacksCard />
+          <CatalogTrustCard />
+          <LocalPackCard />
+        </AdvancedSection>
         <Link
           href={navHref("buildingBlocks")}
           className={`w-fit type-meta text-foreground/75 ${LINK_UNDERLINE}`}

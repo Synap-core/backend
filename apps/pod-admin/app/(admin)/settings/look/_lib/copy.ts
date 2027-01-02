@@ -30,6 +30,7 @@ export const en = {
   "file.choose": "Choose a theme file",
   "file.tooLarge": "That file is larger than 32 KiB.",
   "file.unreadable": "Couldn’t read that file.",
+  edit: "Edit the theme file",
   "draft.label": "Theme file",
   "draft.placeholder":
     "Paste a theme file, choose one, or start from an example.",
@@ -71,6 +72,7 @@ export const fr: Catalog<typeof en> = {
   "file.choose": "Choisir un fichier de thème",
   "file.tooLarge": "Ce fichier dépasse 32 Kio.",
   "file.unreadable": "Impossible de lire ce fichier.",
+  edit: "Modifier le fichier de thème",
   "draft.label": "Fichier de thème",
   "draft.placeholder":
     "Collez un fichier de thème, choisissez-en un ou partez d’un exemple.",
