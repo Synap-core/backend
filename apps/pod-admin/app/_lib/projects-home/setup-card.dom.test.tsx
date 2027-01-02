@@ -234,6 +234,30 @@ describe("the owner's card", () => {
     expect(pod.posts).toEqual([{ action: "access" }]);
   });
 
+  it("a set-aside step since done is not listed as set aside", async () => {
+    await mount();
+    pod.after = start(["tools"]);
+    await press(button("Later"));
+    pod.after = start(["tools", "projects"], {
+      facts: { ...start([]).facts, toolsInstalled: 1 },
+    });
+    await press(button("Later"));
+    expect(states()[0]).toBe("tools:done");
+    pod.after = completed;
+    await press(button("Later"));
+    expect(states()).toEqual(["projects:later", "ai:later"]);
+  });
+
+  it("a refused Later is not kept as set aside", async () => {
+    await mount();
+    pod.ok = false;
+    // The journey finished elsewhere; the read after the refusal says so.
+    pod.reads["onboarding.startState"] = { data: completed };
+    await press(button("Later"));
+    expect(states()).toEqual([]);
+    expect(host.textContent).toContain(en["setup.finished"]);
+  });
+
   it("every step done by facts: Close tells the pod, so the card never comes back", async () => {
     pod.reads["onboarding.startState"] = {
       data: start(["tools", "projects", "ai", "access"], {

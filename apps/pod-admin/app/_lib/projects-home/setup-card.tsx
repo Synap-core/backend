@@ -315,7 +315,7 @@ function StepButton({
       request={() => ({
         filter: { kind },
         // Only for what the pod installed, never for a request sent.
-        onInstalled: () => void setup.settle(id),
+        onInstalled: () => void setup.installed(id),
       })}
     >
       {door}
