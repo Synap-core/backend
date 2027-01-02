@@ -318,10 +318,10 @@ export const NAV_PAGES = [
   {
     id: "entities",
     href: "/entities",
-    label: "Entities",
+    // "Records", the person's word: no `kind`, whose plural is "Entities".
+    label: "Records",
     icon: "Database",
-    kind: "entity",
-    // A member's: the entities they may read.
+    // A member's: the records they may read.
     audience: "member",
     spaceFilter: true,
   },
@@ -1406,7 +1406,7 @@ export const SEARCH_DESTINATION: Readonly<
   // The id travels with the link so the list can land on the entity.
   entity: {
     nav: "entities",
-    label: "Entities",
+    label: "Records",
     href: (id) => navHref("entities", { focus: id }),
   },
   proposal: {

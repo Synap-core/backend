@@ -150,6 +150,7 @@ function EntitiesInner({
   initial: { space: string | null; kind: string };
   viewSwitch: ReactNode;
 }) {
+  const t = useT(ENTITIES_CATALOGS);
   const searchBox = useDebouncedQuery();
   const search = searchBox.query;
   const [profileSlug, setProfileSlug] = useState<string>(initial.kind);
@@ -320,7 +321,7 @@ function EntitiesInner({
   return (
     <PageShell>
       <PageHeader
-        title="Entities"
+        title={t("title")}
         description="Every entity on this pod, across all spaces. Deletions are permanent."
         actions={
           <>
@@ -385,7 +386,7 @@ function EntitiesInner({
       />
 
       <ListCard
-        title="Entities"
+        title={t("title")}
         count={total}
         loading={entitiesQuery.isLoading || isAuthRedirecting}
         isError={entitiesQuery.isError}

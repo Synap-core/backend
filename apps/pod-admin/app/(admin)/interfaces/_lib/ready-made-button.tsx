@@ -1,6 +1,6 @@
 "use client";
 
-/** "Ready-made apps": the Marketplace's templates, over the page. */
+/** "Ready-made spaces": the Marketplace's templates, over the page. */
 import { Button } from "@heroui/react";
 import Link from "next/link";
 import { navHref } from "../../../../lib/console-nav";
