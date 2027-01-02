@@ -10283,6 +10283,9 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"id",
 		"large"
 	];
+	readonly "files.media": readonly [
+		"id"
+	];
 	readonly "find.things": readonly [
 		"query",
 		"catalogs",
@@ -87430,6 +87433,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | null;
 				name: string;
 				placements: ("bento" | "floating" | "inline" | "page" | "side")[] | null;
+				playsMedia: boolean;
 				reads: CellBridgeDeclaredReads | null;
 				rendererSource: string | null;
 				rendererType: WidgetRendererType;
@@ -87443,7 +87447,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				viewRendererViewTypes: string[] | null;
 				workspaceId: string | null;
 				writes: CellBridgeDeclaredWrites | null;
-			};
+			} | null;
 		}>;
 		list: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
