@@ -85308,7 +85308,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: {
-				linkId: string;
+				linkId: string | null;
+				proposalId: string;
+				status: "proposed";
+			} | {
+				linkId: string | null;
+				proposalId: string | null;
+				status: "updated";
 			};
 		}>;
 		create: import("@trpc/server").TRPCMutationProcedure<{
@@ -85637,6 +85643,12 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				ok: boolean;
+				proposalId: string;
+				status: "proposed";
+			} | {
+				ok: boolean;
+				proposalId: string | null;
+				status: "updated";
 			};
 		}>;
 		update: import("@trpc/server").TRPCMutationProcedure<{
