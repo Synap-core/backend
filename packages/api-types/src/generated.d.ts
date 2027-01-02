@@ -32904,6 +32904,7 @@ export type RequestDocumentDeleteResult = {
 };
 export interface RestoreDocumentResult {
 	documentId: string;
+	/** Null when the person cannot read the document. */
 	title: string | null;
 	/** False when it was already back (a restore that raced this one). */
 	restored: boolean;
@@ -38167,6 +38168,9 @@ export interface CapabilityCredentialView {
  * capability's, the caller's own or pod-wide, and live), so the call uses the
  * key just saved, never whatever the tool currently points at. The answer
  * never carries the key or the service's response body.
+ *
+ * A key is tested only with a tool that is switched on: where a tool sends its
+ * keys is looked at when it is switched on, and a change switches it off.
  */
 /** Why a check failed, for a surface to say it in the reader's language. */
 export type KeyCheckFailure = 
@@ -51732,6 +51736,36 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				clientId: string;
 				decides: ("changes" | "followups" | "imports")[];
 				from: ("changes" | "followups" | "imports")[];
+				presence?: {
+					challengeId: string;
+					keyId: string;
+					kind: "device_key";
+					signature: string;
+				} | {
+					challengeId: string;
+					credential: {
+						authenticatorAttachment?: string | null | undefined;
+						clientExtensionResults?: Record<string, unknown> | undefined;
+						id: string;
+						rawId: string;
+						response: {
+							authenticatorData: string;
+							clientDataJSON: string;
+							signature: string;
+							userHandle?: string | null | undefined;
+						};
+						type: "public-key";
+					};
+					kind: "passkey";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "totp";
+				} | {
+					challengeId: string;
+					code: string;
+					kind: "recovery_code";
+				} | undefined;
 			};
 			meta: object;
 			output: {
@@ -76924,7 +76958,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				request: {
 					id: string;
-					kind: "app_connection_request" | "capability_batch" | "device_enroll" | "device_link" | "device_request" | "intelligence_mcp" | "key_request" | "marketplace_key" | "mcp_server" | "oauth_consent" | "passkey_change" | "pod_app_approval" | "pod_app_trust" | "presence_mode" | "presence_sensitivity" | "recovery_codes" | "skill" | "tool" | "totp_enroll" | "trusted_issuer";
+					kind: "app_connection_request" | "capability_batch" | "device_enroll" | "device_link" | "device_request" | "intelligence_mcp" | "key_request" | "marketplace_key" | "mcp_server" | "oauth_consent" | "passkey_change" | "pod_app_approval" | "pod_app_decides" | "pod_app_trust" | "presence_mode" | "presence_sensitivity" | "recovery_codes" | "skill" | "tool" | "totp_enroll" | "trusted_issuer";
 				};
 			} | {
 				action: {
