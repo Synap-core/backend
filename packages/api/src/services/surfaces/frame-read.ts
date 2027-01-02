@@ -1606,7 +1606,9 @@ export async function frameRead(
     op,
     // A host-stamped narrowing or widening is part of what was read.
     paramsHash: frameParamsHash({
-      ...params,
+      // What a person typed for `palette.acts` is not kept, not even as a
+      // hash (an address is guessable from one).
+      ...(op === "palette.acts" ? {} : params),
       ...(projectFilter ? { "~projectFilter": projectFilter } : {}),
       ...(podWide ? { "~podWide": true } : {}),
       ...(surfaceDocumentId ? { "~documentId": surfaceDocumentId } : {}),

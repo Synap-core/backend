@@ -9,7 +9,10 @@
  *
  * NOTHING IS RUN AND NOTHING IS SENT. A tool learns nothing until the person
  * chooses its row, and the run then goes through its own door and gate. What
- * was typed is neither stored nor logged; it is matched here, on the pod.
+ * was typed is matched here, on the pod, and our code neither stores nor logs
+ * it. The web server's access log may still keep the request address that
+ * carries it (finding "What a person types in search can be kept in the web
+ * server's access log").
  *
  * THE ROW'S WORDS NEVER STAND IN FOR THE ACT. An `offer` may change with no
  * new approval, so each act carries the verb's own `name`, made from its id,
@@ -134,7 +137,7 @@ function readyOffers(
 }
 
 /** The readers of the link that can run now, in the reader door's own order. */
-function readyReaders(offers: readonly UrlReaderOffer[]): Keyed[] {
+function readyReaders(offers: readonly UrlReaderOffer[], url: string): Keyed[] {
   return offers.flatMap((o): Keyed[] =>
     // No verb: the pod's own reader, which "Keep this link" already uses.
     o.state === "ready" && o.verbId
@@ -144,6 +147,9 @@ function readyReaders(offers: readonly UrlReaderOffer[]): Keyed[] {
             act: {
               kind: "read_link",
               verbId: o.verbId,
+              // `web.read`'s parameter for the link.
+              input: "url",
+              value: url,
               name: verbName(o.verbId),
               tool: o.name,
               publisher: o.publisher ?? null,
@@ -217,7 +223,8 @@ export function choosePaletteActs(
   readers: readonly UrlReaderOffer[]
 ): PaletteAct[] {
   const seen = new Set<string>();
-  const ready = [...readyReaders(readers), ...readyOffers(rows, shape)].filter(
+  const links = shape.kind === "link" ? readyReaders(readers, shape.url) : [];
+  const ready = [...links, ...readyOffers(rows, shape)].filter(
     ({ key }) => !seen.has(key) && !!seen.add(key)
   );
   if (ready.length > 0)
