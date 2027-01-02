@@ -11,11 +11,11 @@
  * context read); this page mounts neither, so nothing here answers a read:
  * the frame has no host to ask. A clicked link asks first
  * (`useFrameLinkDoor`), and a page that leaves for another address is torn
- * down (`useFrameLoad`).
+ * down.
  */
 
 import { Button } from "@heroui/react";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   frameNetworkCodeRefusal,
   frameTokensCss,
@@ -30,11 +30,7 @@ import {
 } from "../../../lib/use-theme-frame-css";
 import { frameT } from "../object/content/frame-copy";
 import { useFrameLinkDoor } from "../object/content/frame-link-door";
-import {
-  NotRun,
-  SandboxedFrame,
-  useFrameLoad,
-} from "../object/content/html-frame";
+import { NotRun, SandboxedFrame } from "../object/content/html-frame";
 import { publicCopyT } from "./copy";
 
 export function PublishedPageFrame({
@@ -48,6 +44,7 @@ export function PublishedPageFrame({
   fill?: boolean;
 }) {
   const frameRef = useRef<HTMLIFrameElement | null>(null);
+  const loads = useRef(0);
   const [run, setRun] = useState(0);
   const [left, setLeft] = useState(false);
   const refusal = useMemo(() => frameNetworkCodeRefusal(page), [page]);
@@ -68,7 +65,10 @@ export function PublishedPageFrame({
     };
     // `themeCss`: a new theme file draws the page again, as a mode change does.
   }, [page, mode, themeCss]);
-  const { load, onLoad } = useFrameLoad(srcDoc, run, () => setLeft(true));
+  // A new srcdoc is a new first load, not the page leaving.
+  useEffect(() => {
+    loads.current = 0;
+  }, [srcDoc]);
   const linkDoor = useFrameLinkDoor(frameRef, !left && !refusal, run);
 
   if (refusal) {
@@ -95,6 +95,7 @@ export function PublishedPageFrame({
           variant="bordered"
           radius="md"
           onPress={() => {
+            loads.current = 0;
             setRun((n) => n + 1);
             setLeft(false);
           }}
@@ -107,14 +108,17 @@ export function PublishedPageFrame({
   return (
     <>
       <SandboxedFrame
-        key={load}
+        key={run}
         frameRef={frameRef}
         title={title}
         srcDoc={srcDoc}
         reads="none"
         fill={fill}
         themed={themed}
-        onLoad={onLoad}
+        onLoad={() => {
+          loads.current += 1;
+          if (loads.current > 1) setLeft(true);
+        }}
       />
       {linkDoor}
     </>
