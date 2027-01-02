@@ -91,6 +91,39 @@ export async function keepBlockNames(
   }
 }
 
+/**
+ * The names row as it is, when a reader only asks whether paragraphs changed
+ * and must not read the text. Nothing here vouches that the row describes the
+ * text (`namesOfText` does that, by reading it): `writtenAt` lets the reader
+ * see whether the document's row moved after it. Undefined when there is no
+ * row or the read fails.
+ */
+export async function namesRowOf(
+  database: typeof db,
+  documentId: string
+): Promise<
+  | { revision: number; writtenAt: Date; blocks: { n: string; h: string }[] }
+  | undefined
+> {
+  try {
+    const [row] = await database
+      .select({
+        revision: documentBlockNames.contentRevision,
+        writtenAt: documentBlockNames.updatedAt,
+        blocks: documentBlockNames.blocks,
+      })
+      .from(documentBlockNames)
+      .where(eq(documentBlockNames.documentId, documentId));
+    return row;
+  } catch (err) {
+    logger.error(
+      { failure: err instanceof Error ? err.name : typeof err, documentId },
+      "paragraph names could not be read"
+    );
+    return undefined;
+  }
+}
+
 /** A paragraph of a text: its lasting name, its fingerprint and its words. */
 export interface NamedText {
   n: string;

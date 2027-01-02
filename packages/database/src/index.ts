@@ -68,6 +68,7 @@ export * from "./utils/claim-document-revision.js";
 export {
   nameTextAsItStands,
   namesOfText,
+  namesRowOf,
   type NamedText,
 } from "./utils/keep-block-names.js";
 export { splitNamedBlocks } from "./utils/match-block-names.js";

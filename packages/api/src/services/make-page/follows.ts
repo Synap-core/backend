@@ -281,6 +281,26 @@ export async function followsOfNewPage(input: {
 // A page saved
 // ---------------------------------------------------------------------------
 
+/** The paragraphs of a followed text whose words are exactly `want`, or null. */
+function copyOf(
+  old: PageFollows["places"],
+  want: readonly string[]
+): FollowsPara[] | null {
+  if (want.length === 0) return null;
+  for (const paras of Object.values(old)) {
+    let at = 0;
+    const whole = paras.every((p, i) => {
+      if (p.g && i > 0) return true;
+      if (p.s !== "f" || p.l <= 0 || at + p.l > want.length) return false;
+      const same = hashWords(want.slice(at, at + p.l).join("")) === p.d;
+      at += p.l;
+      return same;
+    });
+    if (whole && at === want.length) return paras.map((p) => ({ ...p }));
+  }
+  return null;
+}
+
 /**
  * The places after a save: each text the record knew keeps its paragraphs
  * while the page still shows their words. Compared from both ends, paragraph
@@ -295,7 +315,14 @@ export function carryPlaces(
   const places: PageFollows["places"] = {};
   for (const text of texts) {
     const paras = old[text.at];
-    if (!paras || paras.length === 0) continue;
+    if (!paras || paras.length === 0) {
+      // A text the record did not know that shows, word for word, what a
+      // followed text showed (a duplicated slide, a pasted text) follows the
+      // same paragraphs. Anything less than the same words is not a copy.
+      const copied = copyOf(old, wantOf(text));
+      if (copied) places[text.at] = copied;
+      continue;
+    }
     const want = wantOf(text);
     const units: FollowsPara[][] = [];
     for (const p of paras)

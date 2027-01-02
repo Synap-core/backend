@@ -10,7 +10,9 @@
  *
  * A page that follows its document says instead how many of its texts changed
  * in the document, and one press brings them in, look kept ("Use the newest
- * words", `documents.useNewestWords`). Where that cannot be worked out, or
+ * words", `documents.useNewestWords`), for whoever the press would accept (the
+ * answer says so: `newest.mayPress`), not only the page's owner. Where that
+ * cannot be worked out, or
  * for a page that does not follow, the lines above stay as they were.
  *
  * A failed read says so with Try again: never an empty note.
@@ -65,14 +67,14 @@ export function SourceChangedNote({ pageId }: { pageId: string }) {
   // A page that follows its document: what changed in it, and one press.
   if (source && newest?.state === "ready") {
     const others = newest.added + newest.removed;
-    if (newest.texts === 0 && others === 0) return null;
+    const all = newest.texts + newest.left;
+    if (all === 0 && others === 0) return null;
     return (
       <p className="type-meta flex px-3 py-1.5 flex-wrap items-center gap-x-2 gap-y-1 text-foreground/65">
-        {newest.texts > 0 && (
-          <span>{t("newest.line", { n: newest.texts })}</span>
-        )}
+        {all > 0 && <span>{t("newest.line", { n: all })}</span>}
+        {newest.left > 0 && <span>{t("newest.left", { n: newest.left })}</span>}
         {others > 0 && <span>{t("newest.others", { n: others })}</span>}
-        {newest.texts > 0 && mine && (
+        {newest.texts > 0 && newest.mayPress && (
           <Button
             size="sm"
             variant="light"

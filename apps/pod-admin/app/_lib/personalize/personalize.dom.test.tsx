@@ -2194,8 +2194,10 @@ describe("the note on a made page", () => {
       state: "ready",
       page: 3,
       texts: 2,
+      left: 0,
       added: 0,
       removed: 0,
+      mayPress: true,
       ...o,
     });
 
@@ -2225,11 +2227,28 @@ describe("the note on a made page", () => {
       expect(host.innerHTML).toBe("");
     });
 
-    it("somebody else's page: the count is said, and the press is not offered", () => {
-      h.source = follows(ready(), { mine: false });
+    it("whoever the press would refuse is told the count, and is not offered it", () => {
+      h.source = follows(ready({ mayPress: false }));
       mount(<SourceChangedNote pageId={PAGE} />);
       expect(host.textContent).toContain("2 texts changed");
       expect(named("Use the newest words")).toBeUndefined();
+    });
+
+    it("somebody who is not the page's owner but may press is offered it", async () => {
+      h.source = follows(ready(), { mine: false });
+      mount(<SourceChangedNote pageId={PAGE} />);
+      await click(named("Use the newest words"));
+      expect(h.brought).toEqual([{ documentId: PAGE, baseRevision: 3 }]);
+    });
+
+    it("says how many texts could not be brought, and that they stay as they are", () => {
+      h.source = follows(ready({ texts: 2, left: 1 }));
+      mount(<SourceChangedNote pageId={PAGE} />);
+      expect(host.textContent).toContain("3 texts changed in the document.");
+      expect(host.textContent).toContain(
+        "1 text couldn’t be brought: it stays as it is."
+      );
+      expect(named("Use the newest words")).toBeDefined();
     });
 
     it("a page that moved meanwhile says so, and nothing is toasted", async () => {
