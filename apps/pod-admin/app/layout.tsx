@@ -6,6 +6,8 @@ import "./synap-tokens.css";
 import "./globals.css";
 import { Providers } from "./providers";
 import { readPreviewBuild } from "./_lib/object/content/local-pack/preview-comment-model";
+import { earlyBarScript } from "./_lib/command-bar/early-bar";
+import { frameT } from "./_lib/object/content/frame-copy";
 import { TranslationGuard } from "./_lib/translation-guard";
 import { DesktopWindowProvider } from "./_lib/desktop-window";
 import { isDesktopWindow } from "../lib/desktop-window";
@@ -114,6 +116,7 @@ export default async function RootLayout({
   // The optional theme file (lib/theme-file.ts): one validated, compiled
   // stylesheet of custom properties, or null for the console's own look.
   const themeCss = await themeStylesheet();
+  const t = frameT();
   return (
     <html
       lang={servedLang(h)}
@@ -131,6 +134,19 @@ export default async function RootLayout({
           />
         ) : null}
         <script dangerouslySetInnerHTML={{ __html: navCollapsedScript() }} />
+        {/* ⌘K answers from the first paint, before the page's scripts run.
+            Only where the bar itself will be: a signed-in page. */}
+        {identityId && !publicPage ? (
+          <script
+            dangerouslySetInnerHTML={{
+              __html: earlyBarScript({
+                label: t("commandBar.label"),
+                placeholder: t("commandBar.placeholder"),
+                starting: t("commandBar.starting"),
+              }),
+            }}
+          />
+        ) : null}
         <TranslationGuard />
         <Providers
           podUrl={serverPodUrl()}

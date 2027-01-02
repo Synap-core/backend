@@ -87,19 +87,15 @@ import {
 import { frameT } from "../object/content/frame-copy";
 import { asksForAnotherSite } from "../object/content/html-frame-links";
 import { useCommandBarHost } from "./command-bar-host";
+import {
+  COMMAND_BAR_BOX_CLASS,
+  COMMAND_BAR_OVERLAY_CLASS,
+} from "./command-bar-place";
 import { useDictation } from "./input-extras";
 import { dictationReason } from "./voice-model";
 
-/**
- * Where the bar sits, open: the overlay over the page and the box the cell
- * draws in. Shared with the field drawn while the cell starts
- * (`CommandBarStarting`), so the hand-over to the cell does not move. The
- * approved prototype's scrim (the page's own background at 55%, a 2px blur),
- * 9vh from the top, 640px wide.
- */
-export const COMMAND_BAR_OVERLAY_CLASS =
-  "fixed inset-0 z-[60] flex items-start justify-center bg-[color:color-mix(in_srgb,var(--synap-background)_55%,transparent)] backdrop-blur-[2px] pt-[9vh]";
-export const COMMAND_BAR_BOX_CLASS = "relative w-[min(640px,92vw)]";
+// Where the bar sits, open: shared with the fields drawn before the cell.
+export { COMMAND_BAR_BOX_CLASS, COMMAND_BAR_OVERLAY_CLASS };
 /**
  * The same two where the bar is the whole page (`command-bar-host.ts`): no
  * scrim, no top offset, and under the host's own question (`z-50`).

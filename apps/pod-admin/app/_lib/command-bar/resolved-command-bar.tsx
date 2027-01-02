@@ -120,6 +120,7 @@ export function ResolvedCommandBar({
   isOpen,
   onClose,
   initialQuery = "",
+  onWords,
   // Test seams: what reads the page and its scope, which bar resolves, the
   // host's pages and items, and what draws them.
   usePageContextSeam = usePageContext,
@@ -163,6 +164,13 @@ export function ResolvedCommandBar({
   // opening's own words stand). It goes to whichever bar takes over.
   const [typed, setTyped] = useState<string | null>(null);
   const words = typed ?? initialQuery;
+  const type = useCallback(
+    (next: string) => {
+      setTyped(next);
+      onWords?.(next);
+    },
+    [onWords]
+  );
 
   // When the bar closes: what was typed goes, and a failed start is retried
   // (never while it is closed: a cell that never starts would boot in a
@@ -221,11 +229,7 @@ export function ResolvedCommandBar({
         />
       )}
       {shows === "starting" && (
-        <CommandBarStarting
-          words={words}
-          onWords={setTyped}
-          onClose={onClose}
-        />
+        <CommandBarStarting words={words} onWords={type} onClose={onClose} />
       )}
       <Builtin
         isOpen={shows === "builtin"}

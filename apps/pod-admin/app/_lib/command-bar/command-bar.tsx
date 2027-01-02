@@ -17,6 +17,11 @@
  *   - Escape (or a pick) closes it and focus goes back where it was when it
  *     opened, into the frame when the chord came from one.
  *
+ *   - ⌘K pressed before this mounts is not lost: a field drawn with the page's
+ *     HTML holds it, and the bar opens on its words (`early-bar.ts`). A bar
+ *     open when the pages remount (the person's language arrives) stays open
+ *     (`CommandBarKeep`).
+ *
  * Which bar opens is the one resolution's (frame contract 22, the
  * `command-bar` host slot): a renderer cell kept warm in an overlay frame,
  * else, and while that cell is not ready or when it failed, `SearchModal`.
@@ -53,6 +58,7 @@ import {
   returnFocus,
   type FocusTarget,
 } from "./command-bar-model";
+import { takeEarlyBar } from "./early-bar";
 
 export interface CommandBarControls {
   /** Opens the bar, on `query` when one is handed over (Home's pill). */
@@ -66,6 +72,8 @@ export interface CommandBarSlotProps {
   onClose: () => void;
   /** What the bar opens on; empty unless a caller handed words over. */
   initialQuery?: string;
+  /** Told what is typed while the bar starts, so a remount keeps it. */
+  onWords?: (words: string) => void;
 }
 
 /** The bar's controls, or null where there is no bar (signed out). */
@@ -80,6 +88,30 @@ interface ReportedReader {
 const CommandBarRoleContext = createContext<
   ((reader: ReportedReader | null) => void) | null
 >(null);
+
+/** The words of a bar that unmounted open, for the one mounted in its place. */
+const CommandBarKeepContext = createContext<{ current: string | null } | null>(
+  null
+);
+
+/**
+ * Mounted above what remounts the pages (`ConsoleLocaleProvider`, when the
+ * person's language arrives): a bar open at that moment opens again on its
+ * words instead of closing by itself.
+ *
+ * Known limit: these are the words typed while the bar starts (`onWords`).
+ * The cell does not tell its host what is typed in it, so a language that
+ * arrives after the cell is drawn (reads settle in any order) reopens the bar
+ * on the words it took over with, not on what was typed since.
+ */
+export function CommandBarKeep({ children }: { children: ReactNode }) {
+  const keep = useRef<string | null>(null);
+  return (
+    <CommandBarKeepContext.Provider value={keep}>
+      {children}
+    </CommandBarKeepContext.Provider>
+  );
+}
 
 /**
  * The bar the one resolution picks (frame contract 22): a renderer cell in a
@@ -121,6 +153,11 @@ export function CommandBarProvider({
   const [initialQuery, setInitialQuery] = useState("");
   const openRef = useRef(initialOpen);
   const returnTo = useRef<FocusTarget | null>(null);
+  const keep = useContext(CommandBarKeepContext);
+  const words = useRef("");
+  const onWords = useCallback((typed: string) => {
+    words.current = typed;
+  }, []);
   const enabled = commandBarEnabled(signedIn, reported?.role ?? null);
 
   const open = useCallback((query?: string) => {
@@ -128,6 +165,7 @@ export function CommandBarProvider({
     openRef.current = true;
     // The chord passes nothing: the bar then opens empty, as it always did.
     setInitialQuery(handedQuery(query));
+    words.current = handedQuery(query);
     const active = document.activeElement;
     // An iframe is an HTMLElement: focusing it puts the reader back inside.
     returnTo.current = active instanceof HTMLElement ? active : null;
@@ -160,6 +198,22 @@ export function CommandBarProvider({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [enabled, toggle]);
 
+  // After the listener above: from here the chord is this bar's.
+  useEffect(() => {
+    if (!enabled) return;
+    const early = takeEarlyBar();
+    const kept = keep?.current ?? null;
+    if (keep) keep.current = null;
+    const was = kept ?? early;
+    if (was !== null) open(was);
+  }, [enabled, open, keep]);
+  useEffect(
+    () => () => {
+      if (keep && openRef.current) keep.current = words.current;
+    },
+    [keep]
+  );
+
   const controls = useMemo<CommandBarControls>(
     () => ({ open, close, toggle }),
     [open, close, toggle]
@@ -178,7 +232,7 @@ export function CommandBarProvider({
           >
             <BesideDoorProvider value={beside}>
               <CommandBarHostProvider value={host}>
-                {bar({ isOpen, onClose: close, initialQuery })}
+                {bar({ isOpen, onClose: close, initialQuery, onWords })}
               </CommandBarHostProvider>
             </BesideDoorProvider>
           </ConsoleRoleProvider>
