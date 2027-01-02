@@ -559,28 +559,74 @@ async function planOf(
   return { kind: "unedited", texts, content, places, segments };
 }
 
+/** What the document's row says of its content, read together with the body. */
+interface Stamp {
+  updatedAt: number;
+  size: number;
+  currentVersion: number;
+  storageKey: string | null;
+}
+
+const stampColumns = {
+  revision: documents.contentRevision,
+  updatedAt: documents.updatedAt,
+  size: documents.size,
+  currentVersion: documents.currentVersion,
+  storageKey: documents.storageKey,
+};
+
+const stampOf = (row: {
+  updatedAt: Date | null;
+  size: number;
+  currentVersion: number;
+  storageKey: string | null;
+}): Stamp => ({
+  updatedAt: row.updatedAt?.getTime() ?? 0,
+  size: row.size,
+  currentVersion: row.currentVersion,
+  storageKey: row.storageKey,
+});
+
 /**
- * The document is still the text the words were drawn from: its revision is
- * held inside the write (`unmoved`), and its fingerprint is read again right
- * before it, because a linked pod's copy replaces a text without a revision.
+ * The document is still the text the words were drawn from, and the stamp of
+ * its row is taken with it. A linked pod's copy replaces a text without a new
+ * revision, but it always moves the row's stamp (`updated_at`, and the size,
+ * version and key it carries): the write compares the stamp again inside its
+ * transaction (`unmoved`), so a copy landing after this read is a conflict.
+ * The row is read BEFORE the body: a copy between the two shows in the body.
  * (The body is read outside the transaction: a single-connection database
  * would wait on itself, and a stored body is only ever replaced whole.)
  */
-async function unchanged(found: Read): Promise<void> {
+async function unchanged(found: Read): Promise<Stamp> {
+  const [row] = await db
+    .select(stampColumns)
+    .from(documents)
+    .where(eq(documents.id, found.source.id));
+  if (!row || row.revision !== found.revision)
+    throw new NewestWordsConflictError();
   const now = await readCurrentDocumentBody(found.source);
   if (now.omitted || fileChecksum(now.content) !== found.checksum)
     throw new NewestWordsConflictError();
+  return stampOf(row);
 }
 
-/** Inside the write: no save of the document can land between this and the claim. */
-function unmoved(found: Read) {
+/**
+ * Inside the write: no save of the document can land between this and the
+ * claim (the row is locked for share), and no copy either: what the row says
+ * of its content is what `unchanged` saw.
+ */
+function unmoved(found: Read, stamp: Stamp) {
   return async (tx: Parameters<Parameters<typeof db.transaction>[0]>[0]) => {
     const [row] = await tx
-      .select({ revision: documents.contentRevision })
+      .select(stampColumns)
       .from(documents)
       .where(eq(documents.id, found.source.id))
       .for("share");
-    if (!row || row.revision !== found.revision)
+    if (
+      !row ||
+      row.revision !== found.revision ||
+      JSON.stringify(stampOf(row)) !== JSON.stringify(stamp)
+    )
       throw new NewestWordsConflictError();
   };
 }
@@ -628,8 +674,7 @@ export async function useNewestWords(input: {
     known: found.record.known,
     places,
   };
-  await unchanged(found);
-  const guard = unmoved(found);
+  const guard = unmoved(found, await unchanged(found));
   if (plan.kind === "edited") {
     const saved = await storeBroughtStructure({
       userId,

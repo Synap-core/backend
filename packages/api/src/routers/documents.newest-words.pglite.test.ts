@@ -28,6 +28,14 @@ const h = vi.hoisted(() => ({
   blobs: new Map<string, string>(),
   /** Runs once, right after the press has read the document's names. */
   afterNames: null as null | (() => Promise<void>),
+  /** Runs once, right before the Nth transaction opened after it is armed. */
+  beforeTx: null as null | {
+    nth: number;
+    seen: number;
+    run: () => Promise<void>;
+  },
+  /** How many transactions had opened when `beforeTx` ran. */
+  firedAt: 0,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -38,7 +46,21 @@ vi.mock("@synap/database", async (importOriginal) => {
   const client = new PGlite();
   h.client = client as unknown as typeof h.client;
   const real = drizzle(client, { schema });
-  const db = real;
+  const db = new Proxy(real, {
+    get(target, prop) {
+      const value = Reflect.get(target, prop, target) as unknown;
+      if (prop !== "transaction" || typeof value !== "function") return value;
+      return async (...args: unknown[]) => {
+        const armed = h.beforeTx;
+        if (armed && ++armed.seen === armed.nth) {
+          h.beforeTx = null;
+          h.firedAt = armed.seen;
+          await armed.run();
+        }
+        return (value as (...a: unknown[]) => unknown).apply(target, args);
+      };
+    },
+  });
   return {
     ...actual,
     db,
@@ -523,6 +545,91 @@ describe("a page that follows its document: what changed, and the press", () => 
     }
   });
 
+  it("a copy that replaces the words without a new revision, after they were read: a conflict, nothing written", async () => {
+    // What a linked pod's copy does: the body and the row's stamp move, the
+    // revision does not. `same` leaves the bytes as they were, so only the
+    // row tells (the fingerprint cannot); `other` brings different words.
+    for (const landing of ["same", "other"] as const) {
+      for (const page of ["unedited", "edited"] as const) {
+        let sourceId: string;
+        let pageId: string;
+        let base = 1;
+        if (page === "unedited") {
+          ({ sourceId, pageId } = await makeFrom(SLIDES));
+        } else {
+          const made = await makeSlides();
+          ({ sourceId, pageId } = made);
+          await caller().saveSlides({
+            documentId: pageId,
+            baseRevision: made.revision,
+            deck: moveSlide(made.deck, 0, 1),
+          });
+          base = made.revision + 1;
+        }
+        await editDocument(sourceId, PLAN2);
+        const revisionBefore = await revisionOf(sourceId);
+        const htmlBefore = await html(pageId);
+        const recordBefore = await follows(pageId);
+        h.firedAt = 0;
+        // The press opens its transactions in this order: the version it keeps
+        // of the document, then its own write. The copy lands between them.
+        h.beforeTx = {
+          nth: 2,
+          seen: 0,
+          run: async () => {
+            if (landing === "other") h.blobs.set(docKey(sourceId), PLAN3);
+            await q(
+              `update documents set updated_at = updated_at + interval '1 second', size = size + 1 where id = $1`,
+              [sourceId]
+            );
+          },
+        };
+        await expect(press(pageId, base)).rejects.toMatchObject({
+          code: "CONFLICT",
+        });
+        h.beforeTx = null;
+        expect(h.firedAt).toBe(2);
+        expect(await revisionOf(sourceId)).toBe(revisionBefore);
+        expect(await html(pageId)).toBe(htmlBefore);
+        expect(await revisionOf(pageId)).toBe(base);
+        expect(await follows(pageId)).toEqual(recordBefore);
+      }
+    }
+  });
+
+  it("a save that did not know the text it replaced: the reworded paragraph is removed and new, and nothing replaces it", async () => {
+    const { sourceId, pageId } = await makeFrom(SLIDES);
+    // A first save by the same person makes them the author of the last
+    // version, so the next one cuts no checkpoint and reads no pre-image.
+    const CLOSING =
+      "\nThe doors open to the public at the end of the summer season.\n";
+    await editDocument(sourceId, PLAN + CLOSING);
+    // No checkpoint and no text before: the save cannot say which paragraph
+    // became which, so a reworded one keeps no name (an identical one does).
+    await db.transaction((tx) =>
+      claimDocumentRevision(
+        tx,
+        sourceId,
+        undefined,
+        { authorKind: "user", authorId: USER },
+        { content: PLAN2 + CLOSING }
+      )
+    );
+    const page = await html(pageId);
+    // The closing paragraph is new; the reworded terrace is removed and new.
+    expect((await source(pageId)).newest).toEqual({
+      state: "ready",
+      page: 1,
+      texts: 0,
+      added: 2,
+      removed: 1,
+    });
+    // Nothing is counted as changed, so nothing is brought over the old words.
+    expect(await press(pageId, 1)).toMatchObject({ texts: 0 });
+    expect(await html(pageId)).toBe(page);
+    expect(await html(pageId)).not.toContain("Friday evening");
+  });
+
   it("a page that follows nothing says nothing, and an agent may not press", async () => {
     const { sourceId, pageId } = await makeFrom(SLIDES);
     await editDocument(sourceId, PLAN2);
@@ -617,4 +724,104 @@ describe("what it costs to bring words in", () => {
     expect(measured[50]!).toBeLessThan(10_000);
     expect(sourceId).toBeTruthy();
   }, 120_000);
+});
+
+/** A long document: `parts` headings, two paragraphs under each. */
+const longDocument = (parts: number, word = "some") =>
+  "# Plan\n\n" +
+  Array.from(
+    { length: parts },
+    (_, i) =>
+      `## Part ${i}\n\nA paragraph of part ${i}, with ${word} words in it.\n\nAnd a second one for part ${i}.\n\n`
+  ).join("");
+
+describe("at the limit of what a deck holds", () => {
+  // The slides editor reads a deck of at most 200 slides, 200 objects a slide
+  // and 1,000,000 characters of JSON (`readDeck`); a page drawn past that is
+  // opened as a page there ("too_large"), as before the newest words.
+  const fits = async (parts: number) => {
+    const { pageId } = await makeFrom(SLIDES, longDocument(parts));
+    return (await caller().slides({ documentId: pageId })).state === "ready";
+  };
+  const largest = async () => {
+    let [low, high] = [90, 400];
+    expect(await fits(low)).toBe(true);
+    expect(await fits(high)).toBe(false);
+    while (high - low > 1) {
+      const mid = Math.floor((low + high) / 2);
+      if (await fits(mid)) low = mid;
+      else high = mid;
+    }
+    return low;
+  };
+
+  it("the largest deck a person can edit: the press brings every changed paragraph", async () => {
+    const parts = await largest();
+    console.log(`newest words: the largest deck holds ${parts} parts`);
+    const text = longDocument(parts);
+    const { sourceId, pageId } = await makeFrom(SLIDES, text);
+    const read = await caller().slides({ documentId: pageId });
+    if (read.state !== "ready") throw new Error(read.state);
+    // The person moves a slide: the page is edited by hand.
+    await caller().saveSlides({
+      documentId: pageId,
+      baseRevision: read.revision,
+      deck: moveSlide(read.deck as Deck, 0, 1),
+    });
+    const base = read.revision + 1;
+    // Fifty paragraphs are reworded, a little shorter, so the deck still fits.
+    const changed = Array.from(
+      { length: 50 },
+      (_, i) => i * Math.floor(parts / 50)
+    );
+    let reworded = text;
+    for (const i of changed)
+      reworded = reworded.replace(
+        `A paragraph of part ${i}, with some words in it.`,
+        `A paragraph of part ${i}, with few words in it.`
+      );
+    await editDocument(sourceId, reworded);
+    expect((await source(pageId)).newest).toEqual({
+      state: "ready",
+      page: base,
+      texts: changed.length,
+      added: 0,
+      removed: 0,
+    });
+    expect(await press(pageId, base)).toEqual({
+      revision: base + 1,
+      texts: changed.length,
+    });
+    const after = await caller().slides({ documentId: pageId });
+    if (after.state !== "ready") throw new Error(after.state);
+    expect(JSON.stringify(after.deck)).toContain("of part 0, with few words");
+    expect(JSON.stringify(after.deck)).not.toContain(
+      "of part 0, with some words"
+    );
+  }, 300_000);
+
+  it("past it: the page opens as a page in the editor, and the line and the press still work", async () => {
+    const parts = (await largest()) + 20;
+    const text = longDocument(parts);
+    const { sourceId, pageId } = await makeFrom(SLIDES, text);
+    expect((await caller().slides({ documentId: pageId })).state).toBe(
+      "too_large"
+    );
+    await editDocument(
+      sourceId,
+      text.replace(
+        "A paragraph of part 3, with some words in it.",
+        "A paragraph of part 3, with few words in it."
+      )
+    );
+    expect((await source(pageId)).newest).toEqual({
+      state: "ready",
+      page: 1,
+      texts: 1,
+      added: 0,
+      removed: 0,
+    });
+    expect(await press(pageId, 1)).toEqual({ revision: 2, texts: 1 });
+    expect(await html(pageId)).toContain("of part 3, with few words");
+  }, 300_000);
 });
