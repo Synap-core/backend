@@ -4932,7 +4932,7 @@
       "app/_lib/object/time/time-panel-view.test.tsx": [9,0.66],
       "app/_lib/object/time/use-version-address.dom.test.tsx": [12,1.12],
       "app/_lib/object/time/version-address.test.ts": [9,0.21],
-      "app/_lib/object/time/version-circles.dom.test.tsx": [12,1.64],
+      "app/_lib/object/time/version-history.dom.test.tsx": [12,1.64],
       "app/_lib/object/time/version-column-model.test.ts": [8,0.27],
       "app/_lib/object/time/version-reading.test.tsx": [10,15.83],
       "app/_lib/object/time/versions-model.test.ts": [4,0.35],

@@ -16,9 +16,9 @@
  * A label shows BESIDE a circle on hover and on focus: one floating element
  * (the tooltip), never a child of the small button. A press opens the drawer
  * (`DetailDrawer`, the console's one side panel) holding the versions with
- * Compare, Open and the release door (`version-circles.tsx`), the same cards
- * as before. Six or more versions show five and "All N". While the versions
- * load the column is skeleton circles; when the read failed it is one retry
+ * Compare, Open and the release door (`version-history.tsx`, a column, newest
+ * first, each row opening to its details). Six or more versions show five and
+ * "All N". While the versions load the column is skeleton circles; when the read failed it is one retry
  * mark, never an empty column. One version is one circle, and its label
  * invites a release only when the pod says this reader may make one. Under
  * 640 px the column is one chip that opens the same drawer as a sheet.
@@ -48,7 +48,7 @@ import { TIME_CATALOGS } from "./copy";
 import { TimePanel } from "./time-panel";
 import { useDocumentVersions } from "./use-document-versions";
 import { useVersionAddress } from "./use-version-address";
-import { VersionCircles } from "./version-circles";
+import { VersionHistory } from "./version-history";
 import {
   columnMarks,
   columnTone,
@@ -220,7 +220,7 @@ export function VersionColumn({ documentId }: { documentId: string }) {
           </Button>
         }
       >
-        <VersionCircles
+        <VersionHistory
           documentId={documentId}
           model={model}
           waiting={waiting}

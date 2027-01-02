@@ -7,9 +7,9 @@
  */
 import { describe, expect, it } from "vitest";
 import {
-  LINE_DRAFTS,
   chipState,
-  foldLine,
+  groupHistory,
+  UNRELEASED_SHOWN,
   readingOn,
   versionsModel,
   type LineMark,
@@ -217,38 +217,79 @@ describe("the versions model", () => {
   });
 });
 
-describe("folding a long stretch of the line", () => {
-  const drafts = (n: number): LineMark[] =>
-    Array.from({ length: n }, (_, i) => ({
-      kind: "draft" as const,
-      id: `d-${i}`,
-      at: at(100 - i),
-      actor: { kind: "agent" as const, name: "Claude", you: false },
-      message: null,
-    }));
+describe("grouping the history, newest first", () => {
+  const draft = (id: string): LineMark => ({
+    kind: "draft",
+    id,
+    at: at(100),
+    actor: { kind: "agent", name: "Claude", you: false },
+    message: null,
+  });
+  const release = (id: string, n: number): LineMark => ({
+    kind: "release",
+    id,
+    message: null,
+    release: {
+      id,
+      number: n,
+      label: null,
+      by: { kind: "person", name: "Antoine", you: false },
+      at: at(100),
+      current: false,
+      previousId: null,
+      previousNumber: null,
+    },
+  });
+  // Oldest first, as the model holds it.
+  const line: LineMark[] = [
+    draft("d-1"),
+    release("r-1", 1),
+    draft("d-2"),
+    draft("d-3"),
+    release("r-2", 2),
+    draft("d-4"),
+  ];
 
-  it("keeps the newest drafts and counts the older ones behind one mark", () => {
-    const out = foldLine(drafts(LINE_DRAFTS + 3), false);
-    expect(out[0]).toEqual({ kind: "more", id: "more:start", n: 3 });
-    expect(out.slice(1).map((i) => i.id)).toEqual([
-      "d-3",
-      "d-4",
-      "d-5",
-      "d-6",
-      "d-7",
-    ]);
+  it("puts the drafts since the last release first, then each release", () => {
+    const out = groupHistory(line, null);
+    expect(out.unreleased.shown.map((d) => d.id)).toEqual(["d-4"]);
+    expect(out.groups.map((g) => g.id)).toEqual(["r-2", "r-1"]);
+    expect(out.groups[0]!.drafts.map((d) => d.id)).toEqual(["d-3", "d-2"]);
+    expect(out.groups[1]!.drafts.map((d) => d.id)).toEqual(["d-1"]);
+    expect(out.older).toBe(false);
   });
 
-  it("open, the mark stays (it closes the stretch) and every draft shows", () => {
-    const out = foldLine(drafts(LINE_DRAFTS + 3), true);
-    expect(out).toHaveLength(LINE_DRAFTS + 4);
-    expect(out[0]!.kind).toBe("more");
+  it("opens the group that holds the version read, and only it", () => {
+    const out = groupHistory(line, "d-2");
+    expect(out.groups.map((g) => g.open)).toEqual([true, false]);
+    expect(groupHistory(line, "r-2").groups.some((g) => g.open)).toBe(false);
   });
 
-  it("a stretch that would fold only one draft is drawn whole", () => {
-    expect(foldLine(drafts(LINE_DRAFTS + 1), false)).toHaveLength(
-      LINE_DRAFTS + 1
+  it("says when older rows are not read yet", () => {
+    expect(
+      groupHistory([{ kind: "gap", id: "gap" }, ...line], null).older
+    ).toBe(true);
+  });
+
+  it("folds unreleased drafts past the shown ones behind one row", () => {
+    const many = Array.from({ length: UNRELEASED_SHOWN + 3 }, (_, i) =>
+      draft(`u-${i}`)
     );
+    const out = groupHistory(many, "u-0");
+    // Newest is the last of the line.
+    expect(out.unreleased.shown[0]!.id).toBe(`u-${UNRELEASED_SHOWN + 2}`);
+    expect(out.unreleased.shown).toHaveLength(UNRELEASED_SHOWN);
+    expect(out.unreleased.folded).toHaveLength(3);
+    expect(out.unreleased.open).toBe(true);
+  });
+
+  it("draws a fold of one draft whole", () => {
+    const out = groupHistory(
+      Array.from({ length: UNRELEASED_SHOWN + 1 }, (_, i) => draft(`u-${i}`)),
+      null
+    );
+    expect(out.unreleased.folded).toHaveLength(0);
+    expect(out.unreleased.shown).toHaveLength(UNRELEASED_SHOWN + 1);
   });
 });
 

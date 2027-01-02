@@ -4,7 +4,7 @@
  * The marks a document's versions are drawn with, and the words that name
  * them: a numbered pill with a flag (a release), a small circle holding who
  * saved it (a draft), a pulsing ring (a change waiting on the person). The
- * line in the drawer (`version-circles.tsx`) draws these, so one mark means one thing.
+ * history in the drawer (`version-history.tsx`) draws these, so one mark means one thing.
  * The names are the feed's too (`time-feed-row.tsx`).
  */
 
@@ -96,7 +96,15 @@ export function DraftGlyph({
     <span
       className={`${dotClass("h-4 w-4", current)} border-foreground/30 text-foreground/65`}
     >
-      <Icon aria-hidden className="h-2.5 w-2.5" />
+      {kind === "agent" ? (
+        // The one place AI yellow shows here: a small dot, agent-made only.
+        <span
+          aria-hidden
+          className="h-2 w-2 rounded-full bg-[var(--synap-ai)]"
+        />
+      ) : (
+        <Icon aria-hidden className="h-2.5 w-2.5" />
+      )}
     </span>
   );
 }

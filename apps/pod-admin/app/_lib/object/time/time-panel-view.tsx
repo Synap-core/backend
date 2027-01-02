@@ -6,7 +6,7 @@
  * source failed, offline). It lives in the beside panel's body: the panel's
  * own head (History, Widen, Open as a page, Close) is the host's.
  *
- * The versions lead, one line (`version-circles.tsx`); then the feed on the
+ * The versions lead, a column (`version-history.tsx`); then the feed on the
  * request story's rail (`Item`, the one grammar history rows draw), one short
  * row per act (`time-feed-row.tsx`), a waiting change on top. What has
  * nothing to say is not drawn: no "nothing waits" line, no filter that would
@@ -60,7 +60,7 @@ export function TimePanelView({
   online: boolean;
   /** The clock the day groups read; a test passes its own. */
   now?: Date;
-  /** The document's versions, one line (`version-circles.tsx`). */
+  /** The document's versions, a column (`version-history.tsx`). */
   versions: ReactNode;
 }) {
   const t = useT(TIME_CATALOGS);

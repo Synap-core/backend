@@ -1,7 +1,8 @@
 /**
- * A document's versions as one line, oldest first (versions plan b24e4f1a),
+ * A document's versions as one line, oldest first (versions plan b24e4f1a;
+ * `groupHistory` turns it into the drawer's newest-first groups),
  * and where they stand, for the page's chip. Pure: `use-document-versions`
- * reads, this folds, `version-circles.tsx` and `version-column.tsx` draw.
+ * reads, this folds, `version-history.tsx` and `version-column.tsx` draw.
  *
  * Two reads of the ONE version list (`documents.versions.list`):
  *   - its releases (`kind: "release"`), so no release is ever dropped by a
@@ -81,16 +82,6 @@ export type LineMark =
   | DraftEntry
   /** Older rows not read yet belong here. */
   | { kind: "gap"; id: "gap" };
-
-/** What the line draws: a mark, or the drafts of a long stretch behind one. */
-export type LineItem =
-  | LineMark
-  | {
-      kind: "more";
-      id: string;
-      /** How many drafts it holds. */
-      n: number;
-    };
 
 export interface VersionsModel {
   status: "loading" | "failed" | "ok";
@@ -184,38 +175,72 @@ export function chipState(
   return { kind: "release", release, drafts };
 }
 
-/** Drafts a stretch between two releases shows before the rest fold. */
-export const LINE_DRAFTS = 5;
+/** Unreleased drafts shown before the older ones fold behind one row. */
+export const UNRELEASED_SHOWN = 5;
+
+export type ReleaseMark = Extract<LineMark, { kind: "release" }>;
+
+/** A release and the drafts saved since the release before it. */
+export interface ReleaseGroup {
+  id: string;
+  mark: ReleaseMark;
+  /** Newest first. */
+  drafts: DraftEntry[];
+  /** The version read is one of these drafts: the fold must stay open. */
+  open: boolean;
+}
+
+export interface HistoryView {
+  /** Drafts saved since the newest release, newest first; older ones fold. */
+  unreleased: { shown: DraftEntry[]; folded: DraftEntry[]; open: boolean };
+  /** Newest release first. */
+  groups: ReleaseGroup[];
+  /** Older rows are not read yet: "Load older" belongs at the end. */
+  older: boolean;
+}
 
 /**
- * The line's items: in a stretch of drafts longer than `LINE_DRAFTS`, the
- * older ones fold behind one mark that counts them, so the line stays one
- * short line. `open` keeps that mark (it closes the stretch again) and shows
- * them all. A stretch one longer is drawn whole: folding one saves nothing.
+ * The history the drawer draws, NEWEST FIRST (what is latest needs no
+ * scroll): the drafts since the last release, then each release with the
+ * drafts saved on the way to it (after the release before it). `readId` is
+ * the version the page reads: a fold holding it is `open`, so it is never
+ * hidden. A fold of one draft saves nothing, so it is drawn whole.
  */
-export function foldLine(line: readonly LineMark[], open: boolean): LineItem[] {
-  const out: LineItem[] = [];
-  let stretch: DraftEntry[] = [];
-  let after = "start";
-  const flush = () => {
-    const hidden = stretch.length - LINE_DRAFTS;
-    if (hidden > 1) {
-      out.push({ kind: "more", id: `more:${after}`, n: hidden });
-      out.push(...(open ? stretch : stretch.slice(hidden)));
-    } else out.push(...stretch);
-    stretch = [];
-  };
+export function groupHistory(
+  line: readonly LineMark[],
+  readId: string | null
+): HistoryView {
+  const groups: ReleaseGroup[] = [];
+  let pending: DraftEntry[] = [];
+  let older = false;
   for (const mark of line) {
-    if (mark.kind === "draft") {
-      stretch.push(mark);
-      continue;
+    if (mark.kind === "gap") {
+      older = true;
+    } else if (mark.kind === "draft") {
+      pending.push(mark);
+    } else {
+      const drafts = pending.reverse();
+      groups.push({
+        id: mark.id,
+        mark,
+        drafts,
+        open: readId !== null && drafts.some((d) => d.id === readId),
+      });
+      pending = [];
     }
-    flush();
-    out.push(mark);
-    after = mark.id;
   }
-  flush();
-  return out;
+  const all = pending.reverse();
+  const hidden = all.length - UNRELEASED_SHOWN;
+  const folded = hidden > 1 ? all.slice(UNRELEASED_SHOWN) : [];
+  return {
+    unreleased: {
+      shown: folded.length > 0 ? all.slice(0, UNRELEASED_SHOWN) : all,
+      folded,
+      open: readId !== null && folded.some((d) => d.id === readId),
+    },
+    groups: groups.reverse(),
+    older,
+  };
 }
 
 const iso = (d: Date | string | null | undefined): string => {

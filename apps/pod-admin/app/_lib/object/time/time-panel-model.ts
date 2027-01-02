@@ -11,7 +11,7 @@
  *     history line uses (one act, one row; who filed, who decided);
  *   - its open comment threads (`comments.list`).
  * Its versions are not rows of this feed: they are the line that leads the
- * panel (`versions-model.ts`, `version-circles.tsx`).
+ * panel (`versions-model.ts`, `version-history.tsx`).
  *
  * The feed is newest first, grouped by the viewer's calendar day; a waiting
  * change is always on top (the present before the past). Filters only narrow.

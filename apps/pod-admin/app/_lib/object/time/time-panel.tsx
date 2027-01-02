@@ -11,8 +11,8 @@
  *   acts      `activity.list({ subject })`, the requests and their decisions
  *   comments  `comments.list` (open threads)
  *
- * Its versions are the line of circles that leads the panel
- * (`version-circles.tsx`), read through `documents.versions.list`
+ * Its versions are the column of versions that leads the panel
+ * (`version-history.tsx`), read through `documents.versions.list`
  * (`use-document-versions.ts`), so no release is dropped by a row cap. A
  * version opens on the document's page, read-only (`?at=`, the page's
  * address). The version column's drawer opens this panel
@@ -40,7 +40,7 @@ import {
 } from "./time-panel-model";
 import { useDocumentVersions } from "./use-document-versions";
 import { useVersionAddress } from "./use-version-address";
-import { VersionCircles } from "./version-circles";
+import { VersionHistory } from "./version-history";
 import { waitingOf } from "./waiting-facts";
 
 /** A read as a source: loading, failed with its own retry, or its items. */
@@ -141,7 +141,7 @@ export function TimePanel({
       onFilter={setFilter}
       online={online}
       versions={
-        <VersionCircles
+        <VersionHistory
           documentId={documentId}
           model={versions.model}
           waiting={waitingOf(waiting.data)}
