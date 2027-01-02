@@ -146,7 +146,7 @@ const FIX: Record<CellSourceRefusalCode, string> = {
   network_stylesheet:
     "No CDN stylesheet and no web font link: the frame's security policy blocks them. Inline `<style>` tags or CSS-in-JS only; fonts and colours come from the host's tokens (var(--synap-*)).",
   network_request:
-    "The frame reaches no network for data: read through `window.synap.query` (the bridge). A public website is a person's to allow, when they save the cell signed in to their pod or install its package; an agent or a key never can.",
+    "The frame reaches no network for data: read through `window.synap.query` (the bridge). A public website is a person's to allow: an agent names the ones the cell needs in `sites` when it defines the cell, and the person is asked.",
   esm_sh: `The web and desktop frames refuse any source that names esm.sh. ${BUNDLE_FIX}`,
   external_host:
     "Write each host as an origin, its scheme included and nothing after the host: `https://api.vendor.com`. No wildcard, path, query or credentials.",

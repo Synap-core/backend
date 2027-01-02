@@ -3,6 +3,9 @@
  */
 
 import { z } from "zod";
+import { CellSitesError } from "../../../services/cells/cell-site-rules.js";
+import { readAskedSites } from "../../../services/cells/cell-sites.js";
+import { requestCellSites } from "../../../services/cells/cell-sites-request.js";
 import { getDb, and, eq, inArray, isNull, or } from "@synap/database";
 import { widgetDefinitions, CONTENT_KINDS } from "@synap/database/schema";
 import {
@@ -420,6 +423,12 @@ export function registerCellsRoutes(app: HubHono): void {
           )
           .nullable()
           .optional(),
+        /**
+         * The public websites the cell needs, pictures included
+         * (`https://api.vendor.com`). Declared, never granted: the frame blocks
+         * them until a person allows them in pod admin (`cell-sites-request.ts`).
+         */
+        sites: z.array(z.string().max(300)).max(100).optional(),
         /** The writes its frame declares (`CellBridgeDeclaredWrites`). */
         writes: z
           .array(z.object({ op: z.string() }))
@@ -510,12 +519,14 @@ export function registerCellsRoutes(app: HubHono): void {
       // source that cannot mount in the frame must not become a proposal a
       // person approves and then watches fail on every open. A refusal is a
       // `CellDefinitionError` (400 below) naming the line and the fix.
+      const sites = readAskedSites(parsed.data.sites, rendererSource);
       const advice = await assertCellSourceMounts({
         name,
         rendererSource,
         typeKey: parsed.data.typeKey,
         workspaceId: workspaceId ?? null,
         deps,
+        declaredSites: sites,
       });
 
       // A placement that cannot land is refused before it becomes a proposal.
@@ -581,6 +592,8 @@ export function registerCellsRoutes(app: HubHono): void {
             ...(proposedPlacement ? { placeOn: proposedPlacement } : {}),
             // What its frame declares it reads / writes.
             ...declaredFields,
+            // The websites approving it allows, in pod admin.
+            ...(sites.length > 0 ? { sites } : {}),
           },
           reasoning,
         });
@@ -633,7 +646,15 @@ export function registerCellsRoutes(app: HubHono): void {
         contentKind,
         placeOn: placeNow ? placeOn : undefined,
         ...declaredFields,
+        declaredSites: sites,
         userId: userId ?? "",
+      });
+      const siteRequest = await requestCellSites({
+        cellId: id,
+        asked: sites,
+        userId: userId ?? "",
+        agentUserId,
+        reasoning,
       });
       const placement =
         placeOn && !placeNow
@@ -657,6 +678,7 @@ export function registerCellsRoutes(app: HubHono): void {
           typeKey,
           ...(placed ? { placed } : {}),
           ...(placement ? { placement } : {}),
+          ...(siteRequest ? { siteRequest } : {}),
           ...(advice.length > 0 ? { advice } : {}),
         },
         201
@@ -666,6 +688,7 @@ export function registerCellsRoutes(app: HubHono): void {
       // bare rethrow would produce.
       if (
         err instanceof NamespacedTypeKeyError ||
+        err instanceof CellSitesError ||
         err instanceof CellDefinitionError
       ) {
         return c.json({ error: err.message }, 400);

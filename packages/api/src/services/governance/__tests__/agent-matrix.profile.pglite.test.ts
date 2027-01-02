@@ -100,6 +100,7 @@ const ADDED_SINCE = [
   "entity/delete_pack",
   "connection/delete_account",
   "capability/delete",
+  "cell/allow_sites",
 ];
 const ACTIONS = Object.keys(REVERSIBILITY_DOOR_CLASS)
   .filter((door) => !ADDED_SINCE.includes(door))

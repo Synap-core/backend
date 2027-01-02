@@ -49,8 +49,10 @@ import {
 import { slugify } from "../sharing/site-config.js";
 import { execFieldsChanged } from "../capabilities/skill-exec-fields.js";
 import { keepsItsSites } from "./cell-keeps-sites.js";
+import { cellSitesNote } from "./cell-sites-note.js";
 import { readSites } from "./cell-site-rules.js";
 import {
+  payloadSites,
   cellContentFingerprint,
   withCellContentFingerprint,
   type StoredCellContent,
@@ -189,6 +191,9 @@ export async function resolveCellTypeKey(
  * caller was silent on the mechanism or on `externalHosts`, the stored row is
  * read: a row kept as `builtin` / `mcp-app` is not drawn in a Synap frame (no
  * check), and a stored egress grant still counts for a source-only re-push.
+ * A site the author DECLARED (`declaredSites`) does not refuse the source
+ * either: the cell is stored without it and the frame blocks it until a person
+ * allows it.
  *
  * Existing rows are never re-checked: a stored cell that would be refused keeps
  * drawing as it does today, until its next write.
@@ -202,9 +207,11 @@ export async function assertCellSourceMounts(
     rendererType?: DefineCellInput["rendererType"];
     deps?: Record<string, string>;
     externalHosts?: string[] | null;
+    declaredSites?: readonly string[];
   },
   reader?: CellRowReader
 ): Promise<CellSourceAdvice> {
+  const declared = input.declaredSites ?? [];
   const explicit = input.rendererType;
   if (explicit === "builtin" || explicit === "mcp-app") return [];
   const mechanism =
@@ -213,7 +220,7 @@ export async function assertCellSourceMounts(
     source: input.rendererSource,
     mechanism,
     deps: input.deps ?? null,
-    externalHosts: input.externalHosts ?? null,
+    externalHosts: [...(input.externalHosts ?? []), ...declared],
   });
   if (first.refusals.length === 0) return first.advice;
   if (explicit !== undefined && input.externalHosts !== undefined) {
@@ -233,7 +240,7 @@ export async function assertCellSourceMounts(
           source: input.rendererSource,
           mechanism,
           deps: input.deps ?? null,
-          externalHosts: stored.externalHosts,
+          externalHosts: [...stored.externalHosts, ...declared],
         })
       : first;
   if (again.refusals.length > 0)
@@ -259,6 +266,7 @@ export async function readStoredCellContent(
     .select({
       rendererType: widgetDefinitions.rendererType,
       externalHosts: widgetDefinitions.externalHosts,
+      reads: widgetDefinitions.reads,
     })
     .from(widgetDefinitions)
     .where(
@@ -278,6 +286,7 @@ export async function readStoredCellContent(
     ? {
         rendererType: stored.rendererType ?? null,
         externalHosts: stored.externalHosts ?? null,
+        reads: stored.reads ?? null,
       }
     : null;
 }
@@ -307,6 +316,9 @@ export async function storedCellContentForPayload(
 /** The payload key under which a `cell/define` review shows the sites the cell keeps reaching. */
 export const KEPT_CELL_SITES_KEY = "keptExternalHosts" as const;
 
+/** The payload key of the sentence that says what those sites can receive. */
+export const CELL_SITES_NOTE_KEY = "sitesNote" as const;
+
 /**
  * A `cell/define` payload stamped with the fingerprint of what its approval
  * writes to the row at `workspaceId` (decision Q9): the gate stamps it when the
@@ -326,10 +338,29 @@ export async function stampCellDefinePayload<T extends Record<string, unknown>>(
   );
   // The new source would run with the sites a person allowed for the old one:
   // whoever approves it reads that list. Always the row's, never the caller's.
-  const { [KEPT_CELL_SITES_KEY]: _claimed, ...rest } = payload;
+  // Nor is the sentence on what a site can receive: it is read off the reads
+  // the review runs with (none declared: none).
+  const {
+    [KEPT_CELL_SITES_KEY]: _claimed,
+    [CELL_SITES_NOTE_KEY]: _note,
+    ...rest
+  } = payload;
   const kept = stored?.externalHosts ?? [];
+  const reaches = kept.length > 0 || payloadSites(rest).length > 0;
   return withCellContentFingerprint(
-    (kept.length > 0 ? { ...rest, [KEPT_CELL_SITES_KEY]: kept } : rest) as T,
+    {
+      ...rest,
+      ...(kept.length > 0 ? { [KEPT_CELL_SITES_KEY]: kept } : {}),
+      ...(reaches
+        ? {
+            [CELL_SITES_NOTE_KEY]: await cellSitesNote(
+              rest.reads,
+              workspaceId,
+              reader
+            ),
+          }
+        : {}),
+    } as unknown as T,
     stored
   );
 }
@@ -424,7 +455,8 @@ export interface DefineCellInput {
    *
    * It grants nothing by itself: without {@link sitesAllowedBy} a list can
    * only shorten what the row has. The AI cell-define doors (`POST
-   * /cells/define`, `synap_create_cell`) do not accept it.
+   * /cells/define`, `synap_create_cell`) do not accept it: they take the
+   * `sites` the cell NEEDS ({@link declaredSites}), and a person allows them.
    *
    * Omitted: the stored list stays while the code, its modules and its reads
    * did not grow, and goes otherwise (`sitesAsWritten`, the one place that
@@ -434,6 +466,11 @@ export interface DefineCellInput {
    * `defineCell`), unless an install stamps its own.
    */
   externalHosts?: string[] | null;
+  /**
+   * Sites the source may NAME without being refused, granting none of them:
+   * what an agent says the cell needs, or what a person just took back.
+   */
+  declaredSites?: readonly string[];
   /**
    * WHO allowed exactly this `externalHosts` for exactly this write, having
    * seen it: a `person` (their own save through `resolveCellSites`, or the
@@ -776,6 +813,48 @@ async function sitesAsWritten(
   };
 }
 
+/**
+ * Write the websites of a stored cell and NOTHING else of it: a person's yes, or
+ * a site they took back (`setCellSites`, the one caller, which checks the person
+ * and the list). The cell runs the same code, so its trust, its reads and
+ * everything else stay as they are, and none of the checks of a write runs: a
+ * site can always be taken back. Called with the row locked.
+ */
+export async function writeSitesOnly(
+  tx: DbOrTx,
+  cellId: string,
+  sites: readonly string[],
+  by: { userId: string; proposalId?: string }
+): Promise<void> {
+  const [row] = await tx
+    .select()
+    .from(widgetDefinitions)
+    .where(eq(widgetDefinitions.id, cellId))
+    .limit(1);
+  if (!row) throw new Error(`writeSitesOnly: cell ${cellId} is not there`);
+  await tx
+    .update(widgetDefinitions)
+    .set({
+      externalHosts: sites.length > 0 ? [...sites] : null,
+      contentSha256:
+        row.rendererSource && row.rendererType
+          ? cellContentFingerprint({
+              rendererType: row.rendererType,
+              rendererSource: row.rendererSource,
+              deps: row.deps,
+              externalHosts: sites,
+              reads: row.reads,
+            })
+          : null,
+      updatedAt: new Date(),
+    })
+    .where(eq(widgetDefinitions.id, cellId));
+  await recordCellVersion(tx, cellId, {
+    createdBy: by.userId,
+    proposalId: by.proposalId,
+  });
+}
+
 /** The cell write itself, inside a transaction (its own, the placing one, or the caller's). */
 async function writeCell(
   input: DefineCellInput,
@@ -797,8 +876,9 @@ async function writeCell(
       workspaceId: input.workspaceId,
       rendererType: input.rendererType,
       deps: input.deps,
+      externalHosts: sites,
       // A site it just lost may still be named: the frame blocks it.
-      externalHosts: sites && [...sites, ...lostSites],
+      declaredSites: [...(input.declaredSites ?? []), ...lostSites],
     },
     db
   );
@@ -1086,6 +1166,7 @@ async function writeCell(
     rendererSource: widgetDefinitions.rendererSource,
     deps: widgetDefinitions.deps,
     externalHosts: widgetDefinitions.externalHosts,
+    reads: widgetDefinitions.reads,
   };
   let written:
     | {
@@ -1094,6 +1175,7 @@ async function writeCell(
         rendererSource: string | null;
         deps: Record<string, string> | null;
         externalHosts: string[] | null;
+        reads: unknown;
       }
     | undefined;
 
@@ -1203,6 +1285,7 @@ async function writeCell(
       rendererSource: written.rendererSource,
       deps: written.deps,
       externalHosts: written.externalHosts,
+      reads: written.reads,
     });
     const stamped = await db
       .update(widgetDefinitions)

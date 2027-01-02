@@ -100,7 +100,17 @@ const PLUMBING_KEYS = new Set([
   // (ticket 1e193849 listed both to the founder): raw ids, never a change.
   "userId",
   "idempotencyKey",
+  // The fingerprint a cell's approval is held to: checked, never read.
+  "contentSha256",
 ]);
+
+/** The rows that say which websites a cell reaches, and what that lets out. */
+const CELL_SITES_LABELS: Readonly<Record<string, string>> = {
+  keptExternalHosts: "Websites this cell can already reach",
+  sites: "Websites this cell needs",
+  newSites: "New ones",
+  sitesNote: "What this means",
+};
 
 /** Keys the entity-shape walk above the fallback already turned into rows. */
 const ENTITY_SHAPE_KEYS = new Set([
@@ -493,10 +503,7 @@ export function buildProposalChanges(
       path: key,
       // The sites a cell's new source keeps reaching (`stampCellDefinePayload`):
       // said as that, a permission, not as one more field.
-      label:
-        key === "keptExternalHosts"
-          ? "Websites this cell can already reach"
-          : labelFromPath(key),
+      label: CELL_SITES_LABELS[key] ?? labelFromPath(key),
       operation,
       before:
         key === "goal" && operation === "update" && "previousGoal" in data

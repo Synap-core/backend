@@ -41698,6 +41698,24 @@ export interface PlatformFloor {
 	note?: string;
 	switchedBy?: FloorClassPattern;
 }
+/** The websites of one cell, for the host that draws it. */
+export interface CellSitesView {
+	/** It may reach these now. */
+	allowed: string[];
+	/** It needs these and may not reach them. */
+	missing: string[];
+	/** The open request that asks for them, if one is. */
+	proposalId: string | null;
+	/** What allowing them would let out, in words. */
+	note: string;
+	/**
+	 * What a yes to `allowed` and `missing` together names (`setSites`): this
+	 * code, what it reads and that list, as this answer shows them.
+	 */
+	contentSha256: string;
+	/** May this person allow them, or take one back? */
+	mayChange: boolean;
+}
 /** Where a kept version stands. Derived on read, never stored. */
 export type CellVersionState = "approved" | "draft" | "in_review" | "live" | "superseded";
 /** One installed pack, as `renderers.status` lists it. */
@@ -87534,6 +87552,24 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				workspaceId: string | null;
 				writes: CellBridgeDeclaredWrites | null;
 			}, "category" | "contentKind" | "createdAt" | "description" | "isActive" | "name" | "rendererType" | "typeKey" | "updatedAt" | "workspaceId">[];
+		}>;
+		setSites: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				approvedContentSha256?: string | undefined;
+				sites: string[];
+				typeKey: string;
+				workspaceId: string | null;
+			};
+			meta: object;
+			output: CellSitesView | null;
+		}>;
+		sites: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				typeKey: string;
+				workspaceId: string | null;
+			};
+			meta: object;
+			output: CellSitesView | null;
 		}>;
 		upsert: import("@trpc/server").TRPCMutationProcedure<{
 			input: {

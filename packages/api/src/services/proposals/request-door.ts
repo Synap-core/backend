@@ -83,6 +83,7 @@ export const ABOUT_ITS_TARGET: ReadonlySet<string> = new Set([
   "apiKey/delete",
   "apiKey/update",
   "capability/delete",
+  "cell/allow_sites",
   "cell/update",
   "document/delete",
   "entity/delete",

@@ -430,6 +430,8 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "action.file_entities.past": "Classé",
   "action.wear_role.imperative": "Ajouter un rôle",
   "action.wear_role.past": "Rôle ajouté",
+  "action.allow_sites.imperative": "Autoriser des sites",
+  "action.allow_sites.past": "Sites autorisés",
   "action.update_shapes.imperative": "Modifier des formes",
   "action.update_shapes.past": "Formes modifiées",
   "action.delete_shapes.imperative": "Supprimer des formes",

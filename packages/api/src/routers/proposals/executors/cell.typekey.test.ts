@@ -17,6 +17,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { ProposalStatus } from "@synap/database/schema";
 
 const h = vi.hoisted(() => ({
   defineCalls: [] as Array<Record<string, unknown>>,
@@ -121,5 +122,20 @@ describe("cell/define executor — typeKey", () => {
     await approve(BASE);
     expect(h.defineCalls).toHaveLength(1);
     expect(h.defineCalls[0]?.typeKey).toBeUndefined();
+  });
+});
+
+describe("cell/define executor — approving twice", () => {
+  it("a proposal already approved writes nothing: the guard comes before the door", async () => {
+    h.proposalStatus = ProposalStatus.APPROVED;
+    await expect(approve(BASE)).resolves.toEqual({
+      success: true,
+      alreadyApproved: true,
+    });
+    expect(h.defineCalls).toEqual([]);
+    // CONTROL: the same payload, still pending, is written.
+    h.proposalStatus = ProposalStatus.PENDING;
+    await approve(BASE);
+    expect(h.defineCalls).toHaveLength(1);
   });
 });

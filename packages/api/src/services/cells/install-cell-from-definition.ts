@@ -21,6 +21,7 @@
 
 import { isLabPod } from "@synap/shared-utils";
 import { defineCell } from "./define-cell.js";
+import { askForLostSites } from "./ask-for-lost-sites.js";
 import { refuseAgentCell } from "./refuse-agent-cell.js";
 import type { DbOrTx } from "./place-cell-on-view.js";
 import {
@@ -228,7 +229,7 @@ export async function installCellFromDefinition(
       `Cell "${input.name}" has no key — a package cell needs a stable key to install under`
     );
   }
-  return defineCell({
+  const cell = await defineCell({
     name: input.name,
     description: input.description,
     rendererSource: definition.code,
@@ -299,4 +300,7 @@ export async function installCellFromDefinition(
         : {}),
     userId: input.userId,
   });
+  // Not inside a bundle's own transaction: its cell is not there yet.
+  if (!input.tx) await askForLostSites(cell, input.userId);
+  return cell;
 }

@@ -161,8 +161,13 @@ describe("act types: every governed door is classified", () => {
       if (reach === "destroy-soft") expect(type, door).toBe("tidy");
       // A send leaves the pod (outward) or is a shell (effect); an outward
       // door is a send unless it is named as bringing data in.
+      // One door opens the way out instead of sending: a website a person
+      // allows a cell receives what the cell reads, and cannot give it back.
       if (type === "send_outside")
-        expect(["outward", "effect"], door).toContain(reach);
+        expect(
+          door === "cell/allow_sites" ? ["egress"] : ["outward", "effect"],
+          door
+        ).toContain(reach);
       if (
         reach === "outward" &&
         !(OUTWARD_INBOUND_DOORS as readonly string[]).includes(door)

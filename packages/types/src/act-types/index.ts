@@ -118,6 +118,8 @@ export const ACT_TYPE_BY_DOOR = {
   "capability/delete_credential": "delete", // a credential removed
   "capability/renderer.set": "create_edit",
   "capability/update_credential": "create_edit",
+  // An allowed website can receive what the cell reads on the pod.
+  "cell/allow_sites": "send_outside",
   "cell/create": "create_edit",
   "cell/define": "create_edit",
   "cell/install": "create_edit",

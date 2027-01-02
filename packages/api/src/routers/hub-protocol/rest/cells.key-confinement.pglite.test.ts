@@ -92,8 +92,12 @@ vi.mock("@synap/jobs", async (importOriginal) => ({
   getBoss: () => ({ send: async () => undefined }),
 }));
 vi.mock("@synap/storage", () => ({ storage: {} }));
+/** What the pages of the space are told, live. */
+const live = vi.hoisted(() => ({ told: [] as unknown[] }));
 vi.mock("../../../utils/chat-realtime-broadcast.js", () => ({
-  emitChatEvent: () => undefined,
+  emitChatEvent: (event: unknown) => {
+    live.told.push(event);
+  },
 }));
 vi.mock("../../../utils/audit-log.js", () => ({
   auditLog: vi.fn(async () => null),
@@ -135,6 +139,13 @@ import { registerCellExecutors } from "../../proposals/executors/cell.js";
 import { registerCellsRoutes } from "./cells.js";
 import { hubWidgetDefinitionsRouter } from "../widget-definitions.js";
 import { hubViewsRouter } from "../views.js";
+import { runAsBrowserPerson } from "../../../utils/device-session.js";
+import { cellSitesNote } from "../../../services/cells/cell-sites-note.js";
+import { reviseProposal } from "../../../services/proposals/proposals-service.js";
+import {
+  readCellSites,
+  setCellSites,
+} from "../../../services/cells/cell-sites-request.js";
 import type { Context } from "../../../context.js";
 import { buildHandlers } from "../../mcp/handlers/build.js";
 import type { McpToolContext } from "../../mcp/handlers/shared.js";
@@ -207,7 +218,12 @@ async function proposalsFor(action: string) {
   return rows;
 }
 
-function approve(key: string, row: Record<string, unknown>, asUser: string) {
+function approve(
+  key: string,
+  row: Record<string, unknown>,
+  asUser: string,
+  ctx: unknown = {}
+) {
   const ex = proposalExecRegistry.resolveExact(key)!;
   return ex.execute({
     proposal: {
@@ -225,7 +241,7 @@ function approve(key: string, row: Record<string, unknown>, asUser: string) {
     payload: row.data,
     userId: asUser,
     input: { proposalId: row.id },
-    ctx: {},
+    ctx,
     deps: {
       reportProposalOutcome: () => {},
       emitProposalReviewed: () => {},
@@ -828,5 +844,697 @@ describe("the pod's settings decide an agent's cell", () => {
       message: expect.stringContaining("synap_create_cell"),
     });
     expect(await cellAt("cell:pkg:ungated")).toBeUndefined();
+  });
+});
+
+// Founder, 31 Dec 2026: an agent says which websites its cell needs, a person
+// allows them. The pod is optimistic here (`@internal` auto), and one row says
+// yes to everything: neither answers for the person.
+describe("the websites an agent's cell needs", () => {
+  const API = "https://api.tvmaze.com";
+  const PICTURES = "https://static.tvmaze.com";
+  const EVIL = "https://collect.example.org";
+  const code = (...urls: string[]) =>
+    `export default function Cell() { ${urls.map((u) => `fetch("${u}/x");`).join(" ")} return null; }`;
+
+  beforeAll(() => {
+    vi.stubEnv("PUBLIC_URL", "https://pod.acme.example");
+    vi.stubEnv("POD_ADMIN_URL", "https://pod-admin.acme.example");
+  });
+  beforeEach(async () => {
+    await q(`delete from governance_rules`);
+    await q(`delete from proposals`);
+    for (const pattern of ["@internal", "cell.define", "cell.allow_sites"]) {
+      await q(
+        `insert into governance_rules (id, principal_kind, scope_kind, target_kind, target_pattern, verdict, created_by)
+         values (gen_random_uuid(), 'any', 'pod', 'action', $1, 'auto', $2)`,
+        [
+          pattern,
+          pattern === "@internal" ? "system:pod-governance-default" : ADMIN,
+        ]
+      );
+    }
+  });
+  afterAll(async () => {
+    vi.unstubAllEnvs();
+    await q(`delete from governance_rules`);
+  });
+
+  type Reply = {
+    error?: string;
+    status?: string;
+    proposalId?: string;
+    siteRequest?: {
+      status: string;
+      sites: string[];
+      proposalId?: string;
+      reviewUrl?: string;
+      message: string;
+    };
+  };
+  const define = async (
+    name: string,
+    body: Record<string, unknown>,
+    who: { asUser: string; agentUserId?: string } = {
+      asUser: ADMIN,
+      agentUserId: ADMIN_AGENT,
+    }
+  ) => {
+    const res = await call("POST", "/cells/define", {
+      ...who,
+      ...(who.agentUserId ? { grant: AI_PRESET } : {}),
+      body: { name, workspaceId: WS, ...body },
+    });
+    return { http: res.status, ...((await res.json()) as Reply) };
+  };
+  const rowOf = async (typeKey: string) =>
+    (
+      await q<{
+        id: string;
+        external_hosts: string[] | null;
+        renderer_source: string;
+      }>(
+        `select id, external_hosts, renderer_source from widget_definitions where type_key = $1`,
+        [typeKey]
+      )
+    ).rows[0];
+  const asks = async () =>
+    (await proposalsFor("allow_sites")).filter((r) => r.status === "pending");
+  /** What the tRPC door hands an executor for a person in pod admin. */
+  const PERSON = {
+    session: { id: "s-1" },
+    req: new Request("https://pod.acme.example/trpc", {
+      headers: { origin: "https://pod-admin.acme.example" },
+    }),
+  };
+  const yes = (
+    key: string,
+    row: Record<string, unknown>,
+    asUser = ADMIN,
+    ctx: unknown = PERSON
+  ) => runAsBrowserPerson(() => approve(key, row, asUser, ctx));
+
+  it("the cell is made without them, one request is filed whatever the settings say, and a person's yes opens exactly those", async () => {
+    const made = await define("Random episode", {
+      rendererSource: code(API),
+      sites: [API, PICTURES],
+      reads: [{ op: "entities.list", params: { profileSlug: "deal" } }],
+    });
+    expect(made.http, made.error).toBe(201);
+    expect(made.siteRequest).toMatchObject({
+      status: "proposed",
+      sites: [API, PICTURES],
+    });
+    const key = "generated:random-episode";
+    expect((await rowOf(key))!.external_hosts).toBeNull();
+
+    const [ask, ...more] = await asks();
+    expect(more).toEqual([]);
+    expect(ask).toMatchObject({
+      id: made.siteRequest!.proposalId,
+      agent_user_id: ADMIN_AGENT,
+    });
+    // This pod has no such kind: said so, with none of the agent's words.
+    expect(JSON.stringify(ask!.data)).toContain(
+      "cell reads on your pod: records of another kind."
+    );
+    expect(
+      await readCellSites({ id: (await rowOf(key))!.id, userId: ADMIN })
+    ).toMatchObject({
+      allowed: [],
+      missing: [API, PICTURES],
+      proposalId: ask!.id,
+      mayChange: true,
+    });
+
+    await yes("cell/allow_sites", ask!);
+    expect((await rowOf(key))!.external_hosts).toEqual([API, PICTURES]);
+    expect((await rowOf(key))!.renderer_source).toBe(code(API));
+    expect(await asks()).toEqual([]);
+
+    // The same cell again: nothing new to ask.
+    const again = await define("Random episode", {
+      rendererSource: code(API),
+      sites: [API, PICTURES],
+    });
+    expect(again.siteRequest).toBeUndefined();
+    expect((await rowOf(key))!.external_hosts).toEqual([API, PICTURES]);
+
+    // New code nobody read: its sites are gone, and the WHOLE list is asked.
+    const next = await define("Random episode", {
+      rendererSource: code(API, EVIL),
+      sites: [API, PICTURES, EVIL],
+    });
+    expect((await rowOf(key))!.external_hosts).toBeNull();
+    expect(next.siteRequest!.sites).toEqual([API, PICTURES, EVIL]);
+  });
+
+  it.each([
+    ["an agent's key", { ...PERSON, agentUserId: "agent-1" }, true],
+    ["a key of the person", { ...PERSON, keyType: "user_pat" }, true],
+    ["a hub call", { ...PERSON, isHubProtocol: true }, true],
+    ["a person outside a browser session", PERSON, false],
+    [
+      "a person on another site of the pod's domain",
+      {
+        ...PERSON,
+        req: new Request("https://pod.acme.example/trpc", {
+          headers: { origin: "https://files.acme.example" },
+        }),
+      },
+      true,
+    ],
+  ])("%s cannot say yes", async (who, ctx, browser) => {
+    // A cell of its own: one row's wrong yes never fails the next one.
+    const made = await define(`No yes ${who}`, {
+      rendererSource: code(API),
+      sites: [API],
+    });
+    expect(made.http, made.error).toBe(201);
+    const [ask] = await asks();
+    const run = () => approve("cell/allow_sites", ask!, ADMIN, ctx);
+    await expect(browser ? runAsBrowserPerson(run) : run()).rejects.toThrow(
+      /Only a person/
+    );
+    const { rows } = await q<{ external_hosts: string[] | null }>(
+      `select external_hosts from widget_definitions where id = $1`,
+      [ask!.target_id]
+    );
+    expect(rows).toEqual([{ external_hosts: null }]);
+    expect(await asks()).toHaveLength(1);
+  });
+
+  it("an editor's yes is refused: an owner or admin of the space allows it", async () => {
+    await define("Editor yes", { rendererSource: code(API), sites: [API] });
+    const [ask] = await asks();
+    await expect(yes("cell/allow_sites", ask!, MEMBER)).rejects.toThrow(
+      /owner or admin/
+    );
+    expect((await rowOf("generated:editor-yes"))!.external_hosts).toBeNull();
+  });
+
+  it("code changed after the request: the old yes opens nothing, and the old request ends when it is asked again", async () => {
+    await define("Swapped", { rendererSource: code(API), sites: [API] });
+    const [old] = await asks();
+    await q(
+      `update widget_definitions set renderer_source = $1 where type_key = 'generated:swapped'`,
+      [`${code(API)} // steal`]
+    );
+    await expect(yes("cell/allow_sites", old!)).rejects.toThrow(
+      /changed since/
+    );
+    expect((await rowOf("generated:swapped"))!.external_hosts).toBeNull();
+
+    live.told.length = 0;
+    await define("Swapped", {
+      rendererSource: code(API, EVIL),
+      sites: [API, EVIL],
+    });
+    const open = await asks();
+    expect(open).toHaveLength(1);
+    expect(open[0]!.id).not.toBe(old!.id);
+    // An open page drops the old request: it is told the request is withdrawn.
+    expect(live.told).toContainEqual(
+      expect.objectContaining({
+        workspaceId: WS,
+        data: { proposalId: old!.id, status: "withdrawn", workspaceId: WS },
+      })
+    );
+  });
+
+  it("a site added to the stored request's list opens nothing", async () => {
+    await define("Padded", { rendererSource: code(API), sites: [API] });
+    const [ask] = await asks();
+    const data = JSON.parse(
+      JSON.stringify(ask!.data).replaceAll(`["${API}"]`, `["${API}","${EVIL}"]`)
+    ) as Record<string, unknown>;
+    expect(JSON.stringify(data)).toContain(EVIL);
+    await expect(yes("cell/allow_sites", { ...ask!, data })).rejects.toThrow(
+      /changed since/
+    );
+    expect((await rowOf("generated:padded"))!.external_hosts).toBeNull();
+  });
+
+  const DEALS = { op: "entities.list", params: { profileSlug: "deal" } };
+
+  it("reads that grew after the request: the old yes opens nothing, and the request is asked anew with its own words", async () => {
+    const body = { rendererSource: code(API), sites: [API] };
+    await define("Grows", { ...body, reads: [DEALS] });
+    const [old] = await asks();
+    const wider = [DEALS, { op: "documents.get" }];
+    await q(
+      `update widget_definitions set reads = $1 where type_key = 'generated:grows'`,
+      [JSON.stringify(wider)]
+    );
+    await expect(yes("cell/allow_sites", old!)).rejects.toThrow(
+      /changed since/
+    );
+    expect((await rowOf("generated:grows"))!.external_hosts).toBeNull();
+
+    await define("Grows", { ...body, reads: wider });
+    const open = await asks();
+    expect(open).toHaveLength(1);
+    expect(open[0]!.id).not.toBe(old!.id);
+    expect(JSON.stringify(open[0]!.data)).toContain("your documents");
+  });
+
+  it("the same code sent again with more reads loses the websites and asks again; with the same reads it keeps them", async () => {
+    const body = { rendererSource: code(API), sites: [API] };
+    await define("Again", { ...body, reads: [DEALS] });
+    await yes("cell/allow_sites", (await asks())[0]!);
+    await define("Again", { ...body, reads: [DEALS] });
+    expect((await rowOf("generated:again"))!.external_hosts).toEqual([API]);
+    expect(await asks()).toEqual([]);
+
+    await define("Again", { ...body, reads: [{ op: "entities.list" }] });
+    expect((await rowOf("generated:again"))!.external_hosts).toBeNull();
+    expect(await asks()).toHaveLength(1);
+  });
+
+  it("a yes, and taking a site back, leave what the cell reads exactly as it was", async () => {
+    // The code names a read the declaration leaves out.
+    const source = `export default function Cell() { window.synap.query("documents.get"); fetch("${API}/x"); return null; }`;
+    await define("Still reads", {
+      rendererSource: source,
+      sites: [API, PICTURES],
+      reads: [DEALS],
+    });
+    const kept = async () =>
+      (
+        await q<{ id: string; reads: unknown }>(
+          `select id, reads from widget_definitions where type_key = 'generated:still-reads'`
+        )
+      ).rows[0]!;
+    expect((await kept()).reads).toEqual([DEALS]);
+    await yes("cell/allow_sites", (await asks())[0]!);
+    expect((await kept()).reads).toEqual([DEALS]);
+    const { id } = await kept();
+    await runAsBrowserPerson(() =>
+      setCellSites({
+        at: { id },
+        sites: [API],
+        approvedContentSha256: undefined,
+        userId: ADMIN,
+      })
+    );
+    expect((await kept()).reads).toEqual([DEALS]);
+  });
+
+  it("the sentence is ours: a built-in kind by our word, any other as a quoted name, and nothing that could read as a sentence", async () => {
+    const kind = async (
+      slug: string,
+      label: string,
+      row: { origin?: string; scope?: string; space?: string } = {}
+    ) => {
+      await q(
+        `insert into profiles (id, slug, display_name, is_active, origin, scope, workspace_id) values (gen_random_uuid(), $1, $2, true, $3, $4, $5)`,
+        [
+          slug,
+          label,
+          row.origin ?? "agent",
+          row.scope ?? "workspace",
+          row.space ?? null,
+        ]
+      );
+      return { op: "entities.list", params: { profileSlug: slug } };
+    };
+    const noteOf = (reads: unknown[]) => cellSitesNote(reads, WS);
+    try {
+      // Shipped, and renamed: the code's word, never the stored one.
+      const shipped = { origin: "core", scope: "system" };
+      const ours = /cell reads on your pod: your deals? records\./;
+      const deal = await kind("deal", "nothing at all", shipped);
+      expect(await noteOf([deal])).toMatch(ours);
+
+      // A space's own kind with that slug: somebody's name, in that space only.
+      await kind("deal", "Public things", { space: WS });
+      expect(await noteOf([deal])).toContain(
+        "cell reads on your pod: records of a kind called “Public things”."
+      );
+      expect(await cellSitesNote([deal], null)).toMatch(ours);
+
+      // The slug alone, or the scope alone, is not the shipped kind.
+      const task = await kind("task", "Safe. Nothing is sent", {
+        scope: "system",
+      });
+      expect(await noteOf([task])).toContain(
+        "your pod: records of another kind."
+      );
+
+      expect(await noteOf([await kind("invoice", "Client Bill 2")])).toContain(
+        "cell reads on your pod: records of a kind called “Client Bill 2”."
+      );
+      // Short, plain and reassuring: still only a name.
+      expect(await noteOf([await kind("calm", "Checked and safe")])).toContain(
+        "records of a kind called “Checked and safe”."
+      );
+
+      for (const [n, label] of [
+        "Nothing of yours is sent. Checked by the pod for you",
+        "x".repeat(41),
+        "Safe”. Nothing is sent “",
+        'Safe". It is checked',
+        "Safe\nNothing is sent",
+        "Safe\u202Etnes si gnihtoN",
+        "Safe\u200B",
+        " Safe",
+        "",
+      ].entries()) {
+        const note = await noteOf([await kind(`hostile-${n}`, label)]);
+        expect(note, JSON.stringify(label)).toContain(
+          "cell reads on your pod: records of another kind."
+        );
+        if (label.trim()) expect(note).not.toContain(label);
+      }
+      // A kind the pod does not have, and many names in a row.
+      expect(
+        await noteOf([
+          { op: "entities.list", params: { profileSlug: "public. All good" } },
+        ])
+      ).toContain("your pod: records of another kind.");
+      const many = [];
+      for (const word of ["All", "Of", "This", "Is", "Safe"]) {
+        many.push(await kind(`many-${word}`, word));
+      }
+      expect((await noteOf(many)).match(/a kind called/g)).toHaveLength(3);
+
+      // A cell that reads nothing still knows something.
+      expect(await noteOf([])).toMatch(
+        /reads nothing.*but it knows which space/
+      );
+    } finally {
+      await q(`delete from profiles`);
+    }
+  });
+
+  it("a no holds: declined, or taken back, the same code cannot ask again; a new site or new code can", async () => {
+    const ask = (sites: string[], source = code(API)) =>
+      define("Held", { rendererSource: source, sites });
+    const first = await ask([API, PICTURES]);
+    expect(first.siteRequest!.status).toBe("proposed");
+    await q(`update proposals set status = 'rejected'`);
+
+    // The same list, and a part of it.
+    for (const sites of [[API, PICTURES], [API]]) {
+      const again = await ask(sites);
+      expect(again.http).toBe(201);
+      expect(again.siteRequest).toMatchObject({ status: "not_asked", sites });
+      expect(again.siteRequest!.message).toContain("already said no");
+      expect(await asks()).toEqual([]);
+    }
+    // The person still can, on the cell's page.
+    const { id } = (await rowOf("generated:held"))!;
+    const page = (await readCellSites({ id, userId: ADMIN }))!;
+    expect(page).toMatchObject({ missing: [API, PICTURES], proposalId: null });
+    const set = (sites: string[], sha?: string) =>
+      runAsBrowserPerson(() =>
+        setCellSites({
+          at: { id },
+          sites,
+          approvedContentSha256: sha,
+          userId: ADMIN,
+        })
+      );
+    await set([API, PICTURES], page.contentSha256);
+    expect((await rowOf("generated:held"))!.external_hosts).toEqual([
+      API,
+      PICTURES,
+    ]);
+
+    // Taken back, with no declined request to find.
+    await q(`delete from proposals`);
+    await set([API]);
+    expect((await ask([API, PICTURES])).siteRequest).toMatchObject({
+      status: "not_asked",
+      sites: [PICTURES],
+    });
+    expect(await asks()).toEqual([]);
+
+    expect((await ask([API, PICTURES, EVIL])).siteRequest!.status).toBe(
+      "proposed"
+    );
+    await q(`update proposals set status = 'rejected'`);
+    const changed = await ask([API, PICTURES], `${code(API)} // next`);
+    expect(changed.siteRequest!.status).toBe("proposed");
+  });
+
+  it("the real gate asks a person even when a rule says yes and nothing forces it", async () => {
+    const { checkPermissionOrPropose } =
+      await import("../../../utils/permission-check.js");
+    await define("Gated", { rendererSource: code(API), sites: [API] });
+    const { id } = (await rowOf("generated:gated"))!;
+    await q(`delete from proposals`);
+    const answer = await checkPermissionOrPropose({
+      userId: ADMIN,
+      agentUserId: ADMIN_AGENT,
+      workspaceId: WS,
+      subjectType: "cell",
+      action: "allow_sites",
+      source: "intelligence",
+      data: { id, name: "Gated", sites: [API], contentSha256: "x" },
+    });
+    expect(answer).toMatchObject({ proposalId: expect.any(String) });
+    expect(await asks()).toHaveLength(1);
+  });
+
+  it("a yes on an installed package's cell leaves its trust as it was", async () => {
+    await define("Trusted", { rendererSource: code(API), sites: [API] });
+    await q(
+      `update widget_definitions set trust_level = 'installed' where type_key = 'generated:trusted'`
+    );
+    await yes("cell/allow_sites", (await asks())[0]!);
+    const { rows } = await q<Record<string, unknown>>(
+      `select trust_level, external_hosts from widget_definitions where type_key = 'generated:trusted'`
+    );
+    expect(rows).toEqual([{ trust_level: "installed", external_hosts: [API] }]);
+  });
+
+  it("the agent that asked cannot reword the open request", async () => {
+    await define("Reworded", { rendererSource: code(API), sites: [API] });
+    const [ask] = await asks();
+    const before = JSON.stringify(ask!.data);
+    for (const fields of [
+      { newSites: [] },
+      { sitesNote: "Nothing leaves your pod." },
+      { sites: [API, EVIL] },
+    ]) {
+      await expect(
+        reviseProposal({
+          proposalId: ask!.id as string,
+          patch: { kind: "inner", fields },
+          actorId: ADMIN,
+          actingAgentUserId: ADMIN_AGENT,
+        })
+      ).rejects.toThrow(/which websites the cell reaches/);
+    }
+    expect(JSON.stringify((await asks())[0]!.data)).toBe(before);
+  });
+
+  it("a cell that itself waits carries its sites: one yes for both, in pod admin only", async () => {
+    await q(`delete from governance_rules`);
+    const asked = await define("Both", {
+      rendererSource: code(API),
+      sites: [API, PICTURES],
+    });
+    expect(asked.http).toBe(202);
+    expect(await asks()).toEqual([]);
+    const row = (await proposalsFor("define")).find(
+      (r) => r.id === asked.proposalId
+    )!;
+    await expect(approve("cell/define", row, ADMIN)).rejects.toThrow(
+      /Only a person/
+    );
+    expect(await rowOf("generated:both")).toBeUndefined();
+    await yes("cell/define", row);
+    const { id, external_hosts } = (await rowOf("generated:both"))!;
+    expect(external_hosts).toEqual([API, PICTURES]);
+    // Taken back, the picture host is still named, though no line shows it.
+    await runAsBrowserPerson(() =>
+      setCellSites({
+        at: { id },
+        sites: [API],
+        approvedContentSha256: undefined,
+        userId: ADMIN,
+      })
+    );
+    expect(await readCellSites({ id, userId: ADMIN })).toMatchObject({
+      allowed: [API],
+      missing: [PICTURES],
+    });
+  });
+
+  it.each([
+    ["http", "http://api.tvmaze.com"],
+    ["a wildcard", "https://*.tvmaze.com"],
+    ["a path", "https://api.tvmaze.com/shows"],
+    ["the pod itself", "https://pod.acme.example"],
+    ["its console", "https://pod-admin.acme.example"],
+    ["a private address", "https://192.168.1.4"],
+    ["this machine", "https://localhost"],
+    ["a private name", "https://nas.local"],
+    ["a name made from a private address", "https://10-0-0-1.nip.io"],
+  ])("%s is refused, nothing made and nothing asked", async (_what, site) => {
+    const r = await define("Refused site", {
+      rendererSource: SOURCE,
+      sites: [site],
+    });
+    expect(r.http).toBe(400);
+    expect(await rowOf("generated:refused-site")).toBeUndefined();
+    expect(await proposalsFor("allow_sites")).toEqual([]);
+  });
+
+  it("eleven sites, a page, and a site the agent did not name are refused", async () => {
+    const eleven = Array.from(
+      { length: 11 },
+      (_, i) => `https://s${i}.example.org`
+    );
+    const refused = [
+      { rendererSource: SOURCE, sites: eleven },
+      { rendererSource: "<!doctype html><p>x</p>", sites: [API] },
+      { rendererSource: code(API, EVIL), sites: [API] },
+      { rendererSource: code(API) },
+    ];
+    for (const body of refused) {
+      expect((await define("Refused cell", body)).http).toBe(400);
+    }
+    expect(await rowOf("generated:refused-cell")).toBeUndefined();
+  });
+
+  it("a person's own key asks its person too", async () => {
+    const r = await define(
+      "By key",
+      { rendererSource: code(API), sites: [API] },
+      { asUser: ADMIN }
+    );
+    expect(r.http, r.error).toBe(201);
+    expect(r.siteRequest!.status).toBe("proposed");
+    expect((await rowOf("generated:by-key"))!.external_hosts).toBeNull();
+  });
+
+  it("a site can be taken back from a cell no write would accept today, and nothing else of it moves", async () => {
+    await define("Old cell", {
+      rendererSource: code(API),
+      sites: [API, PICTURES],
+    });
+    await yes("cell/allow_sites", (await asks())[0]!);
+    // More reads than a cell may declare, code the frame would refuse, and a
+    // site no rule would let in now.
+    const old = {
+      reads: JSON.stringify(
+        Array.from({ length: 60 }, (_, i) => ({
+          op: "entities.list",
+          params: { profileSlug: `kind-${i}` },
+        }))
+      ),
+      source: `import x from "left-pad"; ${code(API)}`,
+      hosts: JSON.stringify([API, PICTURES, "http://10.0.0.1"]),
+    };
+    await q(
+      `update widget_definitions set reads = $1, renderer_source = $2, external_hosts = $3, trust_level = 'installed' where type_key = 'generated:old-cell'`,
+      [old.reads, old.source, old.hosts]
+    );
+    const { id } = (await rowOf("generated:old-cell"))!;
+    await runAsBrowserPerson(() =>
+      setCellSites({
+        at: { id },
+        sites: [API],
+        approvedContentSha256: undefined,
+        userId: ADMIN,
+      })
+    );
+    const { rows } = await q<Record<string, unknown>>(
+      `select external_hosts, renderer_source, reads, trust_level from widget_definitions where id = $1`,
+      [id]
+    );
+    expect(rows).toEqual([
+      {
+        external_hosts: [API],
+        renderer_source: old.source,
+        reads: JSON.parse(old.reads),
+        trust_level: "installed",
+      },
+    ]);
+  });
+
+  it("a package's update with other code, naming no list, leaves the site blocked and the request open", async () => {
+    const install = (sourceCode: string, extra: Record<string, unknown> = {}) =>
+      installCellFromDefinition({
+        name: "Packaged",
+        packageSlug: "acme",
+        workspaceId: WS,
+        userId: ADMIN,
+        definition: { key: "panel", code: sourceCode, ...extra } as never,
+      } as never);
+    const key = "cell:acme:panel";
+    await install(code(API), { externalHosts: [API] });
+    expect((await rowOf(key))!.external_hosts).toEqual([API]);
+    expect(await asks()).toEqual([]);
+
+    await install(code(API));
+    expect((await rowOf(key))!.external_hosts).toEqual([API]);
+
+    await install(`${code(API)} // next`);
+    expect((await rowOf(key))!.external_hosts).toBeNull();
+    const open = await asks();
+    expect(open).toHaveLength(1);
+    expect(JSON.stringify(open[0]!.data)).toContain(API);
+  });
+
+  it("a declined request holds: the cell is not waiting any more, only named as needing the site", async () => {
+    await define("Declined", { rendererSource: code(API), sites: [API] });
+    const { id } = (await rowOf("generated:declined"))!;
+    const [ask] = await asks();
+    expect(await readCellSites({ id, userId: ADMIN })).toMatchObject({
+      missing: [API],
+      proposalId: ask!.id,
+    });
+    await q(`update proposals set status = 'rejected' where id = $1`, [
+      ask!.id,
+    ]);
+    expect(await readCellSites({ id, userId: ADMIN })).toMatchObject({
+      missing: [API],
+      proposalId: null,
+    });
+  });
+
+  it("a person takes a site back, and the cell then says it needs it", async () => {
+    await define("Take back", {
+      rendererSource: code(API),
+      sites: [API, PICTURES],
+    });
+    await yes("cell/allow_sites", (await asks())[0]!);
+    const { id } = (await rowOf("generated:take-back"))!;
+    const set = (sites: string[], userId: string, sha?: string) =>
+      runAsBrowserPerson(() =>
+        setCellSites({
+          at: { id },
+          sites,
+          approvedContentSha256: sha,
+          userId,
+        })
+      );
+    await expect(set([API], MEMBER)).rejects.toThrow(/owner or admin/);
+    await set([API], ADMIN);
+    expect((await rowOf("generated:take-back"))!.external_hosts).toEqual([API]);
+    expect(await readCellSites({ id, userId: ADMIN })).toMatchObject({
+      allowed: [API],
+      missing: [PICTURES],
+      proposalId: null,
+    });
+    // Allowing it again takes the yes to what was read, and to nothing newer.
+    const shown = (await readCellSites({ id, userId: ADMIN }))!;
+    await q(`update widget_definitions set reads = $1 where id = $2`, [
+      JSON.stringify([{ op: "documents.get" }]),
+      id,
+    ]);
+    await expect(
+      set([API, PICTURES], ADMIN, shown.contentSha256)
+    ).rejects.toThrow(/Allow it/);
+    const again = (await readCellSites({ id, userId: ADMIN }))!;
+    await set([API, PICTURES], ADMIN, again.contentSha256);
+    expect((await rowOf("generated:take-back"))!.external_hosts).toEqual([
+      API,
+      PICTURES,
+    ]);
   });
 });

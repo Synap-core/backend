@@ -35,11 +35,20 @@ import {
   CellSitesError,
   type CellSitesRefusalCode,
 } from "../services/cells/cell-site-rules.js";
+import {
+  readCellSites,
+  setCellSites,
+} from "../services/cells/cell-sites-request.js";
+import { doorMeta } from "../access/door-rule.js";
+import { withReadsNamedInSource } from "@synap-core/types/cell-bridge";
 import { resolveCellSites } from "../services/cells/cell-sites.js";
 import { cellOutsideOrigins } from "@synap-core/types/renderables";
 import { isSignedInPerson } from "../utils/signed-in-person.js";
 import { isBrowserPersonSession } from "../utils/device-session.js";
-import { isPodAdminPerson } from "../services/cells/pod-admin-person.js";
+import {
+  assertPodAdminPerson,
+  isPodAdminPerson,
+} from "../services/cells/pod-admin-person.js";
 // The typeKey PROVENANCE FLOOR, shared with the Hub REST cell-define door. It
 // used to live here as a private function while `POST /cells/define` had no
 // guard at all; one implementation is the point.
@@ -556,6 +565,11 @@ export const widgetDefinitionsRouter = router({
           typeKey: input.typeKey,
           workspaceId,
         });
+        // What it reads once written: derived once, checked and written alike.
+        const reads = withReadsNamedInSource(
+          stored?.reads ?? null,
+          input.rendererSource
+        );
         // Which websites it may reach: a person's yes, or unchanged.
         const externalHosts = resolveCellSites({
           sites: input.externalHosts,
@@ -564,6 +578,7 @@ export const widgetDefinitionsRouter = router({
           source: input.rendererSource,
           rendererType: input.rendererType,
           deps: input.deps,
+          reads,
           // A key, an agent and a hub call fail the first; a Synap app's
           // device token, a session of its own kind, fails the second. A list
           // is taken from pod admin only: from elsewhere on the pod's domain
@@ -585,6 +600,7 @@ export const widgetDefinitionsRouter = router({
           // Validated inside `defineCell` (`validateDeps`) — the whole point of
           // the consolidation.
           deps: input.deps,
+          reads,
           // The list the person said yes to. With no word on it, the same code
           // keeps what it has and other code starts with none (`defineCell`):
           // the row returned below says what it may reach now.
@@ -645,6 +661,85 @@ export const widgetDefinitionsRouter = router({
         .limit(1);
 
       return row;
+    }),
+
+  /**
+   * The websites one cell reaches and needs (pod admin draws them beside the
+   * cell). `workspaceId` null: a pod-wide cell.
+   */
+  sites: podProcedure
+    .meta(
+      doorMeta({
+        class: "read",
+        target: { on: "space", field: "workspaceId" },
+      })
+    )
+    .input(
+      z.object({
+        typeKey: z.string().min(1).max(200),
+        workspaceId: z.string().uuid().nullable(),
+      })
+    )
+    .query(async ({ ctx, input }) => {
+      const userId = requireUserId(ctx.userId);
+      const [cell] = await scopedDb(
+        accessFor(ctx, { workspacelessFloor: "user" })
+      ).findMany<{ id: string }>(widgetDefinitions, {
+        columns: { id: true },
+        where: and(
+          eq(widgetDefinitions.typeKey, input.typeKey),
+          eq(widgetDefinitions.isActive, true),
+          input.workspaceId
+            ? eq(widgetDefinitions.workspaceId, input.workspaceId)
+            : isNull(widgetDefinitions.workspaceId)
+        ),
+      });
+      return cell ? readCellSites({ id: cell.id, userId }) : null;
+    }),
+
+  /**
+   * Choose the websites a cell reaches: a person, from pod admin only. Taking
+   * one back applies at once; allowing one is refused first with the list and
+   * its fingerprint (`error.data.cellSites`), as `upsert` does.
+   */
+  setSites: podProcedure
+    .meta(
+      doorMeta({
+        class: "person-only",
+        // An owner or admin of the space (`cellLiveRefusal`).
+        act: "space.manage",
+        target: { on: "space", field: "workspaceId" },
+      })
+    )
+    .input(
+      z.object({
+        typeKey: z.string().min(1).max(200),
+        workspaceId: z.string().uuid().nullable(),
+        sites: z.array(z.string().max(300)).max(100),
+        approvedContentSha256: z.string().max(64).optional(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      const userId = requireUserId(ctx.userId);
+      assertPodAdminPerson(ctx);
+      try {
+        const cell = await setCellSites({
+          at: { typeKey: input.typeKey, workspaceId: input.workspaceId },
+          sites: input.sites,
+          approvedContentSha256: input.approvedContentSha256,
+          userId,
+        });
+        return await readCellSites({ id: cell.id, userId });
+      } catch (err) {
+        if (err instanceof CellSitesError) {
+          throw new TRPCError({
+            code: CELL_SITES_TRPC_CODE[err.reasonCode],
+            message: err.message,
+            cause: { reasonCode: err.reasonCode, cellSites: err.ask },
+          });
+        }
+        throw err;
+      }
     }),
 
   /**

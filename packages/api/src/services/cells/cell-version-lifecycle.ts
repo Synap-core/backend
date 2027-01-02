@@ -59,6 +59,7 @@ import {
 } from "./cell-versions.js";
 import { cellLiveRefusal } from "./cell-live-authority.js";
 import type { DefineCellInput } from "./define-cell.js";
+import { askForLostSites } from "./ask-for-lost-sites.js";
 import { confineCellScope } from "../../routers/hub-protocol/confine-workspace.js";
 
 /** A refusal the tRPC door turns into its error code. */
@@ -427,6 +428,7 @@ function draftFingerprint(d: Definition): string | null {
     rendererSource: d.rendererSource,
     deps: (d.deps as Record<string, string> | null) ?? null,
     externalHosts: (d.externalHosts as string[] | null) ?? null,
+    reads: d.reads,
   });
 }
 
@@ -698,7 +700,7 @@ export async function approveCellDraft(input: {
     await import("./namespaced-type-key.js");
   await assertMayWriteNamespacedTypeKey(cell.typeKey, cell.workspaceId ?? null);
   const { defineCell } = await import("./define-cell.js");
-  await defineCell({
+  const written = await defineCell({
     name: String(d.name),
     rendererSource: String(d.rendererSource),
     workspaceId: cell.workspaceId ?? null,
@@ -734,6 +736,7 @@ export async function approveCellDraft(input: {
     ...input.allowed,
     userId: input.userId,
   });
+  await askForLostSites(written, input.userId);
   // The pointer as the write left it (a draft equal to the live version
   // keeps no new one), read back rather than assumed.
   const [after] = await defaultDb

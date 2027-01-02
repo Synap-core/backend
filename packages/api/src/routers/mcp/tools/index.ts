@@ -4705,7 +4705,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        'Define (create or update) a Cell type from raw renderer source, only when synap_list_cells lacks the visual unit; configure a catalog cell first. Idempotent upsert on typeKey (from `name`) + workspace (omit workspaceId for pod-global). Declare its `reads`: the frame may query nothing else. Made at once, or proposed when the pod settings ask first: status="proposed" is SUCCESS — say it is awaiting review, pass on reviewUrl, do not retry. `placeOn` adds it to a bento view as a block (`placement` says when only that part waits); else it shows nowhere until placed, embedded, attached to one object (synap_attach_surface) or bound (synap_promote_cell_to_renderer).',
+        'Define (create or update) a Cell type from renderer source, only when synap_list_cells lacks the visual unit. Upserts on typeKey (from `name`) + workspace. Made at once, or proposed when the pod settings ask first: status="proposed" is SUCCESS — say it is awaiting review, pass on reviewUrl, do not retry. `placeOn` adds it to a bento view (`placement` says when only that waits); else it shows nowhere until placed, attached (synap_attach_surface) or bound (synap_promote_cell_to_renderer).',
       input: z.object({
         name: withoutAdvertisedBounds(z.string().min(1)).describe(
           "Human-readable cell name; also the basis for the generated typeKey (`generated:<slug>`)."
@@ -4752,6 +4752,12 @@ export function toolDefinitions() {
           .optional()
           .describe(
             'Reads its frame declares: [{op, params?}] of window.synap.query; param "*" = any. Others are refused.'
+          ),
+        sites: z
+          .array(z.string())
+          .optional()
+          .describe(
+            'Websites it needs, pictures too (["https://api.vendor.com"]): a person allows them at siteRequest.reviewUrl.'
           ),
         reasoning: z
           .string()
