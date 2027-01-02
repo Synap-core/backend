@@ -726,13 +726,26 @@ describe("what it costs to bring words in", () => {
   }, 120_000);
 });
 
+/** A word no other part uses: letters only, a different one for each `i` and `k`. */
+const uniq = (i: number, k: number) =>
+  i
+    .toString(26)
+    .replace(/\d/g, (d) => "qrstuvwxyz"[Number(d)]!)
+    .padStart(3, "a") + "abcdefghij"[k];
+/**
+ * The first paragraph of part `i`: nine words of its own, so that no other
+ * paragraph looks like it (two look-alikes cannot be told apart when one is
+ * reworded, and the names then say removed and new, as they should).
+ */
+const lead = (i: number, word: string) =>
+  `${Array.from({ length: 9 }, (_, k) => uniq(i, k)).join(" ")} with ${word} words in it.`;
 /** A long document: `parts` headings, two paragraphs under each. */
 const longDocument = (parts: number, word = "some") =>
   "# Plan\n\n" +
   Array.from(
     { length: parts },
     (_, i) =>
-      `## Part ${i}\n\nA paragraph of part ${i}, with ${word} words in it.\n\nAnd a second one for part ${i}.\n\n`
+      `## Part ${i}\n\n${lead(i, word)}\n\n${Array.from({ length: 9 }, (_, k) => uniq(i, k + 1)).join(" ")} closes part ${i}.\n\n`
   ).join("");
 
 describe("at the limit of what a deck holds", () => {
@@ -776,10 +789,7 @@ describe("at the limit of what a deck holds", () => {
     );
     let reworded = text;
     for (const i of changed)
-      reworded = reworded.replace(
-        `A paragraph of part ${i}, with some words in it.`,
-        `A paragraph of part ${i}, with few words in it.`
-      );
+      reworded = reworded.replace(lead(i, "some"), lead(i, "few"));
     await editDocument(sourceId, reworded);
     expect((await source(pageId)).newest).toEqual({
       state: "ready",
@@ -794,10 +804,8 @@ describe("at the limit of what a deck holds", () => {
     });
     const after = await caller().slides({ documentId: pageId });
     if (after.state !== "ready") throw new Error(after.state);
-    expect(JSON.stringify(after.deck)).toContain("of part 0, with few words");
-    expect(JSON.stringify(after.deck)).not.toContain(
-      "of part 0, with some words"
-    );
+    expect(JSON.stringify(after.deck)).toContain(lead(0, "few"));
+    expect(JSON.stringify(after.deck)).not.toContain(lead(0, "some"));
   }, 300_000);
 
   it("past it: the page opens as a page in the editor, and the line and the press still work", async () => {
@@ -807,13 +815,7 @@ describe("at the limit of what a deck holds", () => {
     expect((await caller().slides({ documentId: pageId })).state).toBe(
       "too_large"
     );
-    await editDocument(
-      sourceId,
-      text.replace(
-        "A paragraph of part 3, with some words in it.",
-        "A paragraph of part 3, with few words in it."
-      )
-    );
+    await editDocument(sourceId, text.replace(lead(3, "some"), lead(3, "few")));
     expect((await source(pageId)).newest).toEqual({
       state: "ready",
       page: 1,
@@ -822,6 +824,6 @@ describe("at the limit of what a deck holds", () => {
       removed: 0,
     });
     expect(await press(pageId, 1)).toEqual({ revision: 2, texts: 1 });
-    expect(await html(pageId)).toContain("of part 3, with few words");
+    expect(await html(pageId)).toContain(lead(3, "few"));
   }, 300_000);
 });
