@@ -11,6 +11,7 @@
  * (`userId`) and provider, under every key an earlier delivery may have
  * used: the address, and the record that holds it.
  */
+import { createHash } from "node:crypto";
 import {
   and,
   asc,
@@ -30,6 +31,35 @@ export interface SenderConversation {
   externalId: string;
   /** The record the address matches: a NEW conversation binds to it. */
   contextEntityId: string | null;
+}
+
+const digest = (value: string) =>
+  createHash("sha256").update(value).digest("hex");
+
+/** What every fingerprint begins with. No address is read out of such a key. */
+export const FINGERPRINT_PREFIX = "unaddressed:";
+
+const fingerprintsOf = (userId: string) =>
+  `${FINGERPRINT_PREFIX}${digest(userId).slice(0, 16)}:`;
+
+/** Is `key` a fingerprint of this person's: their prefix, then a digest? */
+export function isOwnFingerprint(userId: string, key: string): boolean {
+  const theirs = fingerprintsOf(userId);
+  return (
+    key.startsWith(theirs) && /^[0-9a-f]{64}$/.test(key.slice(theirs.length))
+  );
+}
+
+/**
+ * The key of a conversation that is its person's own in the pod's mailbox
+ * (`resolveOrCreateExternalChannel`): a fingerprint of the person and of the
+ * key they named, whatever it is. It gives no address to answer and holds
+ * nobody else's key. A key that is one of theirs already is kept.
+ */
+export function ownFingerprint(userId: string, key: string): string {
+  if (isOwnFingerprint(userId, key)) return key;
+  const named = key.includes("@") ? key.trim().toLowerCase() : key;
+  return `${fingerprintsOf(userId)}${digest(named)}`;
 }
 
 /** The record the sender's address matches, or null. */
@@ -60,12 +90,11 @@ export async function senderConversation(args: {
   email: string;
 }): Promise<SenderConversation> {
   const matched = await addressMatch(args.userId, args.email);
+  const named = [args.email, args.email.trim().toLowerCase(), matched].filter(
+    (k): k is string => !!k
+  );
   const keys = [
-    ...new Set(
-      [args.email, args.email.trim().toLowerCase(), matched].filter(
-        (k): k is string => !!k
-      )
-    ),
+    ...new Set([...named, ...named.map((k) => ownFingerprint(args.userId, k))]),
   ];
   const existing = await db.query.channels.findFirst({
     where: and(

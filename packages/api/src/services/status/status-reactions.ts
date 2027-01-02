@@ -118,6 +118,8 @@ const EFFECT_TARGET: Record<
   tell_automation_broken: null,
   // The room's cards; no status.
   converge_asks: null,
+  // What started a playbook is switched off through the rule door; no status.
+  retire_playbook_starts: null,
 };
 
 /** Does this rule fire when this subject moves? Pure. */

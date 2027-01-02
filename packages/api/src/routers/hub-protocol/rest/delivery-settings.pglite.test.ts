@@ -549,6 +549,56 @@ describe("an AI post that leaves the pod", () => {
     expect(h.out).toEqual([]);
   });
 
+  it("to the pod's mailbox, a standing yes counts from a pod admin who sees the conversation", async () => {
+    const mail = randomUUID();
+    const pod = randomUUID();
+    await q(
+      `insert into channels (id, user_id, title, channel_type, status, external_source, external_id, metadata)
+       values ($1,$2,'Mail','external','active','proton','mail','{"participantExternalId":"client@example.com"}'::jsonb)`,
+      [mail, OWNER]
+    );
+    await q(`update workspaces set settings = settings || $1::jsonb`, [
+      JSON.stringify({
+        deliveryPreferences: {
+          ai_insight: {
+            surfaces: [
+              { kind: "external", provider: "proton", channelRef: "mail" },
+            ],
+          },
+        },
+        deliveryTargets: { "proton:mail": { setBy: OWNER } },
+      }),
+    ]);
+    try {
+      // OWNER runs this space, and is not a pod admin.
+      await post("One");
+      expect(h.out).toEqual([]);
+      const waiting = await requests();
+      expect(waiting).toHaveLength(1);
+      await expect(approve(waiting[0]!)).rejects.toThrow(
+        /a pod admin sends it/
+      );
+      expect(h.out).toEqual([]);
+
+      await q(
+        `insert into workspaces (id, name, owner_id, system_slug, settings) values ($1,'Pod',$2,'pod-admin','{}'::jsonb)`,
+        [pod, OWNER]
+      );
+      await q(
+        `insert into workspace_members (id, workspace_id, user_id, role) values (gen_random_uuid(),$1,$2,'owner')`,
+        [pod, OWNER]
+      );
+      await post("Two");
+      expect(h.out).toEqual([{ to: "mail", text: "Two" }]);
+      await approve(waiting[0]!);
+      expect(h.out.map((m) => m.text)).toEqual(["Two", "One"]);
+    } finally {
+      await q(`delete from workspace_members where workspace_id = $1`, [pod]);
+      await q(`delete from workspaces where id = $1`, [pod]);
+      await q(`delete from channels where id = $1`, [mail]);
+    }
+  });
+
   it("counts against 3 an hour, sent or asked", async () => {
     await setRules();
     for (const text of ["1", "2", "3"]) await post(text);

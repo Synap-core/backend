@@ -12,7 +12,7 @@
     "hub route": { "doors": 593, "withRule": 39, "withoutRule": 554 },
     "ai tool": { "doors": 146, "withRule": 20, "withoutRule": 126 },
     "automation step": { "doors": 38, "withRule": 1, "withoutRule": 37 },
-    "reaction effect": { "doors": 33, "withRule": 0, "withoutRule": 33 }
+    "reaction effect": { "doors": 34, "withRule": 1, "withoutRule": 33 }
   },
   "doors": [
     {
@@ -19378,6 +19378,18 @@
       "key": null,
       "rule": null,
       "from": null
+    },
+    {
+      "kind": "reaction effect",
+      "name": "retire_playbook_starts",
+      "key": null,
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "playbooks", "field": "playbookId" }
+      },
+      "from": "written"
     },
     {
       "kind": "reaction effect",

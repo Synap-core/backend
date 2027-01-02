@@ -48,6 +48,10 @@ import {
   recordChannelOrigin,
   type ChannelOrigin,
 } from "../services/channels/channel-origin.js";
+import {
+  MAILBOX_REGISTER_MESSAGE,
+  mayRegisterConversation,
+} from "../services/connectors/sees-conversation.js";
 import { assertProposalVisibleTo } from "./proposal-visibility.js";
 import {
   channelVisibilityWhere,
@@ -364,6 +368,12 @@ export async function resolveOrCreateChannel(
         code: "BAD_REQUEST",
         message:
           'externalSource and externalId are required for channelType="external"',
+      });
+    }
+    if (!(await mayRegisterConversation(userId, externalSource))) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: MAILBOX_REGISTER_MESSAGE,
       });
     }
     // ONE external door: race-safe upsert on (externalSource, externalId), plus

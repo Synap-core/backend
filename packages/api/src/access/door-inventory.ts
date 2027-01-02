@@ -40,6 +40,7 @@ import {
   toolDefinition,
   type ToolDefinition,
 } from "../routers/mcp/define-tool.js";
+import { REACTION_EFFECT_DOORS } from "../services/reactions/effect-doors.js";
 import {
   FLOW_NODE_TYPES,
   FLOW_OUTPUT_TYPES,
@@ -295,9 +296,13 @@ function stepDoors(): Door[] {
   ];
 }
 
-function effectDoors(): Door[] {
-  return [...new Set(BUILT_IN_REACTIONS.map((r) => r.do.effect))].map((name) =>
-    door({ kind: "reaction effect", name, key: null }, undefined, null)
+/** `rules` and `effects` are the served ones unless a test passes its own. */
+export function effectDoors(
+  rules: Partial<Record<string, DoorRule>> = REACTION_EFFECT_DOORS,
+  effects: readonly string[] = BUILT_IN_REACTIONS.map((r) => r.do.effect)
+): Door[] {
+  return [...new Set(effects)].map((name) =>
+    door({ kind: "reaction effect", name, key: null }, rules[name], null)
   );
 }
 

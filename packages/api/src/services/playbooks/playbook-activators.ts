@@ -82,6 +82,7 @@ import {
 import {
   db,
   skills,
+  automations,
   playbooks,
   PAUSED_WITH_PLAYBOOK,
   personTimeZone,
@@ -155,6 +156,33 @@ export function activatorSeedTemplate(playbookId: string): string {
  */
 export function workerSeedTemplate(playbookId: string): string {
   return `playbook-worker:${playbookId}`;
+}
+
+/**
+ * Would anything still START this playbook: does a rule of either of its seed
+ * namespaces have an automation that is ACTIVE? (A switched-off extension
+ * pauses those itself, so there is nothing for the reaction to do.)
+ */
+export async function hasActiveStart(playbookId: string): Promise<boolean> {
+  const byTemplate = await rulesOfSeedTemplates([
+    activatorSeedTemplate(playbookId),
+    workerSeedTemplate(playbookId),
+  ]);
+  for (const rules of byTemplate.values()) {
+    for (const rule of rules) {
+      const ids = await readRuleAutomationIds(rule.id);
+      if (ids.length === 0) continue;
+      const [live] = await db
+        .select({ id: automations.id })
+        .from(automations)
+        .where(
+          and(inArray(automations.id, ids), eq(automations.status, "active"))
+        )
+        .limit(1);
+      if (live) return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -749,6 +777,14 @@ export async function applyPlaybookActivators(input: {
   atStart?: boolean;
   /** Absent: a person's own save, or a pass with no template. */
   triggers?: TriggersOnUpdate;
+  /**
+   * ONLY retire the starts this playbook made, and only while its STORED
+   * status is not `active` (read here, at run time: one re-activated since
+   * does nothing). A non-active playbook declares no start, so the pass can
+   * create, change or re-activate none. Used by
+   * `builtin:left-playbook-retires-its-starts`, as the owner, no agent.
+   */
+  retireOnly?: boolean;
 }): Promise<ApplyPlaybookActivatorsResult> {
   const prev = inFlight.get(input.playbookId) ?? Promise.resolve();
   const run = prev.catch(() => undefined).then(() => applyOnce(input));
@@ -768,6 +804,7 @@ async function applyOnce(input: {
   ownerUserId?: string;
   atStart?: boolean;
   triggers?: TriggersOnUpdate;
+  retireOnly?: boolean;
 }): Promise<ApplyPlaybookActivatorsResult> {
   const [pb] = await db
     .select({
@@ -790,6 +827,10 @@ async function applyOnce(input: {
       status: "no_playbook",
       outcomes: [],
     };
+  }
+  // Retire only: a playbook live again before this ran keeps its starts.
+  if (input.retireOnly && pb.status === "active") {
+    return { playbookId: pb.id, status: "applied", outcomes: [] };
   }
   const stored = readPlaybookProcess(pb.subjectProfile);
   if (stored.activatorsInvalid) {
@@ -1143,10 +1184,13 @@ async function applyOnce(input: {
     if (entry && !entry.retired && hit) entry.linkedPlaybookId = hit.id;
   }
 
-  // Switching off a start this playbook made is part of changing the
-  // playbook: the right to change it is enough (`setWorkerPaused` does the
-  // same). Without it an agent's archive left the rule firing. Only ever with
-  // `draft: true`. A pod-wide playbook names no space, so no named permission.
+  // A KEY acting for a person (a connected app with `playbook.update`, no
+  // `rule.update`) is stopped only at rung 0 (the key's grant) when it archives
+  // a playbook or removes one of its starts: the right to change the playbook
+  // is enough there. Only ever with `draft: true`. It does not lift an AGENT's
+  // own limits: an agent's archive is retired by the reaction
+  // (`builtin:left-playbook-retires-its-starts`). A pod-wide playbook names no
+  // space, so no named permission.
   const asPlaybookChange = pb.workspaceId
     ? {
         grantNamedPermission: {

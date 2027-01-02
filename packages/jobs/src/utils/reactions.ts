@@ -484,7 +484,12 @@ export type ReactionDo =
    * its room's question cards are converged on its asks (api
    * `focus-sessions/room-projector.ts`). An act: it moves no status.
    */
-  | { effect: "converge_asks" };
+  | { effect: "converge_asks" }
+  /**
+   * A playbook left `active`: RETIRE the starts it made (`applyPlaybookActivators`,
+   * `retireOnly`, as its owner). An act: it moves no status of its own.
+   */
+  | { effect: "retire_playbook_starts" };
 
 export type ReactionEffectKey = ReactionDo["effect"];
 
@@ -822,6 +827,8 @@ export type ReactionActTargetType =
   | "automation_run"
   | "apiKey"
   | "relation"
+  /** A playbook whose starts are retired (no status door of ours moves it). */
+  | "playbook"
   /** A reviewed import: it has no row of its own. */
   | "hydration"
   /** Something reported from outside: the act moves the work it is about. */

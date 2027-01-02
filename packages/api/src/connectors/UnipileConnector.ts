@@ -18,6 +18,7 @@ import type {
   WebhookEvent,
 } from "./MessagingConnector.js";
 import { UNIPILE_V2_BASE_URL } from "./unipile-connection.js";
+import { connectorRegistry } from "./ConnectorRegistry.js";
 import { signClaimState, verifyClaimState } from "./messaging-claim-state.js";
 
 // Unipile API v2 (developer.unipile.com/v2.0, OpenAPI 2.62.0). One global host,
@@ -252,6 +253,30 @@ function toSynapProvider(provider: string): string {
   return p === "google" ? "gmail" : p;
 }
 
+/** Synap provider ids Unipile serves → its own names (lowercase only). */
+const UNIPILE_PROVIDERS: Record<string, string> = {
+  linkedin: "linkedin",
+  whatsapp: "whatsapp",
+  telegram: "telegram",
+  instagram: "instagram",
+  gmail: "google",
+  outlook: "outlook",
+};
+
+/**
+ * Does `named` say another service than the account's `own`? Both go through
+ * the one mapping chats and accounts use. A name the pod does not know says
+ * nothing: a chat can carry one of its own.
+ */
+export function namesAnotherService(named: string, own: string): boolean {
+  const said = toSynapProvider(named);
+  if (said === toSynapProvider(own)) return false;
+  return (
+    Object.hasOwn(UNIPILE_PROVIDERS, said) ||
+    connectorRegistry.get(said)?.kind === "messaging"
+  );
+}
+
 /**
  * Account status → messaging_accounts status. `partial` (a product needs
  * authentication) and `errored` need the person; `degraded` still serves.
@@ -266,16 +291,8 @@ function toAccountStatus(
 
 /** Synap provider ids → Unipile v2 hosted-auth `providers` (lowercase only). */
 function toUnipileProviders(providers?: string[]): string[] | "*:MESSAGING" {
-  const map: Record<string, string> = {
-    linkedin: "linkedin",
-    whatsapp: "whatsapp",
-    telegram: "telegram",
-    instagram: "instagram",
-    gmail: "google",
-    outlook: "outlook",
-  };
   const mapped = (providers ?? [])
-    .map((p) => map[p.toLowerCase()])
+    .map((p) => UNIPILE_PROVIDERS[p.toLowerCase()])
     .filter((p): p is string => !!p);
   return mapped.length > 0 ? mapped : "*:MESSAGING";
 }

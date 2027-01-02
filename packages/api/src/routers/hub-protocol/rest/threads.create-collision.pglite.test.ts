@@ -59,11 +59,15 @@ async function theirs(channelType: string, externalId: string) {
   return id;
 }
 
-function create(externalId: string) {
+function create(
+  externalId: string,
+  externalSource = "open-webui",
+  userId = ME
+) {
   const app = new OpenAPIHono();
   app.use("*", async (c, next) => {
     const vars = {
-      userId: ME,
+      userId,
       scopes: ["hub-protocol.write"],
       apiKeyId: "key-1",
       keyType: "hub_inbound",
@@ -76,9 +80,9 @@ function create(externalId: string) {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
-      userId: ME,
+      userId,
       workspaceId: WS,
-      externalSource: "open-webui",
+      externalSource,
       externalId,
     }),
   });
@@ -99,5 +103,37 @@ describe("POST /threads on an outside id already held", () => {
     const res = await create("chat-shared");
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ id, reused: true });
+  });
+});
+
+describe("POST /threads on a key of the pod's mailbox", () => {
+  const KEY = "client@example.com";
+  const kept = async () =>
+    (
+      await client.query(
+        `select user_id from channels where external_id = $1`,
+        [KEY]
+      )
+    ).rows;
+
+  it("a member holds none; a pod admin does", async () => {
+    const POD = randomUUID();
+    await client.query(
+      `insert into workspaces (id, owner_id, name, system_slug) values ($1, $2, 'Pod', 'pod-admin')`,
+      [POD, OTHER]
+    );
+    for (const space of [POD, WS])
+      await client.query(
+        `insert into workspace_members (id, workspace_id, user_id, role) values (gen_random_uuid(), $1, $2, 'owner')`,
+        [space, OTHER]
+      );
+    expect((await create(KEY, "proton")).status).toBe(403);
+    expect(await kept()).toEqual([]);
+    expect((await create(KEY, "proton", OTHER)).status).toBe(200);
+    expect(await kept()).toEqual([{ user_id: OTHER }]);
+  });
+
+  it("a member holds a key of another service", async () => {
+    expect((await create("chat-mine")).status).toBe(200);
   });
 });
