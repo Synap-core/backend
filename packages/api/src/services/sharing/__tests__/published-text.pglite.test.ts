@@ -11,7 +11,8 @@
  *     cannot be saved publishes nothing: a link already out keeps its version;
  *   - a released document publishes its release, saves nothing, and is not said
  *     to have changed; a web page, a file and a record with no document publish
- *     as they did; so does somebody who may not edit the text;
+ *     as they did; so does somebody who reads the text and may not edit it;
+ *     somebody who can't open it publishes nothing;
  *   - an agent's request saves nothing and names the version there was;
  *   - the state compares the texts: a version cut with nothing changed is no
  *     change, and what could not be read is never "same". The header button's
@@ -119,8 +120,9 @@ import { PUBLISHED_TEXT_MESSAGE } from "../published-text.js";
 
 const A = randomUUID(); // owns the spaces and the texts
 const AG = randomUUID(); // A's agent
-const ED = randomUUID(); // an editor of W, and of nothing else
+const ED = randomUUID(); // an editor of W, who only reads READS
 const W = randomUUID();
+const READS = randomUUID(); // a space ED reads, and may not write in
 const ELSEWHERE = randomUUID(); // a space ED is not in
 
 const caller = (userId = A, over: Record<string, unknown> = {}) =>
@@ -260,6 +262,13 @@ beforeAll(async () => {
       [
         [A, "owner"],
         [ED, "editor"],
+      ],
+    ],
+    [
+      READS,
+      [
+        [A, "owner"],
+        [ED, "viewer"],
       ],
     ],
     [ELSEWHERE, [[A, "owner"]]],
@@ -446,8 +455,8 @@ describe("what is published as it always was", () => {
     expect(out.status).toBe("published");
   });
 
-  it("by somebody who may not edit the text: the version there is, and never said to be the text as it is", async () => {
-    const doc = await seed("one", { space: ELSEWHERE });
+  it("by somebody who reads the text and may not edit it: the version there is, and never said to be the text as it is", async () => {
+    const doc = await seed("one", { space: READS });
     await typed(doc, "not theirs to save");
     const { token } = await publish(doc, ED);
     expect(await read(token!)).toBe("one");
@@ -455,6 +464,13 @@ describe("what is published as it always was", () => {
     expect(await status(doc, ED)).toEqual({ text: "held", behind: false });
     // Whoever may edit it can bring the link up to the text.
     expect(await status(doc, A)).toEqual({ text: "changed", behind: true });
+  });
+
+  it("by somebody who can't open the text: refused, and nothing is published", async () => {
+    const doc = await seed("one", { space: ELSEWHERE });
+    await expect(publish(doc, ED)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(await pinned(doc)).toBeUndefined();
+    expect(await versions(doc)).toHaveLength(1);
   });
 
   it("an agent's request: nothing is saved, and it names the version there was", async () => {
