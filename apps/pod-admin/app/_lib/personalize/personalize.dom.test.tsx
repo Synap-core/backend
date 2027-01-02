@@ -2227,6 +2227,19 @@ describe("the note on a made page", () => {
       expect(host.innerHTML).toBe("");
     });
 
+    it("says it in French: how many texts changed, and how many stay as they are", () => {
+      setAmbientCatalogLocale("fr");
+      h.source = follows(ready({ texts: 2, left: 2 }));
+      mount(<SourceChangedNote pageId={PAGE} />);
+      expect(host.textContent).toContain(
+        "4 textes ont changé dans le document."
+      );
+      expect(host.textContent).toContain(
+        "2 textes n’ont pas pu être mis à jour : ils restent tels quels."
+      );
+      expect(named("Utiliser les derniers mots")).toBeDefined();
+    });
+
     it("whoever the press would refuse is told the count, and is not offered it", () => {
       h.source = follows(ready({ mayPress: false }));
       mount(<SourceChangedNote pageId={PAGE} />);
