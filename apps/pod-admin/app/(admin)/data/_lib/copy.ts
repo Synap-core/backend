@@ -11,7 +11,7 @@ export const en = {
   "types.all": "Show all types",
   "types.fewer": "Show fewer",
   "types.failed": "Couldn’t load the types.",
-  records: "Records",
+  records: "Entities",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -21,7 +21,7 @@ export const fr: Catalog<typeof en> = {
   "types.all": "Afficher tous les types",
   "types.fewer": "Afficher moins",
   "types.failed": "Impossible de charger les types.",
-  records: "Fiches",
+  records: "Entités",
 };
 
 export const DATA_CATALOGS = { en, fr };

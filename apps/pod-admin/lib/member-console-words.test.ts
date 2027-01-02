@@ -35,6 +35,8 @@ const BANNED: Record<"en" | "fr", RegExp> = {
  * Justified exceptions, by catalog file and keys. Each key must still exist
  * and still hold a banned word (checked below), so this list cannot rot.
  */
+const ENTITIES =
+  "'Entities' is the page's approved name (founder, 29 Dec 2026).";
 const ADMIN_ONLY = "Drawn for an admin only, in a catalog a member shares.";
 const OWNER_ONLY = "Home's first day, the owner's lines only.";
 const ALLOWED: ReadonlyArray<{
@@ -52,16 +54,18 @@ const ALLOWED: ReadonlyArray<{
     keys: ["advanced.proposalId"],
     why: "Same: the Advanced block's id label; a member does not see Advanced.",
   },
+  { file: "app/(admin)/data/_lib/copy.ts", keys: ["records"], why: ENTITIES },
   {
     file: "app/(admin)/entities/copy.ts",
     keys: [
+      "title",
       "view.label",
       "map.description",
       "graph.label",
       "graph.panel",
       "graph.goneBody",
     ],
-    why: ADMIN_ONLY,
+    why: ENTITIES,
   },
   {
     file: "app/_lib/projects-home/copy.ts",

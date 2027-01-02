@@ -7,7 +7,7 @@
 import type { Catalog } from "@synap-core/types/i18n";
 
 export const en = {
-  title: "Records",
+  title: "Entities",
   "map.description": "Every entity you can read, and how they link.",
   "view.label": "Entities view",
   "view.map": "Map",
@@ -50,7 +50,7 @@ export const en = {
 } as const;
 
 export const fr: Catalog<typeof en> = {
-  title: "Fiches",
+  title: "Entités",
   "map.description": "Chaque entité que vous pouvez lire, et leurs liens.",
   "view.label": "Vue des entités",
   "view.map": "Carte",
