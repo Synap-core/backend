@@ -153,6 +153,12 @@ import {
   podAppsStatusForManager,
   renewPodAppForManager,
 } from "./pod-app-renewal.js";
+import {
+  readPodAppPolicy,
+  setPodAppManagerMayRenew,
+  trustPodApp,
+  untrustPodApp,
+} from "./pod-app-policy.js";
 import { invalidatePresenceMode } from "./presence/mode.js";
 import {
   PRESENCE_REQUIRED,
@@ -1888,6 +1894,52 @@ describe("T — a trusted app acts as the person; only a person's tap approves (
     }
     // Back to the same document: it holds again (it was paused, not erased).
     expect(await podAppTrusted(TRUSTED)).toBe(true);
+  });
+
+  it("two changes made at once both hold, whichever comes first", async () => {
+    const other = `${TRUSTED}?other`;
+    const trustOther = () =>
+      trustPodApp({
+        trust: { clientId: other, documentSha256: "o", trustedBy: ADMIN },
+      });
+    const end = () => untrustPodApp({ clientId: TRUSTED, changedBy: ADMIN });
+    for (const order of [
+      [end, trustOther],
+      [trustOther, end],
+    ]) {
+      await caller(ADMIN).adminTrustApp({ clientId: TRUSTED });
+      await untrustPodApp({ clientId: other, changedBy: ADMIN });
+      await Promise.all(order.map((change) => change()));
+      const { trusted } = await readPodAppPolicy();
+      expect(trusted.map((t) => t.clientId)).toEqual([other]);
+    }
+  });
+
+  it("each change writes only what it is about", async () => {
+    await caller(ADMIN).adminSetPolicy({ mode: "approved_only" });
+    await caller(ADMIN).adminTrustApp({ clientId: TRUSTED });
+    await caller(ADMIN).adminApprovePodApp({ clientId: TRUSTED });
+    await setPodAppManagerMayRenew({ allowed: false, changedBy: ADMIN });
+    const before = await readPodAppPolicy();
+    expect(before).toMatchObject({
+      mode: "approved_only",
+      managerMayRenew: false,
+      approved: [{ clientId: TRUSTED }],
+      trusted: [{ clientId: TRUSTED }],
+    });
+    await caller(ADMIN).adminRevokePodApproval({ clientId: TRUSTED });
+    expect(await readPodAppPolicy()).toMatchObject({
+      mode: "approved_only",
+      managerMayRenew: false,
+      approved: [],
+      trusted: before.trusted,
+    });
+    await caller(ADMIN).adminSetPolicy({ mode: "all" });
+    expect(await readPodAppPolicy()).toMatchObject({
+      mode: "all",
+      managerMayRenew: false,
+      trusted: before.trusted,
+    });
   });
 
   it("untrust clears it at once, and says so as an event", async () => {
