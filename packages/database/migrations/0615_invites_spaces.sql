@@ -1,0 +1,14 @@
+-- 0615: a pod invitation can name the spaces it gives, each with its right.
+--
+-- A pod invite seated the person in every space open to the pod with one role;
+-- a members-only space needed an invitation of its own. The list the inviter
+-- ticked is now kept on the invite: [{ "id": <space>, "role": "editor" |
+-- "viewer" }]. The accept (`acceptInviteFor`, @synap/api
+-- routers/workspaces/accept-invite-for.ts) seats the person in those spaces and
+-- no other. No foreign key: a space gone since is skipped at the accept.
+--
+-- NULL = no list, the invitation keeps its meaning (the spaces open to the
+-- pod). EXPAND only: a release that does not read the column gives the
+-- invite's `role` in every open space: it is "editor" only when each of them is
+-- in the list as editor, else "viewer".
+ALTER TABLE "invites" ADD COLUMN IF NOT EXISTS "spaces" jsonb;

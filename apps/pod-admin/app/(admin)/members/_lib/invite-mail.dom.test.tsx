@@ -22,8 +22,9 @@ vi.mock("../../../../lib/trpc", () => {
         workspaces: { ownerChange: idle, listInvites: idle },
       }),
       workspaces: {
-        adminListAll: query([]),
-        podInviteSpaces: query([{ name: "Research" }]),
+        podInviteSpaces: query([
+          { id: "s1", name: "Research", description: null, openToPod: true },
+        ]),
         createInvite: {
           useMutation: () => ({ mutateAsync: async () => h.answer }),
         },
@@ -112,10 +113,7 @@ afterEach(() => {
 });
 
 const add = () =>
-  sent(
-    <AddPeopleModal isOpen onClose={() => undefined} />,
-    "Send the invitation"
-  );
+  sent(<AddPeopleModal isOpen onClose={() => undefined} />, "Invite");
 const own = () =>
   sent(
     <ChangeOwnerModal isOpen onClose={() => undefined} />,

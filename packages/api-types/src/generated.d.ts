@@ -7518,6 +7518,11 @@ export interface WorkspaceSettings {
  * or one page and nothing else (`page`, 0588).
  */
 export type InviteType = "page" | "pod" | "project" | "workspace";
+/** One space a pod invite names, and what the person may do there. */
+export interface InviteSpaceSeat {
+	id: string;
+	role: "editor" | "viewer";
+}
 declare const views: import("drizzle-orm/pg-core").PgTableWithColumns<{
 	columns: {
 		category: import("drizzle-orm/pg-core").PgColumn<{
@@ -39597,6 +39602,13 @@ export interface AdminSpaceOverview {
 	/** Space ids whose `settings.defaultSources` point at this space. */
 	feeds: string[];
 }
+export interface InviteSpace {
+	id: string;
+	name: string;
+	description: string | null;
+	/** Every member of the pod reads it, invited into it or not. */
+	openToPod: boolean;
+}
 export type InviteAccepted = {
 	status: "accepted";
 	type: "workspace";
@@ -39610,10 +39622,11 @@ export type InviteAccepted = {
 	 * when it did not: the person keeps that step.
 	 */
 	cloudLinked?: true;
-	/** The spaces open to the pod, which the person is now in. */
+	/** The invite's spaces, which the person is now in, with their role. */
 	spaces?: Array<{
 		id: string;
 		name: string;
+		role: string;
 	}>;
 	status: "accepted";
 	type: "pod";
@@ -89317,6 +89330,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | {
 				email: string;
 				role?: "admin" | "editor" | "viewer" | undefined;
+				spaces?: {
+					id: string;
+					role: "editor" | "viewer";
+				}[] | undefined;
 				type: "pod";
 			};
 			meta: object;
@@ -89470,6 +89487,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				resourceId: string | null;
 				resourceType: "document" | "entity" | "view" | null;
 				role: string;
+				spaces: InviteSpaceSeat[] | null;
 				type: InviteType;
 				workspaceId: string | null;
 			}[];
@@ -89509,6 +89527,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				resourceId: string | null;
 				resourceType: "document" | "entity" | "view" | null;
 				role: string;
+				spaces: InviteSpaceSeat[] | null;
 				token: string;
 				type: InviteType;
 				workspace: {
@@ -89562,10 +89581,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		podInviteSpaces: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
 			meta: object;
-			output: {
-				id: string;
-				name: string;
-			}[];
+			output: InviteSpace[];
 		}>;
 		preflightFromDefinition: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
@@ -89591,6 +89607,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				role?: undefined;
 				shareId?: undefined;
 				spaceNames?: undefined;
+				spaces?: undefined;
 				type?: undefined;
 				workspaceName?: undefined;
 			} | {
@@ -89604,6 +89621,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				role: string;
 				shareId?: undefined;
 				spaceNames?: undefined;
+				spaces?: undefined;
 				type: "workspace";
 				workspaceName: string;
 			} | {
@@ -89617,6 +89635,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				role: string;
 				shareId: string;
 				spaceNames?: undefined;
+				spaces?: undefined;
 				type: "page";
 				workspaceName?: undefined;
 			} | {
@@ -89633,6 +89652,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				role: string;
 				shareId?: undefined;
 				spaceNames?: undefined;
+				spaces?: undefined;
 				type: "project";
 				workspaceName?: undefined;
 			} | {
@@ -89646,6 +89666,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				role: string;
 				shareId?: undefined;
 				spaceNames: string[] | null;
+				spaces: {
+					name: string;
+					role: "editor" | "owner" | "viewer";
+				}[] | null;
 				type: "pod";
 				workspaceName?: undefined;
 			} | null;

@@ -37,7 +37,6 @@ import {
   ensureTeamPersonForMember,
   detachTeamMemberFacet,
   backfillTeamPersonBridge as runBackfillTeamPersonBridge,
-  listPodInviteSpaces,
   notAnAppAgent,
   readIdentityKeepers,
   podMembers,
@@ -74,12 +73,22 @@ import {
 } from "../../utils/workspace-role.js";
 import { POD_ADMIN_SYSTEM_SLUG } from "@synap-core/types/console";
 import { auditLog } from "../../utils/audit-log.js";
-import { acceptInviteFor, isOwnershipInvite } from "./accept-invite-for.js";
+import {
+  acceptInviteFor,
+  isOwnershipInvite,
+  seatsOfPodInvite,
+} from "./accept-invite-for.js";
 import {
   endPendingInvitesOf,
   tellCpInvitesEnded,
   type EndedInvite,
 } from "./end-pending-invites.js";
+import {
+  assertMayInviteInto,
+  assertMayRenewInviteInto,
+  listInviteSpaces,
+  roleOfSeats,
+} from "./invite-spaces.js";
 import { checkHubRateLimit } from "../../utils/hub-protocol-rate-limit.js";
 import { isKnownInviteType } from "./invite-type.js";
 import { assertAnchorAdmin } from "../../services/sharing/anchor-admin.js";
@@ -769,6 +778,24 @@ export const inviteProcedures = {
           type: z.literal("pod"),
           email: z.string().email(),
           role: z.enum(["admin", "editor", "viewer"]).default("viewer"),
+          /**
+           * The spaces this invitation gives, each with its right: these and no
+           * other. `role` is then read from the list. Omitted: the spaces open
+           * to the pod, with `role`.
+           */
+          spaces: z
+            .array(
+              z.object({
+                id: z.string().uuid(),
+                role: z.enum(["editor", "viewer"]),
+              })
+            )
+            .max(500)
+            .refine(
+              (seats) => new Set(seats.map((s) => s.id)).size === seats.length,
+              "A space is named twice."
+            )
+            .optional(),
         }),
       ])
     )
@@ -796,7 +823,10 @@ export const inviteProcedures = {
             message: "Only pod owners and admins can send pod invites",
           });
         }
+        if (input.spaces) await assertMayInviteInto(ctx.userId, input.spaces);
       }
+      const spaces = input.type === "pod" ? (input.spaces ?? null) : null;
+      const role = spaces ? await roleOfSeats(spaces) : input.role;
 
       // An existing account for this email is never touched here. Naming an
       // email must not let an inviter delete, or later re-password, an account
@@ -814,7 +844,8 @@ export const inviteProcedures = {
           type: input.type,
           workspaceId: input.type === "workspace" ? input.workspaceId : null,
           email: input.email,
-          role: input.role,
+          role,
+          spaces,
           ...inviteTokenColumns(token),
           invitedBy: ctx.userId,
           expiresAt,
@@ -833,7 +864,7 @@ export const inviteProcedures = {
       const email = await deliverInvite({
         type: input.type,
         email: input.email,
-        role: input.role,
+        role,
         token: invite.token,
         workspaceId: input.type === "workspace" ? input.workspaceId : null,
         workspaceName: workspaceNameForSync,
@@ -850,10 +881,13 @@ export const inviteProcedures = {
     }),
 
   /**
-   * The spaces a pod invite seats the person in, by name: what the form says
-   * before it sends one. The gate of sending one (a pod owner or admin).
+   * The spaces the caller may put in a pod invitation (`listInviteSpaces`):
+   * what the form offers before it sends one. The gate of sending one (a pod
+   * owner or admin). A space only its own people manage is not in it.
    */
-  podInviteSpaces: podAdminProcedure.query(() => listPodInviteSpaces(db)),
+  podInviteSpaces: podAdminProcedure.query(({ ctx }) =>
+    listInviteSpaces(ctx.userId)
+  ),
 
   /**
    * List invites addressed to the current user email (recipient inbox): the
@@ -1031,6 +1065,10 @@ export const inviteProcedures = {
       if (!invite)
         throw new TRPCError({ code: "NOT_FOUND", message: "Invite not found" });
       await assertCanManageInvite(invite, ctx.userId);
+      // A link is what gives the spaces: one for a named list is made only for
+      // somebody who may give them.
+      if (invite.spaces)
+        await assertMayRenewInviteInto(ctx.userId, invite.spaces);
 
       const token = newInviteToken();
       const expiresAt = new Date(Date.now() + INVITE_TTL_MS);
@@ -1987,6 +2025,14 @@ export const inviteProcedures = {
           resource: share.resource,
         };
       } else {
+        // What accepting gives, by name. A change of owner is not a fan-out:
+        // it names none here.
+        const spaces = isOwnershipInvite(invite)
+          ? null
+          : (await seatsOfPodInvite(invite)).map(({ name, role }) => ({
+              name,
+              role,
+            }));
         return {
           expired: false as const,
           type: "pod" as const,
@@ -1994,11 +2040,9 @@ export const inviteProcedures = {
           role: invite.role,
           email: invite.email,
           expiresAt: invite.expiresAt,
-          // What accepting gives, by name. A change of owner is not a fan-out:
-          // it names none here.
-          spaceNames: isOwnershipInvite(invite)
-            ? null
-            : (await listPodInviteSpaces(db)).map((space) => space.name),
+          spaceNames: spaces?.map((space) => space.name) ?? null,
+          /** The same spaces, each with what the person may do there. */
+          spaces,
         };
       }
     }),

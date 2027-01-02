@@ -62,6 +62,8 @@ import {
   inviteSpacesLine,
   inviteTitle,
   isOwnershipSubject,
+  givenSpacesLine,
+  type GivenSpace,
   joinedHeadline,
   type AcceptRefusal,
   type InviteSubject,
@@ -78,6 +80,9 @@ type InvitePreview =
       email: string;
       expiresAt: Date;
       workspaceName?: string;
+      /** A pod invite: the spaces it gives. */
+      spaceNames?: string[] | null;
+      spaces?: GivenSpace[] | null;
       /** A record shared by email (`project`). */
       resourceTitle?: string | null;
       resource?: SharedRecord | null;
@@ -143,6 +148,8 @@ function rememberCloudJoin(token: string, subject: OpenInvite): void {
         inviterName: subject.inviterName,
         role: subject.role,
         workspaceName: subject.workspaceName,
+        spaceNames: subject.spaceNames,
+        spaces: subject.spaces,
         resourceTitle: subject.resourceTitle,
         resource: subject.resource,
         shareId: subject.shareId,
@@ -253,8 +260,15 @@ export function AcceptForm({
     async (preview: OpenInvite) => {
       setAcceptError(null);
       try {
-        await acceptMutation.mutateAsync({ token });
-        done(preview, true);
+        const accepted = await acceptMutation.mutateAsync({ token });
+        // The seats the pod answers are the ones held now: a space may have
+        // closed since the page was read, or the person already had a seat.
+        done(
+          accepted.type === "pod" && accepted.spaces
+            ? { ...preview, spaces: accepted.spaces }
+            : preview,
+          true
+        );
       } catch (err) {
         await refuse(acceptInviteRefusal(err), preview);
       }
@@ -1508,17 +1522,10 @@ function DoneBody({
 
 /** What the person was given, in plain words; a pod join with no space says so. */
 function GivenLine({ subject }: { subject: InviteSubject }) {
-  const t = inviteT();
-  if (subject.type !== "pod" || isOwnershipSubject(subject)) return null;
-  if (!subject.spaceNames) return null;
+  const line = isOwnershipSubject(subject) ? null : givenSpacesLine(subject);
+  if (!line) return null;
   return (
-    <p className="type-caption leading-relaxed text-foreground/85">
-      {subject.spaceNames.length > 0
-        ? t("done.gave", { names: subject.spaceNames.join(", ") })
-        : subject.inviterName
-          ? t("done.gaveNone", { inviter: subject.inviterName })
-          : t("done.gaveNoneYet")}
-    </p>
+    <p className="type-caption leading-relaxed text-foreground/85">{line}</p>
   );
 }
 

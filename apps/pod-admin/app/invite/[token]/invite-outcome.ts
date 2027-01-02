@@ -29,12 +29,19 @@ export interface InviteSubject {
   workspaceName?: string;
   /** A pod invite: the spaces accepting gets them into, by name. */
   spaceNames?: string[] | null;
+  /** The same spaces, each with what the person may do there. */
+  spaces?: GivenSpace[] | null;
   /** A record shared by email (`project`): its title, when it has one. */
   resourceTitle?: string | null;
   /** A record shared by email: where it opens once accepted. */
   resource?: SharedRecord | null;
   /** One page shared by name (`page`): the share it opens. */
   shareId?: string;
+}
+
+export interface GivenSpace {
+  name: string;
+  role: string;
 }
 
 /** The record a person invite names (`previewInvite` of type `project`). */
@@ -135,7 +142,38 @@ export function inviteLine(subject: InviteSubject): string {
         name: subject.workspaceName,
         role,
       })
-    : t("invite.join.podLine", { inviter, role });
+    : hasMixedRights(subject)
+      ? t("invite.join.podLineOnly", { inviter })
+      : t("invite.join.podLine", { inviter, role });
+}
+
+const isViewOnly = (space: GivenSpace) => space.role === "viewer";
+
+/** Some spaces to change, others only to read: no one role says it. */
+function hasMixedRights(subject: Pick<InviteSubject, "spaces">): boolean {
+  const spaces = subject.spaces ?? [];
+  return spaces.some(isViewOnly) && !spaces.every(isViewOnly);
+}
+
+/**
+ * A pod invite's spaces in running text, the ones only to read marked when the
+ * others are not. Null when the pod did not say.
+ */
+function spacesInWords(
+  subject: Pick<InviteSubject, "spaceNames" | "spaces">
+): string | null {
+  const t = inviteT();
+  if (!hasMixedRights(subject)) {
+    const names = subject.spaces?.map((s) => s.name) ?? subject.spaceNames;
+    return names ? names.join(", ") : null;
+  }
+  return (subject.spaces ?? [])
+    .map((space) =>
+      isViewOnly(space)
+        ? t("invite.spaces.viewOnly", { name: space.name })
+        : space.name
+    )
+    .join(", ");
 }
 
 /**
@@ -143,13 +181,29 @@ export function inviteLine(subject: InviteSubject): string {
  * Null for any other invite, and when the pod did not say.
  */
 export function inviteSpacesLine(
-  subject: Pick<InviteSubject, "type" | "spaceNames">
+  subject: Pick<InviteSubject, "type" | "spaceNames" | "spaces">
 ): string | null {
-  if (subject.type !== "pod" || !subject.spaceNames) return null;
+  const names = subject.type === "pod" ? spacesInWords(subject) : null;
+  if (names === null) return null;
   const t = inviteT();
-  return subject.spaceNames.length > 0
-    ? t("invite.spaces.some", { names: subject.spaceNames.join(", ") })
-    : t("invite.spaces.none");
+  return names ? t("invite.spaces.some", { names }) : t("invite.spaces.none");
+}
+
+/** The Done screen: the spaces the person is now in, or that there is none. */
+export function givenSpacesLine(
+  subject: Pick<InviteSubject, "type" | "spaceNames" | "spaces" | "inviterName">
+): string | null {
+  const names = subject.type === "pod" ? spacesInWords(subject) : null;
+  if (names === null) return null;
+  const t = inviteT();
+  if (!names) {
+    return subject.inviterName
+      ? t("done.gaveNone", { inviter: subject.inviterName })
+      : t("done.gaveNoneYet");
+  }
+  return subject.spaces?.some(isViewOnly)
+    ? t("done.gaveOpen", { names })
+    : t("done.gave", { names });
 }
 
 /** The Done headline: what was joined, and where. */

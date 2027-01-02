@@ -3699,6 +3699,12 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     column: "earlier_token_digests",
     addedBy: "0612_invites_earlier_links.sql",
   },
+  // The spaces a pod invite names (0615): every invite read names the column.
+  {
+    table: "invites",
+    column: "spaces",
+    addedBy: "0615_invites_spaces.sql",
+  },
   // A project invite (0529) names its project and the shared record: a
   // missing column fails every invite read (the drizzle select names them).
   {

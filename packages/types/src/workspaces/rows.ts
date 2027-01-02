@@ -86,6 +86,8 @@ export interface WorkspaceInvite {
   token: string;
   tokenDigest: string | null;
   earlierTokenDigests: string[] | null;
+  /** A pod invite that names its spaces, each with its right; null: no list. */
+  spaces: Array<{ id: string; role: "editor" | "viewer" }> | null;
   invitedBy: string;
   expiresAt: Date;
   createdAt: Date;
@@ -103,6 +105,7 @@ export interface NewWorkspaceInvite {
   token: string;
   tokenDigest?: string | null;
   earlierTokenDigests?: string[] | null;
+  spaces?: Array<{ id: string; role: "editor" | "viewer" }> | null;
   invitedBy: string;
   expiresAt: Date;
   createdAt?: Date;

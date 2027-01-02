@@ -262,6 +262,12 @@ export function isReadOnlyInviteType(
   return (READ_ONLY_INVITE_TYPES as readonly InviteType[]).includes(type);
 }
 
+/** One space a pod invite names, and what the person may do there. */
+export interface InviteSpaceSeat {
+  id: string;
+  role: "editor" | "viewer";
+}
+
 export const invites = pgTable("invites", {
   id: uuid("id").defaultRandom().primaryKey(),
 
@@ -296,6 +302,9 @@ export const invites = pgTable("invites", {
   // link of a pod or space invite does not end the ones already sent. At most
   // `MAX_EARLIER_LINKS`, digests only, never a token. NULL = none.
   earlierTokenDigests: text("earlier_token_digests").array(),
+  // A pod invite that names its spaces (0615): these seats and no other. NULL =
+  // no list (the spaces open to the pod, with `role`).
+  spaces: jsonb("spaces").$type<InviteSpaceSeat[]>(),
 
   // Metadata
   invitedBy: text("invited_by").notNull(), // userId

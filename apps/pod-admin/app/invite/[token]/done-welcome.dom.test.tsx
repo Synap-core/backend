@@ -16,6 +16,7 @@ import { createRoot, type Root } from "react-dom/client";
 
 const h = vi.hoisted(() => ({
   spaceNames: [] as string[],
+  accepted: {} as Record<string, unknown>,
   // One object per mount, as the query client gives: a new one at each render
   // would re-run the form's read effect for ever.
   preview: null as unknown,
@@ -45,7 +46,7 @@ vi.mock("../../../lib/trpc", () => ({
       acceptInvite: {
         useMutation: () => ({
           isPending: false,
-          mutateAsync: async () => ({}),
+          mutateAsync: async () => h.accepted,
         }),
       },
     },
@@ -121,6 +122,7 @@ const labels = () => [...host.querySelectorAll("a")].map((a) => a.textContent);
 beforeEach(() => {
   setPodAddress("https://pod.example.test");
   h.spaceNames = ["Studio"];
+  h.accepted = {};
   h.apps = { data: [], isError: false };
   host = document.createElement("div");
   document.body.appendChild(host);
@@ -166,6 +168,22 @@ describe("the Done screen welcomes the person", () => {
     expect(host.textContent).not.toContain("The apps your team uses");
     expect(host.textContent).not.toMatch(/error|failed|wrong/i);
     expect(host.textContent).toContain("You’re in pod.example.test");
+  });
+
+  it("names the spaces the pod really gave, and what is only to read", async () => {
+    h.spaceNames = ["Closed since", "Money", "Studio"];
+    h.accepted = {
+      type: "pod",
+      spaces: [
+        { id: "s1", name: "Money", role: "viewer" },
+        { id: "s2", name: "Studio", role: "editor" },
+      ],
+    };
+    await joined();
+    expect(host.textContent).toContain(
+      "You can now open Money (view only), Studio."
+    );
+    expect(host.textContent).not.toContain("Closed since");
   });
 
   it("no space joined: says so kindly and who to ask", async () => {

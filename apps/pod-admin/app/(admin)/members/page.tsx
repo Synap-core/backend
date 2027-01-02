@@ -150,6 +150,7 @@ function MembersInner() {
         <AddPeopleModal
           key={space ?? "pod"}
           spaceId={space}
+          spaceName={spaces.find((s) => s.id === space)?.name}
           isOpen={inviteDisclosure.isOpen}
           onClose={inviteDisclosure.onClose}
         />
