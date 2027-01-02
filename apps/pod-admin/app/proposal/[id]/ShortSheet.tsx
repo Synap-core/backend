@@ -314,7 +314,7 @@ export function ShortSheet({
     >
       <CardBody
         data-short-sheet={facts.kind}
-        className="gap-3 overflow-visible px-5 pb-0 pt-3"
+        className="gap-3 overflow-visible rounded-large bg-content1 px-5 pb-0 pt-3"
       >
         <div className="flex items-center justify-between gap-3">
           <p className="min-w-0 break-words type-caption text-foreground/75">
