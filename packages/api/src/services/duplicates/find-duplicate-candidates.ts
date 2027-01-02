@@ -344,6 +344,8 @@ export type DuplicateQuery =
        * leg of a kind that declares a near-twin posture (`near-twin.ts`).
        */
       description?: string | null;
+      /** `false` skips the near-twin leg: a caller asking only what stops an approval. */
+      nearTwins?: false;
     }
   | {
       subject: "playbook";
@@ -621,7 +623,11 @@ export async function findDuplicateCandidates(
     // words, among the records the caller sees. A leg that could not look is
     // `unchecked`, never `clear`.
     let nearTwins: NearTwinAnswer | null = null;
-    if (identity?.match !== "strong" && query.recordScope) {
+    if (
+      query.nearTwins !== false &&
+      identity?.match !== "strong" &&
+      query.recordScope
+    ) {
       nearTwins = await findNearTwins(database, {
         userId: query.userId,
         kind: query.profileSlug,

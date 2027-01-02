@@ -189,10 +189,12 @@ async function record(workspaceId: string | null): Promise<string> {
 const rowOf = (
   run: Record<string, unknown>,
   envelope: Record<string, unknown> = {},
-  workspaceId: string | null = W
+  workspaceId: string | null = W,
+  subjectUserId: string | null = PERSON
 ) => ({
   id: randomUUID(),
   workspaceId,
+  subjectUserId,
   targetType: "playbook",
   proposalType: "run",
   data: {
@@ -218,9 +220,15 @@ const grant: KeyGrant = {
 /** File the request and tap Approve in the app. */
 async function tap(row: ReturnType<typeof rowOf>) {
   await q(
-    `insert into proposals (id, status, proposal_type, target_type, target_id, data, comments, revision_history, workspace_id, created_at, updated_at)
-     values ($1, 'pending', 'run', 'playbook', $2, $3::jsonb, '[]'::jsonb, '[]'::jsonb, $4, now(), now())`,
-    [row.id, randomUUID(), JSON.stringify(row.data), row.workspaceId]
+    `insert into proposals (id, status, proposal_type, target_type, target_id, data, comments, revision_history, workspace_id, subject_user_id, created_at, updated_at)
+     values ($1, 'pending', 'run', 'playbook', $2, $3::jsonb, '[]'::jsonb, '[]'::jsonb, $4, $5, now(), now())`,
+    [
+      row.id,
+      randomUUID(),
+      JSON.stringify(row.data),
+      row.workspaceId,
+      row.subjectUserId,
+    ]
   );
   return runWithGrant(grant, () =>
     approveOrdinaryInApp({
@@ -305,6 +313,19 @@ describe("one safe run: the tap starts it, and only it", () => {
     );
     expect((await tap(row)).success).toBe(true);
     expect(h.ran).toEqual([{ id: row.id, thisRunOnly: true }]);
+  });
+
+  it("only the approver's own request: it starts as the person it is for", async () => {
+    const p = await playbook();
+    for (const subject of [randomUUID(), null]) {
+      await opensSheet(
+        rowOf({ playbookId: p.id }, {}, W, subject),
+        "run_needs_the_sheet"
+      );
+    }
+    // Refused before anyone's choice of agent is read.
+    expect(h.asked).toEqual([]);
+    expect((await tap(rowOf({ playbookId: p.id }))).success).toBe(true);
   });
 
   it("a person or a company, kept pod-wide, may be its record", async () => {

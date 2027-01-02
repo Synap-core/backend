@@ -30,7 +30,7 @@
  *             the approval links only when it is this capture's own raw text
  *   fields    {@link changesOnlyWhatWasJudged}: every property name is a field
  *             of the record's kind, so the approval writes it under that name;
- *             a create names no existing record
+ *             a create names no existing record and joins no project
  *   classes   not sensitive (`SENSITIVE_APPROVALS`, read WITHOUT the pod's
  *             switched-off rows), not filed as the person, no page-only reason
  *   undo      the pod's own undo planner says it can be undone
@@ -46,6 +46,17 @@
  * started: one run, stoppable from its page, whose every change to a record
  * goes through the pod's own rules for agents, and that sends, deletes, pays
  * and shares nothing. It stays `disruptive` in the pod's tables.
+ *
+ * LETTING A PROCESS GO ON (`focus_session/playbook.stage_gate`, founder,
+ * 31 Dec 2026) is a branch of the same kind: `ordinary-step.ts` says what
+ * passing a step does, and asks of the run and its playbook what a tapped run
+ * asks. Undo is not asked of it, for the same reason.
+ *
+ * A SIMPLE IMPORT (`entity/import.graph`, same day) is the third: records of
+ * the space it was filed for and links from them (`ordinary-import.ts`). It
+ * creates records, so undo IS asked of it.
+ *
+ * EVERY YES NAMES ONE KIND ({@link OrdinaryKind}).
  *
  * REFUSING in the app ({@link inAppRefusalVerdict}): whoever may say yes with a
  * tap may say no with one. The same person, app, trust, space and authority
@@ -72,7 +83,6 @@ import {
   documents,
   entities,
   eq,
-  extractIdentitySignals,
   getDb,
   getRequestGrant,
   inArray,
@@ -114,10 +124,27 @@ import {
   computeCanReviewApproval,
 } from "../../routers/proposals/review-authority.js";
 import {
+  homesStayIn,
+  isPlainCreateOp,
+  mayMergeOntoExisting,
+  ORDINARY_COMPOSITE_MAX_OPS,
+} from "./ordinary-create-op.js";
+import { joinsAProject } from "./ordinary-project.js";
+import {
+  isImportDoor,
+  isOrdinaryImport,
+  isOrdinaryImportShape,
+} from "./ordinary-import.js";
+import {
   isOrdinaryRun,
   isOrdinaryRunShape,
   isRunDoor,
 } from "./ordinary-run.js";
+import {
+  isOrdinaryStep,
+  isOrdinaryStepShape,
+  isStepDoor,
+} from "./ordinary-step.js";
 
 /** The permission a connection must hold, in each space, for this lane. */
 export const ORDINARY_APPROVAL_PERMISSION = "proposal.approve_ordinary";
@@ -134,6 +161,8 @@ export type OrdinaryRefusal =
   | "needs_its_page"
   | "not_undoable"
   | "run_needs_the_sheet"
+  | "step_needs_the_sheet"
+  | "import_needs_the_sheet"
   | "refusal_destroys"
   | "not_readable_here"
   | "not_granted_here"
@@ -183,17 +212,6 @@ const ORDINARY_PAYLOAD_KEYS: ReadonlySet<string> = new Set([
   "baseRevision",
   "baseVersion",
   "resolvedWorkspaceId",
-]);
-
-/** The keys of one composite `create_entity` op that are plain content. */
-const ORDINARY_CREATE_OP_KEYS: ReadonlySet<string> = new Set([
-  "op",
-  "ref",
-  "profileSlug",
-  "title",
-  "description",
-  "properties",
-  "content",
 ]);
 
 /**
@@ -274,15 +292,8 @@ function isOrdinarySibling(
     case "sourceDocumentIds":
       return isIdList(value);
     // Where the records go: no project, and no space but the request's own.
-    case "homes": {
-      const homes = asBag(value);
-      const spaces = asBag(homes?.byWorkspace);
-      return (
-        emptyBag(homes?.byProject) &&
-        !!spaces &&
-        Object.keys(spaces).every((id) => id === p.workspaceId)
-      );
-    }
+    case "homes":
+      return homesStayIn(value, p.workspaceId);
     // Binds a chat channel to a new record.
     case "bindings":
       return isEmptyList(value);
@@ -300,31 +311,6 @@ function isOrdinarySibling(
     default:
       return true;
   }
-}
-
-/** A composite this large is applied by the background job, never in a tap. */
-const ORDINARY_COMPOSITE_MAX_OPS = 25;
-
-/**
- * Would this create carry a STRONG identity signal (email, phone, a profile or
- * site URL)? `entities.create` then MERGES it onto a matching existing record
- * and fills its empty fields, and the approval records nothing to undo
- * (`materialized: {}`, executors/entity.ts: "revert can never delete a row this
- * proposal did not create"). Such a create changes an existing record in a way
- * the pod cannot put back, so it is not ordinary. The same signals the create
- * door itself reads (`extractIdentitySignals`); a create with none cannot merge.
- */
-function mayMergeOntoExisting(
-  profileSlug: unknown,
-  properties: unknown
-): boolean {
-  const props = asBag(properties);
-  return (
-    !!props &&
-    extractIdentitySignals(props, {
-      kind: typeof profileSlug === "string" ? profileSlug : null,
-    }).length > 0
-  );
 }
 
 /** The proposal fields the verdict reads (a stored row fits). */
@@ -374,17 +360,7 @@ export function isOrdinaryShape(p: OrdinaryProposalRow): boolean {
       ops.length <= ORDINARY_COMPOSITE_MAX_OPS &&
       ops.every((raw) => {
         const op = asBag(raw);
-        return (
-          !!op &&
-          op.op === "create_entity" &&
-          Object.keys(op).every(
-            (k) =>
-              ORDINARY_CREATE_OP_KEYS.has(k) ||
-              // Naming the request's own space changes nothing.
-              (k === "targetWorkspaceId" && op[k] === p.workspaceId)
-          ) &&
-          !mayMergeOntoExisting(op.profileSlug, op.properties)
-        );
+        return !!op && isPlainCreateOp(op, p.workspaceId);
       })
     );
   }
@@ -488,7 +464,8 @@ async function isThisCapturesRaw(
  * A create under an id that names a record lands on that record.
  *
  * And a document the approval links to what it creates is one this request's
- * own capture kept ({@link isThisCapturesRaw}).
+ * own capture kept ({@link isThisCapturesRaw}). And a new record joins no
+ * project: its members would read it.
  */
 async function changesOnlyWhatWasJudged(
   p: OrdinaryProposalRow,
@@ -505,6 +482,15 @@ async function changesOnlyWhatWasJudged(
     ),
   ];
   if (linked.length > 0 && !(await isThisCapturesRaw(p, userId, linked))) {
+    return false;
+  }
+
+  // A new record joins the request's project, or its session's.
+  if (
+    (isCompositeProposalData(p.data as never) ||
+      (p.targetType === "entity" && p.proposalType === "create")) &&
+    (await joinsAProject(db, p, userId))
+  ) {
     return false;
   }
 
@@ -638,6 +624,35 @@ export async function ordinaryCallerOf(
   };
 }
 
+/**
+ * What an admitted request is, one name each, returned with every yes: what a
+ * choice of the kinds an app may decide would narrow by.
+ */
+export const ORDINARY_KINDS = [
+  "records",
+  "documents",
+  "runs",
+  "steps",
+  "imports",
+] as const;
+export type OrdinaryKind = (typeof ORDINARY_KINDS)[number];
+
+/**
+ * The one kind of a request, by its door. Said of any request: it admits
+ * nothing (a batch of creates is `records`, whatever door filed it).
+ */
+export function ordinaryKindOf(
+  p: Pick<OrdinaryProposalRow, "targetType" | "proposalType" | "data">
+): OrdinaryKind {
+  if (isRunDoor(p)) return "runs";
+  if (isStepDoor(p)) return "steps";
+  if (isImportDoor(p)) return "imports";
+  return p.targetType === "document" &&
+    !isCompositeProposalData(p.data as never)
+    ? "documents"
+    : "records";
+}
+
 /** Everything a verdict is asked with. */
 interface OrdinaryVerdictArgs {
   proposal: OrdinaryProposalRow;
@@ -760,12 +775,14 @@ export async function inAppRefusalVerdict(
 
 /**
  * May the person approve THIS proposal inside the app, with one tap?
- * The only function that answers; the door and the read both call it.
+ * The only function that answers; the door and the read both call it. A yes
+ * names the request's one kind.
  */
 export async function ordinaryApprovalVerdict(
   args: OrdinaryVerdictArgs
 ): Promise<
-  { ok: true; caller: OrdinaryCaller } | { ok: false; why: OrdinaryRefusal }
+  | { ok: true; caller: OrdinaryCaller; kind: OrdinaryKind }
+  | { ok: false; why: OrdinaryRefusal }
 > {
   const { proposal: p } = args;
   const refuse = (why: OrdinaryRefusal) => ({ ok: false as const, why });
@@ -776,10 +793,17 @@ export async function ordinaryApprovalVerdict(
   if (!getRequestGrant() || !appSignInPublicId()) {
     return refuse("not_an_app_person");
   }
-  const isRun = isRunDoor(p);
-  if (!(isRun ? isOrdinaryRunShape(p) : isOrdinaryShape(p))) {
-    return refuse("not_ordinary");
-  }
+  // One branch per kind: a door with its own rule never falls to another's.
+  const kind = ordinaryKindOf(p);
+  const shaped =
+    kind === "runs"
+      ? isOrdinaryRunShape(p)
+      : kind === "steps"
+        ? isOrdinaryStepShape(p)
+        : kind === "imports"
+          ? isOrdinaryImportShape(p)
+          : isOrdinaryShape(p);
+  if (!shaped) return refuse("not_ordinary");
   // Presence: the static list, WITHOUT the pod's switched-off rows (an admin
   // loosening a row never makes a sensitive approval a tap), and nothing the
   // CLI filed as the person.
@@ -792,10 +816,11 @@ export async function ordinaryApprovalVerdict(
     return refuse("needs_presence");
   }
   if (proposalPageOnlyReason(p) !== null) return refuse("needs_its_page");
-  // A run has nothing to put back (see the header): it answers to
-  // `isOrdinaryRun` below instead. Every other door must be undoable.
+  // A run started, or let go on, has nothing to put back (see the header): it
+  // answers to its own rule below instead. Every other door must be undoable.
   if (
-    !isRun &&
+    kind !== "runs" &&
+    kind !== "steps" &&
     (!p.targetId ||
       !wouldBeRevertable({
         targetType: p.targetType,
@@ -808,13 +833,22 @@ export async function ordinaryApprovalVerdict(
   }
   const decides = await mayDecideHere(args, "approve");
   if (!decides.ok) return decides;
-  // These read the pod, so only a caller who may decide gets this far.
-  if (!isRun && !(await changesOnlyWhatWasJudged(p, args.userId))) {
+  // These read the pod, so only a caller who may decide gets this far: what the
+  // approval would write, what a run could reach, what an import would touch.
+  if (
+    (kind === "records" || kind === "documents") &&
+    !(await changesOnlyWhatWasJudged(p, args.userId))
+  ) {
     return refuse("not_ordinary");
   }
-  // Last, because it reads the playbook: what this run could reach.
-  if (isRun && !(await isOrdinaryRun(p, args.userId))) {
+  if (kind === "runs" && !(await isOrdinaryRun(p, args.userId))) {
     return refuse("run_needs_the_sheet");
   }
-  return decides;
+  if (kind === "steps" && !(await isOrdinaryStep(p, args.userId))) {
+    return refuse("step_needs_the_sheet");
+  }
+  if (kind === "imports" && !(await isOrdinaryImport(p, args.userId))) {
+    return refuse("import_needs_the_sheet");
+  }
+  return { ...decides, kind };
 }

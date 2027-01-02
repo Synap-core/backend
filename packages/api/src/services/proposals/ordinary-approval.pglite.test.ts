@@ -146,12 +146,14 @@ async function file(
     status?: string;
     revisions?: number;
     targetId?: string;
+    projectId?: string;
+    sessionId?: string;
   } = {}
 ): Promise<string> {
   const id = randomUUID();
   await q(
-    `insert into proposals (id, status, proposal_type, target_type, target_id, data, comments, revision_history, workspace_id, created_at, updated_at)
-     values ($1, $2, $3, $4, $5, $6::jsonb, '[]'::jsonb, $7::jsonb, $8, now(), now())`,
+    `insert into proposals (id, status, proposal_type, target_type, target_id, data, comments, revision_history, workspace_id, project_id, session_id, created_at, updated_at)
+     values ($1, $2, $3, $4, $5, $6::jsonb, '[]'::jsonb, $7::jsonb, $8, $9, $10, now(), now())`,
     [
       id,
       over.status ?? ProposalStatus.PENDING,
@@ -165,6 +167,8 @@ async function file(
       ),
       JSON.stringify(Array.from({ length: over.revisions ?? 0 }, () => ({}))),
       over.workspaceId === undefined ? W : over.workspaceId,
+      over.projectId ?? null,
+      over.sessionId ?? null,
     ]
   );
   return id;
@@ -575,7 +579,7 @@ const verdictOfRow = async (id: string) => {
         proposalType: r.proposal_type,
         data: r.data,
         sessionId: r.session_id,
-        projectId: null,
+        projectId: r.project_id,
         subjectUserId: r.subject_user_id,
       },
       userId: PERSON,
@@ -727,6 +731,45 @@ describe("what is judged is what the approval reads: beside the change", () => {
     }
   });
 
+  it("a new record that would join a project opens the sheet, alone or in a batch", async () => {
+    const project = randomUUID();
+    const filed = randomUUID();
+    const loose = randomUUID();
+    await q(`insert into projects (id, user_id, name) values ($1,$2,'P')`, [
+      project,
+      PERSON,
+    ]);
+    for (const [id, projectId] of [
+      [filed, project],
+      [loose, null],
+    ]) {
+      await q(
+        `insert into focus_sessions (id, user_id, title, goal, project_id) values ($1,$2,'s','g',$3)`,
+        [id, PERSON, projectId]
+      );
+    }
+    for (const data of [create({}), batch()]) {
+      const asked = async (more: Parameters<typeof file>[0]) =>
+        verdictOfRow(await file({ data, ...more }));
+      expect(await asked({ projectId: project })).toEqual(NOT_ORDINARY);
+      expect(await asked({ sessionId: filed })).toEqual(NOT_ORDINARY);
+      // A session the pod guessed places a batch's records all the same.
+      const guessed = { ...data, sessionSource: "derived" };
+      expect(await asked({ sessionId: filed, data: guessed })).toEqual(
+        NOT_ORDINARY
+      );
+      expect((await asked({ sessionId: loose })).ok).toBe(true);
+    }
+    // Changing a record files it nowhere.
+    const update = await file({
+      proposalType: "update",
+      targetId: await record("note"),
+      data: { data: { title: "New title" } },
+      projectId: project,
+    });
+    expect((await verdictOfRow(update)).ok).toBe(true);
+  });
+
   it("an op may name the request's own space, no other", async () => {
     const into = (targetWorkspaceId: string) => ({
       operations: [
@@ -739,6 +782,7 @@ describe("what is judged is what the approval reads: beside the change", () => {
     );
   });
 
+  // An import has its own rule and its own cases (`ordinary-import`).
   it("a batch is ordinary under the named doors only", async () => {
     const plain = { data: batch() };
     expect(
@@ -749,7 +793,6 @@ describe("what is judged is what the approval reads: beside the change", () => {
       ).ok
     ).toBe(true);
     for (const [targetType, proposalType] of [
-      ["entity", "import.graph"],
       ["entity", "update"],
       ["playbook", "create"],
       ["nothing_yet", "create"],
