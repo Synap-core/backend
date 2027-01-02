@@ -109,8 +109,9 @@ describe("frameMediaFile", () => {
         )
     );
     const all = await Promise.allSettled(
-      Array.from({ length: 4 }, () =>
-        frameMediaFile(row, POD, silent as typeof fetch, 30)
+      // The last two stop waiting while the first two still hold their places.
+      [300, 300, 30, 30].map((wait) =>
+        frameMediaFile(row, POD, silent as typeof fetch, wait)
       )
     );
     expect(all.map((a) => a.status)).toEqual(Array(4).fill("rejected"));

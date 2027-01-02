@@ -309,6 +309,11 @@ describe("a conversation is read only by Synap's own renderers", () => {
       authenticated: true,
       workspaceId: null,
     } as never);
+    // A pod-wide cell is shown to who takes part in the pod, by owning a space.
+    await q(
+      `insert into workspaces (id, name, owner_id, settings) values ($1, 'W', $2, '{}'::jsonb)`,
+      [randomUUID(), ME]
+    );
     const plays = async (typeKey: string) =>
       (await caller.get({ typeKey }))?.playsMedia;
     expect(await plays(SYNAP_ROOM)).toBe(true);
