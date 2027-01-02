@@ -202,8 +202,6 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
       "an ORDINARY approval by the person's tap in a trusted pod app: `ordinaryApprovalVerdict` refuses anything on the sensitive lists (read without the pod's switched-off rows), filed as the person, or page-only, and the approval still runs `applyProposalApproval`, whose presence gate stays in force (tripwire ordinary-approval-one-door)",
     "routers/cell-versions.ts approve":
       "an owner or admin makes their space's draft cell version live (cellLiveRefusal), the same write a cell/define approval makes; cell/define is not a SENSITIVE_APPROVALS type, so its approval through applyProposalApproval asks no proof either",
-    "routers/apps.ts adminSetAppDecides":
-      "chooses, among the everyday groups, which a trusted app's people approve inside it: never more than trusting the app opened, which took the proof (`adminTrustApp`); each approval still passes `ordinaryApprovalVerdict`. A pod admin, freshly signed in",
   };
 
   /** Every tRPC mutation named approve…/…Approve…/decide…, with its body. */
@@ -397,8 +395,6 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
     "apps.setManagerMayRenew":
       "FOUNDER: the owner's switch for a managed pod's manager renewing apps already approved (never adding one)",
     "apps.adminUntrustApp": "only takes power away (ends a trust at once)",
-    "apps.adminSetAppDecides":
-      "a pod admin, freshly signed in, chooses among the everyday groups what a trusted app's people approve inside it: never more than trusting the app opened, and apps.adminTrustApp asked the proof for that",
     "machines.rename": "a label",
     "machines.revoke": "only takes power away",
     "agentUsers.move":

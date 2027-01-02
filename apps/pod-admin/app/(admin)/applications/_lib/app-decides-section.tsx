@@ -19,7 +19,10 @@ import {
   type AppDecidesGroup,
 } from "@synap-core/types/app-decides";
 import { trpc } from "../../../../lib/trpc";
-import { useTrustPodApp } from "../../../_lib/presence/use-request-doors";
+import {
+  useSetAppDecides,
+  useTrustPodApp,
+} from "../../../_lib/presence/use-request-doors";
 import { readableError } from "../../../../lib/format";
 import {
   ResourceRowError,
@@ -60,7 +63,8 @@ export function AppDecidesSection({
   const [wanted, setWanted] = useState<readonly AppDecidesGroup[] | null>(null);
   const [failed, setFailed] = useState(false);
 
-  const save = trpc.apps.adminSetAppDecides.useMutation({
+  // Opening a group takes the person's proof; closing one saves at once.
+  const save = useSetAppDecides(() => t("decides.title"), {
     onSuccess: (next) => {
       utils.apps.adminPolicy.setData(undefined, next);
       setWanted(null);

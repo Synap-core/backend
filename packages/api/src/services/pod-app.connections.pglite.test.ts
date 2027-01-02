@@ -164,6 +164,7 @@ import { invalidatePresenceMode } from "./presence/mode.js";
 import {
   PRESENCE_REQUIRED,
   podAppApprovalId,
+  podAppDecidesId,
   podAppTrustId,
 } from "@synap-core/types/presence";
 import {
@@ -2008,7 +2009,6 @@ describe("T — a trusted app acts as the person; only a person's tap approves (
   it("what is approved inside it: every group, then what the admin chose", async () => {
     const trusted = await caller(ADMIN).adminTrustApp({ clientId: TRUSTED });
     expect(trusted.trusted[0]!.decides).toEqual(ALL);
-    await enforce();
     const closed = await caller(ADMIN).adminSetAppDecides({
       clientId: TRUSTED,
       from: await held(),
@@ -2045,6 +2045,37 @@ describe("T — a trusted app acts as the person; only a person's tap approves (
     expect(h.events.find((e) => e.type === "pod_app.trusted")).toMatchObject({
       data: { decides: ALL },
     });
+  });
+
+  it("opening a group takes a proof for that exact choice, closing one takes none", async () => {
+    await caller(ADMIN).adminTrustApp({ clientId: TRUSTED });
+    await enforce();
+    await caller(ADMIN).adminSetAppDecides({
+      clientId: TRUSTED,
+      from: await held(),
+      decides: ["changes"],
+    });
+    expect(await decidesNow()).toEqual(["changes"]);
+    // One closed and one opened is an opening.
+    const err = await caller(ADMIN)
+      .adminSetAppDecides({
+        clientId: TRUSTED,
+        from: ["changes"],
+        decides: ["imports"],
+      })
+      .then(
+        () => null,
+        (e: unknown) => e
+      );
+    expect(err).toMatchObject({ code: "FORBIDDEN" });
+    const cause = (
+      err as { cause?: { reasonCode?: string; proposalId?: string } }
+    ).cause;
+    expect(cause?.reasonCode).toBe(PRESENCE_REQUIRED);
+    expect(cause?.proposalId).toBe(
+      `pod_app_decides:${await podAppDecidesId({ clientId: TRUSTED, decides: ["imports"] })}`
+    );
+    expect(await decidesNow()).toEqual(["changes"]);
   });
 
   it("approving the app for everyone, or ending that, leaves the choice as it is", async () => {

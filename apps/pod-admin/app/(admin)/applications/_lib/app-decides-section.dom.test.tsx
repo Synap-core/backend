@@ -27,12 +27,6 @@ vi.mock("../../../../lib/trpc", () => ({
   trpc: {
     useUtils: () => ({ apps: { adminPolicy: { setData: vi.fn() } } }),
     apps: {
-      adminSetAppDecides: {
-        useMutation: (defaults: { onError?: () => void }) => {
-          h.handlers = defaults;
-          return { mutate: h.save, isPending: false };
-        },
-      },
       adminPolicy: {
         useQuery: () => ({
           data: h.policy,
@@ -47,6 +41,10 @@ vi.mock("../../../../lib/trpc", () => ({
 }));
 vi.mock("../../../_lib/presence/use-request-doors", () => ({
   useTrustPodApp: () => ({ mutate: h.trust, isPending: false }),
+  useSetAppDecides: (_label: unknown, defaults: { onError?: () => void }) => {
+    h.handlers = defaults;
+    return { mutate: h.save, isPending: false };
+  },
 }));
 
 import { AppDecidesSection } from "./app-decides-section";
