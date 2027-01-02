@@ -58,21 +58,23 @@ async function readUpTo(res: Response, max: number): Promise<Blob> {
 export function frameMediaFile(
   row: FileMediaRow,
   podUrl: string | null = podUrlOrNull(),
-  fetchImpl: typeof fetch = fetch
+  fetchImpl: typeof fetch = fetch,
+  waitMs: number = MEDIA_WAIT_MS
 ): Promise<FileMediaAnswer> {
+  // One clock, from the asking: past it the frame has stopped waiting, so
+  // neither its turn, its signing nor its download may hold a place.
+  const signal = AbortSignal.timeout(waitMs);
+  const timed: typeof fetch = (input, init) =>
+    fetchImpl(input, { ...init, signal });
   return inTurn(async () => {
+    signal.throwIfAborted();
     const path = signingPath({ via: "stored", entityId: row.id });
     if (!podUrl || !path) throw new Error(NOT_LOADED);
     // Signed on the person's own floor: a second check, by the file door.
-    const { url } = await signStoredMedia(podUrl, path, fetchImpl);
-    const res = await fetchImpl(url, {
-      // The address carries its own right to read: no cookie goes with it,
-      // and the browser keeps neither the address nor the file.
-      credentials: "omit",
-      cache: "no-store",
-      // The frame has stopped waiting by then, or is gone.
-      signal: AbortSignal.timeout(MEDIA_WAIT_MS),
-    });
+    const { url } = await signStoredMedia(podUrl, path, timed);
+    // The address carries its own right to read: no cookie goes with it, and
+    // the browser keeps neither the address nor the file.
+    const res = await timed(url, { credentials: "omit", cache: "no-store" });
     if (!res.ok) throw new Error(NOT_LOADED);
     // The stored size can be absent or wrong: stop before the download.
     if (

@@ -101,6 +101,26 @@ describe("frameMediaFile", () => {
     ).resolves.toMatchObject(row);
   });
 
+  it("frees its place when the pod never answers, and a turn come too late fetches nothing", async () => {
+    const silent = vi.fn(
+      (_url: string | URL | Request, init?: RequestInit) =>
+        new Promise<Response>((_ok, no) =>
+          init?.signal?.addEventListener("abort", () => no(init.signal?.reason))
+        )
+    );
+    const all = await Promise.allSettled(
+      Array.from({ length: 4 }, () =>
+        frameMediaFile(row, POD, silent as typeof fetch, 30)
+      )
+    );
+    expect(all.map((a) => a.status)).toEqual(Array(4).fill("rejected"));
+    // The two in turn asked; the two that waited never did.
+    expect(silent).toHaveBeenCalledTimes(2);
+    await expect(
+      frameMediaFile(row, POD, pod(bytes) as typeof fetch)
+    ).resolves.toMatchObject(row);
+  });
+
   it("throws on a refused signing, a failed download and no pod", async () => {
     const refused = () => new Response("no", { status: 403 });
     const fetchImpl = pod(bytes, refused);
