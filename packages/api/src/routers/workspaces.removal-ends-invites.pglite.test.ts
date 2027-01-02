@@ -321,6 +321,55 @@ describe("a pod invite that names its spaces", () => {
       role: "editor",
     });
   });
+
+  it("whatever it held, it gives no more than before: one seat less, the others with their own right", async () => {
+    const C = randomUUID();
+    await q(
+      `insert into workspaces (id, name, owner_id, settings) values ($1, 'C', $2, '{}'::jsonb)`,
+      [C, OWNER]
+    );
+    await seat(C, OWNER, "owner");
+    type Listed = { id: string; role: string };
+    const lists: Listed[][] = [
+      [{ id: A, role: "editor" }],
+      [
+        { id: A, role: "viewer" },
+        { id: B, role: "editor" },
+        { id: C, role: "viewer" },
+      ],
+      [
+        { id: B, role: "editor" },
+        { id: C, role: "editor" },
+      ],
+    ];
+    for (const role of ["viewer", "editor"])
+      for (const list of lists) {
+        const { id, email } = await person(A);
+        const token = await invited(email, "pod", role);
+        await q(`update invites set spaces = $2::jsonb where token = $1`, [
+          token,
+          JSON.stringify(list),
+        ]);
+        await as(SPACE_ADMIN).removeMember({ workspaceId: A, userId: id });
+        const left = list.filter((listed) => listed.id !== A);
+        const [now] = await q<{ spaces: Listed[]; role: string }>(
+          `select spaces, role from invites where token = $1`,
+          [token]
+        );
+        // A list that never named it is left alone, its role included.
+        expect(now).toEqual({
+          spaces: left,
+          role: left.length === list.length ? role : "viewer",
+        });
+        await as(id).acceptInvite({ token });
+        const seats = await q<{ id: string; role: string }>(
+          `select workspace_id as id, role from workspace_members where user_id = $1`,
+          [id]
+        );
+        expect(seats).toHaveLength(left.length);
+        expect(seats).toEqual(expect.arrayContaining(left));
+      }
+  });
 });
 
 describe("removed from one space", () => {
