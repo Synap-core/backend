@@ -1818,6 +1818,14 @@ export async function frameRead(
     projectFilter,
     {
       synapOwn,
+      ...(input.surface.kind === "cell" && surface.cellRow
+        ? {
+            cell: {
+              key: input.surface.typeKey,
+              workspaceId: surface.cellRow.workspaceId,
+            },
+          }
+        : {}),
       placedWholeGraph: await placedWholeGraphFor(op, input.surface),
       ...(surfaceDocumentId ? { documentId: surfaceDocumentId } : {}),
       ...(op === "data.spaces" && !surface.workspaceId

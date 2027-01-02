@@ -112,6 +112,7 @@ import {
   sessionRowWithoutWords,
   signalsWithoutWords,
 } from "./frame-said.js";
+import type { AskingCell } from "./frame-run-made.js";
 
 type Params = Record<string, CellBridgeParamValue>;
 
@@ -669,6 +670,8 @@ export async function runFrameReadOp(
      * Absent = it does not (`frame-said.ts`).
      */
     synapOwn?: boolean;
+    /** The stored cell the frame draws (`run.made` asks whose page it is). */
+    cell?: AskingCell;
   }
 ): Promise<unknown> {
   const words = surface?.synapOwn === true;
@@ -1004,6 +1007,13 @@ export async function runFrameReadOp(
           return null;
         })
       );
+    }
+    // What a run made (frame contract 81), for its playbook's own page only.
+    case "run.made": {
+      const id = required(op, "an id", str(p.id));
+      if (!isUuid(id)) throw badRequest(`"${op}" id is not a run's id.`);
+      const { readRunMade } = await import("./frame-run-made.js");
+      return readRunMade(viewerCtx, id, surface?.cell);
     }
     // One question of one session (frame contract 23): the read an ask card
     // draws from, on the viewer's floor; no slot is the procedure's

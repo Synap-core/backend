@@ -123,6 +123,13 @@ export function droppedLookAct(
 export async function detailLookIdentity(
   anchor: Pick<SurfaceAnchor, "kind" | "id">
 ): Promise<string | null> {
+  return (await detailLook(anchor))?.identity ?? null;
+}
+
+/** The same look, with the space its cell was placed in (`cellSpace`). */
+export async function detailLook(
+  anchor: Pick<SurfaceAnchor, "kind" | "id">
+): Promise<{ identity: string; cellSpace?: string | null } | null> {
   const looks = await db
     .select({ toType: links.toType, toId: links.toId })
     .from(links)
@@ -136,18 +143,23 @@ export async function detailLookIdentity(
       )
     )
     .limit(2);
-  if (looks.length > 1) return "several";
+  if (looks.length > 1) return { identity: "several" };
   const home = looks[0];
   if (!home) return null;
   if (home.toType === "cell_instance") {
     const [cell] = await db
-      .select({ cellType: cellInstances.cellType })
+      .select({
+        cellType: cellInstances.cellType,
+        cellSpace: cellInstances.workspaceId,
+      })
       .from(cellInstances)
       .where(eq(cellInstances.id, home.toId))
       .limit(1);
-    return cell ? `cell:${cell.cellType}` : `cell_instance:${home.toId}`;
+    return cell
+      ? { identity: `cell:${cell.cellType}`, cellSpace: cell.cellSpace }
+      : { identity: `cell_instance:${home.toId}` };
   }
-  return `${home.toType}:${home.toId}`;
+  return { identity: `${home.toType}:${home.toId}` };
 }
 
 /**

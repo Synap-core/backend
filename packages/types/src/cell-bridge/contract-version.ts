@@ -696,5 +696,18 @@
  *      code there still means it is not known whether the change was made. A
  *      bundle needs nothing new: a host under 79 sends no code for these, and
  *      the card then says only that it could not be loaded.
+ *
+ *  81  a playbook's own page shows what its run made. The read `run.made`
+ *      (`id` the run): `{ things: [{ kind, id, title }], total }`, the things
+ *      that run made that the viewer may open (`things` holds the first 50,
+ *      `total` counts them all), never their content nor the words of the
+ *      run's room. It is answered only to the cell that is the page of the
+ *      run's playbook at the time of the read, and only for the person who
+ *      owns the run. The pod finds the playbook, its page and the owner from
+ *      the run itself; any other cell, page, run or person gets one same
+ *      "not found". A thing that is only a link to another site is left out.
+ *
+ *      A bundle that reads `run.made` needs 81: a pod on 79 refuses it, so it
+ *      holds the bundle.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 79;
+export const CELL_BRIDGE_CONTRACT_VERSION = 81;

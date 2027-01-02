@@ -340,6 +340,11 @@ export const CELL_BRIDGE_READ_OPS = {
   // who is in charge of a conversation is the person's, never a third-party
   // cell's.
   "sendLine.preview": ["targetKind", "targetId"],
+  // What a run MADE (frame contract 81), for the playbook's own page: the
+  // kind, id and title of each thing the viewer may open. `id` is the run's,
+  // and all a frame sends: the pod answers only the cell that is that run's
+  // playbook's page now, for the run's owner; anything else is not found.
+  "run.made": ["id"],
   // The person's AI commands (frame contract 39): `intelligence.listCommands`
   // (the commands the viewer may see in the lens, newest first), lean
   // (`intelligenceCommandsAnswer`: each its id, title, a short preview and
@@ -1001,6 +1006,8 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   // Frame contract 72: ONE object by its id, read on the viewer's floor like
   // `sessions.get`: the id names the target, so a project filter narrows nothing.
   "sendLine.preview": "unaffected",
+  // Frame contract 81: ONE run by its id.
+  "run.made": "unaffected",
   // Frame contract 39: what the words name is the vocabulary's, not a set of
   // records; the AI commands are what the space runs.
   "query.understand": "unaffected",
