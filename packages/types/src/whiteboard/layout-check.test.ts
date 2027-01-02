@@ -134,6 +134,17 @@ describe("each rule", () => {
     expect(f.wrong).toContain("77%");
   });
 
+  // Reverting line: `a.type !== b.type` in `overlapItems`.
+  it("overlap: a note on a note hides its words, a note on a card does not", () => {
+    const note = piece("n", 10, 10, { type: "sticky", w: 200, h: 120 });
+    const on = (type: string) => {
+      const report = check([piece("under", 0, 0, { type }), note]);
+      return report.status === "faults" ? report.faults.map((f) => f.code) : [];
+    };
+    expect(on("sticky")).toContain("overlap");
+    expect(on("entityCard")).not.toContain("overlap");
+  });
+
   it("cut_by_section: a card past its section's edge", () => {
     // Revert: `past > 1` in `cutItems`.
     const s = frame("s", 0, 0, 400, 300);

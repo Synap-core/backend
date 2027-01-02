@@ -190,7 +190,7 @@ const OWN_PENDING_PIECES =
   "an agent corrects the pieces it placed that the person has not kept, with no new proposal: `update` and `remove` say which pieces and what a kept one does (backend#3069), after the manifest was frozen";
 
 const BOARD_STRUCTURE_IN =
-  "synap_place_on_board takes structure and the server lays the board out: `arrange` puts pieces already there in sections (plan 656ccd1f, step 3), after the manifest was frozen";
+  "synap_place_on_board takes structure and the server lays the board out: `arrange` puts pieces already there in sections, and the other descriptions got shorter to make room (plan 656ccd1f, step 3), after the manifest was frozen";
 
 const ASK_ABOUT =
   "synap_ask_person gained `about` (a question about a passage is filed like a question in a comment: one ask plus a thread there), after the manifest was frozen";
@@ -228,6 +228,8 @@ const ACCEPTED: Record<string, string> = {
   "synap_place_on_board.properties.update.description": OWN_PENDING_PIECES,
   "synap_place_on_board.properties.remove.description": OWN_PENDING_PIECES,
   "synap_place_on_board.properties.arrange": BOARD_STRUCTURE_IN,
+  "synap_place_on_board.properties.idempotencyKey.description":
+    BOARD_STRUCTURE_IN,
   "synap_update_project.properties.hostedOn": PROJECT_HOSTED_ON,
   "synap_update_project.properties.sample.description": PROJECT_HOSTED_ON,
   "synap_post_message.properties.cause.description": REPLY_CONVERSES,

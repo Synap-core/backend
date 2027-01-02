@@ -188,7 +188,7 @@ const PIECES: ReadonlySet<string> = new Set([
   "bookmark",
   "embed",
 ]);
-/** What may lie on another piece on purpose. */
+/** What may lie on another piece on purpose, but not on one of its own kind: that hides its words. */
 const LIES_ON: ReadonlySet<string> = new Set(["sticky", "note", "text"]);
 /** Kind names that say nothing about the kind, or are not a list. */
 const NOT_A_KIND: ReadonlySet<string> = new Set(["entity", "file"]);
@@ -281,8 +281,9 @@ function overlapItems(groups: readonly Piece[][]): Item[] {
         const share = (w * h) / Math.max(1, Math.min(a.w * a.h, b.w * b.h));
         if (share <= 0.04) continue;
         if (
-          (LIES_ON.has(a.type) && holds(b, a)) ||
-          (LIES_ON.has(b.type) && holds(a, b))
+          a.type !== b.type &&
+          ((LIES_ON.has(a.type) && holds(b, a)) ||
+            (LIES_ON.has(b.type) && holds(a, b)))
         )
           continue;
         out.push({ ids: [a.id, b.id], n: share });
