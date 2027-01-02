@@ -27,7 +27,7 @@
  * still opens the package's page.
  */
 
-import { Chip, Input } from "@heroui/react";
+import { Button, Chip, Input } from "@heroui/react";
 import { Search } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
@@ -82,7 +82,7 @@ export function CatalogTab({
     return () => clearTimeout(t);
   }, [search]);
 
-  const catalog = trpc.marketplace.list.useQuery(
+  const catalog = trpc.marketplace.list.useInfiniteQuery(
     {
       query: debounced || undefined,
       kind: kind ?? undefined,
@@ -91,6 +91,8 @@ export function CatalogTab({
       limit: PAGE_SIZE,
     },
     {
+      initialCursor: 0,
+      getNextPageParam: (last) => last.nextCursor ?? undefined,
       // Keep the last page on screen while the next filter loads.
       placeholderData: (prev) => prev,
       staleTime: 60_000,
@@ -100,8 +102,12 @@ export function CatalogTab({
     }
   );
 
-  const page = catalog.data;
-  const entries = useMemo(() => page?.entries ?? [], [page]);
+  // Sources, kinds and the total are the same on every page: read the first.
+  const page = catalog.data?.pages[0];
+  const entries = useMemo(
+    () => catalog.data?.pages.flatMap((p) => p.entries) ?? [],
+    [catalog.data]
+  );
 
   // Kind chips carry a count only when the page holds the WHOLE catalog, so a
   // number beside "Space" is a fact rather than a sample of the first page. A
@@ -153,7 +159,7 @@ export function CatalogTab({
             {(sourceChips.length > 1 || source) && (
               <FilterChip
                 label={tm("filter.source")}
-                allLabel="All sources"
+                allLabel={tm("filter.sourceAll")}
                 value={source}
                 options={sourceChips.map((s) => ({
                   id: s.key,
@@ -165,7 +171,7 @@ export function CatalogTab({
             {page && (
               <FilterChip<CatalogEntry["kind"]>
                 label={tm("filter.kind")}
-                allLabel="All kinds"
+                allLabel={tm("filter.kindAll")}
                 value={kind}
                 options={page.kinds.map((k) => ({
                   id: k.kind,
@@ -230,9 +236,29 @@ export function CatalogTab({
             ))}
           </div>
           {page && page.total > entries.length && (
-            <p className="mt-4 type-meta text-foreground/65">
-              {tm("showing", { shown: entries.length, total: page.total })}
-            </p>
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              <p className="type-meta text-foreground/65">
+                {tm("showing", { shown: entries.length, total: page.total })}
+              </p>
+              {catalog.hasNextPage && (
+                <Button
+                  size="sm"
+                  variant="flat"
+                  radius="md"
+                  isLoading={catalog.isFetchingNextPage}
+                  onPress={() => void catalog.fetchNextPage()}
+                >
+                  {catalog.isFetchingNextPage
+                    ? tm("loadingMore")
+                    : tm("loadMore")}
+                </Button>
+              )}
+              {catalog.isFetchNextPageError && (
+                <p role="alert" className="type-meta text-status-down">
+                  {tm("loadMore.failed")}
+                </p>
+              )}
+            </div>
           )}
         </>
       )}
