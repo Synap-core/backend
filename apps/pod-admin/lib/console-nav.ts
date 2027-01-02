@@ -114,7 +114,14 @@ export const NAV_PAGES = [
     href: "/home",
     label: "Home",
     icon: "House",
-    legacy: [{ source: "/overview" }],
+    legacy: [
+      { source: "/overview" },
+      // Setup steps with no page any more: Home's setup card replaced them.
+      { source: "/start/tools" },
+      { source: "/start/projects" },
+      { source: "/start/apps" },
+      { source: "/start/defaults" },
+    ],
     audience: "member",
   },
   {

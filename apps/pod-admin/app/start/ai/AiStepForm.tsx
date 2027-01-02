@@ -65,7 +65,6 @@ export function AiStepForm({
       )}
 
       <StepActions
-        step="ai"
         action={aiStepAction(
           arrived ? Math.max(1, agentsConnected ?? 0) : agentsConnected
         )}

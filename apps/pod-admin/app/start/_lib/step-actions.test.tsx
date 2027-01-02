@@ -1,7 +1,7 @@
 /**
- * The foot of a one-flow step. Each row rules out a wrong outcome: a skip
- * dressed as the step's one filled button, a Continue before the person did
- * anything, a skip hint left under a Continue, a Back that leads nowhere.
+ * The foot of the connect-your-AI step. Each row rules out a wrong outcome: a
+ * skip without what it leaves, a skip hint left under a Continue, a Back that
+ * leads nowhere.
  */
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -15,7 +15,7 @@ vi.mock("next/link", async () => {
   };
 });
 
-import { StepActions, stepAction } from "./step-actions";
+import { StepActions } from "./step-actions";
 
 const labels = {
   continue: "Continue",
@@ -27,34 +27,26 @@ const labels = {
 const render = (action: "continue" | "skip") =>
   renderToStaticMarkup(
     createElement(StepActions, {
-      step: "tools",
       action,
       backHref: "/start?step=intent",
       labels,
-      hint: "Add tools later.",
+      hint: "Connect one later.",
     })
   );
-
-describe("stepAction", () => {
-  it("Continue only once the person acted on the step", () => {
-    expect(stepAction(true)).toBe("continue");
-    expect(stepAction(false)).toBe("skip");
-  });
-});
 
 describe("StepActions", () => {
   it("before anything is done: Skip for now, with what it leaves", () => {
     const html = render("skip");
     expect(html).toContain("Skip for now");
     expect(html).not.toContain(">Continue<");
-    expect(html).toContain("Add tools later.");
+    expect(html).toContain("Connect one later.");
   });
 
   it("after: Continue, no skip hint", () => {
     const html = render("continue");
     expect(html).toContain("Continue");
     expect(html).not.toContain("Skip for now");
-    expect(html).not.toContain("Add tools later.");
+    expect(html).not.toContain("Connect one later.");
   });
 
   it("Back leads to the step before", () => {

@@ -14,11 +14,7 @@ import { redirect } from "next/navigation";
 import { callPodQuery } from "../../../lib/pod-trpc";
 import { podHostOf } from "../_lib/pod-host";
 import { StartIsland } from "../_lib/start-island";
-import {
-  stepCountsOf,
-  stepPageDestination,
-  type StartState,
-} from "../_lib/start-model";
+import { stepPageDestination, type StartState } from "../_lib/start-model";
 import { AiStepForm } from "./AiStepForm";
 
 export const dynamic = "force-dynamic";
@@ -40,7 +36,7 @@ export default async function StartAiPage() {
       podHost={podHostOf(h)}
       identity={h.get("x-pod-admin-email") ?? undefined}
     >
-      <AiStepForm agentsConnected={stepCountsOf(state).agentsConnected} />
+      <AiStepForm agentsConnected={state.facts?.agentsConnected ?? null} />
     </StartIsland>
   );
 }

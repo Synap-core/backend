@@ -28,8 +28,7 @@ const PLACE: Record<string, readonly string[]> = {
   DisplayCard: ["(admin)/settings/security/SecurityView.tsx"],
   PodPurposeCard: ["(admin)/settings/pod/page.tsx"],
   PodDefaults: ["(admin)/settings/pod/page.tsx"],
-  // The onboarding asks for the mode once, through the same card.
-  PodModeCard: ["(admin)/settings/pod/page.tsx", "start/defaults/page.tsx"],
+  PodModeCard: ["(admin)/settings/pod/page.tsx"],
   // The person's own grant, a member's too: never on an admin's page.
   AgentCodePushCard: ["(admin)/settings/review/_lib/review-settings.tsx"],
   ChangeOwnerModal: ["(admin)/settings/ownership/_lib/owner-card.tsx"],

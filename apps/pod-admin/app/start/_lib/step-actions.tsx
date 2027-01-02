@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * The foot of a one-flow step (tools, projects, apps): Continue (primary) or
+ * The foot of the connect-your-AI step: Continue (primary) or
  * Skip (quiet) record the same thing; the SERVER then picks the next step. A
  * failed record is shown, never passed over: the step stays.
  */
@@ -12,30 +12,22 @@ import { Button } from "@heroui/react";
 /** What the button does: the person acted on the step, or did not. */
 export type StepAction = "continue" | "skip";
 
-export function stepAction(acted: boolean): StepAction {
-  return acted ? "continue" : "skip";
-}
-
-export type RecordableOneFlowStep = "tools" | "projects" | "apps" | "ai";
-
 /** Record going past the step. Throws when the pod did not record it. */
-async function recordStep(step: RecordableOneFlowStep): Promise<void> {
+async function recordStep(): Promise<void> {
   const res = await fetch("/api/start", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ action: step }),
+    body: JSON.stringify({ action: "ai" }),
   });
   if (!res.ok) throw new Error(`The pod answered ${res.status}.`);
 }
 
 export function StepActions({
-  step,
   action,
   backHref,
   labels,
   hint,
 }: {
-  step: RecordableOneFlowStep;
   action: StepAction;
   backHref: string;
   labels: {
@@ -55,7 +47,7 @@ export function StepActions({
     setPending(true);
     setFailed(false);
     try {
-      await recordStep(step);
+      await recordStep();
     } catch {
       setFailed(true);
       setPending(false);
