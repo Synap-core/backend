@@ -333,8 +333,8 @@ export function landedConnectionOf(
 
 /**
  * The labels of the skip rules in force on a connection, as its source page
- * shows them (the person's `exclude` rules, each once, in the pod's order).
- * Suggested rules are not in force; a kind whose read failed adds none.
+ * shows them: each kind's `exclude`, the rules that apply, each once, in the
+ * pod's order. A kind whose read failed adds none.
  */
 export function skipRuleLabelsOf(
   kinds: ReadonlyArray<{
