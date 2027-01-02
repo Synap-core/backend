@@ -223,7 +223,7 @@ describe("PDF: the pod when it can", () => {
     h.keep = "ok";
     const html = render();
     expect(itemText(html, "pdf")).toContain(
-      "Makes a PDF and keeps it with this document, for anyone who can read it."
+      "Makes a PDF and keeps it with this document, for anyone who can read it. From a session’s document, the PDF is only yours."
     );
     stubWindow();
     h.rows.pdf!();
