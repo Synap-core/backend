@@ -34,6 +34,7 @@ import {
   drizzleSql,
   eq,
   namesOfText,
+  namesRowOf,
   splitNamedBlocks,
 } from "@synap/database";
 import { dispatchOwed, oweEvent } from "@synap/events";
@@ -110,9 +111,14 @@ export type NewestWords =
       state: "ready";
       /** The page revision this was counted at: what a press is against. */
       page: number;
+      /** Texts the press would change. */
       texts: number;
+      /** Texts with a changed paragraph the press could not bring: they stay as they are. */
+      left: number;
       added: number;
       removed: number;
+      /** Whether THIS caller's press would be accepted (same checks as the press). */
+      mayPress: boolean;
     }
   | { state: "unavailable" };
 
@@ -172,10 +178,19 @@ interface Read {
  * What the caller may be told: `none` (say nothing: not a followed page, or
  * not theirs to know), `unavailable`, or the reading.
  */
-async function readFor(
+interface Gate {
+  page: DocumentRow;
+  madeFrom: MadeFrom;
+  record: PageFollows;
+  source: DocumentRow;
+  structure: unknown;
+}
+
+/** Who may be told anything at all: the page follows, and the caller reads the words. */
+async function gateFor(
   userId: string,
   page: DocumentRow
-): Promise<Read | "none" | "unavailable"> {
+): Promise<Gate | "none"> {
   const madeFrom = readMadeFrom(page.metadata);
   if (!madeFrom) return "none";
   const [row] = await db
@@ -200,6 +215,75 @@ async function readFor(
   // Who reads releases only knows nothing of the working text.
   if (source.type !== "markdown") return "none";
   if (await isReleasedOnlyReader(userId, source)) return "none";
+  return { page, madeFrom, record, source, structure: row?.structure ?? null };
+}
+
+/**
+ * How long after the names were written the document's own row may have been
+ * touched before the names are not taken on trust (clocks of one save differ
+ * by milliseconds; a linked pod's copy comes much later).
+ */
+const QUIET_MS = 5_000;
+
+/**
+ * The line's answer when nothing of what the page follows changed, from the
+ * names row alone: no text is read and nothing is drawn. Null when it cannot
+ * be sure (the names are behind, or the document's row moved after them) or
+ * when something changed: the full reading then decides.
+ */
+async function nothingChanged(
+  g: Gate
+): Promise<Omit<Extract<NewestWords, { state: "ready" }>, "mayPress"> | null> {
+  const names = await namesRowOf(db, g.source.id);
+  if (!names) return null;
+  const [doc] = await db
+    .select({
+      revision: documents.contentRevision,
+      updatedAt: documents.updatedAt,
+    })
+    .from(documents)
+    .where(eq(documents.id, g.source.id));
+  if (!doc || names.revision !== doc.revision) return null;
+  // A copy from another pod replaces a text without a revision, but it always
+  // moves the row: then the text is read, as before.
+  if (
+    doc.updatedAt &&
+    doc.updatedAt.getTime() - names.writtenAt.getTime() > QUIET_MS
+  )
+    return null;
+  const now = new Map(
+    names.blocks.map((b): [string, CurrentParagraph] => [
+      b.n,
+      { n: b.n, h: b.h, markdown: "" },
+    ])
+  );
+  if (changedNames(g.record.places, now).size > 0) return null;
+  const known = new Set(g.record.known);
+  return {
+    state: "ready",
+    page: g.page.contentRevision,
+    texts: 0,
+    left: 0,
+    added: names.blocks.filter((b) => !known.has(b.n)).length,
+    removed: g.record.known.filter((n) => !now.has(n)).length,
+  };
+}
+
+/**
+ * What the caller may be told: `none` (say nothing: not a followed page, or
+ * not theirs to know), `unavailable`, or the reading.
+ */
+async function readFor(
+  userId: string,
+  page: DocumentRow
+): Promise<Read | "none" | "unavailable"> {
+  const g = await gateFor(userId, page);
+  return g === "none" ? g : readWith(g);
+}
+
+/** The full reading: the text, its names, and what changed. */
+async function readWith(g: Gate): Promise<Read | "unavailable" | "none"> {
+  const { page, madeFrom, record, source } = g;
   const body = await readCurrentDocumentBody(source);
   // The gate of every parse of a stored text (`read-never-parses-unbounded-content`).
   if (body.omitted || !readsAsMarkdown(source, body.content)) return "none";
@@ -236,7 +320,7 @@ async function readFor(
     added: named.paragraphs.filter((p) => !known.has(p.n)).map((p) => p.n),
     removed: record.known.filter((n) => !current.has(n)),
     changed: changedNames(record.places, current),
-    structure: row?.structure ?? null,
+    structure: g.structure,
   };
 }
 
@@ -388,9 +472,15 @@ function textOf(read: Read, segments: readonly Segment[]): string | null {
 /** The count of what a page's line says, or why there is nothing to say. */
 export async function readNewestWords(
   userId: string,
-  page: DocumentRow
+  page: DocumentRow,
+  /** Asked only for a reading that is ready. */
+  mayPress: () => Promise<boolean>
 ): Promise<NewestWords | null> {
-  const found = await readFor(userId, page);
+  const g = await gateFor(userId, page);
+  if (g === "none") return null;
+  const quick = await nothingChanged(g);
+  if (quick) return { ...quick, mayPress: await mayPress() };
+  const found = await readWith(g);
   if (found === "none") return null;
   if (found === "unavailable") return { state: "unavailable" };
   try {
@@ -400,8 +490,10 @@ export async function readNewestWords(
       state: "ready",
       page: page.contentRevision,
       texts: plan.texts,
+      left: plan.left,
       added: found.added.length,
       removed: found.removed.length,
+      mayPress: await mayPress(),
     };
   } catch (error) {
     logger.error(
@@ -416,6 +508,7 @@ type Plan =
   | {
       kind: "edited";
       texts: number;
+      left: number;
       structure: Deck | PageLayout;
       content: string;
       places: PageFollows["places"];
@@ -423,6 +516,7 @@ type Plan =
   | {
       kind: "unedited";
       texts: number;
+      left: number;
       content: string;
       places: PageFollows["places"];
       segments: Segment[];
@@ -443,7 +537,8 @@ async function planOf(
     return null;
   };
   if (!readsAsMarkdown(found.source, found.text)) return fail("not-markdown");
-  const texts = Object.entries(record.places).filter(([, paras]) =>
+  // Texts with a changed paragraph: all of them, for a page drawn again.
+  const changedTexts = Object.entries(record.places).filter(([, paras]) =>
     paras.some((p) => p.s === "f" && found.changed.has(p.n))
   ).length;
   const variables = await pageVariables(found.source);
@@ -484,7 +579,8 @@ async function planOf(
       if (!read.ok) return fail("deck-refused");
       return {
         kind: "edited",
-        texts,
+        texts: brought.texts.size,
+        left: brought.left,
         structure: read.deck,
         content: renderDeck(read.deck),
         places: brought.places,
@@ -503,7 +599,8 @@ async function planOf(
     if (!read.ok) return fail("page-refused");
     return {
       kind: "edited",
-      texts,
+      texts: brought.texts.size,
+      left: brought.left,
       structure: read.page,
       content: renderLayout(read.page),
       places: brought.places,
@@ -556,7 +653,14 @@ async function planOf(
   // A paragraph the page can no longer be tied to would stop following.
   if (Object.keys(places).length < Object.keys(record.places).length)
     return fail("places-lost");
-  return { kind: "unedited", texts, content, places, segments };
+  return {
+    kind: "unedited",
+    texts: changedTexts,
+    left: 0,
+    content,
+    places,
+    segments,
+  };
 }
 
 /** What the document's row says of its content, read together with the body. */
@@ -639,7 +743,7 @@ export async function useNewestWords(input: {
   page: DocumentRow;
   /** The revision the person's page stood at when they looked. */
   baseRevision: number;
-}): Promise<{ revision: number; texts: number }> {
+}): Promise<{ revision: number; texts: number; left: number }> {
   const { userId, page } = input;
   if (page.contentRevision !== input.baseRevision)
     throw new NewestWordsConflictError();
@@ -651,7 +755,8 @@ export async function useNewestWords(input: {
   const plan = await planOf(userId, found, fromIndex);
   if (!plan) throw new NewestWordsConflictError();
   // Nothing of the page follows a changed paragraph: nothing to store.
-  if (plan.texts === 0) return { revision: page.contentRevision, texts: 0 };
+  if (plan.texts === 0)
+    return { revision: page.contentRevision, texts: 0, left: plan.left };
   // A version of the document at this text, kept when the person may keep one:
   // a later press may need the words of a paragraph the document loses.
   let version: string | null = null;
@@ -687,7 +792,7 @@ export async function useNewestWords(input: {
       follows: next,
       guard,
     });
-    return { revision: saved.revision, texts: plan.texts };
+    return { revision: saved.revision, texts: plan.texts, left: plan.left };
   }
   assertHtmlPage({ content: plan.content });
   const event = {
@@ -741,5 +846,5 @@ export async function useNewestWords(input: {
     timestamp: owed.at,
   });
   await dispatchOwed(owed);
-  return { revision, texts: plan.texts };
+  return { revision, texts: plan.texts, left: plan.left };
 }

@@ -126,6 +126,8 @@ export const en = {
   "source.readFailed": "Couldn’t check the page’s document.",
   "newest.line":
     "{n, plural, one {1 text changed in the document.} other {{n} texts changed in the document.}}",
+  "newest.left":
+    "{n, plural, one {1 text couldn’t be brought: it stays as it is.} other {{n} texts couldn’t be brought: they stay as they are.}}",
   "newest.use": "Use the newest words",
   "newest.using": "Bringing them in…",
   "newest.done": "The newest words are in. The earlier version is kept.",
@@ -265,6 +267,8 @@ export const fr: Catalog<typeof en> = {
   "source.readFailed": "Impossible de vérifier le document de la page.",
   "newest.line":
     "{n, plural, one {1 texte a changé dans le document.} other {{n} textes ont changé dans le document.}}",
+  "newest.left":
+    "{n, plural, one {1 texte n’a pas pu être mis à jour : il reste tel quel.} other {{n} textes n’ont pas pu être mis à jour : ils restent tels quels.}}",
   "newest.use": "Utiliser les derniers mots",
   "newest.using": "Mise à jour…",
   "newest.done":

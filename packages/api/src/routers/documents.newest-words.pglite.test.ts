@@ -34,6 +34,8 @@ const h = vi.hoisted(() => ({
     seen: number;
     run: () => Promise<void>;
   },
+  /** The keys of every stored body read, in order. */
+  downloaded: [] as string[],
   /** How many transactions had opened when `beforeTx` ran. */
   firedAt: 0,
 }));
@@ -91,8 +93,10 @@ vi.mock("@synap/storage", () => ({
       const checksum = `sha256:${createHash("sha256").update(text).digest("hex")}`;
       return { url: key, path: key, size: text.length, checksum };
     },
-    downloadBuffer: async (key: string) =>
-      Buffer.from(h.blobs.get(key) ?? "", "utf-8"),
+    downloadBuffer: async (key: string) => {
+      h.downloaded.push(key);
+      return Buffer.from(h.blobs.get(key) ?? "", "utf-8");
+    },
     delete: async (key: string) => {
       h.blobs.delete(key);
     },
@@ -121,6 +125,7 @@ vi.mock("../utils/split-brain-service.js", async (importOriginal) => ({
 }));
 
 import {
+  duplicateSlide,
   moveObjects,
   moveSlide,
   setLines,
@@ -312,11 +317,12 @@ describe("a page that follows its document: what changed, and the press", () => 
       state: "ready",
       page: 2,
       texts: 1,
+      left: 0,
       added: 0,
       removed: 0,
     });
     const before = await caller().slides({ documentId: pageId });
-    expect(await press(pageId, 2)).toEqual({ revision: 3, texts: 1 });
+    expect(await press(pageId, 2)).toEqual({ revision: 3, texts: 1, left: 0 });
     const after = await caller().slides({ documentId: pageId });
     if (before.state !== "ready" || after.state !== "ready") throw new Error();
     // Place, size, colour and order are as the person left them.
@@ -391,7 +397,7 @@ describe("a page that follows its document: what changed, and the press", () => 
       page: 1,
       texts: 1,
     });
-    expect(await press(pageId, 1)).toEqual({ revision: 2, texts: 1 });
+    expect(await press(pageId, 1)).toEqual({ revision: 2, texts: 1, left: 0 });
     const [page] = await q<{
       metadata: {
         madeFrom: {
@@ -434,10 +440,11 @@ describe("a page that follows its document: what changed, and the press", () => 
       state: "ready",
       page: 2,
       texts: 1,
+      left: 0,
       added: 0,
       removed: 1,
     });
-    expect(await press(pageId, 2)).toEqual({ revision: 3, texts: 1 });
+    expect(await press(pageId, 2)).toEqual({ revision: 3, texts: 1, left: 0 });
     const [meta] = await q<{
       metadata: { madeFrom: { recipe: PageRecipe; lang: "en" | "fr" } };
       updated_at: Date;
@@ -621,6 +628,7 @@ describe("a page that follows its document: what changed, and the press", () => 
       state: "ready",
       page: 1,
       texts: 0,
+      left: 0,
       added: 2,
       removed: 1,
     });
@@ -628,6 +636,177 @@ describe("a page that follows its document: what changed, and the press", () => 
     expect(await press(pageId, 1)).toMatchObject({ texts: 0 });
     expect(await html(pageId)).toBe(page);
     expect(await html(pageId)).not.toContain("Friday evening");
+  });
+
+  /** The slide showing the terrace, and its text object. */
+  const terraceOf = (deck: Deck) => {
+    const slide = deck.slides.find((sl) =>
+      sl.objects.some(
+        (o) =>
+          o.kind === "text" && JSON.stringify(o.lines).includes("The terrace")
+      )
+    )!;
+    const object = slide.objects.find(
+      (o) =>
+        o.kind === "text" && JSON.stringify(o.lines).includes("The terrace")
+    )!;
+    return { slide, object };
+  };
+  const said = (deck: unknown, words: string) =>
+    (JSON.stringify(deck).match(new RegExp(words, "g")) ?? []).length;
+
+  it("a duplicated slide follows too: the words come into both", async () => {
+    const { sourceId, pageId, deck, revision } = await makeSlides();
+    const dup = duplicateSlide(deck, terraceOf(deck).slide.id)!;
+    await caller().saveSlides({
+      documentId: pageId,
+      baseRevision: revision,
+      deck: dup.deck,
+    });
+    await editDocument(sourceId, PLAN2);
+    expect((await source(pageId)).newest).toMatchObject({
+      state: "ready",
+      texts: 2,
+      left: 0,
+    });
+    expect(await press(pageId, revision + 1)).toMatchObject({
+      texts: 2,
+      left: 0,
+    });
+    const after = await caller().slides({ documentId: pageId });
+    if (after.state !== "ready") throw new Error(after.state);
+    expect(said(after.deck, "Friday evening")).toBe(2);
+    expect(said(after.deck, "Monday morning")).toBe(0);
+  });
+
+  it("a copy typed over never blocks the paragraph in the other slide", async () => {
+    const { sourceId, pageId, deck, revision } = await makeSlides();
+    const dup = duplicateSlide(deck, terraceOf(deck).slide.id)!;
+    const copy = terraceOf({
+      ...dup.deck,
+      slides: dup.deck.slides.filter((sl) => sl.id === dup.id),
+    });
+    await caller().saveSlides({
+      documentId: pageId,
+      baseRevision: revision,
+      deck: dup.deck,
+    });
+    // Somebody types over the copy's text, and saves.
+    await caller().saveSlides({
+      documentId: pageId,
+      baseRevision: revision + 1,
+      deck: setLines(dup.deck, copy.slide.id, copy.object.id, [
+        { kind: "p", runs: [{ text: "Typed instead." }] },
+      ]),
+    });
+    await editDocument(sourceId, PLAN2);
+    expect((await source(pageId)).newest).toMatchObject({
+      state: "ready",
+      texts: 1,
+      left: 0,
+    });
+    expect(await press(pageId, revision + 2)).toMatchObject({ texts: 1 });
+    const after = await caller().slides({ documentId: pageId });
+    if (after.state !== "ready") throw new Error(after.state);
+    expect(said(after.deck, "Friday evening")).toBe(1);
+    expect(said(after.deck, "Typed instead")).toBe(1);
+  });
+
+  it("nothing changed: the line is answered from the names, without reading the text", async () => {
+    const { sourceId, pageId } = await makeFrom(SLIDES);
+    h.downloaded.length = 0;
+    expect((await source(pageId)).newest).toMatchObject({
+      state: "ready",
+      texts: 0,
+      left: 0,
+      added: 0,
+      removed: 0,
+    });
+    expect(h.downloaded).not.toContain(docKey(sourceId));
+    // A paragraph added in the document is counted from the names too.
+    await editDocument(
+      sourceId,
+      `${PLAN}\nA closing line long enough to keep a name.\n`
+    );
+    h.downloaded.length = 0;
+    expect((await source(pageId)).newest).toMatchObject({
+      texts: 0,
+      added: 1,
+    });
+    expect(h.downloaded).not.toContain(docKey(sourceId));
+    // A change of words is not "nothing changed": the text is read and drawn.
+    await editDocument(sourceId, PLAN2);
+    h.downloaded.length = 0;
+    expect((await source(pageId)).newest).toMatchObject({ texts: 1 });
+    expect(h.downloaded).toContain(docKey(sourceId));
+  });
+
+  it("a copy that moved the document's row without a revision is not taken for 'nothing changed'", async () => {
+    const { sourceId, pageId } = await makeFrom(SLIDES);
+    // A linked pod's copy: other words, the same revision, the row moved.
+    h.blobs.set(docKey(sourceId), PLAN2);
+    await q(
+      `update documents set updated_at = now() + interval '1 hour', size = size + 1 where id = $1`,
+      [sourceId]
+    );
+    expect((await source(pageId)).newest).toEqual({ state: "unavailable" });
+    // A rename moves the row too, and the words are the same: the text is read.
+    const other = await makeFrom(SLIDES);
+    await q(
+      `update documents set updated_at = now() + interval '1 hour' where id = $1`,
+      [other.sourceId]
+    );
+    h.downloaded.length = 0;
+    expect((await source(other.pageId)).newest).toMatchObject({
+      state: "ready",
+      texts: 0,
+    });
+    expect(h.downloaded).toContain(docKey(other.sourceId));
+  });
+
+  it("the answer says who may press: anybody the press would accept, and nobody it would refuse", async () => {
+    const { sourceId, pageId } = await makeFrom(SLIDES);
+    await editDocument(sourceId, PLAN2);
+    const member = async (role: "editor" | "viewer") => {
+      const who = randomUUID();
+      await q(
+        `insert into users (id, email, user_type) values ($1,$2,'human')`,
+        [who, `${who}@x.test`]
+      );
+      await q(
+        `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,$4)`,
+        [randomUUID(), WS, who, role]
+      );
+      return caller({ userId: who });
+    };
+    const mayPress = async (call: ReturnType<typeof caller>) =>
+      (await call.pageSource({ documentId: pageId })).newest;
+    expect(await mayPress(caller())).toMatchObject({ mayPress: true });
+    // Not the page's owner, but an editor of its space: the press accepts them.
+    const editor = await member("editor");
+    expect(await mayPress(editor)).toMatchObject({ mayPress: true });
+    await expect(
+      editor.useNewestWords({ documentId: pageId, baseRevision: 1 })
+    ).resolves.toMatchObject({ texts: 1 });
+    // A viewer is told the count, and the press would refuse them.
+    const { sourceId: s2, pageId: p2 } = await makeFrom(SLIDES);
+    await editDocument(s2, PLAN2);
+    const viewer = await member("viewer");
+    expect((await viewer.pageSource({ documentId: p2 })).newest).toMatchObject({
+      state: "ready",
+      mayPress: false,
+    });
+    await expect(
+      viewer.useNewestWords({ documentId: p2, baseRevision: 1 })
+    ).rejects.toBeDefined();
+    // An agent never presses.
+    expect(
+      (
+        await caller({ agentUserId: randomUUID() }).pageSource({
+          documentId: p2,
+        })
+      ).newest
+    ).toMatchObject({ mayPress: false });
   });
 
   it("a page that follows nothing says nothing, and an agent may not press", async () => {
@@ -795,12 +974,14 @@ describe("at the limit of what a deck holds", () => {
       state: "ready",
       page: base,
       texts: changed.length,
+      left: 0,
       added: 0,
       removed: 0,
     });
     expect(await press(pageId, base)).toEqual({
       revision: base + 1,
       texts: changed.length,
+      left: 0,
     });
     const after = await caller().slides({ documentId: pageId });
     if (after.state !== "ready") throw new Error(after.state);
@@ -820,10 +1001,11 @@ describe("at the limit of what a deck holds", () => {
       state: "ready",
       page: 1,
       texts: 1,
+      left: 0,
       added: 0,
       removed: 0,
     });
-    expect(await press(pageId, 1)).toEqual({ revision: 2, texts: 1 });
+    expect(await press(pageId, 1)).toEqual({ revision: 2, texts: 1, left: 0 });
     expect(await html(pageId)).toContain(lead(3, "few"));
   }, 300_000);
 });

@@ -9,9 +9,9 @@
  * on the page (`s: "o"`) is never replaced.
  *
  * Nothing is guessed. A changed paragraph that cannot be put in with certainty
- * (it shows in two texts, it draws to something the text cannot hold, its
- * lines are not where the record says) makes the whole answer `null`: the
- * caller then brings nothing and says so.
+ * (it is split across two texts, it draws to something the text cannot hold,
+ * its lines are not where the record says) stays as it is, whole, and the
+ * others come in; when none can, the answer is `null`.
  */
 
 import {
@@ -72,9 +72,18 @@ export function changedNames(
 }
 
 /**
- * The texts with their changed paragraphs drawn again, or null when one of
- * them cannot be put in. `fromIndex` is the entry of `from` the new words come
- * from. Texts with nothing changed are not in the answer.
+ * The texts with their changed paragraphs drawn again. Nothing is half done:
+ * a paragraph is brought whole, in every text that shows it, or not at all.
+ * One that cannot be put in with certainty stays as it is, with its old
+ * fingerprint (so it is still counted as changed), and the others come in;
+ * `left` says in how many texts that happened. Null when something changed and
+ * NOTHING could be brought. `fromIndex` is the entry of `from` the new words
+ * come from. Texts with nothing brought are not in the answer.
+ *
+ * A paragraph may show in several texts (a duplicated slide): when each holds
+ * it whole (same number of lines, same words), it comes in every one. One
+ * really split across two texts shows different words in each and stays out.
+ * A text typed on the page never counts, either way.
  */
 export function bringWords(input: {
   places: PageFollows["places"];
@@ -82,54 +91,106 @@ export function bringWords(input: {
   current: ReadonlyMap<string, CurrentParagraph>;
   draw: DrawParagraphInput;
   fromIndex: number;
-}): Brought | null {
-  const { places, current, draw, fromIndex } = input;
+}): (Brought & { left: number }) | null {
+  const { places, current } = input;
   const changed = changedNames(places, current);
+  // What each following text shows of a paragraph: its lines and its words.
+  const shows = new Map<string, Set<string>>();
+  for (const paras of Object.values(places))
+    for (const unit of unitsOf(paras)) {
+      const lead = unit[0]!;
+      if (lead.s !== "f") continue;
+      unit.forEach((p, i) => {
+        const set = shows.get(p.n) ?? new Set<string>();
+        set.add(`${lead.l}:${lead.d}:${i}`);
+        shows.set(p.n, set);
+      });
+    }
+  const blocked = new Set<string>();
+  for (const [n, set] of shows)
+    if (set.size > 1 && changed.has(n)) blocked.add(n);
+
+  // Each pass brings what it can; the names of what it could not are left out
+  // of every text, and the next pass starts again without them.
+  for (;;) {
+    const pass = compose(input, changed, blocked);
+    if (pass.failed.size === 0) {
+      const left = Object.entries(places).filter(([, paras]) =>
+        unitsOf(paras).some(
+          (u) =>
+            u[0]!.s === "f" &&
+            u.some((p) => changed.has(p.n)) &&
+            u.some((p) => blocked.has(p.n))
+        )
+      ).length;
+      if (pass.texts.size === 0 && left > 0) return null;
+      return { texts: pass.texts, places: pass.next, left };
+    }
+    for (const n of pass.failed) blocked.add(n);
+  }
+}
+
+function compose(
+  input: {
+    places: PageFollows["places"];
+    texts: readonly PageText[];
+    current: ReadonlyMap<string, CurrentParagraph>;
+    draw: DrawParagraphInput;
+    fromIndex: number;
+  },
+  changed: ReadonlySet<string>,
+  blocked: ReadonlySet<string>
+): {
+  texts: Map<string, BroughtText>;
+  next: PageFollows["places"];
+  failed: Set<string>;
+} {
+  const { places, current, draw, fromIndex } = input;
   const texts = new Map<string, BroughtText>();
   const next: PageFollows["places"] = {};
-  // A paragraph that shows on two texts is not put in by halves.
-  const shownIn = new Map<string, number>();
-  for (const paras of Object.values(places))
-    for (const n of new Set(paras.map((p) => p.n)))
-      shownIn.set(n, (shownIn.get(n) ?? 0) + 1);
+  const failed = new Set<string>();
   const byAt = new Map(input.texts.map((t) => [t.at, t]));
+  const wanted = (u: readonly FollowsPara[]) =>
+    u[0]!.s === "f" &&
+    u.every((p) => current.has(p.n)) &&
+    u.some((p) => changed.has(p.n)) &&
+    !u.some((p) => blocked.has(p.n));
 
   for (const [at, paras] of Object.entries(places)) {
     const text = byAt.get(at);
     const units = unitsOf(paras);
-    const touched = units.some(
-      (u) =>
-        u[0]!.s === "f" &&
-        u.every((p) => current.has(p.n)) &&
-        u.some((p) => changed.has(p.n))
-    );
-    if (!touched) {
+    if (!units.some(wanted)) {
       next[at] = paras.map((p) => ({ ...p }));
       continue;
     }
-    if (!text || (!text.lines && !text.table)) return null;
+    const fail = (unit: readonly FollowsPara[]) => {
+      for (const p of unit) failed.add(p.n);
+    };
+    if (!text || (!text.lines && !text.table)) {
+      for (const u of units) if (wanted(u)) fail(u);
+      continue;
+    }
     const lines: TextLine[] = [...(text.lines ?? [])];
     let table: TableText | undefined;
     let offset = 0;
     const out: FollowsPara[] = [];
+    let brought = false;
     for (const unit of units) {
       const lead = unit[0]!;
       const len = lead.l;
-      const bring =
-        lead.s === "f" &&
-        unit.every((p) => current.has(p.n)) &&
-        unit.some((p) => changed.has(p.n));
-      if (!bring) {
+      if (!wanted(unit)) {
         out.push(...unit.map((p) => ({ ...p })));
         offset += len;
         continue;
       }
-      if (unit.some((p) => shownIn.get(p.n)! > 1)) return null;
       const drawn = drawParagraph(
         unit.map((p) => current.get(p.n)!.markdown).join("\n\n"),
         draw
       );
-      if (drawn === null || "note" in drawn) return null;
+      if (drawn === null || "note" in drawn) {
+        fail(unit);
+        continue;
+      }
       const atoms =
         "heading" in drawn ? [{ line: drawn.heading.line }] : drawn.atoms;
       let words: string;
@@ -137,21 +198,29 @@ export function bringWords(input: {
       if (text.table) {
         // A table is replaced whole: its paragraph is all it shows.
         const only = atoms.length === 1 ? atoms[0]! : null;
-        if (!only || !("table" in only) || units.length !== 1) return null;
+        if (!only || !("table" in only) || units.length !== 1) {
+          fail(unit);
+          continue;
+        }
         table = { align: only.table.align, rows: only.table.rows };
         words = tableKey(table);
         after = 1;
       } else {
         const fresh: TextLine[] = [];
-        for (const a of atoms) {
-          if (!("line" in a)) return null;
-          fresh.push(a.line);
+        for (const a of atoms) if ("line" in a) fresh.push(a.line);
+        if (
+          fresh.length !== atoms.length ||
+          fresh.length === 0 ||
+          offset + len > lines.length
+        ) {
+          fail(unit);
+          continue;
         }
-        if (fresh.length === 0 || offset + len > lines.length) return null;
         lines.splice(offset, len, ...fresh);
         words = fresh.map((l) => linesKey([l])).join("");
         after = fresh.length;
       }
+      brought = true;
       out.push(
         ...unit.map((p, i) => ({
           ...p,
@@ -163,8 +232,8 @@ export function bringWords(input: {
       );
       offset += after;
     }
-    texts.set(at, text.table ? { table } : { lines });
+    if (brought) texts.set(at, text.table ? { table } : { lines });
     next[at] = out;
   }
-  return { texts, places: next };
+  return { texts, next, failed };
 }

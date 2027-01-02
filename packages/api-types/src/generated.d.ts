@@ -32808,10 +32808,15 @@ export interface MadePage {
 /** What the line over the page says. */
 export type NewestWords = {
 	added: number;
+	/** Texts with a changed paragraph the press could not bring: they stay as they are. */
+	left: number;
+	/** Whether THIS caller's press would be accepted (same checks as the press). */
+	mayPress: boolean;
 	/** The page revision this was counted at: what a press is against. */
 	page: number;
 	removed: number;
 	state: "ready";
+	/** Texts the press would change. */
 	texts: number;
 } | {
 	state: "unavailable";
@@ -60128,6 +60133,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: {
+				left: number;
 				revision: number;
 				texts: number;
 			};

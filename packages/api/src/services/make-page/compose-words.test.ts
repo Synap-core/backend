@@ -165,20 +165,113 @@ describe("bringWords", () => {
     });
   });
 
-  it("a paragraph that now draws something its text cannot hold brings nothing at all", () => {
+  it("a paragraph that cannot be put in stays whole and counted, and the others come in", () => {
     const { texts, places } = world(BLOCKS);
     const next = [...BLOCKS];
     next[2] = "| a | b |\n|---|---|\n| 1 | 2 |";
     next[5] = "Third words, changed.";
+    const brought = bringWords({
+      places,
+      texts,
+      current: now(next, [2, 5]),
+      draw,
+      fromIndex: 1,
+    })!;
+    expect(brought.left).toBe(1);
+    expect(brought.texts.size).toBe(1);
+    const all = Object.values(brought.places).flat();
+    // The one that came in has its new fingerprint; the other keeps the old.
+    expect(all.find((p) => p.n === "n5")).toMatchObject({ h: "new5", from: 1 });
+    expect(all.find((p) => p.n === "n2")).toMatchObject({ h: "h2", from: 0 });
+  });
+
+  it("brings nothing (null) when something changed and none of it can come in", () => {
+    const { texts, places } = world(BLOCKS);
+    const next = [...BLOCKS];
+    next[2] = "| a | b |\n|---|---|\n| 1 | 2 |";
     expect(
-      bringWords({
-        places,
-        texts,
-        current: now(next, [2, 5]),
-        draw,
-        fromIndex: 1,
-      })
+      bringWords({ places, texts, current: now(next, [2]), draw, fromIndex: 1 })
     ).toBeNull();
+  });
+
+  /** The same page with the text that shows `name` copied to another place, as a duplicated slide is. */
+  const duplicated = (
+    name: string,
+    edit?: (p: PageFollows["places"][string]) => void
+  ) => {
+    const { texts, places } = world(BLOCKS);
+    const at = Object.keys(places).find((k) =>
+      places[k]!.some((p) => p.n === name)
+    )!;
+    const copy = structuredClone(places[at]!);
+    edit?.(copy);
+    return {
+      texts: [...texts, { ...texts.find((t) => t.at === at)!, at: "copy/1" }],
+      places: { ...places, "copy/1": copy },
+      at,
+    };
+  };
+
+  it("a paragraph on two texts, whole in each, comes in both", () => {
+    const { texts, places, at } = duplicated("n2");
+    const next = [...BLOCKS];
+    next[2] = "First words, changed.";
+    const brought = bringWords({
+      places,
+      texts,
+      current: now(next, [2]),
+      draw,
+      fromIndex: 1,
+    })!;
+    expect([...brought.texts.keys()].sort()).toEqual([at, "copy/1"].sort());
+    expect(brought.left).toBe(0);
+    for (const k of [at, "copy/1"])
+      expect(brought.places[k]!.find((p) => p.n === "n2")).toMatchObject({
+        h: "new2",
+        from: 1,
+      });
+  });
+
+  it("a copy typed over never blocks the paragraph in the other text", () => {
+    const { texts, places, at } = duplicated("n2", (copy) => {
+      for (const p of copy) if (p.n === "n2") p.s = "o";
+    });
+    const next = [...BLOCKS];
+    next[2] = "First words, changed.";
+    const brought = bringWords({
+      places,
+      texts,
+      current: now(next, [2]),
+      draw,
+      fromIndex: 1,
+    })!;
+    expect([...brought.texts.keys()]).toEqual([at]);
+    // The typed one is not touched and not counted.
+    expect(brought.places["copy/1"]).toEqual(places["copy/1"]);
+    expect(brought.left).toBe(0);
+  });
+
+  it("a paragraph split across two texts stays out of both", () => {
+    const { texts, places } = duplicated("n2", (copy) => {
+      // The other text shows other words of it: it is a part, not a copy.
+      for (const p of copy) if (p.n === "n2") p.d = "another part";
+    });
+    const next = [...BLOCKS];
+    next[2] = "First words, changed.";
+    next[5] = "Third words, changed.";
+    const brought = bringWords({
+      places,
+      texts,
+      current: now(next, [2, 5]),
+      draw,
+      fromIndex: 1,
+    })!;
+    expect(brought.left).toBe(2);
+    const all = Object.values(brought.places).flat();
+    expect(all.filter((p) => p.n === "n2").every((p) => p.h === "h2")).toBe(
+      true
+    );
+    expect(all.find((p) => p.n === "n5")).toMatchObject({ h: "new5" });
   });
 
   it("a loose list is brought whole or by paragraph, never by halves", () => {
