@@ -29,6 +29,7 @@ import {
   type HubHono,
   type HubVariables,
 } from "./_shared.js";
+import { hubDoor } from "../../../access/door-rule.js";
 import { jsonGoverned } from "../proposal-response.js";
 import type { TrackActor } from "../../../services/tracks/tracks-service.js";
 import {
@@ -114,11 +115,22 @@ async function body(
 }
 
 export function registerTrackParticipantsRoutes(app: HubHono): void {
-  app.post("/tracks/:id/participants", async (c) => {
-    const b = await body(c);
-    if (!b.ok) return b.res;
-    return change(c, "POST /tracks/:id/participants", { ...b.body, op: "add" });
-  });
+  app.post(
+    "/tracks/:id/participants",
+    hubDoor({
+      class: "governed",
+      act: "record.change",
+      target: { on: "row", table: "project_tracks", field: "id" },
+    }),
+    async (c) => {
+      const b = await body(c);
+      if (!b.ok) return b.res;
+      return change(c, "POST /tracks/:id/participants", {
+        ...b.body,
+        op: "add",
+      });
+    }
+  );
 
   app.post("/tracks/:id/participants/:pid/answer", async (c) => {
     const b = await body(c);
@@ -140,10 +152,17 @@ export function registerTrackParticipantsRoutes(app: HubHono): void {
     });
   });
 
-  app.delete("/tracks/:id/participants/:pid", async (c) =>
-    change(c, "DELETE /tracks/:id/participants/:pid", {
-      op: "remove",
-      participantId: c.req.param("pid"),
-    })
+  app.delete(
+    "/tracks/:id/participants/:pid",
+    hubDoor({
+      class: "governed",
+      act: "record.change",
+      target: { on: "row", table: "project_tracks", field: "id" },
+    }),
+    async (c) =>
+      change(c, "DELETE /tracks/:id/participants/:pid", {
+        op: "remove",
+        participantId: c.req.param("pid"),
+      })
   );
 }

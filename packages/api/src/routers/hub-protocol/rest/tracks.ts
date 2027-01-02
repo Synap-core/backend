@@ -49,6 +49,7 @@ import {
   readJsonBody,
 } from "./_shared.js";
 import type { Context } from "hono";
+import { hubDoor } from "../../../access/door-rule.js";
 import { jsonGoverned } from "../proposal-response.js";
 import {
   PROJECT_TRACK_STATUSES,
@@ -182,106 +183,121 @@ function fail(c: Ctx, err: unknown, what: string) {
 }
 
 export function registerTracksRoutes(app: HubHono): void {
-  app.get("/tracks", async (c) => {
-    if (!hasScope(c.get("scopes"), "hub-protocol.read")) {
-      return c.json({ error: "Missing scope: hub-protocol.read" }, 403);
-    }
-    // `projectId` OPTIONAL (W5): without it, every goal the caller can see,
-    // pod-wide, newest first and paged — the same read as the tRPC door.
-    const rawProject = c.req.query("projectId");
-    const projectId = rawProject ? Uuid.safeParse(rawProject) : null;
-    if (projectId && !projectId.success) {
-      return c.json({ error: "projectId must be a uuid" }, 400);
-    }
-    const rawLimit = c.req.query("limit");
-    const limit = rawLimit
-      ? z.coerce
-          .number()
-          .int()
-          .min(1)
-          .max(TRACK_LIST_PAGE_MAX)
-          .safeParse(rawLimit)
-      : null;
-    if (limit && !limit.success) {
-      return c.json(
-        { error: `limit must be an integer 1–${TRACK_LIST_PAGE_MAX}` },
-        400
-      );
-    }
-    const rawCursor = c.req.query("cursor");
-    const cursor = decodeTrackListCursor(rawCursor);
-    if (rawCursor && !cursor) {
-      return c.json(
-        { error: "cursor is not a cursor this read returned" },
-        400
-      );
-    }
-    const includeArchived = c.req.query("includeArchived") === "true";
-    try {
-      if (projectId && !limit && !cursor) {
-        const rows = await listTracks({
-          projectId: projectId.data,
+  app.get(
+    "/tracks",
+    hubDoor({
+      class: "read",
+      target: { on: "row", table: "projects", field: "projectId" },
+    }),
+    async (c) => {
+      if (!hasScope(c.get("scopes"), "hub-protocol.read")) {
+        return c.json({ error: "Missing scope: hub-protocol.read" }, 403);
+      }
+      // `projectId` OPTIONAL (W5): without it, every goal the caller can see,
+      // pod-wide, newest first and paged — the same read as the tRPC door.
+      const rawProject = c.req.query("projectId");
+      const projectId = rawProject ? Uuid.safeParse(rawProject) : null;
+      if (projectId && !projectId.success) {
+        return c.json({ error: "projectId must be a uuid" }, 400);
+      }
+      const rawLimit = c.req.query("limit");
+      const limit = rawLimit
+        ? z.coerce
+            .number()
+            .int()
+            .min(1)
+            .max(TRACK_LIST_PAGE_MAX)
+            .safeParse(rawLimit)
+        : null;
+      if (limit && !limit.success) {
+        return c.json(
+          { error: `limit must be an integer 1–${TRACK_LIST_PAGE_MAX}` },
+          400
+        );
+      }
+      const rawCursor = c.req.query("cursor");
+      const cursor = decodeTrackListCursor(rawCursor);
+      if (rawCursor && !cursor) {
+        return c.json(
+          { error: "cursor is not a cursor this read returned" },
+          400
+        );
+      }
+      const includeArchived = c.req.query("includeArchived") === "true";
+      try {
+        if (projectId && !limit && !cursor) {
+          const rows = await listTracks({
+            projectId: projectId.data,
+            actor: actorOf(c),
+            includeArchived,
+          });
+          if (!rows) return c.json({ error: "Project not found" }, 404);
+          return c.json({
+            items: await loadTrackViews(rows, actorOf(c)),
+            nextCursor: null,
+          });
+        }
+        const page = await listTracksPage({
+          projectId: projectId?.data ?? null,
           actor: actorOf(c),
           includeArchived,
+          limit: limit?.data ?? TRACK_LIST_PAGE_DEFAULT,
+          cursor,
         });
-        if (!rows) return c.json({ error: "Project not found" }, 404);
+        if (!page) return c.json({ error: "Project not found" }, 404);
         return c.json({
-          items: await loadTrackViews(rows, actorOf(c)),
-          nextCursor: null,
+          items: await loadTrackViews(page.rows, actorOf(c)),
+          nextCursor: page.nextCursor,
         });
+      } catch (err) {
+        return fail(c, err, "GET /tracks");
       }
-      const page = await listTracksPage({
-        projectId: projectId?.data ?? null,
-        actor: actorOf(c),
-        includeArchived,
-        limit: limit?.data ?? TRACK_LIST_PAGE_DEFAULT,
-        cursor,
-      });
-      if (!page) return c.json({ error: "Project not found" }, 404);
-      return c.json({
-        items: await loadTrackViews(page.rows, actorOf(c)),
-        nextCursor: page.nextCursor,
-      });
-    } catch (err) {
-      return fail(c, err, "GET /tracks");
     }
-  });
+  );
 
-  app.post("/tracks", async (c) => {
-    if (!hasScope(c.get("scopes"), "hub-protocol.write")) {
-      return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
-    }
-    const body = StartSchema.safeParse(await c.req.json().catch(() => null));
-    if (!body.success) {
-      return c.json(
-        { error: "Validation failed", details: body.error.issues },
-        400
-      );
-    }
-    try {
-      const { reasoning, ...rest } = body.data;
-      const result = await startTrack({
-        ...rest,
-        actor: actorOf(c, reasoning),
-      });
-      const domainsNote = missingStageDomainsNote(result.missingDomains);
-      if (result.status === "proposed") {
+  app.post(
+    "/tracks",
+    hubDoor({
+      class: "governed",
+      act: "record.change",
+      target: { on: "row", table: "projects", field: "projectId" },
+    }),
+    async (c) => {
+      if (!hasScope(c.get("scopes"), "hub-protocol.write")) {
+        return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
+      }
+      const body = StartSchema.safeParse(await c.req.json().catch(() => null));
+      if (!body.success) {
+        return c.json(
+          { error: "Validation failed", details: body.error.issues },
+          400
+        );
+      }
+      try {
+        const { reasoning, ...rest } = body.data;
+        const result = await startTrack({
+          ...rest,
+          actor: actorOf(c, reasoning),
+        });
+        const domainsNote = missingStageDomainsNote(result.missingDomains);
+        if (result.status === "proposed") {
+          return jsonGoverned(c, {
+            ...result,
+            ...(domainsNote ? { domainsNote } : {}),
+          });
+        }
         return jsonGoverned(c, {
-          ...result,
+          status: result.status,
+          ...(result.home ? { home: result.home } : {}),
+          track: await loadWrittenTrackView(result.track, actorOf(c)),
+          missingDomains: result.missingDomains,
           ...(domainsNote ? { domainsNote } : {}),
         });
+      } catch (err) {
+        return fail(c, err, "POST /tracks");
       }
-      return jsonGoverned(c, {
-        status: result.status,
-        ...(result.home ? { home: result.home } : {}),
-        track: await loadWrittenTrackView(result.track, actorOf(c)),
-        missingDomains: result.missingDomains,
-        ...(domainsNote ? { domainsNote } : {}),
-      });
-    } catch (err) {
-      return fail(c, err, "POST /tracks");
     }
-  });
+  );
 
   // Static route — BEFORE every `/tracks/:id…` route.
   app.post("/tracks/convert", async (c) => {
@@ -315,179 +331,228 @@ export function registerTracksRoutes(app: HubHono): void {
     }
   });
 
-  app.get("/tracks/:id", async (c) => {
-    if (!hasScope(c.get("scopes"), "hub-protocol.read")) {
-      return c.json({ error: "Missing scope: hub-protocol.read" }, 403);
+  app.get(
+    "/tracks/:id",
+    hubDoor({
+      class: "read",
+      target: { on: "row", table: "project_tracks", field: "id" },
+    }),
+    async (c) => {
+      if (!hasScope(c.get("scopes"), "hub-protocol.read")) {
+        return c.json({ error: "Missing scope: hub-protocol.read" }, 403);
+      }
+      const id = Uuid.safeParse(c.req.param("id"));
+      if (!id.success) return c.json({ error: "Invalid goal id" }, 400);
+      try {
+        const track = await getTrack(id.data, actorOf(c));
+        if (!track) return c.json({ error: "Goal not found" }, 404);
+        return c.json(await loadTrackView(track, actorOf(c)));
+      } catch (err) {
+        return fail(c, err, "GET /tracks/:id");
+      }
     }
-    const id = Uuid.safeParse(c.req.param("id"));
-    if (!id.success) return c.json({ error: "Invalid goal id" }, 400);
-    try {
-      const track = await getTrack(id.data, actorOf(c));
-      if (!track) return c.json({ error: "Goal not found" }, 404);
-      return c.json(await loadTrackView(track, actorOf(c)));
-    } catch (err) {
-      return fail(c, err, "GET /tracks/:id");
-    }
-  });
+  );
 
-  app.post("/tracks/:id/advance", async (c) => {
-    if (!hasScope(c.get("scopes"), "hub-protocol.write")) {
-      return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
-    }
-    const id = Uuid.safeParse(c.req.param("id"));
-    if (!id.success) return c.json({ error: "Invalid goal id" }, 400);
-    const body = AdvanceSchema.safeParse(await c.req.json().catch(() => null));
-    if (!body.success) {
-      return c.json(
-        { error: "Validation failed", details: body.error.issues },
-        400
+  app.post(
+    "/tracks/:id/advance",
+    hubDoor({
+      class: "governed",
+      act: "record.change",
+      target: { on: "row", table: "project_tracks", field: "id" },
+    }),
+    async (c) => {
+      if (!hasScope(c.get("scopes"), "hub-protocol.write")) {
+        return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
+      }
+      const id = Uuid.safeParse(c.req.param("id"));
+      if (!id.success) return c.json({ error: "Invalid goal id" }, 400);
+      const body = AdvanceSchema.safeParse(
+        await c.req.json().catch(() => null)
       );
+      if (!body.success) {
+        return c.json(
+          { error: "Validation failed", details: body.error.issues },
+          400
+        );
+      }
+      try {
+        const result = await advanceTrackStage({
+          trackId: id.data,
+          toStage: body.data.toStage,
+          actor: actorOf(c, body.data.reasoning),
+        });
+        if (result.status === "proposed") return jsonGoverned(c, result);
+        return jsonGoverned(c, {
+          ...result,
+          track: await loadWrittenTrackView(result.track, actorOf(c)),
+        });
+      } catch (err) {
+        return fail(c, err, "POST /tracks/:id/advance");
+      }
     }
-    try {
-      const result = await advanceTrackStage({
-        trackId: id.data,
-        toStage: body.data.toStage,
-        actor: actorOf(c, body.data.reasoning),
-      });
-      if (result.status === "proposed") return jsonGoverned(c, result);
-      return jsonGoverned(c, {
-        ...result,
-        track: await loadWrittenTrackView(result.track, actorOf(c)),
-      });
-    } catch (err) {
-      return fail(c, err, "POST /tracks/:id/advance");
-    }
-  });
+  );
 
-  app.post("/tracks/:id/reopen", async (c) => {
-    if (!hasScope(c.get("scopes"), "hub-protocol.write")) {
-      return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
+  app.post(
+    "/tracks/:id/reopen",
+    hubDoor({
+      class: "governed",
+      act: "record.change",
+      target: { on: "row", table: "project_tracks", field: "id" },
+    }),
+    async (c) => {
+      if (!hasScope(c.get("scopes"), "hub-protocol.write")) {
+        return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
+      }
+      const id = Uuid.safeParse(c.req.param("id"));
+      if (!id.success) return c.json({ error: "Invalid goal id" }, 400);
+      // The body is optional (a reopen keeps the name): blank → {}, malformed → 400.
+      const jsonRead = await readJsonBody(c);
+      if (!jsonRead.ok) return jsonRead.res;
+      const body = ReopenSchema.safeParse(jsonRead.body);
+      if (!body.success) {
+        return c.json(
+          { error: "Validation failed", details: body.error.issues },
+          400
+        );
+      }
+      try {
+        const result = await reopenTrack({
+          trackId: id.data,
+          name: body.data.name,
+          actor: actorOf(c, body.data.reasoning),
+        });
+        if (result.status === "proposed") return jsonGoverned(c, result);
+        return jsonGoverned(c, {
+          status: result.status,
+          track: await loadWrittenTrackView(result.track, actorOf(c)),
+          missingDomains: result.missingDomains,
+        });
+      } catch (err) {
+        return fail(c, err, "POST /tracks/:id/reopen");
+      }
     }
-    const id = Uuid.safeParse(c.req.param("id"));
-    if (!id.success) return c.json({ error: "Invalid goal id" }, 400);
-    // The body is optional (a reopen keeps the name): blank → {}, malformed → 400.
-    const jsonRead = await readJsonBody(c);
-    if (!jsonRead.ok) return jsonRead.res;
-    const body = ReopenSchema.safeParse(jsonRead.body);
-    if (!body.success) {
-      return c.json(
-        { error: "Validation failed", details: body.error.issues },
-        400
-      );
-    }
-    try {
-      const result = await reopenTrack({
-        trackId: id.data,
-        name: body.data.name,
-        actor: actorOf(c, body.data.reasoning),
-      });
-      if (result.status === "proposed") return jsonGoverned(c, result);
-      return jsonGoverned(c, {
-        status: result.status,
-        track: await loadWrittenTrackView(result.track, actorOf(c)),
-        missingDomains: result.missingDomains,
-      });
-    } catch (err) {
-      return fail(c, err, "POST /tracks/:id/reopen");
-    }
-  });
+  );
 
-  app.post("/tracks/:id/operation", async (c) => {
-    if (!hasScope(c.get("scopes"), "hub-protocol.write")) {
-      return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
+  app.post(
+    "/tracks/:id/operation",
+    hubDoor({
+      class: "governed",
+      act: "record.change",
+      target: { on: "row", table: "project_tracks", field: "id" },
+    }),
+    async (c) => {
+      if (!hasScope(c.get("scopes"), "hub-protocol.write")) {
+        return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
+      }
+      const id = Uuid.safeParse(c.req.param("id"));
+      if (!id.success) return c.json({ error: "Invalid goal id" }, 400);
+      // Optional body (the operation keeps the goal's name), as for a reopen.
+      const jsonRead = await readJsonBody(c);
+      if (!jsonRead.ok) return jsonRead.res;
+      const body = ReopenSchema.safeParse(jsonRead.body);
+      if (!body.success) {
+        return c.json(
+          { error: "Validation failed", details: body.error.issues },
+          400
+        );
+      }
+      try {
+        const result = await startOperationFrom({
+          trackId: id.data,
+          name: body.data.name,
+          actor: actorOf(c, body.data.reasoning),
+        });
+        if (result.status === "proposed") return jsonGoverned(c, result);
+        return jsonGoverned(c, {
+          status: result.status,
+          track: await loadWrittenTrackView(result.track, actorOf(c)),
+          missingDomains: result.missingDomains,
+        });
+      } catch (err) {
+        return fail(c, err, "POST /tracks/:id/operation");
+      }
     }
-    const id = Uuid.safeParse(c.req.param("id"));
-    if (!id.success) return c.json({ error: "Invalid goal id" }, 400);
-    // Optional body (the operation keeps the goal's name), as for a reopen.
-    const jsonRead = await readJsonBody(c);
-    if (!jsonRead.ok) return jsonRead.res;
-    const body = ReopenSchema.safeParse(jsonRead.body);
-    if (!body.success) {
-      return c.json(
-        { error: "Validation failed", details: body.error.issues },
-        400
-      );
-    }
-    try {
-      const result = await startOperationFrom({
-        trackId: id.data,
-        name: body.data.name,
-        actor: actorOf(c, body.data.reasoning),
-      });
-      if (result.status === "proposed") return jsonGoverned(c, result);
-      return jsonGoverned(c, {
-        status: result.status,
-        track: await loadWrittenTrackView(result.track, actorOf(c)),
-        missingDomains: result.missingDomains,
-      });
-    } catch (err) {
-      return fail(c, err, "POST /tracks/:id/operation");
-    }
-  });
+  );
 
   // Static-suffix routes BEFORE the bare `PATCH /tracks/:id`.
-  app.patch("/tracks/:id/params", async (c) => {
-    if (!hasScope(c.get("scopes"), "hub-protocol.write")) {
-      return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
+  app.patch(
+    "/tracks/:id/params",
+    hubDoor({
+      class: "governed",
+      act: "record.change",
+      target: { on: "row", table: "project_tracks", field: "id" },
+    }),
+    async (c) => {
+      if (!hasScope(c.get("scopes"), "hub-protocol.write")) {
+        return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
+      }
+      const id = Uuid.safeParse(c.req.param("id"));
+      if (!id.success) return c.json({ error: "Invalid goal id" }, 400);
+      const body = ParamsSchema.safeParse(await c.req.json().catch(() => null));
+      if (!body.success) {
+        return c.json(
+          { error: "Validation failed", details: body.error.issues },
+          400
+        );
+      }
+      try {
+        const result = await setTrackParams({
+          trackId: id.data,
+          params: body.data.params,
+          actor: actorOf(c, body.data.reasoning),
+        });
+        if (result.status === "proposed") return jsonGoverned(c, result);
+        return jsonGoverned(c, {
+          status: result.status,
+          track: await loadWrittenTrackView(result.track, actorOf(c)),
+        });
+      } catch (err) {
+        return fail(c, err, "PATCH /tracks/:id/params");
+      }
     }
-    const id = Uuid.safeParse(c.req.param("id"));
-    if (!id.success) return c.json({ error: "Invalid goal id" }, 400);
-    const body = ParamsSchema.safeParse(await c.req.json().catch(() => null));
-    if (!body.success) {
-      return c.json(
-        { error: "Validation failed", details: body.error.issues },
-        400
-      );
-    }
-    try {
-      const result = await setTrackParams({
-        trackId: id.data,
-        params: body.data.params,
-        actor: actorOf(c, body.data.reasoning),
-      });
-      if (result.status === "proposed") return jsonGoverned(c, result);
-      return jsonGoverned(c, {
-        status: result.status,
-        track: await loadWrittenTrackView(result.track, actorOf(c)),
-      });
-    } catch (err) {
-      return fail(c, err, "PATCH /tracks/:id/params");
-    }
-  });
+  );
 
-  app.patch("/tracks/:id/direction", async (c) => {
-    if (!hasScope(c.get("scopes"), "hub-protocol.write")) {
-      return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
-    }
-    const id = Uuid.safeParse(c.req.param("id"));
-    if (!id.success) return c.json({ error: "Invalid goal id" }, 400);
-    const body = DirectionSchema.safeParse(
-      await c.req.json().catch(() => null)
-    );
-    if (!body.success) {
-      return c.json(
-        { error: "Validation failed", details: body.error.issues },
-        400
+  app.patch(
+    "/tracks/:id/direction",
+    hubDoor({
+      class: "governed",
+      act: "record.change",
+      target: { on: "row", table: "project_tracks", field: "id" },
+    }),
+    async (c) => {
+      if (!hasScope(c.get("scopes"), "hub-protocol.write")) {
+        return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
+      }
+      const id = Uuid.safeParse(c.req.param("id"));
+      if (!id.success) return c.json({ error: "Invalid goal id" }, 400);
+      const body = DirectionSchema.safeParse(
+        await c.req.json().catch(() => null)
       );
+      if (!body.success) {
+        return c.json(
+          { error: "Validation failed", details: body.error.issues },
+          400
+        );
+      }
+      try {
+        const { reasoning, direction, kpi, ...goal } = body.data;
+        const result = await setTrackDirection({
+          trackId: id.data,
+          ...(direction !== undefined ? { direction } : {}),
+          ...(kpi !== undefined ? { kpi } : {}),
+          ...goal,
+          actor: actorOf(c, reasoning),
+        });
+        if (result.status === "proposed") return jsonGoverned(c, result);
+        return jsonGoverned(c, {
+          status: result.status,
+          track: await loadWrittenTrackView(result.track, actorOf(c)),
+        });
+      } catch (err) {
+        return fail(c, err, "PATCH /tracks/:id/direction");
+      }
     }
-    try {
-      const { reasoning, direction, kpi, ...goal } = body.data;
-      const result = await setTrackDirection({
-        trackId: id.data,
-        ...(direction !== undefined ? { direction } : {}),
-        ...(kpi !== undefined ? { kpi } : {}),
-        ...goal,
-        actor: actorOf(c, reasoning),
-      });
-      if (result.status === "proposed") return jsonGoverned(c, result);
-      return jsonGoverned(c, {
-        status: result.status,
-        track: await loadWrittenTrackView(result.track, actorOf(c)),
-      });
-    } catch (err) {
-      return fail(c, err, "PATCH /tracks/:id/direction");
-    }
-  });
+  );
 
   app.post("/tracks/:id/criteria/:key/acceptance", async (c) => {
     if (!hasScope(c.get("scopes"), "hub-protocol.write")) {
@@ -523,68 +588,86 @@ export function registerTracksRoutes(app: HubHono): void {
     }
   });
 
-  app.post("/tracks/:id/stages", async (c) => {
-    if (!hasScope(c.get("scopes"), "hub-protocol.write")) {
-      return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
-    }
-    const id = Uuid.safeParse(c.req.param("id"));
-    if (!id.success) return c.json({ error: "Invalid goal id" }, 400);
-    const body = AddStageSchema.safeParse(await c.req.json().catch(() => null));
-    if (!body.success) {
-      return c.json(
-        { error: "Validation failed", details: body.error.issues },
-        400
+  app.post(
+    "/tracks/:id/stages",
+    hubDoor({
+      class: "governed",
+      act: "record.change",
+      target: { on: "row", table: "project_tracks", field: "id" },
+    }),
+    async (c) => {
+      if (!hasScope(c.get("scopes"), "hub-protocol.write")) {
+        return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
+      }
+      const id = Uuid.safeParse(c.req.param("id"));
+      if (!id.success) return c.json({ error: "Invalid goal id" }, 400);
+      const body = AddStageSchema.safeParse(
+        await c.req.json().catch(() => null)
       );
+      if (!body.success) {
+        return c.json(
+          { error: "Validation failed", details: body.error.issues },
+          400
+        );
+      }
+      try {
+        const { reasoning, ...stage } = body.data;
+        const result = await addTrackStage({
+          trackId: id.data,
+          stage,
+          actor: actorOf(c, reasoning),
+        });
+        if (result.status === "proposed") return jsonGoverned(c, result);
+        return jsonGoverned(c, {
+          status: result.status,
+          stageKey: result.stageKey,
+          track: await loadWrittenTrackView(result.track, actorOf(c)),
+        });
+      } catch (err) {
+        return fail(c, err, "POST /tracks/:id/stages");
+      }
     }
-    try {
-      const { reasoning, ...stage } = body.data;
-      const result = await addTrackStage({
-        trackId: id.data,
-        stage,
-        actor: actorOf(c, reasoning),
-      });
-      if (result.status === "proposed") return jsonGoverned(c, result);
-      return jsonGoverned(c, {
-        status: result.status,
-        stageKey: result.stageKey,
-        track: await loadWrittenTrackView(result.track, actorOf(c)),
-      });
-    } catch (err) {
-      return fail(c, err, "POST /tracks/:id/stages");
-    }
-  });
+  );
 
-  app.post("/tracks/:id/stages/:stageKey/sessions", async (c) => {
-    if (!hasScope(c.get("scopes"), "hub-protocol.write")) {
-      return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
+  app.post(
+    "/tracks/:id/stages/:stageKey/sessions",
+    hubDoor({
+      class: "governed",
+      act: "session.start",
+      target: { on: "row", table: "project_tracks", field: "id" },
+    }),
+    async (c) => {
+      if (!hasScope(c.get("scopes"), "hub-protocol.write")) {
+        return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
+      }
+      const id = Uuid.safeParse(c.req.param("id"));
+      if (!id.success) return c.json({ error: "Invalid goal id" }, 400);
+      const stageKey = StageKey.safeParse(c.req.param("stageKey"));
+      if (!stageKey.success) return c.json({ error: "Invalid stage key" }, 400);
+      // An empty body is fine — the stage's own goal is the default brief.
+      const jsonRead = await readJsonBody(c);
+      if (!jsonRead.ok) return jsonRead.res;
+      const body = StageSessionSchema.safeParse(jsonRead.body);
+      if (!body.success) {
+        return c.json(
+          { error: "Validation failed", details: body.error.issues },
+          400
+        );
+      }
+      try {
+        const result = await startStageSession({
+          trackId: id.data,
+          stageKey: stageKey.data,
+          ...body.data,
+          actor: actorOf(c),
+        });
+        const domainNote = stageDomainFallbackNote(result.domainFallback);
+        return jsonGoverned(c, domainNote ? { ...result, domainNote } : result);
+      } catch (err) {
+        return fail(c, err, "POST /tracks/:id/stages/:stageKey/sessions");
+      }
     }
-    const id = Uuid.safeParse(c.req.param("id"));
-    if (!id.success) return c.json({ error: "Invalid goal id" }, 400);
-    const stageKey = StageKey.safeParse(c.req.param("stageKey"));
-    if (!stageKey.success) return c.json({ error: "Invalid stage key" }, 400);
-    // An empty body is fine — the stage's own goal is the default brief.
-    const jsonRead = await readJsonBody(c);
-    if (!jsonRead.ok) return jsonRead.res;
-    const body = StageSessionSchema.safeParse(jsonRead.body);
-    if (!body.success) {
-      return c.json(
-        { error: "Validation failed", details: body.error.issues },
-        400
-      );
-    }
-    try {
-      const result = await startStageSession({
-        trackId: id.data,
-        stageKey: stageKey.data,
-        ...body.data,
-        actor: actorOf(c),
-      });
-      const domainNote = stageDomainFallbackNote(result.domainFallback);
-      return jsonGoverned(c, domainNote ? { ...result, domainNote } : result);
-    } catch (err) {
-      return fail(c, err, "POST /tracks/:id/stages/:stageKey/sessions");
-    }
-  });
+  );
 
   app.patch("/tracks/:id", async (c) => {
     if (!hasScope(c.get("scopes"), "hub-protocol.write")) {

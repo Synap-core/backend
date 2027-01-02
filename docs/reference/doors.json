@@ -7,9 +7,9 @@
     "key": "How a limited key is bounded at this door today (access/grant-door-fence.ts); none: no key reaches it."
   },
   "counts": {
-    "app action": { "doors": 1361, "withRule": 148, "withoutRule": 1213 },
+    "app action": { "doors": 1361, "withRule": 164, "withoutRule": 1197 },
     "hub action": { "doors": 103, "withRule": 0, "withoutRule": 103 },
-    "hub route": { "doors": 593, "withRule": 39, "withoutRule": 554 },
+    "hub route": { "doors": 593, "withRule": 51, "withoutRule": 542 },
     "ai tool": { "doors": 146, "withRule": 20, "withoutRule": 126 },
     "automation step": { "doors": 38, "withRule": 1, "withoutRule": 37 },
     "reaction effect": { "doors": 34, "withRule": 1, "withoutRule": 33 }
@@ -11123,16 +11123,26 @@
       "name": "tracks.addStage",
       "key": "none",
       "base": "podProcedure",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "project_tracks", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "tracks.advance",
       "key": "none",
       "base": "podProcedure",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "project_tracks", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -11156,8 +11166,11 @@
       "key": "none",
       "base": "podProcedure",
       "class": "read",
-      "rule": null,
-      "from": null
+      "rule": {
+        "class": "read",
+        "target": { "on": "row", "table": "project_tracks", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -11165,8 +11178,11 @@
       "key": "none",
       "base": "podProcedure",
       "class": "read",
-      "rule": null,
-      "from": null
+      "rule": {
+        "class": "read",
+        "target": { "on": "row", "table": "project_tracks", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -11174,8 +11190,11 @@
       "key": "none",
       "base": "podProcedure",
       "class": "read",
-      "rule": null,
-      "from": null
+      "rule": {
+        "class": "read",
+        "target": { "on": "row", "table": "project_tracks", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -11192,8 +11211,11 @@
       "key": "none",
       "base": "podProcedure",
       "class": "read",
-      "rule": null,
-      "from": null
+      "rule": {
+        "class": "read",
+        "target": { "on": "row", "table": "projects", "field": "projectId" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -11218,8 +11240,11 @@
       "key": "none",
       "base": "podProcedure",
       "class": "read",
-      "rule": null,
-      "from": null
+      "rule": {
+        "class": "read",
+        "target": { "on": "row", "table": "project_tracks", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -11227,8 +11252,11 @@
       "key": "none",
       "base": "podProcedure",
       "class": "read",
-      "rule": null,
-      "from": null
+      "rule": {
+        "class": "read",
+        "target": { "on": "own" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -11236,8 +11264,11 @@
       "key": "none",
       "base": "podProcedure",
       "class": "read",
-      "rule": null,
-      "from": null
+      "rule": {
+        "class": "read",
+        "target": { "on": "row", "table": "projects", "field": "projectId" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -11252,8 +11283,13 @@
       "name": "tracks.reopen",
       "key": "none",
       "base": "podProcedure",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "project_tracks", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -11269,8 +11305,13 @@
       "name": "tracks.setDirection",
       "key": "none",
       "base": "podProcedure",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "project_tracks", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -11285,8 +11326,13 @@
       "name": "tracks.setParams",
       "key": "none",
       "base": "podProcedure",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "project_tracks", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -11301,32 +11347,52 @@
       "name": "tracks.start",
       "key": "none",
       "base": "podProcedure",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "projects", "field": "projectId" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "tracks.startOperationFrom",
       "key": "none",
       "base": "podProcedure",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "project_tracks", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "tracks.startStageSession",
       "key": "none",
       "base": "podProcedure",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "session.start",
+        "target": { "on": "row", "table": "project_tracks", "field": "trackId" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
       "name": "tracks.undoMove",
       "key": "none",
       "base": "podProcedure",
-      "rule": null,
-      "from": null
+      "class": "person-only",
+      "rule": {
+        "class": "person-only",
+        "act": "record.change",
+        "target": { "on": "row", "table": "project_tracks", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "app action",
@@ -13360,8 +13426,13 @@
       "kind": "hub route",
       "name": "DELETE /tracks/{id}/participants/{pid}",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "project_tracks", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "hub route",
@@ -15080,16 +15151,22 @@
       "name": "GET /tracks",
       "key": "read",
       "class": "read",
-      "rule": null,
-      "from": null
+      "rule": {
+        "class": "read",
+        "target": { "on": "row", "table": "projects", "field": "projectId" }
+      },
+      "from": "written"
     },
     {
       "kind": "hub route",
       "name": "GET /tracks/{id}",
       "key": "read",
       "class": "read",
-      "rule": null,
-      "from": null
+      "rule": {
+        "class": "read",
+        "target": { "on": "row", "table": "project_tracks", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "hub route",
@@ -15464,15 +15541,25 @@
       "kind": "hub route",
       "name": "PATCH /tracks/{id}/direction",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "project_tracks", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "hub route",
       "name": "PATCH /tracks/{id}/params",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "project_tracks", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "hub route",
@@ -17415,8 +17502,13 @@
       "kind": "hub route",
       "name": "POST /tracks",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "projects", "field": "projectId" }
+      },
+      "from": "written"
     },
     {
       "kind": "hub route",
@@ -17429,8 +17521,13 @@
       "kind": "hub route",
       "name": "POST /tracks/{id}/advance",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "project_tracks", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "hub route",
@@ -17443,15 +17540,25 @@
       "kind": "hub route",
       "name": "POST /tracks/{id}/operation",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "project_tracks", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "hub route",
       "name": "POST /tracks/{id}/participants",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "project_tracks", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "hub route",
@@ -17471,22 +17578,37 @@
       "kind": "hub route",
       "name": "POST /tracks/{id}/reopen",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "project_tracks", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "hub route",
       "name": "POST /tracks/{id}/stages",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "record.change",
+        "target": { "on": "row", "table": "project_tracks", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "hub route",
       "name": "POST /tracks/{id}/stages/{stageKey}/sessions",
       "key": "write",
-      "rule": null,
-      "from": null
+      "class": "governed",
+      "rule": {
+        "class": "governed",
+        "act": "session.start",
+        "target": { "on": "row", "table": "project_tracks", "field": "id" }
+      },
+      "from": "written"
     },
     {
       "kind": "hub route",
