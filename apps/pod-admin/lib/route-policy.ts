@@ -521,6 +521,10 @@ export function consoleShown(
     return { role: "admin", podRole: null, viewAs: "admin", settled: false };
   }
   const { podRole } = answer;
+  // Neither owner nor admin by name: the console the pod said, within the gate.
+  if (podRole === null) {
+    return { role: answer.view, podRole, viewAs: answer.view, settled: true };
+  }
   const viewAs = clampViewAs(podRole, answer.viewAs);
   return {
     role: consoleViewFor(podRole, viewAs),
