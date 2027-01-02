@@ -183,7 +183,10 @@ export function AppDecidesSection({
               className="flex min-h-12 items-center justify-between gap-3 py-2"
             >
               <div className="min-w-0">
-                <p id={`decides-${g}`} className="type-row-title text-foreground">
+                <p
+                  id={`decides-${g}`}
+                  className="type-row-title text-foreground"
+                >
                   {t(`decides.${g}`)}
                 </p>
                 <p className="type-meta text-foreground/65">
@@ -201,7 +204,9 @@ export function AppDecidesSection({
           ))}
           <li className="flex min-h-12 items-center justify-between gap-3 py-2">
             <div className="min-w-0">
-              <p className="type-row-title text-foreground">{t("decides.pod")}</p>
+              <p className="type-row-title text-foreground">
+                {t("decides.pod")}
+              </p>
               <p className="type-meta text-foreground/65">
                 {t("decides.pod.hint")}
               </p>

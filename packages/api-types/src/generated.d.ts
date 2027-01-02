@@ -51696,6 +51696,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				changedBy: string | null;
 				decidableGroups: AppDecidesGroup[];
 				managed: boolean;
+				managedRenewal: {
+					allowed: boolean;
+					managerName: string | null;
+				} | null;
+				managerMayRenew: boolean;
 				mode: PodAppsMode;
 				modeIsDefault: boolean;
 				trusted: AdminPodTrust[];
@@ -52155,6 +52160,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				approved: AdminPodApproval[];
 				changedAt: string | null;
 				changedBy: string | null;
+				decidableGroups: AppDecidesGroup[];
 				managed: boolean;
 				managedRenewal: {
 					allowed: boolean;
