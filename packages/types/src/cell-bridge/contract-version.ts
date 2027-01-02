@@ -696,5 +696,16 @@
  *      code there still means it is not known whether the change was made. A
  *      bundle needs nothing new: a host under 79 sends no code for these, and
  *      the card then says only that it could not be loaded.
+ *
+ *  83  a page plays a video or a sound it is handed. The read `files.media`
+ *      (`id`: one stored file, `file-media.ts`), read only by Synap's own
+ *      cells: the pod checks the viewer may read it and answers its type and
+ *      size, and the host hands the frame the file as a `Blob` (MP4, WebM and
+ *      the sounds the console plays, at most 200 MB). The frame policy gains
+ *      `media-src blob:` for every frame: what it was handed, never an
+ *      address. The host gives the read its own wait
+ *      (`CELL_BRIDGE_READ_WAIT_MS`). A bundle that reads it needs 83: a pod
+ *      before it refuses the op, so it holds the bundle. (80 to 82 are
+ *      claimed by other open changes.)
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 79;
+export const CELL_BRIDGE_CONTRACT_VERSION = 83;

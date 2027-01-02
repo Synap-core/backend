@@ -1901,6 +1901,12 @@ export async function runFrameReadOp(
       const { readFrameImage } = await import("./frame-room-reads.js");
       return readFrameImage(ctx, id, bool(p.large) === true);
     }
+    case "files.media": {
+      const id = required(op, "an id", str(p.id));
+      if (!isUuid(id)) throw badRequest(`"${op}" id is not a file's id.`);
+      const { readFrameMedia } = await import("./frame-room-reads.js");
+      return readFrameMedia(ctx, id);
+    }
     // The command bar at rest (frame contract 58): the person's own reads,
     // `frame-launcher-reads.ts` (their access rule is there).
     case "attention.needsYouCount": {

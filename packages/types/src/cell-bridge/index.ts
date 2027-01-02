@@ -322,6 +322,7 @@ export {
   type CellFrameViewNarrow,
   CELL_FRAME_NARROW_SEARCH_MAX,
   parseCellFrameViewNarrow,
+  CELL_BRIDGE_READ_WAIT_MS,
   CELL_BRIDGE_SYNAP_ONLY_READ_OPS,
   isCellBridgeSynapOnlyReadOp,
   CELL_BRIDGE_PERSON_ONLY_READ_OPS,
@@ -1032,6 +1033,18 @@ export {
   type FileImageAnswer,
   type UsersMeAnswer,
 } from "./room-doors.js";
+export {
+  FILE_MEDIA_FRAME_MAX_BYTES,
+  FILE_MEDIA_FRAME_MIME_TYPES,
+  FILE_MEDIA_NO_BYTES,
+  FILE_MEDIA_NOT_PLAYABLE,
+  FILE_MEDIA_TOO_LARGE,
+  bareMediaType,
+  fileMediaAnswer,
+  isFrameMediaMimeType,
+  type FileMediaAnswer,
+  type FileMediaRow,
+} from "./file-media.js";
 export {
   HELD_PAGES_FILTER,
   HELD_PAGES_MAX,

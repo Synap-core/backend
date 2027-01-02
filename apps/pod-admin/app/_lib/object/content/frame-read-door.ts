@@ -40,6 +40,7 @@ import {
   type CellBridgeReadLoad,
   type CellBridgeReadOp,
   type CellFrameReview,
+  type FileMediaRow,
 } from "@synap-core/types/cell-bridge";
 import type { BridgeClient } from "./html-bridge-reads";
 import {
@@ -48,6 +49,7 @@ import {
   type FrameReadInput,
 } from "./frame-read-cache";
 import type { KeptPageReads } from "./kept-page-reads";
+import { frameMediaFile } from "./frame-media";
 
 /** The host's lens: its space, and the project a cell on a project reads across. */
 export interface FrameReadLens {
@@ -251,6 +253,13 @@ export function readThroughFrameDoor(
   };
   const run = (asked: FrameReadInput) =>
     client.surfaces.frameRead.query(asked as typeof input);
+  // A video or a sound: the door says the person may play it, then this host
+  // fetches it. Never kept: a file of 200 MB has no place in a query cache.
+  if (op === "files.media") {
+    return run(input as FrameReadInput).then((row) =>
+      frameMediaFile(row as FileMediaRow)
+    );
+  }
   // A running page keeps its answers between visits (`kept-page-reads.ts`);
   // never a review surface's (sample or opt-in reads, not the page's own),
   // and never a read the frame asks with its own `version`: that one wants

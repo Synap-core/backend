@@ -45,6 +45,8 @@ export const CELL_FRAME_CSP_DIRECTIVES: ReadonlyArray<
   ["script-src", "'unsafe-inline'"],
   ["style-src", "'unsafe-inline'"],
   ["img-src", "data: blob:"],
+  // A video or a sound the page was HANDED (`files.media`), never an address.
+  ["media-src", "blob:"],
   ["font-src", "data:"],
   // The page has NO network path of its own: every read goes through the
   // host bridge (postMessage), answered with the viewer's own permissions.
@@ -62,13 +64,14 @@ export function buildCellFrameCsp(): string {
 }
 
 /**
- * The same policy for a page being PRINTED: no script at all, and pictures
- * only as `data:`. Paper needs nothing else.
+ * The same policy for a page being PRINTED: no script at all, pictures only
+ * as `data:`, nothing to play. Paper needs nothing else.
  */
 export function buildPrintedPageCsp(): string {
   return CELL_FRAME_CSP_DIRECTIVES.map(([d, s]) => {
     if (d === "script-src") return `${d} 'none'`;
     if (d === "img-src") return `${d} data:`;
+    if (d === "media-src") return `${d} 'none'`;
     return `${d} ${s}`;
   }).join("; ");
 }

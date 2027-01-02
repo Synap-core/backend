@@ -518,6 +518,10 @@ export const CELL_BRIDGE_READ_OPS = {
   // pod, when the person asks (`load`) and the stored document
   // (`documentId`) holds that address.
   "documents.image": ["src", "documentId", "load"],
+  // One stored video or sound (frame contract 83; `file-media.ts`) by its
+  // file's id, on the viewer's own floor. The pod answers its type and size;
+  // the host fetches the bytes as the person and hands the frame a `Blob`.
+  "files.media": ["id"],
 } as const satisfies Readonly<Record<string, readonly string[]>>;
 
 /**
@@ -678,7 +682,19 @@ export const CELL_BRIDGE_SYNAP_ONLY_READ_OPS: ReadonlySet<CellBridgeReadOp> =
     // Frame contract 75: any stored image the viewer reads, and a fetch of
     // another site's: never a third-party pack's or a generated cell's.
     "documents.image",
+    // Frame contract 83: the bytes of any recording the viewer may read.
+    "files.media",
   ]);
+
+/**
+ * How long a frame waits for a read that needs more than the usual (the SDK's
+ * wait is 10 s). The HOST writes the limit, never the cell, as for a write
+ * (`CELL_BRIDGE_WRITE_WAIT_MS`). `files.media` downloads a whole file before
+ * it answers: 200 MB takes about 5 minutes on a 6 Mbit/s line.
+ */
+export const CELL_BRIDGE_READ_WAIT_MS: Readonly<
+  Partial<Record<CellBridgeReadOp, number>>
+> = { "files.media": 300_000 };
 
 /** True only for a read a Synap bundle alone may make. */
 export function isCellBridgeSynapOnlyReadOp(op: unknown): boolean {
@@ -1062,6 +1078,8 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   "pageLayout.get": "unaffected",
   // One image by its address (frame contract 75), like `files.image`.
   "documents.image": "unaffected",
+  // One file by its id (frame contract 83), like `files.image`.
+  "files.media": "unaffected",
 };
 
 /** The most records one `resources.recentOpened` answers, and its default. */

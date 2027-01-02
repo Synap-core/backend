@@ -68,6 +68,10 @@ vi.mock("./frame-room-reads.js", () => ({
     });
     return {};
   },
+  readFrameMedia: async (_ctx: unknown, id: unknown) => {
+    h.calls.push({ method: "readFrameMedia", input: id });
+    return {};
+  },
   readFrameImage: async (_ctx: unknown, id: unknown) => {
     h.calls.push({ method: "readFrameImage", input: id });
     return {};
@@ -232,5 +236,15 @@ describe("the room's doors through the frame read table", () => {
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
     await runFrameReadOp(viewer, "files.image", { id: M1 }, null);
     expect(h.calls).toEqual([{ method: "readFrameImage", input: M1 }]);
+  });
+
+  it("files.media needs a file's id", async () => {
+    for (const params of [{}, { id: "x" }]) {
+      await expect(
+        runFrameReadOp(viewer, "files.media", params, null)
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    }
+    await runFrameReadOp(viewer, "files.media", { id: M1 }, null);
+    expect(h.calls).toEqual([{ method: "readFrameMedia", input: M1 }]);
   });
 });

@@ -20,6 +20,7 @@
  * Plain ES5 in strings; neither contains a closing script tag (a test pins it).
  */
 
+import { CELL_BRIDGE_READ_WAIT_MS } from "./read-ops.js";
 import {
   CELL_BRIDGE_WRITE_WAIT_MS,
   CELL_BRIDGE_WRITE_WAIT_OVER,
@@ -222,6 +223,8 @@ export const SYNAP_VIEW_SDK: string = `
     // organises the words) has its time written here by the host, never by
     // the cell. A wait that ran out never says "not saved": the pod may have.
     var WRITE_WAITS = ${JSON.stringify(CELL_BRIDGE_WRITE_WAIT_MS)};
+    // The same for a read that hands over a whole file (files.media).
+    var READ_WAITS = ${JSON.stringify(CELL_BRIDGE_READ_WAIT_MS)};
     var WRITE_WAIT_OVER = ${JSON.stringify(CELL_BRIDGE_WRITE_WAIT_OVER)};
     var _onInitFn = null;
     var _onUpdateFn = null;
@@ -355,7 +358,7 @@ export const SYNAP_VIEW_SDK: string = `
           var id = String(++_pendingId);
           var timer = setTimeout(function() {
             if (_pending[id]) { delete _pending[id]; reject(new Error('SynapBridge: query timed out')); }
-          }, _waitFor(options));
+          }, Object.prototype.hasOwnProperty.call(READ_WAITS, operation) ? READ_WAITS[operation] : _waitFor(options));
           _pending[id] = { resolve: resolve, reject: reject, timer: timer };
           post({ type: 'synap:query', id: id, operation: operation, params: params || {} });
         });

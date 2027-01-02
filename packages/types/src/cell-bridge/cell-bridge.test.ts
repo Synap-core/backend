@@ -13,6 +13,7 @@ import {
   FRAME_OPEN_KINDS,
   FRAME_OPEN_SLUG_KINDS,
   buildCellFrameCsp,
+  buildPrintedPageCsp,
   buildCellModuleFrameCsp,
   cellBridgeReadRefusal,
   cellFrameHeadBlock,
@@ -79,12 +80,23 @@ describe("the frame's Content Security Policy (THE one policy, decision R3)", ()
         "script-src 'unsafe-inline'; " +
         "style-src 'unsafe-inline'; " +
         "img-src data: blob:; " +
+        "media-src blob:; " +
         "font-src data:; " +
         "connect-src 'none'; " +
         "form-action 'none'; " +
         "base-uri 'none'; " +
         "frame-src 'none'"
     );
+  });
+
+  it("plays only what the page was handed: no address, and nothing on paper", () => {
+    expect(directives(buildCellFrameCsp()).get("media-src")).toBe("blob:");
+    expect(
+      directives(buildCellModuleFrameCsp(["https://api.example.com"])).get(
+        "media-src"
+      )
+    ).toBe("blob:");
+    expect(directives(buildPrintedPageCsp()).get("media-src")).toBe("'none'");
   });
 
   it("names no origin at all: no script CDN, no font host, no image host", () => {
@@ -127,6 +139,7 @@ describe("the module cell's policy: the same policy, plus blob: modules and appr
         "script-src blob: 'unsafe-inline'; " +
         "style-src 'unsafe-inline'; " +
         "img-src data: blob:; " +
+        "media-src blob:; " +
         "font-src data:; " +
         "connect-src blob:; " +
         "form-action 'none'; " +
@@ -606,6 +619,8 @@ describe("the read allowlist", () => {
         "pageLayout.get",
         // Frame contract 75: one image of a markdown document.
         "documents.image",
+        // Frame contract 83: a video or a sound, handed over.
+        "files.media",
       ].sort()
     );
   });

@@ -153,6 +153,8 @@ const ROOM_DOOR_READS = [
   "chat.slashables",
   "users.me",
   "files.image",
+  // Frame contract 83: a recording the viewer may read.
+  "files.media",
   // Frame contract 72: who runs a conversation, which the bar reads before it
   // sends a line there: a third-party cell is refused it like the rest.
   "sendLine.preview",
@@ -214,6 +216,7 @@ describe("a conversation is read only by Synap's own renderers", () => {
       "chat.search",
       "chat.slashables",
       "files.image",
+      "files.media",
       "sendLine.preview",
       "sessions.outputs",
       "sessions.room",
