@@ -92,7 +92,6 @@ import {
   untrustPodAppFor,
   podApprovedApps,
 } from "../services/pod-app-approval.js";
-import { doorMeta } from "../access/door-rule.js";
 import { isAgentCaller } from "../services/library/agent-door.js";
 import { readMadeOnPod } from "../services/made-on-pod.js";
 import { AccessContext } from "../access/index.js";
@@ -704,7 +703,8 @@ export const appsRouter = router({
         });
       }
       return adminPolicyView(
-        await setAppDecidesFor({ change, adminUserId: ctx.userId })
+        await setAppDecidesFor({ change, adminUserId: ctx.userId }),
+        ctx.userId
       );
     }),
 
