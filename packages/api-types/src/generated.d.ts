@@ -28272,7 +28272,9 @@ declare const BOARD_LAYOUT_CODES: readonly [
 	"no_sections",
 	"fake_title",
 	"too_small",
+	"title_cut",
 	"list_as_cards",
+	"uneven_gaps",
 	"almost_aligned"
 ];
 export type BoardLayoutCode = (typeof BOARD_LAYOUT_CODES)[number];
