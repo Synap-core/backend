@@ -872,7 +872,7 @@ export function registerPlaybooksRoutes(app: HubHono): void {
     if (!body) return c.json({ error: "Invalid JSON in request body" }, 400);
     try {
       const agentUserId =
-        (body.agentUserId as string | undefined) ??
+        (body.agentUserId as string | undefined) ||
         (c.get("agentUserId") as string | undefined);
       const caller = await getCaller(c);
       const result = await caller.playbooks.update({

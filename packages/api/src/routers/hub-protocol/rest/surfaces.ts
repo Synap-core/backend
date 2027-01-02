@@ -199,7 +199,7 @@ type HubContext = Context<{ Variables: HubVariables }>;
 
 /**
  * Who acts: the authenticated person, governed as the key's agent when there
- * is one (`body.agentUserId ?? c.get("agentUserId")`), filed under the
+ * is one (`body.agentUserId || c.get("agentUserId")`), filed under the
  * caller's verified session.
  */
 async function surfaceActor(
@@ -218,7 +218,7 @@ async function surfaceActor(
   const acting = await resolveActingContext(c, { userId: body.userId });
   if (!acting.ok) return acting;
   const agentUserId =
-    body.agentUserId ?? (c.get("agentUserId") as string | undefined);
+    body.agentUserId || (c.get("agentUserId") as string | undefined);
   const resolved = await resolveActorId(agentUserId, acting.userId);
   if ("error" in resolved)
     return { ok: false, status: 400, error: resolved.error };

@@ -283,7 +283,7 @@ export function registerProfilesRoutes(app: HubHono): void {
         return c.json({ error: "workspaceId is required" }, 400);
       }
       const ctxAgentUserId = c.get("agentUserId") as string | undefined;
-      const resolvedAgentUserId = body.agentUserId ?? ctxAgentUserId;
+      const resolvedAgentUserId = body.agentUserId || ctxAgentUserId;
       const actorResolution = await resolveActorId(
         resolvedAgentUserId,
         acting.userId
@@ -386,7 +386,7 @@ export function registerProfilesRoutes(app: HubHono): void {
       const userId = c.get("userId") as string;
       if (!userId) return c.json({ error: "Unauthenticated" }, 403);
       const ctxAgentUserId = c.get("agentUserId") as string | undefined;
-      const resolvedAgentUserId = body.agentUserId ?? ctxAgentUserId;
+      const resolvedAgentUserId = body.agentUserId || ctxAgentUserId;
       const actorResolution = await resolveActorId(resolvedAgentUserId, userId);
       if ("error" in actorResolution)
         return c.json({ error: actorResolution.error }, 400);
@@ -516,7 +516,7 @@ export function registerProfilesRoutes(app: HubHono): void {
         return c.json({ error: "workspaceId is required" }, 400);
       }
       const ctxAgentUserId = c.get("agentUserId") as string | undefined;
-      const resolvedAgentUserId = body.agentUserId ?? ctxAgentUserId;
+      const resolvedAgentUserId = body.agentUserId || ctxAgentUserId;
       const actorResolution = await resolveActorId(
         resolvedAgentUserId,
         acting.userId
@@ -604,7 +604,7 @@ export function registerProfilesRoutes(app: HubHono): void {
         return c.json({ error: "workspaceId is required" }, 400);
       }
       const ctxAgentUserId = c.get("agentUserId") as string | undefined;
-      const resolvedAgentUserId = body.agentUserId ?? ctxAgentUserId;
+      const resolvedAgentUserId = body.agentUserId || ctxAgentUserId;
       const actorResolution = await resolveActorId(
         resolvedAgentUserId,
         acting.userId

@@ -188,7 +188,7 @@ export function registerViewsRoutes(app: HubHono): void {
       });
       if (!acting.ok) return c.json({ error: acting.error }, acting.status);
       const ctxAgentUserId = c.get("agentUserId") as string | undefined;
-      const resolvedAgentUserId = body.agentUserId ?? ctxAgentUserId;
+      const resolvedAgentUserId = body.agentUserId || ctxAgentUserId;
       const actorResolution = await resolveActorId(
         resolvedAgentUserId,
         acting.userId
@@ -263,7 +263,7 @@ export function registerViewsRoutes(app: HubHono): void {
       });
       if (!acting.ok) return c.json({ error: acting.error }, acting.status);
       const ctxAgentUserId = c.get("agentUserId") as string | undefined;
-      const resolvedAgentUserId = body.agentUserId ?? ctxAgentUserId;
+      const resolvedAgentUserId = body.agentUserId || ctxAgentUserId;
       const actorResolution = await resolveActorId(
         resolvedAgentUserId,
         acting.userId
@@ -338,7 +338,7 @@ export function registerViewsRoutes(app: HubHono): void {
         sourceMessageId: body.sourceMessageId,
       });
       const ctxAgentUserId = c.get("agentUserId") as string | undefined;
-      const resolvedAgentUserId = body.agentUserId ?? ctxAgentUserId;
+      const resolvedAgentUserId = body.agentUserId || ctxAgentUserId;
       const result = await caller.views.arrangeBento({
         userId: acting.userId,
         workspaceId: acting.workspaceId,

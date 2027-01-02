@@ -186,7 +186,7 @@ export function registerDocumentsRoutes(app: HubHono): void {
       // Body wins, else the authenticated key's agent — an agent key that does
       // not echo its own id must not resolve as the human.
       const resolvedAgentUserId =
-        body.agentUserId ?? (c.get("agentUserId") as string | undefined);
+        body.agentUserId || (c.get("agentUserId") as string | undefined);
       const actorResolution = await resolveActorId(
         resolvedAgentUserId,
         acting.userId
@@ -589,7 +589,7 @@ export function registerDocumentsRoutes(app: HubHono): void {
       const acting = await resolveActingContext(c, { userId: body.userId });
       if (!acting.ok) return c.json({ error: acting.error }, acting.status);
       const ctxAgentUserId = c.get("agentUserId") as string | undefined;
-      const resolvedAgentUserId = body.agentUserId ?? ctxAgentUserId;
+      const resolvedAgentUserId = body.agentUserId || ctxAgentUserId;
       const actorResolution = await resolveActorId(
         resolvedAgentUserId,
         acting.userId
@@ -669,7 +669,7 @@ export function registerDocumentsRoutes(app: HubHono): void {
       const acting = await resolveActingContext(c, { userId: body.userId });
       if (!acting.ok) return c.json({ error: acting.error }, acting.status);
       const resolvedAgentUserId =
-        body.agentUserId ?? (c.get("agentUserId") as string | undefined);
+        body.agentUserId || (c.get("agentUserId") as string | undefined);
       const actorResolution = await resolveActorId(
         resolvedAgentUserId,
         acting.userId
@@ -753,7 +753,7 @@ export function registerDocumentsRoutes(app: HubHono): void {
         });
         if (!acting.ok) return c.json({ error: acting.error }, acting.status);
         const agentUserId =
-          body.data.agentUserId ?? (c.get("agentUserId") as string | undefined);
+          body.data.agentUserId || (c.get("agentUserId") as string | undefined);
         const actorResolution = await resolveActorId(
           agentUserId,
           acting.userId

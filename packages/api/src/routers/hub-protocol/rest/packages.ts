@@ -13,6 +13,7 @@ import {
   httpStatusForTrpcError,
   readJsonBody,
   refuseStaleDeviceSession,
+  writeAgentOf,
 } from "./_shared.js";
 import { hubValidationHook } from "./_validation-hook.js";
 import { jsonGoverned } from "../proposal-response.js";
@@ -220,9 +221,8 @@ const PackageApplyShape = z.object({
    * Acting AI-agent identity for a governed install. When an IS agent authors a
    * definition and submits it for install (the `propose_workspace_template`
    * tool), it passes its `agentUserId` HERE in the body — exactly as the sibling
-   * governed Hub write doors accept it (cells: `parsed.data.agentUserId ??
-   * c.get("agentUserId")`; entities/automations likewise). The route reads
-   * `body.agentUserId ?? c.get("agentUserId")`, so a self-hosted IS whose
+   * governed Hub write doors accept it. The route asks `writeAgentOf` (the
+   * key's own agent, else the one named here), so a self-hosted IS whose
    * "system"-owned key can't stamp a context `agentUserId` still routes through
    * `checkPermissionOrPropose` as an AGENT write → a reviewable PROPOSAL, never
    * a silent auto-execute. A human CLI/browser install omits it → unchanged.
@@ -937,13 +937,13 @@ export function registerPackagesRoutes(app: HubHono): void {
     if (body._meta?.version !== undefined) {
       body._meta.version = appliedPackageVersion(raw);
     }
-    // Honor a body-supplied `agentUserId` (the IS `propose_workspace_template`
-    // seam) with the context one as fallback — the canonical governed-write
-    // pattern every sibling Hub door already uses (cells/entities/automations).
-    // Guarantees an AI-authored install is governed even on a self-hosted IS
-    // whose service key can't stamp a context agentUserId. A human install
-    // passes neither → behavior unchanged.
-    const agentUserId = body.agentUserId ?? c.get("agentUserId") ?? undefined;
+    // The key's own agent, else the one the body names (the IS
+    // `propose_workspace_template` seam). Guarantees an AI-authored install is
+    // governed even on a self-hosted IS whose service key can't stamp a context
+    // agentUserId. A human install passes neither → behavior unchanged.
+    const agent = await writeAgentOf(c, body.agentUserId, userId);
+    if (!agent.ok) return c.json({ error: agent.error }, 403);
+    const { agentUserId } = agent;
     const result: Record<string, unknown> = {};
 
     // ── Template identity (0308) ─────────────────────────────────────────
