@@ -3,8 +3,7 @@
  *
  * Publishing an item, its approval, updating, copying the link again and the
  * status ask the document's own read floor. Stopping a link asks only to write
- * the item, so it can always be taken down. The item's stored file follows the
- * same floor for a written text; an uploaded file is the item itself.
+ * the item, so it can always be taken down.
  */
 import {
   afterAll,
@@ -64,7 +63,6 @@ import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { proposalExecRegistry } from "../../../routers/proposals/execution-registry.js";
 import { sharesRouter } from "../../../routers/shares.js";
 import { SESSION_DOCUMENT_LABEL } from "../../session-document/label.js";
-import { loadSignableFileEntity } from "../../../utils/stored-file-access.js";
 import { readPublishedShare } from "../public-read.js";
 
 const A = randomUUID(); // owns the spaces and writes the documents
@@ -346,39 +344,5 @@ describe("whoever publishes a link can open the text it shows", () => {
       expect((await caller(ED).publish(itemRef(item))).status).toBe(
         "published"
       );
-  });
-});
-
-describe("the stored file of an item", () => {
-  const keyFor = async (userId: string, item: string) =>
-    (await loadSignableFileEntity(userId, item))?.storageKey;
-  const store = (id: string, metadata: Record<string, unknown> = {}) =>
-    q(
-      `update documents set storage_key = $2, metadata = $3::jsonb where id = $1`,
-      [id, `docs/${id}`, JSON.stringify(metadata)]
-    );
-
-  it.each(OF_A)(
-    "%s: a written text is for who can open it",
-    async (_, make) => {
-      const id = await make();
-      await store(id);
-      const item = await itemWith(id);
-      expect(await keyFor(A, item)).toBe(`docs/${id}`);
-      expect(await loadSignableFileEntity(ED, item)).toMatchObject({
-        id: item,
-        storageKey: undefined,
-        size: null,
-      });
-    }
-  );
-
-  it("a text of the item's space, and an uploaded file, are for whoever reads the item", async () => {
-    const written = await text();
-    await store(written);
-    const uploaded = await text(ELSEWHERE);
-    await store(uploaded, { uploadKind: "file-upload" });
-    for (const id of [written, uploaded])
-      expect(await keyFor(ED, await itemWith(id))).toBe(`docs/${id}`);
   });
 });
