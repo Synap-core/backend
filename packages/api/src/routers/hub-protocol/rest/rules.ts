@@ -453,7 +453,7 @@ export function registerRulesRoutes(app: HubHono): void {
     // (real agent user + an active act-as grant to the acting caller) before it
     // can influence the gate.
     const ctxAgentUserId = c.get("agentUserId") as string | undefined;
-    const resolvedAgentUserId = body.agentUserId ?? ctxAgentUserId;
+    const resolvedAgentUserId = body.agentUserId || ctxAgentUserId;
     const actorResolution = await resolveActorId(
       resolvedAgentUserId,
       acting.userId
@@ -642,7 +642,7 @@ export function registerRulesRoutes(app: HubHono): void {
     if (!acting.ok) return c.json({ error: acting.error }, acting.status);
 
     const ctxAgentUserId = c.get("agentUserId") as string | undefined;
-    const resolvedAgentUserId = body.agentUserId ?? ctxAgentUserId;
+    const resolvedAgentUserId = body.agentUserId || ctxAgentUserId;
     const actorResolution = await resolveActorId(
       resolvedAgentUserId,
       acting.userId

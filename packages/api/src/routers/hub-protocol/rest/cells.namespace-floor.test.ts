@@ -66,6 +66,11 @@ vi.mock("./_shared.js", async (importOriginal) => ({
   logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn() },
   hasScope: (scopes: string[], scope: string) => scopes.includes(scope),
   verifyWorkspaceReadAccess: async () => true,
+  // Which agent a body may name is pinned by `names-its-own-person.test.ts`.
+  writeAgentOf: async (_c: unknown, named?: string) => ({
+    ok: true,
+    agentUserId: named,
+  }),
 }));
 
 vi.mock("../../../access/door.js", async (importOriginal) => ({

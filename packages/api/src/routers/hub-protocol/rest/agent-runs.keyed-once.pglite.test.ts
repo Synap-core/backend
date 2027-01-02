@@ -144,6 +144,7 @@ function buildApp(guarded = false) {
   app.use("*", async (c, next) => {
     c.set("scopes" as never, ["hub-protocol.write"] as never);
     c.set("userId" as never, USER as never);
+    c.set("agentUserId" as never, "agent-1" as never);
     // Two agent hosts of one user are two api keys.
     const apiKey = c.req.header("x-test-api-key");
     if (apiKey) c.set("apiKeyId" as never, apiKey as never);

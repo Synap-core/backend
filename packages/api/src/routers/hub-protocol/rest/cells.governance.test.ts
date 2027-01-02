@@ -103,6 +103,11 @@ vi.mock("./_shared.js", () => ({
   // catch imports the status mapper; these tests never exercise a mapped
   // error, so it answers the old blanket 500.
   httpStatusForTrpcError: () => 500,
+  // Which agent a body may name is pinned by `names-its-own-person.test.ts`.
+  writeAgentOf: async (c: { get: (k: string) => unknown }, named?: string) => ({
+    ok: true,
+    agentUserId: c.get("agentUserId") ?? named,
+  }),
   logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn() },
   hasScope: (scopes: string[], scope: string) => scopes.includes(scope),
   verifyWorkspaceReadAccess: async () => h.workspaceAccess,

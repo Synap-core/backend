@@ -332,7 +332,9 @@ describe("recording an output", () => {
       const row: Row = { kind: "document", refId, sessionId };
       expect(await ledger(EDITOR, row)).toBe("NOT_FOUND");
       expect(await hub(row)).toBe(404);
-      expect(await hub({ ...row, agentUserId: THEIR_AGENT })).toBe(404);
+      // Naming a colleague's agent is refused before the session is looked up.
+      expect(await hub({ ...row, agentUserId: THEIR_AGENT })).toBe(403);
+      expect(await hub({ ...row, agentUserId: AGENT })).toBe(404);
       expect(await approve(row)).toBe("NOT_FOUND");
     }
     expect(await rows()).toEqual([]);

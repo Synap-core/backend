@@ -176,6 +176,7 @@ describe("checkCredentialKey", () => {
       connectionSelector: { connectionId: NEW_KEY },
       verb: "acme_me",
       alreadyApproved: true,
+      onlyIfToolOn: true,
     });
   });
 

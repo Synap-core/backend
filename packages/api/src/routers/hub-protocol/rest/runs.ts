@@ -456,8 +456,8 @@ export function registerRunsRoutes(app: HubHono): void {
       }
 
       const agentUserId =
-        body.agentUserId ??
-        (c.get("agentUserId") as string | undefined) ??
+        body.agentUserId ||
+        (c.get("agentUserId") as string | undefined) ||
         acting.userId;
 
       // Governance membrane decides approve vs propose.

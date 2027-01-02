@@ -119,6 +119,7 @@ vi.mock("../utils/split-brain-service.js", async (importOriginal) => ({
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import { db } from "@synap/database";
 import { documentsRouter } from "./documents.js";
+import { restoreDocument } from "../services/document-delete/restore-document.js";
 import { documentsRouter as hubDocumentsRouter } from "./hub-protocol/documents.js";
 import { setBodyOwingFact } from "../services/entity-body/create-document-fact.js";
 import { materializeApprovedDocument } from "../services/proposals/materialize-approved-document.js";
@@ -619,5 +620,87 @@ describe("every file that claims a document revision owes its fact", () => {
       .filter((c) => !NO_FACT[c.file] && !/\boweEvent\(/.test(c.source))
       .map((c) => c.file);
     expect(silent).toEqual([]);
+  });
+});
+
+/**
+ * NEGATIVE CONTROL: answer `doc.title` in `restoreDocument` and the admin's
+ * null goes red; drop its read of a live document and the two absent ones do.
+ */
+describe("documents.restore names the document only to who can read it", () => {
+  const POD_ADMIN = randomUUID();
+  const restoreAs = (userId: string, documentId: string) =>
+    documentsRouter
+      .createCaller({ authenticated: true, userId } as never)
+      .restore({ documentId });
+  /** A person's own document, in no space. */
+  const seedPrivate = async (deleted: boolean, metadata = {}) => {
+    const id = randomUUID();
+    await q(
+      `insert into documents (id, title, type, workspace_id, user_id, metadata, deleted_at)
+       values ($1, 'A private matter', 'markdown', null, $2, $3::jsonb, $4)`,
+      [id, USER, JSON.stringify(metadata), deleted ? new Date() : null]
+    );
+    return id;
+  };
+
+  beforeAll(async () => {
+    const space = randomUUID();
+    await q(
+      `insert into users (id, email, user_type) values ($1, 'admin@x.test', 'human')`,
+      [POD_ADMIN]
+    );
+    await q(
+      `insert into workspaces (id, name, owner_id, settings, system_slug) values ($1, 'Pod Admin', $2, '{}'::jsonb, 'pod-admin')`,
+      [space, POD_ADMIN]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'owner')`,
+      [randomUUID(), space, POD_ADMIN]
+    );
+  });
+
+  it("a pod admin brings a member's private document back without its title; its owner reads it", async () => {
+    const id = await seedPrivate(true);
+    await expect(restoreAs(POD_ADMIN, id)).resolves.toEqual({
+      documentId: id,
+      title: null,
+      restored: true,
+    });
+    await expect(restoreAs(USER, id)).resolves.toEqual({
+      documentId: id,
+      title: "A private matter",
+      restored: false,
+    });
+    const again = await seedPrivate(true);
+    await expect(restoreAs(USER, again)).resolves.toMatchObject({
+      title: "A private matter",
+      restored: true,
+    });
+  });
+
+  it("a live document a pod admin cannot read answers as one that does not exist", async () => {
+    const missing = await restoreAs(POD_ADMIN, randomUUID()).catch(
+      (e: unknown) => e
+    );
+    expect(missing).toMatchObject({ code: "NOT_FOUND" });
+    for (const metadata of [{}, { importItem: { kind: "url" } }]) {
+      const id = await seedPrivate(false, metadata);
+      await expect(restoreAs(POD_ADMIN, id)).rejects.toMatchObject({
+        code: "NOT_FOUND",
+        message: (missing as Error).message,
+      });
+    }
+  });
+
+  it("the undo of an approved delete finds it back already, unnamed", async () => {
+    const id = await seedPrivate(false);
+    await expect(
+      restoreDocument({
+        documentId: id,
+        userId: POD_ADMIN,
+        deleteApproved: true,
+      })
+    ).resolves.toEqual({ documentId: id, title: null, restored: false });
   });
 });

@@ -97,6 +97,7 @@ import {
   trpcErrorResponses,
 } from "./_codecs/_openapi.js";
 import {
+  actingUserIdFor,
   hasScope,
   isPersonsOwnCall,
   logger,
@@ -219,6 +220,42 @@ const ConnectNeedsPersonSchema = z
     message: z.string(),
   })
   .openapi("ConnectorNeedsPerson");
+
+/** Said to whoever names another person's connection. */
+const NOT_THEIR_CONNECTION =
+  "An account is connected by its own person: they sign in to the pod and connect it there.";
+
+/**
+ * Is the person a service key names out of the space it works in? Null when
+ * both are in it.
+ */
+async function notInSpace(
+  c: { get: (k: string) => unknown },
+  userId: string,
+  workspaceId: string | undefined
+): Promise<{ status: 400 | 403; error: string } | null> {
+  const acting = await resolveActingContext(c, { workspaceId });
+  if (!acting.ok) return acting;
+  if (!acting.workspaceId) {
+    return {
+      status: 400,
+      error: "workspaceId is required to connect for another person",
+    };
+  }
+  const membership = await db.query.workspaceMembers.findFirst({
+    where: and(
+      eq(workspaceMembers.workspaceId, acting.workspaceId),
+      eq(workspaceMembers.userId, userId)
+    ),
+    columns: { id: true },
+  });
+  return membership
+    ? null
+    : {
+        status: 403,
+        error: "onBehalfOfUserId is not a member of this workspace",
+      };
+}
 
 /**
  * Does this request ask the person instead of starting a connection? The
@@ -834,8 +871,8 @@ export function registerConnectorsRoutes(app: HubHono): void {
   // provider returns the pickable list so the caller can choose), (2) checks for
   // an EXISTING connection for the acting user → returns it instead of pushing a
   // fresh OAuth, (3) otherwise mints a provider-SPECIFIC OAuth session URL.
-  // `onBehalfOfUserId` binds the connection to another workspace member (same
-  // owner/admin gate as POST /connectors/session). Owner-kinds beyond the acting
+  // `onBehalfOfUserId` is a service key's: it names the workspace member the
+  // connection is for (`actingUserIdFor`). Owner-kinds beyond the acting
   // user (global / entity / agent — the `authBinding` axis) are a documented
   // follow-up: they need matching execution-side resolution in brokerHandler, so
   // we don't half-wire a creation path the dispatcher can't resolve yet.
@@ -980,48 +1017,12 @@ export function registerConnectorsRoutes(app: HubHono): void {
       const { provider, workspaceId, onBehalfOfUserId, forceReauth } =
         c.req.valid("json");
 
-      // Resolve the acting identity. Default = the caller; an explicit
-      // onBehalfOfUserId binds to another member (owner/admin-gated + the target
-      // must be a workspace member). Same gate as POST /connectors/session.
-      let userId = c.get("userId") as string;
-      if (onBehalfOfUserId && onBehalfOfUserId !== userId) {
-        const acting = await resolveActingContext(c, { workspaceId });
-        if (!acting.ok) return c.json({ error: acting.error }, acting.status);
-        // On-behalf-of binds to another WORKSPACE member, so a workspace is
-        // required here (no pod-personal delegation).
-        if (!acting.workspaceId) {
-          return c.json(
-            {
-              error:
-                "workspaceId is required to connect on behalf of another member",
-            },
-            400
-          );
-        }
-        const isPrivileged = acting.role === "owner" || acting.role === "admin";
-        if (!isPrivileged) {
-          return c.json(
-            {
-              error:
-                "Only a workspace owner or admin can connect on behalf of another member",
-            },
-            403
-          );
-        }
-        const membership = await db.query.workspaceMembers.findFirst({
-          where: and(
-            eq(workspaceMembers.workspaceId, acting.workspaceId),
-            eq(workspaceMembers.userId, onBehalfOfUserId)
-          ),
-          columns: { id: true },
-        });
-        if (!membership) {
-          return c.json(
-            { error: "onBehalfOfUserId is not a member of this workspace" },
-            403
-          );
-        }
-        userId = onBehalfOfUserId;
+      // Whose connection: the caller's, or the person a service key names.
+      const userId = actingUserIdFor(c, onBehalfOfUserId);
+      if (!userId) return c.json({ error: NOT_THEIR_CONNECTION }, 403);
+      if (userId !== c.get("userId")) {
+        const refusal = await notInSpace(c, userId, workspaceId);
+        if (refusal) return c.json({ error: refusal.error }, refusal.status);
       }
 
       try {
@@ -1271,12 +1272,9 @@ export function registerConnectorsRoutes(app: HubHono): void {
                   providerId: z.string().optional(),
                   workspaceId: uuidQueryParam.optional(),
                   /**
-                   * Optional: bind the resulting Nango connection to ANOTHER
-                   * workspace member instead of the caller (the operator). Used
-                   * by the Discord bridge so a linked teammate's `/connect`
-                   * creates a connection owned by THEM. SECURITY-GATED: allowed
-                   * only when the caller is owner/admin of the workspace OR is
-                   * the same user; AND the target must be a workspace member.
+                   * Optional, for the pod's own service keys: the workspace
+                   * member the connection is for. Anybody else may only name
+                   * themselves (`actingUserIdFor`).
                    */
                   onBehalfOfUserId: z.string().optional(),
                 })
@@ -1334,62 +1332,15 @@ export function registerConnectorsRoutes(app: HubHono): void {
         return c.json(unavailable.body, unavailable.status);
       }
       const connector = resolvedBroker.broker;
-      const callerUserId = c.get("userId") as string;
       const { providerId, workspaceId, onBehalfOfUserId } = c.req.valid("json");
 
-      // Resolve WHO the connection binds to — USER-scoped, not pod-scoped.
-      // A connection belongs to the person, available on all their pods.
-      // Default = the caller (operator for the bridge key).
-      let userId = callerUserId;
-      if (onBehalfOfUserId && onBehalfOfUserId !== callerUserId) {
-        // ── SECURITY GATE (mirrors discord-identity.ts's link gate) ──────────
-        const acting = await resolveActingContext(c, { workspaceId });
-        if (!acting.ok) return c.json({ error: acting.error }, acting.status);
-        // On-behalf-of binds to another WORKSPACE member, so a workspace is
-        // required here (no pod-personal delegation).
-        if (!acting.workspaceId) {
-          return c.json(
-            {
-              error:
-                "workspaceId is required to create a connection on behalf of another member",
-            },
-            400
-          );
-        }
-        const isPrivileged = acting.role === "owner" || acting.role === "admin";
-        const isSelf = onBehalfOfUserId === acting.userId;
-        if (!isPrivileged && !isSelf) {
-          logger.warn(
-            {
-              callerUserId: acting.userId,
-              workspaceId: acting.workspaceId,
-              role: acting.role,
-              onBehalfOfUserId,
-            },
-            "POST /connectors/session rejected: not owner/admin and not self"
-          );
-          return c.json(
-            {
-              error:
-                "Only a workspace owner or admin can create a connection on behalf of another member",
-            },
-            403
-          );
-        }
-        const membership = await db.query.workspaceMembers.findFirst({
-          where: and(
-            eq(workspaceMembers.workspaceId, acting.workspaceId),
-            eq(workspaceMembers.userId, onBehalfOfUserId)
-          ),
-          columns: { id: true },
-        });
-        if (!membership) {
-          return c.json(
-            { error: "onBehalfOfUserId is not a member of this workspace" },
-            403
-          );
-        }
-        userId = onBehalfOfUserId;
+      // WHO the connection binds to: USER-scoped, available on all their pods.
+      // The caller's, or the person a service key names.
+      const userId = actingUserIdFor(c, onBehalfOfUserId);
+      if (!userId) return c.json({ error: NOT_THEIR_CONNECTION }, 403);
+      if (userId !== c.get("userId")) {
+        const refusal = await notInSpace(c, userId, workspaceId);
+        if (refusal) return c.json({ error: refusal.error }, refusal.status);
       }
 
       // No CP gateway here — the CP returns {token, connectLink, nangoHost}, not redirectUrl.

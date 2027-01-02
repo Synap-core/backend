@@ -27,6 +27,7 @@ import {
   readFollowerParams,
   sourceProviderRegistry,
 } from "@synap/feed-service";
+import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
 
 const logger = createLogger({ module: "follow-source" });
 
@@ -72,13 +73,14 @@ export interface FollowSourceInput {
   /** Opaque; a fresh one when the caller has no feed of its own. */
   feedId?: string;
   params?: Record<string, unknown>;
+  /** The space its items land in: one the person may write in. */
   workspaceId?: string | null;
 }
 
 /**
  * Subscribe `userId` to a source they may follow (`mayFollowSource`: their
- * own, or the pod's relay). Refuses a source that is missing or disabled;
- * somebody else's reads as missing.
+ * own, or the pod's relay), into a space they may write in. Refuses a source
+ * that is missing or disabled; somebody else's reads as missing.
  */
 export async function followSource(input: FollowSourceInput) {
   const sourceConfig = await db.query.sourceConfigs.findFirst({
@@ -101,6 +103,11 @@ export async function followSource(input: FollowSourceInput) {
   }
   const params = callerParams(input.params ?? {});
   assertFollowerParams(sourceConfig, input.userId, params);
+  if (input.workspaceId) {
+    await assertWorkspaceWrite(db, input.userId, {
+      workspaceId: input.workspaceId,
+    });
+  }
   const [row] = await db
     .insert(sourceSubscriptions)
     .values({
