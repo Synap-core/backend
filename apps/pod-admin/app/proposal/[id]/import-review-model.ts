@@ -17,16 +17,7 @@ export interface ImportQualityView {
   /** The pod's own sentence ("Quality 85/100 — 2 warning(s); …"). */
   summary: string;
   /** Findings worth reading (warn, blocker), blockers first. */
-  findings: ImportFinding[];
-}
-
-export interface ImportFinding {
-  id: string;
-  severity: "warn" | "blocker";
-  /** The pod's own sentence, in English: said only for an id we do not know. */
-  message: string;
-  /** What the finding counts, when it counts something. */
-  metric: number | null;
+  findings: { id: string; severity: "warn" | "blocker"; message: string }[];
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -41,99 +32,25 @@ export function readImportQuality(data: unknown): ImportQualityView | null {
   if (!isRecord(q)) return null;
   if (typeof q.score !== "number" || typeof q.summary !== "string") return null;
   const raw = Array.isArray(q.findings) ? q.findings : [];
-  const findings = raw.flatMap<ImportFinding>((f, i) => {
-    if (!isRecord(f) || typeof f.message !== "string") return [];
-    const severity = f.severity;
-    if (!isSeverity(severity)) return [];
-    return [
-      {
-        id: typeof f.id === "string" ? f.id : `finding-${i}`,
-        severity,
-        message: f.message,
-        metric:
-          typeof f.metric === "number" && Number.isFinite(f.metric)
-            ? f.metric
-            : null,
-      },
-    ];
-  });
+  const findings = raw.flatMap<ImportQualityView["findings"][number]>(
+    (f, i) => {
+      if (!isRecord(f) || typeof f.message !== "string") return [];
+      const severity = f.severity;
+      if (!isSeverity(severity)) return [];
+      return [
+        {
+          id: typeof f.id === "string" ? f.id : `finding-${i}`,
+          severity,
+          message: f.message,
+        },
+      ];
+    }
+  );
   findings.sort(
     (a, b) =>
       Number(b.severity === "blocker") - Number(a.severity === "blocker")
   );
   return { score: q.score, summary: q.summary, findings };
-}
-
-/**
- * The findings the pod files on an import (`quality-report.ts`), each said in
- * the reader's words by the catalog (`import.finding.<id>`). Those that count
- * something carry the count in `metric`.
- */
-export const IMPORT_FINDING_IDS = [
-  "empty-graph",
-  "structure-failures",
-  "not-structured",
-  "ai-unavailable",
-  "empty-files",
-  "all-pod-wide",
-  "multi-home",
-  "low-type-diversity",
-  "schema-degraded-to-note",
-  "no-entity-fill",
-  "lost-bodies",
-  "proposed-updates",
-  "folded-files",
-  "path-twins",
-  "empty-extracted",
-  "claim-repeats-title",
-  "drawn-as-note",
-  "empty-records",
-  "hollow-extracted",
-  "invented-fields",
-  "restated-notes",
-  "units-grouping-failed",
-  "units-left-out",
-  "folded-records",
-  "drawn-unaccounted",
-  "engine-fallback",
-  "units-not-labelled",
-  "units-invalid-kinds",
-  "kind-disagreements",
-  "ai-links-dropped",
-  "mentions-by-rule",
-  "folded-into-note",
-  "drawn-before",
-  "linked-existing",
-] as const;
-export type ImportFindingId = (typeof IMPORT_FINDING_IDS)[number];
-
-/** The findings that count nothing: their sentence has no number. */
-export const IMPORT_FINDINGS_UNCOUNTED: ReadonlySet<ImportFindingId> =
-  new Set<ImportFindingId>([
-    "empty-graph",
-    "ai-unavailable",
-    "multi-home",
-    "low-type-diversity",
-    "engine-fallback",
-  ]);
-
-const FINDING_IDS: ReadonlySet<string> = new Set(IMPORT_FINDING_IDS);
-
-/**
- * The catalog sentence for a finding: its key, and the count it says. Null
- * when the catalog does not know the id, or the finding lacks the count its
- * sentence needs: the pod's own sentence is said then, never nothing (a
- * finding may be serious).
- */
-export function importFindingWords(f: {
-  id: string;
-  metric: number | null;
-}): { key: `import.finding.${ImportFindingId}`; n: number | null } | null {
-  if (!FINDING_IDS.has(f.id)) return null;
-  const id = f.id as ImportFindingId;
-  const key = `import.finding.${id}` as const;
-  if (IMPORT_FINDINGS_UNCOUNTED.has(id)) return { key, n: null };
-  return f.metric === null ? null : { key, n: f.metric };
 }
 
 /** A heading underline (===, ---) or mark (#), and runs of space, taken out. */
@@ -230,47 +147,20 @@ export function readImportLeftOut(
 /**
  * How many of an import's items the approval applies: those not left out
  * (a `reject` disposition on the ref), a view whose project is left out
- * counting as left out too. A passage the import left out (`passageRefs`) is
- * an item only once someone made it a record: while still dropped it is in
- * the left-out list, and counts in neither number.
+ * counting as left out too.
  */
 export function importApproveCount(input: {
   refs: readonly string[];
   dispositions: unknown;
   structure: VaultStructure | null;
-  passageRefs?: ReadonlySet<string>;
 }): { ticked: number; total: number } {
-  const { refs, dispositions, structure, passageRefs } = input;
+  const { refs, dispositions, structure } = input;
   let ticked = 0;
-  let total = 0;
   for (const ref of refs) {
-    if (passageRefs?.has(ref) && isRejected(ref, dispositions)) continue;
-    total++;
     if (itemWillApply(ref, dispositions, structure)) ticked++;
   }
-  return { ticked, total };
+  return { ticked, total: refs.length };
 }
-
-/**
- * How many passages are still left out: those whose item is still dropped
- * (the pod's dispositions, as filed or as the decision recorded them), and
- * those the pod filed no item for. An import rejected (or lapsed) left them
- * all out.
- */
-export function importLeftOutCount(input: {
-  items: readonly { ref: string | null }[];
-  dispositions: unknown;
-  declined: boolean;
-}): number {
-  const { items, dispositions, declined } = input;
-  if (declined) return items.length;
-  return items.filter((i) => !i.ref || isRejected(i.ref, dispositions)).length;
-}
-
-const isRejected = (ref: string, dispositions: unknown): boolean => {
-  const d = isRecord(dispositions) ? dispositions[ref] : null;
-  return isRecord(d) && d.status === "reject";
-};
 
 /** Whether the approval applies an item: not left out, nor is its project. */
 function itemWillApply(
@@ -278,7 +168,8 @@ function itemWillApply(
   dispositions: unknown,
   structure: VaultStructure | null
 ): boolean {
-  if (isRejected(ref, dispositions)) return false;
+  const d = isRecord(dispositions) ? dispositions[ref] : null;
+  if (isRecord(d) && d.status === "reject") return false;
   return structure ? vaultItemTicked(structure, ref, dispositions) : true;
 }
 
@@ -306,20 +197,4 @@ export function importAdditions(input: {
 /** What the import changed on one record, and why (empty: nothing). */
 export function importChangesOf(data: unknown, ref: string): ImportChange[] {
   return readImportChangedBy(data)[ref] ?? [];
-}
-
-/**
- * What a per-item write's failure is (`restoreItem`, `rejectItem`): the
- * request was decided meanwhile (CONFLICT, PRECONDITION_FAILED), the pod
- * refused this reader (FORBIDDEN, NOT_FOUND), or it did not go through and
- * may be tried again.
- */
-export type ItemWriteFailure = "decided" | "refused" | "failed";
-
-export function itemWriteFailure(err: unknown): ItemWriteFailure {
-  const data = isRecord(err) ? err.data : null;
-  const code = isRecord(data) ? data.code : null;
-  if (code === "CONFLICT" || code === "PRECONDITION_FAILED") return "decided";
-  if (code === "FORBIDDEN" || code === "NOT_FOUND") return "refused";
-  return "failed";
 }

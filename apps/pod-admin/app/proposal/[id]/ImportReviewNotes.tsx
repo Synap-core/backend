@@ -17,31 +17,12 @@ import {
 } from "@synap-core/types/vocabulary";
 import { DISCLOSURE_INDICATOR_PROPS } from "../../_lib/object/disclosure";
 import { proposalPageT } from "./copy";
-import {
-  importFindingWords,
-  type ImportFinding,
-  type ImportLeftOutItem,
-  type ImportQualityView,
-  type readImportLeftOut,
+import type {
+  ImportLeftOutItem,
+  ImportQualityView,
+  readImportLeftOut,
 } from "./import-review-model";
-import { itemFailureWords, useVaultTicks } from "./VaultSteps";
-
-type T = ReturnType<typeof proposalPageT>;
-
-/**
- * A finding in the reader's words: the catalog's sentence for the pod's id,
- * or the pod's own sentence for an id the catalog does not know yet.
- */
-function findingSentence(t: T, f: ImportFinding): string {
-  const words = importFindingWords(f);
-  if (!words) return f.message;
-  // The key is one of the catalog's (pinned by import-review-model.test.ts),
-  // counted or not as `n` says.
-  const say = t as unknown as (key: string, params?: { n: number }) => string;
-  return words.n === null ? say(words.key) : say(words.key, { n: words.n });
-}
-
-const BLOCKER_ICON = "inline h-3.5 w-3.5 align-[-2px] text-status-down";
+import { useVaultTicks } from "./VaultSteps";
 
 const TRIGGER = {
   ...DISCLOSURE_INDICATOR_PROPS.classNames,
@@ -113,7 +94,7 @@ export function ImportReviewHeader({
                     <ShieldAlert
                       data-import-blocker=""
                       aria-label={t("import.quality.blocker")}
-                      className={`mr-1.5 ${BLOCKER_ICON}`}
+                      className="mr-1.5 inline h-3.5 w-3.5 align-[-2px] text-status-down"
                     />
                   )}
                   {check}
@@ -125,16 +106,7 @@ export function ImportReviewHeader({
                 className="flex flex-col gap-1 type-meta text-foreground/75"
               >
                 {findings.map((f) => (
-                  <li key={f.id} data-finding={f.id}>
-                    {f.severity === "blocker" && (
-                      <ShieldAlert
-                        data-import-blocker=""
-                        aria-label={t("import.quality.blocker")}
-                        className={`mr-1.5 ${BLOCKER_ICON}`}
-                      />
-                    )}
-                    {findingSentence(t, f)}
-                  </li>
+                  <li key={f.id}>{f.message}</li>
                 ))}
               </ul>
             </AccordionItem>
@@ -182,9 +154,7 @@ function LeftOutRow({ item }: { item: ImportLeftOutItem }) {
 
 /**
  * A left-out passage's one act: "Make a record" takes its item back
- * (`restoreItem`); once the pod took it, it says so and may be left out
- * again. While the pod answers, the row keeps what it was and says what is
- * under way; nothing reads "Will be added" before the pod agreed.
+ * (`restoreItem`); once taken, it says so and may be left out again.
  */
 function MakeRecord({
   proposalId,
@@ -197,40 +167,26 @@ function MakeRecord({
   dropped: boolean;
 }) {
   const t = proposalPageT();
-  const { answered, set, retry, last, failure, pending } = useVaultTicks(
+  const { ticks, set, failed, pending } = useVaultTicks(
     proposalId,
     PROPOSAL_ITEM_FILED_OFF
   );
-  const taken = answered[itemRef] ?? !dropped;
-  const adding = last?.ticked ?? !taken;
-  // Try again leaves with its press: the keyboard stays on the row's act.
-  const act = useRef<HTMLButtonElement>(null);
+  const taken = ticks[itemRef] ?? !dropped;
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <span
-        role="status"
-        data-left-out-status=""
-        // Mounted empty, so what it says next is announced; no gap while empty.
-        className="flex items-center gap-1 type-meta text-foreground/75 empty:-mr-2"
-      >
-        {pending ? (
-          adding ? (
-            t("import.leftOut.adding")
-          ) : (
-            t("import.leftOut.leaving")
-          )
-        ) : taken ? (
-          <span data-left-out-taken="" className="flex items-center gap-1">
-            <Check className="h-3.5 w-3.5" aria-hidden />
-            {t("import.leftOut.added")}
-          </span>
-        ) : null}
-      </span>
+      {taken && (
+        <span
+          data-left-out-taken=""
+          className="flex items-center gap-1 type-meta text-foreground/75"
+        >
+          <Check className="h-3.5 w-3.5" aria-hidden />
+          {t("import.leftOut.added")}
+        </span>
+      )}
       <Button
         size="sm"
         variant="light"
         radius="md"
-        ref={act}
         data-verb={taken ? "leave-out" : "make-record"}
         data-item-ref={itemRef}
         className="h-7 min-w-0 px-2 type-meta"
@@ -242,33 +198,9 @@ function MakeRecord({
       >
         {taken ? t("item.leaveOut") : t("import.leftOut.make")}
       </Button>
-      {failure && !pending && (
-        <span
-          role="alert"
-          data-left-out-failure={failure}
-          className="flex flex-wrap items-center gap-1 type-meta text-status-down"
-        >
-          {failure !== "failed"
-            ? itemFailureWords(t, failure)
-            : adding
-              ? t("import.leftOut.failedAdd")
-              : t("import.leftOut.failedLeave")}
-          {/* A refusal would be refused again: no second try is offered. */}
-          {failure === "failed" && (
-            <Button
-              size="sm"
-              variant="light"
-              radius="md"
-              data-verb="retry"
-              className="h-7 min-w-0 px-2 type-meta"
-              onPress={() => {
-                act.current?.focus();
-                retry();
-              }}
-            >
-              {t("item.retry")}
-            </Button>
-          )}
+      {failed && (
+        <span role="alert" className="type-meta text-status-down">
+          {t("item.failed")}
         </span>
       )}
     </div>
@@ -282,7 +214,6 @@ export function ImportLeftOut({
   onOpenChange,
   reveal,
   onRevealed,
-  count,
   decide,
 }: {
   leftOut: NonNullable<ReturnType<typeof readImportLeftOut>>;
@@ -291,29 +222,19 @@ export function ImportLeftOut({
   /** The header's door was pressed: bring the list to the reader, once. */
   reveal: boolean;
   onRevealed: () => void;
-  /** How many are still left out (`importLeftOutCount`). */
-  count: number;
   /** While the reader decides: what is still left out. Null otherwise. */
   decide: { proposalId: string; dropped: ReadonlySet<string> } | null;
 }) {
   const [all, setAll] = useState(false);
   const here = useRef<HTMLDivElement>(null);
-  const firstMore = useRef<HTMLLIElement>(null);
   useEffect(() => {
     if (!reveal) return;
     here.current?.querySelector("button")?.focus();
     here.current?.scrollIntoView?.({ block: "start" });
     onRevealed();
   }, [reveal, onRevealed]);
-  // "Show all" leaves with its press: the keyboard goes on to the first
-  // passage it brought, never back to the page's top.
-  useEffect(() => {
-    if (!all) return;
-    const row = firstMore.current;
-    (row?.querySelector<HTMLElement>("button, a[href]") ?? row)?.focus();
-  }, [all]);
   const t = proposalPageT();
-  const title = t("import.leftOut.count", { n: count });
+  const count = t("import.leftOut.count", { n: leftOut.count });
   const shown = all ? leftOut.items : leftOut.items.slice(0, LEFT_OUT_SHOWN);
   return (
     <div data-import-left-out="" ref={here}>
@@ -327,19 +248,14 @@ export function ImportLeftOut({
       >
         <AccordionItem
           key="leftOut"
-          aria-label={title}
+          aria-label={count}
           {...DISCLOSURE_INDICATOR_PROPS}
           classNames={TRIGGER}
-          title={<span className="type-meta text-foreground/70">{title}</span>}
+          title={<span className="type-meta text-foreground/70">{count}</span>}
         >
           <ul className="flex flex-col divide-y divide-foreground/[0.05]">
             {shown.map((item, i) => (
-              <li
-                key={item.ref ?? `${i}:${item.file}:${item.title}`}
-                ref={i === LEFT_OUT_SHOWN ? firstMore : undefined}
-                tabIndex={i === LEFT_OUT_SHOWN ? -1 : undefined}
-                className="rounded-sm py-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-              >
+              <li key={i} className="py-1.5">
                 <LeftOutRow item={item} />
                 {decide && item.ref && (
                   <MakeRecord
@@ -355,7 +271,6 @@ export function ImportLeftOut({
             <Button
               size="sm"
               variant="light"
-              data-show-all=""
               className="px-1 type-meta text-foreground/65"
               onPress={() => setAll(true)}
             >
