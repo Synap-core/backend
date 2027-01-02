@@ -171,6 +171,10 @@ export const BoardPlacementOptionsSchema = z.object({
       title: z.string().max(200).optional(),
     })
     .optional(),
+  /**
+   * For callers written before structure: `grid` is two columns, `flow` one
+   * row; `stack` and `freeform` are laid out like a call that names none.
+   */
   layout: z.enum(BOARD_LAYOUTS).optional(),
 });
 export type BoardPlacementOptions = z.infer<typeof BoardPlacementOptionsSchema>;
