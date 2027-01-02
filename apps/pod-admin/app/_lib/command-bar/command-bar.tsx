@@ -98,6 +98,11 @@ const CommandBarKeepContext = createContext<{ current: string | null } | null>(
  * Mounted above what remounts the pages (`ConsoleLocaleProvider`, when the
  * person's language arrives): a bar open at that moment opens again on its
  * words instead of closing by itself.
+ *
+ * Known limit: these are the words typed while the bar starts (`onWords`).
+ * The cell does not tell its host what is typed in it, so a language that
+ * arrives after the cell is drawn (reads settle in any order) reopens the bar
+ * on the words it took over with, not on what was typed since.
  */
 export function CommandBarKeep({ children }: { children: ReactNode }) {
   const keep = useRef<string | null>(null);
