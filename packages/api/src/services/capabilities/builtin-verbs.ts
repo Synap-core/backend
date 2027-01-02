@@ -6287,3 +6287,19 @@ export const READ_ONLY_BUILTIN_VERBS: ReadonlySet<string> = new Set([
   // Writes nothing.
   "storybook.changed",
 ]);
+
+/**
+ * The verbs of {@link READ_ONLY_BUILTIN_VERBS} that leave something behind: a
+ * review item a person decides, or a notice. They run without asking inside a
+ * flow; a run that may only read (`requireReadOnly`: a source, a criterion's
+ * check) is not given them.
+ */
+export const FILES_FOR_REVIEW_BUILTIN_VERBS: ReadonlySet<string> = new Set([
+  "message.interpret",
+  "connector.health_check",
+  "governance.recommend_tighten",
+  "governance.recommend_raise_ceiling",
+  "governance.recommend_raise_proposal_cap",
+  "governance.recommend_tighten_posture",
+  "automation.recommend_health",
+]);

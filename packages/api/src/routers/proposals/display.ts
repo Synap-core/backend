@@ -193,6 +193,10 @@ import {
   resolveLandedObjects,
   type ProposalLandedObject,
 } from "../../services/proposals/landed-read.js";
+import {
+  MEASURE_REACH_SENTENCE,
+  holdsMeasure,
+} from "../../services/focus-sessions/own-checks.js";
 import { resolveStatusMoves, type ProposalStatusMove } from "./status-move.js";
 import {
   resolveSessionNames,
@@ -589,6 +593,17 @@ function envelopeOf(row: {
 }): Record<string, unknown> | undefined {
   return row.data && typeof row.data === "object"
     ? (row.data as Record<string, unknown>)
+    : undefined;
+}
+
+/** The same for criteria that hold a measure, with whose reach it counts. */
+function criteriaAskSentence(
+  reason: string | null | undefined,
+  payload: unknown
+): string | undefined {
+  const sentence = governancePolicySentence(reason);
+  return reason === "CRITERIA_CHANGE" && sentence && holdsMeasure(payload)
+    ? `${sentence} ${MEASURE_REACH_SENTENCE}`
     : undefined;
 }
 
@@ -2042,6 +2057,7 @@ export async function enrichProposalsForDisplay(
     const policyReason =
       stringProp(envelope, "policyReason") ??
       systemReasoning ??
+      criteriaAskSentence(row.governanceReason, payload) ??
       governancePolicySentence(row.governanceReason) ??
       // The plain default ask, for a write whose title alone says nothing
       // about why it waits (a playbook run, dogfood e3c39721 §1).

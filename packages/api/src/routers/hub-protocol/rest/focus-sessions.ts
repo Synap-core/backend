@@ -2812,6 +2812,7 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         title: body.title ?? null,
         goal: body.goal,
         agentUserId,
+        throughAiDoor: true,
         correlationId: body.correlationId,
         channelId: body.channelId ?? null,
         agentIds: body.agentIds,
@@ -4397,7 +4398,16 @@ export function registerFocusSessionsRoutes(app: HubHono): void {
         if (result.status === "not_found") {
           return c.json({ error: `Focus session ${id} not found` }, 404);
         }
-        return c.json(result);
+        const { gradesForReader } =
+          await import("../../../services/tracks/goal-count-reader.js");
+        return c.json({
+          ...result,
+          evaluations: await gradesForReader(
+            result.evaluations,
+            result.criteria,
+            acting.userId
+          ),
+        });
       } catch (err) {
         logger.error({ err, id }, "focus-sessions.evaluate failed");
         return c.json(

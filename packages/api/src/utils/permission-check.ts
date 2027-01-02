@@ -236,6 +236,7 @@ import {
 } from "./held-writes-pack.js";
 import { outsideAgentWriteModeAsks } from "../services/chat-turns/outside-agent-write-mode.js";
 import { bindProposalToStandingSession } from "../services/proposals/proposal-session-binder.js";
+import { refuseInCheck } from "../services/capabilities/check-scope.js";
 export type { ChannelCapabilityGrant };
 export type { ChannelCapabilityDecision } from "@synap/governance-policy";
 
@@ -318,7 +319,9 @@ function isDoNotContactSetEscape(opts: {
  *  - only `action: "update"`. A plan's `create_session` carries criteria too
  *    (`materialize-composite.ts` → `plan-callers.ts` → `createFocusSession`),
  *    but a plan is approved as ONE proposal, so those criteria are ALREADY
- *    validated by that approval and must not be gated a second time.
+ *    validated by that approval and must not be gated a second time. An
+ *    agent's own start says itself when one needs the person
+ *    (`criteriaNeedReview`).
  *  - only when the payload CARRIES `criteria`. Every gating door composes `data`
  *    field-by-field from what the caller actually patched, so a progress/stage/
  *    outputs tick does not carry the key and keeps auto-approving exactly as
@@ -1408,6 +1411,13 @@ export interface PermissionCheckBaseOpts {
    */
   ownSessionCriteria?: boolean;
   /**
+   * The session START's door found a criterion of the agent's own whose check
+   * runs a verb (`ownVerbChecks`, create-session.ts): the start is floored to a
+   * `CRITERIA_CHANGE` proposal, as the same criterion is on an update. Set ONLY
+   * by `createFocusSession`. Tighten-only.
+   */
+  criteriaNeedReview?: boolean;
+  /**
    * The duplicate door's answer for this create, stored at the TOP LEVEL of the
    * proposal's `data` (pending row AND auto-approve receipt) so the review card
    * can show "looks like X". Read back with `readDuplicateCheck`.
@@ -1530,6 +1540,7 @@ export type PermissionCheckOpts = PermissionCheckBaseOpts & GovernedWritePair;
 export async function checkPermissionOrPropose(
   callerOpts: PermissionCheckOpts
 ): Promise<PermissionResult> {
+  refuseInCheck(`${callerOpts.subjectType}.${callerOpts.action}`);
   // THE run fence (0510): a worker's run that was replaced (a newer run, a
   // hand-off, the session closed) writes nothing, executed or proposed. Only
   // a request naming its run is read; it throws `RUN_SUPERSEDED` (409).
@@ -2454,8 +2465,11 @@ async function evaluatePermission(
     // Its OWN session's criteria apply directly (C6): the door proved it.
     const isAgentCriteriaChange =
       isAiWrite &&
-      isFocusSessionCriteriaUpdate(subjectType, action, data) &&
-      !(subjectType === "focus_session" && opts.ownSessionCriteria === true);
+      (opts.criteriaNeedReview === true ||
+        (isFocusSessionCriteriaUpdate(subjectType, action, data) &&
+          !(
+            subjectType === "focus_session" && opts.ownSessionCriteria === true
+          )));
     // A create the duplicate door found a possible twin of (B2c): an AI write
     // is filed anyway, as a proposal, and the reviewer decides. A person's own
     // create is never forced (B2e) — `isAiWrite` keeps the human path out.
@@ -4683,6 +4697,7 @@ async function createPendingProposalRow(
     place?: FilingPlace;
   } = {}
 ): Promise<InsertPendingProposalResult> {
+  refuseInCheck("a request");
   // CAN IT APPLY? The ONE check per proposal kind (`can-apply.ts`, plan
   // 8032a127 D1), asked here because every API door files through this row:
   // a proposal its approval would refuse is refused NOW, before a receipt

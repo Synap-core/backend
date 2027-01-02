@@ -3028,8 +3028,14 @@ export interface TrackFiling {
   trackName: string;
   /** The method's DECLARED params, as pinned — what `params` answers. */
   methodParams: unknown;
-  /** The goal itself — whose criteria the run may name (`goal-run-criteria.ts`). */
-  goal: Pick<ProjectTrack, "id" | "name" | "userId" | "criteria" | "workKind">;
+  /**
+   * The goal itself — whose criteria the run may name (`goal-run-criteria.ts`)
+   * and whose pinned steps declare their own.
+   */
+  goal: Pick<
+    ProjectTrack,
+    "id" | "name" | "userId" | "criteria" | "workKind" | "definitionSnapshot"
+  >;
 }
 
 /**

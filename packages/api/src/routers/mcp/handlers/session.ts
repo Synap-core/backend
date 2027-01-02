@@ -739,6 +739,7 @@ export const sessionHandlers = {
     try {
       result = await createFocusSession({
         userId,
+        throughAiDoor: true,
         // Only what the caller PINNED is explicit: its `workspaceId` (or the
         // connector's `?workspaceId=`), confined to a bound service key's
         // space. The agent's workspace focus is NOT folded in here: it is the

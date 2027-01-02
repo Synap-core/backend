@@ -142,6 +142,58 @@ describe("capture graph member governance carries the born-status floor", () => 
   });
 });
 
+describe("capture graph member governance carries a step's criteria floor", () => {
+  beforeEach(() => {
+    h.resolve
+      .mockReset()
+      .mockImplementation(async (args: { criteriaChange?: boolean }) =>
+        args.criteriaChange === true
+          ? { decision: "propose", reasonCode: "CRITERIA_CHANGE" }
+          : { decision: "execute" }
+      );
+  });
+  const check = (kind: string, capability?: string) => ({
+    key: "done",
+    statement: "It is done",
+    check: { kind, ...(capability ? { capability } : {}) },
+  });
+  const verdict = (op: Record<string, unknown>) =>
+    captureGraphMemberVerdict({
+      agentUserId: "agent-1",
+      userId: "user-1",
+      workspaceId: "ws-1",
+      operations: [op as never],
+      sessionRule: { forceProposeWrites: false, trial: false },
+    });
+  const session = (criteria: unknown[]) => ({
+    op: "create_session",
+    ref: "s0",
+    goal: "Work",
+    criteria,
+  });
+
+  it("a planned session whose check runs a verb waits for the person", async () => {
+    expect(
+      await verdict(session([check("capability", "acme_list_items")]))
+    ).toEqual({ proposes: true, reasonCode: "CRITERIA_CHANGE" });
+  });
+
+  it("one checked by evidence, or by the session's recorded facts, does not", async () => {
+    expect((await verdict(session([check("evidence")]))).proposes).toBe(false);
+    expect(
+      (await verdict(session([check("capability", "session.facts")]))).proposes
+    ).toBe(false);
+  });
+
+  it("a planned goal with criteria waits, as its own door has it", async () => {
+    const goal = { op: "create_track", ref: "t0", name: "Goal" };
+    expect(
+      (await verdict({ ...goal, criteria: [check("human")] })).proposes
+    ).toBe(true);
+    expect((await verdict(goal)).proposes).toBe(false);
+  });
+});
+
 describe("capture graph member governance follows the session's proposal rule", () => {
   // The resolver stand-in proposes iff it is told to (rung 2.1): the graph can
   // only wait if the session's rule reached the engine.
