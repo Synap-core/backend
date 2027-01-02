@@ -81,6 +81,7 @@ import {
 } from "./session-visibility.js";
 import { eventVisibleWhere } from "./event-visibility.js";
 import { personalityVisibleWhere } from "./personality-visibility.js";
+import { relationVisibleWhere } from "./relation-visibility.js";
 import { accessScopeWhere } from "../utils/project-scope.js";
 import { viewReadableWhere } from "../utils/view-visibility.js";
 import {
@@ -447,12 +448,7 @@ registerVisibility({
   rule: {
     kind: "custom",
     predicate: (access) =>
-      ownerPrivateVisibleWhere(
-        relations.workspaceId,
-        relations.userId,
-        access.userId,
-        { lens: access.workspaceLens }
-      ),
+      relationVisibleWhere(access.userId, access.workspaceLens),
     nullWorkspaceMeans: "ownerPrivate",
   },
 });
