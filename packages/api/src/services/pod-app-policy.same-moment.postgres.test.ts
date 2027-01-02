@@ -81,7 +81,9 @@ it.each(ORDERS)(
   "a trust ended and another given: both hold ($order)",
   async ({ first, second }) => {
     let changes!: Promise<unknown[]>;
-    await sql.begin(async (tx) => {
+    await sql.begin(async (held) => {
+      // The client's type drops the call signature inside a transaction.
+      const tx = held as unknown as typeof sql;
       const [me] = await tx<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
       await tx`SELECT 1 FROM pod_settings WHERE id = ${rowId} FOR UPDATE`;
       const waits = (n: number) =>
