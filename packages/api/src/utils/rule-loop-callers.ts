@@ -592,6 +592,10 @@ export function buildRuleLoopCallers(ctx: RuleLoopCallerContext): {
           automationIds: ruleOp.automationIds,
           auditSource,
         });
+        // A refusal is the rule's own answer, in its own words.
+        if (created.status === "denied") {
+          throw new TRPCError({ code: "FORBIDDEN", message: created.reason });
+        }
         if (created.status !== "created") {
           throw new TRPCError({
             code: "INTERNAL_SERVER_ERROR",

@@ -35,6 +35,7 @@ import type { PackageUpdateItemChoice } from "@synap-core/types/package-updates"
 import {
   assertSkillsCanOpen,
   openSkillEverywhere,
+  RuleStaysError,
   SkillStaysError,
 } from "../capabilities/open-skill-everywhere.js";
 import {
@@ -43,6 +44,7 @@ import {
   type DefinitionSkillRow,
 } from "../capabilities/capability-drift.js";
 
+import { createLogger } from "@synap-core/core";
 import { packageUpdateRefusal } from "./refusals.js";
 import {
   changeAutomationsGiven,
@@ -70,6 +72,8 @@ export type SkillReach = {
       automation: { containerId: string; name: string };
     }
 );
+
+const logger = createLogger({ module: "skill-reach" });
 
 /**
  * What this reader is asked: not a line they could never tick. That is one
@@ -520,7 +524,17 @@ export async function widenSkills(
   for (const r of reach)
     if (!("set" in r) || !ticked.has(r.id)) continue;
     else if (opensEverywhere(r))
-      await openSkillEverywhere({ skillId: r.skillId, userId });
+      // A rule (asked again now that the update has written) is a pod admin's
+      // to open: it is left as it is and named. Any other refusal is thrown.
+      await openSkillEverywhere({ skillId: r.skillId, userId }).catch(
+        (err: unknown) => {
+          if (!(err instanceof RuleStaysError)) throw err;
+          logger.warn(
+            { skillId: r.skillId },
+            "A rule was not opened to every space: only a pod admin can"
+          );
+        }
+      );
     else
       await db
         .update(skills)

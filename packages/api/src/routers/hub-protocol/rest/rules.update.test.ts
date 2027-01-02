@@ -53,6 +53,13 @@ vi.mock(
   })
 );
 
+// Nothing here is about who may edit a rule for the whole pod: the key's person
+// is a pod admin.
+vi.mock("../../../utils/workspace-role.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  isPodAdmin: async () => true,
+}));
+
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@synap/database")>();
   return {
@@ -82,10 +89,18 @@ vi.mock("@synap/database", async (importOriginal) => {
       },
       select: () => ({
         from: (table: unknown) => ({
-          where: async () => {
-            if (table === actual.proposals) return [];
-            h.automationReads++;
-            return h.automationRows;
+          // Awaited, or locked for the write with `.for("update")`.
+          where: () => {
+            let rows: Array<Record<string, unknown> | undefined>;
+            if (table === actual.proposals) rows = [];
+            else if (table === actual.skills) rows = [h.storedRow];
+            else {
+              h.automationReads++;
+              rows = h.automationRows;
+            }
+            return Object.assign(Promise.resolve(rows), {
+              for: async () => rows,
+            });
           },
         }),
       }),

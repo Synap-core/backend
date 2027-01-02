@@ -57,12 +57,13 @@
 import { TRPCError } from "@trpc/server";
 import { createLogger } from "@synap-core/core";
 import { TEMPLATE_LEVEL_HEADERS } from "@synap-core/core/template-level";
-import { db, inArray } from "@synap/database";
+import { and, db, eq, inArray } from "@synap/database";
 import {
   views,
   skills,
   automations,
   agentTemplates,
+  proposals,
 } from "@synap/database/schema";
 import type { CatalogKind } from "@synap/jobs";
 
@@ -882,6 +883,29 @@ export async function reconcileStandaloneConfigsToTemplates(
             });
           }
           continue;
+        }
+
+        // Words this pass would write, as a row's creator who may not write
+        // them outright, are filed once: while one waits, nothing more is filed.
+        if (r.changed) {
+          const [waiting] = await db
+            .select({ id: proposals.id })
+            .from(proposals)
+            .where(
+              and(
+                eq(proposals.targetId, id),
+                eq(proposals.proposalType, "update"),
+                eq(proposals.status, "pending")
+              )
+            )
+            .limit(1);
+          if (waiting) {
+            report.skipped.push({
+              ...base,
+              reason: "an update is already waiting for review",
+            });
+            continue;
+          }
         }
 
         // Advance the baseline for the fields that moved or already match

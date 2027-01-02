@@ -23,6 +23,8 @@ vi.mock("@synap/database", async (importOriginal) => {
   const selectChain: Record<string, unknown> = {};
   selectChain.from = () => selectChain;
   selectChain.where = () => selectChain;
+  // The row locked for the write (`lockAsJudged`): the row the door judged.
+  selectChain.for = async () => (h.existing ? [h.existing] : []);
   selectChain.limit = async () =>
     h.existing
       ? [
@@ -56,6 +58,12 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
   return { ...actual, db, getDb: async () => db };
 });
+// Who may publish for the whole pod is not what these tests are about: the
+// person editing is a pod admin.
+vi.mock("../../../utils/workspace-role.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  isPodAdmin: async () => true,
+}));
 vi.mock("../../../utils/permission-check.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   checkPermissionOrPropose: async (opts: Record<string, unknown>) => {

@@ -185,6 +185,7 @@ import { isPersonalTarget } from "@synap/database";
 import { propertyLinkLevel } from "./profile-schema-write-access.js";
 import { profileOwnershipRequirement } from "./profile-pod-wide-fields.js";
 import { isPodAdmin } from "./workspace-role.js";
+import { markedForAPodAdmin } from "../services/proposals/request-door.js";
 import {
   cellLiveRuleMessage,
   makesCellLive,
@@ -1478,6 +1479,15 @@ export interface PermissionCheckBaseOpts {
    */
   personRequestsReview?: boolean;
   /**
+   * Set by the doors that file a request for a pod admin
+   * (`FILED_FOR_A_POD_ADMIN`), not read from a payload. It is still judged with the session
+   * it is made in (a session's "never" holds), but what is filed names no
+   * session, thread or source message and mints no receipt room: it carries its
+   * whole content itself, so the pod admin who decides it reads nothing that is
+   * somebody else's.
+   */
+  filedInNoSession?: boolean;
+  /**
    * Lifecycle complete escape for focus sessions (pack mode).
    *
    * Two effects when true:
@@ -1903,10 +1913,10 @@ async function evaluatePermission(
       source,
       correlationId,
       requestedEventId,
-      threadId,
+      threadId: opts.filedInNoSession ? undefined : threadId,
       commandRunId,
-      sourceMessageId,
-      sessionId,
+      sourceMessageId: opts.filedInNoSession ? undefined : sourceMessageId,
+      sessionId: opts.filedInNoSession ? undefined : sessionId,
       projectId,
     })
   );
@@ -2743,46 +2753,47 @@ async function evaluatePermission(
         sessionId &&
         derivedReceiptProject !== undefined &&
         derivedReceiptProject !== receiptProjectKey;
-      const governedSessionId =
-        (rekeyedReceipt ? null : sessionId) ??
-        (dryRun
-          ? null
-          : subjectType.startsWith("focus_session")
-            ? // A session's UPDATE is about that session: file it there, so a
-              // criteria change or a filing waits in the session's own "needs
-              // you" (live 2026-10-11: a CRITERIA_CHANGE proposal landed with
-              // no session and no session listed it). Never a receipt session.
-              action === "update" && typeof data?.id === "string"
-              ? data.id
-              : null
-            : await resolveAgentProposalSessionOnce(
-                await receiptSessionInput({
-                  userId,
-                  agentUserId,
-                  workspaceId,
-                  projectId: receiptProjectKey,
-                  // Grouped by the calling client; an IS turn (no key-auth client)
-                  // groups by the channel it acts in.
-                  channelId: actingChannelId,
-                  goal: deriveAgentProposalSessionGoal({
-                    data,
-                    proposalType: action,
-                    targetType: subjectType,
-                    notificationDescription: opts.reasoning ?? null,
-                    // The SAME sentence the proposal itself stores as its summary
-                    // (`createProposal` builds it from the same three inputs), so
-                    // the receipt session and the proposal detail cannot name one
-                    // write two different things. Ranked below every author-supplied
-                    // arm inside the deriver, so it only ever displaces the
-                    // `Agent <type> · <target>` machine-token fallback.
-                    summary: buildProposalSummary(
-                      singularSubjectType(subjectType),
-                      action,
-                      data
-                    ),
-                  }),
-                })
-              ));
+      const governedSessionId = opts.filedInNoSession
+        ? null
+        : ((rekeyedReceipt ? null : sessionId) ??
+          (dryRun
+            ? null
+            : subjectType.startsWith("focus_session")
+              ? // A session's UPDATE is about that session: file it there, so a
+                // criteria change or a filing waits in the session's own "needs
+                // you" (live 2026-10-11: a CRITERIA_CHANGE proposal landed with
+                // no session and no session listed it). Never a receipt session.
+                action === "update" && typeof data?.id === "string"
+                ? data.id
+                : null
+              : await resolveAgentProposalSessionOnce(
+                  await receiptSessionInput({
+                    userId,
+                    agentUserId,
+                    workspaceId,
+                    projectId: receiptProjectKey,
+                    // Grouped by the calling client; an IS turn (no key-auth client)
+                    // groups by the channel it acts in.
+                    channelId: actingChannelId,
+                    goal: deriveAgentProposalSessionGoal({
+                      data,
+                      proposalType: action,
+                      targetType: subjectType,
+                      notificationDescription: opts.reasoning ?? null,
+                      // The SAME sentence the proposal itself stores as its summary
+                      // (`createProposal` builds it from the same three inputs), so
+                      // the receipt session and the proposal detail cannot name one
+                      // write two different things. Ranked below every author-supplied
+                      // arm inside the deriver, so it only ever displaces the
+                      // `Agent <type> · <target>` machine-token fallback.
+                      summary: buildProposalSummary(
+                        singularSubjectType(subjectType),
+                        action,
+                        data
+                      ),
+                    }),
+                  })
+                )));
 
       // Where this write was FILED, for the MCP reply (B4): the door names the
       // session and hints when the write's project is not the session's. A
@@ -2809,7 +2820,7 @@ async function evaluatePermission(
       // session the caller did not supply. Same object otherwise, so every
       // caller that already carried a session is byte-identical to before.
       const governedEnvelope =
-        governedSessionId === (sessionId ?? null)
+        opts.filedInNoSession || governedSessionId === (sessionId ?? null)
           ? writeEnvelope
           : makeWriteEnvelope(
               writeEnvelope.access,
@@ -4647,7 +4658,15 @@ async function placeFiling(
     // every session it worked in: it belongs to none of them. Stamping the
     // first write's conversation session made the whole pack undecidable for
     // anyone who could not read THAT session (the review session rung).
-    input.proposalType !== HELD_WRITES_PROPOSAL_TYPE
+    input.proposalType !== HELD_WRITES_PROPOSAL_TYPE &&
+    // A rule or skill request filed for a pod admin belongs to none either (the
+    // same reason): the door marks it, and only a create or update of a rule or
+    // skill is asked.
+    !(
+      (input.targetType === "rule" || input.targetType === "skill") &&
+      (input.proposalType === "create" || input.proposalType === "update") &&
+      markedForAPodAdmin(input.data)
+    )
   ) {
     try {
       sessionId = await resolveOrCreateAgentProposalSession(

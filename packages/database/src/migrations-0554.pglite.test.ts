@@ -287,6 +287,10 @@ describe("TRIPWIRE: the writers of `skills`", () => {
     "services/reversibility/safe-revert.ts",
     "services/rules/create.ts",
     "services/rules/update.ts",
+    // A run's two counters, in `metadata`, merged in SQL over the row as it is
+    // now (no content column): each is a version, as the counter writes it
+    // replaced in `routers/skills.ts` and `routers/external/skills.ts` were.
+    "services/skills/count-a-run.ts",
     "services/skills/update-skill-governed.ts",
     // A worker's rule follows its goal to another project (its key and scope,
     // in `metadata`): the move says why.

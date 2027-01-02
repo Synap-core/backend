@@ -85,8 +85,7 @@ export function capabilityInstallReach(definition: unknown): InstallReach {
   } | null;
   const skills = Array.isArray(element?.skills) ? element.skills : [];
   const podSkill = skills.some((s) => {
-    const scope = (s as { scope?: unknown } | null)?.scope;
-    return scope === undefined || scope === null || scope === "pod";
+    return skillScopeReach((s as { scope?: unknown } | null)?.scope) === "pod";
   });
   const key = typeof element?.key === "string" ? element.key : undefined;
   const requires = capabilityDependenciesOf(definition).some(
