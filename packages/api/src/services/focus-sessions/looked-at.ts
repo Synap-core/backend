@@ -130,7 +130,7 @@ export async function resolveLookedAtForReader<
 
 /**
  * The anchor of each item, kept only when THIS reader can read the anchored
- * document or entity (the same `scopedDb` floor as the names above, one read
+ * document, view or entity (the same `scopedDb` floor as the names above, one read
  * per kind for the whole page) and given the object's live `anchorTitle`. An
  * anchor the reader cannot read is DROPPED, so neither its id nor its title
  * reaches them. An id that is not a uuid cannot be read: dropped too.
@@ -142,7 +142,9 @@ export async function withReadableAnchors<T extends { anchor?: SlotAnchor }>(
   const refOf = (a: SlotAnchor): SlotAskLookedAt =>
     a.kind === "document"
       ? { kind: "document", id: a.documentId }
-      : { kind: "entity", id: a.entityId };
+      : a.kind === "view"
+        ? { kind: "view", id: a.viewId }
+        : { kind: "entity", id: a.entityId };
   const refs = items.flatMap((i) => (i.anchor ? [refOf(i.anchor)] : []));
   if (refs.length === 0) return items;
   const names = await visibleNames(userId, refs);
